@@ -1,0 +1,5338 @@
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use anyhow::Result;
+use notify::event::{AccessKind, AccessMode, EventKind, RemoveKind};
+use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
+
+use codegraph_core::IndexPaths;
+use codegraph_core::config::Config;
+use codegraph_extract::ExtensionOverrides;
+use codegraph_extract::engine::{LinkKind, ScanProjectResult};
+
+use crate::policy::{WatchPolicy, watch_disabled_reason};
+use crate::sync::{
+    ProjectScope, SyncCancellation, SyncOutcome, sync_changed_paths_cancellable,
+    sync_project_once_cancellable,
+};
+
+type SyncCallback = Arc<dyn Fn(SyncOutcome) + Send + Sync>;
+type SyncFn = Arc<dyn Fn(Vec<String>) -> Result<SyncOutcome> + Send + Sync>;
+/// Whole-project sync, used when an event changes the effective project scope
+/// or cannot be expressed as a path list (see [`RemovalHint`]).
+type FullSyncFn = Arc<dyn Fn() -> Result<SyncOutcome> + Send + Sync>;
+type NoticeCallback = Arc<dyn Fn(String) + Send + Sync>;
+/// The drift sentinel's check: `Some(detail)` when the disk holds changes the
+/// index never recorded, `None` when it is current or cannot be read right now.
+type DriftCheckFn = Arc<dyn Fn() -> Result<Option<String>> + Send + Sync>;
+
+/// The OS watcher, shared between [`ProjectWatcher`] (which owns its lifetime)
+/// and the event-loop thread (which registers a watch when a brand-new
+/// non-ignored directory appears). Because Linux watches are NON-recursive
+/// per-dir (see [`collect_watch_dirs`]), a freshly-created directory would
+/// otherwise hold no watch until a server restart; the loop adds one on its
+/// create event.
+type SharedWatcher = Arc<Mutex<Option<RecommendedWatcher>>>;
+
+#[derive(Debug, Clone)]
+struct RuntimeWatchScope {
+    policy: WatchPolicy,
+    ignore_dirs: Vec<String>,
+    ignore_paths: Vec<String>,
+    include: Vec<String>,
+    exclude: Vec<String>,
+    extensions: Arc<ExtensionOverrides>,
+    debounce: Duration,
+    enabled: bool,
+}
+
+impl RuntimeWatchScope {
+    fn from_options(project_root: &Path, options: &WatchOptions) -> Self {
+        let policy = WatchPolicy::with_config(
+            project_root,
+            &options.ignore_dirs,
+            &options.ignore_paths,
+            &options.include,
+            &options.exclude,
+        )
+        .with_extension_overrides(Arc::clone(&options.extensions));
+        Self {
+            policy,
+            ignore_dirs: options.ignore_dirs.clone(),
+            ignore_paths: options.ignore_paths.clone(),
+            include: options.include.clone(),
+            exclude: options.exclude.clone(),
+            extensions: Arc::clone(&options.extensions),
+            debounce: options.debounce,
+            enabled: !options.no_watch,
+        }
+    }
+
+    fn rebuild_policy(&mut self, project_root: &Path) {
+        self.policy = WatchPolicy::with_config(
+            project_root,
+            &self.ignore_dirs,
+            &self.ignore_paths,
+            &self.include,
+            &self.exclude,
+        )
+        .with_extension_overrides(Arc::clone(&self.extensions));
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct ControlChanges {
+    config_toml: bool,
+    codegraph_json: bool,
+    /// The root `.gitignore` or the repository's `.git/info/exclude`: the two
+    /// files [`RootGitignore`](codegraph_extract::RootGitignore) reads.
+    root_gitignore: bool,
+}
+
+impl ControlChanges {
+    fn any(self) -> bool {
+        self.config_toml || self.codegraph_json || self.root_gitignore
+    }
+}
+
+#[derive(Debug, Clone)]
+struct ControlFiles {
+    config_toml: String,
+    codegraph_json: String,
+    root_gitignore: String,
+    repository_exclude: &'static str,
+}
+
+impl ControlFiles {
+    fn new(project_root: &Path, paths: &IndexPaths) -> Self {
+        Self {
+            config_toml: relative_path(project_root, &paths.config_toml()),
+            codegraph_json: relative_path(project_root, &paths.extension_config()),
+            root_gitignore: ".gitignore".to_string(),
+            repository_exclude: codegraph_extract::engine::REPOSITORY_EXCLUDE,
+        }
+    }
+
+    fn classify(&self, relative: &str, changes: &mut ControlChanges) -> bool {
+        if relative == self.config_toml {
+            changes.config_toml = true;
+            true
+        } else if relative == self.codegraph_json {
+            changes.codegraph_json = true;
+            true
+        } else if relative == self.root_gitignore || relative == self.repository_exclude {
+            changes.root_gitignore = true;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+fn relative_path(project_root: &Path, path: &Path) -> String {
+    if let Ok(relative) = path.strip_prefix(project_root) {
+        return relative.to_string_lossy().replace('\\', "/");
+    }
+    if let Ok(canonical_root) = project_root.canonicalize()
+        && let Ok(relative) = path.strip_prefix(canonical_root)
+    {
+        return relative.to_string_lossy().replace('\\', "/");
+    }
+
+    // `IndexPaths` keeps canonical physical paths. On Windows canonicalization
+    // commonly adds the verbatim `\\?\` prefix, while a caller may still hold
+    // the equivalent ordinary `C:\...` spelling. Compare their slash-normalized
+    // forms after removing that prefix so project-control files remain relative.
+    let root = native_path_string(project_root);
+    let candidate = native_path_string(path);
+    let prefix = format!("{}/", root.trim_end_matches('/'));
+    candidate
+        .strip_prefix(&prefix)
+        .unwrap_or(&candidate)
+        .to_string()
+}
+
+fn native_path_string(path: &Path) -> String {
+    let normalized = path.to_string_lossy().replace('\\', "/");
+    if let Some(rest) = normalized.strip_prefix("//?/UNC/") {
+        format!("//{rest}")
+    } else if let Some(rest) = normalized.strip_prefix("//?/") {
+        rest.to_string()
+    } else {
+        normalized
+    }
+}
+
+fn reload_runtime_scope(
+    project_root: &Path,
+    paths: &IndexPaths,
+    previous: &RuntimeWatchScope,
+    changes: ControlChanges,
+) -> (RuntimeWatchScope, bool, Option<String>) {
+    let mut next = previous.clone();
+    let mut applied = changes.root_gitignore;
+    let mut error = None;
+
+    if changes.config_toml {
+        match Config::load_for_paths(None, paths) {
+            Ok(config) => {
+                next.ignore_dirs = config.indexing.ignore_dirs.clone();
+                next.ignore_paths = config.indexing.ignore_paths.clone();
+                next.include = config.indexing.include.clone();
+                next.exclude = config.indexing.exclude.clone();
+                next.debounce = debounce_from_env_or(config.watch.debounce_ms);
+                next.enabled = config.watch.enabled;
+                applied = true;
+            }
+            Err(err) => {
+                error = Some(format!(
+                    "watch config reload failed; keeping the last valid config: {err}"
+                ));
+            }
+        }
+    }
+    if changes.codegraph_json {
+        // JSON is deliberately tolerant: malformed content produces empty
+        // overrides plus its existing warning, matching every other loader.
+        next.extensions = ExtensionOverrides::load_for_paths(paths);
+        applied = true;
+    }
+    if applied {
+        next.rebuild_policy(project_root);
+    }
+    (next, applied, error)
+}
+
+// libc errnos used to classify a backend watch failure. Hard-coded (rather than
+// pulling in `libc`) because these three values are stable across every Unix the
+// project targets; on Windows `raw_os_error()` returns the Win32 code, which will
+// never match these, so the error falls through to the non-degrading `Other` arm.
+const EMFILE: i32 = 24; // per-process fd table exhausted
+const ENFILE: i32 = 23; // system-wide file table exhausted
+const ENOSPC: i32 = 28; // inotify max_user_watches exhausted (Linux)
+
+/// Upper bound for the lock-contention retry backoff (upstream
+/// `sync/watcher.ts` caps the retry sleep at 30s before degrading).
+const MAX_BACKOFF: Duration = Duration::from_secs(30);
+
+/// How many CONSECUTIVE non-contention sync errors are tolerated before
+/// auto-sync is disabled (upstream #1127). A repeatable persistent error (schema
+/// mismatch, permission denied, corrupt DB) would otherwise retry forever every
+/// debounce; after this many in a row the watcher degrades with an actionable
+/// message. A single success resets the count, so a transient hiccup is
+/// unaffected.
+const MAX_CONSECUTIVE_SYNC_ERRORS: u32 = 5;
+
+/// How a backend watch error is handled.
+///
+/// * `Degrade` — fd / file-table exhaustion (`EMFILE`/`ENFILE`): the watcher can
+///   never recover on its own, so it degrades permanently and the index falls
+///   back to manual sync.
+/// * `Warn` — inotify watch-count exhaustion (`ENOSPC`): a soft limit the user
+///   can raise; warn but keep running (#893).
+/// * `Other` — any error without one of those errnos: surfaced as a
+///   non-degrading sync error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WatchErrorClass {
+    Degrade,
+    Warn,
+    Other,
+}
+
+/// Classify a raw `io::Error` from the watch backend into a handling decision.
+///
+/// Pure and total over `raw_os_error()`, so the degraded machinery can be unit
+/// tested with `io::Error::from_raw_os_error(..)` without real fd exhaustion.
+pub fn classify_watch_error(err: &io::Error) -> WatchErrorClass {
+    match err.raw_os_error() {
+        Some(EMFILE) | Some(ENFILE) => WatchErrorClass::Degrade,
+        Some(ENOSPC) => WatchErrorClass::Warn,
+        _ => WatchErrorClass::Other,
+    }
+}
+
+/// Classify a `notify::Error` by extracting its underlying `io::Error`.
+///
+/// `notify` wraps OS failures in `ErrorKind::Io`; its `MaxFilesWatch` variant is
+/// the cross-platform spelling of inotify exhaustion, so it maps to `Warn`. Any
+/// other kind has no recoverable errno and is treated as `Other`.
+fn classify_notify_error(err: &notify::Error) -> WatchErrorClass {
+    match &err.kind {
+        notify::ErrorKind::Io(io_err) => classify_watch_error(io_err),
+        notify::ErrorKind::MaxFilesWatch => WatchErrorClass::Warn,
+        _ => WatchErrorClass::Other,
+    }
+}
+
+// Each production target constructs exactly one variant; unit tests exercise both.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WatchBackend {
+    NativeRecursive,
+    PerDirNonRecursive,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WatchRegistration {
+    SingleRootRecursive,
+    PerDirNonRecursive,
+}
+
+#[cfg(windows)]
+fn platform_watch_backend() -> WatchBackend {
+    WatchBackend::NativeRecursive
+}
+
+#[cfg(target_os = "macos")]
+fn platform_watch_backend() -> WatchBackend {
+    WatchBackend::NativeRecursive
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn platform_watch_backend() -> WatchBackend {
+    WatchBackend::PerDirNonRecursive
+}
+
+fn watch_registration(backend: WatchBackend) -> WatchRegistration {
+    match backend {
+        WatchBackend::NativeRecursive => WatchRegistration::SingleRootRecursive,
+        WatchBackend::PerDirNonRecursive => WatchRegistration::PerDirNonRecursive,
+    }
+}
+
+/// Walk `root` and collect every directory that should be watched, PRUNING any
+/// subtree the [`WatchPolicy`] excludes.
+///
+/// # Why this exists (inotify exhaustion)
+///
+/// On Linux `notify`'s `RecursiveMode::Recursive` registers one inotify watch
+/// per subdirectory. A blanket recursive watch on a large root (e.g. a home dir
+/// holding Python `site-packages`, `node_modules`, `.venv`, `__pycache__`,
+/// `.godot`, …) registers tens of thousands of watches at startup: it exhausts
+/// the kernel's `max_user_watches` limit (the "OS file watch limit reached"
+/// warning) AND stalls MCP startup while every watch is registered. By pruning
+/// ignored subtrees here and registering a NON-recursive watch per surviving
+/// directory, we only ever hold inotify watches for source directories the index
+/// actually cares about — and we never even `stat` into `site-packages`.
+///
+/// The walk reuses the SAME [`WatchPolicy`] already built in
+/// [`ProjectWatcher::start`] (its `normalize_relative` + `should_watch_dir`), so
+/// the watch-registration set matches the extract-side ignore set exactly. When a
+/// directory is ignored, the walk does not descend into it at all; an ignored
+/// `config/` or `layout/` is still watched itself, for a Shopify theme marker
+/// (W4-LIQ-01).
+///
+/// Pure and deterministic: the result is sorted, always includes `root` itself,
+/// and `read_dir`/metadata errors on any subdir are tolerated (that subdir is
+/// skipped, the walk continues) so a transient FS error never panics startup.
+fn collect_watch_dirs(root: &Path, policy: &WatchPolicy) -> Vec<PathBuf> {
+    collect_watch_tree(root, policy).0
+}
+
+/// [`collect_watch_dirs`], also reporting whether a walked directory holds a
+/// symlink. Symlinks are never followed here: which ones the index follows,
+/// and under which logical path, is the scan's decision (#935), which
+/// [`LinkState::load`] reads.
+fn collect_watch_tree(root: &Path, policy: &WatchPolicy) -> (Vec<PathBuf>, bool) {
+    let mut dirs = Vec::new();
+    let mut saw_link = false;
+    // Explicit stack DFS (no recursion) so a deep tree can't blow the stack.
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        dirs.push(dir.clone());
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            // Tolerate permission / transient errors: skip this dir, keep going.
+            Err(_) => continue,
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            // Only directories add inotify watches. Use `file_type()` (no extra
+            // stat syscall via DirEntry); a symlink is only noted.
+            let is_dir = match entry.file_type() {
+                Ok(ft) if ft.is_symlink() => {
+                    saw_link = true;
+                    continue;
+                }
+                Ok(ft) => ft.is_dir(),
+                Err(_) => continue,
+            };
+            if !is_dir {
+                continue;
+            }
+            match policy.normalize_relative(&path) {
+                // PRUNE: do not descend into an ignored subtree at all. This is
+                // what keeps us out of node_modules/.venv/__pycache__/.git/etc.
+                // An ignored `config/` or `layout/` is still watched, not below
+                // it, for a Shopify theme marker, which counts wherever it is
+                // (W4-LIQ-01).
+                Some(relative) if !policy.should_watch_dir(&relative) => {
+                    if policy.watches_for_theme_markers(&relative) {
+                        dirs.push(path);
+                    }
+                    continue;
+                }
+                // A path that doesn't normalize (escape / root) is not pushed.
+                None => continue,
+                Some(_) => stack.push(path),
+            }
+        }
+    }
+    dirs.sort();
+    (dirs, saw_link)
+}
+
+/// The symlinks the index follows (upstream #770), exactly as the scan chose
+/// them, narrowed to what the stricter watch policy watches. The watcher never
+/// watches a directory the scan did not walk through that very logical path,
+/// so an incremental sync can only ever be handed a path `index --force` keeps.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct LinkState {
+    /// Logical paths of every followed link, files and directories.
+    link_paths: BTreeSet<String>,
+    /// Directories scanned through a link whose whole logical chain is watched.
+    watched_dirs: BTreeSet<String>,
+    /// Watched directory links: logical path → canonical target.
+    dir_links: Vec<(String, PathBuf)>,
+    /// A file link's indexed target → the links aliasing it.
+    aliases: BTreeMap<String, Vec<String>>,
+}
+
+impl LinkState {
+    fn load(project_root: &Path, paths: &IndexPaths, policy: &WatchPolicy) -> Self {
+        let Ok(scope) = ProjectScope::load(project_root, paths) else {
+            return Self::default();
+        };
+        match codegraph_extract::engine::scan_project_with_stats(project_root, &scope.options) {
+            Ok(scan) => Self::from_scan(&scan, policy),
+            Err(_) => Self::default(),
+        }
+    }
+
+    fn from_scan(scan: &ScanProjectResult, policy: &WatchPolicy) -> Self {
+        let watched = |relative: &str| {
+            let mut prefix = String::new();
+            relative.split('/').all(|segment| {
+                if !prefix.is_empty() {
+                    prefix.push('/');
+                }
+                prefix.push_str(segment);
+                policy.should_watch_dir(&prefix)
+            })
+        };
+        Self {
+            link_paths: scan
+                .links
+                .iter()
+                .map(|link| link.relative.clone())
+                .collect(),
+            watched_dirs: scan
+                .linked_dirs
+                .iter()
+                .filter(|dir| watched(dir))
+                .cloned()
+                .collect(),
+            dir_links: scan
+                .links
+                .iter()
+                .filter(|link| link.kind == LinkKind::Dir && watched(&link.relative))
+                .map(|link| (link.relative.clone(), link.canonical.clone()))
+                .collect(),
+            aliases: scan.file_aliases.clone(),
+        }
+    }
+
+    /// Whether an event at `relative` changes which links the index follows: a
+    /// path that is a symlink now, was a followed link, or was a watched
+    /// linked directory and no longer is one.
+    fn is_topology_event(&self, path: &Path, relative: &str) -> bool {
+        fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
+            || self.link_paths.contains(relative)
+            || (self.watched_dirs.contains(relative) && !path.is_dir())
+            // A file link's target turned into a directory: the link now
+            // reaches a tree the scan must follow.
+            || (self.aliases.contains_key(relative) && path.is_dir())
+    }
+}
+
+/// Native-recursive backends' root watch does not traverse a symlinked
+/// directory, so each watched directory link gets its own recursive watch, up
+/// to this many.
+const MAX_SUPPLEMENTAL_WATCHES: usize = 256;
+
+/// The single warning a watcher gives when its supplemental watches were
+/// capped, however often its link set is re-read.
+fn supplemental_cap_warning(truncated: bool, warned: &mut bool) -> Option<String> {
+    if !truncated || *warned {
+        return None;
+    }
+    *warned = true;
+    Some(format!(
+        "watching only the first {MAX_SUPPLEMENTAL_WATCHES} symlinked directories; \
+         changes below the rest are picked up by the next full sync"
+    ))
+}
+
+/// The supplemental recursive watches for `dir_links`: the first
+/// [`MAX_SUPPLEMENTAL_WATCHES`] in logical order, and whether the cap cut any.
+fn supplemental_watches(dir_links: &[(String, PathBuf)]) -> (Vec<(String, PathBuf)>, bool) {
+    let mut links = dir_links.to_vec();
+    links.sort();
+    let truncated = links.len() > MAX_SUPPLEMENTAL_WATCHES;
+    links.truncate(MAX_SUPPLEMENTAL_WATCHES);
+    (links, truncated)
+}
+
+/// Map an event a supplemental watch reported under its canonical target
+/// (FSEvents reports real paths) back to the logical path the index uses; the
+/// longest matching target wins, and any other path is returned unchanged.
+fn logical_event_path(
+    path: &Path,
+    project_root: &Path,
+    supplemental: &[(String, PathBuf)],
+) -> PathBuf {
+    supplemental
+        .iter()
+        .filter_map(|(relative, canonical)| {
+            path.strip_prefix(canonical)
+                .ok()
+                .map(|rest| (canonical.components().count(), relative, rest))
+        })
+        .max_by_key(|(depth, _, _)| *depth)
+        .map_or_else(
+            || path.to_path_buf(),
+            |(_, relative, rest)| project_root.join(relative).join(rest),
+        )
+}
+
+/// What to unwatch and watch when the followed links change. Everything is
+/// re-registered: a retarget keeps a logical path but changes what it resolves
+/// to, and a watch keeps the inode it resolved when it was added.
+fn relink_plan(old: &BTreeSet<String>, new: &BTreeSet<String>) -> (Vec<String>, Vec<String>) {
+    (old.iter().cloned().collect(), new.iter().cloned().collect())
+}
+
+/// The removal hint an event really carries. inotify reports a deleted symlink
+/// as a file removal and a directory moved away as a rename, so a known
+/// directory that no longer is one is a removed directory whatever the hint.
+fn effective_removal(
+    hint: RemovalHint,
+    relative: &str,
+    known_dirs: &BTreeSet<String>,
+    is_dir_now: bool,
+) -> RemovalHint {
+    if hint == RemovalHint::None && !is_dir_now && known_dirs.contains(relative) {
+        RemovalHint::Directory
+    } else {
+        hint
+    }
+}
+
+fn known_directory_paths(root: &Path, policy: &WatchPolicy) -> BTreeSet<String> {
+    collect_watch_dirs(root, policy)
+        .into_iter()
+        .filter_map(|dir| policy.normalize_relative(dir))
+        .collect()
+}
+
+fn initial_watch_targets(
+    backend: WatchBackend,
+    project_root: &Path,
+    policy: &WatchPolicy,
+) -> Vec<(PathBuf, RecursiveMode)> {
+    match watch_registration(backend) {
+        WatchRegistration::SingleRootRecursive => {
+            vec![(project_root.to_path_buf(), RecursiveMode::Recursive)]
+        }
+        WatchRegistration::PerDirNonRecursive => collect_watch_dirs(project_root, policy)
+            .into_iter()
+            .map(|dir| (dir, RecursiveMode::NonRecursive))
+            .collect(),
+    }
+}
+
+fn register_new_dirs_with(
+    backend: WatchBackend,
+    policy: &WatchPolicy,
+    new_dir: &Path,
+    mut register: impl FnMut(&Path, RecursiveMode),
+) {
+    if watch_registration(backend) == WatchRegistration::SingleRootRecursive {
+        return;
+    }
+    for dir in collect_watch_dirs(new_dir, policy) {
+        register(&dir, RecursiveMode::NonRecursive);
+    }
+}
+
+/// Register a NonRecursive watch for the newly-created directory `dir` alone,
+/// an ignored one watched for a Shopify theme marker (W4-LIQ-01), on
+/// per-directory backends; a no-op on the recursive ones.
+fn register_marker_dir(watcher: &SharedWatcher, dir: &Path) {
+    if watch_registration(platform_watch_backend()) == WatchRegistration::SingleRootRecursive {
+        return;
+    }
+    let Ok(mut guard) = watcher.lock() else {
+        return;
+    };
+    if let Some(watcher) = guard.as_mut() {
+        let _ = watcher.watch(dir, RecursiveMode::NonRecursive);
+    }
+}
+
+/// Register a NonRecursive watch for a newly-created directory `new_dir` and all
+/// of its non-ignored descendants (a `mkdir -p a/b/c` surfaces one create event,
+/// so the subtree must be re-walked) on per-directory backends. Windows and macOS
+/// use one native recursive root watch, so this is intentionally a no-op there.
+fn register_new_dirs(watcher: &SharedWatcher, policy: &WatchPolicy, new_dir: &Path) {
+    let backend = platform_watch_backend();
+    if watch_registration(backend) == WatchRegistration::SingleRootRecursive {
+        return;
+    }
+    let Ok(mut guard) = watcher.lock() else {
+        return;
+    };
+    let Some(watcher) = guard.as_mut() else {
+        return;
+    };
+    register_new_dirs_with(backend, policy, new_dir, |dir, mode| {
+        let _ = watcher.watch(dir, mode);
+    });
+}
+
+fn reconcile_watch_dirs(
+    watcher: &SharedWatcher,
+    project_root: &Path,
+    policy: &WatchPolicy,
+    known_dirs: &mut BTreeSet<String>,
+    degraded: &Arc<DegradedState>,
+    on_degraded: &Option<NoticeCallback>,
+    on_sync_error: &Option<NoticeCallback>,
+) -> bool {
+    let desired = known_directory_paths(project_root, policy);
+    if watch_registration(platform_watch_backend()) == WatchRegistration::SingleRootRecursive {
+        *known_dirs = desired;
+        return true;
+    }
+
+    let Ok(mut guard) = watcher.lock() else {
+        if let Some(callback) = on_sync_error {
+            callback("watch scope reload could not lock the watcher".to_string());
+        }
+        return true;
+    };
+    let Some(watcher) = guard.as_mut() else {
+        *known_dirs = desired;
+        return true;
+    };
+
+    for relative in known_dirs.difference(&desired) {
+        // A removed directory often no longer exists by the time this runs;
+        // unwatch is best-effort in that case because the backend has already
+        // dropped the path. The desired set remains authoritative.
+        let _ = watcher.unwatch(&project_root.join(relative));
+    }
+    for relative in desired.difference(known_dirs) {
+        let path = project_root.join(relative);
+        if let Err(err) = watcher.watch(&path, RecursiveMode::NonRecursive) {
+            match handle_watch_error(&err, degraded, on_degraded, on_sync_error) {
+                WatchErrorClass::Degrade => return false,
+                WatchErrorClass::Warn | WatchErrorClass::Other => {}
+            }
+        }
+    }
+    *known_dirs = desired;
+    true
+}
+
+/// Apply a link topology change to the OS watcher: unwatch every previously
+/// link-reached watch and watch the new set (see [`relink_plan`]). Returns the
+/// new supplemental watches and whether their cap truncated them, or `None`
+/// when a watch failure degraded the watcher.
+fn relink(
+    watcher: &SharedWatcher,
+    project_root: &Path,
+    (old, old_supplemental): (&LinkState, &[(String, PathBuf)]),
+    new: &LinkState,
+    degraded: &Arc<DegradedState>,
+    on_degraded: &Option<NoticeCallback>,
+    on_sync_error: &Option<NoticeCallback>,
+) -> Option<(Vec<(String, PathBuf)>, bool)> {
+    let registration = watch_registration(platform_watch_backend());
+    let (new_supplemental, truncated) = match registration {
+        WatchRegistration::SingleRootRecursive => supplemental_watches(&new.dir_links),
+        WatchRegistration::PerDirNonRecursive => (Vec::new(), false),
+    };
+    let (old_set, new_set, mode) = match registration {
+        WatchRegistration::PerDirNonRecursive => (
+            old.watched_dirs.clone(),
+            new.watched_dirs.clone(),
+            RecursiveMode::NonRecursive,
+        ),
+        WatchRegistration::SingleRootRecursive => (
+            old_supplemental
+                .iter()
+                .map(|(dir, _)| dir.clone())
+                .collect(),
+            new_supplemental
+                .iter()
+                .map(|(dir, _)| dir.clone())
+                .collect(),
+            RecursiveMode::Recursive,
+        ),
+    };
+    let Ok(mut guard) = watcher.lock() else {
+        return Some((new_supplemental, truncated));
+    };
+    let Some(watcher) = guard.as_mut() else {
+        return Some((new_supplemental, truncated));
+    };
+    let (unwatch, watch) = relink_plan(&old_set, &new_set);
+    for dir in unwatch {
+        // Best effort: a removed link's watch is often already gone.
+        let _ = watcher.unwatch(&project_root.join(dir));
+    }
+    for dir in watch {
+        if let Err(err) = watcher.watch(&project_root.join(dir), mode) {
+            match handle_watch_error(&err, degraded, on_degraded, on_sync_error) {
+                WatchErrorClass::Degrade => return None,
+                WatchErrorClass::Warn | WatchErrorClass::Other => {}
+            }
+        }
+    }
+    Some((new_supplemental, truncated))
+}
+
+/// Double `prev` for the next backoff step, saturating at [`MAX_BACKOFF`].
+///
+/// A zero/sub-ms `prev` seeds the schedule at 1ms so the doubling progresses; the
+/// result is guaranteed never to exceed 30s.
+pub fn next_backoff(prev: Duration) -> Duration {
+    let seed = if prev.is_zero() {
+        Duration::from_millis(1)
+    } else {
+        prev
+    };
+    seed.saturating_mul(2).min(MAX_BACKOFF)
+}
+
+/// Shared degraded flag + reason, readable by [`ProjectWatcher`] accessors while
+/// the event loop / setup path mutate it.
+#[derive(Default)]
+struct DegradedState {
+    degraded: AtomicBool,
+    /// Set while lock contention paused auto-sync: the watcher still collects
+    /// changes and retries a full reconcile, which clears the whole state.
+    recovering: AtomicBool,
+    reason: Mutex<Option<String>>,
+}
+
+impl DegradedState {
+    /// Auto-sync stopped for good (until a restart).
+    fn mark(&self, reason: String) {
+        if let Ok(mut guard) = self.reason.lock() {
+            *guard = Some(reason);
+        }
+        self.recovering.store(false, Ordering::SeqCst);
+        self.degraded.store(true, Ordering::SeqCst);
+    }
+
+    /// Auto-sync paused by lock contention, recovering on its own.
+    fn mark_recovering(&self, reason: String) {
+        if let Ok(mut guard) = self.reason.lock() {
+            *guard = Some(reason);
+        }
+        self.recovering.store(true, Ordering::SeqCst);
+        self.degraded.store(true, Ordering::SeqCst);
+    }
+
+    /// A committed full reconcile ends a recovery; a stopped watcher stays stopped.
+    fn recover(&self) {
+        if self.recovering.swap(false, Ordering::SeqCst) {
+            if let Ok(mut guard) = self.reason.lock() {
+                *guard = None;
+            }
+            self.degraded.store(false, Ordering::SeqCst);
+        }
+    }
+
+    fn is_degraded(&self) -> bool {
+        self.degraded.load(Ordering::SeqCst)
+    }
+
+    fn is_recovering(&self) -> bool {
+        self.recovering.load(Ordering::SeqCst)
+    }
+
+    fn reason(&self) -> Option<String> {
+        self.reason.lock().ok().and_then(|guard| guard.clone())
+    }
+
+    fn health(&self) -> WatchHealth {
+        let reason = self.reason().unwrap_or_default();
+        if !self.is_degraded() {
+            WatchHealth::Healthy
+        } else if self.is_recovering() {
+            WatchHealth::Recovering { reason }
+        } else {
+            WatchHealth::Disabled { reason }
+        }
+    }
+}
+
+/// Auto-sync health of a project's live watcher in this process, for the hosts
+/// that answer from its index (upstream #876, #1959).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WatchHealth {
+    /// Watching, and every change is synced or queued for a retry.
+    Healthy,
+    /// Another writer held the index past the contention budget. Changes are
+    /// still collected and a full reconcile is retried, but until one commits
+    /// the index may be stale.
+    Recovering { reason: String },
+    /// Watching stopped (watch resources exhausted, or sync failing
+    /// persistently): the index is frozen until `codegraph sync` and a restart.
+    Disabled { reason: String },
+}
+
+type HealthRegistry = Mutex<HashMap<PathBuf, std::sync::Weak<DegradedState>>>;
+
+fn health_registry() -> &'static HealthRegistry {
+    static REGISTRY: OnceLock<HealthRegistry> = OnceLock::new();
+    REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The auto-sync health of the live watcher this process runs for
+/// `project_root`, or `None` when it runs none.
+pub fn watch_health(project_root: &Path) -> Option<WatchHealth> {
+    let key = project_root
+        .canonicalize()
+        .unwrap_or_else(|_| project_root.to_path_buf());
+    let registry = health_registry().lock().ok()?;
+    registry
+        .get(&key)
+        .and_then(std::sync::Weak::upgrade)
+        .map(|state| state.health())
+}
+
+/// Test seam: publish `health` for `project_root` as a watcher there would,
+/// for as long as the returned guard lives.
+#[cfg(feature = "test-hooks")]
+pub fn register_watch_health_for_tests(
+    project_root: &Path,
+    health: WatchHealth,
+) -> WatchHealthGuard {
+    let key = project_root
+        .canonicalize()
+        .unwrap_or_else(|_| project_root.to_path_buf());
+    let state = Arc::new(DegradedState::default());
+    match health {
+        WatchHealth::Healthy => {}
+        WatchHealth::Recovering { reason } => state.mark_recovering(reason),
+        WatchHealth::Disabled { reason } => state.mark(reason),
+    }
+    register_health(&key, &state);
+    WatchHealthGuard { key, state }
+}
+
+/// Keeps a [`register_watch_health_for_tests`] registration alive.
+#[cfg(feature = "test-hooks")]
+pub struct WatchHealthGuard {
+    key: PathBuf,
+    state: Arc<DegradedState>,
+}
+
+#[cfg(feature = "test-hooks")]
+impl Drop for WatchHealthGuard {
+    fn drop(&mut self) {
+        unregister_health(&self.key, &self.state);
+    }
+}
+
+fn register_health(project_root: &Path, state: &Arc<DegradedState>) {
+    if let Ok(mut registry) = health_registry().lock() {
+        registry.insert(project_root.to_path_buf(), Arc::downgrade(state));
+    }
+}
+
+fn unregister_health(project_root: &Path, state: &Arc<DegradedState>) {
+    if let Ok(mut registry) = health_registry().lock()
+        && registry
+            .get(project_root)
+            .is_some_and(|registered| std::ptr::eq(registered.as_ptr(), Arc::as_ptr(state)))
+    {
+        registry.remove(project_root);
+    }
+}
+
+#[derive(Clone)]
+pub struct WatchOptions {
+    pub debounce: Duration,
+    pub no_watch: bool,
+    pub db_path: Option<PathBuf>,
+    pub inert_for_tests: bool,
+    pub on_sync_complete: Option<SyncCallback>,
+    /// Called ONCE when the watcher degrades permanently (fd/file-table
+    /// exhaustion). The argument is a human-readable reason for STDERR.
+    pub on_degraded: Option<NoticeCallback>,
+    /// Called for a non-degrading watch/sync error (e.g. inotify watch-count
+    /// exhaustion). May fire more than once; the watcher keeps running.
+    pub on_sync_error: Option<NoticeCallback>,
+    /// The addressed project's `config.toml` indexing scope. Threaded into the
+    /// [`WatchPolicy`] and default sync functions so watcher scope matches scan.
+    pub ignore_dirs: Vec<String>,
+    pub ignore_paths: Vec<String>,
+    pub include: Vec<String>,
+    pub exclude: Vec<String>,
+    /// The addressed project's custom extension→language overrides (its
+    /// current-root `codegraph.json`), so the watcher HANDLES a file the project
+    /// declared as source. Empty = built-in detection only.
+    pub extensions: Arc<ExtensionOverrides>,
+    sync_fn: Option<SyncFn>,
+    /// Override for the whole-project sync a removed directory escalates to.
+    /// Defaults to [`crate::sync::sync_project_once`]; tests inject a counter.
+    full_sync_fn: Option<FullSyncFn>,
+    /// Cooperative cancellation shared with the default sync closures, so a
+    /// shutdown can refuse queued lease loops and interrupt a running one
+    /// (frozen plan lines 598-601).
+    cancel: SyncCancellation,
+    /// Cumulative backoff a sync spends waiting out another writer before
+    /// auto-sync pauses as RECOVERING. Defaults to [`MAX_BACKOFF`].
+    pub lock_contention_budget: Duration,
+    /// How often a RECOVERING watcher retries its full reconcile. Defaults to
+    /// [`LOCK_RECOVERY_INTERVAL`].
+    pub lock_recovery_interval: Duration,
+    /// How often an idle watcher checks the index for changes its events never
+    /// reported (the drift sentinel). `None` turns it off. Defaults to
+    /// [`CODEGRAPH_WATCH_SENTINEL_MS`] on Windows, whose backend can lose events
+    /// without saying so, and `None` elsewhere.
+    pub drift_sentinel: Option<Duration>,
+    /// Override for the sentinel's check. Defaults to the delta `codegraph
+    /// status` reports; tests inject a script.
+    drift_check_fn: Option<DriftCheckFn>,
+}
+
+/// How often a watcher paused by lock contention retries its full reconcile,
+/// so a long-lived writer is not polled in a loop (upstream #1959's re-arm
+/// cooldown).
+pub const LOCK_RECOVERY_INTERVAL: Duration = Duration::from_secs(30);
+
+/// Above this many pending paths a burst syncs the whole project instead of
+/// path by path (upstream #1397's `SCOPED_SYNC_MAX_PENDING`). A branch switch or
+/// mass rename is cheaper to diff once, and the full scan also repairs anything
+/// the burst's events failed to report.
+const SCOPED_SYNC_MAX_PENDING: usize = 500;
+
+/// Env var name: milliseconds between drift-sentinel checks of an idle watcher
+/// on Windows (default 60000); `0` turns the sentinel off. Other platforms run
+/// no sentinel, because their backends report lost events.
+pub const CODEGRAPH_WATCH_SENTINEL_MS: &str = "CODEGRAPH_WATCH_SENTINEL_MS";
+const DEFAULT_SENTINEL_MS: u64 = 60_000;
+const MIN_SENTINEL_MS: u64 = 1_000;
+const MAX_SENTINEL_MS: u64 = 3_600_000;
+
+/// How long one sentinel check waits for a shared index lease before skipping
+/// the round: a writer holding the index is already syncing it.
+const DRIFT_READ_BUDGET: Duration = Duration::from_millis(250);
+
+fn drift_sentinel_from_env() -> Option<Duration> {
+    if cfg!(windows) {
+        parse_sentinel_ms(std::env::var(CODEGRAPH_WATCH_SENTINEL_MS).ok().as_deref())
+    } else {
+        None
+    }
+}
+
+/// Unset, empty or malformed gives the default; `0` disables; anything else is
+/// clamped to [`MIN_SENTINEL_MS`, `MAX_SENTINEL_MS`].
+fn parse_sentinel_ms(raw: Option<&str>) -> Option<Duration> {
+    let millis = raw
+        .map(str::trim)
+        .filter(|raw| !raw.is_empty())
+        .and_then(|raw| raw.parse::<u64>().ok())
+        .unwrap_or(DEFAULT_SENTINEL_MS);
+    (millis > 0).then(|| Duration::from_millis(millis.clamp(MIN_SENTINEL_MS, MAX_SENTINEL_MS)))
+}
+
+impl Default for WatchOptions {
+    fn default() -> Self {
+        let indexing = codegraph_core::config::IndexingConfig::default();
+        Self {
+            // Upstream default debounce is 2000ms (`watch-policy.ts` notes and
+            // `watcher.ts:86-90,220-223`); env override is clamped [100ms, 60s].
+            debounce: debounce_from_env(),
+            no_watch: false,
+            db_path: None,
+            inert_for_tests: false,
+            on_sync_complete: None,
+            on_degraded: None,
+            on_sync_error: None,
+            ignore_dirs: indexing.ignore_dirs,
+            ignore_paths: indexing.ignore_paths,
+            include: indexing.include,
+            exclude: indexing.exclude,
+            extensions: ExtensionOverrides::empty(),
+            sync_fn: None,
+            full_sync_fn: None,
+            cancel: SyncCancellation::new(),
+            lock_contention_budget: MAX_BACKOFF,
+            lock_recovery_interval: LOCK_RECOVERY_INTERVAL,
+            drift_sentinel: drift_sentinel_from_env(),
+            drift_check_fn: None,
+        }
+    }
+}
+
+impl WatchOptions {
+    /// Build watch options from ONE project's immutable [`Config`] and its own
+    /// extension overrides.
+    ///
+    /// Indexing scope and the debounce window come from that project, and
+    /// `watch.enabled = false` disables watching for it. An explicit
+    /// `CODEGRAPH_WATCH_DEBOUNCE_MS` still wins over config.
+    /// Share `cancel` with this watcher's default sync closures so a shutdown
+    /// can cancel queued and running lease loops.
+    #[must_use]
+    pub fn with_cancellation(mut self, cancel: SyncCancellation) -> Self {
+        self.cancel = cancel;
+        self
+    }
+
+    /// A watcher that OBSERVES and never syncs.
+    ///
+    /// `on_paths` receives each settled batch of root-relative logical paths —
+    /// exactly the set a syncing watcher would hand its incremental sync — and
+    /// `on_scan` is called when the change cannot be described path by path (a
+    /// removed or renamed directory, a link topology or control-file change):
+    /// the case a syncing watcher escalates to a full sync. Both replace the
+    /// two sync closures and report an empty [`SyncOutcome`], so the default
+    /// closures, which open the index for writing, are never constructed.
+    /// Registration, scope, symlink mapping, debounce and the degrade latch are
+    /// the watcher's own. Used by the browser viewer's live channel.
+    #[must_use]
+    pub fn observe_only(
+        mut self,
+        on_paths: impl Fn(Vec<String>) + Send + Sync + 'static,
+        on_scan: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
+        self.sync_fn = Some(Arc::new(move |paths| {
+            on_paths(paths);
+            Ok(SyncOutcome::default())
+        }));
+        self.full_sync_fn = Some(Arc::new(move || {
+            on_scan();
+            Ok(SyncOutcome::default())
+        }));
+        // Index drift is the syncing watcher's to repair, not an observer's.
+        self.drift_sentinel = None;
+        self
+    }
+
+    #[must_use]
+    pub fn for_project(config: &Config, extensions: Arc<ExtensionOverrides>) -> Self {
+        Self {
+            debounce: debounce_from_env_or(config.watch.debounce_ms),
+            no_watch: !config.watch.enabled,
+            ignore_dirs: config.indexing.ignore_dirs.clone(),
+            ignore_paths: config.indexing.ignore_paths.clone(),
+            include: config.indexing.include.clone(),
+            exclude: config.indexing.exclude.clone(),
+            extensions,
+            ..Self::default()
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingFile {
+    pub path: String,
+    pub first_seen_ms: u128,
+    pub last_seen_ms: u128,
+}
+
+pub struct ProjectWatcher {
+    tx: Sender<LoopMessage>,
+    thread: Option<JoinHandle<()>>,
+    watcher: SharedWatcher,
+    degraded: Arc<DegradedState>,
+    /// The canonical project root its health is registered under.
+    health_key: PathBuf,
+    cancel: SyncCancellation,
+    /// Set by the event-loop thread as its LAST action. Lets a caller observe
+    /// completion without joining, so a bounded shutdown never blocks on a
+    /// still-running sync (see [`Self::begin_shutdown`]).
+    finished: Arc<AtomicBool>,
+}
+
+pub fn start_serve_watcher(
+    project_root: impl AsRef<Path>,
+    options: WatchOptions,
+) -> Result<Option<ProjectWatcher>> {
+    ProjectWatcher::start(project_root, options)
+}
+
+/// Build [`WatchOptions`] from the ADDRESSED project's own immutable config.
+///
+/// Loads `<current_root>/config.toml` and `<current_root>/codegraph.json` through
+/// the resolved [`IndexPaths`], so a caller that serves several projects in one
+/// process (a shared daemon, a global HTTP server) gives each watcher that
+/// project's include/exclude, debounce, enable flag, and extension overrides —
+/// never another project's and never a process-global value.
+pub fn watch_options_for_project(project_root: impl AsRef<Path>) -> Result<WatchOptions> {
+    let paths = IndexPaths::resolve(
+        project_root.as_ref(),
+        std::env::var("CODEGRAPH_DIR").ok().as_deref(),
+    )?;
+    let config = Config::load_for_paths(None, &paths)?;
+    let extensions = ExtensionOverrides::load_for_paths(&paths);
+    Ok(WatchOptions::for_project(&config, extensions))
+}
+
+impl ProjectWatcher {
+    pub fn start(project_root: impl AsRef<Path>, options: WatchOptions) -> Result<Option<Self>> {
+        let requested_root = project_root.as_ref().to_path_buf();
+        if watch_disabled_reason(&requested_root, options.no_watch).is_some() {
+            return Ok(None);
+        }
+        let index_paths = Arc::new(IndexPaths::resolve(
+            &requested_root,
+            std::env::var("CODEGRAPH_DIR").ok().as_deref(),
+        )?);
+        // Keep every watcher path in the same physical namespace as IndexPaths.
+        // This matters on Windows, where canonical paths carry a `\\?\` prefix:
+        // mixing that spelling with the requested root makes absolute control
+        // events fail `WatchPolicy::normalize_relative` before classification.
+        let project_root = index_paths.project().to_path_buf();
+        let control_files = ControlFiles::new(&project_root, &index_paths);
+        // The control inputs the index records (W5-06): their events reach the
+        // sync though they are no source files. An index that cannot be read
+        // yet records none; the first sync refreshes the list.
+        let control_paths = codegraph_store::Store::open_for_read(
+            &index_paths,
+            Instant::now() + Duration::from_secs(2),
+            || false,
+        )
+        .ok()
+        .and_then(|store| crate::control_inputs::recorded_paths(&store).ok())
+        .unwrap_or_default();
+        let runtime_scope = RuntimeWatchScope::from_options(&project_root, &options);
+        let policy = runtime_scope.policy.clone();
+        let db_path = match options.db_path.clone() {
+            Some(db) => db,
+            None => index_paths.current_db(),
+        };
+        let cancel = options.cancel.clone();
+        let sync_fn = options.sync_fn.clone().unwrap_or_else(|| {
+            let project_root = project_root.clone();
+            let db_path = db_path.clone();
+            let cancel = cancel.clone();
+            Arc::new(move |paths| {
+                sync_changed_paths_cancellable(&project_root, &db_path, paths, &cancel)
+            })
+        });
+        // A removed directory cannot be expressed as a path list (its tracked
+        // descendants are only discoverable by diffing the whole index against
+        // disk), so it escalates to the SAME full sync `codegraph sync` runs.
+        let full_sync_fn = options.full_sync_fn.clone().unwrap_or_else(|| {
+            let project_root = project_root.clone();
+            let cancel = cancel.clone();
+            Arc::new(move || sync_project_once_cancellable(&project_root, &cancel))
+        });
+        let drift_sentinel = options.drift_sentinel;
+        let drift_check_fn = options.drift_check_fn.clone().unwrap_or_else(|| {
+            let project_root = project_root.clone();
+            let index_paths = Arc::clone(&index_paths);
+            let cancel = cancel.clone();
+            Arc::new(move || index_drift(&project_root, &index_paths, &cancel))
+        });
+        let (tx, rx) = mpsc::channel();
+        let degraded = Arc::new(DegradedState::default());
+        let health_key = project_root.clone();
+        let lock_contention_budget = options.lock_contention_budget;
+        let lock_recovery_interval = options.lock_recovery_interval;
+        // Capture directory identity before registering the backend. Windows emits
+        // `RemoveKind::Any` after deletion, so this pre-event snapshot is the only
+        // deterministic way to distinguish a known directory from an extensionless
+        // file without inspecting a path that no longer exists.
+        let (real_dirs, saw_link) = collect_watch_tree(&project_root, &policy);
+        // The links the index follows, as the scan chose them (#770). A tree
+        // without a single symlink never pays for that second walk.
+        let link_state = if saw_link {
+            LinkState::load(&project_root, &index_paths, &policy)
+        } else {
+            LinkState::default()
+        };
+        let mut known_dirs = real_dirs
+            .iter()
+            .filter_map(|dir| policy.normalize_relative(dir))
+            .collect::<BTreeSet<_>>();
+        known_dirs.extend(link_state.watched_dirs.iter().cloned());
+        let (supplemental, supplemental_truncated) = if watch_registration(platform_watch_backend())
+            == WatchRegistration::SingleRootRecursive
+        {
+            supplemental_watches(&link_state.dir_links)
+        } else {
+            (Vec::new(), false)
+        };
+        let mut supplemental_cap_warned = false;
+        if let Some(warning) =
+            supplemental_cap_warning(supplemental_truncated, &mut supplemental_cap_warned)
+            && let Some(callback) = &options.on_sync_error
+        {
+            callback(warning);
+        }
+
+        // Build the OS watcher and register the pruned watch set BEFORE spawning
+        // the loop, so its create-event handler can share the same watcher to add
+        // watches for newly-created directories (Linux NonRecursive — see below).
+        let watcher: SharedWatcher = if options.inert_for_tests {
+            Arc::new(Mutex::new(None))
+        } else {
+            let callback_tx = tx.clone();
+            let mut watcher = notify::recommended_watcher(move |event: notify::Result<Event>| {
+                forward_notify(&callback_tx, event);
+            })?;
+            // Windows ReadDirectoryChangesW and macOS FSEvents cover descendants
+            // with one recursive root watch. Registering every directory separately
+            // is both redundant and expensive on Windows (one 16 KiB buffer plus OS
+            // handles per registration in notify v6). Other targets retain the
+            // pruned per-directory NonRecursive strategy that prevents Linux
+            // inotify exhaustion.
+            let backend = platform_watch_backend();
+            let mut targets = initial_watch_targets(backend, &project_root, &policy);
+            // Directories reached through a followed link: one NonRecursive
+            // watch per logical directory, or one Recursive supplemental watch
+            // per directory link where the root watch is recursive.
+            match watch_registration(backend) {
+                WatchRegistration::PerDirNonRecursive => targets.extend(
+                    link_state
+                        .watched_dirs
+                        .iter()
+                        .map(|dir| (project_root.join(dir), RecursiveMode::NonRecursive)),
+                ),
+                WatchRegistration::SingleRootRecursive => targets.extend(
+                    supplemental
+                        .iter()
+                        .map(|(dir, _)| (project_root.join(dir), RecursiveMode::Recursive)),
+                ),
+            }
+            // The index root is structurally ignored source, but its two
+            // project-control files must still be observed. Per-directory
+            // backends therefore add one explicit non-recursive control watch.
+            if watch_registration(backend) == WatchRegistration::PerDirNonRecursive
+                && index_paths.current_root().is_dir()
+                && !targets
+                    .iter()
+                    .any(|(dir, _)| dir == index_paths.current_root())
+            {
+                targets.push((
+                    index_paths.current_root().to_path_buf(),
+                    RecursiveMode::NonRecursive,
+                ));
+            }
+            // `.git/` is never watched as source either, yet the repository's
+            // `.git/info/exclude` decides scan membership like the root
+            // `.gitignore` (upstream #1728), so its directory gets the same
+            // explicit control watch. A recursive root watch already reports it.
+            if watch_registration(backend) == WatchRegistration::PerDirNonRecursive
+                && let Some(info) = codegraph_extract::engine::repository_exclude_dir(&project_root)
+            {
+                targets.push((info, RecursiveMode::NonRecursive));
+            }
+            let mut watch_err: Option<notify::Error> = None;
+            for (dir, mode) in &targets {
+                if let Err(err) = watcher.watch(dir, *mode) {
+                    let is_root = dir == &project_root;
+                    match classify_notify_error(&err) {
+                        // fd/file-table exhaustion can never recover: degrade once.
+                        // A failure on the root is fatal to coverage; on a subdir we
+                        // still degrade (the watch is incomplete and won't recover).
+                        WatchErrorClass::Degrade => {
+                            let reason = format!("watch {} failed: {err}", dir.display());
+                            if !degraded.is_degraded() {
+                                degraded.mark(reason.clone());
+                                if let Some(cb) = &options.on_degraded {
+                                    cb(reason);
+                                }
+                            }
+                        }
+                        // inotify watch-count exhaustion: a soft, user-raisable limit.
+                        // Warn and keep the watches we did manage to register.
+                        WatchErrorClass::Warn => {
+                            if let Some(cb) = &options.on_sync_error {
+                                cb(format!("watch {} warning: {err}", dir.display()));
+                            }
+                        }
+                        // A non-recoverable error on the ROOT means we have no watch at
+                        // all: surface it. On a subdir, remember the first one but keep
+                        // going so a single bad dir doesn't sink the whole watcher.
+                        WatchErrorClass::Other => {
+                            if is_root {
+                                return Err(anyhow::Error::new(err)
+                                    .context(format!("watch {}", dir.display())));
+                            }
+                            watch_err.get_or_insert(err);
+                        }
+                    }
+                }
+            }
+            if let (Some(err), Some(cb)) = (&watch_err, &options.on_sync_error) {
+                cb(format!("watch (partial) warning: {err}"));
+            }
+            Arc::new(Mutex::new(Some(watcher)))
+        };
+
+        let on_sync_complete = options.on_sync_complete.clone();
+        let on_degraded = options.on_degraded.clone();
+        let on_sync_error = options.on_sync_error.clone();
+        let loop_degraded = Arc::clone(&degraded);
+        let loop_watcher = Arc::clone(&watcher);
+        let finished = Arc::new(AtomicBool::new(false));
+        let loop_finished = Arc::clone(&finished);
+        let thread = thread::spawn(move || {
+            event_loop(EventLoopCtx {
+                rx,
+                project_root,
+                index_paths,
+                control_files,
+                runtime_scope,
+                sync_fn,
+                full_sync_fn,
+                on_sync_complete,
+                on_degraded,
+                on_sync_error,
+                degraded: loop_degraded,
+                watcher: loop_watcher,
+                known_dirs,
+                link_state,
+                supplemental,
+                supplemental_cap_warned,
+                lock_contention_budget,
+                lock_recovery_interval,
+                drift_sentinel,
+                drift_check_fn,
+                control_paths,
+            });
+            loop_finished.store(true, Ordering::SeqCst);
+        });
+
+        register_health(&health_key, &degraded);
+        Ok(Some(Self {
+            tx,
+            thread: Some(thread),
+            watcher,
+            degraded,
+            health_key,
+            cancel,
+            finished,
+        }))
+    }
+
+    /// Begin shutdown WITHOUT joining: stop delivering new OS events, refuse
+    /// queued lease loops, interrupt a running one, and ask the event loop to
+    /// exit. Idempotent and never blocks.
+    ///
+    /// The join is deliberately separated from this signal. A running sync can
+    /// hold the event-loop thread for the whole extraction pass, so joining here
+    /// (as `stop`/`Drop` do) would block past any caller-side deadline and make a
+    /// bounded drain unbounded. Callers poll [`Self::is_finished`] against their
+    /// own budget and then either [`Self::stop`] (an instant join) or
+    /// [`Self::detach`].
+    pub fn begin_shutdown(&self) {
+        self.cancel.cancel();
+        if let Ok(mut guard) = self.watcher.lock() {
+            let _ = guard.take();
+        }
+        let _ = self.tx.send(LoopMessage::Stop);
+    }
+
+    /// Whether the event-loop thread has run to completion.
+    #[must_use]
+    pub fn is_finished(&self) -> bool {
+        self.finished.load(Ordering::SeqCst)
+    }
+
+    /// Give up ownership of the event-loop thread without joining it.
+    ///
+    /// Used only after a bounded shutdown deadline elapsed: the loop is already
+    /// cancelled and will exit on its own, and the caller has already reported an
+    /// INCOMPLETE drain, so nothing destructive proceeds behind it. Dropping the
+    /// `JoinHandle` detaches the thread, and the subsequent `Drop` finds no handle
+    /// to join.
+    pub fn detach(mut self) {
+        let _ = self.thread.take();
+    }
+
+    /// The watcher's cooperative cancellation handle. A shutdown cancels it so
+    /// queued lease loops refuse immediately and a running one returns a typed
+    /// error, then waits for [`SyncCancellation::active_syncs`] to reach zero
+    /// before considering the watcher drained.
+    #[must_use]
+    pub fn cancellation(&self) -> SyncCancellation {
+        self.cancel.clone()
+    }
+
+    pub fn is_degraded(&self) -> bool {
+        self.degraded.is_degraded()
+    }
+
+    pub fn degraded_reason(&self) -> Option<String> {
+        self.degraded.reason()
+    }
+
+    /// Auto-sync health; [`WatchHealth::Recovering`] while lock contention
+    /// paused it and a full reconcile has not committed yet.
+    pub fn health(&self) -> WatchHealth {
+        self.degraded.health()
+    }
+
+    pub fn ingest_event_for_tests(&self, relative: impl Into<PathBuf>) {
+        let _ = self.tx.send(LoopMessage::Event(WatchEventBatch::paths(vec![
+            relative.into(),
+        ])));
+    }
+
+    /// Feed one notify callback result exactly as the OS watcher would, so a
+    /// test can produce the `Rescan` and path-less shapes no runner emits on
+    /// demand.
+    pub fn ingest_notify_event_for_tests(&self, event: notify::Result<Event>) {
+        forward_notify(&self.tx, event);
+    }
+
+    /// Feed a REMOVED-DIRECTORY event, the notify `Remove(RemoveKind::Folder)`
+    /// shape, without needing a real OS watcher.
+    pub fn ingest_removed_dir_for_tests(&self, relative: impl Into<PathBuf>) {
+        let _ = self.tx.send(LoopMessage::Event(WatchEventBatch::from_event(
+            &EventKind::Remove(RemoveKind::Folder),
+            vec![relative.into()],
+        )));
+    }
+
+    /// Feed the ambiguous removal shape emitted by Windows
+    /// `ReadDirectoryChangesW`, without requiring a native Windows runner.
+    pub fn ingest_ambiguous_remove_for_tests(&self, relative: impl Into<PathBuf>) {
+        let _ = self.tx.send(LoopMessage::Event(WatchEventBatch::from_event(
+            &EventKind::Remove(RemoveKind::Any),
+            vec![relative.into()],
+        )));
+    }
+
+    #[cfg(test)]
+    fn flush_for_tests(&self) {
+        let (tx, rx) = mpsc::channel();
+        let _ = self.tx.send(LoopMessage::Flush(tx));
+        rx.recv_timeout(Duration::from_secs(1))
+            .expect("event loop accepted deterministic flush");
+    }
+
+    pub fn pending_files(&self) -> Vec<PendingFile> {
+        let (tx, rx) = mpsc::channel();
+        let _ = self.tx.send(LoopMessage::Snapshot(tx));
+        rx.recv_timeout(Duration::from_secs(1)).unwrap_or_default()
+    }
+
+    pub fn stop(mut self) {
+        self.stop_inner();
+    }
+
+    fn stop_inner(&mut self) {
+        // Signal first (never join without cancelling: the event-loop thread may be
+        // inside a bounded lease acquisition), then join.
+        self.begin_shutdown();
+        unregister_health(&self.health_key, &self.degraded);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for ProjectWatcher {
+    fn drop(&mut self) {
+        self.stop_inner();
+    }
+}
+
+enum LoopMessage {
+    Event(WatchEventBatch),
+    WatchError(notify::Error),
+    Snapshot(Sender<Vec<PendingFile>>),
+    #[cfg(test)]
+    Flush(Sender<()>),
+    Stop,
+}
+
+/// One notify event, reduced to exactly what the debounce loop needs: the paths,
+/// plus the backend's removal classification.
+///
+/// The distinction has to travel with the event because it cannot be recovered
+/// later: a removed directory is already gone from disk, so `path.is_dir()` is
+/// false and its extensionless name is indistinguishable from a deleted
+/// extensionless file. Carrying the notify `EventKind` forward keeps the
+/// escalation deterministic instead of guessing from a missing path.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct WatchEventBatch {
+    paths: Vec<PathBuf>,
+    removal: RemovalHint,
+    /// The backend may have dropped events: it flagged the event `Rescan`
+    /// (inotify queue overflow, an FSEvents drop) or reported a change without
+    /// naming any path. Only a full sync can find what was lost.
+    rescan: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum RemovalHint {
+    #[default]
+    None,
+    Directory,
+    Ambiguous,
+}
+
+impl WatchEventBatch {
+    fn paths(paths: Vec<PathBuf>) -> Self {
+        Self {
+            paths,
+            removal: RemovalHint::None,
+            rescan: false,
+        }
+    }
+
+    fn from_event(kind: &EventKind, paths: Vec<PathBuf>) -> Self {
+        let removal = match kind {
+            EventKind::Remove(RemoveKind::Folder) => RemovalHint::Directory,
+            EventKind::Remove(RemoveKind::Any) => RemovalHint::Ambiguous,
+            _ => RemovalHint::None,
+        };
+        Self {
+            paths,
+            removal,
+            rescan: false,
+        }
+    }
+
+    /// The batch for one notify event that [`changes_content`] let through.
+    fn from_notify(event: Event) -> Self {
+        let rescan = event.need_rescan() || event.paths.is_empty();
+        Self {
+            rescan,
+            ..Self::from_event(&event.kind, event.paths)
+        }
+    }
+}
+
+/// Hand one notify callback result to the event loop: content changes as a
+/// batch, errors as errors, and opens/reads not at all.
+fn forward_notify(tx: &Sender<LoopMessage>, event: notify::Result<Event>) {
+    match event {
+        Ok(event) if !changes_content(&event.kind) => {}
+        Ok(event) => {
+            let _ = tx.send(LoopMessage::Event(WatchEventBatch::from_notify(event)));
+        }
+        Err(err) => {
+            let _ = tx.send(LoopMessage::WatchError(err));
+        }
+    }
+}
+
+/// Whether an event can mean a file or directory changed. notify 8's inotify
+/// backend also reports every open (`IN_OPEN`) as an access event, which notify
+/// 6 never did. An open changes nothing, and the loop's own directory scans and
+/// the sync's own reads would feed it back as pending changes forever. Only a
+/// close after writing is an access worth a sync.
+fn changes_content(kind: &EventKind) -> bool {
+    match kind {
+        EventKind::Access(access) => *access == AccessKind::Close(AccessMode::Write),
+        _ => true,
+    }
+}
+
+fn classify_removed_directory(
+    hint: RemovalHint,
+    relative: &str,
+    known_dirs: &mut BTreeSet<String>,
+) -> bool {
+    let removed_dir = match hint {
+        RemovalHint::Directory => true,
+        RemovalHint::Ambiguous => known_dirs.contains(relative),
+        RemovalHint::None => false,
+    };
+    if removed_dir {
+        let descendant_prefix = format!("{relative}/");
+        known_dirs.retain(|known| known != relative && !known.starts_with(&descendant_prefix));
+    }
+    removed_dir
+}
+
+#[derive(Debug, Clone)]
+struct PendingInfo {
+    first_seen_ms: u128,
+    last_seen_ms: u128,
+}
+
+struct EventLoopCtx {
+    rx: mpsc::Receiver<LoopMessage>,
+    project_root: PathBuf,
+    index_paths: Arc<IndexPaths>,
+    control_files: ControlFiles,
+    runtime_scope: RuntimeWatchScope,
+    sync_fn: SyncFn,
+    full_sync_fn: FullSyncFn,
+    on_sync_complete: Option<SyncCallback>,
+    on_degraded: Option<NoticeCallback>,
+    on_sync_error: Option<NoticeCallback>,
+    degraded: Arc<DegradedState>,
+    watcher: SharedWatcher,
+    known_dirs: BTreeSet<String>,
+    link_state: LinkState,
+    supplemental: Vec<(String, PathBuf)>,
+    supplemental_cap_warned: bool,
+    lock_contention_budget: Duration,
+    lock_recovery_interval: Duration,
+    drift_sentinel: Option<Duration>,
+    drift_check_fn: DriftCheckFn,
+    /// The control inputs the index records (W5-06), refreshed by each sync.
+    control_paths: crate::control_inputs::RecordedInputs,
+}
+
+fn event_loop(ctx: EventLoopCtx) {
+    let EventLoopCtx {
+        rx,
+        project_root,
+        index_paths,
+        control_files,
+        mut runtime_scope,
+        sync_fn,
+        full_sync_fn,
+        on_sync_complete,
+        on_degraded,
+        on_sync_error,
+        degraded,
+        watcher,
+        mut known_dirs,
+        mut link_state,
+        mut supplemental,
+        mut supplemental_cap_warned,
+        lock_contention_budget,
+        lock_recovery_interval,
+        drift_sentinel,
+        drift_check_fn,
+        mut control_paths,
+    } = ctx;
+    let mut pending = BTreeMap::<String, PendingInfo>::new();
+    let mut deadline = None::<Instant>;
+    let mut consecutive_sync_errors = 0u32;
+    // Set by a removed-directory event in the current burst. It DOMINATES the
+    // per-path list (one full sync instead of N incremental ones) yet still
+    // flushes exactly once, on the same debounce deadline.
+    let mut full_sync_pending = false;
+    // When an idle watcher next asks the drift sentinel whether the disk holds
+    // changes its events never reported. Only consulted while nothing is
+    // pending; every sync pushes it a whole interval out.
+    let mut sentinel_due = drift_sentinel.map(|every| Instant::now() + every);
+    let mut drift_error_reported = false;
+    loop {
+        let wake = deadline.or(sentinel_due);
+        let message = match wake {
+            Some(when) => match rx.recv_timeout(when.saturating_duration_since(Instant::now())) {
+                Ok(message) => Some(message),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => break,
+            },
+            None => match rx.recv() {
+                Ok(message) => Some(message),
+                Err(_) => break,
+            },
+        };
+
+        match message {
+            Some(LoopMessage::Event(batch)) => {
+                let WatchEventBatch {
+                    paths,
+                    removal,
+                    rescan,
+                } = batch;
+                let mut control_changes = ControlChanges::default();
+                let mut normalized = Vec::new();
+                // Set when this batch changes which links the index follows.
+                let mut link_topology_changed = false;
+                for path in paths {
+                    let path = logical_event_path(&path, &project_root, &supplemental);
+                    if let Some(relative) = runtime_scope.policy.normalize_relative(&path) {
+                        let is_control = control_files.classify(&relative, &mut control_changes);
+                        normalized.push((path, relative, is_control));
+                    }
+                }
+
+                // Project control files are recognized BEFORE ordinary
+                // include/exclude filtering. A successful reload swaps the
+                // complete runtime scope at once, reconciles the OS watch set,
+                // and makes one full scan dominate every queued path delta.
+                if control_changes.any() {
+                    let (next, applied, reload_error) = reload_runtime_scope(
+                        &project_root,
+                        &index_paths,
+                        &runtime_scope,
+                        control_changes,
+                    );
+                    if let Some(reason) = reload_error
+                        && let Some(callback) = &on_sync_error
+                    {
+                        callback(reason);
+                    }
+                    if applied {
+                        if !reconcile_watch_dirs(
+                            &watcher,
+                            &project_root,
+                            &next.policy,
+                            &mut known_dirs,
+                            &degraded,
+                            &on_degraded,
+                            &on_sync_error,
+                        ) {
+                            break;
+                        }
+                        runtime_scope = next;
+                        full_sync_pending = true;
+                        // The reconcile above dropped every link-reached watch;
+                        // re-read the links under the new scope.
+                        link_topology_changed = true;
+                        let now = epoch_millis();
+                        for (_, relative, is_control) in &normalized {
+                            if *is_control {
+                                pending
+                                    .entry(relative.clone())
+                                    .and_modify(|info| info.last_seen_ms = now)
+                                    .or_insert(PendingInfo {
+                                        first_seen_ms: now,
+                                        last_seen_ms: now,
+                                    });
+                            }
+                        }
+                    }
+                }
+
+                for (path, relative, is_control) in normalized {
+                    if is_control || !runtime_scope.enabled {
+                        continue;
+                    }
+
+                    // A removed DIRECTORY bypasses extension filtering: it has
+                    // no source extension, so the file gate below would drop it
+                    // and every tracked descendant would linger in the index
+                    // forever. The watch policy still applies (an ignored dir is
+                    // still ignored), and the removal escalates the burst to one
+                    // full sync — the only pass that can find those descendants.
+                    if link_state.is_topology_event(&path, &relative) {
+                        link_topology_changed = true;
+                        let now = epoch_millis();
+                        pending
+                            .entry(relative.clone())
+                            .and_modify(|info| info.last_seen_ms = now)
+                            .or_insert(PendingInfo {
+                                first_seen_ms: now,
+                                last_seen_ms: now,
+                            });
+                    }
+                    let removal = effective_removal(removal, &relative, &known_dirs, path.is_dir());
+                    if classify_removed_directory(removal, &relative, &mut known_dirs) {
+                        if runtime_scope.policy.should_watch_dir(&relative) {
+                            full_sync_pending = true;
+                            let now = epoch_millis();
+                            pending
+                                .entry(relative)
+                                .and_modify(|info| info.last_seen_ms = now)
+                                .or_insert(PendingInfo {
+                                    first_seen_ms: now,
+                                    last_seen_ms: now,
+                                });
+                        } else if runtime_scope.policy.watches_for_theme_markers(&relative) {
+                            // An ignored `config/` or `layout/` removed or moved
+                            // away takes its theme marker with it, though no
+                            // event may name the marker (W4-LIQ-01).
+                            let now = epoch_millis();
+                            for marker in
+                                codegraph_extract::embedded::shopify::shopify_markers_in_folder(
+                                    &relative,
+                                )
+                            {
+                                pending
+                                    .entry(marker)
+                                    .and_modify(|info| info.last_seen_ms = now)
+                                    .or_insert(PendingInfo {
+                                        first_seen_ms: now,
+                                        last_seen_ms: now,
+                                    });
+                            }
+                        }
+                        continue;
+                    }
+                    // A brand-new non-ignored directory holds no inotify watch
+                    // yet (Linux watches are per-dir NonRecursive — see
+                    // `collect_watch_dirs`). Register it (and any non-ignored
+                    // descendants created in the same burst, e.g. `mkdir -p`) so
+                    // edits inside it are seen without a server restart.
+                    // A new ignored `config/` or `layout/` is watched for a theme
+                    // marker alone; a marker written before the watch counts as
+                    // seen (W4-LIQ-01).
+                    if path.is_dir()
+                        && !runtime_scope.policy.should_watch_dir(&relative)
+                        && runtime_scope.policy.watches_for_theme_markers(&relative)
+                        && !fs::symlink_metadata(&path)
+                            .is_ok_and(|meta| meta.file_type().is_symlink())
+                    {
+                        register_marker_dir(&watcher, &path);
+                        known_dirs.insert(relative.clone());
+                        let now = epoch_millis();
+                        for entry in fs::read_dir(&path).into_iter().flatten().flatten() {
+                            let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+                                continue;
+                            };
+                            let marker = format!("{relative}/{name}");
+                            if runtime_scope.policy.may_mark_a_theme(&marker) {
+                                pending
+                                    .entry(marker)
+                                    .and_modify(|info| info.last_seen_ms = now)
+                                    .or_insert(PendingInfo {
+                                        first_seen_ms: now,
+                                        last_seen_ms: now,
+                                    });
+                            }
+                        }
+                    }
+                    if path.is_dir() && runtime_scope.policy.should_watch_dir(&relative) {
+                        // A new link is the scan's to follow (above); a new real
+                        // directory holding a link is a topology change too.
+                        let is_link = fs::symlink_metadata(&path)
+                            .is_ok_and(|meta| meta.file_type().is_symlink());
+                        if !is_link {
+                            register_new_dirs(&watcher, &runtime_scope.policy, &path);
+                            let (new_dirs, saw_link) =
+                                collect_watch_tree(&path, &runtime_scope.policy);
+                            known_dirs.extend(
+                                new_dirs
+                                    .iter()
+                                    .filter_map(|dir| runtime_scope.policy.normalize_relative(dir)),
+                            );
+                            if saw_link {
+                                // The directory may add no pending file, yet the
+                                // full sync it owes must still run on the deadline.
+                                link_topology_changed = true;
+                                let now = epoch_millis();
+                                pending
+                                    .entry(relative.clone())
+                                    .and_modify(|info| info.last_seen_ms = now)
+                                    .or_insert(PendingInfo {
+                                        first_seen_ms: now,
+                                        last_seen_ms: now,
+                                    });
+                            }
+                        }
+                    }
+                    // A Shopify theme marker need not be source, nor in scope,
+                    // yet its coming or going reclassifies the theme's JSON
+                    // templates: the sync it is handed to reads the theme
+                    // (W4-LIQ-01).
+                    if runtime_scope.policy.should_handle_file(&relative)
+                        || (runtime_scope.policy.allows_file_path(&relative)
+                            && maybe_deleted_source(&relative))
+                        || runtime_scope.policy.may_mark_a_theme(&relative)
+                        // A control file or an input the index records is
+                        // no source either, yet resolution reads it (W5-06).
+                        || runtime_scope.policy.is_project_control_file(&relative)
+                        || control_paths.may_move(&relative, path.is_dir())
+                    {
+                        let now = epoch_millis();
+                        // A file link aliasing this path is the same content
+                        // under another indexed path, so it is re-indexed too.
+                        let aliases = link_state
+                            .aliases
+                            .get(&relative)
+                            .into_iter()
+                            .flatten()
+                            .filter(|alias| runtime_scope.policy.should_handle_file(alias))
+                            .cloned()
+                            .collect::<Vec<_>>();
+                        for path in std::iter::once(relative).chain(aliases) {
+                            pending
+                                .entry(path)
+                                .and_modify(|info| info.last_seen_ms = now)
+                                .or_insert(PendingInfo {
+                                    first_seen_ms: now,
+                                    last_seen_ms: now,
+                                });
+                        }
+                    }
+                }
+                if link_topology_changed && runtime_scope.enabled {
+                    // Re-read the links from the scan, re-register every
+                    // link-reached watch, and let one full sync apply them.
+                    let next_links =
+                        LinkState::load(&project_root, &index_paths, &runtime_scope.policy);
+                    let Some((next_supplemental, truncated)) = relink(
+                        &watcher,
+                        &project_root,
+                        (&link_state, &supplemental),
+                        &next_links,
+                        &degraded,
+                        &on_degraded,
+                        &on_sync_error,
+                    ) else {
+                        break;
+                    };
+                    if let Some(warning) =
+                        supplemental_cap_warning(truncated, &mut supplemental_cap_warned)
+                        && let Some(callback) = &on_sync_error
+                    {
+                        callback(warning);
+                    }
+                    known_dirs.retain(|dir| !link_state.watched_dirs.contains(dir));
+                    known_dirs.extend(next_links.watched_dirs.iter().cloned());
+                    link_state = next_links;
+                    supplemental = next_supplemental;
+                    full_sync_pending = true;
+                }
+                // The backend may have dropped events (upstream #2025's
+                // `filename == null`, an inotify overflow, an FSEvents drop):
+                // only a full scan finds what they would have reported.
+                if rescan && runtime_scope.enabled {
+                    full_sync_pending = true;
+                    begin_lost_event_recovery(
+                        &degraded,
+                        &mut deadline,
+                        runtime_scope.debounce,
+                        "the OS watcher reported dropped events or a change without a path",
+                    );
+                }
+                // While lock contention paused auto-sync, the recovery retry keeps
+                // its own cadence; a burst of edits must not poll the other writer.
+                if !pending.is_empty() && !degraded.is_recovering() {
+                    // Resetting the timer on every event ports the upstream exactly-once
+                    // burst semantics (`upstream sync/watcher.ts:529-540`).
+                    deadline = Some(Instant::now() + runtime_scope.debounce);
+                }
+            }
+            Some(LoopMessage::WatchError(err)) => {
+                match handle_watch_error(&err, &degraded, &on_degraded, &on_sync_error) {
+                    WatchErrorClass::Degrade => break,
+                    WatchErrorClass::Warn | WatchErrorClass::Other => {}
+                }
+            }
+            Some(LoopMessage::Snapshot(reply)) => {
+                let _ = reply.send(snapshot(&pending));
+            }
+            #[cfg(test)]
+            Some(LoopMessage::Flush(reply)) => {
+                if !pending.is_empty() || full_sync_pending {
+                    deadline = Some(Instant::now());
+                }
+                let _ = reply.send(());
+            }
+            Some(LoopMessage::Stop) => break,
+            None if deadline.is_none() => {
+                // The drift sentinel's idle tick. A recovery already owes a full
+                // reconcile, and a disabled scope syncs nothing.
+                sentinel_due = drift_sentinel.map(|every| Instant::now() + every);
+                if degraded.is_recovering() || !runtime_scope.enabled {
+                    continue;
+                }
+                match drift_check_fn() {
+                    Ok(Some(detail)) => {
+                        // A backend that lost events may also have dropped its
+                        // watch without saying so (notify's Windows backend on an
+                        // unexpected error code): register the root again.
+                        rewatch_root(&watcher, &project_root, &on_sync_error);
+                        full_sync_pending = true;
+                        begin_lost_event_recovery(
+                            &degraded,
+                            &mut deadline,
+                            Duration::ZERO,
+                            &format!("the drift sentinel found {detail}"),
+                        );
+                    }
+                    Ok(None) => {}
+                    Err(err) => {
+                        if !drift_error_reported && let Some(callback) = &on_sync_error {
+                            callback(format!("watch drift check failed: {err:#}"));
+                        }
+                        drift_error_reported = true;
+                    }
+                }
+            }
+            None => {
+                // Taken for the attempt; a failed or paused sync puts it back.
+                let mut batch = Some(std::mem::take(&mut pending));
+                let paths = batch
+                    .as_ref()
+                    .map(|batch| batch.keys().cloned().collect::<Vec<_>>())
+                    .unwrap_or_default();
+                deadline = None;
+                sentinel_due = drift_sentinel.map(|every| Instant::now() + every);
+                // A burst past the ceiling is diffed whole: cheaper than path by
+                // path, and it also repairs whatever its events failed to report,
+                // so it reports RECOVERING like any other possible event loss
+                // until that full sync commits.
+                let burst = paths.len() > SCOPED_SYNC_MAX_PENDING;
+                if burst && !degraded.is_recovering() {
+                    degraded.mark_recovering(format!(
+                        "events may have been lost: {} paths changed at once",
+                        paths.len()
+                    ));
+                }
+                let full_sync = std::mem::take(&mut full_sync_pending) || burst;
+                let attempt = if full_sync {
+                    run_full_sync_with_backoff(&full_sync_fn, lock_contention_budget)
+                } else {
+                    run_sync_with_backoff(&sync_fn, paths.clone(), lock_contention_budget)
+                };
+                let decision = classify_persistent_failure(&attempt, &mut consecutive_sync_errors);
+                match attempt {
+                    SyncAttempt::Done(outcome) => {
+                        // A committed full reconcile is what ends a recovery: the
+                        // edits missed while another writer held the index are in.
+                        if full_sync {
+                            degraded.recover();
+                        }
+                        if let Some(paths) = &outcome.control_paths {
+                            control_paths.clone_from(paths);
+                        }
+                        // Preserve the event batch independently of actual DB
+                        // mutations. Startup catch-up can win the writer lease and
+                        // index the same file first; the watcher still handled this
+                        // event and its callback must be able to report that fact.
+                        let outcome = with_trigger_paths(outcome, paths);
+                        if let Some(callback) = &on_sync_complete {
+                            callback(outcome);
+                        }
+                    }
+                    SyncAttempt::Error(reason) => {
+                        if let Some(cb) = &on_sync_error {
+                            cb(reason);
+                        }
+                        // The failed batch is still unindexed: keep its paths
+                        // and any full reconcile it owed (a directory removal
+                        // adds no pending file), and retry after a backoff
+                        // rather than drop them (upstream #1964).
+                        pending = batch.take().unwrap_or_default();
+                        full_sync_pending |= full_sync;
+                        deadline = Some(
+                            Instant::now()
+                                + sync_retry_delay(runtime_scope.debounce, consecutive_sync_errors),
+                        );
+                    }
+                    SyncAttempt::Degraded(_) => {}
+                }
+                if let PersistentFailure::Degrade(reason) = decision {
+                    // Another writer held the index past the contention budget.
+                    // Keep watching and collecting changes, report RECOVERING, and
+                    // retry a FULL reconcile on a slow cadence until one commits
+                    // (upstream #1959).
+                    if !degraded.is_recovering()
+                        && let Some(cb) = &on_sync_error
+                    {
+                        cb(format!(
+                            "auto-sync paused: {reason}; retrying a full reconcile every {}s",
+                            lock_recovery_interval.as_secs()
+                        ));
+                    }
+                    degraded.mark_recovering(reason);
+                    pending = batch.take().unwrap_or_default();
+                    full_sync_pending = true;
+                    deadline = Some(Instant::now() + lock_recovery_interval);
+                    continue;
+                }
+                if let PersistentFailure::Disable(reason) = decision {
+                    // A recovery that keeps failing is a stop like any other.
+                    if !degraded.is_degraded() || degraded.is_recovering() {
+                        degraded.mark(reason.clone());
+                        if let Some(cb) = &on_degraded {
+                            cb(reason);
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+    }
+}
+
+fn with_trigger_paths(mut outcome: SyncOutcome, trigger_paths: Vec<String>) -> SyncOutcome {
+    outcome.trigger_paths = trigger_paths;
+    outcome
+}
+
+/// Events may have been lost: report RECOVERING, naming `cause`, until the full
+/// sync the caller owes commits, and schedule that sync `delay` from now. A
+/// recovery already under way (lock contention) owes the same full reconcile,
+/// so it keeps its own reason and retry cadence.
+fn begin_lost_event_recovery(
+    degraded: &DegradedState,
+    deadline: &mut Option<Instant>,
+    delay: Duration,
+    cause: &str,
+) {
+    if degraded.is_recovering() {
+        return;
+    }
+    degraded.mark_recovering(format!("events may have been lost: {cause}"));
+    *deadline = Some(Instant::now() + delay);
+}
+
+/// Register the recursive root watch again. Only single-root backends need it:
+/// notify's Windows backend can drop that watch on an unexpected error code
+/// without reporting anything, while per-directory backends report failures.
+fn rewatch_root(
+    watcher: &SharedWatcher,
+    project_root: &Path,
+    on_sync_error: &Option<NoticeCallback>,
+) {
+    if watch_registration(platform_watch_backend()) != WatchRegistration::SingleRootRecursive {
+        return;
+    }
+    let Ok(mut guard) = watcher.lock() else {
+        return;
+    };
+    let Some(watcher) = guard.as_mut() else {
+        return;
+    };
+    let _ = watcher.unwatch(project_root);
+    if let Err(err) = watcher.watch(project_root, RecursiveMode::Recursive)
+        && let Some(callback) = on_sync_error
+    {
+        callback(format!(
+            "re-watching {} after drift failed: {err}",
+            project_root.display()
+        ));
+    }
+}
+
+/// The drift sentinel's default check: the same delta `codegraph status`
+/// reports (git's fast path when it can vouch for the tree, the full inventory
+/// otherwise). A writer holding the index is already syncing it, and an index
+/// that is not current is the catch-up's to rebuild, so both skip the round.
+fn index_drift(
+    project_root: &Path,
+    index_paths: &IndexPaths,
+    cancel: &SyncCancellation,
+) -> Result<Option<String>> {
+    let deadline = Instant::now() + DRIFT_READ_BUDGET;
+    let Ok(store) =
+        codegraph_store::Store::open_for_read(index_paths, deadline, || cancel.is_cancelled())
+    else {
+        return Ok(None);
+    };
+    let pending = crate::sync::pending_project_changes(project_root, &store)?;
+    Ok((!pending.is_empty()).then(|| {
+        format!(
+            "{} added, {} modified and {} removed path(s) the watcher never reported",
+            pending.added.len(),
+            pending.modified.len(),
+            pending.removed.len()
+        )
+    }))
+}
+
+/// Apply the EMFILE/ENFILE → degrade-once, ENOSPC → warn classification to a
+/// backend watch error. Returns the class so the event loop can stop the watch
+/// on `Degrade`. `on_degraded` fires at most once across the watcher's life.
+fn handle_watch_error(
+    err: &notify::Error,
+    degraded: &Arc<DegradedState>,
+    on_degraded: &Option<NoticeCallback>,
+    on_sync_error: &Option<NoticeCallback>,
+) -> WatchErrorClass {
+    let class = classify_notify_error(err);
+    match class {
+        WatchErrorClass::Degrade => {
+            if !degraded.is_degraded() {
+                let reason = format!("file watcher backend error: {err}");
+                degraded.mark(reason.clone());
+                if let Some(cb) = on_degraded {
+                    cb(reason);
+                }
+            }
+        }
+        WatchErrorClass::Warn | WatchErrorClass::Other => {
+            if let Some(cb) = on_sync_error {
+                cb(format!("file watcher warning: {err}"));
+            }
+        }
+    }
+    class
+}
+
+enum SyncAttempt {
+    Done(SyncOutcome),
+    Degraded(String),
+    Error(String),
+}
+
+/// What the event loop should do with a completed [`SyncAttempt`], after the
+/// consecutive-error counter has been folded in (upstream #1127).
+#[derive(Debug)]
+enum PersistentFailure {
+    /// Keep running: report the outcome via the usual callbacks, if any.
+    Surface,
+    /// Lock-contention degrade — pass the reason straight through unchanged.
+    Degrade(String),
+    /// Auto-sync has failed persistently; degrade with this actionable message.
+    Disable(String),
+}
+
+/// Fold a [`SyncAttempt`] into the consecutive-error counter and decide the
+/// event loop's next move (upstream #1127). A `Done` resets the counter; an
+/// `Error` increments it and, once [`MAX_CONSECUTIVE_SYNC_ERRORS`] in a row is
+/// reached, escalates to [`PersistentFailure::Disable`] with a message that
+/// names the underlying error and points at `codegraph sync`. Contention
+/// (`Degraded`) is passed through untouched and never counts as a failure.
+fn classify_persistent_failure(
+    attempt: &SyncAttempt,
+    consecutive_errors: &mut u32,
+) -> PersistentFailure {
+    match attempt {
+        SyncAttempt::Done(_) => {
+            *consecutive_errors = 0;
+            PersistentFailure::Surface
+        }
+        SyncAttempt::Degraded(reason) => PersistentFailure::Degrade(reason.clone()),
+        SyncAttempt::Error(reason) => {
+            *consecutive_errors += 1;
+            if *consecutive_errors >= MAX_CONSECUTIVE_SYNC_ERRORS {
+                PersistentFailure::Disable(format!(
+                    "auto-sync disabled after {MAX_CONSECUTIVE_SYNC_ERRORS} consecutive failures \
+                     ({reason}); run `codegraph sync` to reindex once the cause is fixed"
+                ))
+            } else {
+                PersistentFailure::Surface
+            }
+        }
+    }
+}
+
+/// Run `sync_fn`, retrying on write-lock contention with bounded exponential
+/// backoff capped at [`MAX_BACKOFF`]. Once the cumulative sleep budget is spent
+/// the watcher degrades; any non-contention error is surfaced as a sync error.
+fn run_sync_with_backoff(sync_fn: &SyncFn, paths: Vec<String>, budget: Duration) -> SyncAttempt {
+    run_sync_with_backoff_inner(sync_fn, paths, budget, thread::sleep)
+}
+
+/// Same bounded-backoff contract as [`run_sync_with_backoff`], for the
+/// whole-project sync a removed directory escalates to.
+fn run_full_sync_with_backoff(full_sync_fn: &FullSyncFn, budget: Duration) -> SyncAttempt {
+    run_with_backoff(budget, thread::sleep, || full_sync_fn())
+}
+
+/// Inner retry loop with an injectable budget and sleeper so the cap can be
+/// unit-tested without sleeping a real 30 seconds.
+fn run_sync_with_backoff_inner(
+    sync_fn: &SyncFn,
+    paths: Vec<String>,
+    budget: Duration,
+    sleeper: impl FnMut(Duration),
+) -> SyncAttempt {
+    run_with_backoff(budget, sleeper, || sync_fn(paths.clone()))
+}
+
+/// The shared retry policy: retry on write-lock contention with bounded
+/// exponential backoff capped at [`MAX_BACKOFF`], degrade once the cumulative
+/// sleep budget is spent, and surface any non-contention error immediately.
+fn run_with_backoff(
+    budget: Duration,
+    mut sleeper: impl FnMut(Duration),
+    mut run: impl FnMut() -> Result<SyncOutcome>,
+) -> SyncAttempt {
+    let mut backoff = Duration::ZERO;
+    let mut slept = Duration::ZERO;
+    loop {
+        match run() {
+            Ok(outcome) => return SyncAttempt::Done(outcome),
+            Err(err) => {
+                if !is_lock_contention(&err) {
+                    return SyncAttempt::Error(format!("sync failed: {err}"));
+                }
+                if slept >= budget {
+                    return SyncAttempt::Degraded(format!(
+                        "sync write-lock contention exceeded {}s budget: {err}",
+                        MAX_BACKOFF.as_secs()
+                    ));
+                }
+                backoff = next_backoff(backoff);
+                sleeper(backoff);
+                slept = slept.saturating_add(backoff);
+            }
+        }
+    }
+}
+
+/// A sync error is "lock contention" iff another writer holds the index: its
+/// chain mentions a busy/locked DB, or the bounded permanent-index-lock
+/// acquisition timed out behind a long foreground `index`. Only contention is
+/// retried in place with backoff; a timed-out lease counted as a sync failure
+/// would drop the batch and push auto-sync toward being disabled.
+fn is_lock_contention(err: &anyhow::Error) -> bool {
+    use codegraph_store::{IndexLeaseError, StoreError};
+    let lease_timed_out = err.chain().any(|cause| {
+        matches!(
+            cause.downcast_ref::<IndexLeaseError>(),
+            Some(IndexLeaseError::TimedOut { .. })
+        ) || matches!(
+            cause.downcast_ref::<StoreError>(),
+            Some(StoreError::Lease(IndexLeaseError::TimedOut { .. }))
+        )
+    });
+    let text = format!("{err:#}").to_ascii_lowercase();
+    lease_timed_out || text.contains("locked") || text.contains("busy")
+}
+
+/// How long the event loop waits before retrying a batch whose sync failed:
+/// the debounce doubled per consecutive failure, capped at [`MAX_BACKOFF`]
+/// (upstream `debounceMs * 2 ** (n - 1)`).
+fn sync_retry_delay(debounce: Duration, consecutive_errors: u32) -> Duration {
+    let doublings = consecutive_errors.saturating_sub(1).min(16);
+    debounce.saturating_mul(1_u32 << doublings).min(MAX_BACKOFF)
+}
+
+fn snapshot(pending: &BTreeMap<String, PendingInfo>) -> Vec<PendingFile> {
+    pending
+        .iter()
+        .map(|(path, info)| PendingFile {
+            path: path.clone(),
+            first_seen_ms: info.first_seen_ms,
+            last_seen_ms: info.last_seen_ms,
+        })
+        .collect()
+}
+
+fn maybe_deleted_source(relative: &str) -> bool {
+    relative.rsplit_once('.').is_some_and(|(_, ext)| {
+        codegraph_extract::engine::builtin_language_for_ext(&ext.to_ascii_lowercase()).is_some()
+    })
+}
+
+fn debounce_from_env() -> Duration {
+    debounce_from_env_or(2_000)
+}
+
+/// The debounce window: `CODEGRAPH_WATCH_DEBOUNCE_MS` when set (the documented
+/// env escape hatch), else `fallback_ms` (a project's `watch.debounce_ms`, or the
+/// upstream 2000ms default). Always clamped to [100ms, 60s].
+fn debounce_from_env_or(fallback_ms: u64) -> Duration {
+    let millis = std::env::var("CODEGRAPH_WATCH_DEBOUNCE_MS")
+        .ok()
+        .and_then(|raw| raw.parse::<u64>().ok())
+        .unwrap_or(fallback_ms)
+        .clamp(100, 60_000);
+    Duration::from_millis(millis)
+}
+
+fn epoch_millis() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis())
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_content_changes_reach_the_loop() {
+        use notify::event::{CreateKind, DataChange, ModifyKind};
+        // notify 8 reports every open; an open, a read or a read-only close
+        // changes nothing. A close after writing, and every other kind, can.
+        for (kind, expected) in [
+            (EventKind::Access(AccessKind::Open(AccessMode::Any)), false),
+            (EventKind::Access(AccessKind::Read), false),
+            (
+                EventKind::Access(AccessKind::Close(AccessMode::Read)),
+                false,
+            ),
+            (EventKind::Access(AccessKind::Any), false),
+            (
+                EventKind::Access(AccessKind::Close(AccessMode::Write)),
+                true,
+            ),
+            (EventKind::Create(CreateKind::Folder), true),
+            (EventKind::Modify(ModifyKind::Data(DataChange::Any)), true),
+            (EventKind::Remove(RemoveKind::Any), true),
+            (EventKind::Any, true),
+        ] {
+            assert_eq!(changes_content(&kind), expected, "{kind:?}");
+        }
+    }
+    use std::fs;
+    use std::sync::{Arc, Mutex};
+
+    fn write_current_config(project_root: &Path, contents: &str) -> IndexPaths {
+        let paths = IndexPaths::resolve(project_root, None).unwrap();
+        fs::create_dir_all(paths.current_root()).unwrap();
+        fs::write(paths.config_toml(), contents).unwrap();
+        paths
+    }
+
+    fn live_project_options(project_root: &Path) -> WatchOptions {
+        let paths = IndexPaths::resolve(project_root, None).unwrap();
+        let config = Config::load_for_paths(None, &paths).unwrap();
+        let extensions = ExtensionOverrides::load_for_paths(&paths);
+        WatchOptions::for_project(&config, extensions)
+    }
+
+    #[test]
+    fn noop_watcher_completion_preserves_trigger_paths() {
+        let outcome = with_trigger_paths(
+            SyncOutcome::default(),
+            vec!["src/brand_new_symbol.ts".to_string()],
+        );
+
+        assert_eq!(outcome.files_reindexed, 0);
+        assert!(outcome.changed_paths.is_empty());
+        assert_eq!(
+            outcome.trigger_paths,
+            vec!["src/brand_new_symbol.ts".to_string()]
+        );
+    }
+
+    #[test]
+    fn relative_path_equates_windows_verbatim_and_regular_drive_paths() {
+        assert_eq!(
+            relative_path(
+                Path::new("C:/Users/test/project"),
+                Path::new("//?/C:/Users/test/project/.codegraph/config.toml"),
+            ),
+            ".codegraph/config.toml"
+        );
+        assert_eq!(
+            native_path_string(Path::new("//?/UNC/server/share/project")),
+            "//server/share/project"
+        );
+    }
+
+    #[test]
+    fn relative_path_uses_the_physical_root_for_lexical_aliases() {
+        let dir = crate::sync::tests::TestDir::new("watch-relative-physical");
+        fs::create_dir_all(dir.path().join("alias")).unwrap();
+        let physical = dir.path().canonicalize().unwrap();
+        assert_eq!(
+            relative_path(
+                &dir.path().join("alias/.."),
+                &physical.join(".codegraph/config.toml"),
+            ),
+            ".codegraph/config.toml"
+        );
+    }
+
+    #[test]
+    fn rapid_save_burst_triggers_exactly_one_reindex() {
+        let _env = crate::test_env::env_guard();
+        let dir = crate::sync::tests::TestDir::new("watch-debounce");
+        fs::create_dir_all(dir.path().join("src")).unwrap();
+        let db = crate::sync::default_db_path(dir.path()).unwrap();
+        let outcomes = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&outcomes);
+        let watcher = ProjectWatcher::start(
+            dir.path(),
+            WatchOptions {
+                debounce: Duration::from_millis(50),
+                inert_for_tests: true,
+                db_path: Some(db),
+                on_sync_complete: Some(Arc::new(move |outcome| {
+                    seen.lock().unwrap().push(outcome);
+                })),
+                ..WatchOptions::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+
+        fs::write(
+            dir.path().join("src/app.ts.__tmp"),
+            "export function one() { return 1; }\n",
+        )
+        .unwrap();
+        fs::rename(
+            dir.path().join("src/app.ts.__tmp"),
+            dir.path().join("src/app.ts"),
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("src/app.ts"),
+            "export function one() { return 1; }\n",
+        )
+        .unwrap();
+        watcher.ingest_event_for_tests("src/app.ts.__tmp");
+        watcher.ingest_event_for_tests("src/app.ts");
+        watcher.ingest_event_for_tests("src/app.ts");
+        std::thread::sleep(Duration::from_millis(220));
+        watcher.stop();
+
+        let outcomes = outcomes.lock().unwrap();
+        assert_eq!(outcomes.len(), 1);
+        assert_eq!(outcomes[0].files_reindexed, 1);
+        assert_eq!(outcomes[0].files_checked, 1);
+    }
+
+    #[test]
+    fn deleted_directory_event_schedules_one_full_sync() {
+        let _env = crate::test_env::env_guard();
+        // A removed DIRECTORY has no source extension, so extension-based event
+        // filtering drops it and every tracked descendant lingers in the index
+        // forever. The watcher must escalate the removal to exactly ONE
+        // full-project sync — the only pass that discovers every absent tracked
+        // descendant — instead of an incremental path-scoped sync.
+        let dir = crate::sync::tests::TestDir::new("watch-deleted-dir");
+        fs::write(dir.path().join(".gitignore"), "Tools/\n").unwrap();
+        let index_paths = IndexPaths::resolve(dir.path(), None).unwrap();
+        fs::write(
+            index_paths.config_toml(),
+            "[app]\nname = \"watch-deleted-dir\"\n\n[indexing]\ninclude = [\"Tools/\"]\n",
+        )
+        .unwrap();
+        fs::create_dir_all(dir.path().join("Tools/feature")).unwrap();
+        fs::create_dir_all(dir.path().join("src")).unwrap();
+        fs::write(
+            dir.path().join("Tools/feature/alpha.ts"),
+            "export function alpha() { return 1; }\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Tools/feature/beta.ts"),
+            "export function beta() { return 2; }\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Tools/keep.ts"),
+            "export function includedBefore() { return 3; }\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("src/excluded.ts"),
+            "export function excludedBefore() { return 4; }\n",
+        )
+        .unwrap();
+        let db = crate::sync::default_db_path(dir.path()).unwrap();
+        let indexed = crate::sync::sync_changed_paths(
+            dir.path(),
+            &db,
+            [
+                "Tools/feature/alpha.ts",
+                "Tools/feature/beta.ts",
+                "Tools/keep.ts",
+                "src/excluded.ts",
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            indexed.files_reindexed, 4,
+            "all fixture files indexed first"
+        );
+
+        // Both surviving files change before the directory removal so the
+        // resulting stored symbols prove the full sync reloaded the project's
+        // authoritative current config rather than a frozen startup snapshot.
+        fs::write(
+            dir.path().join("Tools/keep.ts"),
+            "export function includedAfter() { return 30; }\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("src/excluded.ts"),
+            "export function excludedAfter() { return 40; }\n",
+        )
+        .unwrap();
+
+        let (outcome_tx, outcome_rx) = mpsc::channel();
+        // An injected INCREMENTAL sync_fn that must never run: a directory
+        // removal is not a per-path event.
+        let incremental_calls = Arc::new(AtomicUsize::new(0));
+        let incremental = Arc::clone(&incremental_calls);
+        let sync_fn: SyncFn = Arc::new(move |_paths| {
+            incremental.fetch_add(1, AtomicOrdering::SeqCst);
+            Ok(SyncOutcome::default())
+        });
+        let watcher = ProjectWatcher::start(
+            dir.path(),
+            WatchOptions {
+                debounce: Duration::from_secs(30),
+                inert_for_tests: true,
+                db_path: Some(db.clone()),
+                sync_fn: Some(sync_fn),
+                include: vec!["Tools/".to_string()],
+                on_sync_complete: Some(Arc::new(move |outcome| {
+                    outcome_tx.send(outcome).unwrap();
+                })),
+                ..WatchOptions::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+
+        // When: the directory disappears and the backend reports the ambiguous
+        // Windows removal shape. The watcher must recover directory identity from
+        // its startup registration state rather than inspecting the missing path.
+        fs::remove_dir_all(dir.path().join("Tools/feature")).unwrap();
+        watcher.ingest_ambiguous_remove_for_tests("Tools/feature");
+        watcher.flush_for_tests();
+        let outcome = outcome_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("removed-directory sync completion");
+        watcher.stop();
+
+        // Then: exactly one sync fired, it was the FULL sync (not the injected
+        // incremental one), it removed both tracked descendants, and the removed
+        // directory is reported as the trigger path.
+        assert!(outcome_rx.try_recv().is_err(), "only one sync may complete");
+        assert_eq!(
+            incremental_calls.load(AtomicOrdering::SeqCst),
+            0,
+            "a directory removal must NOT take the incremental per-path sync"
+        );
+        assert_eq!(
+            outcome.files_removed, 2,
+            "the full sync must drop every tracked descendant of the missing dir"
+        );
+        assert_eq!(outcome.trigger_paths, vec!["Tools/feature".to_string()]);
+        let store = codegraph_store::Store::open(&db).unwrap();
+        for gone in ["Tools/feature/alpha.ts", "Tools/feature/beta.ts"] {
+            assert!(
+                store.file_by_path(gone).unwrap().is_none(),
+                "{gone} must be gone from the store after the directory removal"
+            );
+        }
+        let included_names = store
+            .nodes_by_file_path("Tools/keep.ts")
+            .unwrap()
+            .into_iter()
+            .map(|node| node.name)
+            .collect::<Vec<_>>();
+        assert!(
+            included_names.iter().any(|name| name == "includedAfter"),
+            "watcher-local include must let full sync refresh Tools/keep.ts: {included_names:?}"
+        );
+        let excluded_names = store
+            .nodes_by_file_path("src/excluded.ts")
+            .unwrap()
+            .into_iter()
+            .map(|node| node.name)
+            .collect::<Vec<_>>();
+        assert!(
+            excluded_names.iter().any(|name| name == "excludedAfter"),
+            "the current config must let full sync refresh src/excluded.ts: {excluded_names:?}"
+        );
+    }
+
+    #[test]
+    fn config_reload_reconciles_scope_and_dominates_queued_paths() {
+        let _env = crate::test_env::env_guard();
+        let dir = crate::sync::tests::TestDir::new("watch-config-reload");
+        fs::create_dir_all(dir.path().join("src")).unwrap();
+        fs::create_dir_all(dir.path().join("generated")).unwrap();
+        fs::write(
+            dir.path().join("src/keep.ts"),
+            "export function keep() { return 1; }\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("generated/drop.ts"),
+            "export function drop() { return 2; }\n",
+        )
+        .unwrap();
+        let paths = write_current_config(dir.path(), "[app]\nname = \"watch-config\"\n");
+        let initial = crate::sync::sync_project_once(dir.path()).unwrap();
+        assert_eq!(initial.files_reindexed, 2);
+
+        let (outcome_tx, outcome_rx) = mpsc::channel();
+        let mut options = live_project_options(dir.path());
+        options.debounce = Duration::from_secs(30);
+        options.inert_for_tests = true;
+        options.on_sync_complete = Some(Arc::new(move |outcome| {
+            outcome_tx.send(outcome).unwrap();
+        }));
+        let watcher = ProjectWatcher::start(dir.path(), options).unwrap().unwrap();
+        let control = relative_path(dir.path(), &paths.config_toml());
+
+        fs::write(
+            paths.config_toml(),
+            "[app]\nname = \"watch-config\"\n\n[indexing]\nexclude = [\"generated/\"]\n",
+        )
+        .unwrap();
+        watcher.ingest_event_for_tests(&control);
+        watcher.ingest_event_for_tests("generated/drop.ts");
+        watcher.flush_for_tests();
+        let excluded = outcome_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("scope-removal full sync");
+        assert_eq!(excluded.files_removed, 1);
+        assert_eq!(excluded.trigger_paths, vec![control.clone()]);
+        assert!(
+            codegraph_store::Store::open(&paths.current_db())
+                .unwrap()
+                .file_by_path("generated/drop.ts")
+                .unwrap()
+                .is_none(),
+            "the full reconcile must remove a file excluded by the new scope"
+        );
+
+        fs::write(paths.config_toml(), "[app]\nname = \"watch-config\"\n").unwrap();
+        watcher.ingest_event_for_tests(&control);
+        watcher.flush_for_tests();
+        let readmitted = outcome_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("scope-readmission full sync");
+        assert_eq!(readmitted.files_reindexed, 1);
+        assert!(
+            codegraph_store::Store::open(&paths.current_db())
+                .unwrap()
+                .file_by_path("generated/drop.ts")
+                .unwrap()
+                .is_some(),
+            "removing the exclusion must readmit the existing source file"
+        );
+        watcher.stop();
+    }
+
+    #[test]
+    fn malformed_toml_keeps_last_valid_scope_and_reports_error() {
+        let _env = crate::test_env::env_guard();
+        let dir = crate::sync::tests::TestDir::new("watch-config-invalid");
+        fs::create_dir_all(dir.path().join("generated")).unwrap();
+        fs::write(
+            dir.path().join("generated/drop.ts"),
+            "export function drop() { return 1; }\n",
+        )
+        .unwrap();
+        let paths = write_current_config(
+            dir.path(),
+            "[app]\nname = \"watch-config\"\n\n[indexing]\nexclude = [\"generated/\"]\n",
+        );
+        let control = relative_path(dir.path(), &paths.config_toml());
+        let incremental_calls = Arc::new(AtomicUsize::new(0));
+        let incremental_counter = Arc::clone(&incremental_calls);
+        let full_calls = Arc::new(AtomicUsize::new(0));
+        let full_counter = Arc::clone(&full_calls);
+        let (error_tx, error_rx) = mpsc::channel();
+        let mut options = live_project_options(dir.path());
+        options.debounce = Duration::from_secs(30);
+        options.inert_for_tests = true;
+        options.sync_fn = Some(Arc::new(move |_| {
+            incremental_counter.fetch_add(1, AtomicOrdering::SeqCst);
+            Ok(SyncOutcome::default())
+        }));
+        options.full_sync_fn = Some(Arc::new(move || {
+            full_counter.fetch_add(1, AtomicOrdering::SeqCst);
+            Ok(SyncOutcome::default())
+        }));
+        options.on_sync_error = Some(Arc::new(move |error| {
+            error_tx.send(error).unwrap();
+        }));
+        let watcher = ProjectWatcher::start(dir.path(), options).unwrap().unwrap();
+
+        fs::write(paths.config_toml(), "[app\nthis is not toml").unwrap();
+        watcher.ingest_event_for_tests(&control);
+        watcher.flush_for_tests();
+        let error = error_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("malformed config warning");
+        assert!(error.contains("keeping the last valid config"), "{error}");
+
+        watcher.ingest_event_for_tests("generated/drop.ts");
+        watcher.flush_for_tests();
+        assert!(watcher.pending_files().is_empty());
+        watcher.stop();
+        assert_eq!(incremental_calls.load(AtomicOrdering::SeqCst), 0);
+        assert_eq!(full_calls.load(AtomicOrdering::SeqCst), 0);
+    }
+
+    #[test]
+    fn extension_config_reload_handles_and_then_drops_custom_source() {
+        let _env = crate::test_env::env_guard();
+        let dir = crate::sync::tests::TestDir::new("watch-extension-reload");
+        fs::write(
+            dir.path().join("plugin.zz"),
+            "local function plugin()\n  return 1\nend\n",
+        )
+        .unwrap();
+        let paths = IndexPaths::resolve(dir.path(), None).unwrap();
+        let control = relative_path(dir.path(), &paths.extension_config());
+        let (outcome_tx, outcome_rx) = mpsc::channel();
+        let mut options = live_project_options(dir.path());
+        options.debounce = Duration::from_secs(30);
+        options.inert_for_tests = true;
+        options.on_sync_complete = Some(Arc::new(move |outcome| {
+            outcome_tx.send(outcome).unwrap();
+        }));
+        let watcher = ProjectWatcher::start(dir.path(), options).unwrap().unwrap();
+
+        fs::write(paths.extension_config(), r#"{"extensions":{".zz":"lua"}}"#).unwrap();
+        watcher.ingest_event_for_tests(&control);
+        watcher.ingest_event_for_tests("plugin.zz");
+        watcher.flush_for_tests();
+        let added = outcome_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("extension-add full sync");
+        assert_eq!(added.files_reindexed, 1);
+        assert_eq!(
+            added.trigger_paths,
+            vec![control.clone(), "plugin.zz".to_string()]
+        );
+        assert!(
+            codegraph_store::Store::open(&paths.current_db())
+                .unwrap()
+                .file_by_path("plugin.zz")
+                .unwrap()
+                .is_some()
+        );
+
+        fs::write(paths.extension_config(), "{ malformed").unwrap();
+        watcher.ingest_event_for_tests(&control);
+        watcher.flush_for_tests();
+        let removed = outcome_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("tolerant extension reset full sync");
+        assert_eq!(removed.files_removed, 1);
+        assert!(
+            codegraph_store::Store::open(&paths.current_db())
+                .unwrap()
+                .file_by_path("plugin.zz")
+                .unwrap()
+                .is_none(),
+            "malformed JSON keeps the existing tolerant empty-override semantics"
+        );
+        watcher.stop();
+    }
+
+    /// How long a test waits for a full reconcile to report.
+    const FULL_SYNC_WAIT: Duration = Duration::from_secs(10);
+
+    #[test]
+    fn root_gitignore_reload_reconciles_and_readmits_sources() {
+        let _env = crate::test_env::env_guard();
+        let dir = crate::sync::tests::TestDir::new("watch-gitignore-reload");
+        fs::create_dir_all(dir.path().join("generated")).unwrap();
+        fs::write(
+            dir.path().join("generated/drop.ts"),
+            "export function drop() { return 1; }\n",
+        )
+        .unwrap();
+        let paths = IndexPaths::resolve(dir.path(), None).unwrap();
+        let initial = crate::sync::sync_project_once(dir.path()).unwrap();
+        assert_eq!(initial.files_reindexed, 1);
+        let (outcome_tx, outcome_rx) = mpsc::channel();
+        let mut options = live_project_options(dir.path());
+        options.debounce = Duration::from_secs(30);
+        options.inert_for_tests = true;
+        options.on_sync_complete = Some(Arc::new(move |outcome| {
+            outcome_tx.send(outcome).unwrap();
+        }));
+        let watcher = ProjectWatcher::start(dir.path(), options).unwrap().unwrap();
+
+        fs::write(dir.path().join(".gitignore"), "generated/\n").unwrap();
+        watcher.ingest_event_for_tests(".gitignore");
+        watcher.ingest_event_for_tests("generated/drop.ts");
+        watcher.flush_for_tests();
+        // A full reconcile rescans and rewrites the index; a loaded Windows
+        // runner has taken over two seconds for it.
+        let removed = outcome_rx
+            .recv_timeout(FULL_SYNC_WAIT)
+            .expect("gitignore-removal full sync");
+        assert_eq!(removed.files_removed, 1);
+        assert_eq!(removed.trigger_paths, vec![".gitignore".to_string()]);
+
+        fs::write(dir.path().join(".gitignore"), "").unwrap();
+        watcher.ingest_event_for_tests(".gitignore");
+        watcher.flush_for_tests();
+        let readmitted = outcome_rx
+            .recv_timeout(FULL_SYNC_WAIT)
+            .expect("gitignore-readmission full sync");
+        assert_eq!(readmitted.files_reindexed, 1);
+        assert!(
+            codegraph_store::Store::open(&paths.current_db())
+                .unwrap()
+                .file_by_path("generated/drop.ts")
+                .unwrap()
+                .is_some()
+        );
+        watcher.stop();
+    }
+
+    /// The repository's `.git/info/exclude` decides scan membership like the
+    /// root `.gitignore` (upstream #1728), so an edit to it reloads the scope
+    /// and reconciles, although the rest of `.git/` is always ignored.
+    #[test]
+    fn repository_exclude_reload_reconciles_and_readmits_sources() {
+        let _env = crate::test_env::env_guard();
+        let dir = crate::sync::tests::TestDir::new("watch-exclude-reload");
+        fs::create_dir_all(dir.path().join(".git/info")).unwrap();
+        fs::create_dir_all(dir.path().join("generated")).unwrap();
+        fs::write(
+            dir.path().join("generated/drop.ts"),
+            "export function drop() { return 1; }\n",
+        )
+        .unwrap();
+        let paths = IndexPaths::resolve(dir.path(), None).unwrap();
+        let initial = crate::sync::sync_project_once(dir.path()).unwrap();
+        assert_eq!(initial.files_reindexed, 1);
+        let (outcome_tx, outcome_rx) = mpsc::channel();
+        let mut options = live_project_options(dir.path());
+        options.debounce = Duration::from_secs(30);
+        options.inert_for_tests = true;
+        options.on_sync_complete = Some(Arc::new(move |outcome| {
+            outcome_tx.send(outcome).unwrap();
+        }));
+        let watcher = ProjectWatcher::start(dir.path(), options).unwrap().unwrap();
+
+        fs::write(dir.path().join(".git/info/exclude"), "generated/\n").unwrap();
+        watcher.ingest_event_for_tests(".git/info/exclude");
+        watcher.ingest_event_for_tests("generated/drop.ts");
+        watcher.flush_for_tests();
+        let removed = outcome_rx
+            .recv_timeout(FULL_SYNC_WAIT)
+            .expect("exclude-removal full sync");
+        assert_eq!(removed.files_removed, 1);
+        assert_eq!(removed.trigger_paths, vec![".git/info/exclude".to_string()]);
+
+        fs::write(dir.path().join(".git/info/exclude"), "").unwrap();
+        watcher.ingest_event_for_tests(".git/info/exclude");
+        watcher.flush_for_tests();
+        let readmitted = outcome_rx
+            .recv_timeout(FULL_SYNC_WAIT)
+            .expect("exclude-readmission full sync");
+        assert_eq!(readmitted.files_reindexed, 1);
+        assert!(
+            codegraph_store::Store::open(&paths.current_db())
+                .unwrap()
+                .file_by_path("generated/drop.ts")
+                .unwrap()
+                .is_some()
+        );
+        watcher.stop();
+    }
+
+    #[test]
+    fn ambiguous_remove_of_known_directory_keeps_directory_semantics() {
+        // Windows ReadDirectoryChangesW reports directory deletion as Any. The
+        // current dirty implementation loses that identity unconditionally;
+        // the corrected classifier must corroborate it from the watcher's known
+        // directory state rather than from extension or the now-missing path.
+        let dir = crate::sync::tests::TestDir::new("watch-ambiguous-remove");
+        fs::create_dir_all(dir.path().join("src/feature")).unwrap();
+        fs::write(dir.path().join("src/README"), "extensionless file\n").unwrap();
+        let policy = WatchPolicy::new(dir.path());
+        let mut known_dirs = known_directory_paths(dir.path(), &policy);
+        fs::remove_dir_all(dir.path().join("src/feature")).unwrap();
+        fs::remove_file(dir.path().join("src/README")).unwrap();
+
+        let directory_batch = WatchEventBatch::from_event(
+            &EventKind::Remove(RemoveKind::Any),
+            vec![PathBuf::from("src/feature")],
+        );
+        assert!(
+            classify_removed_directory(directory_batch.removal, "src/feature", &mut known_dirs,),
+            "an ambiguous removal of a watcher-known directory must remain a directory removal"
+        );
+
+        let file_batch = WatchEventBatch::from_event(
+            &EventKind::Remove(RemoveKind::Any),
+            vec![PathBuf::from("src/README")],
+        );
+        assert!(
+            !classify_removed_directory(file_batch.removal, "src/README", &mut known_dirs),
+            "an extensionless deleted file must not be guessed to be a directory"
+        );
+    }
+
+    #[test]
+    fn real_watcher_classifies_a_removed_directory_as_a_full_sync() {
+        let _env = crate::test_env::env_guard();
+        // End-to-end with a REAL notify watcher: proves the OS actually delivers
+        // either an explicit Folder removal or Windows' ambiguous Any removal,
+        // and that the watcher escalates the known directory to a full sync.
+        let dir = crate::sync::tests::TestDir::new("watch-real-deleted-dir");
+        fs::create_dir_all(dir.path().join("src/feature")).unwrap();
+        fs::write(
+            dir.path().join("src/feature/mod.ts"),
+            "export const x = 1;\n",
+        )
+        .unwrap();
+
+        let full_calls = Arc::new(AtomicUsize::new(0));
+        let full_counter = Arc::clone(&full_calls);
+        let full_sync_fn: FullSyncFn = Arc::new(move || {
+            full_counter.fetch_add(1, AtomicOrdering::SeqCst);
+            Ok(SyncOutcome::default())
+        });
+        let sync_fn: SyncFn = Arc::new(|_paths| Ok(SyncOutcome::default()));
+        let watcher = ProjectWatcher::start(
+            dir.path(),
+            WatchOptions {
+                debounce: Duration::from_millis(50),
+                sync_fn: Some(sync_fn),
+                full_sync_fn: Some(full_sync_fn),
+                ..WatchOptions::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+
+        std::thread::sleep(Duration::from_millis(150));
+        fs::remove_dir_all(dir.path().join("src/feature")).unwrap();
+
+        let mut saw_full = false;
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(50));
+            if full_calls.load(AtomicOrdering::SeqCst) > 0 {
+                saw_full = true;
+                break;
+            }
+        }
+        watcher.stop();
+        assert!(
+            saw_full,
+            "removing a watched directory must escalate to the full sync"
+        );
+    }
+
+    #[test]
+    fn directory_removal_burst_deduplicates_to_one_full_sync() {
+        let _env = crate::test_env::env_guard();
+        // A `rm -rf` burst surfaces the folder removal AND each child removal.
+        // The full-sync escalation must dominate the per-file paths yet still
+        // collapse to ONE sync, with every event path retained as a trigger.
+        let dir = crate::sync::tests::TestDir::new("watch-deleted-dir-burst");
+        let full_calls = Arc::new(AtomicUsize::new(0));
+        let full_counter = Arc::clone(&full_calls);
+        let full_sync_fn: FullSyncFn = Arc::new(move || {
+            full_counter.fetch_add(1, AtomicOrdering::SeqCst);
+            Ok(SyncOutcome {
+                files_removed: 2,
+                ..Default::default()
+            })
+        });
+        let incremental_calls = Arc::new(AtomicUsize::new(0));
+        let incremental = Arc::clone(&incremental_calls);
+        let sync_fn: SyncFn = Arc::new(move |_paths| {
+            incremental.fetch_add(1, AtomicOrdering::SeqCst);
+            Ok(SyncOutcome::default())
+        });
+        let (outcome_tx, outcome_rx) = mpsc::channel();
+        let watcher = ProjectWatcher::start(
+            dir.path(),
+            WatchOptions {
+                debounce: Duration::from_secs(30),
+                inert_for_tests: true,
+                sync_fn: Some(sync_fn),
+                full_sync_fn: Some(full_sync_fn),
+                on_sync_complete: Some(Arc::new(move |outcome| {
+                    outcome_tx.send(outcome).unwrap();
+                })),
+                ..WatchOptions::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+
+        watcher.ingest_event_for_tests("src/feature/beta.ts");
+        watcher.ingest_removed_dir_for_tests("src/feature");
+        watcher.ingest_event_for_tests("src/feature/alpha.ts");
+        watcher.ingest_event_for_tests("src/feature/beta.ts");
+        watcher.flush_for_tests();
+        let outcome = outcome_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("burst sync completion");
+        assert!(watcher.pending_files().is_empty());
+        watcher.stop();
+
+        assert!(
+            outcome_rx.try_recv().is_err(),
+            "the burst must collapse to one sync"
+        );
+        assert_eq!(
+            full_calls.load(AtomicOrdering::SeqCst),
+            1,
+            "the full sync must run exactly once for the burst"
+        );
+        assert_eq!(
+            incremental_calls.load(AtomicOrdering::SeqCst),
+            0,
+            "a full-sync burst must not also run the incremental sync"
+        );
+        assert_eq!(
+            outcome.trigger_paths,
+            vec![
+                "src/feature".to_string(),
+                "src/feature/alpha.ts".to_string(),
+                "src/feature/beta.ts".to_string(),
+            ],
+            "every event path in the burst stays a sorted, deduped trigger path"
+        );
+    }
+
+    #[test]
+    fn removed_ignored_directory_does_not_schedule_a_full_sync() {
+        let _env = crate::test_env::env_guard();
+        // The escalation honors the watch policy: an ignored directory removal
+        // is still dropped, so no sync is scheduled at all.
+        let dir = crate::sync::tests::TestDir::new("watch-deleted-dir-ignored");
+        let full_calls = Arc::new(AtomicUsize::new(0));
+        let full_counter = Arc::clone(&full_calls);
+        let full_sync_fn: FullSyncFn = Arc::new(move || {
+            full_counter.fetch_add(1, AtomicOrdering::SeqCst);
+            Ok(SyncOutcome::default())
+        });
+        let watcher = ProjectWatcher::start(
+            dir.path(),
+            WatchOptions {
+                debounce: Duration::from_secs(30),
+                inert_for_tests: true,
+                full_sync_fn: Some(full_sync_fn),
+                ..WatchOptions::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+
+        watcher.ingest_removed_dir_for_tests("node_modules/pkg");
+        watcher.flush_for_tests();
+        watcher.stop();
+        assert_eq!(full_calls.load(AtomicOrdering::SeqCst), 0);
+    }
+
+    #[test]
+    fn ignored_directory_event_does_not_schedule_reindex() {
+        let _env = crate::test_env::env_guard();
+        let dir = crate::sync::tests::TestDir::new("watch-ignore");
+        fs::create_dir_all(dir.path().join("node_modules/pkg")).unwrap();
+        fs::write(
+            dir.path().join("node_modules/pkg/index.ts"),
+            "export const ignored = 1;\n",
+        )
+        .unwrap();
+        let outcomes = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&outcomes);
+        let watcher = ProjectWatcher::start(
+            dir.path(),
+            WatchOptions {
+                debounce: Duration::from_millis(50),
+                inert_for_tests: true,
+                on_sync_complete: Some(Arc::new(move |outcome| {
+                    seen.lock().unwrap().push(outcome);
+                })),
+                ..WatchOptions::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+
+        watcher.ingest_event_for_tests("node_modules/pkg/index.ts");
+        std::thread::sleep(Duration::from_millis(150));
+        watcher.stop();
+        assert!(outcomes.lock().unwrap().is_empty());
+    }
+
+    use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+
+    fn notify_io(errno: i32) -> notify::Error {
+        notify::Error::io(io::Error::from_raw_os_error(errno))
+    }
+
+    #[test]
+    fn classify_maps_errnos_to_handling_classes() {
+        assert_eq!(
+            classify_watch_error(&io::Error::from_raw_os_error(EMFILE)),
+            WatchErrorClass::Degrade
+        );
+        assert_eq!(
+            classify_watch_error(&io::Error::from_raw_os_error(ENFILE)),
+            WatchErrorClass::Degrade
+        );
+        assert_eq!(
+            classify_watch_error(&io::Error::from_raw_os_error(ENOSPC)),
+            WatchErrorClass::Warn
+        );
+        assert_eq!(
+            classify_watch_error(&io::Error::from_raw_os_error(2)),
+            WatchErrorClass::Other
+        );
+    }
+
+    #[test]
+    fn classify_notify_error_maps_kinds() {
+        assert_eq!(
+            classify_notify_error(&notify_io(EMFILE)),
+            WatchErrorClass::Degrade
+        );
+        assert_eq!(
+            classify_notify_error(&notify::Error::new(notify::ErrorKind::MaxFilesWatch)),
+            WatchErrorClass::Warn
+        );
+        assert_eq!(
+            classify_notify_error(&notify::Error::new(notify::ErrorKind::WatchNotFound)),
+            WatchErrorClass::Other
+        );
+    }
+
+    #[test]
+    fn start_returns_none_when_watch_disabled_by_flag() {
+        let _env = crate::test_env::env_guard();
+        let dir = crate::sync::tests::TestDir::new("watch-nowatch-flag");
+        let watcher = ProjectWatcher::start(
+            dir.path(),
+            WatchOptions {
+                no_watch: true,
+                inert_for_tests: true,
+                ..WatchOptions::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            watcher.is_none(),
+            "no_watch=true must disable the watcher (start returns None)"
+        );
+    }
+
+    #[test]
+    fn emfile_degrades_and_fires_on_degraded_exactly_once() {
+        let state = Arc::new(DegradedState::default());
+        let degraded_calls = Arc::new(AtomicUsize::new(0));
+        let sync_err_calls = Arc::new(AtomicUsize::new(0));
+        let dc = Arc::clone(&degraded_calls);
+        let sc = Arc::clone(&sync_err_calls);
+        let on_degraded: Option<NoticeCallback> = Some(Arc::new(move |_| {
+            dc.fetch_add(1, AtomicOrdering::SeqCst);
+        }));
+        let on_sync_error: Option<NoticeCallback> = Some(Arc::new(move |_| {
+            sc.fetch_add(1, AtomicOrdering::SeqCst);
+        }));
+
+        for _ in 0..3 {
+            let class =
+                handle_watch_error(&notify_io(EMFILE), &state, &on_degraded, &on_sync_error);
+            assert_eq!(class, WatchErrorClass::Degrade);
+        }
+
+        assert!(state.is_degraded());
+        assert!(state.reason().is_some());
+        assert_eq!(degraded_calls.load(AtomicOrdering::SeqCst), 1);
+        assert_eq!(sync_err_calls.load(AtomicOrdering::SeqCst), 0);
+    }
+
+    #[test]
+    fn enospc_warns_but_does_not_degrade() {
+        let state = Arc::new(DegradedState::default());
+        let degraded_calls = Arc::new(AtomicUsize::new(0));
+        let sync_err_calls = Arc::new(AtomicUsize::new(0));
+        let dc = Arc::clone(&degraded_calls);
+        let sc = Arc::clone(&sync_err_calls);
+        let on_degraded: Option<NoticeCallback> = Some(Arc::new(move |_| {
+            dc.fetch_add(1, AtomicOrdering::SeqCst);
+        }));
+        let on_sync_error: Option<NoticeCallback> = Some(Arc::new(move |_| {
+            sc.fetch_add(1, AtomicOrdering::SeqCst);
+        }));
+
+        let class = handle_watch_error(&notify_io(ENOSPC), &state, &on_degraded, &on_sync_error);
+
+        assert_eq!(class, WatchErrorClass::Warn);
+        assert!(!state.is_degraded());
+        assert_eq!(degraded_calls.load(AtomicOrdering::SeqCst), 0);
+        assert_eq!(sync_err_calls.load(AtomicOrdering::SeqCst), 1);
+    }
+
+    #[test]
+    fn backoff_doubles_and_caps_at_thirty_seconds() {
+        let mut backoff = Duration::ZERO;
+        let mut last = Duration::ZERO;
+        for _ in 0..64 {
+            backoff = next_backoff(backoff);
+            assert!(backoff <= MAX_BACKOFF, "backoff {backoff:?} exceeded cap");
+            assert!(backoff >= last || backoff == MAX_BACKOFF);
+            last = backoff;
+        }
+        assert_eq!(backoff, MAX_BACKOFF);
+    }
+
+    #[test]
+    fn lock_contention_retries_then_degrades_after_budget() {
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&attempts);
+        let sync_fn: SyncFn = Arc::new(move |_paths: Vec<String>| {
+            counter.fetch_add(1, AtomicOrdering::SeqCst);
+            Err(anyhow::anyhow!("database is locked"))
+        });
+        let slept = Arc::new(Mutex::new(Vec::<Duration>::new()));
+        let recorder = Arc::clone(&slept);
+        let outcome = run_sync_with_backoff_inner(
+            &sync_fn,
+            vec!["src/app.ts".to_string()],
+            Duration::from_millis(10),
+            move |d| recorder.lock().unwrap().push(d),
+        );
+        match outcome {
+            SyncAttempt::Degraded(reason) => assert!(reason.contains("contention")),
+            SyncAttempt::Done(_) => panic!("expected degrade, got Done"),
+            SyncAttempt::Error(reason) => panic!("expected degrade, got Error: {reason}"),
+        }
+        assert!(attempts.load(AtomicOrdering::SeqCst) >= 2);
+        assert!(slept.lock().unwrap().iter().all(|d| *d <= MAX_BACKOFF));
+    }
+
+    #[test]
+    fn non_contention_sync_error_surfaces_without_degrading() {
+        let sync_fn: SyncFn =
+            Arc::new(|_paths: Vec<String>| Err(anyhow::anyhow!("parse error in file")));
+        let outcome = run_sync_with_backoff_inner(
+            &sync_fn,
+            vec!["src/app.ts".to_string()],
+            Duration::from_millis(10),
+            |_| {},
+        );
+        match outcome {
+            SyncAttempt::Error(reason) => assert!(reason.contains("parse error")),
+            SyncAttempt::Done(_) => panic!("expected non-degrading Error, got Done"),
+            SyncAttempt::Degraded(_) => panic!("expected non-degrading Error, got Degraded"),
+        }
+    }
+
+    #[test]
+    fn persistent_errors_disable_auto_sync_after_threshold() {
+        // #1127: a repeatable non-contention error retries a bounded number of
+        // times, then escalates to a disabled state with an actionable message.
+        let mut consecutive = 0u32;
+        let outcome = SyncAttempt::Error("sync failed: schema mismatch".to_string());
+        for _ in 1..MAX_CONSECUTIVE_SYNC_ERRORS {
+            match classify_persistent_failure(&outcome, &mut consecutive) {
+                PersistentFailure::Surface => {}
+                PersistentFailure::Disable(_) => {
+                    panic!("must not disable before {MAX_CONSECUTIVE_SYNC_ERRORS} errors")
+                }
+                PersistentFailure::Degrade(_) => {
+                    panic!("non-contention must not report contention")
+                }
+            }
+        }
+        match classify_persistent_failure(&outcome, &mut consecutive) {
+            PersistentFailure::Disable(message) => {
+                assert!(
+                    message.contains("schema mismatch"),
+                    "message must name the underlying error: {message}"
+                );
+                assert!(
+                    message.contains("codegraph sync"),
+                    "message must point at the manual recovery command: {message}"
+                );
+            }
+            other => panic!("expected Disable at the threshold, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_single_success_resets_the_error_counter() {
+        // #1127: a transient hiccup must not accumulate toward disable — one
+        // successful sync resets the consecutive-error count.
+        let mut consecutive = 0u32;
+        let err = SyncAttempt::Error("sync failed: transient".to_string());
+        for _ in 0..(MAX_CONSECUTIVE_SYNC_ERRORS - 1) {
+            classify_persistent_failure(&err, &mut consecutive);
+        }
+        assert_eq!(consecutive, MAX_CONSECUTIVE_SYNC_ERRORS - 1);
+
+        let outcome = SyncOutcome::default();
+        let done = SyncAttempt::Done(outcome);
+        assert!(matches!(
+            classify_persistent_failure(&done, &mut consecutive),
+            PersistentFailure::Surface
+        ));
+        assert_eq!(consecutive, 0, "one success must reset the counter");
+
+        // After the reset the very next error is surfaced, NOT disabled.
+        assert!(matches!(
+            classify_persistent_failure(&err, &mut consecutive),
+            PersistentFailure::Surface
+        ));
+    }
+
+    #[test]
+    fn contention_degrade_path_is_unchanged_by_persistent_failure() {
+        // #1127 must not touch the lock-contention degrade path: a Degraded
+        // outcome passes straight through and never counts as a persistent error.
+        let mut consecutive = 7u32;
+        let outcome = SyncAttempt::Degraded("sync write-lock contention exceeded".to_string());
+        match classify_persistent_failure(&outcome, &mut consecutive) {
+            PersistentFailure::Degrade(reason) => assert!(reason.contains("contention")),
+            other => panic!("contention must map to Degrade, got {other:?}"),
+        }
+        assert_eq!(
+            consecutive, 7,
+            "the contention path must not disturb the error counter"
+        );
+    }
+
+    #[test]
+    fn fresh_watcher_is_not_degraded_and_has_no_reason() {
+        let _env = crate::test_env::env_guard();
+        // Given: an inert watcher that never hits a backend error.
+        let dir = crate::sync::tests::TestDir::new("watch-not-degraded");
+        let watcher = ProjectWatcher::start(
+            dir.path(),
+            WatchOptions {
+                inert_for_tests: true,
+                ..WatchOptions::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+
+        // Then: the degraded accessors report a healthy watcher.
+        assert!(!watcher.is_degraded());
+        assert!(watcher.degraded_reason().is_none());
+        watcher.stop();
+    }
+
+    #[test]
+    fn start_serve_watcher_returns_none_when_watching_is_disabled() {
+        let _env = crate::test_env::env_guard();
+        // Given: a normal project but the no_watch flag forced on.
+        let dir = crate::sync::tests::TestDir::new("watch-serve-disabled");
+        // Then: the public wrapper returns Ok(None) (no watcher started).
+        let watcher = start_serve_watcher(
+            dir.path(),
+            WatchOptions {
+                no_watch: true,
+                inert_for_tests: true,
+                ..WatchOptions::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            watcher.is_none(),
+            "start_serve_watcher must not start a watcher when disabled"
+        );
+    }
+
+    #[test]
+    fn start_serve_watcher_starts_an_inert_watcher_for_a_normal_project() {
+        let _env = crate::test_env::env_guard();
+        // Given: a normal project directory.
+        let dir = crate::sync::tests::TestDir::new("watch-serve-start");
+        // Then: the public wrapper starts and returns an inert watcher.
+        let watcher = start_serve_watcher(
+            dir.path(),
+            WatchOptions {
+                inert_for_tests: true,
+                ..WatchOptions::default()
+            },
+        )
+        .unwrap()
+        .expect("watcher should start for a normal project");
+        assert!(!watcher.is_degraded());
+        watcher.stop();
+    }
+
+    #[test]
+    fn pending_files_snapshot_reflects_ingested_events_before_debounce() {
+        let _env = crate::test_env::env_guard();
+        // Given: an inert watcher with a long debounce so events stay pending.
+        let dir = crate::sync::tests::TestDir::new("watch-pending");
+        fs::create_dir_all(dir.path().join("src")).unwrap();
+        let db = crate::sync::default_db_path(dir.path()).unwrap();
+        let watcher = ProjectWatcher::start(
+            dir.path(),
+            WatchOptions {
+                debounce: Duration::from_secs(30),
+                inert_for_tests: true,
+                db_path: Some(db),
+                ..WatchOptions::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+
+        // When: two distinct source events are ingested.
+        watcher.ingest_event_for_tests("src/alpha.ts");
+        watcher.ingest_event_for_tests("src/beta.ts");
+        // Then: poll the snapshot until both land (the loop processes async).
+        let mut paths = Vec::new();
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(25));
+            paths = watcher
+                .pending_files()
+                .into_iter()
+                .map(|p| p.path)
+                .collect::<Vec<_>>();
+            if paths.len() == 2 {
+                break;
+            }
+        }
+        assert_eq!(
+            paths,
+            vec!["src/alpha.ts".to_string(), "src/beta.ts".to_string()]
+        );
+        for entry in watcher.pending_files() {
+            assert!(entry.first_seen_ms <= entry.last_seen_ms);
+        }
+        watcher.stop();
+    }
+
+    /// A watcher whose event loop is INSIDE a sync must not be forced to a join:
+    /// `begin_shutdown` returns immediately, `is_finished` truthfully stays false
+    /// while the sync runs, and `detach` releases the handle without blocking. This
+    /// is what lets the daemon's bounded drain report an INCOMPLETE result instead
+    /// of blocking past its budget inside `Drop`. The sync blocks on a barrier, so
+    /// "still running" is deterministic rather than timed.
+    #[test]
+    fn begin_shutdown_and_detach_never_block_on_a_running_sync() {
+        let _env = crate::test_env::env_guard();
+        let dir = crate::sync::tests::TestDir::new("watch-running-sync");
+        let release = Arc::new(std::sync::Barrier::new(2));
+        let entered = Arc::new(AtomicBool::new(false));
+        let sync_release = Arc::clone(&release);
+        let sync_entered = Arc::clone(&entered);
+        let watcher = ProjectWatcher::start(
+            dir.path(),
+            WatchOptions {
+                debounce: Duration::from_millis(1),
+                inert_for_tests: true,
+                sync_fn: Some(Arc::new(move |_paths| {
+                    sync_entered.store(true, AtomicOrdering::SeqCst);
+                    sync_release.wait();
+                    Ok(SyncOutcome::default())
+                })),
+                ..WatchOptions::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+
+        watcher.ingest_event_for_tests("src/app.ts");
+        while !entered.load(AtomicOrdering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        let started = Instant::now();
+        watcher.begin_shutdown();
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "begin_shutdown must not join a running sync"
+        );
+        assert!(
+            !watcher.is_finished(),
+            "a watcher inside a sync must report itself unfinished"
+        );
+
+        let started = Instant::now();
+        watcher.detach();
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "detach must not join a running sync"
+        );
+        release.wait();
+    }
+
+    #[test]
+    fn begin_shutdown_is_nonblocking_and_detach_skips_the_join() {
+        let _env = crate::test_env::env_guard();
+        // Given: an inert watcher whose event loop is idle.
+        let dir = crate::sync::tests::TestDir::new("watch-begin-shutdown");
+        let watcher = ProjectWatcher::start(
+            dir.path(),
+            WatchOptions {
+                inert_for_tests: true,
+                sync_fn: Some(Arc::new(|_paths| Ok(SyncOutcome::default()))),
+                ..WatchOptions::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+
+        // When: shutdown begins.
+        let cancel = watcher.cancellation();
+        watcher.begin_shutdown();
+
+        // Then: cancellation is observable immediately and the call did not join.
+        assert!(cancel.is_cancelled());
+        watcher.begin_shutdown();
+        for _ in 0..200 {
+            if watcher.is_finished() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            watcher.is_finished(),
+            "the event loop must exit after begin_shutdown"
+        );
+        watcher.detach();
+    }
+
+    #[test]
+    fn event_loop_reports_non_degrading_sync_error_through_callback() {
+        let _env = crate::test_env::env_guard();
+        // Given: an inert watcher whose injected sync_fn always fails with a
+        // non-contention error, plus recorders for both notice callbacks.
+        let dir = crate::sync::tests::TestDir::new("watch-loop-error");
+        let sync_errors = Arc::new(Mutex::new(Vec::<String>::new()));
+        let degraded_calls = Arc::new(AtomicUsize::new(0));
+        let se = Arc::clone(&sync_errors);
+        let dc = Arc::clone(&degraded_calls);
+        let sync_fn: SyncFn =
+            Arc::new(|_paths| Err(anyhow::anyhow!("parse error while re-extracting")));
+        let watcher = ProjectWatcher::start(
+            dir.path(),
+            WatchOptions {
+                debounce: Duration::from_millis(40),
+                inert_for_tests: true,
+                sync_fn: Some(sync_fn),
+                on_sync_error: Some(Arc::new(move |msg| se.lock().unwrap().push(msg))),
+                on_degraded: Some(Arc::new(move |_| {
+                    dc.fetch_add(1, AtomicOrdering::SeqCst);
+                })),
+                ..WatchOptions::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+
+        // When: a source event flushes through the debounce into the failing sync.
+        watcher.ingest_event_for_tests("src/app.ts");
+        let mut saw_error = false;
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(25));
+            if !sync_errors.lock().unwrap().is_empty() {
+                saw_error = true;
+                break;
+            }
+        }
+        watcher.stop();
+
+        // Then: the sync-error callback fired, the watcher did NOT degrade, and
+        // the error text is surfaced.
+        assert!(
+            saw_error,
+            "on_sync_error must fire for a non-contention error"
+        );
+        assert_eq!(degraded_calls.load(AtomicOrdering::SeqCst), 0);
+        assert!(
+            sync_errors.lock().unwrap()[0].contains("parse error"),
+            "the surfaced message must carry the underlying error"
+        );
+    }
+
+    /// A failed sync leaves its batch unindexed. A directory removal owes a
+    /// full reconcile and adds no pending file, so dropping the batch on the
+    /// failure lost the reconcile and the removed files kept their nodes
+    /// (upstream #1964): both the paths and the owed full sync are kept and
+    /// retried after a backoff.
+    #[test]
+    fn a_failed_sync_keeps_its_batch_and_owed_full_reconcile_and_retries() {
+        let _env = crate::test_env::env_guard();
+        let dir = crate::sync::tests::TestDir::new("watch-retry-owed-full");
+        let full_calls = Arc::new(AtomicUsize::new(0));
+        let full_counter = Arc::clone(&full_calls);
+        let full_sync_fn: FullSyncFn = Arc::new(move || {
+            if full_counter.fetch_add(1, AtomicOrdering::SeqCst) == 0 {
+                return Err(anyhow::anyhow!("disk full while removing nodes"));
+            }
+            Ok(SyncOutcome {
+                files_removed: 2,
+                ..Default::default()
+            })
+        });
+        let incremental_paths = Arc::new(Mutex::new(Vec::<Vec<String>>::new()));
+        let recorded = Arc::clone(&incremental_paths);
+        let sync_fn: SyncFn = Arc::new(move |paths| {
+            let mut calls = recorded.lock().unwrap();
+            calls.push(paths);
+            if calls.len() == 1 {
+                return Err(anyhow::anyhow!("parse error while re-extracting"));
+            }
+            Ok(SyncOutcome::default())
+        });
+        let (outcome_tx, outcome_rx) = mpsc::channel();
+        let watcher = ProjectWatcher::start(
+            dir.path(),
+            WatchOptions {
+                debounce: Duration::from_millis(20),
+                inert_for_tests: true,
+                sync_fn: Some(sync_fn),
+                full_sync_fn: Some(full_sync_fn),
+                on_sync_complete: Some(Arc::new(move |outcome| {
+                    outcome_tx.send(outcome).unwrap();
+                })),
+                ..WatchOptions::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+
+        watcher.ingest_removed_dir_for_tests("src/feature");
+        watcher.flush_for_tests();
+        let outcome = outcome_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the owed full reconcile is retried");
+        assert_eq!(outcome.files_removed, 2);
+        assert_eq!(full_calls.load(AtomicOrdering::SeqCst), 2);
+        assert!(incremental_paths.lock().unwrap().is_empty());
+
+        watcher.ingest_event_for_tests("src/app.ts");
+        watcher.flush_for_tests();
+        outcome_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the failed batch is retried");
+        assert_eq!(
+            *incremental_paths.lock().unwrap(),
+            vec![
+                vec!["src/app.ts".to_string()],
+                vec!["src/app.ts".to_string()]
+            ]
+        );
+        assert!(watcher.pending_files().is_empty());
+        watcher.stop();
+    }
+
+    /// Lock contention past the budget pauses auto-sync as RECOVERING rather
+    /// than stopping it: changes are still collected, a FULL reconcile is
+    /// retried on a slow cadence, and the one that commits restores health
+    /// (upstream #1959).
+    #[test]
+    fn lock_contention_pauses_auto_sync_until_a_full_reconcile_commits() {
+        let _env = crate::test_env::env_guard();
+        let dir = crate::sync::tests::TestDir::new("watch-recover-lock");
+        let held = Arc::new(AtomicBool::new(true));
+        let full_calls = Arc::new(AtomicUsize::new(0));
+        let full_held = Arc::clone(&held);
+        let full_counter = Arc::clone(&full_calls);
+        let full_sync_fn: FullSyncFn = Arc::new(move || {
+            full_counter.fetch_add(1, AtomicOrdering::SeqCst);
+            if full_held.load(AtomicOrdering::SeqCst) {
+                return Err(anyhow::anyhow!("database is locked"));
+            }
+            Ok(SyncOutcome {
+                files_reindexed: 2,
+                ..Default::default()
+            })
+        });
+        let held_for_sync = Arc::clone(&held);
+        let sync_fn: SyncFn = Arc::new(move |_paths| {
+            if held_for_sync.load(AtomicOrdering::SeqCst) {
+                return Err(anyhow::anyhow!("database is locked"));
+            }
+            Ok(SyncOutcome::default())
+        });
+        let notices = Arc::new(Mutex::new(Vec::<String>::new()));
+        let recorded = Arc::clone(&notices);
+        let stops = Arc::new(AtomicUsize::new(0));
+        let stop_counter = Arc::clone(&stops);
+        let (outcome_tx, outcome_rx) = mpsc::channel();
+        let watcher = ProjectWatcher::start(
+            dir.path(),
+            WatchOptions {
+                debounce: Duration::from_millis(20),
+                inert_for_tests: true,
+                sync_fn: Some(sync_fn),
+                full_sync_fn: Some(full_sync_fn),
+                lock_contention_budget: Duration::from_millis(1),
+                lock_recovery_interval: Duration::from_millis(50),
+                on_sync_error: Some(Arc::new(move |msg| recorded.lock().unwrap().push(msg))),
+                on_degraded: Some(Arc::new(move |_| {
+                    stop_counter.fetch_add(1, AtomicOrdering::SeqCst);
+                })),
+                on_sync_complete: Some(Arc::new(move |outcome| {
+                    outcome_tx.send(outcome).unwrap();
+                })),
+                ..WatchOptions::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(watch_health(dir.path()), Some(WatchHealth::Healthy));
+
+        watcher.ingest_event_for_tests("src/app.ts");
+        watcher.flush_for_tests();
+        let mut recovering = false;
+        for _ in 0..80 {
+            if matches!(watcher.health(), WatchHealth::Recovering { .. }) {
+                recovering = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert!(recovering, "contention must pause auto-sync as recovering");
+        assert!(matches!(
+            watch_health(dir.path()),
+            Some(WatchHealth::Recovering { .. })
+        ));
+        assert!(watcher.is_degraded());
+        assert_eq!(
+            stops.load(AtomicOrdering::SeqCst),
+            0,
+            "recovering is not a stop"
+        );
+        assert!(
+            notices.lock().unwrap()[0].contains("auto-sync paused"),
+            "{:?}",
+            notices.lock().unwrap()
+        );
+        watcher.ingest_event_for_tests("src/other.ts");
+
+        held.store(false, AtomicOrdering::SeqCst);
+        let outcome = outcome_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the full reconcile commits once the writer is gone");
+        assert_eq!(outcome.files_reindexed, 2);
+        assert_eq!(watcher.health(), WatchHealth::Healthy);
+        assert_eq!(watch_health(dir.path()), Some(WatchHealth::Healthy));
+        assert!(
+            full_calls.load(AtomicOrdering::SeqCst) >= 1,
+            "the recovery ran the full reconcile"
+        );
+        assert!(watcher.pending_files().is_empty());
+        watcher.stop();
+        assert_eq!(
+            watch_health(dir.path()),
+            None,
+            "a stopped watcher is unregistered"
+        );
+    }
+
+    /// A long foreground `index` holds the permanent index lock past a sync's
+    /// bounded acquisition: that is contention to back off from, not a sync
+    /// failure counted toward disabling auto-sync.
+    #[test]
+    fn an_index_lease_timeout_is_lock_contention() {
+        let timed_out = codegraph_store::IndexLeaseError::TimedOut {
+            path: std::path::PathBuf::from("/p/.codegraph/codegraph.lock"),
+        };
+        assert!(is_lock_contention(&anyhow::Error::new(
+            codegraph_store::StoreError::Lease(timed_out)
+        )));
+        assert!(is_lock_contention(
+            &anyhow::Error::new(codegraph_store::IndexLeaseError::TimedOut {
+                path: std::path::PathBuf::from("/p/.codegraph/codegraph.lock"),
+            })
+            .context("opening the sync writer")
+        ));
+        assert!(!is_lock_contention(&anyhow::anyhow!(
+            "schema version mismatch"
+        )));
+    }
+
+    #[test]
+    fn event_loop_disables_auto_sync_after_persistent_errors() {
+        let _env = crate::test_env::env_guard();
+        // #1127: an injected sync_fn that always fails with the SAME
+        // non-contention error must, after MAX_CONSECUTIVE_SYNC_ERRORS flushes,
+        // degrade the watcher with an actionable message and stop retrying.
+        let dir = crate::sync::tests::TestDir::new("watch-loop-disable");
+        let degrade_msgs = Arc::new(Mutex::new(Vec::<String>::new()));
+        let dm = Arc::clone(&degrade_msgs);
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&attempts);
+        let sync_fn: SyncFn = Arc::new(move |_paths| {
+            counter.fetch_add(1, AtomicOrdering::SeqCst);
+            Err(anyhow::anyhow!("schema version mismatch"))
+        });
+        let watcher = ProjectWatcher::start(
+            dir.path(),
+            WatchOptions {
+                debounce: Duration::from_millis(20),
+                inert_for_tests: true,
+                sync_fn: Some(sync_fn),
+                on_degraded: Some(Arc::new(move |msg| dm.lock().unwrap().push(msg))),
+                ..WatchOptions::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+
+        for i in 0..MAX_CONSECUTIVE_SYNC_ERRORS {
+            watcher.ingest_event_for_tests(format!("src/app{i}.ts"));
+            std::thread::sleep(Duration::from_millis(60));
+        }
+        let mut degraded = false;
+        for _ in 0..40 {
+            if watcher.is_degraded() {
+                degraded = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        watcher.stop();
+
+        assert!(degraded, "watcher must degrade after persistent failures");
+        let msgs = degrade_msgs.lock().unwrap();
+        assert_eq!(msgs.len(), 1, "on_degraded must fire exactly once");
+        assert!(
+            msgs[0].contains("schema version mismatch") && msgs[0].contains("codegraph sync"),
+            "disable message must name the error and point at the fix: {}",
+            msgs[0]
+        );
+    }
+
+    #[test]
+    fn maybe_deleted_source_tracks_builtin_language_table() {
+        // A deleted file is "source" iff its extension maps to a builtin
+        // language in `builtin_language_for_ext` (the single source of truth).
+        // GDScript (`gd`) regression: the prior hardcoded SOURCE_EXTENSIONS list
+        // omitted it, so a deleted `.gd` file was wrongly skipped on cleanup.
+        assert!(
+            maybe_deleted_source("foo.gd"),
+            "gd is a builtin source language"
+        );
+        assert!(
+            maybe_deleted_source("foo.ts"),
+            "ts is a builtin source language"
+        );
+        assert!(
+            !maybe_deleted_source("foo.unknownxyz"),
+            "unknown extension is not a source language"
+        );
+        assert!(
+            !maybe_deleted_source("README.md"),
+            "md is not a builtin source language"
+        );
+    }
+
+    #[test]
+    fn collect_watch_dirs_prunes_ignored_subtrees() {
+        let dir = crate::sync::tests::TestDir::new("watch-collect-dirs");
+        let root = dir.path();
+        // A realistic tree: source dirs to keep, and one TOP-LEVEL dir per ignore
+        // family the WatchPolicy recognizes (node_modules / .venv / __pycache__ /
+        // .git / .codegraph), each with a descendant that must also be excluded.
+        // The policy's ignore rules anchor at the relative-path root, so a
+        // top-level ignored dir prunes its whole subtree — that is exactly the
+        // existing semantics we must honor (not extend) at watch-registration time.
+        for keep in ["src", "src/inner", "lib"] {
+            fs::create_dir_all(root.join(keep)).unwrap();
+        }
+        for ignored in [
+            "node_modules/pkg",
+            ".venv/lib/site-packages",
+            "__pycache__/sub",
+            ".git/objects",
+            ".codegraph/cache",
+        ] {
+            fs::create_dir_all(root.join(ignored)).unwrap();
+        }
+
+        let policy = WatchPolicy::new(root);
+        let dirs = collect_watch_dirs(root, &policy);
+
+        let rels = |dirs: &[PathBuf]| -> Vec<String> {
+            dirs.iter()
+                .map(|d| {
+                    d.strip_prefix(root)
+                        .map(normalize_relative_for_test)
+                        .unwrap_or_default()
+                })
+                .collect()
+        };
+        let got = rels(&dirs);
+
+        // Root and every real source dir are watched.
+        assert!(dirs.iter().any(|d| d == root), "root must be watched");
+        for keep in ["src", "src/inner", "lib"] {
+            assert!(got.contains(&keep.to_string()), "missing source dir {keep}");
+        }
+        // No ignored dir OR descendant survives — the walk never descended.
+        for bad in [
+            "node_modules",
+            "node_modules/pkg",
+            ".venv",
+            ".venv/lib",
+            ".venv/lib/site-packages",
+            "__pycache__",
+            "__pycache__/sub",
+            ".git",
+            ".git/objects",
+            ".codegraph",
+            ".codegraph/cache",
+        ] {
+            assert!(
+                !got.contains(&bad.to_string()),
+                "ignored subtree {bad} must be pruned, got {got:?}"
+            );
+        }
+        // Deterministic: output is sorted.
+        let mut sorted = dirs.clone();
+        sorted.sort();
+        assert_eq!(dirs, sorted, "collect_watch_dirs must be sorted");
+    }
+
+    #[test]
+    fn native_recursive_backend_registers_only_the_root() {
+        // Given: a backend whose OS watcher covers descendants natively.
+        let dir = crate::sync::tests::TestDir::new("watch-native-targets");
+        fs::create_dir_all(dir.path().join("src/nested")).unwrap();
+        let policy = WatchPolicy::new(dir.path());
+
+        // When: the initial watch targets are calculated.
+        let targets = initial_watch_targets(WatchBackend::NativeRecursive, dir.path(), &policy);
+
+        // Then: exactly one recursive root registration is selected.
+        assert_eq!(
+            targets,
+            vec![(dir.path().to_path_buf(), RecursiveMode::Recursive)]
+        );
+    }
+
+    #[test]
+    fn per_dir_backend_registers_the_pruned_non_recursive_set() {
+        // Given: retained source directories and an ignored subtree.
+        let dir = crate::sync::tests::TestDir::new("watch-per-dir-targets");
+        fs::create_dir_all(dir.path().join("src/nested")).unwrap();
+        fs::create_dir_all(dir.path().join("node_modules/pkg")).unwrap();
+        let policy = WatchPolicy::new(dir.path());
+
+        // When: the initial watch targets are calculated.
+        let targets = initial_watch_targets(WatchBackend::PerDirNonRecursive, dir.path(), &policy);
+
+        // Then: every retained directory is non-recursive and ignored dirs are absent.
+        assert_eq!(
+            targets,
+            vec![
+                (dir.path().to_path_buf(), RecursiveMode::NonRecursive),
+                (dir.path().join("src"), RecursiveMode::NonRecursive),
+                (dir.path().join("src/nested"), RecursiveMode::NonRecursive),
+            ]
+        );
+    }
+
+    #[test]
+    fn native_recursive_registration_does_not_top_up_new_directories() {
+        // Given: a new directory under a native-recursive watch and an injected
+        // registration callback that records every attempted `.watch()` call.
+        let dir = crate::sync::tests::TestDir::new("watch-native-new-dir");
+        let new_dir = dir.path().join("feature");
+        fs::create_dir_all(new_dir.join("nested")).unwrap();
+        let policy = WatchPolicy::new(dir.path());
+        let mut registrations = Vec::new();
+
+        // When: the create-event top-up path runs for the new directory.
+        register_new_dirs_with(
+            WatchBackend::NativeRecursive,
+            &policy,
+            &new_dir,
+            |path, mode| registrations.push((path.to_path_buf(), mode)),
+        );
+
+        // Then: the native root watch grows by zero registrations.
+        assert!(registrations.is_empty());
+    }
+
+    fn normalize_relative_for_test(relative: &Path) -> String {
+        relative.to_string_lossy().replace('\\', "/")
+    }
+
+    #[test]
+    fn collect_watch_dirs_prunes_nested_ignored_subtrees() {
+        let dir = crate::sync::tests::TestDir::new("watch-collect-nested");
+        let root = dir.path();
+        // A project nested 3+ levels under root, with a `.pnpm`-style nested
+        // node_modules tree. The whole nested ignore subtree (and its
+        // descendants) must be pruned while real source dirs are kept.
+        for keep in [
+            "workspace/team/app/src",
+            "workspace/team/app/src/components",
+            "workspace/team/lib",
+        ] {
+            fs::create_dir_all(root.join(keep)).unwrap();
+        }
+        for ignored in [
+            "workspace/team/app/node_modules/pkg",
+            "workspace/team/app/node_modules/.pnpm/vue-demi@1/node_modules/vue-demi/bin",
+            "workspace/team/app/src/.venv/lib",
+        ] {
+            fs::create_dir_all(root.join(ignored)).unwrap();
+        }
+
+        let policy = WatchPolicy::new(root);
+        let dirs = collect_watch_dirs(root, &policy);
+        let got: Vec<String> = dirs
+            .iter()
+            .filter_map(|d| d.strip_prefix(root).ok().map(normalize_relative_for_test))
+            .collect();
+
+        for keep in [
+            "workspace/team/app/src",
+            "workspace/team/app/src/components",
+            "workspace/team/lib",
+        ] {
+            assert!(got.contains(&keep.to_string()), "missing source dir {keep}");
+        }
+        for bad in [
+            "workspace/team/app/node_modules",
+            "workspace/team/app/node_modules/pkg",
+            "workspace/team/app/node_modules/.pnpm",
+            "workspace/team/app/src/.venv",
+            "workspace/team/app/src/.venv/lib",
+        ] {
+            assert!(
+                !got.iter()
+                    .any(|p| p == bad || p.starts_with(&format!("{bad}/"))),
+                "nested ignored subtree {bad} must be pruned, got {got:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn collect_watch_dirs_honors_gitignore_pruning() {
+        // `.generated/` is deliberately absent from the default ignores. This
+        // proves the watch set is pruned by the SAME merged policy (not a second
+        // hardcoded list), so project-specific ignores keep us out of generated
+        // trees too.
+        let dir = crate::sync::tests::TestDir::new("watch-collect-gitignore");
+        let root = dir.path();
+        fs::write(root.join(".gitignore"), ".generated/\n").unwrap();
+        fs::create_dir_all(root.join("scenes")).unwrap();
+        fs::create_dir_all(root.join(".generated/cache")).unwrap();
+
+        let policy = WatchPolicy::new(root);
+        let dirs = collect_watch_dirs(root, &policy);
+        let got: Vec<String> = dirs
+            .iter()
+            .filter_map(|d| d.strip_prefix(root).ok().map(normalize_relative_for_test))
+            .collect();
+
+        assert!(got.contains(&"scenes".to_string()), "source dir kept");
+        assert!(
+            !got.iter().any(|p| p.starts_with(".generated")),
+            ".generated subtree must be pruned via .gitignore, got {got:?}"
+        );
+    }
+
+    #[test]
+    fn editing_a_real_source_file_still_triggers_sync() {
+        let _env = crate::test_env::env_guard();
+        // End-to-end with a REAL notify watcher (inert_for_tests = false), proving
+        // the per-dir NonRecursive registration still delivers source edits to the
+        // sync pipeline. `sync_fn` is injected so no real index is needed.
+        let dir = crate::sync::tests::TestDir::new("watch-real-sync");
+        fs::create_dir_all(dir.path().join("src")).unwrap();
+        fs::write(
+            dir.path().join("src/app.ts"),
+            "export function one() { return 1; }\n",
+        )
+        .unwrap();
+
+        let synced = Arc::new(Mutex::new(Vec::<Vec<String>>::new()));
+        let recorder = Arc::clone(&synced);
+        let sync_fn: SyncFn = Arc::new(move |paths| {
+            recorder.lock().unwrap().push(paths.clone());
+            Ok(SyncOutcome {
+                files_checked: paths.len(),
+                files_reindexed: paths.len(),
+                ..Default::default()
+            })
+        });
+
+        let watcher = ProjectWatcher::start(
+            dir.path(),
+            WatchOptions {
+                debounce: Duration::from_millis(50),
+                sync_fn: Some(sync_fn),
+                ..WatchOptions::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+
+        // Give the OS watch registration a moment, then edit the source file.
+        std::thread::sleep(Duration::from_millis(150));
+        fs::write(
+            dir.path().join("src/app.ts"),
+            "export function two() { return 2; }\n",
+        )
+        .unwrap();
+
+        // Poll for the sync to land (debounce + OS delivery latency).
+        let mut seen = false;
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(50));
+            if synced
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|paths| paths.iter().any(|p| p == "src/app.ts"))
+            {
+                seen = true;
+                break;
+            }
+        }
+        watcher.stop();
+        assert!(
+            seen,
+            "editing src/app.ts should trigger a sync of that path"
+        );
+    }
+
+    /// W5-06: a control file a resolver reads is no source file, yet its
+    /// event reaches the sync: a JS, C#, Rust or Dart control file and a
+    /// Tauri marker by name; an input the index records (an `extends` target named
+    /// like no control file) by its path, and a directory coming into a
+    /// workspace glob's listing, as the watcher read them at start; and an
+    /// input the rows come to record, as a sync reports them. JSON no reader
+    /// reads, and a file in a listed folder, are not handed on.
+    #[test]
+    fn control_files_and_recorded_inputs_reach_the_sync_though_they_are_not_source() {
+        let _env = crate::test_env::env_guard();
+        let dir = crate::sync::tests::TestDir::new("watch-control-inputs");
+        let write = |relative: &str, text: &str| {
+            let path = dir.path().join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        let initial = [
+            (
+                "package.json",
+                "{\"name\":\"root\",\"workspaces\":[\"packages/*\"]}\n",
+            ),
+            (
+                "tsconfig.json",
+                "{\"extends\":\"./configs/base-settings.json\"}\n",
+            ),
+            ("packages/core/package.json", "{\"name\":\"@acme/core\"}\n"),
+            ("src/main.ts", "export const one = 1;\n"),
+        ];
+        for (relative, text) in initial {
+            write(relative, text);
+        }
+        for folder in ["App", "configs", "notes", "shared", "src-tauri"] {
+            fs::create_dir_all(dir.path().join(folder)).unwrap();
+        }
+        let db = crate::sync::default_db_path(dir.path()).unwrap();
+        crate::sync::sync_changed_paths(dir.path(), &db, initial.iter().map(|(path, _)| *path))
+            .unwrap();
+
+        let synced = Arc::new(Mutex::new(Vec::<Vec<String>>::new()));
+        let recorder = Arc::clone(&synced);
+        let sync_fn: SyncFn = Arc::new(move |paths| {
+            let mut synced = recorder.lock().unwrap();
+            synced.push(paths.clone());
+            // Once the `extends` target is heard of, the rows a sync writes
+            // come to record another input, and only it.
+            let recorded = synced
+                .iter()
+                .flatten()
+                .any(|path| path == "configs/base-settings.json")
+                .then(|| crate::control_inputs::RecordedInputs {
+                    paths: ["shared/settings.cfg".to_string()].into(),
+                    member_listings: Default::default(),
+                });
+            Ok(SyncOutcome {
+                files_checked: paths.len(),
+                control_paths: recorded,
+                ..Default::default()
+            })
+        });
+        let watcher = ProjectWatcher::start(
+            dir.path(),
+            WatchOptions {
+                debounce: Duration::from_millis(50),
+                sync_fn: Some(sync_fn),
+                ..WatchOptions::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+        let reached = |path: &str| {
+            for _ in 0..40 {
+                std::thread::sleep(Duration::from_millis(50));
+                if synced
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|paths| paths.iter().any(|p| p == path))
+                {
+                    return true;
+                }
+            }
+            false
+        };
+
+        // Give the OS watch registration a moment.
+        std::thread::sleep(Duration::from_millis(150));
+        let mut missed = Vec::new();
+        for (relative, text) in [
+            (
+                "package.json",
+                "{\"name\":\"root\",\"workspaces\":[\"packages/*\",\"apps/*\"]}\n",
+            ),
+            (
+                "tsconfig.json",
+                "{\"extends\":\"./configs/base-settings.json\"}\n\n",
+            ),
+            ("App/App.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />\n"),
+            ("Cargo.toml", "[package]\nname = \"app\"\n"),
+            ("src-tauri/tauri.conf.json", "{}\n"),
+            ("packages/core/pubspec.yaml", "name: core\n"),
+        ] {
+            write(relative, text);
+            if !reached(relative) {
+                missed.push(relative.to_string());
+            }
+        }
+        let staging = crate::sync::tests::TestDir::new("watch-control-inputs-staging");
+        fs::create_dir_all(staging.path().join("ui")).unwrap();
+        fs::write(
+            staging.path().join("ui/package.json"),
+            "{\"name\":\"@acme/ui\"}\n",
+        )
+        .unwrap();
+        fs::rename(staging.path().join("ui"), dir.path().join("packages/ui")).unwrap();
+        if !reached("packages/ui") {
+            missed.push("packages/ui".to_string());
+        }
+        write("configs/base-settings.json", "{}\n");
+        if !reached("configs/base-settings.json") {
+            missed.push("configs/base-settings.json".to_string());
+        }
+        write("shared/settings.cfg", "shared\n");
+        if !reached("shared/settings.cfg") {
+            missed.push("shared/settings.cfg".to_string());
+        }
+        // What no reader reads, then a source file the batch must reach
+        // after them.
+        write("notes/settings.json", "{}\n");
+        write("packages/readme.txt", "members\n");
+        write("src/fence.ts", "export const fence = 1;\n");
+        let fenced = reached("src/fence.ts");
+        watcher.stop();
+        let synced = synced.lock().unwrap().clone();
+        assert!(missed.is_empty(), "missed {missed:?}: {synced:?}");
+        assert!(fenced, "the fence should reach a sync: {synced:?}");
+        for unread in ["notes/settings.json", "packages/readme.txt"] {
+            assert!(
+                !synced.iter().any(|paths| paths.iter().any(|p| p == unread)),
+                "{unread} is not handed on: {synced:?}"
+            );
+        }
+    }
+
+    /// W4-LIQ-01: a Shopify theme marker is no source file here, yet its
+    /// coming reaches the sync, which reclassifies the theme's JSON
+    /// templates; other JSON beside it does not.
+    #[test]
+    fn a_shopify_theme_marker_reaches_the_sync_though_it_is_not_source() {
+        let _env = crate::test_env::env_guard();
+        let dir = crate::sync::tests::TestDir::new("watch-shopify-marker");
+        fs::create_dir_all(dir.path().join("config")).unwrap();
+        fs::create_dir_all(dir.path().join("templates")).unwrap();
+        fs::write(dir.path().join("templates/product.json"), "{}").unwrap();
+
+        let synced = Arc::new(Mutex::new(Vec::<Vec<String>>::new()));
+        let recorder = Arc::clone(&synced);
+        let sync_fn: SyncFn = Arc::new(move |paths| {
+            recorder.lock().unwrap().push(paths.clone());
+            Ok(SyncOutcome {
+                files_checked: paths.len(),
+                ..Default::default()
+            })
+        });
+        let watcher = ProjectWatcher::start(
+            dir.path(),
+            WatchOptions {
+                debounce: Duration::from_millis(50),
+                sync_fn: Some(sync_fn),
+                ..WatchOptions::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+
+        // Give the OS watch registration a moment, then write the theme's
+        // settings data (no marker) and its settings schema (a marker).
+        std::thread::sleep(Duration::from_millis(150));
+        fs::write(dir.path().join("config/settings_data.json"), "{}").unwrap();
+        fs::write(dir.path().join("config/settings_schema.json"), "[]").unwrap();
+
+        let mut seen = false;
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(50));
+            if synced
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|paths| paths.iter().any(|p| p == "config/settings_schema.json"))
+            {
+                seen = true;
+                break;
+            }
+        }
+        watcher.stop();
+        let synced = synced.lock().unwrap().clone();
+        assert!(seen, "the marker should reach a sync: {synced:?}");
+        assert!(
+            !synced
+                .iter()
+                .any(|paths| paths.iter().any(|p| p == "config/settings_data.json")),
+            "JSON that marks no theme is not handed on: {synced:?}"
+        );
+    }
+
+    /// W4-LIQ-01: a Shopify theme marker counts though ignored, so an ignored
+    /// `config/` is still watched for one (itself, not below it, on
+    /// per-directory backends), whether it exists at start or comes later,
+    /// and its marker reaches the sync.
+    #[test]
+    fn an_ignored_shopify_marker_folder_is_watched_for_its_marker() {
+        let _env = crate::test_env::env_guard();
+        let dir = crate::sync::tests::TestDir::new("watch-shopify-ignored-marker");
+        fs::write(dir.path().join(".gitignore"), "config/\n").unwrap();
+        fs::create_dir_all(dir.path().join("config")).unwrap();
+        fs::create_dir_all(dir.path().join("templates")).unwrap();
+        fs::create_dir_all(dir.path().join("shop/templates")).unwrap();
+
+        let synced = Arc::new(Mutex::new(Vec::<Vec<String>>::new()));
+        let recorder = Arc::clone(&synced);
+        let sync_fn: SyncFn = Arc::new(move |paths| {
+            recorder.lock().unwrap().push(paths.clone());
+            Ok(SyncOutcome {
+                files_checked: paths.len(),
+                ..Default::default()
+            })
+        });
+        let watcher = ProjectWatcher::start(
+            dir.path(),
+            WatchOptions {
+                debounce: Duration::from_millis(50),
+                sync_fn: Some(sync_fn),
+                ..WatchOptions::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+        // Whether a batch after the first `since` names `path`.
+        let reached = |path: &str, since: usize| {
+            for _ in 0..40 {
+                std::thread::sleep(Duration::from_millis(50));
+                if synced
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .skip(since)
+                    .any(|paths| paths.iter().any(|p| p == path))
+                {
+                    return true;
+                }
+            }
+            false
+        };
+        let batches = || synced.lock().unwrap().len();
+
+        // Give the OS watch registration a moment, then mark the root theme.
+        std::thread::sleep(Duration::from_millis(150));
+        fs::write(dir.path().join("config/settings_schema.json"), "[]").unwrap();
+        let root_marker = reached("config/settings_schema.json", 0);
+        // An ignored `config/` made after start is watched too.
+        fs::create_dir_all(dir.path().join("shop/config")).unwrap();
+        std::thread::sleep(Duration::from_millis(150));
+        fs::write(dir.path().join("shop/config/settings_schema.json"), "[]").unwrap();
+        let folder_marker = reached("shop/config/settings_schema.json", 0);
+        // A marker folder moved away, or removed whole, takes its marker with
+        // it, though no event need name the marker.
+        let since = batches();
+        fs::rename(
+            dir.path().join("shop/config"),
+            dir.path().join("shop/config-old"),
+        )
+        .unwrap();
+        let moved_away = reached("shop/config/settings_schema.json", since);
+        let since = batches();
+        fs::remove_dir_all(dir.path().join("config")).unwrap();
+        let removed = reached("config/settings_schema.json", since);
+        watcher.stop();
+        let synced = synced.lock().unwrap().clone();
+        assert!(
+            root_marker,
+            "the root theme's marker should reach a sync: {synced:?}"
+        );
+        assert!(
+            folder_marker,
+            "the folder theme's marker should reach a sync: {synced:?}"
+        );
+        assert!(
+            moved_away,
+            "a marker moved away with its folder should reach a sync: {synced:?}"
+        );
+        assert!(
+            removed,
+            "a marker removed with its folder should reach a sync: {synced:?}"
+        );
+    }
+
+    #[test]
+    fn newly_created_source_dir_is_watched_after_start() {
+        let _env = crate::test_env::env_guard();
+        // A directory created AFTER start must be picked up (Linux NonRecursive:
+        // the event loop registers a watch on the create event) so edits inside
+        // it sync without a server restart.
+        let dir = crate::sync::tests::TestDir::new("watch-new-dir");
+        fs::create_dir_all(dir.path().join("src")).unwrap();
+
+        let synced = Arc::new(Mutex::new(Vec::<Vec<String>>::new()));
+        let recorder = Arc::clone(&synced);
+        let sync_fn: SyncFn = Arc::new(move |paths| {
+            recorder.lock().unwrap().push(paths.clone());
+            Ok(SyncOutcome {
+                files_checked: paths.len(),
+                files_reindexed: paths.len(),
+                ..Default::default()
+            })
+        });
+
+        let watcher = ProjectWatcher::start(
+            dir.path(),
+            WatchOptions {
+                debounce: Duration::from_millis(50),
+                sync_fn: Some(sync_fn),
+                ..WatchOptions::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+
+        std::thread::sleep(Duration::from_millis(150));
+        // Create a brand-new dir, let the create event register its watch, then
+        // edit a file inside it.
+        fs::create_dir_all(dir.path().join("feature")).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        fs::write(dir.path().join("feature/mod.ts"), "export const x = 1;\n").unwrap();
+
+        let mut seen = false;
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(50));
+            if synced
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|paths| paths.iter().any(|p| p == "feature/mod.ts"))
+            {
+                seen = true;
+                break;
+            }
+        }
+        watcher.stop();
+        assert!(
+            seen,
+            "editing a file in a dir created after start should trigger a sync"
+        );
+    }
+
+    // ---- #770: symlinked directories and file links -------------------------
+
+    /// A plain temp directory for link targets: unlike `TestDir`, it holds no
+    /// index namespace that a followed link would lead into.
+    struct LinkTarget(PathBuf);
+
+    impl LinkTarget {
+        fn new(name: &str) -> Self {
+            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "codegraph-link-target-{name}-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            ));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for LinkTarget {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Create a symlink. Without the privilege (Windows) a local run skips the
+    /// test, but CI must exercise it, so there a refusal fails loudly.
+    fn symlink_at(target: &Path, at: &Path, dir: bool) -> bool {
+        #[cfg(unix)]
+        let made = {
+            let _ = dir;
+            std::os::unix::fs::symlink(target, at)
+        };
+        #[cfg(windows)]
+        let made = if dir {
+            std::os::windows::fs::symlink_dir(target, at)
+        } else {
+            std::os::windows::fs::symlink_file(target, at)
+        };
+        match made {
+            Ok(()) => true,
+            Err(error) if std::env::var_os("CI").is_some() => {
+                panic!("CI must be able to create symlinks: {error}")
+            }
+            Err(_) => false,
+        }
+    }
+
+    fn remove_symlink(at: &Path) {
+        // A directory symlink is a directory entry on Windows, a file on Unix.
+        if fs::remove_file(at).is_err() {
+            fs::remove_dir(at).expect("remove symlink");
+        }
+    }
+
+    fn wait_until(mut condition: impl FnMut() -> bool) -> bool {
+        for _ in 0..100 {
+            std::thread::sleep(Duration::from_millis(50));
+            if condition() {
+                return true;
+            }
+        }
+        false
+    }
+
+    type Recorded = Arc<Mutex<Vec<Vec<String>>>>;
+
+    /// A real watcher whose syncs only record their paths and count full syncs.
+    fn recording_watcher(root: &Path) -> (ProjectWatcher, Recorded, Arc<AtomicUsize>) {
+        let synced: Recorded = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&synced);
+        let sync_fn: SyncFn = Arc::new(move |paths| {
+            sink.lock().unwrap().push(paths);
+            Ok(SyncOutcome::default())
+        });
+        let full = Arc::new(AtomicUsize::new(0));
+        let full_counter = Arc::clone(&full);
+        let full_sync_fn: FullSyncFn = Arc::new(move || {
+            full_counter.fetch_add(1, AtomicOrdering::SeqCst);
+            Ok(SyncOutcome::default())
+        });
+        let watcher = ProjectWatcher::start(
+            root,
+            WatchOptions {
+                debounce: Duration::from_millis(50),
+                sync_fn: Some(sync_fn),
+                full_sync_fn: Some(full_sync_fn),
+                ..WatchOptions::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+        // Native backends (FSEvents) need a moment before streams report.
+        std::thread::sleep(Duration::from_millis(300));
+        (watcher, synced, full)
+    }
+
+    fn saw_path(synced: &Recorded, wanted: &str) -> bool {
+        synced
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|paths| paths.iter().any(|path| path == wanted))
+    }
+
+    #[test]
+    fn symlink_supplemental_watches_keep_the_first_256_in_logical_order() {
+        let links = (0..300)
+            .rev()
+            .map(|n| (format!("l{n:03}"), PathBuf::from(format!("/t/{n}"))))
+            .collect::<Vec<_>>();
+        let (selected, truncated) = supplemental_watches(&links);
+        assert!(truncated);
+        assert_eq!(selected.len(), MAX_SUPPLEMENTAL_WATCHES);
+        assert_eq!(selected.first().unwrap().0, "l000");
+        assert_eq!(selected.last().unwrap().0, "l255");
+        let (few, truncated) = supplemental_watches(&links[..3]);
+        assert!(!truncated);
+        assert_eq!(
+            few.iter().map(|(dir, _)| dir.as_str()).collect::<Vec<_>>(),
+            vec!["l297", "l298", "l299"]
+        );
+    }
+
+    #[test]
+    fn symlink_event_paths_map_back_through_the_longest_canonical_target() {
+        let root = Path::new("/proj");
+        let supplemental = vec![
+            ("ext".to_string(), PathBuf::from("/real/lib")),
+            ("ext/inner".to_string(), PathBuf::from("/real/lib/deep")),
+            ("other".to_string(), PathBuf::from("/elsewhere")),
+        ];
+        assert_eq!(
+            logical_event_path(Path::new("/real/lib/a.ts"), root, &supplemental),
+            PathBuf::from("/proj/ext/a.ts")
+        );
+        assert_eq!(
+            logical_event_path(Path::new("/real/lib/deep/b.ts"), root, &supplemental),
+            PathBuf::from("/proj/ext/inner/b.ts")
+        );
+        assert_eq!(
+            logical_event_path(Path::new("/proj/src/c.ts"), root, &supplemental),
+            PathBuf::from("/proj/src/c.ts"),
+            "a path no supplemental watch covers is unchanged"
+        );
+        assert_eq!(
+            logical_event_path(Path::new("/real/library/d.ts"), root, &supplemental),
+            PathBuf::from("/real/library/d.ts"),
+            "a prefix must end on a path component"
+        );
+    }
+
+    #[test]
+    fn symlink_relink_plan_rewatches_every_link_reached_directory() {
+        let old = ["kept", "gone"].map(String::from).into_iter().collect();
+        let new = ["kept", "added"].map(String::from).into_iter().collect();
+        let (unwatch, watch) = relink_plan(&old, &new);
+        assert_eq!(unwatch, vec!["gone".to_string(), "kept".to_string()]);
+        assert_eq!(
+            watch,
+            vec!["added".to_string(), "kept".to_string()],
+            "an unchanged logical path is re-watched: its link may now resolve elsewhere"
+        );
+    }
+
+    #[test]
+    fn symlink_vanished_known_directory_is_a_removal_whatever_the_hint() {
+        let known = ["lib".to_string()].into_iter().collect::<BTreeSet<_>>();
+        assert_eq!(
+            effective_removal(RemovalHint::None, "lib", &known, false),
+            RemovalHint::Directory,
+            "inotify reports a deleted symlink as a file removal"
+        );
+        assert_eq!(
+            effective_removal(RemovalHint::None, "lib", &known, true),
+            RemovalHint::None
+        );
+        assert_eq!(
+            effective_removal(RemovalHint::None, "a.ts", &known, false),
+            RemovalHint::None
+        );
+        assert_eq!(
+            effective_removal(RemovalHint::Ambiguous, "lib", &known, true),
+            RemovalHint::Ambiguous
+        );
+    }
+
+    /// The scan alone decides which links the index follows; the watcher only
+    /// narrows that set with its stricter policy and never adds to it.
+    #[test]
+    fn symlink_link_state_follows_the_scan_and_never_widens_it() {
+        let dir = crate::sync::tests::TestDir::new("watch-symlink-parity");
+        let outside = LinkTarget::new("parity");
+        fs::create_dir_all(outside.0.join("sub")).unwrap();
+        fs::write(outside.0.join("sub/o.ts"), "export const o = 1;\n").unwrap();
+        fs::create_dir_all(dir.path().join(".cache")).unwrap();
+        fs::write(dir.path().join(".cache/c.ts"), "export const c = 1;\n").unwrap();
+        fs::create_dir_all(dir.path().join(".codegraph-sources")).unwrap();
+        fs::write(
+            dir.path().join(".codegraph-sources/s.ts"),
+            "export const s = 1;\n",
+        )
+        .unwrap();
+        if !symlink_at(&dir.path().join(".cache"), &dir.path().join("l"), true)
+            || !symlink_at(
+                &dir.path().join(".codegraph-sources"),
+                &dir.path().join("cs"),
+                true,
+            )
+            || !symlink_at(&outside.0, &dir.path().join("ext"), true)
+        {
+            return;
+        }
+        let paths = crate::sync::index_paths(dir.path()).unwrap();
+        let policy = WatchPolicy::new(dir.path());
+        let state = LinkState::load(dir.path(), &paths, &policy);
+        assert_eq!(
+            state.link_paths,
+            ["ext".to_string()].into_iter().collect(),
+            "the real `.cache` and `.codegraph-sources` win, so `l` and `cs` are not followed"
+        );
+        assert_eq!(
+            state.watched_dirs,
+            ["ext".to_string(), "ext/sub".to_string()]
+                .into_iter()
+                .collect()
+        );
+        assert_eq!(state.dir_links.len(), 1);
+    }
+
+    #[test]
+    fn symlink_edit_inside_a_linked_directory_syncs_its_logical_path() {
+        let _env = crate::test_env::env_guard();
+        let dir = crate::sync::tests::TestDir::new("watch-symlink-edit");
+        let outside = LinkTarget::new("edit");
+        fs::write(outside.0.join("x.ts"), "export const x = 1;\n").unwrap();
+        if !symlink_at(&outside.0, &dir.path().join("ext"), true) {
+            return;
+        }
+        let (watcher, synced, _) = recording_watcher(dir.path());
+        fs::write(outside.0.join("x.ts"), "export const x = 2;\n").unwrap();
+        let seen = wait_until(|| saw_path(&synced, "ext/x.ts"));
+        watcher.stop();
+        assert!(
+            seen,
+            "an edit behind a followed link syncs its logical path"
+        );
+    }
+
+    type Scans = Arc<AtomicUsize>;
+
+    /// A real watcher in observe-only mode: what it reports, and how often it
+    /// asked for a scan.
+    fn observing_watcher(root: &Path) -> (ProjectWatcher, Recorded, Scans) {
+        let seen: Recorded = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&seen);
+        let scans = Arc::new(AtomicUsize::new(0));
+        let scan_counter = Arc::clone(&scans);
+        let watcher = ProjectWatcher::start(
+            root,
+            WatchOptions {
+                debounce: Duration::from_millis(50),
+                ..WatchOptions::default()
+            }
+            .observe_only(
+                move |paths| sink.lock().unwrap().push(paths),
+                move || {
+                    scan_counter.fetch_add(1, AtomicOrdering::SeqCst);
+                },
+            ),
+        )
+        .unwrap()
+        .unwrap();
+        // Native backends (FSEvents) need a moment before streams report.
+        std::thread::sleep(Duration::from_millis(300));
+        (watcher, seen, scans)
+    }
+
+    #[test]
+    fn observe_only_reports_an_edit_by_its_root_relative_path_and_writes_nothing() {
+        let _env = crate::test_env::env_guard();
+        let dir = crate::sync::tests::TestDir::new("watch-observe-edit");
+        fs::create_dir_all(dir.path().join("src")).unwrap();
+        fs::write(dir.path().join("src/a.ts"), "export const a = 1;\n").unwrap();
+        // Every byte of the index namespace, so a write anywhere in it shows.
+        let snapshot = |root: &Path| -> Vec<(String, Vec<u8>)> {
+            let mut files: Vec<(String, Vec<u8>)> = fs::read_dir(root.join(".codegraph"))
+                .unwrap()
+                .filter_map(|e| e.ok())
+                .filter(|e| e.path().is_file())
+                .map(|e| {
+                    (
+                        e.file_name().to_string_lossy().into_owned(),
+                        fs::read(e.path()).unwrap(),
+                    )
+                })
+                .collect();
+            files.sort();
+            files
+        };
+        let before = snapshot(dir.path());
+        let (watcher, seen, scans) = observing_watcher(dir.path());
+        fs::write(dir.path().join("src/a.ts"), "export const a = 2;\n").unwrap();
+        let reported = wait_until(|| saw_path(&seen, "src/a.ts"));
+        watcher.stop();
+        assert!(reported, "an edit is reported by its root-relative path");
+        assert_eq!(
+            scans.load(AtomicOrdering::SeqCst),
+            0,
+            "a file edit needs no scan"
+        );
+        // The default sync closures would have indexed the edit.
+        assert_eq!(
+            snapshot(dir.path()),
+            before,
+            "an observing watcher never writes the index"
+        );
+    }
+
+    #[test]
+    fn symlink_edit_is_observed_by_its_logical_path_without_a_sync() {
+        let _env = crate::test_env::env_guard();
+        let dir = crate::sync::tests::TestDir::new("watch-observe-link");
+        let outside = LinkTarget::new("observe");
+        fs::write(outside.0.join("x.ts"), "export const x = 1;\n").unwrap();
+        if !symlink_at(&outside.0, &dir.path().join("ext"), true) {
+            return;
+        }
+        let (watcher, seen, _) = observing_watcher(dir.path());
+        fs::write(outside.0.join("x.ts"), "export const x = 2;\n").unwrap();
+        let reported = wait_until(|| saw_path(&seen, "ext/x.ts"));
+        watcher.stop();
+        assert!(
+            reported,
+            "the logical path is reported, not the link target"
+        );
+    }
+
+    #[test]
+    fn observe_only_asks_for_a_scan_when_an_ancestor_directory_goes() {
+        let _env = crate::test_env::env_guard();
+        let dir = crate::sync::tests::TestDir::new("watch-observe-remove");
+        fs::create_dir_all(dir.path().join("pkg/inner")).unwrap();
+        fs::write(dir.path().join("pkg/inner/a.ts"), "export const a = 1;\n").unwrap();
+        let (watcher, _, scans) = observing_watcher(dir.path());
+        fs::remove_dir_all(dir.path().join("pkg")).unwrap();
+        let removed = wait_until(|| scans.load(AtomicOrdering::SeqCst) >= 1);
+        let before_rename = scans.load(AtomicOrdering::SeqCst);
+        fs::create_dir_all(dir.path().join("lib/deep")).unwrap();
+        fs::write(dir.path().join("lib/deep/b.ts"), "export const b = 1;\n").unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let settled = scans.load(AtomicOrdering::SeqCst);
+        fs::rename(dir.path().join("lib"), dir.path().join("lib2")).unwrap();
+        let renamed = wait_until(|| scans.load(AtomicOrdering::SeqCst) > settled);
+        watcher.stop();
+        assert!(
+            removed,
+            "removing an ancestor of watched files asks for a scan"
+        );
+        assert!(before_rename >= 1);
+        assert!(renamed, "renaming an ancestor directory asks for a scan");
+    }
+
+    #[test]
+    fn symlink_alias_is_reindexed_with_its_target() {
+        let _env = crate::test_env::env_guard();
+        let dir = crate::sync::tests::TestDir::new("watch-symlink-alias");
+        fs::create_dir_all(dir.path().join("src/real")).unwrap();
+        fs::write(dir.path().join("src/real/a.ts"), "export const a = 1;\n").unwrap();
+        if !symlink_at(
+            &dir.path().join("src/real/a.ts"),
+            &dir.path().join("src/afile.ts"),
+            false,
+        ) {
+            return;
+        }
+        let (watcher, synced, _) = recording_watcher(dir.path());
+        fs::write(dir.path().join("src/real/a.ts"), "export const a = 2;\n").unwrap();
+        let seen =
+            wait_until(|| saw_path(&synced, "src/real/a.ts") && saw_path(&synced, "src/afile.ts"));
+        watcher.stop();
+        assert!(seen, "a file link is re-indexed with the file it aliases");
+    }
+
+    #[test]
+    fn symlink_creation_retarget_and_removal_each_schedule_a_full_sync() {
+        let _env = crate::test_env::env_guard();
+        let dir = crate::sync::tests::TestDir::new("watch-symlink-topology");
+        let first = LinkTarget::new("topology-first");
+        let second = LinkTarget::new("topology-second");
+        fs::write(dir.path().join("app.ts"), "export const app = 1;\n").unwrap();
+        fs::write(first.0.join("x.ts"), "export const x = 1;\n").unwrap();
+        fs::write(second.0.join("y.ts"), "export const y = 1;\n").unwrap();
+        let (watcher, synced, full) = recording_watcher(dir.path());
+        let link = dir.path().join("lib");
+
+        if !symlink_at(&first.0, &link, true) {
+            watcher.stop();
+            return;
+        }
+        let created = wait_until(|| full.load(AtomicOrdering::SeqCst) >= 1);
+        std::thread::sleep(Duration::from_millis(300));
+        fs::write(first.0.join("x.ts"), "export const x = 2;\n").unwrap();
+        let watched_first = wait_until(|| saw_path(&synced, "lib/x.ts"));
+
+        let before_retarget = full.load(AtomicOrdering::SeqCst);
+        remove_symlink(&link);
+        assert!(symlink_at(&second.0, &link, true));
+        let retargeted = wait_until(|| full.load(AtomicOrdering::SeqCst) > before_retarget);
+        std::thread::sleep(Duration::from_millis(300));
+        fs::write(second.0.join("y.ts"), "export const y = 2;\n").unwrap();
+        let watched_second = wait_until(|| saw_path(&synced, "lib/y.ts"));
+
+        let before_removal = full.load(AtomicOrdering::SeqCst);
+        remove_symlink(&link);
+        let removed = wait_until(|| full.load(AtomicOrdering::SeqCst) > before_removal);
+        watcher.stop();
+
+        assert!(created, "creating a directory link schedules a full sync");
+        assert!(watched_first, "the new link's target is watched");
+        assert!(retargeted, "retargeting a link schedules a full sync");
+        assert!(
+            watched_second,
+            "the retargeted link resolves to its new target"
+        );
+        assert!(removed, "removing a link schedules a full sync");
+    }
+
+    #[test]
+    fn symlink_cap_warning_is_given_once_per_watcher() {
+        let mut warned = false;
+        assert!(supplemental_cap_warning(false, &mut warned).is_none());
+        assert!(supplemental_cap_warning(true, &mut warned).is_some());
+        assert!(supplemental_cap_warning(true, &mut warned).is_none());
+        // A watcher that warned at startup never warns again in its loop.
+        let mut warned_at_startup = true;
+        assert!(supplemental_cap_warning(true, &mut warned_at_startup).is_none());
+    }
+
+    /// A real directory moved in with a link (and sources) inside adds no
+    /// pending file of its own; the full sync it owes must still run.
+    #[test]
+    fn symlink_moved_in_directory_holding_a_link_schedules_a_full_sync() {
+        let _env = crate::test_env::env_guard();
+        let dir = crate::sync::tests::TestDir::new("watch-symlink-moved-in");
+        let staging = LinkTarget::new("moved-in-staging");
+        let target = LinkTarget::new("moved-in-target");
+        fs::write(target.0.join("t.ts"), "export const t = 1;\n").unwrap();
+        fs::create_dir_all(staging.0.join("pkg")).unwrap();
+        fs::write(staging.0.join("pkg/a.ts"), "export const a = 1;\n").unwrap();
+        if !symlink_at(&target.0, &staging.0.join("pkg/linked"), true) {
+            return;
+        }
+        let (watcher, _, full) = recording_watcher(dir.path());
+        fs::rename(staging.0.join("pkg"), dir.path().join("pkg")).unwrap();
+        let scheduled = wait_until(|| full.load(AtomicOrdering::SeqCst) >= 1);
+        watcher.stop();
+        assert!(
+            scheduled,
+            "a moved-in directory holding a link schedules a full sync"
+        );
+    }
+
+    #[test]
+    fn symlink_file_target_turning_into_a_directory_schedules_a_full_sync() {
+        let _env = crate::test_env::env_guard();
+        let dir = crate::sync::tests::TestDir::new("watch-symlink-retype");
+        fs::create_dir_all(dir.path().join("src/real")).unwrap();
+        fs::write(dir.path().join("src/real/a.ts"), "export const a = 1;\n").unwrap();
+        if !symlink_at(
+            &dir.path().join("src/real/a.ts"),
+            &dir.path().join("src/afile.ts"),
+            false,
+        ) {
+            return;
+        }
+        let (watcher, _, full) = recording_watcher(dir.path());
+        fs::remove_file(dir.path().join("src/real/a.ts")).unwrap();
+        fs::create_dir_all(dir.path().join("src/real/a.ts")).unwrap();
+        fs::write(
+            dir.path().join("src/real/a.ts/inner.ts"),
+            "export const i = 1;\n",
+        )
+        .unwrap();
+        let scheduled = wait_until(|| full.load(AtomicOrdering::SeqCst) >= 1);
+        watcher.stop();
+        assert!(
+            scheduled,
+            "a file link whose target became a directory now reaches a tree the scan follows"
+        );
+    }
+
+    // ---- lost events (upstream #1397, #2025; sunerpy/codegraph-rust#269) ----
+
+    /// What an injected watcher's syncs did: every incremental batch, and one
+    /// channel message per full sync.
+    struct SyncLog {
+        incremental: Recorded,
+        full: mpsc::Receiver<()>,
+    }
+
+    /// An inert watcher whose syncs only record what they were asked to do. The
+    /// full sync runs `full_sync` first, so a test can fail or hold it.
+    fn logging_watcher(
+        root: &Path,
+        options: WatchOptions,
+        full_sync: impl Fn() -> Result<()> + Send + Sync + 'static,
+    ) -> (ProjectWatcher, SyncLog) {
+        let incremental: Recorded = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&incremental);
+        let sync_fn: SyncFn = Arc::new(move |paths| {
+            sink.lock().unwrap().push(paths);
+            Ok(SyncOutcome::default())
+        });
+        let (full_tx, full) = mpsc::channel();
+        let full_sync_fn: FullSyncFn = Arc::new(move || {
+            full_sync()?;
+            let _ = full_tx.send(());
+            Ok(SyncOutcome::default())
+        });
+        let watcher = ProjectWatcher::start(
+            root,
+            WatchOptions {
+                inert_for_tests: true,
+                sync_fn: Some(sync_fn),
+                full_sync_fn: Some(full_sync_fn),
+                drift_sentinel: None,
+                ..options
+            },
+        )
+        .unwrap()
+        .unwrap();
+        (watcher, SyncLog { incremental, full })
+    }
+
+    fn quiet_options() -> WatchOptions {
+        WatchOptions {
+            debounce: Duration::from_secs(30),
+            ..WatchOptions::default()
+        }
+    }
+
+    #[test]
+    fn rescan_flag_forces_full_sync() {
+        use notify::event::{Flag, ModifyKind};
+        let _env = crate::test_env::env_guard();
+        let dir = crate::sync::tests::TestDir::new("watch-rescan-flag");
+        fs::create_dir_all(dir.path().join("src")).unwrap();
+        let (watcher, log) = logging_watcher(dir.path(), quiet_options(), || Ok(()));
+
+        // inotify reports a queue overflow as a path-less `Other` event flagged
+        // Rescan; FSEvents flags a dropped stream the same way, with a path.
+        watcher
+            .ingest_notify_event_for_tests(Ok(Event::new(EventKind::Other).set_flag(Flag::Rescan)));
+        watcher.flush_for_tests();
+        log.full
+            .recv_timeout(Duration::from_secs(2))
+            .expect("an overflow schedules a full sync");
+        watcher.ingest_notify_event_for_tests(Ok(Event::new(EventKind::Modify(ModifyKind::Any))
+            .add_path(PathBuf::from("src/app.ts"))
+            .set_flag(Flag::Rescan)));
+        watcher.flush_for_tests();
+        log.full
+            .recv_timeout(Duration::from_secs(2))
+            .expect("a Rescan flag on a named path also schedules a full sync");
+        watcher.stop();
+
+        assert!(
+            log.incremental.lock().unwrap().is_empty(),
+            "a possible event loss never takes the path-scoped sync"
+        );
+    }
+
+    #[test]
+    fn empty_path_event_forces_full_sync() {
+        use notify::event::{CreateKind, ModifyKind};
+        let _env = crate::test_env::env_guard();
+        let dir = crate::sync::tests::TestDir::new("watch-empty-path");
+        fs::create_dir_all(dir.path().join("src")).unwrap();
+        let (watcher, log) = logging_watcher(dir.path(), quiet_options(), || Ok(()));
+
+        // An open or a read names no change and still never reaches the loop.
+        watcher.ingest_notify_event_for_tests(Ok(Event::new(EventKind::Access(AccessKind::Open(
+            AccessMode::Any,
+        )))));
+        watcher.flush_for_tests();
+        assert!(log.full.try_recv().is_err(), "an open schedules nothing");
+
+        // A change the backend could not attribute to any path (libuv's
+        // `filename == null`) can only be found by a full scan.
+        for kind in [
+            EventKind::Modify(ModifyKind::Any),
+            EventKind::Create(CreateKind::Any),
+        ] {
+            watcher.ingest_notify_event_for_tests(Ok(Event::new(kind)));
+            watcher.flush_for_tests();
+            log.full
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap_or_else(|_| panic!("a path-less {kind:?} schedules a full sync"));
+        }
+        watcher.stop();
+        assert!(log.incremental.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn burst_over_500_paths_forces_full_sync() {
+        let _env = crate::test_env::env_guard();
+        let dir = crate::sync::tests::TestDir::new("watch-burst-ceiling");
+        fs::create_dir_all(dir.path().join("src")).unwrap();
+        // The full sync is held until the test lets it commit, so the health
+        // while it runs is observable.
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let release_rx = Mutex::new(release_rx);
+        let full_started = Arc::new(AtomicUsize::new(0));
+        let started = Arc::clone(&full_started);
+        let (watcher, log) = logging_watcher(dir.path(), quiet_options(), move || {
+            started.fetch_add(1, AtomicOrdering::SeqCst);
+            release_rx
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(10))
+                .map_err(|_| anyhow::anyhow!("test never released the sync"))
+        });
+
+        // At the ceiling the burst is still synced path by path...
+        for n in 0..SCOPED_SYNC_MAX_PENDING {
+            watcher.ingest_event_for_tests(format!("src/f{n:04}.ts"));
+        }
+        watcher.flush_for_tests();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while log.incremental.lock().unwrap().is_empty() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        {
+            let batches = log.incremental.lock().unwrap();
+            assert_eq!(batches.len(), 1, "one scoped sync at the ceiling");
+            assert_eq!(batches[0].len(), SCOPED_SYNC_MAX_PENDING);
+        }
+        assert!(log.full.try_recv().is_err());
+
+        assert_eq!(watcher.health(), WatchHealth::Healthy);
+
+        // ...and one path more makes it one full sync instead, during which the
+        // watcher reports RECOVERING: such a burst may have lost events too.
+        for n in 0..=SCOPED_SYNC_MAX_PENDING {
+            watcher.ingest_event_for_tests(format!("src/g{n:04}.ts"));
+        }
+        watcher.flush_for_tests();
+        assert!(
+            wait_until(|| full_started.load(AtomicOrdering::SeqCst) == 1),
+            "a burst past the ceiling runs a full sync"
+        );
+        match watcher.health() {
+            WatchHealth::Recovering { reason } => assert!(
+                reason.contains("events may have been lost")
+                    && reason.contains(&format!("{} paths", SCOPED_SYNC_MAX_PENDING + 1)),
+                "the reason names the burst: {reason}"
+            ),
+            other => panic!("RECOVERING while the burst is reconciled, got {other:?}"),
+        }
+        release_tx.send(()).unwrap();
+        log.full
+            .recv_timeout(Duration::from_secs(2))
+            .expect("the full sync commits");
+        let healthy = wait_until(|| watcher.health() == WatchHealth::Healthy);
+        watcher.stop();
+        assert!(healthy, "the committed full sync ends the recovery");
+        assert_eq!(
+            log.incremental.lock().unwrap().len(),
+            1,
+            "the burst past the ceiling never takes the path-scoped sync"
+        );
+    }
+
+    #[test]
+    fn lost_events_report_recovering_until_committed() {
+        use notify::event::Flag;
+        let _env = crate::test_env::env_guard();
+        let dir = crate::sync::tests::TestDir::new("watch-lost-recovering");
+        fs::create_dir_all(dir.path().join("src")).unwrap();
+        // The first full sync fails; the retry is held until the test lets it
+        // commit, so the health in between is observable.
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let attempt_counter = Arc::clone(&attempts);
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let release_rx = Mutex::new(release_rx);
+        let (watcher, log) = logging_watcher(
+            dir.path(),
+            WatchOptions {
+                debounce: Duration::from_millis(20),
+                ..WatchOptions::default()
+            },
+            move || {
+                if attempt_counter.fetch_add(1, AtomicOrdering::SeqCst) == 0 {
+                    anyhow::bail!("disk unavailable");
+                }
+                release_rx
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(10))
+                    .map_err(|_| anyhow::anyhow!("test never released the sync"))
+            },
+        );
+        assert_eq!(watcher.health(), WatchHealth::Healthy);
+
+        watcher
+            .ingest_notify_event_for_tests(Ok(Event::new(EventKind::Other).set_flag(Flag::Rescan)));
+        let recovering = wait_until(|| attempts.load(AtomicOrdering::SeqCst) >= 2);
+        assert!(recovering, "the failed full sync is retried");
+        match watcher.health() {
+            WatchHealth::Recovering { reason } => assert!(
+                reason.contains("events may have been lost"),
+                "the reason names the cause: {reason}"
+            ),
+            other => panic!("RECOVERING until a full sync commits, got {other:?}"),
+        }
+
+        release_tx.send(()).unwrap();
+        log.full
+            .recv_timeout(Duration::from_secs(2))
+            .expect("the retried full sync commits");
+        let healthy = wait_until(|| watcher.health() == WatchHealth::Healthy);
+        watcher.stop();
+        assert!(healthy, "a committed full sync ends the recovery");
+    }
+
+    #[test]
+    fn sentinel_drift_triggers_full_sync() {
+        let _env = crate::test_env::env_guard();
+        let dir = crate::sync::tests::TestDir::new("watch-sentinel-drift");
+        fs::create_dir_all(dir.path().join("src")).unwrap();
+        let checks = Arc::new(AtomicUsize::new(0));
+        let check_counter = Arc::clone(&checks);
+        let drift_check_fn: DriftCheckFn = Arc::new(move || {
+            // Only the second check finds drift: the first proves a clean check
+            // schedules nothing.
+            Ok((check_counter.fetch_add(1, AtomicOrdering::SeqCst) == 1)
+                .then(|| "1 added path the watcher never reported".to_string()))
+        });
+        let incremental: Recorded = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&incremental);
+        let (full_tx, full_rx) = mpsc::channel();
+        let full_checks = Arc::clone(&checks);
+        let watcher = ProjectWatcher::start(
+            dir.path(),
+            WatchOptions {
+                debounce: Duration::from_millis(20),
+                inert_for_tests: true,
+                sync_fn: Some(Arc::new(move |paths| {
+                    sink.lock().unwrap().push(paths);
+                    Ok(SyncOutcome::default())
+                })),
+                full_sync_fn: Some(Arc::new(move || {
+                    let _ = full_tx.send(full_checks.load(AtomicOrdering::SeqCst));
+                    Ok(SyncOutcome::default())
+                })),
+                drift_sentinel: Some(Duration::from_millis(30)),
+                drift_check_fn: Some(drift_check_fn),
+                ..WatchOptions::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+
+        let checks_before_sync = full_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("drift found by the sentinel schedules a full sync");
+        assert_eq!(
+            checks_before_sync, 2,
+            "the full sync follows the check that found drift, not the clean one"
+        );
+        let checked_again = wait_until(|| checks.load(AtomicOrdering::SeqCst) >= 4);
+        let healthy = watcher.health() == WatchHealth::Healthy;
+        watcher.stop();
+        assert!(checked_again, "the sentinel keeps checking while idle");
+        assert!(healthy, "the committed full sync ends the recovery");
+        assert!(full_rx.try_recv().is_err(), "clean checks schedule nothing");
+        assert!(incremental.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn sentinel_interval_parses_its_env_value() {
+        assert_eq!(parse_sentinel_ms(None), Some(Duration::from_secs(60)));
+        assert_eq!(parse_sentinel_ms(Some("")), Some(Duration::from_secs(60)));
+        assert_eq!(
+            parse_sentinel_ms(Some("soon")),
+            Some(Duration::from_secs(60))
+        );
+        assert_eq!(parse_sentinel_ms(Some("0")), None);
+        assert_eq!(parse_sentinel_ms(Some("5")), Some(Duration::from_secs(1)));
+        assert_eq!(
+            parse_sentinel_ms(Some("90000")),
+            Some(Duration::from_secs(90))
+        );
+        assert_eq!(
+            parse_sentinel_ms(Some("99999999")),
+            Some(Duration::from_secs(3_600))
+        );
+        assert_eq!(
+            WatchOptions::default().drift_sentinel.is_some(),
+            cfg!(windows),
+            "only Windows runs the sentinel by default"
+        );
+        assert_eq!(
+            WatchOptions::default()
+                .observe_only(|_| {}, || {})
+                .drift_sentinel,
+            None
+        );
+    }
+}

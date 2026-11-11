@@ -1,0 +1,39 @@
+.kiro
+.zed
+.omo
+.opencode
+/target/
+# Root /target/ is anchored and does not cover the isolated Zed extension crate.
+editors/zed/target/
+**/*.rs.bk
+
+# Benchmark corpora are fetched on demand (codegraph-bench), not committed.
+bench/corpora/
+
+# Locally-built release binary (see README install/build instructions).
+/codegraph
+dist/
+
+# Coverage artifacts (cargo-llvm-cov): lcov file + HTML report.
+lcov.info
+target/llvm-cov/
+
+# Per-project index DB written by `codegraph init` / `index`.
+.codegraph/
+.codegraph-v2/
+
+# SQLite WAL-mode sidecars (`<db>-wal` write-ahead log, `<db>-shm` shared-memory
+# index). Left behind next to `reference/golden/*/colby.db` by test runs that open
+# a golden database; pure byproducts, never committed. The `.db` files themselves
+# ARE tracked (golden byte-stability contract) — do not ignore them.
+*.db-shm
+*.db-wal
+
+# AWS CodeBuild local config (sensitive — never commit)
+.aws/codebuild.env
+.aws/*.local
+.aws/*.rendered.local.json
+.aws/pipeline.rendered*
+
+# The browser viewer's npm install (ui/); its build output is committed under crates/codegraph-ui/viewer/.
+node_modules/

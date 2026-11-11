@@ -1,0 +1,1063 @@
+# Changelog
+
+## [0.55.2](https://github.com/sunerpy/codegraph-rust/compare/v0.55.1...v0.55.2) (2026-10-22)
+
+
+### Bug Fixes
+
+* **cli:** status reports a current index under the uninit tombstone ([139fb0a](https://github.com/sunerpy/codegraph-rust/commit/139fb0a25453cf0ae7ecdd4b79029d5283d8b1b8))
+* **store:** an older version's uninit stays uninitialized ([139fb0a](https://github.com/sunerpy/codegraph-rust/commit/139fb0a25453cf0ae7ecdd4b79029d5283d8b1b8))
+* **store:** only an explicit init rebuilds under the uninit tombstone ([139fb0a](https://github.com/sunerpy/codegraph-rust/commit/139fb0a25453cf0ae7ecdd4b79029d5283d8b1b8))
+* **store:** uninit removes an index an older version built ([139fb0a](https://github.com/sunerpy/codegraph-rust/commit/139fb0a25453cf0ae7ecdd4b79029d5283d8b1b8))
+
+## [0.55.1](https://github.com/sunerpy/codegraph-rust/compare/v0.55.0...v0.55.1) (2026-10-22)
+
+
+### Bug Fixes
+
+* **daemon:** upgrade an outdated index before the daemon starts serving it ([#330](https://github.com/sunerpy/codegraph-rust/issues/330)) ([b6f0106](https://github.com/sunerpy/codegraph-rust/commit/b6f010665e8a9e6ef726a158882cf549099908a5))
+
+## [0.55.0](https://github.com/sunerpy/codegraph-rust/compare/v0.54.0...v0.55.0) (2026-10-21)
+
+
+### Features
+
+* **cli:** report files needing reindex and files with parse errors ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **core:** detect minified scripts by content and keep their symbols file-local ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **extract:** C and C++ preParse round 2, brace-derived scopes and types in declarations ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **extract:** CFML container tags, cfinterface, cfscript-in-tag re-parse and cfquery ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **extract:** CommonJS requires import their files ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **extract:** emit instantiations for object creation and literal construction ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **extract:** fold Vue, Svelte and Astro scripts into the component's file node ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **extract:** Go type aliases, defined types and standalone doc comments ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **extract:** Kotlin infix calls, Lombok members, Java enum bodies and C# accessor bodies ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **extract:** parse Flow-marked files as TSX with Flow syntax blanked ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **extract:** record class heritage for C#, Python, PHP, Objective-C, Go and Dart ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **extract:** same-file value references and static member reads ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **extract:** type-annotation references for Rust, Go, Java, Kotlin, Scala, C#, Swift, Dart and PHP ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **resolve:** a call reaches the overload its arguments fit ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **resolve:** C++ alias receivers, base classes by name lookup and macro-opened namespaces ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **resolve:** Dart library visibility, import URIs, parts, getters, call chains and annotations ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **resolve:** JavaScript namespace re-exports, default aliases and destructured call results ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **resolve:** Python package re-exports, module members, pytest fixtures and Django managers ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **resolve:** Swift extensions and conformance, Go receiver types, Rust variant paths ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **ui:** Map collapses pass-through folders and opens on the whole repo ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+
+
+### Bug Fixes
+
+* **daemon:** answer proxied initialize and tools/list as the direct server does ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **daemon:** replace a daemon left by an older install ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **dead-code:** unresolved decorators and lifecycle hooks count ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **deps:** update quinn-proto to 0.11.19, rustls to 0.23.46 and self_update to 1.3.1 ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **deps:** update rustls-webpki to 0.103.16 and webpki-roots to 1.0.10 ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **extract:** Shopify JSON is Liquid only inside a theme; references stay in their theme ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **extract:** stop indexing phantom macro functions ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **extract:** store the sniffed language on the file row ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **mcp:** bound the startup sub-project scan ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **mcp:** serve MCP 2026-07-28 sessions at a too-broad root ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **prompt-hook:** skip a prompt that is entirely an agent message ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **rank:** judge non-production folders by the layout above src/ ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **resolve:** a C# call on an outside type reaches the project's extension method for it ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **resolve:** an imports reference binds the file it names, never its own import statement ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **resolve:** language rules for JavaScript, Python, Rust, Go, C/C++, JVM, C#, Swift, Objective-C, PHP, Ruby, Lua, R, Dart, CFML, Solidity and Erlang ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **resolve:** name matching stops for receivers no project type explains, test suites and out-of-scope bindings ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **resolve:** never offer import statements as name-match candidates ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **scan:** honor the repository's .git/info/exclude ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **serve:** keep a cold-start MCP session attached to the daemon it starts ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **sync:** JavaScript module surfaces and class supertypes converge with a full index ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **sync:** re-resolve dependents when tsconfig paths, package.json, C# project files, Cargo or pubspec manifests change ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **sync:** retry failed imports and qualified references when what they name appears ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **ui:** directed Flow finds its ends by exact names and prefers named routes ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **ui:** key viewer lists by id ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **ui:** move past a permission-denied viewer port ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **watch:** rescan the project when the watcher may have lost events ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **windows:** hide the console window of every git call ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+
+
+### Performance Improvements
+
+* **cli:** turn transparent huge pages off only for a full index ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **extract:** reuse one tree cursor per value-reference scan ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **resolve:** keep name resolution linear when a repository repeats a name many times ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **resolve:** keep only handles in the snapshot's node lists ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **resolve:** strip JavaScript comments without copying the text into characters ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **store:** keep resolved references so sync re-resolves dependents without re-extracting them ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **store:** stop memory-mapping the database during a full index ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+* **sync:** extract the dependent files of a sync in parallel ([0796c8a](https://github.com/sunerpy/codegraph-rust/commit/0796c8a4010fbb5d7f8d157244498b6f4d8ee2b6))
+
+## [0.54.0](https://github.com/sunerpy/codegraph-rust/compare/v0.53.3...v0.54.0) (2026-10-08)
+
+
+### Features
+
+* **init:** write a self-scoped .gitignore inside the index root ([c9924e4](https://github.com/sunerpy/codegraph-rust/commit/c9924e4ce626f273601e0cbc4fd0aec624ba4bd7))
+
+## [0.53.3](https://github.com/sunerpy/codegraph-rust/compare/v0.53.2...v0.53.3) (2026-10-03)
+
+
+### Bug Fixes
+
+* **cli:** pad the kind column in search, callers, callees and impact ([#314](https://github.com/sunerpy/codegraph-rust/issues/314)) ([72eefae](https://github.com/sunerpy/codegraph-rust/commit/72eefae04610a326e74f6a2119a30c1e26ad4704))
+
+## [0.53.2](https://github.com/sunerpy/codegraph-rust/compare/v0.53.1...v0.53.2) (2026-10-03)
+
+
+### Performance Improvements
+
+* **cli:** allocate through mimalloc in the musl release builds ([#310](https://github.com/sunerpy/codegraph-rust/issues/310)) ([a52a64c](https://github.com/sunerpy/codegraph-rust/commit/a52a64c6e1efdc34ccc997709ddb02616c69bcf8))
+
+## [0.53.1](https://github.com/sunerpy/codegraph-rust/compare/v0.53.0...v0.53.1) (2026-10-03)
+
+
+### Bug Fixes
+
+* **resolve:** keep Rust method calls that lost their receiver off functions and std names ([#307](https://github.com/sunerpy/codegraph-rust/issues/307)) ([f9f96c3](https://github.com/sunerpy/codegraph-rust/commit/f9f96c33e1b4689a08bc4c0dce2a9ba755283341))
+
+## [0.53.0](https://github.com/sunerpy/codegraph-rust/compare/v0.52.2...v0.53.0) (2026-10-03)
+
+
+### Features
+
+* **ui:** direction D design and a light theme ([#300](https://github.com/sunerpy/codegraph-rust/issues/300)) ([fee9ae7](https://github.com/sunerpy/codegraph-rust/commit/fee9ae78a78993dd677f0c0dfe643ca19e2e0aad))
+* **ui:** serve the upstream browser viewer ([#298](https://github.com/sunerpy/codegraph-rust/issues/298)) ([143752a](https://github.com/sunerpy/codegraph-rust/commit/143752aabea7b3a7e888efea6c61323dbec14101))
+
+
+### Bug Fixes
+
+* **sync:** re-resolve every edge a name's candidate change can move ([#303](https://github.com/sunerpy/codegraph-rust/issues/303)) ([a35e065](https://github.com/sunerpy/codegraph-rust/commit/a35e065e7ab984aa00ef9d4d46d6b5f2334599d7))
+
+## [0.52.2](https://github.com/sunerpy/codegraph-rust/compare/v0.52.1...v0.52.2) (2026-10-01)
+
+
+### Bug Fixes
+
+* **resolve:** bind store actions only inside stores a Zustand factory built ([ff52e5c](https://github.com/sunerpy/codegraph-rust/commit/ff52e5ceb7a73c13ca30c530b0b4447bebf8aea2))
+* **resolve:** construct from a literal past initializer_list overloads ([ff52e5c](https://github.com/sunerpy/codegraph-rust/commit/ff52e5ceb7a73c13ca30c530b0b4447bebf8aea2))
+* **resolve:** evaluate whole #if expressions three-valued ([ff52e5c](https://github.com/sunerpy/codegraph-rust/commit/ff52e5ceb7a73c13ca30c530b0b4447bebf8aea2))
+* **resolve:** leave a method value with an unknowable receiver unresolved ([ff52e5c](https://github.com/sunerpy/codegraph-rust/commit/ff52e5ceb7a73c13ca30c530b0b4447bebf8aea2))
+* **resolve:** treat only a whole-file #ifndef as an include guard ([ff52e5c](https://github.com/sunerpy/codegraph-rust/commit/ff52e5ceb7a73c13ca30c530b0b4447bebf8aea2))
+
+## [0.52.1](https://github.com/sunerpy/codegraph-rust/compare/v0.52.0...v0.52.1) (2026-10-01)
+
+
+### Bug Fixes
+
+* **extract:** give same-line Vue script functions distinct ids ([#1349](https://github.com/sunerpy/codegraph-rust/issues/1349)) ([436791b](https://github.com/sunerpy/codegraph-rust/commit/436791b7f52ddf4e14fac9398f284d162c9cd0b9))
+* **extract:** keep a store initializer's own calls on the store ([436791b](https://github.com/sunerpy/codegraph-rust/commit/436791b7f52ddf4e14fac9398f284d162c9cd0b9))
+* **mcp:** never claim that gap markers name every elided symbol ([436791b](https://github.com/sunerpy/codegraph-rust/commit/436791b7f52ddf4e14fac9398f284d162c9cd0b9))
+* **resolve:** prefer an explicit default binding over an exported component ([436791b](https://github.com/sunerpy/codegraph-rust/commit/436791b7f52ddf4e14fac9398f284d162c9cd0b9))
+
+## [0.52.0](https://github.com/sunerpy/codegraph-rust/compare/v0.51.0...v0.52.0) (2026-10-01)
+
+
+### Features
+
+* **scan:** follow symlinked files and directories ([#935](https://github.com/sunerpy/codegraph-rust/issues/935)) ([a10ede3](https://github.com/sunerpy/codegraph-rust/commit/a10ede33df7e6e7169f2d64a7dc1d97289085264))
+* **status:** answer pending changes from git's candidates when git sees every change ([#1878](https://github.com/sunerpy/codegraph-rust/issues/1878)) ([a572fb5](https://github.com/sunerpy/codegraph-rust/commit/a572fb55b405af98d1dac9d7931797792a8d5def))
+* **watch:** follow the scan's symlinks with live watches ([#770](https://github.com/sunerpy/codegraph-rust/issues/770)) ([a10ede3](https://github.com/sunerpy/codegraph-rust/commit/a10ede33df7e6e7169f2d64a7dc1d97289085264))
+
+
+### Bug Fixes
+
+* **sync:** keep the files a full sync's own scan indexes ([#286](https://github.com/sunerpy/codegraph-rust/issues/286)) ([f23b0bd](https://github.com/sunerpy/codegraph-rust/commit/f23b0bdc74fd652e700f0c09351c142c0c30249e))
+* **sync:** re-read files behind new, retargeted or unrecorded symlinks ([a10ede3](https://github.com/sunerpy/codegraph-rust/commit/a10ede33df7e6e7169f2d64a7dc1d97289085264))
+
+## [0.51.0](https://github.com/sunerpy/codegraph-rust/compare/v0.50.3...v0.51.0) (2026-10-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* **install:** always verify release archive checksums
+
+### Features
+
+* **cli:** accept line-numbered file selectors in node ([f8e6039](https://github.com/sunerpy/codegraph-rust/commit/f8e6039fcfa8cac60582bf76ae50dcae4f4502aa))
+* **cli:** group callers, callees and impact by definition and report truncation ([f8e6039](https://github.com/sunerpy/codegraph-rust/commit/f8e6039fcfa8cac60582bf76ae50dcae4f4502aa))
+* **cli:** report committed but unindexed changes in status and warn on collapsed parses ([f8e6039](https://github.com/sunerpy/codegraph-rust/commit/f8e6039fcfa8cac60582bf76ae50dcae4f4502aa))
+* **cli:** report how each caller or callee relates to the symbol ([227f1d2](https://github.com/sunerpy/codegraph-rust/commit/227f1d2e8c05f5a00a1f27c20bed644cd7788928))
+* **extract:** index generator callables, TypeScript interface members, nested handlers, CommonJS exports and React handler hooks ([f8e6039](https://github.com/sunerpy/codegraph-rust/commit/f8e6039fcfa8cac60582bf76ae50dcae4f4502aa))
+* **extract:** index Python body docstrings ([4231ee5](https://github.com/sunerpy/codegraph-rust/commit/4231ee51bf686df5df6625fed46ea873e00718dd))
+* **extract:** name curried-wrapper object members by their key ([4231ee5](https://github.com/sunerpy/codegraph-rust/commit/4231ee51bf686df5df6625fed46ea873e00718dd))
+* **extract:** resolve C++ constructor calls and index pure virtual methods, Scala companions and Dart extension types ([f8e6039](https://github.com/sunerpy/codegraph-rust/commit/f8e6039fcfa8cac60582bf76ae50dcae4f4502aa))
+* **install:** honor CLAUDE_CONFIG_DIR and CODEX_HOME, write native OpenCode 2 entries and keep Explore loaded ([f8e6039](https://github.com/sunerpy/codegraph-rust/commit/f8e6039fcfa8cac60582bf76ae50dcae4f4502aa))
+* **mcp:** keep explicit projectPath projects live-synced through the shared daemon ([f8e6039](https://github.com/sunerpy/codegraph-rust/commit/f8e6039fcfa8cac60582bf76ae50dcae4f4502aa))
+* **resolve:** bind Zustand store actions through accessors, destructuring and selectors ([4231ee5](https://github.com/sunerpy/codegraph-rust/commit/4231ee51bf686df5df6625fed46ea873e00718dd))
+* **resolve:** record methods passed as callback values as function references ([f8e6039](https://github.com/sunerpy/codegraph-rust/commit/f8e6039fcfa8cac60582bf76ae50dcae4f4502aa))
+* **resolve:** resolve default-exported namespace objects and JSX handler values ([227f1d2](https://github.com/sunerpy/codegraph-rust/commit/227f1d2e8c05f5a00a1f27c20bed644cd7788928))
+
+
+### Bug Fixes
+
+* **c:** judge macro visibility in translation-unit order and merge constructor overloads ([34bc8dc](https://github.com/sunerpy/codegraph-rust/commit/34bc8dcc6b187e074ca700a6a4a2fccaeb8018b9))
+* **cpp:** extract function-like macros and construct objects only where a declaration does ([34bc8dc](https://github.com/sunerpy/codegraph-rust/commit/34bc8dcc6b187e074ca700a6a4a2fccaeb8018b9))
+* **daemon:** allow one long-lived writer per project with a kernel lock ([f8e6039](https://github.com/sunerpy/codegraph-rust/commit/f8e6039fcfa8cac60582bf76ae50dcae4f4502aa))
+* **daemon:** retry a Windows sharing violation when replacing daemon.pid ([bc301b9](https://github.com/sunerpy/codegraph-rust/commit/bc301b9c5ce772136b94d2148fa5bf90c651b881))
+* **deps:** update rustls to 0.23.45 for RUSTSEC-2026-0285 ([79cb21c](https://github.com/sunerpy/codegraph-rust/commit/79cb21c81fe67ff9f49f21ec04915df74fa1f09f))
+* **explore:** claim complete source only for sections that are complete ([678927c](https://github.com/sunerpy/codegraph-rust/commit/678927cd927923cc6703235726b55a898cbe6243))
+* **explore:** explain empty results with bounded lexical diagnostics ([678927c](https://github.com/sunerpy/codegraph-rust/commit/678927cd927923cc6703235726b55a898cbe6243))
+* **explore:** flag dynamic imports built from a template or concatenation ([bc301b9](https://github.com/sunerpy/codegraph-rust/commit/bc301b9c5ce772136b94d2148fa5bf90c651b881))
+* **explore:** give a windowed cluster's head the whole room it can use ([678927c](https://github.com/sunerpy/codegraph-rust/commit/678927cd927923cc6703235726b55a898cbe6243))
+* **explore:** let a named file use the budget the response left unspent ([678927c](https://github.com/sunerpy/codegraph-rust/commit/678927cd927923cc6703235726b55a898cbe6243))
+* **explore:** name symbols elided by a file trim ([678927c](https://github.com/sunerpy/codegraph-rust/commit/678927cd927923cc6703235726b55a898cbe6243))
+* **explore:** pay named members before incidental ones across clusters ([678927c](https://github.com/sunerpy/codegraph-rust/commit/678927cd927923cc6703235726b55a898cbe6243))
+* **explore:** pin only the same-named file that defines the named symbols ([678927c](https://github.com/sunerpy/codegraph-rust/commit/678927cd927923cc6703235726b55a898cbe6243))
+* **explore:** return a qualified or line-anchored method's body ([678927c](https://github.com/sunerpy/codegraph-rust/commit/678927cd927923cc6703235726b55a898cbe6243))
+* **extract:** bound every source read and skip MPEG-TS clips named .ts ([bc301b9](https://github.com/sunerpy/codegraph-rust/commit/bc301b9c5ce772136b94d2148fa5bf90c651b881))
+* **extract:** keep same-line declarations that share a node id ([227f1d2](https://github.com/sunerpy/codegraph-rust/commit/227f1d2e8c05f5a00a1f27c20bed644cd7788928))
+* **extract:** read Liquid tags inside {% liquid %} blocks ([bc301b9](https://github.com/sunerpy/codegraph-rust/commit/bc301b9c5ce772136b94d2148fa5bf90c651b881))
+* **extract:** read MyBatis and iBatis mappers as upstream does ([bc301b9](https://github.com/sunerpy/codegraph-rust/commit/bc301b9c5ce772136b94d2148fa5bf90c651b881))
+* **extract:** recover functions defined through single-argument C/C++ macros ([4231ee5](https://github.com/sunerpy/codegraph-rust/commit/4231ee51bf686df5df6625fed46ea873e00718dd))
+* **graph:** re-expand a node reached nearer than before in depth-limited walks ([227f1d2](https://github.com/sunerpy/codegraph-rust/commit/227f1d2e8c05f5a00a1f27c20bed644cd7788928))
+* **index:** refuse to retarget an initialized ancestor from an explicit child path ([f8e6039](https://github.com/sunerpy/codegraph-rust/commit/f8e6039fcfa8cac60582bf76ae50dcae4f4502aa))
+* **install:** always verify release archive checksums ([79cb21c](https://github.com/sunerpy/codegraph-rust/commit/79cb21c81fe67ff9f49f21ec04915df74fa1f09f))
+* **installer:** keep detection read-only for configs it cannot parse ([bc301b9](https://github.com/sunerpy/codegraph-rust/commit/bc301b9c5ce772136b94d2148fa5bf90c651b881))
+* **install:** point Windows shell users at the PowerShell installer ([bc301b9](https://github.com/sunerpy/codegraph-rust/commit/bc301b9c5ce772136b94d2148fa5bf90c651b881))
+* **mcp:** a database file without a published index is not a root ([bc301b9](https://github.com/sunerpy/codegraph-rust/commit/bc301b9c5ce772136b94d2148fa5bf90c651b881))
+* **prompt-hook:** cap injections at 9,000 bytes and skip task-notification envelopes ([f8e6039](https://github.com/sunerpy/codegraph-rust/commit/f8e6039fcfa8cac60582bf76ae50dcae4f4502aa))
+* **prompt-hook:** require corroboration for everyday como and wie ([bc301b9](https://github.com/sunerpy/codegraph-rust/commit/bc301b9c5ce772136b94d2148fa5bf90c651b881))
+* **resolve:** bind implements to the interface of a value+interface pair ([4231ee5](https://github.com/sunerpy/codegraph-rust/commit/4231ee51bf686df5df6625fed46ea873e00718dd))
+* **resolve:** bind Rust self.method() to its impl owner and keep sealed JS modules off cross-file targets ([f8e6039](https://github.com/sunerpy/codegraph-rust/commit/f8e6039fcfa8cac60582bf76ae50dcae4f4502aa))
+* **resolve:** enforce cross-file visibility for C statics, private JVM/Swift/Scala/Dart/PHP, Go package-local and Rust module-private definitions ([f8e6039](https://github.com/sunerpy/codegraph-rust/commit/f8e6039fcfa8cac60582bf76ae50dcae4f4502aa))
+* **resolve:** follow object-literal member bindings lexically ([4231ee5](https://github.com/sunerpy/codegraph-rust/commit/4231ee51bf686df5df6625fed46ea873e00718dd))
+* **resolve:** keep unknown Python import members unresolved ([4231ee5](https://github.com/sunerpy/codegraph-rust/commit/4231ee51bf686df5df6625fed46ea873e00718dd))
+* **resolve:** read no file extraction would skip ([bc301b9](https://github.com/sunerpy/codegraph-rust/commit/bc301b9c5ce772136b94d2148fa5bf90c651b881))
+* **resolve:** refuse unproven receivers for call results, bare JS and Go calls, this.field and awaited values ([f8e6039](https://github.com/sunerpy/codegraph-rust/commit/f8e6039fcfa8cac60582bf76ae50dcae4f4502aa))
+* **resolve:** reject unrelated cross-language matches ([4231ee5](https://github.com/sunerpy/codegraph-rust/commit/4231ee51bf686df5df6625fed46ea873e00718dd))
+* **resolve:** require receiver evidence for TS/JS member calls ([4231ee5](https://github.com/sunerpy/codegraph-rust/commit/4231ee51bf686df5df6625fed46ea873e00718dd))
+* **resolve:** scope Python and Go method values by their receiver ([227f1d2](https://github.com/sunerpy/codegraph-rust/commit/227f1d2e8c05f5a00a1f27c20bed644cd7788928))
+* **resolve:** stop function-like C/C++ macros and aggregates from fabricating calls ([f8e6039](https://github.com/sunerpy/codegraph-rust/commit/f8e6039fcfa8cac60582bf76ae50dcae4f4502aa))
+* **scan:** keep JVM packages named build under source roots ([bc301b9](https://github.com/sunerpy/codegraph-rust/commit/bc301b9c5ce772136b94d2148fa5bf90c651b881))
+* **scan:** read the root .gitignore with git's rules in scan and watch ([bc301b9](https://github.com/sunerpy/codegraph-rust/commit/bc301b9c5ce772136b94d2148fa5bf90c651b881))
+* **store:** rebind edges atomically during incremental sync ([f8e6039](https://github.com/sunerpy/codegraph-rust/commit/f8e6039fcfa8cac60582bf76ae50dcae4f4502aa))
+* **sync:** report the pending references a healing sync resolved ([bc301b9](https://github.com/sunerpy/codegraph-rust/commit/bc301b9c5ce772136b94d2148fa5bf90c651b881))
+* **watch:** keep a failed sync's batch and owed full reconcile ([bc301b9](https://github.com/sunerpy/codegraph-rust/commit/bc301b9c5ce772136b94d2148fa5bf90c651b881))
+* **watch:** recover auto-sync after lock contention and report its health ([bc301b9](https://github.com/sunerpy/codegraph-rust/commit/bc301b9c5ce772136b94d2148fa5bf90c651b881))
+* **wsl:** keep WSL off Windows' index on /mnt drives and explain the I/O error ([bc301b9](https://github.com/sunerpy/codegraph-rust/commit/bc301b9c5ce772136b94d2148fa5bf90c651b881))
+
+
+### Performance Improvements
+
+* **resolve:** answer each file-existence probe once per pass ([bc301b9](https://github.com/sunerpy/codegraph-rust/commit/bc301b9c5ce772136b94d2148fa5bf90c651b881))
+* **resolve:** build per-file source facts once per pass instead of rescanning files per reference ([f8e6039](https://github.com/sunerpy/codegraph-rust/commit/f8e6039fcfa8cac60582bf76ae50dcae4f4502aa))
+
+## [0.50.3](https://github.com/sunerpy/codegraph-rust/compare/v0.50.2...v0.50.3) (2026-09-02)
+
+
+### Bug Fixes
+
+* **index:** unblock large multi-module indexing ([#267](https://github.com/sunerpy/codegraph-rust/issues/267)) ([540f742](https://github.com/sunerpy/codegraph-rust/commit/540f742cbd204e4b3c614ac690708790d579ed8b))
+
+## [0.50.2](https://github.com/sunerpy/codegraph-rust/compare/v0.50.1...v0.50.2) (2026-09-01)
+
+
+### Bug Fixes
+
+* **cli:** align node lookup and command guidance ([#265](https://github.com/sunerpy/codegraph-rust/issues/265)) ([1258f3a](https://github.com/sunerpy/codegraph-rust/commit/1258f3af4720277a423e29487e83bb9da10d2a74))
+
+## [0.50.1](https://github.com/sunerpy/codegraph-rust/compare/v0.50.0...v0.50.1) (2026-08-31)
+
+
+### Bug Fixes
+
+* **cli:** stabilize export and outdated status guidance ([6108538](https://github.com/sunerpy/codegraph-rust/commit/6108538b8c32efabaf975d70bbde58712037d84a))
+
+## [0.50.0](https://github.com/sunerpy/codegraph-rust/compare/v0.49.0...v0.50.0) (2026-08-31)
+
+
+### Features
+
+* **cli:** complete wave 3 bootstrap and project discovery ([#258](https://github.com/sunerpy/codegraph-rust/issues/258)) ([4e0cbad](https://github.com/sunerpy/codegraph-rust/commit/4e0cbad8aa2225d133675235df290f6c262b8ba9))
+
+## [0.49.0](https://github.com/sunerpy/codegraph-rust/compare/v0.48.3...v0.49.0) (2026-08-31)
+
+
+### Features
+
+* **search:** port upstream retrieval and ranking controls ([#255](https://github.com/sunerpy/codegraph-rust/issues/255)) ([036330c](https://github.com/sunerpy/codegraph-rust/commit/036330cfe26aae0e775d8847bc030414f9479013))
+
+## [0.48.3](https://github.com/sunerpy/codegraph-rust/compare/v0.48.2...v0.48.3) (2026-08-31)
+
+
+### Bug Fixes
+
+* normalize alias roots on Windows ([f9ee631](https://github.com/sunerpy/codegraph-rust/commit/f9ee631891e121cf8780679364b864e5ce6e9a6d))
+* normalize watcher roots on Windows ([4609c8f](https://github.com/sunerpy/codegraph-rust/commit/4609c8fa0eab29a319da5aa61e82b6c9dbfc48be))
+* port upstream graph correctness and watcher reloads ([d42368c](https://github.com/sunerpy/codegraph-rust/commit/d42368c628820cfc49805d0384261e18e1c8e900))
+* port upstream graph correctness and watcher reloads ([9d26c70](https://github.com/sunerpy/codegraph-rust/commit/9d26c70ab0c8999a327a54ae0f0d1de0abbe3e24))
+* resolve watcher control paths physically ([6b6e0b5](https://github.com/sunerpy/codegraph-rust/commit/6b6e0b504551e2d7fc5ed0d9458f6a9c599d4320))
+
+## [0.48.2](https://github.com/sunerpy/codegraph-rust/compare/v0.48.1...v0.48.2) (2026-08-31)
+
+
+### Bug Fixes
+
+* **extract:** guard deeply nested syntax trees ([#249](https://github.com/sunerpy/codegraph-rust/issues/249)) ([22f9753](https://github.com/sunerpy/codegraph-rust/commit/22f9753049d91ccad11ffb30184ee4799182b519))
+
+## [0.48.1](https://github.com/sunerpy/codegraph-rust/compare/v0.48.0...v0.48.1) (2026-08-28)
+
+
+### Bug Fixes
+
+* **store:** allow shared leases on read-only indexes ([#246](https://github.com/sunerpy/codegraph-rust/issues/246)) ([399c70b](https://github.com/sunerpy/codegraph-rust/commit/399c70bb5e6c85f68c0ee842fd877e30be2d9624))
+
+## [0.48.0](https://github.com/sunerpy/codegraph-rust/compare/v0.47.5...v0.48.0) (2026-08-28)
+
+
+### Features
+
+* **installer:** support Zuno and refresh instructions ([#244](https://github.com/sunerpy/codegraph-rust/issues/244)) ([24670e2](https://github.com/sunerpy/codegraph-rust/commit/24670e2c54f716f690397d57454eb5b5e8c139a3))
+
+## [0.47.5](https://github.com/sunerpy/codegraph-rust/compare/v0.47.4...v0.47.5) (2026-08-27)
+
+
+### Bug Fixes
+
+* **resolve:** avoid cloning snapshot nodes during resolution ([#242](https://github.com/sunerpy/codegraph-rust/issues/242)) ([fe9f0a7](https://github.com/sunerpy/codegraph-rust/commit/fe9f0a730d6d0253cbe692c49106a42c32af2109))
+
+## [0.47.4](https://github.com/sunerpy/codegraph-rust/compare/v0.47.3...v0.47.4) (2026-08-27)
+
+
+### Bug Fixes
+
+* **cli:** keep init recovery logs out of progress ([#240](https://github.com/sunerpy/codegraph-rust/issues/240)) ([9c3313b](https://github.com/sunerpy/codegraph-rust/commit/9c3313b3b863b672270e8f3be83791ea19e5436b))
+
+## [0.47.3](https://github.com/sunerpy/codegraph-rust/compare/v0.47.2...v0.47.3) (2026-08-27)
+
+
+### Bug Fixes
+
+* **resolve:** cache parallel snapshot lookups ([#237](https://github.com/sunerpy/codegraph-rust/issues/237)) ([2b51d68](https://github.com/sunerpy/codegraph-rust/commit/2b51d687bdd1e0cf843bcc0e80afc6e20a1c505b))
+
+## [0.47.2](https://github.com/sunerpy/codegraph-rust/compare/v0.47.1...v0.47.2) (2026-08-27)
+
+
+### Bug Fixes
+
+* **cli:** expose search subcommand ([#235](https://github.com/sunerpy/codegraph-rust/issues/235)) ([d137412](https://github.com/sunerpy/codegraph-rust/commit/d137412285fd9f5d719195ff5bcb3c8305e088ee))
+
+## [0.47.1](https://github.com/sunerpy/codegraph-rust/compare/v0.47.0...v0.47.1) (2026-08-26)
+
+
+### Bug Fixes
+
+* **cli:** suppress logger startup banner ([#233](https://github.com/sunerpy/codegraph-rust/issues/233)) ([0f4de74](https://github.com/sunerpy/codegraph-rust/commit/0f4de74c9c8ee0eed06586db81497bc8dfc0b3a1))
+
+## [0.47.0](https://github.com/sunerpy/codegraph-rust/compare/v0.46.3...v0.47.0) (2026-08-26)
+
+
+### Features
+
+* **cli:** preview agent skill updates ([#231](https://github.com/sunerpy/codegraph-rust/issues/231)) ([f40afdc](https://github.com/sunerpy/codegraph-rust/commit/f40afdcc7132675e30b5ae24ec46792381f7f72f))
+
+## [0.46.3](https://github.com/sunerpy/codegraph-rust/compare/v0.46.2...v0.46.3) (2026-08-23)
+
+
+### Bug Fixes
+
+* **resolve:** infer a Rust local's type when its `let` is written with spaces ([#229](https://github.com/sunerpy/codegraph-rust/issues/229)) ([b0d07e9](https://github.com/sunerpy/codegraph-rust/commit/b0d07e907282299f4da0885956f3cd6aa21f3469))
+
+## [0.46.2](https://github.com/sunerpy/codegraph-rust/compare/v0.46.1...v0.46.2) (2026-08-22)
+
+
+### Bug Fixes
+
+* **resolve:** a lone same-named method is not evidence of the receiver's type ([#226](https://github.com/sunerpy/codegraph-rust/issues/226)) ([1c180a4](https://github.com/sunerpy/codegraph-rust/commit/1c180a40325b5ed59ea1e944c257e31cd5c6524e))
+
+## [0.46.1](https://github.com/sunerpy/codegraph-rust/compare/v0.46.0...v0.46.1) (2026-08-20)
+
+
+### Bug Fixes
+
+* **explore:** render the symbol you asked for, and charge what you spend ([#223](https://github.com/sunerpy/codegraph-rust/issues/223)) ([31326cb](https://github.com/sunerpy/codegraph-rust/commit/31326cb4915c09549f8ec0cb4e37359cb7ea652d))
+
+## [0.46.0](https://github.com/sunerpy/codegraph-rust/compare/v0.45.0...v0.46.0) (2026-08-20)
+
+
+### Features
+
+* **extract:** detect generated files by their content banner ([#220](https://github.com/sunerpy/codegraph-rust/issues/220)) ([9e75fed](https://github.com/sunerpy/codegraph-rust/commit/9e75fed7e75042ae7e8887c42ad251c520b0df00))
+
+## [0.45.0](https://github.com/sunerpy/codegraph-rust/compare/v0.44.1...v0.45.0) (2026-08-20)
+
+
+### Features
+
+* **resolve:** bind Tauri commands to their invoke call sites ([#217](https://github.com/sunerpy/codegraph-rust/issues/217)) ([4ef013b](https://github.com/sunerpy/codegraph-rust/commit/4ef013baf224fbe99ced3977af36e822ff6dafa2))
+
+## [0.44.1](https://github.com/sunerpy/codegraph-rust/compare/v0.44.0...v0.44.1) (2026-08-20)
+
+
+### Bug Fixes
+
+* **resolve:** bind imported members, cross-module Go calls and initializers ([#215](https://github.com/sunerpy/codegraph-rust/issues/215)) ([ffb97d1](https://github.com/sunerpy/codegraph-rust/commit/ffb97d188db749fd7f6f2c85335b7530de6f4071))
+
+## [0.44.0](https://github.com/sunerpy/codegraph-rust/compare/v0.43.3...v0.44.0) (2026-08-20)
+
+
+### Features
+
+* **extract:** model unions, unit structs and COM interfaces as containers ([#213](https://github.com/sunerpy/codegraph-rust/issues/213)) ([0b365ed](https://github.com/sunerpy/codegraph-rust/commit/0b365ed0e304fbd37665a4c09bc797720c904fd5))
+
+## [0.43.3](https://github.com/sunerpy/codegraph-rust/compare/v0.43.2...v0.43.3) (2026-08-19)
+
+
+### Bug Fixes
+
+* **resolve:** stop binding calls, imports and supertypes to coincidences ([#211](https://github.com/sunerpy/codegraph-rust/issues/211)) ([b9daa8d](https://github.com/sunerpy/codegraph-rust/commit/b9daa8dc56e56dce453001cd4715743f60cae271))
+
+## [0.43.2](https://github.com/sunerpy/codegraph-rust/compare/v0.43.1...v0.43.2) (2026-08-19)
+
+
+### Bug Fixes
+
+* **rank:** share one file-classification signal across every surface ([#209](https://github.com/sunerpy/codegraph-rust/issues/209)) ([87dc548](https://github.com/sunerpy/codegraph-rust/commit/87dc548417b0d71512a08405acfd4d0a3a119f8b))
+
+## [0.43.1](https://github.com/sunerpy/codegraph-rust/compare/v0.43.0...v0.43.1) (2026-08-16)
+
+
+### Bug Fixes
+
+* **zed:** use the codegraph-mcp extension id ([#206](https://github.com/sunerpy/codegraph-rust/issues/206)) ([49a9635](https://github.com/sunerpy/codegraph-rust/commit/49a963560add8c5b138a7230323ae072ce36c0d7))
+
+## [0.43.0](https://github.com/sunerpy/codegraph-rust/compare/v0.42.10...v0.43.0) (2026-08-16)
+
+
+### Features
+
+* **zed:** rename the extension id and reap superseded binaries ([#203](https://github.com/sunerpy/codegraph-rust/issues/203)) ([188b8b6](https://github.com/sunerpy/codegraph-rust/commit/188b8b68304ba801f4d4c26e113f00c2941f0048))
+
+
+### Bug Fixes
+
+* **init:** recover a lockless index root instead of dead-ending ([#204](https://github.com/sunerpy/codegraph-rust/issues/204)) ([5175f2a](https://github.com/sunerpy/codegraph-rust/commit/5175f2a12f3c855fb1e3f61bff5c988bd7565e74))
+
+## [0.42.10](https://github.com/sunerpy/codegraph-rust/compare/v0.42.9...v0.42.10) (2026-08-07)
+
+
+### Bug Fixes
+
+* **sync:** refresh only the reference sites a change can reach ([#201](https://github.com/sunerpy/codegraph-rust/issues/201)) ([5e34385](https://github.com/sunerpy/codegraph-rust/commit/5e34385e3cc21a47b8c6bc6360b889d82c42b025))
+
+## [0.42.9](https://github.com/sunerpy/codegraph-rust/compare/v0.42.8...v0.42.9) (2026-08-04)
+
+
+### Bug Fixes
+
+* **index:** recover an index whose project was moved or copied ([#199](https://github.com/sunerpy/codegraph-rust/issues/199)) ([8935fba](https://github.com/sunerpy/codegraph-rust/commit/8935fba9800c002f68fca535e71e27e45ece413c))
+
+## [0.42.8](https://github.com/sunerpy/codegraph-rust/compare/v0.42.7...v0.42.8) (2026-08-04)
+
+
+### Bug Fixes
+
+* **typescript:** follow export aliases and .js specifiers to their source ([#196](https://github.com/sunerpy/codegraph-rust/issues/196)) ([4a17919](https://github.com/sunerpy/codegraph-rust/commit/4a1791926cc55bca8f7a1f2b2030b130d7ed52ef))
+
+## [0.42.7](https://github.com/sunerpy/codegraph-rust/compare/v0.42.6...v0.42.7) (2026-08-04)
+
+
+### Bug Fixes
+
+* **cli:** name the real state when an index is unreadable ([#194](https://github.com/sunerpy/codegraph-rust/issues/194)) ([20e3f9d](https://github.com/sunerpy/codegraph-rust/commit/20e3f9dac1ee1859076c37faa385c9c2189f7cba))
+
+## [0.42.6](https://github.com/sunerpy/codegraph-rust/compare/v0.42.5...v0.42.6) (2026-08-03)
+
+
+### Bug Fixes
+
+* **kotlin:** emit callable signatures ([#192](https://github.com/sunerpy/codegraph-rust/issues/192)) ([81628f2](https://github.com/sunerpy/codegraph-rust/commit/81628f265c8f757905f9638b71e4a7fd51665bc5))
+
+## [0.42.5](https://github.com/sunerpy/codegraph-rust/compare/v0.42.4...v0.42.5) (2026-08-03)
+
+
+### Bug Fixes
+
+* **index:** put the index back in .codegraph ([#190](https://github.com/sunerpy/codegraph-rust/issues/190)) ([5aff695](https://github.com/sunerpy/codegraph-rust/commit/5aff695fecd5a8d0a336ebbd49ad949fa91279dd))
+
+## [0.42.4](https://github.com/sunerpy/codegraph-rust/compare/v0.42.3...v0.42.4) (2026-08-02)
+
+
+### Bug Fixes
+
+* **python:** resolve bare class references to their classes ([#186](https://github.com/sunerpy/codegraph-rust/issues/186)) ([3b33028](https://github.com/sunerpy/codegraph-rust/commit/3b330281f84ed6079f4ce6c0e5344323cc5f20b7))
+
+## [0.42.3](https://github.com/sunerpy/codegraph-rust/compare/v0.42.2...v0.42.3) (2026-08-01)
+
+
+### Bug Fixes
+
+* **store:** bound the WAL a killed session leaves behind ([#184](https://github.com/sunerpy/codegraph-rust/issues/184)) ([09a4b4e](https://github.com/sunerpy/codegraph-rust/commit/09a4b4e9d183dabc22ae32c39c4bec9fdba5b696))
+
+## [0.42.2](https://github.com/sunerpy/codegraph-rust/compare/v0.42.1...v0.42.2) (2026-08-01)
+
+
+### Bug Fixes
+
+* **mcp:** earn the freshness and coverage claims instead of defaulting to them ([#181](https://github.com/sunerpy/codegraph-rust/issues/181)) ([0a2506c](https://github.com/sunerpy/codegraph-rust/commit/0a2506c58604ee2d9747c184e4036f3e84e0595c))
+
+## [0.42.1](https://github.com/sunerpy/codegraph-rust/compare/v0.42.0...v0.42.1) (2026-08-01)
+
+
+### Bug Fixes
+
+* **installer:** stop the Codex TOML editor from destroying user config ([#178](https://github.com/sunerpy/codegraph-rust/issues/178)) ([88e7773](https://github.com/sunerpy/codegraph-rust/commit/88e77730c3ed61e17db56e601c11f46755daafd5))
+
+## [0.42.0](https://github.com/sunerpy/codegraph-rust/compare/v0.41.0...v0.42.0) (2026-07-31)
+
+
+### Features
+
+* **mcp:** upgrade rmcp to 3.0.1 and serve MCP 2026-07-28 ([#177](https://github.com/sunerpy/codegraph-rust/issues/177)) ([e2604a5](https://github.com/sunerpy/codegraph-rust/commit/e2604a5b619946c4282db5abd90724ee6a0ab64f))
+* surface stdio MCP processes and fix Godot reading gaps ([#175](https://github.com/sunerpy/codegraph-rust/issues/175)) ([3e60eba](https://github.com/sunerpy/codegraph-rust/commit/3e60eba833f9c1f64e34e398d5ffd0c66b9d271d))
+
+## [0.41.0](https://github.com/sunerpy/codegraph-rust/compare/v0.40.4...v0.41.0) (2026-07-30)
+
+
+### Features
+
+* sync portable fixes from upstream colby v1.5.0 ([#173](https://github.com/sunerpy/codegraph-rust/issues/173)) ([5d795a5](https://github.com/sunerpy/codegraph-rust/commit/5d795a5729c98da0728ecfcf85c02523397297c9))
+
+## [0.40.4](https://github.com/sunerpy/codegraph-rust/compare/v0.40.3...v0.40.4) (2026-07-24)
+
+
+### Bug Fixes
+
+* **watch:** clear ambient git env so repo detection honors current_dir ([#171](https://github.com/sunerpy/codegraph-rust/issues/171)) ([9a9e67f](https://github.com/sunerpy/codegraph-rust/commit/9a9e67fca7629f2d39741ab62af7ce48a2643d4a))
+
+## [0.40.3](https://github.com/sunerpy/codegraph-rust/compare/v0.40.2...v0.40.3) (2026-07-24)
+
+
+### Bug Fixes
+
+* **react:** avoid UTF-8 boundary panics ([#167](https://github.com/sunerpy/codegraph-rust/issues/167)) ([ff0d504](https://github.com/sunerpy/codegraph-rust/commit/ff0d504662f835d04fa3ae56ce4390c1780d8f87))
+
+## [0.40.2](https://github.com/sunerpy/codegraph-rust/compare/v0.40.1...v0.40.2) (2026-07-20)
+
+
+### Bug Fixes
+
+* **watch:** prevent native watcher handle leaks ([#165](https://github.com/sunerpy/codegraph-rust/issues/165)) ([a469ae4](https://github.com/sunerpy/codegraph-rust/commit/a469ae4d811a7d35a7036b73fddbac5f6157fccd))
+
+## [0.40.1](https://github.com/sunerpy/codegraph-rust/compare/v0.40.0...v0.40.1) (2026-07-19)
+
+
+### Bug Fixes
+
+* **installer:** trim codegraph skill description under Codex's 1024-char limit ([#163](https://github.com/sunerpy/codegraph-rust/issues/163)) ([bc7fc3b](https://github.com/sunerpy/codegraph-rust/commit/bc7fc3b1c716c63f58ba674f6f47f496b208a30d))
+
+## [0.40.0](https://github.com/sunerpy/codegraph-rust/compare/v0.39.0...v0.40.0) (2026-07-17)
+
+
+### Features
+
+* **godot:** resolve UID-form autoloads and unify resource impact queries ([#161](https://github.com/sunerpy/codegraph-rust/issues/161)) ([b005a18](https://github.com/sunerpy/codegraph-rust/commit/b005a180285946934216ccdca1eb3bcdf6e9b981))
+
+## [0.39.0](https://github.com/sunerpy/codegraph-rust/compare/v0.38.0...v0.39.0) (2026-07-16)
+
+
+### Features
+
+* **extraction:** index CFML (.cfc/.cfm/.cfs) at the extraction tier ([#159](https://github.com/sunerpy/codegraph-rust/issues/159)) ([8bb07fa](https://github.com/sunerpy/codegraph-rust/commit/8bb07fafcff1a14d02c796774e76eaab9692c281))
+
+## [0.38.0](https://github.com/sunerpy/codegraph-rust/compare/v0.37.0...v0.38.0) (2026-07-16)
+
+
+### Features
+
+* **extraction:** index Erlang (.erl/.hrl) at the extraction tier ([#157](https://github.com/sunerpy/codegraph-rust/issues/157)) ([a6f2ad7](https://github.com/sunerpy/codegraph-rust/commit/a6f2ad7c2a1768e2e00baf67033e6c674a187425))
+
+## [0.37.0](https://github.com/sunerpy/codegraph-rust/compare/v0.36.0...v0.37.0) (2026-07-15)
+
+
+### Features
+
+* **extraction:** index Terraform/HCL (.tf/.tfvars/.tofu) at the extraction tier ([#155](https://github.com/sunerpy/codegraph-rust/issues/155)) ([456b316](https://github.com/sunerpy/codegraph-rust/commit/456b3167c731b2cd5d640bf8722b6230baffa365))
+
+## [0.36.0](https://github.com/sunerpy/codegraph-rust/compare/v0.35.0...v0.36.0) (2026-07-14)
+
+
+### Features
+
+* **extraction:** index Nix (.nix) at the extraction tier ([#153](https://github.com/sunerpy/codegraph-rust/issues/153)) ([3e03e6a](https://github.com/sunerpy/codegraph-rust/commit/3e03e6a5cafff637f3ab7490d7c9fa56845b61b1))
+
+## [0.35.0](https://github.com/sunerpy/codegraph-rust/compare/v0.34.0...v0.35.0) (2026-07-14)
+
+
+### Features
+
+* **extraction:** index Solidity (.sol) at the extraction tier ([#151](https://github.com/sunerpy/codegraph-rust/issues/151)) ([beebae7](https://github.com/sunerpy/codegraph-rust/commit/beebae778349102ed3bed47441797ffe70413e31))
+
+## [0.34.0](https://github.com/sunerpy/codegraph-rust/compare/v0.33.0...v0.34.0) (2026-07-14)
+
+
+### Features
+
+* **extraction:** index ArkTS (.ets) at the extraction tier ([#149](https://github.com/sunerpy/codegraph-rust/issues/149)) ([9a65702](https://github.com/sunerpy/codegraph-rust/commit/9a657025fd51a911a053852e93efe8f9520c9408))
+
+## [0.33.0](https://github.com/sunerpy/codegraph-rust/compare/v0.32.0...v0.33.0) (2026-07-14)
+
+
+### Features
+
+* **extraction:** index Metal (.metal) and CUDA (.cu/.cuh) via the C++ grammar ([#147](https://github.com/sunerpy/codegraph-rust/issues/147)) ([dfd2b90](https://github.com/sunerpy/codegraph-rust/commit/dfd2b909f45284e7eec55db12887fb3000eda81e))
+
+## [0.32.0](https://github.com/sunerpy/codegraph-rust/compare/v0.31.1...v0.32.0) (2026-07-14)
+
+
+### Features
+
+* **prompt-hook:** gate context injection by confidence tier ([#145](https://github.com/sunerpy/codegraph-rust/issues/145)) ([9dd4557](https://github.com/sunerpy/codegraph-rust/commit/9dd45570a659e3d034afc620277f17765b08a519))
+
+## [0.31.1](https://github.com/sunerpy/codegraph-rust/compare/v0.31.0...v0.31.1) (2026-07-14)
+
+
+### Performance Improvements
+
+* **resolve:** bound resolution-tail memory on very large graphs ([#143](https://github.com/sunerpy/codegraph-rust/issues/143)) ([696c681](https://github.com/sunerpy/codegraph-rust/commit/696c681ca0e95dbb8ec6d53a9509c295e4ad380c))
+
+## [0.31.0](https://github.com/sunerpy/codegraph-rust/compare/v0.30.1...v0.31.0) (2026-07-14)
+
+
+### Features
+
+* **cpp:** namespace-qualified names, template-arg calls, UE class recovery, .h detection ([#141](https://github.com/sunerpy/codegraph-rust/issues/141)) ([1dbc1d5](https://github.com/sunerpy/codegraph-rust/commit/1dbc1d56b1bd05473ebb5d29c2aa2c4a28d6b223))
+
+## [0.30.1](https://github.com/sunerpy/codegraph-rust/compare/v0.30.0...v0.30.1) (2026-07-14)
+
+
+### Bug Fixes
+
+* **php:** resolve method calls through $this-&gt; property on its declared type ([#139](https://github.com/sunerpy/codegraph-rust/issues/139)) ([9581bc2](https://github.com/sunerpy/codegraph-rust/commit/9581bc2ed96b034d1980585a88c6cb74f1391c86))
+
+## [0.30.0](https://github.com/sunerpy/codegraph-rust/compare/v0.29.1...v0.30.0) (2026-07-14)
+
+
+### Features
+
+* **config:** add `include` to force gitignored first-party source into the index ([#137](https://github.com/sunerpy/codegraph-rust/issues/137)) ([69a5a2b](https://github.com/sunerpy/codegraph-rust/commit/69a5a2b5fe24764b4d6b01b87c42d51306b13f20))
+
+## [0.29.1](https://github.com/sunerpy/codegraph-rust/compare/v0.29.0...v0.29.1) (2026-07-14)
+
+
+### Bug Fixes
+
+* heal interrupted indexes on sync and harden daemon lifecycle + WAL ([#135](https://github.com/sunerpy/codegraph-rust/issues/135)) ([fe3d899](https://github.com/sunerpy/codegraph-rust/commit/fe3d89989347036974459607a34833e21799ca70))
+
+## [0.29.0](https://github.com/sunerpy/codegraph-rust/compare/v0.28.4...v0.29.0) (2026-07-10)
+
+
+### Features
+
+* complete Godot static-graph reverse edges and add CLI explore/node ([#133](https://github.com/sunerpy/codegraph-rust/issues/133)) ([158a1e0](https://github.com/sunerpy/codegraph-rust/commit/158a1e0988c38cf9f8b6e330bf71e3af6ef2b6b0))
+
+## [0.28.4](https://github.com/sunerpy/codegraph-rust/compare/v0.28.3...v0.28.4) (2026-07-10)
+
+
+### Bug Fixes
+
+* **ci:** gate release publish on the tag commit's CI and de-flake reopen test ([#131](https://github.com/sunerpy/codegraph-rust/issues/131)) ([81fcb83](https://github.com/sunerpy/codegraph-rust/commit/81fcb8387d08ff572f40366f88bab07df33c51af))
+
+## [0.28.3](https://github.com/sunerpy/codegraph-rust/compare/v0.28.2...v0.28.3) (2026-07-10)
+
+
+### Bug Fixes
+
+* **cli:** serve MCP handshake immediately on cold start ([#129](https://github.com/sunerpy/codegraph-rust/issues/129)) ([d0d7298](https://github.com/sunerpy/codegraph-rust/commit/d0d72986fe6617b7cc0730cb26bedc6d5f37098f))
+
+## [0.28.2](https://github.com/sunerpy/codegraph-rust/compare/v0.28.1...v0.28.2) (2026-07-09)
+
+
+### Bug Fixes
+
+* **cli:** authenticate self-update with GITHUB_TOKEN/GH_TOKEN and hint on rate limit ([#127](https://github.com/sunerpy/codegraph-rust/issues/127)) ([e62dc5c](https://github.com/sunerpy/codegraph-rust/commit/e62dc5cdd5a7506b345ae1d851373c67506a29d1))
+
+## [0.28.1](https://github.com/sunerpy/codegraph-rust/compare/v0.28.0...v0.28.1) (2026-07-07)
+
+
+### Bug Fixes
+
+* **cli:** list affected files in codegraph affected output ([#125](https://github.com/sunerpy/codegraph-rust/issues/125)) ([e32620f](https://github.com/sunerpy/codegraph-rust/commit/e32620fde6724b46b1ea3ad1e63d05f6d3516a32))
+
+## [0.28.0](https://github.com/sunerpy/codegraph-rust/compare/v0.27.0...v0.28.0) (2026-07-07)
+
+
+### Features
+
+* **mcp:** rescue a callable's buried signature types in explore ([#1064](https://github.com/sunerpy/codegraph-rust/issues/1064)) ([#123](https://github.com/sunerpy/codegraph-rust/issues/123)) ([7afa2f9](https://github.com/sunerpy/codegraph-rust/commit/7afa2f90fda2adc7e96170989339dcd4b8df67c2))
+
+## [0.27.0](https://github.com/sunerpy/codegraph-rust/compare/v0.26.0...v0.27.0) (2026-07-07)
+
+
+### Features
+
+* **extract:** extract C++ class/struct inheritance incl. templated bases ([#1043](https://github.com/sunerpy/codegraph-rust/issues/1043)) ([#121](https://github.com/sunerpy/codegraph-rust/issues/121)) ([3657f15](https://github.com/sunerpy/codegraph-rust/commit/3657f1573c4a9195b55dc67caea74ef6e3d1a0f5))
+
+## [0.26.0](https://github.com/sunerpy/codegraph-rust/compare/v0.25.6...v0.26.0) (2026-07-06)
+
+
+### Features
+
+* **resolve:** infer method-call receiver types across languages and prefer same-file targets ([#119](https://github.com/sunerpy/codegraph-rust/issues/119)) ([d807080](https://github.com/sunerpy/codegraph-rust/commit/d807080d98b2ae3eb50be1a85df918e3cebd03f2))
+
+## [0.25.6](https://github.com/sunerpy/codegraph-rust/compare/v0.25.5...v0.25.6) (2026-07-06)
+
+
+### Bug Fixes
+
+* **extract:** extract Ruby receiver.method calls and record .new instantiation ([#1110](https://github.com/sunerpy/codegraph-rust/issues/1110)) ([#117](https://github.com/sunerpy/codegraph-rust/issues/117)) ([468446a](https://github.com/sunerpy/codegraph-rust/commit/468446a4ea1646074e14b7b1d09c8abaad04390d))
+
+## [0.25.5](https://github.com/sunerpy/codegraph-rust/compare/v0.25.4...v0.25.5) (2026-07-06)
+
+
+### Bug Fixes
+
+* **extract:** recover garbled C++ names, skip forward decls, and record stack construction ([#115](https://github.com/sunerpy/codegraph-rust/issues/115)) ([530270c](https://github.com/sunerpy/codegraph-rust/commit/530270ca289a10f18cf954fc535d9493fadb24c3))
+
+## [0.25.4](https://github.com/sunerpy/codegraph-rust/compare/v0.25.3...v0.25.4) (2026-07-06)
+
+
+### Bug Fixes
+
+* **graph:** complete edge sets and correct node limits in traversal ([#1086](https://github.com/sunerpy/codegraph-rust/issues/1086), [#1087](https://github.com/sunerpy/codegraph-rust/issues/1087), [#1089](https://github.com/sunerpy/codegraph-rust/issues/1089), [#1090](https://github.com/sunerpy/codegraph-rust/issues/1090)) ([#113](https://github.com/sunerpy/codegraph-rust/issues/113)) ([58b25d2](https://github.com/sunerpy/codegraph-rust/commit/58b25d2517149a18cd91e019d608779775bf0868))
+
+## [0.25.3](https://github.com/sunerpy/codegraph-rust/compare/v0.25.2...v0.25.3) (2026-07-06)
+
+
+### Bug Fixes
+
+* **cli:** stop nonsensical query score %, exclude Android res/, back off failing auto-sync ([#111](https://github.com/sunerpy/codegraph-rust/issues/111)) ([14d1004](https://github.com/sunerpy/codegraph-rust/commit/14d10041cc5a45f540989201d0f10896b9e2cca8))
+
+## [0.25.2](https://github.com/sunerpy/codegraph-rust/compare/v0.25.1...v0.25.2) (2026-07-06)
+
+
+### Bug Fixes
+
+* **store:** dedup edges with a UNIQUE identity index ([#1034](https://github.com/sunerpy/codegraph-rust/issues/1034)) ([#109](https://github.com/sunerpy/codegraph-rust/issues/109)) ([a7d4883](https://github.com/sunerpy/codegraph-rust/commit/a7d4883ab43832cf09e3ff230323b32fcbd87f76))
+
+## [0.25.1](https://github.com/sunerpy/codegraph-rust/compare/v0.25.0...v0.25.1) (2026-07-06)
+
+
+### Bug Fixes
+
+* **godot:** resolve autoload calls and signal handlers, unify impact with audit ([#107](https://github.com/sunerpy/codegraph-rust/issues/107)) ([2d933a5](https://github.com/sunerpy/codegraph-rust/commit/2d933a5b38afe48358ae55687e65061314fb1a1b))
+
+## [0.25.0](https://github.com/sunerpy/codegraph-rust/compare/v0.24.0...v0.25.0) (2026-07-05)
+
+
+### Features
+
+* **mcp:** migrate to the official rmcp SDK with async daemon, HTTP mode, and 95% coverage ([#105](https://github.com/sunerpy/codegraph-rust/issues/105)) ([56f757b](https://github.com/sunerpy/codegraph-rust/commit/56f757b4990c57b3ae5647559f4c01d62e205f99))
+
+## [0.24.0](https://github.com/sunerpy/codegraph-rust/compare/v0.23.1...v0.24.0) (2026-07-01)
+
+
+### Features
+
+* **godot:** static graph fixes — res:// paths, ClassName.member resolution & qualified queries, impact input, reasons.target ([#103](https://github.com/sunerpy/codegraph-rust/issues/103)) ([364ebd8](https://github.com/sunerpy/codegraph-rust/commit/364ebd8cd0935db551c009d877026658307089b6))
+
+## [0.23.1](https://github.com/sunerpy/codegraph-rust/compare/v0.23.0...v0.23.1) (2026-07-01)
+
+
+### Bug Fixes
+
+* **cli:** skip self-update download prompt when already on the latest version ([#101](https://github.com/sunerpy/codegraph-rust/issues/101)) ([2244c62](https://github.com/sunerpy/codegraph-rust/commit/2244c628f72f4c96ba77e0284f345b9fde802572))
+
+## [0.23.0](https://github.com/sunerpy/codegraph-rust/compare/v0.22.0...v0.23.0) (2026-07-01)
+
+
+### Features
+
+* **godot:** richer edge subkinds and verifyPlan for the static graph ([#99](https://github.com/sunerpy/codegraph-rust/issues/99)) ([0c51ff3](https://github.com/sunerpy/codegraph-rust/commit/0c51ff3a8e3748a38eb6301f27d9b38fc22160dc))
+
+## [0.22.0](https://github.com/sunerpy/codegraph-rust/compare/v0.21.0...v0.22.0) (2026-07-01)
+
+
+### Features
+
+* **installer:** add Trae and Qoder targets, read-only global Kiro entry, IDE docs ([#97](https://github.com/sunerpy/codegraph-rust/issues/97)) ([6b14f0e](https://github.com/sunerpy/codegraph-rust/commit/6b14f0e4057ae413936cf5ca655387f8a5d15bcc))
+
+## [0.21.0](https://github.com/sunerpy/codegraph-rust/compare/v0.20.1...v0.21.0) (2026-06-30)
+
+
+### Features
+
+* **mcp:** always expose tools and require projectPath when no default project ([#94](https://github.com/sunerpy/codegraph-rust/issues/94)) ([#95](https://github.com/sunerpy/codegraph-rust/issues/95)) ([f4ec1bc](https://github.com/sunerpy/codegraph-rust/commit/f4ec1bc8e95bf728023fc8a7de835e511d9afd16))
+
+## [0.20.1](https://github.com/sunerpy/codegraph-rust/compare/v0.20.0...v0.20.1) (2026-06-28)
+
+
+### Bug Fixes
+
+* **daemon:** enrich watcher sync log with timestamp, filenames, and counts ([#92](https://github.com/sunerpy/codegraph-rust/issues/92)) ([7a29cc4](https://github.com/sunerpy/codegraph-rust/commit/7a29cc4bb8fc97494022f47450be062efae6b1b3))
+
+## [0.20.0](https://github.com/sunerpy/codegraph-rust/compare/v0.19.0...v0.20.0) (2026-06-28)
+
+
+### Features
+
+* port colby v1.1.2 (readOnlyHint, daemon FS fallback, name-ceiling, exclude, swift computed props) ([#90](https://github.com/sunerpy/codegraph-rust/issues/90)) ([c7e828a](https://github.com/sunerpy/codegraph-rust/commit/c7e828afbe52d873b1de46881607b5095044dddd))
+
+## [0.19.0](https://github.com/sunerpy/codegraph-rust/compare/v0.18.0...v0.19.0) (2026-06-28)
+
+
+### Features
+
+* **graph:** add Godot edge subkind, impact target/verify-plan, orphan confidence ([#88](https://github.com/sunerpy/codegraph-rust/issues/88)) ([270a5e6](https://github.com/sunerpy/codegraph-rust/commit/270a5e693d397b3a9e4b86c4a3c7d725bfe7b0f6))
+
+## [0.18.0](https://github.com/sunerpy/codegraph-rust/compare/v0.17.0...v0.18.0) (2026-06-27)
+
+
+### Features
+
+* **cli:** add files --language, audit include/exclude, impact edgeKind, accurate symbol count ([#87](https://github.com/sunerpy/codegraph-rust/issues/87)) ([8b07975](https://github.com/sunerpy/codegraph-rust/commit/8b0797578e1204d7d0aaa69cd17c1c16b0209c75))
+
+
+### Bug Fixes
+
+* **graph:** stop audit --dangling reporting bare signal methods as missing paths ([#85](https://github.com/sunerpy/codegraph-rust/issues/85)) ([091b3f3](https://github.com/sunerpy/codegraph-rust/commit/091b3f39983cf4c94d9a8bd3ce9baedc89775314))
+
+## [0.17.0](https://github.com/sunerpy/codegraph-rust/compare/v0.16.1...v0.17.0) (2026-06-27)
+
+
+### Features
+
+* **graph:** add read-only Godot resource audit (orphan/dangling/impact) ([#82](https://github.com/sunerpy/codegraph-rust/issues/82)) ([7f80b0f](https://github.com/sunerpy/codegraph-rust/commit/7f80b0f10314951a5e9f808ca3ec0138c97834b0))
+* **resolve:** add opt-in Godot idFields DSL indexing via godot:id sentinels ([#84](https://github.com/sunerpy/codegraph-rust/issues/84)) ([54bf901](https://github.com/sunerpy/codegraph-rust/commit/54bf901ec89dc97e1dd75fe36e1d02caa4e3ec06))
+
+## [0.16.1](https://github.com/sunerpy/codegraph-rust/compare/v0.16.0...v0.16.1) (2026-06-26)
+
+
+### Bug Fixes
+
+* **daemon:** reap detached daemon child to avoid zombie ([#80](https://github.com/sunerpy/codegraph-rust/issues/80)) ([bc1d828](https://github.com/sunerpy/codegraph-rust/commit/bc1d828a7cd4f94e81f24c7e6f376ef3e73e96de))
+
+## [0.16.0](https://github.com/sunerpy/codegraph-rust/compare/v0.15.8...v0.16.0) (2026-06-26)
+
+
+### Features
+
+* **cli:** add init --target to wire project-level editor MCP config ([#78](https://github.com/sunerpy/codegraph-rust/issues/78)) ([7301477](https://github.com/sunerpy/codegraph-rust/commit/7301477077ae712a52c295baa987ab623b291507))
+
+## [0.15.8](https://github.com/sunerpy/codegraph-rust/compare/v0.15.7...v0.15.8) (2026-06-26)
+
+
+### Bug Fixes
+
+* **installer:** never write a broken global Kiro --path ([#76](https://github.com/sunerpy/codegraph-rust/issues/76)) ([2572eb2](https://github.com/sunerpy/codegraph-rust/commit/2572eb28f1ab1e976e84c44d03ace71d0077b026))
+
+## [0.15.7](https://github.com/sunerpy/codegraph-rust/compare/v0.15.6...v0.15.7) (2026-06-26)
+
+
+### Bug Fixes
+
+* **mcp:** scope Kiro MCP to project path and guard home-root indexing ([#74](https://github.com/sunerpy/codegraph-rust/issues/74)) ([fd0c049](https://github.com/sunerpy/codegraph-rust/commit/fd0c04948b2679e0648ab6aa153529d54a2b9d95))
+
+## [0.15.6](https://github.com/sunerpy/codegraph-rust/compare/v0.15.5...v0.15.6) (2026-06-25)
+
+
+### Bug Fixes
+
+* **mcp:** start daemon after client root adoption ([#72](https://github.com/sunerpy/codegraph-rust/issues/72)) ([7fd0ef8](https://github.com/sunerpy/codegraph-rust/commit/7fd0ef81dab8e9a2057a2f543a30e50e1b7102b0))
+
+## [0.15.5](https://github.com/sunerpy/codegraph-rust/compare/v0.15.4...v0.15.5) (2026-06-25)
+
+
+### Bug Fixes
+
+* **mcp:** discover client roots for home-launched servers ([#70](https://github.com/sunerpy/codegraph-rust/issues/70)) ([f7e1813](https://github.com/sunerpy/codegraph-rust/commit/f7e1813cd5196f96ba11431f02424361e66842b1))
+
+## [0.15.4](https://github.com/sunerpy/codegraph-rust/compare/v0.15.3...v0.15.4) (2026-06-25)
+
+
+### Bug Fixes
+
+* **cli:** never run daemon/catch-up when launched at $HOME or filesystem root ([#68](https://github.com/sunerpy/codegraph-rust/issues/68)) ([cf34500](https://github.com/sunerpy/codegraph-rust/commit/cf3450026725b6070bd8b16e1bc546fe46edbcc5))
+
+## [0.15.3](https://github.com/sunerpy/codegraph-rust/compare/v0.15.2...v0.15.3) (2026-06-25)
+
+
+### Bug Fixes
+
+* **daemon:** setsid the detached daemon so init reaps it (no zombie) ([#66](https://github.com/sunerpy/codegraph-rust/issues/66)) ([8d8d26e](https://github.com/sunerpy/codegraph-rust/commit/8d8d26e341ffc8b58756046685be9a7ebbc89029))
+
+## [0.15.2](https://github.com/sunerpy/codegraph-rust/compare/v0.15.1...v0.15.2) (2026-06-25)
+
+
+### Bug Fixes
+
+* **watch,mcp:** never watch $HOME, prune nested ignore dirs, adopt MCP workspace root ([#64](https://github.com/sunerpy/codegraph-rust/issues/64)) ([be63060](https://github.com/sunerpy/codegraph-rust/commit/be630608f4fb31315c033a875e6f54edfe099d11))
+
+## [0.15.1](https://github.com/sunerpy/codegraph-rust/compare/v0.15.0...v0.15.1) (2026-06-25)
+
+
+### Bug Fixes
+
+* self-update jumps to latest + watcher prunes ignored dirs (inotify exhaustion / slow MCP startup) ([#62](https://github.com/sunerpy/codegraph-rust/issues/62)) ([da10bd7](https://github.com/sunerpy/codegraph-rust/commit/da10bd7c2a81d157aea6528e6d042c5ca4d6b062))
+
+## [0.15.0](https://github.com/sunerpy/codegraph-rust/compare/v0.14.0...v0.15.0) (2026-06-25)
+
+
+### Features
+
+* **extract:** ignore Godot .godot/ and addons/ dirs by default ([#60](https://github.com/sunerpy/codegraph-rust/issues/60)) ([8a2dffa](https://github.com/sunerpy/codegraph-rust/commit/8a2dffa326645f82fc6c2a4b53f81267b4c67bee))
+
+## [0.14.0](https://github.com/sunerpy/codegraph-rust/compare/v0.13.0...v0.14.0) (2026-06-25)
+
+
+### Features
+
+* **graph:** report Godot dynamic reachability instead of false dead-code ([#56](https://github.com/sunerpy/codegraph-rust/issues/56)) ([18d0e2b](https://github.com/sunerpy/codegraph-rust/commit/18d0e2bbd4a73d8f92bcabdb5c8f90acfff54018))
+* **resolve:** optional Godot resource DSL hook + Godot docs (L5) ([#58](https://github.com/sunerpy/codegraph-rust/issues/58)) ([de7e5f6](https://github.com/sunerpy/codegraph-rust/commit/de7e5f621f0139dbedd8744553edcbcb4619357d))
+
+
+### Bug Fixes
+
+* **resolve:** anchor Godot from="." scene connections to the root node ([#59](https://github.com/sunerpy/codegraph-rust/issues/59)) ([2a33e62](https://github.com/sunerpy/codegraph-rust/commit/2a33e62440cb121356b9fbb33bc35dc9d42075b6))
+
+## [0.13.0](https://github.com/sunerpy/codegraph-rust/compare/v0.12.1...v0.13.0) (2026-06-25)
+
+
+### Features
+
+* **godot:** dynamic GDScript edges + fix determinism flake (L3) ([#53](https://github.com/sunerpy/codegraph-rust/issues/53)) ([2d1e53c](https://github.com/sunerpy/codegraph-rust/commit/2d1e53c1b55d37631e4bfda7464519f16fb0d088))
+* **godot:** file ingestion + GodotResolver + project.godot autoload graph (L1) ([#49](https://github.com/sunerpy/codegraph-rust/issues/49)) ([2ecfe5a](https://github.com/sunerpy/codegraph-rust/commit/2ecfe5ab05e4ed9285de45f82b3fc1bd526e1564))
+* **godot:** parse .tscn scenes and .tres resources (L2/L4) ([#52](https://github.com/sunerpy/codegraph-rust/issues/52)) ([1269003](https://github.com/sunerpy/codegraph-rust/commit/1269003d1a28da52d9ea026296b6f74a991528b8))
+* **resolve:** resolve Godot autoload access cross-file via roster-gated resolve() ([#54](https://github.com/sunerpy/codegraph-rust/issues/54)) ([564fc58](https://github.com/sunerpy/codegraph-rust/commit/564fc58c7b39117042b9939e32bf57a34fddd760))
+
+
+### Bug Fixes
+
+* **daemon:** bound MCP proxy hello read so a wedged daemon socket never hangs the handshake ([#55](https://github.com/sunerpy/codegraph-rust/issues/55)) ([50580e3](https://github.com/sunerpy/codegraph-rust/commit/50580e3fa7e53c6dbadf82cba5fd8d3075a68a12))
+
+## [0.12.1](https://github.com/sunerpy/codegraph-rust/compare/v0.12.0...v0.12.1) (2026-06-25)
+
+
+### Bug Fixes
+
+* **mcp:** assert serverInfo.version dynamically so release bumps never break golden ([#45](https://github.com/sunerpy/codegraph-rust/issues/45)) ([1138fe7](https://github.com/sunerpy/codegraph-rust/commit/1138fe7f0c90de1d5421ed1ad2f357f6719dc03e))
+
+## [0.12.0](https://github.com/sunerpy/codegraph-rust/compare/v0.11.0...v0.12.0) (2026-06-25)
+
+
+### Features
+
+* **installer:** codegraph skill install/update/uninstall/status across 8 agents ([#43](https://github.com/sunerpy/codegraph-rust/issues/43)) ([0c6164f](https://github.com/sunerpy/codegraph-rust/commit/0c6164fe050ce864372ced6e3ff2f5a1eb480b05))
+
+## [0.11.0](https://github.com/sunerpy/codegraph-rust/compare/v0.10.0...v0.11.0) (2026-06-25)
+
+
+### Features
+
+* **daemon:** shared detached daemon with live file-watch incremental re-index ([#41](https://github.com/sunerpy/codegraph-rust/issues/41)) ([ee9de19](https://github.com/sunerpy/codegraph-rust/commit/ee9de19145ba7827691cc284d1ca7eae2966da75))
+
+## [0.10.0](https://github.com/sunerpy/codegraph-rust/compare/v0.9.0...v0.10.0) (2026-06-24)
+
+
+### Features
+
+* **extract:** add GDScript (.gd) language support ([#38](https://github.com/sunerpy/codegraph-rust/issues/38)) ([74d799a](https://github.com/sunerpy/codegraph-rust/commit/74d799a1e01248e6e5254202682d322ad5820b85))
+
+## [0.9.0](https://github.com/sunerpy/codegraph-rust/compare/v0.8.0...v0.9.0) (2026-06-24)
+
+
+### Features
+
+* **index:** real parse progress and parse/persist streaming overlap ([cec7f9a](https://github.com/sunerpy/codegraph-rust/commit/cec7f9ab6ec83921cf70c6900cfef0116948d5b8))
+
+## [0.8.0](https://github.com/sunerpy/codegraph-rust/compare/v0.7.0...v0.8.0) (2026-06-23)
+
+
+### Features
+
+* **index:** parallelize parsing and reference resolution ([5692768](https://github.com/sunerpy/codegraph-rust/commit/56927686f402a325bc9e4cf984a3b84cf199643f))
+
+## [0.7.0](https://github.com/sunerpy/codegraph-rust/compare/v0.6.0...v0.7.0) (2026-06-23)
+
+
+### Features
+
+* **index:** show per-phase progress with elapsed time ([1fa33e9](https://github.com/sunerpy/codegraph-rust/commit/1fa33e900bf3a03f2f732f5882833ebc0ee16ff2))
+
+## [0.6.0](https://github.com/sunerpy/codegraph-rust/compare/v0.5.3...v0.6.0) (2026-06-23)
+
+
+### Features
+
+* **index:** styled progress bar for index and sync ([6abc762](https://github.com/sunerpy/codegraph-rust/commit/6abc7628f6fdf24f2ac4ff41dd00759237d3eb9a))
+
+## [0.5.3](https://github.com/sunerpy/codegraph-rust/compare/v0.5.2...v0.5.3) (2026-06-22)
+
+
+### Bug Fixes
+
+* **deps:** bump quinn-proto to 0.11.15 for RUSTSEC-2026-0185 ([c6a1c4c](https://github.com/sunerpy/codegraph-rust/commit/c6a1c4c53f5a2ba899e3dd9813b392e4dea6681b))
+
+## [0.5.2](https://github.com/sunerpy/codegraph-rust/compare/v0.5.1...v0.5.2) (2026-06-22)
+
+
+### Bug Fixes
+
+* **cli:** default serve --mcp project to the current directory ([26be9df](https://github.com/sunerpy/codegraph-rust/commit/26be9df27a2061fe58b5f939230dc693ef42796b))
+
+## [0.5.1](https://github.com/sunerpy/codegraph-rust/compare/v0.5.0...v0.5.1) (2026-06-22)
+
+
+### Bug Fixes
+
+* **cli:** enable self_update zip extraction for Windows releases ([d4f7766](https://github.com/sunerpy/codegraph-rust/commit/d4f776691bcd2832b2b1727003cada8c2017a712))
+
+## [0.5.0](https://github.com/sunerpy/codegraph-rust/compare/v0.4.0...v0.5.0) (2026-06-22)
+
+
+### Features
+
+* **cli:** one-command shell completion install (completions --install) ([c7961b7](https://github.com/sunerpy/codegraph-rust/commit/c7961b7cfe137060d3783ff178f47f6dea9041c4))
+
+## [0.4.0](https://github.com/sunerpy/codegraph-rust/compare/v0.3.0...v0.4.0) (2026-06-22)
+
+
+### Features
+
+* **install:** one-liner install scripts, Windows ARM64 target, completions, release gating, slim READMEs ([#17](https://github.com/sunerpy/codegraph-rust/issues/17)) ([9504080](https://github.com/sunerpy/codegraph-rust/commit/95040800bbe5be6d34a5ee9e80c0322a496cc716))
+
+## [0.3.0](https://github.com/sunerpy/codegraph-rust/compare/v0.2.1...v0.3.0) (2026-06-22)
+
+
+### Features
+
+* **daemon:** cross-platform Windows support via named-pipe IPC ([f742a43](https://github.com/sunerpy/codegraph-rust/commit/f742a43fa3a21fd504ad3f86de3e8e2793ca9971))
+
+## [0.2.1](https://github.com/sunerpy/codegraph-rust/compare/v0.2.0...v0.2.1) (2026-06-22)
+
+
+### Bug Fixes
+
+* **build:** drop pinned inter-crate version requirements so workspace bumps build ([#13](https://github.com/sunerpy/codegraph-rust/issues/13)) ([e836c0f](https://github.com/sunerpy/codegraph-rust/commit/e836c0f5225d21671eda66d2a35384e27c54b0fe))
+
+## [0.2.0](https://github.com/sunerpy/codegraph-rust/compare/v0.1.2...v0.2.0) (2026-06-22)
+
+
+### Features
+
+* **cli:** add version + self-update commands and parameterized installer tests ([#11](https://github.com/sunerpy/codegraph-rust/issues/11)) ([62bb65d](https://github.com/sunerpy/codegraph-rust/commit/62bb65dd5c5f92265693b173d9e188ed216eb713))
+
+## [0.1.2](https://github.com/sunerpy/codegraph-rust/compare/v0.1.1...v0.1.2) (2026-06-22)
+
+
+### Bug Fixes
+
+* **installer:** preserve comments and key order when editing agent configs ([#9](https://github.com/sunerpy/codegraph-rust/issues/9)) ([844388a](https://github.com/sunerpy/codegraph-rust/commit/844388af82a7d57b074678f7c5326441aec8d041))
+
+## [0.1.1](https://github.com/sunerpy/codegraph-rust/compare/v0.1.0...v0.1.1) (2026-06-21)
+
+
+### Bug Fixes
+
+* **installer:** never overwrite JSONC agent configs on parse failure ([#6](https://github.com/sunerpy/codegraph-rust/issues/6)) ([0843ff0](https://github.com/sunerpy/codegraph-rust/commit/0843ff0f9a5b1f55ec29dbd8206795e73df7b416))
+
+## [0.1.0](https://github.com/sunerpy/codegraph-rust/compare/v0.1.0...v0.1.0) (2026-06-21)
+
+
+### Features
+
+* codegraph-rs 0.1.0 — deterministic tree-sitter + SQLite/FTS5 code knowledge graph ([d1ebef0](https://github.com/sunerpy/codegraph-rust/commit/d1ebef0be8e8b461a12a1ba7326069e96a1ae33b))

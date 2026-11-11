@@ -1,0 +1,38 @@
+[
+  {
+    "content_hash": "8121cdd4bac4cf4e031fa69ca8b2ceea14f7f61e2357a339025afdcb51ea6585",
+    "errors": null,
+    "generated": 0,
+    "language": "rust",
+    "node_count": 4,
+    "path": "consumer.rs",
+    "size": 164
+  },
+  {
+    "content_hash": "b33b4e6f0ac65b57a3dabd104bdd6b94c9cddbce97ab756e6119abdb0d06f2d4",
+    "errors": null,
+    "generated": 0,
+    "language": "rust",
+    "node_count": 22,
+    "path": "impl_ownership.rs",
+    "size": 1229
+  },
+  {
+    "content_hash": "32fd3f5a2c8b2054c3197394a04d39f75f8ad52de6afe38e76ec0e4ee7358960",
+    "errors": null,
+    "generated": 0,
+    "language": "rust",
+    "node_count": 14,
+    "path": "lib.rs",
+    "size": 767
+  },
+  {
+    "content_hash": "278055c1c308236d4e3c8f32a6f2e3ff33f5fff3b193c8a36b3029f7691f8207",
+    "errors": null,
+    "generated": 0,
+    "language": "rust",
+    "node_count": 33,
+    "path": "self_field.rs",
+    "size": 1768
+  }
+]

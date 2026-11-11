@@ -1,0 +1,1541 @@
+[
+  {
+    "col": 0,
+    "kind": "imports",
+    "line": 1,
+    "metadata": {
+      "confidence": 0.92,
+      "resolvedBy": "import"
+    },
+    "provenance": null,
+    "source": "file:derived.cpp",
+    "target": "file:base.hpp"
+  },
+  {
+    "col": 0,
+    "kind": "imports",
+    "line": 1,
+    "metadata": {
+      "confidence": 0.92,
+      "resolvedBy": "import"
+    },
+    "provenance": null,
+    "source": "file:namespaced.cpp",
+    "target": "file:base.hpp"
+  },
+  {
+    "col": 0,
+    "kind": "imports",
+    "line": 1,
+    "metadata": {
+      "confidence": 0.92,
+      "resolvedBy": "import"
+    },
+    "provenance": null,
+    "source": "file:namespaced_member.cpp",
+    "target": "file:namespaced_member.hpp"
+  },
+  {
+    "col": 0,
+    "kind": "imports",
+    "line": 3,
+    "metadata": {
+      "confidence": 0.92,
+      "resolvedBy": "import"
+    },
+    "provenance": null,
+    "source": "file:plain_derived.h",
+    "target": "file:base.hpp"
+  },
+  {
+    "col": 11,
+    "kind": "calls",
+    "line": 10,
+    "metadata": {
+      "confidence": 0.95,
+      "resolvedBy": "qualified-name"
+    },
+    "provenance": null,
+    "source": "function:87a31607b9531ae0a01b03caf6c870aa",
+    "target": "method:88f7e34ca2546972a11cca7ec68db568"
+  },
+  {
+    "col": 11,
+    "kind": "calls",
+    "line": 13,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "instance-method"
+    },
+    "provenance": null,
+    "source": "function:b936240196eda212ecaf615c810f2292",
+    "target": "method:1f046d99fc24f0c883d5df08d5f1d0d4"
+  },
+  {
+    "col": 11,
+    "kind": "calls",
+    "line": 17,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "instance-method"
+    },
+    "provenance": null,
+    "source": "function:231cb297b9449e906e38fd66e790340a",
+    "target": "method:533a20574d92cc309a832441bc372dbc"
+  },
+  {
+    "col": 11,
+    "kind": "calls",
+    "line": 20,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "instance-method"
+    },
+    "provenance": null,
+    "source": "function:9058c7106252c18a3b40a7ae30b61c61",
+    "target": "method:6111b5c9721038715cb2fe6785508441"
+  },
+  {
+    "col": 11,
+    "kind": "calls",
+    "line": 21,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "instance-method"
+    },
+    "provenance": null,
+    "source": "function:977be8a56f253290743386f93328db8a",
+    "target": "method:1477fb78b06fcf85aa120eebf1b3dfd5"
+  },
+  {
+    "col": 11,
+    "kind": "calls",
+    "line": 9,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "instance-method"
+    },
+    "provenance": null,
+    "source": "function:549ae0829767e55cde7dd5ead99c67d1",
+    "target": "method:533a20574d92cc309a832441bc372dbc"
+  },
+  {
+    "col": 11,
+    "kind": "extends",
+    "line": 18,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "qualified-name"
+    },
+    "provenance": null,
+    "source": "struct:418731e230da99cc3237d0e7e35385f1",
+    "target": "class:e436be77a00102552decf9de5d7cc052"
+  },
+  {
+    "col": 17,
+    "kind": "calls",
+    "line": 54,
+    "metadata": {
+      "confidence": 0.98,
+      "resolvedBy": "qualified-name"
+    },
+    "provenance": null,
+    "source": "function:2e69a1a4359c610bb966e14eff66f7c5",
+    "target": "method:9f2305515d771cca255de0d01797ebbc"
+  },
+  {
+    "col": 17,
+    "kind": "extends",
+    "line": 22,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "qualified-name"
+    },
+    "provenance": null,
+    "source": "class:b28eae813de1699c6b7d7727db856721",
+    "target": "class:11306345dc1e400be056c1416040177a"
+  },
+  {
+    "col": 17,
+    "kind": "extends",
+    "line": 3,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "qualified-name"
+    },
+    "provenance": null,
+    "source": "class:0c060877c79717f6f299b28b7a70963d",
+    "target": "class:8d69d653dc95cdd3c552158090518169"
+  },
+  {
+    "col": 17,
+    "kind": "extends",
+    "line": 8,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "qualified-name"
+    },
+    "provenance": null,
+    "source": "class:76beb6e8a8a91371f90602d5b477891f",
+    "target": "class:e436be77a00102552decf9de5d7cc052"
+  },
+  {
+    "col": 20,
+    "kind": "calls",
+    "line": 34,
+    "metadata": {
+      "confidence": 0.98,
+      "resolvedBy": "qualified-name"
+    },
+    "provenance": null,
+    "source": "function:56bae27ba6930119038d6978f1409f09",
+    "target": "method:94063368897cda91446ebcfe2f5a931b"
+  },
+  {
+    "col": 20,
+    "kind": "extends",
+    "line": 13,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "qualified-name"
+    },
+    "provenance": null,
+    "source": "class:1f9695d61900e851f6609231a60ccd9a",
+    "target": "class:e436be77a00102552decf9de5d7cc052"
+  },
+  {
+    "col": 21,
+    "kind": "instantiates",
+    "line": 4,
+    "metadata": {
+      "confidence": 0.4,
+      "resolvedBy": "exact-match"
+    },
+    "provenance": null,
+    "source": "function:11828c01c4fcb2dfca7b6d330852fb2f",
+    "target": "union:613e56ffd95a092fdcb8cb389be3e17d"
+  },
+  {
+    "col": 21,
+    "kind": "instantiates",
+    "line": 5,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "exact-match"
+    },
+    "provenance": null,
+    "source": "function:22779c7ef8b93c5a53baefaca5b875ec",
+    "target": "struct:860b4dfc2d8e87f389dbeb7e3370cac2"
+  },
+  {
+    "col": 22,
+    "kind": "references",
+    "line": 10,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "exact-match"
+    },
+    "provenance": null,
+    "source": "function:87a31607b9531ae0a01b03caf6c870aa",
+    "target": "class:2e7e24e7488b3868c5b2924a018549c9"
+  },
+  {
+    "col": 25,
+    "kind": "calls",
+    "line": 38,
+    "metadata": {
+      "confidence": 0.98,
+      "resolvedBy": "qualified-name"
+    },
+    "provenance": null,
+    "source": "function:349ccb0ccbe38bfbd1c16594e8c8cf24",
+    "target": "method:94063368897cda91446ebcfe2f5a931b"
+  },
+  {
+    "col": 25,
+    "kind": "calls",
+    "line": 42,
+    "metadata": {
+      "confidence": 0.98,
+      "resolvedBy": "qualified-name"
+    },
+    "provenance": null,
+    "source": "function:2853089015338d05eb43de3524353639",
+    "target": "method:357cb150cd964ac2e38bfe1927c89ec7"
+  },
+  {
+    "col": 25,
+    "kind": "extends",
+    "line": 12,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "qualified-name"
+    },
+    "provenance": null,
+    "source": "class:d764b8bdd68df1978991f1ac288b8731",
+    "target": "class:0569b166ad8530680e6dec0eb3d66606"
+  },
+  {
+    "col": 27,
+    "kind": "instantiates",
+    "line": 3,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "exact-match"
+    },
+    "provenance": null,
+    "source": "function:4dccaf3de3a587133eff8059afc5fe3b",
+    "target": "union:a2d1fd60ce557850c54ea94728f0d587"
+  },
+  {
+    "col": 27,
+    "kind": "instantiates",
+    "line": 4,
+    "metadata": {
+      "confidence": 0.4,
+      "resolvedBy": "exact-match"
+    },
+    "provenance": null,
+    "source": "function:a16b7e532610cf732865db2029f22026",
+    "target": "struct:56b403b06683b2fb3f6682df6301cba3"
+  },
+  {
+    "col": 29,
+    "kind": "extends",
+    "line": 5,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "qualified-name"
+    },
+    "provenance": null,
+    "source": "class:663f57ce46858cb3d9b9085a4dcead53",
+    "target": "class:8d69d653dc95cdd3c552158090518169"
+  },
+  {
+    "col": 37,
+    "kind": "calls",
+    "line": 10,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "instance-method"
+    },
+    "provenance": null,
+    "source": "function:8f2000822dd901aada3e0c5e902274fb",
+    "target": "method:05778772a7074d234e86f89aae6b8fd4"
+  },
+  {
+    "col": 37,
+    "kind": "calls",
+    "line": 9,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "instance-method"
+    },
+    "provenance": null,
+    "source": "function:2ae5d01268ba71490a736bc108e76245",
+    "target": "method:715248b9cda9caac9e3841d433bd5ef2"
+  },
+  {
+    "col": 39,
+    "kind": "extends",
+    "line": 11,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "qualified-name"
+    },
+    "provenance": null,
+    "source": "class:5300f6306a9364abb796c710c4d27a3e",
+    "target": "class:11306345dc1e400be056c1416040177a"
+  },
+  {
+    "col": 4,
+    "kind": "calls",
+    "line": 5,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "exact-match"
+    },
+    "provenance": null,
+    "source": "function:906472bb253d72948b69406881d785bf",
+    "target": "function:61cb788885161f5fe3ff59a749c7fd19"
+  },
+  {
+    "col": 4,
+    "kind": "calls",
+    "line": 8,
+    "metadata": {
+      "confidence": 0.95,
+      "resolvedBy": "qualified-name"
+    },
+    "provenance": null,
+    "source": "function:8118a321a3f16f7898de2768139b459d",
+    "target": "function:a83447ac43eae44cd787ebbed1f221b2"
+  },
+  {
+    "col": 4,
+    "kind": "instantiates",
+    "line": 30,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "exact-match"
+    },
+    "provenance": null,
+    "source": "function:b059b1af3af4752dd5cf7a1e8c1dba05",
+    "target": "struct:ec132ff83138b136c5a605ebbd0e1dc0"
+  },
+  {
+    "col": 4,
+    "kind": "instantiates",
+    "line": 38,
+    "metadata": {
+      "confidence": 0.4,
+      "resolvedBy": "exact-match"
+    },
+    "provenance": null,
+    "source": "function:349ccb0ccbe38bfbd1c16594e8c8cf24",
+    "target": "class:899a831101ba157f25653c22d0aa096d"
+  },
+  {
+    "col": 4,
+    "kind": "instantiates",
+    "line": 42,
+    "metadata": {
+      "confidence": 0.4,
+      "resolvedBy": "exact-match"
+    },
+    "provenance": null,
+    "source": "function:2853089015338d05eb43de3524353639",
+    "target": "class:899a831101ba157f25653c22d0aa096d"
+  },
+  {
+    "col": 44,
+    "kind": "extends",
+    "line": 13,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "qualified-name"
+    },
+    "provenance": null,
+    "source": "class:1f9695d61900e851f6609231a60ccd9a",
+    "target": "class:a314922ccab0b69f3b0ef9ac4aa03899"
+  },
+  {
+    "col": 49,
+    "kind": "extends",
+    "line": 8,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "qualified-name"
+    },
+    "provenance": null,
+    "source": "struct:ba394e66f523aafa20ecfd967cbf6f2e",
+    "target": "class:11306345dc1e400be056c1416040177a"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "class:0569b166ad8530680e6dec0eb3d66606",
+    "target": "method:36d23835cb8699f15b054c33006bb510"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "class:0569b166ad8530680e6dec0eb3d66606",
+    "target": "method:6111b5c9721038715cb2fe6785508441"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "class:0569b166ad8530680e6dec0eb3d66606",
+    "target": "method:87836f369d78cf28d87186e7ab99fb7b"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "class:0569b166ad8530680e6dec0eb3d66606",
+    "target": "method:f2dbd8d51b9a7d1e954916609e26d5f3"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "class:0c060877c79717f6f299b28b7a70963d",
+    "target": "method:f117ad9d184827c90a6c7fd6c2d6b797"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "class:11306345dc1e400be056c1416040177a",
+    "target": "method:e0f5e5ea48590fb4caffb59bfd259002"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "class:1f9695d61900e851f6609231a60ccd9a",
+    "target": "method:2c00ba8af8cccb7ba6a0a4c0a07098c1"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "class:37db7d681e3a819cf2676f6e3d3c85fa",
+    "target": "method:72726111e34e6a64e5aa477fc7ba52a5"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "class:37db7d681e3a819cf2676f6e3d3c85fa",
+    "target": "method:ea794a7d5359c3f0347e4925cb16d397"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "class:76beb6e8a8a91371f90602d5b477891f",
+    "target": "method:752d570e8d732f0eb4cc536d72123612"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "class:899a831101ba157f25653c22d0aa096d",
+    "target": "method:357cb150cd964ac2e38bfe1927c89ec7"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "class:899a831101ba157f25653c22d0aa096d",
+    "target": "method:94063368897cda91446ebcfe2f5a931b"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "class:8d69d653dc95cdd3c552158090518169",
+    "target": "method:bc467effab2fddf273bc6e710c1820bb"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "class:a314922ccab0b69f3b0ef9ac4aa03899",
+    "target": "method:b419aa2669dde2e77fd28e0c83f50803"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "class:b28eae813de1699c6b7d7727db856721",
+    "target": "method:c3338e5d52c4d38bfa7dd8dce45aa47d"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "class:c4e79d14ebfa98f8a715418e5d9039ea",
+    "target": "method:34801631009cb62d1b5b49935d950e4b"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "class:c4e79d14ebfa98f8a715418e5d9039ea",
+    "target": "method:39b1fd1d8987dd97a48578bd976bee5a"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "class:d764b8bdd68df1978991f1ac288b8731",
+    "target": "method:c73cebcf51bf89a351f9f723998c0e0f"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "class:d764b8bdd68df1978991f1ac288b8731",
+    "target": "method:f7e502d803cea6773599d065461241c3"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "class:e436be77a00102552decf9de5d7cc052",
+    "target": "method:a6af941ba6640f7d90fbc15666e6ba07"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:attr_macro.c",
+    "target": "function:1d078c66ad4466dcd00a4e86ba1ebea5"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:attr_macro.c",
+    "target": "function:6e304d51a1ee63c7d5bb288807a0f3d4"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:attr_macro.c",
+    "target": "function:7e2449f360c626a4e18a36881fdbc951"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:attr_macro.c",
+    "target": "function:a424497bfe1ede5cb33b9d2d07d055de"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:attr_macro.c",
+    "target": "type_alias:caaa44878103ad32c73cd2d65f53d172"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:base.hpp",
+    "target": "class:11306345dc1e400be056c1416040177a"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:base.hpp",
+    "target": "class:8d69d653dc95cdd3c552158090518169"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:base.hpp",
+    "target": "class:a314922ccab0b69f3b0ef9ac4aa03899"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:base.hpp",
+    "target": "class:e436be77a00102552decf9de5d7cc052"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:com_interface.hpp",
+    "target": "struct:3968c80a1532766ec076463fa574d507"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:com_interface.hpp",
+    "target": "struct:5009f722baa64c277a025aa26625b3dd"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:com_interface.hpp",
+    "target": "struct:7c06a13aa42a9d9b3bc5b16852f42d10"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:com_interface.hpp",
+    "target": "struct:f8ed8b93742d867912fe2dd218c2819e"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:constructor_resolution.cpp",
+    "target": "class:37db7d681e3a819cf2676f6e3d3c85fa"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:constructor_resolution.cpp",
+    "target": "class:899a831101ba157f25653c22d0aa096d"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:constructor_resolution.cpp",
+    "target": "function:2853089015338d05eb43de3524353639"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:constructor_resolution.cpp",
+    "target": "function:2e69a1a4359c610bb966e14eff66f7c5"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:constructor_resolution.cpp",
+    "target": "function:349ccb0ccbe38bfbd1c16594e8c8cf24"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:constructor_resolution.cpp",
+    "target": "function:56bae27ba6930119038d6978f1409f09"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:constructor_resolution.cpp",
+    "target": "function:b059b1af3af4752dd5cf7a1e8c1dba05"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:constructor_resolution.cpp",
+    "target": "function:b3423862b958cda406d6e7c066e19f98"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:constructor_resolution.cpp",
+    "target": "function:d6347288b6b82f8802096a745fec3986"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:constructor_resolution.cpp",
+    "target": "struct:09bdad29b0fbfd6a210a79f303cc4a15"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:constructor_resolution.cpp",
+    "target": "struct:54a9715e63c7bca9015243011993fd8c"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:constructor_resolution.cpp",
+    "target": "struct:ec132ff83138b136c5a605ebbd0e1dc0"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:derived.cpp",
+    "target": "class:0c060877c79717f6f299b28b7a70963d"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:derived.cpp",
+    "target": "class:1f9695d61900e851f6609231a60ccd9a"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:derived.cpp",
+    "target": "class:76beb6e8a8a91371f90602d5b477891f"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:derived.cpp",
+    "target": "class:b28eae813de1699c6b7d7727db856721"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:derived.cpp",
+    "target": "import:4313410da7099c710ba65de541fcc021"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:derived.cpp",
+    "target": "struct:418731e230da99cc3237d0e7e35385f1"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:designated_macro.c",
+    "target": "function:31e9ddb0cbaad23f5e67bfff4a33b226"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:designated_macro.c",
+    "target": "function:98c3fd82bb06a5e9d5b60ca0ca9b69f1"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:designated_macro.c",
+    "target": "function:e5656cf0c49caffad1139fecf1e2a293"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:instantiate_agg.cpp",
+    "target": "function:4dccaf3de3a587133eff8059afc5fe3b"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:instantiate_agg.cpp",
+    "target": "function:a16b7e532610cf732865db2029f22026"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:instantiate_agg.cpp",
+    "target": "struct:56b403b06683b2fb3f6682df6301cba3"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:instantiate_agg.cpp",
+    "target": "union:a2d1fd60ce557850c54ea94728f0d587"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:instantiate_rank.cpp",
+    "target": "function:11828c01c4fcb2dfca7b6d330852fb2f"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:instantiate_rank.cpp",
+    "target": "function:22779c7ef8b93c5a53baefaca5b875ec"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:instantiate_rank.cpp",
+    "target": "function:e5f5a61a0bbee32c1ff58badf9189a8a"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:instantiate_rank.cpp",
+    "target": "struct:860b4dfc2d8e87f389dbeb7e3370cac2"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:instantiate_rank.cpp",
+    "target": "union:613e56ffd95a092fdcb8cb389be3e17d"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:namespaced.cpp",
+    "target": "function:8118a321a3f16f7898de2768139b459d"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:namespaced.cpp",
+    "target": "function:a83447ac43eae44cd787ebbed1f221b2"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:namespaced.cpp",
+    "target": "import:d427e262bde770416cf520f12c124a85"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:namespaced_member.cpp",
+    "target": "function:87a31607b9531ae0a01b03caf6c870aa"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:namespaced_member.cpp",
+    "target": "import:eb20b34eecdb66508650588ab6131af3"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:namespaced_member.cpp",
+    "target": "method:88f7e34ca2546972a11cca7ec68db568"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:namespaced_member.hpp",
+    "target": "class:2e7e24e7488b3868c5b2924a018549c9"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:neg_interface.hpp",
+    "target": "function:44427549a820cd14e23ed35cf868c40b"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:neg_interface.hpp",
+    "target": "function:ff4411379b691a6c177968baf5751651"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:neg_interface.hpp",
+    "target": "struct:9bd27f85c031e707e087a6add300d143"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:operators.cpp",
+    "target": "function:231cb297b9449e906e38fd66e790340a"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:operators.cpp",
+    "target": "function:549ae0829767e55cde7dd5ead99c67d1"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:operators.cpp",
+    "target": "function:977be8a56f253290743386f93328db8a"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:operators.cpp",
+    "target": "function:b936240196eda212ecaf615c810f2292"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:operators.cpp",
+    "target": "struct:a79c39917f9987d43250fce7bde68405"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:plain_derived.h",
+    "target": "class:5300f6306a9364abb796c710c4d27a3e"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:plain_derived.h",
+    "target": "class:663f57ce46858cb3d9b9085a4dcead53"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:plain_derived.h",
+    "target": "import:41140ae1a2bc439305db929eea318afe"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:plain_derived.h",
+    "target": "struct:ba394e66f523aafa20ecfd967cbf6f2e"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:plain_header_negatives.h",
+    "target": "constant:8a73342dee366546d413dd2e9e4adb51"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:plain_header_negatives.h",
+    "target": "function:7d67c5231553d5bd8cebacf0f8bdbf72"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:plain_header_negatives.h",
+    "target": "struct:2bf8f85a163435816a0103679af5fa1d"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:pure_virtual.cpp",
+    "target": "class:0569b166ad8530680e6dec0eb3d66606"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:pure_virtual.cpp",
+    "target": "class:d764b8bdd68df1978991f1ac288b8731"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:pure_virtual.cpp",
+    "target": "function:9058c7106252c18a3b40a7ae30b61c61"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:raw_string.cpp",
+    "target": "function:1bb19f504ff49e3767cb71a49de06e78"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:raw_string.cpp",
+    "target": "function:b388ca94000365699dd62214ab7a276d"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:template_method.cpp",
+    "target": "class:c4e79d14ebfa98f8a715418e5d9039ea"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:template_method.cpp",
+    "target": "method:34801631009cb62d1b5b49935d950e4b"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:template_method.cpp",
+    "target": "method:39b1fd1d8987dd97a48578bd976bee5a"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:templated_call.cpp",
+    "target": "function:61cb788885161f5fe3ff59a749c7fd19"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:templated_call.cpp",
+    "target": "function:906472bb253d72948b69406881d785bf"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:ue_actor.h",
+    "target": "class:ade92bd69bacb920c05c0d123d2a5130"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:union_agg.c",
+    "target": "function:05c9d179ecb1608cc56fb556b6cdf3e7"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:union_agg.c",
+    "target": "struct:43b6e695f93a9ab87d1106a7d5b2a4ca"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:union_agg.c",
+    "target": "struct:9a7a504b38e595f1a2d8030cdd4ff5c2"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:union_agg.c",
+    "target": "union:19733cd97c5ad963368395301e1be80b"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:union_agg.c",
+    "target": "union:43de8da9a133883a87808eeb4ec391be"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:union_agg.c",
+    "target": "union:585e8a9d12fd43888a0e3ba79274d877"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:union_agg.c",
+    "target": "union:9189436be51568f4955e50e2435c9b00"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:union_agg.cpp",
+    "target": "function:2ae5d01268ba71490a736bc108e76245"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:union_agg.cpp",
+    "target": "function:8f2000822dd901aada3e0c5e902274fb"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:union_agg.cpp",
+    "target": "struct:3f0a102a7fa58ace6484079ab8820207"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:union_agg.cpp",
+    "target": "union:07d2cc76b74099c2a3b894086faa18c7"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:union_agg.mm",
+    "target": "struct:94f6722864eceb3ce91cb0ad43c60444"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:union_agg.mm",
+    "target": "union:e37aaff4aa26c664b0b839456f0024e1"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "struct:09bdad29b0fbfd6a210a79f303cc4a15",
+    "target": "method:37f8c3a1e77826689592cb86a1d857c3"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "struct:3968c80a1532766ec076463fa574d507",
+    "target": "method:9eb3c282c31756359e98ed00c09ea4b9"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "struct:3f0a102a7fa58ace6484079ab8820207",
+    "target": "method:05778772a7074d234e86f89aae6b8fd4"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "struct:418731e230da99cc3237d0e7e35385f1",
+    "target": "method:eaf644a1dae18b22184dd0d0b882e1bd"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "struct:5009f722baa64c277a025aa26625b3dd",
+    "target": "method:aaeb76a291398f6d47caebe0b8e5393f"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "struct:5009f722baa64c277a025aa26625b3dd",
+    "target": "method:d039853bf1b1d17f861ce23c69804568"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "struct:54a9715e63c7bca9015243011993fd8c",
+    "target": "method:9f2305515d771cca255de0d01797ebbc"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "struct:7c06a13aa42a9d9b3bc5b16852f42d10",
+    "target": "method:5567c9d10c1d8d3e257c9f0b9aeed25e"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "struct:a79c39917f9987d43250fce7bde68405",
+    "target": "method:1477fb78b06fcf85aa120eebf1b3dfd5"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "struct:a79c39917f9987d43250fce7bde68405",
+    "target": "method:1f046d99fc24f0c883d5df08d5f1d0d4"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "struct:a79c39917f9987d43250fce7bde68405",
+    "target": "method:533a20574d92cc309a832441bc372dbc"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "struct:f8ed8b93742d867912fe2dd218c2819e",
+    "target": "method:45404abdc07be0b32b4758b8527ff102"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "struct:f8ed8b93742d867912fe2dd218c2819e",
+    "target": "method:bcd194fb631c427de05b59f0f228f0e4"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "union:07d2cc76b74099c2a3b894086faa18c7",
+    "target": "method:715248b9cda9caac9e3841d433bd5ef2"
+  }
+]

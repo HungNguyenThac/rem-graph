@@ -1,0 +1,1032 @@
+[
+  {
+    "col": 0,
+    "kind": "imports",
+    "line": 1,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "import"
+    },
+    "provenance": null,
+    "source": "file:consumer.ts",
+    "target": "file:exports.ts"
+  },
+  {
+    "col": 0,
+    "kind": "imports",
+    "line": 1,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "import"
+    },
+    "provenance": null,
+    "source": "file:legacy_consumer.xsjs",
+    "target": "file:legacy_helpers.xsjslib"
+  },
+  {
+    "col": 0,
+    "kind": "imports",
+    "line": 1,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "import"
+    },
+    "provenance": null,
+    "source": "file:namespace_consumer.ts",
+    "target": "file:namespace.ts"
+  },
+  {
+    "col": 0,
+    "kind": "imports",
+    "line": 2,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "import"
+    },
+    "provenance": null,
+    "source": "file:consumer.ts",
+    "target": "file:exports.ts"
+  },
+  {
+    "col": 0,
+    "kind": "imports",
+    "line": 2,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "import"
+    },
+    "provenance": null,
+    "source": "file:legacy_consumer.xsjs",
+    "target": "file:legacy_priority.js"
+  },
+  {
+    "col": 0,
+    "kind": "imports",
+    "line": 3,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "import"
+    },
+    "provenance": null,
+    "source": "file:consumer.ts",
+    "target": "file:exports.ts"
+  },
+  {
+    "col": 0,
+    "kind": "imports",
+    "line": 4,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "import"
+    },
+    "provenance": null,
+    "source": "file:consumer.ts",
+    "target": "file:js_target.ts"
+  },
+  {
+    "col": 0,
+    "kind": "imports",
+    "line": 5,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "import"
+    },
+    "provenance": null,
+    "source": "file:consumer.ts",
+    "target": "file:collision.ts"
+  },
+  {
+    "col": 0,
+    "kind": "imports",
+    "line": 6,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "import"
+    },
+    "provenance": null,
+    "source": "file:consumer.ts",
+    "target": "file:extensionless.ts"
+  },
+  {
+    "col": 10,
+    "kind": "calls",
+    "line": 23,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "exact-match"
+    },
+    "provenance": null,
+    "source": "function:f011bc96eb9f06f761a520a2284304d4",
+    "target": "function:00799fe30ca74b5008645c296de83d5a"
+  },
+  {
+    "col": 11,
+    "kind": "calls",
+    "line": 20,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "exact-match"
+    },
+    "provenance": null,
+    "source": "function:f51493c01c858b8d930eebb10d598b30",
+    "target": "function:00799fe30ca74b5008645c296de83d5a"
+  },
+  {
+    "col": 14,
+    "kind": "calls",
+    "line": 7,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "exact-match"
+    },
+    "provenance": null,
+    "source": "function:6410c0f7a6b37bec85b224477043b832",
+    "target": "function:881216817d6d02e528335a807d20c174"
+  },
+  {
+    "col": 2,
+    "kind": "calls",
+    "line": 10,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "import"
+    },
+    "provenance": null,
+    "source": "function:f457dd2d5f87f1af2a87ff0989542423",
+    "target": "function:cdbcd95113ddd7cd4aff8ebf7e494ed2"
+  },
+  {
+    "col": 2,
+    "kind": "calls",
+    "line": 11,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "import"
+    },
+    "provenance": null,
+    "source": "function:f457dd2d5f87f1af2a87ff0989542423",
+    "target": "function:d9eba2bae70ed18576ba5ed96bc2b644"
+  },
+  {
+    "col": 2,
+    "kind": "calls",
+    "line": 12,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "import"
+    },
+    "provenance": null,
+    "source": "function:f457dd2d5f87f1af2a87ff0989542423",
+    "target": "function:d55a5266b864011bc34d8d3e40a60d5b"
+  },
+  {
+    "col": 2,
+    "kind": "calls",
+    "line": 13,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "import"
+    },
+    "provenance": null,
+    "source": "function:f457dd2d5f87f1af2a87ff0989542423",
+    "target": "function:b8fad7e972c96125f3204297e4b630e0"
+  },
+  {
+    "col": 2,
+    "kind": "calls",
+    "line": 14,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "import"
+    },
+    "provenance": null,
+    "source": "function:f457dd2d5f87f1af2a87ff0989542423",
+    "target": "function:a6d594ffd5d5f1daf20b2b6a38aa9d8a"
+  },
+  {
+    "col": 2,
+    "kind": "calls",
+    "line": 15,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "import"
+    },
+    "provenance": null,
+    "source": "function:f457dd2d5f87f1af2a87ff0989542423",
+    "target": "function:82178a7ebdc9958e76b3d6014789f799"
+  },
+  {
+    "col": 2,
+    "kind": "calls",
+    "line": 16,
+    "metadata": {
+      "confidence": 0.85,
+      "resolvedBy": "instance-method"
+    },
+    "provenance": null,
+    "source": "function:e82cf45010261a86b704ce5e5eae8cb0",
+    "target": "function:11b0f33a34cdbb367d1c2e84ed0677d2"
+  },
+  {
+    "col": 2,
+    "kind": "calls",
+    "line": 17,
+    "metadata": {
+      "confidence": 0.85,
+      "resolvedBy": "instance-method"
+    },
+    "provenance": null,
+    "source": "function:e82cf45010261a86b704ce5e5eae8cb0",
+    "target": "function:6410c0f7a6b37bec85b224477043b832"
+  },
+  {
+    "col": 2,
+    "kind": "calls",
+    "line": 4,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "import"
+    },
+    "provenance": null,
+    "source": "function:2db6d4e910084af85ba3a523213a1a19",
+    "target": "function:11f52a047f284a61ac9210724034a4d5"
+  },
+  {
+    "col": 2,
+    "kind": "calls",
+    "line": 4,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "import"
+    },
+    "provenance": null,
+    "source": "function:30d56685f42c695610703f36bc7f5de8",
+    "target": "function:11b0f33a34cdbb367d1c2e84ed0677d2"
+  },
+  {
+    "col": 2,
+    "kind": "calls",
+    "line": 5,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "exact-match"
+    },
+    "provenance": null,
+    "source": "function:1cf01dcf9c6ece584761379d8a60af90",
+    "target": "function:99d722e851cc816b0deaccc26b98c8a9"
+  },
+  {
+    "col": 2,
+    "kind": "calls",
+    "line": 5,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "import"
+    },
+    "provenance": null,
+    "source": "function:30d56685f42c695610703f36bc7f5de8",
+    "target": "function:6410c0f7a6b37bec85b224477043b832"
+  },
+  {
+    "col": 2,
+    "kind": "calls",
+    "line": 5,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "import"
+    },
+    "provenance": null,
+    "source": "function:bec301d43eb73165b2bd3a9f7ba1f7da",
+    "target": "function:0d03f340ee7c7e08624ce3e2b6d4d24e"
+  },
+  {
+    "col": 2,
+    "kind": "calls",
+    "line": 6,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "import"
+    },
+    "provenance": null,
+    "source": "function:bec301d43eb73165b2bd3a9f7ba1f7da",
+    "target": "function:80a62e168be79a592fe0e5bc10062a24"
+  },
+  {
+    "col": 2,
+    "kind": "calls",
+    "line": 9,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "exact-match"
+    },
+    "provenance": null,
+    "source": "function:a7a038450c8b3a6dd5f2397dc782b408",
+    "target": "function:404422494787139e3c9ff50ac9702e72"
+  },
+  {
+    "col": 21,
+    "kind": "imports",
+    "line": 4,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "import"
+    },
+    "provenance": null,
+    "source": "file:consumer.ts",
+    "target": "function:b8fad7e972c96125f3204297e4b630e0"
+  },
+  {
+    "col": 23,
+    "kind": "imports",
+    "line": 1,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "import"
+    },
+    "provenance": null,
+    "source": "file:consumer.ts",
+    "target": "function:cdbcd95113ddd7cd4aff8ebf7e494ed2"
+  },
+  {
+    "col": 23,
+    "kind": "imports",
+    "line": 2,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "import"
+    },
+    "provenance": null,
+    "source": "file:consumer.ts",
+    "target": "function:d9eba2bae70ed18576ba5ed96bc2b644"
+  },
+  {
+    "col": 24,
+    "kind": "calls",
+    "line": 16,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "exact-match"
+    },
+    "provenance": null,
+    "source": "file:commonjs_handlers.js",
+    "target": "function:99d722e851cc816b0deaccc26b98c8a9"
+  },
+  {
+    "col": 26,
+    "kind": "calls",
+    "line": 27,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "exact-match"
+    },
+    "provenance": null,
+    "source": "function:4b0317e2a093194d05c58f73d1e5b715",
+    "target": "function:babb3e6c322e0536d55254aed669e164"
+  },
+  {
+    "col": 26,
+    "kind": "references",
+    "line": 3,
+    "metadata": {
+      "confidence": 0.95,
+      "fnRef": true,
+      "resolvedBy": "function-ref"
+    },
+    "provenance": null,
+    "source": "file:exports.ts",
+    "target": "function:cdbcd95113ddd7cd4aff8ebf7e494ed2"
+  },
+  {
+    "col": 28,
+    "kind": "imports",
+    "line": 5,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "import"
+    },
+    "provenance": null,
+    "source": "file:consumer.ts",
+    "target": "function:a6d594ffd5d5f1daf20b2b6a38aa9d8a"
+  },
+  {
+    "col": 29,
+    "kind": "calls",
+    "line": 17,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "exact-match"
+    },
+    "provenance": null,
+    "source": "function:7ed411c680dd4dc85e7dc937bdcfe3c6",
+    "target": "function:00799fe30ca74b5008645c296de83d5a"
+  },
+  {
+    "col": 32,
+    "kind": "imports",
+    "line": 6,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "import"
+    },
+    "provenance": null,
+    "source": "file:consumer.ts",
+    "target": "function:82178a7ebdc9958e76b3d6014789f799"
+  },
+  {
+    "col": 34,
+    "kind": "calls",
+    "line": 25,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "exact-match"
+    },
+    "provenance": null,
+    "source": "function:4b0317e2a093194d05c58f73d1e5b715",
+    "target": "function:00799fe30ca74b5008645c296de83d5a"
+  },
+  {
+    "col": 36,
+    "kind": "calls",
+    "line": 26,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "exact-match"
+    },
+    "provenance": null,
+    "source": "function:4b0317e2a093194d05c58f73d1e5b715",
+    "target": "function:00799fe30ca74b5008645c296de83d5a"
+  },
+  {
+    "col": 4,
+    "kind": "calls",
+    "line": 5,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "exact-match"
+    },
+    "provenance": null,
+    "source": "function:11b0f33a34cdbb367d1c2e84ed0677d2",
+    "target": "function:881216817d6d02e528335a807d20c174"
+  },
+  {
+    "col": 44,
+    "kind": "calls",
+    "line": 18,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "exact-match"
+    },
+    "provenance": null,
+    "source": "function:babb3e6c322e0536d55254aed669e164",
+    "target": "function:00799fe30ca74b5008645c296de83d5a"
+  },
+  {
+    "col": 46,
+    "kind": "calls",
+    "line": 27,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "exact-match"
+    },
+    "provenance": null,
+    "source": "function:4b0317e2a093194d05c58f73d1e5b715",
+    "target": "function:f51493c01c858b8d930eebb10d598b30"
+  },
+  {
+    "col": 6,
+    "kind": "calls",
+    "line": 10,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "exact-match"
+    },
+    "provenance": null,
+    "source": "constant:e0a6f76bcfc760dc48e6fc82a29d1b60",
+    "target": "function:881216817d6d02e528335a807d20c174"
+  },
+  {
+    "col": 7,
+    "kind": "imports",
+    "line": 3,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "import"
+    },
+    "provenance": null,
+    "source": "file:consumer.ts",
+    "target": "file:exports.ts"
+  },
+  {
+    "col": 8,
+    "kind": "calls",
+    "line": 13,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "exact-match"
+    },
+    "provenance": null,
+    "source": "function:efc26b98460e38d61956ab45ccdbd41c",
+    "target": "function:00799fe30ca74b5008645c296de83d5a"
+  },
+  {
+    "col": 9,
+    "kind": "calls",
+    "line": 27,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "exact-match"
+    },
+    "provenance": null,
+    "source": "function:4b0317e2a093194d05c58f73d1e5b715",
+    "target": "function:7ed411c680dd4dc85e7dc937bdcfe3c6"
+  },
+  {
+    "col": 9,
+    "kind": "imports",
+    "line": 1,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "import"
+    },
+    "provenance": null,
+    "source": "file:alias_consumer.ts",
+    "target": "function:11f52a047f284a61ac9210724034a4d5"
+  },
+  {
+    "col": 9,
+    "kind": "imports",
+    "line": 1,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "import"
+    },
+    "provenance": null,
+    "source": "file:legacy_consumer.xsjs",
+    "target": "function:0d03f340ee7c7e08624ce3e2b6d4d24e"
+  },
+  {
+    "col": 9,
+    "kind": "imports",
+    "line": 1,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "import"
+    },
+    "provenance": null,
+    "source": "file:namespace_consumer.ts",
+    "target": "constant:e0a6f76bcfc760dc48e6fc82a29d1b60"
+  },
+  {
+    "col": 9,
+    "kind": "imports",
+    "line": 2,
+    "metadata": {
+      "confidence": 0.9,
+      "resolvedBy": "import"
+    },
+    "provenance": null,
+    "source": "file:legacy_consumer.xsjs",
+    "target": "function:80a62e168be79a592fe0e5bc10062a24"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "constant:e0a6f76bcfc760dc48e6fc82a29d1b60",
+    "target": "function:11b0f33a34cdbb367d1c2e84ed0677d2"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "constant:e0a6f76bcfc760dc48e6fc82a29d1b60",
+    "target": "function:6410c0f7a6b37bec85b224477043b832"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:alias_consumer.ts",
+    "target": "function:2db6d4e910084af85ba3a523213a1a19"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:alias_consumer.ts",
+    "target": "import:09ce996766fd26d9e6998db066851b9d"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:callable_semantics.ts",
+    "target": "function:00799fe30ca74b5008645c296de83d5a"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:callable_semantics.ts",
+    "target": "function:4b0317e2a093194d05c58f73d1e5b715"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:callable_semantics.ts",
+    "target": "function:efc26b98460e38d61956ab45ccdbd41c"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:callable_semantics.ts",
+    "target": "interface:36f9e8421df698344df2891d2ee6835d"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:callable_semantics.ts",
+    "target": "type_alias:d6fbd103defa892b963e74486a061a7d"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:collision.js",
+    "target": "function:3a28a361b6c9074981b560e0f11901f5"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:collision.ts",
+    "target": "function:a6d594ffd5d5f1daf20b2b6a38aa9d8a"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:commonjs_handlers.js",
+    "target": "constant:4abc3da71dfc9451e06a38289f81ef5d"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:commonjs_handlers.js",
+    "target": "function:1cf01dcf9c6ece584761379d8a60af90"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:commonjs_handlers.js",
+    "target": "function:404422494787139e3c9ff50ac9702e72"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:commonjs_handlers.js",
+    "target": "function:99d722e851cc816b0deaccc26b98c8a9"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:commonjs_handlers.js",
+    "target": "function:a7a038450c8b3a6dd5f2397dc782b408"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:consumer.ts",
+    "target": "function:f457dd2d5f87f1af2a87ff0989542423"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:consumer.ts",
+    "target": "import:0b22b7f0be00f007f49feeb7c90a0878"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:consumer.ts",
+    "target": "import:249a167e6db6cb653a2b598f05964d03"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:consumer.ts",
+    "target": "import:58ba30c67d247ca76af614a60b572c1c"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:consumer.ts",
+    "target": "import:5eac6b1bb0ffbfd4f932dda317095565"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:consumer.ts",
+    "target": "import:6206d159d10d5c530bf6118d7a59dfa6"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:consumer.ts",
+    "target": "import:c5ca993266657ad192c6a7d55643f8e4"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:consumer.ts",
+    "target": "import:d34cfc18269336a2e853eed952aa430d"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:exports.ts",
+    "target": "constant:bc1551c21485869a4af357b17a0ba32a"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:exports.ts",
+    "target": "function:cdbcd95113ddd7cd4aff8ebf7e494ed2"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:exports.ts",
+    "target": "function:d55a5266b864011bc34d8d3e40a60d5b"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:exports.ts",
+    "target": "function:d9eba2bae70ed18576ba5ed96bc2b644"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:extensionless.ts",
+    "target": "function:82178a7ebdc9958e76b3d6014789f799"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:js_target.ts",
+    "target": "function:b8fad7e972c96125f3204297e4b630e0"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:legacy_consumer.xsjs",
+    "target": "function:bec301d43eb73165b2bd3a9f7ba1f7da"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:legacy_consumer.xsjs",
+    "target": "import:1b117353a47071c7ab8ab37b53737d63"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:legacy_consumer.xsjs",
+    "target": "import:7f3be166afba827b32e6c135dc5ede93"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:legacy_helpers.xsjslib",
+    "target": "function:0d03f340ee7c7e08624ce3e2b6d4d24e"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:legacy_priority.js",
+    "target": "function:80a62e168be79a592fe0e5bc10062a24"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:legacy_priority.xsjs",
+    "target": "function:894fc8caf8f4ec26cbcd542f919d19d9"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:namespace.ts",
+    "target": "constant:e0a6f76bcfc760dc48e6fc82a29d1b60"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:namespace.ts",
+    "target": "function:881216817d6d02e528335a807d20c174"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:namespace.ts",
+    "target": "function:9e59a0a98d3be117aa5be3de7760b3e5"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:namespace.ts",
+    "target": "function:e82cf45010261a86b704ce5e5eae8cb0"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:namespace_consumer.ts",
+    "target": "function:30d56685f42c695610703f36bc7f5de8"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:namespace_consumer.ts",
+    "target": "import:df8c726e7593234084d6bdbf4b14a9a7"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "file:src/aliased.ts",
+    "target": "function:11f52a047f284a61ac9210724034a4d5"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "function:4b0317e2a093194d05c58f73d1e5b715",
+    "target": "function:7ed411c680dd4dc85e7dc937bdcfe3c6"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "function:4b0317e2a093194d05c58f73d1e5b715",
+    "target": "function:babb3e6c322e0536d55254aed669e164"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "function:4b0317e2a093194d05c58f73d1e5b715",
+    "target": "function:f011bc96eb9f06f761a520a2284304d4"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "function:4b0317e2a093194d05c58f73d1e5b715",
+    "target": "function:f51493c01c858b8d930eebb10d598b30"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "interface:36f9e8421df698344df2891d2ee6835d",
+    "target": "method:39f6bda50dc637243a66e8c89d24fac7"
+  },
+  {
+    "col": null,
+    "kind": "contains",
+    "line": null,
+    "metadata": null,
+    "provenance": null,
+    "source": "interface:36f9e8421df698344df2891d2ee6835d",
+    "target": "property:2595e2e8197a10dc7446440a4ced1bc7"
+  }
+]
