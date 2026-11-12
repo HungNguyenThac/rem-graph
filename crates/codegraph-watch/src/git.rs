@@ -174,8 +174,8 @@ fn marker_block() -> String {
         MARKER_BEGIN,
         "# Keeps the CodeGraph index fresh while the live file watcher is off",
         "# (e.g. WSL2 /mnt drives). Runs in the background so it never blocks git.",
-        "# Managed by codegraph; remove with `semgraph uninit` or delete this block.",
-        "if command -v codegraph >/dev/null 2>&1; then",
+        "# Managed by semgraph; remove with `semgraph uninit` or delete this block.",
+        "if command -v semgraph >/dev/null 2>&1; then",
         "  ( semgraph sync >/dev/null 2>&1 & ) >/dev/null 2>&1",
         "fi",
         MARKER_END,
@@ -447,5 +447,52 @@ mod tests {
             !hooks_dir.join("post-merge").exists(),
             "a shebang+marker-only hook is deleted on remove"
         );
+    }
+
+    /// Isolation: a repo that already carries upstream CodeGraph's sync-hook
+    /// block keeps it through semgraph's install and removal, and the block
+    /// semgraph writes only ever calls semgraph.
+    #[test]
+    fn sync_hooks_coexist_with_upstream_codegraph_s_block() {
+        let repo = TestDir::new("git-hook-coexist");
+        if !git_init(repo.path()) {
+            eprintln!("skipping: git init unavailable");
+            return;
+        }
+        let hooks = git_hooks_dir(repo.path()).expect("hooks dir");
+        fs::create_dir_all(&hooks).unwrap();
+        let theirs = [
+            "# >>> codegraph sync hook >>>",
+            "if command -v codegraph >/dev/null 2>&1; then",
+            "  ( codegraph sync >/dev/null 2>&1 & ) >/dev/null 2>&1",
+            "fi",
+            "# <<< codegraph sync hook <<<",
+        ]
+        .join("\n");
+        let hook = hooks.join("post-commit");
+        fs::write(&hook, format!("#!/bin/sh\n{theirs}\n")).unwrap();
+
+        install_git_sync_hooks(repo.path()).unwrap();
+        let content = fs::read_to_string(&hook).unwrap();
+        assert!(
+            content.contains(&theirs),
+            "upstream's block must stay:\n{content}"
+        );
+        assert!(content.contains(MARKER_BEGIN), "{content}");
+        let ours = &content[content.find(MARKER_BEGIN).unwrap()..];
+        assert!(ours.contains("command -v semgraph"), "{ours}");
+        assert!(ours.contains("semgraph sync"), "{ours}");
+        assert!(
+            !ours.contains("codegraph"),
+            "our block must not name codegraph:\n{ours}"
+        );
+
+        remove_git_sync_hooks(repo.path()).unwrap();
+        let content = fs::read_to_string(&hook).unwrap();
+        assert!(
+            content.contains(&theirs),
+            "removal must keep upstream's block:\n{content}"
+        );
+        assert!(!content.contains(MARKER_BEGIN), "{content}");
     }
 }

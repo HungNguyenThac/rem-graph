@@ -333,7 +333,7 @@ fn group_has_codegraph_hook(group: &Value) -> bool {
             hooks.iter().any(|h| {
                 h.get("command")
                     .and_then(Value::as_str)
-                    .is_some_and(|c| c.contains("prompt-hook"))
+                    .is_some_and(|c| c.contains(prompt_hook_command()))
             })
         })
 }
@@ -554,6 +554,43 @@ mod tests {
 
         let again = write_permissions_entry(&fx.ctx, Location::Local);
         assert_eq!(again.action, FileAction::Unchanged);
+    }
+
+    #[test]
+    fn prompt_hook_never_matches_or_removes_upstream_codegraph_hook() {
+        // The user's global CodeGraph registered its own `prompt-hook` here.
+        let fx = TempClaude::new("hook-coexist");
+        let settings = settings_json_path(&fx.ctx, Location::Local);
+        fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        fs::write(
+            &settings,
+            r#"{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"codegraph prompt-hook"}]}]}}"#,
+        )
+        .unwrap();
+
+        let written = write_prompt_hook_entry(&fx.ctx, Location::Local);
+        assert_eq!(
+            written.action,
+            FileAction::Updated,
+            "ours must still be added"
+        );
+        let groups = fx.read(&settings)["hooks"]["UserPromptSubmit"].clone();
+        let commands: Vec<&str> = groups
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|g| g["hooks"][0]["command"].as_str())
+            .collect();
+        assert_eq!(commands, ["codegraph prompt-hook", "semgraph prompt-hook"]);
+
+        let removed = remove_prompt_hook_entry(&fx.ctx, Location::Local);
+        assert_eq!(removed.action, FileAction::Removed);
+        let groups = fx.read(&settings)["hooks"]["UserPromptSubmit"].clone();
+        assert_eq!(
+            groups,
+            serde_json::json!([{"hooks":[{"type":"command","command":"codegraph prompt-hook"}]}]),
+            "uninstall must leave CodeGraph's hook untouched"
+        );
     }
 
     #[test]

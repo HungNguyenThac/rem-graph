@@ -25,7 +25,7 @@ use super::super::types::{
 pub struct ZunoTarget;
 
 const ENTRY_KEY: &str = "semgraph";
-const LEGACY_ENTRY_KEY: &str = "codegraph-mcp-server";
+const LEGACY_ENTRY_KEY: &str = "semgraph-mcp-server";
 
 fn global_config_dir(ctx: &InstallContext) -> PathBuf {
     ctx.xdg_config_home
@@ -366,6 +366,30 @@ mod tests {
             fs::read_to_string(&instructions).unwrap(),
             "project rules\n"
         );
+    }
+
+    #[test]
+    fn install_and_uninstall_leave_an_upstream_codegraph_entry_alone() {
+        let fx = Fixture::new("keeps-upstream");
+        let config = config_path(&fx.ctx, Location::Local);
+        fs::create_dir_all(config.parent().unwrap()).unwrap();
+        fs::write(
+            &config,
+            r#"{"mcp":{"codegraph-mcp-server":{"type":"local","command":["codegraph","serve","--mcp"],"enabled":true},"codegraph":{"type":"local","command":["codegraph","serve","--mcp"]}}}"#,
+        )
+        .unwrap();
+
+        ZunoTarget.install(&fx.ctx, Location::Local, opts());
+        let mcp = parse_json_object(&fs::read_to_string(&config).unwrap()).unwrap()["mcp"].clone();
+        assert!(mcp["codegraph-mcp-server"].is_object(), "{mcp}");
+        assert!(mcp["codegraph"].is_object(), "{mcp}");
+        assert!(mcp[ENTRY_KEY].is_object(), "{mcp}");
+
+        ZunoTarget.uninstall(&fx.ctx, Location::Local);
+        let mcp = parse_json_object(&fs::read_to_string(&config).unwrap()).unwrap()["mcp"].clone();
+        assert!(mcp["codegraph-mcp-server"].is_object(), "{mcp}");
+        assert!(mcp["codegraph"].is_object(), "{mcp}");
+        assert!(mcp.get(ENTRY_KEY).is_none(), "{mcp}");
     }
 
     #[test]
