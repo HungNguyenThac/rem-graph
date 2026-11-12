@@ -1364,11 +1364,14 @@ impl CodeGraphEngine {
         lines.push("> The code below is the **verbatim, current on-disk source** of these files — re-read from disk on this call and line-numbered, byte-for-byte identical to what the Read tool returns. It is NOT a summary, outline, or stale cache. Treat each block as a Read you have already performed: do not Read a file shown here.".to_string());
         lines.push(String::new());
 
-        // `excludeLowValueFiles` (`tools.ts:2219-2235`): hard-drop test/spec/
-        // icon/i18n files unless the query mentions tests, and only when >=2
-        // non-low-value files remain (else tests are the only signal here).
+        // Hard-drop test/spec/icon/i18n files unless the query mentions tests, and
+        // only when >=2 non-low-value files remain (else tests are the only signal
+        // here). Applied at EVERY size tier: the semgraph reference removed the
+        // per-tier `excludeLowValueFiles` gate as dead config, because one test file
+        // slipping through on a mid/large project dominated the per-file budget
+        // (`tools.ts:5134-5152`). `budget.exclude_low_value_files` is no longer read.
         let mut file_order: Vec<&String> = subgraph.file_order.iter().collect();
-        if budget.exclude_low_value_files && !query_mentions_tests(&match_query) {
+        if !query_mentions_tests(&match_query) {
             let non_low: Vec<&String> = file_order
                 .iter()
                 .filter(|f| !is_low_value_file(f) || subgraph.is_pinned(f))

@@ -157,6 +157,19 @@ confined to `codegraph_explore` and `codegraph_status`.
     cluster windowing (whole methods, never sliced) instead of signature
     skeletons — a strictly larger-but-bounded response on sibling-heavy flows,
     never a correctness change.
+- **`codegraph_explore` drops test/spec/icon/i18n files at EVERY size tier.**
+  The ported `excludeLowValueFiles` budget flag (above) gated this filter to the
+  tiny and small tiers. The filter now runs unconditionally, as the semgraph
+  reference does (`tools.ts:5134-5152` calls the per-tier flag dead config): it
+  is skipped when the query mentions tests, kept only when at least two
+  non-low-value files remain, and exempts pinned files.
+  `ExploreOutputBudget::exclude_low_value_files` is still computed but no longer
+  read. Measured on a 1,484-file TypeScript corpus (10 explore queries against
+  grep-derived expected files): files shown that are tests or outside `src/`
+  fell from 20 of 58 to 5 of 50, with expected files found 9/16 -> 10/16.
+  Anchor-to-trace (12 grep-derived anchors, definition and caller files with
+  source shown): definitions 11/12 -> 11/12, callers 19/26 -> 20/26. Small,
+  single-corpus numbers; the filter is the only change from the 0.55.2 base.
 - **`codegraph_status` Database size MB can differ by rounding.** colby reports
   `fs.statSync(dbPath).size` (`reference/colby/src/db/index.ts:177-180`); the
   port reports the same on-disk file size. The byte count drifts only because
