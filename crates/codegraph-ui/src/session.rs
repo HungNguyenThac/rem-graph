@@ -25,11 +25,13 @@ use crate::respond::{ApiError, ApiErrorCode, ApiResult};
 pub const READ_LEASE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Resolve the project's index paths through the one authority every other
-/// command uses (`CODEGRAPH_DIR` included).
+/// command uses (`SEMGRAPH_DIR` included).
 pub fn resolve_paths(project_root: &Path) -> anyhow::Result<IndexPaths> {
     Ok(IndexPaths::resolve(
         project_root,
-        std::env::var("CODEGRAPH_DIR").ok().as_deref(),
+        std::env::var(codegraph_core::brand::ENV_DIR)
+            .ok()
+            .as_deref(),
     )?)
 }
 

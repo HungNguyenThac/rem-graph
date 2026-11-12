@@ -34,7 +34,7 @@ impl Drop for TestDir {
 fn init(project: &Path) -> (bool, String, String) {
     let output = Command::new(bin())
         .args(["init", project.to_str().unwrap()])
-        .env("CODEGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_DAEMON", "1")
         .output()
         .expect("run codegraph init");
     (

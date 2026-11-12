@@ -1,7 +1,7 @@
 //! Batch M item 19 — project-scoped configuration, end to end.
 //!
 //! One process must never let one project's configuration reach another, and must
-//! never confuse two projects that use the same project-local `CODEGRAPH_DIR`
+//! never confuse two projects that use the same project-local `SEMGRAPH_DIR`
 //! name. These targets drive the REAL `codegraph` binary:
 //!
 //! 1. [`global_http_uses_project_scoped_configs`] — the named acceptance
@@ -13,7 +13,7 @@
 //! 2. [`app_config_overrides_both_projects_with_same_local_index_name`] —
 //!    the control: `APP_CONFIG` is INTENTIONALLY process-wide, so it supersedes
 //!    both projects' own configs; both projects use the same project-local
-//!    `CODEGRAPH_DIR` name without sharing storage.
+//!    `SEMGRAPH_DIR` name without sharing storage.
 #![cfg(unix)]
 
 use std::fs;
@@ -114,8 +114,8 @@ fn write_current_config(project: &Path, contents: &str, codegraph_dir: Option<&s
 fn cli(args: &[&str], envs: &[(&str, &str)]) -> (String, String, bool) {
     let mut cmd = Command::new(bin());
     cmd.args(args);
-    cmd.env("CODEGRAPH_NO_DAEMON", "1");
-    cmd.env("CODEGRAPH_NO_WATCH", "1");
+    cmd.env("SEMGRAPH_NO_DAEMON", "1");
+    cmd.env("SEMGRAPH_NO_WATCH", "1");
     cmd.env_remove("APP_CONFIG");
     for (key, value) in envs {
         cmd.env(key, value);
@@ -208,11 +208,11 @@ impl ServeProcess {
             .arg("--mcp")
             .arg("--path")
             .arg(project)
-            .env("CODEGRAPH_NO_DAEMON", "1")
+            .env("SEMGRAPH_NO_DAEMON", "1")
             // The documented env escape hatch still wins over config, keeping the
             // watcher reaction fast and deterministic.
-            .env("CODEGRAPH_WATCH_DEBOUNCE_MS", "100")
-            .env_remove("CODEGRAPH_NO_WATCH")
+            .env("SEMGRAPH_WATCH_DEBOUNCE_MS", "100")
+            .env_remove("SEMGRAPH_NO_WATCH")
             .env_remove("APP_CONFIG")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -373,9 +373,9 @@ fn global_http_uses_project_scoped_configs() {
     let registry = home.path().join("http-registry");
     let child = Command::new(bin())
         .args(["serve", "--http", "--http-addr", &addr])
-        .env("CODEGRAPH_NO_DAEMON", "1")
-        .env("CODEGRAPH_NO_WATCH", "1")
-        .env("CODEGRAPH_HTTP_REGISTRY_DIR", &registry)
+        .env("SEMGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_WATCH", "1")
+        .env("SEMGRAPH_HTTP_REGISTRY_DIR", &registry)
         .env_remove("APP_CONFIG")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -489,7 +489,7 @@ fn global_http_uses_project_scoped_configs() {
 }
 
 /// The control: `APP_CONFIG` is INTENTIONALLY a process-wide override, while an
-/// identical project-local `CODEGRAPH_DIR` name still produces separate roots.
+/// identical project-local `SEMGRAPH_DIR` name still produces separate roots.
 #[test]
 fn app_config_overrides_both_projects_with_same_local_index_name() {
     let home = TestDir::new("app-config");
@@ -510,7 +510,7 @@ fn app_config_overrides_both_projects_with_same_local_index_name() {
     assert_ne!(
         alpha_paths.current_root(),
         beta_paths.current_root(),
-        "the same project-local CODEGRAPH_DIR name must yield per-project roots"
+        "the same project-local SEMGRAPH_DIR name must yield per-project roots"
     );
     assert_ne!(alpha_paths.current_db(), beta_paths.current_db());
     assert_ne!(alpha_paths.config_toml(), beta_paths.config_toml());
@@ -521,7 +521,7 @@ fn app_config_overrides_both_projects_with_same_local_index_name() {
     for project in [&alpha, &beta] {
         let (out, err, ok) = cli(
             &["init", project.to_str().unwrap()],
-            &[("CODEGRAPH_DIR", configured_dir)],
+            &[("SEMGRAPH_DIR", configured_dir)],
         );
         assert!(
             ok,
@@ -535,7 +535,7 @@ fn app_config_overrides_both_projects_with_same_local_index_name() {
         let (out, err, ok) = cli(
             &["index", "--force", project.to_str().unwrap()],
             &[
-                ("CODEGRAPH_DIR", configured_dir),
+                ("SEMGRAPH_DIR", configured_dir),
                 ("APP_CONFIG", override_arg.as_str()),
             ],
         );
@@ -569,7 +569,7 @@ fn app_config_overrides_both_projects_with_same_local_index_name() {
     // configs again — the override is process-wide, not sticky state on disk.
     let (out, err, ok) = cli(
         &["index", "--force", beta.to_str().unwrap()],
-        &[("CODEGRAPH_DIR", configured_dir)],
+        &[("SEMGRAPH_DIR", configured_dir)],
     );
     assert!(ok, "beta reindex failed: stdout={out} stderr={err}");
     let beta_files = indexed_files(&beta, Some(configured_dir));

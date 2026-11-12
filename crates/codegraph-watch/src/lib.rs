@@ -42,7 +42,7 @@ pub use git_pending::test_hooks as git_pending_hooks;
 pub use git_pending::{GIT_PENDING_KEY, GitIndexCapture, PendingSource, scope_fingerprint};
 pub use link_state::{FOLLOWED_LINKS_KEY, record_followed_links};
 pub use policy::{
-    CODEGRAPH_NO_WATCH, TooBroadRoot, WatchPolicy, too_broad_root_reason, watch_disabled_reason,
+    SEMGRAPH_NO_WATCH, TooBroadRoot, WatchPolicy, too_broad_root_reason, watch_disabled_reason,
 };
 pub use sync::{
     OutdatedUpgrade, PendingChanges, SyncCancellation, SyncOutcome, pending_full_inventory,
@@ -51,7 +51,7 @@ pub use sync::{
     upgrade_outdated_index_once,
 };
 pub use watcher::{
-    CODEGRAPH_WATCH_SENTINEL_MS, LOCK_RECOVERY_INTERVAL, PendingFile, ProjectWatcher, WatchHealth,
+    LOCK_RECOVERY_INTERVAL, PendingFile, ProjectWatcher, SEMGRAPH_WATCH_SENTINEL_MS, WatchHealth,
     WatchOptions, start_serve_watcher, watch_health, watch_options_for_project,
 };
 #[cfg(feature = "test-hooks")]
@@ -63,12 +63,12 @@ pub use worktree::{
 
 /// Test-only: the ONE process-wide environment lock for this crate.
 ///
-/// `HOME`, `CODEGRAPH_NO_WATCH`, and `CODEGRAPH_FORCE_WATCH` are process-global,
+/// `HOME`, `SEMGRAPH_NO_WATCH`, and `SEMGRAPH_FORCE_WATCH` are process-global,
 /// and `cargo test` runs this crate's unit tests as threads of ONE process. The
 /// `policy` tests mutate all three; the `watcher` tests call
 /// `ProjectWatcher::start`, which READS them through `watch_disabled_reason` and
 /// returns `Ok(None)` when they say "don't watch". A watcher test that does not
-/// hold this lock can therefore observe another test's `CODEGRAPH_NO_WATCH=1`
+/// hold this lock can therefore observe another test's `SEMGRAPH_NO_WATCH=1`
 /// and get `None` back. Both sides must go through [`test_env::env_guard`].
 #[cfg(test)]
 pub(crate) mod test_env {

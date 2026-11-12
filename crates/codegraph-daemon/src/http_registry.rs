@@ -8,7 +8,7 @@
 //! plus liveness-gated self-healing (a dead pid's entry is pruned on read).
 //!
 //! Registry directory resolution (dependency-light, no `dirs` crate):
-//!   1. `CODEGRAPH_HTTP_REGISTRY_DIR` (explicit override — used by tests and
+//!   1. `SEMGRAPH_HTTP_REGISTRY_DIR` (explicit override — used by tests and
 //!      power users);
 //!   2. `XDG_STATE_HOME/codegraph/http` when `XDG_STATE_HOME` is set;
 //!   3. `$HOME/.local/state/codegraph/http` (unix / XDG fallback);
@@ -25,7 +25,7 @@ use crate::process::is_process_alive;
 
 /// Explicit override for the registry directory (highest precedence). Tests set
 /// this to an isolated temp dir so they never touch a developer's real state.
-pub const CODEGRAPH_HTTP_REGISTRY_DIR: &str = "CODEGRAPH_HTTP_REGISTRY_DIR";
+pub const SEMGRAPH_HTTP_REGISTRY_DIR: &str = "SEMGRAPH_HTTP_REGISTRY_DIR";
 
 /// Bind mode of a running HTTP MCP server: `pinned` (started with `--path`,
 /// one project) or `global` (no `--path`, per-call `projectPath`).
@@ -67,7 +67,7 @@ pub struct HttpServerInfo {
 /// Does NOT create it — call [`ensure_registry_dir`] for that.
 #[must_use]
 pub fn registry_dir() -> PathBuf {
-    if let Some(explicit) = std::env::var_os(CODEGRAPH_HTTP_REGISTRY_DIR) {
+    if let Some(explicit) = std::env::var_os(SEMGRAPH_HTTP_REGISTRY_DIR) {
         let raw = PathBuf::from(explicit);
         if !raw.as_os_str().is_empty() {
             return raw;
@@ -263,9 +263,9 @@ mod tests {
                 now_millis()
             ));
             fs::create_dir_all(&dir).unwrap();
-            let prev = std::env::var_os(CODEGRAPH_HTTP_REGISTRY_DIR);
+            let prev = std::env::var_os(SEMGRAPH_HTTP_REGISTRY_DIR);
             // SAFETY: guarded by ENV_LOCK; single-threaded within the guard.
-            unsafe { std::env::set_var(CODEGRAPH_HTTP_REGISTRY_DIR, &dir) };
+            unsafe { std::env::set_var(SEMGRAPH_HTTP_REGISTRY_DIR, &dir) };
             Self {
                 dir,
                 _guard: guard,
@@ -279,8 +279,8 @@ mod tests {
             // SAFETY: guarded by ENV_LOCK for the guard's lifetime.
             unsafe {
                 match &self.prev {
-                    Some(v) => std::env::set_var(CODEGRAPH_HTTP_REGISTRY_DIR, v),
-                    None => std::env::remove_var(CODEGRAPH_HTTP_REGISTRY_DIR),
+                    Some(v) => std::env::set_var(SEMGRAPH_HTTP_REGISTRY_DIR, v),
+                    None => std::env::remove_var(SEMGRAPH_HTTP_REGISTRY_DIR),
                 }
             }
             let _ = fs::remove_dir_all(&self.dir);
@@ -322,7 +322,7 @@ mod tests {
         let dir = registry_dir();
         assert!(
             dir.ends_with(_reg.dir.file_name().unwrap()),
-            "explicit CODEGRAPH_HTTP_REGISTRY_DIR must win: {}",
+            "explicit SEMGRAPH_HTTP_REGISTRY_DIR must win: {}",
             dir.display()
         );
     }
@@ -530,9 +530,9 @@ mod tests {
     #[test]
     fn registry_dir_ignores_empty_override_env() {
         let guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let prev = std::env::var_os(CODEGRAPH_HTTP_REGISTRY_DIR);
+        let prev = std::env::var_os(SEMGRAPH_HTTP_REGISTRY_DIR);
         // SAFETY: guarded by ENV_LOCK; single-threaded within the guard.
-        unsafe { std::env::set_var(CODEGRAPH_HTTP_REGISTRY_DIR, "") };
+        unsafe { std::env::set_var(SEMGRAPH_HTTP_REGISTRY_DIR, "") };
         let dir = registry_dir();
         assert!(
             dir.ends_with("http"),
@@ -542,8 +542,8 @@ mod tests {
         // SAFETY: guarded by ENV_LOCK.
         unsafe {
             match prev {
-                Some(v) => std::env::set_var(CODEGRAPH_HTTP_REGISTRY_DIR, v),
-                None => std::env::remove_var(CODEGRAPH_HTTP_REGISTRY_DIR),
+                Some(v) => std::env::set_var(SEMGRAPH_HTTP_REGISTRY_DIR, v),
+                None => std::env::remove_var(SEMGRAPH_HTTP_REGISTRY_DIR),
             }
         }
         drop(guard);

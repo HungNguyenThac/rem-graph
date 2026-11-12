@@ -76,7 +76,12 @@ impl Drop for WriterLockGuard {
 }
 
 pub fn writer_pid_path(project_root: &Path) -> Result<PathBuf> {
-    let paths = IndexPaths::resolve(project_root, std::env::var("CODEGRAPH_DIR").ok().as_deref())?;
+    let paths = IndexPaths::resolve(
+        project_root,
+        std::env::var(codegraph_core::brand::ENV_DIR)
+            .ok()
+            .as_deref(),
+    )?;
     Ok(paths.current_root().join("writer.pid"))
 }
 
@@ -199,7 +204,7 @@ pub fn writer_lock_held_message(existing: Option<&WriterLockInfo>, pid_path: &Pa
         |info| format!("PID {} ({} mode)", info.pid, info.mode),
     );
     format!(
-        "CodeGraph writer lock held by {holder}. Only one live MCP writer may own auto-sync for a project. Stop the other server, or unset CODEGRAPH_NO_DAEMON so additional clients proxy to the shared daemon. The kernel lock at {} releases automatically when its owner exits.",
+        "CodeGraph writer lock held by {holder}. Only one live MCP writer may own auto-sync for a project. Stop the other server, or unset SEMGRAPH_NO_DAEMON so additional clients proxy to the shared daemon. The kernel lock at {} releases automatically when its owner exits.",
         pid_path.display()
     )
 }

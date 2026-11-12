@@ -38,7 +38,7 @@ impl Drop for TestDir {
 fn cli(args: &[&str]) -> String {
     let output = Command::new(env!("CARGO_BIN_EXE_codegraph"))
         .args(args)
-        .env("CODEGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_DAEMON", "1")
         .output()
         .expect("run codegraph binary");
     assert!(

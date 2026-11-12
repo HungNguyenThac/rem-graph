@@ -4,7 +4,7 @@
 //! reaped by the daemon's periodic sweep once that pid dies — its session is
 //! force-closed (socket shutdown → reader EOF → `SessionGuard` drop →
 //! `active_count` decrements). A client that sends NO hello is never swept and
-//! keeps being served. With `CODEGRAPH_DAEMON_CLIENT_SWEEP_MS=200` the sweep
+//! keeps being served. With `SEMGRAPH_DAEMON_CLIENT_SWEEP_MS=200` the sweep
 //! fires fast; we poll pid liveness / daemon exit against a clear deadline.
 //!
 //! The daemon is detached + logs to its v2 `daemon.log`, so lifecycle is
@@ -115,12 +115,12 @@ fn spawn_sweep_daemon(project: &Path) {
     let _env = env_guard();
     // SAFETY: the env_guard held for this whole body serializes every
     // set/remove in this binary against the spawn that snapshots them.
-    unsafe { std::env::set_var("CODEGRAPH_DAEMON_CLIENT_SWEEP_MS", "200") };
-    unsafe { std::env::set_var("CODEGRAPH_DAEMON_IDLE_TIMEOUT_MS", "500") };
-    unsafe { std::env::set_var("CODEGRAPH_WATCH_DEBOUNCE_MS", "100") };
+    unsafe { std::env::set_var("SEMGRAPH_DAEMON_CLIENT_SWEEP_MS", "200") };
+    unsafe { std::env::set_var("SEMGRAPH_DAEMON_IDLE_TIMEOUT_MS", "500") };
+    unsafe { std::env::set_var("SEMGRAPH_WATCH_DEBOUNCE_MS", "100") };
     spawn_detached_daemon(&bin(), project, false).expect("spawn_detached_daemon");
-    unsafe { std::env::remove_var("CODEGRAPH_DAEMON_CLIENT_SWEEP_MS") };
-    unsafe { std::env::remove_var("CODEGRAPH_DAEMON_IDLE_TIMEOUT_MS") };
+    unsafe { std::env::remove_var("SEMGRAPH_DAEMON_CLIENT_SWEEP_MS") };
+    unsafe { std::env::remove_var("SEMGRAPH_DAEMON_IDLE_TIMEOUT_MS") };
 }
 
 fn open_stream(socket: &Path) -> Option<Stream> {

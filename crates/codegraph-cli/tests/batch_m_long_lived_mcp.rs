@@ -168,9 +168,9 @@ fn shipped_init(project: &Path) {
 fn base_command() -> Command {
     let mut command = Command::new(bin());
     command
-        .env_remove("CODEGRAPH_DIR")
-        .env("CODEGRAPH_NO_DAEMON", "1")
-        .env("CODEGRAPH_NO_WATCH", "1");
+        .env_remove("SEMGRAPH_DIR")
+        .env("SEMGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_WATCH", "1");
     command
 }
 

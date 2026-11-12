@@ -28,10 +28,10 @@ use interprocess::local_socket::{GenericFilePath, Stream, ToFsName};
 
 /// Env var carrying the database a child process must plant a live write-ahead
 /// log into before dying.
-const PLANT_WAL_DB: &str = "CODEGRAPH_TEST_PLANT_WAL_DB";
-const PLANT_WAL_TARGET_BYTES: &str = "CODEGRAPH_TEST_PLANT_WAL_TARGET_BYTES";
-const BARRIER_ADDR: &str = "CODEGRAPH_TEST_LEASE_BARRIER_ADDR";
-const BARRIER_MODE: &str = "CODEGRAPH_TEST_LEASE_BARRIER_MODE";
+const PLANT_WAL_DB: &str = "SEMGRAPH_TEST_PLANT_WAL_DB";
+const PLANT_WAL_TARGET_BYTES: &str = "SEMGRAPH_TEST_PLANT_WAL_TARGET_BYTES";
+const BARRIER_ADDR: &str = "SEMGRAPH_TEST_LEASE_BARRIER_ADDR";
+const BARRIER_MODE: &str = "SEMGRAPH_TEST_LEASE_BARRIER_MODE";
 const BARRIER_WAIT: Duration = Duration::from_secs(10);
 
 /// The metadata key the planted row uses. It exists ONLY in the write-ahead log
@@ -284,13 +284,13 @@ fn assert_preheal_precedes_writer(project: &Path, subcommand: &str, extra_args: 
         .arg(subcommand)
         .args(extra_args)
         .arg(project)
-        .env("CODEGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_DAEMON", "1")
         // An empty registry of its own: `index --force` lists every registered
         // stdio MCP server on stderr, and with the developer's real registry that
         // list can outgrow the pipe this test drains only after the barriers,
         // parking the command before its second lease.
         .env(
-            "CODEGRAPH_MCP_REGISTRY_DIR",
+            "SEMGRAPH_MCP_REGISTRY_DIR",
             project.with_file_name("mcp-registry"),
         )
         .stdout(Stdio::piped())
@@ -359,7 +359,7 @@ fn status_reports_stale_wal_without_querying_or_healing_it() {
     let json_output = Command::new(bin())
         .args(["status", "--json"])
         .arg(&project)
-        .env("CODEGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_DAEMON", "1")
         .output()
         .expect("run status --json");
     assert!(
@@ -393,8 +393,8 @@ fn status_reports_stale_wal_without_querying_or_healing_it() {
     let human_output = Command::new(bin())
         .arg("status")
         .arg(&project)
-        .env("CODEGRAPH_NO_DAEMON", "1")
-        .env("CODEGRAPH_WAL_VALVE_MB", "1")
+        .env("SEMGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_WAL_VALVE_MB", "1")
         .output()
         .expect("run human status");
     assert!(
@@ -549,8 +549,8 @@ fn the_same_stale_residue_under_a_tombstone_is_still_refused() {
     let output = Command::new(bin())
         .args(["serve", "--mcp", "--path"])
         .arg(&project)
-        .env("CODEGRAPH_DAEMON_INTERNAL", "1")
-        .env("CODEGRAPH_NO_WATCH", "1")
+        .env("SEMGRAPH_DAEMON_INTERNAL", "1")
+        .env("SEMGRAPH_NO_WATCH", "1")
         .output()
         .expect("run the gated daemon start");
 

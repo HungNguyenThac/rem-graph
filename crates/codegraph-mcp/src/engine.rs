@@ -161,7 +161,9 @@ impl CodeGraphEngine {
     pub fn open(project_root: &Path) -> anyhow::Result<Self> {
         let paths = codegraph_core::IndexPaths::resolve(
             project_root,
-            std::env::var("CODEGRAPH_DIR").ok().as_deref(),
+            std::env::var(codegraph_core::brand::ENV_DIR)
+                .ok()
+                .as_deref(),
         )?;
         let config = Config::load_for_paths(None, &paths)?;
         let deprioritize = Arc::new(DeprioritizeMatcher::load_for_paths(&paths, &config));

@@ -88,7 +88,7 @@ fn completions_powershell_install_is_idempotent() {
             .expect("locate codegraph binary")
             .args(["completions", "powershell", "--install"])
             .env("LOCALAPPDATA", &local)
-            .env("CODEGRAPH_PS_PROFILE", &profile)
+            .env("SEMGRAPH_PS_PROFILE", &profile)
             .assert()
             .success();
     };

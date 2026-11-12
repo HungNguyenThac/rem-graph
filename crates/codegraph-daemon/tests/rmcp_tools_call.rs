@@ -84,7 +84,7 @@ fn read_reply_for(
 
 #[test]
 fn real_client_tools_call_through_daemon_session_returns_result() {
-    unsafe { std::env::set_var("CODEGRAPH_NO_WATCH", "1") };
+    unsafe { std::env::set_var("SEMGRAPH_NO_WATCH", "1") };
 
     // A REAL indexed project so `codegraph_search` actually resolves + runs a
     // tool (mirrors the mcp-crate `real_indexed_project` helper): copy the
@@ -148,7 +148,7 @@ fn real_client_tools_call_through_daemon_session_returns_result() {
 
     drop(stream);
     handle.stop().expect("daemon stops");
-    unsafe { std::env::remove_var("CODEGRAPH_NO_WATCH") };
+    unsafe { std::env::remove_var("SEMGRAPH_NO_WATCH") };
     let _ = fs::remove_dir_all(&project);
 }
 

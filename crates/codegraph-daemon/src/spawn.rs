@@ -4,24 +4,24 @@ use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result};
 
-use crate::CODEGRAPH_DAEMON_INTERNAL;
+use crate::SEMGRAPH_DAEMON_INTERNAL;
 use crate::paths::daemon_log_path;
 
 /// Env var the detached HTTP child reads to know it IS the background server and
 /// must run the foreground serve path (NOT re-detach). Set on the spawned child
 /// by [`spawn_detached_http`]; the CLI checks it before deciding to detach.
-pub const CODEGRAPH_HTTP_DETACH_INTERNAL: &str = "CODEGRAPH_HTTP_DETACH_INTERNAL";
+pub const SEMGRAPH_HTTP_DETACH_INTERNAL: &str = "SEMGRAPH_HTTP_DETACH_INTERNAL";
 
 /// Env var the daemon child reads to disable its live file watcher. Kept in
-/// sync with `codegraph_watch::CODEGRAPH_NO_WATCH`; duplicated here so the
+/// sync with `codegraph_watch::SEMGRAPH_NO_WATCH`; duplicated here so the
 /// daemon crate does not need to depend on codegraph-watch just for a string.
-const CODEGRAPH_NO_WATCH: &str = "CODEGRAPH_NO_WATCH";
+const SEMGRAPH_NO_WATCH: &str = "SEMGRAPH_NO_WATCH";
 
 /// Internal marker used only when a lazy explicit-project service starts a
 /// daemon. That caller performs the mandatory first catch-up synchronously, so
 /// the daemon must subscribe its watcher but skip its usual duplicate startup
 /// catch-up pass.
-pub const CODEGRAPH_SKIP_STARTUP_CATCHUP: &str = "CODEGRAPH_SKIP_STARTUP_CATCHUP";
+pub const SEMGRAPH_SKIP_STARTUP_CATCHUP: &str = "SEMGRAPH_SKIP_STARTUP_CATCHUP";
 
 #[cfg(windows)]
 const DETACHED_PROCESS: u32 = 0x0000_0008;
@@ -29,7 +29,7 @@ const DETACHED_PROCESS: u32 = 0x0000_0008;
 const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 
 /// Spawn a detached background daemon by re-invoking `exe serve --mcp --path
-/// <root>` with `CODEGRAPH_DAEMON_INTERNAL=1`. When the index root already exists,
+/// <root>` with `SEMGRAPH_DAEMON_INTERNAL=1`. When the index root already exists,
 /// stdout+stderr append to `.semgraph/daemon.log`; otherwise they use the null
 /// sink rather than creating an index namespace solely for logging. The child is
 /// detached from this process group and a tiny reaper thread waits for its exit.
@@ -38,7 +38,7 @@ const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 ///
 /// `no_watch` forwards the `--no-watch` intent to the detached child EXPLICITLY
 /// via `Command.env` instead of mutating this process's global environment.
-/// When `true`, the child sees `CODEGRAPH_NO_WATCH=1` and disables its live
+/// When `true`, the child sees `SEMGRAPH_NO_WATCH=1` and disables its live
 /// file watcher, exactly as if the flag had been inherited — but without any
 /// global-env mutation in the parent.
 pub fn spawn_detached_daemon(exe: &Path, root: &Path, no_watch: bool) -> Result<()> {
@@ -72,15 +72,15 @@ fn spawn_detached_daemon_inner(
         .arg("--mcp")
         .arg("--path")
         .arg(root)
-        .env(CODEGRAPH_DAEMON_INTERNAL, "1")
+        .env(SEMGRAPH_DAEMON_INTERNAL, "1")
         .stdin(Stdio::null())
         .stdout(log_target(&log_path))
         .stderr(log_target(&log_path));
     if no_watch {
-        command.env(CODEGRAPH_NO_WATCH, "1");
+        command.env(SEMGRAPH_NO_WATCH, "1");
     }
     if skip_startup_catch_up {
-        command.env(CODEGRAPH_SKIP_STARTUP_CATCHUP, "1");
+        command.env(SEMGRAPH_SKIP_STARTUP_CATCHUP, "1");
     }
 
     detach(&mut command);
@@ -109,7 +109,7 @@ fn log_target(path: &Path) -> Stdio {
 }
 
 /// Spawn a detached background HTTP MCP server by re-invoking `exe serve --http
-/// --http-addr <addr> [--path <project>]` with `CODEGRAPH_HTTP_DETACH_INTERNAL=1`
+/// --http-addr <addr> [--path <project>]` with `SEMGRAPH_HTTP_DETACH_INTERNAL=1`
 /// so the child runs the foreground serve path and does NOT re-detach. Stdout
 /// and stderr are appended to `log_file`; the child is detached from this
 /// process group (shared [`detach`] primitive) and a reaper thread waits on it.
@@ -127,7 +127,7 @@ pub fn spawn_detached_http(
         .arg("--http")
         .arg("--http-addr")
         .arg(addr)
-        .env(CODEGRAPH_HTTP_DETACH_INTERNAL, "1")
+        .env(SEMGRAPH_HTTP_DETACH_INTERNAL, "1")
         .stdin(Stdio::null())
         .stdout(open_log(log_file))
         .stderr(open_log(log_file));

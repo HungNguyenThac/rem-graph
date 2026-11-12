@@ -91,14 +91,14 @@ fn write_idfields_config(root: &Path) {
 
 /// Run the binary with `cwd` as the working directory — how a user runs
 /// `codegraph` from inside their project. The DSL config is resolved from the
-/// project's own index root, not the cwd. `CODEGRAPH_NO_DAEMON` keeps the run
+/// project's own index root, not the cwd. `SEMGRAPH_NO_DAEMON` keeps the run
 /// foreground so the test never blocks on a background daemon.
 fn cli_cwd(cwd: &Path, args: &[&str]) -> (String, String, bool) {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_codegraph"));
     cmd.current_dir(cwd);
     cmd.args(args);
-    cmd.env("CODEGRAPH_NO_DAEMON", "1");
-    cmd.env("CODEGRAPH_NO_WATCH", "1");
+    cmd.env("SEMGRAPH_NO_DAEMON", "1");
+    cmd.env("SEMGRAPH_NO_WATCH", "1");
     let output = cmd.output().expect("run codegraph binary");
     (
         String::from_utf8_lossy(&output.stdout).into_owned(),

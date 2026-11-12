@@ -105,7 +105,9 @@ pub fn format_tool_debug_line(
 pub fn db_path_for(project_path: &Path) -> Option<PathBuf> {
     codegraph_core::IndexPaths::resolve(
         project_path,
-        std::env::var("CODEGRAPH_DIR").ok().as_deref(),
+        std::env::var(codegraph_core::brand::ENV_DIR)
+            .ok()
+            .as_deref(),
     )
     .ok()
     .map(|paths| paths.current_db())
@@ -123,7 +125,7 @@ pub fn db_exists_for(project_path: &Path) -> bool {
 }
 
 /// Fail-closed classification of one project-root candidate under the current
-/// `CODEGRAPH_DIR`. Distinguishes an UNSAFE configured root (an
+/// `SEMGRAPH_DIR`. Distinguishes an UNSAFE configured root (an
 /// [`codegraph_core::IndexPaths::resolve`] failure — the actionable diagnostic
 /// is carried verbatim, NEVER re-parsed from a rendered string) from a valid
 /// root whose DB is merely ABSENT, so a tool call can fail closed with the real
@@ -135,7 +137,7 @@ pub enum RootStatus {
     Indexed,
     /// Valid configured root, but its current-namespace DB does not exist yet.
     Absent,
-    /// The configured `CODEGRAPH_DIR` is unsafe/aliased/overlapping; the string
+    /// The configured `SEMGRAPH_DIR` is unsafe/aliased/overlapping; the string
     /// is the stable `IndexPaths` diagnostic (its `Display`).
     Invalid(String),
 }
@@ -147,7 +149,9 @@ pub enum RootStatus {
 pub fn probe_root(project_path: &Path) -> RootStatus {
     classify_resolve(codegraph_core::IndexPaths::resolve(
         project_path,
-        std::env::var("CODEGRAPH_DIR").ok().as_deref(),
+        std::env::var(codegraph_core::brand::ENV_DIR)
+            .ok()
+            .as_deref(),
     ))
 }
 
@@ -512,7 +516,7 @@ pub(crate) fn not_indexed_message(
 
 /// Pure classifier for an [`codegraph_core::IndexPaths::resolve`] outcome, split
 /// out so the invalid/absent decision is unit-tested WITHOUT mutating the
-/// process-global `CODEGRAPH_DIR`.
+/// process-global `SEMGRAPH_DIR`.
 fn classify_resolve(
     resolved: Result<codegraph_core::IndexPaths, codegraph_core::IndexPathsError>,
 ) -> RootStatus {
@@ -535,7 +539,7 @@ fn classify_resolve(
         }
         // A project directory that cannot be canonicalized is MISSING, not a bad
         // configuration — a bogus `projectPath` must stay a generic "not indexed"
-        // miss (the `codegraph init` case), never an "invalid CODEGRAPH_DIR"
+        // miss (the `codegraph init` case), never an "invalid SEMGRAPH_DIR"
         // error. Every OTHER variant is a genuinely unsafe/aliased/overlapping
         // configured root and fails closed with its stable diagnostic.
         Err(IndexPathsError::ProjectInaccessible { .. }) => RootStatus::Absent,
@@ -550,7 +554,7 @@ fn classify_resolve(
 pub enum ProjectArg {
     /// Resolved to an indexed project directory.
     Resolved(PathBuf),
-    /// A candidate's configured `CODEGRAPH_DIR` is unsafe/aliased/overlapping;
+    /// A candidate's configured `SEMGRAPH_DIR` is unsafe/aliased/overlapping;
     /// carries the stable `IndexPaths` diagnostic. Fail closed with this rather
     /// than masking it as a generic miss.
     InvalidConfig(String),
@@ -586,7 +590,7 @@ pub fn resolve_project_arg(
 
 /// [`resolve_project_arg`] with the per-candidate classifier injected, so the
 /// candidate ORDER and the indexed/absent/invalid decision are unit-tested
-/// without mutating the process-global `CODEGRAPH_DIR`. Production callers use
+/// without mutating the process-global `SEMGRAPH_DIR`. Production callers use
 /// [`resolve_project_arg`], which injects [`probe_root`].
 fn resolve_project_arg_with(
     raw: Option<&str>,
@@ -642,8 +646,8 @@ fn resolve_project_arg_with(
 /// the regressions assert) stays identical.
 pub fn invalid_config_message(detail: &str) -> String {
     format!(
-        "Invalid CODEGRAPH_DIR configuration: {detail}. The configured index root is \
-         unsafe — fix or unset CODEGRAPH_DIR (it must be one project-local directory \
+        "Invalid SEMGRAPH_DIR configuration: {detail}. The configured index root is \
+         unsafe — fix or unset SEMGRAPH_DIR (it must be one project-local directory \
          name and must not alias the project root or a symlink/reparse component), \
          then re-run `codegraph init`."
     )
@@ -847,13 +851,15 @@ pub(crate) fn write_index_fixture_at(paths: &codegraph_core::IndexPaths, db_byte
         .expect("publish fixture current state");
 }
 
-/// [`write_index_fixture_at`] for `project` under the current `CODEGRAPH_DIR`.
+/// [`write_index_fixture_at`] for `project` under the current `SEMGRAPH_DIR`.
 #[cfg(test)]
 pub(crate) fn write_index_fixture(project: &Path, db_bytes: &[u8]) {
     std::fs::create_dir_all(project).unwrap();
     let paths = codegraph_core::IndexPaths::resolve(
         project,
-        std::env::var("CODEGRAPH_DIR").ok().as_deref(),
+        std::env::var(codegraph_core::brand::ENV_DIR)
+            .ok()
+            .as_deref(),
     )
     .expect("fixture project resolves");
     write_index_fixture_at(&paths, db_bytes);
@@ -1265,8 +1271,8 @@ mod tests {
 
     /// A `resolve` failure (here a nonexistent project) must yield `None`, not a
     /// reconstructed `.semgraph` default that could shadow another project.
-    /// Race-free: it never mutates the process-global `CODEGRAPH_DIR`, unlike an
-    /// env-set test. The invalid-`CODEGRAPH_DIR` path is covered end-to-end by
+    /// Race-free: it never mutates the process-global `SEMGRAPH_DIR`, unlike an
+    /// env-set test. The invalid-`SEMGRAPH_DIR` path is covered end-to-end by
     /// the real CLI/MCP black-box regressions.
     #[test]
     fn db_path_for_returns_none_on_resolve_failure() {
@@ -1396,7 +1402,7 @@ mod tests {
 
     /// `raw = None` + an INVALID default root ⇒ [`ProjectArg::InvalidConfig`]
     /// carrying the diagnostic — NOT `NotIndexed`. This is the exact Failure-B
-    /// masking: a bad `CODEGRAPH_DIR` used to collapse into "no indexed project".
+    /// masking: a bad `SEMGRAPH_DIR` used to collapse into "no indexed project".
     #[test]
     fn resolve_project_arg_none_invalid_default_is_invalid_config() {
         let default = PathBuf::from("/tmp/cg-stub-default");
@@ -1469,7 +1475,7 @@ mod tests {
             msg.contains("refusing an unsafe index root /p: reason"),
             "{msg}"
         );
-        assert!(msg.contains("CODEGRAPH_DIR"), "{msg}");
+        assert!(msg.contains("SEMGRAPH_DIR"), "{msg}");
         assert!(msg.contains("unsafe"), "{msg}");
     }
 

@@ -2,7 +2,7 @@
 //!
 //! [`Project`] writes a small tree into a fresh temporary directory and runs the
 //! built binary (`CARGO_BIN_EXE_codegraph`) `init` on it with
-//! `CODEGRAPH_NO_DAEMON=1` and `CODEGRAPH_NO_WATCH=1`. Scanning, extraction,
+//! `SEMGRAPH_NO_DAEMON=1` and `SEMGRAPH_NO_WATCH=1`. Scanning, extraction,
 //! framework detection and resolution therefore run exactly as they do for a
 //! user; nothing is called in-process. [`Graph`] reads the published index back
 //! through a SQLite connection opened with `immutable=1`, which takes no lock and
@@ -70,8 +70,8 @@ where
     let output = Command::new(bin())
         .args(&args)
         .current_dir(cwd)
-        .env("CODEGRAPH_NO_DAEMON", "1")
-        .env("CODEGRAPH_NO_WATCH", "1")
+        .env("SEMGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_WATCH", "1")
         .output()
         .unwrap_or_else(|err| panic!("spawn {}: {err}", bin().display()));
     assert!(
@@ -91,7 +91,7 @@ where
 /// The index paths the CLI and the in-process sync resolve for `root`.
 #[track_caller]
 pub fn index_paths(root: &Path) -> IndexPaths {
-    IndexPaths::resolve(root, std::env::var("CODEGRAPH_DIR").ok().as_deref())
+    IndexPaths::resolve(root, std::env::var("SEMGRAPH_DIR").ok().as_deref())
         .unwrap_or_else(|err| panic!("resolve the index paths of {}: {err}", root.display()))
 }
 

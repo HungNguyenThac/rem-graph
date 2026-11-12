@@ -10,7 +10,7 @@
 //! is now served by the rmcp handler the direct server uses.
 //!
 //! Each case drives the same requests through a session at a temporary `$HOME`
-//! and a direct one (`CODEGRAPH_NO_DAEMON=1`) in an unindexed folder, and
+//! and a direct one (`SEMGRAPH_NO_DAEMON=1`) in an unindexed folder, and
 //! compares every reply but its `id`.
 
 #![cfg(unix)]
@@ -59,13 +59,13 @@ impl Workspace {
         let mut command = Command::new(bin());
         command
             .current_dir(cwd)
-            .env("CODEGRAPH_MCP_REGISTRY_DIR", self.base.join("mcp-registry"))
+            .env("SEMGRAPH_MCP_REGISTRY_DIR", self.base.join("mcp-registry"))
             .env(
-                "CODEGRAPH_HTTP_REGISTRY_DIR",
+                "SEMGRAPH_HTTP_REGISTRY_DIR",
                 self.base.join("http-registry"),
             )
-            .env_remove("CODEGRAPH_NO_DAEMON")
-            .env_remove("CODEGRAPH_NO_WATCH")
+            .env_remove("SEMGRAPH_NO_DAEMON")
+            .env_remove("SEMGRAPH_NO_WATCH")
             .env_remove("RUST_LOG");
         command
     }
@@ -196,8 +196,8 @@ fn both(workspace: &Workspace, label: &str, script: &[Value]) -> (Vec<Value>, Ve
     );
     let mut direct_command = workspace.command(&workspace.base.join("plain"));
     direct_command
-        .env("CODEGRAPH_NO_DAEMON", "1")
-        .env("CODEGRAPH_NO_WATCH", "1");
+        .env("SEMGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_WATCH", "1");
     let direct_log = workspace.base.join(format!("direct-{label}.log"));
     let direct = replies(Session::start(direct_command, &[], &direct_log), script);
     (at_home, direct)

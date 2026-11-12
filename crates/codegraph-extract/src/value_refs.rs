@@ -8,7 +8,7 @@
 //! a target: three or more characters, one of them an uppercase letter or
 //! `_`. A name the file binds again in an inner scope is no target at all,
 //! since its nested readers read that binding. Always on (OD-8): upstream's
-//! `CODEGRAPH_VALUE_REFS=0` switch is not ported.
+//! `SEMGRAPH_VALUE_REFS=0` switch is not ported.
 
 use std::collections::{HashMap, HashSet};
 
@@ -312,7 +312,7 @@ mod tests {
     use super::*;
     use std::process::Command;
 
-    const CHILD: &str = "CODEGRAPH_TEST_VALUE_REF_ALLOCATIONS";
+    const CHILD: &str = "SEMGRAPH_TEST_VALUE_REF_ALLOCATIONS";
 
     /// A tree-sitter allocator over Rust's that counts allocation calls.
     mod counting {

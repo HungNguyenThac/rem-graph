@@ -10,7 +10,7 @@
 //! destructive step, and never changing the exit code.
 //!
 //! Seeding uses the test process's own pid, which is guaranteed alive, so the
-//! entry survives the read-time liveness prune. `CODEGRAPH_MCP_REGISTRY_DIR`
+//! entry survives the read-time liveness prune. `SEMGRAPH_MCP_REGISTRY_DIR`
 //! keeps every case off a developer's real state directory.
 //!
 //! This lives in its own file rather than in `mcp_registry_cli.rs`: that suite
@@ -84,7 +84,7 @@ fn indexed_project(dir: &TestDir, name: &str) -> PathBuf {
     copy_tree(&mini_fixture(), &project);
     let status = Command::new(bin())
         .args(["init", project.to_str().unwrap()])
-        .env("CODEGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_DAEMON", "1")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
@@ -125,8 +125,8 @@ fn run_index(registry_dir: &Path, project: &Path, extra: &[&str]) -> Run {
     args.extend_from_slice(extra);
     let out = Command::new(bin())
         .args(&args)
-        .env("CODEGRAPH_MCP_REGISTRY_DIR", registry_dir)
-        .env("CODEGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_MCP_REGISTRY_DIR", registry_dir)
+        .env("SEMGRAPH_NO_DAEMON", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

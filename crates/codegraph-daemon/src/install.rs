@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime};
 
 /// Env var name: milliseconds between a daemon's checks of its own install
 /// (default 30000). `0` turns the check off. Mirrors upstream.
-pub const CODEGRAPH_DAEMON_INSTALL_CHECK_MS: &str = "CODEGRAPH_DAEMON_INSTALL_CHECK_MS";
+pub const SEMGRAPH_DAEMON_INSTALL_CHECK_MS: &str = "SEMGRAPH_DAEMON_INSTALL_CHECK_MS";
 
 const DEFAULT_INSTALL_CHECK_MS: u64 = 30_000;
 
@@ -73,12 +73,12 @@ fn stamp(path: &Path) -> Option<InstallStamp> {
     })
 }
 
-/// How often a daemon checks its install: [`CODEGRAPH_DAEMON_INSTALL_CHECK_MS`],
+/// How often a daemon checks its install: [`SEMGRAPH_DAEMON_INSTALL_CHECK_MS`],
 /// or `None` when it is `0`. Unset, empty or malformed values use the default.
 #[must_use]
 pub fn install_check_interval() -> Option<Duration> {
     parse_install_check_ms(
-        std::env::var(CODEGRAPH_DAEMON_INSTALL_CHECK_MS)
+        std::env::var(SEMGRAPH_DAEMON_INSTALL_CHECK_MS)
             .ok()
             .as_deref(),
     )

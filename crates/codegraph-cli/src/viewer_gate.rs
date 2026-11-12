@@ -1,12 +1,12 @@
 //! The browser viewer (`codegraph ui`, alias `web`) ships in the binary but is
 //! not part of a release yet. Until it launches, both spellings — also as
 //! `help ui` or `ui --help` — are refused before any startup work unless
-//! `CODEGRAPH_UI=1` is set, which keeps it usable for the people testing it. A
+//! `SEMGRAPH_UI=1` is set, which keeps it usable for the people testing it. A
 //! port of upstream `src/bin/viewer-gate.ts`; `main` runs it before
 //! `Cli::parse()`.
 
 /// Setting this to `1` enables the viewer commands.
-pub const VIEWER_ENV: &str = "CODEGRAPH_UI";
+pub const VIEWER_ENV: &str = "SEMGRAPH_UI";
 
 const VIEWER_COMMANDS: &[&str] = &["ui", "web"];
 /// Program-level flags that take no value and may precede the command.

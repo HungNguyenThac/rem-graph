@@ -238,7 +238,7 @@ fn init_writes_a_gitignore_inside_a_fresh_custom_index_root() {
     let output = fixture.command_with_env(
         &fixture.project,
         &["init", "--yes"],
-        &[("CODEGRAPH_DIR", "cache")],
+        &[("SEMGRAPH_DIR", "cache")],
     );
 
     assert!(
@@ -286,7 +286,7 @@ fn init_never_hides_an_unrelated_file_in_an_existing_custom_root() {
     let output = fixture.command_with_env(
         &fixture.project,
         &["init", "--yes"],
-        &[("CODEGRAPH_DIR", "cache")],
+        &[("SEMGRAPH_DIR", "cache")],
     );
     assert!(
         output.status.success(),

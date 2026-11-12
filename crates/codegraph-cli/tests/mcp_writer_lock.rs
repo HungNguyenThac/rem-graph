@@ -65,9 +65,9 @@ fn initialized_project(label: &str) -> TestDir {
 fn spawn_direct(project: &Path) -> Child {
     Command::new(bin())
         .args(["serve", "--mcp", "--path", project.to_str().unwrap()])
-        .env("CODEGRAPH_NO_DAEMON", "1")
-        .env("CODEGRAPH_NO_WATCH", "1")
-        .env("CODEGRAPH_STARTUP_HANDSHAKE_TIMEOUT_MS", "0")
+        .env("SEMGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_WATCH", "1")
+        .env("SEMGRAPH_STARTUP_HANDSHAKE_TIMEOUT_MS", "0")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -143,7 +143,7 @@ fn second_explicit_direct_writer_fails_fast_and_the_owner_cleans_up() {
         .unwrap();
     assert!(!status.success(), "second writer unexpectedly succeeded");
     assert!(
-        stderr.contains("writer lock held") && stderr.contains("CODEGRAPH_NO_DAEMON"),
+        stderr.contains("writer lock held") && stderr.contains("SEMGRAPH_NO_DAEMON"),
         "contention error must be actionable: {stderr}"
     );
     assert!(

@@ -14,24 +14,24 @@ pub(crate) const SQLITE_PARAM_CHUNK_SIZE: usize = 500;
 
 /// Env var name (#1231): set to `1` to opt out of bulk-index WAL-checkpoint
 /// deferral and keep SQLite's default `wal_autocheckpoint` interval.
-pub const CODEGRAPH_NO_WAL_DEFER: &str = "CODEGRAPH_NO_WAL_DEFER";
+pub const SEMGRAPH_NO_WAL_DEFER: &str = "SEMGRAPH_NO_WAL_DEFER";
 
 /// Env var name (#1231): soft WAL-growth threshold in MB that triggers the
 /// bulk-index [`Store::checkpoint_wal_if_over`] fold. Non-numeric / non-positive
 /// falls back to [`DEFAULT_WAL_VALVE_MB`].
-pub const CODEGRAPH_WAL_VALVE_MB: &str = "CODEGRAPH_WAL_VALVE_MB";
+pub const SEMGRAPH_WAL_VALVE_MB: &str = "SEMGRAPH_WAL_VALVE_MB";
 
 /// Default WAL-valve fold threshold in MB (#1231, mirrors upstream 256).
 pub const DEFAULT_WAL_VALVE_MB: u64 = 256;
 
 fn wal_defer_disabled() -> bool {
-    matches!(std::env::var(CODEGRAPH_NO_WAL_DEFER), Ok(v) if v == "1")
+    matches!(std::env::var(SEMGRAPH_NO_WAL_DEFER), Ok(v) if v == "1")
 }
 
-/// Resolve the WAL-valve fold threshold in BYTES from `CODEGRAPH_WAL_VALVE_MB`
+/// Resolve the WAL-valve fold threshold in BYTES from `SEMGRAPH_WAL_VALVE_MB`
 /// (#1231); non-numeric / non-positive → [`DEFAULT_WAL_VALVE_MB`].
 pub fn wal_valve_threshold_bytes() -> u64 {
-    let raw = std::env::var(CODEGRAPH_WAL_VALVE_MB).ok();
+    let raw = std::env::var(SEMGRAPH_WAL_VALVE_MB).ok();
     wal_valve_threshold_bytes_from_raw(raw.as_deref())
 }
 
@@ -1835,7 +1835,7 @@ impl Store {
     /// autocheckpoint off, the store becomes near-sequential WAL appends; WAL growth
     /// is bounded instead by [`Store::checkpoint_wal_if_over`], and the final
     /// [`Store::restore_default_pragmas`] / [`Store::compact`] folds the WAL back with
-    /// one `wal_checkpoint(TRUNCATE)`. Set `CODEGRAPH_NO_WAL_DEFER=1` to keep the
+    /// one `wal_checkpoint(TRUNCATE)`. Set `SEMGRAPH_NO_WAL_DEFER=1` to keep the
     /// default autocheckpoint interval.
     ///
     /// No memory map (`mmap_size=0`): the page cache already holds the pages a

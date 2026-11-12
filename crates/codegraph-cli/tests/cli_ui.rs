@@ -39,13 +39,13 @@ fn command(args: &[&str], viewer: bool) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_codegraph"));
     command
         .args(args)
-        .env("CODEGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_DAEMON", "1")
         .env("NO_COLOR", "1")
-        .env_remove("CODEGRAPH_BROWSER");
+        .env_remove("SEMGRAPH_BROWSER");
     if viewer {
-        command.env("CODEGRAPH_UI", "1");
+        command.env("SEMGRAPH_UI", "1");
     } else {
-        command.env_remove("CODEGRAPH_UI");
+        command.env_remove("SEMGRAPH_UI");
     }
     command
 }
@@ -227,7 +227,7 @@ fn reads_well_and_documents_the_flags() {
         "127.0.0.1",
         "read-only",
         "Examples:",
-        "CODEGRAPH_BROWSER",
+        "SEMGRAPH_BROWSER",
     ] {
         assert!(output.contains(needle), "{needle} in {output}");
     }
@@ -394,7 +394,7 @@ fn honours_no_open_no_browser_is_launched() {
     let (script, marker) = opener(&tools);
     let mut viewer = Viewer::start(
         &["--no-open", "--port", "0", project.path.to_str().unwrap()],
-        &[("CODEGRAPH_BROWSER", script.to_str().unwrap())],
+        &[("SEMGRAPH_BROWSER", script.to_str().unwrap())],
     );
     assert!(
         viewer.read_until("Press Ctrl+C to stop", Duration::from_secs(10)),
@@ -419,7 +419,7 @@ fn opens_the_browser_at_the_served_url_when_no_open_is_absent() {
     let (script, marker) = opener(&tools);
     let mut viewer = Viewer::start(
         &["--port", "0", project.path.to_str().unwrap()],
-        &[("CODEGRAPH_BROWSER", script.to_str().unwrap())],
+        &[("SEMGRAPH_BROWSER", script.to_str().unwrap())],
     );
     let opened = wait_for_file(&marker, Duration::from_secs(10)).expect("the opener ran");
     assert!(
@@ -441,7 +441,7 @@ fn codegraph_browser_none_suppresses_the_launch_like_no_open() {
     let project = indexed_project("browser-none");
     let mut viewer = Viewer::start(
         &["--port", "0", project.path.to_str().unwrap()],
-        &[("CODEGRAPH_BROWSER", "none")],
+        &[("SEMGRAPH_BROWSER", "none")],
     );
     assert!(
         viewer.read_until("Press Ctrl+C to stop", Duration::from_secs(10)),

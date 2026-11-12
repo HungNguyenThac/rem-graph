@@ -35,6 +35,12 @@ pub const FOREIGN_DATA_DIR: &str = ".codegraph";
 /// [`FOREIGN_DATA_DIR`].
 pub const FOREIGN_DATA_DIR_PREFIX: &str = ".codegraph-";
 
+/// Environment variable that renames the per-project data directory. Every
+/// other `SEMGRAPH_*` variable is read next to the code that uses it; none of
+/// them may be spelled `CODEGRAPH_*`, so an export made for upstream CodeGraph
+/// can never steer this build.
+pub const ENV_DIR: &str = "SEMGRAPH_DIR";
+
 /// `true` when `name` (a top-level directory name) is a data directory of
 /// either build: ours, upstream's, or one of their `-*` siblings.
 pub fn is_data_dir_name(name: &str) -> bool {

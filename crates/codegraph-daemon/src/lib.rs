@@ -32,10 +32,10 @@ pub use control::{
     CONTROL_PROTOCOL, ControlAck, ControlFrame, ShutdownOutcome, parse_control_frame,
     request_daemon_shutdown, request_daemon_shutdown_of,
 };
-pub use install::{CODEGRAPH_DAEMON_INSTALL_CHECK_MS, InstallIdentity, install_check_interval};
+pub use install::{InstallIdentity, SEMGRAPH_DAEMON_INSTALL_CHECK_MS, install_check_interval};
 pub use lease_keeper::{
-    CODEGRAPH_DAEMON_RETRY_MAX_MS, CODEGRAPH_DAEMON_RETRY_MS, DaemonRetryPolicy,
-    SessionLeaseKeeper, keep_session_attached,
+    DaemonRetryPolicy, SEMGRAPH_DAEMON_RETRY_MAX_MS, SEMGRAPH_DAEMON_RETRY_MS, SessionLeaseKeeper,
+    keep_session_attached,
 };
 pub use lock::{
     AcquireResult, DaemonLockInfo, clear_stale_daemon_lock, clear_stale_daemon_socket,
@@ -54,7 +54,7 @@ pub use project_service::{
 pub use proxy::{DaemonPeer, ProxyOutcome, classify_daemon_hello, run_proxy, verify_daemon_hello};
 pub use session::{SessionRegistry, read_daemon_hello, run_session_recv};
 pub use spawn::{
-    CODEGRAPH_HTTP_DETACH_INTERNAL, CODEGRAPH_SKIP_STARTUP_CATCHUP, spawn_detached_daemon,
+    SEMGRAPH_HTTP_DETACH_INTERNAL, SEMGRAPH_SKIP_STARTUP_CATCHUP, spawn_detached_daemon,
     spawn_detached_daemon_for_project_service, spawn_detached_http,
 };
 use tracing::{debug, info, warn};
@@ -80,35 +80,35 @@ const DRAIN_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 /// Env var name: when set to `"1"`, the process re-invoked by the launcher IS
 /// the detached daemon and must listen+serve, never re-spawn.
-pub const CODEGRAPH_DAEMON_INTERNAL: &str = "CODEGRAPH_DAEMON_INTERNAL";
+pub const SEMGRAPH_DAEMON_INTERNAL: &str = "SEMGRAPH_DAEMON_INTERNAL";
 
 /// Env var name: when set to `"1"`, the daemon is opted out and `serve --mcp`
 /// runs in direct (single-process) mode.
-pub const CODEGRAPH_NO_DAEMON: &str = "CODEGRAPH_NO_DAEMON";
+pub const SEMGRAPH_NO_DAEMON: &str = "SEMGRAPH_NO_DAEMON";
 
 /// Env var name: milliseconds the daemon lingers after the LAST client
 /// disconnects before exiting (default 300000). Mirrors colby.
-pub const CODEGRAPH_DAEMON_IDLE_TIMEOUT_MS: &str = "CODEGRAPH_DAEMON_IDLE_TIMEOUT_MS";
+pub const SEMGRAPH_DAEMON_IDLE_TIMEOUT_MS: &str = "SEMGRAPH_DAEMON_IDLE_TIMEOUT_MS";
 
 /// Env var name: hard backstop in milliseconds — exit once idle this long
 /// regardless of client count (default 1800000; #692 phantom-client guard).
-pub const CODEGRAPH_DAEMON_MAX_IDLE_MS: &str = "CODEGRAPH_DAEMON_MAX_IDLE_MS";
+pub const SEMGRAPH_DAEMON_MAX_IDLE_MS: &str = "SEMGRAPH_DAEMON_MAX_IDLE_MS";
 
 /// Env var name: how often (ms) the daemon sweeps connected sessions whose
 /// announced host pid is dead and force-closes them (default 30000). Mirrors
 /// colby `DEFAULT_CLIENT_SWEEP_MS`.
-pub const CODEGRAPH_DAEMON_CLIENT_SWEEP_MS: &str = "CODEGRAPH_DAEMON_CLIENT_SWEEP_MS";
+pub const SEMGRAPH_DAEMON_CLIENT_SWEEP_MS: &str = "SEMGRAPH_DAEMON_CLIENT_SWEEP_MS";
 
 /// Env var name: the real MCP host pid, threaded down by the launcher so the
 /// daemon watchdog polls the host directly (#1185). Unset/invalid/`0` → `None`,
 /// which preserves the pre-#1185 behavior of watching only the launcher.
-pub const CODEGRAPH_HOST_PPID: &str = "CODEGRAPH_HOST_PPID";
+pub const SEMGRAPH_HOST_PPID: &str = "SEMGRAPH_HOST_PPID";
 
 /// Env var name: milliseconds a freshly-accepting daemon waits for its FIRST
 /// client request before assuming it was orphaned during startup and self-exits
 /// (#1185). Default 900000 (15 min); `0` disables. Disarmed on the first
 /// accepted connection, so a live session is never touched.
-pub const CODEGRAPH_STARTUP_HANDSHAKE_TIMEOUT_MS: &str = "CODEGRAPH_STARTUP_HANDSHAKE_TIMEOUT_MS";
+pub const SEMGRAPH_STARTUP_HANDSHAKE_TIMEOUT_MS: &str = "SEMGRAPH_STARTUP_HANDSHAKE_TIMEOUT_MS";
 
 const DEFAULT_IDLE_TIMEOUT_MS: u128 = 300_000;
 const DEFAULT_MAX_IDLE_MS: u128 = 1_800_000;
@@ -125,7 +125,7 @@ const DEFAULT_STARTUP_HANDSHAKE_TIMEOUT_MS: u128 = 900_000;
 /// unset/empty/invalid -> default; otherwise clamp to [MIN, MAX].
 fn resolve_idle_timeout_ms() -> u128 {
     resolve_ms_env(
-        CODEGRAPH_DAEMON_IDLE_TIMEOUT_MS,
+        SEMGRAPH_DAEMON_IDLE_TIMEOUT_MS,
         DEFAULT_IDLE_TIMEOUT_MS,
         MIN_IDLE_TIMEOUT_MS,
         MAX_IDLE_TIMEOUT_MS,
@@ -135,7 +135,7 @@ fn resolve_idle_timeout_ms() -> u128 {
 /// Parse + clamp the max-idle backstop env var (mirror colby `resolveMaxIdleMs`).
 fn resolve_max_idle_ms() -> u128 {
     resolve_ms_env(
-        CODEGRAPH_DAEMON_MAX_IDLE_MS,
+        SEMGRAPH_DAEMON_MAX_IDLE_MS,
         DEFAULT_MAX_IDLE_MS,
         MIN_IDLE_TIMEOUT_MS,
         MAX_IDLE_TIMEOUT_MS,
@@ -153,25 +153,25 @@ fn resolve_ms_env(name: &str, default: u128, min: u128, max: u128) -> u128 {
 
 fn resolve_client_sweep_ms() -> u128 {
     resolve_ms_env(
-        CODEGRAPH_DAEMON_CLIENT_SWEEP_MS,
+        SEMGRAPH_DAEMON_CLIENT_SWEEP_MS,
         DEFAULT_CLIENT_SWEEP_MS,
         MIN_CLIENT_SWEEP_MS,
         MAX_CLIENT_SWEEP_MS,
     )
 }
 
-/// Read the real host pid from `CODEGRAPH_HOST_PPID` (#1185). Unset, empty,
+/// Read the real host pid from `SEMGRAPH_HOST_PPID` (#1185). Unset, empty,
 /// non-numeric, or `0` → `None` (watch only the launcher, pre-#1185 behavior).
 /// Exposed as [`host_pid_from_env`] so the CLI launch site can populate
 /// `DaemonOptions.host_pid` without duplicating the parse.
 fn resolve_host_pid_from_env() -> Option<u32> {
-    match std::env::var(CODEGRAPH_HOST_PPID) {
+    match std::env::var(SEMGRAPH_HOST_PPID) {
         Ok(raw) if !raw.is_empty() => raw.parse::<u32>().ok().filter(|&pid| pid != 0),
         _ => None,
     }
 }
 
-/// Public accessor for the real host pid parsed from `CODEGRAPH_HOST_PPID`
+/// Public accessor for the real host pid parsed from `SEMGRAPH_HOST_PPID`
 /// (#1185); see [`resolve_host_pid_from_env`].
 pub fn host_pid_from_env() -> Option<u32> {
     resolve_host_pid_from_env()
@@ -181,7 +181,7 @@ pub fn host_pid_from_env() -> Option<u32> {
 /// Unlike the idle timeouts this is NOT clamped to a floor — `0` must survive as
 /// the explicit disable signal.
 fn resolve_startup_handshake_timeout_ms() -> u128 {
-    match std::env::var(CODEGRAPH_STARTUP_HANDSHAKE_TIMEOUT_MS) {
+    match std::env::var(SEMGRAPH_STARTUP_HANDSHAKE_TIMEOUT_MS) {
         Ok(raw) if !raw.is_empty() => raw
             .parse::<u128>()
             .unwrap_or(DEFAULT_STARTUP_HANDSHAKE_TIMEOUT_MS),
@@ -197,7 +197,7 @@ pub struct DaemonOptions {
     pub run_mcp: bool,
     /// When true (default), the daemon owns ONE shared `ProjectWatcher` for the
     /// project (N client inotify sets collapse to 1). Honors
-    /// `watch_disabled_reason` (e.g. `CODEGRAPH_NO_WATCH=1`).
+    /// `watch_disabled_reason` (e.g. `SEMGRAPH_NO_WATCH=1`).
     pub watch: bool,
     /// Bounded budget for the post-shutdown drain: how long the daemon waits for
     /// its cancelled watcher/catch-up lease loops and its actively-closed data
@@ -582,7 +582,7 @@ async fn run_accept_loop_async(
     // the session task: per-connection would spawn N watchers.
     let watcher = start_project_watcher(&project_root, &options, &lease_loops);
 
-    let _catch_up_done = (std::env::var(CODEGRAPH_SKIP_STARTUP_CATCHUP).as_deref() != Ok("1"))
+    let _catch_up_done = (std::env::var(SEMGRAPH_SKIP_STARTUP_CATCHUP).as_deref() != Ok("1"))
         .then(|| spawn_catch_up(&project_root, &lease_loops));
 
     // The control channel is separate from the request path by construction: a
@@ -842,7 +842,7 @@ fn start_project_watcher(
             return None;
         }
     };
-    // An explicit `--no-watch` (or `CODEGRAPH_NO_WATCH`) still wins over config.
+    // An explicit `--no-watch` (or `SEMGRAPH_NO_WATCH`) still wins over config.
     watch_options.no_watch = watch_options.no_watch || !options.watch;
     watch_options = watch_options.with_cancellation(lease_loops.clone());
     watch_options.on_sync_complete =
@@ -937,7 +937,7 @@ mod tests {
     #[test]
     fn resolve_ms_env_defaults_when_unset_or_empty() {
         let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let key = "CODEGRAPH_TEST_MS_UNSET";
+        let key = "SEMGRAPH_TEST_MS_UNSET";
         // SAFETY: guarded by ENV_LOCK; single-threaded within the guard.
         unsafe { std::env::remove_var(key) };
         assert_eq!(resolve_ms_env(key, 100, 10, 1000), 100);
@@ -951,7 +951,7 @@ mod tests {
     #[test]
     fn resolve_ms_env_clamps_to_range() {
         let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let key = "CODEGRAPH_TEST_MS_CLAMP";
+        let key = "SEMGRAPH_TEST_MS_CLAMP";
         // SAFETY: guarded by ENV_LOCK.
         unsafe { std::env::set_var(key, "5") };
         assert_eq!(resolve_ms_env(key, 100, 10, 1000), 10);
@@ -966,9 +966,9 @@ mod tests {
     fn idle_and_sweep_resolvers_return_clamped_defaults() {
         let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         for key in [
-            CODEGRAPH_DAEMON_IDLE_TIMEOUT_MS,
-            CODEGRAPH_DAEMON_MAX_IDLE_MS,
-            CODEGRAPH_DAEMON_CLIENT_SWEEP_MS,
+            SEMGRAPH_DAEMON_IDLE_TIMEOUT_MS,
+            SEMGRAPH_DAEMON_MAX_IDLE_MS,
+            SEMGRAPH_DAEMON_CLIENT_SWEEP_MS,
         ] {
             // SAFETY: guarded by ENV_LOCK.
             unsafe { std::env::remove_var(key) };
@@ -1112,36 +1112,36 @@ mod tests {
     fn resolve_host_pid_reads_env_and_defaults_to_none() {
         let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // SAFETY: guarded by ENV_LOCK.
-        unsafe { std::env::remove_var(CODEGRAPH_HOST_PPID) };
+        unsafe { std::env::remove_var(SEMGRAPH_HOST_PPID) };
         assert_eq!(resolve_host_pid_from_env(), None);
-        unsafe { std::env::set_var(CODEGRAPH_HOST_PPID, "4321") };
+        unsafe { std::env::set_var(SEMGRAPH_HOST_PPID, "4321") };
         assert_eq!(resolve_host_pid_from_env(), Some(4321));
-        unsafe { std::env::set_var(CODEGRAPH_HOST_PPID, "not-a-pid") };
+        unsafe { std::env::set_var(SEMGRAPH_HOST_PPID, "not-a-pid") };
         assert_eq!(resolve_host_pid_from_env(), None);
-        unsafe { std::env::set_var(CODEGRAPH_HOST_PPID, "0") };
+        unsafe { std::env::set_var(SEMGRAPH_HOST_PPID, "0") };
         assert_eq!(resolve_host_pid_from_env(), None);
-        unsafe { std::env::remove_var(CODEGRAPH_HOST_PPID) };
+        unsafe { std::env::remove_var(SEMGRAPH_HOST_PPID) };
     }
 
     #[test]
     fn resolve_startup_handshake_timeout_parses_and_disables() {
         let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // SAFETY: guarded by ENV_LOCK.
-        unsafe { std::env::remove_var(CODEGRAPH_STARTUP_HANDSHAKE_TIMEOUT_MS) };
+        unsafe { std::env::remove_var(SEMGRAPH_STARTUP_HANDSHAKE_TIMEOUT_MS) };
         assert_eq!(
             resolve_startup_handshake_timeout_ms(),
             DEFAULT_STARTUP_HANDSHAKE_TIMEOUT_MS
         );
-        unsafe { std::env::set_var(CODEGRAPH_STARTUP_HANDSHAKE_TIMEOUT_MS, "0") };
+        unsafe { std::env::set_var(SEMGRAPH_STARTUP_HANDSHAKE_TIMEOUT_MS, "0") };
         assert_eq!(resolve_startup_handshake_timeout_ms(), 0);
-        unsafe { std::env::set_var(CODEGRAPH_STARTUP_HANDSHAKE_TIMEOUT_MS, "1500") };
+        unsafe { std::env::set_var(SEMGRAPH_STARTUP_HANDSHAKE_TIMEOUT_MS, "1500") };
         assert_eq!(resolve_startup_handshake_timeout_ms(), 1500);
-        unsafe { std::env::set_var(CODEGRAPH_STARTUP_HANDSHAKE_TIMEOUT_MS, "bogus") };
+        unsafe { std::env::set_var(SEMGRAPH_STARTUP_HANDSHAKE_TIMEOUT_MS, "bogus") };
         assert_eq!(
             resolve_startup_handshake_timeout_ms(),
             DEFAULT_STARTUP_HANDSHAKE_TIMEOUT_MS
         );
-        unsafe { std::env::remove_var(CODEGRAPH_STARTUP_HANDSHAKE_TIMEOUT_MS) };
+        unsafe { std::env::remove_var(SEMGRAPH_STARTUP_HANDSHAKE_TIMEOUT_MS) };
     }
 
     #[cfg(unix)]

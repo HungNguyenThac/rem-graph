@@ -76,7 +76,7 @@ fn run_in(cwd: &Path, args: &[&str]) -> Run {
     let output = Command::new(bin())
         .args(args)
         .current_dir(cwd)
-        .env("CODEGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_DAEMON", "1")
         .output()
         .expect("run codegraph binary");
     Run {
@@ -167,7 +167,7 @@ fn init_survives_a_one_mib_launcher_stack() {
         .arg(bin())
         .arg(&project)
         .current_dir(dir.path())
-        .env("CODEGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_DAEMON", "1")
         .output()
         .expect("run codegraph with a one MiB launcher stack");
 

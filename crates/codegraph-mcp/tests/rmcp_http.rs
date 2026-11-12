@@ -591,7 +591,7 @@ fn http_explicit_host_localhost_port_is_allowed() {
 /// arbitrary non-loopback `Host` (e.g. the MCP Inspector's `code-server:12025`
 /// or `evil.example.com`) must be ACCEPTED — 200, not 403. This is the reversal
 /// of the previous strict default: strictness is now opt-in via
-/// `CODEGRAPH_HTTP_ALLOWED_HOSTS` (see the strict-mode tests below).
+/// `SEMGRAPH_HTTP_ALLOWED_HOSTS` (see the strict-mode tests below).
 #[test]
 fn http_arbitrary_host_allowed_by_default() {
     rt().block_on(async {
@@ -805,7 +805,7 @@ fn allow_any_host_env_parses_truthy_values() {
         assert_eq!(
             http_allow_any_host_from_env(),
             expect,
-            "CODEGRAPH_HTTP_ALLOW_ANY_HOST={raw:?} must resolve to {expect}"
+            "SEMGRAPH_HTTP_ALLOW_ANY_HOST={raw:?} must resolve to {expect}"
         );
     }
     // SAFETY: serialized by ENV_LOCK; restore to unset so no other test observes it.

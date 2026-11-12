@@ -136,7 +136,7 @@ fn serve_http_indexed_starts_and_is_reachable() {
             "--http-addr",
             &addr,
         ])
-        .env("CODEGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_DAEMON", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -187,7 +187,7 @@ fn serve_http_localhost_hostname_starts_and_is_reachable() {
             "--http-addr",
             &bind,
         ])
-        .env("CODEGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_DAEMON", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -236,7 +236,7 @@ fn serve_http_pinned_without_index_errors_cleanly() {
             "--http-addr",
             &addr,
         ])
-        .env("CODEGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_DAEMON", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -278,7 +278,7 @@ fn serve_mcp_and_http_together_errors() {
             "--http-addr",
             &addr,
         ])
-        .env("CODEGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_DAEMON", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -299,7 +299,7 @@ fn serve_mcp_and_http_together_errors() {
 fn spawn_global_server(addr: &str) -> std::process::Child {
     Command::new(bin())
         .args(["serve", "--http", "--http-addr", addr])
-        .env("CODEGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_DAEMON", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -392,7 +392,7 @@ fn serve_http_global_without_projectpath_returns_actionable_error() {
     );
 }
 
-/// Spawn `serve --http --path <indexed>` with `CODEGRAPH_DEBUG` set to `debug`
+/// Spawn `serve --http --path <indexed>` with `SEMGRAPH_DEBUG` set to `debug`
 /// and stderr redirected to `err_path` (a file, so the still-running child does
 /// not block a piped read). Returns the child handle.
 fn spawn_pinned_server_stderr_to(
@@ -411,16 +411,16 @@ fn spawn_pinned_server_stderr_to(
         "--http-addr",
         addr,
     ])
-    .env("CODEGRAPH_NO_DAEMON", "1")
+    .env("SEMGRAPH_NO_DAEMON", "1")
     .stdin(Stdio::null())
     .stdout(Stdio::null())
     .stderr(Stdio::from(err_file));
     match debug {
         Some(v) => {
-            cmd.env("CODEGRAPH_DEBUG", v);
+            cmd.env("SEMGRAPH_DEBUG", v);
         }
         None => {
-            cmd.env_remove("CODEGRAPH_DEBUG");
+            cmd.env_remove("SEMGRAPH_DEBUG");
         }
     }
     cmd.spawn().expect("spawn serve --http (stderr capture)")
@@ -442,7 +442,7 @@ fn poll_stderr_for(err_path: &Path, needle: &str, timeout: Duration) -> bool {
     }
 }
 
-/// (6) DEBUG ON: with `CODEGRAPH_DEBUG=1` (which bumps the base log level to
+/// (6) DEBUG ON: with `SEMGRAPH_DEBUG=1` (which bumps the base log level to
 /// debug when RUST_LOG is unset), each POST to `/mcp` logs a per-request
 /// `http request` event (method=POST path=/mcp ...) on STDERR, and a
 /// `tools/call` logs a handler line naming the tool + resolved projectPath.
@@ -482,7 +482,7 @@ fn serve_http_debug_on_logs_per_request_lines_to_stderr() {
     );
 }
 
-/// (7) DEBUG OFF: with `CODEGRAPH_DEBUG` unset (and no RUST_LOG), the base level
+/// (7) DEBUG OFF: with `SEMGRAPH_DEBUG` unset (and no RUST_LOG), the base level
 /// stays at the config default (info), so NO per-request debug events appear on
 /// STDERR. Guards the "off by default, zero new output" contract.
 #[test]

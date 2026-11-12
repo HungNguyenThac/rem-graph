@@ -117,7 +117,7 @@ fn start_daemon(project: &Path) -> DaemonHandle {
 /// blocking/starving.
 #[test]
 fn concurrent_clients_all_get_tools_call_results() {
-    unsafe { std::env::set_var("CODEGRAPH_NO_WATCH", "1") };
+    unsafe { std::env::set_var("SEMGRAPH_NO_WATCH", "1") };
     let project = temp_indexed_project("async-concurrent");
     let handle = start_daemon(&project);
     let socket_path = handle.socket_path().to_path_buf();
@@ -153,7 +153,7 @@ fn concurrent_clients_all_get_tools_call_results() {
     }
 
     handle.stop().expect("daemon stops");
-    unsafe { std::env::remove_var("CODEGRAPH_NO_WATCH") };
+    unsafe { std::env::remove_var("SEMGRAPH_NO_WATCH") };
     let _ = fs::remove_dir_all(&project);
 }
 
@@ -161,7 +161,7 @@ fn concurrent_clients_all_get_tools_call_results() {
 /// returns to 0 within the sweep window (proves async EOF drops the SessionGuard).
 #[test]
 fn abrupt_disconnect_reaps_to_zero() {
-    unsafe { std::env::set_var("CODEGRAPH_NO_WATCH", "1") };
+    unsafe { std::env::set_var("SEMGRAPH_NO_WATCH", "1") };
     let project = temp_indexed_project("async-reap0");
     let handle = start_daemon(&project);
     let socket_path = handle.socket_path().to_path_buf();
@@ -185,7 +185,7 @@ fn abrupt_disconnect_reaps_to_zero() {
     assert!(reaped, "async EOF must reap the session to active_count 0");
 
     handle.stop().expect("daemon stops");
-    unsafe { std::env::remove_var("CODEGRAPH_NO_WATCH") };
+    unsafe { std::env::remove_var("SEMGRAPH_NO_WATCH") };
     let _ = fs::remove_dir_all(&project);
 }
 
@@ -198,7 +198,7 @@ fn abrupt_disconnect_reaps_to_zero() {
 /// one JSON line.
 #[test]
 fn large_first_frame_without_hello_is_delivered_intact() {
-    unsafe { std::env::set_var("CODEGRAPH_NO_WATCH", "1") };
+    unsafe { std::env::set_var("SEMGRAPH_NO_WATCH", "1") };
     let project = temp_indexed_project("async-bigframe");
     let handle = start_daemon(&project);
     let socket_path = handle.socket_path().to_path_buf();
@@ -228,7 +228,7 @@ fn large_first_frame_without_hello_is_delivered_intact() {
 
     drop(stream);
     handle.stop().expect("daemon stops");
-    unsafe { std::env::remove_var("CODEGRAPH_NO_WATCH") };
+    unsafe { std::env::remove_var("SEMGRAPH_NO_WATCH") };
     let _ = fs::remove_dir_all(&project);
 }
 
@@ -239,7 +239,7 @@ fn large_first_frame_without_hello_is_delivered_intact() {
 /// serialize them and blow the bound only if one blocked the other).
 #[test]
 fn second_session_stays_responsive_during_first_session_work() {
-    unsafe { std::env::set_var("CODEGRAPH_NO_WATCH", "1") };
+    unsafe { std::env::set_var("SEMGRAPH_NO_WATCH", "1") };
     let project = temp_indexed_project("async-noStarve");
     let handle = start_daemon(&project);
     let socket_path = handle.socket_path().to_path_buf();
@@ -275,7 +275,7 @@ fn second_session_stays_responsive_during_first_session_work() {
     drop(a);
     drop(b);
     handle.stop().expect("daemon stops");
-    unsafe { std::env::remove_var("CODEGRAPH_NO_WATCH") };
+    unsafe { std::env::remove_var("SEMGRAPH_NO_WATCH") };
     let _ = fs::remove_dir_all(&project);
 }
 
@@ -286,9 +286,9 @@ fn second_session_stays_responsive_during_first_session_work() {
 #[test]
 fn idle_timeout_exits_the_async_accept_loop() {
     unsafe {
-        std::env::set_var("CODEGRAPH_NO_WATCH", "1");
-        std::env::set_var("CODEGRAPH_DAEMON_IDLE_TIMEOUT_MS", "1000");
-        std::env::set_var("CODEGRAPH_DAEMON_CLIENT_SWEEP_MS", "50");
+        std::env::set_var("SEMGRAPH_NO_WATCH", "1");
+        std::env::set_var("SEMGRAPH_DAEMON_IDLE_TIMEOUT_MS", "1000");
+        std::env::set_var("SEMGRAPH_DAEMON_CLIENT_SWEEP_MS", "50");
     }
     let project = temp_indexed_project("async-idle");
     let handle = start_daemon(&project);
@@ -309,9 +309,9 @@ fn idle_timeout_exits_the_async_accept_loop() {
     handle.wait().expect("idle-exited daemon joins cleanly");
 
     unsafe {
-        std::env::remove_var("CODEGRAPH_NO_WATCH");
-        std::env::remove_var("CODEGRAPH_DAEMON_IDLE_TIMEOUT_MS");
-        std::env::remove_var("CODEGRAPH_DAEMON_CLIENT_SWEEP_MS");
+        std::env::remove_var("SEMGRAPH_NO_WATCH");
+        std::env::remove_var("SEMGRAPH_DAEMON_IDLE_TIMEOUT_MS");
+        std::env::remove_var("SEMGRAPH_DAEMON_CLIENT_SWEEP_MS");
     }
     let _ = fs::remove_dir_all(&project);
 }
@@ -320,7 +320,7 @@ fn idle_timeout_exits_the_async_accept_loop() {
 /// sessions drop, and the daemon thread joins cleanly (handle.stop()).
 #[test]
 fn graceful_shutdown_exits_accept_loop_and_joins() {
-    unsafe { std::env::set_var("CODEGRAPH_NO_WATCH", "1") };
+    unsafe { std::env::set_var("SEMGRAPH_NO_WATCH", "1") };
     let project = temp_indexed_project("async-shutdown");
     let handle = start_daemon(&project);
     let socket_path = handle.socket_path().to_path_buf();
@@ -337,7 +337,7 @@ fn graceful_shutdown_exits_accept_loop_and_joins() {
         .stop()
         .expect("graceful shutdown joins the accept loop cleanly");
 
-    unsafe { std::env::remove_var("CODEGRAPH_NO_WATCH") };
+    unsafe { std::env::remove_var("SEMGRAPH_NO_WATCH") };
     let _ = fs::remove_dir_all(&project);
 }
 

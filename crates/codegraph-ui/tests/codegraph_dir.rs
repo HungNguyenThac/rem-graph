@@ -1,4 +1,4 @@
-//! A `CODEGRAPH_DIR` override moves everything the viewer touches with the
+//! A `SEMGRAPH_DIR` override moves everything the viewer touches with the
 //! index: the database it reads, the directory it watches for the index
 //! moving, and the trails it writes. Its own test binary, because the variable
 //! is process-global.
@@ -18,7 +18,7 @@ const OVERRIDE: &str = ".cg-alt";
 #[tokio::test(flavor = "multi_thread")]
 async fn trails_and_the_index_watch_follow_the_index_root() {
     // SAFETY: the only test in this binary, set before any thread reads it.
-    unsafe { std::env::set_var("CODEGRAPH_DIR", OVERRIDE) };
+    unsafe { std::env::set_var("SEMGRAPH_DIR", OVERRIDE) };
     let project = Project::indexed(&[
         (
             "src/a.ts",

@@ -103,8 +103,8 @@ impl ServeProcess {
             .arg("--path")
             .arg(project)
             // Force DIRECT mode (no detached daemon, no proxy).
-            .env("CODEGRAPH_NO_DAEMON", "1")
-            .env("CODEGRAPH_WATCH_DEBOUNCE_MS", "100")
+            .env("SEMGRAPH_NO_DAEMON", "1")
+            .env("SEMGRAPH_WATCH_DEBOUNCE_MS", "100")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());

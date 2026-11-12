@@ -19,8 +19,8 @@ use codegraph_store::{
     ExtractionStatus, IndexLeaseError, RebuildError, RebuildKind, Store, begin_full_rebuild,
 };
 
-const CHILD_ACTION: &str = "CODEGRAPH_WRITER_LIFECYCLE_CHILD_ACTION";
-const CHILD_PROJECT: &str = "CODEGRAPH_WRITER_LIFECYCLE_CHILD_PROJECT";
+const CHILD_ACTION: &str = "SEMGRAPH_WRITER_LIFECYCLE_CHILD_ACTION";
+const CHILD_PROJECT: &str = "SEMGRAPH_WRITER_LIFECYCLE_CHILD_PROJECT";
 const CHILD_WAIT: Duration = Duration::from_secs(10);
 const LOSER_DEADLINE: Duration = Duration::from_millis(80);
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);

@@ -1,7 +1,7 @@
 //! HTTP MCP background mode: `serve --http --detach`, the addr-keyed registry,
 //! multi-instance conflict detection, and the `codegraph http {list,status,stop}`
 //! subcommand group. Exercises the real `codegraph` binary end-to-end with an
-//! ISOLATED registry dir (`CODEGRAPH_HTTP_REGISTRY_DIR`) so it never touches a
+//! ISOLATED registry dir (`SEMGRAPH_HTTP_REGISTRY_DIR`) so it never touches a
 //! developer's real state.
 #![cfg(unix)]
 
@@ -121,8 +121,8 @@ fn wait_reachable(addr: &str) -> bool {
 fn run_cli(reg_dir: &Path, args: &[&str]) -> std::process::Output {
     Command::new(bin())
         .args(args)
-        .env("CODEGRAPH_HTTP_REGISTRY_DIR", reg_dir)
-        .env("CODEGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_HTTP_REGISTRY_DIR", reg_dir)
+        .env("SEMGRAPH_NO_DAEMON", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

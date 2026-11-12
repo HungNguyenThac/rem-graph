@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 
 /// Names the program that opens the URL; `none`, `0`, `false`, `off` or empty
 /// suppress opening.
-pub const BROWSER_ENV: &str = "CODEGRAPH_BROWSER";
+pub const BROWSER_ENV: &str = "SEMGRAPH_BROWSER";
 
 const SUPPRESS_VALUES: &[&str] = &["", "none", "0", "false", "off"];
 

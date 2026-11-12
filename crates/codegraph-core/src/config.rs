@@ -253,7 +253,7 @@ pub struct WatchConfig {
 
 fn default_watch_enabled() -> bool {
     // upstream sync/watch-policy.ts
-    // File watcher enabled by default; disabled via CODEGRAPH_NO_WATCH=1 or on WSL2 /mnt/* drives
+    // File watcher enabled by default; disabled via SEMGRAPH_NO_WATCH=1 or on WSL2 /mnt/* drives
     true
 }
 
@@ -613,7 +613,7 @@ max_file_size = 2097152
 
     #[test]
     fn load_env_or_default_does_not_infer_project_config_from_cwd() {
-        const CHILD_MARKER: &str = "CODEGRAPH_CONFIG_BOOTSTRAP_CHILD";
+        const CHILD_MARKER: &str = "SEMGRAPH_CONFIG_BOOTSTRAP_CHILD";
 
         if std::env::var_os(CHILD_MARKER).is_some() {
             let cfg = Config::load_env_or_default(None).unwrap();
@@ -786,7 +786,7 @@ max_file_size = 2097152
 
     #[test]
     fn load_for_paths_reads_project_config_and_ignores_cwd_config() {
-        const CHILD_PROJECT: &str = "CODEGRAPH_CONFIG_CWD_CHILD_PROJECT";
+        const CHILD_PROJECT: &str = "SEMGRAPH_CONFIG_CWD_CHILD_PROJECT";
 
         if let Some(project) = std::env::var_os(CHILD_PROJECT) {
             let paths = IndexPaths::resolve(Path::new(&project), None).unwrap();

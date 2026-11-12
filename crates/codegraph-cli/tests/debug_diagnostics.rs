@@ -41,8 +41,8 @@ fn run(cwd: &Path, args: &[&str]) -> Run {
     let output = Command::new(env!("CARGO_BIN_EXE_codegraph"))
         .current_dir(cwd)
         .args(args)
-        .env("CODEGRAPH_NO_DAEMON", "1")
-        .env("CODEGRAPH_HTTP_REGISTRY_DIR", cwd.join("http-registry"))
+        .env("SEMGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_HTTP_REGISTRY_DIR", cwd.join("http-registry"))
         .output()
         .expect("run codegraph");
     Run {

@@ -3,7 +3,7 @@
 //!
 //! Drives the real `codegraph` binary against the committed mini fixture
 //! (`crates/codegraph-bench/fixtures/mini`). Every test uses a private temp
-//! project and an isolated `CODEGRAPH_HTTP_REGISTRY_DIR` so HTTP-registry state
+//! project and an isolated `SEMGRAPH_HTTP_REGISTRY_DIR` so HTTP-registry state
 //! never leaks between tests or onto the developer machine.
 
 use std::path::{Path, PathBuf};
@@ -82,8 +82,8 @@ struct Run {
 fn run_in(registry_dir: &Path, args: &[&str]) -> Run {
     let output = Command::new(bin())
         .args(args)
-        .env("CODEGRAPH_HTTP_REGISTRY_DIR", registry_dir)
-        .env("CODEGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_HTTP_REGISTRY_DIR", registry_dir)
+        .env("SEMGRAPH_NO_DAEMON", "1")
         .output()
         .expect("run codegraph binary");
     Run {

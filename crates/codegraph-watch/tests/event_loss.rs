@@ -56,7 +56,7 @@ fn source(n: usize) -> String {
 
 /// The index's pending changes, or `None` while a sync holds the index.
 fn pending(root: &Path) -> Option<PendingChanges> {
-    let paths = IndexPaths::resolve(root, std::env::var("CODEGRAPH_DIR").ok().as_deref())
+    let paths = IndexPaths::resolve(root, std::env::var("SEMGRAPH_DIR").ok().as_deref())
         .expect("resolve index paths");
     let store = Store::open_for_read(&paths, Instant::now() + Duration::from_millis(500), || {
         false
@@ -148,7 +148,7 @@ fn renaming_600_files_at_once_converges() {
     watcher.stop();
 
     let paths =
-        IndexPaths::resolve(root.path(), std::env::var("CODEGRAPH_DIR").ok().as_deref()).unwrap();
+        IndexPaths::resolve(root.path(), std::env::var("SEMGRAPH_DIR").ok().as_deref()).unwrap();
     let store = Store::open_for_read(&paths, Instant::now() + Duration::from_secs(30), || false)
         .expect("open the converged index");
     let files = store

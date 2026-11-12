@@ -68,7 +68,7 @@ fn shutdown_reaps_rmcp_backed_session_on_socket_close() {
     // The daemon session always routes through the rmcp serve path.
     // Keep the daemon from spawning a watcher/catch-up that would touch the
     // empty temp project (run_mcp still true so the session actually serves).
-    unsafe { std::env::set_var("CODEGRAPH_NO_WATCH", "1") };
+    unsafe { std::env::set_var("SEMGRAPH_NO_WATCH", "1") };
 
     let project = temp_project("rmcp-reap");
     let options = DaemonOptions {
@@ -132,7 +132,7 @@ fn shutdown_reaps_rmcp_backed_session_on_socket_close() {
     );
 
     handle.stop().expect("daemon stops");
-    unsafe { std::env::remove_var("CODEGRAPH_NO_WATCH") };
+    unsafe { std::env::remove_var("SEMGRAPH_NO_WATCH") };
     let _ = fs::remove_dir_all(project);
 }
 

@@ -19,11 +19,13 @@ const POSIX_SOCKET_PATH_LIMIT: usize = 100;
 /// daemon can never collide with a legacy `v0.40.4` rendezvous name.
 const V2_RENDEZVOUS_PREFIX: &str = "codegraph-v2-";
 
-/// Resolve the project's index paths, honoring `CODEGRAPH_DIR`.
+/// Resolve the project's index paths, honoring `SEMGRAPH_DIR`.
 pub(crate) fn index_paths(project_root: &Path) -> Result<IndexPaths> {
     Ok(IndexPaths::resolve(
         project_root,
-        std::env::var("CODEGRAPH_DIR").ok().as_deref(),
+        std::env::var(codegraph_core::brand::ENV_DIR)
+            .ok()
+            .as_deref(),
     )?)
 }
 
@@ -153,7 +155,7 @@ mod tests {
 
     #[test]
     fn rendezvous_paths_fail_closed_for_an_unresolvable_project() {
-        // No `CODEGRAPH_DIR` mutation: that variable is process-global and this
+        // No `SEMGRAPH_DIR` mutation: that variable is process-global and this
         // crate's unit tests share one binary, so an env-mutating test would race
         // every other rendezvous resolution. An absent project is an equally
         // authoritative fail-closed input, because `IndexPaths` derives the

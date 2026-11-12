@@ -354,12 +354,12 @@ fn unique_cpp_type_owner(
 const RESOLVE_STREAMING_NODE_THRESHOLD: usize = 1_000_000;
 
 /// Env override for [`RESOLVE_STREAMING_NODE_THRESHOLD`]
-/// (`CODEGRAPH_RESOLVE_STREAMING_THRESHOLD`). A value of `0` forces the streaming
+/// (`SEMGRAPH_RESOLVE_STREAMING_THRESHOLD`). A value of `0` forces the streaming
 /// fallback on any non-empty graph, letting the dual-path equivalence test exercise
 /// it on a tiny fixture. Empty / non-numeric falls back to the default, so production
 /// behavior is unchanged unless the operator explicitly sets it.
 fn resolve_streaming_threshold() -> usize {
-    match std::env::var("CODEGRAPH_RESOLVE_STREAMING_THRESHOLD") {
+    match std::env::var("SEMGRAPH_RESOLVE_STREAMING_THRESHOLD") {
         Ok(raw) if !raw.is_empty() => raw
             .parse::<usize>()
             .unwrap_or(RESOLVE_STREAMING_NODE_THRESHOLD),
@@ -3252,7 +3252,7 @@ impl ReferenceResolver {
             // half of #1231): fold the WAL back into the main DB once it grows past
             // `wal_valve_bytes`, bounding WAL growth through the resolution tail too
             // — not just spill-replay. TRUNCATE is row-neutral, so index output stays
-            // byte-identical. `CODEGRAPH_NO_WAL_DEFER=1` keeps SQLite's default
+            // byte-identical. `SEMGRAPH_NO_WAL_DEFER=1` keeps SQLite's default
             // autocheckpoint; the valve is then a cheap size check.
             if store.checkpoint_wal_if_over(wal_valve_bytes)? {
                 telemetry.wal_checkpoints += 1;

@@ -2,7 +2,7 @@
 //! rmcp `CodeGraphHandler` (the sole MCP transport).
 //!
 //! Drives the real `codegraph` binary end-to-end from an INDEXED cwd with the
-//! daemon disabled (`CODEGRAPH_NO_DAEMON=1`, forcing `serve_direct`), sends an
+//! daemon disabled (`SEMGRAPH_NO_DAEMON=1`, forcing `serve_direct`), sends an
 //! `initialize` + a `tools/call codegraph_search` over stdio, and asserts a
 //! non-empty, non-error tool result — proving the rmcp direct path serves the
 //! tools. Then closes stdin and confirms the process exits (stdin EOF → rmcp
@@ -140,8 +140,8 @@ fn serve_mcp_direct_routes_through_rmcp_handler() {
 
     let mut child = Command::new(bin())
         .args(["serve", "--mcp", "--path", indexed.to_str().unwrap()])
-        .env("CODEGRAPH_NO_DAEMON", "1")
-        .env("CODEGRAPH_NO_WATCH", "1")
+        .env("SEMGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_WATCH", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -223,9 +223,9 @@ fn serve_mcp_direct_registers_its_pid_and_unregisters_on_stdin_eof() {
 
     let mut child = Command::new(bin())
         .args(["serve", "--mcp", "--path", indexed.to_str().unwrap()])
-        .env("CODEGRAPH_NO_DAEMON", "1")
-        .env("CODEGRAPH_NO_WATCH", "1")
-        .env("CODEGRAPH_MCP_REGISTRY_DIR", &registry_dir)
+        .env("SEMGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_WATCH", "1")
+        .env("SEMGRAPH_MCP_REGISTRY_DIR", &registry_dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -388,8 +388,8 @@ fn serve_mcp_resolves_an_absolute_project_path_outside_its_launch_path() {
 
     let mut child = Command::new(bin())
         .args(["serve", "--mcp", "--path", pinned.to_str().unwrap()])
-        .env("CODEGRAPH_NO_DAEMON", "1")
-        .env("CODEGRAPH_NO_WATCH", "1")
+        .env("SEMGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_WATCH", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -451,9 +451,9 @@ fn serve_mcp_without_an_explicit_path_registers_without_a_project() {
     let mut child = Command::new(bin())
         .args(["serve", "--mcp"])
         .current_dir(&indexed)
-        .env("CODEGRAPH_NO_DAEMON", "1")
-        .env("CODEGRAPH_NO_WATCH", "1")
-        .env("CODEGRAPH_MCP_REGISTRY_DIR", &registry_dir)
+        .env("SEMGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_WATCH", "1")
+        .env("SEMGRAPH_MCP_REGISTRY_DIR", &registry_dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -520,9 +520,9 @@ fn bare_serve_adopts_the_only_indexed_workspace_child() {
     let mut process = Command::new(bin())
         .args(["serve", "--mcp"])
         .current_dir(workspace.path())
-        .env("CODEGRAPH_NO_DAEMON", "1")
-        .env("CODEGRAPH_NO_WATCH", "1")
-        .env("CODEGRAPH_MCP_REGISTRY_DIR", &registry_dir)
+        .env("SEMGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_WATCH", "1")
+        .env("SEMGRAPH_MCP_REGISTRY_DIR", &registry_dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -597,9 +597,9 @@ fn bare_serve_reports_ambiguous_children_and_explicit_project_path_wins() {
     let mut process = Command::new(bin())
         .args(["serve", "--mcp"])
         .current_dir(workspace.path())
-        .env("CODEGRAPH_NO_DAEMON", "1")
-        .env("CODEGRAPH_NO_WATCH", "1")
-        .env("CODEGRAPH_MCP_REGISTRY_DIR", &registry_dir)
+        .env("SEMGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_WATCH", "1")
+        .env("SEMGRAPH_MCP_REGISTRY_DIR", &registry_dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -690,9 +690,9 @@ fn bare_serve_does_not_scan_children_without_a_workspace_gate() {
     let mut process = Command::new(bin())
         .args(["serve", "--mcp"])
         .current_dir(directory.path())
-        .env("CODEGRAPH_NO_DAEMON", "1")
-        .env("CODEGRAPH_NO_WATCH", "1")
-        .env("CODEGRAPH_MCP_REGISTRY_DIR", &registry_dir)
+        .env("SEMGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_WATCH", "1")
+        .env("SEMGRAPH_MCP_REGISTRY_DIR", &registry_dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

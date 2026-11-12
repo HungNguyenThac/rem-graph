@@ -3,12 +3,12 @@
 //! A cold-start `serve --mcp` answers its handshake direct and spawns the shared
 //! daemon fire-and-forget. That session holds no writer and runs no watcher: the
 //! daemon is what keeps its index live, and a daemon with no client idle-exits
-//! after `CODEGRAPH_DAEMON_IDLE_TIMEOUT_MS`. The keeper retains a passive lease
+//! after `SEMGRAPH_DAEMON_IDLE_TIMEOUT_MS`. The keeper retains a passive lease
 //! once the daemon's socket is up, so the daemon lives as long as the session.
 //! When the lease stops being live (the daemon crashed, was replaced, or the
 //! index was re-created) it starts or re-attaches a daemon with backoff:
-//! `CODEGRAPH_DAEMON_RETRY_MS` (default 5000, `0` disables retrying), doubling
-//! up to `CODEGRAPH_DAEMON_RETRY_MAX_MS` (default 300000).
+//! `SEMGRAPH_DAEMON_RETRY_MS` (default 5000, `0` disables retrying), doubling
+//! up to `SEMGRAPH_DAEMON_RETRY_MAX_MS` (default 300000).
 
 use std::path::PathBuf;
 use std::sync::mpsc;
@@ -26,10 +26,10 @@ use crate::project_service::{
 /// Env var name: milliseconds a stdio session waits before starting or
 /// re-attaching the shared daemon after its lease was lost (default 5000).
 /// `0` turns retrying off. Mirrors upstream.
-pub const CODEGRAPH_DAEMON_RETRY_MS: &str = "CODEGRAPH_DAEMON_RETRY_MS";
+pub const SEMGRAPH_DAEMON_RETRY_MS: &str = "SEMGRAPH_DAEMON_RETRY_MS";
 
 /// Env var name: the cap the retry delay doubles up to (default 300000).
-pub const CODEGRAPH_DAEMON_RETRY_MAX_MS: &str = "CODEGRAPH_DAEMON_RETRY_MAX_MS";
+pub const SEMGRAPH_DAEMON_RETRY_MAX_MS: &str = "SEMGRAPH_DAEMON_RETRY_MAX_MS";
 
 const DEFAULT_DAEMON_RETRY_MS: u64 = 5_000;
 const DEFAULT_DAEMON_RETRY_MAX_MS: u64 = 300_000;
@@ -46,15 +46,15 @@ pub struct DaemonRetryPolicy {
 }
 
 impl DaemonRetryPolicy {
-    /// Read [`CODEGRAPH_DAEMON_RETRY_MS`] and [`CODEGRAPH_DAEMON_RETRY_MAX_MS`].
+    /// Read [`SEMGRAPH_DAEMON_RETRY_MS`] and [`SEMGRAPH_DAEMON_RETRY_MAX_MS`].
     #[must_use]
     pub fn from_env() -> Self {
         let base = parse_delay_ms(
-            std::env::var(CODEGRAPH_DAEMON_RETRY_MS).ok().as_deref(),
+            std::env::var(SEMGRAPH_DAEMON_RETRY_MS).ok().as_deref(),
             DEFAULT_DAEMON_RETRY_MS,
         );
         let max = parse_delay_ms(
-            std::env::var(CODEGRAPH_DAEMON_RETRY_MAX_MS).ok().as_deref(),
+            std::env::var(SEMGRAPH_DAEMON_RETRY_MAX_MS).ok().as_deref(),
             DEFAULT_DAEMON_RETRY_MAX_MS,
         );
         Self::from_millis(base, max)

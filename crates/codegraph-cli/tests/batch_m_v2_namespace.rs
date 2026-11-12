@@ -1,5 +1,5 @@
 //! Isolation mirrors `cli_commands.rs`: a private temp project plus an isolated
-//! `CODEGRAPH_HTTP_REGISTRY_DIR`, and `CODEGRAPH_NO_DAEMON=1` so no daemon
+//! `SEMGRAPH_HTTP_REGISTRY_DIR`, and `SEMGRAPH_NO_DAEMON=1` so no daemon
 //! rendezvous state leaks. The default `init` target is `none`, so no agent
 //! config is written.
 
@@ -83,8 +83,8 @@ fn run_in(registry_dir: &Path, args: &[&str]) -> Run {
 fn run_in_env(registry_dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> Run {
     let mut cmd = Command::new(bin());
     cmd.args(args)
-        .env("CODEGRAPH_HTTP_REGISTRY_DIR", registry_dir)
-        .env("CODEGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_HTTP_REGISTRY_DIR", registry_dir)
+        .env("SEMGRAPH_NO_DAEMON", "1")
         .env("RUST_LOG", "info");
     for (k, v) in envs {
         cmd.env(k, v);
@@ -392,7 +392,7 @@ fn configured_relative_root_uses_project_local_join_via_cli() {
     copy_tree(&mini_fixture(), &project);
     let p = project.to_str().unwrap();
 
-    let run = run_in_env(dir.path(), &["init", p], &[("CODEGRAPH_DIR", "cache")]);
+    let run = run_in_env(dir.path(), &["init", p], &[("SEMGRAPH_DIR", "cache")]);
     assert!(run.ok, "init must succeed: {} {}", run.stdout, run.stderr);
 
     assert!(
@@ -404,7 +404,7 @@ fn configured_relative_root_uses_project_local_join_via_cli() {
     let status = run_in_env(
         dir.path(),
         &["status", "--json", p],
-        &[("CODEGRAPH_DIR", "cache")],
+        &[("SEMGRAPH_DIR", "cache")],
     );
     assert!(status.ok, "status must succeed: {}", status.stderr);
     let status_json: Value = serde_json::from_str(status.stdout.trim()).expect("valid status JSON");
@@ -440,11 +440,11 @@ fn absolute_configured_root_fails_closed_without_mutation_via_cli() {
     let run = run_in_env(
         dir.path(),
         &["init", project.to_str().unwrap()],
-        &[("CODEGRAPH_DIR", shared_str)],
+        &[("SEMGRAPH_DIR", shared_str)],
     );
     assert!(
         !run.ok,
-        "absolute CODEGRAPH_DIR must fail closed: {} {}",
+        "absolute SEMGRAPH_DIR must fail closed: {} {}",
         run.stdout, run.stderr
     );
     assert!(
@@ -469,10 +469,10 @@ fn configured_dot_alias_fails_closed_without_mutation_via_cli() {
     copy_tree(&mini_fixture(), &project);
     let p = project.to_str().unwrap();
 
-    let run = run_in_env(dir.path(), &["init", p], &[("CODEGRAPH_DIR", ".")]);
+    let run = run_in_env(dir.path(), &["init", p], &[("SEMGRAPH_DIR", ".")]);
     assert!(
         !run.ok,
-        "init with CODEGRAPH_DIR=. must fail closed: stdout={} stderr={}",
+        "init with SEMGRAPH_DIR=. must fail closed: stdout={} stderr={}",
         run.stdout, run.stderr
     );
     assert!(
@@ -661,7 +661,7 @@ fn assert_tree_bytes_unchanged(before: &[TreeEntry], after: &[TreeEntry], contex
     );
 }
 
-/// `status` under an invalid/aliasing `CODEGRAPH_DIR` must FAIL CLOSED through
+/// `status` under an invalid/aliasing `SEMGRAPH_DIR` must FAIL CLOSED through
 /// the REAL CLI — surfacing the stable diagnostic instead of masking the bad
 /// configuration behind a default `.semgraph` "not initialized" report — and
 /// must leave the project tree byte-for-byte unchanged (a read command never
@@ -681,10 +681,10 @@ fn status_fails_closed_on_invalid_configured_root_without_mutation_via_cli() {
             args.push("--json");
         }
         args.push(p);
-        let run = run_in_env(dir.path(), &args, &[("CODEGRAPH_DIR", ".")]);
+        let run = run_in_env(dir.path(), &args, &[("SEMGRAPH_DIR", ".")]);
         assert!(
             !run.ok,
-            "status (json={json}) with CODEGRAPH_DIR=. must fail closed, not report a \
+            "status (json={json}) with SEMGRAPH_DIR=. must fail closed, not report a \
              default layout: stdout={} stderr={}",
             run.stdout, run.stderr
         );
@@ -884,11 +884,11 @@ fn escaping_relative_root_fails_closed_without_mutation_via_cli() {
     let run = run_in_env(
         base,
         &["init", project.to_str().unwrap()],
-        &[("CODEGRAPH_DIR", "../shared/cg")],
+        &[("SEMGRAPH_DIR", "../shared/cg")],
     );
     assert!(
         !run.ok,
-        "escaping CODEGRAPH_DIR must fail closed: {} {}",
+        "escaping SEMGRAPH_DIR must fail closed: {} {}",
         run.stdout, run.stderr
     );
     assert!(

@@ -485,7 +485,7 @@ fn prompt_hook_kill_switch_silences() {
             "--query",
             "how does Counter work",
         ])
-        .env("CODEGRAPH_NO_PROMPT_HOOK", "1")
+        .env("SEMGRAPH_NO_PROMPT_HOOK", "1")
         .output()
         .expect("run codegraph binary");
     let out = String::from_utf8_lossy(&output.stdout);

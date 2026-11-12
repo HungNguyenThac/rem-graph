@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Serializes every test that is sensitive to the PROCESS-GLOBAL
-/// `CODEGRAPH_MCP_TOOLS` env var (read in `schemas.rs`). cargo runs tests
+/// `SEMGRAPH_MCP_TOOLS` env var (read in `schemas.rs`). cargo runs tests
 /// multi-threaded in ONE process, so the allowlist test's `set_var` would
 /// otherwise race the default-surface readers (which assert the 4-tool
 /// surface) and intermittently observe the 2-tool allowlist instead. Every
@@ -224,7 +224,7 @@ fn tools_list_matches_upstream_names_and_schemas() {
 
     // the upstream v1.0.1 trims the default surface to 4 tools (f9fcc2cd:
     // DEFAULT_MCP_TOOLS = explore/node/search/callers). The other 4 stay
-    // callable but unlisted; CODEGRAPH_MCP_TOOLS re-enables them.
+    // callable but unlisted; SEMGRAPH_MCP_TOOLS re-enables them.
     assert_eq!(actual_tools.len(), 4, "default surface is 4 tools");
     assert_eq!(golden_tools.len(), 4, "golden has 4 tools");
 
@@ -542,7 +542,7 @@ fn zed_bare_serve_adopts_roots_and_resolves_tool_call() {
 
 #[test]
 fn tools_list_honors_codegraph_mcp_tools_allowlist() {
-    // CODEGRAPH_MCP_TOOLS replaces the default surface with exactly the named
+    // SEMGRAPH_MCP_TOOLS replaces the default surface with exactly the named
     // tools — any of the 8 (tools.ts:711-740). Serialized via the shared
     // ENV_LOCK to avoid env-var races with the default-surface readers in the
     // same process.
@@ -552,12 +552,12 @@ fn tools_list_honors_codegraph_mcp_tools_allowlist() {
     // SAFETY: single-threaded test section guarded by ENV_LOCK; remove_var runs
     // before any assertion that could panic, so a failed assert never leaks the
     // var to other tests.
-    unsafe { std::env::set_var("CODEGRAPH_MCP_TOOLS", "impact,files") };
+    unsafe { std::env::set_var("SEMGRAPH_MCP_TOOLS", "impact,files") };
     let resp = roundtrip(
         project.path(),
         json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}),
     );
-    unsafe { std::env::remove_var("CODEGRAPH_MCP_TOOLS") };
+    unsafe { std::env::remove_var("SEMGRAPH_MCP_TOOLS") };
 
     let names: Vec<&str> = resp["result"]["tools"]
         .as_array()

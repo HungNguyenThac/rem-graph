@@ -61,18 +61,18 @@ fn hooks_guard() -> std::sync::MutexGuard<'static, ()> {
 }
 
 fn codegraph_dir() -> Option<String> {
-    std::env::var("CODEGRAPH_DIR").ok()
+    std::env::var("SEMGRAPH_DIR").ok()
 }
 
-/// Sets `CODEGRAPH_DIR` for one test (every test here holds [`hooks_guard`],
+/// Sets `SEMGRAPH_DIR` for one test (every test here holds [`hooks_guard`],
 /// so none runs alongside) and restores it on drop.
 struct IndexDirGuard(Option<std::ffi::OsString>);
 
 impl IndexDirGuard {
     fn set(name: &str) -> Self {
-        let previous = std::env::var_os("CODEGRAPH_DIR");
+        let previous = std::env::var_os("SEMGRAPH_DIR");
         // SAFETY: tests in this binary are serialized by `hooks_guard`.
-        unsafe { std::env::set_var("CODEGRAPH_DIR", name) };
+        unsafe { std::env::set_var("SEMGRAPH_DIR", name) };
         Self(previous)
     }
 }
@@ -82,8 +82,8 @@ impl Drop for IndexDirGuard {
         // SAFETY: as in `set`.
         unsafe {
             match self.0.take() {
-                Some(value) => std::env::set_var("CODEGRAPH_DIR", value),
-                None => std::env::remove_var("CODEGRAPH_DIR"),
+                Some(value) => std::env::set_var("SEMGRAPH_DIR", value),
+                None => std::env::remove_var("SEMGRAPH_DIR"),
             }
         }
     }
@@ -829,7 +829,7 @@ fn a_full_sync_forgets_the_record_before_it_scans() {
     assert!(repo.record().is_some(), "and written again at its end");
 }
 
-/// `CODEGRAPH_DIR` names a single project-local index root. The watcher's
+/// `SEMGRAPH_DIR` names a single project-local index root. The watcher's
 /// policy only knows `.semgraph*`, but the scan prunes the exact root, so
 /// the index's own files never become candidates.
 #[test]

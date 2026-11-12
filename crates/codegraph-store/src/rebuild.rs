@@ -556,7 +556,7 @@ impl ActiveFullRebuild {
         )?;
         store.validate_state_write_authority()?;
         pragma(store.connection().pragma_update(None, "mmap_size", 0_i64))?;
-        if !matches!(std::env::var(crate::CODEGRAPH_NO_WAL_DEFER), Ok(value) if value == "1") {
+        if !matches!(std::env::var(crate::SEMGRAPH_NO_WAL_DEFER), Ok(value) if value == "1") {
             store.validate_state_write_authority()?;
             pragma(
                 store

@@ -527,7 +527,7 @@ impl IndexLease {
 /// into normal/release builds.
 #[cfg(feature = "test-hooks")]
 fn lease_test_barrier(mode: LeaseMode) {
-    const MODE_ENV: &str = "CODEGRAPH_TEST_LEASE_BARRIER_MODE";
+    const MODE_ENV: &str = "SEMGRAPH_TEST_LEASE_BARRIER_MODE";
 
     let expected = match std::env::var(MODE_ENV) {
         Ok(value) => value,
@@ -545,7 +545,7 @@ fn lease_test_barrier(mode: LeaseMode) {
 
 #[cfg(feature = "test-hooks")]
 fn lease_test_checkpoint(checkpoint: AcquireCheckpoint) {
-    const CHECKPOINT_ENV: &str = "CODEGRAPH_TEST_LEASE_BARRIER_CHECKPOINT";
+    const CHECKPOINT_ENV: &str = "SEMGRAPH_TEST_LEASE_BARRIER_CHECKPOINT";
 
     if checkpoint != AcquireCheckpoint::HandleOpened
         || !matches!(std::env::var(CHECKPOINT_ENV), Ok(value) if value == "handle-opened")
@@ -557,7 +557,7 @@ fn lease_test_checkpoint(checkpoint: AcquireCheckpoint) {
 
 #[cfg(feature = "test-hooks")]
 fn lease_test_wait(marker: u8, selector_env: &str) {
-    const ADDR_ENV: &str = "CODEGRAPH_TEST_LEASE_BARRIER_ADDR";
+    const ADDR_ENV: &str = "SEMGRAPH_TEST_LEASE_BARRIER_ADDR";
     const WAIT: Duration = Duration::from_secs(10);
 
     let address = std::env::var(ADDR_ENV)

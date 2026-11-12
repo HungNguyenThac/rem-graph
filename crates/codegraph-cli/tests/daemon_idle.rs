@@ -3,7 +3,7 @@
 //! The daemon lives in a SEPARATE detached process, so we assert lifecycle via
 //! pid liveness (`is_process_alive`) at timed checkpoints, not via stdout (it is
 //! detached + logs to its v2 `daemon.log`). With a multi-second
-//! `CODEGRAPH_DAEMON_IDLE_TIMEOUT_MS` the daemon should LINGER while a client is
+//! `SEMGRAPH_DAEMON_IDLE_TIMEOUT_MS` the daemon should LINGER while a client is
 //! connected and shortly after the LAST client disconnects, then EXIT once the
 //! idle window elapses with zero clients. De-flake by polling pid liveness
 //! against a clear deadline AND by keeping the "still alive" observation a tiny
@@ -96,7 +96,7 @@ fn indexed_project(label: &str) -> (TestDir, PathBuf) {
 }
 
 /// `std::env` is process-global and BOTH tests in this binary run in parallel,
-/// each setting `CODEGRAPH_DAEMON_IDLE_TIMEOUT_MS` to its own window and then
+/// each setting `SEMGRAPH_DAEMON_IDLE_TIMEOUT_MS` to its own window and then
 /// REMOVING it. `Command` snapshots env inside `spawn_detached_daemon`, so a
 /// sibling's `remove_var` landing between this test's `set_var` and that
 /// snapshot hands the daemon NO idle var — it falls back to the 300 000 ms
@@ -117,10 +117,10 @@ fn spawn_idle_daemon(project: &Path, idle_ms: &str) {
     let _env = env_guard();
     // SAFETY: the env_guard held for this whole body serializes every
     // set/remove in this binary against the spawn that snapshots them.
-    unsafe { std::env::set_var("CODEGRAPH_DAEMON_IDLE_TIMEOUT_MS", idle_ms) };
-    unsafe { std::env::set_var("CODEGRAPH_WATCH_DEBOUNCE_MS", "100") };
+    unsafe { std::env::set_var("SEMGRAPH_DAEMON_IDLE_TIMEOUT_MS", idle_ms) };
+    unsafe { std::env::set_var("SEMGRAPH_WATCH_DEBOUNCE_MS", "100") };
     spawn_detached_daemon(&bin(), project, false).expect("spawn_detached_daemon");
-    unsafe { std::env::remove_var("CODEGRAPH_DAEMON_IDLE_TIMEOUT_MS") };
+    unsafe { std::env::remove_var("SEMGRAPH_DAEMON_IDLE_TIMEOUT_MS") };
 }
 
 /// Connect a client, read+discard the hello line, and return the live stream so

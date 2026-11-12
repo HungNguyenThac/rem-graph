@@ -28,7 +28,7 @@ pub use index_state_publisher::{
     ParentSyncStatus, PublishedState, StatePublishError, publish_index_state,
 };
 pub use queries::{
-    CODEGRAPH_NO_WAL_DEFER, CODEGRAPH_WAL_VALVE_MB, DEFAULT_WAL_VALVE_MB, import_path_keys,
+    DEFAULT_WAL_VALVE_MB, SEMGRAPH_NO_WAL_DEFER, SEMGRAPH_WAL_VALVE_MB, import_path_keys,
     reference_name_tail, wal_valve_threshold_bytes,
 };
 pub use rebuild::{

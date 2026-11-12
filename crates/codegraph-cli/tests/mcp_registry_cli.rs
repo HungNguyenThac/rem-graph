@@ -1,7 +1,7 @@
 //! `codegraph mcp list` — the READ side of the PID-keyed stdio MCP registry.
 //!
 //! Drives the real `codegraph` binary against an ISOLATED registry dir
-//! (`CODEGRAPH_MCP_REGISTRY_DIR`) so it never touches a developer's real state.
+//! (`SEMGRAPH_MCP_REGISTRY_DIR`) so it never touches a developer's real state.
 //! Four cases cover the command itself: two live `serve --mcp` processes are
 //! BOTH listed; an empty registry prints a friendly empty state and exits 0; an
 //! UNREADABLE registry prints a visibly different diagnostic and still exits 0;
@@ -104,8 +104,8 @@ fn indexed_project(dir: &TestDir, name: &str) -> PathBuf {
 fn run_cli(registry_dir: &Path, args: &[&str]) -> std::process::Output {
     Command::new(bin())
         .args(args)
-        .env("CODEGRAPH_MCP_REGISTRY_DIR", registry_dir)
-        .env("CODEGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_MCP_REGISTRY_DIR", registry_dir)
+        .env("SEMGRAPH_NO_DAEMON", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -169,9 +169,9 @@ impl LiveServer {
     fn spawn(project: &Path, registry_dir: &Path) -> Self {
         let child = Command::new(bin())
             .args(["serve", "--mcp", "--path", project.to_str().unwrap()])
-            .env("CODEGRAPH_NO_DAEMON", "1")
-            .env("CODEGRAPH_NO_WATCH", "1")
-            .env("CODEGRAPH_MCP_REGISTRY_DIR", registry_dir)
+            .env("SEMGRAPH_NO_DAEMON", "1")
+            .env("SEMGRAPH_NO_WATCH", "1")
+            .env("SEMGRAPH_MCP_REGISTRY_DIR", registry_dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -433,9 +433,9 @@ fn home_guard_serve_registers_itself() {
     let mut child = Command::new(bin())
         .args(["serve", "--mcp", "--path", home.path().to_str().unwrap()])
         .env("HOME", home.path())
-        .env("CODEGRAPH_NO_DAEMON", "1")
-        .env("CODEGRAPH_NO_WATCH", "1")
-        .env("CODEGRAPH_MCP_REGISTRY_DIR", &registry_dir)
+        .env("SEMGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_WATCH", "1")
+        .env("SEMGRAPH_MCP_REGISTRY_DIR", &registry_dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

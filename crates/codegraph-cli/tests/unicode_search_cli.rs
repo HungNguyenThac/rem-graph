@@ -55,7 +55,7 @@ fn run_in(cwd: &Path, args: &[&str]) -> Run {
     let output = Command::new(bin())
         .args(args)
         .current_dir(cwd)
-        .env("CODEGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_DAEMON", "1")
         .output()
         .expect("run codegraph binary");
     Run {
@@ -192,8 +192,8 @@ fn mcp_search_ranks_the_non_ascii_definer_over_its_decoy() {
 
     let mut child = Command::new(bin())
         .args(["serve", "--mcp", "--path", project.to_str().unwrap()])
-        .env("CODEGRAPH_NO_DAEMON", "1")
-        .env("CODEGRAPH_NO_WATCH", "1")
+        .env("SEMGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_WATCH", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

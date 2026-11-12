@@ -14,8 +14,8 @@ use codegraph_store::Store;
 /// with `ERROR_ALREADY_EXISTS`. The serial cannot collide by construction.
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
-const CHILD_CASE: &str = "CODEGRAPH_TEST_BULK_PRAGMA_CASE";
-const WAL_VALVE_ENV: &str = "CODEGRAPH_WAL_VALVE_MB";
+const CHILD_CASE: &str = "SEMGRAPH_TEST_BULK_PRAGMA_CASE";
+const WAL_VALVE_ENV: &str = "SEMGRAPH_WAL_VALVE_MB";
 
 #[test]
 fn set_bulk_index_pragmas_drops_synchronous_to_off() {
@@ -236,7 +236,7 @@ fn assert_journal_size_limit_reset_clip() {
 fn set_bulk_index_pragmas_disables_wal_autocheckpoint_by_default() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     // SAFETY: guarded by ENV_LOCK so the opt-out test's env set/remove can't race.
-    unsafe { std::env::remove_var("CODEGRAPH_NO_WAL_DEFER") };
+    unsafe { std::env::remove_var("SEMGRAPH_NO_WAL_DEFER") };
     let dir = TestDir::new();
     let db_path = dir.path().join("codegraph.db");
 
@@ -251,7 +251,7 @@ fn set_bulk_index_pragmas_disables_wal_autocheckpoint_by_default() {
     );
 }
 
-// #1231 opt-out: CODEGRAPH_NO_WAL_DEFER=1 keeps SQLite's default autocheckpoint.
+// #1231 opt-out: SEMGRAPH_NO_WAL_DEFER=1 keeps SQLite's default autocheckpoint.
 // The env-mutation window is serialized on a process-global lock so parallel
 // tests cannot observe a half-set env.
 #[test]
@@ -260,12 +260,12 @@ fn no_wal_defer_env_keeps_default_autocheckpoint() {
     let dir = TestDir::new();
     let db_path = dir.path().join("codegraph.db");
     // SAFETY: guarded by ENV_LOCK.
-    unsafe { std::env::set_var("CODEGRAPH_NO_WAL_DEFER", "1") };
+    unsafe { std::env::set_var("SEMGRAPH_NO_WAL_DEFER", "1") };
     let store = Store::open(&db_path).unwrap();
     store.set_bulk_index_pragmas().unwrap();
     let checkpoint = read_wal_autocheckpoint(&store);
     // SAFETY: guarded by ENV_LOCK.
-    unsafe { std::env::remove_var("CODEGRAPH_NO_WAL_DEFER") };
+    unsafe { std::env::remove_var("SEMGRAPH_NO_WAL_DEFER") };
     assert_eq!(
         checkpoint, 1000,
         "opt-out must leave the default autocheckpoint interval"
@@ -279,7 +279,7 @@ fn no_wal_defer_env_keeps_default_autocheckpoint() {
 fn checkpoint_wal_if_over_folds_only_past_threshold() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     // SAFETY: guarded by ENV_LOCK so the opt-out test's env set/remove can't race.
-    unsafe { std::env::remove_var("CODEGRAPH_NO_WAL_DEFER") };
+    unsafe { std::env::remove_var("SEMGRAPH_NO_WAL_DEFER") };
     let dir = TestDir::new();
     let db_path = dir.path().join("codegraph.db");
     let store = Store::open(&db_path).unwrap();

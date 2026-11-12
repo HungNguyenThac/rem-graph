@@ -9,7 +9,7 @@
 //! (`spawn_shared_daemon_best_effort`) and then serve THIS session DIRECT
 //! immediately — so the handshake is answered fast, without blocking on daemon
 //! socket readiness. This test exercises the real cold path (NO
-//! `CODEGRAPH_NO_DAEMON`, so `serve_spawn_or_proxy` is not forced to direct
+//! `SEMGRAPH_NO_DAEMON`, so `serve_spawn_or_proxy` is not forced to direct
 //! mode) and asserts:
 //!
 //!   (a) the `initialize` response arrives within a STRICT bound (< 2s),
@@ -114,7 +114,7 @@ fn cli(args: &[&str]) -> (String, String, bool) {
 /// reaped on drop so no orphan serve process leaks. The `BufReader` is created
 /// ONCE and held for the process lifetime (re-creating it per read would drop
 /// buffered bytes). Modeled on `catch_up.rs`'s `ServeProcess`, but WITHOUT
-/// `CODEGRAPH_NO_DAEMON` so it exercises the real cold `SpawnOrProxy` path.
+/// `SEMGRAPH_NO_DAEMON` so it exercises the real cold `SpawnOrProxy` path.
 struct ServeProcess {
     child: Child,
     stdin: ChildStdin,
@@ -128,7 +128,7 @@ impl ServeProcess {
             .arg("--mcp")
             .arg("--path")
             .arg(project)
-            // COLD start: NO CODEGRAPH_NO_DAEMON — we want serve_spawn_or_proxy
+            // COLD start: NO SEMGRAPH_NO_DAEMON — we want serve_spawn_or_proxy
             // to take the real cold path (fire-and-forget daemon + serve direct),
             // NOT forced-direct mode. `--no-watch` keeps the fire-and-forget
             // daemon watcher-free so teardown is clean; it does not change the

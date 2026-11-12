@@ -44,8 +44,8 @@ use codegraph_store::{
 
 /// Store test-hook barrier envs (compiled into `CARGO_BIN_EXE_codegraph` only
 /// for this package's test builds, never the shipped binary).
-const BARRIER_ADDR: &str = "CODEGRAPH_TEST_LEASE_BARRIER_ADDR";
-const BARRIER_MODE: &str = "CODEGRAPH_TEST_LEASE_BARRIER_MODE";
+const BARRIER_ADDR: &str = "SEMGRAPH_TEST_LEASE_BARRIER_ADDR";
+const BARRIER_MODE: &str = "SEMGRAPH_TEST_LEASE_BARRIER_MODE";
 
 const WAIT: Duration = Duration::from_secs(20);
 const LEASE_WAIT: Duration = Duration::from_secs(30);
@@ -259,13 +259,13 @@ impl Drop for ChildGuard {
 }
 
 /// Spawn the daemon process the way production does when it IS the daemon:
-/// `CODEGRAPH_DAEMON_INTERNAL=1 codegraph serve --mcp --path <project>`.
+/// `SEMGRAPH_DAEMON_INTERNAL=1 codegraph serve --mcp --path <project>`.
 fn daemon_command(project: &Path) -> Command {
     let mut command = Command::new(bin());
     command
         .args(["serve", "--mcp", "--path"])
         .arg(project)
-        .env(codegraph_daemon::CODEGRAPH_DAEMON_INTERNAL, "1")
+        .env(codegraph_daemon::SEMGRAPH_DAEMON_INTERNAL, "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

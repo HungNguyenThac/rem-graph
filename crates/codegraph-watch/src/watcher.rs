@@ -911,7 +911,7 @@ pub struct WatchOptions {
     pub lock_recovery_interval: Duration,
     /// How often an idle watcher checks the index for changes its events never
     /// reported (the drift sentinel). `None` turns it off. Defaults to
-    /// [`CODEGRAPH_WATCH_SENTINEL_MS`] on Windows, whose backend can lose events
+    /// [`SEMGRAPH_WATCH_SENTINEL_MS`] on Windows, whose backend can lose events
     /// without saying so, and `None` elsewhere.
     pub drift_sentinel: Option<Duration>,
     /// Override for the sentinel's check. Defaults to the delta `codegraph
@@ -933,7 +933,7 @@ const SCOPED_SYNC_MAX_PENDING: usize = 500;
 /// Env var name: milliseconds between drift-sentinel checks of an idle watcher
 /// on Windows (default 60000); `0` turns the sentinel off. Other platforms run
 /// no sentinel, because their backends report lost events.
-pub const CODEGRAPH_WATCH_SENTINEL_MS: &str = "CODEGRAPH_WATCH_SENTINEL_MS";
+pub const SEMGRAPH_WATCH_SENTINEL_MS: &str = "SEMGRAPH_WATCH_SENTINEL_MS";
 const DEFAULT_SENTINEL_MS: u64 = 60_000;
 const MIN_SENTINEL_MS: u64 = 1_000;
 const MAX_SENTINEL_MS: u64 = 3_600_000;
@@ -944,7 +944,7 @@ const DRIFT_READ_BUDGET: Duration = Duration::from_millis(250);
 
 fn drift_sentinel_from_env() -> Option<Duration> {
     if cfg!(windows) {
-        parse_sentinel_ms(std::env::var(CODEGRAPH_WATCH_SENTINEL_MS).ok().as_deref())
+        parse_sentinel_ms(std::env::var(SEMGRAPH_WATCH_SENTINEL_MS).ok().as_deref())
     } else {
         None
     }
@@ -996,7 +996,7 @@ impl WatchOptions {
     ///
     /// Indexing scope and the debounce window come from that project, and
     /// `watch.enabled = false` disables watching for it. An explicit
-    /// `CODEGRAPH_WATCH_DEBOUNCE_MS` still wins over config.
+    /// `SEMGRAPH_WATCH_DEBOUNCE_MS` still wins over config.
     /// Share `cancel` with this watcher's default sync closures so a shutdown
     /// can cancel queued and running lease loops.
     #[must_use]
@@ -1088,7 +1088,9 @@ pub fn start_serve_watcher(
 pub fn watch_options_for_project(project_root: impl AsRef<Path>) -> Result<WatchOptions> {
     let paths = IndexPaths::resolve(
         project_root.as_ref(),
-        std::env::var("CODEGRAPH_DIR").ok().as_deref(),
+        std::env::var(codegraph_core::brand::ENV_DIR)
+            .ok()
+            .as_deref(),
     )?;
     let config = Config::load_for_paths(None, &paths)?;
     let extensions = ExtensionOverrides::load_for_paths(&paths);
@@ -1103,7 +1105,9 @@ impl ProjectWatcher {
         }
         let index_paths = Arc::new(IndexPaths::resolve(
             &requested_root,
-            std::env::var("CODEGRAPH_DIR").ok().as_deref(),
+            std::env::var(codegraph_core::brand::ENV_DIR)
+                .ok()
+                .as_deref(),
         )?);
         // Keep every watcher path in the same physical namespace as IndexPaths.
         // This matters on Windows, where canonical paths carry a `\\?\` prefix:
@@ -2318,11 +2322,11 @@ fn debounce_from_env() -> Duration {
     debounce_from_env_or(2_000)
 }
 
-/// The debounce window: `CODEGRAPH_WATCH_DEBOUNCE_MS` when set (the documented
+/// The debounce window: `SEMGRAPH_WATCH_DEBOUNCE_MS` when set (the documented
 /// env escape hatch), else `fallback_ms` (a project's `watch.debounce_ms`, or the
 /// upstream 2000ms default). Always clamped to [100ms, 60s].
 fn debounce_from_env_or(fallback_ms: u64) -> Duration {
-    let millis = std::env::var("CODEGRAPH_WATCH_DEBOUNCE_MS")
+    let millis = std::env::var("SEMGRAPH_WATCH_DEBOUNCE_MS")
         .ok()
         .and_then(|raw| raw.parse::<u64>().ok())
         .unwrap_or(fallback_ms)

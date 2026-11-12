@@ -3,7 +3,7 @@
 //! `src/ui-server/api/trails.ts` + `trail-store.ts`.
 //!
 //! Trails live in `<index root>/ui/trails/<slug>.json` — inside the index
-//! directory `IndexPaths` resolved, so a `CODEGRAPH_DIR` override moves them
+//! directory `IndexPaths` resolved, so a `SEMGRAPH_DIR` override moves them
 //! with the index — and every path goes through the same containment check a
 //! source read does. A write is a temp file beside the target, then a rename.
 //!

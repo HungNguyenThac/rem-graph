@@ -135,13 +135,13 @@ fn run_in_with_config(registry_dir: &Path, args: &[&str], codegraph_dir: Option<
     command
         .current_dir(registry_dir)
         .args(args)
-        .env("CODEGRAPH_HTTP_REGISTRY_DIR", registry_dir)
-        .env("CODEGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_HTTP_REGISTRY_DIR", registry_dir)
+        .env("SEMGRAPH_NO_DAEMON", "1")
         .env("RUST_LOG", "info");
     if let Some(configured) = codegraph_dir {
-        command.env("CODEGRAPH_DIR", configured);
+        command.env("SEMGRAPH_DIR", configured);
     } else {
-        command.env_remove("CODEGRAPH_DIR");
+        command.env_remove("SEMGRAPH_DIR");
     }
     let output = command.output().expect("run codegraph binary");
     Run {
@@ -283,11 +283,8 @@ impl LeaseCheckpointBarrier {
 
     fn configure(&self, command: &mut Command) {
         command
-            .env(
-                "CODEGRAPH_TEST_LEASE_BARRIER_ADDR",
-                self.address.to_string(),
-            )
-            .env("CODEGRAPH_TEST_LEASE_BARRIER_CHECKPOINT", "handle-opened");
+            .env("SEMGRAPH_TEST_LEASE_BARRIER_ADDR", self.address.to_string())
+            .env("SEMGRAPH_TEST_LEASE_BARRIER_CHECKPOINT", "handle-opened");
     }
 
     fn wait_for_handle_opened(&self) -> TcpStream {
@@ -1238,8 +1235,8 @@ fn lockless_root_recovery_race_refuses_state_published_before_kernel_lock() {
     command
         .current_dir(dir.path())
         .args(["init", project.to_str().expect("UTF-8 project path")])
-        .env("CODEGRAPH_HTTP_REGISTRY_DIR", dir.path())
-        .env("CODEGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_HTTP_REGISTRY_DIR", dir.path())
+        .env("SEMGRAPH_NO_DAEMON", "1")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     barrier.configure(&mut command);

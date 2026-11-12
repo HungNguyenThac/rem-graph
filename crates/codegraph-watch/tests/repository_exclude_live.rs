@@ -48,7 +48,7 @@ impl Drop for TestRoot {
 
 /// The indexed paths, or `None` while a sync holds the index.
 fn indexed(root: &Path) -> Option<Vec<String>> {
-    let paths = IndexPaths::resolve(root, std::env::var("CODEGRAPH_DIR").ok().as_deref())
+    let paths = IndexPaths::resolve(root, std::env::var("SEMGRAPH_DIR").ok().as_deref())
         .expect("resolve index paths");
     let store = Store::open_for_read(&paths, Instant::now() + Duration::from_millis(500), || {
         false

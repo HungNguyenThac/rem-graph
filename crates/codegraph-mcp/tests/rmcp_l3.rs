@@ -324,7 +324,7 @@ fn workspace_root_exists() {
 }
 
 /// Serializes the two tests that mutate the process-global
-/// `CODEGRAPH_MCP_TOOL_TIMEOUT_SECS`, so a value set by one never bleeds into
+/// `SEMGRAPH_MCP_TOOL_TIMEOUT_SECS`, so a value set by one never bleeds into
 /// the other under nextest's in-process parallelism.
 static TIMEOUT_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -340,7 +340,7 @@ fn slow_tool_times_out_and_runtime_survives() {
     rt().block_on(async {
         // Given: a 1s per-call timeout and a __sleep__ tool that sleeps 10s.
         unsafe {
-            std::env::set_var("CODEGRAPH_MCP_TOOL_TIMEOUT_SECS", "1");
+            std::env::set_var("SEMGRAPH_MCP_TOOL_TIMEOUT_SECS", "1");
         }
         let project = setup_mini_project();
         let handler = CodeGraphHandler::new(Some(project.path().to_path_buf()));
@@ -397,7 +397,7 @@ fn slow_tool_times_out_and_runtime_survives() {
         let _ = client.cancel().await;
         let _ = task.await;
         unsafe {
-            std::env::remove_var("CODEGRAPH_MCP_TOOL_TIMEOUT_SECS");
+            std::env::remove_var("SEMGRAPH_MCP_TOOL_TIMEOUT_SECS");
         }
     });
 }
@@ -413,7 +413,7 @@ fn fast_tool_call_unaffected_by_timeout() {
     rt().block_on(async {
         // Given: a 5s timeout — generous for a mini-project search.
         unsafe {
-            std::env::set_var("CODEGRAPH_MCP_TOOL_TIMEOUT_SECS", "5");
+            std::env::set_var("SEMGRAPH_MCP_TOOL_TIMEOUT_SECS", "5");
         }
         let project = setup_mini_project();
         let handler = CodeGraphHandler::new(Some(project.path().to_path_buf()));
@@ -438,7 +438,7 @@ fn fast_tool_call_unaffected_by_timeout() {
         let _ = client.cancel().await;
         let _ = task.await;
         unsafe {
-            std::env::remove_var("CODEGRAPH_MCP_TOOL_TIMEOUT_SECS");
+            std::env::remove_var("SEMGRAPH_MCP_TOOL_TIMEOUT_SECS");
         }
     });
 }

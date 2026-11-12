@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 /// Ceiling on same-name candidates a proximity-SCORED strategy will rank
 /// (`AMBIGUOUS_NAME_CEILING`, upstream name-matcher; override
-/// `CODEGRAPH_AMBIGUOUS_NAME_CEILING`). Above it the scored strategies DECLINE
+/// `SEMGRAPH_AMBIGUOUS_NAME_CEILING`). Above it the scored strategies DECLINE
 /// rather than degrade to O(K²). ONLY `match_fuzzy` and the multi-candidate
 /// branch of `match_by_exact_name` consult it; edge-producing strategies are
 /// never gated, so resolved golden edges are unchanged.
@@ -31,7 +31,7 @@ const AMBIGUOUS_NAME_CEILING: usize = 500;
 fn ambiguous_name_ceiling() -> usize {
     static CEILING: OnceLock<usize> = OnceLock::new();
     *CEILING.get_or_init(|| {
-        std::env::var("CODEGRAPH_AMBIGUOUS_NAME_CEILING")
+        std::env::var("SEMGRAPH_AMBIGUOUS_NAME_CEILING")
             .ok()
             .and_then(|raw| raw.trim().parse::<usize>().ok())
             .filter(|&n| n > 0)

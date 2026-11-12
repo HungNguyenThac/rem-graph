@@ -75,10 +75,10 @@ impl Project {
         command
             .args(args)
             .current_dir(&self.root)
-            .env("CODEGRAPH_NO_DAEMON", "1")
-            .env("CODEGRAPH_NO_WATCH", "1")
-            .env("CODEGRAPH_HTTP_REGISTRY_DIR", self.registry.join("http"))
-            .env("CODEGRAPH_MCP_REGISTRY_DIR", self.registry.join("mcp"));
+            .env("SEMGRAPH_NO_DAEMON", "1")
+            .env("SEMGRAPH_NO_WATCH", "1")
+            .env("SEMGRAPH_HTTP_REGISTRY_DIR", self.registry.join("http"))
+            .env("SEMGRAPH_MCP_REGISTRY_DIR", self.registry.join("mcp"));
         for name in COLOR_ENV {
             command.env_remove(name);
         }

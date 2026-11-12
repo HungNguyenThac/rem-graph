@@ -1,13 +1,13 @@
 //! T3 — DIRECT-mode live auto-sync E2E.
 //!
-//! Drives `codegraph serve --mcp` (forced DIRECT via `CODEGRAPH_NO_DAEMON=1`)
+//! Drives `codegraph serve --mcp` (forced DIRECT via `SEMGRAPH_NO_DAEMON=1`)
 //! over its stdin/stdout JSON-RPC pipes, writes a NEW source file with a
 //! uniquely-named symbol, and asserts the in-process watcher re-indexes it so a
 //! subsequent `codegraph_search` finds the new symbol. The `--no-watch` variant
 //! asserts the symbol is NOT found (auto-sync disabled).
 //!
 //! De-flaking: the watcher debounce is pinned to 100ms via
-//! `CODEGRAPH_WATCH_DEBOUNCE_MS=100`, and instead of a single fixed sleep the
+//! `SEMGRAPH_WATCH_DEBOUNCE_MS=100`, and instead of a single fixed sleep the
 //! search is POLLED (re-issued) up to ~6s with a fresh JSON-RPC id each round,
 //! so a slow CI host just takes a couple extra poll rounds rather than failing.
 
@@ -104,9 +104,9 @@ impl ServeProcess {
             .arg("--path")
             .arg(project)
             // Force DIRECT mode (no detached daemon, no proxy).
-            .env("CODEGRAPH_NO_DAEMON", "1")
+            .env("SEMGRAPH_NO_DAEMON", "1")
             // Pin a short debounce so the watcher reacts quickly + deterministically.
-            .env("CODEGRAPH_WATCH_DEBOUNCE_MS", "100")
+            .env("SEMGRAPH_WATCH_DEBOUNCE_MS", "100")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());

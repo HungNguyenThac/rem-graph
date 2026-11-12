@@ -666,7 +666,7 @@ impl McpServer {
         // reconstructing a default namespace.
         let db_path = db_path_for(project_path).ok_or_else(|| {
             anyhow::anyhow!(
-                "invalid CODEGRAPH_DIR configuration for project {}",
+                "invalid SEMGRAPH_DIR configuration for project {}",
                 project_path.display()
             )
         })?;

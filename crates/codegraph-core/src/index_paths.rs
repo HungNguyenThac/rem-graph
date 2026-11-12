@@ -2,7 +2,7 @@
 //!
 //! `IndexPaths` is the ONE path authority shared by CLI, store, daemon, watch,
 //! and MCP. Production code must NOT reconstruct `.semgraph*` paths
-//! independently. For a given project and optional `CODEGRAPH_DIR` override it
+//! independently. For a given project and optional `SEMGRAPH_DIR` override it
 //! computes:
 //!
 //! - the physical [`project_identity`](IndexPaths::project_identity) (full
@@ -11,7 +11,7 @@
 //!   Windows). Unsupported filesystems fail closed; there is NO lexical-spelling
 //!   fallback;
 //! - the [`current_root`](IndexPaths::current_root) — `<project>/.semgraph` by
-//!   default, or `<project>/<CODEGRAPH_DIR>` when the override is a safe single
+//!   default, or `<project>/<SEMGRAPH_DIR>` when the override is a safe single
 //!   directory name;
 //! - every current-root-owned artifact path (DB, permanent lock, the two fixed
 //!   state slots, the `uninitialized` tombstone, `config.toml`, `codegraph.json`,
@@ -104,8 +104,8 @@ pub struct IndexPaths {
 
 impl IndexPaths {
     /// Resolve the physical index paths for `project`, honoring an optional
-    /// `CODEGRAPH_DIR` override (one project-local directory name). Production callers pass
-    /// `std::env::var("CODEGRAPH_DIR").ok().as_deref()`.
+    /// `SEMGRAPH_DIR` override (one project-local directory name). Production callers pass
+    /// `std::env::var(codegraph_core::brand::ENV_DIR).ok().as_deref()`.
     ///
     /// `project` MUST exist (it is canonicalized to derive the physical
     /// identity). Fails closed on unsafe names, symlink aliases, and unsupported
@@ -190,7 +190,7 @@ impl IndexPaths {
     }
 
     /// The current index root (`<project>/.semgraph` by default, or the safe
-    /// project-local `CODEGRAPH_DIR` override).
+    /// project-local `SEMGRAPH_DIR` override).
     pub fn current_root(&self) -> &Path {
         &self.current_root
     }
@@ -273,7 +273,7 @@ fn lexical_normalize(path: &Path) -> PathBuf {
     out
 }
 
-/// The index-root name for `project` with no `CODEGRAPH_DIR` set. Off a WSL
+/// The index-root name for `project` with no `SEMGRAPH_DIR` set. Off a WSL
 /// Windows drive it is always [`DEFAULT_CURRENT_DIR`]. On one, Windows-native
 /// CodeGraph opens `.semgraph` in the same tree and SQLite's locking does not
 /// hold across the 9p/DrvFs bridge, so sharing one index fails with "disk I/O
@@ -318,7 +318,7 @@ fn configured_directory_name(codegraph_dir: Option<&str>) -> Result<&str, IndexP
         return Err(IndexPathsError::RootAlias {
             path: PathBuf::from(raw_value),
             reason: format!(
-                "CODEGRAPH_DIR={raw_value:?} must be one non-empty project-local directory name"
+                "SEMGRAPH_DIR={raw_value:?} must be one non-empty project-local directory name"
             ),
         });
     }
@@ -335,19 +335,19 @@ fn reject_project_alias(
     if cli_root.parent().is_none() {
         return Err(IndexPathsError::RootAlias {
             path: cli_root.to_path_buf(),
-            reason: format!("CODEGRAPH_DIR={raw_value:?} resolves to the filesystem root"),
+            reason: format!("SEMGRAPH_DIR={raw_value:?} resolves to the filesystem root"),
         });
     }
     if cli_root == project {
         return Err(IndexPathsError::RootAlias {
             path: cli_root.to_path_buf(),
-            reason: format!("CODEGRAPH_DIR={raw_value:?} resolves to the project root itself"),
+            reason: format!("SEMGRAPH_DIR={raw_value:?} resolves to the project root itself"),
         });
     }
     if project.starts_with(cli_root) {
         return Err(IndexPathsError::RootAlias {
             path: cli_root.to_path_buf(),
-            reason: format!("CODEGRAPH_DIR={raw_value:?} resolves to an ancestor of the project"),
+            reason: format!("SEMGRAPH_DIR={raw_value:?} resolves to an ancestor of the project"),
         });
     }
     Ok(())
@@ -423,7 +423,7 @@ fn physical_normalize(project: &Path, target: &Path) -> Result<PathBuf, IndexPat
         return Ok(existing.join(remainder));
     }
 
-    // Target outside the project (an absolute CODEGRAPH_DIR or its sibling):
+    // Target outside the project (an absolute SEMGRAPH_DIR or its sibling):
     // reject an alias in ANY existing component, not just the last one.
     // `<base>/link/child` where `link` is a symlink/junction reaches an ordinary
     // `child` directory through the alias, so checking only `existing` would

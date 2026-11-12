@@ -65,7 +65,7 @@ const SLEEP_TOOL: &str = "__sleep__";
 /// Environment variable naming the per-tool-call wall-clock timeout, in whole
 /// seconds. See [`parse_tool_timeout`] for the parse contract and
 /// [`tool_timeout`] for the effective value.
-pub const TOOL_TIMEOUT_ENV: &str = "CODEGRAPH_MCP_TOOL_TIMEOUT_SECS";
+pub const TOOL_TIMEOUT_ENV: &str = "SEMGRAPH_MCP_TOOL_TIMEOUT_SECS";
 
 /// Default per-tool-call timeout when [`TOOL_TIMEOUT_ENV`] is unset or invalid.
 /// 60s is generous — `explore` on a large repo can legitimately take a few
@@ -603,7 +603,7 @@ impl ServerHandler for CodeGraphHandler {
         // Handler half of the debug split (paired with the `debug_log_requests`
         // middleware): logs the resolved tool + projectPath — values already in
         // hand here, so no request-body buffering is needed. Emitted at debug
-        // level; the EnvFilter/RUST_LOG (and CODEGRAPH_DEBUG back-compat) gates
+        // level; the EnvFilter/RUST_LOG (and SEMGRAPH_DEBUG back-compat) gates
         // it. The result `isError` is logged after execution below.
         tracing::debug!(
             "{}",
@@ -732,7 +732,7 @@ pub fn serve_stdio_rmcp_with_project_services(
 /// axum middleware logging one line per HTTP request at debug level: method,
 /// path, `Host` header, response status, and elapsed time. Always attached to
 /// the streamable-HTTP router (see [`serve_http`]); the debug event is a no-op
-/// unless the EnvFilter/RUST_LOG (or CODEGRAPH_DEBUG back-compat) enables debug,
+/// unless the EnvFilter/RUST_LOG (or SEMGRAPH_DEBUG back-compat) enables debug,
 /// so it produces no output when debug is off.
 ///
 /// It deliberately does NOT read the request body: an axum `Request` body is a
@@ -789,7 +789,7 @@ pub async fn debug_log_requests(
 /// The host guard is **OPEN by default** — with no environment set, any `Host`
 /// header is accepted, so the MCP Inspector (`Host: code-server:12025`), Zed,
 /// and curl all connect out of the box. Strictness is **opt-in** via a single
-/// env var [`ALLOWED_HOSTS_ENV`] (`CODEGRAPH_HTTP_ALLOWED_HOSTS`):
+/// env var [`ALLOWED_HOSTS_ENV`] (`SEMGRAPH_HTTP_ALLOWED_HOSTS`):
 ///
 /// - unset / empty / whitespace  => allow ALL hosts (same as `*`);
 /// - a comma list containing a `*` entry => allow ALL hosts;
@@ -802,7 +802,7 @@ pub async fn debug_log_requests(
 /// sends the exact `Host: <bind>:<port>` authority is accepted while arbitrary
 /// hosts are rejected — DNS-rebinding protection when you ask for it.
 ///
-/// Back-compat: the legacy [`ALLOW_ANY_HOST_ENV`] (`CODEGRAPH_HTTP_ALLOW_ANY_HOST`)
+/// Back-compat: the legacy [`ALLOW_ANY_HOST_ENV`] (`SEMGRAPH_HTTP_ALLOW_ANY_HOST`)
 /// is still honored but now only matters as a lower-precedence signal — see
 /// [`host_guard_from_env`]. With nothing set at all the guard is OPEN.
 pub fn serve_http(
@@ -830,7 +830,7 @@ pub fn serve_http_with_project_services(
                 let db_display = db
                     .as_ref()
                     .map(|d| d.display().to_string())
-                    .unwrap_or_else(|| "(invalid CODEGRAPH_DIR)".to_string());
+                    .unwrap_or_else(|| "(invalid SEMGRAPH_DIR)".to_string());
                 tracing::info!(
                     %addr,
                     project = %project.display(),
@@ -874,7 +874,7 @@ pub fn serve_http_with_project_services(
 
         let router = axum::Router::new().nest_service("/mcp", service);
         // Two-part debug split, both emitted at debug level (EnvFilter/RUST_LOG,
-        // plus CODEGRAPH_DEBUG back-compat, gates them): THIS middleware logs the
+        // plus SEMGRAPH_DEBUG back-compat, gates them): THIS middleware logs the
         // HTTP request/response envelope (method/path/Host/status/timing);
         // `call_tool` logs the resolved tool + projectPath + isError. The layer
         // is always attached; its event is a no-op unless debug is enabled, so
@@ -892,11 +892,11 @@ pub fn serve_http_with_project_services(
 
 /// Legacy environment name for the host-guard escape hatch. Retained for
 /// back-compat and now a lower-precedence signal behind [`ALLOWED_HOSTS_ENV`].
-pub const ALLOW_ANY_HOST_ENV: &str = "CODEGRAPH_HTTP_ALLOW_ANY_HOST";
+pub const ALLOW_ANY_HOST_ENV: &str = "SEMGRAPH_HTTP_ALLOW_ANY_HOST";
 
 /// Environment name for the opt-in host allowlist. Unset/empty (or a value
 /// containing a `*`) leaves the guard OPEN; a concrete comma list turns it strict.
-pub const ALLOWED_HOSTS_ENV: &str = "CODEGRAPH_HTTP_ALLOWED_HOSTS";
+pub const ALLOWED_HOSTS_ENV: &str = "SEMGRAPH_HTTP_ALLOWED_HOSTS";
 
 /// Host-guard policy resolved from the environment.
 ///
@@ -947,7 +947,7 @@ pub fn http_allow_any_host_from_env() -> bool {
 /// [`ALLOWED_HOSTS_ENV`], when set and non-empty, wins via [`parse_allowed_hosts`].
 /// Otherwise the guard is OPEN — which subsumes the legacy [`ALLOW_ANY_HOST_ENV`]
 /// escape hatch (its only effect was `AllowAny`, now the default), so existing
-/// `CODEGRAPH_HTTP_ALLOW_ANY_HOST=1` users keep the open behavior they had.
+/// `SEMGRAPH_HTTP_ALLOW_ANY_HOST=1` users keep the open behavior they had.
 pub fn host_guard_from_env() -> HostGuard {
     let allowed = std::env::var(ALLOWED_HOSTS_ENV).ok();
     let raw = allowed.as_deref().map(str::trim).filter(|v| !v.is_empty());
@@ -1554,7 +1554,7 @@ mod handler_tests {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         rt().block_on(async {
-            // `CODEGRAPH_MCP_TOOL_TIMEOUT_SECS=0` opts out of the timeout, so
+            // `SEMGRAPH_MCP_TOOL_TIMEOUT_SECS=0` opts out of the timeout, so
             // `call_tool` takes the `None => join_future.await` (unbounded) arm.
             // SAFETY: serialized by TIMEOUT_ENV_LOCK; single-threaded here.
             unsafe {

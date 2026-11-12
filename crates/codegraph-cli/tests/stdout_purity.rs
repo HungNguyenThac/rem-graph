@@ -3,7 +3,7 @@
 //! corrupts the protocol.
 //!
 //! Drives the real `codegraph` binary through an `initialize` + `tools/call`
-//! round-trip over stdio with `CODEGRAPH_DEBUG=1` (which bumps the log level to
+//! round-trip over stdio with `SEMGRAPH_DEBUG=1` (which bumps the log level to
 //! debug, so the migrated `tracing::debug!` traces fire). Asserts every
 //! non-empty stdout line parses as JSON-RPC, and that the debug traces landed on
 //! stderr with an RFC3339 local timestamp instead.
@@ -167,15 +167,15 @@ fn strip_ansi(line: &str) -> String {
 #[test]
 fn stdio_serve_stdout_is_pure_jsonrpc_and_logs_go_to_stderr() {
     // GIVEN an indexed project served directly (daemon disabled) with
-    // CODEGRAPH_DEBUG=1 so the migrated tracing::debug! traces fire.
+    // SEMGRAPH_DEBUG=1 so the migrated tracing::debug! traces fire.
     let home = TestDir::new("indexed");
     let indexed = indexed_project(&home);
 
     let mut child = Command::new(bin())
         .args(["serve", "--mcp", "--path", indexed.to_str().unwrap()])
-        .env("CODEGRAPH_NO_DAEMON", "1")
-        .env("CODEGRAPH_NO_WATCH", "1")
-        .env("CODEGRAPH_DEBUG", "1")
+        .env("SEMGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_WATCH", "1")
+        .env("SEMGRAPH_DEBUG", "1")
         .env_remove("RUST_LOG")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

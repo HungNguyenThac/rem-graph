@@ -183,7 +183,7 @@ fn main() {
 fn cli_main() {
     // The browser viewer is not part of a release yet: refuse `ui` / `web`
     // (also as `help ui` or `ui --help`) before any startup work unless
-    // CODEGRAPH_UI=1 opts in.
+    // SEMGRAPH_UI=1 opts in.
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(command) = viewer_gate::requested_viewer_command(&raw_args)
         && !viewer_gate::viewer_enabled()
@@ -370,14 +370,14 @@ enum Command {
         /// GLOBAL server where each call carries its own `projectPath`. The
         /// DNS-rebinding host guard is OPEN by default — any `Host` is accepted
         /// (MCP Inspector, Zed, curl connect out of the box). Restrict it by
-        /// setting `CODEGRAPH_HTTP_ALLOWED_HOSTS` to a comma list of allowed
+        /// setting `SEMGRAPH_HTTP_ALLOWED_HOSTS` to a comma list of allowed
         /// hosts (e.g. `localhost,code-server:12025`); a `*` entry (or unset)
         /// means allow all.
         #[arg(long)]
         http: bool,
         /// Address to bind the streamable-HTTP server to (loopback or a real
         /// interface such as `0.0.0.0`). The host guard is OPEN by default; when
-        /// restricted via `CODEGRAPH_HTTP_ALLOWED_HOSTS` the loopback defaults
+        /// restricted via `SEMGRAPH_HTTP_ALLOWED_HOSTS` the loopback defaults
         /// plus this bind authority are always allowed alongside the listed hosts.
         #[arg(long = "http-addr", default_value = "127.0.0.1:8111")]
         http_addr: String,
@@ -1071,14 +1071,14 @@ fn completion_target(shell: Shell) -> Result<PathBuf> {
 }
 
 fn powershell_profile_path() -> Result<PathBuf> {
-    if let Some(p) = env_path("CODEGRAPH_PS_PROFILE") {
+    if let Some(p) = env_path("SEMGRAPH_PS_PROFILE") {
         return Ok(p);
     }
     let user = env_path("USERPROFILE")
         .or_else(|| env_path("HOME"))
         .ok_or_else(|| {
             anyhow!(
-                "cannot resolve PowerShell profile (set CODEGRAPH_PS_PROFILE, USERPROFILE, or HOME)"
+                "cannot resolve PowerShell profile (set SEMGRAPH_PS_PROFILE, USERPROFILE, or HOME)"
             )
         })?;
     Ok(user.join("Documents/WindowsPowerShell/Microsoft.PowerShell_profile.ps1"))
@@ -1372,11 +1372,11 @@ fn is_agent_message_wrapper(prompt: &str) -> bool {
 /// Input: an explicit `--query`/positional arg (raw-string path) wins; else
 /// stdin is parsed as the `{prompt,cwd}` JSON payload, falling back to treating
 /// the raw stdin as the literal query. Project resolution: payload `.cwd` →
-/// `--path` → cwd. Honors the `CODEGRAPH_NO_PROMPT_HOOK`/`CODEGRAPH_PROMPT_HOOK`
+/// `--path` → cwd. Honors the `SEMGRAPH_NO_PROMPT_HOOK`/`SEMGRAPH_PROMPT_HOOK`
 /// kill-switch. Degradable by contract: every failure path exits 0 silently.
 fn cmd_prompt_hook(path: Option<PathBuf>, query: Option<String>) -> Result<()> {
-    if matches!(std::env::var("CODEGRAPH_NO_PROMPT_HOOK"), Ok(v) if v == "1")
-        || matches!(std::env::var("CODEGRAPH_PROMPT_HOOK"), Ok(v) if v == "0")
+    if matches!(std::env::var("SEMGRAPH_NO_PROMPT_HOOK"), Ok(v) if v == "1")
+        || matches!(std::env::var("SEMGRAPH_PROMPT_HOOK"), Ok(v) if v == "0")
     {
         return Ok(());
     }
@@ -1524,7 +1524,7 @@ fn cmd_init(
     println!("Initialized in {}", project.display());
     // A fresh index on a Windows drive under WSL gets its own directory (#995);
     // it is not the documented name, so say where it went and why.
-    if std::env::var_os("CODEGRAPH_DIR").is_none()
+    if std::env::var_os(codegraph_core::brand::ENV_DIR).is_none()
         && let Ok(paths) = index_paths(&project)
         && paths
             .current_root()
@@ -1533,7 +1533,7 @@ fn cmd_init(
     {
         println!(
             "The index is in {}/: this project is on a Windows drive, so WSL keeps its own index \
-             rather than share {}/ with CodeGraph on Windows. Set CODEGRAPH_DIR to choose the name yourself.",
+             rather than share {}/ with CodeGraph on Windows. Set SEMGRAPH_DIR to choose the name yourself.",
             codegraph_core::index_paths::WSL_CURRENT_DIR,
             codegraph_core::index_paths::DEFAULT_CURRENT_DIR
         );
@@ -1998,7 +1998,7 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
     let start = absolute_path(path.unwrap_or_else(|| PathBuf::from(".")));
     let project = resolve_project_path_optional(&start);
     // Fail closed on an unsafe/aliased/overlapping configured root: status must
-    // surface the stable diagnostic, NOT mask an invalid `CODEGRAPH_DIR` as a
+    // surface the stable diagnostic, NOT mask an invalid `SEMGRAPH_DIR` as a
     // default `.semgraph` layout (which would report a bogus "not
     // initialized"). A genuinely absent index still resolves fine and reports
     // uninitialized below.
@@ -2595,7 +2595,9 @@ fn cmd_search(
     let store = open_store(&project)?;
     let paths = codegraph_core::IndexPaths::resolve(
         &project,
-        std::env::var("CODEGRAPH_DIR").ok().as_deref(),
+        std::env::var(codegraph_core::brand::ENV_DIR)
+            .ok()
+            .as_deref(),
     )?;
     let config = Config::load_for_paths(None, &paths)?;
     let deprioritize = Arc::new(DeprioritizeMatcher::load_for_paths(&paths, &config));
@@ -2699,14 +2701,14 @@ fn cmd_files(
     Ok(())
 }
 
-/// Whether `CODEGRAPH_DEBUG` is truthy (`"1"`/`"true"`). Retained ONLY as the
+/// Whether `SEMGRAPH_DEBUG` is truthy (`"1"`/`"true"`). Retained ONLY as the
 /// back-compat translation into a debug log level (see [`effective_log_level`]);
 /// RUST_LOG is the primary knob. The old `[codegraph debug]` stderr traces are
 /// now `tracing::debug!` events that the EnvFilter gates, so this no longer
 /// gates any print directly.
 fn debug_enabled() -> bool {
     matches!(
-        std::env::var("CODEGRAPH_DEBUG").as_deref(),
+        std::env::var("SEMGRAPH_DEBUG").as_deref(),
         Ok("1") | Ok("true")
     )
 }
@@ -2716,7 +2718,7 @@ fn debug_enabled() -> bool {
 /// filters on top. Because the two combine with AND, the base must never sit
 /// BELOW what RUST_LOG asks for — so when RUST_LOG is set we open the base to
 /// `trace` and let the EnvFilter be the sole gate. When RUST_LOG is unset,
-/// `CODEGRAPH_DEBUG=1` bumps the base to `debug` for back-compat with the old
+/// `SEMGRAPH_DEBUG=1` bumps the base to `debug` for back-compat with the old
 /// `[codegraph debug]` traces; otherwise the config level is used unchanged.
 fn effective_log_level(config_level: &str) -> String {
     if std::env::var_os("RUST_LOG").is_some() {
@@ -3068,7 +3070,7 @@ fn cmd_serve_http(path: Option<PathBuf>, http_addr: &str, detach: bool) -> Resul
 /// True when this process is the detached HTTP child (re-invoked by
 /// [`codegraph_daemon::spawn_detached_http`] with the internal marker set).
 fn is_http_detach_internal() -> bool {
-    std::env::var(codegraph_daemon::CODEGRAPH_HTTP_DETACH_INTERNAL).as_deref() == Ok("1")
+    std::env::var(codegraph_daemon::SEMGRAPH_HTTP_DETACH_INTERNAL).as_deref() == Ok("1")
 }
 
 /// Log-file path for a detached HTTP server: `<registry_dir>/<addr-sanitized>.log`.
@@ -3682,7 +3684,7 @@ mod index_holder_guidance_tests {
         let _ = std::fs::remove_dir_all(&dir);
         let mut env = crate::test_env::env_guard();
         env.set(
-            codegraph_daemon::mcp_registry::CODEGRAPH_MCP_REGISTRY_DIR,
+            codegraph_daemon::mcp_registry::SEMGRAPH_MCP_REGISTRY_DIR,
             &dir,
         );
 
@@ -3912,7 +3914,7 @@ fn serve_direct_stdio(
 /// Lazy services for repositories selected by an explicit per-call
 /// `projectPath`. The shared daemon owns the watcher; the MCP handler retains a
 /// passive connection and waits for catch-up once per project/session. Explicit
-/// `CODEGRAPH_NO_DAEMON=1` remains an opt-out from this daemon-backed behavior.
+/// `SEMGRAPH_NO_DAEMON=1` remains an opt-out from this daemon-backed behavior.
 fn explicit_project_services(no_watch: bool) -> Option<codegraph_mcp::ProjectServiceBroker> {
     (!daemon_opt_out()).then(|| codegraph_daemon::project_service_broker(no_watch))
 }
@@ -4494,11 +4496,11 @@ fn poll_for_daemon_socket(project_root: &Path) {
 }
 
 fn daemon_opt_out() -> bool {
-    std::env::var(codegraph_daemon::CODEGRAPH_NO_DAEMON).as_deref() == Ok("1")
+    std::env::var(codegraph_daemon::SEMGRAPH_NO_DAEMON).as_deref() == Ok("1")
 }
 
 fn is_daemon_internal() -> bool {
-    std::env::var(codegraph_daemon::CODEGRAPH_DAEMON_INTERNAL).as_deref() == Ok("1")
+    std::env::var(codegraph_daemon::SEMGRAPH_DAEMON_INTERNAL).as_deref() == Ok("1")
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -4538,15 +4540,15 @@ mod serve_mode_tests {
     fn debug_enabled_honors_truthy_values_only() {
         let mut env = env_guard();
 
-        env.remove("CODEGRAPH_DEBUG");
+        env.remove("SEMGRAPH_DEBUG");
         assert!(!debug_enabled(), "unset ⇒ off");
-        env.set("CODEGRAPH_DEBUG", "1");
+        env.set("SEMGRAPH_DEBUG", "1");
         assert!(debug_enabled(), "\"1\" ⇒ on");
-        env.set("CODEGRAPH_DEBUG", "true");
+        env.set("SEMGRAPH_DEBUG", "true");
         assert!(debug_enabled(), "\"true\" ⇒ on");
-        env.set("CODEGRAPH_DEBUG", "0");
+        env.set("SEMGRAPH_DEBUG", "0");
         assert!(!debug_enabled(), "\"0\" ⇒ off");
-        env.set("CODEGRAPH_DEBUG", "yes");
+        env.set("SEMGRAPH_DEBUG", "yes");
         assert!(!debug_enabled(), "any other value ⇒ off");
     }
 
@@ -4554,21 +4556,21 @@ mod serve_mode_tests {
     fn effective_log_level_translates_codegraph_debug_and_defers_to_rust_log() {
         let mut env = env_guard();
 
-        // Given RUST_LOG unset and CODEGRAPH_DEBUG unset: config level is used verbatim.
+        // Given RUST_LOG unset and SEMGRAPH_DEBUG unset: config level is used verbatim.
         env.remove("RUST_LOG");
-        env.remove("CODEGRAPH_DEBUG");
+        env.remove("SEMGRAPH_DEBUG");
         assert_eq!(
             effective_log_level("info"),
             "info",
             "no knobs ⇒ config level"
         );
 
-        // When CODEGRAPH_DEBUG=1 and RUST_LOG unset: level bumps to debug (back-compat).
-        env.set("CODEGRAPH_DEBUG", "1");
+        // When SEMGRAPH_DEBUG=1 and RUST_LOG unset: level bumps to debug (back-compat).
+        env.set("SEMGRAPH_DEBUG", "1");
         assert_eq!(
             effective_log_level("info"),
             "debug",
-            "CODEGRAPH_DEBUG=1 ⇒ debug"
+            "SEMGRAPH_DEBUG=1 ⇒ debug"
         );
 
         // When RUST_LOG is set: the base opens to trace so the EnvFilter is the
@@ -5872,7 +5874,7 @@ mod huge_pages_tests {
                 "huge_pages_tests::huge_pages_child",
                 "--nocapture",
             ])
-            .env("CODEGRAPH_TEST_HUGE_PAGES_CHILD", initially)
+            .env("SEMGRAPH_TEST_HUGE_PAGES_CHILD", initially)
             .output()
             .expect("run the child test");
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -5902,7 +5904,7 @@ mod huge_pages_tests {
 
     #[test]
     fn huge_pages_child() {
-        let Some(initially) = std::env::var_os("CODEGRAPH_TEST_HUGE_PAGES_CHILD") else {
+        let Some(initially) = std::env::var_os("SEMGRAPH_TEST_HUGE_PAGES_CHILD") else {
             return;
         };
         if thp_enabled().is_none() {
@@ -7490,7 +7492,7 @@ fn open_store(project: &Path) -> Result<Store> {
 }
 
 /// Whether `project` has a current-namespace index DB. An unsafe/aliased
-/// `CODEGRAPH_DIR` (a `resolve` failure) counts as NOT initialized here so
+/// `SEMGRAPH_DIR` (a `resolve` failure) counts as NOT initialized here so
 /// project discovery keeps walking; the mutating command paths independently
 /// re-resolve fail-closed via [`db_path`]/[`codegraph_dir`] before touching disk.
 /// Read-command diagnostics classify the resolved namespace separately rather
@@ -7804,8 +7806,8 @@ no paths, no analytics.
 
 Without --port it takes 4747, or the next free port if that one is busy.
 
-Set CODEGRAPH_BROWSER=<command> to choose which browser opens, or
-CODEGRAPH_BROWSER=none to never open one.";
+Set SEMGRAPH_BROWSER=<command> to choose which browser opens, or
+SEMGRAPH_BROWSER=none to never open one.";
 
 /// `codegraph ui [path]` (alias `web`): serve the embedded viewer over
 /// loopback and open it. Reads an index that already exists; never indexes.
@@ -7958,12 +7960,17 @@ fn normalize_lexical(path: &Path) -> PathBuf {
 }
 
 /// Fail-closed resolution of the project's index paths through the single
-/// `codegraph-core::IndexPaths` authority, honoring `CODEGRAPH_DIR`. Errors on
+/// `codegraph-core::IndexPaths` authority, honoring `SEMGRAPH_DIR`. Errors on
 /// an unsafe/aliased/overlapping configured root or an inaccessible project;
 /// callers never fall back to a reconstructed path.
 fn index_paths(project: &Path) -> Result<codegraph_core::IndexPaths> {
-    codegraph_core::IndexPaths::resolve(project, std::env::var("CODEGRAPH_DIR").ok().as_deref())
-        .map_err(Into::into)
+    codegraph_core::IndexPaths::resolve(
+        project,
+        std::env::var(codegraph_core::brand::ENV_DIR)
+            .ok()
+            .as_deref(),
+    )
+    .map_err(Into::into)
 }
 
 /// The selected project-local index root for `project`. Fail-closed via
@@ -9015,10 +9022,10 @@ mod pure_helper_tests {
 
     #[test]
     fn db_path_is_under_codegraph_dir() {
-        // Reads CODEGRAPH_DIR, which a sibling test unsets and restores, so it
+        // Reads SEMGRAPH_DIR, which a sibling test unsets and restores, so it
         // takes the same lock even though it never writes.
         let _env = crate::test_env::env_guard();
-        if std::env::var("CODEGRAPH_DIR").is_err() {
+        if std::env::var(codegraph_core::brand::ENV_DIR).is_err() {
             let dir = tmp("dbpath");
             let canonical = dir.canonicalize().unwrap();
             assert_eq!(
@@ -9160,7 +9167,7 @@ mod pure_helper_tests {
     #[test]
     fn env_path_none_for_empty_or_unset_some_for_value() {
         let mut env = crate::test_env::env_guard();
-        let key = "CODEGRAPH_TEST_ENV_PATH_UNSET_XYZ";
+        let key = "SEMGRAPH_TEST_ENV_PATH_UNSET_XYZ";
         env.remove(key);
         assert_eq!(env_path(key), None);
         env.set(key, "");
@@ -9212,7 +9219,7 @@ mod formatter_and_env_tests {
     #[test]
     fn codegraph_dir_and_db_path_default_layout() {
         let mut env = env_guard();
-        env.remove("CODEGRAPH_DIR");
+        env.remove("SEMGRAPH_DIR");
         let proj = tmp("default-layout");
         let canonical = proj.canonicalize().unwrap();
         assert_eq!(codegraph_dir(&proj).unwrap(), canonical.join(".semgraph"));
@@ -9533,12 +9540,12 @@ mod formatter_and_env_tests {
     fn powershell_profile_path_override_then_userprofile_then_error() {
         let mut env = env_guard();
 
-        env.set("CODEGRAPH_PS_PROFILE", "/custom/profile.ps1");
+        env.set("SEMGRAPH_PS_PROFILE", "/custom/profile.ps1");
         assert_eq!(
             powershell_profile_path().unwrap(),
             PathBuf::from("/custom/profile.ps1")
         );
-        env.remove("CODEGRAPH_PS_PROFILE");
+        env.remove("SEMGRAPH_PS_PROFILE");
         env.set("USERPROFILE", "/up");
         assert_eq!(
             powershell_profile_path().unwrap(),
@@ -9575,7 +9582,7 @@ mod formatter_and_env_tests {
     fn http_log_path_lands_under_registry_dir() {
         let mut env = env_guard();
         let dir = tmp("httplog");
-        env.set("CODEGRAPH_HTTP_REGISTRY_DIR", &dir);
+        env.set("SEMGRAPH_HTTP_REGISTRY_DIR", &dir);
         let p = http_log_path("127.0.0.1:8111");
         assert!(p.starts_with(&dir));
         assert!(p.extension().is_some_and(|e| e == "log"));
@@ -9613,7 +9620,7 @@ mod formatter_and_env_tests {
         print_http_conflict(&info);
         let mut env = env_guard();
         let dir = tmp("noteothers");
-        env.set("CODEGRAPH_HTTP_REGISTRY_DIR", &dir);
+        env.set("SEMGRAPH_HTTP_REGISTRY_DIR", &dir);
         note_other_running_servers("127.0.0.1:1234");
         env.assert_intact();
         let _ = fs::remove_dir_all(&dir);
@@ -9622,7 +9629,7 @@ mod formatter_and_env_tests {
     #[test]
     fn is_http_detach_internal_reads_env_marker() {
         let mut env = env_guard();
-        let key = codegraph_daemon::CODEGRAPH_HTTP_DETACH_INTERNAL;
+        let key = codegraph_daemon::SEMGRAPH_HTTP_DETACH_INTERNAL;
         env.remove(key);
         assert!(!is_http_detach_internal());
         env.set(key, "1");
@@ -9686,7 +9693,7 @@ mod formatter_and_env_tests {
         let dir = tmp("install-ps");
         let profile = dir.join("profile.ps1");
         env.set("LOCALAPPDATA", &dir);
-        env.set("CODEGRAPH_PS_PROFILE", &profile);
+        env.set("SEMGRAPH_PS_PROFILE", &profile);
 
         env.assert_intact();
         install_completions(Shell::PowerShell).unwrap();

@@ -80,8 +80,12 @@ pub fn scope_fingerprint(root: &Path, options: &ExtractOptions) -> String {
     let gitignore = fs::read(root.join(".gitignore")).unwrap_or_default();
     let repository_exclude =
         codegraph_extract::engine::read_repository_exclude(root).unwrap_or_default();
-    let reserved =
-        IndexPaths::reserved_index_roots(root, std::env::var("CODEGRAPH_DIR").ok().as_deref());
+    let reserved = IndexPaths::reserved_index_roots(
+        root,
+        std::env::var(codegraph_core::brand::ENV_DIR)
+            .ok()
+            .as_deref(),
+    );
     let identity = serde_json::json!({
         "ignore_dirs": options.ignore_dirs,
         "ignore_paths": options.ignore_paths,

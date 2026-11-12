@@ -80,7 +80,7 @@ fn sixty_five_java_modules_vue_and_mobile_stay_within_the_parse_window() {
     let output = Command::new(env!("CARGO_BIN_EXE_codegraph"))
         .args(["init", project.to_str().unwrap(), "--debug"])
         .env("RAYON_NUM_THREADS", "2")
-        .env("CODEGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_DAEMON", "1")
         .output()
         .expect("run synthetic index");
     assert!(

@@ -214,7 +214,7 @@ fn start_source_watcher(hub: &EventHub, project_root: &std::path::Path) -> Optio
         move |paths| on_paths.announce_changed(Some(paths)),
         move || on_scan.announce_changed(None),
     );
-    // `None` when watching is off by policy (CODEGRAPH_NO_WATCH,
+    // `None` when watching is off by policy (SEMGRAPH_NO_WATCH,
     // `watch.enabled = false`, a too-broad root) or the OS refused: the stream
     // stays, and `hello` says which half is live.
     ProjectWatcher::start(project_root, options).ok().flatten()

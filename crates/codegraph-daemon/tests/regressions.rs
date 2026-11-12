@@ -37,7 +37,7 @@ const DEAD_PID: u32 = 999_999_999;
 const SHUTDOWN_CEILING: Duration = Duration::from_secs(5);
 // Env var that re-execs this test binary into "lock claimer" child mode; its
 // value is the project root the child races for.
-const CLAIM_CHILD_ENV: &str = "CODEGRAPH_REG_CLAIM_PROJECT";
+const CLAIM_CHILD_ENV: &str = "SEMGRAPH_REG_CLAIM_PROJECT";
 // Distinct child exit codes the parent decodes into winner/loser tallies; kept
 // off 0/1 so a normal exit or panic cannot be miscounted as an outcome.
 const CHILD_ACQUIRED: i32 = 70;

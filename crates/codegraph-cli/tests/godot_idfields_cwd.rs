@@ -84,14 +84,14 @@ fn write_dsl_config(root: &Path) {
 }
 
 /// Run the binary from `cwd` (a FOREIGN directory) against an absolute project
-/// path. `CODEGRAPH_NO_DAEMON`/`NO_WATCH` keep the run foreground so the test
+/// path. `SEMGRAPH_NO_DAEMON`/`NO_WATCH` keep the run foreground so the test
 /// never blocks on a background daemon.
 fn cli_from(cwd: &Path, args: &[&str]) -> (String, String, bool) {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_codegraph"));
     cmd.current_dir(cwd);
     cmd.args(args);
-    cmd.env("CODEGRAPH_NO_DAEMON", "1");
-    cmd.env("CODEGRAPH_NO_WATCH", "1");
+    cmd.env("SEMGRAPH_NO_DAEMON", "1");
+    cmd.env("SEMGRAPH_NO_WATCH", "1");
     let output = cmd.output().expect("run codegraph binary");
     (
         String::from_utf8_lossy(&output.stdout).into_owned(),

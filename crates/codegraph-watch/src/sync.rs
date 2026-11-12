@@ -491,7 +491,9 @@ enum SyncWriter {
 pub(crate) fn index_paths(project_root: &Path) -> Result<IndexPaths> {
     Ok(IndexPaths::resolve(
         project_root,
-        std::env::var("CODEGRAPH_DIR").ok().as_deref(),
+        std::env::var(codegraph_core::brand::ENV_DIR)
+            .ok()
+            .as_deref(),
     )?)
 }
 
@@ -1835,7 +1837,9 @@ const ORPHAN_SWEEP_BATCH_ROWS: usize = 5_000;
 pub(crate) fn default_db_path(project_root: &Path) -> Result<PathBuf> {
     Ok(codegraph_core::IndexPaths::resolve(
         project_root,
-        std::env::var("CODEGRAPH_DIR").ok().as_deref(),
+        std::env::var(codegraph_core::brand::ENV_DIR)
+            .ok()
+            .as_deref(),
     )?
     .current_db())
 }

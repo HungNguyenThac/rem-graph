@@ -43,7 +43,7 @@ fn guidance_for(
         "This project is on a Windows drive, where SQLite's file locking doesn't work across \
          the Windows/WSL boundary, so this usually means CodeGraph on Windows is using the same \
          index at {}. Windows and WSL can't share one index on a Windows drive; give WSL its own:\n\
-         \x20 1. Set CODEGRAPH_DIR={WSL_CURRENT_DIR} in the WSL environment (your shell profile, \
+         \x20 1. Set SEMGRAPH_DIR={WSL_CURRENT_DIR} in the WSL environment (your shell profile, \
          or the env of the MCP server your agent starts).\n\
          \x20 2. Run \"codegraph init\" in WSL to build that index. Windows keeps using \
          {DEFAULT_CURRENT_DIR}.\n",
@@ -92,7 +92,7 @@ mod tests {
         let error = io_error("/mnt/c/repo/.semgraph/codegraph.db");
         let guidance = guidance_for(&error, |_| true).expect("guidance");
         assert!(
-            guidance.contains("CODEGRAPH_DIR=.semgraph-wsl"),
+            guidance.contains("SEMGRAPH_DIR=.semgraph-wsl"),
             "{guidance}"
         );
         assert!(guidance.contains("/mnt/c/repo/.semgraph"), "{guidance}");

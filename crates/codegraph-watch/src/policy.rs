@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use codegraph_extract::{ExtensionOverrides, RootGitignore, detect_language_with};
 
-pub const CODEGRAPH_NO_WATCH: &str = "CODEGRAPH_NO_WATCH";
+pub const SEMGRAPH_NO_WATCH: &str = "SEMGRAPH_NO_WATCH";
 
 const WATCH_ONLY_DEFAULT_IGNORE_DIRS: &[&str] = &[
     ".cxx",
@@ -310,8 +310,8 @@ fn include_touches_dir(relative: &str, pattern: &str) -> bool {
 pub fn watch_disabled_reason(project_root: impl AsRef<Path>, no_watch: bool) -> Option<String> {
     // Port of `upstream sync/watch-policy.ts:77-95`: explicit opt-out
     // wins, force-watch overrides auto detection, WSL /mnt drives are disabled.
-    if no_watch || std::env::var(CODEGRAPH_NO_WATCH).as_deref() == Ok("1") {
-        return Some("CODEGRAPH_NO_WATCH=1 is set".to_string());
+    if no_watch || std::env::var(SEMGRAPH_NO_WATCH).as_deref() == Ok("1") {
+        return Some("SEMGRAPH_NO_WATCH=1 is set".to_string());
     }
     // The home/too-broad-root guard sits BEFORE the FORCE_WATCH escape on
     // purpose. A single global MCP config (e.g. Kiro) launches `serve --mcp`
@@ -323,7 +323,7 @@ pub fn watch_disabled_reason(project_root: impl AsRef<Path>, no_watch: bool) -> 
     if let Some(reason) = home_or_too_broad_root_reason(project_root.as_ref()) {
         return Some(reason);
     }
-    if std::env::var("CODEGRAPH_FORCE_WATCH").as_deref() == Ok("1") {
+    if std::env::var("SEMGRAPH_FORCE_WATCH").as_deref() == Ok("1") {
         return None;
     }
     if codegraph_core::wsl::is_wsl_windows_drive(project_root.as_ref()) {
@@ -500,8 +500,8 @@ mod tests {
         let mut env = env_guard();
         let home = crate::sync::tests::TestDir::new("watch-policy-home");
         env.set(EnvGuard::home_key(), home.path());
-        env.remove("CODEGRAPH_FORCE_WATCH");
-        env.remove(CODEGRAPH_NO_WATCH);
+        env.remove("SEMGRAPH_FORCE_WATCH");
+        env.remove(SEMGRAPH_NO_WATCH);
 
         let reason = watch_disabled_reason(home.path(), false);
         assert!(reason.is_some(), "watching HOME must be disabled");
@@ -513,20 +513,20 @@ mod tests {
         let mut env = env_guard();
         let home = crate::sync::tests::TestDir::new("watch-policy-home-force");
         env.set(EnvGuard::home_key(), home.path());
-        env.set("CODEGRAPH_FORCE_WATCH", "1");
-        env.remove(CODEGRAPH_NO_WATCH);
+        env.set("SEMGRAPH_FORCE_WATCH", "1");
+        env.remove(SEMGRAPH_NO_WATCH);
 
         assert!(
             watch_disabled_reason(home.path(), false).is_some(),
-            "CODEGRAPH_FORCE_WATCH must NOT re-enable a home walk"
+            "SEMGRAPH_FORCE_WATCH must NOT re-enable a home walk"
         );
     }
 
     #[test]
     fn watch_disabled_when_root_is_filesystem_root() {
         let mut env = env_guard();
-        env.remove("CODEGRAPH_FORCE_WATCH");
-        env.remove(CODEGRAPH_NO_WATCH);
+        env.remove("SEMGRAPH_FORCE_WATCH");
+        env.remove(SEMGRAPH_NO_WATCH);
 
         let reason = watch_disabled_reason(Path::new("/"), false);
         assert!(reason.is_some(), "watching `/` must be disabled");
@@ -538,8 +538,8 @@ mod tests {
         let mut env = env_guard();
         let home = crate::sync::tests::TestDir::new("watch-policy-subdir-home");
         env.set(EnvGuard::home_key(), home.path());
-        env.remove("CODEGRAPH_FORCE_WATCH");
-        env.remove(CODEGRAPH_NO_WATCH);
+        env.remove("SEMGRAPH_FORCE_WATCH");
+        env.remove(SEMGRAPH_NO_WATCH);
 
         let project = home.path().join("workspace/proj");
         fs::create_dir_all(&project).unwrap();
@@ -707,8 +707,8 @@ mod tests {
         let mut env = env_guard();
         let home = crate::sync::tests::TestDir::new("watch-policy-home-dot");
         env.set(EnvGuard::home_key(), home.path());
-        env.remove("CODEGRAPH_FORCE_WATCH");
-        env.remove(CODEGRAPH_NO_WATCH);
+        env.remove("SEMGRAPH_FORCE_WATCH");
+        env.remove(SEMGRAPH_NO_WATCH);
 
         let with_dot = home.path().join(".");
         assert!(
@@ -721,21 +721,21 @@ mod tests {
     fn watch_disabled_when_no_watch_flag_is_set() {
         let mut env = env_guard();
         let project = crate::sync::tests::TestDir::new("watch-policy-flag");
-        env.remove(CODEGRAPH_NO_WATCH);
+        env.remove(SEMGRAPH_NO_WATCH);
 
         // The explicit `no_watch` parameter wins even for a normal project dir.
         let reason = watch_disabled_reason(project.path(), true);
-        assert_eq!(reason.as_deref(), Some("CODEGRAPH_NO_WATCH=1 is set"));
+        assert_eq!(reason.as_deref(), Some("SEMGRAPH_NO_WATCH=1 is set"));
     }
 
     #[test]
     fn watch_disabled_when_no_watch_env_is_set() {
         let mut env = env_guard();
         let project = crate::sync::tests::TestDir::new("watch-policy-env");
-        env.set(CODEGRAPH_NO_WATCH, "1");
+        env.set(SEMGRAPH_NO_WATCH, "1");
 
         let reason = watch_disabled_reason(project.path(), false);
-        assert_eq!(reason.as_deref(), Some("CODEGRAPH_NO_WATCH=1 is set"));
+        assert_eq!(reason.as_deref(), Some("SEMGRAPH_NO_WATCH=1 is set"));
     }
 
     #[test]
@@ -919,8 +919,8 @@ mod tests {
         let mut env = env_guard();
         let project = crate::sync::tests::TestDir::new("watch-policy-force");
         env.set(EnvGuard::home_key(), project.path());
-        env.remove(CODEGRAPH_NO_WATCH);
-        env.set("CODEGRAPH_FORCE_WATCH", "1");
+        env.remove(SEMGRAPH_NO_WATCH);
+        env.set("SEMGRAPH_FORCE_WATCH", "1");
 
         // A normal (non-home, non-root) project with FORCE_WATCH set returns
         // None — the force escape short-circuits the WSL/mount check below it.

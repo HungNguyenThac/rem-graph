@@ -67,8 +67,8 @@ struct Run {
 fn run_in(registry_dir: &Path, args: &[&str]) -> Run {
     let output = Command::new(bin())
         .args(args)
-        .env("CODEGRAPH_HTTP_REGISTRY_DIR", registry_dir)
-        .env("CODEGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_HTTP_REGISTRY_DIR", registry_dir)
+        .env("SEMGRAPH_NO_DAEMON", "1")
         .output()
         .expect("run codegraph binary");
     Run {

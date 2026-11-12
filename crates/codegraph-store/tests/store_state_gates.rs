@@ -17,15 +17,15 @@ use codegraph_store::{
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::json;
 
-const CHILD_ACTION: &str = "CODEGRAPH_STORE_GATE_CHILD_ACTION";
-const CHILD_PROJECT: &str = "CODEGRAPH_STORE_GATE_CHILD_PROJECT";
+const CHILD_ACTION: &str = "SEMGRAPH_STORE_GATE_CHILD_ACTION";
+const CHILD_PROJECT: &str = "SEMGRAPH_STORE_GATE_CHILD_PROJECT";
 /// Milliseconds a probe child may wait for the lock: the caller's bound, so a probe expected to
 /// acquire a free lock is not cut short by SHORT_DEADLINE.
-const CHILD_LOCK_WAIT_MS: &str = "CODEGRAPH_STORE_GATE_CHILD_LOCK_WAIT_MS";
+const CHILD_LOCK_WAIT_MS: &str = "SEMGRAPH_STORE_GATE_CHILD_LOCK_WAIT_MS";
 /// Test-only stand-in for a slow child: milliseconds a probe sleeps after setting its deadline
 /// and before its first lock attempt, as a loaded Windows runner spends opening and validating
 /// the lock.
-const CHILD_PRE_ACQUIRE_DELAY_MS: &str = "CODEGRAPH_STORE_GATE_CHILD_PRE_ACQUIRE_DELAY_MS";
+const CHILD_PRE_ACQUIRE_DELAY_MS: &str = "SEMGRAPH_STORE_GATE_CHILD_PRE_ACQUIRE_DELAY_MS";
 const CHILD_WAIT: Duration = Duration::from_secs(5);
 const SHORT_DEADLINE: Duration = Duration::from_millis(80);
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);

@@ -41,17 +41,17 @@ pub fn tool_definitions() -> Value {
 
 /// Short names of the tools served by DEFAULT (`DEFAULT_MCP_TOOLS`,
 /// `tools.ts:740`). The other tools stay fully functional and callable; they
-/// are just not LISTED unless re-enabled via `CODEGRAPH_MCP_TOOLS`.
+/// are just not LISTED unless re-enabled via `SEMGRAPH_MCP_TOOLS`.
 const DEFAULT_MCP_TOOLS: [&str; 4] = ["explore", "node", "search", "callers"];
 
 fn short_name(name: &str) -> &str {
     name.strip_prefix("codegraph_").unwrap_or(name)
 }
 
-/// Optional allowlist parsed from `CODEGRAPH_MCP_TOOLS` (comma-separated short
+/// Optional allowlist parsed from `SEMGRAPH_MCP_TOOLS` (comma-separated short
 /// names). `None` when unset/empty. Ports `toolAllowlist` (`tools.ts:711`).
 fn tool_allowlist() -> Option<std::collections::HashSet<String>> {
-    let raw = std::env::var("CODEGRAPH_MCP_TOOLS").ok()?;
+    let raw = std::env::var("SEMGRAPH_MCP_TOOLS").ok()?;
     if raw.trim().is_empty() {
         return None;
     }
@@ -64,7 +64,7 @@ fn tool_allowlist() -> Option<std::collections::HashSet<String>> {
 }
 
 /// The `tools/list` surface: the default 4-tool set, or — when
-/// `CODEGRAPH_MCP_TOOLS` is set — exactly that allowlist (any known tool).
+/// `SEMGRAPH_MCP_TOOLS` is set — exactly that allowlist (any known tool).
 /// Ports `ToolHandler.getTools()` allowlist branch (`tools.ts:733-740`).
 pub fn visible_tool_definitions() -> Value {
     let all = tool_definitions();
@@ -144,7 +144,7 @@ mod tests {
     use super::*;
 
     /// Serializes tests that read or mutate the process-global
-    /// `CODEGRAPH_MCP_TOOLS`, so an env value one test sets never bleeds into a
+    /// `SEMGRAPH_MCP_TOOLS`, so an env value one test sets never bleeds into a
     /// reader running in parallel under nextest's in-process threads.
     static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -312,7 +312,7 @@ mod tests {
         let _lock = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         // SAFETY: serialized by ENV_LOCK; single-threaded within this body.
         unsafe {
-            std::env::set_var("CODEGRAPH_MCP_TOOLS", "status,files");
+            std::env::set_var("SEMGRAPH_MCP_TOOLS", "status,files");
         }
         let visible = visible_tool_definitions();
         let names: Vec<&str> = visible
@@ -323,7 +323,7 @@ mod tests {
             .collect();
         assert_eq!(names, vec!["codegraph_status", "codegraph_files"]);
         unsafe {
-            std::env::remove_var("CODEGRAPH_MCP_TOOLS");
+            std::env::remove_var("SEMGRAPH_MCP_TOOLS");
         }
     }
 
@@ -332,7 +332,7 @@ mod tests {
         let _lock = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         // SAFETY: serialized by ENV_LOCK; single-threaded within this body.
         unsafe {
-            std::env::set_var("CODEGRAPH_MCP_TOOLS", " codegraph_search , , explore ");
+            std::env::set_var("SEMGRAPH_MCP_TOOLS", " codegraph_search , , explore ");
         }
         let visible = visible_tool_definitions();
         let names: Vec<&str> = visible
@@ -345,7 +345,7 @@ mod tests {
         assert!(names.contains(&"codegraph_explore"));
         assert_eq!(names.len(), 2, "blanks dropped, only the two listed");
         unsafe {
-            std::env::remove_var("CODEGRAPH_MCP_TOOLS");
+            std::env::remove_var("SEMGRAPH_MCP_TOOLS");
         }
     }
 
@@ -354,7 +354,7 @@ mod tests {
         let _lock = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         // SAFETY: serialized by ENV_LOCK; single-threaded within this body.
         unsafe {
-            std::env::set_var("CODEGRAPH_MCP_TOOLS", "   ");
+            std::env::set_var("SEMGRAPH_MCP_TOOLS", "   ");
         }
         let visible = visible_tool_definitions();
         assert_eq!(
@@ -363,7 +363,7 @@ mod tests {
             "blank allowlist → default 4-tool surface"
         );
         unsafe {
-            std::env::remove_var("CODEGRAPH_MCP_TOOLS");
+            std::env::remove_var("SEMGRAPH_MCP_TOOLS");
         }
     }
 

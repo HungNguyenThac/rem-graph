@@ -696,7 +696,9 @@ pub fn scan_membership(
     let include = IncludeSet::new(&options.include, &options.exclude);
     let reserved_roots = codegraph_core::IndexPaths::reserved_index_roots(
         root,
-        std::env::var("CODEGRAPH_DIR").ok().as_deref(),
+        std::env::var(codegraph_core::brand::ENV_DIR)
+            .ok()
+            .as_deref(),
     );
     let rules = ScanRules {
         root,
@@ -769,7 +771,9 @@ pub fn scan_project_with_stats(root: &Path, options: &ExtractOptions) -> Result<
     // unrelated same-basename directory is never mis-excluded.
     let reserved_roots = codegraph_core::IndexPaths::reserved_index_roots(
         root,
-        std::env::var("CODEGRAPH_DIR").ok().as_deref(),
+        std::env::var(codegraph_core::brand::ENV_DIR)
+            .ok()
+            .as_deref(),
     );
     // No symlink may lead into the project's `.git` or a reserved index root.
     let blocked = std::iter::once(root.join(".git")).chain(reserved_roots.iter().cloned());

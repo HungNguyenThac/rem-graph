@@ -331,24 +331,24 @@ impl ControlHandle {
 }
 
 /// The version this daemon announces in its hello: its own build's. A
-/// `test-hooks` build may announce `CODEGRAPH_TEST_DAEMON_HELLO_VERSION`
+/// `test-hooks` build may announce `SEMGRAPH_TEST_DAEMON_HELLO_VERSION`
 /// instead, so a test can stand up a daemon that claims to be an older or a
 /// newer release.
 fn hello_version() -> String {
     #[cfg(feature = "test-hooks")]
-    if let Ok(version) = std::env::var("CODEGRAPH_TEST_DAEMON_HELLO_VERSION") {
+    if let Ok(version) = std::env::var("SEMGRAPH_TEST_DAEMON_HELLO_VERSION") {
         return version;
     }
     env!("CARGO_PKG_VERSION").to_string()
 }
 
-/// Whether a `test-hooks` build was asked (`CODEGRAPH_TEST_DAEMON_IGNORE_CONTROL`)
+/// Whether a `test-hooks` build was asked (`SEMGRAPH_TEST_DAEMON_IGNORE_CONTROL`)
 /// to close every control frame's connection without an answer, the way a
 /// wedged or pre-control-protocol daemon fails to drain. Always false in a
 /// normal build.
 fn ignores_control_frames() -> bool {
     #[cfg(feature = "test-hooks")]
-    if std::env::var_os("CODEGRAPH_TEST_DAEMON_IGNORE_CONTROL").is_some() {
+    if std::env::var_os("SEMGRAPH_TEST_DAEMON_IGNORE_CONTROL").is_some() {
         return true;
     }
     false

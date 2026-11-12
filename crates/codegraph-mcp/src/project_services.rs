@@ -87,7 +87,12 @@ impl ProjectServiceBroker {
     /// concrete starter receives a root only after [`IndexPaths::resolve`], and
     /// the tool handler calls it only after `projectPath` resolved as indexed.
     pub fn ensure(&self, project: &Path) -> Result<()> {
-        let paths = IndexPaths::resolve(project, std::env::var("CODEGRAPH_DIR").ok().as_deref())?;
+        let paths = IndexPaths::resolve(
+            project,
+            std::env::var(codegraph_core::brand::ENV_DIR)
+                .ok()
+                .as_deref(),
+        )?;
         let key = paths.project().to_path_buf();
 
         {
@@ -405,10 +410,15 @@ mod tests {
     }
 
     fn wait_for_gate_users(broker: &ProjectServiceBroker, root: &Path, minimum: usize) {
-        let key = IndexPaths::resolve(root, std::env::var("CODEGRAPH_DIR").ok().as_deref())
-            .unwrap()
-            .project()
-            .to_path_buf();
+        let key = IndexPaths::resolve(
+            root,
+            std::env::var(codegraph_core::brand::ENV_DIR)
+                .ok()
+                .as_deref(),
+        )
+        .unwrap()
+        .project()
+        .to_path_buf();
         let deadline = Instant::now() + Duration::from_secs(2);
         loop {
             let users = broker

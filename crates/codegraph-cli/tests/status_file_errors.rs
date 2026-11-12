@@ -50,9 +50,9 @@ fn run(args: &[&str], project: &Path) -> (String, String) {
     let output = Command::new(bin())
         .args(args)
         .arg(project)
-        .env("CODEGRAPH_NO_DAEMON", "1")
-        .env("CODEGRAPH_NO_WATCH", "1")
-        .env_remove("CODEGRAPH_DIR")
+        .env("SEMGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_WATCH", "1")
+        .env_remove("SEMGRAPH_DIR")
         .output()
         .expect("run codegraph");
     assert!(

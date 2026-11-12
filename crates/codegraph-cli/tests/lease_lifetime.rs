@@ -11,10 +11,10 @@ use std::time::{Duration, Instant};
 use codegraph_core::IndexPaths;
 use codegraph_store::{IndexLease, IndexLeaseError, Store, StoreError};
 
-const CHILD_ACTION: &str = "CODEGRAPH_LEASE_LIFETIME_CHILD_ACTION";
-const CHILD_PROJECT: &str = "CODEGRAPH_LEASE_LIFETIME_CHILD_PROJECT";
-const BARRIER_ADDR: &str = "CODEGRAPH_TEST_LEASE_BARRIER_ADDR";
-const BARRIER_MODE: &str = "CODEGRAPH_TEST_LEASE_BARRIER_MODE";
+const CHILD_ACTION: &str = "SEMGRAPH_LEASE_LIFETIME_CHILD_ACTION";
+const CHILD_PROJECT: &str = "SEMGRAPH_LEASE_LIFETIME_CHILD_PROJECT";
+const BARRIER_ADDR: &str = "SEMGRAPH_TEST_LEASE_BARRIER_ADDR";
+const BARRIER_MODE: &str = "SEMGRAPH_TEST_LEASE_BARRIER_MODE";
 const WAIT: Duration = Duration::from_secs(10);
 const PROBE_WAIT: Duration = Duration::from_millis(100);
 
@@ -61,7 +61,7 @@ impl TestProject {
         );
         let output = Command::new(bin())
             .args(["init", path.to_str().expect("utf8 fixture path")])
-            .env("CODEGRAPH_NO_DAEMON", "1")
+            .env("SEMGRAPH_NO_DAEMON", "1")
             .output()
             .expect("run fixture init");
         assert!(
@@ -256,7 +256,7 @@ fn spawn_stdio_reader(project: &Path, barrier: &LeaseBarrier) -> ChildGuard {
         .args(["serve", "--mcp", "--path"])
         .arg(project)
         .arg("--no-watch")
-        .env("CODEGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_DAEMON", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -748,7 +748,7 @@ fn reader_lease_spans_stamp_check_through_last_row() {
             .args(["query", "add", "--path"])
             .arg(project.path())
             .arg("--json")
-            .env("CODEGRAPH_NO_DAEMON", "1")
+            .env("SEMGRAPH_NO_DAEMON", "1")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let reader = ChildGuard::new(command.spawn().expect("spawn CLI reader"));
@@ -777,8 +777,8 @@ fn reader_lease_spans_stamp_check_through_last_row() {
             .args(["serve", "--mcp", "--path"])
             .arg(project.path())
             .arg("--no-watch")
-            .env(codegraph_daemon::CODEGRAPH_DAEMON_INTERNAL, "1")
-            .env("CODEGRAPH_NO_WATCH", "1")
+            .env(codegraph_daemon::SEMGRAPH_DAEMON_INTERNAL, "1")
+            .env("SEMGRAPH_NO_WATCH", "1")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
@@ -850,8 +850,8 @@ fn reader_lease_spans_stamp_check_through_last_row() {
             .arg(project.path())
             .arg("--http-addr")
             .arg(address.to_string())
-            .env("CODEGRAPH_HTTP_REGISTRY_DIR", &registry_dir)
-            .env("CODEGRAPH_NO_DAEMON", "1")
+            .env("SEMGRAPH_HTTP_REGISTRY_DIR", &registry_dir)
+            .env("SEMGRAPH_NO_DAEMON", "1")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());

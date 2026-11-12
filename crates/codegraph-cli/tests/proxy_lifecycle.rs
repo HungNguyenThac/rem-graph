@@ -10,7 +10,7 @@
 //!
 //! Each case drives the same requests through a proxied session (a warm
 //! `serve --mcp` while the project's daemon runs) and a direct one
-//! (`CODEGRAPH_NO_DAEMON=1`, in a copy of the project so it does not contend
+//! (`SEMGRAPH_NO_DAEMON=1`, in a copy of the project so it does not contend
 //! with the daemon for the writer slot), and compares every reply but its `id`.
 
 #![cfg(unix)]
@@ -53,13 +53,13 @@ impl Workspace {
         let mut command = Command::new(bin());
         command
             .current_dir(cwd)
-            .env("CODEGRAPH_MCP_REGISTRY_DIR", self.base.join("mcp-registry"))
+            .env("SEMGRAPH_MCP_REGISTRY_DIR", self.base.join("mcp-registry"))
             .env(
-                "CODEGRAPH_HTTP_REGISTRY_DIR",
+                "SEMGRAPH_HTTP_REGISTRY_DIR",
                 self.base.join("http-registry"),
             )
-            .env_remove("CODEGRAPH_NO_DAEMON")
-            .env_remove("CODEGRAPH_NO_WATCH")
+            .env_remove("SEMGRAPH_NO_DAEMON")
+            .env_remove("SEMGRAPH_NO_WATCH")
             .env_remove("RUST_LOG");
         command
     }
@@ -76,7 +76,7 @@ impl Workspace {
         let init = self
             .command(&root)
             .args(["init", "."])
-            .env("CODEGRAPH_NO_DAEMON", "1")
+            .env("SEMGRAPH_NO_DAEMON", "1")
             .output()
             .expect("run codegraph init");
         assert!(init.status.success(), "{init:?}");
@@ -267,8 +267,8 @@ fn both(
     );
     let mut direct_command = workspace.command(direct_root);
     direct_command
-        .env("CODEGRAPH_NO_DAEMON", "1")
-        .env("CODEGRAPH_NO_WATCH", "1");
+        .env("SEMGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_WATCH", "1");
     let direct_log = workspace.base.join(format!("direct-{label}.log"));
     let direct = replies(Session::start(direct_command, &direct_log), script);
     (proxied, direct)

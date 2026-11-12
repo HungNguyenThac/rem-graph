@@ -17,7 +17,7 @@ use std::process::Command;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
-// `std::env` is process-global; both tests mutate `CODEGRAPH_NO_WATCH` and
+// `std::env` is process-global; both tests mutate `SEMGRAPH_NO_WATCH` and
 // `Command` snapshots env only at spawn time. Serialize the set-env → spawn
 // region so a parallel test cannot race the inherited env of a detached daemon.
 fn env_guard() -> MutexGuard<'static, ()> {
@@ -229,11 +229,11 @@ fn daemon_single_watcher_fires_once() {
 
     let pid = {
         // Hold the guard across the whole env-set -> spawn -> observe region so
-        // the parallel no-watch test cannot toggle CODEGRAPH_NO_WATCH while this
+        // the parallel no-watch test cannot toggle SEMGRAPH_NO_WATCH while this
         // daemon is reading its inherited env at startup.
         let _env = env_guard();
-        unsafe { std::env::set_var("CODEGRAPH_WATCH_DEBOUNCE_MS", "100") };
-        unsafe { std::env::remove_var("CODEGRAPH_NO_WATCH") };
+        unsafe { std::env::set_var("SEMGRAPH_WATCH_DEBOUNCE_MS", "100") };
+        unsafe { std::env::remove_var("SEMGRAPH_NO_WATCH") };
         spawn_detached_daemon(&bin(), &project, false).expect("spawn_detached_daemon");
         poll_for_daemon_pid(&socket, Duration::from_millis(3000))
             .expect("daemon socket + hello pid within poll window")
@@ -290,7 +290,7 @@ fn daemon_single_watcher_fires_once() {
     );
 }
 
-/// FAILURE: with `CODEGRAPH_NO_WATCH=1` in the daemon's env, the daemon serves
+/// FAILURE: with `SEMGRAPH_NO_WATCH=1` in the daemon's env, the daemon serves
 /// but does NOT watch — no `watcher sync #` line ever appears, and the daemon
 /// stays alive (does not panic).
 #[test]
@@ -302,15 +302,15 @@ fn daemon_no_watch_does_not_autosync() {
     let pid = {
         // Hold the guard across env-set -> spawn -> observe; restore the env
         // BEFORE releasing the guard so the happy test's spawn never inherits
-        // CODEGRAPH_NO_WATCH.
+        // SEMGRAPH_NO_WATCH.
         let _env = env_guard();
-        unsafe { std::env::set_var("CODEGRAPH_WATCH_DEBOUNCE_MS", "100") };
-        unsafe { std::env::set_var("CODEGRAPH_NO_WATCH", "1") };
+        unsafe { std::env::set_var("SEMGRAPH_WATCH_DEBOUNCE_MS", "100") };
+        unsafe { std::env::set_var("SEMGRAPH_NO_WATCH", "1") };
         let spawn = spawn_detached_daemon(&bin(), &project, true);
         let pid = spawn
             .ok()
             .and_then(|()| poll_for_daemon_pid(&socket, Duration::from_millis(3000)));
-        unsafe { std::env::remove_var("CODEGRAPH_NO_WATCH") };
+        unsafe { std::env::remove_var("SEMGRAPH_NO_WATCH") };
         pid.expect("daemon socket + hello pid within poll window")
     };
 
@@ -333,7 +333,7 @@ fn daemon_no_watch_does_not_autosync() {
     assert_eq!(
         count,
         0,
-        "watching disabled (CODEGRAPH_NO_WATCH=1) must emit NO `watcher sync #` \
+        "watching disabled (SEMGRAPH_NO_WATCH=1) must emit NO `watcher sync #` \
          line, saw {count}; log:\n{}",
         fs::read_to_string(&log).unwrap_or_default()
     );

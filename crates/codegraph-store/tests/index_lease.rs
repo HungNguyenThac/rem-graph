@@ -14,16 +14,16 @@ use codegraph_store::{
     IndexLease, IndexLeaseError, IndexLeaseValidationError, RebuildKind, Store, begin_full_rebuild,
 };
 
-const CHILD_ACTION: &str = "CODEGRAPH_INDEX_LEASE_CHILD_ACTION";
-const CHILD_MODE: &str = "CODEGRAPH_INDEX_LEASE_CHILD_MODE";
-const CHILD_PROJECT: &str = "CODEGRAPH_INDEX_LEASE_CHILD_PROJECT";
+const CHILD_ACTION: &str = "SEMGRAPH_INDEX_LEASE_CHILD_ACTION";
+const CHILD_MODE: &str = "SEMGRAPH_INDEX_LEASE_CHILD_MODE";
+const CHILD_PROJECT: &str = "SEMGRAPH_INDEX_LEASE_CHILD_PROJECT";
 /// Milliseconds the child may wait for the lock: CHILD_WAIT for a holder, the caller's bound for
 /// a probe, so a probe expected to acquire a free lock is not cut short by SHORT_DEADLINE.
-const CHILD_LOCK_WAIT_MS: &str = "CODEGRAPH_INDEX_LEASE_CHILD_LOCK_WAIT_MS";
+const CHILD_LOCK_WAIT_MS: &str = "SEMGRAPH_INDEX_LEASE_CHILD_LOCK_WAIT_MS";
 /// Test-only stand-in for a slow child: milliseconds the child sleeps after setting its
 /// deadline and before its first lock attempt, as a loaded Windows runner spends opening and
 /// validating the lock.
-const CHILD_PRE_ACQUIRE_DELAY_MS: &str = "CODEGRAPH_INDEX_LEASE_CHILD_PRE_ACQUIRE_DELAY_MS";
+const CHILD_PRE_ACQUIRE_DELAY_MS: &str = "SEMGRAPH_INDEX_LEASE_CHILD_PRE_ACQUIRE_DELAY_MS";
 const LOCK_BYTES: &[u8] = b"permanent-lock-sentinel\nnot-a-pid\n";
 const CHILD_WAIT: Duration = Duration::from_secs(5);
 const SHORT_DEADLINE: Duration = Duration::from_millis(80);

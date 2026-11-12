@@ -17,7 +17,7 @@
 //!
 //! Registry directory resolution (mirrors [`crate::http_registry`], with an
 //! `mcp` leaf so the two registries never share a directory):
-//!   1. `CODEGRAPH_MCP_REGISTRY_DIR` (explicit override — used by tests and
+//!   1. `SEMGRAPH_MCP_REGISTRY_DIR` (explicit override — used by tests and
 //!      power users);
 //!   2. `XDG_STATE_HOME/codegraph/mcp` when `XDG_STATE_HOME` is set;
 //!   3. `$HOME/.local/state/codegraph/mcp` (unix / XDG fallback);
@@ -38,7 +38,7 @@ use crate::process::is_process_alive;
 
 /// Explicit override for the registry directory (highest precedence). Tests set
 /// this to an isolated temp dir so they never touch a developer's real state.
-pub const CODEGRAPH_MCP_REGISTRY_DIR: &str = "CODEGRAPH_MCP_REGISTRY_DIR";
+pub const SEMGRAPH_MCP_REGISTRY_DIR: &str = "SEMGRAPH_MCP_REGISTRY_DIR";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -61,7 +61,7 @@ pub enum RegistryRead {
 /// Does NOT create it — call [`ensure_registry_dir`] for that.
 #[must_use]
 pub fn registry_dir() -> PathBuf {
-    if let Some(explicit) = std::env::var_os(CODEGRAPH_MCP_REGISTRY_DIR) {
+    if let Some(explicit) = std::env::var_os(SEMGRAPH_MCP_REGISTRY_DIR) {
         let raw = PathBuf::from(explicit);
         if !raw.as_os_str().is_empty() {
             return raw;
@@ -306,9 +306,9 @@ mod tests {
                 std::process::id()
             ));
             fs::create_dir_all(&dir).unwrap();
-            let previous = std::env::var_os(CODEGRAPH_MCP_REGISTRY_DIR);
+            let previous = std::env::var_os(SEMGRAPH_MCP_REGISTRY_DIR);
             // SAFETY: guarded by ENV_LOCK for the guard's lifetime.
-            unsafe { std::env::set_var(CODEGRAPH_MCP_REGISTRY_DIR, &dir) };
+            unsafe { std::env::set_var(SEMGRAPH_MCP_REGISTRY_DIR, &dir) };
             Self {
                 dir,
                 _guard: guard,
@@ -322,8 +322,8 @@ mod tests {
             // SAFETY: guarded by ENV_LOCK for the guard's lifetime.
             unsafe {
                 match &self.previous {
-                    Some(value) => std::env::set_var(CODEGRAPH_MCP_REGISTRY_DIR, value),
-                    None => std::env::remove_var(CODEGRAPH_MCP_REGISTRY_DIR),
+                    Some(value) => std::env::set_var(SEMGRAPH_MCP_REGISTRY_DIR, value),
+                    None => std::env::remove_var(SEMGRAPH_MCP_REGISTRY_DIR),
                 }
             }
             if self.dir.is_dir() {

@@ -1,7 +1,7 @@
-//! Real MCP public-surface regressions for a configured `CODEGRAPH_DIR`.
+//! Real MCP public-surface regressions for a configured `SEMGRAPH_DIR`.
 //!
 //! Isolated in its OWN test binary (a separate process) because these tests set
-//! the process-global `CODEGRAPH_DIR`; keeping them out of `golden_mcp.rs` avoids
+//! the process-global `SEMGRAPH_DIR`; keeping them out of `golden_mcp.rs` avoids
 //! racing that binary's env-sensitive default-surface readers. The tests drive a
 //! REAL server front-end — most over an in-memory stdio pipe against `McpServer`,
 //! and one against the SHIPPED rmcp handler over a duplex transport — and prove
@@ -17,14 +17,14 @@ use codegraph_mcp::McpServer;
 use serde_json::{Value, json};
 
 static SEQ: AtomicU64 = AtomicU64::new(0);
-// Every test here mutates the PROCESS-GLOBAL `CODEGRAPH_DIR`; cargo runs a
+// Every test here mutates the PROCESS-GLOBAL `SEMGRAPH_DIR`; cargo runs a
 // binary's tests multi-threaded in ONE process, so they must serialize the
 // set→read→restore window against each other.
 static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// RAII guard for the process-global `CODEGRAPH_DIR`: sets it on construction and
+/// RAII guard for the process-global `SEMGRAPH_DIR`: sets it on construction and
 /// restores the PREVIOUS value (or removes it) in `Drop`. Manual restore lines
-/// are skipped when an assertion panics mid-test, leaking a bad `CODEGRAPH_DIR`
+/// are skipped when an assertion panics mid-test, leaking a bad `SEMGRAPH_DIR`
 /// into every later test in this binary; `Drop` runs on the unwind path too, so
 /// the restoration is panic-safe. Holds the [`ENV_LOCK`] for its whole lifetime.
 struct EnvGuard {
@@ -35,11 +35,11 @@ struct EnvGuard {
 impl EnvGuard {
     fn set(value: &str) -> Self {
         let lock = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-        let prev = std::env::var_os("CODEGRAPH_DIR");
+        let prev = std::env::var_os("SEMGRAPH_DIR");
         // SAFETY: the ENV_LOCK held for this guard's lifetime serializes every
-        // `CODEGRAPH_DIR` mutation in this test binary, and `Drop` restores the
+        // `SEMGRAPH_DIR` mutation in this test binary, and `Drop` restores the
         // prior value on both the normal and the unwind path.
-        unsafe { std::env::set_var("CODEGRAPH_DIR", value) };
+        unsafe { std::env::set_var("SEMGRAPH_DIR", value) };
         Self { prev, _lock: lock }
     }
 }
@@ -47,10 +47,10 @@ impl EnvGuard {
 impl Drop for EnvGuard {
     fn drop(&mut self) {
         // SAFETY: still holding the ENV_LOCK, so no other test thread is reading
-        // or writing `CODEGRAPH_DIR` while it is restored.
+        // or writing `SEMGRAPH_DIR` while it is restored.
         match self.prev.take() {
-            Some(v) => unsafe { std::env::set_var("CODEGRAPH_DIR", v) },
-            None => unsafe { std::env::remove_var("CODEGRAPH_DIR") },
+            Some(v) => unsafe { std::env::set_var("SEMGRAPH_DIR", v) },
+            None => unsafe { std::env::remove_var("SEMGRAPH_DIR") },
         }
     }
 }
@@ -165,7 +165,7 @@ fn absolute_configured_root_fails_closed_via_mcp() {
 
     assert!(
         codegraph_core::IndexPaths::resolve(&project_a, Some(&shared_str)).is_err(),
-        "absolute CODEGRAPH_DIR must be rejected"
+        "absolute SEMGRAPH_DIR must be rejected"
     );
 
     let resp_a = tool_call_search(&project_a, project_a.to_str().unwrap());
@@ -173,7 +173,7 @@ fn absolute_configured_root_fails_closed_via_mcp() {
     for response in [resp_a, resp_b] {
         let whole = serde_json::to_string(&response).unwrap();
         assert_eq!(response["result"]["isError"], json!(true), "{whole}");
-        assert!(whole.contains("CODEGRAPH_DIR"), "{whole}");
+        assert!(whole.contains("SEMGRAPH_DIR"), "{whole}");
         assert!(
             !whole.contains("Counter") && !whole.contains("Greeter"),
             "{whole}"
@@ -346,12 +346,12 @@ fn assert_tree_unchanged(before: &[TreeEntry], after: &[TreeEntry], context: &st
     );
 }
 
-/// An INVALID `CODEGRAPH_DIR` must fail closed on the REAL MCP public surface —
+/// An INVALID `SEMGRAPH_DIR` must fail closed on the REAL MCP public surface —
 /// it must not silently fall back to the default `.semgraph` namespace.
 ///
 /// A TRAP database is staged at the default location `<project>/.semgraph/
 /// codegraph.db` (the very path a `.`-alias fallback would open) and
-/// `CODEGRAPH_DIR=.` is set, which `IndexPaths::resolve` refuses because it
+/// `SEMGRAPH_DIR=.` is set, which `IndexPaths::resolve` refuses because it
 /// aliases the project root. A real `tools/call codegraph_search` must then:
 /// surface the actionable invalid-configuration diagnostic, NOT the generic "No
 /// indexed project" miss; serve NONE of the trap DB's symbols; and mutate zero
@@ -373,7 +373,7 @@ fn invalid_configured_root_mcp_fails_closed_and_never_serves_trap_default_db() {
     let _env = EnvGuard::set(".");
     assert!(
         codegraph_core::IndexPaths::resolve(&project, Some(".")).is_err(),
-        "sanity: `CODEGRAPH_DIR=.` must be refused by the path authority"
+        "sanity: `SEMGRAPH_DIR=.` must be refused by the path authority"
     );
 
     let before = tree_snapshot(&project);
@@ -392,7 +392,7 @@ fn invalid_configured_root_mcp_fails_closed_and_never_serves_trap_default_db() {
         "an invalid configured root must make the tool call fail closed: {whole}"
     );
     assert!(
-        text.contains("CODEGRAPH_DIR"),
+        text.contains("SEMGRAPH_DIR"),
         "the error must name the offending configuration: {text}"
     );
     assert!(
@@ -416,7 +416,7 @@ fn invalid_configured_root_mcp_fails_closed_and_never_serves_trap_default_db() {
 }
 
 /// The rmcp front-end (the SHIPPED transport) must fail closed identically: the
-/// same trap DB at the default namespace, the same refused `CODEGRAPH_DIR=.`, a
+/// same trap DB at the default namespace, the same refused `SEMGRAPH_DIR=.`, a
 /// real rmcp `tools/call` over a duplex transport. Proves the invalid-config
 /// state survives BOTH tool-call paths, not just the hand-rolled one.
 #[test]
@@ -441,7 +441,7 @@ fn invalid_configured_root_rmcp_fails_closed_and_never_serves_trap_default_db() 
     );
     let text = resp["content"][0]["text"].as_str().unwrap_or_default();
     assert!(
-        text.contains("CODEGRAPH_DIR")
+        text.contains("SEMGRAPH_DIR")
             && text.contains("must be one non-empty project-local directory name"),
         "rmcp must surface the actionable IndexPaths diagnostic: {text}"
     );
