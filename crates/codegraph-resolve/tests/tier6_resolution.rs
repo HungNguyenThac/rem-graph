@@ -311,7 +311,7 @@ fn ts_top_level_declaration_initializer_call_attributes_to_the_declaration() {
     // Given `export const value = target();` at file scope,
     // When the pipeline resolves,
     // Then the `Calls` edge SOURCE must be the `value` constant, not `file:d.ts`
-    // — otherwise `codegraph callers target` answers with a filename.
+    // — otherwise `semgraph callers target` answers with a filename.
     let g = resolve_fixture("ts_decl_initializer");
     let described = g.described(EdgeKind::Calls);
 

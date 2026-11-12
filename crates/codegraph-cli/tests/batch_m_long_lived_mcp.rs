@@ -1,7 +1,7 @@
 //! Batch M acceptance item 16 (frozen plan lines 775-778):
 //! `long_lived_v2_mcp_releases_handles_per_request`.
 //!
-//! ONE long-lived SHIPPED MCP process (`codegraph serve --mcp --path <project>`)
+//! ONE long-lived SHIPPED MCP process (`semgraph serve --mcp --path <project>`)
 //! must complete request 1, release EVERY SQLite handle and index lease it used,
 //! permit an atomic replacement of the v2 main database file WITHOUT any
 //! participation from the compatibility close seam, and then serve ONLY the
@@ -56,7 +56,7 @@
 //!
 //! Query-side acceptance over the shipped binary. Nothing here is a production
 //! change and nothing weakens a state-slot, sidecar, stamp, or lease gate: both
-//! databases are produced by the real `codegraph init`, so the target namespace
+//! databases are produced by the real `semgraph init`, so the target namespace
 //! keeps its own valid permanent lock, its own `Current` state slots, and an
 //! exact extraction stamp in the replaced bytes.
 
@@ -92,7 +92,7 @@ const REPLACEMENT_FILE: &str = "supplied/kfrnbadge.ts";
 const CLOSE_SEAM: &str = concat!("close_cached", "_handles");
 
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_codegraph"))
+    PathBuf::from(env!("CARGO_BIN_EXE_semgraph"))
 }
 
 /// A temp directory removed on drop.
@@ -143,7 +143,7 @@ fn caught_up_neutral_source() -> String {
     format!("{}{}", neutral_source(), source_for(CATCH_UP_SYMBOL))
 }
 
-/// Run the SHIPPED `codegraph init` over `project`, producing a real v2
+/// Run the SHIPPED `semgraph init` over `project`, producing a real v2
 /// namespace (permanent lock + `Current` state slots + stamped, checkpointed
 /// database). Never a hand-authored fixture.
 fn shipped_init(project: &Path) {
@@ -151,10 +151,10 @@ fn shipped_init(project: &Path) {
         .args(["init"])
         .arg(project)
         .output()
-        .expect("run codegraph init");
+        .expect("run semgraph init");
     assert!(
         output.status.success(),
-        "codegraph init failed for {}: stdout={} stderr={}",
+        "semgraph init failed for {}: stdout={} stderr={}",
         project.display(),
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
@@ -426,7 +426,7 @@ fn long_lived_v2_mcp_releases_handles_per_request() {
     assert_eq!(
         init_response["result"]["serverInfo"]["name"],
         json!("semgraph"),
-        "the long-lived process must be the shipped codegraph MCP server: {init_response}"
+        "the long-lived process must be the shipped semgraph MCP server: {init_response}"
     );
     server.send(&initialized);
 

@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_codegraph"))
+    PathBuf::from(env!("CARGO_BIN_EXE_semgraph"))
 }
 
 struct TestDir {
@@ -57,7 +57,7 @@ fn run_in(cwd: &Path, args: &[&str]) -> Run {
         .current_dir(cwd)
         .env("SEMGRAPH_NO_DAEMON", "1")
         .output()
-        .expect("run codegraph binary");
+        .expect("run semgraph binary");
     Run {
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),

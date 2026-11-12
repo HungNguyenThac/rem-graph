@@ -1,7 +1,7 @@
 //! A daemon killed with an open SQLite connection leaves an un-checkpointed
 //! `-wal` behind. The strict `Current` startup gate demands sidecar-freedom, so
 //! before this recovery existed that residue refused EVERY later daemon start
-//! until `codegraph init` was re-run.
+//! until `semgraph init` was re-run.
 //!
 //! These tests plant a REAL un-checkpointed write-ahead log — a child process
 //! writes a row with `wal_autocheckpoint=0` and then dies without closing SQLite
@@ -39,7 +39,7 @@ const BARRIER_WAIT: Duration = Duration::from_secs(10);
 const WAL_ONLY_KEY: &str = "stale_wal_recovery_probe";
 
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_codegraph"))
+    PathBuf::from(env!("CARGO_BIN_EXE_semgraph"))
 }
 
 fn workspace_root() -> PathBuf {
@@ -97,7 +97,7 @@ fn indexed_project(label: &str) -> (TestDir, PathBuf) {
     let status = Command::new(bin())
         .args(["init", project.to_str().expect("utf8 project path")])
         .status()
-        .expect("run codegraph init");
+        .expect("run semgraph init");
     assert!(status.success(), "init failed for {}", project.display());
     (dir, project)
 }
@@ -412,7 +412,7 @@ fn status_reports_stale_wal_without_querying_or_healing_it() {
         "human status must print the exact WAL size line: {human}"
     );
     assert!(
-        human.contains("⚠ WAL is larger than both the configured limit and the database; stop live CodeGraph processes, then run `codegraph sync` to recover it safely."),
+        human.contains("⚠ WAL is larger than both the configured limit and the database; stop live CodeGraph processes, then run `semgraph sync` to recover it safely."),
         "human status must print the recovery warning: {human}"
     );
     assert!(

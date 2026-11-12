@@ -12,7 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_codegraph"))
+    PathBuf::from(env!("CARGO_BIN_EXE_semgraph"))
 }
 
 struct Project(PathBuf);
@@ -108,7 +108,7 @@ fn codegraph(root: &Path, args: &[&str]) -> String {
         .expect("run codegraph");
     assert!(
         output.status.success(),
-        "codegraph {args:?} failed: stdout={} stderr={}",
+        "semgraph {args:?} failed: stdout={} stderr={}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );

@@ -1276,6 +1276,6 @@ async fn answers_with_the_same_guidance_the_cli_prints_not_a_stack_trace() {
             .unwrap()
             .contains("No CodeGraph index found")
     );
-    assert!(body["hint"].as_str().unwrap().contains("codegraph init"));
+    assert!(body["hint"].as_str().unwrap().contains("semgraph init"));
     assert!(!body["error"].as_str().unwrap().contains("    at "));
 }

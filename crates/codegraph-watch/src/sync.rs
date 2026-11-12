@@ -375,7 +375,7 @@ pub enum OutdatedUpgrade {
 ///
 /// The state gate classifies an older version's `building` and `current`
 /// phases as `Outdated` (its `uninitialized` one is `Uninitialized`), and
-/// `codegraph sync` migrates both. An automatic upgrade must not undo an older
+/// `semgraph sync` migrates both. An automatic upgrade must not undo an older
 /// `uninit --force` or recreate a database someone removed, so this takes
 /// ONE exclusive lease, reclassifies under it, and requires an `Outdated`
 /// status whose authoritative slot records the `current` phase, no
@@ -520,7 +520,7 @@ fn open_sync_writer(paths: &IndexPaths, cancel: Option<&SyncCancellation>) -> Re
             // The gate never returns this for an incremental sync; keep it a
             // typed refusal rather than an unreachable panic.
             bail!(
-                "index namespace {} awaits an explicit `codegraph init`",
+                "index namespace {} awaits an explicit `semgraph init`",
                 paths.current_root().display()
             )
         }
@@ -8526,7 +8526,7 @@ pub(crate) mod tests {
     #[test]
     fn sync_project_once_indexes_gitignored_dir_named_in_include() {
         // #1063: a gitignored first-party dir named in `[indexing] include` is
-        // indexed on a full `codegraph sync`. The config is THIS project's own
+        // indexed on a full `semgraph sync`. The config is THIS project's own
         // current-root `config.toml`, loaded per operation, so the assertion is
         // unconditional — no process-global singleton can hold another project's
         // settings.

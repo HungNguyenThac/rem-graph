@@ -14,7 +14,7 @@ use std::process::Command;
 
 fn bin() -> PathBuf {
     // CARGO_BIN_EXE_<name> points at the freshly built binary under test.
-    PathBuf::from(env!("CARGO_BIN_EXE_codegraph"))
+    PathBuf::from(env!("CARGO_BIN_EXE_semgraph"))
 }
 
 struct Fixture {

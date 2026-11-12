@@ -798,7 +798,7 @@ pub enum WatchHealth {
     /// the index may be stale.
     Recovering { reason: String },
     /// Watching stopped (watch resources exhausted, or sync failing
-    /// persistently): the index is frozen until `codegraph sync` and a restart.
+    /// persistently): the index is frozen until `semgraph sync` and a restart.
     Disabled { reason: String },
 }
 
@@ -1143,7 +1143,7 @@ impl ProjectWatcher {
         });
         // A removed directory cannot be expressed as a path list (its tracked
         // descendants are only discoverable by diffing the whole index against
-        // disk), so it escalates to the SAME full sync `codegraph sync` runs.
+        // disk), so it escalates to the SAME full sync `semgraph sync` runs.
         let full_sync_fn = options.full_sync_fn.clone().unwrap_or_else(|| {
             let project_root = project_root.clone();
             let cancel = cancel.clone();
@@ -2115,7 +2115,7 @@ fn rewatch_root(
     }
 }
 
-/// The drift sentinel's default check: the same delta `codegraph status`
+/// The drift sentinel's default check: the same delta `semgraph status`
 /// reports (git's fast path when it can vouch for the tree, the full inventory
 /// otherwise). A writer holding the index is already syncing it, and an index
 /// that is not current is the catch-up's to rebuild, so both skip the round.
@@ -2192,7 +2192,7 @@ enum PersistentFailure {
 /// event loop's next move (upstream #1127). A `Done` resets the counter; an
 /// `Error` increments it and, once [`MAX_CONSECUTIVE_SYNC_ERRORS`] in a row is
 /// reached, escalates to [`PersistentFailure::Disable`] with a message that
-/// names the underlying error and points at `codegraph sync`. Contention
+/// names the underlying error and points at `semgraph sync`. Contention
 /// (`Degraded`) is passed through untouched and never counts as a failure.
 fn classify_persistent_failure(
     attempt: &SyncAttempt,
@@ -2209,7 +2209,7 @@ fn classify_persistent_failure(
             if *consecutive_errors >= MAX_CONSECUTIVE_SYNC_ERRORS {
                 PersistentFailure::Disable(format!(
                     "auto-sync disabled after {MAX_CONSECUTIVE_SYNC_ERRORS} consecutive failures \
-                     ({reason}); run `codegraph sync` to reindex once the cause is fixed"
+                     ({reason}); run `semgraph sync` to reindex once the cause is fixed"
                 ))
             } else {
                 PersistentFailure::Surface
@@ -3326,7 +3326,7 @@ mod tests {
                     "message must name the underlying error: {message}"
                 );
                 assert!(
-                    message.contains("codegraph sync"),
+                    message.contains("semgraph sync"),
                     "message must point at the manual recovery command: {message}"
                 );
             }
@@ -3871,7 +3871,7 @@ mod tests {
         let msgs = degrade_msgs.lock().unwrap();
         assert_eq!(msgs.len(), 1, "on_degraded must fire exactly once");
         assert!(
-            msgs[0].contains("schema version mismatch") && msgs[0].contains("codegraph sync"),
+            msgs[0].contains("schema version mismatch") && msgs[0].contains("semgraph sync"),
             "disable message must name the error and point at the fix: {}",
             msgs[0]
         );

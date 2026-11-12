@@ -21,16 +21,16 @@
 # re-indexed: it has no re-indexable provenance (see docs/equivalence.md, "Mini
 # schema rebuild"), so only --mini-transplant and --mini-resolve touch it.
 #
-# Binaries default to target/release/codegraph and target/release/bench; build
+# Binaries default to target/release/semgraph and target/release/bench; build
 # them with `cargo build --locked --release -p codegraph-rs -p codegraph-bench`
-# or point CODEGRAPH_BIN / BENCH_BIN elsewhere. Scratch directories come from
+# or point SEMGRAPH_BIN / BENCH_BIN elsewhere. Scratch directories come from
 # mktemp and are removed on exit.
 set -euo pipefail
 shopt -s inherit_errexit
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$script_dir/.." && pwd)"
-codegraph_bin="${CODEGRAPH_BIN:-$repo/target/release/codegraph}"
+semgraph_bin="${SEMGRAPH_BIN:-$repo/target/release/semgraph}"
 bench_bin="${BENCH_BIN:-$repo/target/release/bench}"
 artifacts=(nodes.json edges.json refs.json files.json schema.sql)
 
@@ -61,7 +61,7 @@ new_scratch() {
 }
 
 require_binaries() {
-    [ -x "$codegraph_bin" ] || die "codegraph binary not found at $codegraph_bin (build it or set CODEGRAPH_BIN)"
+    [ -x "$semgraph_bin" ] || die "semgraph binary not found at $semgraph_bin (build it or set SEMGRAPH_BIN)"
     [ -x "$bench_bin" ] || die "bench binary not found at $bench_bin (build it or set BENCH_BIN)"
 }
 
@@ -92,10 +92,10 @@ index_corpus() {
     cp -a "$repo/crates/codegraph-bench/fixtures/$name/." "$work/"
     new_scratch "$name-init-log"
     log="$scratch_dir/init.log"
-    if ! env -u CODEGRAPH_DIR CODEGRAPH_NO_DAEMON=1 CODEGRAPH_NO_WATCH=1 \
-        "$codegraph_bin" init "$work" >"$log" 2>&1; then
+    if ! env -u SEMGRAPH_DIR SEMGRAPH_NO_DAEMON=1 SEMGRAPH_NO_WATCH=1 \
+        "$semgraph_bin" init "$work" >"$log" 2>&1; then
         cat "$log" >&2
-        die "codegraph init failed for corpus $name"
+        die "semgraph init failed for corpus $name"
     fi
     indexed_db="$work/.codegraph/codegraph.db"
 }
@@ -156,10 +156,10 @@ mini_rebuild() {
     cp -a "$repo/crates/codegraph-bench/fixtures/mini/." "$work/"
     new_scratch mini-init-log
     log="$scratch_dir/init.log"
-    if ! env -u CODEGRAPH_DIR CODEGRAPH_NO_DAEMON=1 CODEGRAPH_NO_WATCH=1 \
-        "$codegraph_bin" init "$work" >"$log" 2>&1; then
+    if ! env -u SEMGRAPH_DIR SEMGRAPH_NO_DAEMON=1 SEMGRAPH_NO_WATCH=1 \
+        "$semgraph_bin" init "$work" >"$log" 2>&1; then
         cat "$log" >&2
-        die "codegraph init failed for mini"
+        die "semgraph init failed for mini"
     fi
     fresh="$work/.codegraph/codegraph.db"
     # Keep the fresh schema_versions rows: copying mini's would leave

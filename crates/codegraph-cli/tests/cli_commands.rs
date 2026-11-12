@@ -13,7 +13,7 @@ use codegraph_core::IndexPaths;
 use codegraph_store::{ExtractionStatus, Store};
 
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_codegraph"))
+    PathBuf::from(env!("CARGO_BIN_EXE_semgraph"))
 }
 
 fn workspace_root() -> PathBuf {
@@ -85,7 +85,7 @@ fn run_in(registry_dir: &Path, args: &[&str]) -> Run {
         .env("SEMGRAPH_HTTP_REGISTRY_DIR", registry_dir)
         .env("SEMGRAPH_NO_DAEMON", "1")
         .output()
-        .expect("run codegraph binary");
+        .expect("run semgraph binary");
     Run {
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
@@ -108,7 +108,7 @@ fn version_prints_semver_line() {
     let run = run_in(dir.path(), &["version"]);
     assert!(run.ok, "version must succeed: {}", run.stderr);
     assert!(
-        run.stdout.starts_with("codegraph "),
+        run.stdout.starts_with("semgraph "),
         "version output must start with `codegraph `: {}",
         run.stdout
     );

@@ -1,7 +1,7 @@
-//! Upstream `ce983a0` (#1314) — `codegraph node <symbol> -f <file>` must return
+//! Upstream `ce983a0` (#1314) — `semgraph node <symbol> -f <file>` must return
 //! the symbol's SOURCE BODY, not just its location.
 //!
-//! `codegraph node setState` prints every overload's body. `-f <file>` is the
+//! `semgraph node setState` prints every overload's body. `-f <file>` is the
 //! tool's own suggestion for picking ONE of them, so it must print that one's
 //! body — the whole point of the disambiguation. These tests drive the REAL
 //! binary against a temp project with two same-named definitions and assert on
@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_codegraph"))
+    PathBuf::from(env!("CARGO_BIN_EXE_semgraph"))
 }
 
 struct TestDir {
@@ -55,7 +55,7 @@ fn run_in(cwd: &Path, args: &[&str]) -> Run {
         .current_dir(cwd)
         .env("SEMGRAPH_NO_DAEMON", "1")
         .output()
-        .expect("run codegraph binary");
+        .expect("run semgraph binary");
     Run {
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),

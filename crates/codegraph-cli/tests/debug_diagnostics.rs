@@ -38,7 +38,7 @@ struct Run {
 }
 
 fn run(cwd: &Path, args: &[&str]) -> Run {
-    let output = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+    let output = Command::new(env!("CARGO_BIN_EXE_semgraph"))
         .current_dir(cwd)
         .args(args)
         .env("SEMGRAPH_NO_DAEMON", "1")

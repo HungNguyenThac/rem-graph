@@ -110,17 +110,17 @@ fn reextract(corpus: &str) {
 
     let work = TempDir::new(&format!("work-{corpus}"));
     copy_tree(&fixture, work.path());
-    let output = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+    let output = Command::new(env!("CARGO_BIN_EXE_semgraph"))
         .arg("init")
         .arg(work.path())
         .env("SEMGRAPH_NO_DAEMON", "1")
         .env("SEMGRAPH_NO_WATCH", "1")
         .env_remove("SEMGRAPH_DIR")
         .output()
-        .expect("spawn codegraph init");
+        .expect("spawn semgraph init");
     assert!(
         output.status.success(),
-        "codegraph init failed for corpus {corpus}:\nstdout:\n{}\nstderr:\n{}",
+        "semgraph init failed for corpus {corpus}:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );

@@ -42,12 +42,12 @@ impl Drop for TestDir {
 }
 
 fn cli(args: &[&str]) -> (String, String, bool) {
-    let output = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+    let output = Command::new(env!("CARGO_BIN_EXE_semgraph"))
         .args(args)
         .env("SEMGRAPH_NO_DAEMON", "1")
         .env("SEMGRAPH_NO_WATCH", "1")
         .output()
-        .expect("run codegraph binary");
+        .expect("run semgraph binary");
     (
         String::from_utf8_lossy(&output.stdout).into_owned(),
         String::from_utf8_lossy(&output.stderr).into_owned(),

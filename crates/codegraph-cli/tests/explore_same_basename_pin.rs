@@ -18,7 +18,7 @@ const HELPER: &str = "src/workbench/common/editor/editorOptions.ts";
 const NAMED: [&str; 3] = ["clampedInt", "cursorStyleToString", "cursorStyleFromString"];
 
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_codegraph"))
+    PathBuf::from(env!("CARGO_BIN_EXE_semgraph"))
 }
 
 struct TestDir {
@@ -52,7 +52,7 @@ fn run_in(cwd: &Path, args: &[&str]) -> String {
         .current_dir(cwd)
         .env("SEMGRAPH_NO_DAEMON", "1")
         .output()
-        .expect("run codegraph binary");
+        .expect("run semgraph binary");
     assert!(
         output.status.success(),
         "{args:?} failed: {}{}",

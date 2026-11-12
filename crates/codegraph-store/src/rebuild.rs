@@ -46,9 +46,9 @@ use crate::{
 /// `init` may rebuild while one exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RebuildKind {
-    /// `codegraph init` — an explicit initialization/recovery rebuild.
+    /// `semgraph init` — an explicit initialization/recovery rebuild.
     ExplicitInit,
-    /// `codegraph index` / forced migration — an ordinary destructive rebuild.
+    /// `semgraph index` / forced migration — an ordinary destructive rebuild.
     Reindex,
 }
 

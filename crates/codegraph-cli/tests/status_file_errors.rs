@@ -20,7 +20,7 @@ use std::process::Command;
 use serde_json::Value;
 
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_codegraph"))
+    PathBuf::from(env!("CARGO_BIN_EXE_semgraph"))
 }
 
 struct TestDir(PathBuf);
@@ -57,7 +57,7 @@ fn run(args: &[&str], project: &Path) -> (String, String) {
         .expect("run codegraph");
     assert!(
         output.status.success(),
-        "codegraph {args:?} failed: {}",
+        "semgraph {args:?} failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
     (

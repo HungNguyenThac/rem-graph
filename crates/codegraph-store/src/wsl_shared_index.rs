@@ -45,7 +45,7 @@ fn guidance_for(
          index at {}. Windows and WSL can't share one index on a Windows drive; give WSL its own:\n\
          \x20 1. Set SEMGRAPH_DIR={WSL_CURRENT_DIR} in the WSL environment (your shell profile, \
          or the env of the MCP server your agent starts).\n\
-         \x20 2. Run \"codegraph init\" in WSL to build that index. Windows keeps using \
+         \x20 2. Run \"semgraph init\" in WSL to build that index. Windows keeps using \
          {DEFAULT_CURRENT_DIR}.\n",
         data_dir.display()
     ))

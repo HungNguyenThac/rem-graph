@@ -1,4 +1,4 @@
-//! `codegraph mcp list` — the READ side of the PID-keyed stdio MCP registry.
+//! `semgraph mcp list` — the READ side of the PID-keyed stdio MCP registry.
 //!
 //! Drives the real `codegraph` binary against an ISOLATED registry dir
 //! (`SEMGRAPH_MCP_REGISTRY_DIR`) so it never touches a developer's real state.
@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_codegraph"))
+    PathBuf::from(env!("CARGO_BIN_EXE_semgraph"))
 }
 
 fn workspace_root() -> PathBuf {
@@ -95,7 +95,7 @@ fn indexed_project(dir: &TestDir, name: &str) -> PathBuf {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
-        .expect("run codegraph init");
+        .expect("run semgraph init");
     assert!(status.success(), "init failed for {}", project.display());
     project
 }
@@ -294,7 +294,7 @@ fn list_shows_every_live_stdio_server() {
     let identity_probe = if cfg!(windows) { "tasklist" } else { "ps -p" };
     assert!(
         stdout.contains("reused") && stdout.contains(identity_probe),
-        "list must tell the user to confirm the pid really is codegraph before stopping it: \
+        "list must tell the user to confirm the pid really is semgraph before stopping it: \
          {stdout}"
     );
 

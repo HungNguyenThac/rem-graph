@@ -35,7 +35,7 @@ fn wrong_version_is_mismatch() {
     assert_eq!(
         verify_daemon_hello(&hello),
         Some(ProxyOutcome::VersionMismatch),
-        "a wrong codegraph version must force VersionMismatch (direct fallback)"
+        "a wrong semgraph version must force VersionMismatch (direct fallback)"
     );
 }
 

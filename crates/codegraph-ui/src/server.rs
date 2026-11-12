@@ -1,4 +1,4 @@
-//! The HTTP side of `codegraph ui` — upstream `src/ui-server/index.ts`.
+//! The HTTP side of `semgraph ui` — upstream `src/ui-server/index.ts`.
 //!
 //! One request, start to finish, in upstream's order: the cheap refusals
 //! (method, `Host`, `Origin`, the write check, the raw-path check) run before
@@ -24,7 +24,7 @@ use crate::events::EventHub;
 use crate::respond::{ApiError, MAX_BODY_BYTES, Query};
 use crate::security;
 
-/// The port `codegraph ui` tries first.
+/// The port `semgraph ui` tries first.
 pub const DEFAULT_UI_PORT: u16 = 4747;
 
 /// Ports tried, counting the first, when no port was asked for.
@@ -110,7 +110,7 @@ async fn pipeline(state: &Arc<AppState>, req: Request) -> Response {
     if !security::ALLOWED_METHODS.contains(&method.as_str()) {
         let mut response = text(
             StatusCode::METHOD_NOT_ALLOWED,
-            &format!("codegraph ui does not answer {method}."),
+            &format!("semgraph ui does not answer {method}."),
             is_head,
         );
         response.headers_mut().insert(
@@ -126,7 +126,7 @@ async fn pipeline(state: &Arc<AppState>, req: Request) -> Response {
         return text(
             StatusCode::FORBIDDEN,
             &format!(
-                "Refused: codegraph ui only answers requests addressed to this machine \
+                "Refused: semgraph ui only answers requests addressed to this machine \
                  (localhost, 127.0.0.1 or [::1] on port {port}).\nThis request said Host: {}",
                 for_echo(host)
             ),
@@ -426,7 +426,7 @@ fn describe_bind_failure(
     }
     match kind {
         std::io::ErrorKind::AddrInUse => anyhow::anyhow!(
-            "Port {port} is already in use. Pick another with --port, or omit --port to let codegraph ui find a free one."
+            "Port {port} is already in use. Pick another with --port, or omit --port to let semgraph ui find a free one."
         ),
         std::io::ErrorKind::PermissionDenied if is_privileged_port(port, platform) => {
             anyhow::anyhow!(
@@ -434,10 +434,10 @@ fn describe_bind_failure(
             )
         }
         std::io::ErrorKind::PermissionDenied if windows => anyhow::anyhow!(
-            "Windows refused port {port}: another program holds it, or it is in a reserved range ({LIST_RESERVED_PORTS} lists them). Pick another with --port, or omit --port to let codegraph ui find a free one."
+            "Windows refused port {port}: another program holds it, or it is in a reserved range ({LIST_RESERVED_PORTS} lists them). Pick another with --port, or omit --port to let semgraph ui find a free one."
         ),
         std::io::ErrorKind::PermissionDenied => anyhow::anyhow!(
-            "Not allowed to listen on port {port}: the system refused permission. Pick another with --port, or omit --port to let codegraph ui find a free one."
+            "Not allowed to listen on port {port}: the system refused permission. Pick another with --port, or omit --port to let semgraph ui find a free one."
         ),
         _ => anyhow::anyhow!("Could not listen on 127.0.0.1:{port}: {err}"),
     }

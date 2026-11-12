@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 const REPLY_DEADLINE: Duration = Duration::from_secs(30);
 
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_codegraph"))
+    PathBuf::from(env!("CARGO_BIN_EXE_semgraph"))
 }
 
 struct Workspace {

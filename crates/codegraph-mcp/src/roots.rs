@@ -89,7 +89,7 @@ pub fn format_tool_debug_line(
     let default_str =
         default_project.map_or_else(|| "(none)".to_string(), |p| p.display().to_string());
     format!(
-        "[codegraph debug] tool={tool_name} projectPath_raw={raw} resolved={resolved_str} db={db_str} db_exists={db_exists} cwd={cwd_str} default_project={default_str}"
+        "[semgraph debug] tool={tool_name} projectPath_raw={raw} resolved={resolved_str} db={db_str} db_exists={db_exists} cwd={cwd_str} default_project={default_str}"
     )
 }
 
@@ -495,11 +495,11 @@ pub(crate) fn not_indexed_message(
 ) -> String {
     if let Some(raw) = raw_project {
         return format!(
-            "No indexed project found for projectPath {raw:?}. Pass an absolute path to an indexed project, or run `codegraph init` there."
+            "No indexed project found for projectPath {raw:?}. Pass an absolute path to an indexed project, or run `semgraph init` there."
         );
     }
     let mut message = if candidates.is_empty() {
-        "No indexed project resolved. Pass a `projectPath` argument, run `codegraph init` in the project, or start the server with `--path <project>`.".to_string()
+        "No indexed project resolved. Pass a `projectPath` argument, run `semgraph init` in the project, or start the server with `--path <project>`.".to_string()
     } else {
         let listed = format_subproject_candidates(search_from, candidates);
         format!(
@@ -539,7 +539,7 @@ fn classify_resolve(
         }
         // A project directory that cannot be canonicalized is MISSING, not a bad
         // configuration — a bogus `projectPath` must stay a generic "not indexed"
-        // miss (the `codegraph init` case), never an "invalid SEMGRAPH_DIR"
+        // miss (the `semgraph init` case), never an "invalid SEMGRAPH_DIR"
         // error. Every OTHER variant is a genuinely unsafe/aliased/overlapping
         // configured root and fails closed with its stable diagnostic.
         Err(IndexPathsError::ProjectInaccessible { .. }) => RootStatus::Absent,
@@ -559,7 +559,7 @@ pub enum ProjectArg {
     /// than masking it as a generic miss.
     InvalidConfig(String),
     /// Nothing resolved to an existing index (valid roots with absent DBs, or no
-    /// candidate matched) — the genuine "run `codegraph init`" case.
+    /// candidate matched) — the genuine "run `semgraph init`" case.
     NotIndexed,
 }
 
@@ -649,7 +649,7 @@ pub fn invalid_config_message(detail: &str) -> String {
         "Invalid SEMGRAPH_DIR configuration: {detail}. The configured index root is \
          unsafe — fix or unset SEMGRAPH_DIR (it must be one project-local directory \
          name and must not alias the project root or a symlink/reparse component), \
-         then re-run `codegraph init`."
+         then re-run `semgraph init`."
     )
 }
 
@@ -1081,7 +1081,7 @@ mod tests {
             Some(Path::new("/tmp/default")),
         );
         let expected = format!(
-            "[codegraph debug] tool=semgraph_search projectPath_raw=codegraph-rust resolved={} db={} db_exists=true cwd=/tmp/cwd default_project=/tmp/default",
+            "[semgraph debug] tool=semgraph_search projectPath_raw=codegraph-rust resolved={} db={} db_exists=true cwd=/tmp/cwd default_project=/tmp/default",
             project.path().display(),
             db_path_for(project.path()).unwrap().display(),
         );
@@ -1093,7 +1093,7 @@ mod tests {
         let line = format_tool_debug_line("semgraph_node", None, None, None, None);
         assert_eq!(
             line,
-            "[codegraph debug] tool=semgraph_node projectPath_raw=(none) resolved=(unresolved) db=(none) db_exists=false cwd=(none) default_project=(none)"
+            "[semgraph debug] tool=semgraph_node projectPath_raw=(none) resolved=(unresolved) db=(none) db_exists=false cwd=(none) default_project=(none)"
         );
     }
 
@@ -1456,7 +1456,7 @@ mod tests {
     }
 
     /// All-absent candidates stay the genuine [`ProjectArg::NotIndexed`] "run
-    /// `codegraph init`" case — an absent index is not a bad configuration.
+    /// `semgraph init`" case — an absent index is not a bad configuration.
     #[test]
     fn resolve_project_arg_all_absent_is_not_indexed() {
         let probe = stub_probe(vec![]);

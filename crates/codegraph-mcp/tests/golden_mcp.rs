@@ -1026,7 +1026,7 @@ fn section_count(text: &str) -> usize {
 /// then dropped whole by the total-output admission test.
 ///
 /// Before the fix the whole 617-byte response carried ZERO `#### ` sections and
-/// zero lines of source, while `codegraph query hugeHandler` found the symbol
+/// zero lines of source, while `semgraph query hugeHandler` found the symbol
 /// fine — 4.7% of a 13,000-char budget spent, and no signal about which file was
 /// lost (`includeAdditionalFiles` is gated off at the tiny tier).
 #[test]

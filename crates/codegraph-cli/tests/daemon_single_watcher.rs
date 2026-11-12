@@ -34,7 +34,7 @@ use interprocess::local_socket::traits::Stream as _;
 use interprocess::local_socket::{GenericFilePath, Stream, ToFsName};
 
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_codegraph"))
+    PathBuf::from(env!("CARGO_BIN_EXE_semgraph"))
 }
 
 fn workspace_root() -> PathBuf {
@@ -99,7 +99,7 @@ fn indexed_project(label: &str) -> (TestDir, PathBuf) {
     let status = Command::new(bin())
         .args(["init", project.to_str().unwrap()])
         .status()
-        .expect("run codegraph init");
+        .expect("run semgraph init");
     assert!(status.success(), "init failed for {}", project.display());
     (dir, project)
 }

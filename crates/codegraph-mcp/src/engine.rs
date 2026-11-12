@@ -304,7 +304,7 @@ impl CodeGraphEngine {
             .collect::<Vec<_>>()
             .join("\n");
         let banner = format!(
-            "⚠️ Some files referenced below were edited since the last index sync — their codegraph entries may be stale:\n{files}\nFor accurate content of those specific files, Read them directly. The rest of this response is fresh."
+            "⚠️ Some files referenced below were edited since the last index sync — their semgraph entries may be stale:\n{files}\nFor accurate content of those specific files, Read them directly. The rest of this response is fresh."
         );
         if let Some(first) = result.content.first_mut() {
             first.text = format!("{banner}\n\n{}", first.text);
@@ -418,7 +418,7 @@ impl CodeGraphEngine {
             "These files changed or became unavailable after their last sync:".to_string(),
         ];
         lines.extend(stale.iter().map(|file| format!("- {file}")));
-        lines.push("Retry after a successful codegraph sync, or narrow the query.".to_string());
+        lines.push("Retry after a successful semgraph sync, or narrow the query.".to_string());
         ToolResult::text(lines.join("\n"))
     }
 
@@ -806,7 +806,7 @@ impl CodeGraphEngine {
             .unwrap_or(false);
 
         // Exact node IDs are authoritative. This makes the public
-        // `codegraph search --json` -> `codegraph node <id>` flow round-trip
+        // `semgraph search --json` -> `semgraph node <id>` flow round-trip
         // without routing the opaque ID through fuzzy/qualified-name search.
         let matches = match self.store.node_by_id(symbol)? {
             Some(node) => vec![node],
@@ -1072,7 +1072,7 @@ impl CodeGraphEngine {
         let files = self.store.all_files()?;
         if files.is_empty() {
             return Ok(ToolResult::not_found_text(
-                "No files indexed. Run `codegraph index` first.",
+                "No files indexed. Run `semgraph index` first.",
             ));
         }
 
@@ -2795,7 +2795,7 @@ impl CodeGraphEngine {
             lines.push(
                 "**⚠ Index is PARTIAL:** a resolution pass was interrupted, so some \
                  call edges are missing and the blast radius is incomplete. Run \
-                 `codegraph sync` to heal it."
+                 `semgraph sync` to heal it."
                     .to_string(),
             );
         }
@@ -2809,7 +2809,7 @@ impl CodeGraphEngine {
         let mut files = self.store.all_files()?;
         if files.is_empty() {
             return Ok(ToolResult::text(
-                "No files indexed. Run `codegraph index` first.",
+                "No files indexed. Run `semgraph index` first.",
             ));
         }
         if let Some(prefix) = args.get("path").and_then(Value::as_str) {

@@ -1,7 +1,7 @@
 //! End-to-end test for T7: the local-handshake proxy.
 //!
 //! Spawns the REAL detached daemon into a temp indexed project (reusing the T2
-//! spawn helper + `CARGO_BIN_EXE_codegraph`), then drives `run_proxy` over
+//! spawn helper + `CARGO_BIN_EXE_semgraph`), then drives `run_proxy` over
 //! in-memory pipes with an `initialize` -> `tools/list` -> `tools/call`
 //! JSON-RPC sequence and asserts:
 //!   (a) `initialize` + `tools/list` are answered LOCALLY (match this build's
@@ -31,7 +31,7 @@ use interprocess::local_socket::{GenericFilePath, Stream, ToFsName};
 use serde_json::{Value, json};
 
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_codegraph"))
+    PathBuf::from(env!("CARGO_BIN_EXE_semgraph"))
 }
 
 fn workspace_root() -> PathBuf {
@@ -96,7 +96,7 @@ fn indexed_project(label: &str) -> (TestDir, PathBuf) {
     let status = Command::new(bin())
         .args(["init", project.to_str().unwrap()])
         .status()
-        .expect("run codegraph init");
+        .expect("run semgraph init");
     assert!(status.success(), "init failed for {}", project.display());
     (dir, project)
 }

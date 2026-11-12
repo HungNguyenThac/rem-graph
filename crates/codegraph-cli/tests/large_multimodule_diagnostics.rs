@@ -77,7 +77,7 @@ fn sixty_five_java_modules_vue_and_mobile_stay_within_the_parse_window() {
     }
     assert_eq!(TOTAL_FILES, 6_000);
 
-    let output = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+    let output = Command::new(env!("CARGO_BIN_EXE_semgraph"))
         .args(["init", project.to_str().unwrap(), "--debug"])
         .env("RAYON_NUM_THREADS", "2")
         .env("SEMGRAPH_NO_DAEMON", "1")

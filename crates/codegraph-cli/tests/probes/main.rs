@@ -1,4 +1,4 @@
-//! Real-pipeline probes: small trees indexed by the built `codegraph init`,
+//! Real-pipeline probes: small trees indexed by the built `semgraph init`,
 //! with assertions over the published graph.
 //!
 //! A probe pins one behavior through the same scan, extraction, framework

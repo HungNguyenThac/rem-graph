@@ -4,7 +4,7 @@
 //! release build of 3878d52 (extraction version 22, the current one) wrote for
 //! the mini corpus. Each test plants it in a fresh project namespace as a
 //! `Current` index, edits a file other files depend on, and syncs it through
-//! one of the two incremental paths: `codegraph sync` from the shell, and the
+//! one of the two incremental paths: `semgraph sync` from the shell, and the
 //! watcher's sync of the changed paths. Both must migrate the schema to the
 //! current one in place, without a rebuild, leave the stored-references marker
 //! unwritten (the migration creates `resolved_refs` empty, so the dependents
@@ -270,13 +270,13 @@ struct Run {
 }
 
 fn cli(args: &[&str]) -> Run {
-    let output = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+    let output = Command::new(env!("CARGO_BIN_EXE_semgraph"))
         .args(args)
         .env("SEMGRAPH_NO_DAEMON", "1")
         .env("SEMGRAPH_NO_WATCH", "1")
         .env_remove("SEMGRAPH_DIR")
         .output()
-        .expect("run codegraph binary");
+        .expect("run semgraph binary");
     Run {
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),

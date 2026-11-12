@@ -1,5 +1,5 @@
 //! `GET/POST/DELETE /api/trails` — saved trails, the reader's own tours through
-//! the graph, and the only thing `codegraph ui` ever writes. Upstream
+//! the graph, and the only thing `semgraph ui` ever writes. Upstream
 //! `src/ui-server/api/trails.ts` + `trail-store.ts`.
 //!
 //! Trails live in `<index root>/ui/trails/<slug>.json` — inside the index

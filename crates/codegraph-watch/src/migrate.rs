@@ -50,7 +50,7 @@ const EDGE_FLUSH_ROWS: usize = 20_000;
 const REF_FLUSH_ROWS: usize = 20_000;
 const RESOLVE_BATCH_ROWS: usize = 5_000;
 
-/// The version key an index records for `codegraph status`. Same key and same
+/// The version key an index records for `semgraph status`. Same key and same
 /// workspace version the CLI full index writes.
 const INDEXED_WITH_VERSION_KEY: &str = "indexed_with_version";
 

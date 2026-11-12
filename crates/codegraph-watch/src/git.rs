@@ -4,8 +4,8 @@ use std::process::Command;
 
 use anyhow::{Context, Result};
 
-const MARKER_BEGIN: &str = "# >>> codegraph sync hook >>>";
-const MARKER_END: &str = "# <<< codegraph sync hook <<<";
+const MARKER_BEGIN: &str = "# >>> semgraph sync hook >>>";
+const MARKER_END: &str = "# <<< semgraph sync hook <<<";
 
 pub type GitHookName = &'static str;
 pub const DEFAULT_SYNC_HOOKS: &[GitHookName] = &["post-commit", "post-merge", "post-checkout"];
@@ -29,7 +29,7 @@ pub fn is_git_repo(project_root: impl AsRef<Path>) -> bool {
 /// ignore the `current_dir` we set and instead operate on the ambient repo.
 ///
 /// `codegraph` runs inside git hooks (`post-commit`/`post-merge`/`post-checkout`
-/// run `codegraph sync`), where git exports these — most notably `GIT_DIR` and
+/// run `semgraph sync`), where git exports these — most notably `GIT_DIR` and
 /// `GIT_WORK_TREE`. Without clearing them, a query like "is THIS directory a
 /// repo?" is answered for the hook's repo, not the directory we asked about.
 /// Clearing them makes every git invocation resolve purely from its
@@ -174,9 +174,9 @@ fn marker_block() -> String {
         MARKER_BEGIN,
         "# Keeps the CodeGraph index fresh while the live file watcher is off",
         "# (e.g. WSL2 /mnt drives). Runs in the background so it never blocks git.",
-        "# Managed by codegraph; remove with `codegraph uninit` or delete this block.",
+        "# Managed by codegraph; remove with `semgraph uninit` or delete this block.",
         "if command -v codegraph >/dev/null 2>&1; then",
-        "  ( codegraph sync >/dev/null 2>&1 & ) >/dev/null 2>&1",
+        "  ( semgraph sync >/dev/null 2>&1 & ) >/dev/null 2>&1",
         "fi",
         MARKER_END,
     ]
@@ -426,7 +426,7 @@ mod tests {
         let block = marker_block();
         assert!(block.starts_with(MARKER_BEGIN));
         assert!(block.ends_with(MARKER_END));
-        assert!(block.contains("codegraph sync"));
+        assert!(block.contains("semgraph sync"));
     }
 
     #[test]

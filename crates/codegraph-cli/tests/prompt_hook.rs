@@ -1,4 +1,4 @@
-//! End-to-end tests for the hidden `codegraph prompt-hook` subcommand.
+//! End-to-end tests for the hidden `semgraph prompt-hook` subcommand.
 //!
 //! `prompt-hook` is a confidence-tiered gate (upstream #1126 multilingual gate
 //! + #1136 graph-derived MEDIUM tier, telemetry EXCLUDED):
@@ -9,7 +9,7 @@
 //! - silent — nothing verified → zero-cost no-op.
 //!
 //! Mirrors the spawn-the-real-binary pattern of `sync_incremental.rs` /
-//! `installer.rs` via `CARGO_BIN_EXE_codegraph`.
+//! `installer.rs` via `CARGO_BIN_EXE_semgraph`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -75,10 +75,10 @@ impl Drop for TestDir {
 }
 
 fn cli(args: &[&str]) -> (String, String, bool) {
-    let output = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+    let output = Command::new(env!("CARGO_BIN_EXE_semgraph"))
         .args(args)
         .output()
-        .expect("run codegraph binary");
+        .expect("run semgraph binary");
     (
         String::from_utf8_lossy(&output.stdout).into_owned(),
         String::from_utf8_lossy(&output.stderr).into_owned(),
@@ -89,13 +89,13 @@ fn cli(args: &[&str]) -> (String, String, bool) {
 /// Run `prompt-hook` feeding text over stdin (no positional/flag arg).
 fn cli_stdin(args: &[&str], stdin_text: &str) -> (String, String, bool) {
     use std::io::Write;
-    let mut child = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_semgraph"))
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("spawn codegraph binary");
+        .expect("spawn semgraph binary");
     child
         .stdin
         .as_mut()
@@ -477,7 +477,7 @@ fn prompt_hook_hidden_from_help() {
 #[test]
 fn prompt_hook_kill_switch_silences() {
     let (_dir, project) = index_mini("kill-switch");
-    let output = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+    let output = Command::new(env!("CARGO_BIN_EXE_semgraph"))
         .args([
             "prompt-hook",
             "--path",
@@ -487,7 +487,7 @@ fn prompt_hook_kill_switch_silences() {
         ])
         .env("SEMGRAPH_NO_PROMPT_HOOK", "1")
         .output()
-        .expect("run codegraph binary");
+        .expect("run semgraph binary");
     let out = String::from_utf8_lossy(&output.stdout);
     assert!(output.status.success(), "kill-switch run must exit 0");
     assert!(

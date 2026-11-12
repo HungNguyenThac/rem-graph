@@ -246,7 +246,7 @@ fn parse_cli() -> Cli {
 }
 
 #[derive(Debug, Parser)]
-#[command(name = "codegraph")]
+#[command(name = codegraph_core::brand::BIN_NAME)]
 #[command(version = VERSION)]
 #[command(about = "Code intelligence and knowledge graph for any codebase")]
 struct Cli {
@@ -622,7 +622,7 @@ enum Command {
         #[arg(long = "read-only")]
         read_only: bool,
     },
-    /// Print the codegraph version.
+    /// Print the semgraph version.
     Version,
     /// Generate shell completion scripts (bash, zsh, fish, powershell, elvish).
     Completions {
@@ -965,7 +965,7 @@ fn run(cli: Cli) -> Result<()> {
             read_only,
         } => cmd_ui(path, port, no_open, read_only),
         Command::Version => {
-            println!("codegraph {VERSION}");
+            println!("semgraph {VERSION}");
             Ok(())
         }
         Command::Completions { shell, install } => {
@@ -973,7 +973,12 @@ fn run(cli: Cli) -> Result<()> {
                 install_completions(shell)
             } else {
                 let mut cmd = Cli::command();
-                generate(shell, &mut cmd, "codegraph", &mut io::stdout());
+                generate(
+                    shell,
+                    &mut cmd,
+                    codegraph_core::brand::BIN_NAME,
+                    &mut io::stdout(),
+                );
                 Ok(())
             }
         }
@@ -1008,7 +1013,7 @@ fn generate_completion_bytes(shell: Shell) -> Result<Vec<u8>> {
         .spawn(move || {
             let mut cmd = Cli::command();
             let mut buf = Vec::new();
-            generate(shell, &mut cmd, "codegraph", &mut buf);
+            generate(shell, &mut cmd, codegraph_core::brand::BIN_NAME, &mut buf);
             buf
         })
         .context("failed to start completion generator")?
@@ -1038,21 +1043,28 @@ fn write_completion_file(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+const BIN_NAME: &str = codegraph_core::brand::BIN_NAME;
+
 fn completion_target(shell: Shell) -> Result<PathBuf> {
     Ok(match shell {
         Shell::Bash => {
             let base = env_path("XDG_DATA_HOME")
                 .unwrap_or_else(|| home_dir().unwrap_or_default().join(".local/share"));
-            base.join("bash-completion/completions/codegraph")
+            base.join("bash-completion/completions").join(BIN_NAME)
         }
-        Shell::Zsh => home_dir()?.join(".zfunc/_codegraph"),
-        Shell::Fish => home_dir()?.join(".config/fish/completions/codegraph.fish"),
+        Shell::Zsh => home_dir()?.join(".zfunc").join(format!("_{BIN_NAME}")),
+        Shell::Fish => home_dir()?
+            .join(".config/fish/completions")
+            .join(format!("{BIN_NAME}.fish")),
         Shell::PowerShell => {
             let base = env_path("LOCALAPPDATA")
                 .unwrap_or_else(|| home_dir().unwrap_or_default().join(".local/share"));
-            base.join("codegraph/completion.ps1")
+            base.join(BIN_NAME).join("completion.ps1")
         }
-        Shell::Elvish => home_dir()?.join(".config/codegraph/completion.elv"),
+        Shell::Elvish => home_dir()?
+            .join(".config")
+            .join(BIN_NAME)
+            .join("completion.elv"),
         _ => bail!("unsupported shell for --install"),
     })
 }
@@ -1197,7 +1209,7 @@ fn is_agent_message_wrapper(prompt: &str) -> bool {
         && rest[open_end + 1..].ends_with("</agent-message>")
 }
 
-/// `codegraph prompt-hook` — the Claude `UserPromptSubmit` hook entry point,
+/// `semgraph prompt-hook` — the Claude `UserPromptSubmit` hook entry point,
 /// now a confidence-tiered gate (upstream #1126 + #1136, telemetry EXCLUDED):
 ///
 /// - HIGH — a structural keyword (any of ~29 covered languages) OR a code-shaped
@@ -1345,7 +1357,7 @@ fn cmd_init(
     let project = absolute_path(path.unwrap_or_else(|| PathBuf::from(".")));
     if explicit_init_observes_readable_current(&project)? {
         println!("Already initialized in {}", project.display());
-        println!("Use \"codegraph index\" to re-index or \"codegraph sync\" to update");
+        println!("Use \"semgraph index\" to re-index or \"semgraph sync\" to update");
         return installer::run_install_local_targets(project, target);
     }
     guard_indexable_root(&project)?;
@@ -1446,7 +1458,7 @@ fn previous_daemon_owner_may_be_live(project_root: &Path) -> bool {
 ///
 /// A daemon killed with an open SQLite connection leaves an un-checkpointed
 /// write-ahead log behind, and the sidecar-freedom clause of the `Current` read
-/// contract then refuses EVERY later daemon start until `codegraph init` is
+/// contract then refuses EVERY later daemon start until `semgraph init` is
 /// re-run. The remedy is recovery, not permission: fold that log back into the
 /// main database under an exclusive lease and delete the checkpointed sidecars,
 /// then let the UNCHANGED gate decide. Nothing is relaxed — the gate below still
@@ -1516,7 +1528,7 @@ fn authorize_daemon_startup(project_root: &Path) -> Result<codegraph_daemon::Sta
             bail!(
                 "refusing to start a daemon for {}: {error}; index state is {status} and its \
                  uninitialized tombstone is {tombstone}. This daemon did not publish a pid or \
-                 socket; a detached parent may already have opened {}. Run `codegraph status \
+                 socket; a detached parent may already have opened {}. Run `semgraph status \
                  \"{}\"` for state-specific recovery guidance.",
                 project_root.display(),
                 paths.daemon_log().display(),
@@ -1532,7 +1544,7 @@ fn authorize_daemon_startup(project_root: &Path) -> Result<codegraph_daemon::Sta
 /// The gate admits only a `Current` namespace, and in the default daemon mode
 /// nothing else upgrades an `Outdated` one: the stdio session defers to its
 /// daemon, so every tool call would answer "outdated" until a manual
-/// `codegraph sync`. The upgrade rebuilds only a complete older index, checked
+/// `semgraph sync`. The upgrade rebuilds only a complete older index, checked
 /// under its own exclusive lease, so an older `uninit --force` or a removed
 /// database is never undone. Anything else is left to the gate, which refuses
 /// it with its own recovery guidance, so this never widens what a daemon may
@@ -1558,7 +1570,7 @@ fn upgrade_outdated_index_for_daemon(project_root: &Path) -> Result<()> {
         project = %project_root.display(),
         built,
         current = codegraph_store::CURRENT_EXTRACTION_VERSION,
-        "upgrading an index an older codegraph built before serving it"
+        "upgrading an index an older semgraph built before serving it"
     );
     match codegraph_watch::upgrade_outdated_index_once(project_root) {
         Ok(codegraph_watch::OutdatedUpgrade::Upgraded(outcome)) => tracing::info!(
@@ -1574,7 +1586,7 @@ fn upgrade_outdated_index_for_daemon(project_root: &Path) -> Result<()> {
         Err(error) => {
             return Err(error.context(format!(
                 "refusing to start a daemon for {}: could not upgrade its outdated index. This \
-                 daemon did not publish a pid or socket. Run `codegraph status \"{}\"` for \
+                 daemon did not publish a pid or socket. Run `semgraph status \"{}\"` for \
                  recovery guidance",
                 project_root.display(),
                 project_root.display()
@@ -1616,7 +1628,7 @@ fn cmd_index(
     // so the crash window after deletion but before final writer creation remains
     // reachable; authorization is still decided later under the exclusive lease.
     // An explicit path is the project to rebuild, not a hint to search upward.
-    // A bare `codegraph index` keeps the convenient cwd-to-ancestor discovery.
+    // A bare `semgraph index` keeps the convenient cwd-to-ancestor discovery.
     let allow_ancestor = path.is_none();
     let project = resolve_required_rebuild_project(path, allow_ancestor)?;
     guard_indexable_root(&project)?;
@@ -1661,7 +1673,7 @@ fn cmd_sync(path: Option<PathBuf>, quiet: bool, diagnostics: DiagnosticArgs) -> 
         && paths.current_db().is_file()
     {
         bail!(
-            "index database has no state slots; run `codegraph init {}` to replace it",
+            "index database has no state slots; run `semgraph init {}` to replace it",
             project.display()
         );
     }
@@ -1946,7 +1958,7 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
         // but could not remove it) is unreadable until another `init`; report
         // that recovery instead of failing like a read.
         Err(error @ codegraph_store::StoreError::CurrentTombstoned { .. }) => {
-            let recovery = format!("codegraph init {}", project.display());
+            let recovery = format!("semgraph init {}", project.display());
             if json_output {
                 let mut status = json!({
                     "initialized": false,
@@ -2055,18 +2067,18 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
             });
             if matches!(&extraction_status, ExtractionStatus::Building { .. }) {
                 status["recoveryCommand"] = json!(if uninit_tombstone_present(&resolved) {
-                    format!("codegraph init {}", project.display())
+                    format!("semgraph init {}", project.display())
                 } else {
-                    format!("codegraph index --force {}", project.display())
+                    format!("semgraph index --force {}", project.display())
                 });
             } else if owner_mismatch_recoverable
                 || (matches!(&extraction_status, ExtractionStatus::Outdated { .. })
                     && uninit_tombstone_present(&resolved))
             {
-                status["recoveryCommand"] = json!(format!("codegraph init {}", project.display()));
+                status["recoveryCommand"] = json!(format!("semgraph init {}", project.display()));
             } else if lockless_missing {
                 status["recoveryCommand"] =
-                    json!(format!("codegraph init \"{}\"", project.display()));
+                    json!(format!("semgraph init \"{}\"", project.display()));
             }
             print_json(&status)?;
         } else {
@@ -2089,12 +2101,12 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
                     println!("Index is not readable while the build is incomplete.");
                     if uninit_tombstone_present(&resolved) {
                         println!(
-                            "Recovery: run `codegraph init {}` to rebuild the interrupted index; it still carries an uninit tombstone, which only `init` removes.",
+                            "Recovery: run `semgraph init {}` to rebuild the interrupted index; it still carries an uninit tombstone, which only `init` removes.",
                             project.display()
                         );
                     } else {
                         println!(
-                            "Recovery: run `codegraph index --force {}` to rebuild the interrupted index; `codegraph init {}` is also supported.",
+                            "Recovery: run `semgraph index --force {}` to rebuild the interrupted index; `semgraph init {}` is also supported.",
                             project.display(),
                             project.display()
                         );
@@ -2105,7 +2117,7 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
                         "Index belongs to a different filesystem location because the project was moved or copied."
                     );
                     println!(
-                        "Recovery: run `codegraph init {}` to replace it.",
+                        "Recovery: run `semgraph init {}` to replace it.",
                         project.display()
                     );
                 }
@@ -2118,20 +2130,20 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
                 ExtractionStatus::Outdated { .. } if uninit_tombstone_present(&resolved) => {
                     println!("Index was built by an older extraction version.");
                     println!(
-                        "Recovery: run `codegraph init {}` to rebuild it; it still carries an uninit tombstone, which only `init` removes.",
+                        "Recovery: run `semgraph init {}` to rebuild it; it still carries an uninit tombstone, which only `init` removes.",
                         project.display()
                     );
                 }
                 ExtractionStatus::Outdated { .. } => {
                     println!("Index was built by an older extraction version.");
                     println!(
-                        "Recovery: run `codegraph sync {}` to migrate it.",
+                        "Recovery: run `semgraph sync {}` to migrate it.",
                         project.display()
                     );
                 }
                 _ => {
                     println!("Not initialized");
-                    println!("Run \"codegraph init\" to initialize");
+                    println!("Run \"semgraph init\" to initialize");
                 }
             }
         }
@@ -2261,11 +2273,11 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
     }
     if resolution_incomplete {
         println!(
-            "\n⚠ Index is PARTIAL: a resolution pass was interrupted, so some call\n  edges are missing. Run `codegraph sync` to heal it.\n"
+            "\n⚠ Index is PARTIAL: a resolution pass was interrupted, so some call\n  edges are missing. Run `semgraph sync` to heal it.\n"
         );
     } else if !pending.is_empty() {
         println!(
-            "\nIndex has {} pending source change(s). Run `codegraph sync`.\n",
+            "\nIndex has {} pending source change(s). Run `semgraph sync`.\n",
             pending.total()
         );
     } else if missing_symbols.is_empty() {
@@ -2305,7 +2317,7 @@ impl FilesMissingSymbols {
 
     /// One line per non-empty group: what is wrong, what to do, and up to
     /// three of the files. A hash-based `sync` does not revisit a row whose
-    /// content is current, so a wiped row needs `codegraph index`.
+    /// content is current, so a wiped row needs `semgraph index`.
     fn warnings(&self) -> Vec<String> {
         let sample = |paths: &[String]| {
             let mut text = paths.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
@@ -2321,7 +2333,7 @@ impl FilesMissingSymbols {
         let reindex = self.needs_reindex.len();
         if reindex > 0 {
             lines.push(format!(
-                "{} {} symbols — run `codegraph index` to rebuild {}: {}",
+                "{} {} symbols — run `semgraph index` to rebuild {}: {}",
                 format_number(reindex as i64),
                 if reindex == 1 {
                     "file is missing its"
@@ -2335,7 +2347,7 @@ impl FilesMissingSymbols {
         let unparsed = self.parse_errors.len();
         if unparsed > 0 {
             lines.push(format!(
-                "{} {} missing: {} — `codegraph files --json` shows the errors",
+                "{} {} missing: {} — `semgraph files --json` shows the errors",
                 format_number(unparsed as i64),
                 if unparsed == 1 {
                     "file could not be parsed, so its symbols are"
@@ -2355,7 +2367,7 @@ fn print_wal_status(wal_size: u64, db_size: u64) {
     }
     if wal_size > codegraph_store::wal_valve_threshold_bytes().max(db_size) {
         println!(
-            "⚠ WAL is larger than both the configured limit and the database; stop live CodeGraph processes, then run `codegraph sync` to recover it safely."
+            "⚠ WAL is larger than both the configured limit and the database; stop live CodeGraph processes, then run `semgraph sync` to recover it safely."
         );
     }
 }
@@ -2397,7 +2409,7 @@ fn owner_mismatch_only_reason(
 
 fn owner_mismatch_recovery_error(project: &Path, reason: &CorruptReason) -> String {
     format!(
-        "CodeGraph index state in {} is corrupt: {reason}; the index belongs to a different filesystem location because the project was moved or copied; run `codegraph init {}` to replace it",
+        "CodeGraph index state in {} is corrupt: {reason}; the index belongs to a different filesystem location because the project was moved or copied; run `semgraph init {}` to replace it",
         project.display(),
         project.display()
     )
@@ -2410,7 +2422,7 @@ fn status_extraction_detail(
 ) -> String {
     match status {
         ExtractionStatus::Corrupt { reason } if owner_mismatch_recoverable => format!(
-            "{reason}; the index belongs to a different filesystem location because the project was moved or copied; run `codegraph init {}` to replace it",
+            "{reason}; the index belongs to a different filesystem location because the project was moved or copied; run `semgraph init {}` to replace it",
             project.display()
         ),
         ExtractionStatus::Corrupt { reason } => {
@@ -2483,7 +2495,7 @@ fn cmd_search(
         }
     }
     if strict && is_empty {
-        bail!("codegraph search: no results found for \"{search}\"");
+        bail!("semgraph search: no results found for \"{search}\"");
     }
     Ok(())
 }
@@ -2540,7 +2552,7 @@ fn cmd_files(
 
 /// Whether `SEMGRAPH_DEBUG` is truthy (`"1"`/`"true"`). Retained ONLY as the
 /// back-compat translation into a debug log level (see [`effective_log_level`]);
-/// RUST_LOG is the primary knob. The old `[codegraph debug]` stderr traces are
+/// RUST_LOG is the primary knob. The old `[semgraph debug]` stderr traces are
 /// now `tracing::debug!` events that the EnvFilter gates, so this no longer
 /// gates any print directly.
 fn debug_enabled() -> bool {
@@ -2556,7 +2568,7 @@ fn debug_enabled() -> bool {
 /// BELOW what RUST_LOG asks for — so when RUST_LOG is set we open the base to
 /// `trace` and let the EnvFilter be the sole gate. When RUST_LOG is unset,
 /// `SEMGRAPH_DEBUG=1` bumps the base to `debug` for back-compat with the old
-/// `[codegraph debug]` traces; otherwise the config level is used unchanged.
+/// `[semgraph debug]` traces; otherwise the config level is used unchanged.
 fn effective_log_level(config_level: &str) -> String {
     if std::env::var_os("RUST_LOG").is_some() {
         return "trace".to_string();
@@ -2671,7 +2683,7 @@ fn cmd_serve(
             );
             // A FOREGROUND stdio process like `Direct`: it answers tool calls off
             // any existing index, opening the DB per request, so it must be
-            // visible to `codegraph mcp list` too — this is exactly the
+            // visible to `semgraph mcp list` too — this is exactly the
             // IDE-launched `CWD=$HOME` case that command exists to surface.
             let _registry = register_stdio_mcp_process(project.as_deref(), explicit_path);
             return serve_direct_no_services(project, &project_root, no_watch);
@@ -2717,7 +2729,7 @@ fn cmd_serve(
     }
     eprintln!("\nCodeGraph daemon/watch server\n");
     eprintln!("Daemon and watcher startup is wired here for tasks 24/25.");
-    eprintln!("Use `codegraph serve --mcp` to start the committed MCP stdio server.");
+    eprintln!("Use `semgraph serve --mcp` to start the committed MCP stdio server.");
     Ok(())
 }
 
@@ -2735,7 +2747,7 @@ fn cmd_serve(
 /// per request, so recording cwd would claim a default it does not have. The field
 /// is purely informational either way — nothing filters on it, because a client
 /// can ask any server to open any indexed project — so an absent value is the
-/// honest one, and `codegraph mcp list` renders it as `<none>`.
+/// honest one, and `semgraph mcp list` renders it as `<none>`.
 ///
 /// A registry failure NEVER breaks `serve --mcp`: MCP availability outranks
 /// observability, so an unwritable state dir is warned about and serving
@@ -2764,7 +2776,7 @@ fn register_stdio_mcp_process(
         Err(error) => {
             tracing::warn!(
                 %error,
-                "could not register this stdio MCP process; serving anyway (`codegraph mcp list` \
+                "could not register this stdio MCP process; serving anyway (`semgraph mcp list` \
                  will not show it)"
             );
             None
@@ -2810,7 +2822,7 @@ fn cmd_serve_http(path: Option<PathBuf>, http_addr: &str, detach: bool) -> Resul
             let db = db_path(&project)?;
             if !db.is_file() {
                 anyhow::bail!(
-                    "`serve --http --path` requires an indexed project, but no index was found at {}. Run `codegraph init {}` (or `codegraph index`) first.",
+                    "`serve --http --path` requires an indexed project, but no index was found at {}. Run `semgraph init {}` (or `semgraph index`) first.",
                     db.display(),
                     project.display(),
                 );
@@ -2844,7 +2856,7 @@ fn cmd_serve_http(path: Option<PathBuf>, http_addr: &str, detach: bool) -> Resul
     if let Some(existing) = http_registry::live_entry_for(&addr_key) {
         print_http_conflict(&existing);
         anyhow::bail!(
-            "an HTTP MCP server is already running on {addr_key} (pid {}, started {}); stop it with `codegraph http stop {addr_key}` or choose a different --http-addr",
+            "an HTTP MCP server is already running on {addr_key} (pid {}, started {}); stop it with `semgraph http stop {addr_key}` or choose a different --http-addr",
             existing.pid,
             format_started_at(existing.started_at),
         );
@@ -3022,7 +3034,7 @@ fn serve_http_impl(default_project: Option<PathBuf>, addr: std::net::SocketAddr)
     .context("serving MCP over streamable-HTTP")
 }
 
-/// `codegraph http list`: prune dead entries, then print a table of the live
+/// `semgraph http list`: prune dead entries, then print a table of the live
 /// background HTTP MCP servers (ADDR | PID | MODE | PROJECT | STARTED | LOG).
 fn cmd_http_list() -> Result<()> {
     let servers = codegraph_daemon::http_registry::live_entries();
@@ -3030,7 +3042,7 @@ fn cmd_http_list() -> Result<()> {
     Ok(())
 }
 
-/// `codegraph http status [<addr>]`: with an addr, print detail for that one
+/// `semgraph http status [<addr>]`: with an addr, print detail for that one
 /// server; without, behave like `list` plus a running-count note.
 fn cmd_http_status(addr: Option<String>) -> Result<()> {
     let servers = codegraph_daemon::http_registry::live_entries();
@@ -3057,7 +3069,7 @@ fn cmd_http_status(addr: Option<String>) -> Result<()> {
     Ok(())
 }
 
-/// `codegraph http stop <addr>`: find the live server on `addr`, send it a
+/// `semgraph http stop <addr>`: find the live server on `addr`, send it a
 /// graceful terminate (SIGTERM on unix / TerminateProcess on windows), wait
 /// briefly, and remove its registry entry.
 fn cmd_http_stop(addr: &str) -> Result<()> {
@@ -3092,7 +3104,7 @@ fn cmd_http_stop(addr: &str) -> Result<()> {
     Ok(())
 }
 
-/// `codegraph mcp list`: prune dead entries, then report the live FOREGROUND
+/// `semgraph mcp list`: prune dead entries, then report the live FOREGROUND
 /// stdio MCP processes (`serve --mcp`) — pid, project, start time, version — so
 /// a user can tell WHO is holding an index and HOW to stop it.
 ///
@@ -3127,7 +3139,7 @@ fn cmd_mcp_list(json: bool) -> Result<()> {
                 println!("registry unavailable at {path}: {error}");
                 println!(
                     "Cannot tell which stdio MCP servers are running. Find them with your OS \
-                     process tools (look for `codegraph serve --mcp`), then stop one with {}.",
+                     process tools (look for `semgraph serve --mcp`), then stop one with {}.",
                     mcp_stop_command()
                 );
                 Ok(())
@@ -3149,8 +3161,8 @@ fn print_mcp_table(servers: &[codegraph_daemon::mcp_registry::McpServerInfo]) {
     if servers.is_empty() {
         println!("No stdio MCP servers registered.");
         println!(
-            "Note: older codegraph versions do not register; find those with your OS process \
-             tools (look for `codegraph serve --mcp`)."
+            "Note: older semgraph versions do not register; find those with your OS process \
+             tools (look for `semgraph serve --mcp`)."
         );
         return;
     }
@@ -3170,7 +3182,7 @@ fn print_mcp_table(servers: &[codegraph_daemon::mcp_registry::McpServerInfo]) {
     println!(
         "({} stdio MCP server(s) registered as running). LAUNCH PROJECT is the `--path` each \
          server started with, not a limit on what it can open: any of them can be asked to open \
-         any indexed project. A pid can be reused, so confirm one is still codegraph with `{}` \
+         any indexed project. A pid can be reused, so confirm one is still semgraph with `{}` \
          before stopping it with `{}` — closing the client that launched it is cleaner.",
         servers.len(),
         mcp_identity_check_command(),
@@ -3228,7 +3240,7 @@ fn mcp_identity_check_command() -> &'static str {
 ///
 /// Timestamps are NOT rendered here: [`format_started_at`] reads the local UTC
 /// offset, which would make this function impure and its output TZ-dependent.
-/// The text points at `codegraph mcp list` for start times instead.
+/// The text points at `semgraph mcp list` for start times instead.
 fn index_holder_guidance(
     holders: &[codegraph_daemon::mcp_registry::McpServerInfo],
     registry_unavailable: Option<(&str, &str)>,
@@ -3236,7 +3248,7 @@ fn index_holder_guidance(
     let mut out = String::new();
     if holders.is_empty() {
         out.push_str(
-            "No codegraph stdio MCP server is registered at all, but that does not prove none is \
+            "No semgraph stdio MCP server is registered at all, but that does not prove none is \
              holding this index database:\n",
         );
         if let Some((path, error)) = registry_unavailable {
@@ -3253,7 +3265,7 @@ fn index_holder_guidance(
         );
     } else {
         out.push_str(
-            "Every registered codegraph stdio MCP server is listed below — any of them may be \
+            "Every registered semgraph stdio MCP server is listed below — any of them may be \
              holding this index database open. Each row names the project the server was LAUNCHED \
              for, which is only its default: a client can ask any server to open a different \
              indexed project, so its launch project does not limit which index it may hold.\n",
@@ -3264,7 +3276,7 @@ fn index_holder_guidance(
                 None => "launched without --path, so it has no default project".to_string(),
             };
             out.push_str(&format!(
-                "  - pid {} (codegraph {}) — {launched_for}\n",
+                "  - pid {} (semgraph {}) — {launched_for}\n",
                 info.pid, info.version
             ));
         }
@@ -3273,10 +3285,10 @@ fn index_holder_guidance(
         );
     }
     out.push_str(&format!(
-        "Look for `codegraph serve --mcp` with your OS process tools (`pgrep -af 'codegraph serve \
+        "Look for `semgraph serve --mcp` with your OS process tools (`pgrep -af 'semgraph serve \
          --mcp'` on unix, `tasklist` or Task Manager on Windows). A registered pid is not proof of \
          identity — it may have been reused — so confirm it with `{}` before stopping the holder \
-         with `{}`; closing the client that launched it is cleaner. `codegraph mcp list` shows \
+         with `{}`; closing the client that launched it is cleaner. `semgraph mcp list` shows \
          every registered server with its start time.\n",
         mcp_identity_check_command(),
         mcp_stop_command()
@@ -3462,7 +3474,7 @@ mod index_holder_guidance_tests {
             "cause 2: legacy builds never register at all: {text:?}"
         );
         assert!(
-            text.contains("codegraph serve --mcp") && text.contains("OS process tools"),
+            text.contains("semgraph serve --mcp") && text.contains("OS process tools"),
             "the user must be told what to look for, and with what: {text:?}"
         );
         assert!(
@@ -3504,7 +3516,7 @@ mod index_holder_guidance_tests {
             "legacy builds never register at all, outage or not: {text:?}"
         );
         assert!(
-            text.contains("codegraph serve --mcp") && text.contains(mcp_stop_command()),
+            text.contains("semgraph serve --mcp") && text.contains(mcp_stop_command()),
             "the advice must stay actionable during an outage: {text:?}"
         );
         assert!(text.ends_with('\n'), "must end with a newline: {text:?}");
@@ -3684,7 +3696,7 @@ mod normalize_lexical_tests {
 /// An explicit `--path` pins query resolution but is not permission to create an
 /// index namespace. Services therefore start only for an existing index root;
 /// both bare and explicit launches against an unindexed project remain read-only
-/// and leave `codegraph init` as the sole creator of `.semgraph`.
+/// and leave `semgraph init` as the sole creator of `.semgraph`.
 fn should_run_serve_services(_explicit_path: bool, project_root: &Path) -> bool {
     codegraph_dir(project_root)
         .map(|directory| directory.is_dir())
@@ -3903,7 +3915,7 @@ fn should_run_daemon_services(root: &Path) -> bool {
 fn guard_indexable_root(root: &Path) -> Result<()> {
     if let Some(reason) = codegraph_watch::too_broad_root_reason(root) {
         bail!(
-            "refusing to index {}: {reason}. Run `codegraph init`/`index` inside a specific project directory instead.",
+            "refusing to index {}: {reason}. Run `semgraph init`/`index` inside a specific project directory instead.",
             root.display()
         );
     }
@@ -4218,13 +4230,13 @@ fn replace_older_daemon(project_root: &Path) -> DaemonReplacement {
             version: Some(version),
         } => {
             return DaemonReplacement::Kept(format!(
-                "the project's daemon runs codegraph {version}, which codegraph {VERSION} never \
+                "the project's daemon runs semgraph {version}, which semgraph {VERSION} never \
                  replaces"
             ));
         }
         DaemonPeer::Foreign { version: None } => {
             return DaemonReplacement::Kept(
-                "the project's daemon runs an unknown codegraph version, which is never replaced"
+                "the project's daemon runs an unknown semgraph version, which is never replaced"
                     .to_string(),
             );
         }
@@ -4233,7 +4245,7 @@ fn replace_older_daemon(project_root: &Path) -> DaemonReplacement {
         Ok(paths) => paths.project_identity().to_string(),
         Err(error) => {
             return DaemonReplacement::Kept(format!(
-                "the codegraph {version} daemon was left running: {error:#}"
+                "the semgraph {version} daemon was left running: {error:#}"
             ));
         }
     };
@@ -4252,19 +4264,19 @@ fn replace_older_daemon(project_root: &Path) -> DaemonReplacement {
             tracing::info!(
                 pid,
                 %version,
-                "replaced the daemon an older codegraph install left running"
+                "replaced the daemon an older semgraph install left running"
             );
             DaemonReplacement::Drained
         }
         Ok(ShutdownOutcome::NoDaemon) => DaemonReplacement::Drained,
         Ok(ShutdownOutcome::Unresponsive { pid, detail }) => DaemonReplacement::Kept(format!(
-            "the codegraph {version} daemon (pid {pid}) did not drain when asked ({detail})"
+            "the semgraph {version} daemon (pid {pid}) did not drain when asked ({detail})"
         )),
         Ok(ShutdownOutcome::Declined { pid, detail }) => DaemonReplacement::Kept(format!(
-            "the project's daemon (pid {pid}) is no longer the codegraph {version} one ({detail})"
+            "the project's daemon (pid {pid}) is no longer the semgraph {version} one ({detail})"
         )),
         Err(error) => DaemonReplacement::Kept(format!(
-            "the codegraph {version} daemon could not be asked to drain ({error:#})"
+            "the semgraph {version} daemon could not be asked to drain ({error:#})"
         )),
     }
 }
@@ -4654,12 +4666,12 @@ fn cmd_unlock(path: Option<PathBuf>) -> Result<()> {
                 ) {
                     if uninit_tombstone_present(&paths) {
                         println!(
-                            "Index state remains building; no rollback was performed. Run `codegraph init {}` to rebuild it.",
+                            "Index state remains building; no rollback was performed. Run `semgraph init {}` to rebuild it.",
                             project.display()
                         );
                     } else {
                         println!(
-                            "Index state remains building; no rollback was performed. Run `codegraph index --force {}` to rebuild it (or `codegraph init {}`).",
+                            "Index state remains building; no rollback was performed. Run `semgraph index --force {}` to rebuild it (or `semgraph init {}`).",
                             project.display(),
                             project.display()
                         );
@@ -4721,7 +4733,7 @@ fn cmd_callers(
         godot.print_cli(report.union.is_empty());
     }
     if strict && report.union.is_empty() {
-        bail!("codegraph callers: no callers found for \"{symbol}\"");
+        bail!("semgraph callers: no callers found for \"{symbol}\"");
     }
     Ok(())
 }
@@ -4769,7 +4781,7 @@ fn cmd_callees(
         print_related_report("Callees", "callees", &symbol, &report, Related::Callees);
     }
     if strict && report.union.is_empty() {
-        bail!("codegraph callees: no callees found for \"{symbol}\"");
+        bail!("semgraph callees: no callees found for \"{symbol}\"");
     }
     Ok(())
 }
@@ -4805,7 +4817,7 @@ fn cmd_impact(
         let message = lookup_symbol_not_found_message(&symbol);
         println!("{message}");
         if strict {
-            bail!("codegraph impact: symbol \"{symbol}\" not found");
+            bail!("semgraph impact: symbol \"{symbol}\" not found");
         }
         bail!(message);
     }
@@ -4998,7 +5010,7 @@ fn cmd_node(
     print_engine_result("node", &target, &result, json_output, strict)
 }
 
-/// Decide whether a `codegraph node <target>` argument names an indexed FILE (→
+/// Decide whether a `semgraph node <target>` argument names an indexed FILE (→
 /// file-view mode) or a SYMBOL (→ symbol mode). A path separator or a match
 /// against an indexed file path means file mode; a bare identifier is a symbol.
 fn node_target_is_file(engine: &codegraph_mcp::CodeGraphEngine, target: &str) -> bool {
@@ -5037,10 +5049,10 @@ fn print_engine_result(
         println!("{text}");
     }
     if is_error {
-        bail!("codegraph {command} failed: {text}");
+        bail!("semgraph {command} failed: {text}");
     }
     if strict && result.not_found.unwrap_or(false) {
-        bail!("codegraph {command}: \"{query}\" not found");
+        bail!("semgraph {command}: \"{query}\" not found");
     }
     Ok(())
 }
@@ -7314,7 +7326,7 @@ fn describe_symbol(symbol: &str, file: Option<&str>) -> String {
 
 fn lookup_symbol_not_found_message(symbol: &str) -> String {
     format!(
-        "Symbol \"{symbol}\" not found. Run `codegraph search {symbol}` to search for fuzzy matches."
+        "Symbol \"{symbol}\" not found. Run `semgraph search {symbol}` to search for fuzzy matches."
     )
 }
 
@@ -7411,25 +7423,25 @@ fn resolve_required_project(path: Option<PathBuf>) -> Result<PathBuf> {
     match Store::extraction_status(&paths) {
         ExtractionStatus::Current if paths.current_db().is_file() => Ok(project),
         ExtractionStatus::Current => bail!(
-            "CodeGraph index state is current in {}, but {} is missing; no CodeGraph CLI command can recover this externally damaged namespace. After confirming no CodeGraph process is using it, run `rm -rf -- \"{}\" && codegraph init \"{}\"`.",
+            "CodeGraph index state is current in {}, but {} is missing; no CodeGraph CLI command can recover this externally damaged namespace. After confirming no CodeGraph process is using it, run `rm -rf -- \"{}\" && semgraph init \"{}\"`.",
             project.display(),
             paths.current_db().display(),
             paths.current_root().display(),
             project.display()
         ),
         ExtractionStatus::Building { built: _ } if uninit_tombstone_present(&paths) => bail!(
-            "CodeGraph index build was interrupted in {}; reads remain blocked to avoid false empty results. Run `codegraph init {}` to rebuild it: the index still carries an uninit tombstone, which only `init` removes.",
+            "CodeGraph index build was interrupted in {}; reads remain blocked to avoid false empty results. Run `semgraph init {}` to rebuild it: the index still carries an uninit tombstone, which only `init` removes.",
             project.display(),
             project.display()
         ),
         ExtractionStatus::Building { built: _ } => bail!(
-            "CodeGraph index build was interrupted in {}; reads remain blocked to avoid false empty results. Run `codegraph index --force {}` to rebuild it (or `codegraph init {}`).",
+            "CodeGraph index build was interrupted in {}; reads remain blocked to avoid false empty results. Run `semgraph index --force {}` to rebuild it (or `semgraph init {}`).",
             project.display(),
             project.display(),
             project.display()
         ),
         ExtractionStatus::Uninitialized => bail!(
-            "CodeGraph index removal was interrupted in {}; run `codegraph init {}` to rebuild it",
+            "CodeGraph index removal was interrupted in {}; run `semgraph init {}` to rebuild it",
             project.display(),
             project.display()
         ),
@@ -7441,18 +7453,18 @@ fn resolve_required_project(path: Option<PathBuf>) -> Result<PathBuf> {
                 bail!("{}", lockless_missing_detail(&project, &paths));
             }
             bail!(
-                "CodeGraph not initialized in {}; run `codegraph init {}` to create or replace the index",
+                "CodeGraph not initialized in {}; run `semgraph init {}` to create or replace the index",
                 project.display(),
                 project.display()
             )
         }
         ExtractionStatus::Outdated { built } if uninit_tombstone_present(&paths) => bail!(
-            "CodeGraph index in {} is outdated (built with extraction version {built}) and still carries an uninit tombstone; run `codegraph init {}` to rebuild it",
+            "CodeGraph index in {} is outdated (built with extraction version {built}) and still carries an uninit tombstone; run `semgraph init {}` to rebuild it",
             project.display(),
             project.display()
         ),
         ExtractionStatus::Outdated { built } => bail!(
-            "CodeGraph index in {} is outdated (built with extraction version {built}); run `codegraph index --force {}` to rebuild it",
+            "CodeGraph index in {} is outdated (built with extraction version {built}); run `semgraph index --force {}` to rebuild it",
             project.display(),
             project.display()
         ),
@@ -7465,7 +7477,7 @@ fn resolve_required_project(path: Option<PathBuf>) -> Result<PathBuf> {
                 bail!("{}", owner_mismatch_recovery_error(&project, &reason));
             }
             bail!(
-                "CodeGraph index state in {} is corrupt: {reason}; run `codegraph status {}` for details; manual recovery is required",
+                "CodeGraph index state in {} is corrupt: {reason}; run `semgraph status {}` for details; manual recovery is required",
                 project.display(),
                 project.display()
             )
@@ -7495,7 +7507,7 @@ fn first_existing_database_artifact(paths: &codegraph_core::IndexPaths) -> Resul
 
 fn missing_state_with_database_detail(project: &Path) -> String {
     format!(
-        "index database has no state slots and may have been created by an older version or another tool; run `codegraph init {}` to replace it",
+        "index database has no state slots and may have been created by an older version or another tool; run `semgraph init {}` to replace it",
         project.display()
     )
 }
@@ -7530,7 +7542,7 @@ fn lockless_missing_detail(project: &Path, paths: &codegraph_core::IndexPaths) -
         .parent()
         .expect("the permanent lock always belongs to the current index root");
     format!(
-        "CodeGraph index directory exists at {}, but its permanent lock is missing at {}; a failed background daemon start can leave this stale namespace. Run `codegraph init \"{}\"` to create the lock and rebuild the index.",
+        "CodeGraph index directory exists at {}, but its permanent lock is missing at {}; a failed background daemon start can leave this stale namespace. Run `semgraph init \"{}\"` to create the lock and rebuild the index.",
         root.display(),
         lock.display(),
         project.display()
@@ -7554,7 +7566,7 @@ fn resolve_required_rebuild_project(
         if has_rebuild_namespace(parent) {
             if !allow_ancestor {
                 bail!(
-                    "CodeGraph not initialized in {}; the nearest initialized project is {}. Pass that path to rebuild it, or run `codegraph init {}` to give the requested directory its own index",
+                    "CodeGraph not initialized in {}; the nearest initialized project is {}. Pass that path to rebuild it, or run `semgraph init {}` to give the requested directory its own index",
                     start.display(),
                     parent.display(),
                     start.display()
@@ -7567,7 +7579,7 @@ fn resolve_required_rebuild_project(
     }
     if !allow_ancestor {
         bail!(
-            "CodeGraph not initialized in {}; run `codegraph init {}` to give the requested directory its own index",
+            "CodeGraph not initialized in {}; run `semgraph init {}` to give the requested directory its own index",
             start.display(),
             start.display()
         );
@@ -7600,17 +7612,17 @@ fn warn_ancestor_index_retarget(requested: &Path, resolved: &Path) {
         requested.display()
     );
     eprintln!(
-        "         Run `codegraph init {}` first if you meant to give it its own index.",
+        "         Run `semgraph init {}` first if you meant to give it its own index.",
         requested.display()
     );
 }
 
 const UI_AFTER_HELP: &str = "Examples:
-  $ codegraph ui                    Read the project you're standing in
-  $ codegraph ui ~/code/my-app      Read a specific indexed project
-  $ codegraph ui --port 8080        Use one specific port (fails if it's taken)
-  $ codegraph ui --no-open          Just print the URL (headless boxes, SSH)
-  $ codegraph web                   Same command under its alias
+  $ semgraph ui                    Read the project you're standing in
+  $ semgraph ui ~/code/my-app      Read a specific indexed project
+  $ semgraph ui --port 8080        Use one specific port (fails if it's taken)
+  $ semgraph ui --no-open          Just print the URL (headless boxes, SSH)
+  $ semgraph web                   Same command under its alias
 
 Pick a symbol and you see who calls it on the left, its source in the middle,
 and what it calls on the right at the height of the line that calls it. Search
@@ -7646,7 +7658,7 @@ Without --port it takes 4747, or the next free port if that one is busy.
 Set SEMGRAPH_BROWSER=<command> to choose which browser opens, or
 SEMGRAPH_BROWSER=none to never open one.";
 
-/// `codegraph ui [path]` (alias `web`): serve the embedded viewer over
+/// `semgraph ui [path]` (alias `web`): serve the embedded viewer over
 /// loopback and open it. Reads an index that already exists; never indexes.
 fn cmd_ui(
     path: Option<PathBuf>,
@@ -7669,7 +7681,7 @@ fn cmd_ui(
     let indexed = codegraph_ui::find_indexed_root(&start);
     let project = indexed.clone().unwrap_or_else(|| start.clone());
     // The same sensitive-directory refusal the MCP entry points use, before
-    // anything opens: `codegraph ui /etc` is turned away here.
+    // anything opens: `semgraph ui /etc` is turned away here.
     if let Err(reason) = codegraph_ui::security::validate_project_path(&project) {
         ui_refusal(reason);
     }
@@ -7679,11 +7691,11 @@ fn cmd_ui(
         eprintln!("  The viewer reads an index that already exists — it never creates one.");
         eprintln!("  To index this project:");
         eprintln!();
-        eprintln!("    codegraph init");
+        eprintln!("    semgraph init");
         eprintln!();
         eprintln!("  Already indexed somewhere else? Point the viewer at it:");
         eprintln!();
-        eprintln!("    codegraph ui /path/to/indexed/project");
+        eprintln!("    semgraph ui /path/to/indexed/project");
         eprintln!();
         std::process::exit(1);
     }
@@ -7733,7 +7745,7 @@ fn cmd_ui(
     Ok(())
 }
 
-/// A refusal the way upstream's `codegraph ui` prints one: a cross and the
+/// A refusal the way upstream's `semgraph ui` prints one: a cross and the
 /// sentence — never a stack trace, never an `Error:` prefix.
 fn ui_refusal(message: impl std::fmt::Display) -> ! {
     eprintln!("✗ {message}");
@@ -8800,7 +8812,7 @@ mod pure_helper_tests {
         assert_eq!(
             err.to_string(),
             format!(
-                "CodeGraph not initialized in {}; run `codegraph init {}` to create or replace the index",
+                "CodeGraph not initialized in {}; run `semgraph init {}` to create or replace the index",
                 dir.display(),
                 dir.display()
             )
@@ -8910,7 +8922,7 @@ mod pure_helper_tests {
     fn generate_completion_bytes_are_non_empty_for_bash() {
         let bytes = generate_completion_bytes(clap_complete::Shell::Bash).unwrap();
         assert!(!bytes.is_empty());
-        assert!(String::from_utf8_lossy(&bytes).contains("codegraph"));
+        assert!(String::from_utf8_lossy(&bytes).contains("semgraph"));
     }
 
     #[test]
@@ -9260,28 +9272,28 @@ mod formatter_and_env_tests {
 
         assert_eq!(
             completion_target(Shell::Bash).unwrap(),
-            PathBuf::from("/h/.local/share/bash-completion/completions/codegraph")
+            PathBuf::from("/h/.local/share/bash-completion/completions/semgraph")
         );
         assert_eq!(
             completion_target(Shell::Zsh).unwrap(),
-            PathBuf::from("/h/.zfunc/_codegraph")
+            PathBuf::from("/h/.zfunc/_semgraph")
         );
         assert_eq!(
             completion_target(Shell::Fish).unwrap(),
-            PathBuf::from("/h/.config/fish/completions/codegraph.fish")
+            PathBuf::from("/h/.config/fish/completions/semgraph.fish")
         );
         assert_eq!(
             completion_target(Shell::PowerShell).unwrap(),
-            PathBuf::from("/h/.local/share/codegraph/completion.ps1")
+            PathBuf::from("/h/.local/share/semgraph/completion.ps1")
         );
         assert_eq!(
             completion_target(Shell::Elvish).unwrap(),
-            PathBuf::from("/h/.config/codegraph/completion.elv")
+            PathBuf::from("/h/.config/semgraph/completion.elv")
         );
         env.set("XDG_DATA_HOME", "/xdg");
         assert_eq!(
             completion_target(Shell::Bash).unwrap(),
-            PathBuf::from("/xdg/bash-completion/completions/codegraph")
+            PathBuf::from("/xdg/bash-completion/completions/semgraph")
         );
     }
 
@@ -9396,7 +9408,7 @@ mod formatter_and_env_tests {
         ] {
             let bytes = generate_completion_bytes(shell).unwrap();
             assert!(bytes.len() > 100);
-            assert!(String::from_utf8_lossy(&bytes).contains("codegraph"));
+            assert!(String::from_utf8_lossy(&bytes).contains("semgraph"));
         }
     }
 
@@ -9411,25 +9423,22 @@ mod formatter_and_env_tests {
         // HOME fails here instead of installing into the real home directory.
         env.assert_intact();
         install_completions(Shell::Zsh).unwrap();
-        assert!(dir.join(".zfunc/_codegraph").is_file());
+        assert!(dir.join(".zfunc/_semgraph").is_file());
 
         env.assert_intact();
         install_completions(Shell::Fish).unwrap();
-        assert!(
-            dir.join(".config/fish/completions/codegraph.fish")
-                .is_file()
-        );
+        assert!(dir.join(".config/fish/completions/semgraph.fish").is_file());
 
         env.assert_intact();
         install_completions(Shell::Elvish).unwrap();
-        let elv = dir.join(".config/codegraph/completion.elv");
+        let elv = dir.join(".config/semgraph/completion.elv");
         assert!(elv.is_file());
-        assert!(fs::read_to_string(&elv).unwrap().contains("codegraph"));
+        assert!(fs::read_to_string(&elv).unwrap().contains("semgraph"));
 
         env.assert_intact();
         install_completions(Shell::Bash).unwrap();
         assert!(
-            dir.join(".local/share/bash-completion/completions/codegraph")
+            dir.join(".local/share/bash-completion/completions/semgraph")
                 .is_file()
         );
 
@@ -9446,7 +9455,7 @@ mod formatter_and_env_tests {
 
         env.assert_intact();
         install_completions(Shell::PowerShell).unwrap();
-        let script = dir.join("codegraph/completion.ps1");
+        let script = dir.join("semgraph/completion.ps1");
         assert!(script.is_file());
         env.assert_intact();
         install_completions(Shell::PowerShell).unwrap();

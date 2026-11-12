@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_codegraph"))
+    PathBuf::from(env!("CARGO_BIN_EXE_semgraph"))
 }
 
 fn workspace_root() -> PathBuf {
@@ -98,7 +98,7 @@ fn indexed_project_with(dir: &TestDir, name: &str, extra: Option<(&str, &str)>) 
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
-        .expect("run codegraph init");
+        .expect("run semgraph init");
     assert!(status.success(), "init failed for {}", project.display());
     project
 }

@@ -40,7 +40,7 @@ use std::time::{Duration, Instant};
 const HANDSHAKE_BOUND: Duration = Duration::from_secs(2);
 
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_codegraph"))
+    PathBuf::from(env!("CARGO_BIN_EXE_semgraph"))
 }
 
 fn workspace_root() -> PathBuf {
@@ -102,7 +102,7 @@ fn cli(args: &[&str]) -> (String, String, bool) {
     let output = Command::new(bin())
         .args(args)
         .output()
-        .expect("run codegraph binary");
+        .expect("run semgraph binary");
     (
         String::from_utf8_lossy(&output.stdout).into_owned(),
         String::from_utf8_lossy(&output.stderr).into_owned(),
@@ -256,7 +256,7 @@ fn cold_start_serve_answers_handshake_within_bound() {
     serve.send(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
 
     // (b) tools/list must return within the strict bound AND expose the
-    // codegraph tools (registered without a server prefix in the MCP engine).
+    // semgraph tools (registered without a server prefix in the MCP engine).
     serve.send(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
     let list_started = Instant::now();
     let list = serve

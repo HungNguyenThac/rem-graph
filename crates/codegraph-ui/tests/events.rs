@@ -169,7 +169,7 @@ async fn id_of(viewer: &Viewer, name: &str) -> String {
 }
 
 /// Has another writer sync the project, as a daemon's watcher or
-/// `codegraph sync` does while the viewer is open.
+/// `semgraph sync` does while the viewer is open.
 async fn sync(project: &Project) {
     let root = project.root().to_path_buf();
     blocking("sync the project from another writer", move || {
@@ -427,7 +427,7 @@ fn announces_the_index_moving_and_names_what_the_sync_picked_up() {
             "the index watcher came up"
         );
         let_the_watch_settle().await;
-        // Another writer re-indexes — what a daemon's watcher or `codegraph sync`
+        // Another writer re-indexes — what a daemon's watcher or `semgraph sync`
         // does while the viewer is open.
         project.write(
             "src/greet.ts",

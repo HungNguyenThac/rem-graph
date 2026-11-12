@@ -90,7 +90,7 @@ pub fn retain_project_daemon(project_root: &Path, no_watch: bool) -> Result<Proj
         // removed. Several racing sessions may all spawn children, but the
         // daemon pid lock and writer.pid converge them onto exactly one owner.
         let _ = crate::clear_stale_daemon_socket(&project_root);
-        let executable = std::env::current_exe().context("resolving codegraph executable")?;
+        let executable = std::env::current_exe().context("resolving semgraph executable")?;
         crate::spawn_detached_daemon_for_project_service(&executable, &project_root, no_watch)
             .context("starting shared daemon for explicit projectPath")?;
     }
@@ -120,7 +120,7 @@ pub fn retain_project_daemon_passive(
     let project_root = live_service_root(project_root)?;
     if !daemon_owner_live(&project_root) {
         let _ = crate::clear_stale_daemon_socket(&project_root);
-        let executable = std::env::current_exe().context("resolving codegraph executable")?;
+        let executable = std::env::current_exe().context("resolving semgraph executable")?;
         crate::spawn_detached_daemon(&executable, &project_root, no_watch)
             .context("starting shared daemon for a stdio session")?;
     }
@@ -149,7 +149,7 @@ fn live_service_root(project_root: &Path) -> Result<PathBuf> {
     let project_root = paths.project().to_path_buf();
     if !paths.current_root().is_dir() || !paths.current_db().is_file() {
         bail!(
-            "refusing live services for unindexed project {}; run `codegraph init {}` first",
+            "refusing live services for unindexed project {}; run `semgraph init {}` first",
             project_root.display(),
             project_root.display()
         );

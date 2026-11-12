@@ -32,7 +32,7 @@ fn source(delimiter: &str) -> String {
 }
 
 fn run(cwd: &Path, args: &[&str]) -> (String, String, bool) {
-    let output = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+    let output = Command::new(env!("CARGO_BIN_EXE_semgraph"))
         .args(args)
         .current_dir(cwd)
         .env("SEMGRAPH_NO_DAEMON", "1")

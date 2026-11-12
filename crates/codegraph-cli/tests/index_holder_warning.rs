@@ -1,9 +1,9 @@
-//! `codegraph index` — the PRE-REBUILD warning about stdio MCP servers that may
+//! `semgraph index` — the PRE-REBUILD warning about stdio MCP servers that may
 //! hold this project's index database open (P1-b of the rev55 plan).
 //!
 //! A full rebuild deletes `codegraph.db`/`-wal`/`-shm` before writing the new
 //! index. Unix can unlink an open file; Windows cannot, which is why the partner
-//! team's `index --force` failed while stray `codegraph serve --mcp` processes
+//! team's `index --force` failed while stray `semgraph serve --mcp` processes
 //! were holding the database. The fix for the ROOT cause shipped in v0.41.0
 //! (the MCP engine is request-scoped now); what this suite pins is the remaining
 //! legibility gap — telling the user WHO may be holding the index, BEFORE the
@@ -25,7 +25,7 @@ use std::process::{Command, Stdio};
 use serde_json::json;
 
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_codegraph"))
+    PathBuf::from(env!("CARGO_BIN_EXE_semgraph"))
 }
 
 fn mini_fixture() -> PathBuf {
@@ -88,7 +88,7 @@ fn indexed_project(dir: &TestDir, name: &str) -> PathBuf {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
-        .expect("run codegraph init");
+        .expect("run semgraph init");
     assert!(status.success(), "init failed for {}", project.display());
     project
 }
@@ -131,7 +131,7 @@ fn run_index(registry_dir: &Path, project: &Path, extra: &[&str]) -> Run {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()
-        .expect("run codegraph index");
+        .expect("run semgraph index");
     Run {
         stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
         stderr: String::from_utf8_lossy(&out.stderr).into_owned(),

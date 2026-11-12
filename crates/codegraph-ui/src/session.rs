@@ -41,8 +41,8 @@ fn no_index(project_root: &Path) -> ApiError {
         format!("No CodeGraph index found for {}.", project_root.display()),
         Some(
             "The viewer reads an index that already exists — it never creates one. \
-             Run \"codegraph init\" in that project, or start the viewer against a project \
-             that has one: codegraph ui /path/to/indexed/project"
+             Run \"semgraph init\" in that project, or start the viewer against a project \
+             that has one: semgraph ui /path/to/indexed/project"
                 .to_string(),
         ),
     )
@@ -64,19 +64,19 @@ fn hint_for(status: &ExtractionStatus, project_root: &Path) -> String {
     let root = project_root.display();
     match status {
         ExtractionStatus::Outdated { .. } => format!(
-            "Nothing was opened or changed. Upgrade it in place with \"codegraph sync {root}\"; saved trails are kept."
+            "Nothing was opened or changed. Upgrade it in place with \"semgraph sync {root}\"; saved trails are kept."
         ),
         ExtractionStatus::Building { .. } => {
             "Another CodeGraph process is building it; wait for that to finish, then reload."
                 .to_string()
         }
         ExtractionStatus::Future { .. } => {
-            "It was written by a newer CodeGraph. Upgrade this codegraph binary to read it."
+            "It was written by a newer CodeGraph. Upgrade this semgraph binary to read it."
                 .to_string()
         }
         _ => format!(
             "If another CodeGraph process is rebuilding it, wait for that to finish. \
-             If the index is damaged, rebuild it with \"codegraph init {root}\"."
+             If the index is damaged, rebuild it with \"semgraph init {root}\"."
         ),
     }
 }

@@ -54,6 +54,11 @@ pub const STATE_DIR: &str = "semgraph";
 /// Temp-dir bucket used as the state home when no home directory is known.
 pub const STATE_FALLBACK_DIR: &str = "semgraph-state";
 
+/// Name of the binary (`semgraph`), also the clap command name and the stem of
+/// every file `completions --install` writes, so none can collide with the
+/// `codegraph` ones of the global install.
+pub const BIN_NAME: &str = "semgraph";
+
 /// Name this build registers itself under with MCP hosts (the `serverInfo.name`
 /// it reports and the key the installer writes). Never `codegraph`.
 pub const MCP_SERVER_NAME: &str = "semgraph";

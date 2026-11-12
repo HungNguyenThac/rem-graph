@@ -2,7 +2,7 @@ SHELL := /bin/sh
 .DEFAULT_GOAL := help
 
 PROJECT_NAME := codegraph-rs
-BINARY_NAME := codegraph
+BINARY_NAME := semgraph
 CLI_CRATE := codegraph-rs
 CARGO ?= cargo
 TARGET_DIR := target

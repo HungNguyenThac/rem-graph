@@ -63,8 +63,8 @@ pub enum UninitError {
     /// `Uninitialized` and no runtime child was removed. No pid is ever signalled.
     #[error(
         "uninit is incomplete: {detail}. The index is now uninitialized and its \
-         tombstone is published; rerun `codegraph uninit --force` once the daemon \
-         has exited, or run `codegraph init` to rebuild"
+         tombstone is published; rerun `semgraph uninit --force` once the daemon \
+         has exited, or run `semgraph init` to rebuild"
     )]
     DaemonNotDrained { detail: String },
 }

@@ -42,7 +42,7 @@ use codegraph_store::{
     ExtractionStatus, IndexLease, StatePhase, Store, classify, publish_index_state,
 };
 
-/// Store test-hook barrier envs (compiled into `CARGO_BIN_EXE_codegraph` only
+/// Store test-hook barrier envs (compiled into `CARGO_BIN_EXE_semgraph` only
 /// for this package's test builds, never the shipped binary).
 const BARRIER_ADDR: &str = "SEMGRAPH_TEST_LEASE_BARRIER_ADDR";
 const BARRIER_MODE: &str = "SEMGRAPH_TEST_LEASE_BARRIER_MODE";
@@ -52,7 +52,7 @@ const LEASE_WAIT: Duration = Duration::from_secs(30);
 const TOMBSTONE_BYTES: &[u8] = b"uninitialized\n";
 
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_codegraph"))
+    PathBuf::from(env!("CARGO_BIN_EXE_semgraph"))
 }
 
 fn workspace_root() -> PathBuf {
@@ -79,7 +79,7 @@ fn copy_tree(source: &Path, target: &Path) {
 struct TestProject(PathBuf);
 
 impl TestProject {
-    /// A real `codegraph init` of the mini fixture: a genuinely `Current` v2
+    /// A real `semgraph init` of the mini fixture: a genuinely `Current` v2
     /// namespace with its permanent lock, both state slots, and a database.
     fn indexed(label: &str) -> Self {
         let root = std::env::temp_dir().join(format!(
@@ -98,7 +98,7 @@ impl TestProject {
         let output = Command::new(bin())
             .args(["init", project.to_str().expect("utf-8 project path")])
             .output()
-            .expect("run codegraph init");
+            .expect("run semgraph init");
         assert!(
             output.status.success(),
             "init failed: {}",
@@ -259,7 +259,7 @@ impl Drop for ChildGuard {
 }
 
 /// Spawn the daemon process the way production does when it IS the daemon:
-/// `SEMGRAPH_DAEMON_INTERNAL=1 codegraph serve --mcp --path <project>`.
+/// `SEMGRAPH_DAEMON_INTERNAL=1 semgraph serve --mcp --path <project>`.
 fn daemon_command(project: &Path) -> Command {
     let mut command = Command::new(bin());
     command
@@ -277,7 +277,7 @@ fn uninit_force(project: &Path) -> Output {
         .args(["uninit", "--force"])
         .arg(project)
         .output()
-        .expect("run codegraph uninit --force")
+        .expect("run semgraph uninit --force")
 }
 
 /// A live process this test owns, used ONLY as the pid recorded in an

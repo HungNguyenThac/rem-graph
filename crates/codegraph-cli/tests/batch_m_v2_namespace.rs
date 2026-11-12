@@ -12,7 +12,7 @@ use codegraph_store::{ExtractionStatus, Store};
 use serde_json::Value;
 
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_codegraph"))
+    PathBuf::from(env!("CARGO_BIN_EXE_semgraph"))
 }
 
 fn workspace_root() -> PathBuf {
@@ -89,7 +89,7 @@ fn run_in_env(registry_dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> Run 
     for (k, v) in envs {
         cmd.env(k, v);
     }
-    let output = cmd.output().expect("run codegraph binary");
+    let output = cmd.output().expect("run semgraph binary");
     Run {
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
@@ -129,7 +129,7 @@ fn init_writes_default_project_local_codegraph_root() {
     let run = run_in(dir.path(), &["init", p]);
     assert!(
         run.ok,
-        "setup: `codegraph init` must succeed before the behavioral assertion \
+        "setup: `semgraph init` must succeed before the behavioral assertion \
          (stdout={}, stderr={})",
         run.stdout, run.stderr
     );
@@ -274,7 +274,7 @@ fn status_json_reports_foreign_database_without_opening_or_mutating_it() {
         status["extractionStatusDetail"]
             .as_str()
             .is_some_and(
-                |detail| detail.contains("no state slots") && detail.contains("codegraph init")
+                |detail| detail.contains("no state slots") && detail.contains("semgraph init")
             ),
         "diagnostic must explain the state and remedy: {status}"
     );
@@ -299,7 +299,7 @@ fn status_human_reports_foreign_database_and_init_remedy_without_mutation() {
     assert!(
         run.stdout.contains("index database has no state slots")
             && run.stdout.contains("older version or another tool")
-            && run.stdout.contains("codegraph init")
+            && run.stdout.contains("semgraph init")
             && run.stdout.contains("replace"),
         "human status must name the situation and remedy: stdout={} stderr={}",
         run.stdout,
@@ -329,7 +329,7 @@ fn foreign_database_command_errors_name_explicit_init_without_mutation() {
         );
         let output = format!("{}{}", run.stdout, run.stderr);
         assert!(
-            output.contains("codegraph init") && output.contains(p),
+            output.contains("semgraph init") && output.contains(p),
             "{command} must name the explicit recovery command and project: {output}"
         );
     }

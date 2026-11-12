@@ -51,7 +51,7 @@ impl Ctx<'_> {
 /// it, so the Steps view says it cannot draw steps).
 fn api_index() -> Value {
     json!({
-        "name": "codegraph ui",
+        "name": "semgraph ui",
         "readOnly": false,
         "writes": ["POST /api/trails", "DELETE /api/trails/<id>"],
         "endpoints": [

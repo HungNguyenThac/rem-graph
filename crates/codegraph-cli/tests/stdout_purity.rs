@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_codegraph"))
+    PathBuf::from(env!("CARGO_BIN_EXE_semgraph"))
 }
 
 fn workspace_root() -> PathBuf {
@@ -82,7 +82,7 @@ fn indexed_project(dir: &TestDir) -> PathBuf {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
-        .expect("run codegraph init");
+        .expect("run semgraph init");
     assert!(status.success(), "init failed for {}", project.display());
     project
 }
@@ -212,7 +212,7 @@ fn stdio_serve_stdout_is_pure_jsonrpc_and_logs_go_to_stderr() {
     assert_eq!(
         init_resp["result"]["serverInfo"]["name"],
         json!("semgraph"),
-        "initialize must return the codegraph serverInfo"
+        "initialize must return the semgraph serverInfo"
     );
 
     let initialized = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_codegraph"))
+    PathBuf::from(env!("CARGO_BIN_EXE_semgraph"))
 }
 
 struct TestDir(PathBuf);
@@ -56,7 +56,7 @@ fn initialized_child(workspace: &Path, name: &str) -> PathBuf {
     let output = Command::new(bin())
         .args(["init", project.to_str().unwrap()])
         .output()
-        .expect("run codegraph init");
+        .expect("run semgraph init");
     assert!(
         output.status.success(),
         "init {} failed: stdout={} stderr={}",

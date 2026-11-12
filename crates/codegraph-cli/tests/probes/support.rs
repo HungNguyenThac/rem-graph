@@ -1,7 +1,7 @@
 //! Real-pipeline probe harness.
 //!
 //! [`Project`] writes a small tree into a fresh temporary directory and runs the
-//! built binary (`CARGO_BIN_EXE_codegraph`) `init` on it with
+//! built binary (`CARGO_BIN_EXE_semgraph`) `init` on it with
 //! `SEMGRAPH_NO_DAEMON=1` and `SEMGRAPH_NO_WATCH=1`. Scanning, extraction,
 //! framework detection and resolution therefore run exactly as they do for a
 //! user; nothing is called in-process. [`Graph`] reads the published index back
@@ -52,7 +52,7 @@ pub fn edit_mtime(generation: u32) -> SystemTime {
 }
 
 pub fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_codegraph"))
+    PathBuf::from(env!("CARGO_BIN_EXE_semgraph"))
 }
 
 /// Runs the built `codegraph` with the daemon and the watcher disabled, in
@@ -76,7 +76,7 @@ where
         .unwrap_or_else(|err| panic!("spawn {}: {err}", bin().display()));
     assert!(
         output.status.success(),
-        "`codegraph {}` exited with {}\n--- stdout\n{}--- stderr\n{}",
+        "`semgraph {}` exited with {}\n--- stdout\n{}--- stderr\n{}",
         args.iter()
             .map(|arg| arg.to_string_lossy())
             .collect::<Vec<_>>()
@@ -175,7 +175,7 @@ impl Project {
         &self.root
     }
 
-    /// Runs `codegraph init` on the tree and reads the published graph.
+    /// Runs `semgraph init` on the tree and reads the published graph.
     #[track_caller]
     pub fn index(self) -> Indexed {
         codegraph(&self.root, [OsStr::new("init"), self.root.as_os_str()]);
@@ -244,7 +244,7 @@ impl Indexed {
         self
     }
 
-    /// Runs `codegraph sync` and re-reads the graph.
+    /// Runs `semgraph sync` and re-reads the graph.
     #[track_caller]
     pub fn sync(&mut self) -> &Graph {
         codegraph(self.root(), [OsStr::new("sync"), self.root().as_os_str()]);

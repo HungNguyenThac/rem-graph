@@ -1,4 +1,4 @@
-//! EXACT targets in `codegraph explore` (upstream v1.6.1 #2063): a qualified
+//! EXACT targets in `semgraph explore` (upstream v1.6.1 #2063): a qualified
 //! name (`SQLCompiler.as_sql`) or a line anchor (`compiler.py:776`,
 //! `compiler.py lines 900-1003`).
 //!
@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_codegraph"))
+    PathBuf::from(env!("CARGO_BIN_EXE_semgraph"))
 }
 
 struct TestDir {
@@ -50,7 +50,7 @@ fn run_in(cwd: &Path, args: &[&str]) -> String {
         .current_dir(cwd)
         .env("SEMGRAPH_NO_DAEMON", "1")
         .output()
-        .expect("run codegraph binary");
+        .expect("run semgraph binary");
     assert!(
         output.status.success(),
         "{args:?} failed: {}{}",

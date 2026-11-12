@@ -78,7 +78,7 @@ pub enum IndexLeaseError {
     /// An existing namespace has no permanent lock; state must be classified
     /// before deciding whether explicit init is safe.
     #[error(
-        "existing index namespace has no permanent lock file at {path}; a failed background daemon start can leave this stale shape. Run `codegraph status` from the project root to classify it; only `State: missing` is safe to recover with `codegraph init`."
+        "existing index namespace has no permanent lock file at {path}; a failed background daemon start can leave this stale shape. Run `semgraph status` from the project root to classify it; only `State: missing` is safe to recover with `semgraph init`."
     )]
     LockNotFound { path: PathBuf },
     /// The fixed permanent-lock path is a symlink or Windows reparse point.
@@ -1254,7 +1254,7 @@ mod tests {
         assert_eq!(
             error.to_string(),
             format!(
-                "existing index namespace has no permanent lock file at {}; a failed background daemon start can leave this stale shape. Run `codegraph status` from the project root to classify it; only `State: missing` is safe to recover with `codegraph init`.",
+                "existing index namespace has no permanent lock file at {}; a failed background daemon start can leave this stale shape. Run `semgraph status` from the project root to classify it; only `State: missing` is safe to recover with `semgraph init`.",
                 path.display()
             )
         );

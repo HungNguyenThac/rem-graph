@@ -8,7 +8,7 @@
 //! Only then may the rebuild atomically publish `phase=current`.
 //!
 //! This file is the black-box half of that slice: it drives the shipped
-//! `codegraph init` / `codegraph index --force` commands and then asks the
+//! `semgraph init` / `semgraph index --force` commands and then asks the
 //! state-gated store layer (the accepted `Store::extraction_status` /
 //! `Store::open_for_read` APIs from `f5c57f5`) whether the produced namespace is
 //! a readable `Current`. Before the finalizer lands, `init` builds the DB but
@@ -29,7 +29,7 @@ use codegraph_core::IndexPaths;
 use codegraph_store::{ExtractionStatus, IndexLease, StatePhase, Store, publish_index_state};
 
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_codegraph"))
+    PathBuf::from(env!("CARGO_BIN_EXE_semgraph"))
 }
 
 fn workspace_root() -> PathBuf {
@@ -135,7 +135,7 @@ fn run_in(registry_dir: &Path, args: &[&str]) -> Run {
         .env("SEMGRAPH_HTTP_REGISTRY_DIR", registry_dir)
         .env("SEMGRAPH_NO_DAEMON", "1")
         .output()
-        .expect("run codegraph binary");
+        .expect("run semgraph binary");
     Run {
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
@@ -219,7 +219,7 @@ fn stage_interrupted_building(paths: &IndexPaths, db_present: bool) {
 
 fn building_error(project: &Path) -> String {
     format!(
-        "CodeGraph index build was interrupted in {}; reads remain blocked to avoid false empty results. Run `codegraph index --force {}` to rebuild it (or `codegraph init {}`).",
+        "CodeGraph index build was interrupted in {}; reads remain blocked to avoid false empty results. Run `semgraph index --force {}` to rebuild it (or `semgraph init {}`).",
         project.display(),
         project.display(),
         project.display()
@@ -236,7 +236,7 @@ fn slot_bytes(paths: &IndexPaths) -> [Option<Vec<u8>>; 2] {
 
 fn lock_not_found_error(paths: &IndexPaths) -> String {
     format!(
-        "existing index namespace has no permanent lock file at {}; a failed background daemon start can leave this stale shape. Run `codegraph status` from the project root to classify it; only `State: missing` is safe to recover with `codegraph init`.",
+        "existing index namespace has no permanent lock file at {}; a failed background daemon start can leave this stale shape. Run `semgraph status` from the project root to classify it; only `State: missing` is safe to recover with `semgraph init`.",
         paths.permanent_lock().display()
     )
 }
@@ -310,7 +310,7 @@ fn lockless_root_recovery_daemon_refusal_reports_only_pid_socket_guarantee() {
     assert_eq!(
         body,
         format!(
-            "running as detached MCP daemon: refusing to start a daemon for {}: {store_error}; index state is {status} and its uninitialized tombstone is absent. This daemon did not publish a pid or socket; a detached parent may already have opened {}. Run `codegraph status \"{}\"` for state-specific recovery guidance.",
+            "running as detached MCP daemon: refusing to start a daemon for {}: {store_error}; index state is {status} and its uninitialized tombstone is absent. This daemon did not publish a pid or socket; a detached parent may already have opened {}. Run `semgraph status \"{}\"` for state-specific recovery guidance.",
             project.display(),
             paths.daemon_log().display(),
             project.display()
@@ -337,7 +337,7 @@ fn building_state_recovery_status_guides_only_stale_building() {
     assert_eq!(
         human.stdout,
         format!(
-            "\nCodeGraph Status\n\nProject: {}\nDB Path: {}\nState:   building (extraction version {})\nDaemon:  stopped\nIndex is not readable while the build is incomplete.\nRecovery: run `codegraph index --force {}` to rebuild the interrupted index; `codegraph init {}` is also supported.\n",
+            "\nCodeGraph Status\n\nProject: {}\nDB Path: {}\nState:   building (extraction version {})\nDaemon:  stopped\nIndex is not readable while the build is incomplete.\nRecovery: run `semgraph index --force {}` to rebuild the interrupted index; `semgraph init {}` is also supported.\n",
             project.display(),
             paths.current_db().display(),
             codegraph_store::CURRENT_EXTRACTION_VERSION,
@@ -355,7 +355,7 @@ fn building_state_recovery_status_guides_only_stale_building() {
     assert_eq!(value["extractionStatus"], "building");
     assert_eq!(
         value["recoveryCommand"],
-        format!("codegraph index --force {}", project.display())
+        format!("semgraph index --force {}", project.display())
     );
 }
 
@@ -409,7 +409,7 @@ fn building_state_recovery_unlock_clears_only_stale_locks_and_keeps_reads_blocke
     assert_eq!(
         unlock.stdout,
         format!(
-            "Removed lock file. You can now run indexing again.\nIndex state remains building; no rollback was performed. Run `codegraph index --force {}` to rebuild it (or `codegraph init {}`).\n",
+            "Removed lock file. You can now run indexing again.\nIndex state remains building; no rollback was performed. Run `semgraph index --force {}` to rebuild it (or `semgraph init {}`).\n",
             project.display(),
             project.display()
         )
@@ -452,7 +452,7 @@ fn building_state_recovery_unlock_without_stale_locks_still_guides_recovery() {
     assert_eq!(
         unlock.stdout,
         format!(
-            "No lock file found - nothing to do\nIndex state remains building; no rollback was performed. Run `codegraph index --force {}` to rebuild it (or `codegraph init {}`).\n",
+            "No lock file found - nothing to do\nIndex state remains building; no rollback was performed. Run `semgraph index --force {}` to rebuild it (or `semgraph init {}`).\n",
             project.display(),
             project.display()
         )
@@ -500,7 +500,7 @@ fn full_rebuild_publishes_readable_current_last_via_cli() {
     let run = run_in(dir.path(), &["init", p]);
     assert!(
         run.ok,
-        "setup: `codegraph init` must succeed before the behavioral assertion \
+        "setup: `semgraph init` must succeed before the behavioral assertion \
          (stdout={}, stderr={})",
         run.stdout, run.stderr
     );
@@ -518,7 +518,7 @@ fn full_rebuild_publishes_readable_current_last_via_cli() {
     let reindex = run_in(dir.path(), &["index", "--force", p]);
     assert!(
         reindex.ok,
-        "setup: `codegraph index --force` must succeed: {} {}",
+        "setup: `semgraph index --force` must succeed: {} {}",
         reindex.stdout, reindex.stderr
     );
     assert_readable_current(&paths, "index --force");

@@ -27,7 +27,7 @@ use codegraph_core::IndexPaths;
 use codegraph_store::Store;
 
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_codegraph"))
+    PathBuf::from(env!("CARGO_BIN_EXE_semgraph"))
 }
 
 fn workspace_root() -> PathBuf {
@@ -120,7 +120,7 @@ fn cli(args: &[&str], envs: &[(&str, &str)]) -> (String, String, bool) {
     for (key, value) in envs {
         cmd.env(key, value);
     }
-    let output = cmd.output().expect("run codegraph binary");
+    let output = cmd.output().expect("run semgraph binary");
     (
         String::from_utf8_lossy(&output.stdout).into_owned(),
         String::from_utf8_lossy(&output.stderr).into_owned(),

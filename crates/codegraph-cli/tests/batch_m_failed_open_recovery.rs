@@ -1,7 +1,7 @@
 //! Batch M acceptance item 17 (frozen plan line 779):
 //! `failed_engine_open_is_not_cached_and_next_request_recovers`.
 //!
-//! ONE long-lived SHIPPED MCP process (`codegraph serve --mcp --path <project>`)
+//! ONE long-lived SHIPPED MCP process (`semgraph serve --mcp --path <project>`)
 //! receives a request whose engine/`Store` open FAILS for a real index
 //! state/artifact reason. The process must stay healthy, must retain NOTHING
 //! from that failed open — no cached error, no partial engine, no `Store`, no
@@ -11,7 +11,7 @@
 //!
 //! # The staged failure is a real index inconsistency, not a stub
 //!
-//! The served project is really indexed by the shipped `codegraph init`, then
+//! The served project is really indexed by the shipped `semgraph init`, then
 //! BOTH fixed state slots are removed and nothing else. The namespace therefore
 //! classifies `Missing` while its main database (and its permanent lock) are
 //! still present, which the read gate refuses with
@@ -132,7 +132,7 @@ const FUTURE_STATE: &str = "future";
 const CLOSE_SEAM: &str = concat!("close_cached", "_handles");
 
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_codegraph"))
+    PathBuf::from(env!("CARGO_BIN_EXE_semgraph"))
 }
 
 /// A temp directory removed on drop.
@@ -190,7 +190,7 @@ fn base_command() -> Command {
     command
 }
 
-/// Run the SHIPPED `codegraph init` over `project`, producing a real
+/// Run the SHIPPED `semgraph init` over `project`, producing a real
 /// namespace (permanent lock + published `Current` state slots + stamped,
 /// checkpointed database). Never a hand-authored fixture.
 fn shipped_init(project: &Path) {
@@ -198,10 +198,10 @@ fn shipped_init(project: &Path) {
         .args(["init"])
         .arg(project)
         .output()
-        .expect("run codegraph init");
+        .expect("run semgraph init");
     assert!(
         output.status.success(),
-        "codegraph init failed for {}: stdout={} stderr={}",
+        "semgraph init failed for {}: stdout={} stderr={}",
         project.display(),
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
@@ -621,7 +621,7 @@ fn failed_engine_open_is_not_cached_and_next_request_recovers() {
     assert_eq!(
         init_response["result"]["serverInfo"]["name"],
         json!("semgraph"),
-        "the long-lived process must be the shipped codegraph MCP server: {init_response}"
+        "the long-lived process must be the shipped semgraph MCP server: {init_response}"
     );
     server.send(&initialized);
 

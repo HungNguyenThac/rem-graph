@@ -1,4 +1,4 @@
-//! `codegraph ui` — the local browser viewer: a loopback HTTP server that answers
+//! `semgraph ui` — the local browser viewer: a loopback HTTP server that answers
 //! the viewer's JSON API from the project's index and serves the embedded web app.
 //!
 //! A port of upstream colbymchenry/codegraph `src/ui-server/**` (`v1.6.1`). The
@@ -157,7 +157,7 @@ pub fn has_viewer() -> bool {
     assets::has_viewer()
 }
 
-/// The project root a `codegraph ui [path]` invocation reads: the nearest
+/// The project root a `semgraph ui [path]` invocation reads: the nearest
 /// directory at or above `start` holding an index, as upstream's walk-up does.
 pub fn find_indexed_root(start: &Path) -> Option<PathBuf> {
     let mut current = std::fs::canonicalize(start).ok()?;

@@ -503,7 +503,7 @@ fn touch_one_source(arm: &Path) -> Result<()> {
 // --- CLI discovery ------------------------------------------------------------
 
 fn release_cli(workspace_root: &Path) -> Result<PathBuf> {
-    let candidate = workspace_root.join("target/release/codegraph");
+    let candidate = workspace_root.join("target/release/semgraph");
     if !candidate.is_file() {
         bail!(
             "release CLI not found at {} — build it with `cargo build --release -p codegraph-cli`",

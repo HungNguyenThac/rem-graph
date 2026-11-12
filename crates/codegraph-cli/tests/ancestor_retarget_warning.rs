@@ -45,13 +45,13 @@ impl Drop for TestDir {
 /// Run the binary with `cwd` as its working directory, so a bare `.` argument
 /// exercises the same resolution an interactive user hits.
 fn cli_in(cwd: &Path, args: &[&str]) -> (String, String, bool) {
-    let output = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+    let output = Command::new(env!("CARGO_BIN_EXE_semgraph"))
         .args(args)
         .current_dir(cwd)
         .env("SEMGRAPH_NO_DAEMON", "1")
         .env("SEMGRAPH_NO_WATCH", "1")
         .output()
-        .expect("run codegraph binary");
+        .expect("run semgraph binary");
     (
         String::from_utf8_lossy(&output.stdout).into_owned(),
         String::from_utf8_lossy(&output.stderr).into_owned(),
@@ -92,7 +92,7 @@ fn assert_retarget_warning(stderr: &str, parent: &Path, child: &Path) {
         "the warning must name the ANCESTOR actually operated on: {line}"
     );
     assert!(
-        stderr.contains("codegraph init"),
+        stderr.contains("semgraph init"),
         "the warning must say how to get a child-local index: {stderr}"
     );
 }
@@ -120,7 +120,7 @@ fn index_with_an_explicit_unindexed_child_refuses_to_retarget_the_parent() {
         "the error must name the ancestor without operating on it: {stderr}"
     );
     assert!(
-        stderr.contains("codegraph init"),
+        stderr.contains("semgraph init"),
         "the error must explain how to create a child-local index: {stderr}"
     );
     assert!(

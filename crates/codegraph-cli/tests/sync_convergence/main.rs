@@ -1,10 +1,10 @@
 //! Cross-language sync-versus-fresh convergence matrix.
 //!
 //! Every case writes a `before` tree, indexes it with the built
-//! `codegraph init`, applies one edit, and brings the index up to date through
+//! `semgraph init`, applies one edit, and brings the index up to date through
 //! two drivers:
 //!
-//! - `cli`: `codegraph sync`, the full-scan path a user or a git hook runs;
+//! - `cli`: `semgraph sync`, the full-scan path a user or a git hook runs;
 //! - `watch`: the file watcher's path, `codegraph_watch::sync_changed_paths`
 //!   with exactly the changed paths. When an edit touches a watcher control
 //!   file (the index root's `config.toml` or `codegraph.json`, or the root

@@ -4,7 +4,7 @@
 //! released v0.54.0 binary (extraction version 21) wrote for the mini corpus.
 //! Each test plants it in a fresh project namespace, stages the state slot that
 //! release publishes (`phase=current`, extraction version 21), and upgrades it
-//! through the paths a user hits: `codegraph sync` from the shell, the catch-up
+//! through the paths a user hits: `semgraph sync` from the shell, the catch-up
 //! sync a daemon or MCP session runs when it first opens the project, and a cold
 //! `serve --mcp` session in the default daemon mode, whose daemon must upgrade
 //! the index before it starts serving. Each must classify the namespace as
@@ -67,7 +67,7 @@ fn catch_up_sync_upgrades_a_v0_54_index_to_the_current_schema_and_extraction() {
 /// The default daemon mode: a cold `serve --mcp` session answers direct and
 /// spawns the project's daemon, which used to refuse an `outdated` index at its
 /// startup gate, so nothing ever upgraded it and every tool call failed until a
-/// manual `codegraph sync`. The daemon must upgrade the index first, then serve
+/// manual `semgraph sync`. The daemon must upgrade the index first, then serve
 /// it and keep it live.
 #[cfg(unix)]
 #[test]
@@ -160,7 +160,7 @@ fn a_cold_mcp_session_leaves_an_older_uninit_alone() {
         "the daemon must refuse the uninit as uninitialized:\n{log}"
     );
     assert!(
-        !log.contains("upgrading an index an older codegraph built"),
+        !log.contains("upgrading an index an older semgraph built"),
         "the daemon must not try to upgrade an uninit:\n{log}"
     );
     session.close();
@@ -214,7 +214,7 @@ fn a_daemon_whose_upgrade_fails_still_refuses_the_outdated_index() {
 }
 
 /// The upgrade a daemon runs rebuilds only a complete older index. Each
-/// namespace below is one `codegraph sync` would still migrate.
+/// namespace below is one `semgraph sync` would still migrate.
 #[test]
 fn the_daemon_upgrade_skips_an_interrupted_older_build() {
     let dir = TestDir::new("skip-building");
@@ -300,7 +300,7 @@ mod cold {
     impl Session {
         pub fn start(project: &Path, scratch: &Path) -> Self {
             let stderr_log = scratch.join("serve.stderr.log");
-            let mut child = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+            let mut child = Command::new(env!("CARGO_BIN_EXE_semgraph"))
                 .args(["serve", "--mcp", "--path"])
                 .arg(project)
                 .env_remove("SEMGRAPH_NO_DAEMON")
@@ -654,13 +654,13 @@ struct Run {
 }
 
 fn cli(args: &[&str]) -> Run {
-    let output = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+    let output = Command::new(env!("CARGO_BIN_EXE_semgraph"))
         .args(args)
         .env("SEMGRAPH_NO_DAEMON", "1")
         .env("SEMGRAPH_NO_WATCH", "1")
         .env_remove("SEMGRAPH_DIR")
         .output()
-        .expect("run codegraph binary");
+        .expect("run semgraph binary");
     Run {
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),

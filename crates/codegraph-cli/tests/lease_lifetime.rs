@@ -19,7 +19,7 @@ const WAIT: Duration = Duration::from_secs(10);
 const PROBE_WAIT: Duration = Duration::from_millis(100);
 
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_codegraph"))
+    PathBuf::from(env!("CARGO_BIN_EXE_semgraph"))
 }
 
 fn workspace_root() -> PathBuf {

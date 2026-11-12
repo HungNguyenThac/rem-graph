@@ -1,4 +1,4 @@
-//! CLI arg wiring for `codegraph serve --http`.
+//! CLI arg wiring for `semgraph serve --http`.
 //!
 //! Exercises the real `codegraph` binary (built with `--features rmcp`, gated
 //! below) end-to-end:
@@ -19,7 +19,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_codegraph"))
+    PathBuf::from(env!("CARGO_BIN_EXE_semgraph"))
 }
 
 fn workspace_root() -> PathBuf {
@@ -88,7 +88,7 @@ fn indexed_project_named(dir: &TestDir, name: &str) -> PathBuf {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
-        .expect("run codegraph init");
+        .expect("run semgraph init");
     assert!(status.success(), "init failed for {}", project.display());
     project
 }
@@ -249,8 +249,8 @@ fn serve_http_pinned_without_index_errors_cleanly() {
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.to_lowercase().contains("index") || stderr.to_lowercase().contains("codegraph init"),
-        "error must name the missing index / suggest `codegraph init`: {stderr}"
+        stderr.to_lowercase().contains("index") || stderr.to_lowercase().contains("semgraph init"),
+        "error must name the missing index / suggest `semgraph init`: {stderr}"
     );
     // Must NOT have self-indexed the pinned dir.
     assert!(

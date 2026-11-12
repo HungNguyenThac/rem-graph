@@ -21,7 +21,7 @@ use codegraph_store::{
 };
 
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_codegraph"))
+    PathBuf::from(env!("CARGO_BIN_EXE_semgraph"))
 }
 
 fn workspace_root() -> PathBuf {
@@ -143,7 +143,7 @@ fn run_in_with_config(registry_dir: &Path, args: &[&str], codegraph_dir: Option<
     } else {
         command.env_remove("SEMGRAPH_DIR");
     }
-    let output = command.output().expect("run codegraph binary");
+    let output = command.output().expect("run semgraph binary");
     Run {
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
@@ -242,14 +242,14 @@ fn deadline() -> Instant {
 
 fn lock_not_found_error(paths: &IndexPaths) -> String {
     format!(
-        "existing index namespace has no permanent lock file at {}; a failed background daemon start can leave this stale shape. Run `codegraph status` from the project root to classify it; only `State: missing` is safe to recover with `codegraph init`.",
+        "existing index namespace has no permanent lock file at {}; a failed background daemon start can leave this stale shape. Run `semgraph status` from the project root to classify it; only `State: missing` is safe to recover with `semgraph init`.",
         paths.permanent_lock().display()
     )
 }
 
 fn lockless_missing_detail(project: &Path, paths: &IndexPaths) -> String {
     format!(
-        "CodeGraph index directory exists at {}, but its permanent lock is missing at {}; a failed background daemon start can leave this stale namespace. Run `codegraph init \"{}\"` to create the lock and rebuild the index.",
+        "CodeGraph index directory exists at {}, but its permanent lock is missing at {}; a failed background daemon start can leave this stale namespace. Run `semgraph init \"{}\"` to create the lock and rebuild the index.",
         paths.current_root().display(),
         paths.permanent_lock().display(),
         project.display()
@@ -704,7 +704,7 @@ fn owner_mismatch_reason(paths: &IndexPaths) -> CorruptReason {
 
 fn owner_mismatch_cli_error(project: &Path, reason: &CorruptReason) -> String {
     format!(
-        "CodeGraph index state in {} is corrupt: {reason}; the index belongs to a different filesystem location because the project was moved or copied; run `codegraph init {}` to replace it",
+        "CodeGraph index state in {} is corrupt: {reason}; the index belongs to a different filesystem location because the project was moved or copied; run `semgraph init {}` to replace it",
         project.display(),
         project.display()
     )
@@ -743,7 +743,7 @@ fn owner_mismatch_read_and_status_diagnostics_name_explicit_init_recovery() {
     assert_eq!(
         human.stdout,
         format!(
-            "\nCodeGraph Status\n\nProject: {}\nDB Path: {}\nState:   corrupt: {reason}\nDaemon:  stopped\nIndex belongs to a different filesystem location because the project was moved or copied.\nRecovery: run `codegraph init {}` to replace it.\n",
+            "\nCodeGraph Status\n\nProject: {}\nDB Path: {}\nState:   corrupt: {reason}\nDaemon:  stopped\nIndex belongs to a different filesystem location because the project was moved or copied.\nRecovery: run `semgraph init {}` to replace it.\n",
             project.display(),
             paths.current_db().display(),
             project.display()
@@ -764,13 +764,13 @@ fn owner_mismatch_read_and_status_diagnostics_name_explicit_init_recovery() {
     assert_eq!(
         value["extractionStatusDetail"],
         format!(
-            "{reason}; the index belongs to a different filesystem location because the project was moved or copied; run `codegraph init {}` to replace it",
+            "{reason}; the index belongs to a different filesystem location because the project was moved or copied; run `semgraph init {}` to replace it",
             project.display()
         )
     );
     assert_eq!(
         value["recoveryCommand"],
-        format!("codegraph init {}", project.display())
+        format!("semgraph init {}", project.display())
     );
 }
 
@@ -961,13 +961,13 @@ fn building_state_recovery_reports_exact_per_state_query_diagnostics() {
         let project_display = project.display();
         let expected = match status {
             "building" => format!(
-                "CodeGraph index build was interrupted in {project_display}; reads remain blocked to avoid false empty results. Run `codegraph index --force {project_display}` to rebuild it (or `codegraph init {project_display}`)."
+                "CodeGraph index build was interrupted in {project_display}; reads remain blocked to avoid false empty results. Run `semgraph index --force {project_display}` to rebuild it (or `semgraph init {project_display}`)."
             ),
             "uninitialized" => format!(
-                "CodeGraph index removal was interrupted in {project_display}; run `codegraph init {project_display}` to rebuild it"
+                "CodeGraph index removal was interrupted in {project_display}; run `semgraph init {project_display}` to rebuild it"
             ),
             "outdated" => format!(
-                "CodeGraph index in {project_display} is outdated (built with extraction version {}); run `codegraph index --force {project_display}` to rebuild it",
+                "CodeGraph index in {project_display} is outdated (built with extraction version {}); run `semgraph index --force {project_display}` to rebuild it",
                 CURRENT_EXTRACTION_VERSION - 1
             ),
             "future" => format!(
@@ -975,7 +975,7 @@ fn building_state_recovery_reports_exact_per_state_query_diagnostics() {
                 CURRENT_EXTRACTION_VERSION + 1
             ),
             "corrupt" => format!(
-                "CodeGraph index state in {project_display} is corrupt: both index state slots are valid at sequence 7 with differing payloads; run `codegraph status {project_display}` for details; manual recovery is required"
+                "CodeGraph index state in {project_display} is corrupt: both index state slots are valid at sequence 7 with differing payloads; run `semgraph status {project_display}` for details; manual recovery is required"
             ),
             _ => unreachable!(),
         };
@@ -986,7 +986,7 @@ fn building_state_recovery_reports_exact_per_state_query_diagnostics() {
     let project = dir.path().join("project");
     std::fs::create_dir_all(&project).expect("create fresh project");
     let expected = format!(
-        "CodeGraph not initialized in {}; run `codegraph init {}` to create or replace the index",
+        "CodeGraph not initialized in {}; run `semgraph init {}` to create or replace the index",
         project.display(),
         project.display()
     );
@@ -1008,7 +1008,7 @@ fn building_state_recovery_reports_missing_state_for_every_database_artifact() {
         );
         std::fs::write(&artifact, b"stale database artifact").expect("write database artifact");
         let expected = format!(
-            "index database has no state slots and may have been created by an older version or another tool; run `codegraph init {}` to replace it",
+            "index database has no state slots and may have been created by an older version or another tool; run `semgraph init {}` to replace it",
             project.display()
         );
         assert_query_error(&dir, &project, &expected);
@@ -1025,7 +1025,7 @@ fn building_state_recovery_current_without_database_names_the_working_manual_rem
     let diagnostic_paths =
         IndexPaths::resolve(&project, None).expect("re-resolve published index root");
     let expected = format!(
-        "CodeGraph index state is current in {}, but {} is missing; no CodeGraph CLI command can recover this externally damaged namespace. After confirming no CodeGraph process is using it, run `rm -rf -- \"{}\" && codegraph init \"{}\"`.",
+        "CodeGraph index state is current in {}, but {} is missing; no CodeGraph CLI command can recover this externally damaged namespace. After confirming no CodeGraph process is using it, run `rm -rf -- \"{}\" && semgraph init \"{}\"`.",
         project.display(),
         diagnostic_paths.current_db().display(),
         diagnostic_paths.current_root().display(),
@@ -1139,7 +1139,7 @@ fn lockless_root_recovery_missing_query_and_status_are_actionable() {
     assert_eq!(value["extractionStatusDetail"], detail);
     assert_eq!(
         value["recoveryCommand"],
-        format!("codegraph init \"{}\"", project.display())
+        format!("semgraph init \"{}\"", project.display())
     );
     assert!(!paths.permanent_lock().exists());
 }
@@ -1152,7 +1152,7 @@ fn lockless_root_recovery_fresh_missing_keeps_original_diagnostics_and_creates_n
     let paths = IndexPaths::resolve(&project, None).expect("resolve fresh paths");
     let project_arg = project.to_str().expect("UTF-8 project path");
     let query_error = format!(
-        "CodeGraph not initialized in {}; run `codegraph init {}` to create or replace the index",
+        "CodeGraph not initialized in {}; run `semgraph init {}` to create or replace the index",
         project.display(),
         project.display()
     );
@@ -1170,7 +1170,7 @@ fn lockless_root_recovery_fresh_missing_keeps_original_diagnostics_and_creates_n
     assert_eq!(
         human.stdout,
         format!(
-            "\nCodeGraph Status\n\nProject: {}\nDB Path: {}\nState:   missing\nDaemon:  stopped\nNot initialized\nRun \"codegraph init\" to initialize\n",
+            "\nCodeGraph Status\n\nProject: {}\nDB Path: {}\nState:   missing\nDaemon:  stopped\nNot initialized\nRun \"semgraph init\" to initialize\n",
             project.display(),
             paths.current_db().display()
         )

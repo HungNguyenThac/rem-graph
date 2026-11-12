@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 const REPLY_DEADLINE: Duration = Duration::from_secs(30);
 
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_codegraph"))
+    PathBuf::from(env!("CARGO_BIN_EXE_semgraph"))
 }
 
 struct Workspace {
@@ -78,7 +78,7 @@ impl Workspace {
             .args(["init", "."])
             .env("SEMGRAPH_NO_DAEMON", "1")
             .output()
-            .expect("run codegraph init");
+            .expect("run semgraph init");
         assert!(init.status.success(), "{init:?}");
         root
     }

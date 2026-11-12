@@ -1,5 +1,5 @@
 //! HTTP MCP background mode: `serve --http --detach`, the addr-keyed registry,
-//! multi-instance conflict detection, and the `codegraph http {list,status,stop}`
+//! multi-instance conflict detection, and the `semgraph http {list,status,stop}`
 //! subcommand group. Exercises the real `codegraph` binary end-to-end with an
 //! ISOLATED registry dir (`SEMGRAPH_HTTP_REGISTRY_DIR`) so it never touches a
 //! developer's real state.
@@ -12,7 +12,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_codegraph"))
+    PathBuf::from(env!("CARGO_BIN_EXE_semgraph"))
 }
 
 fn workspace_root() -> PathBuf {
@@ -77,7 +77,7 @@ fn indexed_project(dir: &TestDir) -> PathBuf {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
-        .expect("run codegraph init");
+        .expect("run semgraph init");
     assert!(status.success(), "init failed for {}", project.display());
     project
 }

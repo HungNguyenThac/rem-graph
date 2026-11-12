@@ -94,12 +94,12 @@ fn write_idfields_config(root: &Path) {
 /// project's own index root, not the cwd. `SEMGRAPH_NO_DAEMON` keeps the run
 /// foreground so the test never blocks on a background daemon.
 fn cli_cwd(cwd: &Path, args: &[&str]) -> (String, String, bool) {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_codegraph"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_semgraph"));
     cmd.current_dir(cwd);
     cmd.args(args);
     cmd.env("SEMGRAPH_NO_DAEMON", "1");
     cmd.env("SEMGRAPH_NO_WATCH", "1");
-    let output = cmd.output().expect("run codegraph binary");
+    let output = cmd.output().expect("run semgraph binary");
     (
         String::from_utf8_lossy(&output.stdout).into_owned(),
         String::from_utf8_lossy(&output.stderr).into_owned(),

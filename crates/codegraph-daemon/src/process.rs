@@ -81,7 +81,7 @@ pub fn is_process_alive(pid: u32) -> bool {
 }
 
 /// Send a graceful termination request to `pid` (SIGTERM on unix). Returns true
-/// when the signal was delivered. Used by `codegraph http stop` to stop a
+/// when the signal was delivered. Used by `semgraph http stop` to stop a
 /// background HTTP MCP server by its recorded pid.
 #[cfg(unix)]
 pub fn terminate_pid(pid: u32) -> bool {
@@ -132,7 +132,7 @@ pub fn is_process_alive(pid: u32) -> bool {
 
 /// Send a termination request to `pid` (Windows: `TerminateProcess`). Returns
 /// true when the request was issued. Windows analog of the unix SIGTERM path
-/// used by `codegraph http stop`.
+/// used by `semgraph http stop`.
 #[cfg(windows)]
 pub fn terminate_pid(pid: u32) -> bool {
     use windows_sys::Win32::Foundation::{CloseHandle, FALSE};

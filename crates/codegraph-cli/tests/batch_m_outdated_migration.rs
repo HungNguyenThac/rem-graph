@@ -1,7 +1,7 @@
 //! Batch M — `incremental_sync_on_outdated_v2_forces_all_files` (plan test 9,
 //! frozen plan `upstream-v1.5-portable-fixes.md` lines 557-565 and 750-751).
 //!
-//! `codegraph sync` must classify the namespace BEFORE mutating a single row.
+//! `semgraph sync` must classify the namespace BEFORE mutating a single row.
 //! An `Outdated` namespace (built by an older extraction version) therefore
 //! cannot be updated file-by-file: the sync escalates, under the SAME retained
 //! exclusive lease, to a deterministic full from-source migration that bypasses
@@ -88,11 +88,11 @@ struct Run {
 }
 
 fn cli(args: &[&str]) -> Run {
-    let output = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+    let output = Command::new(env!("CARGO_BIN_EXE_semgraph"))
         .args(args)
         .env("SEMGRAPH_NO_DAEMON", "1")
         .output()
-        .expect("run codegraph binary");
+        .expect("run semgraph binary");
     Run {
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
@@ -249,7 +249,7 @@ fn init_project(label: &str, dir: &TestDir) -> PathBuf {
     let run = cli(&["init", project.to_str().unwrap()]);
     assert!(
         run.ok,
-        "setup {label}: `codegraph init` must succeed (stdout={}, stderr={})",
+        "setup {label}: `semgraph init` must succeed (stdout={}, stderr={})",
         run.stdout, run.stderr
     );
     project
@@ -326,12 +326,12 @@ fn status_on_outdated_namespace_recommends_sync() {
         run.stdout.contains("State:   outdated")
             && run
                 .stdout
-                .contains(&format!("codegraph sync {}", project.display())),
+                .contains(&format!("semgraph sync {}", project.display())),
         "outdated status must prescribe ordinary sync: {}",
         run.stdout
     );
     assert!(
-        !run.stdout.contains("Not initialized") && !run.stdout.contains("codegraph init"),
+        !run.stdout.contains("Not initialized") && !run.stdout.contains("semgraph init"),
         "outdated status must not prescribe initialization: {}",
         run.stdout
     );
@@ -587,7 +587,7 @@ fn outdated_migration_writes_the_java_head_rows_of_index_force() {
     let run = cli(&["init", project.to_str().unwrap()]);
     assert!(
         run.ok,
-        "setup: `codegraph init` must succeed (stdout={}, stderr={})",
+        "setup: `semgraph init` must succeed (stdout={}, stderr={})",
         run.stdout, run.stderr
     );
     let paths = IndexPaths::resolve(&project, None).expect("resolve v2 paths");
@@ -658,7 +658,7 @@ fn outdated_migration_writes_the_kotlin_surface_rows_of_index_force() {
     let run = cli(&["init", project.to_str().unwrap()]);
     assert!(
         run.ok,
-        "setup: `codegraph init` must succeed (stdout={}, stderr={})",
+        "setup: `semgraph init` must succeed (stdout={}, stderr={})",
         run.stdout, run.stderr
     );
     let paths = IndexPaths::resolve(&project, None).expect("resolve v2 paths");
@@ -730,7 +730,7 @@ fn outdated_migration_writes_the_scala_surface_rows_of_index_force() {
     let run = cli(&["init", project.to_str().unwrap()]);
     assert!(
         run.ok,
-        "setup: `codegraph init` must succeed (stdout={}, stderr={})",
+        "setup: `semgraph init` must succeed (stdout={}, stderr={})",
         run.stdout, run.stderr
     );
     let paths = IndexPaths::resolve(&project, None).expect("resolve v2 paths");
@@ -806,7 +806,7 @@ fn outdated_migration_writes_the_csharp_surface_rows_of_index_force() {
     let run = cli(&["init", project.to_str().unwrap()]);
     assert!(
         run.ok,
-        "setup: `codegraph init` must succeed (stdout={}, stderr={})",
+        "setup: `semgraph init` must succeed (stdout={}, stderr={})",
         run.stdout, run.stderr
     );
     let paths = IndexPaths::resolve(&project, None).expect("resolve v2 paths");
@@ -879,7 +879,7 @@ fn outdated_migration_writes_the_member_surface_rows_of_index_force() {
     let run = cli(&["init", project.to_str().unwrap()]);
     assert!(
         run.ok,
-        "setup: `codegraph init` must succeed (stdout={}, stderr={})",
+        "setup: `semgraph init` must succeed (stdout={}, stderr={})",
         run.stdout, run.stderr
     );
     let paths = IndexPaths::resolve(&project, None).expect("resolve v2 paths");
@@ -946,7 +946,7 @@ fn outdated_migration_writes_the_ruby_head_rows_of_index_force() {
     let run = cli(&["init", project.to_str().unwrap()]);
     assert!(
         run.ok,
-        "setup: `codegraph init` must succeed (stdout={}, stderr={})",
+        "setup: `semgraph init` must succeed (stdout={}, stderr={})",
         run.stdout, run.stderr
     );
     let paths = IndexPaths::resolve(&project, None).expect("resolve v2 paths");
@@ -1015,7 +1015,7 @@ fn outdated_migration_writes_the_cfml_component_rows_of_index_force() {
     let run = cli(&["init", project.to_str().unwrap()]);
     assert!(
         run.ok,
-        "setup: `codegraph init` must succeed (stdout={}, stderr={})",
+        "setup: `semgraph init` must succeed (stdout={}, stderr={})",
         run.stdout, run.stderr
     );
     let paths = IndexPaths::resolve(&project, None).expect("resolve v2 paths");
@@ -1087,7 +1087,7 @@ fn outdated_migration_writes_the_solidity_head_rows_of_index_force() {
     let run = cli(&["init", project.to_str().unwrap()]);
     assert!(
         run.ok,
-        "setup: `codegraph init` must succeed (stdout={}, stderr={})",
+        "setup: `semgraph init` must succeed (stdout={}, stderr={})",
         run.stdout, run.stderr
     );
     let paths = IndexPaths::resolve(&project, None).expect("resolve v2 paths");
@@ -1159,7 +1159,7 @@ fn outdated_migration_writes_the_shopify_theme_row_of_index_force() {
     let run = cli(&["init", project.to_str().unwrap()]);
     assert!(
         run.ok,
-        "setup: `codegraph init` must succeed (stdout={}, stderr={})",
+        "setup: `semgraph init` must succeed (stdout={}, stderr={})",
         run.stdout, run.stderr
     );
     let paths = IndexPaths::resolve(&project, None).expect("resolve v2 paths");
@@ -1224,7 +1224,7 @@ fn outdated_migration_writes_the_swift_head_rows_of_index_force() {
     let run = cli(&["init", project.to_str().unwrap()]);
     assert!(
         run.ok,
-        "setup: `codegraph init` must succeed (stdout={}, stderr={})",
+        "setup: `semgraph init` must succeed (stdout={}, stderr={})",
         run.stdout, run.stderr
     );
     let paths = IndexPaths::resolve(&project, None).expect("resolve v2 paths");
@@ -1291,7 +1291,7 @@ fn outdated_migration_writes_the_go_head_rows_of_index_force() {
     let run = cli(&["init", project.to_str().unwrap()]);
     assert!(
         run.ok,
-        "setup: `codegraph init` must succeed (stdout={}, stderr={})",
+        "setup: `semgraph init` must succeed (stdout={}, stderr={})",
         run.stdout, run.stderr
     );
     let paths = IndexPaths::resolve(&project, None).expect("resolve v2 paths");
@@ -1355,7 +1355,7 @@ fn outdated_migration_writes_the_rust_receiver_marker_of_index_force() {
     let run = cli(&["init", project.to_str().unwrap()]);
     assert!(
         run.ok,
-        "setup: `codegraph init` must succeed (stdout={}, stderr={})",
+        "setup: `semgraph init` must succeed (stdout={}, stderr={})",
         run.stdout, run.stderr
     );
     let paths = IndexPaths::resolve(&project, None).expect("resolve v2 paths");
@@ -1417,7 +1417,7 @@ fn outdated_migration_writes_the_objc_head_rows_of_index_force() {
     let run = cli(&["init", project.to_str().unwrap()]);
     assert!(
         run.ok,
-        "setup: `codegraph init` must succeed (stdout={}, stderr={})",
+        "setup: `semgraph init` must succeed (stdout={}, stderr={})",
         run.stdout, run.stderr
     );
     let paths = IndexPaths::resolve(&project, None).expect("resolve v2 paths");
@@ -1484,7 +1484,7 @@ fn outdated_migration_writes_the_dart_head_rows_of_index_force() {
     let run = cli(&["init", project.to_str().unwrap()]);
     assert!(
         run.ok,
-        "setup: `codegraph init` must succeed (stdout={}, stderr={})",
+        "setup: `semgraph init` must succeed (stdout={}, stderr={})",
         run.stdout, run.stderr
     );
     let paths = IndexPaths::resolve(&project, None).expect("resolve v2 paths");
@@ -1562,7 +1562,7 @@ fn outdated_migration_writes_the_dart_library_rows_of_index_force() {
     let run = cli(&["init", project.to_str().unwrap()]);
     assert!(
         run.ok,
-        "setup: `codegraph init` must succeed (stdout={}, stderr={})",
+        "setup: `semgraph init` must succeed (stdout={}, stderr={})",
         run.stdout, run.stderr
     );
     let paths = IndexPaths::resolve(&project, None).expect("resolve v2 paths");
@@ -1666,7 +1666,7 @@ fn outdated_migration_writes_the_lua_module_rows_of_index_force() {
     let run = cli(&["init", project.to_str().unwrap()]);
     assert!(
         run.ok,
-        "setup: `codegraph init` must succeed (stdout={}, stderr={})",
+        "setup: `semgraph init` must succeed (stdout={}, stderr={})",
         run.stdout, run.stderr
     );
     let paths = IndexPaths::resolve(&project, None).expect("resolve v2 paths");
@@ -1743,7 +1743,7 @@ fn outdated_migration_writes_the_php_head_rows_of_index_force() {
     let run = cli(&["init", project.to_str().unwrap()]);
     assert!(
         run.ok,
-        "setup: `codegraph init` must succeed (stdout={}, stderr={})",
+        "setup: `semgraph init` must succeed (stdout={}, stderr={})",
         run.stdout, run.stderr
     );
     let paths = IndexPaths::resolve(&project, None).expect("resolve v2 paths");
@@ -1817,7 +1817,7 @@ fn outdated_migration_writes_the_class_head_rows_of_index_force() {
     let run = cli(&["init", project.to_str().unwrap()]);
     assert!(
         run.ok,
-        "setup: `codegraph init` must succeed (stdout={}, stderr={})",
+        "setup: `semgraph init` must succeed (stdout={}, stderr={})",
         run.stdout, run.stderr
     );
     let paths = IndexPaths::resolve(&project, None).expect("resolve v2 paths");
@@ -1909,7 +1909,7 @@ fn outdated_migration_writes_the_control_rows_of_index_force() {
     let run = cli(&["init", project.to_str().unwrap()]);
     assert!(
         run.ok,
-        "setup: `codegraph init` must succeed (stdout={}, stderr={})",
+        "setup: `semgraph init` must succeed (stdout={}, stderr={})",
         run.stdout, run.stderr
     );
     let paths = IndexPaths::resolve(&project, None).expect("resolve v2 paths");
@@ -2156,7 +2156,7 @@ fn an_older_versions_uninit_stays_reserved_for_an_explicit_init() {
         let run = cli(command);
         assert!(
             !run.ok,
-            "`codegraph {}` must refuse an older uninit: stdout={}, stderr={}",
+            "`semgraph {}` must refuse an older uninit: stdout={}, stderr={}",
             command[0], run.stdout, run.stderr
         );
         assert_namespace_unchanged(
@@ -2289,7 +2289,7 @@ fn an_interrupted_init_after_an_uninit_is_rebuilt_only_by_init() {
     ));
     assert!(paths.tombstone().is_file(), "setup: the tombstone remains");
 
-    let init_command = format!("codegraph init {}", project.display());
+    let init_command = format!("semgraph init {}", project.display());
     let status = cli(&["status", project_arg, "--json"]);
     assert!(status.ok, "status failed: {}", status.stderr);
     let json: serde_json::Value = serde_json::from_str(&status.stdout).expect("status JSON");
@@ -2323,12 +2323,12 @@ fn an_interrupted_init_after_an_uninit_is_rebuilt_only_by_init() {
         let run = cli(command);
         assert!(
             !run.ok,
-            "`codegraph {}` must refuse an index under the tombstone: stdout={}, stderr={}",
+            "`semgraph {}` must refuse an index under the tombstone: stdout={}, stderr={}",
             command[0], run.stdout, run.stderr
         );
         assert!(
             run.stderr.contains("tombstone"),
-            "`codegraph {}` must say why: {}",
+            "`semgraph {}` must say why: {}",
             command[0],
             run.stderr
         );
@@ -2380,7 +2380,7 @@ fn sync_refuses_an_older_index_under_the_tombstone() {
     );
     fs::write(paths.tombstone(), b"uninitialized\n").expect("stage the tombstone");
 
-    let init_command = format!("codegraph init {}", project.display());
+    let init_command = format!("semgraph init {}", project.display());
     let status = cli(&["status", project_arg, "--json"]);
     assert!(status.ok, "status failed: {}", status.stderr);
     let json: serde_json::Value = serde_json::from_str(&status.stdout).expect("status JSON");
@@ -2394,7 +2394,7 @@ fn sync_refuses_an_older_index_under_the_tombstone() {
     let human = cli(&["status", project_arg]);
     assert!(human.ok, "status failed: {}", human.stderr);
     assert!(
-        human.stdout.contains(&init_command) && !human.stdout.contains("codegraph sync"),
+        human.stdout.contains(&init_command) && !human.stdout.contains("semgraph sync"),
         "status must recommend init, not sync: {}",
         human.stdout
     );
@@ -2428,7 +2428,7 @@ fn status_reports_a_current_index_under_the_tombstone() {
     fs::write(paths.tombstone(), b"uninitialized\n").expect("stage the tombstone");
     assert_eq!(Store::extraction_status(&paths), ExtractionStatus::Current);
 
-    let init_command = format!("codegraph init {}", project.display());
+    let init_command = format!("semgraph init {}", project.display());
     let status = cli(&["status", project_arg, "--json"]);
     assert!(
         status.ok,
@@ -2461,7 +2461,7 @@ fn status_reports_a_current_index_under_the_tombstone() {
     );
     let read = cli(&["search", "add", "-p", project_arg]);
     assert!(
-        !read.ok && read.stderr.contains("codegraph init"),
+        !read.ok && read.stderr.contains("semgraph init"),
         "the read error must name init: {}",
         read.stderr
     );

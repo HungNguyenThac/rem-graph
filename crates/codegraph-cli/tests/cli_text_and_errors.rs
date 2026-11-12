@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_codegraph"))
+    PathBuf::from(env!("CARGO_BIN_EXE_semgraph"))
 }
 
 fn workspace_root() -> PathBuf {
@@ -78,7 +78,7 @@ fn run_in(registry_dir: &Path, args: &[&str]) -> Run {
         .env("SEMGRAPH_HTTP_REGISTRY_DIR", registry_dir)
         .env("SEMGRAPH_NO_DAEMON", "1")
         .output()
-        .expect("run codegraph binary");
+        .expect("run semgraph binary");
     Run {
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
@@ -268,7 +268,7 @@ fn lookup_commands_refuse_fuzzy_only_symbol_matches() {
             run.stdout
         );
         assert!(
-            run.stderr.contains("not found") && run.stderr.contains("codegraph search ad"),
+            run.stderr.contains("not found") && run.stderr.contains("semgraph search ad"),
             "{command} must provide actionable fuzzy-search guidance: {}",
             run.stderr
         );
@@ -297,7 +297,7 @@ fn impact_text_output_and_not_found_branch() {
     );
     assert!(
         miss.stderr.contains("not found")
-            && miss.stderr.contains("codegraph search no_such_symbol_zzz"),
+            && miss.stderr.contains("semgraph search no_such_symbol_zzz"),
         "missing symbol must print actionable guidance: {}",
         miss.stderr
     );

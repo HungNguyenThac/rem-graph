@@ -108,12 +108,12 @@ fn cli(args: &[&str]) -> (String, String, bool) {
 }
 
 fn cli_with_threads(args: &[&str], threads: Option<&str>) -> (String, String, bool) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_codegraph"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_semgraph"));
     command.args(args);
     if let Some(threads) = threads {
         command.env("RAYON_NUM_THREADS", threads);
     }
-    let output = command.output().expect("run codegraph binary");
+    let output = command.output().expect("run semgraph binary");
     (
         String::from_utf8_lossy(&output.stdout).into_owned(),
         String::from_utf8_lossy(&output.stderr).into_owned(),

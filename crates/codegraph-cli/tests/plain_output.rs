@@ -71,7 +71,7 @@ impl Project {
     }
 
     fn run(&self, args: &[&str], env: &[(&str, &str)]) -> std::process::Output {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_codegraph"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_semgraph"));
         command
             .args(args)
             .current_dir(&self.root)

@@ -1,6 +1,6 @@
 //! Regression test for the Zed bare-serve roots-adoption race.
 //!
-//! A bare `codegraph serve --mcp` (NO `--path`) launched from an UNINDEXED cwd
+//! A bare `semgraph serve --mcp` (NO `--path`) launched from an UNINDEXED cwd
 //! must NOT self-index that cwd (the old `spawn_catch_up` -> `Store::open` race
 //! created `.semgraph/` there, defeating roots adoption). It must instead
 //! request `roots/list`, adopt the INDEXED workspace root the client reports,
@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_codegraph"))
+    PathBuf::from(env!("CARGO_BIN_EXE_semgraph"))
 }
 
 fn workspace_root() -> PathBuf {
@@ -89,7 +89,7 @@ fn indexed_project(dir: &TestDir) -> PathBuf {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
-        .expect("run codegraph init");
+        .expect("run semgraph init");
     assert!(status.success(), "init failed for {}", project.display());
     project
 }

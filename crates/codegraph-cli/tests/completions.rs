@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn assert_completions(shell: &str) {
-    let assert = Command::cargo_bin("codegraph")
-        .expect("locate codegraph binary")
+    let assert = Command::cargo_bin("semgraph")
+        .expect("locate semgraph binary")
         .args(["completions", shell])
         .assert()
         .success();
@@ -16,8 +16,8 @@ fn assert_completions(shell: &str) {
         stdout.len()
     );
     assert!(
-        stdout.contains("codegraph"),
-        "{shell} completion script does not mention codegraph"
+        stdout.contains("semgraph"),
+        "{shell} completion script does not mention semgraph"
     );
 }
 
@@ -60,18 +60,18 @@ fn unique_temp_dir(tag: &str) -> PathBuf {
 fn completions_bash_install_writes_file() {
     let home = unique_temp_dir("bash-home");
     let data = unique_temp_dir("bash-data");
-    Command::cargo_bin("codegraph")
-        .expect("locate codegraph binary")
+    Command::cargo_bin("semgraph")
+        .expect("locate semgraph binary")
         .args(["completions", "bash", "--install"])
         .env("HOME", &home)
         .env("XDG_DATA_HOME", &data)
         .assert()
         .success();
-    let target = data.join("bash-completion/completions/codegraph");
+    let target = data.join("bash-completion/completions/semgraph");
     let script = std::fs::read_to_string(&target).expect("bash completion file written");
     assert!(
-        script.contains("codegraph"),
-        "bash completion file does not mention codegraph"
+        script.contains("semgraph"),
+        "bash completion file does not mention semgraph"
     );
     std::fs::remove_dir_all(&home).ok();
     std::fs::remove_dir_all(&data).ok();
@@ -84,8 +84,8 @@ fn completions_powershell_install_is_idempotent() {
     let profile = profile_dir.join("Microsoft.PowerShell_profile.ps1");
 
     let run = || {
-        Command::cargo_bin("codegraph")
-            .expect("locate codegraph binary")
+        Command::cargo_bin("semgraph")
+            .expect("locate semgraph binary")
             .args(["completions", "powershell", "--install"])
             .env("LOCALAPPDATA", &local)
             .env("SEMGRAPH_PS_PROFILE", &profile)
@@ -94,7 +94,7 @@ fn completions_powershell_install_is_idempotent() {
     };
 
     run();
-    let script = local.join("codegraph/completion.ps1");
+    let script = local.join("semgraph/completion.ps1");
     let script_body = std::fs::read_to_string(&script).expect("powershell script written");
     assert!(
         script_body.contains("using namespace System.Management.Automation"),

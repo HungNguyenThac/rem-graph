@@ -10,7 +10,7 @@ use assert_fs::prelude::*;
 use rstest::rstest;
 
 fn run_install(home: &TempDir, project: &std::path::Path, target: &str) {
-    Command::cargo_bin("codegraph")
+    Command::cargo_bin("semgraph")
         .unwrap()
         .args(["install", &format!("--target={target}"), "--local", "--yes"])
         .current_dir(project)
@@ -224,7 +224,7 @@ fn zed_install_writes_stdio_plus_commented_ssh_and_http_alternatives() {
     );
 
     // uninstall removes the active semgraph entry, leaving the sibling.
-    Command::cargo_bin("codegraph")
+    Command::cargo_bin("semgraph")
         .unwrap()
         .args(["uninstall", "--target=zed", "--local"])
         .current_dir(project.path())
@@ -265,7 +265,7 @@ fn zed_init_injects_commented_alternatives() {
         .write_str("fn main() {}\n")
         .unwrap();
 
-    Command::cargo_bin("codegraph")
+    Command::cargo_bin("semgraph")
         .unwrap()
         .args(["init", "--target=zed"])
         .current_dir(project.path())
@@ -298,7 +298,7 @@ fn zed_init_injects_commented_alternatives() {
 
 #[test]
 fn version_subcommand_matches_flag() {
-    let sub = Command::cargo_bin("codegraph")
+    let sub = Command::cargo_bin("semgraph")
         .unwrap()
         .arg("version")
         .assert()
@@ -306,7 +306,7 @@ fn version_subcommand_matches_flag() {
         .get_output()
         .stdout
         .clone();
-    let flag = Command::cargo_bin("codegraph")
+    let flag = Command::cargo_bin("semgraph")
         .unwrap()
         .arg("--version")
         .assert()
@@ -318,14 +318,14 @@ fn version_subcommand_matches_flag() {
         sub, flag,
         "`version` and `--version` must print the same line"
     );
-    assert!(String::from_utf8_lossy(&sub).starts_with("codegraph "));
+    assert!(String::from_utf8_lossy(&sub).starts_with("semgraph "));
 }
 
 #[test]
 fn self_update_command_is_gone() {
     // semgraph never talks to GitHub: the upstream `self-update` command (and
     // its HTTP client dependency) is removed.
-    Command::cargo_bin("codegraph")
+    Command::cargo_bin("semgraph")
         .unwrap()
         .arg("self-update")
         .assert()

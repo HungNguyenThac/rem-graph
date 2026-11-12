@@ -1,4 +1,4 @@
-//! `codegraph ui` end to end — a port of upstream `__tests__/cli-ui-command.test.ts`
+//! `semgraph ui` end to end — a port of upstream `__tests__/cli-ui-command.test.ts`
 //! (`v1.6.1`) plus its viewer gate (`src/bin/viewer-gate.ts`): the binary is
 //! run for real, the server it starts is asked over a real socket, and every
 //! wait is bounded.
@@ -36,7 +36,7 @@ impl Drop for TestDir {
 }
 
 fn command(args: &[&str], viewer: bool) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_codegraph"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_semgraph"));
     command
         .args(args)
         .env("SEMGRAPH_NO_DAEMON", "1")
@@ -89,7 +89,7 @@ impl Viewer {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .expect("spawn codegraph ui");
+            .expect("spawn semgraph ui");
         let (tx, lines) = mpsc::channel();
         for stream in [
             Box::new(child.stdout.take().unwrap()) as Box<dyn Read + Send>,
@@ -123,7 +123,7 @@ impl Viewer {
                         break;
                     }
                 }
-                Err(_) => panic!("codegraph ui never printed a URL:\n{}", viewer.output),
+                Err(_) => panic!("semgraph ui never printed a URL:\n{}", viewer.output),
             }
         }
         viewer
@@ -204,7 +204,7 @@ fn the_viewer_is_refused_unless_codegraph_ui_is_1() {
         let command = if args.contains(&"web") { "web" } else { "ui" };
         assert!(
             output.contains(&format!(
-                "error: 'codegraph {command}' is not in this release yet. The browser viewer is coming in an upcoming release."
+                "error: 'semgraph {command}' is not in this release yet. The browser viewer is coming in an upcoming release."
             )),
             "{args:?}: {output}"
         );
@@ -268,7 +268,7 @@ fn gives_friendly_guidance_never_a_stack_trace_when_there_is_no_index() {
     let (code, output) = run(&["ui", dir.path.to_str().unwrap()], true);
     assert_eq!(code, 1);
     assert!(output.contains("No CodeGraph index found"), "{output}");
-    assert!(output.contains("codegraph init"));
+    assert!(output.contains("semgraph init"));
     assert!(!output.contains("Error:"), "{output}");
     assert!(!output.contains("panicked"));
 }
@@ -334,7 +334,7 @@ fn opener(dir: &TestDir) -> (PathBuf, PathBuf) {
         .unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         wait_until_executable(&script);
-        // The warm-up run wrote an empty marker; the tests read only what `codegraph ui` writes.
+        // The warm-up run wrote an empty marker; the tests read only what `semgraph ui` writes.
         let _ = std::fs::remove_file(&marker);
         script
     };
@@ -345,7 +345,7 @@ fn opener(dir: &TestDir) -> (PathBuf, PathBuf) {
 ///
 /// Another thread of this test binary may fork while the script is still open for writing; the
 /// child holds the inherited descriptor until it execs, and running the script meanwhile fails with
-/// ETXTBSY, so `codegraph ui` could not start the stand-in browser. Once one run succeeds no writer
+/// ETXTBSY, so `semgraph ui` could not start the stand-in browser. Once one run succeeds no writer
 /// is left.
 #[cfg(not(windows))]
 fn wait_until_executable(script: &Path) {

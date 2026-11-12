@@ -26,7 +26,7 @@ const EDIT_VISIBLE_WITHIN: Duration = Duration::from_secs(15);
 const READ_ONLY_NOTICE: &str = "Serving reads in-process without auto-sync";
 
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_codegraph"))
+    PathBuf::from(env!("CARGO_BIN_EXE_semgraph"))
 }
 
 struct TestDir(PathBuf);
@@ -74,7 +74,7 @@ fn indexed_project(dir: &TestDir) -> PathBuf {
         .env_remove("SEMGRAPH_DIR")
         .env("SEMGRAPH_NO_DAEMON", "1")
         .output()
-        .expect("run codegraph init");
+        .expect("run semgraph init");
     assert!(
         output.status.success(),
         "init failed: {}",
@@ -442,7 +442,7 @@ fn a_daemon_exits_once_its_copied_install_is_replaced() {
     let install_dir = dir.path().join("install");
     fs::create_dir_all(&install_dir).unwrap();
     let copy = install_dir.join(bin().file_name().unwrap());
-    fs::copy(bin(), &copy).expect("copy the codegraph binary");
+    fs::copy(bin(), &copy).expect("copy the semgraph binary");
 
     let mut daemon = Command::new(&copy)
         .args(["serve", "--mcp", "--path"])

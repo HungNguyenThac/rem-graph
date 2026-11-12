@@ -39,14 +39,14 @@ impl Drop for TestDir {
 }
 
 fn cli(args: &[&str]) {
-    let output = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+    let output = Command::new(env!("CARGO_BIN_EXE_semgraph"))
         .args(args)
         .env("SEMGRAPH_NO_DAEMON", "1")
         .output()
-        .expect("run codegraph binary");
+        .expect("run semgraph binary");
     assert!(
         output.status.success(),
-        "codegraph {args:?} failed: stdout={} stderr={}",
+        "semgraph {args:?} failed: stdout={} stderr={}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );

@@ -1,4 +1,4 @@
-//! The browser viewer (`codegraph ui`, alias `web`) ships in the binary but is
+//! The browser viewer (`semgraph ui`, alias `web`) ships in the binary but is
 //! not part of a release yet. Until it launches, both spellings — also as
 //! `help ui` or `ui --help` — are refused before any startup work unless
 //! `SEMGRAPH_UI=1` is set, which keeps it usable for the people testing it. A
@@ -35,7 +35,7 @@ pub fn requested_viewer_command(args: &[String]) -> Option<&str> {
 /// The refusal upstream prints, word for word.
 pub fn refusal(command: &str) -> String {
     format!(
-        "error: 'codegraph {command}' is not in this release yet. The browser viewer is coming in an upcoming release."
+        "error: 'semgraph {command}' is not in this release yet. The browser viewer is coming in an upcoming release."
     )
 }
 

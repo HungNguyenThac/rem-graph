@@ -13,7 +13,7 @@
 //! process:
 //!
 //!   1. Write a LONG source file (>`WHOLE_FILE_MAX_LINES` = 220 lines) with a
-//!      symbol near the very end, then `codegraph init` — the DB records that
+//!      symbol near the very end, then `semgraph init` — the DB records that
 //!      symbol's `end_line` deep in the file (~896).
 //!   2. SHRINK the file on disk to ~300 lines: still >220 so `explore` takes the
 //!      CLUSTERING path (not whole-file), but now the stored `end_line` (896)
@@ -74,10 +74,10 @@ impl Drop for TestDir {
 }
 
 fn cli(args: &[&str]) -> (String, String, bool) {
-    let output = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+    let output = Command::new(env!("CARGO_BIN_EXE_semgraph"))
         .args(args)
         .output()
-        .expect("run codegraph binary");
+        .expect("run semgraph binary");
     (
         String::from_utf8_lossy(&output.stdout).into_owned(),
         String::from_utf8_lossy(&output.stderr).into_owned(),
@@ -97,7 +97,7 @@ struct ServeProcess {
 
 impl ServeProcess {
     fn spawn(project: &Path, no_watch: bool) -> Self {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_codegraph"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_semgraph"));
         cmd.arg("serve")
             .arg("--mcp")
             .arg("--path")

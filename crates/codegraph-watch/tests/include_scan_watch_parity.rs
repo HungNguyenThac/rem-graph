@@ -1,5 +1,5 @@
 //! #1063 scan⇔watch parity: the `include`/`exclude` PATH-MATCH decision must be
-//! byte-identical between the engine scan (`codegraph index`) and the live
+//! byte-identical between the engine scan (`semgraph index`) and the live
 //! watcher (`WatchPolicy`), or `sync`/watch would drop a file `index` kept —
 //! violating the AGENTS.md "sync == index --force" invariant. This guards the
 //! `gen*` whole-path-vs-basename divergence specifically.

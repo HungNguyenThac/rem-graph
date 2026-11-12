@@ -194,7 +194,7 @@ pub enum StoreError {
         status: ExtractionStatus,
     },
     #[error(
-        "state is missing but a database artifact already exists at {path}; run `codegraph init` for the project to replace it"
+        "state is missing but a database artifact already exists at {path}; run `semgraph init` for the project to replace it"
     )]
     MissingStateWithDatabase { path: PathBuf },
     #[error("index state {status} exists without its permanent lock at {path}")]
@@ -203,7 +203,7 @@ pub enum StoreError {
         path: PathBuf,
     },
     #[error(
-        "Current index state is blocked by the uninitialized tombstone at {path}; run `codegraph init` to rebuild the index"
+        "Current index state is blocked by the uninitialized tombstone at {path}; run `semgraph init` to rebuild the index"
     )]
     CurrentTombstoned { path: PathBuf },
     #[error("Current index state has no SQLite database at {path}")]
@@ -675,7 +675,7 @@ impl Store {
     /// A daemon SIGKILLed with an open SQLite connection leaves un-checkpointed
     /// `-wal`/`-shm` behind. The read gate then refuses the namespace forever,
     /// which is correct as a READ contract but leaves recovery impossible
-    /// without `codegraph init`. This is that recovery, and it never relaxes the
+    /// without `semgraph init`. This is that recovery, and it never relaxes the
     /// read gate: the fold happens under the ONE outer exclusive lease, the
     /// `Current` contract (tombstone absence, database presence, exact
     /// main-file extraction stamp) is corroborated first, and the caller then

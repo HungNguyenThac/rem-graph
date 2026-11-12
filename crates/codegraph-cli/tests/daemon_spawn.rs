@@ -1,9 +1,9 @@
 //! End-to-end test for T2: detached daemon spawn.
 //!
 //! `spawn_detached_daemon` takes the executable path as a parameter so the
-//! daemon crate stays testable; here we pass `CARGO_BIN_EXE_codegraph` (the
+//! daemon crate stays testable; here we pass `CARGO_BIN_EXE_semgraph` (the
 //! freshly built `codegraph` binary) into a temp project that has been indexed
-//! via `codegraph init`, then assert the daemon detaches, listens, logs, and
+//! via `semgraph init`, then assert the daemon detaches, listens, logs, and
 //! SURVIVES the spawning helper returning.
 
 #![cfg(unix)]
@@ -21,7 +21,7 @@ use interprocess::local_socket::traits::Stream as _;
 use interprocess::local_socket::{GenericFilePath, Stream, ToFsName};
 
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_codegraph"))
+    PathBuf::from(env!("CARGO_BIN_EXE_semgraph"))
 }
 
 fn workspace_root() -> PathBuf {
@@ -86,7 +86,7 @@ fn indexed_project(label: &str) -> (TestDir, PathBuf) {
     let status = Command::new(bin())
         .args(["init", project.to_str().unwrap()])
         .status()
-        .expect("run codegraph init");
+        .expect("run semgraph init");
     assert!(status.success(), "init failed for {}", project.display());
     (dir, project)
 }

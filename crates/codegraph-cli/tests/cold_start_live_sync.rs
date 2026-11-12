@@ -37,7 +37,7 @@ const EDIT_VISIBLE_WITHIN: Duration = Duration::from_secs(10);
 const RESTART_WITHIN: Duration = Duration::from_secs(10);
 
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_codegraph"))
+    PathBuf::from(env!("CARGO_BIN_EXE_semgraph"))
 }
 
 struct TestDir(PathBuf);
@@ -83,7 +83,7 @@ fn indexed_project(dir: &TestDir) -> PathBuf {
         .args(["init", project.to_str().unwrap()])
         .env_remove("SEMGRAPH_DIR")
         .output()
-        .expect("run codegraph init");
+        .expect("run semgraph init");
     assert!(
         output.status.success(),
         "init failed: stdout={} stderr={}",

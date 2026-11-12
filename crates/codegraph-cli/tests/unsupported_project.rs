@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_codegraph"))
+    PathBuf::from(env!("CARGO_BIN_EXE_semgraph"))
 }
 
 struct TestDir(PathBuf);
@@ -36,7 +36,7 @@ fn init(project: &Path) -> (bool, String, String) {
         .args(["init", project.to_str().unwrap()])
         .env("SEMGRAPH_NO_DAEMON", "1")
         .output()
-        .expect("run codegraph init");
+        .expect("run semgraph init");
     (
         output.status.success(),
         String::from_utf8_lossy(&output.stdout).into_owned(),

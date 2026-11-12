@@ -1,6 +1,6 @@
 //! T3 — DIRECT-mode live auto-sync E2E.
 //!
-//! Drives `codegraph serve --mcp` (forced DIRECT via `SEMGRAPH_NO_DAEMON=1`)
+//! Drives `semgraph serve --mcp` (forced DIRECT via `SEMGRAPH_NO_DAEMON=1`)
 //! over its stdin/stdout JSON-RPC pipes, writes a NEW source file with a
 //! uniquely-named symbol, and asserts the in-process watcher re-indexes it so a
 //! subsequent `semgraph_search` finds the new symbol. The `--no-watch` variant
@@ -73,10 +73,10 @@ impl Drop for TestDir {
 }
 
 fn cli(args: &[&str]) -> (String, String, bool) {
-    let output = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+    let output = Command::new(env!("CARGO_BIN_EXE_semgraph"))
         .args(args)
         .output()
-        .expect("run codegraph binary");
+        .expect("run semgraph binary");
     (
         String::from_utf8_lossy(&output.stdout).into_owned(),
         String::from_utf8_lossy(&output.stderr).into_owned(),
@@ -98,7 +98,7 @@ struct ServeProcess {
 
 impl ServeProcess {
     fn spawn(project: &Path, no_watch: bool) -> Self {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_codegraph"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_semgraph"));
         cmd.arg("serve")
             .arg("--mcp")
             .arg("--path")

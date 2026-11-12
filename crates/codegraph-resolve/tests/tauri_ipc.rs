@@ -357,7 +357,7 @@ const FAKE_NAMES: &[&str] = &[
 
 /// T1 — the reproduction, as a test.
 ///
-/// Measured on the real binary at the baseline (plan §2): `codegraph callers
+/// Measured on the real binary at the baseline (plan §2): `semgraph callers
 /// get_mcp_port` reports "No callers found", the fixture holds ZERO `calls` edges
 /// in either direction, and the raw material sits in `unresolved_refs` as two
 /// bare `invoke | calls` rows whose string-literal argument is not stored

@@ -72,7 +72,7 @@ fn answered_within(
 fn initialize_and_tools_list_answer_promptly_in_a_large_unindexed_workspace() {
     let workspace = large_workspace();
     let registry = workspace.0.with_extension("registry");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_semgraph"))
         .args(["serve", "--mcp"])
         .current_dir(&workspace.0)
         .env("SEMGRAPH_MCP_REGISTRY_DIR", &registry)

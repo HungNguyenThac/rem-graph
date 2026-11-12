@@ -1,7 +1,7 @@
 //! T5 — catch-up sync on serve open, non-blocking first call (#905).
 //!
 //! Models the offline-edit scenario: a project is indexed, the server is DOWN,
-//! a file is edited while it is down, THEN `codegraph serve --mcp` starts. The
+//! a file is edited while it is down, THEN `semgraph serve --mcp` starts. The
 //! live file watcher only sees events that happen AFTER it starts, so it can
 //! NEVER absorb an edit made while the server was off — only a background
 //! catch-up `sync_project_once` on serve open does. This test therefore proves
@@ -79,10 +79,10 @@ impl Drop for TestDir {
 }
 
 fn cli(args: &[&str]) -> (String, String, bool) {
-    let output = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+    let output = Command::new(env!("CARGO_BIN_EXE_semgraph"))
         .args(args)
         .output()
-        .expect("run codegraph binary");
+        .expect("run semgraph binary");
     (
         String::from_utf8_lossy(&output.stdout).into_owned(),
         String::from_utf8_lossy(&output.stderr).into_owned(),
@@ -102,7 +102,7 @@ struct ServeProcess {
 
 impl ServeProcess {
     fn spawn(project: &Path) -> Self {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_codegraph"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_semgraph"));
         cmd.arg("serve")
             .arg("--mcp")
             .arg("--path")
