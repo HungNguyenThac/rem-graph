@@ -1,0 +1,18 @@
+semgraph
+========
+
+This tree is a derivative of sunerpy/codegraph-rust, v0.55.2
+(https://github.com/sunerpy/codegraph-rust), a Rust port of colbymchenry/codegraph
+(https://github.com/colbymchenry/codegraph). Both are MIT licensed.
+
+  Copyright (c) 2026 sunerpy        (see LICENSE-MIT)
+
+The MIT license text in LICENSE-MIT applies to this derivative and is kept
+unchanged. Changes made here are recorded in the git history of this branch:
+the binary, data directory, environment variables, daemon rendezvous names,
+MCP server/tool names and agent-installer registrations are renamed to
+`semgraph` so it can run next to an upstream CodeGraph install without
+sharing any of its state.
+
+Crate and package names (codegraph-*) are intentionally unchanged to keep the
+tree easy to compare with upstream.
