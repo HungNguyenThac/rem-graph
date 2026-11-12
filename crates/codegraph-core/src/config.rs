@@ -623,9 +623,9 @@ max_file_size = 2097152
         }
 
         let outer = temp_dir("bootstrap-no-cwd-project");
-        std::fs::create_dir_all(outer.join(".codegraph")).unwrap();
+        std::fs::create_dir_all(outer.join(".semgraph")).unwrap();
         std::fs::write(
-            outer.join(".codegraph/config.toml"),
+            outer.join(".semgraph/config.toml"),
             "[app]\nname = \"cwd-project\"\nlog_level = \"error\"\n",
         )
         .unwrap();
@@ -797,15 +797,15 @@ max_file_size = 2097152
 
         let outer = temp_dir("scoped-no-legacy");
         let project = outer.join("project");
-        std::fs::create_dir_all(project.join(".codegraph")).unwrap();
+        std::fs::create_dir_all(project.join(".semgraph")).unwrap();
         std::fs::write(
-            project.join(".codegraph/config.toml"),
+            project.join(".semgraph/config.toml"),
             "[app]\nname = \"project\"\n",
         )
         .unwrap();
-        std::fs::create_dir_all(outer.join(".codegraph")).unwrap();
+        std::fs::create_dir_all(outer.join(".semgraph")).unwrap();
         std::fs::write(
-            outer.join(".codegraph/config.toml"),
+            outer.join(".semgraph/config.toml"),
             "[app]\nname = \"unrelated-cwd\"\n",
         )
         .unwrap();

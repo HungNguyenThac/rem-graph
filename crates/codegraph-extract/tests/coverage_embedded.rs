@@ -1,5 +1,5 @@
 //! Coverage for the embedded Razor and Liquid extractors, plus the
-//! `.codegraph/codegraph.json` extension-override reader. These exercise
+//! `.semgraph/codegraph.json` extension-override reader. These exercise
 //! branches the fixture-driven `embedded_languages.rs` suite does not reach:
 //! the `.cshtml` suffix path, `@code`/`@{ }` block `new`/static-call regexes,
 //! `@inherits`/`@inject`/`@typeof` directives, Liquid `{% assign %}`/`{% schema %}`,

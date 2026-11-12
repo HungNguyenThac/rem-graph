@@ -225,9 +225,9 @@ fn custom_ext_malformed_config_is_ignored() {
 fn custom_ext_reads_project_config_and_isolates_other_projects() {
     let project = unique_project("project");
     let other = unique_project("other");
-    fs::create_dir_all(project.join(".codegraph")).unwrap();
+    fs::create_dir_all(project.join(".semgraph")).unwrap();
     fs::write(
-        project.join(".codegraph/codegraph.json"),
+        project.join(".semgraph/codegraph.json"),
         r#"{"extensions": {".myext": "lua"}}"#,
     )
     .unwrap();

@@ -707,17 +707,17 @@ fn missing_inactive_slot_is_recreated_while_all_preexisting_temps_remain_untouch
     assert!(matches!(classify(&paths).slot(0), SlotOutcome::Absent));
     let orphan = paths
         .current_root()
-        .join(".codegraph-index-state-publisher-v2-999-0000000000000001.tmp");
+        .join(".semgraph-index-state-publisher-v2-999-0000000000000001.tmp");
     std::fs::write(&orphan, b"orphan").unwrap();
     let orphan_directory = paths
         .current_root()
-        .join(".codegraph-index-state-publisher-v2-998-0000000000000002.tmp");
+        .join(".semgraph-index-state-publisher-v2-998-0000000000000002.tmp");
     std::fs::create_dir(&orphan_directory).unwrap();
     let directory_marker = orphan_directory.join("keep.bin");
     std::fs::write(&directory_marker, b"directory marker").unwrap();
     let unrelated = paths
         .current_root()
-        .join(".codegraph-index-state-publisher-v2-not-owned.tmp");
+        .join(".semgraph-index-state-publisher-v2-not-owned.tmp");
     std::fs::write(&unrelated, b"unrelated").unwrap();
     assert_eq!(classify(&paths).status(), &ExtractionStatus::Current);
 
@@ -757,7 +757,7 @@ fn future_or_corrupt_classification_preserves_preexisting_temp_like_entries() {
         }
         let preexisting = paths
             .current_root()
-            .join(".codegraph-index-state-publisher-v2-999-0000000000000001.tmp");
+            .join(".semgraph-index-state-publisher-v2-999-0000000000000001.tmp");
         std::fs::write(&preexisting, b"preexisting").unwrap();
 
         for requested in [
@@ -788,11 +788,11 @@ fn temp_symlinks_and_unrelated_names_survive_successful_publication() {
     std::fs::write(&target, b"external bytes").unwrap();
     let alias = paths
         .current_root()
-        .join(".codegraph-index-state-publisher-v2-999-0000000000000001.tmp");
+        .join(".semgraph-index-state-publisher-v2-999-0000000000000001.tmp");
     symlink(&target, &alias).unwrap();
     let unrelated = paths
         .current_root()
-        .join(".codegraph-index-state-publisher-v2-not-owned.tmp");
+        .join(".semgraph-index-state-publisher-v2-not-owned.tmp");
     std::fs::write(&unrelated, b"unrelated").unwrap();
 
     publish_index_state(&paths, &lease, StatePhase::Building).unwrap();

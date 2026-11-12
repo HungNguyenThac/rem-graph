@@ -487,7 +487,7 @@ where
                 // PRESERVE the static full-tool-surface answer
                 // (`visible_tool_definitions`), NOT the dynamic
                 // required-projectPath variant. This is correct here — the daemon
-                // proxy path is only entered when the project has a `.codegraph/`
+                // proxy path is only entered when the project has a `.semgraph/`
                 // index (the daemon only starts pinned to an indexed root), so
                 // the default project always resolves and the direct rmcp path's
                 // dynamic `list_tools` would return the SAME full surface. The two

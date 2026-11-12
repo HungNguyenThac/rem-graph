@@ -2,7 +2,7 @@
 //!
 //! A bare `codegraph serve --mcp` (NO `--path`) launched from an UNINDEXED cwd
 //! must NOT self-index that cwd (the old `spawn_catch_up` -> `Store::open` race
-//! created `.codegraph/` there, defeating roots adoption). It must instead
+//! created `.semgraph/` there, defeating roots adoption). It must instead
 //! request `roots/list`, adopt the INDEXED workspace root the client reports,
 //! and resolve a `tools/call` (with no `projectPath`) against it — NON-EMPTY.
 //!
@@ -10,7 +10,7 @@
 //!   (a) the server proactively requests `roots/list` after initialize,
 //!   (b) `codegraph_search` (no projectPath) returns a NON-EMPTY, non-error
 //!       result resolved against the adopted root,
-//!   (c) the unindexed cwd still has NO `.codegraph/` dir afterward.
+//!   (c) the unindexed cwd still has NO `.semgraph/` dir afterward.
 
 #![cfg(unix)]
 
@@ -241,7 +241,7 @@ fn zed_bare_serve_adopts_roots_and_does_not_self_index_cwd() {
 
     // The core regression guard: the unindexed cwd was NEVER self-indexed.
     assert!(
-        !unindexed.path().join(".codegraph").exists(),
-        "bare serve from an unindexed cwd must NOT create .codegraph/ in it"
+        !unindexed.path().join(".semgraph").exists(),
+        "bare serve from an unindexed cwd must NOT create .semgraph/ in it"
     );
 }

@@ -23,7 +23,7 @@ use crate::{
     IndexLeaseValidationError, SlotOutcome, StatePhase, StateSlotRecord, checksum_hex, classify,
 };
 
-const TEMP_PREFIX: &str = ".codegraph-index-state-publisher-v2-";
+const TEMP_PREFIX: &str = codegraph_core::brand::INDEX_STATE_TMP_PREFIX;
 const TEMP_SUFFIX: &str = ".tmp";
 const TEMP_CREATE_ATTEMPTS: u8 = 64;
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);

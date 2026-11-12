@@ -1,5 +1,6 @@
 //! codegraph-core crate
 
+pub mod brand;
 pub mod config;
 pub mod deprioritize;
 pub mod errors;

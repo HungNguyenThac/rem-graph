@@ -1,0 +1,67 @@
+//! Single source of truth for every name that makes this build distinct from
+//! upstream CodeGraph (the `codegraph` binary and its `.codegraph/` data).
+//!
+//! `semgraph` must run next to a CodeGraph install on the same machine and the
+//! same repository without reading or writing any of its state, so every
+//! externally visible name (data directory, environment variables, socket and
+//! registry names, MCP server and tool names) is defined here and nowhere else.
+//! Production code consumes these constants; it must not spell the literals.
+//! The `*_FOREIGN_*` names are the upstream build's: they exist only so this
+//! build can *ignore* that state, never to read or write it.
+
+/// Per-project data directory (the "index root").
+pub const DATA_DIR: &str = ".semgraph";
+
+/// Data directory WSL gives a fresh project on a Windows drive.
+pub const WSL_DATA_DIR: &str = ".semgraph-wsl";
+
+/// Prefix shared by every `.semgraph-*` sibling (WSL root, debug dirs, temp
+/// files). The scanner and watcher treat any top-level `.semgraph-*` as ours.
+pub const DATA_DIR_PREFIX: &str = ".semgraph-";
+
+/// Prefix of the `--debug` diagnostics directory created beside a not-yet
+/// created index root (`<project>/.semgraph-debug-<command>-...`).
+pub const DEBUG_DIR_PREFIX: &str = ".semgraph-debug-";
+
+/// Prefix of the temp files the index-state publisher stages inside the index
+/// root.
+pub const INDEX_STATE_TMP_PREFIX: &str = ".semgraph-index-state-publisher-v2-";
+
+/// Upstream CodeGraph's data directory. Ignored by scan and watch so this
+/// build never indexes (or reacts to) another build's state in the same repo.
+pub const FOREIGN_DATA_DIR: &str = ".codegraph";
+
+/// Prefix of upstream CodeGraph's `.codegraph-*` siblings; ignored like
+/// [`FOREIGN_DATA_DIR`].
+pub const FOREIGN_DATA_DIR_PREFIX: &str = ".codegraph-";
+
+/// `true` when `name` (a top-level directory name) is a data directory of
+/// either build: ours, upstream's, or one of their `-*` siblings.
+pub fn is_data_dir_name(name: &str) -> bool {
+    name == DATA_DIR
+        || name == FOREIGN_DATA_DIR
+        || name.starts_with(DATA_DIR_PREFIX)
+        || name.starts_with(FOREIGN_DATA_DIR_PREFIX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn data_dir_names_of_both_builds_are_recognised() {
+        for name in [
+            ".semgraph",
+            ".semgraph-wsl",
+            ".semgraph-debug-x",
+            ".codegraph",
+            ".codegraph-wsl",
+            ".codegraph-debug-x",
+        ] {
+            assert!(is_data_dir_name(name), "{name}");
+        }
+        for name in [".semgraphx", ".codegraphx", "semgraph", "src", ".git"] {
+            assert!(!is_data_dir_name(name), "{name}");
+        }
+    }
+}

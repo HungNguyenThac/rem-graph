@@ -23,7 +23,7 @@
 //!
 //! Teardown reaps BOTH the serve child (RAII `ServeProcess`) AND the shared
 //! daemon the cold path fire-and-forget spawned: we read the daemon pid from
-//! `<project>/.codegraph/daemon.pid` and kill it, so no orphan `codegraph`
+//! `<project>/.semgraph/daemon.pid` and kill it, so no orphan `codegraph`
 //! daemon process leaks.
 
 #![cfg(unix)]
@@ -290,5 +290,5 @@ fn cold_start_serve_answers_handshake_within_bound() {
         kill_pid(daemon_pid);
     }
     // The serve child is killed+reaped by ServeProcess::drop; the temp project
-    // tree (incl. .codegraph/) is removed by TestDir::drop.
+    // tree (incl. .semgraph/) is removed by TestDir::drop.
 }

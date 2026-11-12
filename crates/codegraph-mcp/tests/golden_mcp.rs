@@ -75,7 +75,7 @@ impl TestProject {
 }
 
 /// Materialize the indexed mini project on disk: the golden DB at
-/// `<root>/.codegraph/codegraph.db` plus the fixture source files (so the
+/// `<root>/.semgraph/codegraph.db` plus the fixture source files (so the
 /// file-mode + explore source readers can read them, exactly like the live
 /// capture).
 fn setup_mini_project() -> TestProject {
@@ -87,10 +87,10 @@ fn setup_mini_project() -> TestProject {
     let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let base =
         std::env::temp_dir().join(format!("cg-mcp-test-{}-{nanos}-{seq}", std::process::id()));
-    fs::create_dir_all(base.join(".codegraph")).unwrap();
+    fs::create_dir_all(base.join(".semgraph")).unwrap();
     copy_with_retry(
         &root.join("reference/golden/mini/colby.db"),
-        &base.join(".codegraph").join("codegraph.db"),
+        &base.join(".semgraph").join("codegraph.db"),
     );
     let paths = codegraph_core::IndexPaths::resolve(&base, None).unwrap();
     codegraph_store::test_support::finalize_current_test_fixture(&paths).unwrap();
@@ -258,7 +258,7 @@ fn tools_list_matches_upstream_names_and_schemas() {
 
 #[test]
 fn tools_list_exposed_with_required_project_path_when_workspace_not_indexed() {
-    // Unindexed workspace (no .codegraph/codegraph.db) STILL serves the full
+    // Unindexed workspace (no .semgraph/codegraph.db) STILL serves the full
     // tool surface (#94 / colby #964, PR#966 — reverses c450fd95). Each tool's
     // inputSchema.required gains "projectPath" (#993, PR#1007) so a roots-less
     // client's agent supplies it per call instead of seeing 0 tools.
@@ -730,7 +730,7 @@ fn missing_required_arg_returns_tool_iserror() {
     );
 }
 
-/// Build a minimal indexed project at `<root>/.codegraph/codegraph.db` from
+/// Build a minimal indexed project at `<root>/.semgraph/codegraph.db` from
 /// in-test source files. Mirrors the CLI index order (`main.rs:683`): ALL nodes
 /// upsert before ANY edge, files last. Enough to drive explore; no resolution.
 fn index_fixture(files: &[(&str, &str)]) -> TestProject {
@@ -751,7 +751,7 @@ fn index_fixture(files: &[(&str, &str)]) -> TestProject {
         fs::create_dir_all(dst.parent().unwrap()).unwrap();
         fs::write(&dst, src).unwrap();
     }
-    let mut store = Store::open(&base.join(".codegraph").join("codegraph.db")).unwrap();
+    let mut store = Store::open(&base.join(".semgraph").join("codegraph.db")).unwrap();
     let mut all_edges = Vec::new();
     for (rel, src) in files {
         let metadata = fs::metadata(base.join(rel)).unwrap();

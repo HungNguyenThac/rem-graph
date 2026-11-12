@@ -114,9 +114,9 @@ fn absent_config_leaves_custom_extension_unknown() {
 #[test]
 fn project_codegraph_json_is_read() {
     let project = unique_project("project_config");
-    fs::create_dir_all(project.join(".codegraph")).unwrap();
+    fs::create_dir_all(project.join(".semgraph")).unwrap();
     fs::write(
-        project.join(".codegraph/codegraph.json"),
+        project.join(".semgraph/codegraph.json"),
         r#"{ "extensions": { ".legacyext": "lua" } }"#,
     )
     .unwrap();

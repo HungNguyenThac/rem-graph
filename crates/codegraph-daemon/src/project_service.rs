@@ -76,7 +76,7 @@ pub fn project_service_broker(no_watch: bool) -> codegraph_mcp::ProjectServiceBr
 /// connection, and wait for one whole-project catch-up before returning.
 ///
 /// The existing-index check precedes every process or sync action, so this path
-/// never creates `.codegraph` and never turns an arbitrary `projectPath` into a
+/// never creates `.semgraph` and never turns an arbitrary `projectPath` into a
 /// default project. The daemon starts first: its watcher is already subscribed
 /// while the synchronous catch-up runs, closing the scan-to-watch gap. A
 /// concurrent daemon startup catch-up is harmless because the permanent index
@@ -138,7 +138,7 @@ pub fn attach_project_daemon_passive(project_root: &Path) -> Result<ProjectDaemo
 
 /// Resolve `project_root` to its index's project and refuse an unindexed or
 /// too-broad root before any process or sync action, so no live-service path
-/// ever creates `.codegraph`.
+/// ever creates `.semgraph`.
 fn live_service_root(project_root: &Path) -> Result<PathBuf> {
     let paths = IndexPaths::resolve(project_root, std::env::var("CODEGRAPH_DIR").ok().as_deref())?;
     let project_root = paths.project().to_path_buf();
@@ -275,7 +275,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let error = retain_project_daemon(&root, false).expect_err("unindexed must fail");
         assert!(error.to_string().contains("unindexed project"));
-        assert!(!root.join(".codegraph").exists());
+        assert!(!root.join(".semgraph").exists());
         let _ = std::fs::remove_dir_all(root);
     }
 }

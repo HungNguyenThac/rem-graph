@@ -1,7 +1,7 @@
 //! A full `sync` keeps exactly the files `index` keeps.
 //!
 //! The watcher deliberately prunes some directories the scan indexes: the
-//! watch-only defaults such as `.cache`, and every top-level `.codegraph-*`
+//! watch-only defaults such as `.cache`, and every top-level `.semgraph-*`
 //! directory. A full sync used to judge scope with that stricter watch policy,
 //! so `sync` deleted files `index` had just indexed, and `status` then reported
 //! them as pending additions — `sync` no longer equalled `index --force`.
@@ -85,7 +85,7 @@ fn full_sync_keeps_files_the_watcher_does_not_watch() {
     let project = dir.path.join("proj");
     touch(&project, "src/app.ts", "export const app = 1;\n");
     // `.cache` and `vcpkg_installed` are watch-only ignores; the scan indexes
-    // them. A top-level `.codegraph-*` directory that is not the index root is
+    // them. A top-level `.semgraph-*` directory that is not the index root is
     // scanned too, but the watcher rejects it.
     touch(&project, ".cache/cached.ts", "export const cached = 1;\n");
     touch(
@@ -95,7 +95,7 @@ fn full_sync_keeps_files_the_watcher_does_not_watch() {
     );
     touch(
         &project,
-        ".codegraph-sources/kept.ts",
+        ".semgraph-sources/kept.ts",
         "export const kept = 1;\n",
     );
     let p = project.to_str().unwrap();
@@ -106,7 +106,7 @@ fn full_sync_keeps_files_the_watcher_does_not_watch() {
         indexed,
         vec![
             ".cache/cached.ts".to_string(),
-            ".codegraph-sources/kept.ts".to_string(),
+            ".semgraph-sources/kept.ts".to_string(),
             "src/app.ts".to_string(),
             "vcpkg_installed/port.ts".to_string(),
         ]

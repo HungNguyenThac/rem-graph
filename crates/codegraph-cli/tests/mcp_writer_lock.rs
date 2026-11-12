@@ -172,7 +172,7 @@ fn second_explicit_direct_writer_fails_fast_and_the_owner_cleans_up() {
 fn explicit_unindexed_path_stays_state_free() {
     let project = TestDir::new("unindexed");
     fs::write(project.path().join("a.ts"), "export const a = 1;\n").unwrap();
-    let index_root = project.path().join(".codegraph");
+    let index_root = project.path().join(".semgraph");
     let mut server = spawn_direct(project.path());
     initialize(&mut server);
     std::thread::sleep(Duration::from_millis(250));

@@ -70,7 +70,7 @@ fn parse_jsonl(path: &Path) -> (String, Vec<Value>) {
 }
 
 fn only_log_with_prefix(project: &Path, prefix: &str) -> PathBuf {
-    let mut matches = fs::read_dir(project.join(".codegraph/diagnostics"))
+    let mut matches = fs::read_dir(project.join(".semgraph/diagnostics"))
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .filter(|path| {

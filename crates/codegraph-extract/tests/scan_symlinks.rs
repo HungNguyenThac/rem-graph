@@ -194,12 +194,12 @@ fn roots_ancestors_git_index_roots_and_broken_links_are_not_followed() {
     let root = sandbox("skipped");
     let project = root.join("proj");
     touch(&project, "src/app.ts", "export const app = 1;");
-    touch(&project, ".codegraph/stray.ts", "export const stray = 1;");
+    touch(&project, ".semgraph/stray.ts", "export const stray = 1;");
     touch(&project, ".git/hooks/hook.ts", "export const hook = 1;");
     touch(&root, "sibling.ts", "export const sibling = 1;");
     if !link_dir(&project, &project.join("src/loop"))
         || !link_dir(&root, &project.join("up"))
-        || !link_dir(&project.join(".codegraph"), &project.join("cg"))
+        || !link_dir(&project.join(".semgraph"), &project.join("cg"))
         || !link_dir(&project.join(".git"), &project.join("gitdir"))
         || !link_dir(&project.join(".git/hooks"), &project.join("hooks"))
         || !link_file(

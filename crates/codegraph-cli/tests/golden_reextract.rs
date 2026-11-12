@@ -126,7 +126,7 @@ fn reextract(corpus: &str) {
     );
 
     let dumped = TempDir::new(&format!("golden-{corpus}"));
-    write_golden(&work.path().join(".codegraph/codegraph.db"), dumped.path())
+    write_golden(&work.path().join(".semgraph/codegraph.db"), dumped.path())
         .unwrap_or_else(|error| panic!("dump canonical golden for {corpus}: {error:#}"));
 
     let changed: Vec<&str> = ARTIFACTS

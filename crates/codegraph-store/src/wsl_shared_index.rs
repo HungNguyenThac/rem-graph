@@ -1,11 +1,11 @@
 //! Windows and WSL sharing one index on a Windows drive (upstream #995).
 //!
 //! A repo under `/mnt/<drive>/` can be used from both sides: Windows-native
-//! CodeGraph and WSL CodeGraph then open the same `.codegraph/codegraph.db`
+//! CodeGraph and WSL CodeGraph then open the same `.semgraph/codegraph.db`
 //! across the 9p/DrvFs bridge, where SQLite's file locking and its `-shm`
 //! shared memory do not hold between the two systems, and WSL's connection
 //! fails with a bare "disk I/O error". A fresh WSL index there already gets its
-//! own `.codegraph-wsl` (`IndexPaths::resolve`); an index kept in `.codegraph`
+//! own `.semgraph-wsl` (`IndexPaths::resolve`); an index kept in `.semgraph`
 //! that fails this way gets the instruction below instead of an unexplained
 //! I/O failure.
 
@@ -18,7 +18,7 @@ use crate::StoreError;
 
 /// Guidance for `error` when a SQLite I/O failure hit the default-named index
 /// of a project on a Windows drive under WSL; `None` otherwise. Only the
-/// default `.codegraph` counts: it is the directory Windows CodeGraph opens
+/// default `.semgraph` counts: it is the directory Windows CodeGraph opens
 /// too, and an I/O failure on any other root has some other cause.
 pub fn wsl_shared_index_guidance(error: &(dyn Error + 'static)) -> Option<String> {
     guidance_for(error, codegraph_core::wsl::is_wsl_windows_drive)
@@ -89,19 +89,19 @@ mod tests {
 
     #[test]
     fn an_io_error_on_a_shared_default_index_explains_the_wsl_fix() {
-        let error = io_error("/mnt/c/repo/.codegraph/codegraph.db");
+        let error = io_error("/mnt/c/repo/.semgraph/codegraph.db");
         let guidance = guidance_for(&error, |_| true).expect("guidance");
         assert!(
-            guidance.contains("CODEGRAPH_DIR=.codegraph-wsl"),
+            guidance.contains("CODEGRAPH_DIR=.semgraph-wsl"),
             "{guidance}"
         );
-        assert!(guidance.contains("/mnt/c/repo/.codegraph"), "{guidance}");
+        assert!(guidance.contains("/mnt/c/repo/.semgraph"), "{guidance}");
 
         assert_eq!(guidance_for(&error, |_| false), None, "not WSL");
-        let own_root = io_error("/mnt/c/repo/.codegraph-wsl/codegraph.db");
+        let own_root = io_error("/mnt/c/repo/.semgraph-wsl/codegraph.db");
         assert_eq!(guidance_for(&own_root, |_| true), None, "WSL's own index");
         let not_io = StoreError::Configure {
-            path: PathBuf::from("/mnt/c/repo/.codegraph/codegraph.db"),
+            path: PathBuf::from("/mnt/c/repo/.semgraph/codegraph.db"),
             source: rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(5), None),
         };
         assert_eq!(guidance_for(&not_io, |_| true), None, "SQLITE_BUSY");

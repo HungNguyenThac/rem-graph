@@ -112,7 +112,7 @@ the existing index DB."
     let _ = writeln!(out, "- **Cold cache:** {cold_note}");
     let _ = writeln!(
         out,
-        "- **Cold index:** each timed run starts from a cleared `.codegraph/` (Rust `init`, upstream \
+        "- **Cold index:** each timed run starts from a cleared `.semgraph/` (Rust `init`, upstream \
 `init -i`) — a full from-scratch build."
     );
     let _ = writeln!(

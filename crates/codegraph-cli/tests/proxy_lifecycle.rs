@@ -222,7 +222,7 @@ impl Daemon {
     }
 
     fn pid(&self) -> Option<u32> {
-        let text = std::fs::read_to_string(self.root.join(".codegraph/daemon.pid")).ok()?;
+        let text = std::fs::read_to_string(self.root.join(".semgraph/daemon.pid")).ok()?;
         let value: Value = serde_json::from_str(&text).ok()?;
         value.get("pid")?.as_u64().map(|pid| pid as u32)
     }

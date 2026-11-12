@@ -550,7 +550,7 @@ fn absolute_configured_root_is_rejected_without_creating_an_index() {
         !configured.exists(),
         "a rejected absolute root must not be created"
     );
-    assert!(!project.join(".codegraph").exists());
+    assert!(!project.join(".semgraph").exists());
 }
 
 fn stage_lifecycle_state(paths: &IndexPaths, status: &str) {

@@ -31,7 +31,7 @@ async fn trails_and_the_index_watch_follow_the_index_root() {
     ]);
     assert!(project.root().join(OVERRIDE).join("codegraph.db").is_file());
     assert!(
-        !project.root().join(".codegraph").exists(),
+        !project.root().join(".semgraph").exists(),
         "nothing lands in the default root"
     );
 
@@ -62,7 +62,7 @@ async fn trails_and_the_index_watch_follow_the_index_root() {
             .join("ui/trails/tour.json")
             .is_file()
     );
-    assert!(!project.root().join(".codegraph").exists());
+    assert!(!project.root().join(".semgraph").exists());
 
     // The index half of the live channel watches the override, too.
     let request = Request::builder()

@@ -123,7 +123,7 @@ fn cli_with_threads(args: &[&str], threads: Option<&str>) -> (String, String, bo
 
 fn db_path(project: &Path) -> PathBuf {
     // `init`/`index` write the selected index namespace.
-    project.join(".codegraph").join("codegraph.db")
+    project.join(".semgraph").join("codegraph.db")
 }
 
 fn init_and_force_index(project: &Path) {

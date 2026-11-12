@@ -115,7 +115,7 @@ fn install_yes_target_none_init_builds_the_current_project() {
 
     assert!(stdout.contains("No agent targets selected"));
     assert!(stdout.contains("Initialized in"));
-    assert!(fixture.project.join(".codegraph/codegraph.db").is_file());
+    assert!(fixture.project.join(".semgraph/codegraph.db").is_file());
 }
 
 #[test]
@@ -129,7 +129,7 @@ fn install_yes_init_still_bootstraps_when_no_agent_was_detected() {
         stdout.contains("Claude Code"),
         "auto detection has no installed agent in the isolated HOME, so the existing Claude fallback should run: {stdout}"
     );
-    assert!(fixture.project.join(".codegraph/codegraph.db").is_file());
+    assert!(fixture.project.join(".semgraph/codegraph.db").is_file());
 }
 
 #[test]
@@ -143,7 +143,7 @@ fn install_init_is_idempotent_for_an_already_initialized_project() {
         String::from_utf8_lossy(&output.stdout).contains("Already initialized"),
         "the shared init flow should preserve the existing-index fast path"
     );
-    assert!(fixture.project.join(".codegraph/codegraph.db").is_file());
+    assert!(fixture.project.join(".semgraph/codegraph.db").is_file());
 }
 
 #[test]
@@ -152,7 +152,7 @@ fn install_without_init_never_creates_an_index() {
 
     fixture.run_ok(&["install", "--yes", "--target=none"]);
 
-    assert!(!fixture.project.join(".codegraph").exists());
+    assert!(!fixture.project.join(".semgraph").exists());
 }
 
 #[test]
@@ -162,7 +162,7 @@ fn print_config_returns_before_explicit_init() {
     let output = fixture.run_ok(&["install", "--print-config=codex", "--local", "--init"]);
 
     assert!(String::from_utf8_lossy(&output.stdout).contains("[mcp_servers.codegraph]"));
-    assert!(!fixture.project.join(".codegraph").exists());
+    assert!(!fixture.project.join(".semgraph").exists());
     assert!(!fixture.project.join(".codex/config.toml").exists());
 }
 
@@ -176,7 +176,7 @@ fn install_init_runs_only_after_a_successful_installer() {
     );
 
     assert!(!output.status.success());
-    assert!(!fixture.project.join(".codegraph").exists());
+    assert!(!fixture.project.join(".semgraph").exists());
 }
 
 #[test]
@@ -186,7 +186,7 @@ fn init_yes_is_behavior_neutral_and_non_interactive() {
     let output = fixture.run_ok(&["init", "--yes"]);
 
     assert!(String::from_utf8_lossy(&output.stdout).contains("Initialized in"));
-    assert!(fixture.project.join(".codegraph/codegraph.db").is_file());
+    assert!(fixture.project.join(".semgraph/codegraph.db").is_file());
 }
 
 #[test]
@@ -195,8 +195,8 @@ fn init_writes_a_gitignore_only_inside_a_fresh_index_root() {
 
     fixture.run_ok(&["init", "--yes"]);
 
-    let gitignore = fixture.project.join(".codegraph/.gitignore");
-    assert!(gitignore.is_file(), ".codegraph/.gitignore must be created");
+    let gitignore = fixture.project.join(".semgraph/.gitignore");
+    assert!(gitignore.is_file(), ".semgraph/.gitignore must be created");
     assert_eq!(fs::read_to_string(&gitignore).unwrap(), "*\n");
     // The project's own root .gitignore is never created or touched.
     assert!(!fixture.project.join(".gitignore").exists());
@@ -222,7 +222,7 @@ fn a_fresh_index_root_stays_out_of_git_status() {
     assert!(status.status.success());
     let status = String::from_utf8_lossy(&status.stdout);
     assert!(
-        !status.lines().any(|line| line.contains(".codegraph")),
+        !status.lines().any(|line| line.contains(".semgraph")),
         "the fresh index root must be hidden by its nested .gitignore: {status}"
     );
     assert!(
@@ -250,7 +250,7 @@ fn init_writes_a_gitignore_inside_a_fresh_custom_index_root() {
         fs::read_to_string(fixture.project.join("cache/.gitignore")).unwrap(),
         "*\n"
     );
-    assert!(!fixture.project.join(".codegraph").exists());
+    assert!(!fixture.project.join(".semgraph").exists());
 }
 
 #[test]
@@ -258,13 +258,13 @@ fn init_never_backfills_an_existing_index_root() {
     let fixture = Fixture::new("gitignore-no-backfill");
 
     fixture.run_ok(&["init", "--yes"]);
-    fs::remove_file(fixture.project.join(".codegraph/.gitignore")).unwrap();
+    fs::remove_file(fixture.project.join(".semgraph/.gitignore")).unwrap();
 
     let output = fixture.run_ok(&["init", "--yes"]);
 
     assert!(String::from_utf8_lossy(&output.stdout).contains("Already initialized in"));
     assert!(
-        !fixture.project.join(".codegraph/.gitignore").exists(),
+        !fixture.project.join(".semgraph/.gitignore").exists(),
         "an existing index root must never be backfilled"
     );
 }
@@ -314,7 +314,7 @@ fn init_never_hides_an_unrelated_file_in_an_existing_custom_root() {
 #[test]
 fn init_never_follows_a_dangling_index_gitignore_symlink() {
     let fixture = Fixture::new("gitignore-dangling");
-    let index_root = fixture.project.join(".codegraph");
+    let index_root = fixture.project.join(".semgraph");
     let external = fixture.root.join("outside-target");
     fs::create_dir(&index_root).unwrap();
     if !symlink_file_for_test(&external, &index_root.join(".gitignore")) {
@@ -341,12 +341,12 @@ fn init_never_overwrites_an_existing_index_gitignore() {
     let fixture = Fixture::new("gitignore-idempotent");
 
     fixture.run_ok(&["init", "--yes"]);
-    fs::write(fixture.project.join(".codegraph/.gitignore"), "*.db\n").unwrap();
+    fs::write(fixture.project.join(".semgraph/.gitignore"), "*.db\n").unwrap();
 
     fixture.run_ok(&["init", "--yes"]);
 
     assert_eq!(
-        fs::read_to_string(fixture.project.join(".codegraph/.gitignore")).unwrap(),
+        fs::read_to_string(fixture.project.join(".semgraph/.gitignore")).unwrap(),
         "*.db\n"
     );
 }
@@ -362,7 +362,7 @@ fn install_init_keeps_the_init_unsafe_root_guard() {
 
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("refusing to index"));
-    assert!(!fixture.home.join(".codegraph").exists());
+    assert!(!fixture.home.join(".semgraph").exists());
 }
 
 #[test]

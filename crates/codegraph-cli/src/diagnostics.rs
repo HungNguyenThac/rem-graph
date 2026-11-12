@@ -221,7 +221,8 @@ impl DiagnosticRun {
             if !index_root.is_dir() && requested_absolute.starts_with(index_root) {
                 (
                     project.join(format!(
-                        ".codegraph-debug-{command}-{stamp}-{}",
+                        "{}{command}-{stamp}-{}",
+                        codegraph_core::brand::DEBUG_DIR_PREFIX,
                         std::process::id()
                     )),
                     true,
@@ -239,12 +240,13 @@ impl DiagnosticRun {
                 false,
             )
         } else {
-            // Explicit init must not pre-create `.codegraph`: the rebuild layer
+            // Explicit init must not pre-create `.semgraph`: the rebuild layer
             // owns creation of the permanent lock namespace. Start beside it and
             // relocate only after begin_full_rebuild has established the root.
             (
                 project.join(format!(
-                    ".codegraph-debug-{command}-{stamp}-{}",
+                    "{}{command}-{stamp}-{}",
+                    codegraph_core::brand::DEBUG_DIR_PREFIX,
                     std::process::id()
                 )),
                 true,
@@ -822,7 +824,7 @@ mod tests {
     #[test]
     fn init_debug_starts_outside_index_root_then_relocates() {
         let project = temp_dir("relocate");
-        let index_root = project.join(".codegraph");
+        let index_root = project.join(".semgraph");
         let args = DiagnosticArgs {
             debug: true,
             debug_log: None,
@@ -833,7 +835,7 @@ mod tests {
         let final_path = run.path().unwrap();
 
         assert!(temporary.is_file());
-        assert!(!index_root.exists(), "debug must not pre-create .codegraph");
+        assert!(!index_root.exists(), "debug must not pre-create .semgraph");
         assert!(final_path.starts_with(index_root.join("diagnostics")));
 
         fs::create_dir_all(&index_root).unwrap();
@@ -847,7 +849,7 @@ mod tests {
     #[test]
     fn init_custom_log_inside_missing_index_root_is_also_deferred() {
         let project = temp_dir("custom-relocate");
-        let index_root = project.join(".codegraph");
+        let index_root = project.join(".semgraph");
         let requested = index_root.join("diagnostics/custom.jsonl");
         let args = DiagnosticArgs {
             debug: false,
@@ -880,7 +882,7 @@ mod tests {
         };
         let mut run = DiagnosticRun::start(
             &project,
-            &project.join(".codegraph"),
+            &project.join(".semgraph"),
             "index",
             &args,
             json!({}),

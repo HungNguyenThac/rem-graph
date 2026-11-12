@@ -155,7 +155,7 @@ impl CodeGraphEngine {
 
     /// Open the store at the project's current index DB, resolved
     /// fail-closed through the single `codegraph-core::IndexPaths` authority
-    /// (`.codegraph/codegraph.db` by default, or a configured project-local
+    /// (`.semgraph/codegraph.db` by default, or a configured project-local
     /// directory). An unsafe or aliased
     /// configured root errors here rather than opening a reconstructed path.
     pub fn open(project_root: &Path) -> anyhow::Result<Self> {
@@ -5803,7 +5803,7 @@ mod tests {
     fn test_engine() -> CodeGraphEngine {
         let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
         let base = std::env::temp_dir().join(format!("cg-mcp-engine-{}-{seq}", std::process::id()));
-        let db = base.join(".codegraph").join("codegraph.db");
+        let db = base.join(".semgraph").join("codegraph.db");
         std::fs::create_dir_all(db.parent().unwrap()).unwrap();
         let store = Store::open(&db).unwrap();
         CodeGraphEngine {
@@ -10170,9 +10170,9 @@ mod tests {
             std::process::id(),
             TEMP_SEQ.fetch_add(1, Ordering::Relaxed)
         ));
-        std::fs::create_dir_all(base.join(".codegraph")).unwrap();
+        std::fs::create_dir_all(base.join(".semgraph")).unwrap();
         {
-            let db = base.join(".codegraph").join("codegraph.db");
+            let db = base.join(".semgraph").join("codegraph.db");
             Store::open(&db).unwrap();
         }
         let paths = codegraph_core::IndexPaths::resolve(&base, None).unwrap();

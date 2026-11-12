@@ -90,7 +90,7 @@ fn sixty_five_java_modules_vue_and_mobile_stay_within_the_parse_window() {
         String::from_utf8_lossy(&output.stderr)
     );
 
-    let log = fs::read_dir(project.join(".codegraph/diagnostics"))
+    let log = fs::read_dir(project.join(".semgraph/diagnostics"))
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .find(|path| {

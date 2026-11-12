@@ -101,7 +101,7 @@ fn assert_retarget_warning(stderr: &str, parent: &Path, child: &Path) {
 fn index_with_an_explicit_unindexed_child_refuses_to_retarget_the_parent() {
     let dir = TestDir::new("index");
     let (parent, child) = parent_indexed_child_not(&dir);
-    let parent_db = parent.join(".codegraph/codegraph.db");
+    let parent_db = parent.join(".semgraph/codegraph.db");
     let parent_mtime_before = fs::metadata(&parent_db).unwrap().modified().unwrap();
     let (stdout, stderr, ok) = cli_in(&child, &["index", "."]);
     assert!(
@@ -133,7 +133,7 @@ fn index_with_an_explicit_unindexed_child_refuses_to_retarget_the_parent() {
         "the refused command must not rewrite the parent database"
     );
     assert!(
-        !child.join(".codegraph").exists(),
+        !child.join(".semgraph").exists(),
         "the refused command must not initialize the child implicitly"
     );
 }

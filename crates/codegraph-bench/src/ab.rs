@@ -1268,8 +1268,8 @@ mod tests {
         let source = scratch.path().join("source");
         for dir in [
             ".git",
-            ".codegraph",
-            ".codegraph-wsl",
+            ".semgraph",
+            ".semgraph-wsl",
             "src/.git",
             "src/nested",
         ] {
@@ -1282,7 +1282,7 @@ mod tests {
         assert_eq!(stats.files, 2);
         assert!(destination.join("src/lib.rs").is_file());
         assert!(destination.join("src/nested/marker").is_file());
-        for dir in [".git", ".codegraph", ".codegraph-wsl", "src/.git"] {
+        for dir in [".git", ".semgraph", ".semgraph-wsl", "src/.git"] {
             assert!(!destination.join(dir).exists(), "{dir} must not be copied");
         }
     }

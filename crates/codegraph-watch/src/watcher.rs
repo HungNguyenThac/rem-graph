@@ -2403,9 +2403,9 @@ mod tests {
         assert_eq!(
             relative_path(
                 Path::new("C:/Users/test/project"),
-                Path::new("//?/C:/Users/test/project/.codegraph/config.toml"),
+                Path::new("//?/C:/Users/test/project/.semgraph/config.toml"),
             ),
-            ".codegraph/config.toml"
+            ".semgraph/config.toml"
         );
         assert_eq!(
             native_path_string(Path::new("//?/UNC/server/share/project")),
@@ -2421,9 +2421,9 @@ mod tests {
         assert_eq!(
             relative_path(
                 &dir.path().join("alias/.."),
-                &physical.join(".codegraph/config.toml"),
+                &physical.join(".semgraph/config.toml"),
             ),
-            ".codegraph/config.toml"
+            ".semgraph/config.toml"
         );
     }
 
@@ -3805,14 +3805,14 @@ mod tests {
     #[test]
     fn an_index_lease_timeout_is_lock_contention() {
         let timed_out = codegraph_store::IndexLeaseError::TimedOut {
-            path: std::path::PathBuf::from("/p/.codegraph/codegraph.lock"),
+            path: std::path::PathBuf::from("/p/.semgraph/codegraph.lock"),
         };
         assert!(is_lock_contention(&anyhow::Error::new(
             codegraph_store::StoreError::Lease(timed_out)
         )));
         assert!(is_lock_contention(
             &anyhow::Error::new(codegraph_store::IndexLeaseError::TimedOut {
-                path: std::path::PathBuf::from("/p/.codegraph/codegraph.lock"),
+                path: std::path::PathBuf::from("/p/.semgraph/codegraph.lock"),
             })
             .context("opening the sync writer")
         ));
@@ -3903,7 +3903,7 @@ mod tests {
         let root = dir.path();
         // A realistic tree: source dirs to keep, and one TOP-LEVEL dir per ignore
         // family the WatchPolicy recognizes (node_modules / .venv / __pycache__ /
-        // .git / .codegraph), each with a descendant that must also be excluded.
+        // .git / .semgraph), each with a descendant that must also be excluded.
         // The policy's ignore rules anchor at the relative-path root, so a
         // top-level ignored dir prunes its whole subtree — that is exactly the
         // existing semantics we must honor (not extend) at watch-registration time.
@@ -3915,7 +3915,7 @@ mod tests {
             ".venv/lib/site-packages",
             "__pycache__/sub",
             ".git/objects",
-            ".codegraph/cache",
+            ".semgraph/cache",
         ] {
             fs::create_dir_all(root.join(ignored)).unwrap();
         }
@@ -3950,8 +3950,8 @@ mod tests {
             "__pycache__/sub",
             ".git",
             ".git/objects",
-            ".codegraph",
-            ".codegraph/cache",
+            ".semgraph",
+            ".semgraph/cache",
         ] {
             assert!(
                 !got.contains(&bad.to_string()),
@@ -4722,15 +4722,15 @@ mod tests {
         fs::write(outside.0.join("sub/o.ts"), "export const o = 1;\n").unwrap();
         fs::create_dir_all(dir.path().join(".cache")).unwrap();
         fs::write(dir.path().join(".cache/c.ts"), "export const c = 1;\n").unwrap();
-        fs::create_dir_all(dir.path().join(".codegraph-sources")).unwrap();
+        fs::create_dir_all(dir.path().join(".semgraph-sources")).unwrap();
         fs::write(
-            dir.path().join(".codegraph-sources/s.ts"),
+            dir.path().join(".semgraph-sources/s.ts"),
             "export const s = 1;\n",
         )
         .unwrap();
         if !symlink_at(&dir.path().join(".cache"), &dir.path().join("l"), true)
             || !symlink_at(
-                &dir.path().join(".codegraph-sources"),
+                &dir.path().join(".semgraph-sources"),
                 &dir.path().join("cs"),
                 true,
             )
@@ -4744,7 +4744,7 @@ mod tests {
         assert_eq!(
             state.link_paths,
             ["ext".to_string()].into_iter().collect(),
-            "the real `.cache` and `.codegraph-sources` win, so `l` and `cs` are not followed"
+            "the real `.cache` and `.semgraph-sources` win, so `l` and `cs` are not followed"
         );
         assert_eq!(
             state.watched_dirs,
@@ -4811,7 +4811,7 @@ mod tests {
         fs::write(dir.path().join("src/a.ts"), "export const a = 1;\n").unwrap();
         // Every byte of the index namespace, so a write anywhere in it shows.
         let snapshot = |root: &Path| -> Vec<(String, Vec<u8>)> {
-            let mut files: Vec<(String, Vec<u8>)> = fs::read_dir(root.join(".codegraph"))
+            let mut files: Vec<(String, Vec<u8>)> = fs::read_dir(root.join(".semgraph"))
                 .unwrap()
                 .filter_map(|e| e.ok())
                 .filter(|e| e.path().is_file())

@@ -3,7 +3,7 @@
 //! Each test runs the built `codegraph` binary as a subprocess with an isolated
 //! `HOME` / `XDG_CONFIG_HOME` / `HERMES_HOME` (all pointed into a temp dir, so no
 //! test ever touches the developer's real home), then asserts the on-disk skill
-//! files (`<parent>/codegraph/SKILL.md` + `.codegraph-skill.json`) and the stdout
+//! files (`<parent>/codegraph/SKILL.md` + `.semgraph-skill.json`) and the stdout
 //! strings the T10 orchestrator emits. The harness mirrors `tests/installer.rs`
 //! (temp `HOME` + assert_cmd-style `Command` builder + `Drop` cleanup), adding a
 //! `current_dir` override for the codex/antigravity local-scope scenario.
@@ -94,7 +94,7 @@ fn skill_install_claude_global_writes_skill_and_sidecar() {
     let fx = Fixture::new("claude-global");
     let dir = fx.home.join(".claude/skills/codegraph");
     let skill_md = dir.join("SKILL.md");
-    let sidecar = dir.join(".codegraph-skill.json");
+    let sidecar = dir.join(".semgraph-skill.json");
 
     let out = fx.run(&["skill", "install", "--target=claude", "--global", "-y"]);
 
@@ -236,7 +236,7 @@ fn skill_update_dry_run_diff_previews_versions_without_writing() {
     let fx = Fixture::new("update-preview");
     let dir = fx.home.join(".claude/skills/codegraph");
     let skill_md = dir.join("SKILL.md");
-    let sidecar = dir.join(".codegraph-skill.json");
+    let sidecar = dir.join(".semgraph-skill.json");
     fx.run(&["skill", "install", "--target=claude", "--global", "-y"]);
 
     let previous = "previously embedded skill\n";
@@ -317,7 +317,7 @@ fn skill_update_without_sidecar_is_conservative() {
     let fx = Fixture::new("update-no-sidecar");
     let dir = fx.home.join(".claude/skills/codegraph");
     let skill_md = dir.join("SKILL.md");
-    let sidecar = dir.join(".codegraph-skill.json");
+    let sidecar = dir.join(".semgraph-skill.json");
 
     fx.run(&["skill", "install", "--target=claude", "--global", "-y"]);
 
@@ -345,7 +345,7 @@ fn skill_uninstall_removes_skill_and_sidecar() {
     let fx = Fixture::new("uninstall");
     let dir = fx.home.join(".claude/skills/codegraph");
     let skill_md = dir.join("SKILL.md");
-    let sidecar = dir.join(".codegraph-skill.json");
+    let sidecar = dir.join(".semgraph-skill.json");
 
     fx.run(&["skill", "install", "--target=claude", "--global", "-y"]);
     assert!(skill_md.exists() && sidecar.exists());

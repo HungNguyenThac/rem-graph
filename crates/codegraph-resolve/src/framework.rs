@@ -36,7 +36,7 @@ use std::sync::Arc;
 /// once from the addressed project's resolved current index root
 /// (`<current_root>/codegraph.json`) and hands the same immutable value to every
 /// file's extraction. No resolver walks the directory tree, reads a legacy
-/// `.codegraph/codegraph.json`, or caches config across projects, so one process
+/// `.semgraph/codegraph.json`, or caches config across projects, so one process
 /// serving several projects can never mix their configuration.
 #[derive(Debug, Clone)]
 pub struct FrameworkExtractionContext {

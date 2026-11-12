@@ -26,7 +26,7 @@ pub const CODEGRAPH_SECTION_END: &str = "<!-- CODEGRAPH_END -->";
 pub const CODEGRAPH_INSTRUCTIONS_BLOCK: &str = "<!-- CODEGRAPH_START -->
 ## CodeGraph
 
-When a repository contains a `.codegraph/` directory, use CodeGraph before grep/find or reading source files when you need to understand or locate code.
+When a repository contains a `.semgraph/` directory, use CodeGraph before grep/find or reading source files when you need to understand or locate code.
 
 Before the first query in a repository, verify that the index is usable:
 
@@ -49,7 +49,7 @@ For code research:
 - Use `codegraph_node` for a symbol's source and caller/callee trail, or for a line-numbered whole file.
 - If MCP tools are unavailable, use `codegraph explore`, `codegraph search`, and `codegraph node`.
 
-If there is no `.codegraph/` directory, do not create one unless the user asks.
+If there is no `.semgraph/` directory, do not create one unless the user asks.
 <!-- CODEGRAPH_END -->";
 
 /// The MCP-server config block codegraph injects. Ports `getMcpServerConfig`

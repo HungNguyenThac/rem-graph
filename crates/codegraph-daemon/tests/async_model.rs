@@ -361,8 +361,8 @@ fn temp_indexed_project(name: &str) -> PathBuf {
         "codegraph-daemon-{name}-{}-{nanos}-{seq}",
         std::process::id()
     ));
-    let cg = path.join(".codegraph");
-    fs::create_dir_all(&cg).expect("create project .codegraph");
+    let cg = path.join(".semgraph");
+    fs::create_dir_all(&cg).expect("create project .semgraph");
     let root = workspace_root();
     fs::copy(
         root.join("reference/golden/mini/colby.db"),

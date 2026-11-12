@@ -347,9 +347,9 @@ fn assert_tree_unchanged(before: &[TreeEntry], after: &[TreeEntry], context: &st
 }
 
 /// An INVALID `CODEGRAPH_DIR` must fail closed on the REAL MCP public surface —
-/// it must not silently fall back to the default `.codegraph` namespace.
+/// it must not silently fall back to the default `.semgraph` namespace.
 ///
-/// A TRAP database is staged at the default location `<project>/.codegraph/
+/// A TRAP database is staged at the default location `<project>/.semgraph/
 /// codegraph.db` (the very path a `.`-alias fallback would open) and
 /// `CODEGRAPH_DIR=.` is set, which `IndexPaths::resolve` refuses because it
 /// aliases the project root. A real `tools/call codegraph_search` must then:

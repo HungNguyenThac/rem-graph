@@ -28,7 +28,7 @@ impl Project {
                 .as_nanos()
         ));
         fs::create_dir_all(root.join("src")).unwrap();
-        fs::write(root.join(".gitignore"), ".codegraph/\n").unwrap();
+        fs::write(root.join(".gitignore"), ".semgraph/\n").unwrap();
         fs::write(
             root.join("src/modify.ts"),
             "export function before(): number { return 1; }\n",
@@ -120,7 +120,7 @@ fn cli_and_mcp_status_see_clean_committed_delta_without_mutating_the_index() {
     let project = Project::new();
     let root = project.path();
     codegraph(root, &["init", "."]);
-    let db = root.join(".codegraph/codegraph.db");
+    let db = root.join(".semgraph/codegraph.db");
 
     fs::write(
         root.join("src/modify.ts"),

@@ -853,7 +853,7 @@ fn start_project_watcher(
             // remains the set this particular sync actually mutated.
             let tail = changed_paths_tail(&outcome.trigger_paths);
             // The subscriber prepends the RFC3339 timestamp; this daemon's stderr
-            // is redirected to `.codegraph/daemon.log`, so events land there timed.
+            // is redirected to `.semgraph/daemon.log`, so events land there timed.
             info!(
                 sync = n,
                 files_reindexed = outcome.files_reindexed,

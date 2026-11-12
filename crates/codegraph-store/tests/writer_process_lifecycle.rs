@@ -399,7 +399,7 @@ fn assert_namespace_unchanged(
 }
 
 fn stage_unrelated_namespace(project: &Path) -> PathBuf {
-    let unrelated = project.join(".codegraph-unrelated");
+    let unrelated = project.join(".semgraph-unrelated");
     fs::create_dir(&unrelated).expect("create unrelated namespace");
     fs::write(
         unrelated.join("codegraph.db"),

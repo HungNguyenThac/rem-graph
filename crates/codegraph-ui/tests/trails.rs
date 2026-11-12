@@ -41,7 +41,7 @@ fn project() -> Project {
 }
 
 fn trails_dir(project: &Project) -> std::path::PathBuf {
-    project.root().join(".codegraph/ui/trails")
+    project.root().join(".semgraph/ui/trails")
 }
 
 async fn walk(viewer: &Viewer) -> Value {
@@ -63,7 +63,7 @@ async fn is_an_empty_list_not_an_error_before_anything_is_saved() {
     let body = viewer.json("/api/trails").await;
     assert_eq!(body["trails"], json!([]));
     assert_eq!(body["readOnly"], false);
-    assert_eq!(body["directory"], ".codegraph/ui/trails");
+    assert_eq!(body["directory"], ".semgraph/ui/trails");
     let index = viewer.json("/api").await;
     assert!(
         index["endpoints"]

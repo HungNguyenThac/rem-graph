@@ -2,7 +2,7 @@
 //!
 //! Embeds the canonical `skills/codegraph/SKILL.md` into the binary and writes
 //! it into each agent's skill directory under `<parent>/codegraph/SKILL.md`,
-//! alongside a `.codegraph-skill.json` sidecar marker. The update decision is
+//! alongside a `.semgraph-skill.json` sidecar marker. The update decision is
 //! driven SOLELY by the git-blob SHA-1 of the installed content versus the
 //! embedded content (the sidecar `version`/`installed_at` fields are
 //! informational only).
@@ -37,7 +37,7 @@ pub const SKILL_DIR_NAME: &str = "codegraph";
 pub const SKILL_FILE_NAME: &str = "SKILL.md";
 
 /// The sidecar marker file name written next to the skill.
-pub const SIDECAR_FILE_NAME: &str = ".codegraph-skill.json";
+pub const SIDECAR_FILE_NAME: &str = ".semgraph-skill.json";
 
 /// Compute the git blob object hash of `content`.
 ///
@@ -53,7 +53,7 @@ pub fn git_blob_sha1(content: &[u8]) -> String {
     hasher.digest().to_string()
 }
 
-/// Sidecar marker persisted at `<skill-dir>/.codegraph-skill.json`.
+/// Sidecar marker persisted at `<skill-dir>/.semgraph-skill.json`.
 ///
 /// `hash` is the git-blob SHA-1 of the SKILL.md content we wrote — it is the
 /// sole input to the update decision. `version` and `installed_at` are

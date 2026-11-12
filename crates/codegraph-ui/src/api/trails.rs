@@ -173,7 +173,7 @@ pub fn trails_relative_dir(ctx: &Ctx<'_>) -> String {
         .ok()
         .map(|rel| rel.to_string_lossy().replace('\\', "/"))
         .filter(|rel| !rel.is_empty())
-        .unwrap_or_else(|| ".codegraph".to_string());
+        .unwrap_or_else(|| codegraph_core::brand::DATA_DIR.to_string());
     format!("{relative}/ui/trails")
 }
 

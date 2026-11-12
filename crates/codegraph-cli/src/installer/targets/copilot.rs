@@ -121,7 +121,7 @@ fn detect_at(file: &Path, marker_dir: &Path, wrapper: &str) -> DetectionResult {
     }
 }
 
-/// JSONC-surgical upsert of `<wrapper>.codegraph = entry`, creating the parent
+/// JSONC-surgical upsert of `<wrapper>.semgraph = entry`, creating the parent
 /// directory and the file when absent.
 fn write_entry(file: &Path, wrapper: &str, entry: &Value) -> FileWrite {
     if let Some(dir) = file.parent() {

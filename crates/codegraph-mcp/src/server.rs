@@ -284,7 +284,7 @@ impl McpServer {
         }
     }
 
-    /// Whether the default project is indexed (its `.codegraph/codegraph.db`
+    /// Whether the default project is indexed (its `.semgraph/codegraph.db`
     /// exists). Tools are ALWAYS served now (#94 / colby #964); this only
     /// selects the `tools/list` schema variant — projectPath OPTIONAL when a
     /// default project is resolved, REQUIRED when none is (`hasDefaultCodeGraph`
@@ -631,7 +631,7 @@ impl McpServer {
     }
 
     /// Resolve a caller's `projectPath` argument to an INDEXED project dir (one
-    /// whose `.codegraph/codegraph.db` exists). A Zed agent may pass a bare
+    /// whose `.semgraph/codegraph.db` exists). A Zed agent may pass a bare
     /// directory NAME ("codegraph-rust") or a relative path rather than an
     /// absolute one; feeding that verbatim to [`Self::engine_for`] opens a
     /// non-existent db and silently returns empty results. This maps such inputs

@@ -104,7 +104,7 @@ fn index_and_sync_treat_video_latin1_and_oversize_files_like_upstream() {
     assert!(stdout.contains("Indexed 2 files"), "stdout={stdout}");
     assert!(stdout.contains("Skipped 1 files"), "stdout={stdout}");
 
-    let db = dir.0.join(".codegraph").join("codegraph.db");
+    let db = dir.0.join(".semgraph").join("codegraph.db");
     {
         let store = Store::open(&db).unwrap();
         assert_eq!(

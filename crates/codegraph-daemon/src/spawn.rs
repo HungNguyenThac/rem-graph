@@ -30,7 +30,7 @@ const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 
 /// Spawn a detached background daemon by re-invoking `exe serve --mcp --path
 /// <root>` with `CODEGRAPH_DAEMON_INTERNAL=1`. When the index root already exists,
-/// stdout+stderr append to `.codegraph/daemon.log`; otherwise they use the null
+/// stdout+stderr append to `.semgraph/daemon.log`; otherwise they use the null
 /// sink rather than creating an index namespace solely for logging. The child is
 /// detached from this process group and a tiny reaper thread waits for its exit.
 /// The executable path is a parameter so the daemon crate stays testable; the

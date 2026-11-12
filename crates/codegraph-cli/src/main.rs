@@ -644,7 +644,7 @@ enum Command {
         tag: Option<String>,
     },
     /// Emit deterministic `codegraph_explore` output for a query (NO LLM). Query
-    /// from `--query`/positional or stdin; project is the nearest `.codegraph/`.
+    /// from `--query`/positional or stdin; project is the nearest `.semgraph/`.
     #[command(hide = true)]
     PromptHook {
         #[arg(short, long)]
@@ -1545,7 +1545,7 @@ fn cmd_init(
 fn cmd_uninit(path: Option<PathBuf>, force: bool) -> Result<()> {
     let project = resolve_required_rebuild_project(path, true)?;
     if !force {
-        bail!("refusing to delete .codegraph without --force");
+        bail!("refusing to delete .semgraph without --force");
     }
     let paths = index_paths(&project)?;
     // The drain runs INSIDE uninit's retained exclusive lease, after both durable
@@ -1999,7 +1999,7 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
     let project = resolve_project_path_optional(&start);
     // Fail closed on an unsafe/aliased/overlapping configured root: status must
     // surface the stable diagnostic, NOT mask an invalid `CODEGRAPH_DIR` as a
-    // default `.codegraph` layout (which would report a bogus "not
+    // default `.semgraph` layout (which would report a bogus "not
     // initialized"). A genuinely absent index still resolves fine and reports
     // uninitialized below.
     let resolved = index_paths(&project)?;
@@ -2953,7 +2953,7 @@ impl Drop for McpRegistryGuard {
 /// requirement; each tool call MUST carry its own `projectPath` (the HTTP analog
 /// of the Kiro/Qoder bare global entry).
 ///
-/// HTTP servers are keyed by BIND ADDR in a GLOBAL registry (not `.codegraph/`),
+/// HTTP servers are keyed by BIND ADDR in a GLOBAL registry (not `.semgraph/`),
 /// so this path also does self-healing conflict detection: prune dead entries,
 /// error out if a LIVE server already binds the same addr, and (when free) note
 /// any other running servers. `--detach` spawns a background child (via the
@@ -3689,7 +3689,7 @@ mod index_holder_guidance_tests {
         let holder = entry(std::process::id(), Some("/unrelated/elsewhere"));
         codegraph_daemon::mcp_registry::write_entry(&holder).unwrap();
         let err = anyhow::Error::new(codegraph_store::RebuildError::RemoveDatabase {
-            path: PathBuf::from("/work/project/.codegraph/codegraph.db"),
+            path: PathBuf::from("/work/project/.semgraph/codegraph.db"),
             source: std::io::Error::other("the process cannot access the file"),
         });
 
@@ -3845,7 +3845,7 @@ mod normalize_lexical_tests {
 /// An explicit `--path` pins query resolution but is not permission to create an
 /// index namespace. Services therefore start only for an existing index root;
 /// both bare and explicit launches against an unindexed project remain read-only
-/// and leave `codegraph init` as the sole creator of `.codegraph`.
+/// and leave `codegraph init` as the sole creator of `.semgraph`.
 fn should_run_serve_services(_explicit_path: bool, project_root: &Path) -> bool {
     codegraph_dir(project_root)
         .map(|directory| directory.is_dir())
@@ -3889,7 +3889,7 @@ fn serve_direct(
     // Skipped for a too-broad root ($HOME / filesystem root) — `sync_project_once`
     // there walks the entire home tree and pegs a CPU at 99% — and for a bare
     // serve from an unindexed cwd, where `Store::open` would otherwise create
-    // `.codegraph/` and race roots adoption (the real project root Zed reports
+    // `.semgraph/` and race roots adoption (the real project root Zed reports
     // would then be rejected as "already indexed cwd").
     let _catch_up_done = (run_services && should_run_daemon_services(project_root))
         .then(|| spawn_catch_up(project_root));
@@ -4617,7 +4617,7 @@ mod serve_mode_tests {
         let indexed =
             std::env::temp_dir().join(format!("cg-serve-gate-idx-{}-{seq}", std::process::id()));
         std::fs::create_dir_all(&unindexed).unwrap();
-        std::fs::create_dir_all(indexed.join(".codegraph")).unwrap();
+        std::fs::create_dir_all(indexed.join(".semgraph")).unwrap();
 
         assert!(
             !should_run_serve_services(true, &unindexed),
@@ -7791,7 +7791,7 @@ within about half a second, and whatever is on screen re-reads the graph when
 something re-indexes it. It watches for that; it never polls.
 
 Save a walk you want to keep: name the trail and it is written under the index
-directory (.codegraph/ui/trails/, already gitignored) as plain JSON, listed on
+directory (.semgraph/ui/trails/, already gitignored) as plain JSON, listed on
 the empty screen, and reopened at the symbol you left. Hops are remembered by
 name rather than by position, so a saved trail survives re-indexing and says
 which hop moved when one does. Pass --read-only to refuse every write.
@@ -7934,7 +7934,7 @@ fn absolute_path(path: impl AsRef<Path>) -> PathBuf {
 /// components and fold each `..` into the preceding component. Unlike
 /// [`std::fs::canonicalize`] it never reads the disk, never resolves symlinks,
 /// and never fails on a nonexistent path — so `serve --http` (which may point at
-/// a not-yet-indexed project) logs `<cwd>` and `<cwd>/.codegraph/codegraph.db`
+/// a not-yet-indexed project) logs `<cwd>` and `<cwd>/.semgraph/codegraph.db`
 /// with no dangling `/.` segment from a `cwd.join(".")`.
 fn normalize_lexical(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
@@ -9023,9 +9023,9 @@ mod pure_helper_tests {
             let canonical = dir.canonicalize().unwrap();
             assert_eq!(
                 db_path(&dir).unwrap(),
-                canonical.join(".codegraph/codegraph.db")
+                canonical.join(".semgraph/codegraph.db")
             );
-            assert_eq!(codegraph_dir(&dir).unwrap(), canonical.join(".codegraph"));
+            assert_eq!(codegraph_dir(&dir).unwrap(), canonical.join(".semgraph"));
             let _ = fs::remove_dir_all(&dir);
         }
     }
@@ -9096,7 +9096,7 @@ mod pure_helper_tests {
         let dir = tmp("serve-svc");
         assert!(!should_run_serve_services(true, &dir));
         assert!(!should_run_serve_services(false, &dir));
-        fs::create_dir(dir.join(".codegraph")).unwrap();
+        fs::create_dir(dir.join(".semgraph")).unwrap();
         assert!(should_run_serve_services(true, &dir));
         assert!(should_run_serve_services(false, &dir));
         let _ = fs::remove_dir_all(&dir);
@@ -9215,10 +9215,10 @@ mod formatter_and_env_tests {
         env.remove("CODEGRAPH_DIR");
         let proj = tmp("default-layout");
         let canonical = proj.canonicalize().unwrap();
-        assert_eq!(codegraph_dir(&proj).unwrap(), canonical.join(".codegraph"));
+        assert_eq!(codegraph_dir(&proj).unwrap(), canonical.join(".semgraph"));
         assert_eq!(
             db_path(&proj).unwrap(),
-            canonical.join(".codegraph/codegraph.db")
+            canonical.join(".semgraph/codegraph.db")
         );
         env.assert_intact();
         let _ = fs::remove_dir_all(&proj);

@@ -71,9 +71,9 @@ fn run(args: &[&str], project: &Path) -> (String, String) {
 fn project(dir: &TestDir) -> PathBuf {
     let project = dir.0.join("project");
     fs::create_dir_all(project.join("src")).unwrap();
-    fs::create_dir_all(project.join(".codegraph")).unwrap();
+    fs::create_dir_all(project.join(".semgraph")).unwrap();
     fs::write(
-        project.join(".codegraph/config.toml"),
+        project.join(".semgraph/config.toml"),
         "[app]\nname = \"status-file-errors\"\n\n[indexing]\nmax_file_size = 4096\n",
     )
     .unwrap();
@@ -96,7 +96,7 @@ fn project(dir: &TestDir) -> PathBuf {
 /// Store `src/healthy.ts` the way a wiped row looks: no nodes, no error, and
 /// the content hash still current.
 fn wipe_row(project: &Path) {
-    let db = project.join(".codegraph/codegraph.db");
+    let db = project.join(".semgraph/codegraph.db");
     let conn = rusqlite::Connection::open(&db).unwrap();
     let updated = conn
         .execute(

@@ -254,7 +254,7 @@ fn serve_http_pinned_without_index_errors_cleanly() {
     );
     // Must NOT have self-indexed the pinned dir.
     assert!(
-        !unindexed.path().join(".codegraph").exists(),
+        !unindexed.path().join(".semgraph").exists(),
         "serve --http --path must NOT self-index the target"
     );
 }

@@ -18621,7 +18621,7 @@ mod pascal_includes {
     fn pr2289_a_codegraph_json_inc_mapping_is_not_second_guessed() {
         let mut project = Project::new()
             .file(
-                ".codegraph/codegraph.json",
+                ".semgraph/codegraph.json",
                 "{ \"extensions\": { \".inc\": \"php\" } }\n",
             )
             .file("defs.inc", DIRECTIVES)
@@ -18649,7 +18649,7 @@ mod pascal_includes {
     fn keep_rust_an_inc_mapping_to_another_language_leaves_it_php() {
         let project = Project::new()
             .file(
-                ".codegraph/codegraph.json",
+                ".semgraph/codegraph.json",
                 "{ \"extensions\": { \".inc\": \"pascal\" } }\n",
             )
             .file("defs.inc", DIRECTIVES)

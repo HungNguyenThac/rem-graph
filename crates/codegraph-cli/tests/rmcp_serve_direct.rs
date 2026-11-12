@@ -568,7 +568,7 @@ fn bare_serve_adopts_the_only_indexed_workspace_child() {
         diagnostics.contains("adopted the single indexed sub-project service-a"),
         "startup must explain the deterministic adoption: {diagnostics}"
     );
-    assert!(indexed.join(".codegraph/codegraph.db").is_file());
+    assert!(indexed.join(".semgraph/codegraph.db").is_file());
 }
 
 #[test]
@@ -652,7 +652,7 @@ fn bare_serve_reports_ambiguous_children_and_explicit_project_path_wins() {
         explicit.contains("beta.ts") && explicit.contains("betachildmarker"),
         "explicit projectPath must win over ambiguous defaults: {explicit}"
     );
-    assert!(service_a.join(".codegraph/codegraph.db").is_file());
+    assert!(service_a.join(".semgraph/codegraph.db").is_file());
 
     drop(stdin);
     assert!(

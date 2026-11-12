@@ -142,7 +142,7 @@ pub enum RootStatus {
 
 /// Classify `project_path` via the single `IndexPaths` authority. NEVER
 /// reconstructs a default path on a resolve failure — an invalid configured root
-/// yields [`RootStatus::Invalid`], not a fabricated `.codegraph` fallback that
+/// yields [`RootStatus::Invalid`], not a fabricated `.semgraph` fallback that
 /// could open an unrelated project's database.
 pub fn probe_root(project_path: &Path) -> RootStatus {
     classify_resolve(codegraph_core::IndexPaths::resolve(
@@ -1247,7 +1247,7 @@ mod tests {
     #[test]
     fn db_path_for_honors_codegraph_dir_default() {
         // A real dir so `resolve` (which canonicalizes) succeeds; the default
-        // current DB is `<project>/.codegraph/codegraph.db`.
+        // current DB is `<project>/.semgraph/codegraph.db`.
         let dir = std::env::temp_dir().join(format!(
             "cg-roots-dbpath-{}-{}",
             std::process::id(),
@@ -1256,15 +1256,15 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let db = db_path_for(&dir).expect("resolve default");
         assert!(
-            db.ends_with(".codegraph/codegraph.db"),
-            "default db is under .codegraph: {}",
+            db.ends_with(".semgraph/codegraph.db"),
+            "default db is under .semgraph: {}",
             db.display()
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A `resolve` failure (here a nonexistent project) must yield `None`, not a
-    /// reconstructed `.codegraph` default that could shadow another project.
+    /// reconstructed `.semgraph` default that could shadow another project.
     /// Race-free: it never mutates the process-global `CODEGRAPH_DIR`, unlike an
     /// env-set test. The invalid-`CODEGRAPH_DIR` path is covered end-to-end by
     /// the real CLI/MCP black-box regressions.

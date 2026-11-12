@@ -66,7 +66,7 @@ fn a_healing_sync_reports_the_pending_references_it_resolved() {
     // Simulate an interrupted resolution pass: the resolved call edge is gone,
     // its reference is parked again, and the incomplete-resolution marker is set.
     {
-        let mut store = Store::open(&dir.0.join(".codegraph").join("codegraph.db")).unwrap();
+        let mut store = Store::open(&dir.0.join(".semgraph").join("codegraph.db")).unwrap();
         let caller = store
             .nodes_by_file_path("src/app.ts")
             .unwrap()

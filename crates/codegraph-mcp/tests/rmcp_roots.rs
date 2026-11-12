@@ -41,7 +41,7 @@ use parity::{TestProject, setup_mini_project};
 
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
-/// Create a real on-disk, UNINDEXED directory (no `.codegraph/codegraph.db`) so
+/// Create a real on-disk, UNINDEXED directory (no `.semgraph/codegraph.db`) so
 /// `canonicalize` succeeds for the `== cwd` adoption compare.
 fn unindexed_dir(tag: &str) -> TestProject {
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);

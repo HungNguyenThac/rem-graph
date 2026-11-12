@@ -761,7 +761,7 @@ fn sync_paths_with_store(
         // A full sync reconciles against the scan it just ran, so the scan alone
         // decides scope, exactly as for `index --force`. The watch policy is
         // stricter on purpose (it never watches `.cache`, a top-level
-        // `.codegraph-*` directory, and the other watch-only defaults), so it may
+        // `.semgraph-*` directory, and the other watch-only defaults), so it may
         // only judge the paths an incremental sync was handed.
         let in_scope = match scanned {
             Some(scanned) => scanned.contains(&relative),
@@ -8193,7 +8193,7 @@ pub(crate) mod tests {
         // framework `unresolved_refs`), with the #1187 marker set so every sync
         // triggers the orphan sweep.
         let dir = TestDir::new("watch-godot-sweep");
-        fs::create_dir_all(dir.path().join(".codegraph")).unwrap();
+        fs::create_dir_all(dir.path().join(".semgraph")).unwrap();
         fs::write(
             dir.path().join("project.godot"),
             "config_version=5\n\n[application]\n\nconfig/name=\"Sweep Fixture\"\n\n[autoload]\n\nGameFlow=\"*res://game_flow.gd\"\n",
@@ -8241,7 +8241,7 @@ pub(crate) mod tests {
         // Given: a project with two source files indexed via a full scan.
         let dir = TestDir::new("watch-once");
         fs::create_dir_all(dir.path().join("src")).unwrap();
-        fs::create_dir_all(dir.path().join(".codegraph")).unwrap();
+        fs::create_dir_all(dir.path().join(".semgraph")).unwrap();
         fs::write(
             dir.path().join("src/a.ts"),
             "export function a() { return 1; }\n",
@@ -8274,7 +8274,7 @@ pub(crate) mod tests {
         // Given: a project with a couple of source files.
         let dir = TestDir::new("watch-progress");
         fs::create_dir_all(dir.path().join("src")).unwrap();
-        fs::create_dir_all(dir.path().join(".codegraph")).unwrap();
+        fs::create_dir_all(dir.path().join(".semgraph")).unwrap();
         fs::write(
             dir.path().join("src/a.ts"),
             "export function a() { return 1; }\n",

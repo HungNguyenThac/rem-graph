@@ -80,7 +80,7 @@ fn cli(args: &[&str]) -> (String, String, bool) {
 
 fn db_path(project: &Path) -> PathBuf {
     // `init`/`index`/`sync` write the selected index namespace.
-    project.join(".codegraph").join("codegraph.db")
+    project.join(".semgraph").join("codegraph.db")
 }
 
 #[test]
@@ -319,9 +319,9 @@ fn sync_after_excluding_a_same_named_competitor_equals_index_force() {
     // `[indexing] exclude` takes the competitor out of scope while it stays on
     // disk: the same removal as a delete, reached through the scan.
     assert_sync_equals_index_force("exclude-competitor", write_competing_add, |project| {
-        fs::create_dir_all(project.join(".codegraph")).unwrap();
+        fs::create_dir_all(project.join(".semgraph")).unwrap();
         fs::write(
-            project.join(".codegraph/config.toml"),
+            project.join(".semgraph/config.toml"),
             "[app]\nname = \"mini\"\n\n[indexing]\nexclude = [\"web/\"]\n",
         )
         .unwrap();

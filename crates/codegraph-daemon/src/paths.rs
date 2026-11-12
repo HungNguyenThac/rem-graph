@@ -1,7 +1,7 @@
 //! Daemon rendezvous paths, derived from the ONE `IndexPaths` authority.
 //!
 //! Frozen plan lines 590-592: current daemon paths use the centralized current
-//! root and the v2 socket identity. Nothing here reconstructs a `.codegraph*`
+//! root and the v2 socket identity. Nothing here reconstructs a `.semgraph*`
 //! path: every value comes from [`IndexPaths::resolve`], which fails closed on an
 //! unsafe/aliased/overlapping configured root, so each accessor is fallible.
 
@@ -144,7 +144,7 @@ mod tests {
         assert_eq!(daemon_log_path(&project).unwrap(), paths.daemon_log());
         assert_eq!(rendezvous_dir(&project).unwrap(), paths.current_root());
         assert!(
-            paths.current_root().starts_with(project.join(".codegraph")),
+            paths.current_root().starts_with(project.join(".semgraph")),
             "the default rendezvous dir is the v2 current root: {}",
             paths.current_root().display()
         );

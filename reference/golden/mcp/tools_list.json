@@ -41,7 +41,7 @@
               },
               "projectPath": {
                 "type": "string",
-                "description": "Path to a different project with .codegraph/ initialized. If omitted, uses current project. Use this to query other codebases."
+                "description": "Path to a different project with .semgraph/ initialized. If omitted, uses current project. Use this to query other codebases."
               }
             },
             "required": [
@@ -76,7 +76,7 @@
               },
               "projectPath": {
                 "type": "string",
-                "description": "Path to a different project with .codegraph/ initialized. If omitted, uses current project. Use this to query other codebases."
+                "description": "Path to a different project with .semgraph/ initialized. If omitted, uses current project. Use this to query other codebases."
               }
             },
             "required": [
@@ -128,7 +128,7 @@
               },
               "projectPath": {
                 "type": "string",
-                "description": "Path to a different project with .codegraph/ initialized. If omitted, uses current project. Use this to query other codebases."
+                "description": "Path to a different project with .semgraph/ initialized. If omitted, uses current project. Use this to query other codebases."
               }
             },
             "required": []
@@ -157,7 +157,7 @@
               },
               "projectPath": {
                 "type": "string",
-                "description": "Path to a different project with .codegraph/ initialized. If omitted, uses current project. Use this to query other codebases."
+                "description": "Path to a different project with .semgraph/ initialized. If omitted, uses current project. Use this to query other codebases."
               }
             },
             "required": [

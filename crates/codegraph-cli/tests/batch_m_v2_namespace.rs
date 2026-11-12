@@ -134,8 +134,8 @@ fn init_writes_default_project_local_codegraph_root() {
         run.stdout, run.stderr
     );
 
-    let selected_db = project.join(".codegraph/codegraph.db");
-    let retired_db = project.join(".codegraph-v2/codegraph.db");
+    let selected_db = project.join(".semgraph/codegraph.db");
+    let retired_db = project.join(".semgraph-v2/codegraph.db");
     let built_bytes = std::fs::read(&selected_db).unwrap_or_default();
     assert!(
         !built_bytes.is_empty(),
@@ -399,7 +399,7 @@ fn configured_relative_root_uses_project_local_join_via_cli() {
         project.join("cache/codegraph.db").is_file(),
         "configured root must be the direct project-local join"
     );
-    assert!(!project.join(".codegraph/codegraph.db").exists());
+    assert!(!project.join(".semgraph/codegraph.db").exists());
 
     let status = run_in_env(
         dir.path(),
@@ -480,7 +480,7 @@ fn configured_dot_alias_fails_closed_without_mutation_via_cli() {
         "a `.` alias must not write `<project>/codegraph.db`"
     );
     assert!(
-        !project.join(".codegraph").join("codegraph.db").is_file(),
+        !project.join(".semgraph").join("codegraph.db").is_file(),
         "a `.` alias must not create the default index"
     );
 }
@@ -663,7 +663,7 @@ fn assert_tree_bytes_unchanged(before: &[TreeEntry], after: &[TreeEntry], contex
 
 /// `status` under an invalid/aliasing `CODEGRAPH_DIR` must FAIL CLOSED through
 /// the REAL CLI — surfacing the stable diagnostic instead of masking the bad
-/// configuration behind a default `.codegraph` "not initialized" report — and
+/// configuration behind a default `.semgraph` "not initialized" report — and
 /// must leave the project tree byte-for-byte unchanged (a read command never
 /// mutates). This is the CLI-side proof of the status fail-closed correction.
 #[test]

@@ -88,7 +88,7 @@ fn real_client_tools_call_through_daemon_session_returns_result() {
 
     // A REAL indexed project so `codegraph_search` actually resolves + runs a
     // tool (mirrors the mcp-crate `real_indexed_project` helper): copy the
-    // golden mini db into the temp project's `.codegraph/`.
+    // golden mini db into the temp project's `.semgraph/`.
     let project = temp_indexed_project("rmcp-toolscall");
 
     // No process-global config to initialize: tool execution loads the addressed
@@ -172,8 +172,8 @@ fn temp_indexed_project(name: &str) -> PathBuf {
         "codegraph-daemon-{name}-{}-{nanos}-{seq}",
         std::process::id()
     ));
-    let cg = path.join(".codegraph");
-    fs::create_dir_all(&cg).expect("create project .codegraph");
+    let cg = path.join(".semgraph");
+    fs::create_dir_all(&cg).expect("create project .semgraph");
     let root = workspace_root();
     fs::copy(
         root.join("reference/golden/mini/colby.db"),

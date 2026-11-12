@@ -348,11 +348,11 @@ mod ab {
             name,
             &format!(
                 "[ -f \"$project/main.go\" ] || exit 65\n\
-                 [ -e \"$project/.codegraph\" ] && exit 66\n\
+                 [ -e \"$project/.semgraph\" ] && exit 66\n\
                  [ -e \"$project/.git\" ] && exit 67\n\
                  echo \"${{0##*/}} ${{RAYON_NUM_THREADS:-unset}} ${{CODEGRAPH_NO_DAEMON:-unset}} \
                  ${{CODEGRAPH_NO_WATCH:-unset}} ${{CODEGRAPH_DIR:-unset}}\" >> {log}\n\
-                 mkdir \"$project/.codegraph\" && cp {db} \"$project/.codegraph/codegraph.db\"",
+                 mkdir \"$project/.semgraph\" && cp {db} \"$project/.semgraph/codegraph.db\"",
                 log = quoted(log),
                 db = quoted(db)
             ),
@@ -364,9 +364,9 @@ mod ab {
     fn tiny_corpus(dir: &Path) -> PathBuf {
         let corpus = dir.join("corpus");
         fs::create_dir_all(corpus.join(".git")).unwrap();
-        fs::create_dir_all(corpus.join(".codegraph")).unwrap();
+        fs::create_dir_all(corpus.join(".semgraph")).unwrap();
         fs::write(corpus.join(".git/HEAD"), b"ref: refs/heads/main\n").unwrap();
-        fs::write(corpus.join(".codegraph/codegraph.db"), b"stale").unwrap();
+        fs::write(corpus.join(".semgraph/codegraph.db"), b"stale").unwrap();
         fs::write(corpus.join("main.go"), b"package main\n\nfunc main() {}\n").unwrap();
         corpus
     }
@@ -576,7 +576,7 @@ mod ab {
             &format!(
                 "n=$(cat {counter} 2>/dev/null || echo 0)\nn=$((n + 1))\necho \"$n\" > {counter}\n\
                  db={golden}\n[ $((n % 2)) -eq 0 ] && db={tampered}\n\
-                 mkdir \"$project/.codegraph\" && cp \"$db\" \"$project/.codegraph/codegraph.db\"",
+                 mkdir \"$project/.semgraph\" && cp \"$db\" \"$project/.semgraph/codegraph.db\"",
                 counter = quoted(&counter),
                 golden = quoted(&golden_db("typescript")),
                 tampered = quoted(&tampered)
@@ -605,7 +605,7 @@ mod ab {
             "thread-dependent",
             &format!(
                 "db={golden}\n[ \"$RAYON_NUM_THREADS\" = 1 ] || db={tampered}\n\
-                 mkdir \"$project/.codegraph\" && cp \"$db\" \"$project/.codegraph/codegraph.db\"",
+                 mkdir \"$project/.semgraph\" && cp \"$db\" \"$project/.semgraph/codegraph.db\"",
                 golden = quoted(&golden_db("typescript")),
                 tampered = quoted(&tampered)
             ),

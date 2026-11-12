@@ -393,7 +393,7 @@ fn impl_label(which: Impl) -> &'static str {
 }
 
 /// From-scratch index of a freshly-cleared project. Neither CLI's `index`
-/// subcommand creates `.codegraph/` on an uninitialized project, so the cold
+/// subcommand creates `.semgraph/` on an uninitialized project, so the cold
 /// build uses `init` for both: Rust `init` indexes in one step, the upstream
 /// `init -i` (the `-i`/`--index` flag) builds the initial graph. The cold
 /// prepare hook clears the index dir first so each timed run is a true
@@ -470,7 +470,7 @@ fn upstream_command_prefix(upstream_cli: &Path) -> String {
 // --- Preparation hooks --------------------------------------------------------
 
 fn clear_index(arm: &Path) -> Result<()> {
-    let dir = arm.join(".codegraph");
+    let dir = arm.join(".semgraph");
     if dir.exists() {
         fs::remove_dir_all(&dir).with_context(|| format!("clearing {}", dir.display()))?;
     }
@@ -537,7 +537,7 @@ fn upstream_index(cli: &Path, arm: &Path) -> Result<()> {
 }
 
 fn db_path(arm: &Path) -> PathBuf {
-    arm.join(".codegraph/codegraph.db")
+    arm.join(".semgraph/codegraph.db")
 }
 
 fn sqlite_schema(db: &Path) -> Result<String> {

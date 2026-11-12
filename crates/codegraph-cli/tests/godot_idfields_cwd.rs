@@ -103,7 +103,7 @@ fn cli_from(cwd: &Path, args: &[&str]) -> (String, String, bool) {
 fn unresolved_ref_names(project: &Path) -> Vec<String> {
     // Batch M: both the index DB and the opt-in DSL config live in the isolated
     // index namespace.
-    let db = project.join(".codegraph").join("codegraph.db");
+    let db = project.join(".semgraph").join("codegraph.db");
     let store = Store::open(&db).expect("open store");
     store
         .all_unresolved_refs()
@@ -177,12 +177,8 @@ fn project_dsl_config_present_before_init_is_used() {
     let project_dir = TestDir::new("pre-init-config");
     let project = project_dir.path().join("game");
     write_godot_project(&project);
-    fs::create_dir_all(project.join(".codegraph")).unwrap();
-    fs::write(
-        project.join(".codegraph").join("codegraph.json"),
-        DSL_CONFIG,
-    )
-    .unwrap();
+    fs::create_dir_all(project.join(".semgraph")).unwrap();
+    fs::write(project.join(".semgraph").join("codegraph.json"), DSL_CONFIG).unwrap();
     let foreign = TestDir::new("pre-init-config-cwd");
 
     // When indexed,

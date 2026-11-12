@@ -109,7 +109,7 @@ impl ExtractOptions {
 }
 
 /// `ext` is lowercased, no leading dot. `None` is the exact set of extensions a
-/// `.codegraph/codegraph.json` override may claim (the golden-safety skip-list).
+/// `.semgraph/codegraph.json` override may claim (the golden-safety skip-list).
 pub fn builtin_language_for_ext(ext: &str) -> Option<Language> {
     let language = match ext {
         "ts" | "mts" | "cts" => Language::TypeScript,
@@ -765,7 +765,7 @@ pub fn scan_project_with_stats(root: &Path, options: &ExtractOptions) -> Result<
     let include = IncludeSet::new(&options.include, &options.exclude);
     // The EXACT resolved reserved index-root PATH for THIS project, resolved
     // once. scan_dir prunes a directory iff its FULL path equals this root,
-    // never by basename, so a user `.codegraph-sources/` stays scannable and an
+    // never by basename, so a user `.semgraph-sources/` stays scannable and an
     // unrelated same-basename directory is never mis-excluded.
     let reserved_roots = codegraph_core::IndexPaths::reserved_index_roots(
         root,
@@ -1469,19 +1469,15 @@ mod tests {
     }
 
     /// The scanner excludes ONLY the exact selected index root, never an
-    /// arbitrary `.codegraph-*`-prefixed user directory.
+    /// arbitrary `.semgraph-*`-prefixed user directory.
     #[test]
     fn scan_keeps_user_codegraph_prefixed_dir_but_excludes_reserved_roots() {
         let project = unique_project("reserved_roots");
+        touch(&project, ".semgraph-sources/kept.ts", "export const a = 1;");
+        touch(&project, ".semgraph/codegraph.db", "reserved");
         touch(
             &project,
-            ".codegraph-sources/kept.ts",
-            "export const a = 1;",
-        );
-        touch(&project, ".codegraph/codegraph.db", "reserved");
-        touch(
-            &project,
-            ".codegraph-v2/retired_name.ts",
+            ".semgraph-v2/retired_name.ts",
             "export const retired = 0;",
         );
         touch(&project, "src/app.ts", "export const b = 2;");
@@ -1489,19 +1485,19 @@ mod tests {
         let files = scan_project(&project, &ExtractOptions::default()).expect("scan project");
 
         assert!(
-            files.contains(&".codegraph-sources/kept.ts".to_string()),
-            "a user `.codegraph-sources` dir must stay scannable: {files:?}"
+            files.contains(&".semgraph-sources/kept.ts".to_string()),
+            "a user `.semgraph-sources` dir must stay scannable: {files:?}"
         );
         assert!(
             files.contains(&"src/app.ts".to_string()),
             "ordinary source must be indexed: {files:?}"
         );
         assert!(
-            !files.iter().any(|f| f.starts_with(".codegraph/")),
-            "the selected `.codegraph` root must be excluded: {files:?}"
+            !files.iter().any(|f| f.starts_with(".semgraph/")),
+            "the selected `.semgraph` root must be excluded: {files:?}"
         );
         assert!(
-            files.contains(&".codegraph-v2/retired_name.ts".to_string()),
+            files.contains(&".semgraph-v2/retired_name.ts".to_string()),
             "the retired basename is not reserved and must stay scannable: {files:?}"
         );
 
@@ -1514,20 +1510,20 @@ mod tests {
     #[test]
     fn scan_excludes_only_top_level_root_paths_not_same_named_nested_dirs() {
         let project = unique_project("reserved_nested");
-        touch(&project, ".codegraph/inner.ts", "export const r = 0;");
-        touch(&project, "src/.codegraph/nested.ts", "export const a = 1;");
+        touch(&project, ".semgraph/inner.ts", "export const r = 0;");
+        touch(&project, "src/.semgraph/nested.ts", "export const a = 1;");
         touch(&project, "src/app.ts", "export const b = 2;");
 
         let files = scan_project(&project, &ExtractOptions::default()).expect("scan project");
 
         assert!(
-            files.contains(&"src/.codegraph/nested.ts".to_string()),
+            files.contains(&"src/.semgraph/nested.ts".to_string()),
             "a same-basename dir nested off the root is NOT the reserved root: {files:?}"
         );
         assert!(files.contains(&"src/app.ts".to_string()), "{files:?}");
         assert!(
-            !files.iter().any(|f| f.starts_with(".codegraph/")),
-            "the top-level `.codegraph` root is still excluded: {files:?}"
+            !files.iter().any(|f| f.starts_with(".semgraph/")),
+            "the top-level `.semgraph` root is still excluded: {files:?}"
         );
 
         fs::remove_dir_all(&project).ok();
@@ -1613,7 +1609,7 @@ mod tests {
 
     /// A team authoring first-party code under `addons/` can re-include it by
     /// overriding `indexing.ignore_dirs` (the same override surface a custom
-    /// `.codegraph/config.toml` populates), proving the default is opt-out.
+    /// `.semgraph/config.toml` populates), proving the default is opt-out.
     #[test]
     fn scan_reincludes_addons_when_override_drops_it() {
         let project = unique_project("godot_override");

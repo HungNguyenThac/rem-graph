@@ -208,9 +208,9 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        std::fs::create_dir_all(project.join(".codegraph")).unwrap();
+        std::fs::create_dir_all(project.join(".semgraph")).unwrap();
         std::fs::write(
-            project.join(".codegraph/codegraph.json"),
+            project.join(".semgraph/codegraph.json"),
             r#"{"godot":{"dsl":{"resourceFields":["default_field"]}}}"#,
         )
         .unwrap();

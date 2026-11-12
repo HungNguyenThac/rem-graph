@@ -9903,7 +9903,7 @@ pub fn typescript_config_toml_excludes_a_competitor() -> Case {
         "function add(a, b) {\n  return a + b;\n}\n",
     )
     .write(
-        ".codegraph/config.toml",
+        ".semgraph/config.toml",
         "[app]\nname = \"matrix\"\n\n[indexing]\nexclude = [\"web/\"]\n",
     )
     .edge_throughout("function run", "calls", "function add @src/math.ts")
@@ -9946,7 +9946,7 @@ pub fn lua_extension_override_appears_in_codegraph_json() -> Case {
             "local shout = require('scripts.util')\nprint(shout('hi'))\n",
         )
         .write(
-            ".codegraph/codegraph.json",
+            ".semgraph/codegraph.json",
             "{ \"extensions\": { \".luax\": \"lua\" } }\n",
         )
         .edge_after("file:scripts/util.luax", "contains", "function shout")

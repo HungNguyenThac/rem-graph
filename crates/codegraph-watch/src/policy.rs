@@ -170,7 +170,7 @@ impl WatchPolicy {
         // Same always-ignore rule as the upstream watcher for .git and every
         // CodeGraph data dir variant (`watcher.ts:427-436`).
         let top = relative.split('/').next().unwrap_or(relative);
-        top == ".git" || top == ".codegraph" || top.starts_with(".codegraph-")
+        top == ".git" || codegraph_core::brand::is_data_dir_name(top)
     }
 
     /// The watcher's counterpart to the scan's three-stage decision in
@@ -790,9 +790,9 @@ mod tests {
         let policy = WatchPolicy::new(dir.path());
         assert!(!policy.should_watch_dir(".git"));
         assert!(!policy.should_watch_dir(".git/objects"));
-        assert!(!policy.should_watch_dir(".codegraph"));
-        assert!(!policy.should_watch_dir(".codegraph-daemon"));
-        assert!(!policy.allows_file_path(".codegraph/codegraph.db"));
+        assert!(!policy.should_watch_dir(".semgraph"));
+        assert!(!policy.should_watch_dir(".semgraph-daemon"));
+        assert!(!policy.allows_file_path(".semgraph/codegraph.db"));
     }
 
     #[test]

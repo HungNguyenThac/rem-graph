@@ -158,7 +158,7 @@ impl Repo {
         let repo = Self { root, top };
         repo.git_at(&repo.top, &["init", "-q", "."]);
         // Keep the index itself out of every commit, as a project does.
-        fs::write(repo.top.join(".git/info/exclude"), ".codegraph/\n").unwrap();
+        fs::write(repo.top.join(".git/info/exclude"), ".semgraph/\n").unwrap();
         // The same byte- and case-exact git on every runner (Windows defaults
         // to `core.autocrlf=true`, macOS and Windows to `core.ignorecase`);
         // the decline tests set them back on purpose.
@@ -531,11 +531,7 @@ fn a_changed_repository_exclude_declines() {
     let Some(repo) = indexed("exclude-scope") else {
         return;
     };
-    fs::write(
-        repo.top.join(".git/info/exclude"),
-        ".codegraph/\nsrc/b.ts\n",
-    )
-    .unwrap();
+    fs::write(repo.top.join(".git/info/exclude"), ".semgraph/\nsrc/b.ts\n").unwrap();
     let pending = repo.assert_declines("the repository exclude file changed");
     assert_eq!(pending.removed, paths(&["src/b.ts"]));
 }
@@ -596,7 +592,7 @@ fn an_ignored_file_the_scan_includes_declines() {
     repo.sync();
     // Configure the include once the index exists, then let a full sync take it.
     repo.write(
-        ".codegraph/config.toml",
+        ".semgraph/config.toml",
         "[app]\nname = \"cg\"\n\n[indexing]\ninclude = [\"gen/keep.ts\"]\n",
     );
     repo.sync();
@@ -834,7 +830,7 @@ fn a_full_sync_forgets_the_record_before_it_scans() {
 }
 
 /// `CODEGRAPH_DIR` names a single project-local index root. The watcher's
-/// policy only knows `.codegraph*`, but the scan prunes the exact root, so
+/// policy only knows `.semgraph*`, but the scan prunes the exact root, so
 /// the index's own files never become candidates.
 #[test]
 fn a_custom_index_root_is_excluded_by_the_scan_rules() {

@@ -1,9 +1,9 @@
 //! Global, addr-keyed registry for background HTTP MCP servers.
 //!
-//! Unlike the per-project stdio daemon (keyed by `.codegraph/daemon.pid` under
+//! Unlike the per-project stdio daemon (keyed by `.semgraph/daemon.pid` under
 //! the project root), an HTTP MCP server started with `serve --http` is keyed
 //! by its BIND ADDRESS: in global mode (no `--path`) one server spans many
-//! projects, so its lifecycle cannot live inside any single `.codegraph/`. This
+//! projects, so its lifecycle cannot live inside any single `.semgraph/`. This
 //! module owns a GLOBAL state directory with one JSON file per running server,
 //! plus liveness-gated self-healing (a dead pid's entry is pruned on read).
 //!

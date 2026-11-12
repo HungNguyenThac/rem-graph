@@ -107,7 +107,7 @@ pub fn read_writer_lock(project_root: &Path) -> Option<WriterLockInfo> {
 }
 
 /// Try once to claim long-lived writer ownership. The current index root must
-/// already exist; this API never initializes a project or creates `.codegraph`.
+/// already exist; this API never initializes a project or creates `.semgraph`.
 pub fn try_acquire_writer_lock(
     project_root: &Path,
     mode: impl Into<String>,
@@ -285,7 +285,7 @@ mod tests {
             process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-        fs::create_dir_all(path.join(".codegraph")).unwrap();
+        fs::create_dir_all(path.join(".semgraph")).unwrap();
         path
     }
 
@@ -368,7 +368,7 @@ mod tests {
         ));
         fs::create_dir_all(&root).unwrap();
         assert!(try_acquire_writer_lock(&root, "direct").is_err());
-        assert!(!root.join(".codegraph").exists());
+        assert!(!root.join(".semgraph").exists());
         let _ = fs::remove_dir_all(root);
     }
 }

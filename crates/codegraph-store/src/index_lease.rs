@@ -1130,11 +1130,11 @@ mod tests {
                 if path == paths.permanent_lock()
         ));
         assert!(
-            !external.0.join(".codegraph").exists(),
+            !external.0.join(".semgraph").exists(),
             "namespace creation must stay relative to the opened project"
         );
         assert!(
-            displaced.join(".codegraph/index.lock").is_file(),
+            displaced.join(".semgraph/index.lock").is_file(),
             "the relative create stays with the opened project capability"
         );
 
@@ -1249,7 +1249,7 @@ mod tests {
 
     #[test]
     fn lockless_root_recovery_lock_not_found_is_actionable() {
-        let path = PathBuf::from("/tmp/project/.codegraph/index.lock");
+        let path = PathBuf::from("/tmp/project/.semgraph/index.lock");
         let error = IndexLeaseError::LockNotFound { path: path.clone() };
         assert_eq!(
             error.to_string(),

@@ -361,7 +361,7 @@ fn plant_unrelated_trap_graph(project: &Path, staging: &TestDir, label: &str) {
         UNRELATED_TRAP_FILE,
         UNRELATED_TRAP_SYMBOL,
     );
-    let unrelated_root = project.join(".codegraph-unrelated");
+    let unrelated_root = project.join(".semgraph-unrelated");
     fs::create_dir_all(&unrelated_root).expect("create unrelated sibling root");
     fs::copy(&trap_db, unrelated_root.join("codegraph.db"))
         .expect("plant the unrelated trap database");

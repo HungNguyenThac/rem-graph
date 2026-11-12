@@ -1,7 +1,7 @@
 //! Single source of truth for CodeGraph's on-disk index paths.
 //!
 //! `IndexPaths` is the ONE path authority shared by CLI, store, daemon, watch,
-//! and MCP. Production code must NOT reconstruct `.codegraph*` paths
+//! and MCP. Production code must NOT reconstruct `.semgraph*` paths
 //! independently. For a given project and optional `CODEGRAPH_DIR` override it
 //! computes:
 //!
@@ -10,7 +10,7 @@
 //!   identifiers — `st_dev`/`st_ino` on Unix, volume serial + 128-bit file id on
 //!   Windows). Unsupported filesystems fail closed; there is NO lexical-spelling
 //!   fallback;
-//! - the [`current_root`](IndexPaths::current_root) — `<project>/.codegraph` by
+//! - the [`current_root`](IndexPaths::current_root) — `<project>/.semgraph` by
 //!   default, or `<project>/<CODEGRAPH_DIR>` when the override is a safe single
 //!   directory name;
 //! - every current-root-owned artifact path (DB, permanent lock, the two fixed
@@ -30,13 +30,13 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 /// Default per-project index-root directory name. This is the ONE place the
-/// `.codegraph` literal is defined; every production consumer derives its root
+/// `.semgraph` literal is defined; every production consumer derives its root
 /// from [`IndexPaths::resolve`].
-pub const DEFAULT_CURRENT_DIR: &str = ".codegraph";
+pub const DEFAULT_CURRENT_DIR: &str = crate::brand::DATA_DIR;
 
 /// The index-root name WSL gives a fresh project on a Windows drive, so it
 /// never shares one index with CodeGraph on Windows (upstream #995).
-pub const WSL_CURRENT_DIR: &str = ".codegraph-wsl";
+pub const WSL_CURRENT_DIR: &str = crate::brand::WSL_DATA_DIR;
 
 /// Version byte of the binary payload hashed into the project identity. Bump
 /// only with a deliberate, reviewed identity-format change.
@@ -94,7 +94,7 @@ pub enum IndexPathsError {
 ///
 /// Construct via [`IndexPaths::resolve`]. Every artifact path is derived from a
 /// single validated [`current_root`](IndexPaths::current_root); callers consume
-/// these accessors instead of rebuilding `.codegraph` strings.
+/// these accessors instead of rebuilding `.semgraph` strings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndexPaths {
     project: PathBuf,
@@ -146,7 +146,7 @@ impl IndexPaths {
     /// In-project roots are re-anchored onto the caller's `project` spelling
     /// (`resolve` canonicalizes) so scanner candidates compare directly; roots
     /// outside the project keep their absolute form. Always includes
-    /// `<project>/.codegraph`, even when an override is active, so an index from
+    /// `<project>/.semgraph`, even when an override is active, so an index from
     /// another environment is never scanned as source. On a `resolve` failure it
     /// degrades to that safe default path rather than reconstructing an invalid
     /// configured-root path; the fail-closed DB
@@ -157,6 +157,8 @@ impl IndexPaths {
         codegraph_dir: Option<&str>,
     ) -> std::collections::BTreeSet<PathBuf> {
         let mut roots = std::collections::BTreeSet::new();
+        // Never scan the other build's data directory as source either.
+        roots.insert(project.join(crate::brand::FOREIGN_DATA_DIR));
         match Self::resolve(project, codegraph_dir) {
             Ok(paths) => {
                 let canonical = paths.project();
@@ -187,7 +189,7 @@ impl IndexPaths {
         &self.project_identity
     }
 
-    /// The current index root (`<project>/.codegraph` by default, or the safe
+    /// The current index root (`<project>/.semgraph` by default, or the safe
     /// project-local `CODEGRAPH_DIR` override).
     pub fn current_root(&self) -> &Path {
         &self.current_root
@@ -273,13 +275,13 @@ fn lexical_normalize(path: &Path) -> PathBuf {
 
 /// The index-root name for `project` with no `CODEGRAPH_DIR` set. Off a WSL
 /// Windows drive it is always [`DEFAULT_CURRENT_DIR`]. On one, Windows-native
-/// CodeGraph opens `.codegraph` in the same tree and SQLite's locking does not
+/// CodeGraph opens `.semgraph` in the same tree and SQLite's locking does not
 /// hold across the 9p/DrvFs bridge, so sharing one index fails with "disk I/O
 /// error" (upstream #995):
-///   1. `.codegraph-wsl/` exists: it, even once Windows builds a `.codegraph`;
-///   2. `.codegraph/codegraph.db` exists: `.codegraph`, so an index built before
+///   1. `.semgraph-wsl/` exists: it, even once Windows builds a `.semgraph`;
+///   2. `.semgraph/codegraph.db` exists: `.semgraph`, so an index built before
 ///      this default is kept rather than silently rebuilt elsewhere;
-///   3. neither: `.codegraph-wsl`, so a fresh WSL index never shares.
+///   3. neither: `.semgraph-wsl`, so a fresh WSL index never shares.
 fn default_directory_name(project: &Path, wsl_windows_drive: bool) -> &'static str {
     if !wsl_windows_drive {
         return DEFAULT_CURRENT_DIR;
@@ -644,10 +646,10 @@ mod tests {
         let project = temp_dir("default");
         let paths = IndexPaths::resolve(&project, None).expect("resolve default");
 
-        assert_eq!(paths.current_root(), project.join(".codegraph"));
+        assert_eq!(paths.current_root(), project.join(".semgraph"));
         assert_eq!(
             paths.current_db(),
-            project.join(".codegraph").join("codegraph.db")
+            project.join(".semgraph").join("codegraph.db")
         );
 
         let _ = std::fs::remove_dir_all(&project);
@@ -657,7 +659,7 @@ mod tests {
     fn every_derived_artifact_lives_under_current_root() {
         let project = temp_dir("artifacts");
         let paths = IndexPaths::resolve(&project, None).expect("resolve");
-        let root = project.join(".codegraph");
+        let root = project.join(".semgraph");
 
         assert_eq!(paths.current_root(), root);
         assert_eq!(paths.current_db(), root.join("codegraph.db"));
@@ -703,13 +705,12 @@ mod tests {
     #[test]
     fn codegraph_dir_is_plain_project_local_root() {
         let project = temp_dir("rel-dir");
-        let paths =
-            IndexPaths::resolve(&project, Some(".codegraph-win")).expect("resolve override");
+        let paths = IndexPaths::resolve(&project, Some(".semgraph-win")).expect("resolve override");
 
-        assert_eq!(paths.current_root(), project.join(".codegraph-win"));
+        assert_eq!(paths.current_root(), project.join(".semgraph-win"));
         assert_eq!(
             paths.current_db(),
-            project.join(".codegraph-win").join("codegraph.db")
+            project.join(".semgraph-win").join("codegraph.db")
         );
 
         let _ = std::fs::remove_dir_all(&project);
@@ -859,10 +860,10 @@ mod tests {
         let project = temp_dir("symlink-inproj-mid");
         let real = project.join("real");
         std::fs::create_dir_all(&real).unwrap();
-        let link = project.join(".codegraph-win");
+        let link = project.join(".semgraph-win");
         symlink(&real, &link).unwrap();
 
-        let err = IndexPaths::resolve(&project, Some(".codegraph-win"))
+        let err = IndexPaths::resolve(&project, Some(".semgraph-win"))
             .expect_err("configured symlink must fail closed");
         assert!(
             matches!(err, IndexPathsError::SymlinkComponent { .. }),
@@ -903,13 +904,18 @@ mod tests {
     }
 
     #[test]
-    fn reserved_roots_default_contains_only_codegraph_path() {
+    fn reserved_roots_default_is_own_and_foreign_data_dirs_only() {
         let project = temp_dir("reserved-default");
         let roots = IndexPaths::reserved_index_roots(&project, None);
-        assert_eq!(roots, [project.join(".codegraph")].into_iter().collect());
-        // A user source directory sharing the `.codegraph-` prefix is NOT a
+        assert_eq!(
+            roots,
+            [project.join(".semgraph"), project.join(".codegraph")]
+                .into_iter()
+                .collect()
+        );
+        // A user source directory sharing the `.semgraph-` prefix is NOT a
         // reserved root and must remain scannable.
-        assert!(!roots.contains(&project.join(".codegraph-sources")));
+        assert!(!roots.contains(&project.join(".semgraph-sources")));
         let _ = std::fs::remove_dir_all(&project);
     }
 
@@ -917,12 +923,16 @@ mod tests {
     fn reserved_roots_include_default_and_configured_paths() {
         let project = temp_dir("reserved-configured");
         let roots = IndexPaths::reserved_index_roots(&project, Some("cache"));
-        assert!(roots.contains(&project.join(".codegraph")), "{roots:?}");
+        assert!(roots.contains(&project.join(".semgraph")), "{roots:?}");
         assert!(
             roots.contains(&project.join("cache")),
             "configured current root: {roots:?}"
         );
-        assert_eq!(roots.len(), 2);
+        assert!(
+            roots.contains(&project.join(".codegraph")),
+            "the other build's data dir is always reserved: {roots:?}"
+        );
+        assert_eq!(roots.len(), 3);
         let _ = std::fs::remove_dir_all(&project);
     }
 
@@ -930,7 +940,12 @@ mod tests {
     fn reserved_roots_degrade_to_default_on_nested_configured_root() {
         let project = temp_dir("reserved-nested");
         let roots = IndexPaths::reserved_index_roots(&project, Some("cache/index"));
-        assert_eq!(roots, [project.join(".codegraph")].into_iter().collect());
+        assert_eq!(
+            roots,
+            [project.join(".semgraph"), project.join(".codegraph")]
+                .into_iter()
+                .collect()
+        );
         let _ = std::fs::remove_dir_all(&project);
     }
 
@@ -940,7 +955,12 @@ mod tests {
         // `.` resolves to the project root itself — an invalid alias. Root
         // derivation degrades to the safe default paths, never errors.
         let roots = IndexPaths::reserved_index_roots(&project, Some("."));
-        assert_eq!(roots, [project.join(".codegraph")].into_iter().collect());
+        assert_eq!(
+            roots,
+            [project.join(".semgraph"), project.join(".codegraph")]
+                .into_iter()
+                .collect()
+        );
         let _ = std::fs::remove_dir_all(&project);
     }
 }
