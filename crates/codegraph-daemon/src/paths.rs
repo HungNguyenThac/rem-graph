@@ -222,6 +222,36 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// Isolation: the out-of-root rendezvous name (the tmpdir socket and the
+    /// Windows pipe) must differ from the one upstream CodeGraph derives for the
+    /// same project, in both the prefix and the hash salt.
+    #[test]
+    fn rendezvous_name_and_salt_differ_from_upstream_codegraph() {
+        // Upstream's values, spelled out here on purpose (never read from brand).
+        const UPSTREAM_PREFIX: &str = "codegraph-v2-";
+        let project = temp_project("isolation");
+        let paths = index_paths(&project).unwrap();
+
+        let mut hasher = Sha256::new();
+        hasher.update(UPSTREAM_PREFIX.as_bytes());
+        hasher.update(paths.project_identity().as_bytes());
+        let upstream_hash: String = hasher
+            .finalize()
+            .iter()
+            .take(8)
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+
+        let ours = rendezvous_name(&paths);
+        assert_ne!(ours, upstream_hash, "the hash salt must differ");
+        let socket = tmp_socket(&paths);
+        let file = socket.file_name().unwrap().to_str().unwrap();
+        assert!(file.starts_with("semgraph-v2-"), "{file}");
+        assert_ne!(file, format!("{UPSTREAM_PREFIX}{upstream_hash}.sock"));
+        assert!(!file.starts_with("codegraph-"), "{file}");
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
     #[cfg(windows)]
     #[test]
     fn socket_path_is_a_bare_namespaced_v2_name() {

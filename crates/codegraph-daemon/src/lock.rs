@@ -654,7 +654,7 @@ mod tests {
 
     /// A bound socket is a FILESYSTEM artifact only on unix. On windows
     /// [`daemon_socket_path`] returns a bare namespaced pipe NAME
-    /// (`codegraph-v2-<hash16>`), a kernel object reclaimed when its last handle
+    /// (`semgraph-v2-<hash16>`), a kernel object reclaimed when its last handle
     /// closes — which is why [`cleanup_owned_rendezvous`] unlinks nothing there,
     /// correctly. Writing that name as a file and then asserting it was removed
     /// tests a premise windows does not have, so these helpers confine the

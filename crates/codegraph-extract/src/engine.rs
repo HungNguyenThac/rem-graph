@@ -1533,6 +1533,21 @@ mod tests {
         fs::remove_dir_all(&project).ok();
     }
 
+    /// A repository indexed by upstream CodeGraph also holds `.codegraph/`. The
+    /// scan must never read it as source: it is the other build's state.
+    #[test]
+    fn scan_never_indexes_the_upstream_codegraph_data_dir() {
+        let project = unique_project("foreign_root");
+        touch(&project, ".codegraph/stray.ts", "export const f = 0;");
+        touch(&project, ".semgraph/stray.ts", "export const s = 0;");
+        touch(&project, "src/app.ts", "export const b = 2;");
+
+        let files = scan_project(&project, &ExtractOptions::default()).expect("scan project");
+
+        assert_eq!(files, vec!["src/app.ts".to_string()], "{files:?}");
+        fs::remove_dir_all(&project).ok();
+    }
+
     /// A real directory scan of a Godot project skips the regenerated `.godot/`
     /// engine cache and the vendored `addons/` plugin tree while still finding
     /// first-party `.gd` business code.
