@@ -1,5 +1,5 @@
-# Pushes the pages of the CodeGraph website into sunerpy/firlab, which builds it and publishes it
-# inside firlab.app at https://firlab.app/codegraph/ (firlab: `codegraph/`,
+# Pushes the pages of the Semgraph website into sunerpy/firlab, which builds it and publishes it
+# inside firlab.app at https://firlab.app/semgraph/ (firlab: `semgraph/`,
 # `.github/workflows/deploy.yml`). docs/site/README.md describes the whole path.
 #
 # The sync pushes instead of the site pulling: the event that should update the site, a merge here,
@@ -84,15 +84,15 @@ jobs:
         run: |
           set -euo pipefail
           # `git status`, not `git diff`: a new page is an untracked file, which `git diff` misses.
-          if [ -z "$(git status --porcelain -- codegraph/src)" ]; then
+          if [ -z "$(git status --porcelain -- semgraph/src)" ]; then
             echo "the site is already up to date; nothing to push"
             exit 0
           fi
 
           # The sync writes nowhere else; staging the tree by name keeps anything else out.
-          git add -- codegraph/src
-          git -c user.name='codegraph-docs[bot]' \
-              -c user.email='codegraph-docs@users.noreply.github.com' \
+          git add -- semgraph/src
+          git -c user.name='semgraph-docs[bot]' \
+              -c user.email='semgraph-docs@users.noreply.github.com' \
               commit -m "docs(codegraph): sync from codegraph-rust@${SOURCE_SHA:0:7}" \
                      -m "Source: https://github.com/sunerpy/codegraph-rust/commit/${SOURCE_SHA}"
 
@@ -103,8 +103,8 @@ jobs:
               exit 0
             fi
             echo "push rejected (attempt ${attempt}); rebasing onto origin/main"
-            git -c user.name='codegraph-docs[bot]' \
-                -c user.email='codegraph-docs@users.noreply.github.com' \
+            git -c user.name='semgraph-docs[bot]' \
+                -c user.email='semgraph-docs@users.noreply.github.com' \
                 pull --rebase origin main
           done
           echo "::error::the sync commit could not be pushed after 3 attempts"

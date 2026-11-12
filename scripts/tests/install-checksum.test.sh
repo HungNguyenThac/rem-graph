@@ -5,12 +5,12 @@ installer="$root/scripts/install.sh"; version=9.9.9
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 case "$(uname -s)" in Linux) os=unknown-linux-musl;; Darwin) os=apple-darwin;; *) exit 2;; esac
 case "$(uname -m)" in x86_64|amd64) arch=x86_64;; arm64|aarch64) arch=aarch64;; *) exit 2;; esac
-asset="codegraph-${version}-${arch}-${os}.tar.gz"
+asset="semgraph-${version}-${arch}-${os}.tar.gz"
 pass=0; fail=0
 make_release() {
   local dir=$1; mkdir -p "$dir/stage"
-  printf '#!/bin/sh\necho "codegraph 9.9.9"\n' >"$dir/stage/codegraph"; chmod +x "$dir/stage/codegraph"
-  tar -czf "$dir/$asset" -C "$dir/stage" codegraph
+  printf '#!/bin/sh\necho "semgraph 9.9.9"\n' >"$dir/stage/semgraph"; chmod +x "$dir/stage/semgraph"
+  tar -czf "$dir/$asset" -C "$dir/stage" semgraph
   printf decoy >"$dir/decoy.zip"
 }
 sums() { (cd "$1" && sha256sum "$asset" decoy.zip); }
@@ -32,8 +32,8 @@ run() {
   local bin="$work/$name.bin" dest="$work/$name.dest"
   make_bin "$bin" "$hash"; mkdir -p "$dest"
   set +e
-  env -i PATH="$bin" HOME="$work/home" CG_RELEASE="$rel" CODEGRAPH_VERSION="$version" CODEGRAPH_INSTALL_DIR="$dest" CODEGRAPH_SKIP_CHECKSUM="$legacy" /bin/sh "$installer" >"$work/$name.out" 2>"$work/$name.err"
-  rc=$?; set -e; installed="$dest/codegraph"
+  env -i PATH="$bin" HOME="$work/home" CG_RELEASE="$rel" SEMGRAPH_VERSION="$version" SEMGRAPH_INSTALL_DIR="$dest" SEMGRAPH_SKIP_CHECKSUM="$legacy" /bin/sh "$installer" >"$work/$name.out" 2>"$work/$name.err"
+  rc=$?; set -e; installed="$dest/semgraph"
 }
 expect() {
   local name=$1 want=$2 present=$3 regex=$4 ok=1

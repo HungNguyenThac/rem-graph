@@ -29,7 +29,7 @@ Please do not publish details before that coordination completes.
 
 ## Security boundaries
 
-CodeGraph performs static analysis and reads source in the selected project. Its
+Semgraph performs static analysis and reads source in the selected project. Its
 index is not a sandbox and should be protected like derived source code. MCP
 clients and local HTTP users receive source excerpts and graph data according to
 the project path they request.

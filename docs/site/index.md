@@ -1,13 +1,13 @@
 ---
 layout: home
-title: "CodeGraph：供 Agent 和开发者使用的本地代码知识图谱"
+title: "Semgraph：供 Agent 和开发者使用的本地代码知识图谱"
 titleTemplate: false
-description: CodeGraph 用 tree-sitter 把代码仓库解析成本机的符号与调用索引，回答谁调用了某个函数、改动会影响哪里、一个函数如何调用到另一个函数，可在命令行、MCP 和浏览器查看器中使用，不依赖任何模型。
+description: Semgraph 用 tree-sitter 把代码仓库解析成本机的符号与调用索引，回答谁调用了某个函数、改动会影响哪里、一个函数如何调用到另一个函数，可在命令行、MCP 和浏览器查看器中使用，不依赖任何模型。
 
 hero:
-  name: CodeGraph
+  name: Semgraph
   text: 谁调用了它，改动它会影响哪里
-  tagline: CodeGraph 用 tree-sitter 把代码仓库解析成本机的符号、调用和导入索引，并据此回答结构性问题：在命令行中，为编码 Agent 通过 MCP，也在浏览器查看器中。它不包含任何模型，同一个仓库在任何机器上都得到同样的答案。
+  tagline: Semgraph 用 tree-sitter 把代码仓库解析成本机的符号、调用和导入索引，并据此回答结构性问题：在命令行中，为编码 Agent 通过 MCP，也在浏览器查看器中。它不包含任何模型，同一个仓库在任何机器上都得到同样的答案。
   actions:
     - theme: brand
       text: 安装
@@ -24,7 +24,7 @@ home:
     - term: 运行平台
       text: Linux、macOS 和 Windows，x86_64 与 ARM64。单个可执行文件，内置 SQLite。
     - term: 你的代码
-      text: 索引保存在项目的 .codegraph 目录中，建立索引和查询都不联网。
+      text: 索引保存在项目的 .semgraph 目录中，建立索引和查询都不联网。
 
   visual:
     desktop:
@@ -32,10 +32,10 @@ home:
       dark: /screens/viewer-symbol-dark.webp
       width: 1440
       height: 900
-      alt: CodeGraph 查看器显示方法 IndexPaths::resolve：左侧是它的调用方，中间是源码，右侧是它调用的函数。查看器界面为英文。
+      alt: Semgraph 查看器显示方法 IndexPaths::resolve：左侧是它的调用方，中间是源码，右侧是它调用的函数。查看器界面为英文。
 
   index:
-    title: CodeGraph 能做什么
+    title: Semgraph 能做什么
     intro: 浏览器查看器目前是预览功能，需要手动开启；其余功能都属于常规命令。
     groups:
       - name: 查询
@@ -108,33 +108,33 @@ home:
         command: curl -fsSL https://raw.githubusercontent.com/sunerpy/codegraph-rust/main/scripts/install.sh | sh
         body: Windows 上使用 PowerShell 脚本，也可以从发布页下载压缩包。
       - title: 为项目建立索引
-        command: codegraph init .
-        body: 在项目的 .codegraph 目录中建立索引，之后的更新只读取发生变化的文件。
+        command: semgraph init .
+        body: 在项目的 .semgraph 目录中建立索引，之后的更新只读取发生变化的文件。
       - title: 提一个问题
-        command: codegraph explore "how does checkout compute the total" -p .
+        command: semgraph explore "how does checkout compute the total" -p .
         body: 返回相关的源码、依赖它的代码，以及其中的调用关系。
       - title: 接入你的 Agent
-        command: codegraph install --yes
+        command: semgraph install --yes
         body: 把 MCP 服务写入它找到的每个 Agent 的配置。
 
   tools:
     columns: [问题, 命令行, MCP 工具]
     rows:
       - question: 这块代码是怎么工作的？
-        cli: codegraph explore
-        mcp: codegraph_explore
+        cli: semgraph explore
+        mcp: semgraph_explore
       - question: 查看这个符号或文件
-        cli: codegraph node
-        mcp: codegraph_node
+        cli: semgraph node
+        mcp: semgraph_node
       - question: 它在哪里定义？
-        cli: codegraph search
-        mcp: codegraph_search
+        cli: semgraph search
+        mcp: semgraph_search
       - question: 谁调用了它？
-        cli: codegraph callers
-        mcp: codegraph_callers
+        cli: semgraph callers
+        mcp: semgraph_callers
       - question: 改动它会影响哪里？
-        cli: codegraph impact
-        mcp: codegraph_impact
+        cli: semgraph impact
+        mcp: semgraph_impact
     caption: 两侧运行的是同一个引擎，Agent 和你得到的答案相同。所有工具都是只读的。
 
   shots:
@@ -157,7 +157,7 @@ home:
       - depth: 文件级
         extracted: 文件以及文件之间的引用
         members: YAML、Twig、Properties，以及 Godot 的场景、资源和项目文件
-    caption: 表中没有的语言，其文件不会进入图中。可以在 .codegraph/codegraph.json 中把其他扩展名映射到这些语言。
+    caption: 表中没有的语言，其文件不会进入图中。可以在 .semgraph/semgraph.json 中把其他扩展名映射到这些语言。
 
   platforms:
     title: 平台
@@ -186,7 +186,7 @@ home:
 
   privacy:
     title: 哪些内容留在你的电脑上
-    intro: CodeGraph 不依赖任何托管服务。
+    intro: Semgraph 不依赖任何托管服务。
     sendsLabel: 联网内容
     modes:
       - name: 建立索引和查询
@@ -197,7 +197,7 @@ home:
         detail: MCP 服务只与启动它的程序通信，HTTP 服务和查看器只在本机监听。
       - name: 安装和更新
         sends: 从 GitHub 下载
-        detail: 安装脚本和 codegraph self-update 从 GitHub Releases 下载发布版本。
+        detail: 安装脚本和 semgraph self-update 从 GitHub Releases 下载发布版本。
 
   scope:
     title: 它不做什么
@@ -216,9 +216,9 @@ home:
 
 ## 面向编码 Agent
 
-接入 CodeGraph 的 Agent 只需提出一个结构性问题，不必逐个搜索和读取文件，得到的回答直接包含相关源码以及它们之间的调用关系。答案来自解析出的代码，每次运行都相同。
+接入 Semgraph 的 Agent 只需提出一个结构性问题，不必逐个搜索和读取文件，得到的回答直接包含相关源码以及它们之间的调用关系。答案来自解析出的代码，每次运行都相同。
 
-`codegraph install --yes` 会把 MCP 服务写入 Claude Code、Cursor、Codex CLI、Kiro、Zed、VS Code 以及其他受支持 Agent 的配置。
+`semgraph install --yes` 会把 MCP 服务写入 Claude Code、Cursor、Codex CLI、Kiro、Zed、VS Code 以及其他受支持 Agent 的配置。
 
 [接入编码 Agent](guide/agents.md) · [MCP 参考](../mcp.md)
 
@@ -261,7 +261,7 @@ irm https://raw.githubusercontent.com/sunerpy/codegraph-rust/main/scripts/instal
 ```
 
 ```sh [从源码]
-cargo install --locked --git https://github.com/sunerpy/codegraph-rust codegraph-rs
+cargo install --locked --git https://github.com/sunerpy/codegraph-rust semgraph-rs
 ```
 
 :::
@@ -272,6 +272,6 @@ cargo install --locked --git https://github.com/sunerpy/codegraph-rust codegraph
 
 ## 交流与反馈
 
-问题报告和功能建议请提交到 [GitHub Issues](https://github.com/sunerpy/codegraph-rust/issues)。使用微信扫码，可以关注公众号「六月水蓝」。CodeGraph 以 MIT 许可发布。
+问题报告和功能建议请提交到 [GitHub Issues](https://github.com/sunerpy/codegraph-rust/issues)。使用微信扫码，可以关注公众号「六月水蓝」。Semgraph 以 MIT 许可发布。
 
 <QrCode src="/community/wechat-official-account.jpg" alt="微信公众号「六月水蓝」的二维码" caption="公众号「六月水蓝」" />

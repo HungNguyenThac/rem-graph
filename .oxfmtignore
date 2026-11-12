@@ -26,13 +26,13 @@ reference/
 # extraction output and breaks golden parity. The tier2 fixtures additionally
 # assert on exact LINE NUMBERS (a self-edge is only distinguishable from a
 # correct edge by start_line), so reflowing them breaks those assertions.
-crates/codegraph-bench/fixtures/
-crates/codegraph-extract/tests/fixtures/
-crates/codegraph-resolve/tests/fixtures/
+crates/semgraph-bench/fixtures/
+crates/semgraph-extract/tests/fixtures/
+crates/semgraph-resolve/tests/fixtures/
 
 # Embedded verbatim into the MCP tools/list response and byte-compared against
 # golden; reformatting breaks the MCP golden test.
-crates/codegraph-mcp/src/tools_list.json
+crates/semgraph-mcp/src/tools_list.json
 
 # Parsed at runtime by the golden oracle (KnownDiffs::load reads `RULE tier=…`
 # lines); reformatting can break that line-oriented parse.
@@ -49,7 +49,7 @@ KNOWN_DIFFS.md
 # against the release it was imported from; svelte-check and the UI tests are
 # its gate. Its committed build output is generated, not authored.
 ui/
-crates/codegraph-ui/viewer/
+crates/semgraph-ui/viewer/
 
 # Build artifacts / vendored deps.
 target/

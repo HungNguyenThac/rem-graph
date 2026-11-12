@@ -4,12 +4,12 @@
     "codecov"
   ],
   "placeholders": {
-    "BINARY": "codegraph",
-    "CRATE": "codegraph-rs",
+    "BINARY": "semgraph",
+    "CRATE": "semgraph-rs",
     "CURRENT_VERSION": "0.55.2",
     "DEFAULT_BRANCH": "main",
     "OWNER": "sunerpy",
-    "PACKAGE_NAME": "codegraph-rs",
+    "PACKAGE_NAME": "semgraph-rs",
     "REPO": "codegraph-rust",
     "RUST_TOOLCHAIN": "1.98.0"
   },

@@ -1,13 +1,13 @@
 ---
 layout: home
-title: "CodeGraph: a local code knowledge graph for agents and people"
+title: "Semgraph: a local code knowledge graph for agents and people"
 titleTemplate: false
-description: CodeGraph parses a repository with tree-sitter into a local index of symbols and calls, and answers who calls a function, what a change reaches and how one function reaches another, on the command line, over MCP and in a browser viewer. No model involved.
+description: Semgraph parses a repository with tree-sitter into a local index of symbols and calls, and answers who calls a function, what a change reaches and how one function reaches another, on the command line, over MCP and in a browser viewer. No model involved.
 
 hero:
-  name: CodeGraph
+  name: Semgraph
   text: Who calls this, and what does changing it reach
-  tagline: CodeGraph parses a repository with tree-sitter into a local index of symbols, calls and imports, and answers structural questions from it, on the command line, for coding agents over MCP, and in a browser viewer. There is no model inside, so the same repository gives the same answer on every machine.
+  tagline: Semgraph parses a repository with tree-sitter into a local index of symbols, calls and imports, and answers structural questions from it, on the command line, for coding agents over MCP, and in a browser viewer. There is no model inside, so the same repository gives the same answer on every machine.
   actions:
     - theme: brand
       text: Install
@@ -24,7 +24,7 @@ home:
     - term: Runs on
       text: Linux, macOS and Windows, on x86_64 and ARM64. One executable with SQLite built in.
     - term: Your code
-      text: The index stays in the project's .codegraph directory. Indexing and queries never go online.
+      text: The index stays in the project's .semgraph directory. Indexing and queries never go online.
 
   visual:
     desktop:
@@ -32,10 +32,10 @@ home:
       dark: /screens/viewer-symbol-dark.webp
       width: 1440
       height: 900
-      alt: The CodeGraph viewer showing the method IndexPaths::resolve, with its callers on the left, its source in the middle and the functions it calls on the right.
+      alt: The Semgraph viewer showing the method IndexPaths::resolve, with its callers on the left, its source in the middle and the functions it calls on the right.
 
   index:
-    title: What CodeGraph does
+    title: What Semgraph does
     intro: The browser viewer is a preview and is switched off unless you turn it on; everything else is part of the regular command set.
     groups:
       - name: Ask
@@ -108,33 +108,33 @@ home:
         command: curl -fsSL https://raw.githubusercontent.com/sunerpy/codegraph-rust/main/scripts/install.sh | sh
         body: Or the PowerShell script on Windows, or an archive from the releases page.
       - title: Index a project
-        command: codegraph init .
-        body: Builds the index in the project's .codegraph directory. Later updates read only what changed.
+        command: semgraph init .
+        body: Builds the index in the project's .semgraph directory. Later updates read only what changed.
       - title: Ask a question
-        command: codegraph explore "how does checkout compute the total" -p .
+        command: semgraph explore "how does checkout compute the total" -p .
         body: Returns the relevant source, what depends on it and the calls between it.
       - title: Connect your agent
-        command: codegraph install --yes
+        command: semgraph install --yes
         body: Adds the MCP server to the config of every agent it finds.
 
   tools:
     columns: [Question, Command line, MCP tool]
     rows:
       - question: How does this area work?
-        cli: codegraph explore
-        mcp: codegraph_explore
+        cli: semgraph explore
+        mcp: semgraph_explore
       - question: Show me this symbol or file
-        cli: codegraph node
-        mcp: codegraph_node
+        cli: semgraph node
+        mcp: semgraph_node
       - question: Where is it defined?
-        cli: codegraph search
-        mcp: codegraph_search
+        cli: semgraph search
+        mcp: semgraph_search
       - question: Who calls it?
-        cli: codegraph callers
-        mcp: codegraph_callers
+        cli: semgraph callers
+        mcp: semgraph_callers
       - question: What does changing it reach?
-        cli: codegraph impact
-        mcp: codegraph_impact
+        cli: semgraph impact
+        mcp: semgraph_impact
     caption: Both sides run the same engine, so an agent and you get the same answer. Every tool is read-only.
 
   shots:
@@ -157,7 +157,7 @@ home:
       - depth: File level
         extracted: Files and the references between them
         members: YAML, Twig, Properties, and Godot scene, resource and project files
-    caption: A file in a language outside this table is not in the graph. Extensions can be mapped onto these languages in .codegraph/codegraph.json.
+    caption: A file in a language outside this table is not in the graph. Extensions can be mapped onto these languages in .semgraph/semgraph.json.
 
   platforms:
     title: Platforms
@@ -186,7 +186,7 @@ home:
 
   privacy:
     title: What stays on your machine
-    intro: CodeGraph depends on no hosted service.
+    intro: Semgraph depends on no hosted service.
     sendsLabel: Goes online
     modes:
       - name: Indexing and queries
@@ -197,7 +197,7 @@ home:
         detail: The MCP server talks to the program that started it; the HTTP server and the viewer listen on the local machine.
       - name: Install and updates
         sends: Downloads from GitHub
-        detail: The install scripts and codegraph self-update fetch releases from GitHub Releases.
+        detail: The install scripts and semgraph self-update fetch releases from GitHub Releases.
 
   scope:
     title: What it does not do
@@ -216,11 +216,11 @@ home:
 
 ## For coding agents
 
-An agent with CodeGraph asks one structural question instead of searching and reading files one at a time, and gets
+An agent with Semgraph asks one structural question instead of searching and reading files one at a time, and gets
 back the relevant source together with the calls between it. Answers come from the parsed code, so they are the
 same on every run.
 
-`codegraph install --yes` writes the MCP server into the config of Claude Code, Cursor, Codex CLI, Kiro, Zed, VS Code
+`semgraph install --yes` writes the MCP server into the config of Claude Code, Cursor, Codex CLI, Kiro, Zed, VS Code
 and the other agents it supports.
 
 [Connect a coding agent](guide/agents.md) · [MCP reference](../../mcp.md)
@@ -267,19 +267,19 @@ irm https://raw.githubusercontent.com/sunerpy/codegraph-rust/main/scripts/instal
 ```
 
 ```sh [From source]
-cargo install --locked --git https://github.com/sunerpy/codegraph-rust codegraph-rs
+cargo install --locked --git https://github.com/sunerpy/codegraph-rust semgraph-rs
 ```
 
 :::
 
 The scripts check every archive against the release's `SHA256SUMS` before installing it. The
-[install guide](guide/install.md) covers pinning a version, updating and removing CodeGraph.
+[install guide](guide/install.md) covers pinning a version, updating and removing Semgraph.
 
 <HomeScope />
 
 ## Community and feedback
 
 Bug reports and feature requests go to [GitHub Issues](https://github.com/sunerpy/codegraph-rust/issues). Scan the code
-with WeChat to follow the Official Account 六月水蓝. CodeGraph is MIT-licensed.
+with WeChat to follow the Official Account 六月水蓝. Semgraph is MIT-licensed.
 
 <QrCode src="/community/wechat-official-account.jpg" alt="QR code of the WeChat Official Account 六月水蓝" caption="Official Account 六月水蓝" />

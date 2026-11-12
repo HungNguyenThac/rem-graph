@@ -1,6 +1,6 @@
 # Supported Languages
 
-CodeGraph extracts code structure deterministically using tree-sitter grammars and custom
+Semgraph extracts code structure deterministically using tree-sitter grammars and custom
 embedded extractors. No AI, vectors, or embeddings are involved. The output is byte-stable
 across runs.
 
@@ -166,7 +166,7 @@ language-extraction layer; the Godot resolver adds project/resource semantics.
 
 ## Adding custom extension mappings
 
-Non-standard extensions can be mapped to any supported language via `.codegraph/codegraph.json`:
+Non-standard extensions can be mapped to any supported language via `.semgraph/semgraph.json`:
 
 ```jsonc
 {
@@ -178,7 +178,7 @@ Non-standard extensions can be mapped to any supported language via `.codegraph/
 ```
 
 Keys are dot-stripped and lowercased before matching. Unknown language names are silently
-skipped. Exactly one file is read — the resolved project's own `codegraph.json`
+skipped. Exactly one file is read — the resolved project's own `semgraph.json`
 under the selected index root; there is no directory-tree walk or cross-project
 inheritance.
 

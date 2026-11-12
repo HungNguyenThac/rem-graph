@@ -1,6 +1,6 @@
-# CodeGraph viewer · direction D "Modern Tech" — numeric spec
+# Semgraph viewer · direction D "Modern Tech" — numeric spec
 
-**Source.** Penpot 2.17.2 (self-hosted), file `CodeGraph Rust Design`
+**Source.** Penpot 2.17.2 (self-hosted), file `Semgraph Rust Design`
 (`9a290f99-84bd-8087-8008-a5835d3d098e`), page `D · Modern Tech` (`cb2954bc-8298-80f6-8008-ba2019510df0`).
 Every number below was read back from the file through the plugin API on 2026-10-02 after the last write
 (layer dumps in `dumps/`, grammar in §15), or is the builder constant that drew it. Nothing is estimated:
@@ -224,7 +224,7 @@ gradients use the same stops by token name. Canvas: `card`, a dot grid `#D3D9E4`
 the two ambient glows in `#C7D0FF` and `#E0D2FF` at the Nebula positions.
 
 Switching: the viewer follows `prefers-color-scheme` until the reader picks a theme. A three-state control —
-System, Dark, Light — stores the choice in `localStorage` under `codegraph-ui.theme` and applies it as
+System, Dark, Light — stores the choice in `localStorage` under `semgraph-ui.theme` and applies it as
 `data-theme` on `<html>`; System removes the attribute. Desktop and tablet carry the control in the nav-rail
 foot, above Settings; the phone carries it in the More tab's sheet. This settles the light-variant item of §13.
 
@@ -397,8 +397,8 @@ y − 22.
 | loading | `cb2954bc-8298-80f6-8008-ba438989fdf5` | 40,110 | 0,0 1440×560 | skeleton rows in both rails and the code card; header pill `Reading IndexPaths::resolve from the index…` |
 | drift | `cb2954bc-8298-80f6-8008-ba55c98b5a54` | 40,760 | 360,104 1080×640 | amber callout above the code card (which moves to y 216); decorations off; callee rows in source order with a note |
 | large | `cb2954bc-8298-80f6-8008-ba43df9e1d40` | 1160,760 | 64,104 304×740 | Tests fold open: 8 of 32 files, the count of the rest; blast radius hidden |
-| error | `cb2954bc-8298-80f6-8008-ba4426a6a29b` | 40,1560 | 0,0 1440×560 | error card in place of the code: what was found (extraction 19 vs 20), that nothing changed, `codegraph sync .` with copy, Retry |
-| longname | `cb2954bc-8298-80f6-8008-ba58b6c330b7` | 40,2210 | 360,104 760×116 | a real 81-character test fn (`crates/codegraph-cli/tests/batch_m_uninit.rs:1022`, crumb shows that file): the title is cut at the measured width so it ends 12 px before its kind pills, and the pills end at least 12 px before the actions; full name in the tooltip; no metric row |
+| error | `cb2954bc-8298-80f6-8008-ba4426a6a29b` | 40,1560 | 0,0 1440×560 | error card in place of the code: what was found (extraction 19 vs 20), that nothing changed, `semgraph sync .` with copy, Retry |
+| longname | `cb2954bc-8298-80f6-8008-ba58b6c330b7` | 40,2210 | 360,104 760×116 | a real 81-character test fn (`crates/semgraph-cli/tests/batch_m_uninit.rs:1022`, crumb shows that file): the title is cut at the measured width so it ends 12 px before its kind pills, and the pills end at least 12 px before the actions; full name in the tooltip; no metric row |
 | empty | `cb2954bc-8298-80f6-8008-ba44a7457658` | 840,2210 | 446,0 588×252 | palette open on `kubernetes`: no match in 12,569 names, entry points offered, page dimmed |
 | focus | `cb2954bc-8298-80f6-8008-ba4509946399` | 40,2560 | 812,312 628×588 | `lexical_normalize` keyboard-selected + focus ring; line 121 hovered; key hints `↑↓ move · ⏎ follow · ←→ rail · ⌫ back` |
 | readonly | `cb2954bc-8298-80f6-8008-ba45520cf4e4` | 720,2560 | 680,56 760×48 | `--read-only`: Save trail is not offered; a bordered pill with `lock` says why, placed 12 px left of the leftmost action |
@@ -418,7 +418,7 @@ y − 22.
 All numbers come from codegraph-rust's own index at `99a8adb` (v0.50.3 build, extraction version 12, indexed
 2026-09-02): 438 files, 12,569 nodes, 40,752 edges, read with `sqlite3 …?mode=ro&immutable=1` plus the checked-out
 sources (`extract_data.py` in the lane). The focus symbol is `IndexPaths::resolve`
-(`crates/codegraph-core/src/index_paths.rs:109–130`); the flow is the daemon start chain
+(`crates/semgraph-core/src/index_paths.rs:109–130`); the flow is the daemon start chain
 `run_foreground → … → IndexPaths::resolve` with the conditions read from the source around each call; the type
 hierarchy is `LanguageSpec` (29 implementations); the file view is `index_paths.rs`.
 

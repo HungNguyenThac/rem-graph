@@ -1,9 +1,9 @@
 SHELL := /bin/sh
 .DEFAULT_GOAL := help
 
-PROJECT_NAME := codegraph-rs
+PROJECT_NAME := semgraph-rs
 BINARY_NAME := semgraph
-CLI_CRATE := codegraph-rs
+CLI_CRATE := semgraph-rs
 CARGO ?= cargo
 TARGET_DIR := target
 DIST_DIR := dist
@@ -57,7 +57,7 @@ endif
 	else echo "binary not found for $(TARGET)"; exit 1; fi
 
 install: release
-	$(CARGO) install --locked --path crates/codegraph-cli
+	$(CARGO) install --locked --path crates/semgraph-cli
 
 uninstall:
 	$(CARGO) uninstall $(CLI_CRATE) || true
@@ -141,19 +141,19 @@ check:
 ci: check
 pre-ci: check ui-check archive-smoke
 
-# Rebuild the embedded viewer bundle (crates/codegraph-ui/viewer) from ui/.
+# Rebuild the embedded viewer bundle (crates/semgraph-ui/viewer) from ui/.
 ui:
 	cd ui && npm ci && npm run build
 
 # The browser viewer's frontend (`ui/`, Node + npm): install from the lockfile,
 # type-check, test, rebuild, and require the committed bundle under
-# crates/codegraph-ui/viewer to be exactly that build. CI runs it as its own job.
+# crates/semgraph-ui/viewer to be exactly that build. CI runs it as its own job.
 ui-check:
 	cd ui && npm ci && npm run check && npm test && npm run build
-	git diff --exit-code -- crates/codegraph-ui/viewer
-	@stale="$$(git status --porcelain --untracked-files=all -- crates/codegraph-ui/viewer)"; \
+	git diff --exit-code -- crates/semgraph-ui/viewer
+	@stale="$$(git status --porcelain --untracked-files=all -- crates/semgraph-ui/viewer)"; \
 		if [ -n "$$stale" ]; then \
-			echo "the committed viewer bundle is not this build; commit crates/codegraph-ui/viewer:"; \
+			echo "the committed viewer bundle is not this build; commit crates/semgraph-ui/viewer:"; \
 			echo "$$stale"; exit 1; \
 		fi
 
@@ -169,16 +169,16 @@ endef
 
 coverage:
 	$(REQUIRE_LLVM_COV)
-	$(CARGO) llvm-cov --workspace --summary-only --ignore-filename-regex 'codegraph-bench'
+	$(CARGO) llvm-cov --workspace --summary-only --ignore-filename-regex 'semgraph-bench'
 
 coverage-html:
 	$(REQUIRE_LLVM_COV)
-	$(CARGO) llvm-cov --workspace --html --ignore-filename-regex 'codegraph-bench'
+	$(CARGO) llvm-cov --workspace --html --ignore-filename-regex 'semgraph-bench'
 	@echo "HTML report: $(LLVM_COV_HTML)"
 
 coverage-lcov:
 	$(REQUIRE_LLVM_COV)
-	$(CARGO) llvm-cov --workspace --lcov --output-path lcov.info --ignore-filename-regex 'codegraph-bench'
+	$(CARGO) llvm-cov --workspace --lcov --output-path lcov.info --ignore-filename-regex 'semgraph-bench'
 
 coverage-open: coverage-html
 	@if command -v xdg-open >/dev/null 2>&1; then xdg-open "$(LLVM_COV_HTML)" >/dev/null 2>&1 || true; \

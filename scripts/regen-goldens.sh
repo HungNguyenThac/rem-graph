@@ -17,12 +17,12 @@
 #                                                  build resolves (OD-4)
 #
 # With no corpus named, --check covers every directory under reference/golden/
-# that has a source corpus under crates/codegraph-bench/fixtures/. mini is never
+# that has a source corpus under crates/semgraph-bench/fixtures/. mini is never
 # re-indexed: it has no re-indexable provenance (see docs/equivalence.md, "Mini
 # schema rebuild"), so only --mini-transplant and --mini-resolve touch it.
 #
 # Binaries default to target/release/semgraph and target/release/bench; build
-# them with `cargo build --locked --release -p codegraph-rs -p codegraph-bench`
+# them with `cargo build --locked --release -p semgraph-rs -p semgraph-bench`
 # or point SEMGRAPH_BIN / BENCH_BIN elsewhere. Scratch directories come from
 # mktemp and are removed on exit.
 set -euo pipefail
@@ -56,7 +56,7 @@ usage() {
 # Sets scratch_dir. Called directly (never in a command substitution) so the
 # EXIT trap sees every directory it created.
 new_scratch() {
-    scratch_dir="$(mktemp -d "${TMPDIR:-/tmp}/codegraph-regen-$1.XXXXXX")"
+    scratch_dir="$(mktemp -d "${TMPDIR:-/tmp}/semgraph-regen-$1.XXXXXX")"
     scratch+=("$scratch_dir")
 }
 
@@ -70,7 +70,7 @@ default_corpora() {
     for dir in "$repo"/reference/golden/*/; do
         name="$(basename "$dir")"
         [ "$name" = mini ] && continue
-        [ -d "$repo/crates/codegraph-bench/fixtures/$name" ] || continue
+        [ -d "$repo/crates/semgraph-bench/fixtures/$name" ] || continue
         printf '%s\n' "$name"
     done
 }
@@ -81,7 +81,7 @@ validate_corpus() {
         "" | *[!A-Za-z0-9_-]*) die "invalid corpus name: '$name'" ;;
         mini) die "mini is not re-indexable; use --mini-transplant or --mini-resolve" ;;
     esac
-    [ -d "$repo/crates/codegraph-bench/fixtures/$name" ] || die "no source corpus at crates/codegraph-bench/fixtures/$name"
+    [ -d "$repo/crates/semgraph-bench/fixtures/$name" ] || die "no source corpus at crates/semgraph-bench/fixtures/$name"
 }
 
 # Index one corpus into a scratch directory; sets indexed_db.
@@ -89,7 +89,7 @@ index_corpus() {
     local name="$1" work log
     new_scratch "$name"
     work="$scratch_dir"
-    cp -a "$repo/crates/codegraph-bench/fixtures/$name/." "$work/"
+    cp -a "$repo/crates/semgraph-bench/fixtures/$name/." "$work/"
     new_scratch "$name-init-log"
     log="$scratch_dir/init.log"
     if ! env -u SEMGRAPH_DIR SEMGRAPH_NO_DAEMON=1 SEMGRAPH_NO_WATCH=1 \
@@ -97,7 +97,7 @@ index_corpus() {
         cat "$log" >&2
         die "semgraph init failed for corpus $name"
     fi
-    indexed_db="$work/.codegraph/codegraph.db"
+    indexed_db="$work/.semgraph/semgraph.db"
 }
 
 # Dump canonical artifacts of a database into a directory. The log goes to a
@@ -153,7 +153,7 @@ mini_rebuild() {
     [ -f "$committed" ] || die "missing $committed"
     new_scratch mini
     work="$scratch_dir"
-    cp -a "$repo/crates/codegraph-bench/fixtures/mini/." "$work/"
+    cp -a "$repo/crates/semgraph-bench/fixtures/mini/." "$work/"
     new_scratch mini-init-log
     log="$scratch_dir/init.log"
     if ! env -u SEMGRAPH_DIR SEMGRAPH_NO_DAEMON=1 SEMGRAPH_NO_WATCH=1 \
@@ -161,7 +161,7 @@ mini_rebuild() {
         cat "$log" >&2
         die "semgraph init failed for mini"
     fi
-    fresh="$work/.codegraph/codegraph.db"
+    fresh="$work/.semgraph/semgraph.db"
     # Keep the fresh schema_versions rows: copying mini's would leave
     # MAX(version) behind the schema the fresh database already has.
     local relations=""

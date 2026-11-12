@@ -16,4 +16,4 @@ comment:
   behavior: default
 
 ignore:
-  - "crates/codegraph-bench/**"
+  - "crates/semgraph-bench/**"

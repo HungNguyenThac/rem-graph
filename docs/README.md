@@ -1,4 +1,4 @@
-# CodeGraph documentation
+# Semgraph documentation
 
 The root [README](../README.md) is the landing page. This index points to the
 canonical technical references; update the owning page rather than duplicating
@@ -6,14 +6,14 @@ volatile behavior elsewhere.
 
 ## Website
 
-[firlab.app/codegraph](https://firlab.app/codegraph/) (English at
-[`/codegraph/en/`](https://firlab.app/codegraph/en/)) is the user guide, in Chinese
+[firlab.app/semgraph](https://firlab.app/semgraph/) (English at
+[`/semgraph/en/`](https://firlab.app/semgraph/en/)) is the user guide, in Chinese
 and English, with screenshots of the browser viewer. Its pages live in
 [`site/`](site/README.md), next to the code they describe; that README explains how
 a change reaches the site, the writing rules and how the screenshots are taken. The
 site publishes the references below unchanged.
 
-## Use CodeGraph
+## Use Semgraph
 
 - [CLI reference](cli.md) — command/path contracts, installation targets,
   daemon/watch lifecycle, configuration, and diagnostics

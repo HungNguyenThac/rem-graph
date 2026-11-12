@@ -1,6 +1,6 @@
 # CLI Subcommand Reference
 
-`codegraph --help` is the authoritative command inventory. Every command accepts `--help` for usage details; the table below documents the current public surface without maintaining a separate unchecked count.
+`semgraph --help` is the authoritative command inventory. Every command accepts `--help` for usage details; the table below documents the current public surface without maintaining a separate unchecked count.
 
 ## Path Convention
 
@@ -14,39 +14,39 @@
 
 ## Full Subcommand Table
 
-| Subcommand        | Purpose                                                                                                                       | Key flags                                                                                                                                  |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `install`         | Write the codegraph MCP server into each AI agent's config                                                                    | `-t/--target`, `-l/--location`, `--global`, `--local`, `-y/--yes`, `-i/--init`, `--no-permissions`, `--print-config <id>`, `--prompt-hook` |
-| `uninstall`       | Remove codegraph from agent configs (inverse of `install`)                                                                    | `-t/--target`, `-l/--location`, `--global`, `--local`, `-y/--yes`                                                                          |
-| `skill`           | Install / update / uninstall / check the embedded agent skill                                                                 | `<action>` (install, update, uninstall, status)                                                                                            |
-| `skill install`   | Write the embedded SKILL.md into each agent's skill directory                                                                 | `-t/--target`, `--global`, `--local`, `-y/--yes`                                                                                           |
-| `skill update`    | Refresh the installed skill and marker-managed agent instructions                                                             | `-t/--target`, `--global`, `--local`, `--force`, `--diff`, `--dry-run`                                                                     |
-| `skill uninstall` | Remove the skill from agent skill directories                                                                                 | `-t/--target`, `--global`, `--local`, `-y/--yes`                                                                                           |
-| `skill status`    | Report install state per agent (up to date / locally modified / outdated / not installed)                                     | `-t/--target`, `--global`, `--local`                                                                                                       |
-| `init`            | Initialize `.codegraph/` and run the first full index                                                                         | `[path]`, `-t/--target` (also write project-level MCP config; default `none`), `-y/--yes`                                                  |
-| `uninit`          | Delete the project's `.codegraph/` index                                                                                      | `[path]`, `-f/--force`                                                                                                                     |
-| `index`           | (Re-)index in full                                                                                                            | `[path]`, `-f/--force`, `-q/--quiet`, `-v/--verbose`                                                                                       |
-| `sync`            | Incremental sync: re-index only changed files, drop deleted ones, re-resolve                                                  | `[path]`, `-q/--quiet`                                                                                                                     |
-| `status`          | Print index stats (files/nodes/edges/DB size/journal)                                                                         | `[path]`, `-j/--json`                                                                                                                      |
-| `search`          | FTS5 + multi-signal scored symbol search                                                                                      | `<search>`, `-p`, `-l/--limit`, `-k/--kind`, `-j/--json`, `--strict`                                                                       |
-| `files`           | List indexed files (tree/flat/grouped)                                                                                        | `-p`, `--filter <DIR>`, `--language <LANG>`, `--pattern`, `--format`, `--max-depth`, `-j`                                                  |
-| `serve`           | Start the server; `--mcp` enters MCP stdio mode                                                                               | `-p`, `--mcp`, `--no-watch`                                                                                                                |
-| `unlock`          | Clear a stale daemon lock (keeps live pids)                                                                                   | `[path]`                                                                                                                                   |
-| `callers`         | Who calls a symbol (along calls/references/imports)                                                                           | `<symbol>`, `-p`, `-l`, `-j`, `--strict`, `--file <FILE>`                                                                                  |
-| `callees`         | What a symbol calls                                                                                                           | `<symbol>`, `-p`, `-l`, `-j`, `--strict`, `--file <FILE>`                                                                                  |
-| `impact`          | Blast radius of changing a symbol (incoming deps, transitive)                                                                 | `<symbol>`, `-p`, `-d/--depth`, `-j`, `--strict`, `--file <FILE>`                                                                          |
-| `affected`        | Given changed files, the affected symbol set                                                                                  | `[files...]`, `-p`, `-d/--depth`, `--filter`                                                                                               |
-| `check`           | Detect circular dependencies (each cycle as `a.ts -> b.ts -> a.ts`)                                                           | `-p/--path`, `-j/--json`                                                                                                                   |
-| `audit`           | Read-only Godot resource audit: orphan resources, dangling references, impact                                                 | `-p`, `--orphans`, `--dangling`, `--impact <path>` (≥1 required), `--verify-plan`, `--include <PREFIX>`, `--exclude <PREFIX>`, `-j/--json` |
-| `export`          | Export the whole code graph as NetworkX node-link JSON                                                                        | `-p/--path`, `-o/--out <file>`, `--no-centrality`                                                                                          |
-| `explore`         | Explore an area with the same deterministic engine/output as `codegraph_explore`                                              | `<query>`, `-p`, `--max-files <1..20>`, `-j/--json`                                                                                        |
-| `node`            | Read a symbol name, exact node ID, or indexed file with the `codegraph_node` engine                                           | `<target>`, `-p`, `-f/--file`, `--symbols-only`, `-j/--json`, `--strict`                                                                   |
-| `http`            | Inspect or stop detached HTTP MCP servers                                                                                     | `<action>` (`list`, `status`, `stop`)                                                                                                      |
-| `mcp`             | Inspect foreground stdio MCP processes                                                                                        | `list`, optional `--json`                                                                                                                  |
-| `ui`              | Open the browser viewer over the existing index (preview: refused unless `CODEGRAPH_UI=1`; see [the viewer reference](ui.md)) | `[path]`, `--port <N>`, `--no-open`, `--read-only`; alias `web`                                                                            |
-| `version`         | Print the codegraph version (same as `--version`)                                                                             | —                                                                                                                                          |
-| `self-update`     | Update the binary in place from the latest GitHub release                                                                     | `--check`, `--force`, `--tag <vX.Y.Z>`                                                                                                     |
-| `completions`     | Print or install shell completions                                                                                            | `<shell>` (bash, zsh, fish, powershell, elvish), `--install`                                                                               |
+| Subcommand        | Purpose                                                                                                                      | Key flags                                                                                                                                  |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `install`         | Write the semgraph MCP server into each AI agent's config                                                                    | `-t/--target`, `-l/--location`, `--global`, `--local`, `-y/--yes`, `-i/--init`, `--no-permissions`, `--print-config <id>`, `--prompt-hook` |
+| `uninstall`       | Remove semgraph from agent configs (inverse of `install`)                                                                    | `-t/--target`, `-l/--location`, `--global`, `--local`, `-y/--yes`                                                                          |
+| `skill`           | Install / update / uninstall / check the embedded agent skill                                                                | `<action>` (install, update, uninstall, status)                                                                                            |
+| `skill install`   | Write the embedded SKILL.md into each agent's skill directory                                                                | `-t/--target`, `--global`, `--local`, `-y/--yes`                                                                                           |
+| `skill update`    | Refresh the installed skill and marker-managed agent instructions                                                            | `-t/--target`, `--global`, `--local`, `--force`, `--diff`, `--dry-run`                                                                     |
+| `skill uninstall` | Remove the skill from agent skill directories                                                                                | `-t/--target`, `--global`, `--local`, `-y/--yes`                                                                                           |
+| `skill status`    | Report install state per agent (up to date / locally modified / outdated / not installed)                                    | `-t/--target`, `--global`, `--local`                                                                                                       |
+| `init`            | Initialize `.semgraph/` and run the first full index                                                                         | `[path]`, `-t/--target` (also write project-level MCP config; default `none`), `-y/--yes`                                                  |
+| `uninit`          | Delete the project's `.semgraph/` index                                                                                      | `[path]`, `-f/--force`                                                                                                                     |
+| `index`           | (Re-)index in full                                                                                                           | `[path]`, `-f/--force`, `-q/--quiet`, `-v/--verbose`                                                                                       |
+| `sync`            | Incremental sync: re-index only changed files, drop deleted ones, re-resolve                                                 | `[path]`, `-q/--quiet`                                                                                                                     |
+| `status`          | Print index stats (files/nodes/edges/DB size/journal)                                                                        | `[path]`, `-j/--json`                                                                                                                      |
+| `search`          | FTS5 + multi-signal scored symbol search                                                                                     | `<search>`, `-p`, `-l/--limit`, `-k/--kind`, `-j/--json`, `--strict`                                                                       |
+| `files`           | List indexed files (tree/flat/grouped)                                                                                       | `-p`, `--filter <DIR>`, `--language <LANG>`, `--pattern`, `--format`, `--max-depth`, `-j`                                                  |
+| `serve`           | Start the server; `--mcp` enters MCP stdio mode                                                                              | `-p`, `--mcp`, `--no-watch`                                                                                                                |
+| `unlock`          | Clear a stale daemon lock (keeps live pids)                                                                                  | `[path]`                                                                                                                                   |
+| `callers`         | Who calls a symbol (along calls/references/imports)                                                                          | `<symbol>`, `-p`, `-l`, `-j`, `--strict`, `--file <FILE>`                                                                                  |
+| `callees`         | What a symbol calls                                                                                                          | `<symbol>`, `-p`, `-l`, `-j`, `--strict`, `--file <FILE>`                                                                                  |
+| `impact`          | Blast radius of changing a symbol (incoming deps, transitive)                                                                | `<symbol>`, `-p`, `-d/--depth`, `-j`, `--strict`, `--file <FILE>`                                                                          |
+| `affected`        | Given changed files, the affected symbol set                                                                                 | `[files...]`, `-p`, `-d/--depth`, `--filter`                                                                                               |
+| `check`           | Detect circular dependencies (each cycle as `a.ts -> b.ts -> a.ts`)                                                          | `-p/--path`, `-j/--json`                                                                                                                   |
+| `audit`           | Read-only Godot resource audit: orphan resources, dangling references, impact                                                | `-p`, `--orphans`, `--dangling`, `--impact <path>` (≥1 required), `--verify-plan`, `--include <PREFIX>`, `--exclude <PREFIX>`, `-j/--json` |
+| `export`          | Export the whole code graph as NetworkX node-link JSON                                                                       | `-p/--path`, `-o/--out <file>`, `--no-centrality`                                                                                          |
+| `explore`         | Explore an area with the same deterministic engine/output as `semgraph_explore`                                              | `<query>`, `-p`, `--max-files <1..20>`, `-j/--json`                                                                                        |
+| `node`            | Read a symbol name, exact node ID, or indexed file with the `semgraph_node` engine                                           | `<target>`, `-p`, `-f/--file`, `--symbols-only`, `-j/--json`, `--strict`                                                                   |
+| `http`            | Inspect or stop detached HTTP MCP servers                                                                                    | `<action>` (`list`, `status`, `stop`)                                                                                                      |
+| `mcp`             | Inspect foreground stdio MCP processes                                                                                       | `list`, optional `--json`                                                                                                                  |
+| `ui`              | Open the browser viewer over the existing index (preview: refused unless `SEMGRAPH_UI=1`; see [the viewer reference](ui.md)) | `[path]`, `--port <N>`, `--no-open`, `--read-only`; alias `web`                                                                            |
+| `version`         | Print the semgraph version (same as `--version`)                                                                             | —                                                                                                                                          |
+| `self-update`     | Update the binary in place from the latest GitHub release                                                                    | `--check`, `--force`, `--tag <vX.Y.Z>`                                                                                                     |
+| `completions`     | Print or install shell completions                                                                                           | `<shell>` (bash, zsh, fish, powershell, elvish), `--install`                                                                               |
 
 `query` remains a visible backward-compatible alias for `search`; new scripts,
 documentation, and diagnostics should use `search`.
@@ -54,7 +54,7 @@ documentation, and diagnostics should use `search`.
 `status` performs a read-only, scope-aware source inventory against the current
 index. It reports pending added, modified, and removed paths even after those
 changes were committed (a clean `git status` is not treated as an up-to-date
-CodeGraph index), after history rewrites, and in non-Git projects. The detector
+Semgraph index), after history rewrites, and in non-Git projects. The detector
 reuses full-sync include/exclude/custom-extension rules and the same
 `(size,mtime) → sha256` decision. JSON always includes counts plus
 `addedPaths`/`modifiedPaths`/`removedPaths`; text lists the same paths only when
@@ -101,32 +101,32 @@ commands accept their query/target as the positional argument and require
 `-p/--path` for the project:
 
 ```bash
-codegraph status . --json
-codegraph sync .
+semgraph status . --json
+semgraph sync .
 
-codegraph search "handle_node" -p . --json
-codegraph explore "node lookup flow" -p .
-codegraph node "handle_node" -p .
+semgraph search "handle_node" -p . --json
+semgraph explore "node lookup flow" -p .
+semgraph node "handle_node" -p .
 ```
 
 Do not append `.` as a second positional argument to `search`, `explore`, or
-`node`. On an argument error, use `codegraph <command> --help`; a CLI-shape
+`node`. On an argument error, use `semgraph <command> --help`; a CLI-shape
 mismatch is not a reason to abandon the index for grep.
 
 `search --json` includes each result's stable internal `node.id`. That ID can be
 passed directly to `node`, avoiding name ambiguity:
 
 ```bash
-codegraph node "function:b8b1c4a981a1841066418516bc8ebf86" -p .
+semgraph node "function:b8b1c4a981a1841066418516bc8ebf86" -p .
 ```
 
 File mode accepts editor-style line selectors and uses them as an inclusive read
 window:
 
 ```bash
-codegraph node "src/main.rs:42" -p .        # start at line 42
-codegraph node "src/main.rs:42-80" -p .     # lines 42 through 80
-codegraph node "src/main.rs#L42-L80" -p .   # GitHub/editor spelling
+semgraph node "src/main.rs:42" -p .        # start at line 42
+semgraph node "src/main.rs:42-80" -p .     # lines 42 through 80
+semgraph node "src/main.rs#L42-L80" -p .   # GitHub/editor spelling
 ```
 
 The literal indexed path is resolved first, so a real filename ending in `:42`
@@ -148,23 +148,23 @@ path. It removes the path fragments from FTS and reports the path caveat instead
 of returning unrelated matches. Slashed prose such as `input/output` stays in
 the query, and absolute, `..`, or symlink-escaping paths are never followed.
 
-> **Note:** `serve --no-watch` and `CODEGRAPH_NO_WATCH=1` are fully equivalent —
+> **Note:** `serve --no-watch` and `SEMGRAPH_NO_WATCH=1` are fully equivalent —
 > both disable the live file watcher. See
 > [Daemon, watch & environment variables](#daemon-watch--environment-variables)
 > for the full env-var reference.
 
-> **`init` / `index` refuse a too-broad root.** Running `codegraph init` or
-> `codegraph index` against exactly `$HOME` or the filesystem root (`/`) is
+> **`init` / `index` refuse a too-broad root.** Running `semgraph init` or
+> `semgraph index` against exactly `$HOME` or the filesystem root (`/`) is
 > rejected with an error instead of building a home-wide index — that index
 > would be enormous and would make a home-launched `serve --mcp` peg a CPU. Run
 > these commands inside a specific project directory.
 
 > **Unsupported-only projects are explicit.** If discovery sees files but none
-> use a language CodeGraph indexes, `init`/`index` prints the total and the five
-> most common extensions, then states that CodeGraph is inactive for the
+> use a language Semgraph indexes, `init`/`index` prints the total and the five
+> most common extensions, then states that Semgraph is inactive for the
 > workspace. Empty projects keep the ordinary `No files found to index` output.
 
-> **`affected` output fields.** `codegraph affected` always emits JSON on stdout
+> **`affected` output fields.** `semgraph affected` always emits JSON on stdout
 > (there is no `--json` flag). Its keys are `changedFiles` (the input files),
 > `affectedTests` (only the traversed dependents that look like test files, per
 > `--filter` or the default test-path heuristics), `affectedFiles` (the
@@ -175,23 +175,23 @@ the query, and absolute, `..`, or symlink-escaping paths are never followed.
 
 ---
 
-## `codegraph install` / `uninstall` — wire up AI agents
+## `semgraph install` / `uninstall` — wire up AI agents
 
-`install` writes the codegraph MCP server entry into each supported agent's
+`install` writes the semgraph MCP server entry into each supported agent's
 config file; `uninstall` reverses it. No hand-editing of JSON/TOML required.
 
 Supported agents (`ALL_TARGETS` order): **Claude Code, Cursor, Codex CLI,
 opencode, Hermes Agent, Gemini CLI, Antigravity IDE, Kiro, Trae, Qoder, Zed,
 Zuno, VS Code (`vscode`), GitHub Copilot CLI (`copilot-cli`), JetBrains
 (`jetbrains`).**
-The written MCP command launches the Rust binary: `command: "codegraph"`, `args: ["serve",
+The written MCP command launches the Rust binary: `command: "semgraph"`, `args: ["serve",
 "--mcp"]` (Cursor injects `--path`; Kiro injects `--path` only on a project-local
 install).
 
 > **Kiro global versus project-local.** A global Kiro install writes a bare
 > `serve --mcp` entry with no `--path`. It can list tools and query any existing
 > index when the agent supplies `projectPath` per call, but it does not own a
-> project's live watcher. Run `codegraph init --target=kiro <project>` (or a
+> project's live watcher. Run `semgraph init --target=kiro <project>` (or a
 > local Kiro install from that project) to write a project-level entry with an
 > absolute `--path` and enable live catch-up/watch. Kiro does not expand
 > `${workspaceFolder}` in global `mcp.json`, so the installer never writes that
@@ -203,8 +203,8 @@ install).
 > than hiding it behind tool search.
 
 > **OpenCode 2.** The installer writes the native
-> `mcp.servers.codegraph` entry with `disabled: false` and `codemode: false`.
-> Reinstall migrates the older `mcp.codegraph` + `enabled` shape, and uninstall
+> `mcp.servers.semgraph` entry with `disabled: false` and `codemode: false`.
+> Reinstall migrates the older `mcp.semgraph` + `enabled` shape, and uninstall
 > removes either shape while preserving JSONC comments and sibling servers.
 >
 > **The three GitHub Copilot targets.** They share the Copilot MCP surface but
@@ -220,25 +220,25 @@ install).
 > The VS Code **global** entry is a bare `serve --mcp` and deliberately does NOT
 > use `${workspaceFolder}`: VS Code expands that variable only in a WORKSPACE
 > `mcp.json`, so in the user-level file it would stay literal and point the server
-> at a nonexistent directory. Run `codegraph init --target=vscode` per project for
+> at a nonexistent directory. Run `semgraph init --target=vscode` per project for
 > live watch. The Copilot CLI entry additionally carries `"tools": ["*"]`, without
 > which the CLI registers the server but exposes none of its tools, plus
 > `"deferTools": "never"` so Explore is not hidden behind tool search.
 
 ```bash
-codegraph install --yes                          # auto-detect installed agents, global
-codegraph install --yes --init                   # install, then initialize cwd
-codegraph install --target=claude,cursor --yes   # explicit list
-codegraph install --target=auto --local          # detected agents, project-local
-codegraph install --target=codex --local --yes   # project .codex/config.toml + AGENTS.md + skill
-codegraph install --print-config cursor          # print the snippet only, no write
-codegraph install --prompt-hook                  # also add the Claude UserPromptSubmit hook (opt-in)
-codegraph uninstall --target=claude --local      # remove one agent's local config
+semgraph install --yes                          # auto-detect installed agents, global
+semgraph install --yes --init                   # install, then initialize cwd
+semgraph install --target=claude,cursor --yes   # explicit list
+semgraph install --target=auto --local          # detected agents, project-local
+semgraph install --target=codex --local --yes   # project .codex/config.toml + AGENTS.md + skill
+semgraph install --print-config cursor          # print the snippet only, no write
+semgraph install --prompt-hook                  # also add the Claude UserPromptSubmit hook (opt-in)
+semgraph uninstall --target=claude --local      # remove one agent's local config
 ```
 
-Behavior is idempotent (upsert by the `codegraph` key). `uninstall` removes only
-codegraph's own entry and leaves other MCP servers intact. Instruction files are
-delimited by `<!-- CODEGRAPH_START -->`/`<!-- CODEGRAPH_END -->` markers.
+Behavior is idempotent (upsert by the `semgraph` key). `uninstall` removes only
+semgraph's own entry and leaves other MCP servers intact. Instruction files are
+delimited by `<!-- SEMGRAPH_START -->`/`<!-- SEMGRAPH_END -->` markers.
 
 **One-shot bootstrap.** `install -i/--init` runs the normal `init` flow in the
 current directory only after the installer succeeds. It still runs when no
@@ -246,7 +246,7 @@ target is selected (`--target=none`), but never runs for `--print-config`.
 Without `--init`, install never creates or changes an index. `init -y/--yes` is
 the non-interactive compatibility flag; the Rust init flow currently has no
 confirmation prompt, so it is behavior-neutral. Therefore
-`codegraph install --yes --init` is safe for unattended setup while retaining
+`semgraph install --yes --init` is safe for unattended setup while retaining
 all ordinary broad-root and existing-index guards.
 
 **Claude and Codex profile roots.** Global Claude install follows a non-blank
@@ -261,7 +261,7 @@ Local installs ignore both overrides.
 
 **Codex CLI.** Local install writes `<project>/.codex/config.toml`,
 the project-root `<project>/AGENTS.md`, and
-`<project>/.agents/skills/codegraph`. Detection, `--print-config`, install, and
+`<project>/.agents/skills/semgraph`. Detection, `--print-config`, install, and
 uninstall all honor the selected location. A local uninstall never edits the
 global files. Codex loads the project layer only after that repository is
 marked trusted; the installer prints this requirement instead of silently
@@ -272,13 +272,13 @@ claiming the local entry is active.
 `$XDG_CONFIG_HOME/zuno/AGENTS.md` (normally under `~/.config/zuno/`);
 project files are `.zuno/zuno.json[c]` and the project-root `AGENTS.md`. The MCP
 entry uses Zuno's `mcp.<name>` wrapper with
-`"command": ["codegraph", "serve", "--mcp"]`. Install migrates the older
-`mcp.codegraph-mcp-server` key to `mcp.codegraph` while preserving JSONC
+`"command": ["semgraph", "serve", "--mcp"]`. Install migrates the older
+`mcp.semgraph-mcp-server` key to `mcp.semgraph` while preserving JSONC
 comments and sibling entries.
 
 **`--prompt-hook` (opt-in, Claude Code only).** Passing `--prompt-hook` writes an
 additional `UserPromptSubmit` hook into Claude Code's config. Before each prompt
-the hook calls `codegraph prompt-hook`, which runs `codegraph_explore` against the
+the hook calls `semgraph prompt-hook`, which runs `semgraph_explore` against the
 nearest index and prepends relevant structural context to the prompt. This flag is
 **off by default** and is never implied by `--yes` — you must pass it explicitly.
 No other agent configs are affected.
@@ -296,13 +296,13 @@ installer pins an explicit `--path`:
   `init --target=kiro` pin the concrete project path for live watch. Kiro does
   not expand `${workspaceFolder}` in global configuration.
 - **Zed** — Zed's global `context_servers` config cannot inject a per-project
-  path (no `${workspaceFolder}` expansion). A global `codegraph install --target=zed`
+  path (no `${workspaceFolder}` expansion). A global `semgraph install --target=zed`
   writes a bare entry (read-only off any existing index). To pin a specific project,
-  run `codegraph init --target=zed` inside the project — this writes
+  run `semgraph init --target=zed` inside the project — this writes
   `.zed/settings.json` with an absolute `--path` and is the **only** way to get
   live per-project indexing in Zed.
 
-### `codegraph init --target` — index and wire an editor in one step
+### `semgraph init --target` — index and wire an editor in one step
 
 `init` accepts `-t/--target` to also write **project-level** MCP config right after
 indexing — the project-scoped analog of `install --target=… --local`. It accepts
@@ -311,40 +311,40 @@ the same target values as `install` (csv ids such as `kiro,cursor`, plus `auto`,
 config and its `--path` are written under the project being initialized, even when
 the `[path]` argument differs from the current directory. It is idempotent.
 
-When CodeGraph creates a previously absent index root, it also creates a nested `.gitignore` containing only `*` (`<project>/.codegraph/.gitignore` by default, or under the `CODEGRAPH_DIR` override). The file is created relative to a no-follow directory capability, without following or replacing an existing entry, and only after the new root's exclusive lease is held. An index root that already existed is never backfilled or modified, so unrelated files in a pre-existing custom root do not become hidden. The project's own root `.gitignore` is never created or changed. Failure to create this convenience file logs a warning but does not abort indexing.
+When Semgraph creates a previously absent index root, it also creates a nested `.gitignore` containing only `*` (`<project>/.semgraph/.gitignore` by default, or under the `SEMGRAPH_DIR` override). The file is created relative to a no-follow directory capability, without following or replacing an existing entry, and only after the new root's exclusive lease is held. An index root that already existed is never backfilled or modified, so unrelated files in a pre-existing custom root do not become hidden. The project's own root `.gitignore` is never created or changed. Failure to create this convenience file logs a warning but does not abort indexing.
 
 ```bash
-codegraph init                       # index only — no MCP config written (default none)
-codegraph init --yes                 # same init flow, explicit non-interactive entry point
-codegraph init --target=kiro         # index, then write this project's .kiro/settings/mcp.json with --path
-codegraph init . --target=kiro,cursor  # index + wire both editors project-level
-codegraph init /path/to/proj -t auto  # index that project + wire detected editors there
+semgraph init                       # index only — no MCP config written (default none)
+semgraph init --yes                 # same init flow, explicit non-interactive entry point
+semgraph init --target=kiro         # index, then write this project's .kiro/settings/mcp.json with --path
+semgraph init . --target=kiro,cursor  # index + wire both editors project-level
+semgraph init /path/to/proj -t auto  # index that project + wire detected editors there
 ```
 
 ---
 
-## `codegraph skill` — install the agent skill into your agents
+## `semgraph skill` — install the agent skill into your agents
 
-`codegraph skill` installs a bundled `SKILL.md` into each supported agent's skill
-directory. The skill teaches the agent to use CodeGraph for code research and
-project onboarding: reach for `codegraph_explore` before grep/read, use
-`codegraph_node` instead of a plain file read on indexed source, inspect
-`codegraph status` before lifecycle changes, run `codegraph init` when no usable
-index exists, and use `codegraph sync` for ordinary manual catch-up.
+`semgraph skill` installs a bundled `SKILL.md` into each supported agent's skill
+directory. The skill teaches the agent to use Semgraph for code research and
+project onboarding: reach for `semgraph_explore` before grep/read, use
+`semgraph_node` instead of a plain file read on indexed source, inspect
+`semgraph status` before lifecycle changes, run `semgraph init` when no usable
+index exists, and use `semgraph sync` for ordinary manual catch-up.
 
 Four actions:
 
 ```bash
-codegraph skill install   --yes                         # install into all detected agents (global)
-codegraph skill install   --target=claude,cursor --yes  # explicit target list
-codegraph skill install   --target=auto --local         # project-local skill dirs
-codegraph skill update                                  # version/+/- summary, then refresh
-codegraph skill update    --diff                        # also show unified content diff
-codegraph skill update    --dry-run --diff              # preview without writing files
-codegraph skill update    --force                       # overwrite even locally-modified files
-codegraph skill uninstall --target=claude --yes         # remove from one agent
-codegraph skill status                                  # report state for all detected agents
-codegraph skill status    --target=all                  # report state for every agent
+semgraph skill install   --yes                         # install into all detected agents (global)
+semgraph skill install   --target=claude,cursor --yes  # explicit target list
+semgraph skill install   --target=auto --local         # project-local skill dirs
+semgraph skill update                                  # version/+/- summary, then refresh
+semgraph skill update    --diff                        # also show unified content diff
+semgraph skill update    --dry-run --diff              # preview without writing files
+semgraph skill update    --force                       # overwrite even locally-modified files
+semgraph skill uninstall --target=claude --yes         # remove from one agent
+semgraph skill status                                  # report state for all detected agents
+semgraph skill status    --target=all                  # report state for every agent
 ```
 
 Eleven of the fifteen install targets have a skill directory. `--target`
@@ -352,25 +352,25 @@ accepts those eleven agent ids (`claude`, `cursor`, `codex`, `opencode`,
 `hermes`, `gemini`, `antigravity`, `kiro`, `trae`, `qoder`, `zuno`) plus
 `auto`, `all`, and `none`. Zed and the three GitHub Copilot targets are valid
 install targets but have **no skill directory** (MCP config only), so passing
-them to `codegraph skill` is a no-op.
+them to `semgraph skill` is a no-op.
 Default location is `--global`; pass `--local` to write into the project tree.
 Hermes supports global only (no automatic project-scope for skills).
 
 ### Per-agent skill paths
 
-| Agent       | Global skill dir                      | Local skill dir              |
-| ----------- | ------------------------------------- | ---------------------------- |
-| claude      | `~/.claude/skills/codegraph/`         | `.claude/skills/codegraph/`  |
-| cursor      | `~/.cursor/skills/codegraph/`         | `.cursor/skills/codegraph/`  |
-| codex       | `~/.agents/skills/codegraph/`         | `.agents/skills/codegraph/`  |
-| opencode    | `~/.config/opencode/skill/codegraph/` | `.opencode/skill/codegraph/` |
-| hermes      | `~/.hermes/skills/codegraph/`         | (global only)                |
-| gemini      | `~/.gemini/skills/codegraph/`         | `.gemini/skills/codegraph/`  |
-| antigravity | `~/.gemini/config/skills/codegraph/`  | `.agents/skills/codegraph/`  |
-| kiro        | `~/.kiro/skills/codegraph/`           | `.kiro/skills/codegraph/`    |
-| trae        | `Trae/User/skills/codegraph/`         | `.trae/skills/codegraph/`    |
-| qoder       | `~/.agents/skills/codegraph/`         | `.qoder/skills/codegraph/`   |
-| zuno        | `~/.agents/skills/codegraph/`         | `.agents/skills/codegraph/`  |
+| Agent       | Global skill dir                     | Local skill dir             |
+| ----------- | ------------------------------------ | --------------------------- |
+| claude      | `~/.claude/skills/semgraph/`         | `.claude/skills/semgraph/`  |
+| cursor      | `~/.cursor/skills/semgraph/`         | `.cursor/skills/semgraph/`  |
+| codex       | `~/.agents/skills/semgraph/`         | `.agents/skills/semgraph/`  |
+| opencode    | `~/.config/opencode/skill/semgraph/` | `.opencode/skill/semgraph/` |
+| hermes      | `~/.hermes/skills/semgraph/`         | (global only)               |
+| gemini      | `~/.gemini/skills/semgraph/`         | `.gemini/skills/semgraph/`  |
+| antigravity | `~/.gemini/config/skills/semgraph/`  | `.agents/skills/semgraph/`  |
+| kiro        | `~/.kiro/skills/semgraph/`           | `.kiro/skills/semgraph/`    |
+| trae        | `Trae/User/skills/semgraph/`         | `.trae/skills/semgraph/`    |
+| qoder       | `~/.agents/skills/semgraph/`         | `.qoder/skills/semgraph/`   |
+| zuno        | `~/.agents/skills/semgraph/`         | `.agents/skills/semgraph/`  |
 
 Note: opencode uses the singular `skill/` directory name (not `skills/`).
 Codex, Antigravity, and Zuno may share `.agents/skills/` — writing more than one
@@ -385,13 +385,13 @@ ambiguous.
 version using a git blob SHA-1:
 
 - **Unchanged** — installed file matches the embedded version; nothing to do.
-- **Update** — installed file was written by codegraph and is now outdated; the
+- **Update** — installed file was written by semgraph and is now outdated; the
   file is refreshed automatically.
 - **Locally modified** — the file has been edited by hand (hash drifted from the
   recorded install hash); the file is **skipped** with a "locally modified — use
   `--force` to overwrite" note. Pass `--force` to overwrite anyway.
 
-A small sidecar file (`.codegraph-skill.json`) next to `SKILL.md` records the
+A small sidecar file (`.semgraph-skill.json`) next to `SKILL.md` records the
 installed hash, version, and timestamp. Deleting the sidecar causes the update
 check to treat the file as locally modified (conservative).
 
@@ -406,14 +406,14 @@ Codex CLI: outdated (0.40.1 -> 0.47.0)
 opencode: locally modified (base 0.40.1; embedded 0.47.0)
 ```
 
-The same `skill update` command also refreshes CodeGraph's marker-fenced
+The same `skill update` command also refreshes Semgraph's marker-fenced
 instructions for targets that install them: Claude Code, Codex CLI, opencode,
-Gemini CLI, and Zuno. Only the bytes between `<!-- CODEGRAPH_START -->` and
-`<!-- CODEGRAPH_END -->` are replaced; surrounding user instructions are
+Gemini CLI, and Zuno. Only the bytes between `<!-- SEMGRAPH_START -->` and
+`<!-- SEMGRAPH_END -->` are replaced; surrounding user instructions are
 preserved. For example:
 
 ```bash
-codegraph skill update --target=zuno --global
+semgraph skill update --target=zuno --global
 # refreshes ~/.config/zuno/AGENTS.md by default
 ```
 
@@ -424,38 +424,38 @@ markers.
 
 ---
 
-## `codegraph self-update` — upgrade in place from GitHub Releases
+## `semgraph self-update` — upgrade in place from GitHub Releases
 
 Detects your platform, downloads the matching
-`codegraph-<version>-<target>.<ext>` asset from the
+`semgraph-<version>-<target>.<ext>` asset from the
 [Releases](https://github.com/sunerpy/codegraph-rust/releases) page, verifies it,
 and atomically replaces the current executable. A plain `self-update` resolves
 the latest release directly and upgrades in one run, regardless of how many
 versions behind you are.
 
 ```bash
-codegraph self-update              # update to the latest release
-codegraph self-update --check      # only report whether a newer version exists
-codegraph self-update --force      # reinstall even if already current
-codegraph self-update --tag vX.Y.Z # pin a specific release tag
+semgraph self-update              # update to the latest release
+semgraph self-update --check      # only report whether a newer version exists
+semgraph self-update --force      # reinstall even if already current
+semgraph self-update --tag vX.Y.Z # pin a specific release tag
 ```
 
-If codegraph lives on a root-owned path (e.g. `/usr/local/bin`), run with
+If semgraph lives on a root-owned path (e.g. `/usr/local/bin`), run with
 appropriate privileges. Windows assets are `.zip`; if `self-update` cannot fetch
 them automatically, reinstall via
-`cargo install --git https://github.com/sunerpy/codegraph-rust codegraph-rs`.
+`cargo install --git https://github.com/sunerpy/codegraph-rust semgraph-rs`.
 
 ---
 
-## `codegraph files` — list indexed files
+## `semgraph files` — list indexed files
 
 Lists the files in the index (tree/flat/grouped). Two independent filters:
 
 ```bash
-codegraph files -p .                            # all indexed files (tree)
-codegraph files -p . --filter src/components     # only files UNDER this directory
-codegraph files -p . --language gdscript         # only files of this language
-codegraph files -p . --filter src --language go  # combine: Go files under src/
+semgraph files -p .                            # all indexed files (tree)
+semgraph files -p . --filter src/components     # only files UNDER this directory
+semgraph files -p . --language gdscript         # only files of this language
+semgraph files -p . --filter src --language go  # combine: Go files under src/
 ```
 
 - **`--filter <DIR>`** — a **path-prefix** filter: keeps only files whose
@@ -484,7 +484,7 @@ symbols or a file over `max_file_size` (an empty array when it parsed cleanly).
 
 ---
 
-## `codegraph audit` — read-only Godot resource audit
+## `semgraph audit` — read-only Godot resource audit
 
 `audit` is a separate, **read-only** analysis surface for Godot projects. It is
 computed entirely from the existing graph plus on-disk existence checks — it adds
@@ -495,13 +495,13 @@ perturbs `check` or any other output. It is its own subcommand (not a flag on
 At least one mode flag is required:
 
 ```bash
-codegraph audit --orphans -p .                 # .tres/.tscn resources nothing references
-codegraph audit --dangling -p .                # path references whose target is missing on disk
-codegraph audit --impact res://buff.tres -p .  # what references a given changed path
-codegraph audit --orphans --dangling --json -p .   # combine modes; structured JSON output
-codegraph audit --orphans --exclude addons/ -p .   # denoise: drop addons/ results
-codegraph audit --dangling --include Data/ -p .    # narrow: keep only Data/ results
-codegraph audit --impact res://player.gd --verify-plan --json -p .  # derived load/open plan
+semgraph audit --orphans -p .                 # .tres/.tscn resources nothing references
+semgraph audit --dangling -p .                # path references whose target is missing on disk
+semgraph audit --impact res://buff.tres -p .  # what references a given changed path
+semgraph audit --orphans --dangling --json -p .   # combine modes; structured JSON output
+semgraph audit --orphans --exclude addons/ -p .   # denoise: drop addons/ results
+semgraph audit --dangling --include Data/ -p .    # narrow: keep only Data/ results
+semgraph audit --impact res://player.gd --verify-plan --json -p .  # derived load/open plan
 ```
 
 **`-p` is the project root, not a result filter.** `-p/--path` selects which
@@ -572,7 +572,7 @@ is out of scope (that is Godot MCP Pro's job).
 ## Symbol lookup failures and `--strict`
 
 `callers`, `callees`, and `impact` require an exact symbol match. If the name
-does not exist, they exit non-zero and suggest `codegraph search <name>` for
+does not exist, they exit non-zero and suggest `semgraph search <name>` for
 fuzzy search instead of silently substituting the highest-ranked result.
 `--strict` retains its separate contract: after an exact match, an empty result
 also exits non-zero.
@@ -591,9 +591,9 @@ indexed ANCESTOR. That is intentional — one index serves a whole tree — but 
 now announced on **stderr** instead of happening silently:
 
 ```
-Warning: /repo/child has no CodeGraph index, so this command resolved to an
+Warning: /repo/child has no Semgraph index, so this command resolved to an
          ancestor index at /repo and will operate on THAT project, not on /repo/child.
-         Run `codegraph init /repo/child` first if you meant to give it its own index.
+         Run `semgraph init /repo/child` first if you meant to give it its own index.
 ```
 
 It matters most for `uninit --force`, which would otherwise delete an index the
@@ -610,9 +610,9 @@ arrays remain an explicitly labelled union. `--file <FILE>` keeps only the
 definition declared in that file:
 
 ```bash
-codegraph callers target --file src/alpha.ts      # only alpha.ts's callers
-codegraph callees target --file alpha.ts          # a trailing path suffix works
-codegraph impact  target --file src/alpha.ts --json
+semgraph callers target --file src/alpha.ts      # only alpha.ts's callers
+semgraph callees target --file alpha.ts          # a trailing path suffix works
+semgraph impact  target --file src/alpha.ts --json
 ```
 
 The filter matches the whole project-relative path or any **segment-aligned**
@@ -629,7 +629,7 @@ has the same three truncation fields. Human output says `Showing N of M` wheneve
 
 ---
 
-## `codegraph impact` — edge counts in `--json`
+## `semgraph impact` — edge counts in `--json`
 
 `impact --json` emits `symbol`, `depth`, `targets`, `ambiguous`, `aggregation`,
 `file`, `filteredOut`, `note`, `definitions`, `nodeCount`, `edgeCount`,
@@ -655,19 +655,19 @@ This matters for Godot projects, where the referrers of a `.gd` script live in
 resource files that have no tree-sitter grammar and so no graph edges of their
 own. Such a target used to report `nodeCount: 13, edgeCount: 0` while listing 12
 referrers under `affected`; it now reports `edgeCount: 12` with
-`resourceEdgeCount: 12`. See [`godot.md`](godot.md#resource-audit-codegraph-audit).
+`resourceEdgeCount: 12`. See [`godot.md`](godot.md#resource-audit-semgraph-audit).
 
 ---
 
-## `codegraph export` — whole-graph export + centrality
+## `semgraph export` — whole-graph export + centrality
 
 Exports the entire code graph as **NetworkX node-link JSON**
 (`{directed, multigraph, graph, nodes, links, edges}`).
 
 ```bash
-codegraph export --path . --out graph.json   # with deterministic centrality (default)
-codegraph export --path .                    # print to stdout
-codegraph export --path . --no-centrality    # skip the PageRank pass (faster on huge graphs)
+semgraph export --path . --out graph.json   # with deterministic centrality (default)
+semgraph export --path .                    # print to stdout
+semgraph export --path . --no-centrality    # skip the PageRank pass (faster on huge graphs)
 ```
 
 **Node fields:** `id`, `label` (=name), `kind`, `file_type` (`File` -> `"file"`,
@@ -685,29 +685,29 @@ id-sorted order — byte-reproducible), computed over dependency edges only
 
 ---
 
-## `codegraph completions` — shell completions
+## `semgraph completions` — shell completions
 
 Generates shell completion scripts. Without `--install`, the script prints to
 stdout so you can pipe or redirect it wherever you want. With `--install`, the
 command writes the script to the standard per-shell location and tells you where.
 
 ```bash
-codegraph completions bash        # print to stdout
-codegraph completions zsh
-codegraph completions fish
-codegraph completions powershell
-codegraph completions elvish
+semgraph completions bash        # print to stdout
+semgraph completions zsh
+semgraph completions fish
+semgraph completions powershell
+semgraph completions elvish
 
-codegraph completions bash --install        # write to the standard location + report path
-codegraph completions zsh --install
-codegraph completions fish --install
-codegraph completions powershell --install
-codegraph completions elvish --install
+semgraph completions bash --install        # write to the standard location + report path
+semgraph completions zsh --install
+semgraph completions fish --install
+semgraph completions powershell --install
+semgraph completions elvish --install
 ```
 
 `--install` is **idempotent** — re-running it overwrites the completion file in
 place and never adds duplicate lines to any rc or profile file. Safe to run again
-after a codegraph upgrade.
+after a semgraph upgrade.
 
 The design writes a **completion file** and, where needed, a single
 **source/dot-source reference** in the shell rc — it does not paste the full
@@ -721,23 +721,23 @@ error that fires when `using namespace` lines land in the middle of a non-empty
 **One command:**
 
 ```bash
-codegraph completions bash --install
+semgraph completions bash --install
 ```
 
-Writes to `${XDG_DATA_HOME:-~/.local/share}/bash-completion/completions/codegraph`.
+Writes to `${XDG_DATA_HOME:-~/.local/share}/bash-completion/completions/semgraph`.
 The bash-completion package auto-loads every file in that directory — no `.bashrc`
 edit required. Open a new shell and Tab completion works.
 
 **Manual fallback:**
 
 ```bash
-codegraph completions bash > ~/.local/share/bash-completion/completions/codegraph
+semgraph completions bash > ~/.local/share/bash-completion/completions/semgraph
 ```
 
 Or, for the current session only (not persisted across reboots):
 
 ```bash
-source <(codegraph completions bash)
+source <(semgraph completions bash)
 ```
 
 ### Zsh
@@ -745,10 +745,10 @@ source <(codegraph completions bash)
 **One command:**
 
 ```bash
-codegraph completions zsh --install
+semgraph completions zsh --install
 ```
 
-Writes to `~/.zfunc/_codegraph`. If `~/.zfunc` is not yet on your `$fpath`, add
+Writes to `~/.zfunc/_semgraph`. If `~/.zfunc` is not yet on your `$fpath`, add
 this line to `~/.zshrc` **before** the `compinit` call (the command reminds you
 if it detects it's missing):
 
@@ -761,7 +761,7 @@ Then open a new shell or run `exec zsh`.
 **Manual fallback:**
 
 ```bash
-codegraph completions zsh > ~/.zfunc/_codegraph
+semgraph completions zsh > ~/.zfunc/_semgraph
 # then ensure fpath+=~/.zfunc is in ~/.zshrc before compinit
 ```
 
@@ -770,17 +770,17 @@ codegraph completions zsh > ~/.zfunc/_codegraph
 **One command:**
 
 ```bash
-codegraph completions fish --install
+semgraph completions fish --install
 ```
 
-Writes to `~/.config/fish/completions/codegraph.fish`. Fish auto-loads every
+Writes to `~/.config/fish/completions/semgraph.fish`. Fish auto-loads every
 file in that directory — no `config.fish` edit needed. Open a new shell and Tab
 completion works immediately.
 
 **Manual fallback:**
 
 ```bash
-codegraph completions fish > ~/.config/fish/completions/codegraph.fish
+semgraph completions fish > ~/.config/fish/completions/semgraph.fish
 ```
 
 ### PowerShell
@@ -788,13 +788,13 @@ codegraph completions fish > ~/.config/fish/completions/codegraph.fish
 **One command:**
 
 ```powershell
-codegraph completions powershell --install
+semgraph completions powershell --install
 ```
 
 This does two things:
 
 1. Writes the completion script to a **separate file**:
-   `%LOCALAPPDATA%\codegraph\completion.ps1`
+   `%LOCALAPPDATA%\semgraph\completion.ps1`
 2. Appends a single idempotent dot-source line to `$PROFILE`:
    `. "<absolute-path-to-completion.ps1>"`
 
@@ -810,10 +810,10 @@ raises `UsingMustBeAtStartOfScript`. Writing to a separate `.ps1` file (where
 
 ```powershell
 # 1. Write the script to its own file
-codegraph completions powershell > "$env:LOCALAPPDATA\codegraph\completion.ps1"
+semgraph completions powershell > "$env:LOCALAPPDATA\semgraph\completion.ps1"
 
 # 2. Add a dot-source line to $PROFILE (run once)
-Add-Content $PROFILE "`n. `"$env:LOCALAPPDATA\codegraph\completion.ps1`""
+Add-Content $PROFILE "`n. `"$env:LOCALAPPDATA\semgraph\completion.ps1`""
 ```
 
 **Tab-completion tip:** PowerShell's default Tab key cycles through candidates one
@@ -829,27 +829,27 @@ Set-PSReadLineKeyHandler -Key Tab -Function MenuComplete
 **One command:**
 
 ```bash
-codegraph completions elvish --install
+semgraph completions elvish --install
 ```
 
-Writes to `~/.config/codegraph/completion.elv`. Elvish does not have an
+Writes to `~/.config/semgraph/completion.elv`. Elvish does not have an
 auto-load directory for completions, so you need to source the file manually.
 Add this line to `~/.config/elvish/rc.elv`:
 
 ```elvish
-eval (slurp < ~/.config/codegraph/completion.elv)
+eval (slurp < ~/.config/semgraph/completion.elv)
 ```
 
 **Manual fallback:**
 
 ```bash
-codegraph completions elvish > ~/.config/codegraph/completion.elv
-# then add: eval (slurp < ~/.config/codegraph/completion.elv) to ~/.config/elvish/rc.elv
+semgraph completions elvish > ~/.config/semgraph/completion.elv
+# then add: eval (slurp < ~/.config/semgraph/completion.elv) to ~/.config/elvish/rc.elv
 ```
 
 ---
 
-## `codegraph mcp list` — see the running stdio MCP servers
+## `semgraph mcp list` — see the running stdio MCP servers
 
 `serve --mcp` runs in the foreground, so several stdio MCP processes can be alive
 at once — one per client window — with nothing tying them to a project directory.
@@ -857,8 +857,8 @@ Each foreground `serve --mcp` registers itself in a global, PID-keyed registry, 
 `mcp list` reads it back:
 
 ```bash
-codegraph mcp list          # table
-codegraph mcp list --json   # machine-readable
+semgraph mcp list          # table
+semgraph mcp list --json   # machine-readable
 ```
 
 The table columns are `PID`, `STARTED`, `VERSION`, `LAUNCH PROJECT`.
@@ -874,7 +874,7 @@ index. Nothing in the CLI filters on this field; it is there to tell rows apart.
 Two other renderings:
 
 - Nothing registered: `No stdio MCP servers registered.` plus a note that older
-  codegraph versions do not register at all, so they never appear here — find
+  semgraph versions do not register at all, so they never appear here — find
   those with your OS process tools.
 - Registry unreadable: `registry unavailable at <path>: <error>` plus the same
   process-tool fallback. A missing directory is **not** an outage; it is the
@@ -906,26 +906,26 @@ started without one. On an outage the array is empty and an extra
 `registryUnavailable` key appears:
 
 ```jsonc
-{ "servers": [], "registryUnavailable": { "path": "…/codegraph/mcp", "error": "…" } }
+{ "servers": [], "registryUnavailable": { "path": "…/semgraph/mcp", "error": "…" } }
 ```
 
-**Why there is no `codegraph mcp stop`.** The HTTP registry is keyed by bind
+**Why there is no `semgraph mcp stop`.** The HTTP registry is keyed by bind
 address and does offer `http stop`; this one is keyed by PID, and that difference
 is the whole reason. An entry that outlived a crash names a PID the OS may since
-have handed to an unrelated process, and codegraph has no portable way to prove
+have handed to an unrelated process, and semgraph has no portable way to prove
 process instance identity — the daemon lock is an atomic-create placeholder plus a
 recorded PID, not an OS advisory lock. Terminating by registered PID could kill an
 innocent process, so `list` leaves the decision to a human: it asks you to confirm
-the PID really is codegraph (`ps -p <pid> -o command=` on unix,
+the PID really is semgraph (`ps -p <pid> -o command=` on unix,
 `tasklist /FI "PID eq <pid>"` on Windows) and only then offers the stop command
 (`kill <pid>` on unix, `taskkill /PID <pid> /F` on Windows). A listed row means
-"registered, and that PID is alive" — never "that PID is proven to be codegraph".
+"registered, and that PID is alive" — never "that PID is proven to be semgraph".
 A `stop` subcommand is gated on landing instance-identity verification first, not
 on anything else. Closing the client that launched the server is cleaner than
 either way.
 
 **`index` pre-warning.** Before rebuilding an index — a destructive step that
-deletes `codegraph.db`, `-wal`, and `-shm` — `codegraph index` checks the same
+deletes `semgraph.db`, `-wal`, and `-shm` — `semgraph index` checks the same
 registry and warns when **any** stdio server is registered, naming each PID, its
 launch project, and the stop command. A process still holding those files makes
 the delete fail; that is the Windows-only failure mode, since unix can unlink an
@@ -940,21 +940,21 @@ a server launched elsewhere that a client has since pointed at this project. It 
 observability, not a fix: registries only see servers that register, so an absent
 holder is still not proof there is none.
 
-## `codegraph ui` — browser viewer (preview)
+## `semgraph ui` — browser viewer (preview)
 
-`CODEGRAPH_UI=1 codegraph ui [path]` serves a local, read-only reader of the
+`SEMGRAPH_UI=1 semgraph ui [path]` serves a local, read-only reader of the
 project's existing index on `127.0.0.1` and opens it in the browser. It never
 indexes or syncs; the one thing it writes is a trail a reader saves, under the
 index root's `ui/trails/` (`--read-only` refuses that too). Without `--port` it
 takes 4747 or the next free of the 20 ports after it; an explicit `--port` never
-moves. `CODEGRAPH_BROWSER` picks the browser, `--no-open` prints the URL only.
+moves. `SEMGRAPH_BROWSER` picks the browser, `--no-open` prints the URL only.
 
 Until the viewer leaves preview, `ui` and its alias `web` — also as `help ui` or
-`ui --help` — exit 1 unless `CODEGRAPH_UI=1` is set, and the command is hidden
+`ui --help` — exit 1 unless `SEMGRAPH_UI=1` is set, and the command is hidden
 from `--help`. The boundary, the live channel, the API and the differences from
 upstream are documented in [the viewer reference](ui.md).
 
-## `codegraph status` — files missing their symbols
+## `semgraph status` — files missing their symbols
 
 A content-hash comparison calls a file up to date even when its stored row holds
 none of its symbols, so `status` also reads the stored rows (upstream #2336).
@@ -962,10 +962,10 @@ none of its symbols, so `status` also reads the stored rows (upstream #2336).
 
 - `filesNeedingReindex`: files stored with no nodes and no recorded reason.
   Every parse stores at least the file node, so such a row was wiped; a
-  hash-based `sync` does not revisit it, and `codegraph index` rebuilds it.
+  hash-based `sync` does not revisit it, and `semgraph index` rebuilds it.
 - `filesWithParseErrors`: files whose recorded parse failure left them without
   symbols. They stay that way until the file or the parser changes;
-  `codegraph files --json` shows the errors.
+  `semgraph files --json` shows the errors.
 
 A file over `max_file_size` and a file-level-only language (YAML, Twig,
 properties, Godot scenes, resources and project files) are empty on purpose and
@@ -973,7 +973,7 @@ are counted in neither. Human output names up to three files of each group in a
 warning, and says the index is up to date only when both groups are empty and no
 change is pending.
 
-## `codegraph status` — WAL diagnostics
+## `semgraph status` — WAL diagnostics
 
 `status` reports the SQLite write-ahead log only when a non-empty `-wal` sidecar
 exists. Human output adds `WAL Size` immediately after `DB Size`; JSON adds the
@@ -990,15 +990,15 @@ otherwise heals the sidecar.
 
 A `Current` index beside the uninit tombstone, which an `init` that published
 `Current` but could not remove the tombstone leaves, is reported the same way,
-with `recoveryCommand` set to `codegraph init <project>`; human output shows
+with `recoveryCommand` set to `semgraph init <project>`; human output shows
 `current (blocked by the uninit tombstone)` and that recovery. Reads refuse such
 an index until `init` rebuilds it.
 
 When the WAL is larger than both the database and the configured WAL limit,
-`status` warns that live CodeGraph processes must be stopped before running:
+`status` warns that live Semgraph processes must be stopped before running:
 
 ```bash
-codegraph sync /path/to/project
+semgraph sync /path/to/project
 ```
 
 `sync` and `index` attempt the recovery synchronously before their ordinary writer
@@ -1042,7 +1042,7 @@ session, and waits for catch-up before returning the tool result. Subsequent
 edits use the daemon's watcher. Multiple MCP sessions share the same per-project
 daemon, and one session closing does not stop synchronization retained by
 another. The session cap is 32 explicit projects; no index is created and no
-candidate becomes an implicit default. `CODEGRAPH_NO_DAEMON=1` opts out of this
+candidate becomes an implicit default. `SEMGRAPH_NO_DAEMON=1` opts out of this
 lazy lifecycle, while `--no-watch` keeps first-access catch-up but disables later
 watch events.
 
@@ -1050,24 +1050,24 @@ watch events.
 
 The launcher selects a mode in this exact order:
 
-1. `CODEGRAPH_NO_DAEMON=1` is set → **Direct** (foreground, no daemon ever spawned)
-2. No `.codegraph/` directory in the project → **Direct read-only/no-services**
+1. `SEMGRAPH_NO_DAEMON=1` is set → **Direct** (foreground, no daemon ever spawned)
+2. No `.semgraph/` directory in the project → **Direct read-only/no-services**
    for that launch root (an explicit `--path` pins queries but never creates
    index state; a later per-call path to a different existing index may still
    acquire its own lazy shared-daemon services)
 3. Otherwise → **SpawnOrProxy**: spawn a new shared detached daemon, or proxy to one already running
 
-> `CODEGRAPH_DAEMON_INTERNAL=1` is **internal-only** — it is set automatically on
+> `SEMGRAPH_DAEMON_INTERNAL=1` is **internal-only** — it is set automatically on
 > the daemon child process by the spawner. Do not set it yourself.
 
 ### Detached daemon lifecycle
 
 When the daemon starts, it detaches from the parent process group (Unix:
 `process_group(0)`; Windows: `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP`).
-Its stdout and stderr are appended to `.codegraph/daemon.log`. The Unix socket
-is at `.codegraph/daemon.sock`; the pid/lock file lives alongside it.
+Its stdout and stderr are appended to `.semgraph/daemon.log`. The Unix socket
+is at `.semgraph/daemon.sock`; the pid/lock file lives alongside it.
 
-The daemon also takes an OS kernel exclusive lock on `.codegraph/writer.pid`
+The daemon also takes an OS kernel exclusive lock on `.semgraph/writer.pid`
 before it publishes the rendezvous. That stable file is never unlink/recreated as
 part of ordinary ownership: the lock follows the open handle and is released by
 the OS on exit; the JSON payload is only diagnostic. The permanent `index.lock`
@@ -1085,16 +1085,16 @@ daemon's socket is up it retains a passive client connection to it for as long
 as the session runs. The daemon therefore never idle-exits under an open
 session. If the connection stops being live — the daemon crashed, was replaced,
 or the index was removed or re-created — the session waits
-`CODEGRAPH_DAEMON_RETRY_MS`, starts a daemon if none owns the project, and
+`SEMGRAPH_DAEMON_RETRY_MS`, starts a daemon if none owns the project, and
 attaches again, doubling the wait after each miss up to
-`CODEGRAPH_DAEMON_RETRY_MAX_MS`. It never starts a daemon for a project whose
-index is gone, and `CODEGRAPH_DAEMON_RETRY_MS=0` turns the retries off.
+`SEMGRAPH_DAEMON_RETRY_MAX_MS`. It never starts a daemon for a project whose
+index is gone, and `SEMGRAPH_DAEMON_RETRY_MS=0` turns the retries off.
 
 A daemon serves only a current index. Before it publishes its socket it upgrades
 a complete index an older extraction version built, as
 [Extraction-version upgrades](#extraction-version-upgrades) describes. It
 refuses to start when that upgrade fails or the index is otherwise not current,
-logging the reason to `.codegraph/daemon.log`.
+logging the reason to `.semgraph/daemon.log`.
 
 A daemon keeps running the code it started with, so after an upgrade the
 project's daemon can be an older build than the session that finds it. A
@@ -1109,7 +1109,7 @@ turns replacing each other's daemon. Neither is one that does not answer the
 drain request. In those cases the session serves reads without auto-sync and
 says so on stderr (`Serving reads in-process without auto-sync: …`); the daemon
 keeps the writer slot. Independently, every daemon checks its own executable
-every `CODEGRAPH_DAEMON_INSTALL_CHECK_MS` and drains and exits once the file is
+every `SEMGRAPH_DAEMON_INSTALL_CHECK_MS` and drains and exits once the file is
 replaced or removed, so the next session starts one from the current install.
 A cold-start session whose own install changed stops starting daemons, keeps
 serving reads, and asks on stderr to be restarted.
@@ -1117,21 +1117,21 @@ serving reads, and asks on stderr to be restarted.
 On filesystems that reject binding an `AF_UNIX` socket inside the project
 directory (ExFAT/FAT, some network mounts, WSL DrvFs), the daemon falls back
 through a deterministic candidate chain — first the project-dir
-`.codegraph/daemon.sock`, then a hashed socket under the system temp dir — and
+`.semgraph/daemon.sock`, then a hashed socket under the system temp dir — and
 records the socket it actually bound in the lock file. The pid/lock file always
-stays at `.codegraph/daemon.pid`, and clients read the recorded socket from the
+stays at `.semgraph/daemon.pid`, and clients read the recorded socket from the
 lock, so they attach to whichever candidate the daemon chose.
 
 If the daemon crashes and leaves a stale lock:
 
 ```bash
-codegraph unlock [path]   # removes the stale lock file; live daemon pids are left intact
+semgraph unlock [path]   # removes the stale lock file; live daemon pids are left intact
 ```
 
 To suppress the daemon entirely in CI or scripted contexts:
 
 ```bash
-CODEGRAPH_NO_DAEMON=1 codegraph serve --mcp --path /path/to/project
+SEMGRAPH_NO_DAEMON=1 semgraph serve --mcp --path /path/to/project
 ```
 
 Only one such direct process may run background services for the same indexed
@@ -1145,14 +1145,14 @@ Changes are debounced before the re-index triggers. On WSL2, watching files unde
 `/mnt/` is automatically disabled because recursive `fs.watch` is too slow on
 those paths; the reason is surfaced in the log. On such a Windows drive WSL also
 keeps its own index: SQLite's locking does not hold across the Windows/WSL
-bridge, so with `CODEGRAPH_DIR` unset an existing `.codegraph-wsl/` is used, then
-an existing `.codegraph/codegraph.db` is kept, and otherwise a fresh index goes
-in `.codegraph-wsl/` (`init` says so). A disk I/O error on a shared
-`.codegraph/` index explains how to give WSL its own.
+bridge, so with `SEMGRAPH_DIR` unset an existing `.semgraph-wsl/` is used, then
+an existing `.semgraph/semgraph.db` is kept, and otherwise a fresh index goes
+in `.semgraph-wsl/` (`init` says so). A disk I/O error on a shared
+`.semgraph/` index explains how to give WSL its own.
 
 The watcher registers per-directory watches only on non-ignored directories,
 pruning `node_modules`, `.venv`, `__pycache__`, `target`, `dist`, `.godot`,
-`.cache`, `.git`, `.codegraph`, and everything else in the default ignore set at
+`.cache`, `.git`, `.semgraph`, and everything else in the default ignore set at
 any nesting depth, so a `node_modules` buried several levels deep is never walked.
 A `build` directory that is a Java, Kotlin or Scala package under a source root
 (`src/<sourceSet>/{java,kotlin,scala}/…/build`) is source rather than build
@@ -1195,14 +1195,14 @@ theme's JSON templates apart, and the watcher hands its events to the sync; a
 marker folder removed or moved away takes its marker with it.
 
 A settled burst normally syncs exactly the paths its events named. Three cases
-make it run one full project reconcile instead, the same pass `codegraph sync`
+make it run one full project reconcile instead, the same pass `semgraph sync`
 runs:
 
 - the burst named more than 500 paths, as a branch switch or a mass rename does;
 - the backend said events may have been dropped: inotify's queue overflowed,
   FSEvents asked for a rescan, or an event arrived without naming any path;
 - on Windows, whose backend can lose events without saying so, an idle watcher
-  compares the index with the disk every `CODEGRAPH_WATCH_SENTINEL_MS` (60 s by
+  compares the index with the disk every `SEMGRAPH_WATCH_SENTINEL_MS` (60 s by
   default; `0` turns this off) and found changes no event reported. It also
   registers its root watch again.
 
@@ -1210,7 +1210,7 @@ In each case the watcher reports RECOVERING, naming the cause, until that full
 reconcile commits; a reconcile that fails is retried like any other failed sync.
 
 Four project-control files are recognized before ordinary include/exclude
-filtering: the selected index root's `config.toml` and `codegraph.json`, the
+filtering: the selected index root's `config.toml` and `semgraph.json`, the
 project-root `.gitignore`, and `.git/info/exclude`. Editing one reloads the
 effective Config, extension overrides, and watch policy, atomically replaces the
 live scope, reconciles per-directory OS watches, and schedules one full project
@@ -1223,7 +1223,7 @@ malformed JSON retains the existing tolerant empty-override behavior.
 
 The watcher is also auto-disabled when the resolved project root is the
 filesystem root (`/`) or the current user's home directory (`$HOME`). This
-commonly happens when an IDE or agent (e.g. Kiro) launches `codegraph serve
+commonly happens when an IDE or agent (e.g. Kiro) launches `semgraph serve
 --mcp` with no `--path` and its working directory resolves to `$HOME`. In that
 case the watcher is disabled and the reason is logged. Clients that advertise
 MCP roots support are asked for `roots/list`; once the server adopts their first
@@ -1231,48 +1231,48 @@ indexed workspace root, it starts or attaches to that root's shared daemon and
 proxies the current stdio session to it. The remedy for clients that do not
 support roots: open a specific project folder, let the client send its workspace
 root via the MCP `initialize` handshake, or pass `--path <project>` explicitly.
-`CODEGRAPH_FORCE_WATCH=1` does **not** override this guard (it only overrides the
+`SEMGRAPH_FORCE_WATCH=1` does **not** override this guard (it only overrides the
 WSL2 `/mnt/` disable).
 
 Three escape hatches:
 
-- `CODEGRAPH_FORCE_WATCH=1` — override the WSL2 `/mnt/` auto-disable only. Does
-  **not** override the home/root guard or an explicit `CODEGRAPH_NO_WATCH=1`.
-- `CODEGRAPH_NO_WATCH=1` (or `serve --no-watch`) — disable watching entirely.
-  `--no-watch` and `CODEGRAPH_NO_WATCH=1` are fully equivalent.
+- `SEMGRAPH_FORCE_WATCH=1` — override the WSL2 `/mnt/` auto-disable only. Does
+  **not** override the home/root guard or an explicit `SEMGRAPH_NO_WATCH=1`.
+- `SEMGRAPH_NO_WATCH=1` (or `serve --no-watch`) — disable watching entirely.
+  `--no-watch` and `SEMGRAPH_NO_WATCH=1` are fully equivalent.
 - `--path <project>` — pin to a specific project root, avoiding the home/root
   guard entirely.
 
 ### Environment variable reference
 
-| Variable                            | Default      | Clamp range                   | Meaning                                                                                                                                                                                                                                                                                            |
-| ----------------------------------- | ------------ | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `CODEGRAPH_NO_DAEMON`               | —            | —                             | Force foreground Direct mode; one indexed-project writer only, enforced by `writer.pid`                                                                                                                                                                                                            |
-| `CODEGRAPH_DAEMON_IDLE_TIMEOUT_MS`  | `300000`     | 1000–3600000                  | Exit after this long with no connected clients                                                                                                                                                                                                                                                     |
-| `CODEGRAPH_DAEMON_MAX_IDLE_MS`      | `1800000`    | 1000–3600000                  | Hard cap on total daemon lifetime when idle                                                                                                                                                                                                                                                        |
-| `CODEGRAPH_DAEMON_CLIENT_SWEEP_MS`  | `30000`      | 50–600000                     | How often the daemon sweeps for dead clients                                                                                                                                                                                                                                                       |
-| `CODEGRAPH_DAEMON_RETRY_MS`         | `5000`       | ≥0; `0` disables              | How long a cold-start stdio session waits before starting or re-attaching the shared daemon after its connection was lost; doubles after each miss. Empty, malformed, or negative values use the default                                                                                           |
-| `CODEGRAPH_DAEMON_RETRY_MAX_MS`     | `300000`     | ≥ `CODEGRAPH_DAEMON_RETRY_MS` | Cap for that doubling wait                                                                                                                                                                                                                                                                         |
-| `CODEGRAPH_DAEMON_INSTALL_CHECK_MS` | `30000`      | ≥0; `0` disables              | How often a daemon checks whether its own executable was replaced or removed, and then drains and exits. Empty or malformed values use the default                                                                                                                                                 |
-| `CODEGRAPH_WATCH_DEBOUNCE_MS`       | `2000`       | 100–60000                     | File-change debounce window before a re-index triggers                                                                                                                                                                                                                                             |
-| `CODEGRAPH_WATCH_SENTINEL_MS`       | `60000`      | 0 or 1000–3600000             | Windows only: how often an idle watcher checks the index for changes no event reported; `0` disables. Empty or malformed values use the default                                                                                                                                                    |
-| `CODEGRAPH_NO_WATCH`                | —            | —                             | Disable the live file watcher (equivalent to `serve --no-watch`)                                                                                                                                                                                                                                   |
-| `CODEGRAPH_FORCE_WATCH`             | —            | —                             | Override WSL2 `/mnt/` auto-disable; does not override `NO_WATCH`                                                                                                                                                                                                                                   |
-| `CODEGRAPH_NO_WAL_DEFER`            | —            | `1` enables opt-out           | Keep SQLite's default WAL autocheckpoint interval during bulk indexing                                                                                                                                                                                                                             |
-| `CODEGRAPH_WAL_VALVE_MB`            | `256`        | >0; invalid→default           | Shared MB threshold for the active WAL valve, resetting `journal_size_limit`, and `status` WAL warning                                                                                                                                                                                             |
-| `CODEGRAPH_MCP_TOOL_TIMEOUT_SECS`   | `60`         | ≥0; `0` disables              | How long an MCP client waits for one tool call, in seconds; past it the call returns an `isError` result while its work finishes in the background. Empty or malformed values use the default                                                                                                      |
-| `CODEGRAPH_MCP_REGISTRY_DIR`        | —            | —                             | Override the stdio MCP registry directory read by `mcp list`                                                                                                                                                                                                                                       |
-| `CODEGRAPH_UI`                      | —            | `1` enables                   | Enable the browser viewer commands `ui` / `web` (preview); otherwise they are refused and hidden from `--help`                                                                                                                                                                                     |
-| `CODEGRAPH_BROWSER`                 | —            | —                             | The program `codegraph ui` opens its URL with; `none`, `0`, `false`, `off` or empty open nothing                                                                                                                                                                                                   |
-| `CODEGRAPH_DIR`                     | `.codegraph` | —                             | Select one non-empty project-local directory name; absolute paths, separators, `.`, `..`, and aliases are rejected. Unset on a WSL Windows drive (`/mnt/<drive>/`), the default is `.codegraph-wsl` unless `.codegraph/codegraph.db` already exists, so WSL never shares Windows CodeGraph's index |
+| Variable                           | Default     | Clamp range                  | Meaning                                                                                                                                                                                                                                                                                        |
+| ---------------------------------- | ----------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SEMGRAPH_NO_DAEMON`               | —           | —                            | Force foreground Direct mode; one indexed-project writer only, enforced by `writer.pid`                                                                                                                                                                                                        |
+| `SEMGRAPH_DAEMON_IDLE_TIMEOUT_MS`  | `300000`    | 1000–3600000                 | Exit after this long with no connected clients                                                                                                                                                                                                                                                 |
+| `SEMGRAPH_DAEMON_MAX_IDLE_MS`      | `1800000`   | 1000–3600000                 | Hard cap on total daemon lifetime when idle                                                                                                                                                                                                                                                    |
+| `SEMGRAPH_DAEMON_CLIENT_SWEEP_MS`  | `30000`     | 50–600000                    | How often the daemon sweeps for dead clients                                                                                                                                                                                                                                                   |
+| `SEMGRAPH_DAEMON_RETRY_MS`         | `5000`      | ≥0; `0` disables             | How long a cold-start stdio session waits before starting or re-attaching the shared daemon after its connection was lost; doubles after each miss. Empty, malformed, or negative values use the default                                                                                       |
+| `SEMGRAPH_DAEMON_RETRY_MAX_MS`     | `300000`    | ≥ `SEMGRAPH_DAEMON_RETRY_MS` | Cap for that doubling wait                                                                                                                                                                                                                                                                     |
+| `SEMGRAPH_DAEMON_INSTALL_CHECK_MS` | `30000`     | ≥0; `0` disables             | How often a daemon checks whether its own executable was replaced or removed, and then drains and exits. Empty or malformed values use the default                                                                                                                                             |
+| `SEMGRAPH_WATCH_DEBOUNCE_MS`       | `2000`      | 100–60000                    | File-change debounce window before a re-index triggers                                                                                                                                                                                                                                         |
+| `SEMGRAPH_WATCH_SENTINEL_MS`       | `60000`     | 0 or 1000–3600000            | Windows only: how often an idle watcher checks the index for changes no event reported; `0` disables. Empty or malformed values use the default                                                                                                                                                |
+| `SEMGRAPH_NO_WATCH`                | —           | —                            | Disable the live file watcher (equivalent to `serve --no-watch`)                                                                                                                                                                                                                               |
+| `SEMGRAPH_FORCE_WATCH`             | —           | —                            | Override WSL2 `/mnt/` auto-disable; does not override `NO_WATCH`                                                                                                                                                                                                                               |
+| `SEMGRAPH_NO_WAL_DEFER`            | —           | `1` enables opt-out          | Keep SQLite's default WAL autocheckpoint interval during bulk indexing                                                                                                                                                                                                                         |
+| `SEMGRAPH_WAL_VALVE_MB`            | `256`       | >0; invalid→default          | Shared MB threshold for the active WAL valve, resetting `journal_size_limit`, and `status` WAL warning                                                                                                                                                                                         |
+| `SEMGRAPH_MCP_TOOL_TIMEOUT_SECS`   | `60`        | ≥0; `0` disables             | How long an MCP client waits for one tool call, in seconds; past it the call returns an `isError` result while its work finishes in the background. Empty or malformed values use the default                                                                                                  |
+| `SEMGRAPH_MCP_REGISTRY_DIR`        | —           | —                            | Override the stdio MCP registry directory read by `mcp list`                                                                                                                                                                                                                                   |
+| `SEMGRAPH_UI`                      | —           | `1` enables                  | Enable the browser viewer commands `ui` / `web` (preview); otherwise they are refused and hidden from `--help`                                                                                                                                                                                 |
+| `SEMGRAPH_BROWSER`                 | —           | —                            | The program `semgraph ui` opens its URL with; `none`, `0`, `false`, `off` or empty open nothing                                                                                                                                                                                                |
+| `SEMGRAPH_DIR`                     | `.semgraph` | —                            | Select one non-empty project-local directory name; absolute paths, separators, `.`, `..`, and aliases are rejected. Unset on a WSL Windows drive (`/mnt/<drive>/`), the default is `.semgraph-wsl` unless `.semgraph/semgraph.db` already exists, so WSL never shares Windows Semgraph's index |
 
 Timeout/debounce values outside their clamp range are silently clamped to the
-nearest bound. `CODEGRAPH_WAL_VALVE_MB` instead falls back to `256` when it is
+nearest bound. `SEMGRAPH_WAL_VALVE_MB` instead falls back to `256` when it is
 empty, non-numeric, zero, or too large to convert safely to bytes.
 
 ### Color and progress output
 
-codegraph's own output has no color: every command prints plain text whether
+semgraph's own output has no color: every command prints plain text whether
 stdout is a terminal or a pipe, so `NO_COLOR`, `FORCE_COLOR` and `CI` change
 nothing in it. `init`, `index` and `sync` draw a progress bar only on a terminal
 stderr; piped, they print plain lines (`Scanning files…` on stderr, the summary
@@ -1281,10 +1281,10 @@ is colored on a color terminal (not `TERM=dumb`) or under `CLICOLOR_FORCE`, and
 `NO_COLOR` turns that off too. Upstream's `--color` and `--no-color` are not
 flags here: passing either is an argument error.
 
-### Custom extension mapping (`.codegraph/codegraph.json`)
+### Custom extension mapping (`.semgraph/semgraph.json`)
 
-Place a `codegraph.json` inside the `.codegraph/` directory of any project to
-teach CodeGraph how to treat files with non-standard extensions:
+Place a `semgraph.json` inside the `.semgraph/` directory of any project to
+teach Semgraph how to treat files with non-standard extensions:
 
 ```jsonc
 {
@@ -1301,7 +1301,7 @@ Rules:
   is lowercased (so `.X` and `.x` are the same key).
 - Language names must match the internal `Language` enum (serde names). Unknown
   language names are **silently skipped**.
-- Exactly one file is read: the resolved project's own `codegraph.json` under
+- Exactly one file is read: the resolved project's own `semgraph.json` under
   the selected index root. There is no directory-tree walk and no cross-project
   inheritance, so one project can never adopt another's overrides.
 - A malformed JSON file is ignored and the error is logged; it does not abort
@@ -1323,7 +1323,7 @@ name = "my-project"
 deprioritize = ["vendor/**", "generated/**"]
 ```
 
-The compatibility JSON form shares `.codegraph/codegraph.json` with extension
+The compatibility JSON form shares `.semgraph/semgraph.json` with extension
 overrides:
 
 ```jsonc
@@ -1353,10 +1353,10 @@ server observes edits on the next search/explore call.
 After upgrading the binary, let diagnostics choose the least destructive path:
 
 ```bash
-codegraph status /path/to/project --json
-codegraph init /path/to/project          # no usable index
-codegraph sync /path/to/project          # ordinary changes or a supported upgrade
-codegraph index --force /path/to/project # only when the CLI explicitly requires recovery
+semgraph status /path/to/project --json
+semgraph init /path/to/project          # no usable index
+semgraph sync /path/to/project          # ordinary changes or a supported upgrade
+semgraph index --force /path/to/project # only when the CLI explicitly requires recovery
 ```
 
 An index built by an older extraction version is a supported `sync` upgrade:
@@ -1365,18 +1365,18 @@ current namespace, applying any pending schema migration on the way. The result
 equals a fresh `init`. What an older version's `uninit --force` left is not an
 index to upgrade: `status` reports it as uninitialized, as it does after this
 version's own `uninit --force`, and `sync`, `index --force` and the daemon leave
-it alone. Only `codegraph init` brings the index back, and `uninit --force` can
+it alone. Only `semgraph init` brings the index back, and `uninit --force` can
 finish one that was interrupted. An MCP session upgrades a complete older index
 as well:
 in the default daemon mode the project's daemon rebuilds it the same way before it
-starts serving, and with `CODEGRAPH_NO_DAEMON=1` the session's own catch-up does.
+starts serving, and with `SEMGRAPH_NO_DAEMON=1` the session's own catch-up does.
 Until the rebuild finishes, a tool call may wait for it, up to 30 seconds, or
 fail; a later call succeeds once it is done. If the rebuild fails, the daemon
 does not start. A failure before the rebuild begins replacing the index leaves
 the older index as it was; a later one can leave it `building`, as an
 interrupted `sync` does. The daemon also refuses to start on an older index that
 is not complete (an interrupted build or a missing database), and leaves it
-alone. Either way, run `codegraph status` for the state
+alone. Either way, run `semgraph status` for the state
 the index is in and the recovery it needs. Do not run `index --force` solely because the extraction version
 changed. `uninit --force` removes an older index as it is, without upgrading it
 first. An older binary refuses an index a newer extraction version wrote and
@@ -1398,28 +1398,28 @@ is indexed like any other instead of failing the run.
 
 ### After `uninit --force`
 
-`uninit --force` deletes the database and leaves `.codegraph/` holding its
+`uninit --force` deletes the database and leaves `.semgraph/` holding its
 state slots, its lock and an `uninitialized` tombstone, so nothing rebuilds the
 index on its own: `status` reports `uninitialized`, and `sync`, `index --force`,
-an MCP session and the daemon refuse it. `codegraph init` rebuilds it and then
+an MCP session and the daemon refuse it. `semgraph init` rebuilds it and then
 removes the tombstone. Until that `init` finishes, every other rebuild refuses
 the index, even one an interrupted `init` left `building`, because only `init`
-removes the tombstone; `status` and the read errors name `codegraph init` as the
+removes the tombstone; `status` and the read errors name `semgraph init` as the
 recovery then.
 
 ### Index diagnostics
 
 `init`, `index`, and `sync` share `--debug` and `--debug-log <FILE>`.
 `--debug-log` implies `--debug`; otherwise the log is written under
-`.codegraph/diagnostics/`. These JSONL diagnostics are opt-in and do not change
+`.semgraph/diagnostics/`. These JSONL diagnostics are opt-in and do not change
 parse, resolution, or persistence decisions. See
 [`troubleshooting.md`](troubleshooting.md) for the event schema, privacy
 boundary, slow-file watchdog behavior, and the files to attach to a report.
 
 ### `--prompt-hook` detail
 
-`codegraph prompt-hook` is a hidden subcommand (not shown in `--help`). It accepts
-a query as an argument or reads one from stdin, runs `codegraph_explore` against
+`semgraph prompt-hook` is a hidden subcommand (not shown in `--help`). It accepts
+a query as an argument or reads one from stdin, runs `semgraph_explore` against
 the nearest index, and prints structured context. HIGH-tier Explore text is
 capped at 9,000 UTF-8 bytes so the complete wrapper stays below Claude Code's
 10,000-byte inline hook-output limit; truncation never splits a multi-byte
@@ -1429,11 +1429,11 @@ or an `<agent-message …>` subagent hand-back. A real prompt that mentions eith
 tag, or adds a question after the envelope, is not suppressed. If no index is
 found or no query is provided, the hook exits cleanly and silently.
 
-`codegraph install --prompt-hook` writes a `UserPromptSubmit` hook into Claude
-Code's config that calls `codegraph prompt-hook` before each prompt. This is
+`semgraph install --prompt-hook` writes a `UserPromptSubmit` hook into Claude
+Code's config that calls `semgraph prompt-hook` before each prompt. This is
 **off by default**. `--yes` never implies it — you must pass `--prompt-hook`
 explicitly. The hook entry is delimited by the same
-`<!-- CODEGRAPH_START -->`/`<!-- CODEGRAPH_END -->` markers used for the MCP
+`<!-- SEMGRAPH_START -->`/`<!-- SEMGRAPH_END -->` markers used for the MCP
 entry. No other agent configs are touched.
 
 ---

@@ -1,0 +1,36 @@
+//! semgraph-mcp — stdio JSON-RPC 2.0 MCP server.
+//!
+//! Implements `initialize` / `tools/list` / `tools/call` over newline-delimited
+//! stdio (`upstream mcp/{session,transport}.ts`) and the 8 upstream
+//! tools (`upstream mcp/tools.ts`): `semgraph_search`,
+//! `semgraph_callers`, `semgraph_callees`, `semgraph_impact`,
+//! `semgraph_node`, `semgraph_explore`, `semgraph_status`,
+//! `semgraph_files`. Each tool delegates to the committed crates
+//! (semgraph-graph traversal/query, semgraph-store) with tool logic kept
+//! sync. Output is byte-aligned to the upstream at Tier-2 structural; the un-ported
+//! explore heuristics are documented in `KNOWN_DIFFS.md`.
+
+pub mod dynamic_boundaries;
+pub mod engine;
+pub mod explore_budget;
+pub mod instructions;
+pub mod project_services;
+pub mod protocol;
+pub(crate) mod query_paths;
+pub mod rmcp_handler;
+pub mod rmcp_session;
+pub(crate) mod roots;
+pub mod schemas;
+pub mod server;
+
+pub use engine::SemgraphEngine;
+pub use project_services::{
+    MAX_SESSION_PROJECT_SERVICES, ProjectService, ProjectServiceBroker, ProjectServiceHandle,
+    ProjectServiceStarter,
+};
+pub use rmcp_handler::{
+    negotiated_initialize_version, request_declares_protocol_version, serve_http,
+    serve_http_with_project_services, serve_stdio_rmcp, serve_stdio_rmcp_with_project_services,
+};
+pub use roots::{ServerRootResolution, resolve_server_root};
+pub use server::{McpServer, RunUntilAdoption, initialize_result, initialize_result_for};

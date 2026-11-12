@@ -1,8 +1,8 @@
-# ui/ — the frontend of `codegraph ui`
+# ui/ — the frontend of `semgraph ui`
 
 The browser reader for an indexed project: Svelte 5 + Vite, built into
-`crates/codegraph-ui/viewer/`, embedded in the `codegraph` binary and served
-over loopback by `codegraph ui`. [`../docs/ui.md`](../docs/ui.md) is the
+`crates/semgraph-ui/viewer/`, embedded in the `semgraph` binary and served
+over loopback by `semgraph ui`. [`../docs/ui.md`](../docs/ui.md) is the
 reference for the command, its JSON API, its boundary and what it does
 differently from upstream; this file is about the frontend itself.
 
@@ -17,7 +17,7 @@ both for that sync to re-apply:
   a light theme;
 - this README.
 
-Upstream also packages these components as `@colbymchenry/codegraph-ui` from
+Upstream also packages these components as `@colbymchenry/semgraph-ui` from
 `src/index.ts`. That entry is kept, but this repository builds only the app.
 
 ## Build
@@ -26,7 +26,7 @@ The toolchain is pinned in `package.json` and `package-lock.json`, and `npm ci`
 is the only install path. From the repository root:
 
 ```bash
-make ui          # npm ci, then vite build into crates/codegraph-ui/viewer/
+make ui          # npm ci, then vite build into crates/semgraph-ui/viewer/
 make ui-check    # npm ci, svelte-check, vitest, a fresh build, and a byte check
 ```
 
@@ -39,7 +39,7 @@ npm run dev      # Vite on 127.0.0.1:5174, with no API behind it
 ```
 
 The bundle is committed. The crate's `build.rs` embeds every file under
-`crates/codegraph-ui/viewer/`, so `cargo build` and `cargo install --git` never
+`crates/semgraph-ui/viewer/`, so `cargo build` and `cargo install --git` never
 need Node. `make ui-check` is the CI `UI` job and part of `make pre-ci`. It
 fails when the committed bundle is not byte-for-byte a fresh build, so a change
 to `src/` lands together with the bundle `make ui` rebuilt from it.
@@ -47,7 +47,7 @@ to `src/` lands together with the bundle `make ui` rebuilt from it.
 `npm run dev` serves the app on its own, so every `/api/…` request it makes
 fails. To work against a real index, add a `server.proxy` for `/api` to your
 local `vite.config.ts` that points at a running
-`CODEGRAPH_UI=1 codegraph ui --no-open --port <N>`. Or rebuild with `make ui`
+`SEMGRAPH_UI=1 semgraph ui --no-open --port <N>`. Or rebuild with `make ui`
 and run the binary.
 
 ## Layout
@@ -119,7 +119,7 @@ interface GraphAdapter {
 }
 ```
 
-The shapes are what `crates/codegraph-ui/src/api/` serialises, upstream's wire
+The shapes are what `crates/semgraph-ui/src/api/` serialises, upstream's wire
 format kept as it is, and they live in `src/lib/wire.ts`, which has no imports
 and no runtime. The app runs every screen on `createHttpAdapter()`, the loopback
 JSON API.
@@ -137,7 +137,7 @@ only methods in the interface that CHANGE anything, and a reader must be able to
 render without inheriting a write it never asked for. Omit them and `TrailBar`
 grows no Save button and `SavedTrails` says the host does not store them — the
 same thing it does when `trails()` answers `readOnly: true`, which is what
-`codegraph ui --read-only` does. `trails()` itself is required: a host with
+`semgraph ui --read-only` does. `trails()` itself is required: a host with
 nowhere to keep them answers an empty read-only list, so the screen is
 explained rather than silently missing.
 
@@ -156,7 +156,7 @@ without a second read.
    a set drift apart, or when the SVG export's palettes stop matching them.
 2. **The adapter and the navigation driver are module-level, not context.** The
    pure model modules are plain TypeScript and cannot read a component's
-   context, so one page reads one project. `<CodegraphUi>` installs them during
+   context, so one page reads one project. `<SemgraphUi>` installs them during
    initialisation, once — swapping projects means re-mounting the subtree
    (`{#key project}`), not swapping the prop.
 3. **Geometry is not themable.** 44px callee rows, the 288/320px rails, the 20px
@@ -182,7 +182,7 @@ The Flow strip's header and the Map's side panel carry **Copy image** (a PNG on
 the clipboard) and **Download SVG** (a file for a README). Both render the
 theme on screen (light when the exporter is called without one), with 24px of
 paper around the drawing, a caption naming the path or the root, and a
-"CodeGraph" mark in the corner.
+"Semgraph" mark in the corner.
 
 `export-svg.ts` **serialises the layout object**; it does not scrape the DOM.
 `buildFlowLayout` and `buildMapLayout` already compute every rectangle, port and
@@ -207,7 +207,7 @@ Mono, so the code grid survives and only the letterforms change.
 | `#/file/<path>?src=1` | file view — the whole file's source, with ports and call arcs |
 | `#/map?root=&depth=&tests=1` | module map |
 | `#/flow?from=&to=` | flow strip — the call path between two symbols |
-| `#/flow?symbols=a,b,c` | flow strip — `codegraph_explore`'s own question |
+| `#/flow?symbols=a,b,c` | flow strip — `semgraph_explore`'s own question |
 | `#/flow?t=<trail>` | flow strip — the trail you walked, read as a flow |
 | `#/entry` | entry points — routes, files that run something, tests, hubs |
 | `#/dead?exported=1` | dead code — `exported=1` widens it to exported symbols |
@@ -316,8 +316,8 @@ Two rules hold it together:
   as two different findings.
 
 The verdict itself is not computed here. The server's `find_dynamic_boundaries`
-(`crates/codegraph-ui/src/api/boundary.rs`) runs `scan_dynamic_dispatch` from
-`codegraph_mcp::dynamic_boundaries`, the same detector `codegraph_explore`
+(`crates/semgraph-ui/src/api/boundary.rs`) runs `scan_dynamic_dispatch` from
+`semgraph_mcp::dynamic_boundaries`, the same detector `semgraph_explore`
 announces boundaries with.
 
 ## The type hierarchy
@@ -344,7 +344,7 @@ The details worth knowing before changing it:
   subclass of one appears at all.
 
 The walk is not computed here: it is `build_type_hierarchy` in
-`crates/codegraph-graph/src/hierarchy.rs`. Upstream's `countImplementers`, which
+`crates/semgraph-graph/src/hierarchy.rs`. Upstream's `countImplementers`, which
 upstream's `codegraph_explore` prints when it announces an interface dispatch,
 is not ported.
 
@@ -372,6 +372,6 @@ the tab is focused again. A `degraded` event — the server's watcher gave up �
 shown the same way and never answered with a poll.
 
 Node ids and file paths are encoded per slash-separated segment, so
-`#/file/crates/codegraph-ui/src/api/mod.rs` stays readable and still round-trips
+`#/file/crates/semgraph-ui/src/api/mod.rs` stays readable and still round-trips
 a segment containing a reserved character. Build hashes with `symbolHref()` /
 `fileHref()` / `mapHref()` / `flowHref()` rather than by hand.

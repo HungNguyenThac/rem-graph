@@ -7,20 +7,20 @@
 editors/zed/target/
 **/*.rs.bk
 
-# Benchmark corpora are fetched on demand (codegraph-bench), not committed.
+# Benchmark corpora are fetched on demand (semgraph-bench), not committed.
 bench/corpora/
 
 # Locally-built release binary (see README install/build instructions).
-/codegraph
+/semgraph
 dist/
 
 # Coverage artifacts (cargo-llvm-cov): lcov file + HTML report.
 lcov.info
 target/llvm-cov/
 
-# Per-project index DB written by `codegraph init` / `index`.
-.codegraph/
-.codegraph-v2/
+# Per-project index DB written by `semgraph init` / `index`.
+.semgraph/
+.semgraph-v2/
 
 # SQLite WAL-mode sidecars (`<db>-wal` write-ahead log, `<db>-shm` shared-memory
 # index). Left behind next to `reference/golden/*/colby.db` by test runs that open
@@ -35,5 +35,5 @@ target/llvm-cov/
 .aws/*.rendered.local.json
 .aws/pipeline.rendered*
 
-# The browser viewer's npm install (ui/); its build output is committed under crates/codegraph-ui/viewer/.
+# The browser viewer's npm install (ui/); its build output is committed under crates/semgraph-ui/viewer/.
 node_modules/

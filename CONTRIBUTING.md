@@ -1,6 +1,6 @@
-# Contributing to CodeGraph-Rust
+# Contributing to Semgraph-Rust
 
-Thank you for improving CodeGraph. The project values deterministic behavior,
+Thank you for improving Semgraph. The project values deterministic behavior,
 small evidence-backed changes, and explicit static-analysis boundaries.
 
 ## Before you start

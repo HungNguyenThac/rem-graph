@@ -1,14 +1,14 @@
-//! CodeGraph Zed extension — provides the CodeGraph MCP server as a Zed
+//! Semgraph Zed extension — provides the Semgraph MCP server as a Zed
 //! context server.
 //!
-//! Auto-update contract: this extension NEVER pins a codegraph version. On each
+//! Auto-update contract: this extension NEVER pins a semgraph version. On each
 //! launch it resolves the LATEST GitHub release of `sunerpy/codegraph-rust` and
 //! caches the downloaded binary under a version-stamped path
-//! (`./codegraph-<version>/codegraph[.exe]`). When the CLI ships a new release,
+//! (`./semgraph-<version>/semgraph[.exe]`). When the CLI ships a new release,
 //! existing extension installs pick up the new binary on the next launch — no
-//! extension re-publish required. A user who already has `codegraph` on PATH
+//! extension re-publish required. A user who already has `semgraph` on PATH
 //! (or wants a project-specific `--path`) can override everything via
-//! `.zed/settings.json` `context_servers.codegraph.command`.
+//! `.zed/settings.json` `context_servers.semgraph.command`.
 
 use zed_extension_api::{
     self as zed, settings::ContextServerSettings, Command, ContextServerId, DownloadedFileType,
@@ -16,17 +16,17 @@ use zed_extension_api::{
 };
 
 const REPO: &str = "sunerpy/codegraph-rust";
-const SERVER_ID: &str = "codegraph";
+const SERVER_ID: &str = "semgraph";
 
-struct CodeGraphExtension {
+struct SemgraphExtension {
     /// In-session memoization of the resolved binary path. The on-disk lookup
     /// is version-keyed (see `resolve_binary`), so a newer release still
     /// upgrades on the next session/launch even though this is `Some`.
     cached_binary_path: Option<String>,
 }
 
-impl CodeGraphExtension {
-    /// Map the current platform to a codegraph release-asset target triple.
+impl SemgraphExtension {
+    /// Map the current platform to a semgraph release-asset target triple.
     fn target_triple() -> Result<&'static str> {
         let (os, arch) = zed::current_platform();
         let triple = match (os, arch) {
@@ -38,7 +38,7 @@ impl CodeGraphExtension {
             (zed::Os::Windows, zed::Architecture::Aarch64) => "aarch64-pc-windows-msvc",
             (os, arch) => {
                 return Err(format!(
-                    "unsupported platform for codegraph: {os:?}/{arch:?}"
+                    "unsupported platform for semgraph: {os:?}/{arch:?}"
                 ))
             }
         };
@@ -48,14 +48,14 @@ impl CodeGraphExtension {
     /// The binary file name for the current OS.
     fn binary_name() -> &'static str {
         match zed::current_platform().0 {
-            zed::Os::Windows => "codegraph.exe",
-            zed::Os::Mac | zed::Os::Linux => "codegraph",
+            zed::Os::Windows => "semgraph.exe",
+            zed::Os::Mac | zed::Os::Linux => "semgraph",
         }
     }
 
     /// The version-stamped directory that holds a downloaded binary.
     fn version_dir(version: &str) -> String {
-        format!("codegraph-{version}")
+        format!("semgraph-{version}")
     }
 
     /// Path to the binary inside a version-stamped directory.
@@ -63,7 +63,7 @@ impl CodeGraphExtension {
         format!("{}/{}", Self::version_dir(version), Self::binary_name())
     }
 
-    /// The cached `./codegraph-*/codegraph[.exe]` on disk, if any. Used as an
+    /// The cached `./semgraph-*/semgraph[.exe]` on disk, if any. Used as an
     /// offline fallback when `latest_github_release` fails. `resolve_binary`
     /// reaps superseded version dirs after each download, so in practice at most
     /// one candidate survives; the sort is a vestigial tie-break for a cache
@@ -74,7 +74,7 @@ impl CodeGraphExtension {
             .ok()?
             .filter_map(|entry| entry.ok())
             .filter_map(|entry| entry.file_name().into_string().ok())
-            .filter(|dir| dir.starts_with("codegraph-"))
+            .filter(|dir| dir.starts_with("semgraph-"))
             .filter(|dir| std::path::Path::new(&format!("{dir}/{name}")).exists())
             .collect();
         candidates.sort();
@@ -100,7 +100,7 @@ impl CodeGraphExtension {
                     return Ok(path);
                 }
                 return Err(format!(
-                    "failed to resolve latest codegraph release and no cached binary is available: {err}"
+                    "failed to resolve latest semgraph release and no cached binary is available: {err}"
                 ));
             }
         };
@@ -124,7 +124,7 @@ impl CodeGraphExtension {
             .find(|asset| asset.name.contains(triple) && asset.name.ends_with(extension))
             .ok_or_else(|| {
                 format!(
-                    "no codegraph release asset found for target `{triple}` (expected a name containing the triple and ending in `{extension}`) in release {}",
+                    "no semgraph release asset found for target `{triple}` (expected a name containing the triple and ending in `{extension}`) in release {}",
                     release.version
                 )
             })?;
@@ -135,7 +135,7 @@ impl CodeGraphExtension {
 
         // Reap superseded version dirs so the cache does not grow without bound.
         // Placement is load-bearing: only a successful download reaches here, so
-        // a cache hit never reaps. The `codegraph-` gate spares unrelated state
+        // a cache hit never reaps. The `semgraph-` gate spares unrelated state
         // Zed may keep here, and removal is `.ok()` rather than `?` because an
         // undeletable dir (an in-use `.exe` on Windows) must not fail a launch.
         let entries = std::fs::read_dir(".")
@@ -144,7 +144,7 @@ impl CodeGraphExtension {
             let entry =
                 entry.map_err(|err| format!("failed to read a working directory entry: {err}"))?;
             if let Some(name) = entry.file_name().to_str() {
-                if name.starts_with("codegraph-") && name != version_dir {
+                if name.starts_with("semgraph-") && name != version_dir {
                     std::fs::remove_dir_all(entry.path()).ok();
                 }
             }
@@ -155,7 +155,7 @@ impl CodeGraphExtension {
     }
 }
 
-impl zed::Extension for CodeGraphExtension {
+impl zed::Extension for SemgraphExtension {
     fn new() -> Self {
         Self {
             cached_binary_path: None,
@@ -168,7 +168,7 @@ impl zed::Extension for CodeGraphExtension {
         project: &Project,
     ) -> Result<Command> {
         // 1. Settings override FIRST: if the user configured a command in
-        //    `.zed/settings.json` `context_servers.codegraph.command`, honor it
+        //    `.zed/settings.json` `context_servers.semgraph.command`, honor it
         //    verbatim and skip any download.
         if let Ok(settings) = ContextServerSettings::for_project(SERVER_ID, project) {
             if let Some(command) = settings.command {
@@ -198,4 +198,4 @@ impl zed::Extension for CodeGraphExtension {
     }
 }
 
-zed::register_extension!(CodeGraphExtension);
+zed::register_extension!(SemgraphExtension);

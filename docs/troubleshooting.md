@@ -5,22 +5,22 @@
 `init`, `index`, and `sync` can write an opt-in JSONL diagnostic log:
 
 ```bash
-codegraph init /path/to/project --debug
-codegraph index /path/to/project --debug
-codegraph sync /path/to/project --debug
+semgraph init /path/to/project --debug
+semgraph index /path/to/project --debug
+semgraph sync /path/to/project --debug
 
 # Choose the output path explicitly; this also enables diagnostics.
-codegraph index /path/to/project --debug-log /tmp/codegraph-index.jsonl
+semgraph index /path/to/project --debug-log /tmp/semgraph-index.jsonl
 ```
 
 The default path is:
 
 ```text
-.codegraph/diagnostics/<command>-<UTC timestamp>-<pid>.jsonl
+.semgraph/diagnostics/<command>-<UTC timestamp>-<pid>.jsonl
 ```
 
 The CLI prints the selected path once, including with `--quiet --debug`.
-`init` does not create `.codegraph` early: it starts the log in a temporary
+`init` does not create `.semgraph` early: it starts the log in a temporary
 project-root file, then moves it into `diagnostics/` after the rebuild owns a
 valid index root.
 
@@ -41,14 +41,14 @@ protocol leaves it in `phase=building` rather than publishing a partial index.
 remain separate and compatible:
 
 ```bash
-CODEGRAPH_DEBUG=1 codegraph index /path/to/project
-RUST_LOG=codegraph_resolve=debug codegraph index /path/to/project
+SEMGRAPH_DEBUG=1 semgraph index /path/to/project
+RUST_LOG=semgraph_resolve=debug semgraph index /path/to/project
 ```
 
 When reporting an indexing problem, include both:
 
 ```bash
-codegraph --version
+semgraph --version
 ```
 
 and the generated JSONL file. The most useful records are `heartbeat`,

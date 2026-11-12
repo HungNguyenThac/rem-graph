@@ -4,7 +4,7 @@
 # gets its own Cargo.lock and the parent `cargo build --workspace`, golden
 # oracle, and guardrail are entirely unaffected. Never published to crates.io.
 [package]
-name = "codegraph-zed"
+name = "semgraph-zed"
 version = "0.2.1"
 edition = "2021"
 publish = false

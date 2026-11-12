@@ -1,46 +1,46 @@
 # Connect a coding agent
 
-This page shows how to give a coding agent or an editor access to CodeGraph's index over MCP, and what the agent can
+This page shows how to give a coding agent or an editor access to Semgraph's index over MCP, and what the agent can
 then ask.
 
-CodeGraph runs as an MCP server. An agent that has it configured asks structural questions with tool calls instead of
+Semgraph runs as an MCP server. An agent that has it configured asks structural questions with tool calls instead of
 searching and reading files one by one, and gets back the relevant source together with the calls between it.
 
 ## Write the configuration for you
 
 ```sh
-codegraph install --yes
+semgraph install --yes
 ```
 
-`install` finds the agents installed on this computer and adds a `codegraph` entry to each one's MCP configuration.
-The entry starts `codegraph serve --mcp`. Running it again updates the entry in place, and other MCP servers in the
+`install` finds the agents installed on this computer and adds a `semgraph` entry to each one's MCP configuration.
+The entry starts `semgraph serve --mcp`. Running it again updates the entry in place, and other MCP servers in the
 same file are left alone.
 
 Supported agents and editors: Claude Code, Cursor, Codex CLI, opencode, Hermes Agent, Gemini CLI, Antigravity IDE,
 Kiro, Trae, Qoder, Zed, Zuno, VS Code (GitHub Copilot), GitHub Copilot CLI and JetBrains IDEs (GitHub Copilot).
 
-| You want to                                              | Run                                              |
-| -------------------------------------------------------- | ------------------------------------------------ |
-| choose the agents                                        | `codegraph install --target=claude,cursor --yes` |
-| write the project's own config instead of the global one | `codegraph install --target=auto --local`        |
-| see the entry without writing anything                   | `codegraph install --print-config cursor`        |
-| install and index the current project in one step        | `codegraph install --yes --init`                 |
-| remove the entries again                                 | `codegraph uninstall`                            |
+| You want to                                              | Run                                             |
+| -------------------------------------------------------- | ----------------------------------------------- |
+| choose the agents                                        | `semgraph install --target=claude,cursor --yes` |
+| write the project's own config instead of the global one | `semgraph install --target=auto --local`        |
+| see the entry without writing anything                   | `semgraph install --print-config cursor`        |
+| install and index the current project in one step        | `semgraph install --yes --init`                 |
+| remove the entries again                                 | `semgraph uninstall`                            |
 
 Some editors start the server outside the project and do not tell it which project is open. Kiro, Zed and VS Code
 read a global entry that cannot name a project, so it can only answer for indexes passed in each call. For those,
-`codegraph init --target=<editor>` inside a project writes a project-level entry that names the project, which also
+`semgraph init --target=<editor>` inside a project writes a project-level entry that names the project, which also
 turns on live updates for it. Cursor's global entry names the open folder itself. The
-[CLI reference](../../../cli.md#codegraph-install--uninstall--wire-up-ai-agents) lists the file each agent uses.
+[CLI reference](../../../cli.md#semgraph-install--uninstall--wire-up-ai-agents) lists the file each agent uses.
 
 ## Add the agent skill
 
 ```sh
-codegraph skill install
+semgraph skill install
 ```
 
-The skill is a short instruction file that tells an agent when to use which CodeGraph tool. `codegraph skill status`
-shows which agents have it and whether it is current; `codegraph skill update` refreshes it after an upgrade.
+The skill is a short instruction file that tells an agent when to use which Semgraph tool. `semgraph skill status`
+shows which agents have it and whether it is current; `semgraph skill update` refreshes it after an upgrade.
 
 ## Configure it by hand
 
@@ -49,8 +49,8 @@ Any MCP client can start the server itself:
 ```json
 {
   "mcpServers": {
-    "codegraph": {
-      "command": "codegraph",
+    "semgraph": {
+      "command": "semgraph",
       "args": ["serve", "--mcp"]
     }
   }
@@ -74,21 +74,21 @@ server never guesses between several indexed projects. [MCP reference](../../../
 
 ## What the agent can ask
 
-| Question                     | MCP tool            | Same thing on the command line   |
-| ---------------------------- | ------------------- | -------------------------------- |
-| How does this area work?     | `codegraph_explore` | `codegraph explore "<question>"` |
-| Show me this symbol or file  | `codegraph_node`    | `codegraph node <name>`          |
-| Where is it defined?         | `codegraph_search`  | `codegraph search <name>`        |
-| Who calls it?                | `codegraph_callers` | `codegraph callers <name>`       |
-| What does it call?           | `codegraph_callees` | `codegraph callees <name>`       |
-| What does changing it reach? | `codegraph_impact`  | `codegraph impact <name>`        |
-| Is the index current?        | `codegraph_status`  | `codegraph status`               |
-| Which files are indexed?     | `codegraph_files`   | `codegraph files`                |
-| Are there import cycles?     | `codegraph_check`   | `codegraph check`                |
-| Give me the whole graph      | `codegraph_export`  | `codegraph export`               |
+| Question                     | MCP tool           | Same thing on the command line  |
+| ---------------------------- | ------------------ | ------------------------------- |
+| How does this area work?     | `semgraph_explore` | `semgraph explore "<question>"` |
+| Show me this symbol or file  | `semgraph_node`    | `semgraph node <name>`          |
+| Where is it defined?         | `semgraph_search`  | `semgraph search <name>`        |
+| Who calls it?                | `semgraph_callers` | `semgraph callers <name>`       |
+| What does it call?           | `semgraph_callees` | `semgraph callees <name>`       |
+| What does changing it reach? | `semgraph_impact`  | `semgraph impact <name>`        |
+| Is the index current?        | `semgraph_status`  | `semgraph status`               |
+| Which files are indexed?     | `semgraph_files`   | `semgraph files`                |
+| Are there import cycles?     | `semgraph_check`   | `semgraph check`                |
+| Give me the whole graph      | `semgraph_export`  | `semgraph export`               |
 
-An agent sees the first four tools in its tool list; the others can still be called. Set `CODEGRAPH_MCP_TOOLS` to
-list more, for example `CODEGRAPH_MCP_TOOLS=explore,node,search,callers,impact`. Every tool is read-only and marked as
+An agent sees the first four tools in its tool list; the others can still be called. Set `SEMGRAPH_MCP_TOOLS` to
+list more, for example `SEMGRAPH_MCP_TOOLS=explore,node,search,callers,impact`. Every tool is read-only and marked as
 such, so agents that honour MCP's hints do not ask for confirmation.
 
 ## Over HTTP
@@ -96,10 +96,10 @@ such, so agents that honour MCP's hints do not ask for confirmation.
 Editors that prefer HTTP, and remote development over SSH, can use the streamable-HTTP transport:
 
 ```sh
-codegraph serve --http            # listens on 127.0.0.1:8111
-codegraph serve --http --detach   # the same, in the background
-codegraph http list               # running HTTP servers
-codegraph http stop 127.0.0.1:8111
+semgraph serve --http            # listens on 127.0.0.1:8111
+semgraph serve --http --detach   # the same, in the background
+semgraph http list               # running HTTP servers
+semgraph http stop 127.0.0.1:8111
 ```
 
 The HTTP server has no authentication. It listens on the local machine unless you pass another address with

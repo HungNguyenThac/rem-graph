@@ -1,15 +1,15 @@
 ---
-description: Where to ask questions, report problems and follow news about CodeGraph.
+description: Where to ask questions, report problems and follow news about Semgraph.
 ---
 
 # Community
 
-This page lists where to ask questions, report problems and follow news about CodeGraph.
+This page lists where to ask questions, report problems and follow news about Semgraph.
 
 ## Problems and suggestions
 
 Report bugs and request features in [GitHub Issues](https://github.com/sunerpy/codegraph-rust/issues). Include the
-output of `codegraph --version` and the steps that reproduce the problem.
+output of `semgraph --version` and the steps that reproduce the problem.
 
 ## WeChat
 

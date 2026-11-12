@@ -1,6 +1,6 @@
-# Browser viewer (`codegraph ui`)
+# Browser viewer (`semgraph ui`)
 
-`codegraph ui` opens a local, read-only reader of a project's existing index in
+`semgraph ui` opens a local, read-only reader of a project's existing index in
 the browser: a symbol with its callers, source and callees side by side, a file's
 outline and imports, the call path between two symbols, the repository as a map
 of modules, a type's hierarchy, the code nothing reaches, and the places to start
@@ -8,18 +8,18 @@ reading an unfamiliar project. It is a Rust port of the upstream
 colbymchenry/codegraph `v1.6.1` viewer: the frontend is upstream's `ui/` (Svelte
 5 + Vite, MIT, see [`ui/LICENSE`](../ui/LICENSE)), restyled to the selected
 design ([`design/viewer-d.md`](design/viewer-d.md), direction D) with a dark and
-a light theme, and the JSON API behind it is the `codegraph-ui` crate.
+a light theme, and the JSON API behind it is the `semgraph-ui` crate.
 
 The viewer is a **preview**, gated exactly as upstream gates it: unless
-`CODEGRAPH_UI=1` is set, `ui`, its alias `web`, `help ui` and `ui --help` are
+`SEMGRAPH_UI=1` is set, `ui`, its alias `web`, `help ui` and `ui --help` are
 refused before any startup work, and the command is left out of `--help`.
 
 ```bash
-CODEGRAPH_UI=1 codegraph ui                    # the indexed project you are standing in
-CODEGRAPH_UI=1 codegraph ui ~/code/my-app      # a specific indexed project
-CODEGRAPH_UI=1 codegraph ui --port 8080        # one specific port (fails if it is taken)
-CODEGRAPH_UI=1 codegraph ui --no-open          # print the URL; do not open a browser
-CODEGRAPH_UI=1 codegraph ui --read-only        # refuse every write, saved trails included
+SEMGRAPH_UI=1 semgraph ui                    # the indexed project you are standing in
+SEMGRAPH_UI=1 semgraph ui ~/code/my-app      # a specific indexed project
+SEMGRAPH_UI=1 semgraph ui --port 8080        # one specific port (fails if it is taken)
+SEMGRAPH_UI=1 semgraph ui --no-open          # print the URL; do not open a browser
+SEMGRAPH_UI=1 semgraph ui --read-only        # refuse every write, saved trails included
 ```
 
 `[path]` walks up to the nearest directory with an index, like the lifecycle
@@ -30,8 +30,8 @@ holds it exclusively, or it is in a reserved range, which
 `netsh int ipv4 show excludedportrange protocol=tcp` lists), elsewhere one from
 1024 up; below 1024 off Windows the refusal is the privileged-port rule and the
 walk stops there. An explicit `--port` never moves, and its error names the
-platform's reason. `CODEGRAPH_BROWSER=<command>`
-picks the browser that opens, `CODEGRAPH_BROWSER=none` (or `0`, `false`, `off`)
+platform's reason. `SEMGRAPH_BROWSER=<command>`
+picks the browser that opens, `SEMGRAPH_BROWSER=none` (or `0`, `false`, `off`)
 opens none. `Ctrl+C` or `SIGTERM` stops it: open streams end first, then the
 server drains.
 
@@ -47,8 +47,8 @@ progress, a newer format) is `index-unusable` with its own remedy.
 
 The one thing it writes is a **saved trail**: a walk through the graph that a
 reader named and kept. Trails are JSON files under the index root it resolved,
-`<index root>/ui/trails/<slug>.json` — `.codegraph/ui/trails/` by default, and
-under the override when `CODEGRAPH_DIR` selects another index directory. A save
+`<index root>/ui/trails/<slug>.json` — `.semgraph/ui/trails/` by default, and
+under the override when `SEMGRAPH_DIR` selects another index directory. A save
 writes a temp file beside the target and renames it. A hop is stored by what it
 is (qualified name, kind, file) with its node id only as a fast path, and every
 hop is re-resolved when the list is read: `ok`, `moved`, `ambiguous` (a labelled
@@ -64,7 +64,7 @@ The server binds `127.0.0.1` only and refuses, before anything else is read:
   DNS-rebinding guard (403);
 - an `Origin` that is not the viewer's own (403); no `Access-Control-*` header is
   ever sent;
-- a write without the `x-codegraph-ui: 1` header or with a non-JSON body type
+- a write without the `x-semgraph-ui: 1` header or with a non-JSON body type
   (403), a write outside `/api/` (405), or a body over 64 KB (400);
 - a raw path with a `..` segment however it is encoded, a control byte, a
   backslash or a malformed escape (404).
@@ -90,7 +90,7 @@ The source half is the engine's own watcher in observe-only mode
 (`WatchOptions::observe_only`): the same per-platform registration, indexing
 scope, symlink mapping, debounce and degrade latch as `serve`'s watcher, with
 its two sync closures replaced by reporters — it never writes the index.
-`CODEGRAPH_NO_WATCH`, `watch.enabled = false` and a too-broad root turn it off,
+`SEMGRAPH_NO_WATCH`, `watch.enabled = false` and a too-broad root turn it off,
 and `hello` says so. The index half is one non-recursive watch on the index
 directory: a settled write (400 ms of quiet, at most 3 s) is followed by one
 revision query, and only a revision that moved becomes an event. Both exist only
@@ -213,7 +213,7 @@ spec) and **Daylight** (light, §3.6). The viewer follows the operating system's
 `prefers-color-scheme` until the reader picks one: the theme control — System,
 Dark, Light — sits in the nav rail's foot on desktop and tablet and in the More
 sheet on the phone. The choice is stored in the browser's `localStorage` under
-`codegraph-ui.theme` and applied as `data-theme` on the page; System removes
+`semgraph-ui.theme` and applied as `data-theme` on the page; System removes
 it. Copy image and Download SVG on the Flow and Map views paint the theme on
 screen. `ui/tests/theme-contrast.test.ts` reads both token sets out of
 `ui/src/lib/theme.css` and fails if any pair the spec declares falls below
@@ -257,13 +257,13 @@ unchanged.
 The frontend lives in `ui/` with its own pinned dependencies and a committed
 `ui/package-lock.json`; `npm ci` is the only install path. `npm run build` (or
 `make ui`, which runs `npm ci` first) writes
-the production bundle into `crates/codegraph-ui/viewer/`, which the crate's
+the production bundle into `crates/semgraph-ui/viewer/`, which the crate's
 `build.rs` embeds at compile time, so `cargo build` and `cargo install --git`
 never need Node. The bundle is committed, and `make ui-check` (the CI `UI` job)
 runs `npm ci`, `svelte-check`, the vitest suites and a fresh build, then fails if
 the committed bundle is not byte-for-byte that build. `make pre-ci` includes it.
 
 The Rust side is tested against indexed fixture projects in
-`crates/codegraph-ui/tests/` (each file a port of the upstream suite it is named
-after) and the CLI in `crates/codegraph-cli/tests/cli_ui.rs`; the frontend's
+`crates/semgraph-ui/tests/` (each file a port of the upstream suite it is named
+after) and the CLI in `crates/semgraph-cli/tests/cli_ui.rs`; the frontend's
 own suites are in `ui/tests/`.

@@ -2,14 +2,14 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 
-// The viewer is emitted into the `codegraph-ui` crate, which embeds every file
+// The viewer is emitted into the `semgraph-ui` crate, which embeds every file
 // under it into the binary at compile time (its build.rs). The output is
 // committed, so `cargo build` and `cargo install --git` never need Node; CI
 // rebuilds it and fails when the committed copy differs.
 //
 // `fileURLToPath` (not a bare relative string) keeps this a native path on
 // Windows, where Rollup resolves outDir against the platform separator.
-const outDir = fileURLToPath(new URL('../crates/codegraph-ui/viewer', import.meta.url));
+const outDir = fileURLToPath(new URL('../crates/semgraph-ui/viewer', import.meta.url));
 
 export default defineConfig(({ command }) => {
   // `vite build` does NOT override an ambient NODE_ENV, and Svelte compiles in

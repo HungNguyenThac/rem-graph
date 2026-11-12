@@ -1,8 +1,8 @@
 # Quick start
 
-This page indexes a small project and asks it the questions CodeGraph is for, with the output you should see.
+This page indexes a small project and asks it the questions Semgraph is for, with the output you should see.
 
-You need CodeGraph installed ([Install](install.md)). The commands below run in the project directory: `init` and
+You need Semgraph installed ([Install](install.md)). The commands below run in the project directory: `init` and
 `status` take the project as a positional `.`, and the queries take it with `-p .`. They work the same way in your own
 repository.
 
@@ -83,7 +83,7 @@ console.log(checkout(cart, "SPRING"));
 
 ```sh
 cd shop
-codegraph init .
+semgraph init .
 ```
 
 ```text
@@ -93,19 +93,19 @@ Indexed 4 files
 22 nodes, 39 edges in 94ms
 ```
 
-`init` creates `.codegraph/` in the project and indexes every file it recognises. Files ignored by `.gitignore`, and
+`init` creates `.semgraph/` in the project and indexes every file it recognises. Files ignored by `.gitignore`, and
 dependency and build directories such as `node_modules` and `target`, are left out. A newly created index directory
-contains its own `.gitignore`, so the local cache stays out of `git status`. CodeGraph does not add that file to an
+contains its own `.gitignore`, so the local cache stays out of `git status`. Semgraph does not add that file to an
 index directory that already existed; add the directory to the project's `.gitignore` yourself in that case.
 
 ## 2. Check it
 
 ```sh
-codegraph status .
+semgraph status .
 ```
 
 ```text
-CodeGraph Status
+Semgraph Status
 
 Project: /tmp/shop
 
@@ -117,7 +117,7 @@ Index Statistics:
   Backend:   rusqlite - bundled SQLite
   Journal:   wal
 
-  DB Path:   /tmp/shop/.codegraph/codegraph.db
+  DB Path:   /tmp/shop/.semgraph/semgraph.db
   Daemon:    stopped
 
 Nodes by Kind:
@@ -142,7 +142,7 @@ since it was built.
 ## 3. Read one symbol
 
 ```sh
-codegraph node applyDiscount -p .
+semgraph node applyDiscount -p .
 ```
 
 ````text
@@ -157,7 +157,7 @@ codegraph node applyDiscount -p .
 5	  return roundCents(amount * (1 - rate));
 6	}
 ```
-### Trail — codegraph_node any of these to follow it (no Read needed)
+### Trail — semgraph_node any of these to follow it (no Read needed)
 **Calls →** roundCents (src/pricing.ts:12)
 **Called by ←** checkout (src/checkout.ts:4), checkout.ts (src/checkout.ts:1)
 ````
@@ -169,7 +169,7 @@ the same text goes to coding agents.
 ## 4. Ask about an area
 
 ```sh
-codegraph explore "how does checkout compute the total" -p .
+semgraph explore "how does checkout compute the total" -p .
 ```
 
 ````text
@@ -195,7 +195,7 @@ Found 10 symbols across 4 files.
 
 The output continues with the source of all four files. `explore` takes a question or a list of names, finds the
 symbols involved, and returns their source grouped by file, what depends on them, and the calls between them. It is
-the command line's view of `codegraph_explore`, the tool coding agents call most.
+the command line's view of `semgraph_explore`, the tool coding agents call most.
 
 ## 5. Follow calls and changes
 
@@ -205,7 +205,7 @@ follows callers of callers to everything a change would reach, grouped by file:
 ::: code-group
 
 ```text [search]
-$ codegraph search applyDiscount -p .
+$ semgraph search applyDiscount -p .
 
 Search Results for "applyDiscount":
 
@@ -219,7 +219,7 @@ import      ./pricing
 ```
 
 ```text [callers]
-$ codegraph callers applyDiscount -p .
+$ semgraph callers applyDiscount -p .
 
 Callers of "applyDiscount" (2):
 
@@ -233,7 +233,7 @@ file        checkout.ts [imports]
 ```
 
 ```text [callees]
-$ codegraph callees checkout -p .
+$ semgraph callees checkout -p .
 
 Callees of "checkout" (4):
 
@@ -253,7 +253,7 @@ class       Cart [references]
 ```
 
 ```text [impact]
-$ codegraph impact applyDiscount -p .
+$ semgraph impact applyDiscount -p .
 
 Impact of changing "applyDiscount" - 4 affected symbols:
 

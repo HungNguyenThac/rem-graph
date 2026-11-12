@@ -134,7 +134,7 @@ jobs:
           version: "v0.16.0"
 
       - name: Clippy
-        run: cargo clippy --workspace --exclude codegraph-bench --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --exclude semgraph-bench --all-targets --locked -- -D warnings
 
   windows-test:
     name: Windows Tests
@@ -184,12 +184,12 @@ jobs:
           version: "v0.16.0"
 
       - name: Run native Windows tests
-        run: cargo test --workspace --exclude codegraph-bench --locked
+        run: cargo test --workspace --exclude semgraph-bench --locked
 
       # A retained SQLite handle makes the replacement rename fail with a
       # sharing violation, so this remains an explicit native acceptance gate.
       - name: Run long-lived MCP database replacement acceptance
-        run: cargo test -p codegraph-rs --locked --test batch_m_long_lived_mcp
+        run: cargo test -p semgraph-rs --locked --test batch_m_long_lived_mcp
 
   # FSEvents is the one native-recursive watcher backend no other job runs:
   # Linux uses inotify and Windows ReadDirectoryChangesW. This job runs the
@@ -227,11 +227,11 @@ jobs:
 
       - name: Run the symlink scan and watcher tests
         run: |
-          cargo test -p codegraph-extract --locked --test scan_symlinks
-          cargo test -p codegraph-watch --locked symlink
+          cargo test -p semgraph-extract --locked --test scan_symlinks
+          cargo test -p semgraph-watch --locked symlink
 
       - name: Run the event-loss convergence test
-        run: cargo test -p codegraph-watch --locked --test event_loss
+        run: cargo test -p semgraph-watch --locked --test event_loss
 
   ui:
     name: UI
@@ -252,7 +252,7 @@ jobs:
 
       # npm ci from the committed lockfile, svelte-check, the vitest suites, a
       # production build, and a byte check that the embedded bundle under
-      # crates/codegraph-ui/viewer is exactly this build.
+      # crates/semgraph-ui/viewer is exactly this build.
       - name: Check, test and rebuild the viewer
         run: make ui-check
 

@@ -98,7 +98,7 @@
             "properties": {
               "symbol": {
                 "type": "string",
-                "description": "Name or exact node ID of the symbol to read (symbol mode). CLI `codegraph search --json` exposes node IDs. Omit it and pass `file` alone to read a whole file like Read."
+                "description": "Name or exact node ID of the symbol to read (symbol mode). CLI `semgraph search --json` exposes node IDs. Omit it and pass `file` alone to read a whole file like Read."
               },
               "includeCode": {
                 "type": "boolean",

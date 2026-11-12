@@ -1,13 +1,13 @@
 #!/bin/sh
-# Install codegraph from a GitHub Release after mandatory SHA-256 verification.
+# Install semgraph from a GitHub Release after mandatory SHA-256 verification.
 #
 # Environment:
-#   CODEGRAPH_VERSION      release version, with or without v (default: latest)
-#   CODEGRAPH_INSTALL_DIR  destination (default: $HOME/.local/bin)
+#   SEMGRAPH_VERSION      release version, with or without v (default: latest)
+#   SEMGRAPH_INSTALL_DIR  destination (default: $HOME/.local/bin)
 set -eu
 
 REPO="sunerpy/codegraph-rust"
-BIN="codegraph"
+BIN="semgraph"
 SUMS="SHA256SUMS"
 
 err() { printf 'error: %s\n' "$1" >&2; exit 1; }
@@ -38,7 +38,7 @@ Darwin) os_part="apple-darwin" ;;
 MINGW* | MSYS* | CYGWIN*)
 	# A Windows POSIX shell (Git Bash, MSYS2, Cygwin): the Windows build is
 	# installed by the PowerShell installer.
-	info "codegraph: on Windows, open PowerShell and run:"
+	info "semgraph: on Windows, open PowerShell and run:"
 	info "  irm https://raw.githubusercontent.com/${REPO}/main/scripts/install.ps1 | iex"
 	exit 1
 	;;
@@ -52,8 +52,8 @@ esac
 
 target="${arch_part}-${os_part}"
 ext="tar.gz"
-if [ -n "${CODEGRAPH_VERSION:-}" ]; then
-	version=$(printf '%s' "$CODEGRAPH_VERSION" | sed 's/^v//')
+if [ -n "${SEMGRAPH_VERSION:-}" ]; then
+	version=$(printf '%s' "$SEMGRAPH_VERSION" | sed 's/^v//')
 else
 	info "Resolving latest release..."
 	api="https://api.github.com/repos/${REPO}/releases/latest"
@@ -64,8 +64,8 @@ fi
 
 asset="${BIN}-${version}-${target}.${ext}"
 base_url="https://github.com/${REPO}/releases/download/v${version}"
-install_dir="${CODEGRAPH_INSTALL_DIR:-$HOME/.local/bin}"
-tmp=$(mktemp -d 2>/dev/null || mktemp -d -t codegraph)
+install_dir="${SEMGRAPH_INSTALL_DIR:-$HOME/.local/bin}"
+tmp=$(mktemp -d 2>/dev/null || mktemp -d -t semgraph)
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
 info "Downloading ${asset}"

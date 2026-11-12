@@ -1,6 +1,6 @@
 # Benchmark methodology
 
-CodeGraph ships a reproducible comparison harness in `codegraph-bench`. It is
+Semgraph ships a reproducible comparison harness in `semgraph-bench`. It is
 separate from correctness: a faster result never relaxes schema, golden, or graph
 parity.
 
@@ -25,7 +25,7 @@ non-equivalent work.
 ## Pinned corpora
 
 The source registry in
-[`crates/codegraph-bench/src/corpus.rs`](../crates/codegraph-bench/src/corpus.rs)
+[`crates/semgraph-bench/src/corpus.rs`](../crates/semgraph-bench/src/corpus.rs)
 is authoritative. Each row pins a repository URL, full commit SHA, the release tag
 the commit was taken from (when there is one), benchmark subdirectory, expected
 non-blank LOC, and source-file count. `--fetch-corpora` creates immutable
@@ -45,19 +45,19 @@ wrong commit.
 | `redis-medium`     | `redis/redis`             | `8.10.2`             | `498ecd0d6d007db11ddb3aea9428552598a78622` | `src`               | timing (C with function-pointer calls) |
 | `kong-medium`      | `Kong/kong`               | `3.9.3`              | `a643428bc4d5397152164a63bcc0f8bc65fce69d` | `kong`              | timing (Lua)                           |
 
-A unit test in `codegraph-bench` checks that every registry row appears in this
+A unit test in `semgraph-bench` checks that every registry row appears in this
 table with its commit, tag, and benchmark directory.
 
 Inspect the registry and local state:
 
 ```bash
-cargo run --locked -p codegraph-bench --bin bench -- --list-corpora
+cargo run --locked -p semgraph-bench --bin bench -- --list-corpora
 ```
 
 Fetch the exact commits (networked, explicit operation):
 
 ```bash
-cargo run --locked -p codegraph-bench --bin bench -- --fetch-corpora
+cargo run --locked -p semgraph-bench --bin bench -- --fetch-corpora
 ```
 
 Both take `--corpora-root <dir>` to use another directory of checkouts, such as
@@ -69,7 +69,7 @@ one shared between worktrees.
    release workflows:
 
    ```bash
-   cargo build --locked --release -p codegraph-rs
+   cargo build --locked --release -p semgraph-rs
    ```
 
 2. Materialize the pinned upstream checkout at `reference/colby` and build
@@ -91,7 +91,7 @@ Use at least two runs because run one is discarded. A normal evidence run should
 use enough samples for stable p99 interpretation; twelve is the CLI default.
 
 ```bash
-cargo run --locked --release -p codegraph-bench --bin bench -- \
+cargo run --locked --release -p semgraph-bench --bin bench -- \
   --run \
   --runs 12 \
   --corpora all \
@@ -102,7 +102,7 @@ cargo run --locked --release -p codegraph-bench --bin bench -- \
 To isolate one corpus during harness development:
 
 ```bash
-cargo run --locked --release -p codegraph-bench --bin bench -- \
+cargo run --locked --release -p semgraph-bench --bin bench -- \
   --run --runs 12 --corpora fd-small \
   --out target/benchmark-fd.json
 ```
@@ -110,22 +110,22 @@ cargo run --locked --release -p codegraph-bench --bin bench -- \
 To re-render Markdown without rerunning measurements:
 
 ```bash
-cargo run --locked -p codegraph-bench --bin bench -- \
+cargo run --locked -p semgraph-bench --bin bench -- \
   --render-md target/benchmark-results.json docs/benchmark-results.md
 ```
 
 ## A/B comparison
 
-`--ab` times a cold `init` of two CodeGraph binaries on the same pinned corpora,
+`--ab` times a cold `init` of two Semgraph binaries on the same pinned corpora,
 and checks that each binary builds the same graph on every run. It compares two
 builds of this project, such as release builds of a base commit and of a change;
 the upstream CLI is not involved.
 
 ```bash
-cargo build --locked --release -p codegraph-rs -p codegraph-bench
+cargo build --locked --release -p semgraph-rs -p semgraph-bench
 target/release/bench --ab \
-  --baseline /path/to/baseline/codegraph \
-  --candidate target/release/codegraph \
+  --baseline /path/to/baseline/semgraph \
+  --candidate target/release/semgraph \
   --corpora fd-small,tokio-medium,typescript-large,express-medium \
   --corpora-root bench/corpora \
   --threads 32,4 \
@@ -147,16 +147,16 @@ stderr.
 For each corpus, thread count, and run, the harness:
 
 1. copies the corpus's benchmark directory into a fresh temporary project,
-   leaving out `.git`, `.codegraph`, and `.codegraph-wsl` and skipping symlinks;
+   leaving out `.git`, `.semgraph`, and `.semgraph-wsl` and skipping symlinks;
 2. runs `<binary> init <project>` with `RAYON_NUM_THREADS=<threads>`,
-   `CODEGRAPH_NO_DAEMON=1`, and `CODEGRAPH_NO_WATCH=1`, and with `CODEGRAPH_DIR`
+   `SEMGRAPH_NO_DAEMON=1`, and `SEMGRAPH_NO_WATCH=1`, and with `SEMGRAPH_DIR`
    removed from the environment;
 3. records the wall time from spawn to exit, polled every millisecond, and the
    peak RSS: on Linux the child's own `VmHWM`, read from `/proc/<pid>/status`
    at each poll, since `wait4`'s `ru_maxrss` also counts the address space the
    child was forked from (the harness's, which grows with every database it
    canonicalizes); `ru_maxrss` on other Unix hosts; not collected on Windows;
-4. checks `.codegraph/codegraph.db` with `PRAGMA quick_check`, canonicalizes it
+4. checks `.semgraph/semgraph.db` with `PRAGMA quick_check`, canonicalizes it
    through the [equivalence oracle](equivalence.md), and fingerprints it; and
 5. deletes the project.
 
@@ -191,7 +191,7 @@ timed against its row growth; `--graph-diff` shows the rows.
 
 ### Report
 
-The JSON report has `kind` `codegraph-ab` and `schema_version` 1. Its fields:
+The JSON report has `kind` `semgraph-ab` and `schema_version` 1. Its fields:
 
 - `argv`: the `bench` command line.
 - `environment`: CPU model, logical CPUs, memory, OS, kernel, `rustc --version`,
@@ -239,13 +239,13 @@ is fixed, or kept only with its A/B report attached for the owner to accept.
 ### Graph diff
 
 `--graph-diff <LEFT> <RIGHT>` compares two canonical graphs. Each side is a
-CodeGraph SQLite database or a golden directory (`nodes.json`, `edges.json`,
+Semgraph SQLite database or a golden directory (`nodes.json`, `edges.json`,
 `refs.json`, `files.json`, `schema.sql`), so a fresh index can be compared with
 a committed golden or with another index:
 
 ```bash
 target/release/bench --graph-diff reference/golden/typescript \
-  /tmp/cg-fixture-typescript/.codegraph/codegraph.db
+  /tmp/cg-fixture-typescript/.semgraph/semgraph.db
 ```
 
 A database is copied, together with its `-wal` when one exists, into a temporary

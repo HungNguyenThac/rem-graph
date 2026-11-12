@@ -1,6 +1,6 @@
 # The browser viewer <StatusTag status="preview" />
 
-This page shows how to open CodeGraph's browser viewer and what each of its views is for.
+This page shows how to open Semgraph's browser viewer and what each of its views is for.
 
 The viewer reads a project's existing index and shows it in a browser on your own computer: a symbol with its callers,
 source and callees side by side, a file's outline, the call path from one function to another, the repository as a
@@ -10,17 +10,17 @@ turn it on, and the views may still change.
 ## Open it
 
 ```sh
-CODEGRAPH_UI=1 codegraph ui                # the indexed project you are in
-CODEGRAPH_UI=1 codegraph ui ~/code/my-app  # another indexed project
-CODEGRAPH_UI=1 codegraph ui --no-open      # print the address; do not open a browser
-CODEGRAPH_UI=1 codegraph ui --read-only    # also refuse to save trails
+SEMGRAPH_UI=1 semgraph ui                # the indexed project you are in
+SEMGRAPH_UI=1 semgraph ui ~/code/my-app  # another indexed project
+SEMGRAPH_UI=1 semgraph ui --no-open      # print the address; do not open a browser
+SEMGRAPH_UI=1 semgraph ui --read-only    # also refuse to save trails
 ```
 
-Without `CODEGRAPH_UI=1` the command is refused and left out of `--help`. The viewer listens on `127.0.0.1`, on port
+Without `SEMGRAPH_UI=1` the command is refused and left out of `--help`. The viewer listens on `127.0.0.1`, on port
 4747 or the next free one after it (`--port` picks one), and stops with `Ctrl+C`.
 
-It never builds or changes the index: index the project first with `codegraph init`. The only thing it writes is a
-**trail** you choose to save, a walk through the code kept under `.codegraph/ui/trails/`.
+It never builds or changes the index: index the project first with `semgraph init`. The only thing it writes is a
+**trail** you choose to save, a walk through the code kept under `.semgraph/ui/trails/`.
 
 Press `Ctrl+K` (`⌘K` on macOS) anywhere to search for a symbol or a file, or to ask for a path such as
 `how does checkout reach tax`.
@@ -71,8 +71,8 @@ but not linked. **Whole-file source** shows the file line by line with its calls
 <ScreenFigure src="/screens/viewer-flow-light.webp" dark="/screens/viewer-flow-dark.webp" width="1440" height="900" alt="The Flow view from cmd_explore to explore_file_header: five cards, one per hop, each opened at the line that makes the next call, and a table of every hop with its confidence." />
 
 Flow answers "how does A reach B": each card is one hop, opened at the line that makes the next call, and the table
-below lists every hop with where the call is and how confidently it was resolved. This capture is CodeGraph's own
-`codegraph explore` command reaching the engine that also serves the MCP tool. When no chain of calls connects the
+below lists every hop with where the call is and how confidently it was resolved. This capture is Semgraph's own
+`semgraph explore` command reaching the engine that also serves the MCP tool. When no chain of calls connects the
 two, the view says so and names the usual reasons, such as a callback or a reflective call.
 
 ## Map

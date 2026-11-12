@@ -1,16 +1,16 @@
-# docs/site — the pages of firlab.app/codegraph
+# docs/site — the pages of firlab.app/semgraph
 
-This directory holds the words and screenshots of the CodeGraph website: Chinese at `docs/site/`, English at
+This directory holds the words and screenshots of the Semgraph website: Chinese at `docs/site/`, English at
 `docs/site/en/`, one file per page and the same path in both languages. The site itself (the VitePress
 configuration, the theme, the components and the deployment) lives in [`sunerpy/firlab`](https://github.com/sunerpy/firlab)
-under `codegraph/`. The site has no domain of its own: firlab.app's GitHub Pages deploy publishes it at
-<https://firlab.app/codegraph/>.
+under `semgraph/`. The site has no domain of its own: firlab.app's GitHub Pages deploy publishes it at
+<https://firlab.app/semgraph/>.
 
 This file is for maintainers and is not published.
 
 ## Paths
 
-Site paths below are relative to `https://firlab.app/codegraph/`.
+Site paths below are relative to `https://firlab.app/semgraph/`.
 
 | Path here                                                                                                                                                          | Published at                                                                            |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
@@ -18,7 +18,7 @@ Site paths below are relative to `https://firlab.app/codegraph/`.
 | `guide/`, `reference/faq.md`, `privacy.md`, `developers.md` and the same paths under `en/`                                                                         | the user guide                                                                          |
 | `../cli.md`, `../mcp.md`, `../ui.md`, `../languages.md`, `../godot.md`, `../troubleshooting.md`                                                                    | `/en/reference/<name>`, as they are; `/reference/<name>` is a generated Chinese pointer |
 | `../architecture.md`, `../data-model.md`, `../equivalence.md`, `../grammar-manifest.md`, `../embedded-extraction.md`, `../benchmark.md`, `../benchmark-results.md` | `/en/dev/<name>`, with a generated Chinese pointer at `/dev/<name>`                     |
-| `public/`                                                                                                                                                          | the site root (`/codegraph-logo.svg`, `/screens/*.webp`, `/community/*`)                |
+| `public/`                                                                                                                                                          | the site root (`/semgraph-logo.svg`, `/screens/*.webp`, `/community/*`)                 |
 | `tools/`, this file                                                                                                                                                | not published                                                                           |
 
 The canonical references stay English, as `docs/AGENTS.md` asks. The site publishes them unchanged and gives each a
@@ -29,18 +29,18 @@ locale and would otherwise lead to a 404.
 
 1. A pull request that touches these files or the references above runs `.github/workflows/docs-site.yml`. It checks
    out the public firlab repository, syncs this directory into it with firlab's
-   `codegraph/scripts/sync-codegraph-docs.sh`, builds the site and runs firlab's `codegraph/scripts/check-dist.sh`.
+   `semgraph/scripts/sync-semgraph-docs.sh`, builds the site and runs firlab's `semgraph/scripts/check-dist.sh`.
    The step fails on any of these:
    - a dead link, or a page that exists in one language only;
    - an unknown component, a missing screenshot or a malformed home page;
-   - a banned word, or a link that leaves `/codegraph/`.
+   - a banned word, or a link that leaves `/semgraph/`.
 
    It reads no secret, so a pull request from a fork runs it too. It is advisory and not part of `CI Success`.
 
 2. After the merge, `.github/workflows/publish-site.yml` runs the same sync script and commits the result to firlab's
    `main` as `docs(codegraph): sync from codegraph-rust@<sha>`. It needs the repository secret `FIRLAB_DOCS_TOKEN`
    (see "One-time setup").
-3. firlab's `deploy.yml` builds the main site and this one, checks this one, puts it at `dist/codegraph/` and deploys
+3. firlab's `deploy.yml` builds the main site and this one, checks this one, puts it at `dist/semgraph/` and deploys
    firlab.app to GitHub Pages.
 
 The footer of every page names the codegraph-rust commit its content came from.
@@ -49,8 +49,8 @@ The footer of every page names the codegraph-rust commit its content came from.
 
 ```bash
 git clone https://github.com/sunerpy/firlab ../firlab    # once
-../firlab/codegraph/scripts/sync-codegraph-docs.sh "$PWD"
-cd ../firlab/codegraph && pnpm install --frozen-lockfile && pnpm dev    # http://localhost:5173/codegraph/
+../firlab/semgraph/scripts/sync-semgraph-docs.sh "$PWD"
+cd ../firlab/semgraph && pnpm install --frozen-lockfile && pnpm dev    # http://localhost:5173/semgraph/
 ```
 
 Run the sync again after each edit. It stops and names the problem when a page has no counterpart in the other
@@ -106,7 +106,7 @@ block that the components render. The build checks `home:` against firlab's
 | `languages` | the language split's table: `columns` (three), `rows[]` (`depth`, `extracted`, `members`), `caption` |
 | `platforms` | `title`, `intro`, `columns`, `rows[]` (`name`, `status`, `cells`: one fewer than `columns`), `note`  |
 | `privacy`   | `title`, `intro`, `sendsLabel`, `modes[]` (`name`, `sends`, `detail`)                                |
-| `scope`     | what CodeGraph does not do: `title`, `items[]`                                                       |
+| `scope`     | what Semgraph does not do: `title`, `items[]`                                                        |
 
 `status` is `available` or `preview`.
 
@@ -117,16 +117,16 @@ ratio 1. The viewer's interface is English only, so one set serves both language
 reading this repository's own index:
 
 ```bash
-cargo build --release -p codegraph-rs
-CODEGRAPH_CHROME=/path/to/chrome docs/site/tools/capture-screens.sh target/release/codegraph
+cargo build --release -p semgraph-rs
+SEMGRAPH_CHROME=/path/to/chrome docs/site/tools/capture-screens.sh target/release/semgraph
 ```
 
 `tools/capture-screens.sh` does four things:
 
 1. it extracts this repository at a fixed commit into `codegraph-rust/` inside a new temporary directory, which it
    removes, index included, when it exits;
-2. it writes the corpus's `.codegraph/config.toml`, which excludes the viewer bundle as `AGENTS.md` recommends;
-3. it indexes the corpus and serves it with `codegraph ui` on `127.0.0.1:4791`;
+2. it writes the corpus's `.semgraph/config.toml`, which excludes the viewer bundle as `AGENTS.md` recommends;
+3. it indexes the corpus and serves it with `semgraph ui` on `127.0.0.1:4791`;
 4. it runs `tools/capture-screens.mjs`.
 
 That script drives Chrome over its DevTools protocol and installs nothing. It opens each view as a fresh page in the
@@ -136,7 +136,7 @@ light and the dark theme, and waits until the view has finished loading. It stop
 - a view that does not show what it should;
 - a symbol lookup that does not find exactly one match.
 
-`CODEGRAPH_SCREENS_COMMIT` changes the corpus commit and `CODEGRAPH_SCREENS_PORT` the port.
+`SEMGRAPH_SCREENS_COMMIT` changes the corpus commit and `SEMGRAPH_SCREENS_PORT` the port.
 
 `public/community/wechat-official-account.jpg` is the WeChat Official Account's QR code, the same image the pt-tools
 and Voltip sites show. The sync stops when a page names a `/screens/` or `/community/` file that does not exist.

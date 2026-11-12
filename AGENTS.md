@@ -1,7 +1,7 @@
-# AGENTS.md — codegraph-rs contributor contract
+# AGENTS.md — semgraph-rs contributor contract
 
-CodeGraph is a deterministic tree-sitter + SQLite/FTS5 code knowledge graph. The
-single `codegraph` binary indexes source, resolves relationships, answers graph
+Semgraph is a deterministic tree-sitter + SQLite/FTS5 code knowledge graph. The
+single `semgraph` binary indexes source, resolves relationships, answers graph
 queries through the CLI and MCP, and can keep an index current through a local
 daemon. It contains no AI, vector database, embedding model, or LLM runtime.
 
@@ -9,23 +9,23 @@ This file is the canonical instruction source for coding agents. `CLAUDE.md`
 imports it; do not create a second agent guide. Detailed, changeable behavior
 belongs in [`docs/`](docs/README.md), not here.
 
-## Navigate with CodeGraph first
+## Navigate with Semgraph first
 
 Before researching source in an indexed checkout, verify the index:
 
 ```bash
-codegraph status . --json
+semgraph status . --json
 ```
 
 Lifecycle commands take an optional positional project path. Research commands
 take one query/target plus `-p/--path`:
 
 ```bash
-codegraph status . --json
-codegraph sync .
-codegraph explore "index and resolve flow" -p .
-codegraph search "ReferenceResolver" -p .
-codegraph node "ReferenceResolver" -p .
+semgraph status . --json
+semgraph sync .
+semgraph explore "index and resolve flow" -p .
+semgraph search "ReferenceResolver" -p .
+semgraph node "ReferenceResolver" -p .
 ```
 
 Use `explore` for an area or call flow, `search` for a known name, `node` for one
@@ -34,19 +34,19 @@ a second positional argument to a research command. If the index is unavailable,
 follow `status` recovery guidance; do not initialize or rebuild unless requested
 or required by that guidance.
 
-The committed viewer bundle in `crates/codegraph-ui/viewer/` is minified
+The committed viewer bundle in `crates/semgraph-ui/viewer/` is minified
 `make ui` output. Indexed, it adds about 3,300 symbols, nine in ten of them with
 one- or two-letter names, that crowd the most-depended-on and entry-point lists,
 and every name it shares with real code lowers that name's exact-match
-confidence. Keep it out of a local index with `.codegraph/config.toml`, which is
-local and never committed; `codegraph sync .` (or a running daemon) applies it:
+confidence. Keep it out of a local index with `.semgraph/config.toml`, which is
+local and never committed; `semgraph sync .` (or a running daemon) applies it:
 
 ```toml
 [app]
-name = "codegraph-rust"
+name = "semgraph"
 
 [indexing]
-exclude = ["crates/codegraph-ui/viewer/"]
+exclude = ["crates/semgraph-ui/viewer/"]
 ```
 
 ## Hard invariants
@@ -86,19 +86,19 @@ exclude = ["crates/codegraph-ui/viewer/"]
 The workspace members are declared in root `Cargo.toml`; that manifest is the
 authority when the list changes.
 
-| Crate                            | Owns                                                                  |
-| -------------------------------- | --------------------------------------------------------------------- |
-| `codegraph-core`                 | shared types, config, IDs, file classification, logging               |
-| `codegraph-extract`              | language detection, tree-sitter/custom extraction, scan policy        |
-| `codegraph-store`                | SQLite schema/migrations, FTS5, persistence and queries               |
-| `codegraph-resolve`              | import/name resolution and framework resolvers                        |
-| `codegraph-graph`                | traversal, impact, search scoring and query parsing                   |
-| `codegraph-mcp`                  | MCP schemas, rmcp transports, project resolution, tool rendering      |
-| `codegraph-watch`                | incremental synchronization and filesystem watching                   |
-| `codegraph-daemon`               | shared process lifecycle, IPC, registries and detach behavior         |
-| `codegraph-ui`                   | browser viewer: loopback JSON API, live channel, embedded `ui/` build |
-| `codegraph-cli` (`codegraph-rs`) | CLI, installer, orchestration and shipped binary                      |
-| `codegraph-bench`                | equivalence oracle and reproducible benchmark harness; not shipped    |
+| Crate                          | Owns                                                                  |
+| ------------------------------ | --------------------------------------------------------------------- |
+| `semgraph-core`                | shared types, config, IDs, file classification, logging               |
+| `semgraph-extract`             | language detection, tree-sitter/custom extraction, scan policy        |
+| `semgraph-store`               | SQLite schema/migrations, FTS5, persistence and queries               |
+| `semgraph-resolve`             | import/name resolution and framework resolvers                        |
+| `semgraph-graph`               | traversal, impact, search scoring and query parsing                   |
+| `semgraph-mcp`                 | MCP schemas, rmcp transports, project resolution, tool rendering      |
+| `semgraph-watch`               | incremental synchronization and filesystem watching                   |
+| `semgraph-daemon`              | shared process lifecycle, IPC, registries and detach behavior         |
+| `semgraph-ui`                  | browser viewer: loopback JSON API, live channel, embedded `ui/` build |
+| `semgraph-cli` (`semgraph-rs`) | CLI, installer, orchestration and shipped binary                      |
+| `semgraph-bench`               | equivalence oracle and reproducible benchmark harness; not shipped    |
 
 Keep dependency direction acyclic and lower layers independent of presentation.
 Extraction must not depend on store/graph. Query rendering must not leak into core
@@ -109,19 +109,19 @@ semantics. See [`docs/architecture.md`](docs/architecture.md) for the current gr
 Run the narrowest relevant tests while iterating, then the complete gate before
 handoff. Do not use a narrow test to claim a workspace-wide property.
 
-| Change                         | Minimum focused proof                                                                                        | Required documentation                                                       |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
-| extraction/language rules      | extractor tests; affected golden corpus; incremental/full equivalence                                        | `languages.md`, `grammar-manifest.md`, and golden recipe when behavior moves |
-| resolution/framework rules     | resolver unit/integration tests; ambiguity negatives; affected golden                                        | `equivalence.md` or framework reference when public behavior moves           |
-| schema/migrations/store        | schema parity; migration replay; state/lease tests; golden equivalence                                       | `data-model.md`                                                              |
-| graph/search                   | graph/query tests; deterministic ordering and limit cases                                                    | CLI/MCP docs for public output changes                                       |
-| MCP/protocol                   | engine tests; structural MCP goldens; rmcp stdio/HTTP/version tests                                          | `mcp.md`                                                                     |
-| CLI/installer                  | command tests; installer round trips; script contract fixtures                                               | `cli.md`, README only for landing-page behavior                              |
-| daemon/watch/concurrency       | lifecycle, lock, recovery, watcher and platform-focused tests                                                | architecture/CLI/MCP lifecycle sections                                      |
-| release/install/checksum       | shell/PowerShell fixtures, asset-name checks, archive smoke                                                  | README install section and release workflow contract                         |
-| viewer (`codegraph-ui`, `ui/`) | crate tests over indexed fixtures; `cli_ui`; `make ui-check` (rebuilds and byte-checks the committed bundle) | `ui.md`; `cli.md` for the command                                            |
-| docs/community files           | `python3 scripts/docs-check.py`; formatter; link/anchor checks                                               | update the canonical page, not a duplicate summary                           |
-| website pages (`docs/site/`)   | `docs-check.py`; formatter; firlab's sync + build + `check-dist.sh` (`docs-site.yml`)                        | `docs/site/README.md`; both languages; link canonical references, never copy |
+| Change                        | Minimum focused proof                                                                                        | Required documentation                                                       |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| extraction/language rules     | extractor tests; affected golden corpus; incremental/full equivalence                                        | `languages.md`, `grammar-manifest.md`, and golden recipe when behavior moves |
+| resolution/framework rules    | resolver unit/integration tests; ambiguity negatives; affected golden                                        | `equivalence.md` or framework reference when public behavior moves           |
+| schema/migrations/store       | schema parity; migration replay; state/lease tests; golden equivalence                                       | `data-model.md`                                                              |
+| graph/search                  | graph/query tests; deterministic ordering and limit cases                                                    | CLI/MCP docs for public output changes                                       |
+| MCP/protocol                  | engine tests; structural MCP goldens; rmcp stdio/HTTP/version tests                                          | `mcp.md`                                                                     |
+| CLI/installer                 | command tests; installer round trips; script contract fixtures                                               | `cli.md`, README only for landing-page behavior                              |
+| daemon/watch/concurrency      | lifecycle, lock, recovery, watcher and platform-focused tests                                                | architecture/CLI/MCP lifecycle sections                                      |
+| release/install/checksum      | shell/PowerShell fixtures, asset-name checks, archive smoke                                                  | README install section and release workflow contract                         |
+| viewer (`semgraph-ui`, `ui/`) | crate tests over indexed fixtures; `cli_ui`; `make ui-check` (rebuilds and byte-checks the committed bundle) | `ui.md`; `cli.md` for the command                                            |
+| docs/community files          | `python3 scripts/docs-check.py`; formatter; link/anchor checks                                               | update the canonical page, not a duplicate summary                           |
+| website pages (`docs/site/`)  | `docs-check.py`; formatter; firlab's sync + build + `check-dist.sh` (`docs-site.yml`)                        | `docs/site/README.md`; both languages; link canonical references, never copy |
 
 If a change alters nodes, edges, reference resolution, file classification, or
 stored graph meaning, decide explicitly whether the extraction version must move.
@@ -156,7 +156,7 @@ make check
 
 `make ci` is a compatibility alias for the same complete gate. `make pre-ci` adds the
 viewer frontend gate (`make ui-check`: `npm ci`, svelte-check, vitest, a production
-build, and a byte check of the committed bundle under `crates/codegraph-ui/viewer`)
+build, and a byte check of the committed bundle under `crates/semgraph-ui/viewer`)
 and a package/unpack/execute smoke over the built release bytes.
 It validates workspace-version consistency before any Cargo subprocess, required
 tool versions, Rust and repository-text formatting, workflow/shell linting,
@@ -167,8 +167,8 @@ Useful focused commands:
 
 ```bash
 cargo test -p <crate> --locked <test-filter>
-cargo test -p codegraph-bench --test equivalence --locked
-cargo test -p codegraph-mcp --locked
+cargo test -p semgraph-bench --test equivalence --locked
+cargo test -p semgraph-mcp --locked
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 python3 scripts/docs-check.py

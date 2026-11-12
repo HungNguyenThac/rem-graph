@@ -409,266 +409,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c8d4a3bb8b1e0c1050499d1815f5ab16d04f0959b233085fb31653fbfc9d98f9"
 
 [[package]]
-name = "codegraph-bench"
-version = "0.55.2"
-dependencies = [
- "anyhow",
- "clap",
- "codegraph-core",
- "codegraph-extract",
- "criterion",
- "libc",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
-]
-
-[[package]]
-name = "codegraph-core"
-version = "0.55.2"
-dependencies = [
- "anyhow",
- "globset",
- "serde",
- "serde_json",
- "sha2",
- "thiserror",
- "time",
- "toml",
- "tracing",
- "tracing-appender",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "codegraph-daemon"
-version = "0.55.2"
-dependencies = [
- "anyhow",
- "codegraph-core",
- "codegraph-mcp",
- "codegraph-store",
- "codegraph-watch",
- "interprocess",
- "notify",
- "rustix",
- "serde",
- "serde_json",
- "sha2",
- "time",
- "tokio",
- "tracing",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "codegraph-extract"
-version = "0.55.2"
-dependencies = [
- "anyhow",
- "codegraph-core",
- "ignore",
- "rayon",
- "regex",
- "serde",
- "serde_json",
- "streaming-iterator",
- "tracing",
- "tree-sitter",
- "tree-sitter-arkts",
- "tree-sitter-c",
- "tree-sitter-c-sharp",
- "tree-sitter-cfml",
- "tree-sitter-cpp",
- "tree-sitter-css",
- "tree-sitter-dart",
- "tree-sitter-erlang",
- "tree-sitter-gdscript",
- "tree-sitter-go",
- "tree-sitter-hcl",
- "tree-sitter-html",
- "tree-sitter-java",
- "tree-sitter-javascript",
- "tree-sitter-json",
- "tree-sitter-kotlin-ng",
- "tree-sitter-lua",
- "tree-sitter-luau",
- "tree-sitter-nix",
- "tree-sitter-objc",
- "tree-sitter-pascal",
- "tree-sitter-php",
- "tree-sitter-properties",
- "tree-sitter-python",
- "tree-sitter-r",
- "tree-sitter-ruby",
- "tree-sitter-rust",
- "tree-sitter-scala",
- "tree-sitter-solidity",
- "tree-sitter-swift",
- "tree-sitter-typescript",
- "tree-sitter-xml",
- "tree-sitter-yaml",
-]
-
-[[package]]
-name = "codegraph-graph"
-version = "0.55.2"
-dependencies = [
- "anyhow",
- "codegraph-core",
- "codegraph-extract",
- "codegraph-resolve",
- "codegraph-store",
- "regex",
- "rusqlite",
- "serde",
- "serde_json",
- "tempfile",
- "unicode-normalization",
-]
-
-[[package]]
-name = "codegraph-mcp"
-version = "0.55.2"
-dependencies = [
- "anyhow",
- "axum",
- "codegraph-core",
- "codegraph-extract",
- "codegraph-graph",
- "codegraph-mcp",
- "codegraph-resolve",
- "codegraph-store",
- "codegraph-watch",
- "regex",
- "reqwest",
- "rmcp",
- "serde",
- "serde_json",
- "tokio",
- "tokio-util",
- "tower",
- "tracing",
-]
-
-[[package]]
-name = "codegraph-resolve"
-version = "0.55.2"
-dependencies = [
- "anyhow",
- "codegraph-core",
- "codegraph-extract",
- "codegraph-store",
- "rayon",
- "regex",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "codegraph-rs"
-version = "0.55.2"
-dependencies = [
- "anyhow",
- "assert_cmd",
- "assert_fs",
- "clap",
- "clap_complete",
- "codegraph-bench",
- "codegraph-core",
- "codegraph-daemon",
- "codegraph-extract",
- "codegraph-graph",
- "codegraph-mcp",
- "codegraph-resolve",
- "codegraph-store",
- "codegraph-ui",
- "codegraph-watch",
- "indicatif",
- "interprocess",
- "jsonc-parser",
- "mimalloc",
- "predicates",
- "rayon",
- "regex",
- "rstest",
- "rusqlite",
- "serde",
- "serde_json",
- "sha1_smol",
- "time",
- "toml",
- "tracing",
- "tracing-subscriber",
- "unicode-normalization",
-]
-
-[[package]]
-name = "codegraph-store"
-version = "0.55.2"
-dependencies = [
- "anyhow",
- "cap-fs-ext",
- "cap-std",
- "codegraph-core",
- "rusqlite",
- "rustix",
- "serde",
- "serde_json",
- "thiserror",
- "tracing",
-]
-
-[[package]]
-name = "codegraph-ui"
-version = "0.55.2"
-dependencies = [
- "anyhow",
- "axum",
- "codegraph-core",
- "codegraph-extract",
- "codegraph-graph",
- "codegraph-mcp",
- "codegraph-resolve",
- "codegraph-store",
- "codegraph-watch",
- "form_urlencoded",
- "futures-util",
- "http-body-util",
- "httpdate",
- "notify",
- "percent-encoding",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "tokio",
- "tokio-stream",
- "tower",
- "tracing",
-]
-
-[[package]]
-name = "codegraph-watch"
-version = "0.55.2"
-dependencies = [
- "anyhow",
- "codegraph-core",
- "codegraph-extract",
- "codegraph-resolve",
- "codegraph-store",
- "codegraph-watch",
- "notify",
- "rayon",
- "rusqlite",
- "serde",
- "serde_json",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "colorchoice"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2177,6 +1917,266 @@ dependencies = [
  "quote",
  "serde_derive_internals",
  "syn 2.0.118",
+]
+
+[[package]]
+name = "semgraph-bench"
+version = "0.55.2"
+dependencies = [
+ "anyhow",
+ "clap",
+ "criterion",
+ "libc",
+ "rusqlite",
+ "semgraph-core",
+ "semgraph-extract",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "semgraph-core"
+version = "0.55.2"
+dependencies = [
+ "anyhow",
+ "globset",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "time",
+ "toml",
+ "tracing",
+ "tracing-appender",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "semgraph-daemon"
+version = "0.55.2"
+dependencies = [
+ "anyhow",
+ "interprocess",
+ "notify",
+ "rustix",
+ "semgraph-core",
+ "semgraph-mcp",
+ "semgraph-store",
+ "semgraph-watch",
+ "serde",
+ "serde_json",
+ "sha2",
+ "time",
+ "tokio",
+ "tracing",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "semgraph-extract"
+version = "0.55.2"
+dependencies = [
+ "anyhow",
+ "ignore",
+ "rayon",
+ "regex",
+ "semgraph-core",
+ "serde",
+ "serde_json",
+ "streaming-iterator",
+ "tracing",
+ "tree-sitter",
+ "tree-sitter-arkts",
+ "tree-sitter-c",
+ "tree-sitter-c-sharp",
+ "tree-sitter-cfml",
+ "tree-sitter-cpp",
+ "tree-sitter-css",
+ "tree-sitter-dart",
+ "tree-sitter-erlang",
+ "tree-sitter-gdscript",
+ "tree-sitter-go",
+ "tree-sitter-hcl",
+ "tree-sitter-html",
+ "tree-sitter-java",
+ "tree-sitter-javascript",
+ "tree-sitter-json",
+ "tree-sitter-kotlin-ng",
+ "tree-sitter-lua",
+ "tree-sitter-luau",
+ "tree-sitter-nix",
+ "tree-sitter-objc",
+ "tree-sitter-pascal",
+ "tree-sitter-php",
+ "tree-sitter-properties",
+ "tree-sitter-python",
+ "tree-sitter-r",
+ "tree-sitter-ruby",
+ "tree-sitter-rust",
+ "tree-sitter-scala",
+ "tree-sitter-solidity",
+ "tree-sitter-swift",
+ "tree-sitter-typescript",
+ "tree-sitter-xml",
+ "tree-sitter-yaml",
+]
+
+[[package]]
+name = "semgraph-graph"
+version = "0.55.2"
+dependencies = [
+ "anyhow",
+ "regex",
+ "rusqlite",
+ "semgraph-core",
+ "semgraph-extract",
+ "semgraph-resolve",
+ "semgraph-store",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "semgraph-mcp"
+version = "0.55.2"
+dependencies = [
+ "anyhow",
+ "axum",
+ "regex",
+ "reqwest",
+ "rmcp",
+ "semgraph-core",
+ "semgraph-extract",
+ "semgraph-graph",
+ "semgraph-mcp",
+ "semgraph-resolve",
+ "semgraph-store",
+ "semgraph-watch",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "tower",
+ "tracing",
+]
+
+[[package]]
+name = "semgraph-resolve"
+version = "0.55.2"
+dependencies = [
+ "anyhow",
+ "rayon",
+ "regex",
+ "semgraph-core",
+ "semgraph-extract",
+ "semgraph-store",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "semgraph-rs"
+version = "0.55.2"
+dependencies = [
+ "anyhow",
+ "assert_cmd",
+ "assert_fs",
+ "clap",
+ "clap_complete",
+ "indicatif",
+ "interprocess",
+ "jsonc-parser",
+ "mimalloc",
+ "predicates",
+ "rayon",
+ "regex",
+ "rstest",
+ "rusqlite",
+ "semgraph-bench",
+ "semgraph-core",
+ "semgraph-daemon",
+ "semgraph-extract",
+ "semgraph-graph",
+ "semgraph-mcp",
+ "semgraph-resolve",
+ "semgraph-store",
+ "semgraph-ui",
+ "semgraph-watch",
+ "serde",
+ "serde_json",
+ "sha1_smol",
+ "time",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "semgraph-store"
+version = "0.55.2"
+dependencies = [
+ "anyhow",
+ "cap-fs-ext",
+ "cap-std",
+ "rusqlite",
+ "rustix",
+ "semgraph-core",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tracing",
+]
+
+[[package]]
+name = "semgraph-ui"
+version = "0.55.2"
+dependencies = [
+ "anyhow",
+ "axum",
+ "form_urlencoded",
+ "futures-util",
+ "http-body-util",
+ "httpdate",
+ "notify",
+ "percent-encoding",
+ "rusqlite",
+ "semgraph-core",
+ "semgraph-extract",
+ "semgraph-graph",
+ "semgraph-mcp",
+ "semgraph-resolve",
+ "semgraph-store",
+ "semgraph-watch",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tokio-stream",
+ "tower",
+ "tracing",
+]
+
+[[package]]
+name = "semgraph-watch"
+version = "0.55.2"
+dependencies = [
+ "anyhow",
+ "notify",
+ "rayon",
+ "rusqlite",
+ "semgraph-core",
+ "semgraph-extract",
+ "semgraph-resolve",
+ "semgraph-store",
+ "semgraph-watch",
+ "serde",
+ "serde_json",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

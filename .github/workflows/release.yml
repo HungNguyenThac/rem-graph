@@ -28,8 +28,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  BINARY_NAME: codegraph
-  CRATE_NAME: codegraph-rs
+  BINARY_NAME: semgraph
+  CRATE_NAME: semgraph-rs
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
   SCCACHE_GHA_ENABLED: "true"

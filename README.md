@@ -1,6 +1,6 @@
 <div align="center">
 
-# CodeGraph-Rust
+# Semgraph-Rust
 
 **Deterministic code intelligence for agents and developers.**
 
@@ -13,19 +13,19 @@ native binary. No AI or vector runtime inside the indexer.
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE-MIT)
 
 [English](README.md) · [简体中文](docs/readme/README.zh-CN.md) ·
-[Website](https://firlab.app/codegraph/en/) · [Documentation](docs/README.md) ·
+[Website](https://firlab.app/semgraph/en/) · [Documentation](docs/README.md) ·
 [Browser viewer](#browser-viewer) · [Community](#community) · [Contributing](CONTRIBUTING.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/site/public/screens/viewer-symbol-dark.webp" />
-  <img src="docs/site/public/screens/viewer-symbol-light.webp" width="880" alt="The CodeGraph browser viewer showing the method IndexPaths::resolve: its callers on the left, its source with every call marked in the middle, and the functions it calls on the right." />
+  <img src="docs/site/public/screens/viewer-symbol-light.webp" width="880" alt="The Semgraph browser viewer showing the method IndexPaths::resolve: its callers on the left, its source with every call marked in the middle, and the functions it calls on the right." />
 </picture>
 
 </div>
 
-## Why CodeGraph
+## Why Semgraph
 
-CodeGraph turns a source tree into a local knowledge graph: symbols become nodes;
+Semgraph turns a source tree into a local knowledge graph: symbols become nodes;
 calls, imports, inheritance, ownership, references, and type relationships become
 edges. The graph is persisted per project and can be queried without asking an
 LLM to rediscover structure through repeated text searches.
@@ -70,11 +70,11 @@ Pin an exact release when reproducibility matters:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/sunerpy/codegraph-rust/vX.Y.Z/scripts/install.sh \
-  | CODEGRAPH_VERSION=vX.Y.Z sh
+  | SEMGRAPH_VERSION=vX.Y.Z sh
 ```
 
 ```powershell
-$env:CODEGRAPH_VERSION = "vX.Y.Z"
+$env:SEMGRAPH_VERSION = "vX.Y.Z"
 irm https://raw.githubusercontent.com/sunerpy/codegraph-rust/vX.Y.Z/scripts/install.ps1 | iex
 ```
 
@@ -98,7 +98,7 @@ Each release also includes `SHA256SUMS`. GitHub CLI users can additionally verif
 an archive's build provenance:
 
 ```bash
-gh attestation verify codegraph-X.Y.Z-x86_64-unknown-linux-musl.tar.gz \
+gh attestation verify semgraph-X.Y.Z-x86_64-unknown-linux-musl.tar.gz \
   --repo sunerpy/codegraph-rust \
   --signer-workflow sunerpy/codegraph-rust/.github/workflows/release.yml \
   --deny-self-hosted-runners
@@ -109,10 +109,10 @@ gh attestation verify codegraph-X.Y.Z-x86_64-unknown-linux-musl.tar.gz \
 The project is not published to crates.io:
 
 ```bash
-cargo install --locked --git https://github.com/sunerpy/codegraph-rust codegraph-rs
+cargo install --locked --git https://github.com/sunerpy/codegraph-rust semgraph-rs
 ```
 
-The installed executable is `codegraph`; SQLite is bundled.
+The installed executable is `semgraph`; SQLite is bundled.
 
 ## Quickstart
 
@@ -120,23 +120,23 @@ Create an index, check its state, then ask a structural question:
 
 ```bash
 cd /path/to/project
-codegraph init .
-codegraph status . --json
-codegraph search "main" -p .
-codegraph explore "startup and configuration flow" -p .
+semgraph init .
+semgraph status . --json
+semgraph search "main" -p .
+semgraph explore "startup and configuration flow" -p .
 ```
 
 Lifecycle commands take a positional project path. Research commands take one
 query or target plus `-p/--path`. For example:
 
 ```bash
-codegraph sync .
-codegraph node "ReferenceResolver" -p .
-codegraph callers "ReferenceResolver" -p .
-codegraph impact "ReferenceResolver" -p .
+semgraph sync .
+semgraph node "ReferenceResolver" -p .
+semgraph callers "ReferenceResolver" -p .
+semgraph impact "ReferenceResolver" -p .
 ```
 
-If a command rejects an argument, run `codegraph <command> --help`; do not abandon
+If a command rejects an argument, run `semgraph <command> --help`; do not abandon
 an available index because a lifecycle and research command use different path
 syntax.
 
@@ -146,26 +146,26 @@ Common workflows:
 
 ```bash
 # Index lifecycle
-codegraph status . --json
-codegraph sync .
-codegraph index .                 # full rebuild of the selected project
+semgraph status . --json
+semgraph sync .
+semgraph index .                 # full rebuild of the selected project
 
 # Research
-codegraph search "symbol" -p .
-codegraph explore "area or flow" -p .
-codegraph node "symbol-or-id" -p .
-codegraph files -p . --format tree
+semgraph search "symbol" -p .
+semgraph explore "area or flow" -p .
+semgraph node "symbol-or-id" -p .
+semgraph files -p . --format tree
 
 # Relationships
-codegraph callers "symbol" -p .
-codegraph callees "symbol" -p .
-codegraph impact "symbol" -p .
+semgraph callers "symbol" -p .
+semgraph callees "symbol" -p .
+semgraph impact "symbol" -p .
 
 # Operations
-codegraph serve --mcp --path .
-codegraph serve --http --path .
-codegraph mcp list
-codegraph http list
+semgraph serve --mcp --path .
+semgraph serve --http --path .
+semgraph mcp list
+semgraph http list
 ```
 
 `query` remains an alias for `search`. For every command and flag, see
@@ -178,8 +178,8 @@ Register the stdio server manually:
 ```jsonc
 {
   "mcpServers": {
-    "codegraph": {
-      "command": "codegraph",
+    "semgraph": {
+      "command": "semgraph",
       "args": ["serve", "--mcp"],
     },
   },
@@ -189,14 +189,14 @@ Register the stdio server manually:
 Or let the installer update supported agent configurations:
 
 ```bash
-codegraph install --yes
-codegraph install --yes --init
-codegraph install --target=codex,claude,kiro --yes
+semgraph install --yes
+semgraph install --yes --init
+semgraph install --target=codex,claude,kiro --yes
 ```
 
 Global profile overrides are honored: Claude Code follows
 `CLAUDE_CONFIG_DIR`, Codex follows `CODEX_HOME`, and OpenCode 2 receives its
-native `mcp.servers.codegraph` entry with `codemode: false`. Claude entries set
+native `mcp.servers.semgraph` entry with `codemode: false`. Claude entries set
 `alwaysLoad: true`; Copilot CLI entries set `deferTools: "never"` so Explore is
 available from the first prompt.
 
@@ -206,46 +206,46 @@ adoption. First explicit access to an existing index waits for catch-up and
 retains that project's shared daemon/watcher; multiple child projects remain
 separate and multiple MCP sessions share one writer per project. Pin `--path`
 when a project should be the default rather than supplied per call. Explicit
-direct mode (`CODEGRAPH_NO_DAEMON=1`) opts out of lazy cross-project daemon
+direct mode (`SEMGRAPH_NO_DAEMON=1`) opts out of lazy cross-project daemon
 services, permits one direct writer, and rejects a second.
 
 The default visible MCP surface emphasizes exploration, file/symbol reads,
 search, and callers. Additional known tools can be enabled with
-`CODEGRAPH_MCP_TOOLS`. Tool schemas, project resolution, stdio/HTTP behavior,
+`SEMGRAPH_MCP_TOOLS`. Tool schemas, project resolution, stdio/HTTP behavior,
 and protocol compatibility are in [`docs/mcp.md`](docs/mcp.md).
 
 ## Agents and IDEs
 
-`codegraph install` supports common coding agents and IDE integrations. Some
+`semgraph install` supports common coding agents and IDE integrations. Some
 clients can expand a workspace variable in global configuration; others require a
 project-local absolute path for live watching. The installer prints the relevant
 caveat rather than guessing.
 
 ```bash
-codegraph install --target=auto --global --yes
-codegraph install --target=auto --local --yes
-codegraph init --target=kiro .
-codegraph init --target=zed .
+semgraph install --target=auto --global --yes
+semgraph install --target=auto --local --yes
+semgraph init --target=kiro .
+semgraph init --target=zed .
 ```
 
-The optional embedded skill teaches an agent to use CodeGraph before grep/read:
+The optional embedded skill teaches an agent to use Semgraph before grep/read:
 
 ```bash
-codegraph skill install --yes
-codegraph skill status
-codegraph skill update --dry-run --diff
+semgraph skill install --yes
+semgraph skill status
+semgraph skill update --dry-run --diff
 ```
 
 <details>
 <summary>Compact guidance for coding agents</summary>
 
-1. Run `codegraph status <project> --json` before research.
-2. Use `codegraph_explore` first for architecture, a bug, or a flow.
-3. Use `codegraph_search` to locate one name and `codegraph_node` to read one
+1. Run `semgraph status <project> --json` before research.
+2. Use `semgraph_explore` first for architecture, a bug, or a flow.
+3. Use `semgraph_search` to locate one name and `semgraph_node` to read one
    symbol or indexed file with its caller/callee trail.
-4. Use `codegraph_impact` before changing a shared symbol.
+4. Use `semgraph_impact` before changing a shared symbol.
 5. Trust the structural index; re-read only files explicitly reported stale.
-6. Use `codegraph sync <project>` for ordinary catch-up. Rebuild only when status
+6. Use `semgraph sync <project>` for ordinary catch-up. Rebuild only when status
    or a requested operation requires it.
 
 </details>
@@ -256,16 +256,16 @@ Full target and configuration matrices:
 
 ## Browser viewer
 
-`codegraph ui` opens a local, read-only reader of the index in your browser. It is a
-preview, refused unless `CODEGRAPH_UI=1` is set:
+`semgraph ui` opens a local, read-only reader of the index in your browser. It is a
+preview, refused unless `SEMGRAPH_UI=1` is set:
 
 ```bash
-CODEGRAPH_UI=1 codegraph ui              # the indexed project you are in
-CODEGRAPH_UI=1 codegraph ui --read-only  # also refuse saving trails
+SEMGRAPH_UI=1 semgraph ui              # the indexed project you are in
+SEMGRAPH_UI=1 semgraph ui --read-only  # also refuse saving trails
 ```
 
 It binds `127.0.0.1` only, never builds or changes the index, and writes nothing but
-the trails you choose to save under `.codegraph/ui/trails/`. It has a dark and a light
+the trails you choose to save under `.semgraph/ui/trails/`. It has a dark and a light
 theme and follows the system's until you pick one.
 
 <table>
@@ -280,7 +280,7 @@ theme and follows the system's until you pick one.
 </table>
 
 A tour of every view is on the website:
-[the browser viewer](https://firlab.app/codegraph/en/guide/viewer). The reference is
+[the browser viewer](https://firlab.app/semgraph/en/guide/viewer). The reference is
 [`docs/ui.md`](docs/ui.md).
 
 ## Determinism and safety
@@ -290,7 +290,7 @@ SQLite schema parity, deterministic resolution and ordering, project-contained
 filesystem access, and fail-closed ambiguity. Incremental output is tested against
 a clean full index.
 
-CodeGraph reports static evidence, not runtime certainty. Reflection, registries,
+Semgraph reports static evidence, not runtime certainty. Reflection, registries,
 event buses, framework conventions, generated code, and dynamic dispatch can
 continue beyond a known edge. Absence of a static reference is not proof that code
 is dead.
@@ -328,13 +328,13 @@ make check
 
 ## Documentation
 
-- [firlab.app/codegraph](https://firlab.app/codegraph/en/) — the website: guide, quick
-  start and a tour of the viewer ([简体中文](https://firlab.app/codegraph/))
+- [firlab.app/semgraph](https://firlab.app/semgraph/en/) — the website: guide, quick
+  start and a tour of the viewer ([简体中文](https://firlab.app/semgraph/))
 - [`docs/README.md`](docs/README.md) — documentation map
 - [`docs/architecture.md`](docs/architecture.md) — workspace and runtime design
 - [`docs/cli.md`](docs/cli.md) — complete command reference
 - [`docs/mcp.md`](docs/mcp.md) — MCP transports, tools, and clients
-- [`docs/ui.md`](docs/ui.md) — local browser viewer (preview, `CODEGRAPH_UI=1`)
+- [`docs/ui.md`](docs/ui.md) — local browser viewer (preview, `SEMGRAPH_UI=1`)
 - [`docs/languages.md`](docs/languages.md) — language coverage and boundaries
 - [`docs/equivalence.md`](docs/equivalence.md) — deterministic golden contract
 - [`docs/upstream-sync/UPSTREAM.md`](docs/upstream-sync/UPSTREAM.md) — upstream ledger

@@ -1,21 +1,21 @@
 # Godot Static Analysis
 
-CodeGraph statically parses Godot project files (`project.godot`, `.tscn`,
+Semgraph statically parses Godot project files (`project.godot`, `.tscn`,
 `.tres`, `.gd`) and builds a symbol graph from them — no engine required, no
 compilation, no runtime. This page describes what gets extracted, where the
 static boundary sits, and what the tool honestly cannot tell you.
 
 ---
 
-## What CodeGraph extracts
+## What Semgraph extracts
 
-CodeGraph activates its Godot analysis automatically when a `project.godot`
+Semgraph activates its Godot analysis automatically when a `project.godot`
 file is present at the root of the indexed project. All extraction is
 deterministic and byte-stable across runs.
 
 ### Indexing scope (ignored directories)
 
-By default, CodeGraph excludes `.godot/` and `addons/` from the index, alongside
+By default, Semgraph excludes `.godot/` and `addons/` from the index, alongside
 the standard cross-ecosystem defaults (`node_modules`, `target`, `dist`, `.venv`,
 etc.). `.godot/` is the engine's regenerated import/cache directory — never
 business source, fully reconstructed by the editor on open. `addons/` holds
@@ -24,7 +24,7 @@ vendored third-party editor plugins that would otherwise crowd out first-party
 
 Both exclusions are opt-out. To re-include a directory (for example, a team that
 keeps first-party code under `addons/`), set a custom `indexing.ignore_dirs` list
-in `.codegraph/config.toml`. That list replaces the default set entirely, so
+in `.semgraph/config.toml`. That list replaces the default set entirely, so
 re-list any other directories you still want ignored — e.g. keep `.godot` while
 dropping `addons`:
 
@@ -49,7 +49,7 @@ exact match that was tied with or below the best non-exact result — a row alre
 ranked first keeps its original score untouched. Ordering is deterministic, so
 repeating the same query returns the same order every time.
 
-This applies to every language CodeGraph indexes, not just Godot.
+This applies to every language Semgraph indexes, not just Godot.
 
 ### `project.godot` — autoload singletons, input actions, plugins
 
@@ -63,7 +63,7 @@ This applies to every language CodeGraph indexes, not just Godot.
 
 When a singleton's backing script is confirmed in the index, the singleton node
 carries a `signature` of `"autoload -> <path>"` — a machine-readable binding
-that `codegraph_callers` and `codegraph_impact` surface without re-parsing.
+that `semgraph_callers` and `semgraph_impact` surface without re-parsing.
 
 ### `.tscn` — scene files
 
@@ -137,7 +137,7 @@ A `get_node(some_var)` never produces a fabricated edge.
 
 ## Static vs. runtime — the boundary
 
-CodeGraph performs **static structure and impact analysis**. It reads source
+Semgraph performs **static structure and impact analysis**. It reads source
 files on disk and builds a graph from what is textually present. It does not:
 
 - run the Godot engine or editor
@@ -154,15 +154,15 @@ The division of labor is:
 
 | Question                                                           | Tool                     |
 | ------------------------------------------------------------------ | ------------------------ |
-| What script is attached to this scene node?                        | CodeGraph                |
-| What signals does this scene connect?                              | CodeGraph                |
-| What autoloads does this project declare?                          | CodeGraph                |
-| Which functions could be affected by changing `BuffManager.apply`? | CodeGraph                |
+| What script is attached to this scene node?                        | Semgraph                 |
+| What signals does this scene connect?                              | Semgraph                 |
+| What autoloads does this project declare?                          | Semgraph                 |
+| Which functions could be affected by changing `BuffManager.apply`? | Semgraph                 |
 | Does the scene actually load without errors at runtime?            | Runtime tool (godot-mcp) |
 | Does the script compile in the engine?                             | Runtime tool             |
 | Does the animation play correctly?                                 | Runtime tool             |
 
-CodeGraph tells you **what to read and what a change might affect**. A runtime
+Semgraph tells you **what to read and what a change might affect**. A runtime
 tool tells you **whether it actually works**. The two complement each other.
 
 ---
@@ -172,7 +172,7 @@ tool tells you **whether it actually works**. The two complement each other.
 ### "No static caller ≠ dead code"
 
 A function reached only via a Godot dynamic link is annotated rather than
-silently shown as unreachable. CodeGraph checks three signals:
+silently shown as unreachable. Semgraph checks three signals:
 
 1. **Scene/resource link** — an unresolved reference whose name matches the
    function's name, originating from a `.tscn`, `.tres`, or `project.godot`
@@ -212,19 +212,19 @@ which call pattern produced the reference so you can inspect the call site.
 
 ---
 
-## Resource audit (`codegraph audit`)
+## Resource audit (`semgraph audit`)
 
-`codegraph audit` is a read-only report over an already-indexed Godot project:
+`semgraph audit` is a read-only report over an already-indexed Godot project:
 orphan resources, dangling references, and reverse-dependency impact. It adds no
 extraction and writes no nodes/edges — it is computed from the existing graph
 plus on-disk existence checks, so it never perturbs `check` or golden output.
 
 ```bash
-codegraph audit --orphans -p .                 # .tres/.tscn resources nothing references
-codegraph audit --dangling -p .                # path references whose target is missing on disk
-codegraph audit --impact res://buff.tres -p .  # what references a changed path
-codegraph audit --orphans --dangling --json -p .
-codegraph audit --orphans --exclude addons/ -p .   # recommended: denoise vendored plugins
+semgraph audit --orphans -p .                 # .tres/.tscn resources nothing references
+semgraph audit --dangling -p .                # path references whose target is missing on disk
+semgraph audit --impact res://buff.tres -p .  # what references a changed path
+semgraph audit --orphans --dangling --json -p .
+semgraph audit --orphans --exclude addons/ -p .   # recommended: denoise vendored plugins
 ```
 
 `-p` selects the **project root**, not a result filter. To scope or denoise the
@@ -271,7 +271,7 @@ on incoming graph edges.
 [res:// .tscn], reasons: [{file, line, edgeKind, edgeSubkind?}] }`. A pure CLI
   reshape of the impact data — useful for "what must I reload/reopen after
   editing this resource?".
-- **Affected** (`codegraph affected <path>`) — the file-level counterpart of
+- **Affected** (`semgraph affected <path>`) — the file-level counterpart of
   impact for changed files. It always emits JSON on stdout (no `--json` flag)
   with `changedFiles`, `affectedTests` (traversed dependents that look like test
   files), `affectedFiles`, and `totalDependentsTraversed`. `affectedFiles` is the
@@ -279,7 +279,7 @@ on incoming graph edges.
   (`affectedFiles ⊇ affectedTests`), so for a Godot project with no test files it
   still LISTS the dependent scenes/resources instead of only counting them —
   bringing `affected` into agreement with `impact` / `audit --impact`.
-- **Edge counts** (`codegraph impact <symbol> --json`) — `edgeCount` now covers
+- **Edge counts** (`semgraph impact <symbol> --json`) — `edgeCount` now covers
   **all** impact edges, the Godot static resource edges included, with a sibling
   `resourceEdgeCount` reporting just the resource share (code edges are
   `edgeCount - resourceEdgeCount`). Before this, a `.gd` referenced only from
@@ -298,8 +298,8 @@ flag reference.
 
 For projects that define custom `.tres` resource types with domain-specific
 fields that carry semantic edges (e.g. a `skill_effect` field that references
-another resource), CodeGraph supports an opt-in DSL mapping via
-`.codegraph/codegraph.json`. List the `[resource]` property names that should
+another resource), Semgraph supports an opt-in DSL mapping via
+`.semgraph/semgraph.json`. List the `[resource]` property names that should
 emit a reference edge from their value under `godot.dsl.resourceFields`:
 
 ```jsonc
@@ -314,7 +314,7 @@ emit a reference edge from their value under `godot.dsl.resourceFields`:
 
 Each listed field name is matched against `key = value` lines inside a `.tres`
 `[resource]` block. When a listed field's value is a plain double-quoted string
-literal, CodeGraph emits a `References` edge from the resource marker node to
+literal, Semgraph emits a `References` edge from the resource marker node to
 that literal value; when the value is an `ExtResource(…)` handle, the standard
 `.tres` extraction already resolves it to the referenced path (no DSL config
 needed). Computed, array, or `SubResource(…)` values are left unresolved.
@@ -364,11 +364,11 @@ The captured IDs surface as **`godot:id:*` sentinel references** in
 `unresolved_refs` — they are deliberately **never resolved to a node** (there is
 no canonical "buff 7005" node), exactly like the `godot:dynamic:*` sentinels. A
 colon-delimited literal can never name-match a symbol, so it stays unresolved and
-is greppable via `codegraph search godot:id:buff:7005`.
+is greppable via `semgraph search godot:id:buff:7005`.
 
 Like `resourceFields`, `idFields` is **off by default** and has no effect unless
 explicitly configured. Every field name, kind, separator, and segment index is
-**project-supplied — CodeGraph hardcodes no domain field name, ID scheme, or
+**project-supplied — Semgraph hardcodes no domain field name, ID scheme, or
 separator**. A project with no `idFields` block produces output byte-identical to
 having no DSL config at all.
 
@@ -379,10 +379,10 @@ having no DSL config at all.
 - **UID-input edits need `index --force`, not incremental `sync`.** Autoload and
   `run/main_scene` values may be `uid://…` handles resolved through the project's
   `*.gd.uid` sidecars and `.tscn` `uid=` headers. Those UID inputs are read at
-  index time; `.gd.uid` sidecars are unindexed, so an incremental `codegraph
+  index time; `.gd.uid` sidecars are unindexed, so an incremental `semgraph
 sync` that touches only a `.gd.uid`, a `.tscn` uid header, or a file rename does
   NOT re-extract `project.godot` and the UID→target edge can go stale. Re-run
-  `codegraph index --force` after editing autoload or main-scene UIDs. Tracked as
+  `semgraph index --force` after editing autoload or main-scene UIDs. Tracked as
   follow-up `godot-uid-incremental-invalidation` (covers both the autoload UID and
   the pre-existing main_scene UID).
 - **Scene-backed autoloads are registration-only.** A `uid://…` autoload that
@@ -394,7 +394,7 @@ sync` that touches only a `.gd.uid`, a `.tscn` uid header, or a file rename does
   `call(method_name_var)`, and similar patterns where the argument is not a
   string literal cannot be resolved statically. They appear as
   `godot:dynamic:<kind>` sentinels, never as concrete edges.
-- **No runtime verification.** CodeGraph does not run the engine and cannot
+- **No runtime verification.** Semgraph does not run the engine and cannot
   confirm that a scene loads, a script compiles, or a signal fires at runtime.
 - **Signal connections resolved by name.** `.tscn` `[connection]` handler
   methods are matched by name against indexed `.gd` symbols. If the handler is
@@ -412,19 +412,19 @@ sync` that touches only a `.gd.uid`, a `.tscn` uid header, or a file rename does
 - **`.godot/` and `addons/` are skipped by default.** Both directories are
   excluded from indexing so engine cache and vendored plugins don't bury
   first-party code in search results. Re-include a directory via a custom
-  `indexing.ignore_dirs` list in `.codegraph/config.toml`. See
+  `indexing.ignore_dirs` list in `.semgraph/config.toml`. See
   [Indexing scope](#indexing-scope-ignored-directories).
 
 ---
 
 ## See also
 
-- [`docs/godot-gdext-decision.md`](godot-gdext-decision.md) — why CodeGraph does
+- [`docs/godot-gdext-decision.md`](godot-gdext-decision.md) — why Semgraph does
   NOT use `gdext` (the godot-rust GDExtension bindings), and the engine-free
   alternatives for the limitations above.
 - [`docs/languages.md`](languages.md) — GDScript (Tier 1), GodotScene,
   GodotResource, GodotProject file types.
-- [`docs/mcp.md`](mcp.md) — `codegraph_callers` and `codegraph_impact` tools
+- [`docs/mcp.md`](mcp.md) — `semgraph_callers` and `semgraph_impact` tools
   that surface the Godot honesty signals.
 - [`docs/architecture.md`](architecture.md) — `FrameworkResolver` extension
   point and the resolution pipeline.

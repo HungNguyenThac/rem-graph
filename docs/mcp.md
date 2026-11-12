@@ -1,9 +1,9 @@
 # MCP Server Reference
 
-`codegraph serve --mcp` runs a newline-delimited JSON-RPC MCP server over
+`semgraph serve --mcp` runs a newline-delimited JSON-RPC MCP server over
 stdin/stdout. It does **not** use LSP `Content-Length` framing.
 
-Protocol handshake: `initialize` returns `serverInfo.name: "codegraph"`.
+Protocol handshake: `initialize` returns `serverInfo.name: "semgraph"`.
 `serverInfo.version` reports the running binary's crate version (from
 `CARGO_PKG_VERSION`), so it tracks releases automatically rather than being
 hardcoded.
@@ -66,14 +66,14 @@ defaults we do not override, and they add no advertised capability. Logging
 
 ## Quick-Register
 
-Add to your agent's MCP config file, or run `codegraph install --yes` to write
+Add to your agent's MCP config file, or run `semgraph install --yes` to write
 it automatically:
 
 ```jsonc
 {
   "mcpServers": {
-    "codegraph": {
-      "command": "codegraph",
+    "semgraph": {
+      "command": "semgraph",
       "args": ["serve", "--mcp"],
     },
   },
@@ -106,11 +106,11 @@ Codex accepts the same TOML entry at two locations:
 - global: `~/.codex/config.toml`, with managed instructions in
   `~/.codex/AGENTS.md`;
 - local: `<project>/.codex/config.toml`, with managed instructions in the
-  project-root `AGENTS.md` and the Skill in `.agents/skills/codegraph`.
+  project-root `AGENTS.md` and the Skill in `.agents/skills/semgraph`.
 
-Run `codegraph install --target=codex --local --yes` from the project root for
+Run `semgraph install --target=codex --local --yes` from the project root for
 the local form. `--print-config=codex --local` prints the project snippet
-without writing. Local uninstall removes only local CodeGraph markers/files and
+without writing. Local uninstall removes only local Semgraph markers/files and
 does not touch the global entry. Codex disables project-layer configuration for
 untrusted repositories, so mark the project trusted in Codex before expecting
 the local MCP server to appear.
@@ -124,26 +124,26 @@ Zuno uses an `mcp.<name>` wrapper and a string-array command:
 ```jsonc
 {
   "mcp": {
-    "codegraph": {
+    "semgraph": {
       "type": "local",
-      "command": ["codegraph", "serve", "--mcp"],
+      "command": ["semgraph", "serve", "--mcp"],
       "enabled": true,
     },
   },
 }
 ```
 
-Run `codegraph install --target=zuno --global` for
+Run `semgraph install --target=zuno --global` for
 `$XDG_CONFIG_HOME/zuno/zuno.json[c]` (normally
 `~/.config/zuno/zuno.json[c]`), or `--local` for
 `.zuno/zuno.json[c]`. Existing JSONC comments and sibling MCP entries are
-preserved. A pre-existing `mcp.codegraph-mcp-server` entry is migrated to the
-canonical `mcp.codegraph` key.
+preserved. A pre-existing `mcp.semgraph-mcp-server` entry is migrated to the
+canonical `mcp.semgraph` key.
 
-The installer also manages only the fenced CodeGraph block in Zuno's
+The installer also manages only the fenced Semgraph block in Zuno's
 `AGENTS.md`: global `$XDG_CONFIG_HOME/zuno/AGENTS.md`, or the project-root
-`AGENTS.md` for a local install. `codegraph skill update --target=zuno` refreshes
-that block together with the shared `.agents/skills/codegraph/SKILL.md`.
+`AGENTS.md` for a local install. `semgraph skill update --target=zuno` refreshes
+that block together with the shared `.agents/skills/semgraph/SKILL.md`.
 
 ---
 
@@ -155,8 +155,8 @@ it uses a `context_servers` key, and the entry has **no `type` field**:
 ```jsonc
 {
   "context_servers": {
-    "codegraph": {
-      "command": "codegraph",
+    "semgraph": {
+      "command": "semgraph",
       "args": ["serve", "--mcp"],
       "env": {},
     },
@@ -171,14 +171,14 @@ expansion in Zed's `context_servers` args. A global entry therefore runs
 read-only off whatever index the working directory resolves to.
 
 To pin a project's server to an absolute path and get live per-project indexing,
-run `codegraph init --target=zed` inside the project. This writes a
+run `semgraph init --target=zed` inside the project. This writes a
 **project-level** `.zed/settings.json` with the absolute `--path` baked in:
 
 ```jsonc
 {
   "context_servers": {
-    "codegraph": {
-      "command": "codegraph",
+    "semgraph": {
+      "command": "semgraph",
       "args": ["serve", "--mcp", "--path", "/absolute/path/to/project"],
       "env": {},
     },
@@ -190,18 +190,18 @@ This is the **only** way to give Zed a per-project path. Without it the server
 falls back to home safe mode if Zed's CWD cannot find an indexed project via
 find-up.
 
-Run `codegraph install --target=zed` to write the bare global entry, or
-`codegraph init --target=zed` inside a project to write the project-level entry.
+Run `semgraph install --target=zed` to write the bare global entry, or
+`semgraph init --target=zed` inside a project to write the project-level entry.
 
 ### Zed over SSH (remote development)
 
 **Symptom.** You open a remote SSH project in Zed (Zed UI on your local machine,
-code and `.semgraph/` index on a remote Linux host). All codegraph MCP tools
+code and `.semgraph/` index on a remote Linux host). All semgraph MCP tools
 return empty — "No relevant code found" — even after the index built successfully.
 
 **Root cause.** Zed currently executes `context_servers` entries on the **local
 machine**, not on the remote host. This is true even when a remote SSH project is
-open: the `command: "codegraph"` runs locally, cannot reach the remote
+open: the `command: "semgraph"` runs locally, cannot reach the remote
 `.semgraph/` index, and returns nothing. Native remote MCP execution — running
 the server on the remote host — is not yet implemented in Zed (tracked in Zed's
 GitHub issues; status as of mid-2026).
@@ -214,14 +214,14 @@ to the remote server, so the process reading the index runs where the index live
 On the **remote** host:
 
 ```bash
-codegraph serve --http --detach --path /abs/path/to/project
+semgraph serve --http --detach --path /abs/path/to/project
 ```
 
 `--http` binds `127.0.0.1:8111` by default (override with
 `--http-addr <host>:<port>`); `--detach` runs it in the background and prints its
-pid and log path. `codegraph http list` shows running servers and
-`codegraph http stop 127.0.0.1:8111` terminates one. With `--path`, the project
-must already be indexed — run `codegraph init /abs/path/to/project` first.
+pid and log path. `semgraph http list` shows running servers and
+`semgraph http stop 127.0.0.1:8111` terminates one. With `--path`, the project
+must already be indexed — run `semgraph init /abs/path/to/project` first.
 
 Forward the port from your **local** machine:
 
@@ -234,7 +234,7 @@ Then in `.zed/settings.json` on the **local** machine:
 ```jsonc
 {
   "context_servers": {
-    "codegraph": {
+    "semgraph": {
       "url": "http://localhost:8111/mcp",
     },
   },
@@ -248,26 +248,26 @@ view. That matters because MCP hosts commonly permit plain `http` only for
 localhost and require `https` for anything remote (Kiro enforces exactly this).
 Forwarding keeps you on the localhost side of that rule without terminating TLS.
 
-`codegraph install --target=zed` writes this HTTP entry into your `settings.json`
+`semgraph install --target=zed` writes this HTTP entry into your `settings.json`
 as a `//`-commented alternative next to the active stdio entry, marked RECOMMENDED
 for remote — uncomment it rather than typing it out.
 
 **Fallback — SSH stdio bridge.** If you cannot forward a port, make Zed's local
-`command` be `ssh` into the remote host and run codegraph there. SSH proxies
+`command` be `ssh` into the remote host and run semgraph there. SSH proxies
 stdin/stdout transparently, so the MCP JSON-RPC stream flows through the tunnel
-without any change to the codegraph binary itself.
+without any change to the semgraph binary itself.
 
 In your project's `.zed/settings.json` on the **local** machine:
 
 ```jsonc
 {
   "context_servers": {
-    "codegraph": {
+    "semgraph": {
       "command": "ssh",
       "args": [
         "-T",
         "<your-ssh-host-alias>",
-        "cd /abs/path/to/project && /abs/path/to/codegraph serve --mcp --path /abs/path/to/project",
+        "cd /abs/path/to/project && /abs/path/to/semgraph serve --mcp --path /abs/path/to/project",
       ],
       "env": {},
     },
@@ -278,16 +278,16 @@ In your project's `.zed/settings.json` on the **local** machine:
 **Why each part matters:**
 
 - `command: "ssh"` — runs on the local machine (satisfying Zed's
-  "MCP runs locally" constraint) while the actual codegraph process runs on the
+  "MCP runs locally" constraint) while the actual semgraph process runs on the
   remote host and reads the remote index.
 - `-T` — disables PTY allocation. Without it, SSH allocates a pseudo-terminal
   whose control sequences corrupt the MCP JSON-RPC byte stream.
 - `<your-ssh-host-alias>` — use the host alias from your local `~/.ssh/config`
   (e.g. `code-server`). An alias lets you keep key/port/ProxyJump options out of
   this config and reuse an existing entry.
-- Absolute path to codegraph — a non-login SSH shell may not source
+- Absolute path to semgraph — a non-login SSH shell may not source
   `~/.cargo/env`, so `~/.cargo/bin` is often absent from `PATH`. Use the full
-  path to the binary (e.g. `/config/.cargo/bin/codegraph` or wherever you
+  path to the binary (e.g. `/config/.cargo/bin/semgraph` or wherever you
   installed it on the remote host).
 - `--path /abs/path/to/project` — pins the server to the right project
   explicitly, so resolution never depends on the remote cwd or the MCP roots
@@ -295,7 +295,7 @@ In your project's `.zed/settings.json` on the **local** machine:
 
 **Bridge caveats.** Each Zed window opens a fresh SSH session (the shared daemon is
 not reused across them), so startup is slightly slower than a local connection. The
-remote codegraph daemon does still run for the duration of that session and serves
+remote semgraph daemon does still run for the duration of that session and serves
 queries normally. The HTTP transport avoids this — one detached server handles every
 window — which is why it is the recommended path. Both are stopgaps until Zed ships
 native remote MCP support.
@@ -311,15 +311,15 @@ set the `SEMGRAPH_MCP_TOOLS` environment variable to a comma-separated list of
 short names, e.g.:
 
 ```bash
-SEMGRAPH_MCP_TOOLS=explore,node,search,callers,impact,check codegraph serve --mcp
+SEMGRAPH_MCP_TOOLS=explore,node,search,callers,impact,check semgraph serve --mcp
 ```
 
 ---
 
 ## All 10 Tools
 
-| Tool                | Purpose                                                                                                                                 |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Tool               | Purpose                                                                                                                                 |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
 | `semgraph_explore` | PRIMARY tool: blast radius + relationship map + dynamic-dispatch boundaries + source blocks (output is size-adaptive to project scale). |
 | `semgraph_search`  | FTS5 + multi-signal scored symbol search.                                                                                               |
 | `semgraph_node`    | Node detail (symbol view) or file view (line-numbered source). A smarter `Read`.                                                        |
@@ -334,7 +334,7 @@ SEMGRAPH_MCP_TOOLS=explore,node,search,callers,impact,check codegraph serve --mc
 Every tool is query-only, so each carries MCP tool **annotations** in
 `tools/list` — `readOnlyHint: true`, `destructiveHint: false`,
 `idempotentHint: true`, `openWorldHint: false`. Hosts that respect these hints
-can call codegraph tools freely without write-confirmation prompts. The hint
+can call semgraph tools freely without write-confirmation prompts. The hint
 describes the caller's environment: a tool never writes a source file or any
 path outside the project's index directory. The first call with an explicit
 `projectPath` may start that project's shared daemon and bring its
@@ -396,7 +396,7 @@ dampened exact seeds. This recovers names such as `feedAtBottom` from "feed
 bottom" while keeping ordinary `semgraph_search` on its fast SQL/FTS path.
 
 The blast-radius block that `explore` prints reports **measured** test coverage.
-When no test file calls a root directly, codegraph walks UP the caller graph
+When no test file calls a root directly, semgraph walks UP the caller graph
 before saying anything — up to 3 hops (direct callers are hop 1), bounded by 64
 caller lookups per root. The three outcomes, verbatim:
 
@@ -413,7 +413,7 @@ searched instead of implying the symbol is untested, which for anything reached
 through a helper it usually was not.
 
 **`semgraph_node`** accepts a symbol name, qualified name, exact node ID (for
-example, `node.id` from CLI `codegraph search --json`), or a file path. `file`
+example, `node.id` from CLI `semgraph search --json`), or a file path. `file`
 and `line` can pin an overloaded symbol to one definition. When given a file
 path without a symbol it returns the file's source with line numbers, which is a
 more accurate alternative to a plain `Read` tool call.
@@ -450,7 +450,7 @@ scope differs from the persisted file inventory. It sees committed-but-unindexed
 work as well as working-tree and non-Git changes, applies the same project scope
 and content-hash gates as whole-tree sync, and lists each added/modified/removed
 path. The check is read-only and holds the engine's existing shared index lease.
-In a git work tree it takes the same git fast path as `codegraph status`, and it
+In a git work tree it takes the same git fast path as `semgraph status`, and it
 falls back to the full inventory under the same conditions.
 
 **`semgraph_export`** dumps the complete graph as NetworkX node-link JSON.
@@ -488,14 +488,14 @@ in every request's `_meta`; the proxy forwards its `tools/list`, like every
 other request, and the daemon's handler answers it with
 `resultType: "complete"`.
 
-The daemon runs a file watcher (`codegraph-watch`) that live-reindexes changed
+The daemon runs a file watcher (`semgraph-watch`) that live-reindexes changed
 files. Events are debounced (default ~2 s; tunable via
 `SEMGRAPH_WATCH_DEBOUNCE_MS`) so a burst of saves triggers one incremental
 rebuild rather than many. A burst of more than 500 paths, or any sign that the
 OS dropped events, runs one full project reconcile instead (see
 [`cli.md`](cli.md#live-file-watch)). The watcher is auto-disabled on WSL2 `/mnt/` drives
 where recursive watch is too slow; set `SEMGRAPH_FORCE_WATCH=1` to override.
-The selected index root's `config.toml` and `codegraph.json`, the project root
+The selected index root's `config.toml` and `semgraph.json`, the project root
 `.gitignore`, and `.git/info/exclude` are live control files: their events bypass ordinary
 include/exclude filtering, reload the running scope, reconcile OS watch targets,
 and trigger one full scan that supersedes queued path deltas. Invalid TOML keeps
@@ -526,7 +526,7 @@ with actionable guidance. Read-only/no-default sessions take no writer lock.
 When the resolved root is exactly `$HOME` or the filesystem root (`/`), the
 server first disables the daemon, the file watcher, AND catch-up sync — not just
 the watcher. This happens when an IDE or agent (e.g. Kiro) launches
-`codegraph serve --mcp` with no `--path` and its CWD is the home directory;
+`semgraph serve --mcp` with no `--path` and its CWD is the home directory;
 without the guard, the server would spawn a daemon that indexes the entire home
 tree and peg a CPU at 99%. In this initial safe mode the server still answers the
 handshake, but it will not start background services against `$HOME`. If the
@@ -551,7 +551,7 @@ project folder as the working directory.
 
 For a normal unindexed workspace container, stdio startup has one additional
 safe path before entering no-default mode: if the launch directory has a
-workspace manifest or `.git`, CodeGraph scans downward to depth 4, inspects at
+workspace manifest or `.git`, Semgraph scans downward to depth 4, inspects at
 most 64 indexed candidates and 10,000 directory entries in all (with a 500 ms
 backstop for slow filesystems), skips dot/heavy/build/vendor/venv/cache/temp
 directories, and stops below an indexed child. Exactly one candidate is adopted
@@ -564,7 +564,7 @@ first `tools/list` or tool call rather than before answering `initialize`, so a
 large launch directory delays the handshake by at most the backstop.
 
 Multiple indexed children do not need duplicate MCP registrations. On the first
-tool call that supplies an explicit `projectPath`, CodeGraph starts or attaches
+tool call that supplies an explicit `projectPath`, Semgraph starts or attaches
 that **existing** project's shared daemon, retains one connection for the MCP
 session, and waits for a whole-project catch-up before executing the tool. Later
 saves are handled by that daemon's single watcher. A second MCP session reuses
@@ -647,7 +647,7 @@ default project.
 
 The daemon exits automatically after all clients disconnect and an idle timeout
 elapses. Logs are appended to `.semgraph/daemon.log`. A stale lock (e.g. after
-a crash) can be cleared with `codegraph unlock`.
+a crash) can be cleared with `semgraph unlock`.
 
 On Unix, the detached daemon calls `setsid` to become a session leader, so when
 the short-lived proxy that spawned it exits the daemon is reparented to `init`
@@ -667,12 +667,12 @@ full set of env-var knobs — timeouts, sweep intervals, watch settings — see
 
 ## Claude prompt-hook (confidence-tiered gate)
 
-`codegraph install --prompt-hook` writes a Claude Code `UserPromptSubmit` hook
-that pipes each user prompt into `codegraph prompt-hook` on stdin. Claude sends a
+`semgraph install --prompt-hook` writes a Claude Code `UserPromptSubmit` hook
+that pipes each user prompt into `semgraph prompt-hook` on stdin. Claude sends a
 JSON payload — `{prompt, cwd}` (the `"prompt"`/`"cwd"` object) — so the hook reads
 `.prompt` as the query and resolves the project from `.cwd` (falling back to
 `--path`, then the process cwd). A raw-string argument or raw-string stdin still
-works for direct invocation (`codegraph prompt-hook "how does X work"`).
+works for direct invocation (`semgraph prompt-hook "how does X work"`).
 
 The hook is a **three-tier confidence gate** — it decides not just _whether_ to
 inject context but _how much_:
@@ -719,7 +719,7 @@ A referenced file is compared against its stored record before its text is used.
 Freshness is fail-closed: **proven fresh** is an earned state, not the default:
 
 1. **The file record loads and size + millisecond mtime match** → proven fresh,
-   no hashing. This is the same fast path `codegraph sync` uses.
+   no hashing. This is the same fast path `semgraph sync` uses.
 2. **Stat mismatch** → the file's sha256 content hash is computed and compared.
    A matching indexed hash also proves freshness; a hash mismatch is possibly
    drifted.
@@ -735,7 +735,7 @@ stats the same file twice.
 
 ### A drifted file ships whole or not at all
 
-Stored line numbers are unsafe once the bytes moved, so codegraph will not slice a
+Stored line numbers are unsafe once the bytes moved, so semgraph will not slice a
 drifted file at them. Instead:
 
 - **`semgraph_node`** on a symbol in a drifted file emits the file's full
@@ -756,7 +756,7 @@ a file over that limit was never extracted, so its text is not served either way
 A response is prefixed with:
 
 ```
-⚠️ Some files referenced below were edited since the last index sync — their codegraph entries may be stale:
+⚠️ Some files referenced below were edited since the last index sync — their semgraph entries may be stale:
   - path/to/file.rs
 For accurate content of those specific files, Read them directly. The rest of this response is fresh.
 ```
@@ -767,7 +767,7 @@ is still not treated as fresh, but it does **not** fabricate a banner entry for
 bytes the response never exposed. A response with no cited possibly-drifted bytes
 gets **no** banner, which is what makes "trust everything not listed" a real
 guarantee rather than an assumption — the agent instructions had described this
-banner before anything produced it. Run `codegraph sync`, or wait for the watcher,
+banner before anything produced it. Run `semgraph sync`, or wait for the watcher,
 if you see it on a hot codebase; ordinary drift does not require a full rebuild.
 
 ### Auto-sync health
@@ -784,10 +784,10 @@ per-file banner above:
   than 500 paths, or, on Windows, drift its sentinel found), in which case it
   runs right away. Watching
   continues and changes are still collected; until the reconcile commits each
-  response starts with `⚠️ CodeGraph auto-sync is RECOVERING …`.
+  response starts with `⚠️ Semgraph auto-sync is RECOVERING …`.
 - **DISABLED** — watching stopped (watch resources exhausted, or syncs failing
-  persistently). Responses start with `⚠️ CodeGraph auto-sync is DISABLED …` and
-  the reason; run `codegraph sync` and restart the server.
+  persistently). Responses start with `⚠️ Semgraph auto-sync is DISABLED …` and
+  the reason; run `semgraph sync` and restart the server.
 
 In either state `semgraph_search`, `semgraph_callers`, `semgraph_callees`
 and `semgraph_impact` check every indexed file they would name against disk,

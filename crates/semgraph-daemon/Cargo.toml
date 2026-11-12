@@ -1,0 +1,57 @@
+[package]
+name = "semgraph-daemon"
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+rust-version.workspace = true
+description = "Per-project single-instance daemon (pid + socket, ppid watchdog) for Semgraph-rs."
+readme = "../../README.md"
+
+[features]
+# Test-only seams: let a test build's daemon claim another version in its hello
+# and leave control frames unanswered, so the replacement of an older daemon can
+# be driven end to end. Never enabled in a release build.
+test-hooks = []
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+anyhow = { workspace = true }
+notify = { workspace = true }
+sha2 = { workspace = true }
+tracing = { workspace = true }
+time = { workspace = true }
+# Cross-platform IPC (local socket on unix, named pipe on windows)
+interprocess = { workspace = true }
+semgraph-core = { path = "../semgraph-core" }
+semgraph-store = { path = "../semgraph-store" }
+semgraph-mcp = { path = "../semgraph-mcp" }
+semgraph-watch = { path = "../semgraph-watch" }
+tokio = { version = "1", features = [
+    "rt-multi-thread",
+    "io-util",
+    "net",
+    "time",
+    "macros",
+    "sync",
+] }
+
+# Unix process introspection (getppid, signal-0 liveness) + socket half-close
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["net"] }
+
+# Windows process introspection (OpenProcess + GetExitCodeProcess liveness)
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+semgraph-core = { path = "../semgraph-core" }

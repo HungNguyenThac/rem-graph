@@ -1,7 +1,7 @@
-# Cross-platform byte-stability for codegraph-rs.
+# Cross-platform byte-stability for semgraph-rs.
 #
 # The project's HARD INVARIANT is deterministic, byte-stable node-id / golden
-# output. node-id content hashes (codegraph-core::node_id::hash_content) SHA-256
+# output. node-id content hashes (semgraph-core::node_id::hash_content) SHA-256
 # the RAW bytes of source/fixture files, several of which are embedded at compile
 # time via include_str!. On Windows, git's default core.autocrlf=true would check
 # those text files out with CRLF, changing the bytes -> changing the SHA-256 ->
@@ -14,11 +14,11 @@
 * text=auto eol=lf
 
 # --- Hashed fixtures (include_str! inputs) and golden artifacts: force LF ---
-crates/codegraph-bench/fixtures/** text eol=lf
+crates/semgraph-bench/fixtures/** text eol=lf
 reference/golden/**               text eol=lf
 
 # include_str! corpus used by the MCP schema tests / runtime payload.
-crates/codegraph-mcp/src/tools_list.json text eol=lf
+crates/semgraph-mcp/src/tools_list.json text eol=lf
 
 # --- Source / golden text types: force LF broadly to be safe ---
 *.ts   text eol=lf
@@ -38,7 +38,7 @@ crates/codegraph-mcp/src/tools_list.json text eol=lf
 # `make ui-check` byte-compares it with a fresh build, so a whitespace fix would
 # break that check; minified output may end a line inside a string with a
 # space. Exempt it from whitespace errors (`git diff --check`).
-crates/codegraph-ui/viewer/** -whitespace
+crates/semgraph-ui/viewer/** -whitespace
 
 # --- Binary artifacts: never let git touch these bytes ---
 # `-text` is explicit (not just `binary`) so the catch-all `* text=auto eol=lf`

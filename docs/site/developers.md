@@ -1,15 +1,15 @@
 # 参与开发
 
-本页面向希望从源码构建、修改 CodeGraph 或改进本站点的开发者。
+本页面向希望从源码构建、修改 Semgraph 或改进本站点的开发者。
 
-CodeGraph 以 MIT 许可开源，代码、问题和拉取请求都在 [GitHub](https://github.com/sunerpy/codegraph-rust) 上。它是 TypeScript 项目 [colbymchenry/codegraph](https://github.com/colbymchenry/codegraph) 的 Rust 移植版本，独立开发并持续跟进上游；[上游同步记录](https://github.com/sunerpy/codegraph-rust/blob/main/docs/upstream-sync/UPSTREAM.md)列出了已移植的内容。
+Semgraph 以 MIT 许可开源，代码、问题和拉取请求都在 [GitHub](https://github.com/sunerpy/codegraph-rust) 上。它是 TypeScript 项目 [colbymchenry/codegraph](https://github.com/colbymchenry/codegraph) 的 Rust 移植版本，独立开发并持续跟进上游；[上游同步记录](https://github.com/sunerpy/codegraph-rust/blob/main/docs/upstream-sync/UPSTREAM.md)列出了已移植的内容。
 
 ## 构建与测试
 
 ```sh
 git clone https://github.com/sunerpy/codegraph-rust
 cd codegraph-rust
-cargo build --release      # target/release/codegraph
+cargo build --release      # target/release/semgraph
 make check                 # 格式、lint、测试和防护检查：与 CI 相同的门禁
 make pre-ci                # make check，外加查看器前端检查和发布包冒烟测试
 ```
@@ -20,19 +20,19 @@ Rust 版本固定在 `rust-toolchain.toml` 中；编译 SQLite 和各语言的�
 
 工作区由一组 crate 组成，依赖方向只有一个：从共享类型一直到命令行。
 
-| Crate               | 负责                                  |
-| ------------------- | ------------------------------------- |
-| `codegraph-core`    | 共享类型、配置、节点 ID、日志         |
-| `codegraph-extract` | 语言识别，以及基于 tree-sitter 的提取 |
-| `codegraph-store`   | SQLite 表结构、迁移、全文检索和查询   |
-| `codegraph-resolve` | 导入和名称匹配，以及框架解析器        |
-| `codegraph-graph`   | 图遍历、影响范围、搜索排序            |
-| `codegraph-mcp`     | MCP 服务及其工具                      |
-| `codegraph-watch`   | 增量同步和文件监听                    |
-| `codegraph-daemon`  | 后台进程及其锁和登记                  |
-| `codegraph-ui`      | 浏览器查看器的服务端和内嵌前端        |
-| `codegraph-cli`     | `codegraph` 命令和 Agent 安装器       |
-| `codegraph-bench`   | 等价性校验和基准测试，不随版本发布    |
+| Crate              | 负责                                  |
+| ------------------ | ------------------------------------- |
+| `semgraph-core`    | 共享类型、配置、节点 ID、日志         |
+| `semgraph-extract` | 语言识别，以及基于 tree-sitter 的提取 |
+| `semgraph-store`   | SQLite 表结构、迁移、全文检索和查询   |
+| `semgraph-resolve` | 导入和名称匹配，以及框架解析器        |
+| `semgraph-graph`   | 图遍历、影响范围、搜索排序            |
+| `semgraph-mcp`     | MCP 服务及其工具                      |
+| `semgraph-watch`   | 增量同步和文件监听                    |
+| `semgraph-daemon`  | 后台进程及其锁和登记                  |
+| `semgraph-ui`      | 浏览器查看器的服务端和内嵌前端        |
+| `semgraph-cli`     | `semgraph` 命令和 Agent 安装器        |
+| `semgraph-bench`   | 等价性校验和基准测试，不随版本发布    |
 
 [架构](../architecture.md)和[数据模型](../data-model.md)两页说明了从文件到答案的流程以及其中用到的表。
 

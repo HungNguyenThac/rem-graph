@@ -1,5 +1,5 @@
 /* =====================================================================
-   codegraph ui — the app's global primitives (direction D)
+   semgraph ui — the app's global primitives (direction D)
 
    The tokens live in `lib/theme.css`, which is also what a host imports.
    This file is everything ON TOP of them that the standalone viewer needs:

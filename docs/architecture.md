@@ -1,4 +1,4 @@
-# CodeGraph architecture
+# Semgraph architecture
 
 This page describes the current Rust implementation. It covers ownership and
 data flow; detailed CLI, MCP, storage, and golden contracts live in their owning
@@ -12,17 +12,17 @@ and benchmark-only development dependencies are omitted.
 
 ```mermaid
 graph TD
-    core[codegraph-core]
-    extract[codegraph-extract]
-    store[codegraph-store]
-    resolve[codegraph-resolve]
-    graph[codegraph-graph]
-    mcp[codegraph-mcp]
-    watch[codegraph-watch]
-    daemon[codegraph-daemon]
-    ui[codegraph-ui]
-    cli[codegraph-rs / codegraph binary]
-    bench[codegraph-bench]
+    core[semgraph-core]
+    extract[semgraph-extract]
+    store[semgraph-store]
+    resolve[semgraph-resolve]
+    graph[semgraph-graph]
+    mcp[semgraph-mcp]
+    watch[semgraph-watch]
+    daemon[semgraph-daemon]
+    ui[semgraph-ui]
+    cli[semgraph-rs / semgraph binary]
+    bench[semgraph-bench]
 
     extract --> core
     store --> core
@@ -62,19 +62,19 @@ graph TD
     bench --> extract
 ```
 
-| Crate               | Responsibility                                                        |
-| ------------------- | --------------------------------------------------------------------- |
-| `codegraph-core`    | shared types, node IDs, configuration, classification, logging        |
-| `codegraph-extract` | source discovery, language/custom extraction, unresolved references   |
-| `codegraph-store`   | SQLite/FTS5 schema, migrations, persistence, queries, leases          |
-| `codegraph-resolve` | generic import/name matching and framework-aware resolution           |
-| `codegraph-graph`   | traversal, impact, query parsing, search ranking                      |
-| `codegraph-mcp`     | tool schemas/engine, rmcp stdio and streamable-HTTP transports        |
-| `codegraph-watch`   | incremental reconciliation and filesystem watcher                     |
-| `codegraph-daemon`  | detached shared process, IPC, and process registries                  |
-| `codegraph-ui`      | browser viewer: loopback JSON API, live channel, embedded `ui/` build |
-| `codegraph-rs`      | clap CLI, agent installer, orchestration, shipped binary              |
-| `codegraph-bench`   | equivalence oracle and benchmark harness; not shipped                 |
+| Crate              | Responsibility                                                        |
+| ------------------ | --------------------------------------------------------------------- |
+| `semgraph-core`    | shared types, node IDs, configuration, classification, logging        |
+| `semgraph-extract` | source discovery, language/custom extraction, unresolved references   |
+| `semgraph-store`   | SQLite/FTS5 schema, migrations, persistence, queries, leases          |
+| `semgraph-resolve` | generic import/name matching and framework-aware resolution           |
+| `semgraph-graph`   | traversal, impact, query parsing, search ranking                      |
+| `semgraph-mcp`     | tool schemas/engine, rmcp stdio and streamable-HTTP transports        |
+| `semgraph-watch`   | incremental reconciliation and filesystem watcher                     |
+| `semgraph-daemon`  | detached shared process, IPC, and process registries                  |
+| `semgraph-ui`      | browser viewer: loopback JSON API, live channel, embedded `ui/` build |
+| `semgraph-rs`      | clap CLI, agent installer, orchestration, shipped binary              |
+| `semgraph-bench`   | equivalence oracle and benchmark harness; not shipped                 |
 
 The dependency direction keeps extraction independent of persistence and keeps
 storage independent of query presentation. The CLI is the product assembly root.
@@ -100,7 +100,7 @@ graph LR
 
 ### Discovery and extraction
 
-`codegraph-extract` applies project configuration, ignore rules, extension
+`semgraph-extract` applies project configuration, ignore rules, extension
 overrides, generated-file signals, and deterministic path ordering before
 parallel file parsing. A file then follows one of these paths:
 
@@ -122,7 +122,7 @@ order is never a graph contract.
 
 ### Storage
 
-`codegraph-store` owns a project-local SQLite database with FTS5. Fresh databases
+`semgraph-store` owns a project-local SQLite database with FTS5. Fresh databases
 start at the current schema; older supported databases advance through ordered,
 transactional migrations. Foreign keys, WAL behavior, indexes, FTS triggers, and
 lease/state gates are configured by the store rather than by callers.
@@ -231,7 +231,7 @@ ledger in [`upstream-sync/KNOWN_DIFFS.md`](upstream-sync/KNOWN_DIFFS.md).
 
 ## Query layer
 
-`codegraph-graph` operates on persisted nodes and edges. It owns callers,
+`semgraph-graph` operates on persisted nodes and edges. It owns callers,
 callees, impact, paths, hierarchies, cycle detection, FTS candidates, fallback
 matching, filters, and deterministic scoring. Generated/ambient/deprioritized
 paths can affect ranking without removing graph facts.
@@ -242,7 +242,7 @@ between interfaces.
 
 ## CLI assembly
 
-The `codegraph-rs` package builds the `codegraph` binary. The CLI owns:
+The `semgraph-rs` package builds the `semgraph` binary. The CLI owns:
 
 - lifecycle commands (`init`, `sync`, full index, status, recovery);
 - query and analysis commands;
@@ -251,14 +251,14 @@ The `codegraph-rs` package builds the `codegraph` binary. The CLI owns:
 - shell completion and self-update; and
 - human/JSON output contracts.
 
-The CLI directly uses `codegraph-watch` for one-shot incremental synchronization
-and `codegraph-daemon` for shared MCP service. It keeps logs on stderr so JSON and
+The CLI directly uses `semgraph-watch` for one-shot incremental synchronization
+and `semgraph-daemon` for shared MCP service. It keeps logs on stderr so JSON and
 MCP stdout remain protocol-clean. The complete command contract is
 [`cli.md`](cli.md).
 
 ## MCP architecture
 
-`codegraph-mcp` uses rmcp and Tokio for MCP protocol handling over stdio and
+`semgraph-mcp` uses rmcp and Tokio for MCP protocol handling over stdio and
 streamable HTTP. The source schema defines a known callable tool set and a smaller
 default `tools/list` surface; an allowlist can expose any known tool. The current
 source-derived counts are validated by `scripts/docs-check.py`, not maintained as
@@ -292,7 +292,7 @@ socket location recorded in the rendezvous metadata.
 
 The watcher maintains per-directory watches outside ignored trees, debounces
 bursts, reloads project control files, and reconciles additions, modifications,
-deletions, and scope changes through `codegraph-watch`. A burst past 500 paths,
+deletions, and scope changes through `semgraph-watch`. A burst past 500 paths,
 a backend's sign of dropped events, or (on Windows) drift found by an idle
 sentinel escalates to one full reconcile, reported as RECOVERING until it
 commits. A sync re-resolves the references that name what it changed, a
@@ -645,9 +645,9 @@ meets a daemon of an older plain `X.Y.Z` release asks it to drain over the
 project-bound control channel and starts one from its own install; a daemon of
 any other version keeps the project. Each daemon also exits once its own
 executable is replaced or removed. Explicit direct mode
-(`CODEGRAPH_NO_DAEMON=1`) may own the writer instead; a second direct process fails
+(`SEMGRAPH_NO_DAEMON=1`) may own the writer instead; a second direct process fails
 fast rather than alternating sync mutations. An unindexed explicit path remains
-state-free: only `codegraph init` creates an index namespace.
+state-free: only `semgraph init` creates an index namespace.
 
 Streamable HTTP is different: a server is keyed by bind address and can be pinned
 to one project or globally accept explicit per-call projects. Detached HTTP and

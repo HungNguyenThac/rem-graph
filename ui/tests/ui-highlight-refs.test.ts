@@ -2,10 +2,10 @@
  * Graph links land on the right token — the `decodeLine` + `assignRefs` half of
  * upstream `__tests__/ui-highlight.test.ts` (v1.6.1). Upstream runs these over
  * its own highlighter's output; here each case reads the literal tokens the
- * codegraph-rs server sends for the same line (captured from
- * `codegraph_ui::highlight::highlight_lines`), so the frontend's claiming rule
+ * semgraph-rs server sends for the same line (captured from
+ * `semgraph_ui::highlight::highlight_lines`), so the frontend's claiming rule
  * is pinned against the classes the Rust classifier actually produces. The
- * classification itself is tested in `crates/codegraph-ui/tests/highlight.rs`.
+ * classification itself is tested in `crates/semgraph-ui/tests/highlight.rs`.
  */
 
 import { describe, it, expect } from 'vitest';

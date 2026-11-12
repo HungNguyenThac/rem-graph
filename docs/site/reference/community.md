@@ -1,14 +1,14 @@
 ---
-description: 在哪里提问、报告问题，以及关注 CodeGraph 的消息。
+description: 在哪里提问、报告问题，以及关注 Semgraph 的消息。
 ---
 
 # 交流与反馈
 
-本页列出提问、报告问题和关注 CodeGraph 消息的渠道。
+本页列出提问、报告问题和关注 Semgraph 消息的渠道。
 
 ## 问题与建议
 
-问题报告和功能建议请提交到 [GitHub Issues](https://github.com/sunerpy/codegraph-rust/issues)。报告问题时，请附上 `codegraph --version` 的输出和复现步骤。
+问题报告和功能建议请提交到 [GitHub Issues](https://github.com/sunerpy/codegraph-rust/issues)。报告问题时，请附上 `semgraph --version` 的输出和复现步骤。
 
 ## 微信公众号
 

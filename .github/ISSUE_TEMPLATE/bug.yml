@@ -10,8 +10,8 @@ body:
   - type: input
     id: version
     attributes:
-      label: CodeGraph version
-      description: Output of `codegraph --version` and installation method.
+      label: Semgraph version
+      description: Output of `semgraph --version` and installation method.
     validations:
       required: true
   - type: input
@@ -46,7 +46,7 @@ body:
     id: status
     attributes:
       label: Index status and diagnostics
-      description: Paste `codegraph status <project> --json`; attach opt-in diagnostics when relevant.
+      description: Paste `semgraph status <project> --json`; attach opt-in diagnostics when relevant.
       render: json
   - type: checkboxes
     id: checks

@@ -1,7 +1,7 @@
 # Tree-sitter and custom extractor manifest
 
 This is the contributor-facing ABI/ownership map for language extraction. Exact
-crate versions are pinned in `crates/codegraph-extract/Cargo.toml` and
+crate versions are pinned in `crates/semgraph-extract/Cargo.toml` and
 `Cargo.lock`; this document deliberately names crates without copying version
 numbers that can drift independently.
 
@@ -14,11 +14,11 @@ The public taxonomy is:
 
 That yields 42 entries in `LANGUAGE_STRINGS`: 41 concrete IDs plus `unknown`.
 `scripts/docs-check.py` derives and checks those counts from
-`codegraph-core/src/types.rs`.
+`semgraph-core/src/types.rs`.
 
 ## Grammar-backed `LanguageSpec` implementations
 
-`spec_for_language` in `crates/codegraph-extract/src/lang/mod.rs` is the runtime
+`spec_for_language` in `crates/semgraph-extract/src/lang/mod.rs` is the runtime
 authority. TSX and JSX are separate IDs that share their TypeScript/JavaScript
 grammar crates.
 
@@ -121,7 +121,7 @@ classifications:
   line shape only Pascal writes (a compiler directive, a `;`-closed routine
   header, `unit` or `uses`, a `const`, `var` or `type` section, a `begin` …
   `end;` pair, Lazarus' `{%MainUnit}`) is Pascal, and its row records
-  `pascal`; a project that maps `.inc` in `codegraph.json` turns this off,
+  `pascal`; a project that maps `.inc` in `semgraph.json` turns this off,
   and its mapping, like any of a built-in extension, leaves `.inc` PHP;
 - `.dfm` and `.fmx` use the Pascal language ID but custom extraction;
 - `project.godot` is detected by filename because it has no extension;
@@ -133,11 +133,11 @@ classifications:
 Run the ABI smoke and relevant extraction/golden tests after any grammar change:
 
 ```bash
-cargo run --locked -p codegraph-extract --example abi_smoke
-cargo test --locked -p codegraph-extract
-cargo test --locked -p codegraph-bench --test equivalence
+cargo run --locked -p semgraph-extract --example abi_smoke
+cargo test --locked -p semgraph-extract
+cargo test --locked -p semgraph-bench --test equivalence
 ```
 
-Review `cargo tree -p codegraph-extract` for duplicate/incompatible tree-sitter
+Review `cargo tree -p semgraph-extract` for duplicate/incompatible tree-sitter
 cores. Do not vendor a grammar or change a pin merely to match upstream's WASM
 packaging; the Rust crate ABI and actual fixtures decide compatibility.

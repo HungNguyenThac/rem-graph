@@ -1,10 +1,10 @@
 #Requires -Version 5.1
-<# Install codegraph from a GitHub Release after mandatory SHA-256 verification.
-Environment: CODEGRAPH_VERSION and CODEGRAPH_INSTALL_DIR. #>
+<# Install semgraph from a GitHub Release after mandatory SHA-256 verification.
+Environment: SEMGRAPH_VERSION and SEMGRAPH_INSTALL_DIR. #>
 $ErrorActionPreference = 'Stop'
 
 $Repo = 'sunerpy/codegraph-rust'
-$Bin = 'codegraph'
+$Bin = 'semgraph'
 $sums = 'SHA256SUMS'
 $ext = 'zip'
 
@@ -26,33 +26,33 @@ switch -Regex ($archRaw) {
 }
 $target = "$archPart-pc-windows-msvc"
 
-if ($env:CODEGRAPH_VERSION) {
-    $version = $env:CODEGRAPH_VERSION -replace '^v', ''
+if ($env:SEMGRAPH_VERSION) {
+    $version = $env:SEMGRAPH_VERSION -replace '^v', ''
 } else {
     $release = Invoke-RestMethod `
         -Uri "https://api.github.com/repos/$Repo/releases/latest" `
-        -Headers @{ 'User-Agent' = 'codegraph-installer' }
+        -Headers @{ 'User-Agent' = 'semgraph-installer' }
     $version = $release.tag_name -replace '^v', ''
     if (-not $version) { throw 'Could not resolve the latest release' }
 }
 
 $asset = "$Bin-$version-$target.$ext"
 $baseUrl = "https://github.com/$Repo/releases/download/v$version"
-$installDir = if ($env:CODEGRAPH_INSTALL_DIR) {
-    $env:CODEGRAPH_INSTALL_DIR
+$installDir = if ($env:SEMGRAPH_INSTALL_DIR) {
+    $env:SEMGRAPH_INSTALL_DIR
 } else {
-    Join-Path $env:LOCALAPPDATA 'Programs\codegraph'
+    Join-Path $env:LOCALAPPDATA 'Programs\semgraph'
 }
 if (-not (Get-Command Get-FileHash -ErrorAction SilentlyContinue)) {
     throw 'Get-FileHash is required; refusing an unverified install'
 }
 
-$tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("codegraph-" + [Guid]::NewGuid().ToString('N'))
+$tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("semgraph-" + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tmp -Force | Out-Null
 try {
     $archive = Join-Path $tmp $asset
     $sumsPath = Join-Path $tmp $sums
-    $headers = @{ 'User-Agent' = 'codegraph-installer' }
+    $headers = @{ 'User-Agent' = 'semgraph-installer' }
     Invoke-WebRequest -Uri "$baseUrl/$asset" -OutFile $archive -Headers $headers
     try {
         Invoke-WebRequest -Uri "$baseUrl/$sums" -OutFile $sumsPath -Headers $headers

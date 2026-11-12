@@ -13,8 +13,8 @@ body:
   - type: input
     id: version
     attributes:
-      label: CodeGraph version
-      description: Output of `codegraph --version`.
+      label: Semgraph version
+      description: Output of `semgraph --version`.
     validations:
       required: true
   - type: textarea

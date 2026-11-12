@@ -5,7 +5,7 @@
   "packages": {
     ".": {
       "release-type": "simple",
-      "package-name": "codegraph-rs",
+      "package-name": "semgraph-rs",
       "bump-minor-pre-major": true,
       "include-v-in-tag": true,
       "draft": true,

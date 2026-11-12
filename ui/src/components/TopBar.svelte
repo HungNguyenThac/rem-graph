@@ -19,7 +19,7 @@
   import { project } from '../lib/project.svelte';
 
   interface Props {
-    /** Indexed project name, e.g. "codegraph". Null until stats load. */
+    /** Indexed project name, e.g. "semgraph". Null until stats load. */
     project?: string | null;
     /** Opens the phone's More sheet. */
     onmore?: () => void;
@@ -64,7 +64,7 @@
         short: 'Not live',
         text: 'Not live',
         title:
-          'Lost the connection to codegraph ui and stopped retrying. Focus this tab to try again, or reload the page.',
+          'Lost the connection to semgraph ui and stopped retrying. Focus this tab to try again, or reload the page.',
       };
     }
     if (!stats) return null;
@@ -75,7 +75,7 @@
           tone: 'amber',
           short: 'Stale',
           text: `Index stale · ${counts}`,
-          title: 'Files changed since the last index. Run codegraph sync to bring the graph up to date.',
+          title: 'Files changed since the last index. Run semgraph sync to bring the graph up to date.',
         }
       : {
           tone: 'green',
@@ -101,12 +101,12 @@
       symbol: 'Symbol',
       unknown: 'Not found',
     };
-    return words[route.view] ?? 'CodeGraph';
+    return words[route.view] ?? 'Semgraph';
   });
 </script>
 
 <header class="topbar">
-  <a class="phone-brand" href="#/" aria-label="CodeGraph — start"><BrandMark size={30} /></a>
+  <a class="phone-brand" href="#/" aria-label="Semgraph — start"><BrandMark size={30} /></a>
   <span class="phone-title mono">{phoneTitle}</span>
 
   <a class="project" href="#/" title={stats?.project.root ?? 'Indexed project'}>

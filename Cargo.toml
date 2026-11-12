@@ -1,16 +1,16 @@
 [workspace]
 members = [
-    "crates/codegraph-core",
-    "crates/codegraph-extract",
-    "crates/codegraph-store",
-    "crates/codegraph-graph",
-    "crates/codegraph-resolve",
-    "crates/codegraph-mcp",
-    "crates/codegraph-daemon",
-    "crates/codegraph-watch",
-    "crates/codegraph-ui",
-    "crates/codegraph-cli",
-    "crates/codegraph-bench",
+    "crates/semgraph-core",
+    "crates/semgraph-extract",
+    "crates/semgraph-store",
+    "crates/semgraph-graph",
+    "crates/semgraph-resolve",
+    "crates/semgraph-mcp",
+    "crates/semgraph-daemon",
+    "crates/semgraph-watch",
+    "crates/semgraph-ui",
+    "crates/semgraph-cli",
+    "crates/semgraph-bench",
 ]
 resolver = "2"
 

@@ -1,13 +1,13 @@
 # SQLite and FTS5 data model
 
-This is the AS-BUILT storage contract owned by `codegraph-store`.
+This is the AS-BUILT storage contract owned by `semgraph-store`.
 
 - Current schema version: **10**
-- Base DDL: `crates/codegraph-store/src/schema.rs`
-- Ordered migrations: `crates/codegraph-store/src/migrations.rs`
-- Connection and lease policy: `crates/codegraph-store/src/connection.rs`
+- Base DDL: `crates/semgraph-store/src/schema.rs`
+- Ordered migrations: `crates/semgraph-store/src/migrations.rs`
+- Connection and lease policy: `crates/semgraph-store/src/connection.rs`
 - Canonical schema oracle: `reference/golden/*/schema.sql` and
-  `crates/codegraph-store/tests/schema_parity.rs`
+  `crates/semgraph-store/tests/schema_parity.rs`
 
 `scripts/docs-check.py` derives the version from source and checks this document,
 so version prose cannot silently drift.
@@ -511,7 +511,7 @@ Normal write-capable connections are configured in this order:
 busy_timeout = 5000 ms
 foreign_keys = ON
 journal_mode = WAL
-journal_size_limit = CODEGRAPH_WAL_VALVE_MB (default 256 MiB)
+journal_size_limit = SEMGRAPH_WAL_VALVE_MB (default 256 MiB)
 synchronous = NORMAL
 cache_size = -64000
 temp_store = MEMORY
@@ -534,8 +534,8 @@ authority.
 Run the store tests and full oracle rather than comparing prose:
 
 ```bash
-cargo test --locked -p codegraph-store schema_parity
-cargo test --locked -p codegraph-bench --test equivalence
+cargo test --locked -p semgraph-store schema_parity
+cargo test --locked -p semgraph-bench --test equivalence
 ```
 
 The oracle normalizes schema syntax consistently, but it does not make SQLite

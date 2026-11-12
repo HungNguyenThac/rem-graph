@@ -20,10 +20,10 @@
 
   let { title, message, guidance = null, onretry = null }: Props = $props();
 
-  /** A hint that is one `codegraph …` command gets a copy button. */
+  /** A hint that is one `semgraph …` command gets a copy button. */
   let command = $derived.by(() => {
     if (!guidance) return null;
-    const match = guidance.match(/`(codegraph[^`]*)`|\b(codegraph (?:init|sync|index)[^.;\n]*)/);
+    const match = guidance.match(/`(semgraph[^`]*)`|\b(semgraph (?:init|sync|index)[^.;\n]*)/);
     return (match?.[1] ?? match?.[2] ?? '').trim() || null;
   });
 

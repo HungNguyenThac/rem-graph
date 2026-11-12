@@ -1,11 +1,11 @@
 {
-  "name": "@colbymchenry/codegraph-ui",
+  "name": "@colbymchenry/semgraph-ui",
   "private": true,
   "version": "1.6.0",
   "type": "module",
-  "description": "The CodeGraph reader as Svelte components: Symbol view, Flow strip and architecture Map behind one data adapter.",
+  "description": "The Semgraph reader as Svelte components: Symbol view, Flow strip and architecture Map behind one data adapter.",
   "keywords": [
-    "codegraph",
+    "semgraph",
     "svelte",
     "code-intelligence",
     "knowledge-graph"
