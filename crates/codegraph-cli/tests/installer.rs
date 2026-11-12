@@ -281,15 +281,6 @@ fn opencode_local_uses_native_v2_mcp_wrapper() {
     );
 }
 
-fn crate_jsonc(text: &str) -> Value {
-    let without_comments = text
-        .lines()
-        .filter(|line| !line.trim_start().starts_with("//"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    serde_json::from_str(&without_comments).unwrap()
-}
-
 #[test]
 fn print_config_does_not_write() {
     let fx = Fixture::new("print");

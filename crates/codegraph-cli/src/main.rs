@@ -631,18 +631,6 @@ enum Command {
         #[arg(long)]
         install: bool,
     },
-    /// Update codegraph in place to the latest GitHub release.
-    SelfUpdate {
-        /// Check for a newer release without installing it.
-        #[arg(long)]
-        check: bool,
-        /// Reinstall even if already on the latest version.
-        #[arg(long)]
-        force: bool,
-        /// Update to a specific version tag (e.g. v0.2.0) instead of latest.
-        #[arg(long)]
-        tag: Option<String>,
-    },
     /// Emit deterministic `semgraph_explore` output for a query (NO LLM). Query
     /// from `--query`/positional or stdin; project is the nearest `.semgraph/`.
     #[command(hide = true)]
@@ -989,7 +977,6 @@ fn run(cli: Cli) -> Result<()> {
                 Ok(())
             }
         }
-        Command::SelfUpdate { check, force, tag } => cmd_self_update(check, force, tag),
         Command::PromptHook {
             path,
             query,
@@ -1142,156 +1129,6 @@ fn install_completions(shell: Shell) -> Result<()> {
         _ => {
             println!("Restart your shell to load completions.");
         }
-    }
-    Ok(())
-}
-
-/// Format the GitHub release tag to target from a release's bare semver.
-///
-/// `self_update`'s `Release.version` (from `get_latest_release()`) is the bare
-/// semver with NO leading `v` (e.g. `0.15.0`), but this repo tags releases as
-/// `v{semver}` (e.g. `v0.15.0`), and `target_version_tag` must match the tag
-/// exactly. This bridges the two and is idempotent on an already-`v`-prefixed
-/// input so it's safe regardless of which form the backend hands us.
-fn latest_update_tag(latest_version: &str) -> String {
-    let bare = latest_version.strip_prefix('v').unwrap_or(latest_version);
-    format!("v{bare}")
-}
-
-/// Decide whether `self-update` should skip the download/replace flow because
-/// the running binary is already current.
-///
-/// Returns `true` (skip, print "up to date", do NOT prompt/download) only when:
-/// no explicit `--tag` was given, `--force` was not passed, and `latest` is not
-/// a greater semver than `current`. An explicit tag or `--force` always proceeds
-/// (returns `false`), and a genuinely newer release also proceeds.
-fn should_skip_update(current: &str, latest: &str, force: bool, has_explicit_tag: bool) -> bool {
-    if force || has_explicit_tag {
-        return false;
-    }
-    !self_update::version::bump_is_greater(current, latest).unwrap_or(false)
-}
-
-/// Resolve a GitHub API token via injected env-getter: `GITHUB_TOKEN` then
-/// `GH_TOKEN` (the `gh` CLI convention). Empty/whitespace values are rejected so
-/// `GITHUB_TOKEN=` sends no broken auth header; `None` preserves anonymous mode.
-/// Getter is injected (not `std::env` directly) to stay testable without
-/// `set_var`, which is unsafe in edition 2024.
-fn resolve_github_token(get: impl Fn(&str) -> Option<String>) -> Option<String> {
-    for key in ["GITHUB_TOKEN", "GH_TOKEN"] {
-        if let Some(value) = get(key) {
-            let trimmed = value.trim();
-            if !trimmed.is_empty() {
-                return Some(trimmed.to_owned());
-            }
-        }
-    }
-    None
-}
-
-/// Actionable hint appended on any GitHub-API failure. A 403 is almost always
-/// rate-limit exhaustion; we always surface this (rather than fragile-parsing
-/// the status out of the error string) so the user learns the exact remedy.
-fn self_update_rate_limit_hint() -> &'static str {
-    "if this is a GitHub API rate limit, authenticate with:\n  GITHUB_TOKEN=$(gh auth token) codegraph self-update"
-}
-
-/// The newest release's version in a `get_latest_release` listing (self_update
-/// 1.x returns the listing, newest first, where 0.x returned the release).
-fn newest_release_version(releases: &self_update::Releases) -> Result<String> {
-    releases
-        .latest()
-        .map(|release| release.version().to_string())
-        .context("the GitHub release listing holds no release")
-}
-
-fn cmd_self_update(check: bool, force: bool, tag: Option<String>) -> Result<()> {
-    use self_update::cargo_crate_version;
-
-    let configure = || {
-        let mut builder = self_update::backends::github::Update::configure();
-        builder
-            .repo_owner("sunerpy")
-            .repo_name("codegraph-rust")
-            .bin_name("codegraph")
-            .current_version(cargo_crate_version!())
-            .show_download_progress(true)
-            .no_confirm(force);
-        // Auth all builders uniformly (self_update ignores GITHUB_TOKEN/GH_TOKEN).
-        if let Some(token) = resolve_github_token(|k| std::env::var(k).ok()) {
-            builder.auth_token(&token);
-        }
-        builder
-    };
-
-    // `--check`: just report whether a newer release exists, never install.
-    if check {
-        let updater = configure()
-            .build()
-            .context("configuring the self-update backend")?;
-        let latest = updater.get_latest_release().with_context(|| {
-            format!(
-                "querying the latest GitHub release\n\nhint: {}",
-                self_update_rate_limit_hint()
-            )
-        })?;
-        let latest = newest_release_version(&latest)?;
-        let current = cargo_crate_version!();
-        if self_update::version::bump_is_greater(current, &latest).unwrap_or(false) {
-            println!("codegraph {current} -> {latest} available");
-            println!("run `codegraph self-update` to install it");
-        } else {
-            println!("codegraph {current} is up to date");
-        }
-        return Ok(());
-    }
-
-    // Resolve the tag to install. With an explicit `--tag` we honor it verbatim.
-    //
-    // Without `--tag` we must resolve the LATEST release ourselves and pin it via
-    // `target_version_tag`. Otherwise `self_update`'s no-target path filters
-    // releases by semver-compatibility and installs the *first compatible* one,
-    // which on a 0.x line advances a single minor per run (e.g. 0.5.2 -> 0.5.3,
-    // then 0.5.3 -> 0.14.0) instead of jumping straight to newest. Pinning the
-    // latest tag bypasses that stepping so one run lands on the newest release.
-    let target_tag = match tag {
-        Some(t) => t,
-        None => {
-            let probe = configure()
-                .build()
-                .context("configuring the self-update backend")?;
-            let latest = probe.get_latest_release().with_context(|| {
-                format!(
-                    "querying the latest GitHub release\n\nhint: {}",
-                    self_update_rate_limit_hint()
-                )
-            })?;
-            let latest = newest_release_version(&latest)?;
-            let current = cargo_crate_version!();
-            if should_skip_update(current, &latest, force, false) {
-                println!("codegraph {current} is already up to date");
-                return Ok(());
-            }
-            latest_update_tag(&latest)
-        }
-    };
-
-    let mut builder = configure();
-    builder.release_tag(target_tag.as_str());
-    let updater = builder
-        .build()
-        .context("configuring the self-update backend")?;
-
-    let status = updater.update().with_context(|| {
-        format!(
-            "performing the self-update\n\nhint: {}",
-            self_update_rate_limit_hint()
-        )
-    })?;
-    if status.is_updated() {
-        println!("Updated codegraph to {}", status.version());
-    } else {
-        println!("codegraph {} is already up to date", status.version());
     }
     Ok(())
 }
@@ -8311,94 +8148,6 @@ fn print_files_tree(files: &[FileRecord], max_depth: Option<usize>) {
                 file.path, file.language, file.node_count
             );
         }
-    }
-}
-
-#[cfg(test)]
-mod self_update_tests {
-    use super::{
-        latest_update_tag, resolve_github_token, self_update_rate_limit_hint, should_skip_update,
-    };
-    use std::collections::HashMap;
-
-    fn getter(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
-        let map: HashMap<String, String> = pairs
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-            .collect();
-        move |k: &str| map.get(k).cloned()
-    }
-
-    #[test]
-    fn formats_bare_semver_as_v_prefixed_tag() {
-        assert_eq!(latest_update_tag("0.15.0"), "v0.15.0");
-        assert_eq!(latest_update_tag("1.2.3"), "v1.2.3");
-    }
-
-    #[test]
-    fn idempotent_on_already_v_prefixed_input() {
-        assert_eq!(latest_update_tag("v0.15.0"), "v0.15.0");
-    }
-
-    #[test]
-    fn skips_when_current_equals_latest_and_not_forced() {
-        assert!(should_skip_update("0.23.0", "0.23.0", false, false));
-    }
-
-    #[test]
-    fn force_never_skips() {
-        assert!(!should_skip_update("0.23.0", "0.23.0", true, false));
-    }
-
-    #[test]
-    fn newer_latest_never_skips() {
-        assert!(!should_skip_update("0.23.0", "0.24.0", false, false));
-    }
-
-    #[test]
-    fn explicit_tag_never_skips() {
-        assert!(!should_skip_update("0.23.0", "0.23.0", false, true));
-    }
-
-    #[test]
-    fn github_token_wins_over_gh_token() {
-        let get = getter(&[("GITHUB_TOKEN", "primary"), ("GH_TOKEN", "fallback")]);
-        assert_eq!(resolve_github_token(get), Some("primary".to_owned()));
-    }
-
-    #[test]
-    fn gh_token_used_when_github_token_absent() {
-        let get = getter(&[("GH_TOKEN", "fallback")]);
-        assert_eq!(resolve_github_token(get), Some("fallback".to_owned()));
-    }
-
-    #[test]
-    fn empty_or_whitespace_token_treated_as_absent() {
-        let get = getter(&[("GITHUB_TOKEN", "   "), ("GH_TOKEN", "real")]);
-        assert_eq!(resolve_github_token(get), Some("real".to_owned()));
-
-        let empty = getter(&[("GITHUB_TOKEN", ""), ("GH_TOKEN", "")]);
-        assert_eq!(resolve_github_token(empty), None);
-    }
-
-    #[test]
-    fn no_token_set_resolves_to_none() {
-        let get = getter(&[]);
-        assert_eq!(resolve_github_token(get), None);
-    }
-
-    #[test]
-    fn token_value_is_trimmed() {
-        let get = getter(&[("GITHUB_TOKEN", "  padded\t")]);
-        assert_eq!(resolve_github_token(get), Some("padded".to_owned()));
-    }
-
-    #[test]
-    fn hint_contains_authenticate_command() {
-        assert!(
-            self_update_rate_limit_hint()
-                .contains("GITHUB_TOKEN=$(gh auth token) codegraph self-update")
-        );
     }
 }
 

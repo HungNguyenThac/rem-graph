@@ -322,13 +322,12 @@ fn version_subcommand_matches_flag() {
 }
 
 #[test]
-fn self_update_help_lists_flags() {
+fn self_update_command_is_gone() {
+    // semgraph never talks to GitHub: the upstream `self-update` command (and
+    // its HTTP client dependency) is removed.
     Command::cargo_bin("codegraph")
         .unwrap()
-        .args(["self-update", "--help"])
+        .arg("self-update")
         .assert()
-        .success()
-        .stdout(predicates::str::contains("--check"))
-        .stdout(predicates::str::contains("--force"))
-        .stdout(predicates::str::contains("--tag"));
+        .failure();
 }
