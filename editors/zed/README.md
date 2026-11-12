@@ -1,6 +1,6 @@
 # Semgraph for Zed
 
-Provides [Semgraph](https://github.com/sunerpy/codegraph-rust) — a
+Provides [Semgraph](https://github.com/OWNER/semgraph) — a
 deterministic tree-sitter + SQLite/FTS5 code knowledge graph — as an
 [MCP context server](https://zed.dev/docs/ai/mcp) inside Zed.
 
@@ -35,7 +35,7 @@ The extension never pins a Semgraph version. On each launch it:
 1. Checks your Zed settings for an explicit `command` override (see below). If
    present, it uses that verbatim and skips the download.
 2. Otherwise resolves the **latest** GitHub release of
-   `sunerpy/codegraph-rust`, picks the asset matching your platform
+   `OWNER/semgraph`, picks the asset matching your platform
    (`x86_64`/`aarch64` × `unknown-linux-musl` / `apple-darwin` /
    `pc-windows-msvc`), downloads and extracts it, then caches the binary at:
 
@@ -180,7 +180,7 @@ registry so users can install it via `zed: extensions`, follow these steps:
 3. **Add this repo as a git submodule** under `extensions/semgraph-mcp/`:
 
    ```bash
-   git submodule add https://github.com/sunerpy/codegraph-rust extensions/semgraph-mcp
+   git submodule add https://github.com/OWNER/semgraph extensions/semgraph-mcp
    ```
 
    The registry expects the extension root (containing `extension.toml`) at

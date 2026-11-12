@@ -2,7 +2,7 @@
 //! context server.
 //!
 //! Auto-update contract: this extension NEVER pins a semgraph version. On each
-//! launch it resolves the LATEST GitHub release of `sunerpy/codegraph-rust` and
+//! launch it resolves the LATEST GitHub release of `OWNER/semgraph` and
 //! caches the downloaded binary under a version-stamped path
 //! (`./semgraph-<version>/semgraph[.exe]`). When the CLI ships a new release,
 //! existing extension installs pick up the new binary on the next launch — no
@@ -15,7 +15,7 @@ use zed_extension_api::{
     GithubReleaseOptions, Project, Result,
 };
 
-const REPO: &str = "sunerpy/codegraph-rust";
+const REPO: &str = "OWNER/semgraph";
 const SERVER_ID: &str = "semgraph";
 
 struct SemgraphExtension {

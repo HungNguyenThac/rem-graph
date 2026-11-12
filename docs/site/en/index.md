@@ -17,7 +17,7 @@ hero:
       link: /en/guide/quick-start
     - theme: alt
       text: GitHub
-      link: https://github.com/sunerpy/codegraph-rust
+      link: https://github.com/OWNER/semgraph
 
 home:
   facts:
@@ -105,7 +105,7 @@ home:
     title: From install to the first answer
     items:
       - title: Install
-        command: curl -fsSL https://raw.githubusercontent.com/sunerpy/codegraph-rust/main/scripts/install.sh | sh
+        command: curl -fsSL https://raw.githubusercontent.com/OWNER/semgraph/main/scripts/install.sh | sh
         body: Or the PowerShell script on Windows, or an archive from the releases page.
       - title: Index a project
         command: semgraph init .
@@ -259,15 +259,15 @@ formats are tracked at file level. The table says which is which, rather than on
 ::: code-group
 
 ```sh [Linux and macOS]
-curl -fsSL https://raw.githubusercontent.com/sunerpy/codegraph-rust/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/OWNER/semgraph/main/scripts/install.sh | sh
 ```
 
 ```powershell [Windows]
-irm https://raw.githubusercontent.com/sunerpy/codegraph-rust/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/OWNER/semgraph/main/scripts/install.ps1 | iex
 ```
 
 ```sh [From source]
-cargo install --locked --git https://github.com/sunerpy/codegraph-rust semgraph-rs
+cargo install --locked --git https://github.com/OWNER/semgraph semgraph-rs
 ```
 
 :::
@@ -279,7 +279,7 @@ The scripts check every archive against the release's `SHA256SUMS` before instal
 
 ## Community and feedback
 
-Bug reports and feature requests go to [GitHub Issues](https://github.com/sunerpy/codegraph-rust/issues). Scan the code
+Bug reports and feature requests go to [GitHub Issues](https://github.com/OWNER/semgraph/issues). Scan the code
 with WeChat to follow the Official Account 六月水蓝. Semgraph is MIT-licensed.
 
 <QrCode src="/community/wechat-official-account.jpg" alt="QR code of the WeChat Official Account 六月水蓝" caption="Official Account 六月水蓝" />

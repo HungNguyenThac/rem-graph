@@ -7,9 +7,9 @@
 一个原生二进制集成 tree-sitter 提取、SQLite/FTS5 检索、图遍历、CLI 与 MCP。
 索引器内部不包含 AI 或向量运行时。
 
-[![CI](https://github.com/sunerpy/codegraph-rust/actions/workflows/ci.yml/badge.svg)](https://github.com/sunerpy/codegraph-rust/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/sunerpy/codegraph-rust)](https://github.com/sunerpy/codegraph-rust/releases)
-[![Codecov](https://codecov.io/gh/sunerpy/codegraph-rust/branch/main/graph/badge.svg)](https://codecov.io/gh/sunerpy/codegraph-rust)
+[![CI](https://github.com/OWNER/semgraph/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/semgraph/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/OWNER/semgraph)](https://github.com/OWNER/semgraph/releases)
+[![Codecov](https://codecov.io/gh/OWNER/semgraph/branch/main/graph/badge.svg)](https://codecov.io/gh/OWNER/semgraph)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](../../LICENSE-MIT)
 
 [English](../../README.md) · [简体中文](README.zh-CN.md) ·
@@ -51,24 +51,24 @@ Semgraph 把源码树转换成本地知识图谱：符号成为节点，调用�
 
 ```sh
 # Linux / macOS
-curl -fsSL https://raw.githubusercontent.com/sunerpy/codegraph-rust/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/OWNER/semgraph/main/scripts/install.sh | sh
 ```
 
 ```powershell
 # Windows PowerShell 5.1+
-irm https://raw.githubusercontent.com/sunerpy/codegraph-rust/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/OWNER/semgraph/main/scripts/install.ps1 | iex
 ```
 
 需要可复现安装时固定精确 Release：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/sunerpy/codegraph-rust/vX.Y.Z/scripts/install.sh \
+curl -fsSL https://raw.githubusercontent.com/OWNER/semgraph/vX.Y.Z/scripts/install.sh \
   | SEMGRAPH_VERSION=vX.Y.Z sh
 ```
 
 ```powershell
 $env:SEMGRAPH_VERSION = "vX.Y.Z"
-irm https://raw.githubusercontent.com/sunerpy/codegraph-rust/vX.Y.Z/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/OWNER/semgraph/vX.Y.Z/scripts/install.ps1 | iex
 ```
 
 ### 预编译归档
@@ -90,8 +90,8 @@ Linux 归档是静态链接的 musl 构建，内存分配走 mimalloc；macOS �
 
 ```bash
 gh attestation verify semgraph-X.Y.Z-x86_64-unknown-linux-musl.tar.gz \
-  --repo sunerpy/codegraph-rust \
-  --signer-workflow sunerpy/codegraph-rust/.github/workflows/release.yml \
+  --repo OWNER/semgraph \
+  --signer-workflow OWNER/semgraph/.github/workflows/release.yml \
   --deny-self-hosted-runners
 ```
 
@@ -100,7 +100,9 @@ gh attestation verify semgraph-X.Y.Z-x86_64-unknown-linux-musl.tar.gz \
 本项目不发布到 crates.io：
 
 ```bash
-cargo install --locked --git https://github.com/sunerpy/codegraph-rust semgraph-rs
+cargo install --locked --git https://github.com/OWNER/semgraph semgraph-rs
+# 或从本地检出安装：
+cargo install --locked --path crates/semgraph-cli
 ```
 
 安装后的命令名是 `semgraph`；SQLite 已内置。
@@ -286,8 +288,8 @@ Schema 与 oracle 细节见 [`docs/data-model.md`](../data-model.md) 和
 固定 Rust toolchain 和锁定依赖图都是仓库契约。开始方式：
 
 ```bash
-git clone https://github.com/sunerpy/codegraph-rust.git
-cd codegraph-rust
+git clone https://github.com/OWNER/semgraph.git
+cd semgraph
 make hooks
 make check
 ```
@@ -311,7 +313,7 @@ canonical agent 契约 [`AGENTS.md`](../../AGENTS.md)。
 
 ## 交流与反馈
 
-- 提问、问题报告和功能建议：[GitHub Issues](https://github.com/sunerpy/codegraph-rust/issues)。
+- 提问、问题报告和功能建议：[GitHub Issues](https://github.com/OWNER/semgraph/issues)。
 - 微信：公众号「六月水蓝」。
 
 <img src="../site/public/community/wechat-official-account.jpg" width="180" alt="微信公众号「六月水蓝」的二维码" />

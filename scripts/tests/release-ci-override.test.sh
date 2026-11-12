@@ -36,7 +36,7 @@ SH
 printf '#!/usr/bin/env bash\nexit 0\n' >"$work/bin/sleep"
 chmod +x "$work/bin/gh" "$work/bin/sleep"
 
-repo=sunerpy/codegraph-rust
+repo=OWNER/semgraph
 release=1111111111111111111111111111111111111111
 parent=2222222222222222222222222222222222222222
 head=3333333333333333333333333333333333333333

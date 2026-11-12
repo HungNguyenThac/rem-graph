@@ -39,7 +39,7 @@ for shell_os in MINGW64_NT-10.0-26100 MSYS_NT-10.0-26100 CYGWIN_NT-10.0-26100; d
   run "$shell_os"
   ok=1
   [ "$rc" -ne 0 ] || ok=0
-  grep -Fq 'irm https://raw.githubusercontent.com/sunerpy/codegraph-rust/main/scripts/install.ps1 | iex' "$work/err" || ok=0
+  grep -Fq 'irm https://raw.githubusercontent.com/OWNER/semgraph/main/scripts/install.ps1 | iex' "$work/err" || ok=0
   [ ! -e "$work/downloads" ] || ok=0
   check "$shell_os" "$ok"
 done

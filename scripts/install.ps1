@@ -3,7 +3,7 @@
 Environment: SEMGRAPH_VERSION and SEMGRAPH_INSTALL_DIR. #>
 $ErrorActionPreference = 'Stop'
 
-$Repo = 'sunerpy/codegraph-rust'
+$Repo = 'OWNER/semgraph'
 $Bin = 'semgraph'
 $sums = 'SHA256SUMS'
 $ext = 'zip'

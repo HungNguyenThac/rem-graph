@@ -428,7 +428,7 @@ markers.
 
 Detects your platform, downloads the matching
 `semgraph-<version>-<target>.<ext>` asset from the
-[Releases](https://github.com/sunerpy/codegraph-rust/releases) page, verifies it,
+[Releases](https://github.com/OWNER/semgraph/releases) page, verifies it,
 and atomically replaces the current executable. A plain `self-update` resolves
 the latest release directly and upgrades in one run, regardless of how many
 versions behind you are.
@@ -443,7 +443,7 @@ semgraph self-update --tag vX.Y.Z # pin a specific release tag
 If semgraph lives on a root-owned path (e.g. `/usr/local/bin`), run with
 appropriate privileges. Windows assets are `.zip`; if `self-update` cannot fetch
 them automatically, reinstall via
-`cargo install --git https://github.com/sunerpy/codegraph-rust semgraph-rs`.
+`cargo install --git https://github.com/OWNER/semgraph semgraph-rs`.
 
 ---
 

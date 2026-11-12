@@ -60,7 +60,7 @@ and WSL boundary; an index already in `.semgraph/` there is kept. File watching 
 
 ## How do I report a problem?
 
-Open an issue on [GitHub](https://github.com/sunerpy/codegraph-rust/issues) with the version (`semgraph --version`),
+Open an issue on [GitHub](https://github.com/OWNER/semgraph/issues) with the version (`semgraph --version`),
 your platform, the command and its output. For indexing problems, attach the diagnostic log described in
 [Troubleshooting](../../../troubleshooting.md). It records project-relative paths and timings, not source text, file
 contents or environment variables.

@@ -17,7 +17,7 @@ hero:
       link: /guide/quick-start
     - theme: alt
       text: GitHub
-      link: https://github.com/sunerpy/codegraph-rust
+      link: https://github.com/OWNER/semgraph
 
 home:
   facts:
@@ -105,7 +105,7 @@ home:
     title: 从安装到第一个答案
     items:
       - title: 安装
-        command: curl -fsSL https://raw.githubusercontent.com/sunerpy/codegraph-rust/main/scripts/install.sh | sh
+        command: curl -fsSL https://raw.githubusercontent.com/OWNER/semgraph/main/scripts/install.sh | sh
         body: Windows 上使用 PowerShell 脚本，也可以从发布页下载压缩包。
       - title: 为项目建立索引
         command: semgraph init .
@@ -253,15 +253,15 @@ home:
 ::: code-group
 
 ```sh [Linux 和 macOS]
-curl -fsSL https://raw.githubusercontent.com/sunerpy/codegraph-rust/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/OWNER/semgraph/main/scripts/install.sh | sh
 ```
 
 ```powershell [Windows]
-irm https://raw.githubusercontent.com/sunerpy/codegraph-rust/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/OWNER/semgraph/main/scripts/install.ps1 | iex
 ```
 
 ```sh [从源码]
-cargo install --locked --git https://github.com/sunerpy/codegraph-rust semgraph-rs
+cargo install --locked --git https://github.com/OWNER/semgraph semgraph-rs
 ```
 
 :::
@@ -272,6 +272,6 @@ cargo install --locked --git https://github.com/sunerpy/codegraph-rust semgraph-
 
 ## 交流与反馈
 
-问题报告和功能建议请提交到 [GitHub Issues](https://github.com/sunerpy/codegraph-rust/issues)。使用微信扫码，可以关注公众号「六月水蓝」。Semgraph 以 MIT 许可发布。
+问题报告和功能建议请提交到 [GitHub Issues](https://github.com/OWNER/semgraph/issues)。使用微信扫码，可以关注公众号「六月水蓝」。Semgraph 以 MIT 许可发布。
 
 <QrCode src="/community/wechat-official-account.jpg" alt="微信公众号「六月水蓝」的二维码" caption="公众号「六月水蓝」" />

@@ -3,13 +3,13 @@
 This page covers installing Semgraph, keeping it up to date and removing it again.
 
 Semgraph is one executable named `semgraph`. Releases are published on
-[GitHub Releases](https://github.com/sunerpy/codegraph-rust/releases) for Linux, macOS and Windows; the package is not
+[GitHub Releases](https://github.com/OWNER/semgraph/releases) for Linux, macOS and Windows; the package is not
 on crates.io.
 
 ## Linux and macOS
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/sunerpy/codegraph-rust/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/OWNER/semgraph/main/scripts/install.sh | sh
 ```
 
 The script picks the archive for your platform, refuses to continue unless the archive's SHA-256 matches the
@@ -24,7 +24,7 @@ Set `SEMGRAPH_INSTALL_DIR` to install somewhere else.
 In PowerShell 5.1 or later:
 
 ```powershell
-irm https://raw.githubusercontent.com/sunerpy/codegraph-rust/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/OWNER/semgraph/main/scripts/install.ps1 | iex
 ```
 
 The script verifies the archive the same way and installs `semgraph.exe` into `%LOCALAPPDATA%\Programs\semgraph`.
@@ -39,13 +39,13 @@ Both scripts install the latest release unless `SEMGRAPH_VERSION` names one. To 
 the script from the same tag:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/sunerpy/codegraph-rust/vX.Y.Z/scripts/install.sh \
+curl -fsSL https://raw.githubusercontent.com/OWNER/semgraph/vX.Y.Z/scripts/install.sh \
   | SEMGRAPH_VERSION=vX.Y.Z sh
 ```
 
 ```powershell
 $env:SEMGRAPH_VERSION = "vX.Y.Z"
-irm https://raw.githubusercontent.com/sunerpy/codegraph-rust/vX.Y.Z/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/OWNER/semgraph/vX.Y.Z/scripts/install.ps1 | iex
 ```
 
 ## Download an archive yourself
@@ -69,8 +69,8 @@ Each release also has `SHA256SUMS`, and every archive carries a build attestatio
 ```sh
 sha256sum -c SHA256SUMS --ignore-missing
 gh attestation verify semgraph-X.Y.Z-x86_64-unknown-linux-musl.tar.gz \
-  --repo sunerpy/codegraph-rust \
-  --signer-workflow sunerpy/codegraph-rust/.github/workflows/release.yml \
+  --repo OWNER/semgraph \
+  --signer-workflow OWNER/semgraph/.github/workflows/release.yml \
   --deny-self-hosted-runners
 ```
 
@@ -79,7 +79,7 @@ gh attestation verify semgraph-X.Y.Z-x86_64-unknown-linux-musl.tar.gz \
 With a Rust toolchain and a C compiler (SQLite and the language grammars are compiled from source):
 
 ```sh
-cargo install --locked --git https://github.com/sunerpy/codegraph-rust semgraph-rs
+cargo install --locked --git https://github.com/OWNER/semgraph semgraph-rs
 ```
 
 The package is `semgraph-rs`; the command it installs is `semgraph`. The repository pins the Rust version it is

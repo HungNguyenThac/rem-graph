@@ -4,7 +4,7 @@ description = "Semgraph deterministic code knowledge graph as an MCP context ser
 version = "0.2.1"
 schema_version = 1
 authors = ["sunerpy <nkuzhangshn@gmail.com>"]
-repository = "https://github.com/sunerpy/codegraph-rust"
+repository = "https://github.com/OWNER/semgraph"
 
 [context_servers.semgraph]
 name = "Semgraph"

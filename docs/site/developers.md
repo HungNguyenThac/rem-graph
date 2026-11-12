@@ -2,13 +2,13 @@
 
 本页面向希望从源码构建、修改 Semgraph 或改进本站点的开发者。
 
-Semgraph 以 MIT 许可开源，代码、问题和拉取请求都在 [GitHub](https://github.com/sunerpy/codegraph-rust) 上。它是 TypeScript 项目 [colbymchenry/codegraph](https://github.com/colbymchenry/codegraph) 的 Rust 移植版本，独立开发并持续跟进上游；[上游同步记录](https://github.com/sunerpy/codegraph-rust/blob/main/docs/upstream-sync/UPSTREAM.md)列出了已移植的内容。
+Semgraph 以 MIT 许可开源，代码、问题和拉取请求都在 [GitHub](https://github.com/OWNER/semgraph) 上。它是 TypeScript 项目 [colbymchenry/codegraph](https://github.com/colbymchenry/codegraph) 的 Rust 移植版本，独立开发并持续跟进上游；[上游同步记录](https://github.com/OWNER/semgraph/blob/main/docs/upstream-sync/UPSTREAM.md)列出了已移植的内容。
 
 ## 构建与测试
 
 ```sh
-git clone https://github.com/sunerpy/codegraph-rust
-cd codegraph-rust
+git clone https://github.com/OWNER/semgraph
+cd semgraph
 cargo build --release      # target/release/semgraph
 make check                 # 格式、lint、测试和防护检查：与 CI 相同的门禁
 make pre-ci                # make check，外加查看器前端检查和发布包冒烟测试
@@ -43,7 +43,7 @@ Rust 版本固定在 `rust-toolchain.toml` 中；编译 SQLite 和各语言的�
 - **不含模型**：构建中不能引入任何 AI、embedding 或向量相关的依赖，有专门的防护脚本检查。
 - **出错即停止**：有歧义或不安全的答案保持未解析或直接拒绝。
 
-完整规则（包括提交信息和发布流程）见[贡献者约定](https://github.com/sunerpy/codegraph-rust/blob/main/AGENTS.md)和 [CONTRIBUTING.md](https://github.com/sunerpy/codegraph-rust/blob/main/CONTRIBUTING.md)。
+完整规则（包括提交信息和发布流程）见[贡献者约定](https://github.com/OWNER/semgraph/blob/main/AGENTS.md)和 [CONTRIBUTING.md](https://github.com/OWNER/semgraph/blob/main/CONTRIBUTING.md)。
 
 ## 修改本站点
 

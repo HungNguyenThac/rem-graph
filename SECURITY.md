@@ -11,7 +11,7 @@ newest verified release before reporting an issue already fixed on `main`.
 Do **not** open a public issue for a vulnerability or include exploit details in
 a public discussion. Use GitHub Private Vulnerability Reporting:
 
-<https://github.com/sunerpy/codegraph-rust/security/advisories/new>
+<https://github.com/OWNER/semgraph/security/advisories/new>
 
 Include, when available:
 

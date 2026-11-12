@@ -7,9 +7,9 @@
 Tree-sitter extraction, SQLite/FTS5 search, graph traversal, CLI, and MCP in one
 native binary. No AI or vector runtime inside the indexer.
 
-[![CI](https://github.com/sunerpy/codegraph-rust/actions/workflows/ci.yml/badge.svg)](https://github.com/sunerpy/codegraph-rust/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/sunerpy/codegraph-rust)](https://github.com/sunerpy/codegraph-rust/releases)
-[![Codecov](https://codecov.io/gh/sunerpy/codegraph-rust/branch/main/graph/badge.svg)](https://codecov.io/gh/sunerpy/codegraph-rust)
+[![CI](https://github.com/OWNER/semgraph/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/semgraph/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/OWNER/semgraph)](https://github.com/OWNER/semgraph/releases)
+[![Codecov](https://codecov.io/gh/OWNER/semgraph/branch/main/graph/badge.svg)](https://codecov.io/gh/OWNER/semgraph)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE-MIT)
 
 [English](README.md) · [简体中文](docs/readme/README.zh-CN.md) ·
@@ -58,24 +58,24 @@ verify the checksum, and then install the binary.
 
 ```sh
 # Linux / macOS
-curl -fsSL https://raw.githubusercontent.com/sunerpy/codegraph-rust/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/OWNER/semgraph/main/scripts/install.sh | sh
 ```
 
 ```powershell
 # Windows PowerShell 5.1+
-irm https://raw.githubusercontent.com/sunerpy/codegraph-rust/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/OWNER/semgraph/main/scripts/install.ps1 | iex
 ```
 
 Pin an exact release when reproducibility matters:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/sunerpy/codegraph-rust/vX.Y.Z/scripts/install.sh \
+curl -fsSL https://raw.githubusercontent.com/OWNER/semgraph/vX.Y.Z/scripts/install.sh \
   | SEMGRAPH_VERSION=vX.Y.Z sh
 ```
 
 ```powershell
 $env:SEMGRAPH_VERSION = "vX.Y.Z"
-irm https://raw.githubusercontent.com/sunerpy/codegraph-rust/vX.Y.Z/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/OWNER/semgraph/vX.Y.Z/scripts/install.ps1 | iex
 ```
 
 ### Prebuilt archives
@@ -99,8 +99,8 @@ an archive's build provenance:
 
 ```bash
 gh attestation verify semgraph-X.Y.Z-x86_64-unknown-linux-musl.tar.gz \
-  --repo sunerpy/codegraph-rust \
-  --signer-workflow sunerpy/codegraph-rust/.github/workflows/release.yml \
+  --repo OWNER/semgraph \
+  --signer-workflow OWNER/semgraph/.github/workflows/release.yml \
   --deny-self-hosted-runners
 ```
 
@@ -109,7 +109,9 @@ gh attestation verify semgraph-X.Y.Z-x86_64-unknown-linux-musl.tar.gz \
 The project is not published to crates.io:
 
 ```bash
-cargo install --locked --git https://github.com/sunerpy/codegraph-rust semgraph-rs
+cargo install --locked --git https://github.com/OWNER/semgraph semgraph-rs
+# or, from a local checkout:
+cargo install --locked --path crates/semgraph-cli
 ```
 
 The installed executable is `semgraph`; SQLite is bundled.
@@ -316,8 +318,8 @@ The pinned Rust toolchain and locked dependency graph are repository contracts.
 Start with:
 
 ```bash
-git clone https://github.com/sunerpy/codegraph-rust.git
-cd codegraph-rust
+git clone https://github.com/OWNER/semgraph.git
+cd semgraph
 make hooks
 make check
 ```
@@ -343,7 +345,7 @@ make check
 ## Community
 
 - Questions, bug reports and feature requests:
-  [GitHub Issues](https://github.com/sunerpy/codegraph-rust/issues).
+  [GitHub Issues](https://github.com/OWNER/semgraph/issues).
 - WeChat: the Official Account 六月水蓝.
 
 <img src="docs/site/public/community/wechat-official-account.jpg" width="180" alt="QR code of the WeChat Official Account 六月水蓝" />

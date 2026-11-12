@@ -8,7 +8,7 @@ description: 在哪里提问、报告问题，以及关注 Semgraph 的消息。
 
 ## 问题与建议
 
-问题报告和功能建议请提交到 [GitHub Issues](https://github.com/sunerpy/codegraph-rust/issues)。报告问题时，请附上 `semgraph --version` 的输出和复现步骤。
+问题报告和功能建议请提交到 [GitHub Issues](https://github.com/OWNER/semgraph/issues)。报告问题时，请附上 `semgraph --version` 的输出和复现步骤。
 
 ## 微信公众号
 

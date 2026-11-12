@@ -43,4 +43,4 @@ MCP 服务没有找到可以默认使用的项目。请用 `semgraph init` 为�
 
 ## 如何报告问题？
 
-在 [GitHub](https://github.com/sunerpy/codegraph-rust/issues) 上提交 issue，附上版本号（`semgraph --version`）、平台、所用命令及其输出。索引相关的问题请附上[故障排查](../../troubleshooting.md)中介绍的诊断日志。日志记录的是项目内的相对路径和耗时，不包含源码文本、文件内容和环境变量。
+在 [GitHub](https://github.com/OWNER/semgraph/issues) 上提交 issue，附上版本号（`semgraph --version`）、平台、所用命令及其输出。索引相关的问题请附上[故障排查](../../troubleshooting.md)中介绍的诊断日志。日志记录的是项目内的相对路径和耗时，不包含源码文本、文件内容和环境变量。

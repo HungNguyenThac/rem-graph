@@ -6,7 +6,7 @@
 #   SEMGRAPH_INSTALL_DIR  destination (default: $HOME/.local/bin)
 set -eu
 
-REPO="sunerpy/codegraph-rust"
+REPO="OWNER/semgraph"
 BIN="semgraph"
 SUMS="SHA256SUMS"
 

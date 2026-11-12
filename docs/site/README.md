@@ -151,7 +151,7 @@ Contents read and write and nothing else. GitHub has no API that creates one, so
 interface and stored with:
 
 ```sh
-gh secret set FIRLAB_DOCS_TOKEN --repo sunerpy/codegraph-rust
+gh secret set FIRLAB_DOCS_TOKEN --repo OWNER/semgraph
 ```
 
 Until it exists, `publish-site.yml` stops at its first step with an error that says so, and the site keeps the last

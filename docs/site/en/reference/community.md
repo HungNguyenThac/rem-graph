@@ -8,7 +8,7 @@ This page lists where to ask questions, report problems and follow news about Se
 
 ## Problems and suggestions
 
-Report bugs and request features in [GitHub Issues](https://github.com/sunerpy/codegraph-rust/issues). Include the
+Report bugs and request features in [GitHub Issues](https://github.com/OWNER/semgraph/issues). Include the
 output of `semgraph --version` and the steps that reproduce the problem.
 
 ## WeChat

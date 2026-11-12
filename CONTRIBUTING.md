@@ -21,8 +21,8 @@ The repository pins Rust and all shipped dependencies. Install the non-Rust tool
 reported by `make help`/`make tools-check`, then enable the versioned hook:
 
 ```bash
-git clone https://github.com/sunerpy/codegraph-rust.git
-cd codegraph-rust
+git clone https://github.com/OWNER/semgraph.git
+cd semgraph
 make hooks
 make check
 ```

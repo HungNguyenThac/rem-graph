@@ -2,12 +2,12 @@
 
 本页介绍如何安装 Semgraph、保持更新，以及如何完整卸载。
 
-Semgraph 是一个名为 `semgraph` 的可执行文件。Linux、macOS 和 Windows 的版本发布在 [GitHub Releases](https://github.com/sunerpy/codegraph-rust/releases)，没有发布到 crates.io。
+Semgraph 是一个名为 `semgraph` 的可执行文件。Linux、macOS 和 Windows 的版本发布在 [GitHub Releases](https://github.com/OWNER/semgraph/releases)，没有发布到 crates.io。
 
 ## Linux 和 macOS
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/sunerpy/codegraph-rust/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/OWNER/semgraph/main/scripts/install.sh | sh
 ```
 
 脚本会选择适合当前平台的压缩包，只有在压缩包的 SHA-256 与该版本 `SHA256SUMS` 中的记录一致时才继续，然后把 `semgraph` 安装到 `$HOME/.local/bin`。脚本需要 `curl` 或 `wget`、`tar`，以及 `sha256sum` 或 `shasum`。它不会修改 shell 配置文件：如果该目录不在 `PATH` 中，脚本会提示，由你自行添加。
@@ -19,7 +19,7 @@ curl -fsSL https://raw.githubusercontent.com/sunerpy/codegraph-rust/main/scripts
 在 PowerShell 5.1 或更高版本中运行：
 
 ```powershell
-irm https://raw.githubusercontent.com/sunerpy/codegraph-rust/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/OWNER/semgraph/main/scripts/install.ps1 | iex
 ```
 
 脚本以同样的方式校验压缩包，把 `semgraph.exe` 安装到 `%LOCALAPPDATA%\Programs\semgraph`。如果该目录还不在**用户** `PATH` 中，脚本会把它加进去；重新打开终端后生效。这里同样可以用 `SEMGRAPH_INSTALL_DIR` 指定目录。
@@ -31,13 +31,13 @@ irm https://raw.githubusercontent.com/sunerpy/codegraph-rust/main/scripts/instal
 两个脚本默认安装最新版本，设置 `SEMGRAPH_VERSION` 可以指定版本。需要可复现的安装时，请从同一个标签获取脚本：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/sunerpy/codegraph-rust/vX.Y.Z/scripts/install.sh \
+curl -fsSL https://raw.githubusercontent.com/OWNER/semgraph/vX.Y.Z/scripts/install.sh \
   | SEMGRAPH_VERSION=vX.Y.Z sh
 ```
 
 ```powershell
 $env:SEMGRAPH_VERSION = "vX.Y.Z"
-irm https://raw.githubusercontent.com/sunerpy/codegraph-rust/vX.Y.Z/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/OWNER/semgraph/vX.Y.Z/scripts/install.ps1 | iex
 ```
 
 ## 自行下载压缩包
@@ -60,8 +60,8 @@ Linux 版本是静态链接的，不依赖任何系统库。解压后把 `semgra
 ```sh
 sha256sum -c SHA256SUMS --ignore-missing
 gh attestation verify semgraph-X.Y.Z-x86_64-unknown-linux-musl.tar.gz \
-  --repo sunerpy/codegraph-rust \
-  --signer-workflow sunerpy/codegraph-rust/.github/workflows/release.yml \
+  --repo OWNER/semgraph \
+  --signer-workflow OWNER/semgraph/.github/workflows/release.yml \
   --deny-self-hosted-runners
 ```
 
@@ -70,7 +70,7 @@ gh attestation verify semgraph-X.Y.Z-x86_64-unknown-linux-musl.tar.gz \
 需要 Rust 工具链和 C 编译器（SQLite 和各语言的语法都从源码编译）：
 
 ```sh
-cargo install --locked --git https://github.com/sunerpy/codegraph-rust semgraph-rs
+cargo install --locked --git https://github.com/OWNER/semgraph semgraph-rs
 ```
 
 包名是 `semgraph-rs`，安装的命令是 `semgraph`。仓库在 `rust-toolchain.toml` 中固定了测试所用的 Rust 版本。
