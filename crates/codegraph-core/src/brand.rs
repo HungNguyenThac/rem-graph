@@ -41,6 +41,19 @@ pub const FOREIGN_DATA_DIR_PREFIX: &str = ".codegraph-";
 /// can never steer this build.
 pub const ENV_DIR: &str = "SEMGRAPH_DIR";
 
+/// Discriminator hashed into, and prefixed onto, the out-of-root daemon
+/// rendezvous names (`<tmpdir>/semgraph-v2-<hash>.sock`, the Windows pipe). It is
+/// also the hash salt, so no `semgraph` socket can equal a `codegraph` one for
+/// the same project.
+pub const RENDEZVOUS_PREFIX: &str = "semgraph-v2-";
+
+/// Directory under the user state home (`$XDG_STATE_HOME`, `~/.local/state`,
+/// `%LOCALAPPDATA%`) holding the global `mcp/` and `http/` daemon registries.
+pub const STATE_DIR: &str = "semgraph";
+
+/// Temp-dir bucket used as the state home when no home directory is known.
+pub const STATE_FALLBACK_DIR: &str = "semgraph-state";
+
 /// `true` when `name` (a top-level directory name) is a data directory of
 /// either build: ours, upstream's, or one of their `-*` siblings.
 pub fn is_data_dir_name(name: &str) -> bool {

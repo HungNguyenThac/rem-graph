@@ -19,9 +19,9 @@
 //! `mcp` leaf so the two registries never share a directory):
 //!   1. `SEMGRAPH_MCP_REGISTRY_DIR` (explicit override — used by tests and
 //!      power users);
-//!   2. `XDG_STATE_HOME/codegraph/mcp` when `XDG_STATE_HOME` is set;
-//!   3. `$HOME/.local/state/codegraph/mcp` (unix / XDG fallback);
-//!   4. `%LOCALAPPDATA%\codegraph\mcp` (windows), falling back to `USERPROFILE`.
+//!   2. `XDG_STATE_HOME/semgraph/mcp` when `XDG_STATE_HOME` is set;
+//!   3. `$HOME/.local/state/semgraph/mcp` (unix / XDG fallback);
+//!   4. `%LOCALAPPDATA%\semgraph\mcp` (windows), falling back to `USERPROFILE`.
 //!
 //! Reads distinguish "nobody registered yet" from "the registry could not be
 //! read" — see [`RegistryRead`]. A MISSING directory is the former: it is the
@@ -67,7 +67,9 @@ pub fn registry_dir() -> PathBuf {
             return raw;
         }
     }
-    base_state_dir().join("codegraph").join("mcp")
+    base_state_dir()
+        .join(codegraph_core::brand::STATE_DIR)
+        .join("mcp")
 }
 
 #[cfg(unix)]
@@ -79,7 +81,7 @@ fn base_state_dir() -> PathBuf {
         return PathBuf::from(home).join(".local").join("state");
     }
     // Last resort: a temp-dir bucket so we never write to `/`.
-    std::env::temp_dir().join("codegraph-state")
+    std::env::temp_dir().join(codegraph_core::brand::STATE_FALLBACK_DIR)
 }
 
 #[cfg(windows)]
@@ -90,7 +92,7 @@ fn base_state_dir() -> PathBuf {
     if let Some(profile) = non_empty_env("USERPROFILE") {
         return PathBuf::from(profile).join("AppData").join("Local");
     }
-    std::env::temp_dir().join("codegraph-state")
+    std::env::temp_dir().join(codegraph_core::brand::STATE_FALLBACK_DIR)
 }
 
 fn non_empty_env(key: &str) -> Option<String> {

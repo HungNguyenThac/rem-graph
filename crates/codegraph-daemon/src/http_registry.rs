@@ -10,9 +10,9 @@
 //! Registry directory resolution (dependency-light, no `dirs` crate):
 //!   1. `SEMGRAPH_HTTP_REGISTRY_DIR` (explicit override — used by tests and
 //!      power users);
-//!   2. `XDG_STATE_HOME/codegraph/http` when `XDG_STATE_HOME` is set;
-//!   3. `$HOME/.local/state/codegraph/http` (unix / XDG fallback);
-//!   4. `%LOCALAPPDATA%\codegraph\http` (windows), falling back to `USERPROFILE`.
+//!   2. `XDG_STATE_HOME/semgraph/http` when `XDG_STATE_HOME` is set;
+//!   3. `$HOME/.local/state/semgraph/http` (unix / XDG fallback);
+//!   4. `%LOCALAPPDATA%\semgraph\http` (windows), falling back to `USERPROFILE`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -73,7 +73,9 @@ pub fn registry_dir() -> PathBuf {
             return raw;
         }
     }
-    base_state_dir().join("codegraph").join("http")
+    base_state_dir()
+        .join(codegraph_core::brand::STATE_DIR)
+        .join("http")
 }
 
 #[cfg(unix)]
@@ -85,7 +87,7 @@ fn base_state_dir() -> PathBuf {
         return PathBuf::from(home).join(".local").join("state");
     }
     // Last resort: a temp-dir bucket so we never write to `/`.
-    std::env::temp_dir().join("codegraph-state")
+    std::env::temp_dir().join(codegraph_core::brand::STATE_FALLBACK_DIR)
 }
 
 #[cfg(windows)]
@@ -96,7 +98,7 @@ fn base_state_dir() -> PathBuf {
     if let Some(profile) = non_empty_env("USERPROFILE") {
         return PathBuf::from(profile).join("AppData").join("Local");
     }
-    std::env::temp_dir().join("codegraph-state")
+    std::env::temp_dir().join(codegraph_core::brand::STATE_FALLBACK_DIR)
 }
 
 fn non_empty_env(key: &str) -> Option<String> {

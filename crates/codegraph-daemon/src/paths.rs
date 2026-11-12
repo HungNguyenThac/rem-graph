@@ -17,7 +17,7 @@ const POSIX_SOCKET_PATH_LIMIT: usize = 100;
 /// The v2 rendezvous discriminator carried by the out-of-root socket identities
 /// (the POSIX tmpdir fallback and the Windows namespaced pipe), so a current
 /// daemon can never collide with a legacy `v0.40.4` rendezvous name.
-const V2_RENDEZVOUS_PREFIX: &str = "codegraph-v2-";
+const V2_RENDEZVOUS_PREFIX: &str = codegraph_core::brand::RENDEZVOUS_PREFIX;
 
 /// Resolve the project's index paths, honoring `SEMGRAPH_DIR`.
 pub(crate) fn index_paths(project_root: &Path) -> Result<IndexPaths> {
