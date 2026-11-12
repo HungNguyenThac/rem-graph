@@ -196,13 +196,13 @@ Run `codegraph install --target=zed` to write the bare global entry, or
 ### Zed over SSH (remote development)
 
 **Symptom.** You open a remote SSH project in Zed (Zed UI on your local machine,
-code and `.codegraph/` index on a remote Linux host). All codegraph MCP tools
+code and `.semgraph/` index on a remote Linux host). All codegraph MCP tools
 return empty — "No relevant code found" — even after the index built successfully.
 
 **Root cause.** Zed currently executes `context_servers` entries on the **local
 machine**, not on the remote host. This is true even when a remote SSH project is
 open: the `command: "codegraph"` runs locally, cannot reach the remote
-`.codegraph/` index, and returns nothing. Native remote MCP execution — running
+`.semgraph/` index, and returns nothing. Native remote MCP execution — running
 the server on the remote host — is not yet implemented in Zed (tracked in Zed's
 GitHub issues; status as of mid-2026).
 
@@ -307,11 +307,11 @@ native remote MCP support.
 `tools/list` surfaces only the **4 default tools** by default
 (`explore`, `node`, `search`, `callers` — the `DEFAULT_MCP_TOOLS` set). All 10
 tools remain callable via `tools/call`. To expose additional tools in `tools/list`,
-set the `CODEGRAPH_MCP_TOOLS` environment variable to a comma-separated list of
+set the `SEMGRAPH_MCP_TOOLS` environment variable to a comma-separated list of
 short names, e.g.:
 
 ```bash
-CODEGRAPH_MCP_TOOLS=explore,node,search,callers,impact,check codegraph serve --mcp
+SEMGRAPH_MCP_TOOLS=explore,node,search,callers,impact,check codegraph serve --mcp
 ```
 
 ---
@@ -320,16 +320,16 @@ CODEGRAPH_MCP_TOOLS=explore,node,search,callers,impact,check codegraph serve --m
 
 | Tool                | Purpose                                                                                                                                 |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `codegraph_explore` | PRIMARY tool: blast radius + relationship map + dynamic-dispatch boundaries + source blocks (output is size-adaptive to project scale). |
-| `codegraph_search`  | FTS5 + multi-signal scored symbol search.                                                                                               |
-| `codegraph_node`    | Node detail (symbol view) or file view (line-numbered source). A smarter `Read`.                                                        |
-| `codegraph_callers` | Callers of a symbol (along calls/references/imports edges).                                                                             |
-| `codegraph_callees` | Targets a symbol calls.                                                                                                                 |
-| `codegraph_impact`  | Blast radius of changing a symbol (transitive incoming deps).                                                                           |
-| `codegraph_status`  | Index status summary (files/nodes/edges/DB size/stale files).                                                                           |
-| `codegraph_files`   | List/tree indexed files under a path.                                                                                                   |
-| `codegraph_check`   | Circular-dependency detection. Returns each cycle as `a.ts -> b.ts -> a.ts`.                                                            |
-| `codegraph_export`  | Whole-graph NetworkX node-link JSON export with optional PageRank centrality.                                                           |
+| `semgraph_explore` | PRIMARY tool: blast radius + relationship map + dynamic-dispatch boundaries + source blocks (output is size-adaptive to project scale). |
+| `semgraph_search`  | FTS5 + multi-signal scored symbol search.                                                                                               |
+| `semgraph_node`    | Node detail (symbol view) or file view (line-numbered source). A smarter `Read`.                                                        |
+| `semgraph_callers` | Callers of a symbol (along calls/references/imports edges).                                                                             |
+| `semgraph_callees` | Targets a symbol calls.                                                                                                                 |
+| `semgraph_impact`  | Blast radius of changing a symbol (transitive incoming deps).                                                                           |
+| `semgraph_status`  | Index status summary (files/nodes/edges/DB size/stale files).                                                                           |
+| `semgraph_files`   | List/tree indexed files under a path.                                                                                                   |
+| `semgraph_check`   | Circular-dependency detection. Returns each cycle as `a.ts -> b.ts -> a.ts`.                                                            |
+| `semgraph_export`  | Whole-graph NetworkX node-link JSON export with optional PageRank centrality.                                                           |
 
 Every tool is query-only, so each carries MCP tool **annotations** in
 `tools/list` — `readOnlyHint: true`, `destructiveHint: false`,
@@ -339,14 +339,14 @@ describes the caller's environment: a tool never writes a source file or any
 path outside the project's index directory. The first call with an explicit
 `projectPath` may start that project's shared daemon and bring its
 **existing** derived index up to date (see the explicit-project lifecycle
-below); that is cache maintenance inside `.codegraph/`, never the creation of
+below); that is cache maintenance inside `.semgraph/`, never the creation of
 an index or a change to user files, so the hint stays `true`.
 
 ---
 
 ## Tool Usage Notes
 
-**`codegraph_explore`** is the primary entry point for agent queries. One call
+**`semgraph_explore`** is the primary entry point for agent queries. One call
 returns the symbols relevant to a query, their verbatim source grouped by file,
 plus the call/impact graph around them. Prefer it over individual `callers`/
 `callees` chains when surveying an unfamiliar area.
@@ -393,7 +393,7 @@ whole response while every other file keeps exactly the section it was given.
 Explore also resolves prose and camelCase query segments against indexed symbol
 names, then merges the resulting callable, Variable, and Constant names as
 dampened exact seeds. This recovers names such as `feedAtBottom` from "feed
-bottom" while keeping ordinary `codegraph_search` on its fast SQL/FTS path.
+bottom" while keeping ordinary `semgraph_search` on its fast SQL/FTS path.
 
 The blast-radius block that `explore` prints reports **measured** test coverage.
 When no test file calls a root directly, codegraph walks UP the caller graph
@@ -412,7 +412,7 @@ Neither not-found form carries a warning glyph any more: the note states what wa
 searched instead of implying the symbol is untested, which for anything reached
 through a helper it usually was not.
 
-**`codegraph_node`** accepts a symbol name, qualified name, exact node ID (for
+**`semgraph_node`** accepts a symbol name, qualified name, exact node ID (for
 example, `node.id` from CLI `codegraph search --json`), or a file path. `file`
 and `line` can pin an overloaded symbol to one definition. When given a file
 path without a symbol it returns the file's source with line numbers, which is a
@@ -427,7 +427,7 @@ miss may strip a valid positive selector. A single line supplies the default
 `{"file":"src/app.ts:42-80","offset":5,"limit":2}` reads lines 5–6. Invalid,
 zero, reversed, overflowing, and ambiguous Windows-drive spellings stay literal.
 
-**`codegraph_callers`**, **`codegraph_callees`**, and **`codegraph_impact`** do
+**`semgraph_callers`**, **`semgraph_callees`**, and **`semgraph_impact`** do
 not silently merge unrelated same-named definitions. Results are grouped by
 `(filePath, qualifiedName)`; same-definition overloads stay together, while two
 apps that each define `handle` get separate sections/blast radii. Pass `file`
@@ -437,15 +437,15 @@ returning a misleading empty result. Caller/callee limits apply per definition;
 when a cap hides rows, the response reports `Showing N of M` and tells the host
 to widen `limit` (up to 100).
 
-**`codegraph_impact`** returns the transitive incoming dependency set — every
+**`semgraph_impact`** returns the transitive incoming dependency set — every
 symbol that would break if the queried symbol changed. Use it before a refactor
 to understand the blast radius instead of walking callers manually.
 
-**`codegraph_check`** returns cycles as ordered lists of file paths. It's
+**`semgraph_check`** returns cycles as ordered lists of file paths. It's
 additive: most projects have zero cycles; run it after a large dependency
 restructuring to confirm no new cycles were introduced.
 
-**`codegraph_status`** appends a `Pending sync` section when the current source
+**`semgraph_status`** appends a `Pending sync` section when the current source
 scope differs from the persisted file inventory. It sees committed-but-unindexed
 work as well as working-tree and non-Git changes, applies the same project scope
 and content-hash gates as whole-tree sync, and lists each added/modified/removed
@@ -453,7 +453,7 @@ path. The check is read-only and holds the engine's existing shared index lease.
 In a git work tree it takes the same git fast path as `codegraph status`, and it
 falls back to the full inventory under the same conditions.
 
-**`codegraph_export`** dumps the complete graph as NetworkX node-link JSON.
+**`semgraph_export`** dumps the complete graph as NetworkX node-link JSON.
 Useful for external visualization tools, custom analysis scripts, or feeding an
 LLM a high-level structural summary of the entire codebase.
 
@@ -471,7 +471,7 @@ Two distinct error channels:
 
 ## Daemon & live watch
 
-When the project is indexed (`.codegraph/` exists), `serve --mcp` does not run
+When the project is indexed (`.semgraph/` exists), `serve --mcp` does not run
 inline. Instead it spawns — or proxies to — a single shared detached daemon
 process per project. Multiple agent clients (e.g. Claude Code + Cursor open
 simultaneously) all attach to the same daemon, so the index is loaded and
@@ -490,11 +490,11 @@ other request, and the daemon's handler answers it with
 
 The daemon runs a file watcher (`codegraph-watch`) that live-reindexes changed
 files. Events are debounced (default ~2 s; tunable via
-`CODEGRAPH_WATCH_DEBOUNCE_MS`) so a burst of saves triggers one incremental
+`SEMGRAPH_WATCH_DEBOUNCE_MS`) so a burst of saves triggers one incremental
 rebuild rather than many. A burst of more than 500 paths, or any sign that the
 OS dropped events, runs one full project reconcile instead (see
 [`cli.md`](cli.md#live-file-watch)). The watcher is auto-disabled on WSL2 `/mnt/` drives
-where recursive watch is too slow; set `CODEGRAPH_FORCE_WATCH=1` to override.
+where recursive watch is too slow; set `SEMGRAPH_FORCE_WATCH=1` to override.
 The selected index root's `config.toml` and `codegraph.json`, the project root
 `.gitignore`, and `.git/info/exclude` are live control files: their events bypass ordinary
 include/exclude filtering, reload the running scope, reconcile OS watch targets,
@@ -509,18 +509,18 @@ edits on its next search/explore request without changing the graph.
 
 Exactly one process owns background writes for each indexed project. Besides the
 short-lived `index.lock` leases taken by individual mutations, the daemon holds an
-OS kernel exclusive lock on `.codegraph/writer.pid` for its whole watcher/catch-up
+OS kernel exclusive lock on `.semgraph/writer.pid` for its whole watcher/catch-up
 lifetime. The file's JSON is diagnostic; process death releases the kernel lock
 without trusting PID reuse or deleting/recreating the authority path. On a cold
 daemon start, the foreground stdio process answers the first handshake directly
 but starts no second watcher. It then retains a passive connection to the daemon
 it started, so the daemon keeps live sync running for as long as the session is
 open instead of idle-exiting under it; if that connection is lost, the session
-starts or re-attaches a daemon with backoff (`CODEGRAPH_DAEMON_RETRY_MS`, see
+starts or re-attaches a daemon with backoff (`SEMGRAPH_DAEMON_RETRY_MS`, see
 [`cli.md`](cli.md#detached-daemon-lifecycle)). A daemon left running by an older
 release is drained and replaced by one from the session's own install; a newer or
 unresponsive one is left alone, and the session then serves reads without
-auto-sync and says so on stderr. When `CODEGRAPH_NO_DAEMON=1` is used, the foreground
+auto-sync and says so on stderr. When `SEMGRAPH_NO_DAEMON=1` is used, the foreground
 process owns this writer lock; a second direct server for the same project exits
 with actionable guidance. Read-only/no-default sessions take no writer lock.
 When the resolved root is exactly `$HOME` or the filesystem root (`/`), the
@@ -541,7 +541,7 @@ request's `_meta`; such a session is answered throughout by the handler a direct
 session uses, still with no background services for the broad root. That
 lifecycle has no roots, so the session never adopts the client's workspace: its
 tools list `projectPath` as required, and a call that passes one still gets that
-project's shared daemon and watcher (see below). `CODEGRAPH_FORCE_WATCH` does **not**
+project's shared daemon and watcher (see below). `SEMGRAPH_FORCE_WATCH` does **not**
 override this guard (it only overrides the WSL2 `/mnt/` disable). A real project
 nested under `$HOME` (e.g. `~/projects/myapp`) is unaffected and gets the full
 daemon, watcher, and catch-up. To guarantee per-project services for clients that
@@ -575,7 +575,7 @@ exited, or the project's index was removed or re-created since the service
 attached, the stale connection is released and the next call attaches and
 catches up again instead of answering without live synchronization. This never
 creates an index, selects a default, or eagerly watches all discovered
-children. `CODEGRAPH_NO_DAEMON=1` explicitly opts out of this lazy daemon-backed
+children. `SEMGRAPH_NO_DAEMON=1` explicitly opts out of this lazy daemon-backed
 lifecycle; `--no-watch` still permits the first catch-up but disables later
 file watching. Streamable HTTP global/no-path mode does not adopt a cwd child;
 because HTTP requests carry no session, one explicit-project service broker is
@@ -587,7 +587,7 @@ connections last until the server exits.
 ## Project resolution
 
 `tools/list` **always** returns the full default tool surface (4 tools by
-default, or the `CODEGRAPH_MCP_TOOLS` allowlist). What changes depending on
+default, or the `SEMGRAPH_MCP_TOOLS` allowlist). What changes depending on
 whether a default project was resolved is which tool parameters are required:
 
 - **`projectPath` optional** — the server resolved a default project. Tools just
@@ -601,7 +601,7 @@ The stdio server resolves a default project from these sources:
 
 1. **`--path` flag** — explicit pin; always wins.
 2. **find-up from cwd** — ascends from the working directory to the nearest
-   `.codegraph/` index root. A cwd at or inside an indexed project resolves it
+   `.semgraph/` index root. A cwd at or inside an indexed project resolves it
    here, and `projectPath` is optional.
 3. **bounded workspace child scan** — if find-up yields nothing and the launch
    directory contains `.git` or a workspace manifest, scan at most four levels,
@@ -646,7 +646,7 @@ default project.
 > `projectPath` gives that project its own daemon and watcher.
 
 The daemon exits automatically after all clients disconnect and an idle timeout
-elapses. Logs are appended to `.codegraph/daemon.log`. A stale lock (e.g. after
+elapses. Logs are appended to `.semgraph/daemon.log`. A stale lock (e.g. after
 a crash) can be cleared with `codegraph unlock`.
 
 On Unix, the detached daemon calls `setsid` to become a session leader, so when
@@ -658,7 +658,7 @@ for this check because a deliberately daemonized process legitimately reparents
 to `init`.
 
 To disable the daemon entirely and run the MCP server in the foreground, set
-`CODEGRAPH_NO_DAEMON=1`. Run only one such writer per indexed project; additional
+`SEMGRAPH_NO_DAEMON=1`. Run only one such writer per indexed project; additional
 clients should leave daemon mode enabled and proxy to the shared process. For the
 full set of env-var knobs — timeouts, sweep intervals, watch settings — see
 [`docs/cli.md`](cli.md).
@@ -682,7 +682,7 @@ inject context but _how much_:
   Latin, Cyrillic, Greek, CJK, Hangul, Arabic, Hebrew, Thai, and Devanagari
   scripts), OR a code-shaped token (`getUserId`, `get_user`, `Counter()`,
   `user.login`) that is verified as a real symbol in the index, runs
-  `codegraph_explore` and injects its full output (capped at 9,000 UTF-8 bytes,
+  `semgraph_explore` and injects its full output (capped at 9,000 UTF-8 bytes,
   leaving wrapper headroom under Claude Code's 10,000-byte inline limit).
 - **Plain words matching indexed symbols → short hint.** When the prompt has no
   structural keyword or verified token but its prose words match indexed
@@ -696,8 +696,8 @@ inject context but _how much_:
 The gate is a pure, deterministic function of the prompt plus the current
 indexed node-name set: the plain-words tier is derived at query time from the
 existing symbol names (no extra table, no schema change), and there is **no
-telemetry or tracking of any kind**. Set `CODEGRAPH_NO_PROMPT_HOOK=1` (or
-`CODEGRAPH_PROMPT_HOOK=0`) to disable the hook without editing the config. Every
+telemetry or tracking of any kind**. Set `SEMGRAPH_NO_PROMPT_HOOK=1` (or
+`SEMGRAPH_PROMPT_HOOK=0`) to disable the hook without editing the config. Every
 failure path — kill-switch, non-matching prompt, no index, engine error — exits 0
 with no output; the hook is degradable by contract and never breaks the prompt.
 Host-generated task completions and subagent hand-backs are also discarded
@@ -738,12 +738,12 @@ stats the same file twice.
 Stored line numbers are unsafe once the bytes moved, so codegraph will not slice a
 drifted file at them. Instead:
 
-- **`codegraph_node`** on a symbol in a drifted file emits the file's full
+- **`semgraph_node`** on a symbol in a drifted file emits the file's full
   **current** source when it fits under the 2000-line whole-file cap
   (`FILE_MODE_MAX_LINES`, the same ceiling normal file mode uses). Over the cap,
   the body is omitted with a notice; the location and signature are still shown,
   flagged as possibly shifted.
-- **`codegraph_explore`** flags a drifted file and disables adaptive, skeleton,
+- **`semgraph_explore`** flags a drifted file and disables adaptive, skeleton,
   and cluster slicing for it. Whole-file rendering is correct by construction, so
   a small file still comes back in full; a large one is omitted rather than
   sliced.
@@ -789,8 +789,8 @@ per-file banner above:
   persistently). Responses start with `⚠️ CodeGraph auto-sync is DISABLED …` and
   the reason; run `codegraph sync` and restart the server.
 
-In either state `codegraph_search`, `codegraph_callers`, `codegraph_callees`
-and `codegraph_impact` check every indexed file they would name against disk,
+In either state `semgraph_search`, `semgraph_callers`, `semgraph_callees`
+and `semgraph_impact` check every indexed file they would name against disk,
 and when one changed or disappeared since its last sync they name those files
-instead of answering from the frozen graph. `codegraph_status` reports the
+instead of answering from the frozen graph. `semgraph_status` reports the
 state as `Auto-sync:`.
