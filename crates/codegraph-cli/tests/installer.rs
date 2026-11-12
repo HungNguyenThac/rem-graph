@@ -562,3 +562,78 @@ fn install_defaults_to_the_project_and_leaves_home_alone() {
     fx.run(&["uninstall", "--yes"]);
     assert_eq!(fs::read_dir(&fx.home).unwrap().count(), 0);
 }
+
+fn tree_snapshot(root: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                let rel = path.strip_prefix(root).unwrap().display().to_string();
+                out.push((rel, fs::read(&path).unwrap()));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+#[test]
+fn an_existing_codegraph_registration_survives_install_and_uninstall() {
+    // The machine uses the global CodeGraph in every other repo: its entries,
+    // both user-wide (fake HOME) and in this project, must be left alone.
+    let fx = Fixture::new("keeps-codegraph");
+    let home_claude = fx.home.join(".claude.json");
+    fs::write(
+        &home_claude,
+        r#"{"mcpServers":{"codegraph":{"command":"codegraph","args":["serve","--mcp"]}}}"#,
+    )
+    .unwrap();
+    let home_before = tree_snapshot(&fx.home);
+
+    let mcp = fx.project.join(".mcp.json");
+    fs::write(
+        &mcp,
+        r#"{"mcpServers":{"codegraph":{"command":"codegraph","args":["serve","--mcp"]},"other":{"command":"foo"}}}"#,
+    )
+    .unwrap();
+    let claude_md = fx.project.join(".claude/CLAUDE.md");
+    fs::create_dir_all(claude_md.parent().unwrap()).unwrap();
+    let theirs =
+        "<!-- CODEGRAPH_START -->\n## CodeGraph\nuse codegraph_explore\n<!-- CODEGRAPH_END -->\n";
+    fs::write(&claude_md, format!("user text\n\n{theirs}")).unwrap();
+
+    fx.run(&["install", "--target=claude", "--yes"]);
+    let servers = read_json(&mcp)["mcpServers"].clone();
+    assert_eq!(servers["codegraph"]["command"], "codegraph", "{servers}");
+    assert_eq!(servers["other"]["command"], "foo");
+    assert_eq!(servers["semgraph"]["command"], "semgraph", "{servers}");
+    let md = fs::read_to_string(&claude_md).unwrap();
+    assert!(
+        md.contains(theirs),
+        "the CodeGraph marker block must stay:\n{md}"
+    );
+    assert!(md.contains("<!-- SEMGRAPH_START -->"), "{md}");
+    assert_eq!(tree_snapshot(&fx.home), home_before, "install touched HOME");
+
+    fx.run(&["uninstall", "--target=claude", "--yes"]);
+    let servers = read_json(&mcp)["mcpServers"].clone();
+    assert_eq!(servers["codegraph"]["command"], "codegraph", "{servers}");
+    assert_eq!(servers["other"]["command"], "foo");
+    assert!(servers.get("semgraph").is_none(), "{servers}");
+    let md = fs::read_to_string(&claude_md).unwrap();
+    assert!(
+        md.contains(theirs),
+        "uninstall removed CodeGraph's block:\n{md}"
+    );
+    assert!(!md.contains("SEMGRAPH_START"), "{md}");
+    assert!(md.contains("user text"));
+    assert_eq!(
+        tree_snapshot(&fx.home),
+        home_before,
+        "uninstall touched HOME"
+    );
+}
