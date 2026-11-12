@@ -86,7 +86,7 @@ fn read_reply_for(
 fn real_client_tools_call_through_daemon_session_returns_result() {
     unsafe { std::env::set_var("SEMGRAPH_NO_WATCH", "1") };
 
-    // A REAL indexed project so `codegraph_search` actually resolves + runs a
+    // A REAL indexed project so `semgraph_search` actually resolves + runs a
     // tool (mirrors the mcp-crate `real_indexed_project` helper): copy the
     // golden mini db into the temp project's `.semgraph/`.
     let project = temp_indexed_project("rmcp-toolscall");
@@ -120,7 +120,7 @@ fn real_client_tools_call_through_daemon_session_returns_result() {
         .expect("daemon session must answer initialize");
     assert_eq!(
         init_reply["result"]["serverInfo"]["name"],
-        serde_json::json!("codegraph")
+        serde_json::json!("semgraph")
     );
 
     // initialized notification, then a REAL pause so the daemon's transport
@@ -132,7 +132,7 @@ fn real_client_tools_call_through_daemon_session_returns_result() {
     std::thread::sleep(Duration::from_millis(500));
 
     // tools/call — the request that previously hung.
-    let call = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"codegraph_search","arguments":{"query":"add"}}}"#;
+    let call = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"semgraph_search","arguments":{"query":"add"}}}"#;
     writeln!(stream, "{call}").unwrap();
     stream.flush().unwrap();
 

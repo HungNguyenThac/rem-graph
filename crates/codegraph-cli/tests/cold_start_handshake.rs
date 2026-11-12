@@ -14,7 +14,7 @@
 //!
 //!   (a) the `initialize` response arrives within a STRICT bound (< 2s),
 //!   (b) the `tools/list` response arrives within the same strict bound and its
-//!       tool list CONTAINS `codegraph_search` AND `codegraph_explore`.
+//!       tool list CONTAINS `semgraph_search` AND `semgraph_explore`.
 //!
 //! The 2s bound is the whole point of the fix: because the cold path no longer
 //! blocks on the daemon prelude, the handshake must be near-instant. It is also
@@ -248,7 +248,7 @@ fn cold_start_serve_answers_handshake_within_bound() {
     );
     assert_eq!(
         init["result"]["serverInfo"]["name"],
-        serde_json::json!("codegraph"),
+        serde_json::json!("semgraph"),
         "cold-start serve must identify as codegraph: {init}"
     );
 
@@ -275,12 +275,12 @@ fn cold_start_serve_answers_handshake_within_bound() {
         .filter_map(|tool| tool["name"].as_str().map(str::to_owned))
         .collect();
     assert!(
-        names.iter().any(|n| n == "codegraph_search"),
-        "tools/list must include codegraph_search; got {names:?}"
+        names.iter().any(|n| n == "semgraph_search"),
+        "tools/list must include semgraph_search; got {names:?}"
     );
     assert!(
-        names.iter().any(|n| n == "codegraph_explore"),
-        "tools/list must include codegraph_explore; got {names:?}"
+        names.iter().any(|n| n == "semgraph_explore"),
+        "tools/list must include semgraph_explore; got {names:?}"
     );
 
     // TEARDOWN: reap the fire-and-forget shared daemon the cold path spawned so

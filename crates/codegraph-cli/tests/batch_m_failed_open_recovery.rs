@@ -554,7 +554,7 @@ fn search_frame(id: i64, project: &Path, query: &str) -> Value {
         "id": id,
         "method": "tools/call",
         "params": {
-            "name": "codegraph_search",
+            "name": "semgraph_search",
             "arguments": {
                 "query": query,
                 "projectPath": project.to_str().expect("utf8 project path")
@@ -620,7 +620,7 @@ fn failed_engine_open_is_not_cached_and_next_request_recovers() {
     let init_response = server.await_response(1);
     assert_eq!(
         init_response["result"]["serverInfo"]["name"],
-        json!("codegraph"),
+        json!("semgraph"),
         "the long-lived process must be the shipped codegraph MCP server: {init_response}"
     );
     server.send(&initialized);
@@ -720,7 +720,7 @@ fn in_process_engine_open_failure_leaves_no_cached_state_and_reopens_repaired() 
 
     let engine = codegraph_mcp::CodeGraphEngine::open(&project)
         .expect("the SAME process must reopen the repaired namespace");
-    let result = engine.execute("codegraph_search", &json!({ "query": REPAIRED_SYMBOL }));
+    let result = engine.execute("semgraph_search", &json!({ "query": REPAIRED_SYMBOL }));
     assert_ne!(
         result.is_error,
         Some(true),

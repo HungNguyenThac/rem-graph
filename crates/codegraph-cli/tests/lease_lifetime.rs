@@ -244,7 +244,7 @@ fn mcp_frames(project: &Path) -> Vec<u8> {
         serde_json::json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
         serde_json::json!({
             "jsonrpc":"2.0", "id":2, "method":"tools/call",
-            "params":{"name":"codegraph_search","arguments":{"query":"add","projectPath":project}}
+            "params":{"name":"semgraph_search","arguments":{"query":"add","projectPath":project}}
         }),
     )
     .into_bytes()
@@ -314,7 +314,7 @@ fn send_http_tool_call(stream: &mut TcpStream, address: SocketAddr, project: &Pa
         .expect("set HTTP write timeout");
     let body = serde_json::json!({
         "jsonrpc":"2.0", "id":7, "method":"tools/call",
-        "params":{"name":"codegraph_search","arguments":{"query":"add","projectPath":project}}
+        "params":{"name":"semgraph_search","arguments":{"query":"add","projectPath":project}}
     })
     .to_string();
     write!(

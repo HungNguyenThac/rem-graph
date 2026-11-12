@@ -3,7 +3,7 @@
 //! Drives `codegraph serve --mcp` (forced DIRECT via `SEMGRAPH_NO_DAEMON=1`)
 //! over its stdin/stdout JSON-RPC pipes, writes a NEW source file with a
 //! uniquely-named symbol, and asserts the in-process watcher re-indexes it so a
-//! subsequent `codegraph_search` finds the new symbol. The `--no-watch` variant
+//! subsequent `semgraph_search` finds the new symbol. The `--no-watch` variant
 //! asserts the symbol is NOT found (auto-sync disabled).
 //!
 //! De-flaking: the watcher debounce is pinned to 100ms via
@@ -150,14 +150,14 @@ impl Drop for ServeProcess {
     }
 }
 
-/// Issue a `codegraph_search` for `symbol` and return whether it was FOUND.
+/// Issue a `semgraph_search` for `symbol` and return whether it was FOUND.
 ///
 /// The not-found response echoes the query (`No results found for "<symbol>"`),
 /// so a naive substring check on the symbol is always true; we instead key on
 /// the explicit not-found sentinel to decide presence.
 fn search_finds(serve: &mut ServeProcess, id: u64, symbol: &str) -> bool {
     let req = format!(
-        r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"codegraph_search","arguments":{{"query":"{symbol}"}}}}}}"#
+        r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"semgraph_search","arguments":{{"query":"{symbol}"}}}}}}"#
     );
     serve.send(&req);
     match serve.read_line() {

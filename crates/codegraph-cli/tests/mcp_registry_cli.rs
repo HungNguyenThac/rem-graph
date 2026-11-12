@@ -198,7 +198,7 @@ impl LiveServer {
         let deadline = Instant::now() + Duration::from_secs(20);
         let response =
             read_json_line_with_id(&mut stdout, 1, deadline).expect("initialize must be answered");
-        assert_eq!(response["result"]["serverInfo"]["name"], json!("codegraph"));
+        assert_eq!(response["result"]["serverInfo"]["name"], json!("semgraph"));
         Self {
             child,
             stdin: Some(stdin),
@@ -468,7 +468,7 @@ fn home_guard_serve_registers_itself() {
     let deadline = Instant::now() + Duration::from_secs(20);
     let response = read_json_line_with_id(&mut stdout, 1, deadline)
         .expect("the home-guard path must still answer initialize");
-    assert_eq!(response["result"]["serverInfo"]["name"], json!("codegraph"));
+    assert_eq!(response["result"]["serverInfo"]["name"], json!("semgraph"));
 
     // THEN it registered itself, exactly like the Direct arm does.
     let raw = std::fs::read_to_string(&entry_path).unwrap_or_else(|error| {

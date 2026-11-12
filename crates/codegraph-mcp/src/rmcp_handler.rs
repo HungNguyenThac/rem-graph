@@ -44,7 +44,7 @@ use crate::roots::{
 };
 use crate::schemas;
 
-const SERVER_NAME: &str = "codegraph";
+const SERVER_NAME: &str = codegraph_core::brand::MCP_SERVER_NAME;
 const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Test-only tool name that forces the `spawn_blocking` closure to panic, so
@@ -1232,7 +1232,7 @@ mod handler_tests {
     #[test]
     fn execute_owned_open_failure_returns_error_result() {
         let project = placeholder_indexed("exec-open-fail");
-        let result = execute_owned(&project.path, "codegraph_search", &json!({}));
+        let result = execute_owned(&project.path, "semgraph_search", &json!({}));
         assert_eq!(result.is_error, Some(true));
         let text: String = result.content.iter().map(|c| c.text.clone()).collect();
         assert!(
@@ -1464,17 +1464,9 @@ mod handler_tests {
     #[test]
     fn execute_owned_success_opens_request_scoped_engine_and_runs_tool() {
         let project = real_indexed_project("exec-ok");
-        let first = execute_owned(
-            &project.path,
-            "codegraph_search",
-            &json!({ "query": "add" }),
-        );
+        let first = execute_owned(&project.path, "semgraph_search", &json!({ "query": "add" }));
         assert_ne!(first.is_error, Some(true), "search on indexed project");
-        let second = execute_owned(
-            &project.path,
-            "codegraph_search",
-            &json!({ "query": "add" }),
-        );
+        let second = execute_owned(&project.path, "semgraph_search", &json!({ "query": "add" }));
         assert_ne!(
             second.is_error,
             Some(true),
@@ -1528,7 +1520,7 @@ mod handler_tests {
             let (client, task) = connect(handler).await;
             let result = client
                 .call_tool(call_params(
-                    "codegraph_search",
+                    "semgraph_search",
                     json!({ "query": "add", "projectPath": "/no/such/indexed/project/xyz" }),
                 ))
                 .await
@@ -1564,7 +1556,7 @@ mod handler_tests {
             let handler = CodeGraphHandler::new(Some(project.path.clone()));
             let (client, task) = connect(handler).await;
             let ok = client
-                .call_tool(call_params("codegraph_search", json!({ "query": "add" })))
+                .call_tool(call_params("semgraph_search", json!({ "query": "add" })))
                 .await
                 .expect("unbounded call still returns a result");
             assert_ne!(ok.is_error, Some(true), "search on indexed project");

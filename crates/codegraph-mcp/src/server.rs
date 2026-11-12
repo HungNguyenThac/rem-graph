@@ -28,7 +28,7 @@ use crate::schemas;
 /// `PROTOCOL_VERSION` (`session.ts:34`).
 const PROTOCOL_VERSION: &str = "2024-11-05";
 /// `SERVER_INFO.name` (`session.ts:28-31`).
-const SERVER_NAME: &str = "codegraph";
+const SERVER_NAME: &str = codegraph_core::brand::MCP_SERVER_NAME;
 /// `SERVER_INFO.version` — follows the real crate version (`CARGO_PKG_VERSION`),
 /// so it auto-tracks release-please bumps instead of drifting.
 const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -1313,7 +1313,7 @@ mod tests {
                 "jsonrpc": "2.0",
                 "id": 13,
                 "method": "tools/call",
-                "params": { "name": "codegraph_search", "arguments": { "query": "x" } }
+                "params": { "name": "semgraph_search", "arguments": { "query": "x" } }
             }),
         );
         assert!(
@@ -1341,7 +1341,7 @@ mod tests {
                 "id": 14,
                 "method": "tools/call",
                 "params": {
-                    "name": "codegraph_search",
+                    "name": "semgraph_search",
                     "arguments": { "query": "x", "projectPath": "/no/such/indexed/project/xyz" }
                 }
             }),
@@ -1366,7 +1366,7 @@ mod tests {
                 "id": 15,
                 "method": "tools/call",
                 "params": {
-                    "name": "codegraph_search",
+                    "name": "semgraph_search",
                     "arguments": { "query": "x", "projectPath": raw }
                 }
             }),
@@ -1627,7 +1627,7 @@ mod tests {
             "jsonrpc": "2.0", "id": 1, "method": "tools/call",
             "params": {
                 "_meta": inline_meta(),
-                "name": "codegraph_status",
+                "name": "semgraph_status",
                 "arguments": { "projectPath": project.path() }
             }
         });

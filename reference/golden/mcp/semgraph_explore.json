@@ -4,7 +4,7 @@
     "id": 9,
     "method": "tools/call",
     "params": {
-      "name": "codegraph_explore",
+      "name": "semgraph_explore",
       "arguments": {
         "query": "Counter add runDemo",
         "projectPath": "/tmp/cg-mcp-golden"

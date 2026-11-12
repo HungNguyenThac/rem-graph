@@ -9,7 +9,7 @@
 //!
 //!   (a) the FIRST `tools/call` returns within a SMALL bound (< 2s), proving the
 //!       handshake / first call did NOT block on a full reconcile (#905);
-//!   (b) polling `codegraph_search` for the offline-only symbol up to ~6s finds
+//!   (b) polling `semgraph_search` for the offline-only symbol up to ~6s finds
 //!       it, proving the background catch-up absorbed the offline edit.
 //!
 //! Forced DIRECT mode via `SEMGRAPH_NO_DAEMON=1`; watcher debounce pinned so a
@@ -150,12 +150,12 @@ impl Drop for ServeProcess {
     }
 }
 
-/// Issue a `codegraph_search` for `symbol` and return whether it was FOUND.
+/// Issue a `semgraph_search` for `symbol` and return whether it was FOUND.
 /// The not-found response echoes the query, so a naive substring check is always
 /// true; key on the explicit not-found sentinel to decide presence.
 fn search_finds(serve: &mut ServeProcess, id: u64, symbol: &str) -> bool {
     let req = format!(
-        r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"codegraph_search","arguments":{{"query":"{symbol}"}}}}}}"#
+        r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"semgraph_search","arguments":{{"query":"{symbol}"}}}}}}"#
     );
     serve.send(&req);
     match serve.read_line() {

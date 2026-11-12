@@ -54,6 +54,14 @@ pub const STATE_DIR: &str = "semgraph";
 /// Temp-dir bucket used as the state home when no home directory is known.
 pub const STATE_FALLBACK_DIR: &str = "semgraph-state";
 
+/// Name this build registers itself under with MCP hosts (the `serverInfo.name`
+/// it reports and the key the installer writes). Never `codegraph`.
+pub const MCP_SERVER_NAME: &str = "semgraph";
+
+/// Prefix of every MCP tool name (`semgraph_explore`, ...), so an agent that
+/// also has the global CodeGraph server never confuses the two toolsets.
+pub const TOOL_PREFIX: &str = "semgraph_";
+
 /// `true` when `name` (a top-level directory name) is a data directory of
 /// either build: ours, upstream's, or one of their `-*` siblings.
 pub fn is_data_dir_name(name: &str) -> bool {

@@ -4,7 +4,7 @@
     "id": 3,
     "method": "tools/call",
     "params": {
-      "name": "codegraph_status",
+      "name": "semgraph_status",
       "arguments": {
         "projectPath": "/tmp/cg-mcp-golden"
       }

@@ -86,7 +86,7 @@ fn handshake(stream: &mut Stream, id: i64) {
         .expect("daemon must answer initialize");
     assert_eq!(
         reply["result"]["serverInfo"]["name"],
-        serde_json::json!("codegraph")
+        serde_json::json!("semgraph")
     );
     writeln!(
         stream,
@@ -137,7 +137,7 @@ fn concurrent_clients_all_get_tools_call_results() {
                     .unwrap_or_else(|| panic!("client {i}: tools/list must answer"));
                 assert!(list_reply["result"]["tools"].is_array(), "client {i}: tools list");
 
-                let call = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"codegraph_search","arguments":{"query":"add"}}}"#;
+                let call = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"semgraph_search","arguments":{"query":"add"}}}"#;
                 writeln!(stream, "{call}").unwrap();
                 stream.flush().unwrap();
                 let call_reply = read_reply_for(&mut stream, 3, Instant::now() + Duration::from_secs(15))
@@ -223,7 +223,7 @@ fn large_first_frame_without_hello_is_delivered_intact() {
         .expect("a >64 KiB non-hello first frame must be delivered intact and answered");
     assert_eq!(
         reply["result"]["serverInfo"]["name"],
-        serde_json::json!("codegraph")
+        serde_json::json!("semgraph")
     );
 
     drop(stream);
@@ -233,7 +233,7 @@ fn large_first_frame_without_hello_is_delivered_intact() {
 }
 
 /// Plan §7: a slow explore on session A must not delay session B's
-/// tools/list. `codegraph_explore` on the mini fixture is fast, so we instead
+/// tools/list. `semgraph_explore` on the mini fixture is fast, so we instead
 /// prove non-starvation structurally: two independent sessions each complete a
 /// tools/call concurrently within a tight bound (a single-task loop would
 /// serialize them and blow the bound only if one blocked the other).
@@ -248,7 +248,7 @@ fn second_session_stays_responsive_during_first_session_work() {
     let mut a = connect(&socket_path);
     writeln!(a, "{{\"hostPid\":{}}}", std::process::id()).unwrap();
     handshake(&mut a, 1);
-    let call_a = r#"{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"codegraph_explore","arguments":{"query":"add"}}}"#;
+    let call_a = r#"{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"semgraph_explore","arguments":{"query":"add"}}}"#;
     writeln!(a, "{call_a}").unwrap();
     a.flush().unwrap();
 

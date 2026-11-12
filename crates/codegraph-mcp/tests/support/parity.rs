@@ -320,7 +320,7 @@ pub fn assert_parity(fixture: &str, old: &Value, new: &Value, ctx: &str) {
             let ot = o["text"].as_str().unwrap_or("");
             let nt = n["text"].as_str().unwrap_or("");
             // Status has a documented DB-size diff; compare excluding that line.
-            let (ol, nl) = if fixture == "codegraph_status" {
+            let (ol, nl) = if fixture == "semgraph_status" {
                 let strip = |t: &str| -> Vec<String> {
                     let mut v: Vec<String> = t
                         .lines()
@@ -332,7 +332,7 @@ pub fn assert_parity(fixture: &str, old: &Value, new: &Value, ctx: &str) {
                     v
                 };
                 (strip(ot), strip(nt))
-            } else if fixture == "codegraph_explore" {
+            } else if fixture == "semgraph_explore" {
                 let strip = |t: &str| -> Vec<String> {
                     let mut v: Vec<String> = t
                         .lines()
@@ -368,17 +368,17 @@ pub fn load_golden(name: &str) -> (Value, Value) {
 pub const GOLDEN_FIXTURES: [&str; 15] = [
     "initialize",
     "tools_list",
-    "codegraph_search",
-    "codegraph_callers",
-    "codegraph_callees",
-    "codegraph_impact",
-    "codegraph_node",
-    "codegraph_node_1",
-    "codegraph_status",
-    "codegraph_files",
-    "codegraph_files_1",
-    "codegraph_files_2",
-    "codegraph_explore",
+    "semgraph_search",
+    "semgraph_callers",
+    "semgraph_callees",
+    "semgraph_impact",
+    "semgraph_node",
+    "semgraph_node_1",
+    "semgraph_status",
+    "semgraph_files",
+    "semgraph_files_1",
+    "semgraph_files_2",
+    "semgraph_explore",
     "error_unknown_tool",
     "error_missing_arg",
 ];

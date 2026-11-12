@@ -211,7 +211,7 @@ fn stdio_serve_stdout_is_pure_jsonrpc_and_logs_go_to_stderr() {
         .expect("initialize result on stdout");
     assert_eq!(
         init_resp["result"]["serverInfo"]["name"],
-        json!("codegraph"),
+        json!("semgraph"),
         "initialize must return the codegraph serverInfo"
     );
 
@@ -223,7 +223,7 @@ fn stdio_serve_stdout_is_pure_jsonrpc_and_logs_go_to_stderr() {
         "jsonrpc": "2.0",
         "id": 2,
         "method": "tools/call",
-        "params": { "name": "codegraph_search", "arguments": { "query": "add" } }
+        "params": { "name": "semgraph_search", "arguments": { "query": "add" } }
     });
     writeln!(stdin, "{call}").unwrap();
     stdin.flush().unwrap();

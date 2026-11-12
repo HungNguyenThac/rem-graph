@@ -6,7 +6,7 @@
 //! and asserts:
 //!   (a) `initialize` → negotiated protocolVersion == "2024-11-05" and
 //!       capabilities == `{"tools":{}}`;
-//!   (b) `tools/call codegraph_search {"query":"McpServer"}` with NO projectPath
+//!   (b) `tools/call semgraph_search {"query":"McpServer"}` with NO projectPath
 //!       (relies on the http-pinned default) → NON-EMPTY, non-error result;
 //!   (c) `initialize` triggers NO server→client `roots/list` request (http mode
 //!       is no_roots — a single JSON body comes back, never a roots request);
@@ -314,14 +314,14 @@ fn http_2026_stateless_requests_carry_result_type_and_no_session() {
             "id": 2,
             "method": "tools/call",
             "params": {
-                "name": "codegraph_search",
+                "name": "semgraph_search",
                 "arguments": { "query": "add" },
                 "_meta": meta
             }
         });
         for (body, method, name) in [
             (&list, "tools/list", None),
-            (&call, "tools/call", Some("codegraph_search")),
+            (&call, "tools/call", Some("semgraph_search")),
         ] {
             let response = post_json_with_mcp_headers(
                 &client,
@@ -363,7 +363,7 @@ fn http_sep_2243_headers_accept_match_and_reject_missing_or_mismatched() {
             "id": 2243,
             "method": "tools/call",
             "params": {
-                "name": "codegraph_search",
+                "name": "semgraph_search",
                 "arguments": { "query": "McpServer" },
                 "_meta": {
                     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
@@ -378,7 +378,7 @@ fn http_sep_2243_headers_accept_match_and_reject_missing_or_mismatched() {
             &call,
             Some("2026-07-28"),
             Some("tools/call"),
-            Some("codegraph_search"),
+            Some("semgraph_search"),
         )
         .await;
         assert_eq!(matching.status(), 200, "matching headers must succeed");
@@ -395,7 +395,7 @@ fn http_sep_2243_headers_accept_match_and_reject_missing_or_mismatched() {
             &call,
             None,
             Some("tools/call"),
-            Some("codegraph_search"),
+            Some("semgraph_search"),
         )
         .await;
         assert_header_mismatch(
@@ -410,7 +410,7 @@ fn http_sep_2243_headers_accept_match_and_reject_missing_or_mismatched() {
             &call,
             Some("2026-07-28"),
             Some("tools/list"),
-            Some("codegraph_search"),
+            Some("semgraph_search"),
         )
         .await;
         assert_header_mismatch(
@@ -430,7 +430,7 @@ fn http_sep_2243_headers_accept_match_and_reject_missing_or_mismatched() {
         .await;
         assert_header_mismatch(
             mismatched_name,
-            "Mcp-Name header `other_tool` does not match body value `codegraph_search`",
+            "Mcp-Name header `other_tool` does not match body value `semgraph_search`",
         )
         .await;
 
@@ -438,7 +438,7 @@ fn http_sep_2243_headers_accept_match_and_reject_missing_or_mismatched() {
     });
 }
 
-/// (b) tools/call codegraph_search with NO projectPath resolves against the
+/// (b) tools/call semgraph_search with NO projectPath resolves against the
 /// http-pinned default project → NON-EMPTY, non-error result.
 #[test]
 fn http_tools_call_search_uses_pinned_default_non_empty() {
@@ -452,7 +452,7 @@ fn http_tools_call_search_uses_pinned_default_non_empty() {
             "id": 2,
             "method": "tools/call",
             "params": {
-                "name": "codegraph_search",
+                "name": "semgraph_search",
                 "arguments": { "query": "McpServer" }
             }
         });

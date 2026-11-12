@@ -3,7 +3,7 @@
 //! `shortlistBoundaryCandidates`, `v1.6.1`) that the Flow strip's end cap
 //! renders.
 //!
-//! The scan is `codegraph_explore`'s own dispatch scanner
+//! The scan is `semgraph_explore`'s own dispatch scanner
 //! (`codegraph_mcp::dynamic_boundaries`), so the form, the key and the candidate
 //! targets are the ones explore would print. Bodies are read through the
 //! viewer's chokepoint, and a file that drifted since the index is skipped: its

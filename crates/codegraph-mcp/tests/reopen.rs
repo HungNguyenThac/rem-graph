@@ -105,7 +105,7 @@ fn index_into(base: &Path, files: &[(&str, &str)]) {
     codegraph_store::test_support::finalize_current_test_fixture(&paths).unwrap();
 }
 
-/// Drive one `codegraph_search` `tools/call` against `server`, returning the
+/// Drive one `semgraph_search` `tools/call` against `server`, returning the
 /// rendered text body. Reusing the SAME server proves request-scoped engines do
 /// not leave stale graph state attached to the long-lived protocol session.
 fn search(server: &mut McpServer, project: &Path, query: &str) -> String {
@@ -114,7 +114,7 @@ fn search(server: &mut McpServer, project: &Path, query: &str) -> String {
         "id": 1,
         "method": "tools/call",
         "params": {
-            "name": "codegraph_search",
+            "name": "semgraph_search",
             "arguments": { "query": query, "projectPath": project.to_str().unwrap() }
         }
     });

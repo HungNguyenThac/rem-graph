@@ -3,7 +3,7 @@
 //! `prompt-hook` is a confidence-tiered gate (upstream #1126 multilingual gate
 //! + #1136 graph-derived MEDIUM tier, telemetry EXCLUDED):
 //! - HIGH — a structural keyword (any of ~29 covered languages) OR a code token
-//!   verified in the index → full `codegraph_explore` injection.
+//!   verified in the index → full `semgraph_explore` injection.
 //! - MEDIUM — prose words match indexed symbol-name segments → a short
 //!   symbol-pointer hint (never runs explore).
 //! - silent — nothing verified → zero-cost no-op.
@@ -150,11 +150,11 @@ fn prompt_hook_high_tier_on_call_form() {
     );
     assert!(
         out.contains("Exploration:") || out.contains("Source Code"),
-        "expected codegraph_explore-style content, got:\n{out}"
+        "expected semgraph_explore-style content, got:\n{out}"
     );
     assert!(
-        out.contains("<codegraph_context"),
-        "HIGH tier must wrap in <codegraph_context>, got:\n{out}"
+        out.contains("<semgraph_context"),
+        "HIGH tier must wrap in <semgraph_context>, got:\n{out}"
     );
 }
 
@@ -189,7 +189,7 @@ fn gate_fires_on_calls_in_sentence() {
     ]);
     assert!(ok, "failed: stdout={out} stderr={err}");
     assert!(
-        out.contains("<codegraph_context"),
+        out.contains("<semgraph_context"),
         "expected context, got:\n{out}"
     );
     assert!(
@@ -211,7 +211,7 @@ fn gate_fires_on_inflected_and_phrase() {
         ]);
         assert!(ok, "failed for {q:?}: stdout={out} stderr={err}");
         assert!(
-            out.contains("<codegraph_context"),
+            out.contains("<semgraph_context"),
             "inflected/phrase prompt {q:?} must emit context, got:\n{out}"
         );
     }
@@ -230,7 +230,7 @@ fn gate_fires_on_devanagari() {
     ]);
     assert!(ok, "failed: stdout={out} stderr={err}");
     assert!(
-        out.contains("<codegraph_context"),
+        out.contains("<semgraph_context"),
         "Devanagari structural prompt must emit context, got:\n{out}"
     );
 }
@@ -248,7 +248,7 @@ fn gate_fires_on_non_english() {
         ]);
         assert!(ok, "failed for {q:?}: stdout={out} stderr={err}");
         assert!(
-            out.contains("<codegraph_context"),
+            out.contains("<semgraph_context"),
             "non-English structural prompt {q:?} must emit context, got:\n{out}"
         );
     }
@@ -327,7 +327,7 @@ fn everyday_como_and_wie_need_corroboration() {
     ] {
         let out = hook(q);
         assert!(
-            out.contains("<codegraph_context"),
+            out.contains("<semgraph_context"),
             "{q:?} carries another structural keyword, got:\n{out}"
         );
     }
@@ -348,7 +348,7 @@ fn prompt_hook_parses_userpromptsubmit_json() {
     let (out, err, ok) = cli_stdin(&["prompt-hook"], &payload);
     assert!(ok, "failed: stdout={out} stderr={err}");
     assert!(
-        out.contains("<codegraph_context"),
+        out.contains("<semgraph_context"),
         "JSON payload must emit context, got:\n{out}"
     );
     assert!(
@@ -381,15 +381,15 @@ fn medium_tier_emits_pointer_not_explore() {
         "MEDIUM must not be silent, got empty"
     );
     assert!(
-        out.contains("<codegraph_context"),
-        "MEDIUM must wrap in <codegraph_context>, got:\n{out}"
+        out.contains("<semgraph_context"),
+        "MEDIUM must wrap in <semgraph_context>, got:\n{out}"
     );
     assert!(
         out.contains("CheckoutStateMachine"),
         "MEDIUM must name the matched symbol, got:\n{out}"
     );
     assert!(
-        out.contains("codegraph_explore ONCE"),
+        out.contains("semgraph_explore ONCE"),
         "MEDIUM must carry the pointer guidance, got:\n{out}"
     );
     // NOT a full explore render.
@@ -430,7 +430,7 @@ fn medium_tier_rare_single_word() {
     ]);
     assert!(ok, "failed: stdout={out} stderr={err}");
     assert!(
-        out.contains("<codegraph_context"),
+        out.contains("<semgraph_context"),
         "Tier-B must emit context, got:\n{out}"
     );
     assert!(
@@ -514,7 +514,7 @@ fn host_task_notification_is_silent_only_when_it_is_the_first_content() {
     let (out, err, ok) = cli_stdin(&["prompt-hook"], &discussed);
     assert!(ok, "discussion run failed: stdout={out} stderr={err}");
     assert!(
-        out.contains("<codegraph_context") && out.contains("Counter"),
+        out.contains("<semgraph_context") && out.contains("Counter"),
         "a user discussion mentioning the tag later must not be suppressed: {out}"
     );
 }
@@ -538,7 +538,7 @@ fn subagent_hand_back_is_silent_only_when_it_is_the_whole_prompt() {
     let (out, err, ok) = cli_stdin(&["prompt-hook"], &discussed);
     assert!(ok, "discussion run failed: stdout={out} stderr={err}");
     assert!(
-        out.contains("<codegraph_context") && out.contains("Counter"),
+        out.contains("<semgraph_context") && out.contains("Counter"),
         "a user question mentioning the tag must not be suppressed: {out}"
     );
 }

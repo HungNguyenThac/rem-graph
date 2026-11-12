@@ -3,7 +3,7 @@
 //!
 //! Drives the real `codegraph` binary end-to-end from an INDEXED cwd with the
 //! daemon disabled (`SEMGRAPH_NO_DAEMON=1`, forcing `serve_direct`), sends an
-//! `initialize` + a `tools/call codegraph_search` over stdio, and asserts a
+//! `initialize` + a `tools/call semgraph_search` over stdio, and asserts a
 //! non-empty, non-error tool result — proving the rmcp direct path serves the
 //! tools. Then closes stdin and confirms the process exits (stdin EOF → rmcp
 //! serve ends → block_on returns → exit).
@@ -169,8 +169,8 @@ fn serve_mcp_direct_routes_through_rmcp_handler() {
     let init_resp = read_json_line_with_id(&mut stdout, 1, deadline).expect("initialize result");
     assert_eq!(
         init_resp["result"]["serverInfo"]["name"],
-        json!("codegraph"),
-        "the rmcp handler must identify as codegraph"
+        json!("semgraph"),
+        "the rmcp handler must identify as semgraph"
     );
 
     // The MCP spec requires the `initialized` notification after initialize.
@@ -182,7 +182,7 @@ fn serve_mcp_direct_routes_through_rmcp_handler() {
         "jsonrpc": "2.0",
         "id": 2,
         "method": "tools/call",
-        "params": { "name": "codegraph_search", "arguments": { "query": "add" } }
+        "params": { "name": "semgraph_search", "arguments": { "query": "add" } }
     });
     writeln!(stdin, "{call}").unwrap();
     stdin.flush().unwrap();
@@ -253,10 +253,7 @@ fn serve_mcp_direct_registers_its_pid_and_unregisters_on_stdin_eof() {
     writeln!(stdin, "{init}").unwrap();
     stdin.flush().unwrap();
     let init_resp = read_json_line_with_id(&mut stdout, 1, deadline).expect("initialize result");
-    assert_eq!(
-        init_resp["result"]["serverInfo"]["name"],
-        json!("codegraph")
-    );
+    assert_eq!(init_resp["result"]["serverInfo"]["name"], json!("semgraph"));
 
     // THEN a registry entry keyed by the live process's own pid describes it.
     let raw = std::fs::read_to_string(&entry_path).unwrap_or_else(|error| {
@@ -318,8 +315,8 @@ fn handshake(stdin: &mut impl Write, stdout: &mut impl BufRead, deadline: Instan
     let resp = read_json_line_with_id(stdout, 1, deadline).expect("initialize result");
     assert_eq!(
         resp["result"]["serverInfo"]["name"],
-        json!("codegraph"),
-        "the rmcp handler must identify as codegraph"
+        json!("semgraph"),
+        "the rmcp handler must identify as semgraph"
     );
     let initialized = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
     writeln!(stdin, "{initialized}").unwrap();
@@ -351,7 +348,7 @@ fn search_response(
         "jsonrpc": "2.0",
         "id": id,
         "method": "tools/call",
-        "params": { "name": "codegraph_search", "arguments": arguments }
+        "params": { "name": "semgraph_search", "arguments": arguments }
     });
     writeln!(stdin, "{call}").unwrap();
     stdin.flush().unwrap();

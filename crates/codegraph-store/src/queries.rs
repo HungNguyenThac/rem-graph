@@ -1994,7 +1994,7 @@ impl Store {
     /// `getStats` node-kind aggregation
     /// (`upstream db/queries.ts:1758-1763`):
     /// `SELECT kind, COUNT(*) FROM nodes GROUP BY kind`. Returned in SQLite's
-    /// GROUP BY order (ascending by `kind` string), which `codegraph_status`
+    /// GROUP BY order (ascending by `kind` string), which `semgraph_status`
     /// renders directly (`tools.ts:2917-2923`).
     pub fn node_counts_by_kind(&self) -> rusqlite::Result<Vec<(String, i64)>> {
         let mut stmt = self

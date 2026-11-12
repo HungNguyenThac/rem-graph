@@ -301,7 +301,7 @@ fn search_frame(id: i64, project: &Path, query: &str) -> Value {
         "id": id,
         "method": "tools/call",
         "params": {
-            "name": "codegraph_search",
+            "name": "semgraph_search",
             "arguments": {
                 "query": query,
                 "projectPath": project.to_str().expect("utf8 project path")
@@ -425,7 +425,7 @@ fn long_lived_v2_mcp_releases_handles_per_request() {
     let init_response = server.await_response(1);
     assert_eq!(
         init_response["result"]["serverInfo"]["name"],
-        json!("codegraph"),
+        json!("semgraph"),
         "the long-lived process must be the shipped codegraph MCP server: {init_response}"
     );
     server.send(&initialized);

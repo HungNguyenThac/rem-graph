@@ -30,7 +30,7 @@ When a repository contains a `.semgraph/` directory, use CodeGraph before grep/f
 
 Before the first query in a repository, verify that the index is usable:
 
-- **MCP:** `codegraph_status`
+- **MCP:** `semgraph_status`
 - **Shell:** `codegraph status . --json`
 
 Do not infer index readiness from the directory alone. Follow the recovery guidance reported by `status`; do not initialize or rebuild an index unless the user requests it or `status` explicitly requires it.
@@ -44,9 +44,9 @@ Do not append the project as a second positional argument to a research command.
 
 For code research:
 
-- Start with `codegraph_explore` for an area, feature, or call flow.
-- Use `codegraph_search` to locate a known symbol.
-- Use `codegraph_node` for a symbol's source and caller/callee trail, or for a line-numbered whole file.
+- Start with `semgraph_explore` for an area, feature, or call flow.
+- Use `semgraph_search` to locate a known symbol.
+- Use `semgraph_node` for a symbol's source and caller/callee trail, or for a line-numbered whole file.
 - If MCP tools are unavailable, use `codegraph explore`, `codegraph search`, and `codegraph node`.
 
 If there is no `.semgraph/` directory, do not create one unless the user asks.
@@ -225,14 +225,14 @@ fn balanced_object_end(bytes: &[u8], open: usize) -> Option<usize> {
 /// (shared.ts:37) — order preserved.
 pub fn codegraph_permissions() -> Vec<&'static str> {
     vec![
-        "mcp__codegraph__codegraph_explore",
-        "mcp__codegraph__codegraph_search",
-        "mcp__codegraph__codegraph_node",
-        "mcp__codegraph__codegraph_callers",
-        "mcp__codegraph__codegraph_callees",
-        "mcp__codegraph__codegraph_impact",
-        "mcp__codegraph__codegraph_files",
-        "mcp__codegraph__codegraph_status",
+        "mcp__codegraph__semgraph_explore",
+        "mcp__codegraph__semgraph_search",
+        "mcp__codegraph__semgraph_node",
+        "mcp__codegraph__semgraph_callers",
+        "mcp__codegraph__semgraph_callees",
+        "mcp__codegraph__semgraph_impact",
+        "mcp__codegraph__semgraph_files",
+        "mcp__codegraph__semgraph_status",
     ]
 }
 
@@ -1209,9 +1209,9 @@ mod tests {
     #[test]
     fn managed_instructions_are_status_first_and_agent_neutral() {
         let text = CODEGRAPH_INSTRUCTIONS_BLOCK;
-        assert!(text.contains("`codegraph_status`"));
+        assert!(text.contains("`semgraph_status`"));
         assert!(text.contains("`codegraph status . --json`"));
-        assert!(text.contains("`codegraph_search`"));
+        assert!(text.contains("`semgraph_search`"));
         assert!(text.contains("`codegraph search \"<symbol>\" -p .`"));
         assert!(text.contains("`codegraph <command> --help`"));
         assert!(text.contains("caller/callee trail"));

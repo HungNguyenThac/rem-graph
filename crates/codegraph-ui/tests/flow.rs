@@ -502,7 +502,7 @@ async fn names_the_same_site_the_same_key_and_the_same_candidate() {
     let text = tokio::task::spawn_blocking(move || {
         let engine = codegraph_mcp::CodeGraphEngine::open(&root).expect("engine");
         let result = engine.execute(
-            "codegraph_explore",
+            "semgraph_explore",
             &serde_json::json!({ "query": "routeSave onSave" }),
         );
         result.content[0].text.clone()

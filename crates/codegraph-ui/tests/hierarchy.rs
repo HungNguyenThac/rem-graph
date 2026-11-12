@@ -7,7 +7,7 @@
 //! Go's implicit interface satisfaction, and the Rust port has no edge
 //! synthesis stage — there is no edge for the hierarchy to walk. Nor are
 //! `countImplementers` and the `overrides: false` switch, which only
-//! `codegraph_explore` uses.
+//! `semgraph_explore` uses.
 
 mod support;
 

@@ -554,7 +554,7 @@ mod tests {
         let settings = settings_json_path(&fx.ctx, Location::Local);
         let allow = fx.read(&settings)["permissions"]["allow"].clone();
         let arr = allow.as_array().unwrap();
-        assert!(arr.contains(&Value::String("mcp__codegraph__codegraph_explore".into())));
+        assert!(arr.contains(&Value::String("mcp__codegraph__semgraph_explore".into())));
 
         let again = write_permissions_entry(&fx.ctx, Location::Local);
         assert_eq!(again.action, FileAction::Unchanged);

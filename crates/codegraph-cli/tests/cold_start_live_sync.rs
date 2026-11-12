@@ -6,7 +6,7 @@
 //! real cold path with a one-second daemon idle timeout and asserts that:
 //!
 //! - the daemon outlives three idle windows while the session is open;
-//! - an edit made during the session reaches `codegraph_search`;
+//! - an edit made during the session reaches `semgraph_search`;
 //! - a daemon killed mid-session is started again within the retry window, and
 //!   the next edit is indexed by the new one;
 //! - everything the session writes to stdout is JSON-RPC.
@@ -30,7 +30,7 @@ use serde_json::{Value, json};
 const IDLE_TIMEOUT: Duration = Duration::from_secs(1);
 /// How long the session must keep the daemon alive without any tool call.
 const IDLE_OBSERVATION: Duration = Duration::from_secs(3);
-/// Upper bound for an edit to reach `codegraph_search`.
+/// Upper bound for an edit to reach `semgraph_search`.
 const EDIT_VISIBLE_WITHIN: Duration = Duration::from_secs(10);
 /// Upper bound for a killed daemon to be replaced: the 200 ms retry delay set
 /// below, the daemon's own startup, and slack for a loaded runner.
@@ -143,7 +143,7 @@ impl ColdSession {
         }));
         let response = session.read_id(init_id);
         assert_eq!(
-            response["result"]["serverInfo"]["name"], "codegraph",
+            response["result"]["serverInfo"]["name"], "semgraph",
             "{response}"
         );
         session.write(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
@@ -196,7 +196,7 @@ impl ColdSession {
             "jsonrpc": "2.0",
             "id": id,
             "method": "tools/call",
-            "params": { "name": "codegraph_search", "arguments": { "query": query } }
+            "params": { "name": "semgraph_search", "arguments": { "query": query } }
         }));
         let response = self.read_id(id);
         response["result"]["content"][0]["text"]

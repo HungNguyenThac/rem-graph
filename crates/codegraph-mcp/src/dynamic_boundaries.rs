@@ -1,4 +1,4 @@
-//! Dynamic-dispatch boundary detection for `codegraph_explore` (#687).
+//! Dynamic-dispatch boundary detection for `semgraph_explore` (#687).
 //!
 //! Ports `upstream mcp/dynamic-boundaries.ts` (397 lines) plus the
 //! `stripCommentsForRegex` helper it imports

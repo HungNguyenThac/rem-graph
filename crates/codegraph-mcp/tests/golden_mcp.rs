@@ -513,7 +513,7 @@ fn zed_bare_serve_adopts_roots_and_resolves_tool_call() {
         "jsonrpc": "2.0",
         "id": 2,
         "method": "tools/call",
-        "params": { "name": "codegraph_search", "arguments": { "query": "add" } }
+        "params": { "name": "semgraph_search", "arguments": { "query": "add" } }
     }))
     .unwrap();
     let mut call_out = Vec::new();
@@ -567,39 +567,39 @@ fn tools_list_honors_codegraph_mcp_tools_allowlist() {
         .collect();
     assert_eq!(
         names,
-        vec!["codegraph_impact", "codegraph_files"],
+        vec!["semgraph_impact", "semgraph_files"],
         "allowlist exposes exactly the named tools (in definition order)"
     );
 }
 
 #[test]
 fn search_matches_golden() {
-    run_tool_case("codegraph_search");
+    run_tool_case("semgraph_search");
 }
 
 #[test]
 fn callers_matches_golden() {
-    run_tool_case("codegraph_callers");
+    run_tool_case("semgraph_callers");
 }
 
 #[test]
 fn callees_matches_golden() {
-    run_tool_case("codegraph_callees");
+    run_tool_case("semgraph_callees");
 }
 
 #[test]
 fn impact_matches_golden() {
-    run_tool_case("codegraph_impact");
+    run_tool_case("semgraph_impact");
 }
 
 #[test]
 fn node_symbol_mode_matches_golden() {
-    run_tool_case("codegraph_node");
+    run_tool_case("semgraph_node");
 }
 
 #[test]
 fn node_file_mode_matches_golden() {
-    run_tool_case("codegraph_node_1");
+    run_tool_case("semgraph_node_1");
 }
 
 #[test]
@@ -608,7 +608,7 @@ fn status_matches_golden() {
     // WAL; our copy carries a slightly larger on-disk file). Compare every line
     // EXCEPT the size line, which is a documented text-formatting diff.
     let project = setup_mini_project();
-    let (req, golden_resp) = load_golden("codegraph_status");
+    let (req, golden_resp) = load_golden("semgraph_status");
     let resp = roundtrip(project.path(), req);
     let strip_size = |t: &str| -> Vec<String> {
         t.lines()
@@ -637,23 +637,23 @@ fn status_matches_golden() {
 
 #[test]
 fn files_tree_matches_golden() {
-    run_tool_case("codegraph_files");
+    run_tool_case("semgraph_files");
 }
 
 #[test]
 fn files_flat_matches_golden() {
-    run_tool_case("codegraph_files_1");
+    run_tool_case("semgraph_files_1");
 }
 
 #[test]
 fn files_grouped_matches_golden() {
-    run_tool_case("codegraph_files_2");
+    run_tool_case("semgraph_files_2");
 }
 
 #[test]
 fn explore_matches_golden_structural() {
     let project = setup_mini_project();
-    let (req, golden_resp) = load_golden("codegraph_explore");
+    let (req, golden_resp) = load_golden("semgraph_explore");
     let resp = roundtrip(project.path(), req);
     let gt = golden_resp["result"]["content"][0]["text"]
         .as_str()
@@ -786,7 +786,7 @@ fn index_fixture(files: &[(&str, &str)]) -> TestProject {
 }
 
 /// Regression: a fixture with a runtime-dispatch site surfaces the
-/// "Dynamic boundaries" section in `codegraph_explore` with the upstream's exact
+/// "Dynamic boundaries" section in `semgraph_explore` with the upstream's exact
 /// label and snippet (`tools.ts:1744`, `dynamic-boundaries.ts`). The mini
 /// corpus has no dispatch sites, so this is the only fixture that exercises it.
 #[test]
@@ -802,7 +802,7 @@ fn explore_surfaces_dynamic_boundary_section() {
             "id": 99,
             "method": "tools/call",
             "params": {
-                "name": "codegraph_explore",
+                "name": "semgraph_explore",
                 "arguments": { "query": "dispatch", "projectPath": "/placeholder" }
             }
         }),
@@ -834,7 +834,7 @@ fn check_tool_reports_no_cycles_on_acyclic_mini_corpus() {
             "id": 7,
             "method": "tools/call",
             "params": {
-                "name": "codegraph_check",
+                "name": "semgraph_check",
                 "arguments": { "projectPath": "/placeholder" }
             }
         }),
@@ -891,7 +891,7 @@ fn explore_tiny_tier_budget_drops_whole_methods_not_mid_method() {
             "id": 51,
             "method": "tools/call",
             "params": {
-                "name": "codegraph_explore",
+                "name": "semgraph_explore",
                 "arguments": { "query": "handler0 handler1", "projectPath": "/placeholder" }
             }
         }),
@@ -1005,7 +1005,7 @@ fn explore_text(project: &Path, query: &str) -> String {
             "id": 71,
             "method": "tools/call",
             "params": {
-                "name": "codegraph_explore",
+                "name": "semgraph_explore",
                 "arguments": { "query": query, "projectPath": "/placeholder" }
             }
         }),

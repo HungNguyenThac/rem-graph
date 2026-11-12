@@ -1,4 +1,4 @@
-//! REGRESSION — stale index (file shrank since indexing) → `codegraph_explore`.
+//! REGRESSION — stale index (file shrank since indexing) → `semgraph_explore`.
 //!
 //! This locks the CLASS of bug behind the historical `engine.rs:848` slice
 //! panic: `range start index N out of range for slice of length M`. The trigger
@@ -19,11 +19,11 @@
 //!      CLUSTERING path (not whole-file), but now the stored `end_line` (896)
 //!      exceeds the current line count (300) — the exact stale state.
 //!   3. Serve with `--no-watch` so the file watcher does NOT auto-resync and
-//!      erase the stale state, then `codegraph_explore` for the shrunk file's
+//!      erase the stale state, then `semgraph_explore` for the shrunk file's
 //!      symbols (a 2-symbol query mirroring the user's "McpServer
 //!      GraphTraverser" report that clustered ranges across files).
 //!   4. ASSERT the response is a normal exploration result (`isError` NOT true,
-//!      NO "tool handler panicked"), and that a FOLLOW-UP `codegraph_search`
+//!      NO "tool handler panicked"), and that a FOLLOW-UP `semgraph_search`
 //!      still succeeds — proving the worker/runtime survived the request.
 //!
 //! RED→GREEN: against the pre-Fix-C engine this explore returns
@@ -250,7 +250,7 @@ fn explore_survives_stale_index_after_file_shrinks() {
 
     // 4. Explore the shrunk file's symbols — 2-symbol query mirroring the user's
     //    report that clustered ranges across the stale span.
-    serve.send(r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"codegraph_explore","arguments":{"query":"McpServer graph_traverser_entry"}}}"#);
+    serve.send(r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"semgraph_explore","arguments":{"query":"McpServer graph_traverser_entry"}}}"#);
     let explore = serve
         .read_response_for(2)
         .expect("explore must return a response — a closed pipe here means the server CRASHED");
@@ -274,7 +274,7 @@ fn explore_survives_stale_index_after_file_shrinks() {
     // 5b. A FOLLOW-UP request must still succeed — proving the worker thread /
     //     runtime survived the stale-index request (before Fix C the panic
     //     poisoned that request; this guards the whole request path stays live).
-    serve.send(r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"codegraph_search","arguments":{"query":"McpServer"}}}"#);
+    serve.send(r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"semgraph_search","arguments":{"query":"McpServer"}}}"#);
     let search = serve.read_response_for(3).expect(
         "follow-up search must return — server must still be ALIVE after the stale explore",
     );

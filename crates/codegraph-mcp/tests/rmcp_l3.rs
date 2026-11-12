@@ -161,7 +161,7 @@ fn pre_2026_tool_results_omit_result_type() {
 
             let called = client
                 .call_tool(call(
-                    "codegraph_search",
+                    "semgraph_search",
                     json!({ "query": "add" }).as_object().cloned(),
                 ))
                 .await
@@ -242,7 +242,7 @@ fn panicking_tool_returns_error_and_runtime_survives() {
         // The runtime survived: a NORMAL call still works after the panic.
         let ok = client
             .call_tool(call(
-                "codegraph_search",
+                "semgraph_search",
                 json!({ "query": "add" }).as_object().cloned(),
             ))
             .await
@@ -383,7 +383,7 @@ fn slow_tool_times_out_and_runtime_survives() {
         // Then: the runtime survived — a normal call still works.
         let ok = client
             .call_tool(call(
-                "codegraph_search",
+                "semgraph_search",
                 json!({ "query": "add" }).as_object().cloned(),
             ))
             .await
@@ -422,7 +422,7 @@ fn fast_tool_call_unaffected_by_timeout() {
         // When: a normal fast search runs.
         let ok = client
             .call_tool(call(
-                "codegraph_search",
+                "semgraph_search",
                 json!({ "query": "add" }).as_object().cloned(),
             ))
             .await

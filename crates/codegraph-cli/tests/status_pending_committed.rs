@@ -162,7 +162,7 @@ fn cli_and_mcp_status_see_clean_committed_delta_without_mutating_the_index() {
     );
 
     let engine = codegraph_mcp::CodeGraphEngine::open(root).unwrap();
-    let result = engine.execute("codegraph_status", &json!({}));
+    let result = engine.execute("semgraph_status", &json!({}));
     let text = &result.content[0].text;
     assert!(text.contains("Pending sync: 1 added, 1 modified, 1 removed"));
     assert!(text.contains("added: src/add.ts"));

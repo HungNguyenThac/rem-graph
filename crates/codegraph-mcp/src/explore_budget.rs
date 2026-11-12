@@ -1,4 +1,4 @@
-//! Size-adaptive output budget for `codegraph_explore`, scaled to project size.
+//! Size-adaptive output budget for `semgraph_explore`, scaled to project size.
 //!
 //! Faithful port of the upstream `getExploreOutputBudget` / `getExploreBudget`
 //! (upstream `tools.ts:102-258`). The budget is a CEILING
@@ -13,7 +13,7 @@
 //! This is query-time output formatting only: it does NOT touch extraction or
 //! golden byte-equivalence.
 
-/// Adaptive output budget for one `codegraph_explore` response
+/// Adaptive output budget for one `semgraph_explore` response
 /// (`tools.ts:128-158`).
 #[derive(Debug, Clone, Copy)]
 pub struct ExploreOutputBudget {
@@ -114,7 +114,7 @@ pub fn get_explore_output_budget(file_count: i64) -> ExploreOutputBudget {
     }
 }
 
-/// Recommended number of `codegraph_explore` calls for a project of this size
+/// Recommended number of `semgraph_explore` calls for a project of this size
 /// (`tools.ts:102-108`).
 pub fn get_explore_budget(file_count: i64) -> u32 {
     if file_count < 500 {

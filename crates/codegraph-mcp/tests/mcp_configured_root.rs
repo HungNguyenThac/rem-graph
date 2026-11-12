@@ -101,7 +101,7 @@ fn tool_call_search(project: &Path, project_path_arg: &str) -> Value {
     let request = json!({
         "jsonrpc": "2.0", "id": 2, "method": "tools/call",
         "params": {
-            "name": "codegraph_search",
+            "name": "semgraph_search",
             "arguments": { "query": "add", "projectPath": project_path_arg }
         }
     });
@@ -352,7 +352,7 @@ fn assert_tree_unchanged(before: &[TreeEntry], after: &[TreeEntry], context: &st
 /// A TRAP database is staged at the default location `<project>/.semgraph/
 /// codegraph.db` (the very path a `.`-alias fallback would open) and
 /// `SEMGRAPH_DIR=.` is set, which `IndexPaths::resolve` refuses because it
-/// aliases the project root. A real `tools/call codegraph_search` must then:
+/// aliases the project root. A real `tools/call semgraph_search` must then:
 /// surface the actionable invalid-configuration diagnostic, NOT the generic "No
 /// indexed project" miss; serve NONE of the trap DB's symbols; and mutate zero
 /// bytes of the project tree (trap DB included).
@@ -460,7 +460,7 @@ fn invalid_configured_root_rmcp_fails_closed_and_never_serves_trap_default_db() 
     );
 }
 
-/// Drive ONE real rmcp `tools/call codegraph_search` against `project` over a
+/// Drive ONE real rmcp `tools/call semgraph_search` against `project` over a
 /// `tokio::io::duplex` transport, returning the serialized `CallToolResult`.
 fn rmcp_tool_call_search(project: &Path) -> Value {
     use rmcp::ServiceExt;
@@ -499,7 +499,7 @@ fn rmcp_tool_call_search(project: &Path) -> Value {
         );
         let result = client
             .call_tool(
-                CallToolRequestParams::new("codegraph_search".to_string()).with_arguments(args),
+                CallToolRequestParams::new("semgraph_search".to_string()).with_arguments(args),
             )
             .await
             .expect("rmcp call_tool");

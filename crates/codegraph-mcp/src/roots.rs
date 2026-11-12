@@ -1074,14 +1074,14 @@ mod tests {
     fn format_tool_debug_line_reports_resolved_project_and_db() {
         let project = indexed_project("dbgline");
         let line = format_tool_debug_line(
-            "codegraph_search",
+            "semgraph_search",
             Some("codegraph-rust"),
             Some(project.path()),
             Some(Path::new("/tmp/cwd")),
             Some(Path::new("/tmp/default")),
         );
         let expected = format!(
-            "[codegraph debug] tool=codegraph_search projectPath_raw=codegraph-rust resolved={} db={} db_exists=true cwd=/tmp/cwd default_project=/tmp/default",
+            "[codegraph debug] tool=semgraph_search projectPath_raw=codegraph-rust resolved={} db={} db_exists=true cwd=/tmp/cwd default_project=/tmp/default",
             project.path().display(),
             db_path_for(project.path()).unwrap().display(),
         );
@@ -1090,10 +1090,10 @@ mod tests {
 
     #[test]
     fn format_tool_debug_line_marks_unresolved_and_missing() {
-        let line = format_tool_debug_line("codegraph_node", None, None, None, None);
+        let line = format_tool_debug_line("semgraph_node", None, None, None, None);
         assert_eq!(
             line,
-            "[codegraph debug] tool=codegraph_node projectPath_raw=(none) resolved=(unresolved) db=(none) db_exists=false cwd=(none) default_project=(none)"
+            "[codegraph debug] tool=semgraph_node projectPath_raw=(none) resolved=(unresolved) db=(none) db_exists=false cwd=(none) default_project=(none)"
         );
     }
 

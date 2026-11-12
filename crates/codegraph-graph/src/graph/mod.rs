@@ -1,7 +1,7 @@
 //! Graph traversal over the store's resolved edge graph.
 //!
 //! Ports `upstream graph/traversal.ts` (`GraphTraverser`) and the
-//! `findAllSymbols`/`getNodesByName` ambiguity path that `codegraph_node`
+//! `findAllSymbols`/`getNodesByName` ambiguity path that `semgraph_node`
 //! consumes (`upstream mcp/tools.ts:3220-3307`). Sync over rusqlite —
 //! there is no async in this layer. Kept in its own module to avoid colliding
 //! with the committed search `query` module (Task 21).
@@ -1339,7 +1339,7 @@ fn looks_like_path(reference_name: &str) -> bool {
         || reference_name.ends_with(".ttf")
 }
 
-/// Ambiguity resolution for `codegraph_node`: a bare name maps to EVERY exact
+/// Ambiguity resolution for `semgraph_node`: a bare name maps to EVERY exact
 /// definition so all overloads are returned, matching
 /// `upstream mcp/tools.ts:3229-3232` (`getNodesByName` exact-name
 /// enumeration). Caller-side file/line disambiguation stays in the MCP layer

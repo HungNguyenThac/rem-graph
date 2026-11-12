@@ -8,7 +8,7 @@
 //!
 //! Asserts, end-to-end against the real binary:
 //!   (a) the server proactively requests `roots/list` after initialize,
-//!   (b) `codegraph_search` (no projectPath) returns a NON-EMPTY, non-error
+//!   (b) `semgraph_search` (no projectPath) returns a NON-EMPTY, non-error
 //!       result resolved against the adopted root,
 //!   (c) the unindexed cwd still has NO `.semgraph/` dir afterward.
 
@@ -186,7 +186,7 @@ fn zed_bare_serve_adopts_roots_and_does_not_self_index_cwd() {
     writeln!(stdin, "{roots_reply}").unwrap();
     stdin.flush().unwrap();
 
-    // codegraph_search WITHOUT projectPath must resolve against the adopted
+    // semgraph_search WITHOUT projectPath must resolve against the adopted
     // root. rmcp's `on_initialized` adoption runs concurrently with request
     // handling, so the FIRST tools/call can race ahead of adoption; retry until
     // it resolves against the adopted root (or the deadline elapses).
@@ -197,7 +197,7 @@ fn zed_bare_serve_adopts_roots_and_does_not_self_index_cwd() {
             "jsonrpc": "2.0",
             "id": call_id,
             "method": "tools/call",
-            "params": { "name": "codegraph_search", "arguments": { "query": "add" } }
+            "params": { "name": "semgraph_search", "arguments": { "query": "add" } }
         });
         writeln!(stdin, "{call}").unwrap();
         stdin.flush().unwrap();

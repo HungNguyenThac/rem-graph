@@ -8,7 +8,7 @@
 //!   - POSITIVE: a NON-pinned handler (default_project = an UNINDEXED cwd,
 //!     `no_roots = false`) plus a client that declares `capabilities.roots` and,
 //!     when the server requests roots, answers with an INDEXED project root →
-//!     `tools/call codegraph_search {query:"McpServer"}` with NO projectPath
+//!     `tools/call semgraph_search {query:"McpServer"}` with NO projectPath
 //!     returns a NON-EMPTY, non-error result — proving the server ADOPTED the
 //!     client's indexed root.
 //!   - NEGATIVE: the same handler, but the client reports an UNINDEXED root →
@@ -92,7 +92,7 @@ fn rt() -> tokio::runtime::Runtime {
 /// Drive a `RootsClient` against `handler` over an in-memory duplex, waiting for
 /// the initialize/initialized handshake to complete (so the server's
 /// `on_initialized` roots round-trip has happened), then run `tools/call
-/// codegraph_search {query}` with NO projectPath and return the first content
+/// semgraph_search {query}` with NO projectPath and return the first content
 /// text (empty string on missing content).
 async fn search_after_adoption(
     handler: CodeGraphHandler,
@@ -119,7 +119,7 @@ async fn search_after_adoption(
         // Probe: once adoption happened, a search resolves non-empty. We break
         // early on success to keep the test fast; otherwise we exhaust the
         // budget and assert on the final attempt.
-        let call = CallToolRequestParams::new("codegraph_search".to_string())
+        let call = CallToolRequestParams::new("semgraph_search".to_string())
             .with_arguments(json!({ "query": query }).as_object().cloned().unwrap());
         if let Ok(result) = client.call_tool(call).await {
             let is_error = result.is_error == Some(true);
@@ -138,7 +138,7 @@ async fn search_after_adoption(
 
     // Final attempt — return whatever the server resolves so the assertion can
     // report the actual (failing or passing) content.
-    let call = CallToolRequestParams::new("codegraph_search".to_string())
+    let call = CallToolRequestParams::new("semgraph_search".to_string())
         .with_arguments(json!({ "query": query }).as_object().cloned().unwrap());
     let (is_error, text) = match client.call_tool(call).await {
         Ok(result) => {
@@ -159,7 +159,7 @@ async fn search_after_adoption(
 
 /// POSITIVE: a non-pinned handler launched from an UNINDEXED cwd + a roots-
 /// capable client that reports an INDEXED root → the server adopts the indexed
-/// root and `codegraph_search` (no projectPath) resolves NON-EMPTY.
+/// root and `semgraph_search` (no projectPath) resolves NON-EMPTY.
 #[test]
 fn rmcp_adopts_indexed_client_root_and_resolves_tool_call() {
     rt().block_on(async {
@@ -218,7 +218,7 @@ fn rmcp_does_not_adopt_unindexed_client_root() {
         // Allow the post-initialized roots round-trip to run.
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
 
-        let call = CallToolRequestParams::new("codegraph_search".to_string()).with_arguments(
+        let call = CallToolRequestParams::new("semgraph_search".to_string()).with_arguments(
             json!({ "query": "McpServer" })
                 .as_object()
                 .cloned()
@@ -277,7 +277,7 @@ fn rmcp_http_no_roots_never_adopts() {
 
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
 
-        let call = CallToolRequestParams::new("codegraph_search".to_string()).with_arguments(
+        let call = CallToolRequestParams::new("semgraph_search".to_string()).with_arguments(
             json!({ "query": "McpServer" })
                 .as_object()
                 .cloned()

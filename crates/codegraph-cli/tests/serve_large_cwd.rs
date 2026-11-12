@@ -99,7 +99,7 @@ fn initialize_and_tools_list_answer_promptly_in_a_large_unindexed_workspace() {
             }
         }),
     );
-    assert_eq!(init["result"]["serverInfo"]["name"], "codegraph", "{init}");
+    assert_eq!(init["result"]["serverInfo"]["name"], "semgraph", "{init}");
     assert!(
         launched.elapsed() < ANSWER_WITHIN,
         "initialize took {:?} from launch (request to answer {init_latency:?})",

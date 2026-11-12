@@ -108,7 +108,7 @@ impl McpClient {
             }
         }));
         let response = client.read_id(init_id);
-        assert_eq!(response["result"]["serverInfo"]["name"], "codegraph");
+        assert_eq!(response["result"]["serverInfo"]["name"], "semgraph");
         client.write(json!({
             "jsonrpc": "2.0",
             "method": "notifications/initialized"
@@ -148,7 +148,7 @@ impl McpClient {
             "id": id,
             "method": "tools/call",
             "params": {
-                "name": "codegraph_search",
+                "name": "semgraph_search",
                 "arguments": {
                     "query": query,
                     "projectPath": project

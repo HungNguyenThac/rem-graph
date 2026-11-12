@@ -1,4 +1,4 @@
-//! Pure file-path recognition for `codegraph_explore` queries.
+//! Pure file-path recognition for `semgraph_explore` queries.
 //!
 //! Explicit paths are resolved against the indexed file list, pinned, and
 //! removed from the normal text query so bracketed routes and common basenames

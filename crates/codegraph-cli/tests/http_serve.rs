@@ -328,13 +328,13 @@ fn call_search(addr: &str, query: &str, project_path: Option<&str>) -> String {
         None => format!(r#"{{"query":"{query}"}}"#),
     };
     let body = format!(
-        r#"{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{"name":"codegraph_search","arguments":{args}}}}}"#
+        r#"{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{"name":"semgraph_search","arguments":{args}}}}}"#
     );
-    http_post_mcp(addr, &body).expect("tools/call codegraph_search")
+    http_post_mcp(addr, &body).expect("tools/call semgraph_search")
 }
 
 /// (4) GLOBAL mode: `serve --http` with NO `--path` starts (does NOT error on a
-/// missing index) and serves MANY projects from ONE server — a `codegraph_search`
+/// missing index) and serves MANY projects from ONE server — a `semgraph_search`
 /// carrying `projectPath=<projA>` returns projA's results, and a second call on
 /// the SAME server with `projectPath=<projB>` (a distinct indexed fixture)
 /// returns projB's results.
@@ -465,7 +465,7 @@ fn serve_http_debug_on_logs_per_request_lines_to_stderr() {
     // re-reading the file after the kill can race with that truncation, so we
     // capture the settled contents from the poll itself.
     let saw_request = poll_stderr_for(&err_path, "http request", Duration::from_secs(5));
-    let saw_tool = poll_stderr_for(&err_path, "tool=codegraph_search", Duration::from_secs(5));
+    let saw_tool = poll_stderr_for(&err_path, "tool=semgraph_search", Duration::from_secs(5));
     let stderr = std::fs::read_to_string(&err_path).unwrap_or_default();
 
     let _ = child.kill();
@@ -509,7 +509,7 @@ fn serve_http_debug_off_emits_no_per_request_lines() {
         "debug-off stderr must NOT contain any per-request middleware event: {stderr}"
     );
     assert!(
-        !stderr.contains("tool=codegraph_search"),
+        !stderr.contains("tool=semgraph_search"),
         "debug-off stderr must NOT contain any handler tool line: {stderr}"
     );
 }

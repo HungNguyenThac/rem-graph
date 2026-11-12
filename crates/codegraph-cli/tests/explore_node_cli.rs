@@ -1,5 +1,5 @@
 //! CLI integration tests for the `explore` and `node` subcommands, which reuse
-//! the MCP `codegraph_explore` / `codegraph_node` engine.
+//! the MCP `semgraph_explore` / `semgraph_node` engine.
 //!
 //! Drives the real `codegraph` binary against the committed mini fixture
 //! (`crates/codegraph-bench/fixtures/mini`) in a private temp project.

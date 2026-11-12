@@ -1,5 +1,5 @@
-//! T8 (L6) Godot honesty-signal integration tests for the MCP `codegraph_callers`
-//! and `codegraph_impact` tools.
+//! T8 (L6) Godot honesty-signal integration tests for the MCP `semgraph_callers`
+//! and `semgraph_impact` tools.
 //!
 //! Drives the FULL indexing + framework-resolution pipeline against a real Godot
 //! fixture, then a JSON-RPC roundtrip through the server, asserting:
@@ -108,11 +108,11 @@ fn pipeline_project(files: &[(&str, &str)]) -> TestProject {
 }
 
 fn callers_text(project: &Path, symbol: &str) -> String {
-    tool_text(project, "codegraph_callers", json!({ "symbol": symbol }))
+    tool_text(project, "semgraph_callers", json!({ "symbol": symbol }))
 }
 
 fn impact_text(project: &Path, symbol: &str) -> String {
-    tool_text(project, "codegraph_impact", json!({ "symbol": symbol }))
+    tool_text(project, "semgraph_impact", json!({ "symbol": symbol }))
 }
 
 fn tool_text(project: &Path, tool: &str, mut arguments: Value) -> String {
@@ -160,7 +160,7 @@ fn godot_project() -> TestProject {
 #[test]
 fn connection_handler_callers_reports_dynamically_reachable_not_dead() {
     // Given `func _on_hit` referenced only by a .tscn [connection method="_on_hit"],
-    // When codegraph_callers is queried for `_on_hit`,
+    // When semgraph_callers is queried for `_on_hit`,
     // Then it is annotated dynamically reachable, NOT a bare "no callers".
     let project = godot_project();
     let text = callers_text(project.path(), "_on_hit");
@@ -177,7 +177,7 @@ fn connection_handler_callers_reports_dynamically_reachable_not_dead() {
 #[test]
 fn autoload_func_callers_reports_dynamically_reachable() {
     // Given `func apply` in the script bound to the BuffManager autoload,
-    // When codegraph_callers is queried for `apply`,
+    // When semgraph_callers is queried for `apply`,
     // Then it is annotated "may be reached dynamically (Godot autoload)".
     let project = godot_project();
     let text = callers_text(project.path(), "apply");
@@ -194,7 +194,7 @@ fn autoload_func_callers_reports_dynamically_reachable() {
 #[test]
 fn computed_get_node_surfaces_as_dynamic_unresolved() {
     // Given `func dyn` containing `get_node(target_path)` (a godot:dynamic: site),
-    // When codegraph_callers is queried for `dyn`,
+    // When semgraph_callers is queried for `dyn`,
     // Then the sentinel surfaces in the dynamic/unresolved category.
     let project = godot_project();
     let text = callers_text(project.path(), "dyn");
@@ -211,7 +211,7 @@ fn computed_get_node_surfaces_as_dynamic_unresolved() {
 #[test]
 fn impact_surfaces_godot_dynamic_reachability() {
     // Given the same Godot fixture,
-    // When codegraph_impact is queried for `_on_hit` (no static dependents),
+    // When semgraph_impact is queried for `_on_hit` (no static dependents),
     // Then the dynamic-reachability annotation appears in impact output too.
     let project = godot_project();
     let text = impact_text(project.path(), "_on_hit");
@@ -224,7 +224,7 @@ fn impact_surfaces_godot_dynamic_reachability() {
 #[test]
 fn non_godot_callers_output_is_unchanged() {
     // Given a NON-Godot TypeScript project (no project.godot → resolver inactive),
-    // When codegraph_callers is queried for a function with no callers,
+    // When semgraph_callers is queried for a function with no callers,
     // Then the output is the normal "No callers" text with NO Godot annotation.
     let project = pipeline_project(&[(
         "src/util.ts",

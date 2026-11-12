@@ -98,7 +98,7 @@ fn shutdown_reaps_rmcp_backed_session_on_socket_close() {
         .expect("rmcp-backed session must answer initialize with a result");
     assert_eq!(
         reply["result"]["serverInfo"]["name"],
-        serde_json::json!("codegraph"),
+        serde_json::json!("semgraph"),
         "the rmcp handler must identify as codegraph"
     );
 

@@ -178,7 +178,7 @@ fn non_ascii_symbol_name_is_findable_by_exact_name() {
     }
 }
 
-/// The same ranking must hold over the MCP `codegraph_search` contract, not
+/// The same ranking must hold over the MCP `semgraph_search` contract, not
 /// only the CLI: `serve --mcp` against the same index, driven over real stdio.
 #[cfg(unix)]
 #[test]
@@ -247,7 +247,7 @@ fn mcp_search_ranks_the_non_ascii_definer_over_its_decoy() {
         serde_json::json!({
             "jsonrpc": "2.0", "id": 2, "method": "tools/call",
             "params": {
-                "name": "codegraph_search",
+                "name": "semgraph_search",
                 "arguments": { "query": "示例模块 handlercjk" }
             }
         }),

@@ -331,7 +331,7 @@ mod tests {
         let managed = fs::read_to_string(&instructions).unwrap();
         assert!(managed.contains("user before"));
         assert!(managed.contains("user after"));
-        assert!(managed.contains("`codegraph_status`"));
+        assert!(managed.contains("`semgraph_status`"));
         assert!(!managed.contains("\nold\n"));
 
         let before = fs::read_to_string(&config).unwrap();

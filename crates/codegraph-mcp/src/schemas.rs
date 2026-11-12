@@ -3,32 +3,32 @@
 //! The first 8 entries are embedded VERBATIM from the upstream live `tools/list`
 //! response (`upstream mcp/tools.ts:378-568`), captured into
 //! `tools_list.json`, so their names + input schemas are byte-identical to
-//! the upstream (`codegraph_trace`/`codegraph_context` do NOT exist in the pinned
-//! snapshot). `codegraph_check` is an ADDITIVE, non-upstream analysis tool (cycle
+//! the upstream (`codegraph_trace`/`semgraph_context` do NOT exist in the pinned
+//! snapshot). `semgraph_check` is an ADDITIVE, non-upstream analysis tool (cycle
 //! detection) that runs ahead of the v1.0.1 pin; it is NOT part of the default
 //! surface, so the golden default `tools/list` stays byte-equal.
 
 use serde_json::Value;
 
 /// The raw tool-definition array (8 verbatim upstream tools + additive
-/// `codegraph_check`).
+/// `semgraph_check`).
 const TOOLS_JSON: &str = include_str!("tools_list.json");
 
 /// Every known tool name, in definition order. The first 8 are the upstream's
-/// (`tools.ts:378-568`); `codegraph_explore` is the PRIMARY tool.
-/// `codegraph_check` (cycle detection) and `codegraph_export` (full node-link
+/// (`tools.ts:378-568`); `semgraph_explore` is the PRIMARY tool.
+/// `semgraph_check` (cycle detection) and `semgraph_export` (full node-link
 /// graph dump) are additive, non-upstream analysis tools.
 pub const TOOL_NAMES: [&str; 10] = [
-    "codegraph_search",
-    "codegraph_callers",
-    "codegraph_callees",
-    "codegraph_impact",
-    "codegraph_node",
-    "codegraph_explore",
-    "codegraph_status",
-    "codegraph_files",
-    "codegraph_check",
-    "codegraph_export",
+    "semgraph_search",
+    "semgraph_callers",
+    "semgraph_callees",
+    "semgraph_impact",
+    "semgraph_node",
+    "semgraph_explore",
+    "semgraph_status",
+    "semgraph_files",
+    "semgraph_check",
+    "semgraph_export",
 ];
 
 /// Returns the `tools/list` array exactly as the upstream serves it.
@@ -45,7 +45,8 @@ pub fn tool_definitions() -> Value {
 const DEFAULT_MCP_TOOLS: [&str; 4] = ["explore", "node", "search", "callers"];
 
 fn short_name(name: &str) -> &str {
-    name.strip_prefix("codegraph_").unwrap_or(name)
+    name.strip_prefix(codegraph_core::brand::TOOL_PREFIX)
+        .unwrap_or(name)
 }
 
 /// Optional allowlist parsed from `SEMGRAPH_MCP_TOOLS` (comma-separated short
@@ -155,7 +156,7 @@ mod tests {
         assert_eq!(
             arr.len(),
             10,
-            "8 verbatim upstream tools + additive codegraph_check + codegraph_export"
+            "8 verbatim upstream tools + additive semgraph_check + semgraph_export"
         );
         let names: Vec<&str> = arr
             .iter()
@@ -169,11 +170,11 @@ mod tests {
         );
         assert!(
             !DEFAULT_MCP_TOOLS.contains(&"check"),
-            "codegraph_check is additive, not part of the default surface"
+            "semgraph_check is additive, not part of the default surface"
         );
         let node = arr
             .iter()
-            .find(|tool| tool["name"] == "codegraph_node")
+            .find(|tool| tool["name"] == "semgraph_node")
             .expect("node tool exists");
         assert!(
             node["inputSchema"]["properties"]["symbol"]["description"]
@@ -188,7 +189,7 @@ mod tests {
     fn trace_and_context_tools_do_not_exist() {
         let tools = tool_definitions();
         let arr = tools.as_array().unwrap();
-        for forbidden in ["codegraph_trace", "codegraph_context"] {
+        for forbidden in ["codegraph_trace", "semgraph_context"] {
             assert!(
                 !arr.iter().any(|t| t["name"] == forbidden),
                 "{forbidden} must NOT exist in the pinned snapshot"
@@ -284,7 +285,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .find(|tool| tool["name"] == "codegraph_explore")
+                .find(|tool| tool["name"] == "semgraph_explore")
                 .expect("explore remains visible");
             assert_eq!(
                 explore["_meta"]["anthropic/alwaysLoad"],
@@ -295,15 +296,15 @@ mod tests {
 
     #[test]
     fn is_known_tool_rejects_unknown_and_accepts_known() {
-        assert!(is_known_tool("codegraph_search"));
-        assert!(is_known_tool("codegraph_export"));
+        assert!(is_known_tool("semgraph_search"));
+        assert!(is_known_tool("semgraph_export"));
         assert!(!is_known_tool("codegraph_trace"));
         assert!(!is_known_tool(""));
     }
 
     #[test]
     fn short_name_strips_prefix_and_passes_through() {
-        assert_eq!(short_name("codegraph_explore"), "explore");
+        assert_eq!(short_name("semgraph_explore"), "explore");
         assert_eq!(short_name("explore"), "explore");
     }
 
@@ -321,7 +322,7 @@ mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names, vec!["codegraph_status", "codegraph_files"]);
+        assert_eq!(names, vec!["semgraph_status", "semgraph_files"]);
         unsafe {
             std::env::remove_var("SEMGRAPH_MCP_TOOLS");
         }
@@ -332,7 +333,7 @@ mod tests {
         let _lock = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         // SAFETY: serialized by ENV_LOCK; single-threaded within this body.
         unsafe {
-            std::env::set_var("SEMGRAPH_MCP_TOOLS", " codegraph_search , , explore ");
+            std::env::set_var("SEMGRAPH_MCP_TOOLS", " semgraph_search , , explore ");
         }
         let visible = visible_tool_definitions();
         let names: Vec<&str> = visible
@@ -341,8 +342,8 @@ mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert!(names.contains(&"codegraph_search"));
-        assert!(names.contains(&"codegraph_explore"));
+        assert!(names.contains(&"semgraph_search"));
+        assert!(names.contains(&"semgraph_explore"));
         assert_eq!(names.len(), 2, "blanks dropped, only the two listed");
         unsafe {
             std::env::remove_var("SEMGRAPH_MCP_TOOLS");

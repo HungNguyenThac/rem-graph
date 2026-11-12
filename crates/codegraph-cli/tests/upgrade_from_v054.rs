@@ -286,7 +286,7 @@ mod cold {
 
     /// Upper bound for the daemon to upgrade the mini corpus and publish.
     pub const UPGRADED_WITHIN: Duration = Duration::from_secs(60);
-    /// Upper bound for an edit to reach `codegraph_search` once it serves.
+    /// Upper bound for an edit to reach `semgraph_search` once it serves.
     const EDIT_VISIBLE_WITHIN: Duration = Duration::from_secs(10);
 
     pub struct Session {
@@ -338,7 +338,7 @@ mod cold {
             }));
             let response = session.read_id(id);
             assert_eq!(
-                response["result"]["serverInfo"]["name"], "codegraph",
+                response["result"]["serverInfo"]["name"], "semgraph",
                 "{response}"
             );
             session.write(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
@@ -385,7 +385,7 @@ mod cold {
                 "jsonrpc": "2.0",
                 "id": id,
                 "method": "tools/call",
-                "params": { "name": "codegraph_search", "arguments": { "query": query } }
+                "params": { "name": "semgraph_search", "arguments": { "query": query } }
             }));
             let response = self.read_id(id);
             response["result"]["content"][0]["text"]

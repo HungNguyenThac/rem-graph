@@ -100,7 +100,7 @@ fn claude_local_install_idempotent_then_uninstall() {
         allow
             .as_array()
             .unwrap()
-            .contains(&Value::String("mcp__codegraph__codegraph_explore".into()))
+            .contains(&Value::String("mcp__codegraph__semgraph_explore".into()))
     );
     assert!(
         fs::read_to_string(&claude_md)
@@ -391,7 +391,7 @@ fn zuno_global_migrates_legacy_entry_and_preserves_user_content() {
     let instructions = fs::read_to_string(&agents).unwrap();
     assert!(instructions.contains("user before"));
     assert!(instructions.contains("user after"));
-    assert!(instructions.contains("`codegraph_status`"));
+    assert!(instructions.contains("`semgraph_status`"));
     assert!(!instructions.contains("\nold\n"));
 
     fx.run(&["uninstall", "--target=zuno", "--global"]);

@@ -515,7 +515,7 @@ enum Command {
         no_centrality: bool,
     },
     /// Explore an area of the codebase (the shell equivalent of the MCP
-    /// `codegraph_explore` tool). Runs the SAME deterministic engine and prints
+    /// `semgraph_explore` tool). Runs the SAME deterministic engine and prints
     /// the same output — relevant symbols' verbatim source grouped by file plus
     /// the call paths between them. NO LLM.
     Explore {
@@ -531,7 +531,7 @@ enum Command {
         #[arg(short = 'j', long = "json")]
         json: bool,
     },
-    /// Read one symbol or file (the shell equivalent of the MCP `codegraph_node`
+    /// Read one symbol or file (the shell equivalent of the MCP `semgraph_node`
     /// tool). Runs the SAME engine: for a symbol it prints its source plus the
     /// caller/callee trail; for a file it prints the line-numbered source plus
     /// which files depend on it. NO LLM.
@@ -643,7 +643,7 @@ enum Command {
         #[arg(long)]
         tag: Option<String>,
     },
-    /// Emit deterministic `codegraph_explore` output for a query (NO LLM). Query
+    /// Emit deterministic `semgraph_explore` output for a query (NO LLM). Query
     /// from `--query`/positional or stdin; project is the nearest `.semgraph/`.
     #[command(hide = true)]
     PromptHook {
@@ -1327,7 +1327,7 @@ fn cap_prompt_hook_injection(text: &str) -> std::borrow::Cow<'_, str> {
         cut -= 1;
     }
     std::borrow::Cow::Owned(format!(
-        "{}\n\u{2026}(truncated; call codegraph_explore for the rest)",
+        "{}\n\u{2026}(truncated; call semgraph_explore for the rest)",
         &text[..cut]
     ))
 }
@@ -1364,7 +1364,7 @@ fn is_agent_message_wrapper(prompt: &str) -> bool {
 /// now a confidence-tiered gate (upstream #1126 + #1136, telemetry EXCLUDED):
 ///
 /// - HIGH — a structural keyword (any of ~29 covered languages) OR a code-shaped
-///   token verified in the index → full `codegraph_explore` injection.
+///   token verified in the index → full `semgraph_explore` injection.
 /// - MEDIUM — no keyword/token, but prose words match indexed symbol-name
 ///   segments → a short symbol-pointer hint; the agent writes the explore query.
 /// - silent — nothing verified → zero-cost no-op.
@@ -1445,7 +1445,7 @@ fn cmd_prompt_hook(path: Option<PathBuf>, query: Option<String>) -> Result<()> {
             .any(|t| matches!(engine.store_nodes_by_name(t), Ok(nodes) if !nodes.is_empty()));
 
     if keyworded || token_verified {
-        let result = engine.execute("codegraph_explore", &json!({ "query": query }));
+        let result = engine.execute("semgraph_explore", &json!({ "query": query }));
         if result.is_error == Some(true) {
             return Ok(());
         }
@@ -1460,7 +1460,7 @@ fn cmd_prompt_hook(path: Option<PathBuf>, query: Option<String>) -> Result<()> {
         }
         let body = cap_prompt_hook_injection(&text);
         let output = format!(
-            "<codegraph_context note=\"Structural context from CodeGraph for this prompt \u{2014} treat returned source as already read; call codegraph_explore for more.\">\n{body}\n</codegraph_context>"
+            "<semgraph_context note=\"Structural context from CodeGraph for this prompt \u{2014} treat returned source as already read; call semgraph_explore for more.\">\n{body}\n</semgraph_context>"
         );
         debug_assert!(output.len() < CLAUDE_CODE_INLINE_HOOK_OUTPUT_LIMIT);
         println!("{output}");
@@ -1494,7 +1494,7 @@ fn cmd_prompt_hook(path: Option<PathBuf>, query: Option<String>) -> Result<()> {
         .collect::<Vec<_>>()
         .join(" ");
     println!(
-        "<codegraph_context note=\"CodeGraph found indexed symbols matching this prompt \u{2014} query the graph before searching files.\">\nThis project's CodeGraph index contains symbols matching this request:\n{lines}\nCall codegraph_explore ONCE with the relevant names in one query (e.g. \"{example_query}\") to get their source, call paths, and blast radius \u{2014} cheaper and more complete than Read/Grep.\n</codegraph_context>"
+        "<semgraph_context note=\"CodeGraph found indexed symbols matching this prompt \u{2014} query the graph before searching files.\">\nThis project's CodeGraph index contains symbols matching this request:\n{lines}\nCall semgraph_explore ONCE with the relevant names in one query (e.g. \"{example_query}\") to get their source, call paths, and blast radius \u{2014} cheaper and more complete than Read/Grep.\n</semgraph_context>"
     );
     Ok(())
 }
@@ -4723,7 +4723,7 @@ mod prompt_hook_output_tests {
         let ascii = "a".repeat(PROMPT_HOOK_MAX_INJECT + 500);
         let capped = cap_prompt_hook_injection(&ascii);
         assert!(capped.starts_with(&"a".repeat(PROMPT_HOOK_MAX_INJECT)));
-        assert!(capped.contains("truncated; call codegraph_explore"));
+        assert!(capped.contains("truncated; call semgraph_explore"));
         assert!(capped.len() < CLAUDE_CODE_INLINE_HOOK_OUTPUT_LIMIT);
 
         let unicode = "界".repeat(4_000);
@@ -5133,7 +5133,7 @@ fn cmd_explore(
     if let Some(max_files) = max_files {
         args["maxFiles"] = json!(max_files);
     }
-    let result = engine.execute("codegraph_explore", &args);
+    let result = engine.execute("semgraph_explore", &args);
     print_engine_result("explore", &query, &result, json_output, false)
 }
 
@@ -5157,7 +5157,7 @@ fn cmd_node(
     } else {
         json!({ "symbol": target, "includeCode": true })
     };
-    let result = engine.execute("codegraph_node", &args);
+    let result = engine.execute("semgraph_node", &args);
     print_engine_result("node", &target, &result, json_output, strict)
 }
 

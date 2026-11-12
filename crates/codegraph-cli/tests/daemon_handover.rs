@@ -213,7 +213,7 @@ impl Session {
         );
         let response = session.read_id(id);
         assert_eq!(
-            response["result"]["serverInfo"]["name"], "codegraph",
+            response["result"]["serverInfo"]["name"], "semgraph",
             "{response}"
         );
         session.notify("notifications/initialized");
@@ -258,7 +258,7 @@ impl Session {
     fn search(&mut self, query: &str) -> String {
         let id = self.request(
             "tools/call",
-            json!({ "name": "codegraph_search", "arguments": { "query": query } }),
+            json!({ "name": "semgraph_search", "arguments": { "query": query } }),
         );
         let response = self.read_id(id);
         response["result"]["content"][0]["text"]

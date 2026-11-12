@@ -252,7 +252,7 @@ impl ServeProcess {
         self.read_line().expect("initialize response");
     }
 
-    /// Poll `codegraph_search` for `symbol`, returning whether it was FOUND
+    /// Poll `semgraph_search` for `symbol`, returning whether it was FOUND
     /// within the budget. The not-found response echoes the query, so the
     /// explicit sentinel decides presence.
     fn search_finds_within(&mut self, symbol: &str, budget: Duration) -> bool {
@@ -261,7 +261,7 @@ impl ServeProcess {
         loop {
             id += 1;
             self.send(&format!(
-                r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"codegraph_search","arguments":{{"query":"{symbol}"}}}}}}"#
+                r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"semgraph_search","arguments":{{"query":"{symbol}"}}}}}}"#
             ));
             let found = match self.read_line() {
                 Some(line) => line.contains(symbol) && !line.contains("No results found"),
@@ -394,7 +394,7 @@ fn global_http_uses_project_scoped_configs() {
     let alpha_node = http_tool_call(
         &addr,
         11,
-        "codegraph_node",
+        "semgraph_node",
         &format!(
             r#"{{"projectPath":"{}","file":"src/app.ts"}}"#,
             alpha.display()
@@ -403,7 +403,7 @@ fn global_http_uses_project_scoped_configs() {
     let beta_node = http_tool_call(
         &addr,
         12,
-        "codegraph_node",
+        "semgraph_node",
         &format!(
             r#"{{"projectPath":"{}","file":"src/app.ts"}}"#,
             beta.display()
@@ -412,7 +412,7 @@ fn global_http_uses_project_scoped_configs() {
     let alpha_again = http_tool_call(
         &addr,
         13,
-        "codegraph_node",
+        "semgraph_node",
         &format!(
             r#"{{"projectPath":"{}","file":"src/app.ts"}}"#,
             alpha.display()
@@ -439,13 +439,13 @@ fn global_http_uses_project_scoped_configs() {
     let alpha_listing = http_tool_call(
         &addr,
         21,
-        "codegraph_files",
+        "semgraph_files",
         &format!(r#"{{"projectPath":"{}"}}"#, alpha.display()),
     );
     let beta_listing = http_tool_call(
         &addr,
         22,
-        "codegraph_files",
+        "semgraph_files",
         &format!(r#"{{"projectPath":"{}"}}"#, beta.display()),
     );
     assert!(

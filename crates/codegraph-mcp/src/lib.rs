@@ -2,10 +2,10 @@
 //!
 //! Implements `initialize` / `tools/list` / `tools/call` over newline-delimited
 //! stdio (`upstream mcp/{session,transport}.ts`) and the 8 upstream
-//! tools (`upstream mcp/tools.ts`): `codegraph_search`,
-//! `codegraph_callers`, `codegraph_callees`, `codegraph_impact`,
-//! `codegraph_node`, `codegraph_explore`, `codegraph_status`,
-//! `codegraph_files`. Each tool delegates to the committed crates
+//! tools (`upstream mcp/tools.ts`): `semgraph_search`,
+//! `semgraph_callers`, `semgraph_callees`, `semgraph_impact`,
+//! `semgraph_node`, `semgraph_explore`, `semgraph_status`,
+//! `semgraph_files`. Each tool delegates to the committed crates
 //! (codegraph-graph traversal/query, codegraph-store) with tool logic kept
 //! sync. Output is byte-aligned to the upstream at Tier-2 structural; the un-ported
 //! explore heuristics are documented in `KNOWN_DIFFS.md`.

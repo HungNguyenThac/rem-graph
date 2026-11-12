@@ -181,7 +181,7 @@ fn bare_node_symbol_still_returns_every_overload_body() {
     );
 }
 
-/// The MCP `codegraph_node` contract: `symbol` + `file` must pin to that file's
+/// The MCP `semgraph_node` contract: `symbol` + `file` must pin to that file's
 /// definition and return its body, over real stdio.
 #[cfg(unix)]
 #[test]
@@ -249,7 +249,7 @@ fn mcp_node_symbol_plus_file_pins_and_returns_the_body() {
         serde_json::json!({
             "jsonrpc": "2.0", "id": 2, "method": "tools/call",
             "params": {
-                "name": "codegraph_node",
+                "name": "semgraph_node",
                 "arguments": { "symbol": "setState", "file": "src/beta.ts", "includeCode": true }
             }
         }),

@@ -40,7 +40,7 @@ const CALL_DEPTH: usize = 1;
 /// `TRAIL_CAP` from `tools.ts` — max callees/callers shown in a node trail.
 const TRAIL_CAP: usize = 8;
 
-/// `Read`-tool cap mirrored by file-mode `codegraph_node` (`tools.ts:489`).
+/// `Read`-tool cap mirrored by file-mode `semgraph_node` (`tools.ts:489`).
 const FILE_MODE_MAX_LINES: usize = 2000;
 
 /// Upstream's per-file protected-focus cap (`.slice(0, 6)`), so a 40-token query
@@ -364,16 +364,16 @@ impl CodeGraphEngine {
         self.answer_files.borrow_mut().clear();
         let health = codegraph_watch::watch_health(&self.project_root);
         let result = match tool_name {
-            "codegraph_search" => self.handle_search(args),
-            "codegraph_callers" => self.handle_callers(args),
-            "codegraph_callees" => self.handle_callees(args),
-            "codegraph_impact" => self.handle_impact(args),
-            "codegraph_node" => self.handle_node(args),
-            "codegraph_explore" => self.handle_explore(args),
-            "codegraph_status" => self.handle_status(args),
-            "codegraph_files" => self.handle_files(args),
-            "codegraph_check" => self.handle_check(args),
-            "codegraph_export" => self.handle_export(args),
+            "semgraph_search" => self.handle_search(args),
+            "semgraph_callers" => self.handle_callers(args),
+            "semgraph_callees" => self.handle_callees(args),
+            "semgraph_impact" => self.handle_impact(args),
+            "semgraph_node" => self.handle_node(args),
+            "semgraph_explore" => self.handle_explore(args),
+            "semgraph_status" => self.handle_status(args),
+            "semgraph_files" => self.handle_files(args),
+            "semgraph_check" => self.handle_check(args),
+            "semgraph_export" => self.handle_export(args),
             other => return ToolResult::error(format!("Unknown tool: {other}")),
         };
         match result {
@@ -399,7 +399,7 @@ impl CodeGraphEngine {
     /// While auto-sync is paused or stopped the graph is frozen: a graph answer
     /// that names a file changed (or gone) since its last sync would present
     /// stale edges as current, so the drifted files are named instead of the
-    /// answer (upstream #1959). `codegraph_node` and explore keep their own
+    /// answer (upstream #1959). `semgraph_node` and explore keep their own
     /// per-file drift gates, which serve or omit current bytes.
     fn refuse_drifted_answer(&self, result: ToolResult) -> ToolResult {
         if result.is_error == Some(true) {
@@ -422,7 +422,7 @@ impl CodeGraphEngine {
         ToolResult::text(lines.join("\n"))
     }
 
-    /// `codegraph_check` — additive cycle-detection tool (not in the upstream pin).
+    /// `semgraph_check` — additive cycle-detection tool (not in the upstream pin).
     /// Renders `find_circular_dependencies`
     /// (`upstream graph/queries.ts:225-263`) as file chains.
     fn handle_check(&self, _args: &Value) -> anyhow::Result<ToolResult> {
@@ -444,7 +444,7 @@ impl CodeGraphEngine {
         Ok(ToolResult::text(truncate_output(&out)))
     }
 
-    /// `codegraph_export` — additive full-graph export (not in the upstream pin).
+    /// `semgraph_export` — additive full-graph export (not in the upstream pin).
     /// Returns the whole code graph as NetworkX node-link JSON
     /// (`codegraph_graph::export::node_link_graph`). NOT size-capped: the caller
     /// asked for the entire graph, so `truncate_output` must not apply.
@@ -453,7 +453,7 @@ impl CodeGraphEngine {
         Ok(ToolResult::text(serde_json::to_string(&graph)?))
     }
 
-    // === codegraph_search ================================================
+    // === semgraph_search ================================================
 
     /// `handleSearch` (`tools.ts:1067-1096`). Calls `searchNodes`; renders via
     /// `formatSearchResults` (`tools.ts:3324-3338`). Empty → `No results found
@@ -492,7 +492,7 @@ impl CodeGraphEngine {
         ))))
     }
 
-    // === codegraph_callers / callees =====================================
+    // === semgraph_callers / callees =====================================
 
     /// `handleCallers` (`tools.ts:1101-1131`). Aggregates `getCallers` over all
     /// name matches; renders via `formatNodeList` (`tools.ts:3340-3350`).
@@ -520,7 +520,7 @@ impl CodeGraphEngine {
         let all_matches = self.find_all_symbols(&symbol)?;
         if all_matches.nodes.is_empty() {
             return Ok(ToolResult::error(format!(
-                "Symbol \"{symbol}\" not found in the codebase. Use codegraph_search with query \"{symbol}\" to find fuzzy matches."
+                "Symbol \"{symbol}\" not found in the codebase. Use semgraph_search with query \"{symbol}\" to find fuzzy matches."
             )));
         }
         let grouped = group_definitions(&all_matches.nodes, file_filter);
@@ -658,7 +658,7 @@ impl CodeGraphEngine {
         Ok(ToolResult::text(truncate_output(&formatted)))
     }
 
-    // === codegraph_impact ================================================
+    // === semgraph_impact ================================================
 
     /// `handleImpact` (`tools.ts:1171-1210`). Merges `getImpactRadius` over all
     /// matches; renders via `formatImpact` (`tools.ts:3352-3378`).
@@ -677,7 +677,7 @@ impl CodeGraphEngine {
         let all_matches = self.find_all_symbols(&symbol)?;
         if all_matches.nodes.is_empty() {
             return Ok(ToolResult::error(format!(
-                "Symbol \"{symbol}\" not found in the codebase. Use codegraph_search with query \"{symbol}\" to find fuzzy matches."
+                "Symbol \"{symbol}\" not found in the codebase. Use semgraph_search with query \"{symbol}\" to find fuzzy matches."
             )));
         }
         let grouped = group_definitions(&all_matches.nodes, file_filter);
@@ -776,7 +776,7 @@ impl CodeGraphEngine {
         Ok(ToolResult::text(truncate_output(&formatted)))
     }
 
-    // === codegraph_node ==================================================
+    // === semgraph_node ==================================================
 
     /// `handleNode` (`tools.ts:2543-2657`). Two modes: file-read (file, no
     /// symbol) and symbol. File mode delegates to `handleFileView`
@@ -947,7 +947,7 @@ impl CodeGraphEngine {
                 lines.push("```".to_string());
             } else {
                 lines.push(format!(
-                    "> ⚠ `{}` changed on disk after it was last indexed — source omitted because its indexed line ranges are unsafe and the current file exceeds the {}-line whole-file cap. Call codegraph_node with `file: \"{}\"` or Read it directly.",
+                    "> ⚠ `{}` changed on disk after it was last indexed — source omitted because its indexed line ranges are unsafe and the current file exceeds the {}-line whole-file cap. Call semgraph_node with `file: \"{}\"` or Read it directly.",
                     node.file_path, FILE_MODE_MAX_LINES, node.file_path
                 ));
             }
@@ -993,7 +993,7 @@ impl CodeGraphEngine {
         };
         let mut lines = vec![
             String::new(),
-            "### Trail — codegraph_node any of these to follow it (no Read needed)".to_string(),
+            "### Trail — semgraph_node any of these to follow it (no Read needed)".to_string(),
         ];
         if !callees.is_empty() {
             let shown: Vec<String> = callees.iter().take(TRAIL_CAP).map(fmt).collect();
@@ -1200,14 +1200,14 @@ impl CodeGraphEngine {
         if !complete {
             out.push(String::new());
             out.push(format!(
-                "(lines {offset}–{} of {total} — pass `offset`/`limit` for another range, or `codegraph_node <symbol>` for one symbol in full)",
+                "(lines {offset}–{} of {total} — pass `offset`/`limit` for another range, or `semgraph_node <symbol>` for one symbol in full)",
                 end_idx
             ));
         }
         Ok(ToolResult::text(out.join("\n")))
     }
 
-    // === codegraph_explore ===============================================
+    // === semgraph_explore ===============================================
 
     /// `handleExplore` (`tools.ts:2014-2977`). PRIMARY tool. Renders the
     /// DETERMINISTIC structure the upstream renders — header, blast radius,
@@ -1665,10 +1665,10 @@ impl CodeGraphEngine {
             ));
         }
         if miss.candidates.is_empty() {
-            explanation.push_str("\nNo shared-word symbol candidates found; retry codegraph_explore with literal symbol/file names or code terms.");
+            explanation.push_str("\nNo shared-word symbol candidates found; retry semgraph_explore with literal symbol/file names or code terms.");
         } else {
             explanation.push_str(&format!(
-                "\nCandidates to retry with codegraph_explore (shared words, not confirmed answers): {}",
+                "\nCandidates to retry with semgraph_explore (shared words, not confirmed answers): {}",
                 capped_word_list(&miss.candidates, 350)
             ));
         }
@@ -2719,7 +2719,7 @@ impl CodeGraphEngine {
         Some(lines.join("\n"))
     }
 
-    // === codegraph_status ================================================
+    // === semgraph_status ================================================
 
     /// `handleStatus` (`tools.ts:2863-2948`). Renders counts + nodes-by-kind +
     /// languages. Pending-sync (watcher) + worktree-mismatch sections are
@@ -2802,7 +2802,7 @@ impl CodeGraphEngine {
         Ok(ToolResult::text(lines.join("\n")))
     }
 
-    // === codegraph_files =================================================
+    // === semgraph_files =================================================
 
     /// `handleFiles` (`tools.ts:2953-3010`). tree/flat/grouped formats.
     fn handle_files(&self, args: &Value) -> anyhow::Result<ToolResult> {
@@ -3550,7 +3550,7 @@ impl CodeGraphEngine {
         ];
         out.extend(notes);
         out.push(String::new());
-        out.push("> These sites choose their call target at runtime (registry / bus / reflection) — the site shown IS where the flow continues. To follow it, run codegraph_explore or codegraph_node on a candidate; source for the sites above is included below.".to_string());
+        out.push("> These sites choose their call target at runtime (registry / bus / reflection) — the site shown IS where the flow continues. To follow it, run semgraph_explore or semgraph_node on a candidate; source for the sites above is included below.".to_string());
         out.push(String::new());
         Ok(Some(out.join("\n")))
     }
@@ -4547,7 +4547,7 @@ fn format_node_details(node: &Node, code: Option<&str>, outline: Option<&str>) -
         lines.push(outline.to_string());
         lines.push(String::new());
         lines.push(format!(
-            "> Structural outline only. Read `{}` or call codegraph_node on a specific member for its body.",
+            "> Structural outline only. Read `{}` or call semgraph_node on a specific member for its body.",
             node.file_path
         ));
     } else if let Some(code) = code {
@@ -4933,7 +4933,7 @@ fn basename(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
-/// Whether an indexed `file_path` is the file a `codegraph_node` `file` hint
+/// Whether an indexed `file_path` is the file a `semgraph_node` `file` hint
 /// names (#1314). Accepts the exact repo-relative path, a path suffix on a
 /// segment boundary (`auth/session.ts` for `src/auth/session.ts`), or a bare
 /// basename (`session.ts`). Separators are normalized so a Windows-style hint
@@ -5140,7 +5140,7 @@ fn is_meaningful_kind(kind: NodeKind) -> bool {
     )
 }
 
-/// `codegraph_search`'s `kind` enum → `NodeKind`
+/// `semgraph_search`'s `kind` enum → `NodeKind`
 /// (`tools.ts:392`: function/method/class/interface/type/variable/route/
 /// component). Note `type` maps to `type_alias`.
 fn parse_node_kind(s: &str) -> Option<NodeKind> {
@@ -5189,7 +5189,7 @@ fn glob_match(pattern: &str, path: &str) -> bool {
 
 /// Minimal regex matcher for the glob-derived patterns (anchored, supports
 /// `.*`, `[^/]*`, `[^/]`, literal/escaped chars). Avoids a regex dependency for
-/// the narrow `codegraph_files` pattern surface.
+/// the narrow `semgraph_files` pattern surface.
 fn simple_regex_match(re: &str, text: &str) -> bool {
     fn matches(pat: &[char], txt: &[char]) -> bool {
         if pat.is_empty() {
@@ -5419,7 +5419,7 @@ const COMPLETENESS_RULE: &str = "---";
 /// hides only from the budget its file has spare (#2057), the tail marker after
 /// a dropped or windowed cluster names nothing, and a dropped file appears only
 /// in the pointer list. Upstream's wording claims the markers name them all.
-const TRIMMED_NOTE: &str = "> Some file sections were trimmed for size. Gap markers name elided symbols as `name (file:line)` only where room allowed, and the file header prefers them — run another `codegraph_explore` (or `codegraph_node`) for their source.";
+const TRIMMED_NOTE: &str = "> Some file sections were trimmed for size. Gap markers name elided symbols as `name (file:line)` only where room allowed, and the file header prefers them — run another `semgraph_explore` (or `semgraph_node`) for their source.";
 
 /// One symbol a file section set out to deliver: a cluster member, or a node
 /// of a section that renders no source (#2077). Completeness is judged against
@@ -5533,13 +5533,13 @@ fn files_wording(files_included: usize) -> String {
 
 fn complete_source_note(files: &str) -> String {
     format!(
-        "> **Complete source for {files} is included above — do NOT re-read them.** If your question also needs files/symbols listed under \"Not shown above\" (or any area this call didn't cover), make ANOTHER codegraph_explore targeting those names — it returns the same source with line numbers and is cheaper and more complete than reading."
+        "> **Complete source for {files} is included above — do NOT re-read them.** If your question also needs files/symbols listed under \"Not shown above\" (or any area this call didn't cover), make ANOTHER semgraph_explore targeting those names — it returns the same source with line numbers and is cheaper and more complete than reading."
     )
 }
 
 /// Never "name what was elided", as upstream says: see [`TRIMMED_NOTE`].
 const TRIMMED_NOTE_WHAT: &str = "gap markers and headers name what room allowed";
-const TRIMMED_NOTE_TAIL: &str = "For those, or anything under \"Not shown above\", make ANOTHER codegraph_explore with those exact names instead of reading the files — it returns their source with line numbers.";
+const TRIMMED_NOTE_TAIL: &str = "For those, or anything under \"Not shown above\", make ANOTHER semgraph_explore with those exact names instead of reading the files — it returns their source with line numbers.";
 
 fn trimmed_note_head(files: &str) -> String {
     format!("> **Verbatim source for {files} is included above — treat it as already Read.**")
@@ -5559,7 +5559,7 @@ fn generic_trimmed_note(files: &str) -> String {
 /// only when no section elided anything it set out to deliver. Otherwise the
 /// note keeps the guarantee that is still true (every block shown is
 /// verbatim), names the trimmed files and the most relevant elided symbols as
-/// room allows, and sends the agent to another codegraph_explore for them. It
+/// room allows, and sends the agent to another semgraph_explore for them. It
 /// never offers Read.
 fn completeness_notes(
     files_included: usize,
@@ -5653,15 +5653,15 @@ fn completeness_note_floor(max_files: usize) -> usize {
 /// trimmed, and is no longer, so the cut's room holds either.
 fn truncation_note(trimmed: bool) -> &'static str {
     if trimmed {
-        "\n\n... (output truncated to budget; the source above is verbatim — treat it as already Read. For names its gap markers list, or any area not covered, run another codegraph_explore — do NOT Read these files.)"
+        "\n\n... (output truncated to budget; the source above is verbatim — treat it as already Read. For names its gap markers list, or any area not covered, run another semgraph_explore — do NOT Read these files.)"
     } else {
-        "\n\n... (output truncated to budget; the source above is complete and verbatim — treat it as already Read. For any area not covered, run another codegraph_explore with the specific names — do NOT Read these files.)"
+        "\n\n... (output truncated to budget; the source above is complete and verbatim — treat it as already Read. For any area not covered, run another semgraph_explore with the specific names — do NOT Read these files.)"
     }
 }
 
 fn explore_budget_note(file_count: i64) -> String {
     format!(
-        "> **{file_count} files indexed.** Each call covers ~6 files; if your question spans more, make ANOTHER `codegraph_explore` targeting the uncovered area BEFORE falling back to Read — another explore is cheaper and more complete than reading those files. There is no call limit."
+        "> **{file_count} files indexed.** Each call covers ~6 files; if your question spans more, make ANOTHER `semgraph_explore` targeting the uncovered area BEFORE falling back to Read — another explore is cheaper and more complete than reading those files. There is no call limit."
     )
 }
 
@@ -6000,7 +6000,7 @@ mod tests {
             )],
         );
         let explore = |query: &str| {
-            text_of(&engine.execute("codegraph_explore", &serde_json::json!({ "query": query })))
+            text_of(&engine.execute("semgraph_explore", &serde_json::json!({ "query": query })))
         };
 
         let text = explore("how do we stop users signing up too fast");
@@ -6015,7 +6015,7 @@ mod tests {
         assert!(line("No lexical matches").contains("`signing`"), "{text}");
         assert!(line("Matched indexed words").contains("`how`"), "{text}");
         assert!(
-            line("Candidates to retry with codegraph_explore").contains("`explainHowThingsWork`"),
+            line("Candidates to retry with semgraph_explore").contains("`explainHowThingsWork`"),
             "{text}"
         );
 
@@ -6034,7 +6034,7 @@ mod tests {
     fn empty_explore_on_an_empty_index_says_so() {
         let engine = test_engine();
         let text = text_of(&engine.execute(
-            "codegraph_explore",
+            "semgraph_explore",
             &serde_json::json!({ "query": "signup throttle" }),
         ));
         assert!(text.contains("This project has nothing indexed"), "{text}");
@@ -6367,7 +6367,7 @@ mod tests {
     }
 
     /// The note #2077 replaced, for the size bound.
-    const OLD_COMPLETENESS_NOTE: &str = "> **Complete source for 8 files is included above — do NOT re-read them.** If your question also needs files/symbols listed under \"Not shown above\" (or any area this call didn't cover), make ANOTHER codegraph_explore targeting those names — it returns the same source with line numbers and is cheaper and more complete than reading. Reserve Read for a single specific line range explore can't surface.";
+    const OLD_COMPLETENESS_NOTE: &str = "> **Complete source for 8 files is included above — do NOT re-read them.** If your question also needs files/symbols listed under \"Not shown above\" (or any area this call didn't cover), make ANOTHER semgraph_explore targeting those names — it returns the same source with line numbers and is cheaper and more complete than reading. Reserve Read for a single specific line range explore can't surface.";
 
     #[test]
     fn elided_wanted_spans_are_judged_on_what_was_sent() {
@@ -6446,7 +6446,7 @@ mod tests {
             assert!(!note.contains("Complete source"), "{note}");
             assert!(note.contains("Verbatim source for 3 files"), "{note}");
             assert!(note.contains("treat it as already Read"), "{note}");
-            assert!(note.contains("codegraph_explore"), "{note}");
+            assert!(note.contains("semgraph_explore"), "{note}");
             assert!(!offers_read(note), "{note}");
         }
         assert!(notes[0].contains("`rpcProtocol.ts`"), "{}", notes[0]);
@@ -6579,7 +6579,7 @@ mod tests {
         assert!(!trimmed.contains("complete"), "{trimmed}");
         assert!(trimmed.contains("treat it as already Read"));
         for note in [complete, trimmed] {
-            assert!(note.contains("codegraph_explore"));
+            assert!(note.contains("semgraph_explore"));
             assert!(!offers_read(note), "{note}");
         }
     }
@@ -7017,7 +7017,7 @@ mod tests {
     #[test]
     fn ext_search_empty_query_errors() {
         let engine = test_engine();
-        let tr = engine.execute("codegraph_search", &serde_json::json!({}));
+        let tr = engine.execute("semgraph_search", &serde_json::json!({}));
         assert_eq!(tr.is_error, Some(true));
         assert!(text_of(&tr).contains("query must be a non-empty string"));
     }
@@ -7026,7 +7026,7 @@ mod tests {
     fn ext_search_no_results() {
         let engine = test_engine();
         let tr = engine.execute(
-            "codegraph_search",
+            "semgraph_search",
             &serde_json::json!({"query": "nonexistent_zzz"}),
         );
         assert!(text_of(&tr).contains("No results found for"));
@@ -7056,7 +7056,7 @@ mod tests {
         put_nodes(&mut engine, &[f, c]);
 
         let tr = engine.execute(
-            "codegraph_search",
+            "semgraph_search",
             &serde_json::json!({"query": "alpha", "limit": 5}),
         );
         assert!(
@@ -7066,7 +7066,7 @@ mod tests {
         );
 
         let tr2 = engine.execute(
-            "codegraph_search",
+            "semgraph_search",
             &serde_json::json!({"query": "alpha", "kind": "function"}),
         );
         assert!(text_of(&tr2).contains("Search Results"));
@@ -7075,7 +7075,7 @@ mod tests {
     #[test]
     fn ext_callers_symbol_not_found() {
         let engine = test_engine();
-        let tr = engine.execute("codegraph_callers", &serde_json::json!({"symbol": "ghost"}));
+        let tr = engine.execute("semgraph_callers", &serde_json::json!({"symbol": "ghost"}));
         assert_eq!(tr.is_error, Some(true), "got: {}", text_of(&tr));
         assert!(text_of(&tr).contains("not found in the codebase"));
         assert!(text_of(&tr).contains("ghost"));
@@ -7084,7 +7084,7 @@ mod tests {
     #[test]
     fn ext_callers_missing_symbol_errors() {
         let engine = test_engine();
-        let tr = engine.execute("codegraph_callers", &serde_json::json!({}));
+        let tr = engine.execute("semgraph_callers", &serde_json::json!({}));
         assert_eq!(tr.is_error, Some(true));
     }
 
@@ -7127,7 +7127,7 @@ mod tests {
             ],
         );
 
-        let cr = engine.execute("codegraph_callers", &serde_json::json!({"symbol": "save"}));
+        let cr = engine.execute("semgraph_callers", &serde_json::json!({"symbol": "save"}));
         assert_ne!(cr.is_error, Some(true));
         assert!(
             text_of(&cr).contains("Callers of save"),
@@ -7137,7 +7137,7 @@ mod tests {
         assert!(text_of(&cr).contains("caller_a"));
 
         let ce = engine.execute(
-            "codegraph_callees",
+            "semgraph_callees",
             &serde_json::json!({"symbol": "save", "limit": 5}),
         );
         assert!(
@@ -7172,7 +7172,7 @@ mod tests {
         );
 
         let result = engine.execute(
-            "codegraph_callers",
+            "semgraph_callers",
             &serde_json::json!({"symbol": "save", "limit": 1}),
         );
         let text = text_of(&result);
@@ -7211,7 +7211,7 @@ mod tests {
             )],
         );
 
-        for tool in ["codegraph_callers", "codegraph_impact"] {
+        for tool in ["semgraph_callers", "semgraph_impact"] {
             let tr = engine.execute(tool, &serde_json::json!({"symbol": "saveTarge"}));
             assert_eq!(
                 tr.is_error,
@@ -7220,7 +7220,7 @@ mod tests {
                 text_of(&tr)
             );
             assert!(text_of(&tr).contains("saveTarge"));
-            assert!(text_of(&tr).contains("codegraph_search"));
+            assert!(text_of(&tr).contains("semgraph_search"));
             assert!(!text_of(&tr).contains("caller_a"));
         }
     }
@@ -7238,19 +7238,13 @@ mod tests {
             Language::Rust,
         );
         put_nodes(&mut engine, &[lonely]);
-        let cr = engine.execute(
-            "codegraph_callers",
-            &serde_json::json!({"symbol": "lonely"}),
-        );
+        let cr = engine.execute("semgraph_callers", &serde_json::json!({"symbol": "lonely"}));
         assert!(
             text_of(&cr).contains("No callers found for"),
             "got: {}",
             text_of(&cr)
         );
-        let ce = engine.execute(
-            "codegraph_callees",
-            &serde_json::json!({"symbol": "lonely"}),
-        );
+        let ce = engine.execute("semgraph_callees", &serde_json::json!({"symbol": "lonely"}));
         assert!(
             text_of(&ce).contains("No callees found for"),
             "got: {}",
@@ -7261,7 +7255,7 @@ mod tests {
     #[test]
     fn ext_impact_not_found_and_radius() {
         let mut engine = test_engine();
-        let tr = engine.execute("codegraph_impact", &serde_json::json!({"symbol": "ghost"}));
+        let tr = engine.execute("semgraph_impact", &serde_json::json!({"symbol": "ghost"}));
         assert_eq!(tr.is_error, Some(true), "got: {}", text_of(&tr));
         assert!(text_of(&tr).contains("not found in the codebase"));
 
@@ -7294,7 +7288,7 @@ mod tests {
         );
 
         let ir = engine.execute(
-            "codegraph_impact",
+            "semgraph_impact",
             &serde_json::json!({"symbol": "core", "depth": 2}),
         );
         assert_ne!(ir.is_error, Some(true));
@@ -7306,7 +7300,7 @@ mod tests {
     #[test]
     fn ext_impact_missing_symbol_errors() {
         let engine = test_engine();
-        let tr = engine.execute("codegraph_impact", &serde_json::json!({}));
+        let tr = engine.execute("semgraph_impact", &serde_json::json!({}));
         assert_eq!(tr.is_error, Some(true));
     }
 
@@ -7368,7 +7362,7 @@ mod tests {
         put_nodes(&mut engine, &[alpha, beta]);
 
         let pinned = engine.execute(
-            "codegraph_node",
+            "semgraph_node",
             &serde_json::json!({"symbol": "setState", "file": "src/beta.ts", "includeCode": true}),
         );
         let txt = text_of(&pinned);
@@ -7383,7 +7377,7 @@ mod tests {
         );
 
         let line_pinned = engine.execute(
-            "codegraph_node",
+            "semgraph_node",
             &serde_json::json!({"symbol": "setState", "line": 10}),
         );
         let txt = text_of(&line_pinned);
@@ -7394,7 +7388,7 @@ mod tests {
         );
 
         let file_and_line_pinned = engine.execute(
-            "codegraph_node",
+            "semgraph_node",
             &serde_json::json!({
                 "symbol": "setState",
                 "file": "src/beta.ts",
@@ -7409,7 +7403,7 @@ mod tests {
         );
 
         let bad = engine.execute(
-            "codegraph_node",
+            "semgraph_node",
             &serde_json::json!({"symbol": "setState", "file": "src/nowhere.ts"}),
         );
         assert_eq!(bad.not_found, Some(true));
@@ -7420,7 +7414,7 @@ mod tests {
         );
 
         let bad_line = engine.execute(
-            "codegraph_node",
+            "semgraph_node",
             &serde_json::json!({"symbol": "setState", "line": 99}),
         );
         assert_eq!(bad_line.not_found, Some(true));
@@ -7434,7 +7428,7 @@ mod tests {
     #[test]
     fn ext_node_missing_symbol_errors() {
         let engine = test_engine();
-        let tr = engine.execute("codegraph_node", &serde_json::json!({"symbol": "  "}));
+        let tr = engine.execute("semgraph_node", &serde_json::json!({"symbol": "  "}));
         assert_eq!(tr.is_error, Some(true));
         assert!(text_of(&tr).contains("symbol must be a non-empty string"));
     }
@@ -7442,7 +7436,7 @@ mod tests {
     #[test]
     fn ext_node_symbol_not_found() {
         let engine = test_engine();
-        let tr = engine.execute("codegraph_node", &serde_json::json!({"symbol": "ghost"}));
+        let tr = engine.execute("semgraph_node", &serde_json::json!({"symbol": "ghost"}));
         assert!(text_of(&tr).contains("not found in the codebase"));
     }
 
@@ -7469,7 +7463,7 @@ mod tests {
         put_nodes(&mut engine, &[target]);
 
         let tr = engine.execute(
-            "codegraph_node",
+            "semgraph_node",
             &serde_json::json!({"symbol": id, "includeCode": true}),
         );
         let txt = text_of(&tr);
@@ -7518,7 +7512,7 @@ mod tests {
         );
 
         let tr = engine.execute(
-            "codegraph_node",
+            "semgraph_node",
             &serde_json::json!({"symbol": "doThing", "includeCode": true}),
         );
         let txt = text_of(&tr);
@@ -7561,7 +7555,7 @@ mod tests {
         write_src(&engine, file, &current_lines.join("\n"));
 
         let tr = engine.execute(
-            "codegraph_node",
+            "semgraph_node",
             &serde_json::json!({"symbol": "target", "includeCode": true}),
         );
         let txt = text_of(&tr);
@@ -7596,7 +7590,7 @@ mod tests {
         put_nodes(&mut engine, std::slice::from_ref(&target));
 
         let tr = engine.execute(
-            "codegraph_node",
+            "semgraph_node",
             &serde_json::json!({"symbol": "target", "includeCode": true}),
         );
         let txt = text_of(&tr);
@@ -7649,7 +7643,7 @@ mod tests {
         );
 
         let tr = engine.execute(
-            "codegraph_node",
+            "semgraph_node",
             &serde_json::json!({"symbol": "oversized", "includeCode": true}),
         );
         assert!(
@@ -7692,7 +7686,7 @@ mod tests {
         );
         write_src(&engine, "src/a.rs", "fn alpha() { changed(); }\n");
         let search = |engine: &CodeGraphEngine, query: &str| {
-            text_of(&engine.execute("codegraph_search", &serde_json::json!({ "query": query })))
+            text_of(&engine.execute("semgraph_search", &serde_json::json!({ "query": query })))
         };
 
         // No watcher in this process: per-file gates only, answers as usual.
@@ -7789,7 +7783,7 @@ mod tests {
         );
 
         let stale = engine.execute(
-            "codegraph_node",
+            "semgraph_node",
             &serde_json::json!({"symbol": "target", "includeCode": true}),
         );
         let stale_text = text_of(&stale);
@@ -7816,7 +7810,7 @@ mod tests {
         put_nodes(&mut engine, std::slice::from_ref(&fresh));
 
         let fresh_result = engine.execute(
-            "codegraph_node",
+            "semgraph_node",
             &serde_json::json!({"symbol": "fresh_target", "includeCode": true}),
         );
         assert!(
@@ -7888,7 +7882,7 @@ mod tests {
         write_src(&engine, file, &current);
 
         let result = engine.execute(
-            "codegraph_explore",
+            "semgraph_explore",
             &serde_json::json!({"query": target_name, "maxFiles": 1}),
         );
         text_of(&result)
@@ -8078,7 +8072,7 @@ mod tests {
         }
 
         let result = engine.execute(
-            "codegraph_explore",
+            "semgraph_explore",
             &serde_json::json!({"query": query, "maxFiles": 2}),
         );
         let text = text_of(&result);
@@ -8172,7 +8166,7 @@ mod tests {
         );
 
         let tr = engine.execute(
-            "codegraph_node",
+            "semgraph_node",
             &serde_json::json!({"symbol": "Widget", "includeCode": true}),
         );
         let txt = text_of(&tr);
@@ -8218,13 +8212,13 @@ mod tests {
         );
         put_nodes(&mut engine, &[n1, n2]);
 
-        let tr = engine.execute("codegraph_node", &serde_json::json!({"symbol": "dup"}));
+        let tr = engine.execute("semgraph_node", &serde_json::json!({"symbol": "dup"}));
         let txt = text_of(&tr);
         assert!(txt.contains("definitions named \"dup\""), "got: {txt}");
         assert!(txt.contains("includeCode: true"));
 
         let tr2 = engine.execute(
-            "codegraph_node",
+            "semgraph_node",
             &serde_json::json!({"symbol": "dup", "includeCode": true}),
         );
         assert!(
@@ -8237,7 +8231,7 @@ mod tests {
     #[test]
     fn ext_file_view_no_files_indexed() {
         let engine = test_engine();
-        let tr = engine.execute("codegraph_node", &serde_json::json!({"file": "x.rs"}));
+        let tr = engine.execute("semgraph_node", &serde_json::json!({"file": "x.rs"}));
         assert!(text_of(&tr).contains("No files indexed"));
     }
 
@@ -8245,7 +8239,7 @@ mod tests {
     fn ext_file_view_no_match() {
         let engine = test_engine();
         put_file(&engine, &file_rec("real.rs", Language::Rust, 1));
-        let tr = engine.execute("codegraph_node", &serde_json::json!({"file": "missing.rs"}));
+        let tr = engine.execute("semgraph_node", &serde_json::json!({"file": "missing.rs"}));
         assert!(
             text_of(&tr).contains("No indexed file matches"),
             "got: {}",
@@ -8258,7 +8252,7 @@ mod tests {
         let engine = test_engine();
         put_file(&engine, &file_rec("src/a/mod.rs", Language::Rust, 1));
         put_file(&engine, &file_rec("src/b/mod.rs", Language::Rust, 1));
-        let tr = engine.execute("codegraph_node", &serde_json::json!({"file": "mod.rs"}));
+        let tr = engine.execute("semgraph_node", &serde_json::json!({"file": "mod.rs"}));
         assert!(
             text_of(&tr).contains("matches 2 indexed files"),
             "got: {}",
@@ -8282,7 +8276,7 @@ mod tests {
         n.signature = Some("fn thing()".to_string());
         put_nodes(&mut engine, &[n]);
         let tr = engine.execute(
-            "codegraph_node",
+            "semgraph_node",
             &serde_json::json!({"file": "svc.rs", "symbolsOnly": true}),
         );
         let txt = text_of(&tr);
@@ -8293,7 +8287,7 @@ mod tests {
         let engine2 = test_engine();
         put_file(&engine2, &file_rec("empty.rs", Language::Rust, 0));
         let tr2 = engine2.execute(
-            "codegraph_node",
+            "semgraph_node",
             &serde_json::json!({"file": "empty.rs", "symbolsOnly": true}),
         );
         assert!(text_of(&tr2).contains("No indexed symbols in this file"));
@@ -8320,11 +8314,11 @@ mod tests {
         );
         put_nodes(&mut engine, &[n]);
 
-        let full = engine.execute("codegraph_node", &serde_json::json!({"file": "svc.rs"}));
+        let full = engine.execute("semgraph_node", &serde_json::json!({"file": "svc.rs"}));
         assert!(text_of(&full).contains("line 1"), "got: {}", text_of(&full));
 
         let ranged = engine.execute(
-            "codegraph_node",
+            "semgraph_node",
             &serde_json::json!({"file": "svc.rs", "offset": 2, "limit": 3}),
         );
         let rtxt = text_of(&ranged);
@@ -8352,7 +8346,7 @@ mod tests {
             "big.rs#L40-42",
         ] {
             let text =
-                text_of(&engine.execute("codegraph_node", &serde_json::json!({"file": target})));
+                text_of(&engine.execute("semgraph_node", &serde_json::json!({"file": target})));
             assert!(text.contains("40\tvalue 40"), "target={target}: {text}");
             assert!(text.contains("42\tvalue 42"), "target={target}: {text}");
             assert!(!text.contains("39\tvalue 39"), "target={target}: {text}");
@@ -8360,7 +8354,7 @@ mod tests {
         }
 
         let pointer =
-            text_of(&engine.execute("codegraph_node", &serde_json::json!({"file": "big.rs:40"})));
+            text_of(&engine.execute("semgraph_node", &serde_json::json!({"file": "big.rs:40"})));
         assert!(pointer.contains("40\tvalue 40"), "got: {pointer}");
         assert!(!pointer.contains("39\tvalue 39"), "got: {pointer}");
     }
@@ -8378,7 +8372,7 @@ mod tests {
             0,
         );
         let text = text_of(&engine.execute(
-            "codegraph_node",
+            "semgraph_node",
             &serde_json::json!({
                 "file": "big.rs:40-42",
                 "offset": 5,
@@ -8443,7 +8437,7 @@ mod tests {
             )],
         );
         let tr = engine.execute(
-            "codegraph_node",
+            "semgraph_node",
             &serde_json::json!({"file": "svc.rs", "offset": 999}),
         );
         assert!(
@@ -8469,7 +8463,7 @@ mod tests {
                 Language::Rust,
             )],
         );
-        let tr = engine.execute("codegraph_node", &serde_json::json!({"file": "gone.rs"}));
+        let tr = engine.execute("semgraph_node", &serde_json::json!({"file": "gone.rs"}));
         assert!(
             text_of(&tr).contains("could not read from disk"),
             "got: {}",
@@ -8485,7 +8479,7 @@ mod tests {
     #[test]
     fn ext_explore_empty_query_errors() {
         let engine = test_engine();
-        let tr = engine.execute("codegraph_explore", &serde_json::json!({}));
+        let tr = engine.execute("semgraph_explore", &serde_json::json!({}));
         assert_eq!(tr.is_error, Some(true));
     }
 
@@ -8493,7 +8487,7 @@ mod tests {
     fn ext_explore_no_relevant_code() {
         let engine = test_engine();
         let tr = engine.execute(
-            "codegraph_explore",
+            "semgraph_explore",
             &serde_json::json!({"query": "nothing_here_zzz"}),
         );
         assert!(text_of(&tr).contains("No relevant code found for"));
@@ -8542,7 +8536,7 @@ mod tests {
         );
 
         let text = text_of(&engine.execute(
-            "codegraph_explore",
+            "semgraph_explore",
             &serde_json::json!({"query": target, "maxFiles": 1}),
         ));
         assert!(
@@ -8564,7 +8558,7 @@ mod tests {
         std::fs::write(engine.project_root.join("scripts/deploy"), "#!/bin/sh\n").unwrap();
 
         let text = text_of(&engine.execute(
-            "codegraph_explore",
+            "semgraph_explore",
             &serde_json::json!({"query": "scripts/deploy"}),
         ));
         assert!(text.contains("No relevant code found"), "got: {text}");
@@ -8636,7 +8630,7 @@ mod tests {
         );
 
         let text = text_of(&engine.execute(
-            "codegraph_explore",
+            "semgraph_explore",
             &serde_json::json!({"query": "feed bottom behavior"}),
         ));
         assert!(text.contains("feedAtBottom"), "got: {text}");
@@ -8684,7 +8678,7 @@ mod tests {
             ],
         );
         let pinned = text_of(&engine.execute(
-            "codegraph_explore",
+            "semgraph_explore",
             &serde_json::json!({"query": "scroll tests/target.rs", "maxFiles": 1}),
         ));
         assert!(pinned.contains("tests/target.rs"), "got: {pinned}");
@@ -8694,7 +8688,7 @@ mod tests {
         );
 
         let missing = text_of(&engine.execute(
-            "codegraph_explore",
+            "semgraph_explore",
             &serde_json::json!({"query": "crash in src/gone/missing.rs"}),
         ));
         assert!(
@@ -8758,7 +8752,7 @@ mod tests {
         );
 
         let tr = engine.execute(
-            "codegraph_explore",
+            "semgraph_explore",
             &serde_json::json!({"query": "processOrder"}),
         );
         let txt = text_of(&tr);
@@ -8805,7 +8799,7 @@ mod tests {
             )],
         );
         let txt = text_of(&engine.execute(
-            "codegraph_explore",
+            "semgraph_explore",
             &serde_json::json!({"query": "processOrder"}),
         ));
 
@@ -8843,7 +8837,7 @@ mod tests {
             )],
         );
         let tr = engine.execute(
-            "codegraph_explore",
+            "semgraph_explore",
             &serde_json::json!({"query": "foo", "maxFiles": 0}),
         );
         assert!(text_of(&tr).contains("Exploration: foo"));
@@ -8860,7 +8854,7 @@ mod tests {
                 node_lang("C", "C", "a.rs", 3, 8, NodeKind::Class, Language::Rust),
             ],
         );
-        let tr = engine.execute("codegraph_status", &serde_json::json!({}));
+        let tr = engine.execute("semgraph_status", &serde_json::json!({}));
         let txt = text_of(&tr);
         assert!(txt.contains("## CodeGraph Status"), "got: {txt}");
         assert!(txt.contains("**Files indexed:**"));
@@ -8871,22 +8865,22 @@ mod tests {
     #[test]
     fn ext_files_no_index_and_tree_flat_grouped() {
         let engine = test_engine();
-        let empty = engine.execute("codegraph_files", &serde_json::json!({}));
+        let empty = engine.execute("semgraph_files", &serde_json::json!({}));
         assert!(text_of(&empty).contains("No files indexed"));
 
         let engine = test_engine();
         put_file(&engine, &file_rec("src/a.rs", Language::Rust, 1));
         put_file(&engine, &file_rec("src/b.rs", Language::Rust, 2));
 
-        let tree = engine.execute("codegraph_files", &serde_json::json!({"format": "tree"}));
+        let tree = engine.execute("semgraph_files", &serde_json::json!({"format": "tree"}));
         assert!(
             text_of(&tree).contains("Project Structure"),
             "got: {}",
             text_of(&tree)
         );
-        let flat = engine.execute("codegraph_files", &serde_json::json!({"format": "flat"}));
+        let flat = engine.execute("semgraph_files", &serde_json::json!({"format": "flat"}));
         assert!(text_of(&flat).contains("## Files ("));
-        let grouped = engine.execute("codegraph_files", &serde_json::json!({"format": "grouped"}));
+        let grouped = engine.execute("semgraph_files", &serde_json::json!({"format": "grouped"}));
         assert!(text_of(&grouped).contains("Files by Language"));
     }
 
@@ -8896,7 +8890,7 @@ mod tests {
         put_file(&engine, &file_rec("src/a.rs", Language::Rust, 1));
         put_file(&engine, &file_rec("b.md", Language::Unknown, 0));
 
-        let by_path = engine.execute("codegraph_files", &serde_json::json!({"path": "src/"}));
+        let by_path = engine.execute("semgraph_files", &serde_json::json!({"path": "src/"}));
         assert!(
             text_of(&by_path).contains("a.rs"),
             "got: {}",
@@ -8904,14 +8898,14 @@ mod tests {
         );
         assert!(!text_of(&by_path).contains("b.md"));
 
-        let by_pattern = engine.execute("codegraph_files", &serde_json::json!({"pattern": "*.md"}));
+        let by_pattern = engine.execute("semgraph_files", &serde_json::json!({"pattern": "*.md"}));
         assert!(
             text_of(&by_pattern).contains("b.md"),
             "got: {}",
             text_of(&by_pattern)
         );
 
-        let none = engine.execute("codegraph_files", &serde_json::json!({"pattern": "*.zzz"}));
+        let none = engine.execute("semgraph_files", &serde_json::json!({"pattern": "*.zzz"}));
         assert!(text_of(&none).contains("No files found matching"));
     }
 
@@ -8932,10 +8926,10 @@ mod tests {
             )],
         );
 
-        let chk = engine.execute("codegraph_check", &serde_json::json!({}));
+        let chk = engine.execute("semgraph_check", &serde_json::json!({}));
         assert!(text_of(&chk).contains("No circular dependencies found"));
 
-        let exp = engine.execute("codegraph_export", &serde_json::json!({}));
+        let exp = engine.execute("semgraph_export", &serde_json::json!({}));
         let v: Value = serde_json::from_str(&text_of(&exp)).unwrap();
         assert!(v.is_object());
     }
@@ -9135,7 +9129,7 @@ mod tests {
     }
 
     /// Tier 1 item 1 through a real MCP-path CONSUMER, not just the predicate:
-    /// `codegraph_explore`'s blast radius splits a symbol's caller files into
+    /// `semgraph_explore`'s blast radius splits a symbol's caller files into
     /// "used by" (production) and "tested via callers" (tests). Pre-fix an
     /// `e2e/` caller landed in the production list, so the MCP surface claimed
     /// the symbol had no test coverage.
@@ -9185,7 +9179,7 @@ mod tests {
         );
 
         let text = text_of(&engine.execute(
-            "codegraph_explore",
+            "semgraph_explore",
             &serde_json::json!({"query": "checkout"}),
         ));
         let radius = text
@@ -9321,7 +9315,7 @@ mod tests {
 
     /// Tier 1 item 2 — generated-file demotion on the `explore` path. Two
     /// same-named `ComputePay` definitions, one in a `.pb.go` stub and one in a
-    /// real file whose path sorts LAST alphabetically. `codegraph_node` already
+    /// real file whose path sorts LAST alphabetically. `semgraph_node` already
     /// demoted the stub (`find_symbol_matches`); `explore` did not consult the
     /// signal at all, so within the same relevance tier the alphabetical
     /// tie-break put the generated stub's section first.
@@ -9363,7 +9357,7 @@ mod tests {
         put_nodes(&mut engine, &[generated.clone(), real.clone()]);
 
         let text = text_of(&engine.execute(
-            "codegraph_explore",
+            "semgraph_explore",
             &serde_json::json!({"query": "ComputePay"}),
         ));
         let order: Vec<&str> = text
@@ -9431,7 +9425,7 @@ mod tests {
         put_nodes(&mut engine, &[generated.clone(), real.clone()]);
 
         let text = text_of(&engine.execute(
-            "codegraph_explore",
+            "semgraph_explore",
             &serde_json::json!({"query": "ComputePay"}),
         ));
         let order: Vec<&str> = text
@@ -9556,10 +9550,8 @@ mod tests {
         );
 
         // ... and so does finalize, through the explore surface.
-        let text = text_of(&engine.execute(
-            "codegraph_explore",
-            &serde_json::json!({"query": "Marshal"}),
-        ));
+        let text =
+            text_of(&engine.execute("semgraph_explore", &serde_json::json!({"query": "Marshal"})));
         let order: Vec<&str> = text
             .lines()
             .filter(|l| l.starts_with("#### "))
@@ -9655,7 +9647,7 @@ mod tests {
         put_nodes(&mut engine, std::slice::from_ref(&only));
 
         let text = text_of(&engine.execute(
-            "codegraph_explore",
+            "semgraph_explore",
             &serde_json::json!({"query": "MarshalOnly"}),
         ));
         assert!(
@@ -10157,7 +10149,7 @@ mod tests {
         );
 
         let tr = engine.execute(
-            "codegraph_explore",
+            "semgraph_explore",
             &serde_json::json!({"query": "dispatchIt"}),
         );
         let txt = text_of(&tr);
@@ -10180,7 +10172,7 @@ mod tests {
         let paths = codegraph_core::IndexPaths::resolve(&base, None).unwrap();
         codegraph_store::test_support::finalize_current_test_fixture(&paths).unwrap();
         let engine = CodeGraphEngine::open(&base).unwrap();
-        let tr = engine.execute("codegraph_status", &serde_json::json!({}));
+        let tr = engine.execute("semgraph_status", &serde_json::json!({}));
         assert!(text_of(&tr).contains("## CodeGraph Status"));
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -10229,7 +10221,7 @@ mod tests {
         .unwrap();
         let first = CodeGraphEngine::open(&base)
             .unwrap()
-            .execute("codegraph_search", &serde_json::json!({"query": "usage"}));
+            .execute("semgraph_search", &serde_json::json!({"query": "usage"}));
         let first = text_of(&first);
         assert!(
             first.find("src/product.rs").unwrap() < first.find("vendor/sdk.rs").unwrap(),
@@ -10246,7 +10238,7 @@ mod tests {
         .unwrap();
         let second = CodeGraphEngine::open(&base)
             .unwrap()
-            .execute("codegraph_search", &serde_json::json!({"query": "usage"}));
+            .execute("semgraph_search", &serde_json::json!({"query": "usage"}));
         let second = text_of(&second);
         assert!(
             second.find("vendor/sdk.rs").unwrap() < second.find("src/product.rs").unwrap(),
@@ -10269,7 +10261,7 @@ mod tests {
                 mk_edge(&b.id, &a.id, codegraph_core::types::EdgeKind::Imports),
             ],
         );
-        let tr = engine.execute("codegraph_check", &serde_json::json!({}));
+        let tr = engine.execute("semgraph_check", &serde_json::json!({}));
         let txt = text_of(&tr);
         assert!(
             txt.contains("circular dependencies") || txt.contains("No circular"),
@@ -10317,7 +10309,7 @@ mod tests {
         }
         put_nodes(&mut engine, &nodes);
         put_edges(&mut engine, &edges);
-        let tr = engine.execute("codegraph_node", &serde_json::json!({"symbol": "hub"}));
+        let tr = engine.execute("semgraph_node", &serde_json::json!({"symbol": "hub"}));
         assert!(text_of(&tr).contains("more"), "got: {}", text_of(&tr));
     }
 
@@ -10335,7 +10327,7 @@ mod tests {
         );
         put_nodes(&mut engine, &[n]);
         let tr = engine.execute(
-            "codegraph_node",
+            "semgraph_node",
             &serde_json::json!({"symbol": "widget::render"}),
         );
         assert!(text_of(&tr).contains("render"), "got: {}", text_of(&tr));
@@ -10371,7 +10363,7 @@ mod tests {
         );
         put_nodes(&mut engine, &[root, handler]);
         let tr = engine.execute(
-            "codegraph_explore",
+            "semgraph_explore",
             &serde_json::json!({"query": "dispatchIt"}),
         );
         let txt = text_of(&tr);
@@ -10396,7 +10388,7 @@ mod tests {
         );
         n.signature = Some("fn sigFunc() -> i32".to_string());
         put_nodes(&mut engine, &[n]);
-        let tr = engine.execute("codegraph_search", &serde_json::json!({"query": "sigFunc"}));
+        let tr = engine.execute("semgraph_search", &serde_json::json!({"query": "sigFunc"}));
         let txt = text_of(&tr);
         assert!(txt.contains("sigFunc"), "got: {txt}");
         assert!(txt.contains("fn sigFunc"), "got: {txt}");
@@ -10407,12 +10399,12 @@ mod tests {
         let engine = test_engine();
         put_file(&engine, &file_rec("src/a.rs", Language::Rust, 1));
         let flat = engine.execute(
-            "codegraph_files",
+            "semgraph_files",
             &serde_json::json!({"format": "flat", "includeMetadata": false}),
         );
         assert!(text_of(&flat).contains("- src/a.rs"));
         let grouped = engine.execute(
-            "codegraph_files",
+            "semgraph_files",
             &serde_json::json!({"format": "grouped", "includeMetadata": false}),
         );
         assert!(text_of(&grouped).contains("Files by Language"));
@@ -10510,7 +10502,7 @@ mod tests {
                 mk_edge(&caller_b.id, &b.id, codegraph_core::types::EdgeKind::Calls),
             ],
         );
-        let tr = engine.execute("codegraph_callers", &serde_json::json!({"symbol": "api"}));
+        let tr = engine.execute("semgraph_callers", &serde_json::json!({"symbol": "api"}));
         let txt = text_of(&tr);
         assert!(
             txt.contains("2 distinct definitions")
@@ -10522,7 +10514,7 @@ mod tests {
         );
 
         let narrowed = engine.execute(
-            "codegraph_callers",
+            "semgraph_callers",
             &serde_json::json!({"symbol": "api", "file": "svc/a.rs"}),
         );
         let narrowed = text_of(&narrowed);
@@ -10530,7 +10522,7 @@ mod tests {
         assert!(!narrowed.contains("boot_b"), "got: {narrowed}");
 
         let fallback = engine.execute(
-            "codegraph_callers",
+            "semgraph_callers",
             &serde_json::json!({"symbol": "api", "file": "missing.rs"}),
         );
         let fallback = text_of(&fallback);
@@ -10560,7 +10552,7 @@ mod tests {
             Language::Rust,
         );
         put_nodes(&mut engine, &[a, b]);
-        let tr = engine.execute("codegraph_impact", &serde_json::json!({"symbol": "core"}));
+        let tr = engine.execute("semgraph_impact", &serde_json::json!({"symbol": "core"}));
         let txt = text_of(&tr);
         assert!(txt.contains("2 distinct definitions"), "got: {txt}");
         assert!(
@@ -10584,7 +10576,7 @@ mod tests {
         );
         put_nodes(&mut engine, &[n]);
         let tr = engine.execute(
-            "codegraph_node",
+            "semgraph_node",
             &serde_json::json!({"symbol": "worker::run", "includeCode": true}),
         );
         let txt = text_of(&tr);
@@ -10608,7 +10600,7 @@ mod tests {
         );
         put_nodes(&mut engine, &[n]);
         let tr = engine.execute(
-            "codegraph_node",
+            "semgraph_node",
             &serde_json::json!({"symbol": "computeChecksum"}),
         );
         assert!(text_of(&tr).contains("computeChecksum"));
@@ -10663,7 +10655,7 @@ mod tests {
                 codegraph_core::types::EdgeKind::Contains,
             )],
         );
-        let tr = engine.execute("codegraph_explore", &serde_json::json!({"query": "run"}));
+        let tr = engine.execute("semgraph_explore", &serde_json::json!({"query": "run"}));
         let txt = text_of(&tr);
         assert!(
             txt.contains("candidates for key `SaveCommand`"),
@@ -10748,7 +10740,7 @@ mod tests {
                 mk_edge(&c.id, &a.id, codegraph_core::types::EdgeKind::Imports),
             ],
         );
-        let tr = engine.execute("codegraph_check", &serde_json::json!({}));
+        let tr = engine.execute("semgraph_check", &serde_json::json!({}));
         assert!(text_of(&tr).contains("circular dependencies"));
     }
 
@@ -10797,7 +10789,7 @@ mod tests {
             Language::Rust,
         );
         put_nodes(&mut engine, &[core, core2, test]);
-        let tr = engine.execute("codegraph_explore", &serde_json::json!({"query": "coreFn"}));
+        let tr = engine.execute("semgraph_explore", &serde_json::json!({"query": "coreFn"}));
         assert!(text_of(&tr).contains("## Exploration: coreFn"));
     }
 
@@ -10846,7 +10838,7 @@ mod tests {
                 mk_edge(&tester.id, &root.id, codegraph_core::types::EdgeKind::Calls),
             ],
         );
-        let tr = engine.execute("codegraph_explore", &serde_json::json!({"query": "target"}));
+        let tr = engine.execute("semgraph_explore", &serde_json::json!({"query": "target"}));
         let txt = text_of(&tr);
         assert!(txt.contains("Blast radius"), "got: {txt}");
         assert!(txt.contains("tests:"), "expected tests label, got: {txt}");
@@ -10889,7 +10881,7 @@ mod tests {
                 codegraph_core::types::EdgeKind::Calls,
             )],
         );
-        let tr = engine.execute("codegraph_explore", &serde_json::json!({"query": "solo"}));
+        let tr = engine.execute("semgraph_explore", &serde_json::json!({"query": "solo"}));
         let txt = text_of(&tr);
         assert!(
             txt.contains("no tests found within 3 caller hops"),
@@ -10966,7 +10958,7 @@ mod tests {
             ],
         );
 
-        let tr = engine.execute("codegraph_explore", &serde_json::json!({"query": "target"}));
+        let tr = engine.execute("semgraph_explore", &serde_json::json!({"query": "target"}));
         let txt = text_of(&tr);
         assert!(
             txt.contains("tested via callers: `tests/target_test.rs`"),
@@ -11012,7 +11004,7 @@ mod tests {
         put_edges(&mut engine, &edges);
 
         let tr = engine.execute(
-            "codegraph_explore",
+            "semgraph_explore",
             &serde_json::json!({"query": "budgeted"}),
         );
         let txt = text_of(&tr);
@@ -11084,7 +11076,7 @@ mod tests {
         }
         put_nodes(&mut engine, &nodes);
         let tr = engine.execute(
-            "codegraph_explore",
+            "semgraph_explore",
             &serde_json::json!({"query": "dispatchIt"}),
         );
         assert!(
@@ -11153,7 +11145,7 @@ mod tests {
         );
         put_nodes(&mut engine, &[f, s]);
         let tr = engine.execute(
-            "codegraph_search",
+            "semgraph_search",
             &serde_json::json!({"query": "beta", "kind": "class"}),
         );
         let txt = text_of(&tr);
@@ -11247,7 +11239,7 @@ mod tests {
         let mut engine = test_engine();
         setup_change_surface_repro(&mut engine);
         let tr = engine.execute(
-            "codegraph_explore",
+            "semgraph_explore",
             &serde_json::json!({"query": "newClient add parameter"}),
         );
         let txt = text_of(&tr);
@@ -11363,7 +11355,7 @@ mod tests {
         setup_change_surface_repro(&mut engine);
         let run = || {
             text_of(&engine.execute(
-                "codegraph_explore",
+                "semgraph_explore",
                 &serde_json::json!({"query": "newClient add parameter"}),
             ))
         };

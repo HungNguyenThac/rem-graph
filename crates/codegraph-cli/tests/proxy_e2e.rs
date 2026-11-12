@@ -7,7 +7,7 @@
 //!   (a) `initialize` + `tools/list` are answered LOCALLY (match this build's
 //!       static constants),
 //!   (b) the daemon hello line NEVER leaks into the host-facing output,
-//!   (c) the `tools/call` (codegraph_search) round-trips a real result from the
+//!   (c) the `tools/call` (semgraph_search) round-trips a real result from the
 //!       daemon,
 //!   (d) `run_proxy` EXITS on host_in EOF (the whole drive is wrapped in a
 //!       watchdog timeout so a hang fails loudly).
@@ -213,13 +213,13 @@ fn proxy_local_handshake_and_forwarded_tool_call() {
         poll_for_daemon_pid(&socket, Duration::from_millis(3000)).expect("daemon up with hello");
     assert!(is_process_alive(pid), "daemon pid {pid} alive");
 
-    // initialize (id 1) -> tools/list (id 2) -> tools/call codegraph_search (id 3).
+    // initialize (id 1) -> tools/list (id 2) -> tools/call semgraph_search (id 3).
     let requests = format!(
         "{}\n{}\n{}\n",
         json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"e2e-test","version":"0"}}}),
         json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
         json!({"jsonrpc":"2.0","id":3,"method":"tools/call",
-               "params":{"name":"codegraph_search","arguments":{"query":"add"}}}),
+               "params":{"name":"semgraph_search","arguments":{"query":"add"}}}),
     );
 
     let (outcome, lines) = run_proxy_oneshot(&socket, &requests, Duration::from_secs(20));
