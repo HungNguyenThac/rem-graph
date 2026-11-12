@@ -1,5 +1,5 @@
 //! End-to-end coverage for the explicit one-shot bootstrap flags:
-//! `codegraph init --yes` and `codegraph install --init`.
+//! `semgraph init --yes` and `semgraph install --init`.
 
 use std::fs;
 use std::path::PathBuf;
@@ -62,7 +62,7 @@ impl Fixture {
         for (name, value) in env {
             command.env(name, value);
         }
-        command.output().expect("run codegraph")
+        command.output().expect("run semgraph")
     }
 
     fn run_ok(&self, args: &[&str]) -> Output {
@@ -161,7 +161,7 @@ fn print_config_returns_before_explicit_init() {
 
     let output = fixture.run_ok(&["install", "--print-config=codex", "--local", "--init"]);
 
-    assert!(String::from_utf8_lossy(&output.stdout).contains("[mcp_servers.codegraph]"));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("[mcp_servers.semgraph]"));
     assert!(!fixture.project.join(".semgraph").exists());
     assert!(!fixture.project.join(".codex/config.toml").exists());
 }

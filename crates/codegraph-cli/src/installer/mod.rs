@@ -1,4 +1,4 @@
-//! CodeGraph installer — writes/removes the MCP-server config in each supported
+//! Semgraph installer — writes/removes the MCP-server config in each supported
 //! agent's config files. Ports `upstream installer/`.
 //!
 //! This is the non-interactive, flag-driven path (`install --target=… --local`,
@@ -50,18 +50,26 @@ fn context_from_env() -> Result<InstallContext> {
     })
 }
 
-/// Parse a `--location` string. Ports the bin guard (codegraph.ts:1892).
-fn parse_location(value: Option<&str>) -> Result<Option<Location>> {
+/// Resolve a `--location` string (`--global` arrives here as `"global"`).
+///
+/// semgraph runs next to the global CodeGraph and Semble on machines that use
+/// them in every other repo, so `install`, `uninstall` and `skill` act on the
+/// current project only and never write user-wide agent configs
+/// (`~/.claude.json`, `~/.cursor`, ...). This is the single choke point:
+/// `Location::Global` is never produced, and an absent flag means `Local`.
+fn parse_location(value: Option<&str>) -> Result<Location> {
     match value {
-        None => Ok(None),
-        Some("global") => Ok(Some(Location::Global)),
-        Some("local") => Ok(Some(Location::Local)),
-        Some(other) => bail!("--location must be \"global\" or \"local\" (got \"{other}\")."),
+        None | Some("local") => Ok(Location::Local),
+        Some("global") => bail!(
+            "--location global (--global) is not supported: semgraph only configures the \
+             current project and never writes user-wide agent configs."
+        ),
+        Some(other) => bail!("--location must be \"local\" (got \"{other}\")."),
     }
 }
 
-/// Options for `codegraph install`. Mirrors the `install` flag surface
-/// (codegraph.ts:1864-1870).
+/// Options for `semgraph install`. Mirrors the `install` flag surface
+/// (semgraph.ts:1864-1870).
 pub struct InstallArgs {
     pub target: Option<String>,
     pub location: Option<String>,
@@ -73,14 +81,14 @@ pub struct InstallArgs {
     pub print_config: Option<String>,
 }
 
-/// Options for `codegraph uninstall` (codegraph.ts:1931-1935).
+/// Options for `semgraph uninstall` (semgraph.ts:1931-1935).
 pub struct UninstallArgs {
     pub target: Option<String>,
     pub location: Option<String>,
     pub yes: bool,
 }
 
-/// `codegraph install`. Ports the bin action (codegraph.ts:1871) + the
+/// `semgraph install`. Ports the bin action (semgraph.ts:1871) + the
 /// non-interactive parts of runInstallerWithOptions (index.ts:88).
 pub fn run_install(args: InstallArgs) -> Result<()> {
     let ctx = context_from_env()?;
@@ -89,26 +97,21 @@ pub fn run_install(args: InstallArgs) -> Result<()> {
 
 fn run_install_with_ctx(ctx: InstallContext, args: InstallArgs) -> Result<()> {
     // --print-config <id>: dump the snippet and exit, no file writes
-    // (codegraph.ts:1878).
+    // (semgraph.ts:1878).
     if let Some(id) = &args.print_config {
         let Some(target) = get_target(id) else {
             let known = list_target_ids().join(", ");
             bail!("Unknown target \"{id}\". Known: {known}.");
         };
-        let loc = match args.location.as_deref() {
-            Some("local") => Location::Local,
-            _ => Location::Global,
-        };
+        let loc = parse_location(args.location.as_deref())?;
         print!("{}", target.print_config(&ctx, loc));
         return Ok(());
     }
 
-    let explicit_location = parse_location(args.location.as_deref())?;
     let use_defaults = args.yes;
 
-    // Location: explicit flag wins; --yes ⇒ global; else default to global for
-    // the non-interactive port (the upstream prompts here).
-    let location = explicit_location.unwrap_or(Location::Global);
+    // Project-local only; `--location global` is rejected (see `parse_location`).
+    let location = parse_location(args.location.as_deref())?;
 
     // auto_allow: --no-permissions ⇒ false; --yes ⇒ true; else default false in
     // the non-interactive port (the upstream prompts only when claude is a target).
@@ -156,7 +159,7 @@ fn run_install_with_ctx(ctx: InstallContext, args: InstallArgs) -> Result<()> {
     if !installed_ids.is_empty() {
         let names: Vec<&str> = targets.iter().map(|t| t.display_name()).collect();
         println!(
-            "\nDone! Restart your agent{} to use CodeGraph: {}",
+            "\nDone! Restart your agent{} to use Semgraph: {}",
             if installed_ids.len() > 1 { "s" } else { "" },
             names.join(", ")
         );
@@ -166,7 +169,7 @@ fn run_install_with_ctx(ctx: InstallContext, args: InstallArgs) -> Result<()> {
 
 /// Install project-level (`Location::Local`) MCP config for the given target
 /// flag under an explicit project root, reusing the `run_install` engine. Backs
-/// `codegraph init [path] --target=…`, where "init" means "set this project
+/// `semgraph init [path] --target=…`, where "init" means "set this project
 /// up", so the location is always Local (an absolute project `--path` for
 /// editors like Kiro/Cursor that launch the server from a non-project CWD).
 /// `project_root` overrides the context CWD so the config and its `--path` land
@@ -192,13 +195,12 @@ pub fn run_install_local_targets(project_root: PathBuf, target_flag: &str) -> Re
     )
 }
 
-/// `codegraph uninstall`. Ports runUninstaller (index.ts:346) — sweeps every
+/// `semgraph uninstall`. Ports runUninstaller (index.ts:346) — sweeps every
 /// agent (or the `--target` subset) and reports per-agent outcomes.
 pub fn run_uninstall(args: UninstallArgs) -> Result<()> {
     let ctx = context_from_env()?;
-    let explicit_location = parse_location(args.location.as_deref())?;
     let _ = args.yes;
-    let location = explicit_location.unwrap_or(Location::Global);
+    let location = parse_location(args.location.as_deref())?;
 
     // Default target is every agent (index.ts:385); --target subsets it.
     let targets = match &args.target {
@@ -239,12 +241,12 @@ pub fn run_uninstall(args: UninstallArgs) -> Result<()> {
 
     if removed_names.is_empty() {
         println!(
-            "\nCodeGraph was not configured in any {} agent — nothing to remove.",
+            "\nSemgraph was not configured in any {} agent — nothing to remove.",
             location.as_str()
         );
     } else {
         println!(
-            "\nRemoved CodeGraph from {} agent{}: {}. Restart {} to apply.",
+            "\nRemoved Semgraph from {} agent{}: {}. Restart {} to apply.",
             removed_names.len(),
             if removed_names.len() > 1 { "s" } else { "" },
             removed_names.join(", "),
@@ -319,7 +321,7 @@ fn uninstall_targets(
         .collect()
 }
 
-/// Options for `codegraph skill <action>`. One arg struct serves all four
+/// Options for `semgraph skill <action>`. One arg struct serves all four
 /// actions; `yes` is consumed by install/uninstall, while update consumes
 /// `force`, `show_diff`, and `dry_run`.
 pub struct SkillArgs {
@@ -335,14 +337,13 @@ fn resolve_skill_targets(
     ctx: &InstallContext,
     args: &SkillArgs,
 ) -> Result<(Location, Vec<&'static dyn AgentTarget>)> {
-    let explicit_location = parse_location(args.location.as_deref())?;
-    let location = explicit_location.unwrap_or(Location::Global);
+    let location = parse_location(args.location.as_deref())?;
     let target_flag = args.target.clone().unwrap_or_else(|| "auto".to_string());
     let targets = resolve_target_flag(ctx, &target_flag, location)?;
     Ok((location, targets))
 }
 
-/// `codegraph skill install`. Writes the embedded skill into each resolved
+/// `semgraph skill install`. Writes the embedded skill into each resolved
 /// target's skill directory, gating on `supports_skills` (NOT
 /// `supports_location` — a target may expose skill locations independently
 /// from its MCP config locations).
@@ -378,7 +379,7 @@ pub fn run_skill_install(args: SkillArgs) -> Result<()> {
 
     if !names.is_empty() {
         println!(
-            "\nInstalled the CodeGraph skill for {} agent{}: {}.",
+            "\nInstalled the Semgraph skill for {} agent{}: {}.",
             names.len(),
             if names.len() > 1 { "s" } else { "" },
             names.join(", ")
@@ -387,7 +388,7 @@ pub fn run_skill_install(args: SkillArgs) -> Result<()> {
     Ok(())
 }
 
-/// `codegraph skill update`: preview the version transition + line counts, then
+/// `semgraph skill update`: preview the version transition + line counts, then
 /// refresh safe/outdated skill content and each target's marker-managed
 /// instructions block. `--diff` adds a unified skill diff, `--dry-run`
 /// suppresses every write, and `--force` overwrites locally modified skill
@@ -469,11 +470,11 @@ pub fn run_skill_update(args: SkillArgs) -> Result<()> {
 
     if args.dry_run {
         if skill_changed_names.is_empty() && instructions_changed_names.is_empty() {
-            println!("\nDry run: no CodeGraph skill assets would change.");
+            println!("\nDry run: no Semgraph skill assets would change.");
         }
         if !skill_changed_names.is_empty() {
             println!(
-                "\nDry run: would update the CodeGraph skill for {} agent{}: {}.",
+                "\nDry run: would update the Semgraph skill for {} agent{}: {}.",
                 skill_changed_names.len(),
                 if skill_changed_names.len() > 1 {
                     "s"
@@ -485,7 +486,7 @@ pub fn run_skill_update(args: SkillArgs) -> Result<()> {
         }
         if !instructions_changed_names.is_empty() {
             println!(
-                "\nDry run: would refresh managed CodeGraph instructions for {} agent{}: {}.",
+                "\nDry run: would refresh managed Semgraph instructions for {} agent{}: {}.",
                 instructions_changed_names.len(),
                 if instructions_changed_names.len() > 1 {
                     "s"
@@ -498,7 +499,7 @@ pub fn run_skill_update(args: SkillArgs) -> Result<()> {
     } else {
         if !skill_changed_names.is_empty() {
             println!(
-                "\nUpdated the CodeGraph skill for {} agent{}: {}.",
+                "\nUpdated the Semgraph skill for {} agent{}: {}.",
                 skill_changed_names.len(),
                 if skill_changed_names.len() > 1 {
                     "s"
@@ -510,7 +511,7 @@ pub fn run_skill_update(args: SkillArgs) -> Result<()> {
         }
         if !instructions_changed_names.is_empty() {
             println!(
-                "\nRefreshed managed CodeGraph instructions for {} agent{}: {}.",
+                "\nRefreshed managed Semgraph instructions for {} agent{}: {}.",
                 instructions_changed_names.len(),
                 if instructions_changed_names.len() > 1 {
                     "s"
@@ -561,7 +562,7 @@ fn managed_instructions_preview_line(
 // have an up-to-date or locally modified SKILL.md while its marker-managed
 // AGENTS/CLAUDE/GEMINI block still needs a safe refresh.
 
-/// `codegraph skill uninstall`. Removes the installed skill from each resolved
+/// `semgraph skill uninstall`. Removes the installed skill from each resolved
 /// target; an absent skill is reported as "not configured" (success exit).
 pub fn run_skill_uninstall(args: SkillArgs) -> Result<()> {
     let _ = args.yes;
@@ -604,12 +605,12 @@ pub fn run_skill_uninstall(args: SkillArgs) -> Result<()> {
 
     if removed_names.is_empty() {
         println!(
-            "\nThe CodeGraph skill was not installed in any {} agent — nothing to remove.",
+            "\nThe Semgraph skill was not installed in any {} agent — nothing to remove.",
             location.as_str()
         );
     } else {
         println!(
-            "\nRemoved the CodeGraph skill from {} agent{}: {}.",
+            "\nRemoved the Semgraph skill from {} agent{}: {}.",
             removed_names.len(),
             if removed_names.len() > 1 { "s" } else { "" },
             removed_names.join(", ")
@@ -618,7 +619,7 @@ pub fn run_skill_uninstall(args: SkillArgs) -> Result<()> {
     Ok(())
 }
 
-/// `codegraph skill status`. Prints one line per target: "up to date" /
+/// `semgraph skill status`. Prints one line per target: "up to date" /
 /// "locally modified" / "outdated" / "not installed" / "not supported".
 pub fn run_skill_status(args: SkillArgs) -> Result<()> {
     let _ = (args.yes, args.force, args.show_diff, args.dry_run);
@@ -768,17 +769,14 @@ mod tests {
     }
 
     #[test]
-    fn install_context_parses_locations() {
-        assert!(matches!(
-            parse_location(Some("global")),
-            Ok(Some(Location::Global))
-        ));
-        assert!(matches!(
-            parse_location(Some("local")),
-            Ok(Some(Location::Local))
-        ));
+    fn location_is_project_local_and_global_is_refused() {
+        // No flag and `local` both mean the current project.
+        assert!(matches!(parse_location(None), Ok(Location::Local)));
+        assert!(matches!(parse_location(Some("local")), Ok(Location::Local)));
+        // User-wide configs are never written: `global` (and `--global`) is an error.
+        let err = parse_location(Some("global")).unwrap_err().to_string();
+        assert!(err.contains("never writes user-wide"), "{err}");
         assert!(parse_location(Some("nope")).is_err());
-        assert!(matches!(parse_location(None), Ok(None)));
     }
 
     #[test]
@@ -858,9 +856,9 @@ mod tests {
         let parsed = serde_json::Value::Object(
             crate::installer::shared::parse_json_object(&written).expect("valid jsonc mcp.json"),
         );
-        let args = parsed["mcpServers"]["codegraph"]["args"]
+        let args = parsed["mcpServers"]["semgraph"]["args"]
             .as_array()
-            .expect("codegraph args array");
+            .expect("semgraph args array");
         let expected_path = serde_json::Value::String(ctx.cwd.to_string_lossy().to_string());
         assert!(args.contains(&serde_json::Value::String("--path".to_string())));
         assert!(
@@ -935,7 +933,7 @@ mod tests {
     #[test]
     fn run_install_with_ctx_none_target_is_noop() {
         let (ctx, base) = temp_ctx("run-none");
-        run_install_with_ctx(ctx, install_args("none", "global")).unwrap();
+        run_install_with_ctx(ctx, install_args("none", "local")).unwrap();
         let _ = fs::remove_dir_all(base);
     }
 
@@ -945,7 +943,7 @@ mod tests {
         let home = ctx.home.clone();
         let args = InstallArgs {
             target: None,
-            location: Some("global".to_string()),
+            location: Some("local".to_string()),
             yes: false,
             permissions: None,
             front_load_hook: false,
@@ -1021,59 +1019,48 @@ mod tests {
         let _ = fs::remove_dir_all(base);
     }
 
+    // The public entry points resolve the context from the process env/cwd, so
+    // these only drive the refusal path: `global` must fail before any write.
     #[test]
-    fn run_uninstall_with_ctx_via_public_paths() {
+    fn run_uninstall_refuses_global_location_before_touching_anything() {
         let mut env = env_guard();
         let (ctx, base) = temp_ctx("run-uninstall");
         let home_key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
         env.set(home_key, &ctx.home);
         env.set("XDG_CONFIG_HOME", ctx.xdg_config_home.as_ref().unwrap());
 
-        run_uninstall(UninstallArgs {
+        let err = run_uninstall(UninstallArgs {
             target: Some("gemini".to_string()),
             location: Some("global".to_string()),
             yes: true,
         })
-        .unwrap();
+        .unwrap_err();
+        assert!(err.to_string().contains("never writes user-wide"), "{err}");
+        assert_eq!(fs::read_dir(&ctx.home).unwrap().count(), 0);
 
         env.assert_intact();
         let _ = fs::remove_dir_all(base);
     }
 
     #[test]
-    fn run_skill_install_and_uninstall_and_status_via_ctx() {
+    fn skill_commands_refuse_global_location_before_touching_anything() {
         let mut env = env_guard();
         let (ctx, base) = temp_ctx("run-skill");
         let home_key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
         env.set(home_key, &ctx.home);
+        let args = || SkillArgs {
+            target: Some("claude".to_string()),
+            location: Some("global".to_string()),
+            yes: true,
+            force: false,
+            show_diff: false,
+            dry_run: false,
+        };
 
-        run_skill_install(SkillArgs {
-            target: Some("claude".to_string()),
-            location: Some("global".to_string()),
-            yes: true,
-            force: false,
-            show_diff: false,
-            dry_run: false,
-        })
-        .unwrap();
-        run_skill_status(SkillArgs {
-            target: Some("claude".to_string()),
-            location: Some("global".to_string()),
-            yes: false,
-            force: false,
-            show_diff: false,
-            dry_run: false,
-        })
-        .unwrap();
-        run_skill_uninstall(SkillArgs {
-            target: Some("claude".to_string()),
-            location: Some("global".to_string()),
-            yes: true,
-            force: false,
-            show_diff: false,
-            dry_run: false,
-        })
-        .unwrap();
+        assert!(run_skill_install(args()).is_err());
+        assert!(run_skill_status(args()).is_err());
+        assert!(run_skill_uninstall(args()).is_err());
+        assert_eq!(fs::read_dir(&ctx.home).unwrap().count(), 0);
 
         env.assert_intact();
         let _ = fs::remove_dir_all(base);

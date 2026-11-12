@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use serde_json::{Map, json};
 
 use super::super::shared::{
-    self, CODEGRAPH_SECTION_END, CODEGRAPH_SECTION_START, ConfigRead, mcp_server_config,
+    self, ConfigRead, SEMGRAPH_SECTION_END, SEMGRAPH_SECTION_START, mcp_server_config,
     read_config_file, read_json_file, remove_codegraph_from_mcp_servers, to_upstream_json,
     upsert_instructions_entry, upsert_nested_key_jsonc, write_json_file,
 };
@@ -54,7 +54,7 @@ impl AgentTarget for GeminiTarget {
         let config = read_json_file(&file);
         let already_configured = config
             .get("mcpServers")
-            .and_then(|s| s.get("codegraph"))
+            .and_then(|s| s.get("semgraph"))
             .is_some();
         let installed = config_dir(ctx, loc).exists() || file.exists();
         DetectionResult {
@@ -103,7 +103,7 @@ impl AgentTarget for GeminiTarget {
     fn print_config(&self, ctx: &InstallContext, loc: Location) -> String {
         let target = settings_json_path(ctx, loc);
         let snippet =
-            to_upstream_json(&json!({ "mcpServers": { "codegraph": mcp_server_config() } }));
+            to_upstream_json(&json!({ "mcpServers": { "semgraph": mcp_server_config() } }));
         format!("# Add to {}\n\n{snippet}\n", target.display())
     }
 
@@ -133,7 +133,7 @@ fn write_mcp_entry(ctx: &InstallContext, loc: Location) -> FileWrite {
         },
         ConfigRead::Missing => {
             let mut config = Map::new();
-            upsert_mcp_server(&mut config, "codegraph", after);
+            upsert_mcp_server(&mut config, "semgraph", after);
             let _ = write_json_file(&file, &config);
             FileWrite {
                 path: file,
@@ -141,7 +141,7 @@ fn write_mcp_entry(ctx: &InstallContext, loc: Location) -> FileWrite {
             }
         }
         ConfigRead::Parsed(_) => {
-            let action = upsert_nested_key_jsonc(&file, "mcpServers", "codegraph", &after, None)
+            let action = upsert_nested_key_jsonc(&file, "mcpServers", "semgraph", &after, None)
                 .unwrap_or(FileAction::Skipped);
             FileWrite { path: file, action }
         }
@@ -151,8 +151,7 @@ fn write_mcp_entry(ctx: &InstallContext, loc: Location) -> FileWrite {
 // Ports removeInstructionsEntry (gemini.ts:156).
 fn remove_instructions_entry(ctx: &InstallContext, loc: Location) -> FileWrite {
     let file = instructions_path(ctx, loc);
-    let action =
-        shared::remove_marked_section(&file, CODEGRAPH_SECTION_START, CODEGRAPH_SECTION_END);
+    let action = shared::remove_marked_section(&file, SEMGRAPH_SECTION_START, SEMGRAPH_SECTION_END);
     FileWrite { path: file, action }
 }
 
@@ -235,15 +234,15 @@ mod tests {
         let result = target.install(&fx.ctx, Location::Global, opts());
         assert_eq!(result.files.len(), 2);
         let json = fx.read(&settings);
-        let entry = &json["mcpServers"]["codegraph"];
-        assert_eq!(entry["command"], "codegraph");
+        let entry = &json["mcpServers"]["semgraph"];
+        assert_eq!(entry["command"], "semgraph");
         assert_eq!(entry["args"], serde_json::json!(["serve", "--mcp"]));
         assert_eq!(entry["type"], "stdio");
         assert!(md.ends_with("GEMINI.md"));
         assert!(
             fs::read_to_string(&md)
                 .unwrap()
-                .contains(CODEGRAPH_SECTION_START)
+                .contains(SEMGRAPH_SECTION_START)
         );
 
         let detect = target.detect(&fx.ctx, Location::Global);
@@ -262,7 +261,7 @@ mod tests {
         let md = instructions_path(&fx.ctx, Location::Local);
         assert_eq!(md, fx.ctx.cwd.join("GEMINI.md"));
         assert!(md.exists());
-        assert!(fx.read(&settings)["mcpServers"]["codegraph"].is_object());
+        assert!(fx.read(&settings)["mcpServers"]["semgraph"].is_object());
     }
 
     #[test]
@@ -292,7 +291,7 @@ mod tests {
         target.install(&fx.ctx, Location::Global, opts());
         let json = fx.read(&settings);
         assert!(json["mcpServers"]["other"].is_object());
-        assert!(json["mcpServers"]["codegraph"].is_object());
+        assert!(json["mcpServers"]["semgraph"].is_object());
     }
 
     #[test]
@@ -336,7 +335,7 @@ mod tests {
         let ctx = ctx();
         let out = target.print_config(&ctx, Location::Global);
         assert!(out.contains("mcpServers"));
-        assert!(out.contains("codegraph"));
+        assert!(out.contains("semgraph"));
         assert!(out.replace('\\', "/").contains(".gemini/settings.json"));
         assert!(out.contains("command"));
     }

@@ -25,7 +25,7 @@
 //!   the second a large connected tool set defers Explore behind tool search.
 //!
 //! CLI-only and additive: no extraction, resolution, or golden surface is
-//! touched. The upsert is JSONC-surgical and only ever writes the `codegraph`
+//! touched. The upsert is JSONC-surgical and only ever writes the `semgraph`
 //! key, preserving sibling servers, comments, and key order.
 
 use std::fs;
@@ -47,7 +47,7 @@ use super::super::vscode_user::config_base_for;
 const VSCODE_APP_DIR: &str = "Code";
 
 const VSCODE_GLOBAL_WHY: &str = "The global VS Code entry is bare `serve --mcp` (read-only off any existing index); VS Code expands ${workspaceFolder} only in a WORKSPACE mcp.json, never in the user-level one.";
-const VSCODE_GLOBAL_HOWTO: &str = "For LIVE auto-update run `codegraph init --target=vscode` in each project (writes .vscode/mcp.json with that project's absolute --path).";
+const VSCODE_GLOBAL_HOWTO: &str = "For LIVE auto-update run `semgraph init --target=vscode` in each project (writes .vscode/mcp.json with that project's absolute --path).";
 
 /// `<config_base>/Code/User/mcp.json`.
 fn vscode_global_mcp_json(ctx: &InstallContext) -> PathBuf {
@@ -108,12 +108,12 @@ fn copilot_cli_entry() -> Value {
     base
 }
 
-/// Detect via "the config file's wrapper already holds a codegraph key", plus
+/// Detect via "the config file's wrapper already holds a semgraph key", plus
 /// "the agent's own directory exists" for installed-ness.
 fn detect_at(file: &Path, marker_dir: &Path, wrapper: &str) -> DetectionResult {
     let already_configured = read_json_file(file)
         .get(wrapper)
-        .and_then(|s| s.get("codegraph"))
+        .and_then(|s| s.get("semgraph"))
         .is_some();
     DetectionResult {
         installed: marker_dir.exists() || file.exists(),
@@ -135,7 +135,7 @@ fn write_entry(file: &Path, wrapper: &str, entry: &Value) -> FileWrite {
         ConfigRead::Missing => {
             let mut config = Map::new();
             let mut servers = Map::new();
-            servers.insert("codegraph".to_string(), entry.clone());
+            servers.insert("semgraph".to_string(), entry.clone());
             config.insert(wrapper.to_string(), Value::Object(servers));
             let _ = write_json_file(file, &config);
             FileWrite {
@@ -144,7 +144,7 @@ fn write_entry(file: &Path, wrapper: &str, entry: &Value) -> FileWrite {
             }
         }
         ConfigRead::Parsed(_) => {
-            let action = upsert_nested_key_jsonc(file, wrapper, "codegraph", entry, None)
+            let action = upsert_nested_key_jsonc(file, wrapper, "semgraph", entry, None)
                 .unwrap_or(FileAction::Skipped);
             FileWrite {
                 path: file.to_path_buf(),
@@ -155,8 +155,7 @@ fn write_entry(file: &Path, wrapper: &str, entry: &Value) -> FileWrite {
 }
 
 fn remove_entry(file: &Path, wrapper: &str) -> FileWrite {
-    let action =
-        remove_nested_key_jsonc(file, wrapper, "codegraph").unwrap_or(FileAction::NotFound);
+    let action = remove_nested_key_jsonc(file, wrapper, "semgraph").unwrap_or(FileAction::NotFound);
     FileWrite {
         path: file.to_path_buf(),
         action,
@@ -164,7 +163,7 @@ fn remove_entry(file: &Path, wrapper: &str) -> FileWrite {
 }
 
 fn print_snippet(file: &Path, wrapper: &str, entry: &Value, why: Option<&str>) -> String {
-    let snippet = to_upstream_json(&json!({ wrapper: { "codegraph": entry } }));
+    let snippet = to_upstream_json(&json!({ wrapper: { "semgraph": entry } }));
     match why {
         Some(why) => format!("# Add to {}\n# {why}\n\n{snippet}\n", file.display()),
         None => format!("# Add to {}\n\n{snippet}\n", file.display()),
@@ -221,10 +220,7 @@ impl AgentTarget for VsCodeTarget {
                     &entry_with_project_path(ctx),
                 )],
                 notes: vec![
-                    format!(
-                        "CodeGraph MCP configured for project {}.",
-                        ctx.cwd.display()
-                    ),
+                    format!("Semgraph MCP configured for project {}.", ctx.cwd.display()),
                     "Reload VS Code for MCP changes to take effect.".to_string(),
                 ],
             },
@@ -443,9 +439,9 @@ mod tests {
     }
 
     fn args_of(config: &Map<String, Value>, wrapper: &str) -> Vec<Value> {
-        config[wrapper]["codegraph"]["args"]
+        config[wrapper]["semgraph"]["args"]
             .as_array()
-            .expect("codegraph args")
+            .expect("semgraph args")
             .clone()
     }
 
@@ -537,7 +533,7 @@ mod tests {
         assert_eq!(result.files[0].action, FileAction::Updated);
         let config = read_json_file(&file);
         assert_eq!(config["servers"]["github"]["command"], json!("gh-mcp"));
-        assert!(config["servers"].get("codegraph").is_some());
+        assert!(config["servers"].get("semgraph").is_some());
         let _ = fs::remove_dir_all(base);
     }
 
@@ -560,14 +556,14 @@ mod tests {
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(
             &file,
-            "{\n  \"servers\": {\n    \"github\": { \"command\": \"gh-mcp\" },\n    \"codegraph\": { \"command\": \"codegraph\" }\n  }\n}\n",
+            "{\n  \"servers\": {\n    \"github\": { \"command\": \"gh-mcp\" },\n    \"semgraph\": { \"command\": \"semgraph\" }\n  }\n}\n",
         )
         .unwrap();
         let result = VsCodeTarget.uninstall(&ctx, Location::Local);
         assert_eq!(result.files[0].action, FileAction::Removed);
         let config = read_json_file(&file);
         assert!(config["servers"].get("github").is_some());
-        assert!(config["servers"].get("codegraph").is_none());
+        assert!(config["servers"].get("semgraph").is_none());
         let _ = fs::remove_dir_all(base);
     }
 
@@ -636,12 +632,12 @@ mod tests {
         CopilotCliTarget.install(&ctx, Location::Global, opts());
         let config = read_json_file(&copilot_cli_mcp_json(&ctx));
         assert_eq!(
-            config["mcpServers"]["codegraph"]["tools"],
+            config["mcpServers"]["semgraph"]["tools"],
             json!(["*"]),
             "the CLI entry must declare tools: [\"*\"]"
         );
         assert_eq!(
-            config["mcpServers"]["codegraph"]["deferTools"],
+            config["mcpServers"]["semgraph"]["deferTools"],
             json!("never"),
             "Explore must remain on Copilot CLI's native tool list"
         );
@@ -698,7 +694,7 @@ mod tests {
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(
             &file,
-            "{\n  \"mcpServers\": {\n    \"other\": { \"command\": \"x\" },\n    \"codegraph\": { \"command\": \"codegraph\" }\n  }\n}\n",
+            "{\n  \"mcpServers\": {\n    \"other\": { \"command\": \"x\" },\n    \"semgraph\": { \"command\": \"semgraph\" }\n  }\n}\n",
         )
         .unwrap();
         assert_eq!(
@@ -707,7 +703,7 @@ mod tests {
         );
         let config = read_json_file(&file);
         assert!(config["mcpServers"].get("other").is_some());
-        assert!(config["mcpServers"].get("codegraph").is_none());
+        assert!(config["mcpServers"].get("semgraph").is_none());
         let _ = fs::remove_dir_all(base);
     }
 

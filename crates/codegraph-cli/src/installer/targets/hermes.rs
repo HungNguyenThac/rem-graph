@@ -1,8 +1,8 @@
 //! Hermes Agent target. Ports `upstream installer/targets/hermes.ts`.
 //!
 //! Hermes reads MCP servers from `$HERMES_HOME/config.yaml` under `mcp_servers`
-//! and exposes them as `mcp-<server>` toolsets. We add `mcp_servers.codegraph`
-//! and `platform_toolsets.cli: [hermes-cli, mcp-codegraph]`. Done with the same
+//! and exposes them as `mcp-<server>` toolsets. We add `mcp_servers.semgraph`
+//! and `platform_toolsets.cli: [hermes-cli, mcp-semgraph]`. Done with the same
 //! line-based YAML splicing the upstream uses (no YAML dependency). Global-only.
 
 use std::fs;
@@ -118,7 +118,7 @@ impl AgentTarget for HermesTarget {
                 .to_string();
         }
         format!(
-            "# Add to {}\n\n{}\n\nplatform_toolsets:\n  cli:\n    - hermes-cli\n    - mcp-codegraph\n",
+            "# Add to {}\n\n{}\n\nplatform_toolsets:\n  cli:\n    - hermes-cli\n    - mcp-semgraph\n",
             config_path(ctx).display(),
             render_codegraph_mcp_block().join("\n"),
         )
@@ -330,11 +330,11 @@ fn list_child_block(lines: &[String], parent: &LineRange, child: &str) -> Option
     })
 }
 
-// Ports renderCodeGraphMcpChild (hermes.ts:252).
+// Ports renderSemgraphMcpChild (hermes.ts:252).
 fn render_codegraph_mcp_child() -> Vec<String> {
     vec![
-        "  codegraph:".to_string(),
-        "    command: codegraph".to_string(),
+        "  semgraph:".to_string(),
+        "    command: semgraph".to_string(),
         "    args:".to_string(),
         "      - serve".to_string(),
         "      - --mcp".to_string(),
@@ -344,22 +344,22 @@ fn render_codegraph_mcp_child() -> Vec<String> {
     ]
 }
 
-// Ports renderCodeGraphMcpBlock (hermes.ts:265).
+// Ports renderSemgraphMcpBlock (hermes.ts:265).
 fn render_codegraph_mcp_block() -> Vec<String> {
     let mut block = vec!["mcp_servers:".to_string()];
     block.extend(render_codegraph_mcp_child());
     block
 }
 
-// Ports hasCodeGraphMcpServer (hermes.ts:269).
+// Ports hasSemgraphMcpServer (hermes.ts:269).
 fn has_codegraph_mcp_server(content: &str) -> bool {
     let lines = split_lines(content);
     top_level_range(&lines, "mcp_servers")
-        .map(|parent| child_range(&lines, &parent, "codegraph").is_some())
+        .map(|parent| child_range(&lines, &parent, "semgraph").is_some())
         .unwrap_or(false)
 }
 
-// Ports upsertCodeGraphMcpServer (hermes.ts:275).
+// Ports upsertSemgraphMcpServer (hermes.ts:275).
 fn upsert_codegraph_mcp_server(content: &str) -> String {
     let mut lines = split_lines(content);
     let parent = top_level_range(&lines, "mcp_servers");
@@ -376,7 +376,7 @@ fn upsert_codegraph_mcp_server(content: &str) -> String {
         return join_lines(lines);
     };
 
-    if let Some(child) = child_range(&lines, &parent, "codegraph") {
+    if let Some(child) = child_range(&lines, &parent, "semgraph") {
         let existing = &lines[child.start..child.end];
         if existing == replacement.as_slice() {
             return join_lines(lines);
@@ -389,20 +389,20 @@ fn upsert_codegraph_mcp_server(content: &str) -> String {
     join_lines(lines)
 }
 
-// Ports removeCodeGraphMcpServer (hermes.ts:299).
+// Ports removeSemgraphMcpServer (hermes.ts:299).
 fn remove_codegraph_mcp_server(content: &str) -> String {
     let mut lines = split_lines(content);
     let Some(parent) = top_level_range(&lines, "mcp_servers") else {
         return content.to_string();
     };
-    let Some(child) = child_range(&lines, &parent, "codegraph") else {
+    let Some(child) = child_range(&lines, &parent, "semgraph") else {
         return content.to_string();
     };
     lines.splice(child.start..child.end, std::iter::empty());
     join_lines(lines)
 }
 
-// Ports upsertCodeGraphToolset (hermes.ts:308).
+// Ports upsertSemgraphToolset (hermes.ts:308).
 fn upsert_codegraph_toolset(content: &str) -> String {
     let mut lines = split_lines(content);
     let parent = top_level_range(&lines, "platform_toolsets");
@@ -418,7 +418,7 @@ fn upsert_codegraph_toolset(content: &str) -> String {
             "platform_toolsets:".to_string(),
             "  cli:".to_string(),
             "    - hermes-cli".to_string(),
-            "    - mcp-codegraph".to_string(),
+            "    - mcp-semgraph".to_string(),
         ]);
         return join_lines(lines);
     };
@@ -429,7 +429,7 @@ fn upsert_codegraph_toolset(content: &str) -> String {
             [
                 "  cli:".to_string(),
                 "    - hermes-cli".to_string(),
-                "    - mcp-codegraph".to_string(),
+                "    - mcp-semgraph".to_string(),
             ],
         );
         return join_lines(lines);
@@ -437,18 +437,18 @@ fn upsert_codegraph_toolset(content: &str) -> String {
 
     let has_entry = lines[(cli.start + 1)..cli.end]
         .iter()
-        .any(|l| l.trim() == "- mcp-codegraph");
+        .any(|l| l.trim() == "- mcp-semgraph");
     if has_entry {
         return join_lines(lines);
     }
     lines.splice(
         cli.end..cli.end,
-        [format!("{}- mcp-codegraph", cli.item_indent)],
+        [format!("{}- mcp-semgraph", cli.item_indent)],
     );
     join_lines(lines)
 }
 
-// Ports removeCodeGraphToolset (hermes.ts:334).
+// Ports removeSemgraphToolset (hermes.ts:334).
 fn remove_codegraph_toolset(content: &str) -> String {
     let lines = split_lines(content);
     let Some(parent) = top_level_range(&lines, "platform_toolsets") else {
@@ -459,7 +459,7 @@ fn remove_codegraph_toolset(content: &str) -> String {
     };
     let has_entry = lines[(cli.start + 1)..cli.end]
         .iter()
-        .any(|l| l.trim() == "- mcp-codegraph");
+        .any(|l| l.trim() == "- mcp-semgraph");
     if !has_entry {
         return content.to_string();
     }
@@ -470,7 +470,7 @@ fn remove_codegraph_toolset(content: &str) -> String {
             if *idx <= cli.start || *idx >= cli.end {
                 return true;
             }
-            line.trim() != "- mcp-codegraph"
+            line.trim() != "- mcp-semgraph"
         })
         .map(|(_, line)| line.clone())
         .collect();
@@ -559,13 +559,13 @@ mod tests {
 
         let content = fx.read();
         assert!(content.contains("mcp_servers:"));
-        assert!(content.contains("  codegraph:"));
-        assert!(content.contains("    command: codegraph"));
+        assert!(content.contains("  semgraph:"));
+        assert!(content.contains("    command: semgraph"));
         assert!(content.contains("      - serve"));
         assert!(content.contains("      - --mcp"));
         assert!(content.contains("platform_toolsets:"));
         assert!(content.contains("    - hermes-cli"));
-        assert!(content.contains("    - mcp-codegraph"));
+        assert!(content.contains("    - mcp-semgraph"));
         assert!(content.ends_with('\n'));
 
         let detect = target.detect(&fx.ctx, Location::Global);
@@ -587,8 +587,8 @@ mod tests {
         let second_result = target.install(&fx.ctx, Location::Global, opts);
         assert_eq!(second_result.files[0].action, FileAction::Unchanged);
         assert_eq!(fx.read(), first, "re-install must not churn");
-        assert_eq!(first.matches("  codegraph:").count(), 1);
-        assert_eq!(first.matches("- mcp-codegraph").count(), 1);
+        assert_eq!(first.matches("  semgraph:").count(), 1);
+        assert_eq!(first.matches("- mcp-semgraph").count(), 1);
     }
 
     #[test]
@@ -613,9 +613,9 @@ mod tests {
         let content = fx.read();
         assert!(content.contains("log_level: info"));
         assert!(content.contains("  other:"));
-        assert!(content.contains("  codegraph:"));
+        assert!(content.contains("  semgraph:"));
         assert!(content.contains("- hermes-cli"));
-        assert!(content.contains("- mcp-codegraph"));
+        assert!(content.contains("- mcp-semgraph"));
     }
 
     #[test]
@@ -633,13 +633,13 @@ mod tests {
                 front_load_hook: false,
             },
         );
-        assert!(fx.read().contains("  codegraph:"));
+        assert!(fx.read().contains("  semgraph:"));
 
         let removed = target.uninstall(&fx.ctx, Location::Global);
         assert_eq!(removed.files[0].action, FileAction::Removed);
         let content = fx.read();
-        assert!(!content.contains("  codegraph:"));
-        assert!(!content.contains("- mcp-codegraph"));
+        assert!(!content.contains("  semgraph:"));
+        assert!(!content.contains("- mcp-semgraph"));
         assert!(content.contains("  other:"), "sibling server preserved");
     }
 
@@ -695,11 +695,11 @@ mod tests {
         let target = HermesTarget;
         let out = target.print_config(&fx.ctx, Location::Global);
         assert!(out.contains("mcp_servers:"));
-        assert!(out.contains("codegraph:"));
-        assert!(out.contains("command: codegraph"));
+        assert!(out.contains("semgraph:"));
+        assert!(out.contains("command: semgraph"));
         assert!(out.contains("platform_toolsets:"));
         assert!(out.contains("- hermes-cli"));
-        assert!(out.contains("- mcp-codegraph"));
+        assert!(out.contains("- mcp-semgraph"));
         assert!(out.contains(&config_path(&fx.ctx).display().to_string()));
     }
 
@@ -717,7 +717,7 @@ mod tests {
     fn crlf_input_is_normalized_to_lf() {
         let out = upsert_codegraph_mcp_server("mcp_servers:\r\n  other:\r\n    command: foo\r\n");
         assert!(!out.contains('\r'));
-        assert!(out.contains("  codegraph:"));
+        assert!(out.contains("  semgraph:"));
         assert!(out.contains("  other:"));
     }
 
@@ -737,11 +737,11 @@ mod tests {
 
     #[test]
     fn upsert_mcp_server_replaces_divergent_existing() {
-        let existing = "mcp_servers:\n  codegraph:\n    command: OLD\n";
+        let existing = "mcp_servers:\n  semgraph:\n    command: OLD\n";
         let out = upsert_codegraph_mcp_server(existing);
-        assert!(out.contains("    command: codegraph"));
+        assert!(out.contains("    command: semgraph"));
         assert!(!out.contains("OLD"));
-        assert_eq!(out.matches("  codegraph:").count(), 1);
+        assert_eq!(out.matches("  semgraph:").count(), 1);
     }
 
     #[test]
@@ -750,7 +750,7 @@ mod tests {
         let out = upsert_codegraph_toolset(existing);
         assert!(out.contains("  cli:"));
         assert!(out.contains("    - hermes-cli"));
-        assert!(out.contains("    - mcp-codegraph"));
+        assert!(out.contains("    - mcp-semgraph"));
         assert!(out.contains("  other:"));
     }
 
@@ -758,15 +758,15 @@ mod tests {
     fn upsert_toolset_appends_to_existing_cli_list() {
         let existing = "platform_toolsets:\n  cli:\n    - hermes-cli\n";
         let out = upsert_codegraph_toolset(existing);
-        assert_eq!(out.matches("- mcp-codegraph").count(), 1);
+        assert_eq!(out.matches("- mcp-semgraph").count(), 1);
         assert!(out.contains("- hermes-cli"));
     }
 
     #[test]
     fn upsert_toolset_idempotent_when_entry_present() {
-        let existing = "platform_toolsets:\n  cli:\n    - hermes-cli\n    - mcp-codegraph\n";
+        let existing = "platform_toolsets:\n  cli:\n    - hermes-cli\n    - mcp-semgraph\n";
         let out = upsert_codegraph_toolset(existing);
-        assert_eq!(out.matches("- mcp-codegraph").count(), 1);
+        assert_eq!(out.matches("- mcp-semgraph").count(), 1);
     }
 
     #[test]
@@ -792,7 +792,7 @@ mod tests {
     #[test]
     fn has_codegraph_mcp_server_detects_presence() {
         assert!(has_codegraph_mcp_server(
-            "mcp_servers:\n  codegraph:\n    command: codegraph\n"
+            "mcp_servers:\n  semgraph:\n    command: semgraph\n"
         ));
         assert!(!has_codegraph_mcp_server(
             "mcp_servers:\n  other:\n    x: 1\n"
@@ -805,10 +805,10 @@ mod tests {
         let out = upsert_codegraph_mcp_server("log_level: info\n");
         assert!(out.contains("log_level: info"));
         assert!(out.contains("mcp_servers:"));
-        assert!(out.contains("  codegraph:"));
+        assert!(out.contains("  semgraph:"));
         let toolset = upsert_codegraph_toolset(&out);
         assert!(toolset.contains("platform_toolsets:"));
-        assert!(toolset.contains("- mcp-codegraph"));
+        assert!(toolset.contains("- mcp-semgraph"));
     }
 
     #[test]

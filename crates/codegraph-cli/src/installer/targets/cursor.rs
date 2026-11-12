@@ -13,9 +13,9 @@ use std::path::PathBuf;
 use serde_json::{Map, Value, json};
 
 use super::super::shared::{
-    CODEGRAPH_SECTION_END, CODEGRAPH_SECTION_START, ConfigRead, mcp_server_config,
-    read_config_file, read_json_file, remove_codegraph_from_mcp_servers, to_upstream_json,
-    upsert_nested_key_jsonc, write_json_file,
+    ConfigRead, SEMGRAPH_SECTION_END, SEMGRAPH_SECTION_START, mcp_server_config, read_config_file,
+    read_json_file, remove_codegraph_from_mcp_servers, to_upstream_json, upsert_nested_key_jsonc,
+    write_json_file,
 };
 use super::super::types::{
     AgentTarget, DetectionResult, FileAction, FileWrite, InstallContext, InstallOptions, Location,
@@ -26,7 +26,7 @@ use super::claude::upsert_mcp_server;
 pub struct CursorTarget;
 
 const MDC_FRONTMATTER: &str =
-    "---\ndescription: CodeGraph MCP usage guide — when to use which tool\nalwaysApply: true\n---";
+    "---\ndescription: Semgraph MCP usage guide — when to use which tool\nalwaysApply: true\n---";
 
 fn mcp_json_path(ctx: &InstallContext, loc: Location) -> PathBuf {
     match loc {
@@ -35,7 +35,7 @@ fn mcp_json_path(ctx: &InstallContext, loc: Location) -> PathBuf {
     }
 }
 fn rules_path(ctx: &InstallContext) -> PathBuf {
-    ctx.cwd.join(".cursor").join("rules").join("codegraph.mdc")
+    ctx.cwd.join(".cursor").join("rules").join("semgraph.mdc")
 }
 
 // Ports buildCursorMcpConfig (cursor.ts:171).
@@ -68,7 +68,7 @@ impl AgentTarget for CursorTarget {
         let config = read_json_file(&mcp_path);
         let already_configured = config
             .get("mcpServers")
-            .and_then(|s| s.get("codegraph"))
+            .and_then(|s| s.get("semgraph"))
             .is_some();
         let installed = match loc {
             Location::Global => ctx.home.join(".cursor").exists(),
@@ -125,7 +125,7 @@ impl AgentTarget for CursorTarget {
     fn print_config(&self, ctx: &InstallContext, loc: Location) -> String {
         let target = mcp_json_path(ctx, loc);
         let snippet = to_upstream_json(
-            &json!({ "mcpServers": { "codegraph": build_cursor_mcp_config(ctx, loc) } }),
+            &json!({ "mcpServers": { "semgraph": build_cursor_mcp_config(ctx, loc) } }),
         );
         format!("# Add to {}\n\n{snippet}\n", target.display())
     }
@@ -153,7 +153,7 @@ fn write_mcp_entry(ctx: &InstallContext, loc: Location) -> FileWrite {
         },
         ConfigRead::Missing => {
             let mut config = Map::new();
-            upsert_mcp_server(&mut config, "codegraph", after);
+            upsert_mcp_server(&mut config, "semgraph", after);
             let _ = write_json_file(&file, &config);
             FileWrite {
                 path: file,
@@ -161,7 +161,7 @@ fn write_mcp_entry(ctx: &InstallContext, loc: Location) -> FileWrite {
             }
         }
         ConfigRead::Parsed(_) => {
-            let action = upsert_nested_key_jsonc(&file, "mcpServers", "codegraph", &after, None)
+            let action = upsert_nested_key_jsonc(&file, "mcpServers", "semgraph", &after, None)
                 .unwrap_or(FileAction::Skipped);
             FileWrite { path: file, action }
         }
@@ -186,12 +186,12 @@ fn remove_rules_entry(ctx: &InstallContext) -> FileWrite {
     let our_frontmatter = MDC_FRONTMATTER.trim();
 
     if let (Some(start_idx), Some(end_idx)) = (
-        content.find(CODEGRAPH_SECTION_START),
-        content.find(CODEGRAPH_SECTION_END),
+        content.find(SEMGRAPH_SECTION_START),
+        content.find(SEMGRAPH_SECTION_END),
     ) && end_idx > start_idx
     {
         let before = content[..start_idx].trim_end();
-        let after = content[end_idx + CODEGRAPH_SECTION_END.len()..].trim_start();
+        let after = content[end_idx + SEMGRAPH_SECTION_END.len()..].trim_start();
         let sep = if !before.is_empty() && !after.is_empty() {
             "\n\n"
         } else {
@@ -290,7 +290,7 @@ mod tests {
     }
 
     fn args_of(json: &Value) -> Vec<Value> {
-        json["mcpServers"]["codegraph"]["args"]
+        json["mcpServers"]["semgraph"]["args"]
             .as_array()
             .unwrap()
             .clone()
@@ -345,7 +345,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&mcp).unwrap(), first);
         let json = fx.read(&mcp);
         assert!(json["mcpServers"]["other"].is_object());
-        assert!(json["mcpServers"]["codegraph"].is_object());
+        assert!(json["mcpServers"]["semgraph"].is_object());
     }
 
     #[test]
@@ -389,7 +389,7 @@ mod tests {
         fs::write(
             &rules,
             format!(
-                "{MDC_FRONTMATTER}\n\n{CODEGRAPH_SECTION_START}\nbody\n{CODEGRAPH_SECTION_END}\n"
+                "{MDC_FRONTMATTER}\n\n{SEMGRAPH_SECTION_START}\nbody\n{SEMGRAPH_SECTION_END}\n"
             ),
         )
         .unwrap();
@@ -409,14 +409,14 @@ mod tests {
         fs::create_dir_all(rules.parent().unwrap()).unwrap();
         fs::write(
             &rules,
-            format!("user rule text\n\n{CODEGRAPH_SECTION_START}\nours\n{CODEGRAPH_SECTION_END}\n"),
+            format!("user rule text\n\n{SEMGRAPH_SECTION_START}\nours\n{SEMGRAPH_SECTION_END}\n"),
         )
         .unwrap();
         let result = remove_rules_entry(&fx.ctx);
         assert_eq!(result.action, FileAction::Removed);
         let remaining = fs::read_to_string(&rules).unwrap();
         assert!(remaining.contains("user rule text"));
-        assert!(!remaining.contains(CODEGRAPH_SECTION_START));
+        assert!(!remaining.contains(SEMGRAPH_SECTION_START));
     }
 
     #[test]

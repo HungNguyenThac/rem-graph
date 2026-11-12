@@ -1,7 +1,7 @@
 //! Zed editor target.
 //!
 //! Writes the MCP entry to Zed's `settings.json` under the `context_servers`
-//! parent key (NOT `mcpServers`) as `context_servers.codegraph`. The entry has
+//! parent key (NOT `mcpServers`) as `context_servers.semgraph`. The entry has
 //! NO `type` field — Zed's context-server shape is `{command, args, env}`.
 //!
 //! Config paths (Zed uses `~/.config/zed` on macOS too, so we do NOT reuse
@@ -14,7 +14,7 @@
 //!
 //! The GLOBAL entry is a bare `serve --mcp` (read-only off any existing index —
 //! Zed's global config cannot inject a per-project path). The LOCAL entry pins
-//! an absolute `--path = ctx.cwd`, which is exactly what `codegraph init
+//! an absolute `--path = ctx.cwd`, which is exactly what `semgraph init
 //! --target=zed` writes so the watcher can resolve the project.
 //!
 //! `detect.installed` is true only when the Zed config file/dir actually exists
@@ -37,7 +37,7 @@ use super::super::types::{
 pub struct ZedTarget;
 
 const ZED_GLOBAL_WHY: &str = "The global Zed entry is read-only off any existing index (Zed's global config cannot inject a per-project path); the agent passes the project path per call.";
-const ZED_GLOBAL_HOWTO: &str = "For LIVE auto-update (watcher) run `codegraph init --target=zed` in each project (writes the project's absolute --path).";
+const ZED_GLOBAL_HOWTO: &str = "For LIVE auto-update (watcher) run `semgraph init --target=zed` in each project (writes the project's absolute --path).";
 
 /// Resolve the `settings.json` path for the given location.
 ///
@@ -71,7 +71,7 @@ fn settings_path(ctx: &InstallContext, loc: Location) -> PathBuf {
 /// context-server shape does not use.
 fn zed_entry(args: Vec<Value>) -> Value {
     json!({
-        "command": "codegraph",
+        "command": "semgraph",
         "args": args,
         "env": {},
     })
@@ -107,7 +107,7 @@ impl AgentTarget for ZedTarget {
         let config = read_json_file(&file);
         let already_configured = config
             .get("context_servers")
-            .and_then(|s| s.get("codegraph"))
+            .and_then(|s| s.get("semgraph"))
             .is_some();
         // `installed` is true only when Zed's config file/dir actually exists —
         // so `--target=auto` only wires Zed when Zed is really present.
@@ -133,7 +133,7 @@ impl AgentTarget for ZedTarget {
             ConfigRead::Missing => {
                 let mut config = serde_json::Map::new();
                 let mut ctx_servers = serde_json::Map::new();
-                ctx_servers.insert("codegraph".to_string(), entry.clone());
+                ctx_servers.insert("semgraph".to_string(), entry.clone());
                 config.insert("context_servers".to_string(), Value::Object(ctx_servers));
                 let _ = write_json_file(&file, &config);
                 inject_zed_remote_comment(&file);
@@ -141,7 +141,7 @@ impl AgentTarget for ZedTarget {
             }
             ConfigRead::Parsed(_) => {
                 let action =
-                    upsert_nested_key_jsonc(&file, "context_servers", "codegraph", &entry, None)
+                    upsert_nested_key_jsonc(&file, "context_servers", "semgraph", &entry, None)
                         .unwrap_or(FileAction::Skipped);
                 if action != FileAction::Skipped {
                     inject_zed_remote_comment(&file);
@@ -151,10 +151,7 @@ impl AgentTarget for ZedTarget {
         };
         let notes = match loc {
             Location::Local => vec![
-                format!(
-                    "CodeGraph MCP configured for project {}.",
-                    ctx.cwd.display()
-                ),
+                format!("Semgraph MCP configured for project {}.", ctx.cwd.display()),
                 "Restart Zed for MCP changes to take effect.".to_string(),
             ],
             Location::Global => vec![ZED_GLOBAL_WHY.to_string(), ZED_GLOBAL_HOWTO.to_string()],
@@ -167,7 +164,7 @@ impl AgentTarget for ZedTarget {
 
     fn uninstall(&self, ctx: &InstallContext, loc: Location) -> WriteResult {
         let file = settings_path(ctx, loc);
-        let action = remove_nested_key_jsonc(&file, "context_servers", "codegraph")
+        let action = remove_nested_key_jsonc(&file, "context_servers", "semgraph")
             .unwrap_or(FileAction::NotFound);
         WriteResult {
             files: vec![FileWrite { path: file, action }],
@@ -178,7 +175,7 @@ impl AgentTarget for ZedTarget {
     fn print_config(&self, ctx: &InstallContext, loc: Location) -> String {
         let file = settings_path(ctx, loc);
         let snippet = to_upstream_json(
-            &json!({ "context_servers": { "codegraph": build_zed_entry(ctx, loc) } }),
+            &json!({ "context_servers": { "semgraph": build_zed_entry(ctx, loc) } }),
         );
         match loc {
             Location::Local => format!("# Add to {}\n\n{snippet}\n", file.display()),
@@ -231,7 +228,7 @@ mod tests {
         )
     }
 
-    // (i) Global install writes a full context_servers.codegraph entry with NO
+    // (i) Global install writes a full context_servers.semgraph entry with NO
     // `type` field and an empty `env`, preserving a pre-seeded sibling.
     #[test]
     fn global_install_writes_full_entry_no_type_preserving_sibling() {
@@ -249,10 +246,10 @@ mod tests {
         assert_eq!(result.files[0].action, FileAction::Updated);
 
         let config = read_json_file(&file);
-        let entry = &config["context_servers"]["codegraph"];
+        let entry = &config["context_servers"]["semgraph"];
         assert_eq!(
             entry,
-            &json!({ "command": "codegraph", "args": ["serve", "--mcp"], "env": {} }),
+            &json!({ "command": "semgraph", "args": ["serve", "--mcp"], "env": {} }),
             "global entry must be the full bare context-server object"
         );
         assert!(
@@ -286,9 +283,9 @@ mod tests {
         assert_eq!(result.files[0].action, FileAction::Created);
 
         let config = read_json_file(&file);
-        let args = config["context_servers"]["codegraph"]["args"]
+        let args = config["context_servers"]["semgraph"]["args"]
             .as_array()
-            .expect("codegraph args array");
+            .expect("semgraph args array");
         assert_eq!(
             args,
             &vec![
@@ -304,7 +301,7 @@ mod tests {
     }
 
     // (iii) Install into a NON-EXISTENT settings.json creates
-    // context_servers.codegraph — parent MUST be context_servers, NOT mcpServers.
+    // context_servers.semgraph — parent MUST be context_servers, NOT mcpServers.
     #[test]
     fn install_into_missing_file_creates_context_servers_parent() {
         let (ctx, base) = temp_ctx("missing");
@@ -325,8 +322,8 @@ mod tests {
             "parent key must NOT be mcpServers"
         );
         assert_eq!(
-            config["context_servers"]["codegraph"],
-            json!({ "command": "codegraph", "args": ["serve", "--mcp"], "env": {} })
+            config["context_servers"]["semgraph"],
+            json!({ "command": "semgraph", "args": ["serve", "--mcp"], "env": {} })
         );
 
         let _ = fs::remove_dir_all(base);
@@ -350,7 +347,7 @@ mod tests {
         let _ = fs::remove_dir_all(base);
     }
 
-    // (v) uninstall removes only codegraph, leaves the sibling.
+    // (v) uninstall removes only semgraph, leaves the sibling.
     #[test]
     fn uninstall_removes_only_codegraph() {
         let (ctx, base) = temp_ctx("uninstall");
@@ -358,7 +355,7 @@ mod tests {
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(
             &file,
-            "{\n  \"context_servers\": {\n    \"other\": { \"command\": \"other-mcp\" },\n    \"codegraph\": { \"command\": \"codegraph\", \"args\": [], \"env\": {} }\n  }\n}\n",
+            "{\n  \"context_servers\": {\n    \"other\": { \"command\": \"other-mcp\" },\n    \"semgraph\": { \"command\": \"semgraph\", \"args\": [], \"env\": {} }\n  }\n}\n",
         )
         .unwrap();
 
@@ -371,8 +368,8 @@ mod tests {
             "sibling context server must survive"
         );
         assert!(
-            config["context_servers"].get("codegraph").is_none(),
-            "codegraph must be removed"
+            config["context_servers"].get("semgraph").is_none(),
+            "semgraph must be removed"
         );
 
         let _ = fs::remove_dir_all(base);
@@ -489,8 +486,8 @@ mod tests {
     fn assert_active_stdio_and_commented_alternatives(text: &str) {
         let parsed =
             super::super::super::shared::parse_json_object(text).expect("settings.json parses");
-        let entry = &parsed["context_servers"]["codegraph"];
-        assert_eq!(entry["command"], json!("codegraph"), "active stdio intact");
+        let entry = &parsed["context_servers"]["semgraph"];
+        assert_eq!(entry["command"], json!("semgraph"), "active stdio intact");
         assert!(entry.get("url").is_none(), "active entry must stay stdio");
         assert!(
             text.contains(super::super::super::shared::ZED_REMOTE_COMMENT_SENTINEL),
@@ -510,7 +507,7 @@ mod tests {
         );
     }
 
-    // (ix) Fresh install → active stdio context_servers.codegraph AND commented
+    // (ix) Fresh install → active stdio context_servers.semgraph AND commented
     // ssh + http(recommended) alternatives; parses as JSONC. Covers both
     // Global (missing-file seed) and Local (init-equivalent) paths.
     #[test]

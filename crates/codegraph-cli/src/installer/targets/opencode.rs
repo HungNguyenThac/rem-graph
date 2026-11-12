@@ -8,7 +8,7 @@
 //!
 //! Existing configs are edited surgically via `jsonc-parser` (see
 //! `shared::upsert_nested_key_jsonc`), preserving the user's comments, key
-//! order, and formatting; only the `codegraph` entry changes. Fresh files are
+//! order, and formatting; only the `semgraph` entry changes. Fresh files are
 //! seeded with the canonical shape.
 
 use std::fs;
@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value, json};
 
 use super::super::shared::{
-    self, CODEGRAPH_SECTION_END, CODEGRAPH_SECTION_START, ConfigRead, parse_json_object,
+    self, ConfigRead, SEMGRAPH_SECTION_END, SEMGRAPH_SECTION_START, parse_json_object,
     read_config_file, remove_nested_key_jsonc, remove_three_level_key_jsonc, to_upstream_json,
     upsert_instructions_entry, upsert_three_level_key_jsonc, write_json_file,
 };
@@ -84,7 +84,7 @@ fn instructions_path(ctx: &InstallContext, loc: Location) -> PathBuf {
 fn opencode_server_entry() -> Value {
     json!({
         "type": "local",
-        "command": ["codegraph", "serve", "--mcp"],
+        "command": ["semgraph", "serve", "--mcp"],
         "disabled": false,
         "codemode": false,
     })
@@ -109,7 +109,7 @@ impl AgentTarget for OpencodeTarget {
         let file = config_path(ctx, loc);
         let config = parse_config(&fs::read_to_string(&file).unwrap_or_default());
         let already_configured = config.get("mcp").is_some_and(|mcp| {
-            mcp.get("codegraph").is_some() || mcp["servers"].get("codegraph").is_some()
+            mcp.get("semgraph").is_some() || mcp["servers"].get("semgraph").is_some()
         });
         let installed = match loc {
             Location::Global => {
@@ -156,7 +156,7 @@ impl AgentTarget for OpencodeTarget {
         let target = config_path(ctx, loc);
         let snippet = to_upstream_json(&json!({
             "$schema": SCHEMA_URL,
-            "mcp": { "servers": { "codegraph": opencode_server_entry() } },
+            "mcp": { "servers": { "semgraph": opencode_server_entry() } },
         }));
         format!("# Add to {}\n\n{snippet}\n", target.display())
     }
@@ -191,7 +191,7 @@ fn write_mcp_entry(ctx: &InstallContext, loc: Location) -> FileWrite {
             let mut config = Map::new();
             config.insert("$schema".to_string(), json!(SCHEMA_URL));
             let mut servers = Map::new();
-            servers.insert("codegraph".to_string(), after);
+            servers.insert("semgraph".to_string(), after);
             let mut mcp = Map::new();
             mcp.insert("servers".to_string(), Value::Object(servers));
             config.insert("mcp".to_string(), Value::Object(mcp));
@@ -204,9 +204,9 @@ fn write_mcp_entry(ctx: &InstallContext, loc: Location) -> FileWrite {
         ConfigRead::Parsed(config) => {
             let had_legacy = config
                 .get("mcp")
-                .and_then(|mcp| mcp.get("codegraph"))
+                .and_then(|mcp| mcp.get("semgraph"))
                 .is_some();
-            if had_legacy && remove_nested_key_jsonc(&file, "mcp", "codegraph").is_err() {
+            if had_legacy && remove_nested_key_jsonc(&file, "mcp", "semgraph").is_err() {
                 return FileWrite {
                     path: file,
                     action: FileAction::Skipped,
@@ -216,7 +216,7 @@ fn write_mcp_entry(ctx: &InstallContext, loc: Location) -> FileWrite {
                 &file,
                 "mcp",
                 "servers",
-                "codegraph",
+                "semgraph",
                 &after,
                 Some(SCHEMA_URL),
             )
@@ -235,9 +235,9 @@ fn write_mcp_entry(ctx: &InstallContext, loc: Location) -> FileWrite {
 
 // Ports removeMcpEntryAt (opencode.ts:233).
 fn remove_mcp_entry_at(file: &Path) -> FileWrite {
-    let native = remove_three_level_key_jsonc(file, "mcp", "servers", "codegraph")
+    let native = remove_three_level_key_jsonc(file, "mcp", "servers", "semgraph")
         .unwrap_or(FileAction::NotFound);
-    let legacy = remove_nested_key_jsonc(file, "mcp", "codegraph").unwrap_or(FileAction::NotFound);
+    let legacy = remove_nested_key_jsonc(file, "mcp", "semgraph").unwrap_or(FileAction::NotFound);
     let action = if native == FileAction::Removed || legacy == FileAction::Removed {
         FileAction::Removed
     } else {
@@ -266,7 +266,7 @@ fn cleanup_legacy_windows_state(ctx: &InstallContext) -> Vec<FileWrite> {
     }
     let agents = dir.join("AGENTS.md");
     let action =
-        shared::remove_marked_section(&agents, CODEGRAPH_SECTION_START, CODEGRAPH_SECTION_END);
+        shared::remove_marked_section(&agents, SEMGRAPH_SECTION_START, SEMGRAPH_SECTION_END);
     if action == FileAction::Removed {
         out.push(FileWrite {
             path: agents,
@@ -279,8 +279,7 @@ fn cleanup_legacy_windows_state(ctx: &InstallContext) -> Vec<FileWrite> {
 // Ports removeInstructionsEntry (opencode.ts:282).
 fn remove_instructions_entry(ctx: &InstallContext, loc: Location) -> FileWrite {
     let file = instructions_path(ctx, loc);
-    let action =
-        shared::remove_marked_section(&file, CODEGRAPH_SECTION_START, CODEGRAPH_SECTION_END);
+    let action = shared::remove_marked_section(&file, SEMGRAPH_SECTION_START, SEMGRAPH_SECTION_END);
     FileWrite { path: file, action }
 }
 
@@ -362,15 +361,15 @@ mod tests {
         assert!(result.files.len() >= 2);
         let json = fx.read(&cfg);
         assert_eq!(json["$schema"], SCHEMA_URL);
-        let entry = &json["mcp"]["servers"]["codegraph"];
+        let entry = &json["mcp"]["servers"]["semgraph"];
         assert_eq!(entry["type"], "local");
         assert_eq!(
             entry["command"],
-            serde_json::json!(["codegraph", "serve", "--mcp"])
+            serde_json::json!(["semgraph", "serve", "--mcp"])
         );
         assert_eq!(entry["disabled"], false);
         assert_eq!(entry["codemode"], false);
-        assert!(json["mcp"].get("codegraph").is_none());
+        assert!(json["mcp"].get("semgraph").is_none());
         assert!(instructions_path(&fx.ctx, Location::Local).exists());
 
         let detect = target.detect(&fx.ctx, Location::Local);
@@ -385,7 +384,7 @@ mod tests {
         target.install(&fx.ctx, Location::Global, opts());
         let cfg = config_path(&fx.ctx, Location::Global);
         assert!(cfg.starts_with(fx.ctx.xdg_config_home.as_ref().unwrap()));
-        let entry = &fx.read(&cfg)["mcp"]["servers"]["codegraph"];
+        let entry = &fx.read(&cfg)["mcp"]["servers"]["semgraph"];
         assert!(entry.is_object());
         assert_eq!(entry["disabled"], false);
         assert_eq!(entry["codemode"], false);
@@ -406,7 +405,7 @@ mod tests {
         let first = fs::read_to_string(&cfg).unwrap();
         assert!(first.contains("// keep this"), "comment preserved");
         assert!(first.contains("\"other\""), "sibling preserved");
-        assert!(first.contains("\"codegraph\""), "codegraph inserted");
+        assert!(first.contains("\"semgraph\""), "semgraph inserted");
         target.install(&fx.ctx, Location::Local, opts());
         assert_eq!(fs::read_to_string(&cfg).unwrap(), first, "no churn");
     }
@@ -422,7 +421,7 @@ mod tests {
                 "{\n",
                 "  // keep this comment\n",
                 "  \"mcp\": {\n",
-                "    \"codegraph\": { \"type\": \"local\", \"command\": [\"old\"], \"enabled\": true },\n",
+                "    \"semgraph\": { \"type\": \"local\", \"command\": [\"old\"], \"enabled\": true },\n",
                 "    \"other\": { \"type\": \"local\", \"command\": [\"other\"] }\n",
                 "  }\n",
                 "}\n",
@@ -436,10 +435,10 @@ mod tests {
         let text = fs::read_to_string(&cfg).unwrap();
         assert!(text.contains("// keep this comment"));
         let parsed = fx.read(&cfg);
-        assert!(parsed["mcp"].get("codegraph").is_none());
+        assert!(parsed["mcp"].get("semgraph").is_none());
         assert!(parsed["mcp"]["other"].is_object());
-        assert_eq!(parsed["mcp"]["servers"]["codegraph"]["disabled"], false);
-        assert_eq!(parsed["mcp"]["servers"]["codegraph"]["codemode"], false);
+        assert_eq!(parsed["mcp"]["servers"]["semgraph"]["disabled"], false);
+        assert_eq!(parsed["mcp"]["servers"]["semgraph"]["codemode"], false);
 
         let before = fs::read_to_string(&cfg).unwrap();
         let second = target.install(&fx.ctx, Location::Local, opts());
@@ -474,7 +473,7 @@ mod tests {
         assert!(
             json.get("mcp").is_none()
                 || json["mcp"].get("servers").is_none()
-                || json["mcp"]["servers"].get("codegraph").is_none()
+                || json["mcp"]["servers"].get("semgraph").is_none()
         );
     }
 
@@ -546,12 +545,12 @@ mod tests {
         fs::create_dir_all(&legacy).unwrap();
         fs::write(
             legacy.join("opencode.jsonc"),
-            "{\n  \"mcp\": { \"codegraph\": { \"type\": \"local\" } }\n}\n",
+            "{\n  \"mcp\": { \"semgraph\": { \"type\": \"local\" } }\n}\n",
         )
         .unwrap();
         fs::write(
             legacy.join("AGENTS.md"),
-            format!("body\n\n{CODEGRAPH_SECTION_START}\nx\n{CODEGRAPH_SECTION_END}\n"),
+            format!("body\n\n{SEMGRAPH_SECTION_START}\nx\n{SEMGRAPH_SECTION_END}\n"),
         )
         .unwrap();
 
@@ -563,7 +562,7 @@ mod tests {
         let json: Value =
             serde_json::from_str(&fs::read_to_string(legacy.join("opencode.jsonc")).unwrap())
                 .unwrap();
-        assert!(json.get("mcp").is_none() || json["mcp"].get("codegraph").is_none());
+        assert!(json.get("mcp").is_none() || json["mcp"].get("semgraph").is_none());
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -574,7 +573,7 @@ mod tests {
         assert!(out.contains("$schema"));
         assert!(out.contains(SCHEMA_URL));
         assert!(out.contains("\"mcp\""));
-        assert!(out.contains("codegraph"));
+        assert!(out.contains("semgraph"));
     }
 
     #[test]
@@ -590,7 +589,7 @@ mod tests {
         let dir = OpencodeTarget
             .skill_dir(&ctx(), Location::Global)
             .expect("global skill dir");
-        // SINGULAR `skill`, parent dir (engine appends codegraph/SKILL.md).
+        // SINGULAR `skill`, parent dir (engine appends semgraph/SKILL.md).
         assert!(
             dir.ends_with("opencode/skill"),
             "expected to end with opencode/skill, got {}",

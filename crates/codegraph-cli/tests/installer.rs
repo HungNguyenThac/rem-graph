@@ -1,6 +1,6 @@
-//! End-to-end tests for `codegraph install` / `codegraph uninstall`.
+//! End-to-end tests for `semgraph install` / `semgraph uninstall`.
 //!
-//! Each test runs the built `codegraph` binary as a subprocess with an isolated
+//! Each test runs the built `semgraph` binary as a subprocess with an isolated
 //! `HOME` and working directory (temp dirs), then asserts the written config
 //! files match the per-agent shapes the upstream targets produce — install →
 //! re-install (no dup) → uninstall (removed, siblings kept).
@@ -53,7 +53,7 @@ impl Fixture {
             .env_remove("CODEX_HOME")
             .env_remove("APPDATA")
             .output()
-            .expect("run codegraph");
+            .expect("run semgraph");
         assert!(
             output.status.success(),
             "command {args:?} failed: {}",
@@ -89,8 +89,8 @@ fn claude_local_install_idempotent_then_uninstall() {
 
     // install writes the three files
     fx.run(&["install", "--target=claude", "--local", "--yes"]);
-    let entry = &read_json(&mcp)["mcpServers"]["codegraph"];
-    assert_eq!(entry["command"], "codegraph");
+    let entry = &read_json(&mcp)["mcpServers"]["semgraph"];
+    assert_eq!(entry["command"], "semgraph");
     assert_eq!(entry["args"], serde_json::json!(["serve", "--mcp"]));
     assert_eq!(entry["type"], "stdio");
     assert_eq!(entry["alwaysLoad"], true);
@@ -100,12 +100,12 @@ fn claude_local_install_idempotent_then_uninstall() {
         allow
             .as_array()
             .unwrap()
-            .contains(&Value::String("mcp__codegraph__semgraph_explore".into()))
+            .contains(&Value::String("mcp__semgraph__semgraph_explore".into()))
     );
     assert!(
         fs::read_to_string(&claude_md)
             .unwrap()
-            .contains("<!-- CODEGRAPH_START -->")
+            .contains("<!-- SEMGRAPH_START -->")
     );
 
     // a sibling MCP server the user owns must survive every operation
@@ -122,13 +122,13 @@ fn claude_local_install_idempotent_then_uninstall() {
         .keys()
         .map(String::as_str)
         .collect();
-    assert_eq!(keys.len(), 2, "exactly codegraph + other, got {keys:?}");
-    assert!(keys.contains(&"codegraph") && keys.contains(&"other"));
+    assert_eq!(keys.len(), 2, "exactly semgraph + other, got {keys:?}");
+    assert!(keys.contains(&"semgraph") && keys.contains(&"other"));
 
-    // uninstall: codegraph entry gone, sibling kept, CLAUDE.md removed
+    // uninstall: semgraph entry gone, sibling kept, CLAUDE.md removed
     fx.run(&["uninstall", "--target=claude", "--local"]);
     let servers = read_json(&mcp)["mcpServers"].clone();
-    assert!(servers.get("codegraph").is_none());
+    assert!(servers.get("semgraph").is_none());
     assert!(servers.get("other").is_some());
     assert!(
         !claude_md.exists(),
@@ -143,7 +143,7 @@ fn cursor_local_injects_path_arg() {
     let fx = Fixture::new("cursor");
     let mcp = fx.project.join(".cursor/mcp.json");
     fx.run(&["install", "--target=cursor", "--local", "--yes"]);
-    let args = read_json(&mcp)["mcpServers"]["codegraph"]["args"].clone();
+    let args = read_json(&mcp)["mcpServers"]["semgraph"]["args"].clone();
     let args = args.as_array().unwrap();
     assert_eq!(args[0], "serve");
     assert_eq!(args[1], "--mcp");
@@ -154,18 +154,18 @@ fn cursor_local_injects_path_arg() {
     );
 
     fx.run(&["uninstall", "--target=cursor", "--local"]);
-    assert!(read_json(&mcp)["mcpServers"].get("codegraph").is_none());
+    assert!(read_json(&mcp)["mcpServers"].get("semgraph").is_none());
 }
 
 #[test]
-fn codex_global_writes_toml_idempotent_then_uninstall() {
+fn codex_project_writes_toml_idempotent_then_uninstall() {
     let fx = Fixture::new("codex");
-    let toml = fx.home.join(".codex/config.toml");
+    let toml = fx.project.join(".codex/config.toml");
 
-    fx.run(&["install", "--target=codex", "--global", "--yes"]);
+    fx.run(&["install", "--target=codex", "--yes"]);
     let content = fs::read_to_string(&toml).unwrap();
-    assert!(content.contains("[mcp_servers.codegraph]"));
-    assert!(content.contains("command = \"codegraph\""));
+    assert!(content.contains("[mcp_servers.semgraph]"));
+    assert!(content.contains("command = \"semgraph\""));
     assert!(content.contains("args = [\"serve\", \"--mcp\"]"));
 
     // a sibling table must survive
@@ -174,84 +174,84 @@ fn codex_global_writes_toml_idempotent_then_uninstall() {
         format!("{content}\n[mcp_servers.other]\ncommand = \"foo\"\n"),
     )
     .unwrap();
-    fx.run(&["install", "--target=codex", "--global", "--yes"]);
+    fx.run(&["install", "--target=codex", "--yes"]);
     let content = fs::read_to_string(&toml).unwrap();
     assert_eq!(
-        content.matches("[mcp_servers.codegraph]").count(),
+        content.matches("[mcp_servers.semgraph]").count(),
         1,
-        "no duplicate codegraph table"
+        "no duplicate semgraph table"
     );
     assert!(content.contains("[mcp_servers.other]"));
 
-    fx.run(&["uninstall", "--target=codex", "--global"]);
+    fx.run(&["uninstall", "--target=codex"]);
     let content = fs::read_to_string(&toml).unwrap();
-    assert!(!content.contains("[mcp_servers.codegraph]"));
+    assert!(!content.contains("[mcp_servers.semgraph]"));
     assert!(content.contains("[mcp_servers.other]"));
 }
 
 #[test]
 fn codex_round_trip_preserves_trailing_array_of_tables() {
     let fx = Fixture::new("codex-array-table");
-    let toml = fx.home.join(".codex/config.toml");
+    let toml = fx.project.join(".codex/config.toml");
     let trailing = "[[mcp_servers.other.env]]\nname = \"KEEP_ME\"\nvalue = \"critical\"\n";
 
-    fx.run(&["install", "--target=codex", "--global", "--yes"]);
+    fx.run(&["install", "--target=codex", "--yes"]);
     let installed = fs::read_to_string(&toml).unwrap();
-    assert!(installed.contains("[mcp_servers.codegraph]"));
+    assert!(installed.contains("[mcp_servers.semgraph]"));
 
     fs::write(&toml, format!("{installed}\n{trailing}")).unwrap();
     let before_reinstall = fs::read_to_string(&toml).unwrap();
 
-    fx.run(&["install", "--target=codex", "--global", "--yes"]);
+    fx.run(&["install", "--target=codex", "--yes"]);
     assert_eq!(
         fs::read_to_string(&toml).unwrap(),
         before_reinstall,
         "re-install must preserve the complete config byte-for-byte"
     );
 
-    fx.run(&["uninstall", "--target=codex", "--global"]);
+    fx.run(&["uninstall", "--target=codex"]);
     let uninstalled = fs::read_to_string(&toml).unwrap();
     assert_eq!(uninstalled, trailing);
-    assert!(!uninstalled.contains("[mcp_servers.codegraph]"));
+    assert!(!uninstalled.contains("[mcp_servers.semgraph]"));
 }
 
 #[test]
 fn codex_replaces_indented_table_then_uninstalls_it() {
     let fx = Fixture::new("codex-indented-table");
-    let toml = fx.home.join(".codex/config.toml");
+    let toml = fx.project.join(".codex/config.toml");
     let original = concat!(
         "# fixture — valid TOML\n",
         "[[user.tools]]\n",
         "name = \"keep\"\n",
         "\n",
-        "  [mcp_servers.codegraph]\n",
+        "  [mcp_servers.semgraph]\n",
         "  command = \"old\"\n",
     );
     fs::create_dir_all(toml.parent().unwrap()).unwrap();
     fs::write(&toml, original).unwrap();
     toml::from_str::<toml::Value>(original).expect("fixture must be valid TOML");
 
-    fx.run(&["install", "--target=codex", "--global", "--yes"]);
+    fx.run(&["install", "--target=codex", "--yes"]);
     let installed = fs::read_to_string(&toml).unwrap();
     toml::from_str::<toml::Value>(&installed)
         .expect("install must replace the indented table without duplicating it");
-    assert_eq!(installed.matches("[mcp_servers.codegraph]").count(), 1);
+    assert_eq!(installed.matches("[mcp_servers.semgraph]").count(), 1);
     assert!(
         installed
             .lines()
-            .any(|line| line == "[mcp_servers.codegraph]")
+            .any(|line| line == "[mcp_servers.semgraph]")
     );
     assert!(
         !installed
             .lines()
-            .any(|line| line == "  [mcp_servers.codegraph]")
+            .any(|line| line == "  [mcp_servers.semgraph]")
     );
     assert!(installed.contains("name = \"keep\""));
 
-    fx.run(&["uninstall", "--target=codex", "--global"]);
+    fx.run(&["uninstall", "--target=codex"]);
     let uninstalled = fs::read_to_string(&toml).unwrap();
     toml::from_str::<toml::Value>(&uninstalled).expect("uninstall result must be valid TOML");
-    assert!(!uninstalled.contains("[mcp_servers.codegraph]"));
+    assert!(!uninstalled.contains("[mcp_servers.semgraph]"));
     assert!(uninstalled.contains("name = \"keep\""));
 }
 
@@ -262,15 +262,15 @@ fn opencode_local_uses_native_v2_mcp_wrapper() {
     fx.run(&["install", "--target=opencode", "--local", "--yes"]);
     let json = read_json(&cfg);
     assert_eq!(json["$schema"], "https://opencode.ai/config.json");
-    let entry = &json["mcp"]["servers"]["codegraph"];
+    let entry = &json["mcp"]["servers"]["semgraph"];
     assert_eq!(entry["type"], "local");
     assert_eq!(
         entry["command"],
-        serde_json::json!(["codegraph", "serve", "--mcp"])
+        serde_json::json!(["semgraph", "serve", "--mcp"])
     );
     assert_eq!(entry["disabled"], false);
     assert_eq!(entry["codemode"], false);
-    assert!(json["mcp"].get("codegraph").is_none());
+    assert!(json["mcp"].get("semgraph").is_none());
 
     fx.run(&["install", "--target=opencode", "--local", "--yes"]);
     fx.run(&["uninstall", "--target=opencode", "--local"]);
@@ -278,129 +278,6 @@ fn opencode_local_uses_native_v2_mcp_wrapper() {
         read_json(&cfg)
             .get("mcp")
             .is_none_or(|mcp| mcp.get("servers").is_none())
-    );
-}
-
-#[test]
-fn claude_global_honors_custom_profile_through_cli_round_trip() {
-    let fx = Fixture::new("claude-profile");
-    let profile = fx.root.join("profiles/claude");
-    let run = |args: &[&str]| {
-        let output = Command::new(bin())
-            .args(args)
-            .current_dir(&fx.project)
-            .env("HOME", &fx.home)
-            .env("CLAUDE_CONFIG_DIR", &profile)
-            .env_remove("CODEX_HOME")
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        String::from_utf8_lossy(&output.stdout).into_owned()
-    };
-
-    run(&["install", "--target=claude", "--global", "--yes"]);
-    assert!(profile.join(".claude.json").is_file());
-    assert!(profile.join("settings.json").is_file());
-    assert!(profile.join("CLAUDE.md").is_file());
-    assert!(!fx.home.join(".claude").exists());
-    assert!(!fx.home.join(".claude.json").exists());
-    let printed = run(&["install", "--print-config", "claude"]);
-    assert!(printed.contains(&profile.join(".claude.json").display().to_string()));
-    run(&["uninstall", "--target=claude", "--global"]);
-    assert!(
-        read_json(&profile.join(".claude.json"))["mcpServers"]
-            .get("codegraph")
-            .is_none()
-    );
-}
-
-#[test]
-fn codex_global_honors_custom_profile_through_cli_round_trip() {
-    let fx = Fixture::new("codex-profile");
-    let profile = fx.root.join("profiles/codex");
-    let run = |args: &[&str]| {
-        let output = Command::new(bin())
-            .args(args)
-            .current_dir(&fx.project)
-            .env("HOME", &fx.home)
-            .env("CODEX_HOME", &profile)
-            .env_remove("CLAUDE_CONFIG_DIR")
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        String::from_utf8_lossy(&output.stdout).into_owned()
-    };
-
-    run(&["install", "--target=codex", "--global", "--yes"]);
-    assert!(profile.join("config.toml").is_file());
-    assert!(profile.join("AGENTS.md").is_file());
-    assert!(!fx.home.join(".codex").exists());
-    let printed = run(&["install", "--print-config", "codex"]);
-    assert!(printed.contains(&profile.join("config.toml").display().to_string()));
-    run(&["uninstall", "--target=codex", "--global"]);
-    assert!(!profile.join("config.toml").exists());
-}
-
-#[test]
-fn zuno_global_migrates_legacy_entry_and_preserves_user_content() {
-    let fx = Fixture::new("zuno-global");
-    let config = fx.root.join("xdg/zuno/zuno.json");
-    let agents = fx.root.join("xdg/zuno/AGENTS.md");
-    fs::create_dir_all(config.parent().unwrap()).unwrap();
-    fs::write(
-        &config,
-        concat!(
-            "{\n",
-            "  // user comment\n",
-            "  \"mcp\": {\n",
-            "    \"other\": { \"type\": \"local\", \"command\": [\"other\"] },\n",
-            "    \"codegraph-mcp-server\": { \"type\": \"local\", \"command\": [\"codegraph\", \"serve\", \"--mcp\"] }\n",
-            "  }\n",
-            "}\n",
-        ),
-    )
-    .unwrap();
-    fs::write(
-        &agents,
-        "user before\n\n<!-- CODEGRAPH_START -->\nold\n<!-- CODEGRAPH_END -->\n\nuser after\n",
-    )
-    .unwrap();
-
-    fx.run(&["install", "--target=zuno", "--global", "--yes"]);
-    let raw = fs::read_to_string(&config).unwrap();
-    assert!(raw.contains("// user comment"));
-    let parsed = crate_jsonc(&raw);
-    let mcp = parsed["mcp"].as_object().unwrap();
-    assert!(mcp.get("other").is_some());
-    assert!(mcp.get("codegraph-mcp-server").is_none());
-    assert_eq!(
-        mcp["codegraph"]["command"],
-        serde_json::json!(["codegraph", "serve", "--mcp"])
-    );
-    assert_eq!(mcp["codegraph"]["type"], "local");
-    assert_eq!(mcp["codegraph"]["enabled"], true);
-
-    let instructions = fs::read_to_string(&agents).unwrap();
-    assert!(instructions.contains("user before"));
-    assert!(instructions.contains("user after"));
-    assert!(instructions.contains("`semgraph_status`"));
-    assert!(!instructions.contains("\nold\n"));
-
-    fx.run(&["uninstall", "--target=zuno", "--global"]);
-    let parsed = crate_jsonc(&fs::read_to_string(&config).unwrap());
-    assert!(parsed["mcp"].get("codegraph").is_none());
-    assert!(parsed["mcp"].get("other").is_some());
-    assert_eq!(
-        fs::read_to_string(&agents).unwrap(),
-        "user before\n\nuser after\n"
     );
 }
 
@@ -417,7 +294,7 @@ fn crate_jsonc(text: &str) -> Value {
 fn print_config_does_not_write() {
     let fx = Fixture::new("print");
     let out = fx.run(&["install", "--print-config", "codex"]);
-    assert!(out.contains("[mcp_servers.codegraph]"));
+    assert!(out.contains("[mcp_servers.semgraph]"));
     assert!(!fx.home.join(".codex/config.toml").exists());
 }
 
@@ -428,25 +305,24 @@ fn codex_local_install_and_uninstall_are_project_scoped() {
     assert!(out.contains("trusted"));
     let local_toml = fx.project.join(".codex/config.toml");
     let local_agents = fx.project.join("AGENTS.md");
-    let local_skill = fx.project.join(".agents/skills/codegraph/SKILL.md");
+    let local_skill = fx.project.join(".agents/skills/semgraph/SKILL.md");
     assert!(
         fs::read_to_string(&local_toml)
             .unwrap()
-            .contains("[mcp_servers.codegraph]")
+            .contains("[mcp_servers.semgraph]")
     );
     assert!(
         fs::read_to_string(&local_agents)
             .unwrap()
-            .contains("codegraph explore")
+            .contains("semgraph explore")
     );
     assert!(local_skill.exists());
     assert!(!fx.home.join(".codex/config.toml").exists());
 
-    fx.run(&["install", "--target=codex", "--global", "--yes"]);
     fx.run(&["uninstall", "--target=codex", "--local", "--yes"]);
     assert!(!local_toml.exists());
     assert!(!local_skill.exists());
-    assert!(fx.home.join(".codex/config.toml").exists());
+    assert!(!fx.home.join(".codex/config.toml").exists());
 }
 
 fn user_prompt_groups(settings: &Value) -> Vec<Value> {
@@ -494,7 +370,7 @@ fn claude_prompt_hook_is_opt_in_idempotent_then_uninstall() {
     fs::create_dir_all(settings.parent().unwrap()).unwrap();
     fs::write(&settings, serde_json::to_string_pretty(&cfg).unwrap()).unwrap();
 
-    // Opt-in: --prompt-hook writes exactly one codegraph UserPromptSubmit group.
+    // Opt-in: --prompt-hook writes exactly one semgraph UserPromptSubmit group.
     fx.run(&[
         "install",
         "--target=claude",
@@ -506,7 +382,7 @@ fn claude_prompt_hook_is_opt_in_idempotent_then_uninstall() {
     assert_eq!(
         groups.iter().filter(|g| group_is_codegraph(g)).count(),
         1,
-        "exactly one codegraph front-load hook, got {groups:?}"
+        "exactly one semgraph front-load hook, got {groups:?}"
     );
     assert!(
         groups
@@ -530,12 +406,12 @@ fn claude_prompt_hook_is_opt_in_idempotent_then_uninstall() {
         "re-install must not duplicate the hook"
     );
 
-    // Uninstall: codegraph hook gone, user's own hook kept.
+    // Uninstall: semgraph hook gone, user's own hook kept.
     fx.run(&["uninstall", "--target=claude", "--local"]);
     let groups = user_prompt_groups(&read_json(&settings));
     assert!(
         groups.iter().all(|g| !group_is_codegraph(g)),
-        "codegraph front-load hook removed on uninstall"
+        "semgraph front-load hook removed on uninstall"
     );
     assert!(
         groups
@@ -583,7 +459,7 @@ fn vscode_local_install_writes_servers_wrapper_then_uninstalls() {
         config.get("mcpServers").is_none(),
         "must NOT write `mcpServers`: {config}"
     );
-    let args = config["servers"]["codegraph"]["args"].clone();
+    let args = config["servers"]["semgraph"]["args"].clone();
     let args = args.as_array().unwrap();
     assert!(
         args.contains(&Value::String("--path".into())),
@@ -597,7 +473,7 @@ fn vscode_local_install_writes_servers_wrapper_then_uninstalls() {
 
     fx.run(&["uninstall", "--target=vscode", "--local"]);
     let after = read_json(&mcp);
-    assert!(after["servers"].get("codegraph").is_none());
+    assert!(after["servers"].get("semgraph").is_none());
     assert!(after["servers"].get("other").is_some());
 }
 
@@ -626,86 +502,72 @@ fn find_written(root: &Path, needle: &Path) -> Vec<PathBuf> {
 }
 
 #[test]
-fn vscode_global_install_never_writes_workspace_folder() {
-    // VS Code expands ${workspaceFolder} only in a WORKSPACE mcp.json; in the
-    // user-level file it stays literal and would point the server at a directory
-    // named "${workspaceFolder}". Asserted against the WRITTEN FILE — reading
-    // `--print-config` instead would miss a wrong entry in `install`.
-    let fx = Fixture::new("vscode-global");
-    let out = fx.run(&["install", "--target=vscode", "--global", "--yes"]);
-    assert!(
-        !out.contains("Unknown target"),
-        "the vscode id must resolve: {out}"
-    );
-    let wanted = PathBuf::from("Code").join("User").join("mcp.json");
-    let written = find_written(&fx.root, &wanted);
-    assert_eq!(
-        written.len(),
-        1,
-        "exactly one user-level Code/User/mcp.json must be written, got {written:?}"
-    );
-    let config = read_json(&written[0]);
-    assert_eq!(
-        config["servers"]["codegraph"]["args"],
-        serde_json::json!(["serve", "--mcp"]),
-        "the global entry must be BARE — no --path, no ${{workspaceFolder}}: {config}"
-    );
-    let raw = fs::read_to_string(&written[0]).unwrap();
-    assert!(
-        !raw.contains("${workspaceFolder}"),
-        "the global config must not contain ${{workspaceFolder}}: {raw}"
-    );
-}
-
-#[test]
-fn copilot_cli_global_install_declares_all_tools() {
-    let fx = Fixture::new("copilot-cli");
-    fx.run(&["install", "--target=copilot-cli", "--global", "--yes"]);
-    let config = read_json(&fx.home.join(".copilot/mcp-config.json"));
-    assert_eq!(
-        config["mcpServers"]["codegraph"]["tools"],
-        serde_json::json!(["*"]),
-        "without tools:[\"*\"] the CLI exposes no tools: {config}"
-    );
-    assert_eq!(
-        config["mcpServers"]["codegraph"]["deferTools"], "never",
-        "Explore must not be deferred behind Copilot CLI tool search: {config}"
-    );
-
-    fx.run(&["uninstall", "--target=copilot-cli", "--global"]);
-    let after = read_json(&fx.home.join(".copilot/mcp-config.json"));
-    assert!(after.get("mcpServers").is_none() || after["mcpServers"].get("codegraph").is_none());
-}
-
-#[test]
-fn jetbrains_global_install_writes_github_copilot_intellij() {
-    let fx = Fixture::new("jetbrains");
-    fx.run(&["install", "--target=jetbrains", "--global", "--yes"]);
-    // The fixture pins XDG_CONFIG_HOME, which is where this target resolves on
-    // every OS.
-    let file = fx.root.join("xdg/github-copilot/intellij/mcp.json");
-    assert!(file.is_file(), "missing {}", file.display());
-    let config = read_json(&file);
-    assert!(
-        config.get("servers").is_some(),
-        "JetBrains uses the `servers` wrapper: {config}"
-    );
-    assert_eq!(
-        config["servers"]["codegraph"]["args"],
-        serde_json::json!(["serve", "--mcp"]),
-        "global-only target writes a bare entry"
-    );
-}
-
-#[test]
 fn all_three_copilot_ids_resolve_in_print_config() {
     let fx = Fixture::new("copilot-ids");
     for id in ["vscode", "copilot-cli", "jetbrains"] {
         let out = fx.run(&["install", "--print-config", id]);
         assert!(!out.contains("Unknown target"), "{id} must resolve: {out}");
         assert!(
-            out.contains("codegraph"),
-            "{id} must print a codegraph entry: {out}"
+            out.contains("semgraph"),
+            "{id} must print a semgraph entry: {out}"
         );
     }
+}
+
+#[test]
+fn global_location_is_rejected_and_writes_nothing() {
+    // semgraph runs beside the global CodeGraph: it must never write user-wide
+    // agent configs, so `--global` / `--location global` is an error.
+    let fx = Fixture::new("global-rejected");
+    for args in [
+        &["install", "--target=claude", "--global", "--yes"][..],
+        &["install", "--target=codex", "--location", "global", "--yes"][..],
+        &["uninstall", "--target=claude", "--global"][..],
+        &["skill", "install", "--target=claude", "--global", "-y"][..],
+    ] {
+        let output = Command::new(bin())
+            .args(args)
+            .current_dir(&fx.project)
+            .env("HOME", &fx.home)
+            .env("XDG_CONFIG_HOME", fx.root.join("xdg"))
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{args:?} must fail");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("never writes user-wide"),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    assert_eq!(fs::read_dir(&fx.home).unwrap().count(), 0, "HOME untouched");
+    assert!(!fx.root.join("xdg").exists(), "XDG_CONFIG_HOME untouched");
+    assert_eq!(
+        fs::read_dir(&fx.project).unwrap().count(),
+        0,
+        "the project is untouched too"
+    );
+}
+
+#[test]
+fn install_defaults_to_the_project_and_leaves_home_alone() {
+    let fx = Fixture::new("project-only");
+    // The default location (no flag) is the current project, for every target.
+    fx.run(&["install", "--target=all", "--yes"]);
+    assert!(fx.project.join(".mcp.json").is_file());
+    assert_eq!(
+        fs::read_dir(&fx.home).unwrap().count(),
+        0,
+        "install must not create anything under HOME"
+    );
+    assert!(!fx.root.join("xdg").exists());
+    assert!(
+        find_written(
+            &fx.root,
+            &PathBuf::from("Code").join("User").join("mcp.json")
+        )
+        .is_empty(),
+        "global-only targets (VS Code user, Copilot CLI, JetBrains) are skipped"
+    );
+    fx.run(&["uninstall", "--yes"]);
+    assert_eq!(fs::read_dir(&fx.home).unwrap().count(), 0);
 }

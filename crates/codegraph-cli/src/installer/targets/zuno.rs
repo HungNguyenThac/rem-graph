@@ -5,7 +5,7 @@
 //! `$XDG_CONFIG_HOME/zuno/AGENTS.md` globally and the project-root `AGENTS.md`
 //! locally. Zuno scans the standard `.agents/skills` directories, so this
 //! target deliberately reuses them instead of creating a duplicate
-//! `zuno/skills/codegraph` discovery path.
+//! `zuno/skills/semgraph` discovery path.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value, json};
 
 use super::super::shared::{
-    self, CODEGRAPH_SECTION_END, CODEGRAPH_SECTION_START, ConfigRead, parse_json_object,
+    self, ConfigRead, SEMGRAPH_SECTION_END, SEMGRAPH_SECTION_START, parse_json_object,
     read_config_file, remove_nested_key_jsonc, to_upstream_json, upsert_instructions_entry,
     upsert_nested_key_jsonc, write_json_file,
 };
@@ -24,7 +24,7 @@ use super::super::types::{
 
 pub struct ZunoTarget;
 
-const ENTRY_KEY: &str = "codegraph";
+const ENTRY_KEY: &str = "semgraph";
 const LEGACY_ENTRY_KEY: &str = "codegraph-mcp-server";
 
 fn global_config_dir(ctx: &InstallContext) -> PathBuf {
@@ -66,7 +66,7 @@ fn instructions_path(ctx: &InstallContext, loc: Location) -> PathBuf {
 fn server_entry() -> Value {
     json!({
         "type": "local",
-        "command": ["codegraph", "serve", "--mcp"],
+        "command": ["semgraph", "serve", "--mcp"],
         "enabled": true,
     })
 }
@@ -123,7 +123,7 @@ impl AgentTarget for ZunoTarget {
     fn print_config(&self, ctx: &InstallContext, loc: Location) -> String {
         let target = config_path(ctx, loc);
         let snippet = to_upstream_json(&json!({
-            "mcp": { "codegraph": server_entry() },
+            "mcp": { "semgraph": server_entry() },
         }));
         format!("# Add to {}\n\n{snippet}\n", target.display())
     }
@@ -198,8 +198,7 @@ fn remove_mcp_entry(file: &Path) -> FileWrite {
 
 fn remove_instructions_entry(ctx: &InstallContext, loc: Location) -> FileWrite {
     let file = instructions_path(ctx, loc);
-    let action =
-        shared::remove_marked_section(&file, CODEGRAPH_SECTION_START, CODEGRAPH_SECTION_END);
+    let action = shared::remove_marked_section(&file, SEMGRAPH_SECTION_START, SEMGRAPH_SECTION_END);
     FileWrite { path: file, action }
 }
 
@@ -305,7 +304,7 @@ mod tests {
         fs::write(
             &instructions,
             format!(
-                "user before\n\n{CODEGRAPH_SECTION_START}\nold\n{CODEGRAPH_SECTION_END}\n\nuser after\n"
+                "user before\n\n{SEMGRAPH_SECTION_START}\nold\n{SEMGRAPH_SECTION_END}\n\nuser after\n"
             ),
         )
         .unwrap();
@@ -322,7 +321,7 @@ mod tests {
         let parsed = parse_json_object(&written).unwrap();
         assert_eq!(
             parsed["mcp"][ENTRY_KEY]["command"],
-            json!(["codegraph", "serve", "--mcp"])
+            json!(["semgraph", "serve", "--mcp"])
         );
         assert_eq!(parsed["mcp"][ENTRY_KEY]["type"], "local");
         assert_eq!(parsed["mcp"][ENTRY_KEY]["enabled"], true);
@@ -377,7 +376,7 @@ mod tests {
         fs::write(
             &config,
             format!(
-                "{{\n  \"mcp\": {{\n    \"{LEGACY_ENTRY_KEY}\": {{ \"type\": \"local\", \"command\": [\"codegraph\", \"serve\", \"--mcp\"] }}\n  }}\n}}\n"
+                "{{\n  \"mcp\": {{\n    \"{LEGACY_ENTRY_KEY}\": {{ \"type\": \"local\", \"command\": [\"semgraph\", \"serve\", \"--mcp\"] }}\n  }}\n}}\n"
             ),
         )
         .unwrap();
@@ -414,6 +413,6 @@ mod tests {
         assert!(output.contains("\"mcp\""));
         assert!(output.contains("\"type\": \"local\""));
         assert!(output.contains("\"command\": ["));
-        assert!(output.contains("\"codegraph\""));
+        assert!(output.contains("\"semgraph\""));
     }
 }

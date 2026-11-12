@@ -1,6 +1,6 @@
 //! OpenAI Codex CLI target. Ports `upstream installer/targets/codex.ts`.
 //!
-//! Writes the MCP entry as the dotted-key table `[mcp_servers.codegraph]` and
+//! Writes the MCP entry as the dotted-key table `[mcp_servers.semgraph]` and
 //! installs the managed instructions block:
 //! - global: `$CODEX_HOME/config.toml` + `$CODEX_HOME/AGENTS.md`, falling back
 //!   to `~/.codex` when the override is absent
@@ -10,7 +10,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use super::super::shared::{
-    self, CODEGRAPH_SECTION_END, CODEGRAPH_SECTION_START, TomlUpsert, TomlValue, atomic_write_file,
+    self, SEMGRAPH_SECTION_END, SEMGRAPH_SECTION_START, TomlUpsert, TomlValue, atomic_write_file,
     build_toml_table, contains_toml_table, mcp_server_config, remove_toml_table,
     upsert_instructions_entry, upsert_toml_table,
 };
@@ -21,7 +21,7 @@ use super::super::types::{
 
 pub struct CodexTarget;
 
-const TOML_HEADER: &str = "mcp_servers.codegraph";
+const TOML_HEADER: &str = "mcp_servers.semgraph";
 
 fn config_dir(ctx: &InstallContext, loc: Location) -> PathBuf {
     match loc {
@@ -61,7 +61,7 @@ fn trust_note(ctx: &InstallContext) -> String {
 // command + args, as the upstream does).
 fn build_codegraph_block() -> String {
     let mcp = mcp_server_config();
-    let command = mcp["command"].as_str().unwrap_or("codegraph");
+    let command = mcp["command"].as_str().unwrap_or("semgraph");
     let args = mcp["args"]
         .as_array()
         .map(|a| a.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>())
@@ -212,8 +212,7 @@ fn write_mcp_entry(ctx: &InstallContext, loc: Location) -> FileWrite {
 // Ports removeInstructionsEntry (codex.ts:169).
 fn remove_instructions_entry(ctx: &InstallContext, loc: Location) -> FileWrite {
     let file = instructions_path(ctx, loc);
-    let action =
-        shared::remove_marked_section(&file, CODEGRAPH_SECTION_START, CODEGRAPH_SECTION_END);
+    let action = shared::remove_marked_section(&file, SEMGRAPH_SECTION_START, SEMGRAPH_SECTION_END);
     FileWrite { path: file, action }
 }
 
@@ -312,8 +311,8 @@ mod tests {
 
         target.install(&fx.ctx, Location::Global, opts());
         let content = fs::read_to_string(&toml).unwrap();
-        assert!(content.contains("[mcp_servers.codegraph]"));
-        assert!(content.contains("command = \"codegraph\""));
+        assert!(content.contains("[mcp_servers.semgraph]"));
+        assert!(content.contains("command = \"semgraph\""));
         assert!(content.contains("args = [\"serve\", \"--mcp\"]"));
         assert!(instructions_path(&fx.ctx, Location::Global).exists());
 
@@ -348,7 +347,7 @@ mod tests {
             concat!(
                 "[settings]\n",
                 "instructions = \"\"\"\n",
-                "  [mcp_servers.codegraph]\n",
+                "  [mcp_servers.semgraph]\n",
                 "\"\"\"\n",
             ),
         )
@@ -358,7 +357,7 @@ mod tests {
 
         fs::write(
             &toml,
-            "[settings]\nenabled = true\n\n  [mcp_servers.codegraph]\n  command = \"old\"\n",
+            "[settings]\nenabled = true\n\n  [mcp_servers.semgraph]\n  command = \"old\"\n",
         )
         .unwrap();
         assert!(target.detect(&fx.ctx, Location::Global).already_configured);
@@ -376,7 +375,7 @@ mod tests {
         assert!(
             fs::read_to_string(&toml)
                 .unwrap()
-                .contains("[mcp_servers.codegraph]")
+                .contains("[mcp_servers.semgraph]")
         );
         assert_eq!(
             instructions_path(&fx.ctx, Location::Local),
@@ -414,7 +413,7 @@ mod tests {
         assert!(
             fs::read_to_string(toml_config_path(&fx.ctx, Location::Global))
                 .unwrap()
-                .contains("[mcp_servers.codegraph]")
+                .contains("[mcp_servers.semgraph]")
         );
     }
 
@@ -439,10 +438,10 @@ mod tests {
         assert!(installed_toml.contains("# user comment"));
         assert!(installed_toml.contains("[features]"));
         assert!(installed_toml.contains("[mcp_servers.other]"));
-        assert!(installed_toml.contains("[mcp_servers.codegraph]"));
+        assert!(installed_toml.contains("[mcp_servers.semgraph]"));
         assert!(installed_agents.contains("# User rules"));
         assert!(installed_agents.contains("Keep this text."));
-        assert!(installed_agents.contains(CODEGRAPH_SECTION_START));
+        assert!(installed_agents.contains(SEMGRAPH_SECTION_START));
 
         target.uninstall(&fx.ctx, Location::Local);
         let uninstalled_toml = fs::read_to_string(&toml).unwrap();
@@ -450,10 +449,10 @@ mod tests {
         assert!(uninstalled_toml.contains("# user comment"));
         assert!(uninstalled_toml.contains("[features]"));
         assert!(uninstalled_toml.contains("[mcp_servers.other]"));
-        assert!(!uninstalled_toml.contains("[mcp_servers.codegraph]"));
+        assert!(!uninstalled_toml.contains("[mcp_servers.semgraph]"));
         assert!(uninstalled_agents.contains("# User rules"));
         assert!(uninstalled_agents.contains("Keep this text."));
-        assert!(!uninstalled_agents.contains(CODEGRAPH_SECTION_START));
+        assert!(!uninstalled_agents.contains(SEMGRAPH_SECTION_START));
     }
 
     #[test]
@@ -479,7 +478,7 @@ mod tests {
 
         target.uninstall(&fx.ctx, Location::Global);
         let content = fs::read_to_string(&toml).unwrap();
-        assert!(!content.contains("[mcp_servers.codegraph]"));
+        assert!(!content.contains("[mcp_servers.semgraph]"));
         assert!(content.contains("[mcp_servers.other]"));
     }
 
@@ -492,8 +491,8 @@ mod tests {
         fs::write(
             &toml,
             concat!(
-                "[mcp_servers.codegraph]\r\n",
-                "command = \"codegraph\"\r\n",
+                "[mcp_servers.semgraph]\r\n",
+                "command = \"semgraph\"\r\n",
                 "args = [\"serve\", \"--mcp\"]\r\n",
                 "\r\n",
                 "[mcp_servers.other]\r\n",
@@ -519,7 +518,7 @@ mod tests {
         let fx = TempCodex::new("print");
         let target = CodexTarget;
         let out = target.print_config(&fx.ctx, Location::Global);
-        assert!(out.contains("[mcp_servers.codegraph]"));
+        assert!(out.contains("[mcp_servers.semgraph]"));
         assert!(out.contains("config.toml"));
     }
 

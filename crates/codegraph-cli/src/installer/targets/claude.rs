@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use serde_json::{Map, Value, json};
 
 use super::super::shared::{
-    self, CODEGRAPH_SECTION_END, CODEGRAPH_SECTION_START, ConfigRead, codegraph_permissions,
+    self, ConfigRead, SEMGRAPH_SECTION_END, SEMGRAPH_SECTION_START, codegraph_permissions,
     mcp_server_config, read_config_file, read_json_file, remove_codegraph_from_mcp_servers,
     to_upstream_json, upsert_instructions_entry, upsert_nested_key_jsonc, write_json_file,
 };
@@ -86,7 +86,7 @@ impl AgentTarget for ClaudeCodeTarget {
         let config = read_json_file(&mcp_path);
         let already_configured = config
             .get("mcpServers")
-            .and_then(|s| s.get("codegraph"))
+            .and_then(|s| s.get("semgraph"))
             .is_some();
         let installed = config_dir(ctx, loc).exists() || mcp_path.exists();
         DetectionResult {
@@ -155,7 +155,7 @@ impl AgentTarget for ClaudeCodeTarget {
     fn print_config(&self, ctx: &InstallContext, loc: Location) -> String {
         let target = mcp_json_path(ctx, loc);
         let snippet =
-            to_upstream_json(&json!({ "mcpServers": { "codegraph": claude_mcp_server_config() } }));
+            to_upstream_json(&json!({ "mcpServers": { "semgraph": claude_mcp_server_config() } }));
         format!("# Add to {}\n\n{snippet}\n", target.display())
     }
 
@@ -183,7 +183,7 @@ fn write_mcp_entry(ctx: &InstallContext, loc: Location) -> FileWrite {
         },
         ConfigRead::Missing => {
             let mut config = Map::new();
-            upsert_mcp_server(&mut config, "codegraph", after);
+            upsert_mcp_server(&mut config, "semgraph", after);
             let _ = write_json_file(&file, &config);
             FileWrite {
                 path: file,
@@ -191,7 +191,7 @@ fn write_mcp_entry(ctx: &InstallContext, loc: Location) -> FileWrite {
             }
         }
         ConfigRead::Parsed(_) => {
-            let action = upsert_nested_key_jsonc(&file, "mcpServers", "codegraph", &after, None)
+            let action = upsert_nested_key_jsonc(&file, "mcpServers", "semgraph", &after, None)
                 .unwrap_or(FileAction::Skipped);
             FileWrite { path: file, action }
         }
@@ -219,7 +219,7 @@ fn cleanup_legacy_local_mcp(ctx: &InstallContext) -> Option<FileWrite> {
         return None;
     }
     let mut config = read_json_file(&file);
-    config.get("mcpServers").and_then(|s| s.get("codegraph"))?;
+    config.get("mcpServers").and_then(|s| s.get("semgraph"))?;
     remove_codegraph_from_mcp_servers(&mut config);
     if config.is_empty() {
         let _ = fs::remove_file(&file);
@@ -284,10 +284,7 @@ fn remove_permissions_entry(ctx: &InstallContext, loc: Location) -> FileWrite {
         let permissions = settings.get_mut("permissions")?.as_object_mut()?;
         let allow = permissions.get_mut("allow")?.as_array_mut()?;
         let before = allow.len();
-        allow.retain(|p| {
-            p.as_str()
-                .is_none_or(|s| !s.starts_with("mcp__codegraph__"))
-        });
+        allow.retain(|p| p.as_str().is_none_or(|s| !s.starts_with("mcp__semgraph__")));
         if allow.len() == before {
             return Some(false);
         }
@@ -318,16 +315,15 @@ fn remove_permissions_entry(ctx: &InstallContext, loc: Location) -> FileWrite {
 // Ports removeInstructionsEntry (claude.ts:371).
 fn remove_instructions_entry(ctx: &InstallContext, loc: Location) -> FileWrite {
     let file = instructions_path(ctx, loc);
-    let action =
-        shared::remove_marked_section(&file, CODEGRAPH_SECTION_START, CODEGRAPH_SECTION_END);
+    let action = shared::remove_marked_section(&file, SEMGRAPH_SECTION_START, SEMGRAPH_SECTION_END);
     FileWrite { path: file, action }
 }
 
 fn prompt_hook_command() -> &'static str {
-    "codegraph prompt-hook"
+    "semgraph prompt-hook"
 }
 
-/// True if a `UserPromptSubmit` group already holds a codegraph `prompt-hook`
+/// True if a `UserPromptSubmit` group already holds a semgraph `prompt-hook`
 /// command — the idempotency guard that stops re-install duplicating the entry.
 fn group_has_codegraph_hook(group: &Value) -> bool {
     group
@@ -389,7 +385,7 @@ fn write_prompt_hook_entry(ctx: &InstallContext, loc: Location) -> FileWrite {
     }
 }
 
-/// Strip codegraph's `UserPromptSubmit` front-load hook on uninstall, dropping
+/// Strip semgraph's `UserPromptSubmit` front-load hook on uninstall, dropping
 /// empty `UserPromptSubmit`/`hooks` wrappers. A user's own hooks survive.
 fn remove_prompt_hook_entry(ctx: &InstallContext, loc: Location) -> FileWrite {
     let file = settings_json_path(ctx, loc);
@@ -473,7 +469,7 @@ mod tests {
         assert!(target.supports_skills(Location::Local));
 
         // And the parent skills dir is `.claude/skills` for each location
-        // (the engine appends `codegraph/SKILL.md` itself).
+        // (the engine appends `semgraph/SKILL.md` itself).
         let global = target.skill_dir(&ctx, Location::Global).unwrap();
         assert!(global.ends_with("skills"));
         assert!(global.parent().unwrap().ends_with(".claude"));
@@ -554,7 +550,7 @@ mod tests {
         let settings = settings_json_path(&fx.ctx, Location::Local);
         let allow = fx.read(&settings)["permissions"]["allow"].clone();
         let arr = allow.as_array().unwrap();
-        assert!(arr.contains(&Value::String("mcp__codegraph__semgraph_explore".into())));
+        assert!(arr.contains(&Value::String("mcp__semgraph__semgraph_explore".into())));
 
         let again = write_permissions_entry(&fx.ctx, Location::Local);
         assert_eq!(again.action, FileAction::Unchanged);
@@ -566,14 +562,14 @@ mod tests {
         let legacy = legacy_local_mcp_path(&fx.ctx);
         fs::write(
             &legacy,
-            "{\n  \"mcpServers\": { \"codegraph\": { \"command\": \"old\" }, \"other\": { \"command\": \"foo\" } }\n}\n",
+            "{\n  \"mcpServers\": { \"semgraph\": { \"command\": \"old\" }, \"other\": { \"command\": \"foo\" } }\n}\n",
         )
         .unwrap();
 
         let migrated = cleanup_legacy_local_mcp(&fx.ctx).expect("legacy entry migrated");
         assert_eq!(migrated.action, FileAction::Removed);
         let json = fx.read(&legacy);
-        assert!(json["mcpServers"].get("codegraph").is_none());
+        assert!(json["mcpServers"].get("semgraph").is_none());
         assert!(json["mcpServers"]["other"].is_object());
     }
 
@@ -583,7 +579,7 @@ mod tests {
         let legacy = legacy_local_mcp_path(&fx.ctx);
         fs::write(
             &legacy,
-            "{\n  \"mcpServers\": { \"codegraph\": { \"command\": \"old\" } }\n}\n",
+            "{\n  \"mcpServers\": { \"semgraph\": { \"command\": \"old\" } }\n}\n",
         )
         .unwrap();
         let migrated = cleanup_legacy_local_mcp(&fx.ctx).expect("migrated");
@@ -619,8 +615,8 @@ mod tests {
     fn upsert_mcp_server_resets_non_object_wrapper() {
         let mut config = Map::new();
         config.insert("mcpServers".to_string(), json!("not an object"));
-        upsert_mcp_server(&mut config, "codegraph", json!({ "command": "codegraph" }));
-        assert!(config["mcpServers"]["codegraph"].is_object());
+        upsert_mcp_server(&mut config, "semgraph", json!({ "command": "semgraph" }));
+        assert!(config["mcpServers"]["semgraph"].is_object());
     }
 
     #[test]
@@ -629,7 +625,7 @@ mod tests {
         let target = ClaudeCodeTarget;
         let out = target.print_config(&fx.ctx, Location::Global);
         assert!(out.contains("mcpServers"));
-        assert!(out.contains("codegraph"));
+        assert!(out.contains("semgraph"));
         assert!(out.contains(".claude.json"));
         assert!(out.contains("\"alwaysLoad\": true"));
     }
@@ -640,7 +636,7 @@ mod tests {
         let target = ClaudeCodeTarget;
         target.install(&fx.ctx, Location::Local, opts(true));
         let mcp = mcp_json_path(&fx.ctx, Location::Local);
-        assert!(fx.read(&mcp)["mcpServers"]["codegraph"].is_object());
+        assert!(fx.read(&mcp)["mcpServers"]["semgraph"].is_object());
 
         target.uninstall(&fx.ctx, Location::Local);
         let json = fx.read(&mcp);

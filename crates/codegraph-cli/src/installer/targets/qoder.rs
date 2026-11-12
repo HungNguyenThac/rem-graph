@@ -18,7 +18,7 @@
 //!      Qoder);
 //!   3. otherwise `None` — Qoder is not installed / never launched.
 //!
-//! The GLOBAL codegraph entry is a BARE `serve --mcp` (NO `--path`, NO
+//! The GLOBAL semgraph entry is a BARE `serve --mcp` (NO `--path`, NO
 //! `${workspaceFolder}` — substitution is unconfirmed in this layout; the entry
 //! is read-only-usable like the Kiro global entry). The LOCAL install writes
 //! `<project>/.qoder/mcp.json` with an absolute `--path = cwd` (Qoder
@@ -26,7 +26,7 @@
 //! `~/.agents/skills` dir (global) — the SAME dir codex.rs / antigravity.rs use
 //! — and `<project>/.qoder/skills` (local).
 //!
-//! The upsert touches ONLY the `codegraph` key, preserving any sibling servers
+//! The upsert touches ONLY the `semgraph` key, preserving any sibling servers
 //! byte-faithfully. The internal `SharedClientCache/extension/local/mcp.json`
 //! mirror is NEVER written.
 
@@ -130,7 +130,7 @@ fn qoder_local_mcp_json(ctx: &InstallContext) -> PathBuf {
     ctx.cwd.join(".qoder").join("mcp.json")
 }
 
-/// Build the codegraph MCP entry. GLOBAL is a BARE `serve --mcp` (read-only,
+/// Build the semgraph MCP entry. GLOBAL is a BARE `serve --mcp` (read-only,
 /// like Kiro global — `${workspaceFolder}` unconfirmed in this layout); LOCAL
 /// pins the absolute project path.
 fn build_qoder_mcp_config(ctx: &InstallContext, loc: Location) -> Value {
@@ -164,7 +164,7 @@ impl AgentTarget for QoderTarget {
                     .map(|file| {
                         read_json_file(file)
                             .get("mcpServers")
-                            .and_then(|s| s.get("codegraph"))
+                            .and_then(|s| s.get("semgraph"))
                             .is_some()
                     })
                     .unwrap_or(false);
@@ -177,7 +177,7 @@ impl AgentTarget for QoderTarget {
                 let file = qoder_local_mcp_json(ctx);
                 let already_configured = read_json_file(&file)
                     .get("mcpServers")
-                    .and_then(|s| s.get("codegraph"))
+                    .and_then(|s| s.get("semgraph"))
                     .is_some();
                 DetectionResult {
                     installed: ctx.cwd.join(".qoder").exists() || file.exists(),
@@ -194,7 +194,7 @@ impl AgentTarget for QoderTarget {
                     files: vec![write_mcp_entry(ctx, loc, &file)],
                     notes: vec![
                         "Qoder global entry is read-only off the existing index (no live watch); the agent passes the project path per call.".to_string(),
-                        "For live auto-update run `codegraph init --target=qoder` inside each project.".to_string(),
+                        "For live auto-update run `semgraph init --target=qoder` inside each project.".to_string(),
                         "Restart Qoder for MCP changes to take effect.".to_string(),
                     ],
                 },
@@ -214,7 +214,7 @@ impl AgentTarget for QoderTarget {
                     files: vec![write_mcp_entry(ctx, loc, &file)],
                     notes: vec![
                         format!(
-                            "CodeGraph MCP configured for project {}.",
+                            "Semgraph MCP configured for project {}.",
                             ctx.cwd.display()
                         ),
                         "Restart Qoder for MCP changes to take effect.".to_string(),
@@ -256,7 +256,7 @@ impl AgentTarget for QoderTarget {
 
     fn print_config(&self, ctx: &InstallContext, loc: Location) -> String {
         let snippet = to_upstream_json(
-            &json!({ "mcpServers": { "codegraph": build_qoder_mcp_config(ctx, loc) } }),
+            &json!({ "mcpServers": { "semgraph": build_qoder_mcp_config(ctx, loc) } }),
         );
         match loc {
             Location::Global => match qoder_global_mcp_json(ctx) {
@@ -289,7 +289,7 @@ impl AgentTarget for QoderTarget {
     }
 }
 
-// Upsert the codegraph entry into the resolved file. ALWAYS `create_dir_all`s the
+// Upsert the semgraph entry into the resolved file. ALWAYS `create_dir_all`s the
 // parent first (mirror kiro.rs / trae.rs) — the SharedClientCache / `.qoder` dir
 // is not guaranteed to pre-exist on the LOCAL path.
 fn write_mcp_entry(ctx: &InstallContext, loc: Location, file: &std::path::Path) -> FileWrite {
@@ -304,7 +304,7 @@ fn write_mcp_entry(ctx: &InstallContext, loc: Location, file: &std::path::Path) 
         },
         ConfigRead::Missing => {
             let mut config = Map::new();
-            upsert_mcp_server(&mut config, "codegraph", after);
+            upsert_mcp_server(&mut config, "semgraph", after);
             let _ = write_json_file(file, &config);
             FileWrite {
                 path: file.to_path_buf(),
@@ -312,7 +312,7 @@ fn write_mcp_entry(ctx: &InstallContext, loc: Location, file: &std::path::Path) 
             }
         }
         ConfigRead::Parsed(_) => {
-            let action = upsert_nested_key_jsonc(file, "mcpServers", "codegraph", &after, None)
+            let action = upsert_nested_key_jsonc(file, "mcpServers", "semgraph", &after, None)
                 .unwrap_or(FileAction::Skipped);
             FileWrite {
                 path: file.to_path_buf(),
@@ -545,7 +545,7 @@ mod tests {
         )
         .unwrap();
 
-        // When codegraph is upserted via a global install
+        // When semgraph is upserted via a global install
         let result = QoderTarget.install(
             &ctx,
             Location::Global,
@@ -556,20 +556,20 @@ mod tests {
         );
         assert_eq!(result.files[0].action, FileAction::Updated);
 
-        // Then the github sibling survives, and codegraph is BARE (no --path).
+        // Then the github sibling survives, and semgraph is BARE (no --path).
         let config = read_json_file(&mcp);
         assert_eq!(
             config["mcpServers"]["github"]["command"],
             json!("gh-mcp"),
             "sibling server must survive"
         );
-        let cg_args = config["mcpServers"]["codegraph"]["args"]
+        let cg_args = config["mcpServers"]["semgraph"]["args"]
             .as_array()
-            .expect("codegraph args");
+            .expect("semgraph args");
         assert_eq!(
             cg_args,
             &vec![json!("serve"), json!("--mcp")],
-            "global codegraph entry must be bare"
+            "global semgraph entry must be bare"
         );
 
         let _ = fs::remove_dir_all(base);
@@ -596,9 +596,9 @@ mod tests {
 
         // Then the entry has the absolute --path.
         let config = read_json_file(&file);
-        let cg_args = config["mcpServers"]["codegraph"]["args"]
+        let cg_args = config["mcpServers"]["semgraph"]["args"]
             .as_array()
-            .expect("codegraph args");
+            .expect("semgraph args");
         assert!(
             cg_args.iter().any(|a| a == &json!("--path")),
             "local entry must have --path"
@@ -653,7 +653,7 @@ mod tests {
 
     #[test]
     fn uninstall_removes_only_codegraph() {
-        // Given a discovered mcp.json with github + codegraph
+        // Given a discovered mcp.json with github + semgraph
         let (ctx, base) = temp_ctx("uninstall");
         let mcp = qoder_base(&ctx)
             .join("QoderCN")
@@ -663,7 +663,7 @@ mod tests {
         fs::create_dir_all(mcp.parent().unwrap()).unwrap();
         fs::write(
             &mcp,
-            "{\n  \"mcpServers\": {\n    \"github\": { \"command\": \"gh-mcp\" },\n    \"codegraph\": { \"command\": \"codegraph\" }\n  }\n}\n",
+            "{\n  \"mcpServers\": {\n    \"github\": { \"command\": \"gh-mcp\" },\n    \"semgraph\": { \"command\": \"semgraph\" }\n  }\n}\n",
         )
         .unwrap();
 
@@ -671,15 +671,15 @@ mod tests {
         let result = QoderTarget.uninstall(&ctx, Location::Global);
         assert_eq!(result.files[0].action, FileAction::Removed);
 
-        // Then github survives and codegraph is gone.
+        // Then github survives and semgraph is gone.
         let config = read_json_file(&mcp);
         assert!(
             config["mcpServers"].get("github").is_some(),
             "github survives"
         );
         assert!(
-            config["mcpServers"].get("codegraph").is_none(),
-            "codegraph removed"
+            config["mcpServers"].get("semgraph").is_none(),
+            "semgraph removed"
         );
 
         let _ = fs::remove_dir_all(base);

@@ -32,11 +32,11 @@ fn mcp_json_path(ctx: &InstallContext, loc: Location) -> PathBuf {
     config_dir(ctx, loc).join("settings").join("mcp.json")
 }
 fn steering_path(ctx: &InstallContext, loc: Location) -> PathBuf {
-    config_dir(ctx, loc).join("steering").join("codegraph.md")
+    config_dir(ctx, loc).join("steering").join("semgraph.md")
 }
 
 const KIRO_GLOBAL_WHY: &str = "The global Kiro entry is read-only off any existing index — tools list and the agent passes projectPath per call (since v0.21.0).";
-const KIRO_GLOBAL_HOWTO: &str = "For LIVE auto-update (watcher) run `codegraph init --target=kiro` in each project (writes the project's absolute --path).";
+const KIRO_GLOBAL_HOWTO: &str = "For LIVE auto-update (watcher) run `semgraph init --target=kiro` in each project (writes the project's absolute --path).";
 
 /// Build the project-local Kiro MCP entry with an explicit `--path = ctx.cwd`.
 ///
@@ -45,7 +45,7 @@ const KIRO_GLOBAL_HOWTO: &str = "For LIVE auto-update (watcher) run `codegraph i
 /// project and degrades to home safe mode. Pinning the concrete project root
 /// fixes that. The global install instead writes a bare `serve --mcp` entry that
 /// is read-only off any existing index (the agent passes projectPath per call);
-/// for live auto-update run `codegraph init --target=kiro` per project.
+/// for live auto-update run `semgraph init --target=kiro` per project.
 fn build_kiro_local_mcp_config(ctx: &InstallContext) -> Value {
     let mut base = mcp_server_config();
     if let Some(args) = base.get_mut("args").and_then(|a| a.as_array_mut()) {
@@ -71,7 +71,7 @@ impl AgentTarget for KiroTarget {
         let config = read_json_file(&file);
         let already_configured = config
             .get("mcpServers")
-            .and_then(|s| s.get("codegraph"))
+            .and_then(|s| s.get("semgraph"))
             .is_some();
         let installed = config_dir(ctx, loc).exists() || file.exists();
         DetectionResult {
@@ -90,13 +90,13 @@ impl AgentTarget for KiroTarget {
         let notes = match loc {
             Location::Local => vec![
                 format!(
-                    "CodeGraph MCP configured for project {}.",
+                    "Semgraph MCP configured for project {}.",
                     ctx.cwd.display()
                 ),
                 "Restart Kiro for MCP changes to take effect.".to_string(),
                 "Kiro IDE: also enable MCP in Settings (search \"MCP\" → \"Enabled\"). Kiro CLI users can skip this step."
                     .to_string(),
-                "Each project you open in Kiro needs its own install: cd into it and re-run `codegraph install --target=kiro --local`."
+                "Each project you open in Kiro needs its own install: cd into it and re-run `semgraph install --target=kiro --local`."
                     .to_string(),
             ],
             Location::Global => vec![KIRO_GLOBAL_WHY.to_string(), KIRO_GLOBAL_HOWTO.to_string()],
@@ -134,15 +134,14 @@ impl AgentTarget for KiroTarget {
             Location::Local => {
                 let target = mcp_json_path(ctx, loc);
                 let snippet = to_upstream_json(
-                    &json!({ "mcpServers": { "codegraph": build_kiro_local_mcp_config(ctx) } }),
+                    &json!({ "mcpServers": { "semgraph": build_kiro_local_mcp_config(ctx) } }),
                 );
                 format!("# Add to {}\n\n{snippet}\n", target.display())
             }
             Location::Global => {
                 let target = mcp_json_path(ctx, loc);
-                let snippet = to_upstream_json(
-                    &json!({ "mcpServers": { "codegraph": mcp_server_config() } }),
-                );
+                let snippet =
+                    to_upstream_json(&json!({ "mcpServers": { "semgraph": mcp_server_config() } }));
                 format!(
                     "# Add to {}\n# {KIRO_GLOBAL_WHY}\n# {KIRO_GLOBAL_HOWTO}\n\n{snippet}\n",
                     target.display()
@@ -166,7 +165,7 @@ impl AgentTarget for KiroTarget {
 // so the watcher resolves the project; Global writes a bare `serve --mcp` entry
 // (no `--path`) — it serves tools read-only off any existing index and the agent
 // passes projectPath per call (v0.21.0). For live auto-update run
-// `codegraph init --target=kiro` per project.
+// `semgraph init --target=kiro` per project.
 fn write_mcp_entry(ctx: &InstallContext, loc: Location) -> FileWrite {
     let file = mcp_json_path(ctx, loc);
     if let Some(dir) = file.parent() {
@@ -183,7 +182,7 @@ fn write_mcp_entry(ctx: &InstallContext, loc: Location) -> FileWrite {
         },
         ConfigRead::Missing => {
             let mut config = Map::new();
-            upsert_mcp_server(&mut config, "codegraph", after);
+            upsert_mcp_server(&mut config, "semgraph", after);
             let _ = write_json_file(&file, &config);
             inject_kiro_http_comment(&file);
             FileWrite {
@@ -192,7 +191,7 @@ fn write_mcp_entry(ctx: &InstallContext, loc: Location) -> FileWrite {
             }
         }
         ConfigRead::Parsed(_) => {
-            let action = upsert_nested_key_jsonc(&file, "mcpServers", "codegraph", &after, None)
+            let action = upsert_nested_key_jsonc(&file, "mcpServers", "semgraph", &after, None)
                 .unwrap_or(FileAction::Skipped);
             if action != FileAction::Skipped {
                 inject_kiro_http_comment(&file);
@@ -247,7 +246,7 @@ mod tests {
         assert!(target.supports_skills(Location::Global));
         assert!(target.supports_skills(Location::Local));
 
-        // And the PARENT skill dir is `<root>/.kiro/skills` (engine appends codegraph/SKILL.md)
+        // And the PARENT skill dir is `<root>/.kiro/skills` (engine appends semgraph/SKILL.md)
         let global = target.skill_dir(&ctx, Location::Global).unwrap();
         assert!(global.ends_with(".kiro/skills"));
         assert_eq!(global, PathBuf::from("/home/user/.kiro/skills"));
@@ -303,12 +302,12 @@ mod tests {
             },
         );
 
-        // Then the global mcp.json now carries a BARE codegraph entry (no --path)
+        // Then the global mcp.json now carries a BARE semgraph entry (no --path)
         let mcp = home.join(".kiro").join("settings").join("mcp.json");
         let config = read_json_file(&mcp);
-        let args = config["mcpServers"]["codegraph"]["args"]
+        let args = config["mcpServers"]["semgraph"]["args"]
             .as_array()
-            .expect("global codegraph args array");
+            .expect("global semgraph args array");
         assert_eq!(
             args,
             &vec![json!("serve"), json!("--mcp")],
@@ -327,8 +326,8 @@ mod tests {
             result
                 .notes
                 .iter()
-                .any(|n| n.contains("codegraph init --target=kiro")),
-            "global install must point at `codegraph init --target=kiro` for live auto-update"
+                .any(|n| n.contains("semgraph init --target=kiro")),
+            "global install must point at `semgraph init --target=kiro` for live auto-update"
         );
 
         let _ = std::fs::remove_dir_all(&home);
@@ -398,9 +397,9 @@ mod tests {
             result
                 .notes
                 .iter()
-                .any(|n| n.contains("CodeGraph MCP configured"))
+                .any(|n| n.contains("Semgraph MCP configured"))
         );
-        let args = fx.read(&mcp)["mcpServers"]["codegraph"]["args"]
+        let args = fx.read(&mcp)["mcpServers"]["semgraph"]["args"]
             .as_array()
             .unwrap()
             .clone();
@@ -471,7 +470,7 @@ mod tests {
         target.install(&fx.ctx, Location::Local, opts());
         let json = fx.read(&mcp);
         assert!(json["mcpServers"]["other"].is_object());
-        assert!(json["mcpServers"]["codegraph"].is_object());
+        assert!(json["mcpServers"]["semgraph"].is_object());
     }
 
     fn read_text(fx: &TempKiro, loc: Location) -> String {
@@ -490,10 +489,10 @@ mod tests {
         // Then the file still parses as JSONC with the ACTIVE stdio entry
         let mcp = mcp_json_path(&fx.ctx, Location::Local);
         let parsed = read_json_file(&mcp);
-        assert_eq!(parsed["mcpServers"]["codegraph"]["type"], json!("stdio"));
+        assert_eq!(parsed["mcpServers"]["semgraph"]["type"], json!("stdio"));
         assert_eq!(
-            parsed["mcpServers"]["codegraph"]["command"],
-            json!("codegraph")
+            parsed["mcpServers"]["semgraph"]["command"],
+            json!("semgraph")
         );
 
         // And it contains the commented-out HTTP localhost alternative + WHY note
@@ -503,11 +502,11 @@ mod tests {
             "HTTP alternative sentinel missing:\n{text}"
         );
         assert!(
-            text.contains("// \"codegraph\": { \"url\": \"http://localhost:8111/mcp\" }"),
+            text.contains("// \"semgraph\": { \"url\": \"http://localhost:8111/mcp\" }"),
             "commented localhost HTTP url missing:\n{text}"
         );
         assert!(
-            text.contains("codegraph serve --http"),
+            text.contains("semgraph serve --http"),
             "one-command HTTP start WHY note missing:\n{text}"
         );
         assert!(
@@ -536,7 +535,7 @@ mod tests {
             "HTTP comment duplicated on re-run"
         );
         let parsed = read_json_file(&mcp_json_path(&fx.ctx, Location::Local));
-        assert_eq!(parsed["mcpServers"]["codegraph"]["type"], json!("stdio"));
+        assert_eq!(parsed["mcpServers"]["semgraph"]["type"], json!("stdio"));
     }
 
     #[test]
@@ -555,14 +554,14 @@ mod tests {
         // When install runs
         target.install(&fx.ctx, Location::Local, opts());
 
-        // Then user content survives, stdio codegraph is active, HTTP comment added
+        // Then user content survives, stdio semgraph is active, HTTP comment added
         let text = read_text(&fx, Location::Local);
         assert!(text.contains("// user comment — must survive"), "{text}");
         assert!(text.contains("\"other\""), "sibling server lost:\n{text}");
         assert!(text.contains(KIRO_HTTP_COMMENT_SENTINEL), "{text}");
         let parsed = read_json_file(&mcp);
         assert!(parsed["mcpServers"]["other"].is_object());
-        assert_eq!(parsed["mcpServers"]["codegraph"]["type"], json!("stdio"));
+        assert_eq!(parsed["mcpServers"]["semgraph"]["type"], json!("stdio"));
 
         // And re-install stays idempotent on the pre-existing file
         target.install(&fx.ctx, Location::Local, opts());
@@ -579,7 +578,7 @@ mod tests {
         // When uninstall runs
         let removed = target.uninstall(&fx.ctx, Location::Local);
 
-        // Then the codegraph entry is gone (wrapper pruned)
+        // Then the semgraph entry is gone (wrapper pruned)
         assert_eq!(removed.files[0].action, FileAction::Removed);
         let parsed = read_json_file(&mcp_json_path(&fx.ctx, Location::Local));
         assert!(parsed.get("mcpServers").is_none());

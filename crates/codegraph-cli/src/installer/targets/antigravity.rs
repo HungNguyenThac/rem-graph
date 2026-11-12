@@ -5,7 +5,7 @@
 //! the `.migrated` marker or unified file exists) or the legacy
 //! `~/.gemini/antigravity/mcp_config.json`, under `mcpServers.codegraph`.
 //! The entry OMITS the `type` field (Antigravity rejects it) and on macOS
-//! resolves `codegraph` to an absolute path; elsewhere it uses the bare command.
+//! resolves `semgraph` to an absolute path; elsewhere it uses the bare command.
 //! Global-only; shares GEMINI.md with the gemini target (not touched here).
 
 use std::fs;
@@ -56,10 +56,10 @@ fn preferred_mcp_config_path(ctx: &InstallContext) -> PathBuf {
 // resolution. On Linux/Windows GUI apps inherit PATH, so the bare name is used.
 fn resolve_codegraph_command() -> String {
     if !cfg!(target_os = "macos") {
-        return "codegraph".to_string();
+        return "semgraph".to_string();
     }
     let output = std::process::Command::new("/bin/bash")
-        .args(["-c", "command -v codegraph || which codegraph"])
+        .args(["-c", "command -v semgraph || which semgraph"])
         .output();
     if let Ok(out) = output {
         let resolved = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -67,7 +67,7 @@ fn resolve_codegraph_command() -> String {
             return resolved;
         }
     }
-    "codegraph".to_string()
+    "semgraph".to_string()
 }
 
 // Ports buildAntigravityEntry (antigravity.ts:142): no `type` field.
@@ -97,7 +97,7 @@ impl AgentTarget for AntigravityTarget {
         let config = read_json_file(&file);
         let already_configured = config
             .get("mcpServers")
-            .and_then(|s| s.get("codegraph"))
+            .and_then(|s| s.get("semgraph"))
             .is_some();
         let installed =
             unified_config_dir(ctx).exists() || legacy_config_dir(ctx).exists() || file.exists();
@@ -162,7 +162,7 @@ impl AgentTarget for AntigravityTarget {
         }
         let file = preferred_mcp_config_path(ctx);
         let snippet =
-            to_upstream_json(&json!({ "mcpServers": { "codegraph": build_antigravity_entry() } }));
+            to_upstream_json(&json!({ "mcpServers": { "semgraph": build_antigravity_entry() } }));
         format!("# Add to {}\n\n{snippet}\n", file.display())
     }
 
@@ -197,7 +197,7 @@ fn write_mcp_entry(ctx: &InstallContext) -> FileWrite {
         },
         ConfigRead::Missing => {
             let mut config = Map::new();
-            upsert_mcp_server(&mut config, "codegraph", after);
+            upsert_mcp_server(&mut config, "semgraph", after);
             let _ = write_json_file(&file, &config);
             FileWrite {
                 path: file,
@@ -205,7 +205,7 @@ fn write_mcp_entry(ctx: &InstallContext) -> FileWrite {
             }
         }
         ConfigRead::Parsed(_) => {
-            let action = upsert_nested_key_jsonc(&file, "mcpServers", "codegraph", &after, None)
+            let action = upsert_nested_key_jsonc(&file, "mcpServers", "semgraph", &after, None)
                 .unwrap_or(FileAction::Skipped);
             FileWrite { path: file, action }
         }
@@ -222,7 +222,7 @@ fn cleanup_legacy_entry(ctx: &InstallContext) -> Option<FileWrite> {
         return None;
     }
     let mut config = read_json_file(&legacy);
-    config.get("mcpServers").and_then(|s| s.get("codegraph"))?;
+    config.get("mcpServers").and_then(|s| s.get("semgraph"))?;
     remove_codegraph_from_mcp_servers(&mut config);
     let _ = write_json_file(&legacy, &config);
     Some(FileWrite {
@@ -243,7 +243,7 @@ fn remove_codegraph_from_file(file: &Path) -> FileWrite {
     let mut config = read_json_file(file);
     if config
         .get("mcpServers")
-        .and_then(|s| s.get("codegraph"))
+        .and_then(|s| s.get("semgraph"))
         .is_none()
     {
         return FileWrite {
@@ -336,8 +336,8 @@ mod tests {
         assert!(!result.notes.is_empty());
         let legacy = legacy_mcp_config_path(&fx.ctx);
         assert!(legacy.exists(), "fresh install writes to legacy path");
-        let entry = &fx.read(&legacy)["mcpServers"]["codegraph"];
-        assert_eq!(entry["command"], "codegraph");
+        let entry = &fx.read(&legacy)["mcpServers"]["semgraph"];
+        assert_eq!(entry["command"], "semgraph");
         assert_eq!(entry["args"], serde_json::json!(["serve", "--mcp"]));
         assert!(
             entry.get("type").is_none(),
@@ -360,7 +360,7 @@ mod tests {
         target.install(&fx.ctx, Location::Global, opts());
         let unified = unified_mcp_config_path(&fx.ctx);
         assert!(unified.exists(), "migrated marker routes to unified path");
-        assert!(fx.read(&unified)["mcpServers"]["codegraph"].is_object());
+        assert!(fx.read(&unified)["mcpServers"]["semgraph"].is_object());
     }
 
     #[test]
@@ -373,7 +373,7 @@ mod tests {
         assert_eq!(preferred_mcp_config_path(&fx.ctx), unified);
 
         target.install(&fx.ctx, Location::Global, opts());
-        assert!(fx.read(&unified)["mcpServers"]["codegraph"].is_object());
+        assert!(fx.read(&unified)["mcpServers"]["semgraph"].is_object());
     }
 
     #[test]
@@ -395,7 +395,7 @@ mod tests {
         fs::create_dir_all(legacy.parent().unwrap()).unwrap();
         fs::write(
             &legacy,
-            "{\n  \"mcpServers\": { \"codegraph\": { \"command\": \"old\" } }\n}\n",
+            "{\n  \"mcpServers\": { \"semgraph\": { \"command\": \"old\" } }\n}\n",
         )
         .unwrap();
         let marker = migrated_marker_path(&fx.ctx);
@@ -404,10 +404,10 @@ mod tests {
 
         let result = target.install(&fx.ctx, Location::Global, opts());
         let unified = unified_mcp_config_path(&fx.ctx);
-        assert!(fx.read(&unified)["mcpServers"]["codegraph"].is_object());
+        assert!(fx.read(&unified)["mcpServers"]["semgraph"].is_object());
         assert!(
-            fx.read(&legacy)["mcpServers"].get("codegraph").is_none(),
-            "legacy codegraph entry removed"
+            fx.read(&legacy)["mcpServers"].get("semgraph").is_none(),
+            "legacy semgraph entry removed"
         );
         assert!(
             result.files.iter().any(|f| f.action == FileAction::Removed),
@@ -444,7 +444,7 @@ mod tests {
         let result = target.uninstall(&fx.ctx, Location::Global);
         assert!(result.files.iter().any(|f| f.action == FileAction::Removed));
         let json = fx.read(&legacy);
-        assert!(json["mcpServers"].get("codegraph").is_none());
+        assert!(json["mcpServers"].get("semgraph").is_none());
         assert!(json["mcpServers"]["other"].is_object());
     }
 
@@ -496,7 +496,7 @@ mod tests {
         let target = AntigravityTarget;
         let out = target.print_config(&fx.ctx, Location::Global);
         assert!(out.contains("mcpServers"));
-        assert!(out.contains("codegraph"));
+        assert!(out.contains("semgraph"));
         assert!(out.contains("serve"));
         assert!(!out.contains("\"type\""));
     }
@@ -513,7 +513,7 @@ mod tests {
     #[test]
     fn resolve_command_is_bare_on_non_macos() {
         if !cfg!(target_os = "macos") {
-            assert_eq!(resolve_codegraph_command(), "codegraph");
+            assert_eq!(resolve_codegraph_command(), "semgraph");
         }
     }
 

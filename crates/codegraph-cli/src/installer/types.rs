@@ -113,7 +113,7 @@ pub struct WriteResult {
 pub struct InstallOptions {
     pub auto_allow: bool,
     /// Opt-in: write the Claude `UserPromptSubmit` front-load hook that invokes
-    /// `codegraph prompt-hook`. Off by default; never implied by `--yes`.
+    /// `semgraph prompt-hook`. Off by default; never implied by `--yes`.
     pub front_load_hook: bool,
 }
 
@@ -165,7 +165,7 @@ pub trait AgentTarget {
     }
 
     /// Preview the marker-block refresh without writing. Used by
-    /// `codegraph skill update --dry-run`.
+    /// `semgraph skill update --dry-run`.
     fn preview_managed_instructions(
         &self,
         ctx: &InstallContext,
@@ -178,8 +178,8 @@ pub trait AgentTarget {
             })
     }
 
-    /// Refresh only CodeGraph's marker-fenced block, preserving all user-owned
-    /// text outside it. Used by `codegraph skill update`.
+    /// Refresh only Semgraph's marker-fenced block, preserving all user-owned
+    /// text outside it. Used by `semgraph skill update`.
     fn refresh_managed_instructions(
         &self,
         ctx: &InstallContext,
@@ -205,7 +205,7 @@ pub trait AgentTarget {
     }
 
     /// The PARENT skills directory for `loc` (e.g. `~/.claude/skills`); the
-    /// engine appends `codegraph/SKILL.md` itself. Default: `None`.
+    /// engine appends `semgraph/SKILL.md` itself. Default: `None`.
     fn skill_dir(&self, _ctx: &InstallContext, _loc: Location) -> Option<PathBuf> {
         None
     }

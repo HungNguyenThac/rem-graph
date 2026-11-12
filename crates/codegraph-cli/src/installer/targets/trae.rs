@@ -8,7 +8,7 @@
 //!      [`vscode_user_mcp_json`] (mac `~/Library/Application Support/Trae/User`,
 //!      win `%APPDATA%\Trae\User`, linux `~/.config/Trae/User`).
 //!
-//! Both layouts key the codegraph entry under `mcpServers`. The GLOBAL entry
+//! Both layouts key the semgraph entry under `mcpServers`. The GLOBAL entry
 //! uses `--path ${workspaceFolder}` — Trae officially expands the substitution
 //! (docs.trae.cn), so one global config auto-follows each project window; in
 //! server mode the server runs inside the workspace, so it resolves there too.
@@ -16,7 +16,7 @@
 //! `--path = cwd` (project-level MCP requires enabling "Enable project-level
 //! MCP / 启用项目级 MCP" in Trae settings).
 //!
-//! The upsert touches ONLY the `codegraph` key, preserving any sibling servers
+//! The upsert touches ONLY the `semgraph` key, preserving any sibling servers
 //! byte-faithfully — a real Trae `Machine/mcp.json` may already hold others.
 
 use std::fs;
@@ -63,7 +63,7 @@ fn mcp_json_path(ctx: &InstallContext, loc: Location) -> PathBuf {
     }
 }
 
-/// Build the codegraph MCP entry: global uses `${workspaceFolder}`, local pins
+/// Build the semgraph MCP entry: global uses `${workspaceFolder}`, local pins
 /// the absolute project path. Mirrors `build_cursor_mcp_config`.
 fn build_trae_mcp_config(ctx: &InstallContext, loc: Location) -> Value {
     let path_arg = match loc {
@@ -100,7 +100,7 @@ impl AgentTarget for TraeTarget {
         let config = read_json_file(&file);
         let already_configured = config
             .get("mcpServers")
-            .and_then(|s| s.get("codegraph"))
+            .and_then(|s| s.get("semgraph"))
             .is_some();
         let installed = match loc {
             Location::Global => {
@@ -125,7 +125,7 @@ impl AgentTarget for TraeTarget {
             ],
             Location::Local => vec![
                 format!(
-                    "CodeGraph MCP configured for project {}.",
+                    "Semgraph MCP configured for project {}.",
                     ctx.cwd.display()
                 ),
                 "Trae: enable \"Enable project-level MCP / 启用项目级 MCP\" in settings to use the project-level .trae/mcp.json."
@@ -157,7 +157,7 @@ impl AgentTarget for TraeTarget {
     fn print_config(&self, ctx: &InstallContext, loc: Location) -> String {
         let target = mcp_json_path(ctx, loc);
         let snippet = to_upstream_json(
-            &json!({ "mcpServers": { "codegraph": build_trae_mcp_config(ctx, loc) } }),
+            &json!({ "mcpServers": { "semgraph": build_trae_mcp_config(ctx, loc) } }),
         );
         format!("# Add to {}\n\n{snippet}\n", target.display())
     }
@@ -202,7 +202,7 @@ fn write_mcp_entry(ctx: &InstallContext, loc: Location) -> FileWrite {
         },
         ConfigRead::Missing => {
             let mut config = Map::new();
-            upsert_mcp_server(&mut config, "codegraph", after);
+            upsert_mcp_server(&mut config, "semgraph", after);
             let _ = write_json_file(&file, &config);
             FileWrite {
                 path: file,
@@ -210,7 +210,7 @@ fn write_mcp_entry(ctx: &InstallContext, loc: Location) -> FileWrite {
             }
         }
         ConfigRead::Parsed(_) => {
-            let action = upsert_nested_key_jsonc(&file, "mcpServers", "codegraph", &after, None)
+            let action = upsert_nested_key_jsonc(&file, "mcpServers", "semgraph", &after, None)
                 .unwrap_or(FileAction::Skipped);
             FileWrite { path: file, action }
         }
@@ -341,7 +341,7 @@ mod tests {
         // When building the global entry
         let global = build_trae_mcp_config(&ctx, Location::Global);
         // Then it has command + args (ending in ${workspaceFolder}) and NO type
-        assert_eq!(global["command"], json!("codegraph"));
+        assert_eq!(global["command"], json!("semgraph"));
         assert!(global.get("type").is_none(), "global must omit `type`");
         assert_eq!(
             global["args"].as_array().expect("global args").last(),
@@ -351,7 +351,7 @@ mod tests {
         // When building the local entry
         let local = build_trae_mcp_config(&ctx, Location::Local);
         // Then it has command + args (ending in the abs cwd) and NO type
-        assert_eq!(local["command"], json!("codegraph"));
+        assert_eq!(local["command"], json!("semgraph"));
         assert!(local.get("type").is_none(), "local must omit `type`");
         assert_eq!(
             local["args"].as_array().expect("local args").last(),
@@ -375,7 +375,7 @@ mod tests {
         )
         .unwrap();
 
-        // When codegraph is upserted via a global install
+        // When semgraph is upserted via a global install
         let result = TraeTarget.install(
             &ctx,
             Location::Global,
@@ -386,7 +386,7 @@ mod tests {
         );
         assert_eq!(result.files[0].action, FileAction::Updated);
 
-        // Then the github server SURVIVES and codegraph is present
+        // Then the github server SURVIVES and semgraph is present
         let config = read_json_file(&file);
         assert!(
             config["mcpServers"].get("github").is_some(),
@@ -398,15 +398,15 @@ mod tests {
             "sibling server contents must be untouched"
         );
         assert!(
-            config["mcpServers"].get("codegraph").is_some(),
-            "codegraph entry must be added"
+            config["mcpServers"].get("semgraph").is_some(),
+            "semgraph entry must be added"
         );
-        let cg_args = config["mcpServers"]["codegraph"]["args"]
+        let cg_args = config["mcpServers"]["semgraph"]["args"]
             .as_array()
-            .expect("codegraph args");
+            .expect("semgraph args");
         assert!(
             cg_args.iter().any(|a| a == &json!("${workspaceFolder}")),
-            "global codegraph entry uses ${{workspaceFolder}}"
+            "global semgraph entry uses ${{workspaceFolder}}"
         );
 
         let _ = fs::remove_dir_all(base);
@@ -443,7 +443,7 @@ mod tests {
 
     #[test]
     fn uninstall_removes_only_codegraph() {
-        // Given a server-mode mcp.json with github + codegraph
+        // Given a server-mode mcp.json with github + semgraph
         let (ctx, base) = temp_ctx("uninstall");
         let server = ctx.home.join(".trae-server");
         fs::create_dir_all(&server).unwrap();
@@ -451,7 +451,7 @@ mod tests {
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(
             &file,
-            "{\n  \"mcpServers\": {\n    \"github\": { \"command\": \"gh-mcp\" },\n    \"codegraph\": { \"command\": \"codegraph\" }\n  }\n}\n",
+            "{\n  \"mcpServers\": {\n    \"github\": { \"command\": \"gh-mcp\" },\n    \"semgraph\": { \"command\": \"semgraph\" }\n  }\n}\n",
         )
         .unwrap();
 
@@ -459,15 +459,15 @@ mod tests {
         let result = TraeTarget.uninstall(&ctx, Location::Global);
         assert_eq!(result.files[0].action, FileAction::Removed);
 
-        // Then github survives and codegraph is gone
+        // Then github survives and semgraph is gone
         let config = read_json_file(&file);
         assert!(
             config["mcpServers"].get("github").is_some(),
             "github survives"
         );
         assert!(
-            config["mcpServers"].get("codegraph").is_none(),
-            "codegraph removed"
+            config["mcpServers"].get("semgraph").is_none(),
+            "semgraph removed"
         );
 
         let _ = fs::remove_dir_all(base);
@@ -544,7 +544,7 @@ mod tests {
         let file = mcp_json_path(&ctx, Location::Local);
         assert!(file.exists());
         let config = read_json_file(&file);
-        assert!(config["mcpServers"]["codegraph"].is_object());
+        assert!(config["mcpServers"]["semgraph"].is_object());
         let _ = fs::remove_dir_all(base);
     }
 

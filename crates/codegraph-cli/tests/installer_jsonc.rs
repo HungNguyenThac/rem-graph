@@ -1,4 +1,4 @@
-//! Parameterized regression tests for `codegraph install` config-file safety,
+//! Parameterized regression tests for `semgraph install` config-file safety,
 //! using `rstest` (cases), `assert_fs` (temp HOME/project), and `assert_cmd`
 //! (the built binary). These lock the two bugs that shipped before:
 //! 1. JSONC configs (with `//` comments) were clobbered into an empty stub.
@@ -54,8 +54,8 @@ fn install_preserves_jsonc_comments_and_user_keys(
         "[{target}] sibling server lost:\n{after}"
     );
     assert!(
-        after.contains("\"codegraph\""),
-        "[{target}] codegraph not added:\n{after}"
+        after.contains("\"semgraph\""),
+        "[{target}] semgraph not added:\n{after}"
     );
     assert!(
         after.contains("zzz_last"),
@@ -109,15 +109,15 @@ fn install_is_idempotent(#[case] target: &str, #[case] rel_path: &str, #[case] p
         first, second,
         "[{target}] re-install must not churn the file"
     );
-    // exactly one codegraph entry under the parent
-    let count = second.matches("\"codegraph\"").count();
+    // exactly one semgraph entry under the parent
+    let count = second.matches("\"semgraph\"").count();
     assert!(
         count >= 1 && second.contains(parent_key),
-        "[{target}] expected a single codegraph entry under {parent_key}"
+        "[{target}] expected a single semgraph entry under {parent_key}"
     );
 }
 
-/// Kiro's `mcp.json` must keep the ACTIVE stdio codegraph entry AND carry a
+/// Kiro's `mcp.json` must keep the ACTIVE stdio semgraph entry AND carry a
 /// `//`-commented HTTP localhost alternative — parseable as JSONC, idempotent,
 /// and non-corrupting of a user's pre-existing config.
 #[test]
@@ -135,18 +135,18 @@ fn kiro_install_writes_stdio_plus_commented_http_localhost_alternative() {
 
     let after = std::fs::read_to_string(cfg.path()).unwrap();
     assert!(
-        after.contains("\"codegraph\""),
-        "no codegraph entry:\n{after}"
+        after.contains("\"semgraph\""),
+        "no semgraph entry:\n{after}"
     );
     assert!(after.contains("\"stdio\""), "stdio type missing:\n{after}");
     assert!(after.contains("// user comment — must survive"), "{after}");
     assert!(after.contains("\"other\""), "sibling lost:\n{after}");
     assert!(
-        after.contains("// \"codegraph\": { \"url\": \"http://localhost:8111/mcp\" }"),
+        after.contains("// \"semgraph\": { \"url\": \"http://localhost:8111/mcp\" }"),
         "commented localhost HTTP url missing:\n{after}"
     );
     assert!(
-        after.contains("codegraph serve --http"),
+        after.contains("semgraph serve --http"),
         "WHY note missing:\n{after}"
     );
     assert!(
@@ -164,7 +164,7 @@ fn kiro_install_writes_stdio_plus_commented_http_localhost_alternative() {
     );
 }
 
-/// Zed's `settings.json` must keep the ACTIVE stdio `context_servers.codegraph`
+/// Zed's `settings.json` must keep the ACTIVE stdio `context_servers.semgraph`
 /// entry AND carry `//`-commented ssh-remote + HTTP(recommended-for-remote)
 /// alternatives — parseable as JSONC, idempotent, and non-corrupting of a user's
 /// pre-existing settings.
@@ -189,8 +189,8 @@ fn zed_install_writes_stdio_plus_commented_ssh_and_http_alternatives() {
     assert!(after.contains("\"theme\""), "user setting lost:\n{after}");
     assert!(after.contains("\"other\""), "sibling lost:\n{after}");
     assert!(
-        after.contains("\"codegraph\""),
-        "codegraph entry missing:\n{after}"
+        after.contains("\"semgraph\""),
+        "semgraph entry missing:\n{after}"
     );
     assert!(
         after.contains("// Remote development alternatives"),
@@ -209,7 +209,7 @@ fn zed_install_writes_stdio_plus_commented_ssh_and_http_alternatives() {
         "http must be marked recommended for remote:\n{after}"
     );
     assert!(
-        after.contains("codegraph serve --http"),
+        after.contains("semgraph serve --http"),
         "one-command HTTP start WHY note missing:\n{after}"
     );
 
@@ -223,7 +223,7 @@ fn zed_install_writes_stdio_plus_commented_ssh_and_http_alternatives() {
         "remote comment duplicated:\n{second}"
     );
 
-    // uninstall removes the active codegraph entry, leaving the sibling.
+    // uninstall removes the active semgraph entry, leaving the sibling.
     Command::cargo_bin("codegraph")
         .unwrap()
         .args(["uninstall", "--target=zed", "--local"])
@@ -244,8 +244,8 @@ fn zed_install_writes_stdio_plus_commented_ssh_and_http_alternatives() {
         serde_json::from_str(&stripped).expect("post-uninstall settings still parse")
     };
     assert!(
-        parsed["context_servers"].get("codegraph").is_none(),
-        "active codegraph entry not removed:\n{removed}"
+        parsed["context_servers"].get("semgraph").is_none(),
+        "active semgraph entry not removed:\n{removed}"
     );
     assert!(
         parsed["context_servers"].get("other").is_some(),
@@ -253,7 +253,7 @@ fn zed_install_writes_stdio_plus_commented_ssh_and_http_alternatives() {
     );
 }
 
-/// `codegraph init --target=zed` (project-local) also injects the commented
+/// `semgraph init --target=zed` (project-local) also injects the commented
 /// ssh + http alternatives alongside the active `--path`-pinned stdio entry.
 #[test]
 fn zed_init_injects_commented_alternatives() {

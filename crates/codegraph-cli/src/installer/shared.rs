@@ -16,49 +16,49 @@ use super::types::{FileAction, FileWrite};
 
 /// Markers for the marker-based section write/removal.
 /// Ports `instructions-template.ts:29-30`.
-pub const CODEGRAPH_SECTION_START: &str = "<!-- CODEGRAPH_START -->";
-pub const CODEGRAPH_SECTION_END: &str = "<!-- CODEGRAPH_END -->";
+pub const SEMGRAPH_SECTION_START: &str = "<!-- SEMGRAPH_START -->";
+pub const SEMGRAPH_SECTION_END: &str = "<!-- SEMGRAPH_END -->";
 
 /// The marker-fenced agent-instructions block.
 ///
 /// Kept agent-neutral because the same body is written to Codex/OpenCode
 /// `AGENTS.md`, Claude `CLAUDE.md`, Gemini `GEMINI.md`, and Zuno `AGENTS.md`.
-pub const CODEGRAPH_INSTRUCTIONS_BLOCK: &str = "<!-- CODEGRAPH_START -->
-## CodeGraph
+pub const SEMGRAPH_INSTRUCTIONS_BLOCK: &str = "<!-- SEMGRAPH_START -->
+## Semgraph
 
-When a repository contains a `.semgraph/` directory, use CodeGraph before grep/find or reading source files when you need to understand or locate code.
+When a repository contains a `.semgraph/` directory, use Semgraph before grep/find or reading source files when you need to understand or locate code.
 
 Before the first query in a repository, verify that the index is usable:
 
 - **MCP:** `semgraph_status`
-- **Shell:** `codegraph status . --json`
+- **Shell:** `semgraph status . --json`
 
 Do not infer index readiness from the directory alone. Follow the recovery guidance reported by `status`; do not initialize or rebuild an index unless the user requests it or `status` explicitly requires it.
 
 Shell project-path syntax differs by command family:
 
-- Lifecycle commands accept an optional positional path: `codegraph status . --json`, `codegraph init .`, `codegraph sync .`, `codegraph index .`.
-- Research commands take exactly one positional query/target and use `-p/--path` for the project: `codegraph explore \"<question>\" -p .`, `codegraph search \"<symbol>\" -p .`, `codegraph node \"<symbol-name-or-id>\" -p .`.
+- Lifecycle commands accept an optional positional path: `semgraph status . --json`, `semgraph init .`, `semgraph sync .`, `semgraph index .`.
+- Research commands take exactly one positional query/target and use `-p/--path` for the project: `semgraph explore \"<question>\" -p .`, `semgraph search \"<symbol>\" -p .`, `semgraph node \"<symbol-name-or-id>\" -p .`.
 
-Do not append the project as a second positional argument to a research command. If the shell rejects an argument, run `codegraph <command> --help` and correct the syntax before falling back to grep/find.
+Do not append the project as a second positional argument to a research command. If the shell rejects an argument, run `semgraph <command> --help` and correct the syntax before falling back to grep/find.
 
 For code research:
 
 - Start with `semgraph_explore` for an area, feature, or call flow.
 - Use `semgraph_search` to locate a known symbol.
 - Use `semgraph_node` for a symbol's source and caller/callee trail, or for a line-numbered whole file.
-- If MCP tools are unavailable, use `codegraph explore`, `codegraph search`, and `codegraph node`.
+- If MCP tools are unavailable, use `semgraph explore`, `semgraph search`, and `semgraph node`.
 
 If there is no `.semgraph/` directory, do not create one unless the user asks.
-<!-- CODEGRAPH_END -->";
+<!-- SEMGRAPH_END -->";
 
-/// The MCP-server config block codegraph injects. Ports `getMcpServerConfig`
-/// (shared.ts:24). The Rust port launches the `codegraph` binary directly with
+/// The MCP-server config block semgraph injects. Ports `getMcpServerConfig`
+/// (shared.ts:24). The Rust port launches the `semgraph` binary directly with
 /// `serve --mcp` (the CLI's `Serve { mcp, path }` command, main.rs:158).
 pub fn mcp_server_config() -> Value {
     serde_json::json!({
         "type": "stdio",
-        "command": "codegraph",
+        "command": "semgraph",
         "args": ["serve", "--mcp"],
     })
 }
@@ -72,57 +72,57 @@ pub const KIRO_HTTP_COMMENT_SENTINEL: &str = "// HTTP alternative";
 /// only for localhost (remote servers must be https; a non-local http url is
 /// silently rejected), and localhost also sidesteps HTTP_PROXY.
 pub fn kiro_http_comment_block() -> &'static str {
-    "// HTTP alternative — run `codegraph serve --http` (defaults to 127.0.0.1:8111),\n\
+    "// HTTP alternative — run `semgraph serve --http` (defaults to 127.0.0.1:8111),\n\
      // then uncomment below and remove the stdio entry above. stdio is primary\n\
      // (works out of the box; live watch when project-local). HTTP needs a\n\
-     // separate `codegraph serve --http`, and Kiro allows http ONLY for localhost\n\
+     // separate `semgraph serve --http`, and Kiro allows http ONLY for localhost\n\
      // (remote servers must be https), so the url MUST use localhost:\n\
-     // \"codegraph\": { \"url\": \"http://localhost:8111/mcp\" }"
+     // \"semgraph\": { \"url\": \"http://localhost:8111/mcp\" }"
 }
 
 /// Idempotency sentinel for [`zed_remote_comment_block`].
 pub const ZED_REMOTE_COMMENT_SENTINEL: &str = "// Remote development alternatives";
 
 /// The `//`-commented remote-development alternatives injected into Zed's JSONC
-/// `settings.json` alongside the active stdio `context_servers.codegraph` entry.
+/// `settings.json` alongside the active stdio `context_servers.semgraph` entry.
 ///
-/// Two options: (1) SSH stdio — run codegraph on the remote host over `ssh -T`;
-/// (2) HTTP, marked RECOMMENDED for remote (a single `codegraph serve --http`
+/// Two options: (1) SSH stdio — run semgraph on the remote host over `ssh -T`;
+/// (2) HTTP, marked RECOMMENDED for remote (a single `semgraph serve --http`
 /// avoids the extra ssh hop + stdio buffering fragility). Zed's HTTP context-
 /// server shape is a bare `{ "url": … }` (verified against Zed's MCP docs +
 /// source: untagged enum, `url` is the sole discriminator, no `type`/`source`).
 pub fn zed_remote_comment_block() -> &'static str {
     "// Remote development alternatives (uncomment ONE; remove the stdio entry above):\n\
-     // 1) SSH stdio — run codegraph on the remote host over `ssh -T`:\n\
-     //    \"codegraph\": { \"command\": \"ssh\", \"args\": [\"-T\", \"<host>\", \"cd <project> && codegraph serve --mcp --path <project>\"], \"env\": {} }\n\
-     // 2) HTTP (RECOMMENDED for remote) — start `codegraph serve --http` (default\n\
+     // 1) SSH stdio — run semgraph on the remote host over `ssh -T`:\n\
+     //    \"semgraph\": { \"command\": \"ssh\", \"args\": [\"-T\", \"<host>\", \"cd <project> && semgraph serve --mcp --path <project>\"], \"env\": {} }\n\
+     // 2) HTTP (RECOMMENDED for remote) — start `semgraph serve --http` (default\n\
      //    127.0.0.1:8111) on the reachable host, or port-forward it, then point Zed\n\
      //    at the url. HTTP avoids the extra ssh hop + stdio buffering that make\n\
      //    ssh-stdio fragile over Zed remote development. Zed's HTTP context-server\n\
      //    shape is a bare `url` (see https://zed.dev/docs/ai/mcp):\n\
-     //    \"codegraph\": { \"url\": \"http://localhost:8111/mcp\" }"
+     //    \"semgraph\": { \"url\": \"http://localhost:8111/mcp\" }"
 }
 
 /// Best-effort idempotent injection of the [`kiro_http_comment_block`] after the
-/// active stdio `codegraph` entry inside `mcpServers`. See
+/// active stdio `semgraph` entry inside `mcpServers`. See
 /// [`inject_commented_alternative`] for the shared mechanics.
 pub fn inject_kiro_http_comment(path: &Path) -> bool {
     inject_commented_alternative(
         path,
         "mcpServers",
-        "codegraph",
+        "semgraph",
         KIRO_HTTP_COMMENT_SENTINEL,
         kiro_http_comment_block(),
     )
 }
 
 /// Best-effort idempotent injection of the [`zed_remote_comment_block`] after the
-/// active stdio `codegraph` entry inside `context_servers`.
+/// active stdio `semgraph` entry inside `context_servers`.
 pub fn inject_zed_remote_comment(path: &Path) -> bool {
     inject_commented_alternative(
         path,
         "context_servers",
-        "codegraph",
+        "semgraph",
         ZED_REMOTE_COMMENT_SENTINEL,
         zed_remote_comment_block(),
     )
@@ -221,18 +221,18 @@ fn balanced_object_end(bytes: &[u8], open: usize) -> Option<usize> {
     None
 }
 
-/// Permissions list for Claude `settings.json`. Ports `getCodeGraphPermissions`
+/// Permissions list for Claude `settings.json`. Ports `getSemgraphPermissions`
 /// (shared.ts:37) — order preserved.
 pub fn codegraph_permissions() -> Vec<&'static str> {
     vec![
-        "mcp__codegraph__semgraph_explore",
-        "mcp__codegraph__semgraph_search",
-        "mcp__codegraph__semgraph_node",
-        "mcp__codegraph__semgraph_callers",
-        "mcp__codegraph__semgraph_callees",
-        "mcp__codegraph__semgraph_impact",
-        "mcp__codegraph__semgraph_files",
-        "mcp__codegraph__semgraph_status",
+        "mcp__semgraph__semgraph_explore",
+        "mcp__semgraph__semgraph_search",
+        "mcp__semgraph__semgraph_node",
+        "mcp__semgraph__semgraph_callers",
+        "mcp__semgraph__semgraph_callees",
+        "mcp__semgraph__semgraph_impact",
+        "mcp__semgraph__semgraph_files",
+        "mcp__semgraph__semgraph_status",
     ]
 }
 
@@ -374,9 +374,9 @@ pub fn read_config_file(path: &Path) -> ConfigRead {
 /// Read a JSON/JSONC file into a map, `{}` when missing or unparseable.
 ///
 /// Read-only and silent: every target's `detect()` reads its agent's config
-/// on every run, including agents codegraph was never installed into, and
+/// on every run, including agents semgraph was never installed into, and
 /// `install --refresh` skips the unconfigured ones on that answer, so a
-/// `.backup` left by a read would touch a config codegraph has no business
+/// `.backup` left by a read would touch a config semgraph has no business
 /// touching (upstream #1870). Callers on the WRITE path must NOT use this (it
 /// cannot signal the unparseable case); use [`read_config_file`] and abort on
 /// [`ConfigRead::Unparseable`] there.
@@ -563,7 +563,7 @@ pub fn remove_nested_key_jsonc(
 
 /// Surgically upsert `<root>.<middle>.<leaf> = value` in JSONC while preserving
 /// comments, sibling servers, key order, and formatting. This is the native
-/// OpenCode 2 `mcp.servers.codegraph` shape; keeping the primitive generic stops
+/// OpenCode 2 `mcp.servers.semgraph` shape; keeping the primitive generic stops
 /// targets from replacing the whole `servers` object and dropping user comments.
 pub fn upsert_three_level_key_jsonc(
     path: &Path,
@@ -717,26 +717,26 @@ pub fn instructions_entry_action(path: &Path) -> FileAction {
         return FileAction::Created;
     };
     if let (Some(start_idx), Some(end_idx)) = (
-        content.find(CODEGRAPH_SECTION_START),
-        content.find(CODEGRAPH_SECTION_END),
+        content.find(SEMGRAPH_SECTION_START),
+        content.find(SEMGRAPH_SECTION_END),
     ) && end_idx > start_idx
     {
-        let block_end = end_idx + CODEGRAPH_SECTION_END.len();
-        if &content[start_idx..block_end] == CODEGRAPH_INSTRUCTIONS_BLOCK {
+        let block_end = end_idx + SEMGRAPH_SECTION_END.len();
+        if &content[start_idx..block_end] == SEMGRAPH_INSTRUCTIONS_BLOCK {
             return FileAction::Unchanged;
         }
     }
     FileAction::Updated
 }
 
-/// Upsert the CodeGraph instructions block. Ports `upsertInstructionsEntry`
+/// Upsert the Semgraph instructions block. Ports `upsertInstructionsEntry`
 /// (shared.ts:185) — the `appended` action is folded into `Updated` there too.
 pub fn upsert_instructions_entry(path: &Path) -> FileWrite {
     let action = replace_or_append_marked_section(
         path,
-        CODEGRAPH_INSTRUCTIONS_BLOCK,
-        CODEGRAPH_SECTION_START,
-        CODEGRAPH_SECTION_END,
+        SEMGRAPH_INSTRUCTIONS_BLOCK,
+        SEMGRAPH_SECTION_START,
+        SEMGRAPH_SECTION_END,
     );
     FileWrite {
         path: path.to_path_buf(),
@@ -778,7 +778,7 @@ pub fn remove_marked_section(path: &Path, start_marker: &str, end_marker: &str) 
     FileAction::Removed
 }
 
-/// Remove the `codegraph` MCP server from a `mcpServers` JSON config, pruning an
+/// Remove the `semgraph` MCP server from a `mcpServers` JSON config, pruning an
 /// emptied `mcpServers` wrapper. Shared by the `mcpServers`-shaped targets
 /// (Claude/Cursor/Gemini/Kiro/Antigravity uninstall). Returns whether it removed
 /// anything; the caller persists.
@@ -786,7 +786,7 @@ pub fn remove_codegraph_from_mcp_servers(config: &mut Map<String, Value>) -> boo
     let Some(Value::Object(servers)) = config.get_mut("mcpServers") else {
         return false;
     };
-    if servers.remove("codegraph").is_none() {
+    if servers.remove("semgraph").is_none() {
         return false;
     }
     if servers.is_empty() {
@@ -1142,10 +1142,10 @@ mod tests {
         let p = tmp_path("cst.json");
         fs::write(&p, "{\n  \"cfg\": {}\n}\n").unwrap();
         let value = serde_json::json!({ "n": null, "x": 7, "on": true, "name": "cg" });
-        let action = upsert_nested_key_jsonc(&p, "cfg", "codegraph", &value, None).unwrap();
+        let action = upsert_nested_key_jsonc(&p, "cfg", "semgraph", &value, None).unwrap();
         assert_eq!(action, FileAction::Updated);
         let out = fs::read_to_string(&p).unwrap();
-        assert!(out.contains("\"codegraph\""));
+        assert!(out.contains("\"semgraph\""));
         assert!(out.contains("null"));
         assert!(out.contains('7'));
         let _ = fs::remove_dir_all(p.parent().unwrap());
@@ -1160,12 +1160,12 @@ mod tests {
         )
         .unwrap();
         let win = "C:\\Users\\me\\proj\"q\ttab";
-        let value = serde_json::json!({ "command": "codegraph", "args": ["--path", win] });
-        upsert_nested_key_jsonc(&p, "mcpServers", "codegraph", &value, None).unwrap();
+        let value = serde_json::json!({ "command": "semgraph", "args": ["--path", win] });
+        upsert_nested_key_jsonc(&p, "mcpServers", "semgraph", &value, None).unwrap();
         let out = fs::read_to_string(&p).unwrap();
         let reparsed = parse_json_object(&out).expect("emitted JSONC must re-parse");
         assert_eq!(
-            reparsed["mcpServers"]["codegraph"]["args"][1]
+            reparsed["mcpServers"]["semgraph"]["args"][1]
                 .as_str()
                 .unwrap(),
             win
@@ -1178,7 +1178,7 @@ mod tests {
     fn remove_nested_key_absent_is_not_found() {
         let p = tmp_path("absent.json");
         fs::write(&p, "{\n  \"other\": 1\n}\n").unwrap();
-        let action = remove_nested_key_jsonc(&p, "mcpServers", "codegraph").unwrap();
+        let action = remove_nested_key_jsonc(&p, "mcpServers", "semgraph").unwrap();
         assert_eq!(action, FileAction::NotFound);
         let _ = fs::remove_dir_all(p.parent().unwrap());
     }
@@ -1186,8 +1186,8 @@ mod tests {
     #[test]
     fn marked_section_created_then_updated_then_removed() {
         let p = tmp_path("AGENTS.md");
-        let start = CODEGRAPH_SECTION_START;
-        let end = CODEGRAPH_SECTION_END;
+        let start = SEMGRAPH_SECTION_START;
+        let end = SEMGRAPH_SECTION_END;
 
         let block_v1 = format!("{start}\nv1\n{end}");
         let created = replace_or_append_marked_section(&p, &block_v1, start, end);
@@ -1208,12 +1208,12 @@ mod tests {
 
     #[test]
     fn managed_instructions_are_status_first_and_agent_neutral() {
-        let text = CODEGRAPH_INSTRUCTIONS_BLOCK;
+        let text = SEMGRAPH_INSTRUCTIONS_BLOCK;
         assert!(text.contains("`semgraph_status`"));
-        assert!(text.contains("`codegraph status . --json`"));
+        assert!(text.contains("`semgraph status . --json`"));
         assert!(text.contains("`semgraph_search`"));
-        assert!(text.contains("`codegraph search \"<symbol>\" -p .`"));
-        assert!(text.contains("`codegraph <command> --help`"));
+        assert!(text.contains("`semgraph search \"<symbol>\" -p .`"));
+        assert!(text.contains("`semgraph <command> --help`"));
         assert!(text.contains("caller/callee trail"));
         assert!(text.contains("do not create one unless the user asks"));
         assert!(!text.contains("deferred"));
@@ -1228,7 +1228,7 @@ mod tests {
 
         fs::write(
             &p,
-            format!("user content\n\n{CODEGRAPH_SECTION_START}\nold\n{CODEGRAPH_SECTION_END}\n"),
+            format!("user content\n\n{SEMGRAPH_SECTION_START}\nold\n{SEMGRAPH_SECTION_END}\n"),
         )
         .unwrap();
         assert_eq!(instructions_entry_action(&p), FileAction::Updated);
@@ -1243,12 +1243,12 @@ mod tests {
     fn marked_section_appends_to_existing_body() {
         let p = tmp_path("doc.md");
         fs::write(&p, "existing user content\n").unwrap();
-        let block = format!("{CODEGRAPH_SECTION_START}\nours\n{CODEGRAPH_SECTION_END}");
+        let block = format!("{SEMGRAPH_SECTION_START}\nours\n{SEMGRAPH_SECTION_END}");
         let action = replace_or_append_marked_section(
             &p,
             &block,
-            CODEGRAPH_SECTION_START,
-            CODEGRAPH_SECTION_END,
+            SEMGRAPH_SECTION_START,
+            SEMGRAPH_SECTION_END,
         );
         assert_eq!(action, FileAction::Updated);
         let out = fs::read_to_string(&p).unwrap();
@@ -1261,7 +1261,7 @@ mod tests {
     fn remove_marked_section_kept_when_missing_file() {
         let p = tmp_path("nope.md");
         assert_eq!(
-            remove_marked_section(&p, CODEGRAPH_SECTION_START, CODEGRAPH_SECTION_END),
+            remove_marked_section(&p, SEMGRAPH_SECTION_START, SEMGRAPH_SECTION_END),
             FileAction::Kept
         );
         let _ = fs::remove_dir_all(p.parent().unwrap());
@@ -1272,7 +1272,7 @@ mod tests {
         let p = tmp_path("plain.md");
         fs::write(&p, "no markers here\n").unwrap();
         assert_eq!(
-            remove_marked_section(&p, CODEGRAPH_SECTION_START, CODEGRAPH_SECTION_END),
+            remove_marked_section(&p, SEMGRAPH_SECTION_START, SEMGRAPH_SECTION_END),
             FileAction::NotFound
         );
         let _ = fs::remove_dir_all(p.parent().unwrap());
@@ -1289,7 +1289,7 @@ mod tests {
         assert!(!remove_codegraph_from_mcp_servers(&mut no_key));
 
         let mut only_cg: Map<String, Value> =
-            serde_json::from_str("{ \"mcpServers\": { \"codegraph\": {} } }").unwrap();
+            serde_json::from_str("{ \"mcpServers\": { \"semgraph\": {} } }").unwrap();
         assert!(remove_codegraph_from_mcp_servers(&mut only_cg));
         assert!(
             only_cg.get("mcpServers").is_none(),
@@ -1297,7 +1297,7 @@ mod tests {
         );
 
         let mut with_sibling: Map<String, Value> =
-            serde_json::from_str("{ \"mcpServers\": { \"codegraph\": {}, \"other\": {} } }")
+            serde_json::from_str("{ \"mcpServers\": { \"semgraph\": {}, \"other\": {} } }")
                 .unwrap();
         assert!(remove_codegraph_from_mcp_servers(&mut with_sibling));
         assert!(with_sibling["mcpServers"].get("other").is_some());
@@ -1306,37 +1306,37 @@ mod tests {
     #[test]
     fn toml_table_insert_replace_unchanged_remove() {
         let block = build_toml_table(
-            "mcp_servers.codegraph",
+            "mcp_servers.semgraph",
             &[
-                ("command", TomlValue::Str("codegraph")),
+                ("command", TomlValue::Str("semgraph")),
                 ("args", TomlValue::Array(vec!["serve", "--mcp"])),
             ],
         );
-        assert!(block.contains("[mcp_servers.codegraph]"));
-        assert!(block.contains("command = \"codegraph\""));
+        assert!(block.contains("[mcp_servers.semgraph]"));
+        assert!(block.contains("command = \"semgraph\""));
         assert!(block.contains("args = [\"serve\", \"--mcp\"]"));
 
-        let (inserted, kind) = upsert_toml_table("", "mcp_servers.codegraph", &block);
+        let (inserted, kind) = upsert_toml_table("", "mcp_servers.semgraph", &block);
         assert_eq!(kind, TomlUpsert::Inserted);
-        assert!(inserted.contains("[mcp_servers.codegraph]"));
+        assert!(inserted.contains("[mcp_servers.semgraph]"));
 
-        let (unchanged, kind) = upsert_toml_table(&inserted, "mcp_servers.codegraph", &block);
+        let (unchanged, kind) = upsert_toml_table(&inserted, "mcp_servers.semgraph", &block);
         assert_eq!(kind, TomlUpsert::Unchanged);
         assert_eq!(unchanged, inserted);
 
-        let stale = "[mcp_servers.codegraph]\ncommand = \"old\"\n\n[other]\nx = 1\n";
-        let (replaced, kind) = upsert_toml_table(stale, "mcp_servers.codegraph", &block);
+        let stale = "[mcp_servers.semgraph]\ncommand = \"old\"\n\n[other]\nx = 1\n";
+        let (replaced, kind) = upsert_toml_table(stale, "mcp_servers.semgraph", &block);
         assert_eq!(kind, TomlUpsert::Replaced);
-        assert!(replaced.contains("command = \"codegraph\""));
+        assert!(replaced.contains("command = \"semgraph\""));
         assert!(replaced.contains("[other]"));
 
-        let (removed, did_remove) = remove_toml_table(&replaced, "mcp_servers.codegraph");
+        let (removed, did_remove) = remove_toml_table(&replaced, "mcp_servers.semgraph");
         assert!(did_remove);
-        assert!(!removed.contains("[mcp_servers.codegraph]"));
+        assert!(!removed.contains("[mcp_servers.semgraph]"));
         assert!(removed.contains("[other]"));
 
         let (unchanged_remove, did_remove) =
-            remove_toml_table("[other]\nx = 1\n", "mcp_servers.codegraph");
+            remove_toml_table("[other]\nx = 1\n", "mcp_servers.semgraph");
         assert!(!did_remove);
         assert!(unchanged_remove.contains("[other]"));
     }
@@ -1348,31 +1348,27 @@ mod tests {
             "[[user.tools]]\n",
             "name = \"keep\"\n",
             "\n",
-            "  [mcp_servers.codegraph]\n",
+            "  [mcp_servers.semgraph]\n",
             "  command = \"old\"\n",
         );
         let block = concat!(
-            "[mcp_servers.codegraph]\n",
-            "command = \"codegraph\"\n",
+            "[mcp_servers.semgraph]\n",
+            "command = \"semgraph\"\n",
             "args = [\"serve\", \"--mcp\"]",
         );
         toml::from_str::<toml::Value>(content).expect("fixture must be valid TOML");
 
-        let (updated, action) = upsert_toml_table(content, "mcp_servers.codegraph", block);
+        let (updated, action) = upsert_toml_table(content, "mcp_servers.semgraph", block);
 
         toml::from_str::<toml::Value>(&updated)
             .expect("install replacement must not create a duplicate TOML table");
         assert_eq!(action, TomlUpsert::Replaced);
-        assert_eq!(updated.matches("[mcp_servers.codegraph]").count(), 1);
-        assert!(
-            updated
-                .lines()
-                .any(|line| line == "[mcp_servers.codegraph]")
-        );
+        assert_eq!(updated.matches("[mcp_servers.semgraph]").count(), 1);
+        assert!(updated.lines().any(|line| line == "[mcp_servers.semgraph]"));
         assert!(
             !updated
                 .lines()
-                .any(|line| line == "  [mcp_servers.codegraph]")
+                .any(|line| line == "  [mcp_servers.semgraph]")
         );
         assert!(updated.contains("name = \"keep\""));
     }
@@ -1383,41 +1379,37 @@ mod tests {
             "[[user.tools]]\n",
             "name = \"keep\"\n",
             "\n",
-            "  [mcp_servers.codegraph]\n",
+            "  [mcp_servers.semgraph]\n",
             "  command = \"old\"\n",
         );
 
-        let (updated, removed) = remove_toml_table(content, "mcp_servers.codegraph");
+        let (updated, removed) = remove_toml_table(content, "mcp_servers.semgraph");
 
         assert!(removed);
-        assert!(!updated.contains("[mcp_servers.codegraph]"));
+        assert!(!updated.contains("[mcp_servers.semgraph]"));
         assert!(updated.contains("name = \"keep\""));
         toml::from_str::<toml::Value>(&updated).expect("uninstall result must be valid TOML");
     }
 
     #[test]
     fn toml_upsert_replaces_tab_indented_header() {
-        let content = "[user]\nname = \"keep\"\n\n\t[mcp_servers.codegraph]\ncommand = \"old\"\n";
-        let block = "[mcp_servers.codegraph]\ncommand = \"codegraph\"";
+        let content = "[user]\nname = \"keep\"\n\n\t[mcp_servers.semgraph]\ncommand = \"old\"\n";
+        let block = "[mcp_servers.semgraph]\ncommand = \"semgraph\"";
 
-        let (updated, action) = upsert_toml_table(content, "mcp_servers.codegraph", block);
+        let (updated, action) = upsert_toml_table(content, "mcp_servers.semgraph", block);
 
         assert_eq!(action, TomlUpsert::Replaced);
-        assert_eq!(updated.matches("[mcp_servers.codegraph]").count(), 1);
-        assert!(
-            updated
-                .lines()
-                .any(|line| line == "[mcp_servers.codegraph]")
-        );
+        assert_eq!(updated.matches("[mcp_servers.semgraph]").count(), 1);
+        assert!(updated.lines().any(|line| line == "[mcp_servers.semgraph]"));
         toml::from_str::<toml::Value>(&updated).expect("updated TOML must stay valid");
     }
 
     #[test]
     fn toml_upsert_still_replaces_column_zero_header() {
-        let content = "[mcp_servers.codegraph]\ncommand = \"old\"\n";
-        let block = "[mcp_servers.codegraph]\ncommand = \"codegraph\"";
+        let content = "[mcp_servers.semgraph]\ncommand = \"old\"\n";
+        let block = "[mcp_servers.semgraph]\ncommand = \"semgraph\"";
 
-        let (updated, action) = upsert_toml_table(content, "mcp_servers.codegraph", block);
+        let (updated, action) = upsert_toml_table(content, "mcp_servers.semgraph", block);
 
         assert_eq!(action, TomlUpsert::Replaced);
         assert_eq!(updated, format!("{block}\n"));
@@ -1433,9 +1425,9 @@ mod tests {
     #[test]
     fn toml_remove_preserves_trailing_array_of_tables() {
         let trailing = "[[mcp_servers.other.env]]\nname = \"KEEP_ME\"\nvalue = \"critical\"\n";
-        let content = format!("[mcp_servers.codegraph]\ncommand = \"codegraph\"\n\n{trailing}");
+        let content = format!("[mcp_servers.semgraph]\ncommand = \"semgraph\"\n\n{trailing}");
 
-        let (removed, did_remove) = remove_toml_table(&content, "mcp_servers.codegraph");
+        let (removed, did_remove) = remove_toml_table(&content, "mcp_servers.semgraph");
 
         assert!(did_remove);
         assert_eq!(removed, trailing);
@@ -1444,10 +1436,10 @@ mod tests {
     #[test]
     fn toml_upsert_preserves_trailing_array_of_tables() {
         let trailing = "[[mcp_servers.other.env]]\nname = \"KEEP_ME\"\n";
-        let content = format!("[mcp_servers.codegraph]\ncommand = \"old\"\n\n{trailing}");
-        let block = "[mcp_servers.codegraph]\ncommand = \"codegraph\"";
+        let content = format!("[mcp_servers.semgraph]\ncommand = \"old\"\n\n{trailing}");
+        let block = "[mcp_servers.semgraph]\ncommand = \"semgraph\"";
 
-        let (replaced, kind) = upsert_toml_table(&content, "mcp_servers.codegraph", block);
+        let (replaced, kind) = upsert_toml_table(&content, "mcp_servers.semgraph", block);
 
         assert_eq!(kind, TomlUpsert::Replaced);
         assert!(replaced.contains(trailing));
@@ -1499,9 +1491,9 @@ mod tests {
     #[test]
     fn toml_remove_preserves_plain_sibling_table() {
         let sibling = "[mcp_servers.other]\ncommand = \"other\"\n";
-        let content = format!("[mcp_servers.codegraph]\ncommand = \"codegraph\"\n\n{sibling}");
+        let content = format!("[mcp_servers.semgraph]\ncommand = \"semgraph\"\n\n{sibling}");
 
-        let (removed, did_remove) = remove_toml_table(&content, "mcp_servers.codegraph");
+        let (removed, did_remove) = remove_toml_table(&content, "mcp_servers.semgraph");
 
         assert!(did_remove);
         assert_eq!(removed, sibling);
@@ -1510,10 +1502,9 @@ mod tests {
     #[test]
     fn toml_remove_preserves_crlf_array_of_tables_byte_for_byte() {
         let trailing = "[[mcp_servers.other.env]]\r\nname = \"KEEP_ME\"\r\n";
-        let content =
-            format!("[mcp_servers.codegraph]\r\ncommand = \"codegraph\"\r\n\r\n{trailing}");
+        let content = format!("[mcp_servers.semgraph]\r\ncommand = \"semgraph\"\r\n\r\n{trailing}");
 
-        let (removed, did_remove) = remove_toml_table(&content, "mcp_servers.codegraph");
+        let (removed, did_remove) = remove_toml_table(&content, "mcp_servers.semgraph");
 
         assert!(did_remove);
         assert_eq!(removed, trailing);
@@ -1555,10 +1546,10 @@ x = 1
     #[test]
     fn toml_non_ascii_content_is_char_boundary_safe() {
         let trailing = "[[mcp_servers.other.env]]\nname = \"KEEP_ME\"\n";
-        let content = format!("[mcp_servers.codegraph]\nname = \"配置项 🎯\"\n\n{trailing}");
+        let content = format!("[mcp_servers.semgraph]\nname = \"配置项 🎯\"\n\n{trailing}");
 
         let (removed, did_remove) =
-            std::panic::catch_unwind(|| remove_toml_table(&content, "mcp_servers.codegraph"))
+            std::panic::catch_unwind(|| remove_toml_table(&content, "mcp_servers.semgraph"))
                 .expect("non-ASCII TOML must not panic");
 
         assert!(did_remove);
@@ -1582,12 +1573,12 @@ x = 1
     fn assert_decoy_upsert_preserves_user_data(content: &str) {
         toml::from_str::<toml::Value>(content).expect("test fixture must be valid TOML");
         let block = concat!(
-            "[mcp_servers.codegraph]\n",
-            "command = \"codegraph\"\n",
+            "[mcp_servers.semgraph]\n",
+            "command = \"semgraph\"\n",
             "args = [\"serve\", \"--mcp\"]",
         );
 
-        let (updated, action) = upsert_toml_table(content, "mcp_servers.codegraph", block);
+        let (updated, action) = upsert_toml_table(content, "mcp_servers.semgraph", block);
 
         if !updated.contains("important-user-tool") {
             let validity = match toml::from_str::<toml::Value>(&updated) {
@@ -1612,10 +1603,10 @@ x = 1
 
 [settings]
 instructions = """
-To wire up codegraph, add this to your config:
+To wire up semgraph, add this to your config:
 
-[mcp_servers.codegraph]
-command = "codegraph"
+[mcp_servers.semgraph]
+command = "semgraph"
 args = ["serve", "--mcp"]
 """
 
@@ -1633,10 +1624,10 @@ token = "keep-this"
 
 [settings]
 instructions = '''
-To wire up codegraph, add this to your config:
+To wire up semgraph, add this to your config:
 
-[mcp_servers.codegraph]
-command = "codegraph"
+[mcp_servers.semgraph]
+command = "semgraph"
 args = ["serve", "--mcp"]
 '''
 
@@ -1654,8 +1645,8 @@ token = "keep-this"
 
 [settings]
 instructions = """
-To wire up codegraph, add this to your config:
-[mcp_servers.codegraph]"""
+To wire up semgraph, add this to your config:
+[mcp_servers.semgraph]"""
 
 [[mcp_servers.other.tools]]
 name = "important-user-tool"
@@ -1669,7 +1660,7 @@ token = "keep-this"
     fn toml_upsert_still_ignores_indented_header_decoy() {
         let content = r#"[settings]
 instructions = """
-    [mcp_servers.codegraph]
+    [mcp_servers.semgraph]
 """
 
 [[mcp_servers.other.tools]]
@@ -1682,7 +1673,7 @@ name = "important-user-tool"
     #[test]
     fn toml_upsert_still_ignores_header_decoy_in_comment() {
         let content = r#"[settings]
-# [mcp_servers.codegraph]
+# [mcp_servers.semgraph]
 enabled = true
 
 [[mcp_servers.other.tools]]
@@ -1696,7 +1687,7 @@ name = "important-user-tool"
     fn toml_upsert_still_ignores_header_decoy_as_quoted_array_element() {
         let content = r#"[settings]
 examples = [
-    "[mcp_servers.codegraph]",
+    "[mcp_servers.semgraph]",
 ]
 
 [[mcp_servers.other.tools]]
@@ -1708,28 +1699,28 @@ name = "important-user-tool"
 
     #[test]
     fn toml_upsert_still_uses_real_header_before_multiline_decoy() {
-        let content = r#"[mcp_servers.codegraph]
+        let content = r#"[mcp_servers.semgraph]
 command = "old"
 
 [settings]
 instructions = """
-[mcp_servers.codegraph]
+[mcp_servers.semgraph]
 """
 
 [[mcp_servers.other.tools]]
 name = "important-user-tool"
 "#;
-        let block = "[mcp_servers.codegraph]\ncommand = \"codegraph\"";
+        let block = "[mcp_servers.semgraph]\ncommand = \"semgraph\"";
 
-        let (updated, action) = upsert_toml_table(content, "mcp_servers.codegraph", block);
+        let (updated, action) = upsert_toml_table(content, "mcp_servers.semgraph", block);
 
         assert_eq!(action, TomlUpsert::Replaced);
         assert!(updated.contains("important-user-tool"));
-        assert!(updated.contains("instructions = \"\"\"\n[mcp_servers.codegraph]\n\"\"\""));
+        assert!(updated.contains("instructions = \"\"\"\n[mcp_servers.semgraph]\n\"\"\""));
         let parsed = toml::from_str::<toml::Value>(&updated).expect("updated TOML must stay valid");
         assert_eq!(
-            parsed["mcp_servers"]["codegraph"]["command"].as_str(),
-            Some("codegraph")
+            parsed["mcp_servers"]["semgraph"]["command"].as_str(),
+            Some("semgraph")
         );
     }
 
@@ -1774,7 +1765,7 @@ name = "important-user-tool"
     /// Reading a config is read-only (upstream #1870): every target's
     /// `detect()` reads its agent's config on every run, and `install
     /// --refresh` skips unconfigured agents on that answer, so a read must not
-    /// leave a `.backup` beside a config codegraph never touches. A backup is
+    /// leave a `.backup` beside a config semgraph never touches. A backup is
     /// made where a config is about to be replaced, or before a write path
     /// skips one it cannot parse.
     #[test]
@@ -1822,13 +1813,13 @@ name = "important-user-tool"
         fs::write(&p, original).unwrap();
         let value = serde_json::json!({"type": "local", "enabled": true});
         let action =
-            upsert_nested_key_jsonc(&p, "mcp", "codegraph", &value, Some("https://x")).unwrap();
+            upsert_nested_key_jsonc(&p, "mcp", "semgraph", &value, Some("https://x")).unwrap();
         assert_eq!(action, FileAction::Updated);
         let out = fs::read_to_string(&p).unwrap();
         assert!(out.contains("// lead comment"), "lead comment preserved");
         assert!(out.contains("// trailing"), "trailing comment preserved");
         assert!(out.contains("\"existing\""), "sibling preserved");
-        assert!(out.contains("\"codegraph\""), "codegraph inserted");
+        assert!(out.contains("\"semgraph\""), "semgraph inserted");
         let theme_at = out.find("\"theme\"").unwrap();
         let zzz_at = out.find("\"zzz\"").unwrap();
         assert!(theme_at < zzz_at, "original key order preserved");
@@ -1839,11 +1830,11 @@ name = "important-user-tool"
     fn upsert_is_idempotent() {
         let p = tmp_path("conf.json");
         fs::write(&p, "{\n  // keep\n  \"mcpServers\": {}\n}\n").unwrap();
-        let value = serde_json::json!({"command": "codegraph"});
-        let first = upsert_nested_key_jsonc(&p, "mcpServers", "codegraph", &value, None).unwrap();
+        let value = serde_json::json!({"command": "semgraph"});
+        let first = upsert_nested_key_jsonc(&p, "mcpServers", "semgraph", &value, None).unwrap();
         assert_eq!(first, FileAction::Updated);
         let after_first = fs::read_to_string(&p).unwrap();
-        let second = upsert_nested_key_jsonc(&p, "mcpServers", "codegraph", &value, None).unwrap();
+        let second = upsert_nested_key_jsonc(&p, "mcpServers", "semgraph", &value, None).unwrap();
         assert_eq!(second, FileAction::Unchanged);
         assert_eq!(
             fs::read_to_string(&p).unwrap(),
@@ -1859,15 +1850,15 @@ name = "important-user-tool"
         let p = tmp_path("conf.json");
         fs::write(
             &p,
-            "{\n  // keep me\n  \"mcpServers\": {\n    \"other\": 1,\n    \"codegraph\": { \"x\": 1 }\n  }\n}\n",
+            "{\n  // keep me\n  \"mcpServers\": {\n    \"other\": 1,\n    \"semgraph\": { \"x\": 1 }\n  }\n}\n",
         )
         .unwrap();
-        let action = remove_nested_key_jsonc(&p, "mcpServers", "codegraph").unwrap();
+        let action = remove_nested_key_jsonc(&p, "mcpServers", "semgraph").unwrap();
         assert_eq!(action, FileAction::Removed);
         let out = fs::read_to_string(&p).unwrap();
         assert!(out.contains("// keep me"), "comment preserved on remove");
         assert!(out.contains("\"other\""), "sibling preserved");
-        assert!(!out.contains("\"codegraph\""), "codegraph removed");
+        assert!(!out.contains("\"semgraph\""), "semgraph removed");
         let _ = fs::remove_dir_all(p.parent().unwrap());
     }
 }

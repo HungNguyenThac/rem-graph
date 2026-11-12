@@ -1,7 +1,7 @@
 //! Skill-embedding + git-blob-hash update engine.
 //!
 //! Embeds the canonical `skills/codegraph/SKILL.md` into the binary and writes
-//! it into each agent's skill directory under `<parent>/codegraph/SKILL.md`,
+//! it into each agent's skill directory under `<parent>/semgraph/SKILL.md`,
 //! alongside a `.semgraph-skill.json` sidecar marker. The update decision is
 //! driven SOLELY by the git-blob SHA-1 of the installed content versus the
 //! embedded content (the sidecar `version`/`installed_at` fields are
@@ -10,7 +10,7 @@
 //! This is the shared foundation the per-agent skill writers and the CLI
 //! orchestrator build on: [`write_skill_to_dir`], [`uninstall_from_dir`],
 //! [`status_for_dir`], and [`read_installed`] take a *skill parent dir* (the
-//! directory that will contain the `codegraph/` skill folder) and own all the
+//! directory that will contain the `semgraph/` skill folder) and own all the
 //! filesystem + decision logic.
 
 use std::path::{Path, PathBuf};
@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use super::shared::atomic_write_file;
 use super::types::{FileAction, FileWrite, WriteResult};
 
-/// The canonical CodeGraph skill, embedded at compile time.
+/// The canonical Semgraph skill, embedded at compile time.
 ///
 /// Path is relative to THIS file (`crates/codegraph-cli/src/installer/skill.rs`)
 /// up to the repo root `skills/codegraph/SKILL.md` — four `../` hops:
@@ -31,7 +31,7 @@ pub const SKILL_MD: &str = include_str!("../../../../skills/codegraph/SKILL.md")
 pub const EMBEDDED_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The skill folder name (matches the SKILL.md frontmatter `name:`).
-pub const SKILL_DIR_NAME: &str = "codegraph";
+pub const SKILL_DIR_NAME: &str = "semgraph";
 
 /// The skill file name (case-sensitive, per the Open Agent Skills standard).
 pub const SKILL_FILE_NAME: &str = "SKILL.md";
@@ -167,7 +167,7 @@ pub enum SkillStatus {
     /// Installed content differs from embedded and was not written by us.
     LocallyModified,
     /// Installed content differs from embedded but matches our sidecar
-    /// (a `codegraph install` would refresh it to the current version).
+    /// (a `semgraph install` would refresh it to the current version).
     Outdated,
 }
 
@@ -179,7 +179,7 @@ pub struct SkillStatusDetails {
     pub installed_version: Option<String>,
 }
 
-/// Read-only plan for one `codegraph skill update` target.
+/// Read-only plan for one `semgraph skill update` target.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillUpdatePreview {
     pub decision: SkillUpdateDecision,
@@ -190,7 +190,7 @@ pub struct SkillUpdatePreview {
     pub unified_diff: Option<String>,
 }
 
-/// The skill folder for a given parent dir: `<parent>/codegraph`.
+/// The skill folder for a given parent dir: `<parent>/semgraph`.
 fn skill_dir(skill_parent_dir: &Path) -> PathBuf {
     skill_parent_dir.join(SKILL_DIR_NAME)
 }
@@ -217,7 +217,7 @@ pub fn read_installed(skill_parent_dir: &Path) -> (Option<String>, Option<SkillM
     (content, sidecar)
 }
 
-/// Write the embedded skill into `<skill_parent_dir>/codegraph/`.
+/// Write the embedded skill into `<skill_parent_dir>/semgraph/`.
 ///
 /// Reads any existing installed content + sidecar, runs [`decide`], and:
 /// - `Unchanged` → no write; one `FileAction::Unchanged` entry.
@@ -297,9 +297,9 @@ pub fn write_skill_to_dir(skill_parent_dir: &Path, force: bool) -> WriteResult {
     }
 }
 
-/// Remove the skill from `<skill_parent_dir>/codegraph/`.
+/// Remove the skill from `<skill_parent_dir>/semgraph/`.
 ///
-/// Removes SKILL.md + the sidecar, then removes the now-empty `codegraph/`
+/// Removes SKILL.md + the sidecar, then removes the now-empty `semgraph/`
 /// directory. Reports `FileAction::Removed` for each file actually removed, or
 /// a single `FileAction::NotFound` entry when nothing was installed.
 pub fn uninstall_from_dir(skill_parent_dir: &Path) -> WriteResult {
@@ -381,10 +381,10 @@ pub fn preview_update_for_dir(skill_parent_dir: &Path, force: bool) -> SkillUpda
     let (added_lines, removed_lines, unified_diff) = match installed.as_deref() {
         Some(content) if content != SKILL_MD => {
             let old_label = match details.installed_version.as_deref() {
-                Some(version) => format!("installed CodeGraph skill {version}"),
-                None => "installed CodeGraph skill (unknown version)".to_string(),
+                Some(version) => format!("installed Semgraph skill {version}"),
+                None => "installed Semgraph skill (unknown version)".to_string(),
             };
-            let new_label = format!("embedded CodeGraph skill {EMBEDDED_VERSION}");
+            let new_label = format!("embedded Semgraph skill {EMBEDDED_VERSION}");
             let rendered = render_unified_diff(content, SKILL_MD, &old_label, &new_label);
             (
                 rendered.added_lines,
@@ -393,7 +393,7 @@ pub fn preview_update_for_dir(skill_parent_dir: &Path, force: bool) -> SkillUpda
             )
         }
         None => {
-            let new_label = format!("embedded CodeGraph skill {EMBEDDED_VERSION}");
+            let new_label = format!("embedded Semgraph skill {EMBEDDED_VERSION}");
             let rendered = render_unified_diff("", SKILL_MD, "/dev/null", &new_label);
             (
                 rendered.added_lines,
@@ -627,8 +627,8 @@ mod tests {
             .map(|(front_matter, _)| front_matter)
             .expect("must close the YAML front-matter fence");
         assert!(
-            front_matter.lines().any(|line| line == "name: codegraph"),
-            "must declare the codegraph skill name"
+            front_matter.lines().any(|line| line == "name: semgraph"),
+            "must declare the semgraph skill name"
         );
         let description = front_matter
             .lines()
@@ -957,8 +957,8 @@ mod tests {
         assert!(preview.added_lines > 0);
         assert_eq!(preview.removed_lines, 1);
         let diff = preview.unified_diff.expect("outdated preview has a diff");
-        assert!(diff.contains("--- installed CodeGraph skill 0.40.1"));
-        assert!(diff.contains(&format!("+++ embedded CodeGraph skill {EMBEDDED_VERSION}")));
+        assert!(diff.contains("--- installed Semgraph skill 0.40.1"));
+        assert!(diff.contains(&format!("+++ embedded Semgraph skill {EMBEDDED_VERSION}")));
         assert_eq!(fs::read_to_string(skill_file(&parent)).unwrap(), drifted);
 
         let _ = fs::remove_dir_all(&parent);
