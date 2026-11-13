@@ -40,7 +40,8 @@ pub fn split_identifier(token: &str) -> Vec<String> {
             .collect()
     } else {
         camel_parts(token.as_bytes())
-            .map(|p| String::from_utf8_lossy(p).to_ascii_lowercase())
+            // ASCII by construction: `tokenize` only passes [A-Za-z0-9_] runs.
+            .map(|p| std::str::from_utf8(p).unwrap().to_ascii_lowercase())
             .collect()
     };
     if parts.len() >= 2 {

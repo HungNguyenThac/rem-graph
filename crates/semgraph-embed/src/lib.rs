@@ -4,7 +4,7 @@
 //! shape `[vocab, 256]`), `tokenizer.json` (BertNormalizer + BertPreTokenizer +
 //! WordPiece) and `config.json`. Everything is parsed by hand: no tokenizer or
 //! tensor crate. Any malformed or unexpected file makes [`Model::load`] fail with
-//! a reason; the caller turns semantic search off and keeps CodeGraph output.
+//! a reason; the caller turns semantic search off and keeps the graph-only output.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -18,6 +18,9 @@ mod unicode_tables;
 
 /// Embedding width of potion-code-16M-v2.
 pub const DIM: usize = 256;
+
+/// model2vec's default `max_length` for `encode`: what a query gets.
+pub const QUERY_MAX_TOKENS: usize = 512;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ModelError {
@@ -45,9 +48,6 @@ pub struct Model {
     median_token_len: usize,
     normalize: bool,
 }
-
-/// model2vec's default `max_length` for `encode`: what a query gets.
-pub const QUERY_MAX_TOKENS: usize = 512;
 
 impl Model {
     /// Token ids as model2vec's `StaticModel.tokenize(text, max_length)`:

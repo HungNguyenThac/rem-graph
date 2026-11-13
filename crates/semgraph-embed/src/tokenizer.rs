@@ -1,7 +1,7 @@
 //! Hugging Face `tokenizers` BertNormalizer + BertPreTokenizer + WordPiece, as
 //! configured in potion-code-16M-v2's `tokenizer.json`, with
 //! `add_special_tokens=False`. Parity with the Python package is pinned by
-//! `tests/parity.rs`.
+//! `tests/model2vec_parity.rs`.
 //!
 //! ponytail: Unicode category tables come from the generating Python's
 //! `unicodedata`; HF uses its own (older) tables, so a character whose category
