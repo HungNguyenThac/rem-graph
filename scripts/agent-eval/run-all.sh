@@ -100,13 +100,20 @@ done
 # predecessor's daemon would get that arm's SEMGRAPH_SEMANTIC. Every arm server below runs
 # SEMGRAPH_NO_DAEMON=1 (own process, dies with the session); this check refuses to start (or
 # to start the next arm) while any other writer is alive on $REPO.
+# The Rust build keeps writer.pid as an EMPTY kernel-lock file that outlives its owner; the
+# holder's pid is in writer.json, which exists only while the lock is held
+# (crates/semgraph-daemon/src/writer_lock.rs). So writer.json is the thing to read.
+# ponytail: pid liveness, not the kernel lock (macOS has no flock(1)); a writer.json left by a
+# killed owner whose pid was since reused would read as busy until removed.
+WRITER_JSON="$REPO/${SEMGRAPH_DIR:-.semgraph}/writer.json"
 writer_free() {
-  local f="$REPO/${SEMGRAPH_DIR:-.semgraph}/writer.pid" p
-  [ -f "$f" ] || return 0
-  p="$(jq -r '.pid // empty' "$f" 2>/dev/null)"
-  [ -z "$p" ] || ! kill -0 "$p" 2>/dev/null
+  local p
+  [ -f "$WRITER_JSON" ] || return 0
+  p="$(jq -r '.pid // empty' "$WRITER_JSON" 2>/dev/null)"
+  [ -n "$p" ] || return 1   # present but unreadable: fail closed, never guess "free"
+  ! kill -0 "$p" 2>/dev/null
 }
-writer_free || die "a live semgraph MCP writer (pid $(jq -r '.pid' "$REPO/${SEMGRAPH_DIR:-.semgraph}/writer.pid")) already serves $REPO — stop it (semgraph daemon / end that session): it would carry its own SEMGRAPH_SEMANTIC into the arms"
+writer_free || die "a live semgraph MCP writer (pid $(jq -r '.pid // "unreadable"' "$WRITER_JSON" 2>/dev/null)) already serves $REPO — stop it (semgraph daemon / end that session), or remove $WRITER_JSON if it is unreadable: it would carry its own SEMGRAPH_SEMANTIC into the arms"
 
 # D11 (CEO-S6-1): --setting-sources project,local must drop ~/.claude/CLAUDE.md while
 # HOME and the login stay put. Proved on every invocation, not once: a positive

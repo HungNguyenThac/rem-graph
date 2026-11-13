@@ -181,11 +181,18 @@ grep -q -- "--append-system-prompt" "$STUB_LOG" && bad "empty instructions still
 mv "$T/instr/cg.md.bak" "$T/instr/cg.md"
 expect "2mcp fails when a sample semble search fails" nz "PREFLIGHT FAIL.*semble" -- runall CG_ARMS=2mcp STUB_SEMBLE_FAIL=1
 expect "cg arm doesn't run semble at all" 0 "headless-cg" -- runall CG_ARMS=cg STUB_SEMBLE_FAIL=1
-echo "{\"pid\":$$,\"mode\":\"daemon\"}" > "$T/repo/.semgraph/writer.pid"
-expect "a live semgraph writer on the repo blocks every arm" nz "PREFLIGHT FAIL.*writer" -- runall CG_ARMS=cg
-sleep 0 & dead=$!; wait "$dead" 2>/dev/null; echo "{\"pid\":$dead,\"mode\":\"daemon\"}" > "$T/repo/.semgraph/writer.pid"
-expect "a stale writer pidfile (dead pid) does not" 0 "headless-cg" -- runall CG_ARMS=cg
-rm -f "$T/repo/.semgraph/writer.pid"
+# Rust layout (semgraph-daemon/src/writer_lock.rs): writer.pid is an EMPTY kernel-lock file that
+# persists after exit; the holder's pid lives in writer.json, which exists only while it is held.
+: > "$T/repo/.semgraph/writer.pid"
+echo "{\"pid\":$$,\"mode\":\"direct\",\"startedAt\":1}" > "$T/repo/.semgraph/writer.json"
+expect "a live semgraph writer on the repo blocks every arm" nz "PREFLIGHT FAIL.*writer.*pid $$" -- runall CG_ARMS=cg
+sleep 0 & dead=$!; wait "$dead" 2>/dev/null; echo "{\"pid\":$dead,\"mode\":\"direct\",\"startedAt\":1}" > "$T/repo/.semgraph/writer.json"
+expect "a stale writer.json (dead pid, owner was killed) does not" 0 "headless-cg" -- runall CG_ARMS=cg
+rm -f "$T/repo/.semgraph/writer.json"
+expect "an idle empty writer.pid alone (no writer.json) does not" 0 "headless-cg" -- runall CG_ARMS=cg
+echo '{"pi' > "$T/repo/.semgraph/writer.json"
+expect "an unreadable writer.json blocks (fail closed, not 'free')" nz "PREFLIGHT FAIL.*writer.*unreadable" -- runall CG_ARMS=cg
+rm -f "$T/repo/.semgraph/writer.pid" "$T/repo/.semgraph/writer.json"
 expect "missing index fails" nz "PREFLIGHT FAIL.*index" -- env PATH="$B:$PATH" CG_BIN="$B/semgraph" AGENT_EVAL_OUT="$T/out" bash "$H/run-all.sh" "$T" q headless
 
 echo "[6] tmux/interactive mode gets the same isolation (hook layer)"
