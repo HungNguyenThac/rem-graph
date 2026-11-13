@@ -12,6 +12,7 @@ use std::path::Path;
 use serde_json::Value;
 
 pub mod bm25;
+pub mod chunk;
 mod tokenizer;
 mod unicode_tables;
 

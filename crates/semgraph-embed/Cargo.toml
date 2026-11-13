@@ -16,7 +16,13 @@ readme = "../../README.md"
 [dependencies]
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+tree-sitter = { workspace = true }
 unicode-normalization = "0.1"
 
 [dev-dependencies]
 assert_fs = { workspace = true }
+# Same grammar versions as semgraph-extract and semble_grammars, for chunk parity.
+tree-sitter-go = "0.25.0"
+tree-sitter-javascript = "0.25.0"
+tree-sitter-python = "0.25.0"
+tree-sitter-rust = "0.24.2"

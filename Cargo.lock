@@ -1980,6 +1980,11 @@ dependencies = [
  "assert_fs",
  "serde_json",
  "thiserror",
+ "tree-sitter",
+ "tree-sitter-go",
+ "tree-sitter-javascript",
+ "tree-sitter-python",
+ "tree-sitter-rust",
  "unicode-normalization",
 ]
 
