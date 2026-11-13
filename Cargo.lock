@@ -1974,6 +1974,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "semgraph-embed"
+version = "0.55.2"
+dependencies = [
+ "assert_fs",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "semgraph-extract"
 version = "0.55.2"
 dependencies = [

@@ -1,0 +1,170 @@
+//! `Model::load` accepts the real potion-code-16M-v2 and rejects each kind of
+//! broken model with a reason (design item 11: broken model → semantic off).
+
+use std::path::{Path, PathBuf};
+
+use assert_fs::TempDir;
+use semgraph_embed::{DIM, Model, ModelError};
+use serde_json::{Value, json};
+
+/// The real model, from `SEMGRAPH_TEST_MODEL_DIR` or the Hugging Face cache.
+pub fn real_model_dir() -> Option<PathBuf> {
+    if let Ok(d) = std::env::var("SEMGRAPH_TEST_MODEL_DIR") {
+        return Some(PathBuf::from(d));
+    }
+    let home = std::env::var("HOME").ok()?;
+    let snaps = Path::new(&home)
+        .join(".cache/huggingface/hub/models--minishlab--potion-code-16M-v2/snapshots");
+    std::fs::read_dir(snaps)
+        .ok()?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .find(|p| p.join("model.safetensors").exists())
+}
+
+const VOCAB: [&str; 4] = ["[PAD]", "[UNK]", "foo", "##bar"];
+
+fn tokenizer() -> Value {
+    let vocab: serde_json::Map<String, Value> = VOCAB
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (t.to_string(), json!(i)))
+        .collect();
+    json!({
+        "normalizer": {"type": "BertNormalizer", "clean_text": true, "handle_chinese_chars": true,
+                       "strip_accents": null, "lowercase": true},
+        "pre_tokenizer": {"type": "BertPreTokenizer"},
+        "model": {"type": "WordPiece", "unk_token": "[UNK]", "continuing_subword_prefix": "##",
+                  "max_input_chars_per_word": 100, "vocab": vocab}
+    })
+}
+
+fn safetensors(header: &Value, data_len: usize) -> Vec<u8> {
+    let h = header.to_string().into_bytes();
+    let mut out = (h.len() as u64).to_le_bytes().to_vec();
+    out.extend(h);
+    out.extend(std::iter::repeat_n(0x3c, data_len)); // 0x3c3c: a finite f16
+    out
+}
+
+fn good_header() -> Value {
+    let n = VOCAB.len() * DIM * 2;
+    json!({"embeddings": {"dtype": "F16", "shape": [VOCAB.len(), DIM], "data_offsets": [0, n]}})
+}
+
+fn write_model(tok: &Value, st: &[u8]) -> TempDir {
+    let dir = TempDir::new().unwrap();
+    std::fs::write(dir.join("tokenizer.json"), tok.to_string()).unwrap();
+    std::fs::write(dir.join("model.safetensors"), st).unwrap();
+    std::fs::write(dir.join("config.json"), r#"{"normalize": true}"#).unwrap();
+    dir
+}
+
+fn load_err(tok: &Value, st: &[u8]) -> String {
+    let dir = write_model(tok, st);
+    match Model::load(dir.path()) {
+        Ok(_) => panic!("broken model loaded"),
+        Err(e) => e.to_string(),
+    }
+}
+
+#[test]
+fn real_model_loads() {
+    let Some(dir) = real_model_dir() else {
+        eprintln!("skip: potion-code-16M-v2 not in the Hugging Face cache");
+        return;
+    };
+    assert_eq!(Model::load(&dir).unwrap().vocab_size(), 63_457);
+}
+
+#[test]
+fn tiny_valid_fixture_loads() {
+    let dir = write_model(
+        &tokenizer(),
+        &safetensors(&good_header(), VOCAB.len() * DIM * 2),
+    );
+    assert_eq!(Model::load(dir.path()).unwrap().vocab_size(), VOCAB.len());
+}
+
+#[test]
+fn broken_header_length_exceeds_file() {
+    let mut st = safetensors(&good_header(), VOCAB.len() * DIM * 2);
+    st[..8].copy_from_slice(&(u64::MAX / 2).to_le_bytes());
+    assert!(load_err(&tokenizer(), &st).contains("exceeds file size"));
+}
+
+#[test]
+fn broken_header_json() {
+    let mut st = safetensors(&good_header(), VOCAB.len() * DIM * 2);
+    st[8] = b'#';
+    assert!(load_err(&tokenizer(), &st).contains("not valid JSON"));
+}
+
+#[test]
+fn broken_dtype() {
+    let mut h = good_header();
+    h["embeddings"]["dtype"] = json!("F32");
+    assert!(
+        load_err(&tokenizer(), &safetensors(&h, VOCAB.len() * DIM * 2))
+            .contains("dtype must be F16")
+    );
+}
+
+#[test]
+fn broken_shape_vs_vocab() {
+    let mut h = good_header();
+    h["embeddings"]["shape"] = json!([VOCAB.len() + 1, DIM]);
+    assert!(
+        load_err(&tokenizer(), &safetensors(&h, VOCAB.len() * DIM * 2)).contains("does not match")
+    );
+}
+
+#[test]
+fn broken_data_truncated() {
+    let st = safetensors(&good_header(), VOCAB.len() * DIM * 2 - 1);
+    assert!(load_err(&tokenizer(), &st).contains("data_offsets"));
+}
+
+#[test]
+fn broken_tokenizer_types() {
+    let st = safetensors(&good_header(), VOCAB.len() * DIM * 2);
+    for (ptr, val, msg) in [
+        ("/normalizer/type", json!("NFC"), "BertNormalizer"),
+        (
+            "/normalizer/lowercase",
+            json!(false),
+            "unsupported BertNormalizer",
+        ),
+        (
+            "/pre_tokenizer/type",
+            json!("Whitespace"),
+            "BertPreTokenizer",
+        ),
+        ("/model/type", json!("BPE"), "WordPiece"),
+        ("/model/unk_token", json!("<unk>"), "not in vocab"),
+    ] {
+        let mut t = tokenizer();
+        *t.pointer_mut(ptr).unwrap() = val;
+        let err = load_err(&t, &st);
+        assert!(err.contains(msg), "{ptr}: {err}");
+    }
+}
+
+#[test]
+fn missing_file_and_bad_json_name_the_file() {
+    let dir = TempDir::new().unwrap();
+    assert!(matches!(
+        Model::load(dir.path()),
+        Err(ModelError::Io {
+            file: "tokenizer.json",
+            ..
+        })
+    ));
+    std::fs::write(dir.join("tokenizer.json"), "{").unwrap();
+    assert!(matches!(
+        Model::load(dir.path()),
+        Err(ModelError::Json {
+            file: "tokenizer.json",
+            ..
+        })
+    ));
+}

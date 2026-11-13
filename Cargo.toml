@@ -11,6 +11,7 @@ members = [
     "crates/semgraph-ui",
     "crates/semgraph-cli",
     "crates/semgraph-bench",
+    "crates/semgraph-embed",
 ]
 resolver = "2"
 
