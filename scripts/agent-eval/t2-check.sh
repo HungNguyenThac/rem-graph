@@ -191,7 +191,9 @@ expect "a stale writer.json (dead pid, owner was killed) does not" 0 "headless-c
 rm -f "$T/repo/.semgraph/writer.json"
 expect "an idle empty writer.pid alone (no writer.json) does not" 0 "headless-cg" -- runall CG_ARMS=cg
 echo '{"pi' > "$T/repo/.semgraph/writer.json"
-expect "an unreadable writer.json blocks (fail closed, not 'free')" nz "PREFLIGHT FAIL.*writer.*unreadable" -- runall CG_ARMS=cg
+expect "an unreadable writer.json blocks (fail closed, not 'free')" nz "PREFLIGHT FAIL.*writer.*pid unreadable" -- runall CG_ARMS=cg
+echo '{"pid":1,"mode":"direct","startedAt":1}' > "$T/repo/.semgraph/writer.json"
+expect "a live writer owned by another user (pid 1, kill -0 says EPERM) blocks" nz "PREFLIGHT FAIL.*writer.*pid 1" -- runall CG_ARMS=cg
 rm -f "$T/repo/.semgraph/writer.pid" "$T/repo/.semgraph/writer.json"
 expect "missing index fails" nz "PREFLIGHT FAIL.*index" -- env PATH="$B:$PATH" CG_BIN="$B/semgraph" AGENT_EVAL_OUT="$T/out" bash "$H/run-all.sh" "$T" q headless
 
@@ -228,7 +230,9 @@ else
   mkfifo "$T/mcp-in"
   SEMGRAPH_SEMANTIC=0 SEMGRAPH_NO_DAEMON=1 "$RB" serve --mcp --path "$R" <"$T/mcp-in" >"$T/mcp-out" 2>"$T/mcp-err" &
   srv=$!
-  exec 3>"$T/mcp-in"
+  # <> not >: a plain write-end open blocks forever (or SIGPIPEs the script) when the server died
+  # before opening its read end; holding both ends keeps the check reporting instead of hanging.
+  exec 3<>"$T/mcp-in"
   printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t2-check","version":"0"}}}' \
     '{"jsonrpc":"2.0","method":"notifications/initialized"}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
     '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"semgraph_explore","arguments":{"query":"loadConfig parseConfig"}}}' >&3

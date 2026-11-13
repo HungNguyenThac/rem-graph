@@ -104,16 +104,18 @@ done
 # holder's pid is in writer.json, which exists only while the lock is held
 # (crates/semgraph-daemon/src/writer_lock.rs). So writer.json is the thing to read.
 # ponytail: pid liveness, not the kernel lock (macOS has no flock(1)); a writer.json left by a
-# killed owner whose pid was since reused would read as busy until removed.
+# killed owner whose pid was since reused would read as busy until removed. `ps -p` rather than
+# `kill -0`: the latter answers EPERM for a live writer owned by another user, which reads as dead.
 WRITER_JSON="$REPO/${SEMGRAPH_DIR:-.semgraph}/writer.json"
+writer_pid() { jq -r '.pid // empty' "$WRITER_JSON" 2>/dev/null; }
 writer_free() {
   local p
   [ -f "$WRITER_JSON" ] || return 0
-  p="$(jq -r '.pid // empty' "$WRITER_JSON" 2>/dev/null)"
-  [ -n "$p" ] || return 1   # present but unreadable: fail closed, never guess "free"
-  ! kill -0 "$p" 2>/dev/null
+  p="$(writer_pid)"
+  case "$p" in ''|*[!0-9]*) return 1;; esac   # present but unreadable: fail closed, never guess "free"
+  ! ps -p "$p" >/dev/null 2>&1
 }
-writer_free || die "a live semgraph MCP writer (pid $(jq -r '.pid // "unreadable"' "$WRITER_JSON" 2>/dev/null)) already serves $REPO — stop it (semgraph daemon / end that session), or remove $WRITER_JSON if it is unreadable: it would carry its own SEMGRAPH_SEMANTIC into the arms"
+writer_free || { wp="$(writer_pid)"; die "a live semgraph MCP writer (pid ${wp:-unreadable}) already serves $REPO — stop it (semgraph daemon / end that session), or remove $WRITER_JSON if it is unreadable: it would carry its own SEMGRAPH_SEMANTIC into the arms"; }
 
 # D11 (CEO-S6-1): --setting-sources project,local must drop ~/.claude/CLAUDE.md while
 # HOME and the login stay put. Proved on every invocation, not once: a positive
