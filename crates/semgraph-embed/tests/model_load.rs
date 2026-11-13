@@ -20,7 +20,15 @@ fn tokenizer() -> Value {
                        "strip_accents": null, "lowercase": true},
         "pre_tokenizer": {"type": "BertPreTokenizer"},
         "model": {"type": "WordPiece", "unk_token": "[UNK]", "continuing_subword_prefix": "##",
-                  "max_input_chars_per_word": 100, "vocab": vocab}
+                  "max_input_chars_per_word": 100, "vocab": vocab},
+        // As potion-code-16M-v2 ships them.
+        "added_tokens": [
+            {"id": 0, "content": "[PAD]", "single_word": true, "lstrip": true, "rstrip": true,
+             "normalized": true, "special": true},
+            {"id": 1, "content": "[UNK]", "single_word": false, "lstrip": false, "rstrip": false,
+             "normalized": false, "special": true}
+        ],
+        "truncation": {"direction": "Right", "max_length": 512, "strategy": "LongestFirst", "stride": 0}
     })
 }
 
@@ -126,6 +134,38 @@ fn broken_tokenizer_types() {
         ),
         ("/model/type", json!("BPE"), "WordPiece"),
         ("/model/unk_token", json!("<unk>"), "not in vocab"),
+        ("/model/vocab/foo", json!(0), "not a permutation"),
+        ("/model/vocab/foo", json!(9), "not a permutation"),
+        (
+            "/added_tokens/1/single_word",
+            json!(true),
+            "unsupported added token",
+        ),
+        (
+            "/added_tokens/1/lstrip",
+            json!(true),
+            "unsupported added token",
+        ),
+        (
+            "/added_tokens/0/normalized",
+            json!(false),
+            "unsupported added token",
+        ),
+        (
+            "/added_tokens/0/rstrip",
+            json!(false),
+            "unsupported added token",
+        ),
+        (
+            "/added_tokens/0/content",
+            json!("<mask>"),
+            "unsupported added token",
+        ),
+        (
+            "/truncation/direction",
+            json!("Left"),
+            "unsupported truncation",
+        ),
     ] {
         let mut t = tokenizer();
         *t.pointer_mut(ptr).unwrap() = val;
@@ -149,6 +189,50 @@ fn missing_file_and_bad_json_name_the_file() {
         Model::load(dir.path()),
         Err(ModelError::Json {
             file: "tokenizer.json",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn broken_missing_embeddings_tensor() {
+    let n = VOCAB.len() * DIM * 2;
+    let h =
+        json!({"vectors": {"dtype": "F16", "shape": [VOCAB.len(), DIM], "data_offsets": [0, n]}});
+    assert!(load_err(&tokenizer(), &safetensors(&h, n)).contains("unsupported tensor"));
+    let h = json!({"__metadata__": {"format": "pt"}});
+    assert!(load_err(&tokenizer(), &safetensors(&h, n)).contains("no tensor named embeddings"));
+}
+
+/// model2vec applies optional `weights`/`mapping` tensors; the encoder does
+/// not, so loading one must fail instead of silently encoding differently.
+#[test]
+fn broken_extra_weights_tensor() {
+    let n = VOCAB.len() * DIM * 2;
+    let mut h = good_header();
+    h["weights"] = json!({"dtype": "F16", "shape": [VOCAB.len()], "data_offsets": [n, n + 8]});
+    h["__metadata__"] = json!({"format": "pt"});
+    assert!(
+        load_err(&tokenizer(), &safetensors(&h, n + 8)).contains("unsupported tensor \"weights\"")
+    );
+}
+
+#[test]
+fn config_read_error_is_not_treated_as_missing() {
+    let dir = write_model(
+        &tokenizer(),
+        &safetensors(&good_header(), VOCAB.len() * DIM * 2),
+    );
+    std::fs::remove_file(dir.join("config.json")).unwrap();
+    assert!(
+        Model::load(dir.path()).is_ok(),
+        "missing config.json is allowed"
+    );
+    std::fs::create_dir(dir.join("config.json")).unwrap(); // unreadable as a file
+    assert!(matches!(
+        Model::load(dir.path()),
+        Err(ModelError::Io {
+            file: "config.json",
             ..
         })
     ));

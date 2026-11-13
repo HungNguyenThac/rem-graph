@@ -117,11 +117,19 @@ impl Model {
         let tok = json("tokenizer.json", &read("tokenizer.json")?)?;
         let tok = parse_tokenizer(&tok)?;
         let embeddings = parse_safetensors(&read("model.safetensors")?, tok.vocab.len())?;
-        let normalize = match read("config.json") {
+        // A missing config.json means model2vec's default (no normalization);
+        // any other read error is a broken model.
+        let normalize = match std::fs::read(dir.join("config.json")) {
             Ok(bytes) => json("config.json", &bytes)?["normalize"]
                 .as_bool()
                 .unwrap_or(false),
-            Err(_) => false,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(source) => {
+                return Err(ModelError::Io {
+                    file: "config.json",
+                    source,
+                });
+            }
         };
 
         let mut lens: Vec<usize> = tok.vocab.keys().map(|t| t.chars().count()).collect();
@@ -210,16 +218,24 @@ fn parse_tokenizer(tok: &Value) -> Result<TokenizerConfig, ModelError> {
         .ok_or_else(|| bad(format!("unk_token {unk:?} not in vocab")))?;
     let max_input_chars_per_word = m["max_input_chars_per_word"].as_u64().unwrap_or(100) as usize;
 
-    // Only the two added tokens this model ships are implemented; fail closed
-    // on anything else rather than tokenize differently from Python.
+    // Only the two added tokens this model ships are implemented, with exactly
+    // the matching flags `tokenizer.rs` reproduces; fail closed on anything else
+    // rather than tokenize differently from Python.
+    let flags = |t: &Value, normalized: bool, single_word: bool, strip: bool| {
+        t["normalized"] == normalized
+            && t["single_word"] == single_word
+            && t["lstrip"] == strip
+            && t["rstrip"] == strip
+    };
     let mut pad_id = None;
     for t in tok["added_tokens"].as_array().into_iter().flatten() {
         let id = t["id"].as_u64().map(|i| i as u32);
         let ok = match t["content"].as_str() {
-            Some(c) if c == unk => id == Some(unk_id) && t["normalized"] == false,
+            Some(c) if c == unk => id == Some(unk_id) && flags(t, false, false, false),
+            // lstrip/rstrip only eat whitespace the pre-tokenizer drops anyway.
             Some("[PAD]") => {
                 pad_id = id.filter(|i| vocab.get("[PAD]") == Some(i));
-                pad_id.is_some() && t["normalized"] == true && t["single_word"] == true
+                pad_id.is_some() && flags(t, true, true, true)
             }
             _ => false,
         };
@@ -267,6 +283,14 @@ fn parse_safetensors(bytes: &[u8], vocab_len: usize) -> Result<Vec<u16>, ModelEr
         })?;
     let header: Value = serde_json::from_slice(&bytes[8..data_start])
         .map_err(|e| bad(format!("header is not valid JSON: {e}")))?;
+    // model2vec also reads optional `weights` and `mapping` tensors that change
+    // the vector; the encoder implements neither, so refuse them.
+    if let Some(k) = header.as_object().and_then(|o| {
+        o.keys()
+            .find(|k| !matches!(k.as_str(), "embeddings" | "__metadata__"))
+    }) {
+        return Err(bad(format!("unsupported tensor {k:?}")));
+    }
     let t = header
         .get("embeddings")
         .ok_or_else(|| bad("no tensor named embeddings".into()))?;
