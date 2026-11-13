@@ -209,6 +209,44 @@ done
 [ "$(printf '%s' "$(grep -c "^ITRUN" "$STUB_LOG")")" = 2 ] && ok "both interactive arms launched" || bad "interactive arms did not both launch"
 bash -c 'printf "{\"tool_input\":{\"command\":\"semble search q\"}}" | bash "$0" | grep -q deny' "$T/outtmux/shim-int-with/no-cli-hook.sh" && ok "tmux hook denies semble" || bad "tmux hook does not deny"
 
+echo "[7] contract with the REAL semgraph binary (everything above uses a stub)"
+# What run-all.sh relies on from the binary it launches: `serve --mcp --path` under the env the arm
+# configs set, a semgraph_explore tool, the writer.json the writer guard reads, and section headers
+# parse-run.mjs can split. Free: no model call. Skipped (not failed) when no binary is built.
+RB="${CG_REAL_BIN:-$H/../../target/release/semgraph}"
+if [ ! -x "$RB" ]; then
+  echo "  skip no binary at $RB (cargo build --release, or set CG_REAL_BIN)"
+else
+  R="$T/real"; mkdir -p "$R/src"
+  printf 'export function loadConfig() { return parseConfig("x") }\nexport function parseConfig(s: string) { return s }\n' > "$R/src/config.ts"
+  printf 'import { loadConfig } from "./config"\nexport function main() { return loadConfig() }\n' > "$R/src/main.ts"
+  (cd "$R" && git init -q . && git add -A && git -c user.email=t@t -c user.name=t commit -qm init) >/dev/null 2>&1
+  expect "real: semgraph init indexes the fixture" 0 "" -- "$RB" init "$R"
+  preflight_real() { env PATH="$B:$PATH" HOME="$T/home" CG_BIN="$B/semgraph" AGENT_EVAL_OUT="$T/outr" HF_HOME="$T/nohf" \
+    CG_INSTR_DIR="$T/instr" SEMGRAPH_MODEL_PATH="$T/model" CG_PREFLIGHT_ONLY=1 CG_ARMS=cg bash "$H/run-all.sh" "$R" q headless; }
+  # Same command and env as the arm MCP configs run-all.sh writes (sg()), stdin held open on a FIFO.
+  mkfifo "$T/mcp-in"
+  SEMGRAPH_SEMANTIC=0 SEMGRAPH_NO_DAEMON=1 "$RB" serve --mcp --path "$R" <"$T/mcp-in" >"$T/mcp-out" 2>"$T/mcp-err" &
+  srv=$!
+  exec 3>"$T/mcp-in"
+  printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t2-check","version":"0"}}}' \
+    '{"jsonrpc":"2.0","method":"notifications/initialized"}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+    '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"semgraph_explore","arguments":{"query":"loadConfig parseConfig"}}}' >&3
+  for _ in $(seq 1 40); do jq -e 'select(.id==3)' "$T/mcp-out" >/dev/null 2>&1 && break; sleep 0.25; done
+  jq -e 'select(.id==1) | .result.serverInfo' "$T/mcp-out" >/dev/null 2>&1 && ok "real: initialize answered over stdio" || bad "real: no initialize result ($(tail -2 "$T/mcp-err"))"
+  jq -e 'select(.id==2) | [.result.tools[].name] | index("semgraph_explore")' "$T/mcp-out" >/dev/null 2>&1 && ok "real: tools/list has semgraph_explore" || bad "real: tools/list lacks semgraph_explore"
+  expect "real: run-all's writer guard sees the live server" nz "PREFLIGHT FAIL.*writer.*pid $srv" -- preflight_real
+  jq -r 'select(.id==3) | .result.content[0].text' "$T/mcp-out" > "$T/explore.txt" 2>/dev/null
+  # argv[1] is a dummy: parse-run.mjs runs its CLI when argv[1] is its own path.
+  got="$(node -e 'import(process.argv[2]).then((m) => { const r = m.parseExploreCall(require("fs").readFileSync(process.argv[3], "utf8"));
+    console.log(r.files.filter((f) => f.symbols.length).map((f) => f.path).sort().join(",")) })' t2 "$H/parse-run.mjs" "$T/explore.txt" 2>&1)"
+  case "$got" in *src/config.ts*) ok "real: parse-run splits the explore response into file sections ($got)";; *) bad "real: parse-run found no sections with symbols in the explore response: '$got'";; esac
+  exec 3>&-
+  for _ in $(seq 1 40); do kill -0 "$srv" 2>/dev/null || break; sleep 0.25; done
+  kill "$srv" 2>/dev/null; wait "$srv" 2>/dev/null
+  expect "real: the guard frees once the server exits" 0 "preflight only" -- preflight_real
+fi
+
 if [ "${T2_REAL:-0}" = 1 ]; then
   echo "[real] probe against the installed claude"
   expect "real claude: global CLAUDE.md excluded" 0 "global CLAUDE.md excluded" -- \
