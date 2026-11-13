@@ -37,9 +37,16 @@ pub fn chunk_source(source: &str, root: Option<Node<'_>>) -> Vec<ChunkSpan> {
         Some(root) => merge_adjacent(&merge_node(root, 0)),
         None => merge_adjacent(&line_groups(source)),
     };
+    // Byte offsets of every '\n', so each line number is a binary search
+    // instead of a rescan from the start of the file.
+    let newlines: Vec<usize> = source
+        .bytes()
+        .enumerate()
+        .filter_map(|(i, b)| (b == b'\n').then_some(i))
+        .collect();
     groups
         .iter()
-        .map(|g| span(source, g.start, g.end))
+        .map(|g| span(source, &newlines, g.start, g.end))
         .collect()
 }
 
@@ -151,7 +158,7 @@ fn line_groups(source: &str) -> Vec<Group> {
 
 /// Semble keeps at least one char (`max(end - 1, start)`) and counts lines up
 /// to the chunk's last char.
-fn span(source: &str, start: usize, end: usize) -> ChunkSpan {
+fn span(source: &str, newlines: &[usize], start: usize, end: usize) -> ChunkSpan {
     let end = if end > start {
         end
     } else {
@@ -164,12 +171,7 @@ fn span(source: &str, start: usize, end: usize) -> ChunkSpan {
         .char_indices()
         .next_back()
         .map_or(start, |(i, _)| i.max(start));
-    let lines_before = |at: usize| {
-        source.as_bytes()[..at]
-            .iter()
-            .filter(|&&b| b == b'\n')
-            .count()
-    };
+    let lines_before = |at: usize| newlines.partition_point(|&p| p < at);
     ChunkSpan {
         start,
         end,
@@ -196,5 +198,16 @@ mod tests {
         assert_eq!((spans[1].start_line, spans[1].end_line), (2, 2));
         let small = "ab\r\ncd\u{2028}ef";
         assert_eq!(chunk_source(small, None).len(), 1);
+    }
+
+    /// Line numbers come from one newline index, not a rescan per chunk: a
+    /// 4 MB file used to take ~5.6 s (quadratic), now a few ms.
+    #[test]
+    fn large_file_chunks_in_linear_time() {
+        let src = format!("{}\n", "x".repeat(79)).repeat(50_000); // 4 MB
+        let t = std::time::Instant::now();
+        let spans = chunk_source(&src, None);
+        assert_eq!(spans.last().unwrap().end_line, 50_000);
+        assert!(t.elapsed().as_secs() < 2, "took {:?}", t.elapsed());
     }
 }
