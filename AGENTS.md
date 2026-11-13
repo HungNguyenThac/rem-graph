@@ -99,6 +99,7 @@ authority when the list changes.
 | `semgraph-ui`                  | browser viewer: loopback JSON API, live channel, embedded `ui/` build |
 | `semgraph-cli` (`semgraph-rs`) | CLI, installer, orchestration and shipped binary                      |
 | `semgraph-bench`               | equivalence oracle and reproducible benchmark harness; not shipped    |
+| `semgraph-embed`               | static encoder, Semble chunker and BM25; not yet wired in             |
 
 Keep dependency direction acyclic and lower layers independent of presentation.
 Extraction must not depend on store/graph. Query rendering must not leak into core
