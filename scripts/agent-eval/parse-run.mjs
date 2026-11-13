@@ -421,7 +421,11 @@ const DEFINING_KINDS = new Set([
  *   TS 1.6.2   `**\`path\`** — names`        (FILE_SECTION_PREFIX, src/mcp/tools.ts)
  *   Rust       `#### path — names`          (crates/semgraph-mcp/src/engine.rs)
  * Source lines inside a section are numbered (`12\t…`), so neither marker can
- * start a line of returned code. A Rust header whose source was OMITTED (stale
+ * start a line of returned code.
+ * ponytail: the Rust header is `#### {path} — {names}` with no escaping, so the path ends at the
+ * FIRST " — "; a repo path that itself contains " — " is cut short (pinned in the self-test).
+ * Anchoring on the first `name(kind)` would fix it but drops files whose first name has an
+ * unusual shape, a worse failure; revisit if such a path ever shows up in a real run. A Rust header whose source was OMITTED (stale
  * file over the whole-file cap: "source omitted … Read this file directly") is
  * kept as a boundary but flagged, so it is never counted as delivered source.
  */
@@ -443,15 +447,15 @@ export function parseExploreCall(text) {
   // Sections run to the next header, or to the trailing guidance quote.
   const tail = src.indexOf('\n> ', marks[marks.length - 1].at);
   const end = tail === -1 ? src.length : tail;
-  const files = marks.map((mark, i) => ({
+  // An omitted-source header still bounds the previous section (index i is over ALL marks).
+  const files = marks.flatMap((mark, i) => mark.omitted ? [] : [{
     path: mark.path,
-    omitted: mark.omitted,
     chars: (i + 1 < marks.length ? marks[i + 1].at : end) - mark.at,
     // `mutateElement(calls), onFinished(variable), +32 more` → the defined ones.
     symbols: [...mark.header.matchAll(/([A-Za-z_$][\w$.]*)\(([a-z_]+)\)/g)]
       .filter((s) => DEFINING_KINDS.has(s[2]))
       .map((s) => ({ name: s[1], kind: s[2] })),
-  })).filter((f) => !f.omitted).map(({ omitted, ...f }) => f);
+  }]);
   return { envelope: files.reduce((s, f) => s + f.chars, 0), files };
 }
 
@@ -1080,12 +1084,13 @@ function selftest() {
   const EXPLORE = 'mcp__semgraph__semgraph_explore';
   // An explore response's shape that matters here: one `**`path`**` section per
   // file whose source it returned, plus whatever else it named.
-  const exploreRes = (id, paths, extra = '', isError = false) => JSON.stringify({
+  // `rust` swaps in the Rust renderer's `#### path — names` header (same sections, other marker).
+  const exploreRes = (id, paths, extra = '', isError = false, rust = false) => JSON.stringify({
     type: 'user',
     message: {
       content: [{
         type: 'tool_result', tool_use_id: id, ...(isError ? { is_error: true } : {}),
-        content: [{ type: 'text', text: paths.map((p) => `**\`${p}\`** — fn(function)\n\n1\tcode here\n`).join('\n') + extra }],
+        content: [{ type: 'text', text: paths.map((p) => `${rust ? `#### ${p}` : `**\`${p}\`**`} — fn(function)\n\n1\tcode here\n`).join('\n') + extra }],
       }],
     },
   });
@@ -1106,6 +1111,20 @@ function selftest() {
   check('two answered explore calls', sf.answered, 2, 0);
   checkIs('explore → explore = insufficient', sf.calls[0].bucket, 'explore_again');
   checkIs('explore → Read of a returned file (abs path)', sf.calls[1].bucket, 'read_returned');
+
+  // Same flow over the Rust header: classifySufficiency must see `#### path — …` sections as returned.
+  sf = suff([
+    ...req(10000, 'm1', [use('e1', EXPLORE, { query: 'res.send Content-Type ETag generation' })]),
+    exploreRes('e1', ['lib/response.js', 'lib/utils.js'], '', false, true),
+    ...req(12000, 'm2', [use('e2', EXPLORE, { query: 'response.js res.send function body' })]),
+    exploreRes('e2', ['lib/response.js'], '', false, true),
+    ...req(14000, 'm3', [use('r1', 'Read', { file_path: '/private/tmp/t-base/lib/response.js' })]),
+    res('r1', 3722),
+    ...req(15000, 'm4', [{ type: 'text', text: 'done' }]),
+    done(),
+  ]);
+  checkIs('rust header: explore → explore = insufficient', sf.calls[0].bucket, 'explore_again');
+  checkIs('rust header: explore → Read of a returned file', sf.calls[1].bucket, 'read_returned');
 
   // A file the response NAMED but did not return is still a recall miss — and
   // is flagged as named, since pointing without delivering is its own failure.
@@ -1380,6 +1399,7 @@ function selftest() {
   checkIs('  …a section stops at the omitted file\'s header', pr.files[1].chars, rust.indexOf('#### src/c.ts') - rust.indexOf('#### src/b b.ts'));
   checkIs('  …returned files agree with the parse', JSON.stringify(exploreReturnedFiles(rust)), JSON.stringify(pr.files.map((f) => f.path)));
   checkIs('  …a `#### ` inside numbered source is not a header', exploreReturnedFiles('#### a.rs — X(struct)\n\n```rust\n1\t// #### b.rs — spoofed\n```\n').length, 1);
+  checkIs('  …known limit: a path containing " — " is cut at the first one', exploreReturnedFiles('#### docs/a — b.md — Foo(class)\n\n1\tx\n')[0], 'docs/a');
   checkIs('TS header still parsed (global 1.6.2 reference arm)', JSON.stringify(exploreReturnedFiles('**`lib/x.js`** — f(function)\n\n1\tx\n')), '["lib/x.js"]');
 
   console.log(`\n${n - failures}/${n} checks passed`);
