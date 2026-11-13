@@ -416,24 +416,42 @@ const DEFINING_KINDS = new Set([
   'property', 'field', 'variable', 'constant', 'enum', 'enum_member', 'type_alias',
   'namespace', 'route', 'component',
 ]);
+/**
+ * Per-file section headers, in order, with their byte offsets. Two renderers:
+ *   TS 1.6.2   `**\`path\`** — names`        (FILE_SECTION_PREFIX, src/mcp/tools.ts)
+ *   Rust       `#### path — names`          (crates/semgraph-mcp/src/engine.rs)
+ * Source lines inside a section are numbered (`12\t…`), so neither marker can
+ * start a line of returned code. A Rust header whose source was OMITTED (stale
+ * file over the whole-file cap: "source omitted … Read this file directly") is
+ * kept as a boundary but flagged, so it is never counted as delivered source.
+ */
+const SECTION_RE = /^(?:\*\*`([^`]+)`\*\*|#### (.+?) — )(.*)$/gm;
+function sectionMarks(text) {
+  const src = String(text ?? '');
+  return [...src.matchAll(SECTION_RE)].map((m) => ({
+    path: m[1] ?? m[2],
+    header: m[3] || '',
+    at: m.index,
+    omitted: m[2] !== undefined && /source omitted/.test(m[3] || ''),
+  }));
+}
+
 export function parseExploreCall(text) {
   const src = String(text ?? '');
-  const re = /^\*\*`([^`]+)`\*\*(.*)$/gm;
-  const marks = [];
-  let m;
-  while ((m = re.exec(src)) !== null) marks.push({ path: m[1], header: m[2] || '', at: m.index });
+  const marks = sectionMarks(src);
   if (!marks.length) return { envelope: 0, files: [] };
   // Sections run to the next header, or to the trailing guidance quote.
   const tail = src.indexOf('\n> ', marks[marks.length - 1].at);
   const end = tail === -1 ? src.length : tail;
   const files = marks.map((mark, i) => ({
     path: mark.path,
+    omitted: mark.omitted,
     chars: (i + 1 < marks.length ? marks[i + 1].at : end) - mark.at,
     // `mutateElement(calls), onFinished(variable), +32 more` → the defined ones.
     symbols: [...mark.header.matchAll(/([A-Za-z_$][\w$.]*)\(([a-z_]+)\)/g)]
       .filter((s) => DEFINING_KINDS.has(s[2]))
       .map((s) => ({ name: s[1], kind: s[2] })),
-  }));
+  })).filter((f) => !f.omitted).map(({ omitted, ...f }) => f);
   return { envelope: files.reduce((s, f) => s + f.chars, 0), files };
 }
 
@@ -797,13 +815,12 @@ function samePath(a, b) {
 }
 
 /**
- * The files whose SOURCE an explore response returned — its per-file sections,
- * which start with the unique ``**` `` marker (FILE_SECTION_PREFIX in
- * src/mcp/tools.ts). formatEnvelope keys off the same marker; it needs the byte
- * offsets too, which is why it re-scans rather than calling this.
+ * The files whose SOURCE an explore response returned — its per-file sections
+ * (sectionMarks: either renderer's header), less any whose source was omitted.
+ * parseExploreCall reads the same marks, so the two never disagree on a path.
  */
 export function exploreReturnedFiles(text) {
-  return [...String(text ?? '').matchAll(/^\*\*`([^`]+)`\*\*/gm)].map((m) => m[1]);
+  return sectionMarks(text).filter((m) => !m.omitted).map((m) => m.path);
 }
 
 // Every path-shaped token anywhere in a response — flow steps, blast radius,
@@ -1348,6 +1365,22 @@ function selftest() {
   checkIs('  …and the block renders', /efficiency\s+50\.\d%/.test(formatAllocation(s)), true);
   checkIs('a run with no explore says so',
     formatAllocation({ allocation: computeAllocation([], 'answer') }).includes('no semgraph_explore responses'), true);
+
+  // ---- 8. The Rust build's section header: `#### path — names`. ----------
+  // All three shapes semgraph-mcp/src/engine.rs renders (normal, changed-since-sync with the
+  // whole current file, and source omitted), then the trailing heading + quote it ends with.
+  const rust = '## Exploration: q\n\n### Source Code\n\n> The code below is the verbatim source.\n\n'
+    + '#### src/a.ts — foo(function), a.ts(file), +2 more\n\n```typescript\n1\tfoo()\n```\n\n'
+    + '#### src/b b.ts — Bar(class) · ⚠ changed since last index sync; source below is the full current file\n\n```typescript\n1\tclass Bar {}\n```\n\n'
+    + '#### src/c.ts — ⚠ changed on disk after the last index sync — source omitted because indexed line ranges are unsafe and the current file exceeds the 1000-line whole-file cap. Read this file directly.\n\n'
+    + '### Not shown above\n\n- x\n\n> Some file sections were trimmed for size.\n';
+  const pr = parseExploreCall(rust);
+  checkIs('rust header: sections found, omitted-source file left out', JSON.stringify(pr.files.map((f) => f.path)), '["src/a.ts","src/b b.ts"]');
+  checkIs('  …defining symbols read from the header', JSON.stringify(pr.files.map((f) => f.symbols.map((s) => s.name))), '[["foo"],["Bar"]]');
+  checkIs('  …a section stops at the omitted file\'s header', pr.files[1].chars, rust.indexOf('#### src/c.ts') - rust.indexOf('#### src/b b.ts'));
+  checkIs('  …returned files agree with the parse', JSON.stringify(exploreReturnedFiles(rust)), JSON.stringify(pr.files.map((f) => f.path)));
+  checkIs('  …a `#### ` inside numbered source is not a header', exploreReturnedFiles('#### a.rs — X(struct)\n\n```rust\n1\t// #### b.rs — spoofed\n```\n').length, 1);
+  checkIs('TS header still parsed (global 1.6.2 reference arm)', JSON.stringify(exploreReturnedFiles('**`lib/x.js`** — f(function)\n\n1\tx\n')), '["lib/x.js"]');
 
   console.log(`\n${n - failures}/${n} checks passed`);
   return failures;
