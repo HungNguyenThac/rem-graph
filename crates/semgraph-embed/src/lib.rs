@@ -334,17 +334,22 @@ fn parse_safetensors(bytes: &[u8], vocab_len: usize) -> Result<Vec<u16>, ModelEr
         .collect())
 }
 
-/// IEEE 754 half → single. Exact for every finite, subnormal and special value.
+/// IEEE 754 half → single by bit rebasing (no float math on the hot path).
+/// Exact for every finite, subnormal and special value.
 fn f16_to_f32(h: u16) -> f32 {
-    let sign = if h & 0x8000 != 0 { -1.0 } else { 1.0 };
-    let exp = (h >> 10) & 0x1f;
-    let mant = (h & 0x3ff) as f32;
-    match exp {
-        0 => sign * mant * (2f32).powi(-24),
-        31 if mant == 0.0 => sign * f32::INFINITY,
-        31 => f32::NAN,
-        _ => sign * (1.0 + mant / 1024.0) * (2f32).powi(exp as i32 - 15),
-    }
+    let sign = u32::from(h & 0x8000) << 16;
+    let exp = u32::from((h >> 10) & 0x1f);
+    let mant = u32::from(h & 0x3ff);
+    let bits = match exp {
+        // Subnormal (or zero): mant * 2^-24, exact in f32.
+        0 => {
+            let v = mant as f32 * (1.0 / 16_777_216.0);
+            return f32::from_bits(sign | v.to_bits());
+        }
+        31 => sign | 0x7f80_0000 | (mant << 13),
+        _ => sign | ((exp + 112) << 23) | (mant << 13),
+    };
+    f32::from_bits(bits)
 }
 
 #[cfg(test)]
@@ -359,5 +364,24 @@ mod tests {
         assert_eq!(f16_to_f32(0x7bff), 65504.0);
         assert_eq!(f16_to_f32(0x7c00), f32::INFINITY);
         assert!(f16_to_f32(0x7e00).is_nan());
+        assert_eq!(f16_to_f32(0x8000).to_bits(), (-0.0f32).to_bits());
+    }
+
+    /// Every half value against the arithmetic definition.
+    #[test]
+    fn f16_exhaustive() {
+        for h in 0..=u16::MAX {
+            let sign = if h & 0x8000 != 0 { -1.0f64 } else { 1.0 };
+            let exp = i32::from((h >> 10) & 0x1f);
+            let mant = f64::from(h & 0x3ff);
+            let want = match exp {
+                0 => sign * mant * 2f64.powi(-24),
+                31 if mant == 0.0 => sign * f64::INFINITY,
+                31 => f64::NAN,
+                _ => sign * (1.0 + mant / 1024.0) * 2f64.powi(exp - 15),
+            };
+            let got = f64::from(f16_to_f32(h));
+            assert!(got == want || (got.is_nan() && want.is_nan()), "{h:#06x}");
+        }
     }
 }
