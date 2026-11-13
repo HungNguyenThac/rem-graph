@@ -250,7 +250,7 @@ The `semgraph-rs` package builds the `semgraph` binary. The CLI owns:
 - query and analysis commands;
 - MCP process launch and HTTP/stdio observability commands;
 - agent/IDE configuration and Skill installation;
-- shell completion and self-update; and
+- shell completion; and
 - human/JSON output contracts.
 
 The CLI directly uses `semgraph-watch` for one-shot incremental synchronization

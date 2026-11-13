@@ -22,7 +22,6 @@
 | `%USERPROFILE%\Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1`，或 `SEMGRAPH_PS_PROFILE` 指定的文件                 | 加载 PowerShell 补全脚本的一行                                                                                                     | `semgraph completions powershell --install`                                     |
 | 用户状态目录：`$XDG_STATE_HOME/semgraph/`，否则为 `~/.local/state/semgraph/`；Windows 上为 `%LOCALAPPDATA%\semgraph\`             | 每个运行中的 MCP 服务一个小文件，供 `semgraph mcp list` 和 `semgraph http list` 查找；以及每个用 `--detach` 启动的 HTTP 服务的日志 | `serve --mcp` 和 `serve --http`。服务退出后条目会被清除，日志则保留到你删除为止 |
 | 系统临时目录                                                                                                                      | 后台进程的 socket，仅在 `.semgraph/` 所在的文件系统无法容纳 socket 时                                                              | 后台进程                                                                        |
-| `semgraph` 可执行文件                                                                                                             | 新版本                                                                                                                             | `semgraph self-update`                                                          |
 | `${XDG_DATA_HOME:-$HOME/.local/share}/semgraph/models/`，Windows 上为 `%LOCALAPPDATA%\semgraph\models\`，或 `SEMGRAPH_MODEL_PATH` | 用于语义搜索的 potion-code-16M-v2 模型                                                                                             | 安装脚本，除非设置了 `SEMGRAPH_NO_MODEL=1`                                      |
 
 在 WSL 的 Windows 驱动器上，项目目录是 `.semgraph-wsl/` 而不是 `.semgraph/`；`SEMGRAPH_DIR` 可以指定其他名称。
@@ -34,7 +33,7 @@
 | 操作                                    | 连接到                                                                              |
 | --------------------------------------- | ----------------------------------------------------------------------------------- |
 | 建立索引、同步、所有查询和所有 MCP 工具 | 不联网                                                                              |
-| `semgraph self-update`、安装脚本        | GitHub，用于下载发布版本                                                            |
+| 安装脚本                                | GitHub，用于下载发布版本                                                            |
 | 安装脚本                                | Hugging Face，用于下载模型（设置 `SEMGRAPH_NO_MODEL=1` 或已有通过校验的副本时跳过） |
 
 ## 监听连接

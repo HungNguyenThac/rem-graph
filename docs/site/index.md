@@ -196,8 +196,8 @@ home:
         sends: 不联网
         detail: MCP 服务只与启动它的程序通信，HTTP 服务和查看器只在本机监听。
       - name: 安装和更新
-        sends: 从 GitHub 下载
-        detail: 安装脚本和 semgraph self-update 从 GitHub Releases 下载发布版本。
+        sends: 从 GitHub 和 Hugging Face 下载
+        detail: 安装脚本从 GitHub Releases 下载发布版本，并从 Hugging Face 下载搜索模型。
 
   scope:
     title: 它不做什么

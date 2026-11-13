@@ -7,7 +7,7 @@
 - **Positional or `-p/--path`:** `init`, `uninit`, `index`, `sync`, `status`,
   `callers`, `callees`, `impact`, `affected`, `unlock`, `check`, `export`.
 - **`-p/--path` only:** `search`, `files`, `serve`, `audit`, `explore`, `node`.
-- **No project path:** `install`, `uninstall`, `skill`, `version`, `self-update`,
+- **No project path:** `install`, `uninstall`, `skill`, `version`,
   `completions`, `http`, `mcp`.
 
 ---
@@ -45,7 +45,6 @@
 | `mcp`             | Inspect foreground stdio MCP processes                                                                                       | `list`, optional `--json`                                                                                                                  |
 | `ui`              | Open the browser viewer over the existing index (preview: refused unless `SEMGRAPH_UI=1`; see [the viewer reference](ui.md)) | `[path]`, `--port <N>`, `--no-open`, `--read-only`; alias `web`                                                                            |
 | `version`         | Print the semgraph version (same as `--version`)                                                                             | —                                                                                                                                          |
-| `self-update`     | Update the binary in place from the latest GitHub release                                                                    | `--check`, `--force`, `--tag <vX.Y.Z>`                                                                                                     |
 | `completions`     | Print or install shell completions                                                                                           | `<shell>` (bash, zsh, fish, powershell, elvish), `--install`                                                                               |
 
 `query` remains a visible backward-compatible alias for `search`; new scripts,
@@ -421,29 +420,6 @@ semgraph skill update --target=zuno --global
 writes neither file. `--force` applies only to locally modified `SKILL.md`
 content; the instructions block is already explicitly installer-managed by its
 markers.
-
----
-
-## `semgraph self-update` — upgrade in place from GitHub Releases
-
-Detects your platform, downloads the matching
-`semgraph-<version>-<target>.<ext>` asset from the
-[Releases](https://github.com/OWNER/semgraph/releases) page, verifies it,
-and atomically replaces the current executable. A plain `self-update` resolves
-the latest release directly and upgrades in one run, regardless of how many
-versions behind you are.
-
-```bash
-semgraph self-update              # update to the latest release
-semgraph self-update --check      # only report whether a newer version exists
-semgraph self-update --force      # reinstall even if already current
-semgraph self-update --tag vX.Y.Z # pin a specific release tag
-```
-
-If semgraph lives on a root-owned path (e.g. `/usr/local/bin`), run with
-appropriate privileges. Windows assets are `.zip`; if `self-update` cannot fetch
-them automatically, reinstall via
-`cargo install --git https://github.com/OWNER/semgraph semgraph-rs`.
 
 ---
 

@@ -106,14 +106,9 @@ semgraph --version
 
 ## Update
 
-```sh
-semgraph self-update              # the latest release
-semgraph self-update --check      # only report whether a newer release exists
-semgraph self-update --tag vX.Y.Z # a specific release
-```
-
-`self-update` downloads the archive for your platform from GitHub Releases, verifies it and replaces the running
-executable. When `semgraph` lives in a directory you cannot write to, run it with the rights that directory needs.
+Run the install script again. It installs the latest release over the existing executable, or the release
+`SEMGRAPH_VERSION` names, with the same checksum verification, and keeps a model that still verifies. With
+`cargo install`, run the same `cargo install` command again.
 
 A new release may change how the index is built. When it does, `semgraph status` reports the index as outdated, and
 `semgraph sync` rebuilds it. Use `semgraph index --force` only when a command tells you the index needs recovery.

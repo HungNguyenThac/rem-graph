@@ -4,7 +4,7 @@
 
 ## Semgraph 用了 AI 吗？会把我的代码发到别处吗？
 
-没有，也不会。Semgraph 不包含任何模型，索引和查询完全在你的电脑上进行。只有安装脚本和 `semgraph self-update` 会联网，用于从 GitHub 下载发布版本。[数据与网络](../privacy.md)列出了 Semgraph 读取、写入和连接的全部内容。
+没有。`semgraph` 可执行文件不运行任何模型，索引和查询完全在你的电脑上进行。只有安装脚本会联网：从 GitHub 下载发布版本，并从 Hugging Face 下载供即将推出的语义搜索使用的 potion-code-16M-v2 模型。目前没有任何功能读取该模型。[数据与网络](../privacy.md)列出了 Semgraph 读取、写入和连接的全部内容。
 
 ## 要把 `.semgraph/` 提交到仓库吗？
 
@@ -27,7 +27,7 @@
 
 ## 提示索引由更新的 Semgraph 版本建立
 
-这份索引由较新的版本建立，而读取它的 Semgraph 版本较旧。Semgraph 不会猜测它不认识的格式。请用 `semgraph self-update` 或安装脚本更新所有副本，包括 Agent 或编辑器启动的那一个；更新后，重启已经在运行的 Agent 和编辑器。
+这份索引由较新的版本建立，而读取它的 Semgraph 版本较旧。Semgraph 不会猜测它不认识的格式。请用安装脚本更新所有副本，包括 Agent 或编辑器启动的那一个；更新后，重启已经在运行的 Agent 和编辑器。
 
 ## Agent 每次调用都要求提供 `projectPath`
 

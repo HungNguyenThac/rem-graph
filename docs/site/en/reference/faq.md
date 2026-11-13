@@ -4,8 +4,9 @@ This page answers the questions people ask most often when they start using Semg
 
 ## Does Semgraph use AI, or send my code anywhere?
 
-No. Semgraph contains no model of any kind, and indexing and queries run entirely on your computer. The only commands
-that go online are the install scripts and `semgraph self-update`, which download releases from GitHub.
+No. The `semgraph` executable runs no model of any kind, and indexing and queries run entirely on your computer. Only
+the install scripts go online: they download the release from GitHub and the potion-code-16M-v2 model for the
+upcoming semantic search from Hugging Face. Nothing reads that model yet.
 [Data and network](../privacy.md) lists everything Semgraph reads, writes and opens.
 
 ## Should I commit `.semgraph/`?
@@ -36,8 +37,7 @@ built in, so Semgraph refuses to use it elsewhere rather than answer about the w
 ## It says the index was built by a newer Semgraph version.
 
 A newer release built this index, and the copy of Semgraph reading it is older. Semgraph will not guess at a format
-it does not know. Update every copy, including the one your agent or editor starts, with `semgraph self-update` or
-the install script. After an update, restart the agents and editors that were already running.
+it does not know. Update every copy, including the one your agent or editor starts, with the install script. After an update, restart the agents and editors that were already running.
 
 ## My agent asks for `projectPath` on every call.
 

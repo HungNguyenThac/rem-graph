@@ -23,7 +23,6 @@ The files of the project you index, within the rules described in [Configuration
 | `%USERPROFILE%\Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1`, or the file in `SEMGRAPH_PS_PROFILE`              | One line that loads the PowerShell completion script                                                                                                    | `semgraph completions powershell --install`                                                                           |
 | Your user state directory: `$XDG_STATE_HOME/semgraph/`, else `~/.local/state/semgraph/`; `%LOCALAPPDATA%\semgraph\` on Windows  | One small file per running MCP server, so `semgraph mcp list` and `semgraph http list` can find them, and a log per HTTP server started with `--detach` | `serve --mcp` and `serve --http`. Entries are cleared once the server has exited; the logs stay until you delete them |
 | The system temp directory                                                                                                       | The background process's socket, only on filesystems that cannot hold one inside `.semgraph/`                                                           | the background process                                                                                                |
-| The `semgraph` executable                                                                                                       | The new version                                                                                                                                         | `semgraph self-update`                                                                                                |
 | `${XDG_DATA_HOME:-$HOME/.local/share}/semgraph/models/`, `%LOCALAPPDATA%\semgraph\models\` on Windows, or `SEMGRAPH_MODEL_PATH` | The potion-code-16M-v2 model for semantic search                                                                                                        | the install scripts, unless `SEMGRAPH_NO_MODEL=1`                                                                     |
 
 On a WSL Windows drive the project directory is `.semgraph-wsl/` instead of `.semgraph/`, and `SEMGRAPH_DIR`
@@ -36,7 +35,7 @@ chooses another name.
 | Action                                         | Connects to                                                                                             |
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | Indexing, sync, every query and every MCP tool | nothing                                                                                                 |
-| `semgraph self-update`, the install scripts    | GitHub, to download a release                                                                           |
+| The install scripts                            | GitHub, to download a release                                                                           |
 | The install scripts                            | Hugging Face, to download the model (skipped with `SEMGRAPH_NO_MODEL=1` or when a verified copy exists) |
 
 ## What listens for connections

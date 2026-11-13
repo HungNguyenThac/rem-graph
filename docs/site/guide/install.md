@@ -91,13 +91,7 @@ semgraph --version
 
 ## 更新
 
-```sh
-semgraph self-update              # 最新版本
-semgraph self-update --check      # 只检查是否有新版本
-semgraph self-update --tag vX.Y.Z # 指定版本
-```
-
-`self-update` 从 GitHub Releases 下载适合当前平台的压缩包，校验后替换正在运行的可执行文件。如果 `semgraph` 所在目录需要更高权限才能写入，请以相应权限运行。
+再次运行安装脚本即可。它会以同样的校验方式，把最新版本（或 `SEMGRAPH_VERSION` 指定的版本）安装到现有可执行文件的位置，并保留仍然通过校验的模型。通过 `cargo install` 安装的，再次运行同一条 `cargo install` 命令。
 
 新版本可能会改变索引的构建方式。这种情况下，`semgraph status` 会报告索引已过期，运行 `semgraph sync` 即可重建。只有在命令明确提示索引需要恢复时，才使用 `semgraph index --force`。详见 [CLI 参考](../../cli.md#extraction-version-upgrades)。
 

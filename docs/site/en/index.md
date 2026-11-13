@@ -196,8 +196,8 @@ home:
         sends: Nothing
         detail: The MCP server talks to the program that started it; the HTTP server and the viewer listen on the local machine.
       - name: Install and updates
-        sends: Downloads from GitHub
-        detail: The install scripts and semgraph self-update fetch releases from GitHub Releases.
+        sends: Downloads from GitHub and Hugging Face
+        detail: The install scripts fetch releases from GitHub Releases and the search model from Hugging Face.
 
   scope:
     title: What it does not do
