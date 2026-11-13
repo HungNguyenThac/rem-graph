@@ -51,6 +51,12 @@ KNOWN_DIFFS.md
 ui/
 crates/semgraph-ui/viewer/
 
+# The agent-eval harness is imported from the colbymchenry/codegraph-derived
+# TypeScript fork (see NOTICE) and keeps that formatting so it stays diffable
+# against the copy it came from; its gate is `bash scripts/agent-eval/t2-check.sh`
+# and `node scripts/agent-eval/parse-run.mjs --selftest`.
+scripts/agent-eval/
+
 # Build artifacts / vendored deps.
 target/
 dist/
