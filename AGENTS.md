@@ -3,7 +3,9 @@
 Semgraph is a deterministic tree-sitter + SQLite/FTS5 code knowledge graph. The
 single `semgraph` binary indexes source, resolves relationships, answers graph
 queries through the CLI and MCP, and can keep an index current through a local
-daemon. It contains no AI, vector database, embedding model, or LLM runtime.
+daemon. It contains no AI service, LLM, inference runtime, or vector database;
+the only model path is a static embedding encoder (`semgraph-embed`, not yet
+wired in) over a model the install scripts fetch.
 
 This file is the canonical instruction source for coding agents. `CLAUDE.md`
 imports it; do not create a second agent guide. Detailed, changeable behavior
@@ -65,8 +67,14 @@ exclude = ["crates/semgraph-ui/viewer/"]
    different column appends `:{column}` (zero-based UTF-16 code units, upstream
    #1349), so it no longer overwrites the first. Never change this formula
    incidentally.
-4. **No AI/vector runtime.** Do not add AI, LLM, embedding, vector-database, or
-   inference dependencies. `scripts/guardrail.sh` enforces the dependency boundary.
+4. **No AI service, LLM, or inference runtime; static embeddings only.** Do not
+   add AI, LLM, inference, ML-framework, tokenizer, or vector-database
+   dependencies; `scripts/guardrail.sh` enforces the dependency boundary. The one
+   embedding path is `semgraph-embed`: a hand-written static encoder (token
+   lookup and mean, no neural network) for one pinned model. The binary never
+   downloads the model (the install scripts do). A missing or invalid model turns
+   semantic search off, and output is then identical to graph-only output. Graph
+   artifacts (nodes, edges, IDs, goldens) never depend on the model.
 5. **Project containment.** Managed state stays under the selected project index
    root. Filesystem fallbacks must prove lexical containment before probing or
    reading a path. Do not broaden project authority through ancestor discovery,

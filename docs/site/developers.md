@@ -40,7 +40,7 @@ Rust 版本固定在 `rust-toolchain.toml` 中；编译 SQLite 和各语言的�
 
 - **输出确定**：同样的源码和配置得到同样的索引，`sync` 与完整重建结果一致。
 - **golden 逐字节稳定**：提取结果与参考产物逐字节比对；有意改变输出时，按[等价性说明](../equivalence.md)重新生成。
-- **不含模型**：构建中不能引入任何 AI、embedding 或向量相关的依赖，有专门的防护脚本检查。
+- **不含模型运行时**：构建中不能引入任何 AI 服务、LLM、推理、分词器或向量相关的依赖，有专门的防护脚本检查。唯一的 embedding 路径是手写的静态编码器，其模型由安装脚本下载；没有该模型时，输出与纯图结构的输出完全相同。
 - **出错即停止**：有歧义或不安全的答案保持未解析或直接拒绝。
 
 完整规则（包括提交信息和发布流程）见[贡献者约定](https://github.com/OWNER/semgraph/blob/main/AGENTS.md)和 [CONTRIBUTING.md](https://github.com/OWNER/semgraph/blob/main/CONTRIBUTING.md)。

@@ -49,7 +49,9 @@ answer and the tables in between.
   full rebuild.
 - **Byte-stable goldens.** Extraction output is compared byte for byte against reference artifacts; the
   [equivalence page](../../equivalence.md) explains how to regenerate them for an intended change.
-- **No model.** No AI, embedding or vector dependency may enter the build; a guardrail script enforces it.
+- **No model runtime.** No AI service, LLM, inference, tokenizer or vector dependency may enter the build; a
+  guardrail script enforces it. The one embedding path is a hand-written static encoder over a model the install
+  scripts fetch; without that model the output is exactly the graph-only output.
 - **Fail closed.** An ambiguous or unsafe answer stays unresolved or is refused.
 
 The [contributor contract](https://github.com/OWNER/semgraph/blob/main/AGENTS.md) and

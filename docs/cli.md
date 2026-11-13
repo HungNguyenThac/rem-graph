@@ -1431,9 +1431,10 @@ golden byte-stable output.
 
 **Does not:**
 
-- No AI / vector / embedding / LLM path anywhere inside the binary (hard
-  constraint, guardrail-enforced; LLM combination happens in the orchestration
-  layer).
+- No AI / vector / embedding / LLM path inside the binary yet: the static
+  encoder in `semgraph-embed` is not wired in, and AI services, LLMs and
+  inference runtimes stay out (guardrail-enforced, AGENTS.md invariant 4; LLM
+  combination happens in the orchestration layer).
 - No semantic search; search is FTS5 + deterministic scoring only.
 - Concrete `FrameworkResolver`s exist for NestJS, React, Vue, Godot, and Tauri;
   other framework resolution remains explicitly deferred.
