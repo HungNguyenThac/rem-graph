@@ -1980,6 +1980,7 @@ dependencies = [
  "assert_fs",
  "serde_json",
  "thiserror",
+ "unicode-normalization",
 ]
 
 [[package]]

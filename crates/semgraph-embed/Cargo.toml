@@ -16,6 +16,7 @@ readme = "../../README.md"
 [dependencies]
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+unicode-normalization = "0.1"
 
 [dev-dependencies]
 assert_fs = { workspace = true }

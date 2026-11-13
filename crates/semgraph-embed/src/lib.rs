@@ -11,6 +11,9 @@ use std::path::Path;
 
 use serde_json::Value;
 
+mod tokenizer;
+mod unicode_tables;
+
 /// Embedding width of potion-code-16M-v2.
 pub const DIM: usize = 256;
 
@@ -33,17 +36,73 @@ pub enum ModelError {
 }
 
 pub struct Model {
-    vocab: HashMap<String, u32>,
+    tok: TokenizerConfig,
     /// Row-major `[vocab, DIM]` F16 bit patterns.
     embeddings: Vec<u16>,
-    unk_id: u32,
-    max_input_chars_per_word: usize,
     /// model2vec truncates query text to `max_length * median_token_length` chars.
     median_token_len: usize,
     normalize: bool,
 }
 
+/// model2vec's default `max_length` for `encode`: what a query gets.
+pub const QUERY_MAX_TOKENS: usize = 512;
+
 impl Model {
+    /// Token ids as model2vec's `StaticModel.tokenize(text, max_length)`:
+    /// char-truncate to `max_length * median_token_len`, tokenize (the
+    /// tokenizer's own truncation applies, before `[UNK]` removal), drop
+    /// `[UNK]`, then keep at most `max_length` ids.
+    pub fn tokenize(&self, text: &str, max_length: Option<usize>) -> Vec<u32> {
+        let text = match max_length {
+            // Python slices by code point.
+            Some(m) => match text.char_indices().nth(m * self.median_token_len) {
+                Some((cut, _)) => &text[..cut],
+                None => text,
+            },
+            None => text,
+        };
+        let wp = tokenizer::WordPiece {
+            vocab: &self.tok.vocab,
+            unk_id: self.tok.unk_id,
+            pad_id: self.tok.pad_id,
+            max_input_chars_per_word: self.tok.max_input_chars_per_word,
+        };
+        let mut ids = wp.encode(text);
+        if let Some(n) = self.tok.truncation {
+            ids.truncate(n);
+        }
+        ids.retain(|&id| id != self.tok.unk_id);
+        if let Some(m) = max_length {
+            ids.truncate(m);
+        }
+        ids
+    }
+
+    /// Mean of the token rows, L2-normalized when `config.json` says so; all
+    /// zeros when no token survives. Same as `model2vec.encode([text])` for a
+    /// single text: no batch padding, so the vector never depends on what else
+    /// is encoded alongside it.
+    pub fn encode(&self, text: &str, max_length: Option<usize>) -> [f32; DIM] {
+        let ids = self.tokenize(text, max_length);
+        let mut v = [0f32; DIM];
+        if ids.is_empty() {
+            return v;
+        }
+        for &id in &ids {
+            let row = &self.embeddings[id as usize * DIM..][..DIM];
+            for (acc, &h) in v.iter_mut().zip(row) {
+                *acc += f16_to_f32(h);
+            }
+        }
+        let n = ids.len() as f32;
+        v.iter_mut().for_each(|x| *x /= n);
+        if self.normalize {
+            let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt() + 1e-32;
+            v.iter_mut().for_each(|x| *x /= norm);
+        }
+        v
+    }
+
     pub fn load(dir: &Path) -> Result<Self, ModelError> {
         let read = |file: &'static str| {
             std::fs::read(dir.join(file)).map_err(|source| ModelError::Io { file, source })
@@ -54,8 +113,8 @@ impl Model {
         };
 
         let tok = json("tokenizer.json", &read("tokenizer.json")?)?;
-        let (vocab, unk_id, max_input_chars_per_word) = parse_tokenizer(&tok)?;
-        let embeddings = parse_safetensors(&read("model.safetensors")?, vocab.len())?;
+        let tok = parse_tokenizer(&tok)?;
+        let embeddings = parse_safetensors(&read("model.safetensors")?, tok.vocab.len())?;
         let normalize = match read("config.json") {
             Ok(bytes) => json("config.json", &bytes)?["normalize"]
                 .as_bool()
@@ -63,7 +122,7 @@ impl Model {
             Err(_) => false,
         };
 
-        let mut lens: Vec<usize> = vocab.keys().map(|t| t.chars().count()).collect();
+        let mut lens: Vec<usize> = tok.vocab.keys().map(|t| t.chars().count()).collect();
         lens.sort_unstable();
         // numpy median of ints then int(): mean of the two middle values, floored.
         let n = lens.len();
@@ -74,21 +133,19 @@ impl Model {
         };
 
         Ok(Self {
-            vocab,
+            tok,
             embeddings,
-            unk_id,
-            max_input_chars_per_word,
             median_token_len,
             normalize,
         })
     }
 
     pub fn vocab_size(&self) -> usize {
-        self.vocab.len()
+        self.tok.vocab.len()
     }
 }
 
-fn parse_tokenizer(tok: &Value) -> Result<(HashMap<String, u32>, u32, usize), ModelError> {
+fn parse_tokenizer(tok: &Value) -> Result<TokenizerConfig, ModelError> {
     let bad = |m: String| ModelError::Tokenizer(m);
     let n = &tok["normalizer"];
     if n["type"] != "BertNormalizer" {
@@ -149,8 +206,45 @@ fn parse_tokenizer(tok: &Value) -> Result<(HashMap<String, u32>, u32, usize), Mo
     let unk_id = *vocab
         .get(unk)
         .ok_or_else(|| bad(format!("unk_token {unk:?} not in vocab")))?;
-    let max_chars = m["max_input_chars_per_word"].as_u64().unwrap_or(100) as usize;
-    Ok((vocab, unk_id, max_chars))
+    let max_input_chars_per_word = m["max_input_chars_per_word"].as_u64().unwrap_or(100) as usize;
+
+    // Only the two added tokens this model ships are implemented; fail closed
+    // on anything else rather than tokenize differently from Python.
+    let mut pad_id = None;
+    for t in tok["added_tokens"].as_array().into_iter().flatten() {
+        let id = t["id"].as_u64().map(|i| i as u32);
+        let ok = match t["content"].as_str() {
+            Some(c) if c == unk => id == Some(unk_id) && t["normalized"] == false,
+            Some("[PAD]") => {
+                pad_id = id.filter(|i| vocab.get("[PAD]") == Some(i));
+                pad_id.is_some() && t["normalized"] == true && t["single_word"] == true
+            }
+            _ => false,
+        };
+        if !ok {
+            return Err(bad(format!("unsupported added token {t}")));
+        }
+    }
+    let truncation = match &tok["truncation"] {
+        Value::Null => None,
+        t if t["direction"] == "Right" => t["max_length"].as_u64().map(|n| n as usize),
+        t => return Err(bad(format!("unsupported truncation {t}"))),
+    };
+    Ok(TokenizerConfig {
+        vocab,
+        unk_id,
+        pad_id,
+        max_input_chars_per_word,
+        truncation,
+    })
+}
+
+struct TokenizerConfig {
+    vocab: HashMap<String, u32>,
+    unk_id: u32,
+    pad_id: Option<u32>,
+    max_input_chars_per_word: usize,
+    truncation: Option<usize>,
 }
 
 fn parse_safetensors(bytes: &[u8], vocab_len: usize) -> Result<Vec<u16>, ModelError> {
@@ -207,8 +301,10 @@ fn parse_safetensors(bytes: &[u8], vocab_len: usize) -> Result<Vec<u16>, ModelEr
         }
     };
     Ok(bytes[data_start + s..data_start + e]
-        .chunks_exact(2)
-        .map(|b| u16::from_le_bytes([b[0], b[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&b| u16::from_le_bytes(b))
         .collect())
 }
 
