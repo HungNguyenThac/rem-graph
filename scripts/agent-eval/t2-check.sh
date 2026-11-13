@@ -250,7 +250,7 @@ fi
 if [ "${T2_REAL:-0}" = 1 ]; then
   echo "[real] probe against the installed claude"
   expect "real claude: global CLAUDE.md excluded" 0 "global CLAUDE.md excluded" -- \
-    env CG_BIN="$B/semgraph" AGENT_EVAL_OUT="$T/outreal" CG_PREFLIGHT_ONLY=1 CG_ARMS=cg \
+    env CG_BIN="$B/semgraph" AGENT_EVAL_OUT="$T/outreal" CG_INSTR_DIR="$T/instr" CG_PREFLIGHT_ONLY=1 CG_ARMS=cg \
         bash "$H/run-all.sh" "$T/repo" q headless
 fi
 
