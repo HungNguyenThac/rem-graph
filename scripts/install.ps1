@@ -1,6 +1,11 @@
 #Requires -Version 5.1
-<# Install semgraph from a GitHub Release after mandatory SHA-256 verification.
-Environment: SEMGRAPH_VERSION and SEMGRAPH_INSTALL_DIR. #>
+<# Install semgraph from a GitHub Release after mandatory SHA-256 verification,
+then fetch the potion-code-16M-v2 model for semantic search, pinned by revision
+and SHA-256. A failed model fetch only warns: semgraph runs without it, with
+semantic search off.
+Environment: SEMGRAPH_VERSION, SEMGRAPH_INSTALL_DIR, SEMGRAPH_MODEL_PATH (model
+directory, default %LOCALAPPDATA%\semgraph\models\potion-code-16M-v2) and
+SEMGRAPH_NO_MODEL=1 (skip the model). #>
 $ErrorActionPreference = 'Stop'
 
 $Repo = 'OWNER/semgraph'
@@ -87,6 +92,81 @@ try {
 $exe = Join-Path $installDir "$Bin.exe"
 Write-Host "Installed: $exe"
 & $exe --version
+
+$modelRepo = 'minishlab/potion-code-16M-v2'
+$modelRev = 'e9d2a44ca6a05ac6685f3b23709ea57eb7352d5b'
+$modelFiles = [ordered]@{
+    'config.json'       = '148e5691a6fcc553437156859701fba017a1ba5d340b170f17e0f3668fb861a7'
+    'tokenizer.json'    = '107bbdcbad4bff1d299b7a4c3a2fb17c52890688b7dd0e4c9deab79d3c4f3d45'
+    'model.safetensors' = '75cf7a6c2171b230ad19b1e7d8e0b1aee86da5a02af8e7cacedd9921d227623c'
+}
+
+# Every pinned file is present in $Dir with its pinned SHA-256.
+function Test-SemgraphModel([string]$Dir) {
+    foreach ($f in $modelFiles.Keys) {
+        $p = Join-Path $Dir $f
+        if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { return $false }
+        if ((Get-FileHash -Algorithm SHA256 -LiteralPath $p).Hash -ine $modelFiles[$f]) { return $false }
+    }
+    return $true
+}
+
+if ($env:SEMGRAPH_NO_MODEL -eq '1') {
+    Write-Host 'Model: skipped (SEMGRAPH_NO_MODEL=1)'
+} else {
+    $modelDir = if ($env:SEMGRAPH_MODEL_PATH) {
+        $env:SEMGRAPH_MODEL_PATH
+    } else {
+        Join-Path $env:LOCALAPPDATA 'semgraph\models\potion-code-16M-v2'
+    }
+    $hfHub = if ($env:HF_HUB_CACHE) {
+        $env:HF_HUB_CACHE
+    } elseif ($env:HF_HOME) {
+        Join-Path $env:HF_HOME 'hub'
+    } else {
+        Join-Path $env:USERPROFILE '.cache\huggingface\hub'
+    }
+    $hfSnapshot = Join-Path $hfHub "models--minishlab--potion-code-16M-v2\snapshots\$modelRev"
+    if (Test-SemgraphModel $modelDir) {
+        Write-Host "Model: already installed in $modelDir"
+    } elseif (Test-SemgraphModel $hfSnapshot) {
+        Write-Host "Model: using the Hugging Face cache copy in $hfSnapshot"
+    } else {
+        # Download and verify every file before placing any, so a failed or
+        # tampered download never reaches the directory semgraph loads from.
+        $modelTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("semgraph-model-" + [Guid]::NewGuid().ToString('N'))
+        $savedProgress = $ProgressPreference
+        try {
+            # Windows PowerShell 5.1's progress bar slows a large download severalfold.
+            $ProgressPreference = 'SilentlyContinue'
+            New-Item -ItemType Directory -Path $modelTmp -Force | Out-Null
+            Write-Host "Downloading model $modelRepo (~32 MB) to $modelDir"
+            foreach ($f in $modelFiles.Keys) {
+                $out = Join-Path $modelTmp $f
+                try {
+                    Invoke-WebRequest -Uri "https://huggingface.co/$modelRepo/resolve/$modelRev/$f" `
+                        -OutFile $out -Headers @{ 'User-Agent' = 'semgraph-installer' }
+                } catch {
+                    throw "model download failed: $f"
+                }
+                if ((Get-FileHash -Algorithm SHA256 -LiteralPath $out).Hash -ine $modelFiles[$f]) {
+                    throw "checksum mismatch for model file $f"
+                }
+            }
+            New-Item -ItemType Directory -Path $modelDir -Force | Out-Null
+            foreach ($f in $modelFiles.Keys) {
+                Move-Item -LiteralPath (Join-Path $modelTmp $f) -Destination (Join-Path $modelDir $f) -Force
+            }
+            Write-Host "Model: sha256 OK, installed in $modelDir"
+        } catch {
+            Write-Warning "$($_.Exception.Message)"
+            Write-Warning 'semgraph is installed without its model; semantic search stays off. Re-run the installer to retry.'
+        } finally {
+            $ProgressPreference = $savedProgress
+            Remove-Item -Path $modelTmp -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
 
 # Persist only the User PATH. Never write the process-composed $env:Path back to
 # the user environment because it can contain System PATH entries and expanded

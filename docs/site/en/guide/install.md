@@ -33,6 +33,19 @@ It adds that directory to your **user** `PATH` if it is not there yet; open a ne
 
 In Git Bash, MSYS2 or Cygwin, use the PowerShell script: the shell script stops and points you to it.
 
+## The semantic search model
+
+After the executable, both scripts download the `minishlab/potion-code-16M-v2` model (about 32 MB, MIT licensed)
+from Hugging Face, pinned to one revision. Each file must match the SHA-256 written in the script; nothing is placed
+until every file does. The model goes into `${XDG_DATA_HOME:-$HOME/.local/share}/semgraph/models/potion-code-16M-v2`,
+or `%LOCALAPPDATA%\semgraph\models\potion-code-16M-v2` on Windows; `SEMGRAPH_MODEL_PATH` chooses another directory.
+
+The download is skipped when that directory, or the Hugging Face cache (where tools such as Semble keep it), already
+holds a verified copy. Set `SEMGRAPH_NO_MODEL=1` to skip it altogether. A failed or mismatched download does not stop
+the install: the script warns and `semgraph` works without the model. Run the script again to retry.
+
+The model is for the semantic search layer, which is not wired into `semgraph` yet; today nothing reads it.
+
 ## Install a specific version
 
 Both scripts install the latest release unless `SEMGRAPH_VERSION` names one. To make an install reproducible, take
@@ -128,6 +141,7 @@ Remove what Semgraph wrote, then the executable:
 6. **Delete the executable**: `$HOME/.local/bin/semgraph`, or `semgraph.exe` in `%LOCALAPPDATA%\Programs\semgraph`
    on Windows, or the directory you chose with `SEMGRAPH_INSTALL_DIR`. With `cargo install`, run
    `cargo uninstall semgraph-rs`. On Windows, also remove that directory from your user `PATH`.
+7. **Delete the model** directory the install script wrote (see [The semantic search model](#the-semantic-search-model)).
 
 Neither `uninstall` nor `uninit` removes the executable. [Data and network](../privacy.md) lists everything Semgraph
 writes, including the small registry files running MCP servers keep in your user state directory.

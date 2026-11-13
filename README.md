@@ -66,6 +66,11 @@ curl -fsSL https://raw.githubusercontent.com/OWNER/semgraph/main/scripts/install
 irm https://raw.githubusercontent.com/OWNER/semgraph/main/scripts/install.ps1 | iex
 ```
 
+The installers then fetch the `potion-code-16M-v2` model (about 32 MB) for the
+upcoming semantic search layer, pinned by revision and SHA-256; a failed fetch
+only warns. `SEMGRAPH_NO_MODEL=1` skips it, and `SEMGRAPH_MODEL_PATH` chooses
+where it goes. See [Install](docs/site/en/guide/install.md#the-semantic-search-model).
+
 Pin an exact release when reproducibility matters:
 
 ```sh

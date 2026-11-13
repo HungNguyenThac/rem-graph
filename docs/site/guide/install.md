@@ -26,6 +26,14 @@ irm https://raw.githubusercontent.com/OWNER/semgraph/main/scripts/install.ps1 | 
 
 在 Git Bash、MSYS2 或 Cygwin 中请使用 PowerShell 脚本：shell 脚本会停止并提示改用它。
 
+## 语义搜索模型
+
+安装可执行文件之后，两个脚本都会从 Hugging Face 下载固定版本的 `minishlab/potion-code-16M-v2` 模型（约 32 MB，MIT 许可）。每个文件都必须与脚本中写明的 SHA-256 一致；只有全部文件都通过校验后才会放入目标目录。模型保存在 `${XDG_DATA_HOME:-$HOME/.local/share}/semgraph/models/potion-code-16M-v2`，Windows 上为 `%LOCALAPPDATA%\semgraph\models\potion-code-16M-v2`；可以用 `SEMGRAPH_MODEL_PATH` 指定其他目录。
+
+如果该目录或 Hugging Face 缓存（Semble 等工具会把模型放在那里）中已有通过校验的副本，就不会再下载。设置 `SEMGRAPH_NO_MODEL=1` 可以完全跳过。下载失败或校验不一致不会中断安装：脚本会给出警告，`semgraph` 在没有模型时照常工作。重新运行脚本即可重试。
+
+该模型用于语义搜索层，这一层尚未接入 `semgraph`；目前没有任何功能读取它。
+
 ## 安装指定版本
 
 两个脚本默认安装最新版本，设置 `SEMGRAPH_VERSION` 可以指定版本。需要可复现的安装时，请从同一个标签获取脚本：
@@ -103,5 +111,6 @@ semgraph self-update --tag vX.Y.Z # 指定版本
 4. **移除 shell 补全**：如果用 `semgraph completions <shell> --install` 安装过补全，删除补全文件；zsh 和 elvish 还要删除你添加到 shell 配置中的那一行；PowerShell 还要删除它添加到用户目录下 `Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1`（或 `SEMGRAPH_PS_PROFILE` 指定的文件）中的那一行。[补全参考](../../cli.md#semgraph-completions--shell-completions)列出了这些文件。
 5. **删除你指定位置的文件**：用 `--debug-log <文件>` 写出的诊断日志和用 `semgraph export -o <文件>` 导出的图，都保留在你指定的位置。
 6. **删除可执行文件**：`$HOME/.local/bin/semgraph`，Windows 上是 `%LOCALAPPDATA%\Programs\semgraph` 中的 `semgraph.exe`，或你用 `SEMGRAPH_INSTALL_DIR` 指定的目录。通过 `cargo install` 安装的，运行 `cargo uninstall semgraph-rs`。Windows 上还要从用户 `PATH` 中移除该目录。
+7. **删除模型**：删除安装脚本写入的模型目录（见[语义搜索模型](#语义搜索模型)）。
 
 `uninstall` 和 `uninit` 都不会删除可执行文件。[数据与网络](../privacy.md)列出了 Semgraph 写入的全部内容，包括运行中的 MCP 服务在用户状态目录中保留的小型登记文件。
