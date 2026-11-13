@@ -56,7 +56,6 @@ fn load_err(tok: &Value, st: &[u8]) -> String {
 #[test]
 fn real_model_loads() {
     let Some(dir) = common::real_model_dir() else {
-        eprintln!("skip: potion-code-16M-v2 not in the Hugging Face cache");
         return;
     };
     assert_eq!(Model::load(&dir).unwrap().vocab_size(), 63_457);

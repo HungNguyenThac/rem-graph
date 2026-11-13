@@ -9,7 +9,6 @@ use serde_json::Value;
 #[test]
 fn matches_python_model2vec() {
     let Some(dir) = common::real_model_dir() else {
-        eprintln!("skip: potion-code-16M-v2 not in the Hugging Face cache");
         return;
     };
     let model = Model::load(&dir).unwrap();
