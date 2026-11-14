@@ -25,10 +25,13 @@ notify = { workspace = true }
 rusqlite = { workspace = true }
 serde_json = { workspace = true }
 semgraph-core = { path = "../semgraph-core" }
+semgraph-embed = { path = "../semgraph-embed" }
 semgraph-extract = { path = "../semgraph-extract" }
 semgraph-resolve = { path = "../semgraph-resolve" }
 semgraph-store = { path = "../semgraph-store" }
 rayon = { workspace = true }
+tracing = { workspace = true }
+tree-sitter = { workspace = true }
 
 [dev-dependencies]
 # Self-reference with `test-hooks`, so integration tests compile the writer

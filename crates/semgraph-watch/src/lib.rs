@@ -1,5 +1,6 @@
 pub mod case_folded;
 pub mod cfml_heads;
+pub mod chunks;
 pub mod class_heads;
 pub mod control_inputs;
 pub mod cpp_dependents;

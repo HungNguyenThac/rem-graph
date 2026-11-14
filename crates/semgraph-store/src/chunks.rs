@@ -10,8 +10,10 @@
 //! and replaces them; readers must treat such a file's chunks as stale.
 
 use rusqlite::{OptionalExtension, params};
+use semgraph_core::types::FileRecord;
 
 use crate::connection::Store;
+use crate::queries::row_to_file;
 
 const CHUNK_TABLES: &str = r#"
 CREATE TABLE IF NOT EXISTS chunk_files (
@@ -98,19 +100,18 @@ impl Store {
         tx.commit()
     }
 
-    /// Files whose chunks are missing or were cut from other content, with the
-    /// content hash their file record holds now, ordered by path.
-    pub fn files_needing_chunks(&self) -> rusqlite::Result<Vec<(String, String)>> {
+    /// The records of files whose chunks are missing or were cut from other
+    /// content, ordered by path.
+    pub fn files_needing_chunks(&self) -> rusqlite::Result<Vec<FileRecord>> {
         let sql = if self.has_chunk_tables()? {
-            "SELECT f.path, f.content_hash FROM files f
+            "SELECT f.* FROM files f
              LEFT JOIN chunk_files c ON c.path = f.path
              WHERE c.content_hash IS NOT f.content_hash ORDER BY f.path"
         } else {
-            "SELECT path, content_hash FROM files ORDER BY path"
+            "SELECT * FROM files ORDER BY path"
         };
         let mut stmt = self.conn.prepare(sql)?;
-        stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-            .collect()
+        stmt.query_map([], row_to_file)?.collect()
     }
 
     /// `(files with current chunks, files)`: how much of the index semantic
@@ -134,7 +135,7 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
-    use semgraph_core::types::{FileRecord, Language};
+    use semgraph_core::types::Language;
 
     use super::*;
 
@@ -172,6 +173,11 @@ mod tests {
         }
     }
 
+    fn needing(store: &Store) -> Vec<String> {
+        let files = store.files_needing_chunks().unwrap();
+        files.into_iter().map(|f| f.path).collect()
+    }
+
     fn count(store: &Store, table: &str) -> i64 {
         store
             .connection()
@@ -185,10 +191,7 @@ mod tests {
         store.upsert_file(&file("b.rs", "h2")).unwrap();
         store.upsert_file(&file("a.rs", "h1")).unwrap();
         assert!(!store.has_chunk_tables().unwrap());
-        assert_eq!(
-            store.files_needing_chunks().unwrap(),
-            [("a.rs".into(), "h1".into()), ("b.rs".into(), "h2".into())]
-        );
+        assert_eq!(needing(&store), ["a.rs", "b.rs"]);
         assert_eq!(store.chunk_coverage().unwrap(), (0, 2));
     }
 
@@ -200,10 +203,7 @@ mod tests {
         store
             .replace_file_chunks("a.rs", "h1", &[chunk(1), chunk(5)])
             .unwrap();
-        assert_eq!(
-            store.files_needing_chunks().unwrap(),
-            [("b.rs".into(), "h1".into())]
-        );
+        assert_eq!(needing(&store), ["b.rs"]);
         assert_eq!(store.chunk_coverage().unwrap(), (1, 2));
         let vec: Vec<u8> = store
             .connection()

@@ -2185,12 +2185,15 @@ dependencies = [
  "rayon",
  "rusqlite",
  "semgraph-core",
+ "semgraph-embed",
  "semgraph-extract",
  "semgraph-resolve",
  "semgraph-store",
  "semgraph-watch",
  "serde",
  "serde_json",
+ "tracing",
+ "tree-sitter",
  "windows-sys 0.61.2",
 ]
 

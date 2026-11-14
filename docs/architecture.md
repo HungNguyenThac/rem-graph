@@ -40,6 +40,7 @@ graph TD
     watch --> extract
     watch --> resolve
     watch --> store
+    watch --> embed
     daemon --> core
     daemon --> mcp
     daemon --> watch

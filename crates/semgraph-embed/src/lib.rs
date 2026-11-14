@@ -7,7 +7,8 @@
 //! a reason; the caller turns semantic search off and keeps the graph-only output.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
@@ -152,6 +153,86 @@ impl Model {
 
     pub fn vocab_size(&self) -> usize {
         self.tok.vocab.len()
+    }
+}
+
+/// The Hugging Face revision `scripts/install.sh` pins.
+const MODEL_REV: &str = "e9d2a44ca6a05ac6685f3b23709ea57eb7352d5b";
+
+/// Where the install scripts put the model, in the order they look:
+/// `SEMGRAPH_MODEL_PATH`, else `${XDG_DATA_HOME:-~/.local/share}/semgraph/models/
+/// potion-code-16M-v2`; then the Hugging Face cache snapshot of the pinned
+/// revision. The first that holds `model.safetensors` wins.
+pub fn find_model_dir() -> Option<PathBuf> {
+    model_dir_candidates(|k| std::env::var_os(k))
+        .into_iter()
+        .find(|d| d.join("model.safetensors").is_file())
+}
+
+fn model_dir_candidates(env: impl Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
+    let set = |k: &str| env(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let home = set("HOME");
+    let installed = set("SEMGRAPH_MODEL_PATH").or_else(|| {
+        let data =
+            set("XDG_DATA_HOME").or_else(|| home.as_ref().map(|h| h.join(".local/share")))?;
+        Some(data.join("semgraph/models/potion-code-16M-v2"))
+    });
+    let hub = set("HF_HUB_CACHE").or_else(|| {
+        let hf = set("HF_HOME").or_else(|| home.as_ref().map(|h| h.join(".cache/huggingface")))?;
+        Some(hf.join("hub"))
+    });
+    let snapshot = hub.map(|h| {
+        h.join("models--minishlab--potion-code-16M-v2/snapshots")
+            .join(MODEL_REV)
+    });
+    installed.into_iter().chain(snapshot).collect()
+}
+
+#[cfg(test)]
+mod locate_tests {
+    use super::*;
+
+    fn candidates(vars: &[(&str, &str)]) -> Vec<PathBuf> {
+        model_dir_candidates(|k| {
+            vars.iter()
+                .find(|(n, _)| *n == k)
+                .map(|(_, v)| OsString::from(v))
+        })
+    }
+
+    #[test]
+    fn defaults_follow_the_install_script() {
+        assert_eq!(
+            candidates(&[("HOME", "/h")]),
+            [
+                PathBuf::from("/h/.local/share/semgraph/models/potion-code-16M-v2"),
+                PathBuf::from(format!(
+                    "/h/.cache/huggingface/hub/models--minishlab--potion-code-16M-v2/snapshots/{MODEL_REV}"
+                )),
+            ]
+        );
+    }
+
+    #[test]
+    fn overrides_replace_their_default() {
+        let dirs = candidates(&[
+            ("HOME", "/h"),
+            ("SEMGRAPH_MODEL_PATH", "/m"),
+            ("XDG_DATA_HOME", "/x"),
+            ("HF_HUB_CACHE", "/hub"),
+        ]);
+        assert_eq!(dirs[0], PathBuf::from("/m"));
+        assert!(dirs[1].starts_with("/hub/models--minishlab--potion-code-16M-v2"));
+        let dirs = candidates(&[
+            ("XDG_DATA_HOME", "/x"),
+            ("HF_HOME", "/hf"),
+            ("SEMGRAPH_MODEL_PATH", ""),
+        ]);
+        assert_eq!(
+            dirs[0],
+            PathBuf::from("/x/semgraph/models/potion-code-16M-v2")
+        );
+        assert!(dirs[1].starts_with("/hf/hub/"));
     }
 }
 
