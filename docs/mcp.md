@@ -408,11 +408,14 @@ takes the graph path above unchanged.
 Otherwise (natural language, or names mixed with prose) explore locates the
 question with Semble's hybrid search over the chunks: BM25 and cosine
 candidates mixed by reciprocal rank with Semble's weights, boosts and path
-penalties. The best eight chunks are mapped to the smallest symbol containing
-each (or the first symbols starting inside it), and those symbols replace the
-name search as the roots the graph path traces from, after any name the query
-spells exactly (at most two roots per name and four in all, so a name defined
-in many files cannot crowd out the located chunks). A file's best seed rank orders it among the other root files.
+penalties. The best ten chunks are mapped to the smallest symbol containing
+each, else the first symbols starting inside it, else the nearest symbol in its
+file (never the file node), and at most eight of those symbols replace the
+name search as the roots the graph path traces from: each chunk's first symbol
+in rank order before any chunk's second, and a definition outside test files
+before one in them. A name the query spells exactly (at most two roots per
+name) fills only the slots the chunks leave, since the hybrid ranking already
+lifts the definition of a spelled name. A file's best seed rank orders it among the other root files.
 If nothing is found, the query keeps the graph path.
 
 Seeding applies only to the project the server was started for (or the CLI's

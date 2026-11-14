@@ -32,10 +32,11 @@ const MAX_QUERY_TERMS: usize = 128;
 /// Chunks asked of the hybrid search, and roots handed to the graph path (the
 /// graph path's own search limit).
 pub(crate) const SEED_LIMIT: usize = 8;
-/// Roots one spelled name may claim, and all names together: a name defined in
-/// many files must not take every slot before a located chunk gets one.
+/// Chunks asked of the hybrid search: a few beyond [`SEED_LIMIT`], so a chunk
+/// that maps to an already chosen symbol does not leave a slot empty.
+const SEARCH_CHUNKS: usize = 10;
+/// Roots one spelled name may claim. Names fill the slots the chunks leave.
 const EXACT_PER_NAME: usize = 2;
-const EXACT_TOTAL: usize = SEED_LIMIT / 2;
 /// Symbols one chunk may seed when no single symbol contains it.
 const OVERLAP_CAP: usize = 3;
 const ROUTING_LOG: &str = "routing.jsonl";
@@ -229,8 +230,10 @@ fn chunk_nodes(chunk: &ChunkMeta, in_file: &[Node]) -> Vec<Node> {
         .collect()
 }
 
-/// Roots for an nl/mixed query: the exact names first, then the symbols of
-/// the best chunks, deduplicated, at most [`SEED_LIMIT`]. Empty when there is
+/// Roots for an nl/mixed query: the symbols of the best chunks, one per chunk
+/// in rank order before any chunk gets a second, then the exact names in the
+/// slots left, deduplicated, at most [`SEED_LIMIT`]. The hybrid ranking already
+/// lifts the definition of a name the query spells (G0, design T6). Empty when there is
 /// nothing to search with, so the caller keeps the graph path.
 pub(crate) fn seeds(
     store: &Store,
@@ -248,7 +251,7 @@ pub(crate) fn seeds(
     }
     let index = &loaded.index;
     let query_vec = encode(query);
-    let ranked = index.search(query, &query_vec, SEED_LIMIT, &|i| {
+    let ranked = index.search(query, &query_vec, SEARCH_CHUNKS, &|i| {
         let c = &index.chunks[i];
         content(&c.file_path, c.start_line, c.end_line)
     });
@@ -261,6 +264,20 @@ pub(crate) fn seeds(
             out.push(node);
         }
     };
+    let mut by_file: HashMap<&str, Vec<Node>> = HashMap::new();
+    let mut per_chunk: Vec<Vec<Node>> = Vec::new();
+    for (i, _) in ranked {
+        let chunk = &index.chunks[i];
+        let in_file = by_file.entry(chunk.file_path.as_str()).or_insert_with(|| {
+            store
+                .nodes_by_file_path(&chunk.file_path)
+                .unwrap_or_default()
+        });
+        per_chunk.push(chunk_nodes(chunk, in_file));
+    }
+    for node in round_robin(per_chunk) {
+        push(node, &mut out);
+    }
     for name in names {
         let mut exact = store.nodes_by_name(lookup_name(name)).unwrap_or_default();
         // A definition in a test file comes after the real one.
@@ -279,20 +296,6 @@ pub(crate) fn seeds(
                 ))
         });
         for node in exact.into_iter().take(EXACT_PER_NAME) {
-            if out.len() < EXACT_TOTAL {
-                push(node, &mut out);
-            }
-        }
-    }
-    let mut by_file: HashMap<&str, Vec<Node>> = HashMap::new();
-    for (i, _) in ranked {
-        let chunk = &index.chunks[i];
-        let in_file = by_file.entry(chunk.file_path.as_str()).or_insert_with(|| {
-            store
-                .nodes_by_file_path(&chunk.file_path)
-                .unwrap_or_default()
-        });
-        for node in chunk_nodes(chunk, in_file) {
             push(node, &mut out);
         }
     }
@@ -300,6 +303,19 @@ pub(crate) fn seeds(
         .enumerate()
         .map(|(i, node)| Seed { node, rank: i + 1 })
         .collect()
+}
+
+/// Each chunk's first symbol in chunk order, then each one's second, and so
+/// on, so one wide chunk cannot take the slots of the chunks ranked after it.
+fn round_robin(per_chunk: Vec<Vec<Node>>) -> impl Iterator<Item = Node> {
+    let rounds = per_chunk.iter().map(Vec::len).max().unwrap_or(0);
+    let mut columns: Vec<_> = per_chunk.into_iter().map(Vec::into_iter).collect();
+    (0..rounds).flat_map(move |_| {
+        columns
+            .iter_mut()
+            .filter_map(Iterator::next)
+            .collect::<Vec<_>>()
+    })
 }
 
 /// Lines `start..=end` (1-based) of `text`.
@@ -545,6 +561,18 @@ mod tests {
     }
 
     #[test]
+    fn every_located_chunk_gets_a_root_before_any_gets_a_second() {
+        let n = |name: &str| node(name, "a.rs", 1, 1, NodeKind::Function);
+        let per_chunk = vec![
+            vec![n("a1"), n("a2"), n("a3")],
+            vec![n("b1")],
+            vec![n("c1"), n("c2")],
+        ];
+        let got: Vec<_> = round_robin(per_chunk).map(|n| n.name).collect();
+        assert_eq!(got, ["a1", "b1", "c1", "a2", "c2", "a3"]);
+    }
+
+    #[test]
     fn exact_names_in_test_files_come_last() {
         let mut db = db("tests-last");
         for path in ["a_test.rs", "tests/b.rs", "src/z.rs"] {
@@ -563,7 +591,8 @@ mod tests {
             &encode,
             &|_, _, _| None,
         );
-        assert_eq!(got[0].node.file_path, "src/z.rs", "{got:?}");
+        let first_shared = got.iter().find(|s| s.node.name == "shared").unwrap();
+        assert_eq!(first_shared.node.file_path, "src/z.rs", "{got:?}");
     }
 
     #[test]
@@ -613,7 +642,6 @@ mod tests {
             &|_, _, _| None,
         );
         assert_eq!(got.len(), SEED_LIMIT);
-        assert_eq!(got[0].node.name, "f11");
         assert_eq!(
             got.iter().map(|s| s.rank).collect::<Vec<_>>(),
             (1..=SEED_LIMIT).collect::<Vec<_>>()
@@ -642,6 +670,9 @@ mod tests {
             &|_, _, _| None,
         );
         let names: Vec<_> = got.iter().map(|s| s.node.name.as_str()).collect();
+        // G0 (T6): the hybrid ranking already lifts a named symbol's
+        // definition; spelled names only fill the slots the chunks leave.
+        assert_eq!(names[0], "evictCache", "{names:?}");
         assert_eq!(
             names.iter().filter(|n| **n == "shared").count(),
             EXACT_PER_NAME
