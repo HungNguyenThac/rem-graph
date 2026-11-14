@@ -1,3 +1,4 @@
+mod chunks;
 pub mod connection;
 mod file_identity;
 pub mod index_lease;
@@ -13,6 +14,7 @@ pub mod uninit;
 pub mod viewer;
 pub mod wsl_shared_index;
 
+pub use chunks::ChunkRow;
 pub use connection::{
     ExtractionStampIssue, Store, StoreError, StoreStatusOpen, StoreWriteAuthorization,
     StoreWriteOpen, StoreWritePurpose,
