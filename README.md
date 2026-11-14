@@ -5,7 +5,8 @@
 **Deterministic code intelligence for agents and developers.**
 
 Tree-sitter extraction, SQLite/FTS5 search, graph traversal, CLI, and MCP in one
-native binary. No AI or vector runtime inside the indexer.
+native binary. No AI service or LLM; the only model is a small static embedding
+table for semantic search.
 
 [![CI](https://github.com/OWNER/semgraph/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/semgraph/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/OWNER/semgraph)](https://github.com/OWNER/semgraph/releases)
@@ -30,8 +31,8 @@ calls, imports, inheritance, ownership, references, and type relationships becom
 edges. The graph is persisted per project and can be queried without asking an
 LLM to rediscover structure through repeated text searches.
 
-- **Deterministic:** no model calls, embeddings, or vector search; canonical graph
-  output is guarded by byte-stable golden fixtures.
+- **Deterministic:** no LLM calls, and the graph never depends on a model;
+  canonical graph output is guarded by byte-stable golden fixtures.
 - **Source-aware:** search, callers/callees, impact, file source, and multi-file
   exploration use one indexed representation.
 - **Agent-ready:** an MCP server exposes the same graph and verbatim source used by
@@ -66,8 +67,8 @@ curl -fsSL https://raw.githubusercontent.com/OWNER/semgraph/main/scripts/install
 irm https://raw.githubusercontent.com/OWNER/semgraph/main/scripts/install.ps1 | iex
 ```
 
-The installers then fetch the `potion-code-16M-v2` model (about 32 MB) for the
-upcoming semantic search layer, pinned by revision and SHA-256; a failed fetch
+The installers then fetch the `potion-code-16M-v2` model (about 32 MB) for
+semantic search in `explore`, pinned by revision and SHA-256; a failed fetch
 only warns. `SEMGRAPH_NO_MODEL=1` skips it, and `SEMGRAPH_MODEL_PATH` chooses
 where it goes. See [Install](docs/site/en/guide/install.md#the-semantic-search-model).
 

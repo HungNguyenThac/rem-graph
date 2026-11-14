@@ -112,6 +112,20 @@ Do not append `.` as a second positional argument to `search`, `explore`, or
 `node`. On an argument error, use `semgraph <command> --help`; a CLI-shape
 mismatch is not a reason to abandon the index for grep.
 
+`explore` (and the prompt hook) asks the project's shared daemon when one is
+running, so the semantic model and chunk index it keeps loaded are not loaded
+again by every call; the answer is the same text an in-process call prints.
+When no daemon runs, the call answers in-process and starts one, best effort,
+for the next call. A daemon loads the model and its project's chunk index in the
+background right after its startup catch-up sync, so even its first
+natural-language query does not wait for them. It always answers in-process with `SEMGRAPH_NO_DAEMON=1`,
+with `SEMGRAPH_SEMANTIC=0` or no installed model (the daemon reads its own
+environment, and there is nothing to keep loaded), for a root too broad for a
+daemon, or when the daemon is another build or does not answer within 30
+seconds (4 seconds for the prompt hook, which must stay cheap).
+An MCP session proxied to a shared daemon keeps its own `SEMGRAPH_SEMANTIC=0`:
+the proxy sends it with each tool call.
+
 `search --json` includes each result's stable internal `node.id`. That ID can be
 passed directly to `node`, avoiding name ambiguity:
 
@@ -1258,7 +1272,7 @@ Three escape hatches:
 | `SEMGRAPH_MCP_REGISTRY_DIR`        | —                                                                     | —                            | Override the stdio MCP registry directory read by `mcp list`                                                                                                                                                                                                                                   |
 | `SEMGRAPH_UI`                      | —                                                                     | `1` enables                  | Enable the browser viewer commands `ui` / `web` (preview); otherwise they are refused and hidden from `--help`                                                                                                                                                                                 |
 | `SEMGRAPH_BROWSER`                 | —                                                                     | —                            | The program `semgraph ui` opens its URL with; `none`, `0`, `false`, `off` or empty open nothing                                                                                                                                                                                                |
-| `SEMGRAPH_SEMANTIC`                | —                                                                     | `0` disables                 | `0` turns semantic search off: `init`, `index` and `sync` skip the chunk pass, and nothing loads the model                                                                                                                                                                                     |
+| `SEMGRAPH_SEMANTIC`                | —                                                                     | `0` disables                 | `0` turns semantic search off: `init`, `index` and `sync` skip the chunk pass, `explore` keeps the graph-only path, and nothing loads the model                                                                                                                                                                                     |
 | `SEMGRAPH_MODEL_PATH`              | `${XDG_DATA_HOME:-~/.local/share}/semgraph/models/potion-code-16M-v2` | —                            | Where the semantic model is read from (the install scripts put it there; on Windows the default is `%LOCALAPPDATA%\semgraph\models\potion-code-16M-v2`); if it holds no model, the Hugging Face cache copy of the pinned revision is used. No model means no chunk pass                        |
 | `SEMGRAPH_DIR`                     | `.semgraph`                                                           | —                            | Select one non-empty project-local directory name; absolute paths, separators, `.`, `..`, and aliases are rejected. Unset on a WSL Windows drive (`/mnt/<drive>/`), the default is `.semgraph-wsl` unless `.semgraph/semgraph.db` already exists, so WSL never shares Windows Semgraph's index |
 
@@ -1416,14 +1430,19 @@ boundary, slow-file watchdog behavior, and the files to attach to a report.
 
 `semgraph prompt-hook` is a hidden subcommand (not shown in `--help`). It accepts
 a query as an argument or reads one from stdin, runs `semgraph_explore` against
-the nearest index, and prints structured context. HIGH-tier Explore text is
+the nearest index (through the shared daemon, as `semgraph explore` does), and
+prints structured context. HIGH-tier Explore text is
 capped at 9,000 UTF-8 bytes so the complete wrapper stays below Claude Code's
 10,000-byte inline hook-output limit; truncation never splits a multi-byte
 character. A prompt that is entirely a host envelope, past leading and trailing
 whitespace, is skipped before index work: a `<task-notification>` task completion
 or an `<agent-message …>` subagent hand-back. A real prompt that mentions either
-tag, or adds a question after the envelope, is not suppressed. If no index is
-found or no query is provided, the hook exits cleanly and silently.
+tag, or adds a question after the envelope, is not suppressed. If no query is
+provided, the hook exits cleanly and silently. If the prompt carries a
+structural keyword or a code-shaped token but the project has no index, the hook prints a short context block telling the
+agent to suggest `semgraph init <project>` to the user, never to run it without
+their consent; it stays silent for a home directory or filesystem root, and it
+never creates an index itself.
 
 `semgraph install --prompt-hook` writes a `UserPromptSubmit` hook into Claude
 Code's config that calls `semgraph prompt-hook` before each prompt. This is

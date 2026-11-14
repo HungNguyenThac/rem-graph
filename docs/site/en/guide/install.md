@@ -44,7 +44,8 @@ The download is skipped when that directory, or the Hugging Face cache (where to
 holds a verified copy. Set `SEMGRAPH_NO_MODEL=1` to skip it altogether. A failed or mismatched download does not stop
 the install: the script warns and `semgraph` works without the model. Run the script again to retry.
 
-The model is for the semantic search layer, which is not wired into `semgraph` yet; today nothing reads it.
+`semgraph explore` reads the model to locate code from a plain-language question. Without it, or with
+`SEMGRAPH_SEMANTIC=0`, `explore` answers from the graph alone.
 
 ## Install a specific version
 

@@ -148,6 +148,14 @@ pub struct SemgraphEngine {
     /// callees, impact) names as locations. Checked for drift before the answer
     /// is served while auto-sync is not healthy (upstream #1959).
     answer_files: RefCell<BTreeSet<String>>,
+    /// The index directory (`.semgraph/` by default) and its database, for the
+    /// routing log and the process-wide chunk index.
+    index_dir: PathBuf,
+    db_path: PathBuf,
+    /// Whether explore may seed from semantic search: only for the project a
+    /// server was started for (or the CLI's project), never for another
+    /// `projectPath` (design §6).
+    semantic_root: bool,
 }
 
 impl SemgraphEngine {
@@ -175,7 +183,67 @@ impl SemgraphEngine {
             source_probes: RefCell::new(HashMap::new()),
             source_citations: RefCell::new(HashSet::new()),
             answer_files: RefCell::new(BTreeSet::new()),
+            index_dir: paths.current_root().to_path_buf(),
+            db_path: paths.current_db(),
+            semantic_root: true,
         })
+    }
+
+    /// Load the semantic model and this project's chunk index into the
+    /// process-wide caches now, so the first natural-language explore does not
+    /// pay for them. Returns how many chunks are held, or `None` when semantic
+    /// search is off, the model does not load, or the index has no chunks.
+    pub fn warm_semantic(&self) -> Option<usize> {
+        semgraph_watch::chunks::semantic_model_dir().ok()?;
+        semgraph_watch::chunks::semantic_model()?;
+        crate::semantic::chunk_index(&self.db_path, &self.store).map(|loaded| loaded.index.len())
+    }
+
+    /// Allow or forbid semantic seeding for this request. A server sets it to
+    /// whether the addressed project is the one it was started for.
+    pub fn set_semantic_root(&mut self, on: bool) {
+        self.semantic_root = on;
+    }
+
+    /// Semantic roots for an nl/mixed query, or `None` to keep the graph path:
+    /// semantic search is off (switch, model, root), the query is a name bag,
+    /// or the search found nothing. Every routed query is logged locally.
+    fn semantic_seeds(&self, query: &str) -> Option<Vec<crate::semantic::Seed>> {
+        if !self.semantic_root || semgraph_watch::chunks::semantic_model_dir().is_err() {
+            return None;
+        }
+        let classified = crate::semantic::classify(query, &|name| {
+            self.store
+                .nodes_by_name(name)
+                .is_ok_and(|nodes| !nodes.is_empty())
+        });
+        // The model loads on the first nl query, not before; a broken model
+        // leaves the query on the graph path.
+        let model = (classified.route == crate::semantic::Route::Nl)
+            .then(semgraph_watch::chunks::semantic_model)
+            .flatten();
+        let seeds = if let Some(model) = model {
+            crate::semantic::seeds(
+                &self.store,
+                &self.db_path,
+                query,
+                &classified.names,
+                &|text| {
+                    model
+                        .encode(text, Some(semgraph_embed::QUERY_MAX_TOKENS))
+                        .to_vec()
+                },
+                &|path, start, end| {
+                    self.project_source(path)
+                        .content
+                        .map(|text| crate::semantic::line_span(&text, start, end))
+                },
+            )
+        } else {
+            Vec::new()
+        };
+        crate::semantic::log_route(&self.index_dir, query, &classified, seeds.len());
+        (!seeds.is_empty()).then_some(seeds)
     }
 
     /// This project's own immutable configuration for the current request.
@@ -1262,10 +1330,12 @@ impl SemgraphEngine {
         };
         let match_query = path_extraction.stripped_query.trim().to_string();
         let exact = self.exact_targets(&match_query, &path_extraction.line_anchors);
+        let semantic = self.semantic_seeds(&match_query);
         let subgraph = self.find_relevant_context_with_pins(
             &match_query,
             &path_extraction.pinned_files,
             &exact,
+            semantic.as_deref(),
         )?;
         let unresolved_note = (!path_extraction.unresolved_path_spans.is_empty()).then(|| {
             path_extraction
@@ -3138,7 +3208,7 @@ impl SemgraphEngine {
     /// relevance re-ranking / file gating is NOT ported (see KNOWN_DIFFS.md).
     #[cfg(test)]
     fn find_relevant_context(&self, query: &str) -> anyhow::Result<ExploreSubgraph> {
-        self.find_relevant_context_with_pins(query, &[], &ExactTargets::default())
+        self.find_relevant_context_with_pins(query, &[], &ExactTargets::default(), None)
     }
 
     fn find_relevant_context_with_pins(
@@ -3146,12 +3216,22 @@ impl SemgraphEngine {
         query: &str,
         pinned_files: &[String],
         exact: &ExactTargets,
+        semantic: Option<&[crate::semantic::Seed]>,
     ) -> anyhow::Result<ExploreSubgraph> {
         let mut sub = ExploreSubgraph::default();
         let traverser = GraphTraverser::new(&self.store);
 
         let mut seed_ids: Vec<String> = Vec::new();
-        let results = if query.trim().is_empty() {
+        let results: Vec<Node> = if let Some(seeds) = semantic {
+            // Semantic roots replace the name search (design D16); a file's
+            // best seed rank orders it among the other root files.
+            for seed in seeds {
+                sub.seed_file_rank
+                    .entry(seed.node.file_path.clone())
+                    .or_insert(seed.rank);
+            }
+            seeds.iter().map(|seed| seed.node.clone()).collect()
+        } else if query.trim().is_empty() {
             Vec::new()
         } else {
             let seed_names =
@@ -3170,11 +3250,15 @@ impl SemgraphEngine {
                 },
                 &self.project_name_tokens(),
             )?
+            .into_iter()
+            .map(|r| r.node)
+            .collect()
         };
-        for r in results {
-            if sub.insert(r.node.clone()) {
-                seed_ids.push(r.node.id.clone());
-                sub.roots.push(r.node.id.clone());
+        for node in results {
+            let id = node.id.clone();
+            if sub.insert(node) {
+                seed_ids.push(id.clone());
+                sub.roots.push(id);
             }
         }
         for file_path in pinned_files {
@@ -3880,6 +3964,9 @@ struct ExploreSubgraph {
     exact_files: HashSet<String>,
     /// Anchored line spans to render as written, `(file, start, end)`.
     anchor_spans: Vec<(String, usize, usize)>,
+    /// Each semantically seeded file's best seed rank (1 = best). Empty on the
+    /// graph path, where it changes no ordering.
+    seed_file_rank: HashMap<String, usize>,
 }
 
 impl ExploreSubgraph {
@@ -4012,7 +4099,7 @@ impl ExploreSubgraph {
                 neighbor_files.insert(n.file_path.as_str());
             }
         }
-        let scores: HashMap<String, (u8, u8, u8, usize)> = self
+        let scores: HashMap<String, (u8, u8, u8, usize, usize)> = self
             .file_order
             .iter()
             .map(|fp| {
@@ -4066,7 +4153,12 @@ impl ExploreSubgraph {
                     .filter(|n| &n.file_path == fp && n.kind != NodeKind::File)
                     .count();
                 let first_party = u8::from(!self.deprioritized_files.contains(fp));
-                (fp.clone(), (tier, first_party, weight, sym_count))
+                // Higher is better, as for every key here; 0 when unranked.
+                let semantic = self
+                    .seed_file_rank
+                    .get(fp)
+                    .map_or(0, |rank| usize::MAX - rank);
+                (fp.clone(), (tier, first_party, weight, semantic, sym_count))
             })
             .collect();
         let pin_order = self
@@ -5808,12 +5900,15 @@ mod tests {
         let store = Store::open(&db).unwrap();
         SemgraphEngine {
             store,
+            index_dir: db.parent().unwrap().to_path_buf(),
+            db_path: db,
             project_root: base,
             config: Arc::new(Config::default()),
             deprioritize: Arc::new(DeprioritizeMatcher::default()),
             source_probes: RefCell::new(HashMap::new()),
             source_citations: RefCell::new(HashSet::new()),
             answer_files: RefCell::new(BTreeSet::new()),
+            semantic_root: false,
         }
     }
 

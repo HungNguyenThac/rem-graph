@@ -421,7 +421,12 @@ fn tool_result_to_call_result(result: &ToolResult) -> CallToolResult {
 /// Open a request-scoped engine + execute + render inside a `spawn_blocking`
 /// closure. The engine (and therefore SQLite handle + shared lease) drops only
 /// after the owned result has been fully produced.
-fn execute_owned(project_path: &Path, tool_name: &str, args: &Value) -> ToolResult {
+fn execute_owned(
+    project_path: &Path,
+    tool_name: &str,
+    args: &Value,
+    semantic_root: bool,
+) -> ToolResult {
     #[cfg(feature = "test-hooks")]
     if tool_name == PANIC_TOOL {
         panic!("simulated tool handler panic (Q5-unwind test)");
@@ -434,7 +439,7 @@ fn execute_owned(project_path: &Path, tool_name: &str, args: &Value) -> ToolResu
         return ToolResult::text(format!("slept {secs}s"));
     }
 
-    let engine = match SemgraphEngine::open(project_path) {
+    let mut engine = match SemgraphEngine::open(project_path) {
         Ok(engine) => engine,
         Err(e) => {
             return ToolResult::error(format!(
@@ -445,6 +450,7 @@ fn execute_owned(project_path: &Path, tool_name: &str, args: &Value) -> ToolResu
             ));
         }
     };
+    engine.set_semantic_root(semantic_root);
     engine.execute(tool_name, args)
 }
 
@@ -480,6 +486,27 @@ pub fn request_declares_protocol_version(request: &Value) -> bool {
         .and_then(|params| params.get("_meta"))
         .and_then(|meta| serde_json::from_value::<RequestMetaObject>(meta.clone()).ok())
         .is_some_and(|meta| meta.protocol_version().is_some())
+}
+
+/// `_meta` key a proxy sets on a `tools/call` when its own environment has
+/// `SEMGRAPH_SEMANTIC=0`. A shared daemon reads its own environment, not the
+/// caller's, so the switch travels with the request.
+pub const SEMANTIC_OFF_META: &str = "semgraph/semanticOff";
+
+/// Mark a JSON-RPC `tools/call` as coming from a caller that turned semantic
+/// search off. Other requests, and a `_meta` that is not an object, are left
+/// untouched.
+pub fn mark_semantic_off(request: &mut Value) {
+    if request.get("method").and_then(Value::as_str) != Some("tools/call") {
+        return;
+    }
+    let Some(params) = request.get_mut("params").and_then(Value::as_object_mut) else {
+        return;
+    };
+    let meta = params.entry("_meta").or_insert_with(|| json!({}));
+    if let Some(meta) = meta.as_object_mut() {
+        meta.insert(SEMANTIC_OFF_META.into(), json!(true));
+    }
 }
 
 impl ServerHandler for SemgraphHandler {
@@ -551,9 +578,11 @@ impl ServerHandler for SemgraphHandler {
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let tool_name = request.name.to_string();
+        // rmcp moves a request's `_meta` onto the context.
+        let semantic_off = context.meta.get(SEMANTIC_OFF_META) == Some(&json!(true));
 
         // Unknown tool → JSON-RPC -32602 (keep our own lookup so rmcp's built-in
         // -32601 method-not-found never fires); `__panic__` is test-only-known.
@@ -629,6 +658,9 @@ impl ServerHandler for SemgraphHandler {
         // on its own. `tool_timeout() == None` (env `0`) opts out entirely.
         let outcome_tool = tool_name.clone();
         let explicit_project = raw_project.is_some();
+        let semantic_root = self.default_project_snapshot().as_deref()
+            == Some(project_path.as_path())
+            && !semantic_off;
         let project_services = self.project_services.clone();
         let join_future = tokio::task::spawn_blocking(move || {
             // Default-project reads keep the established startup lifecycle. An
@@ -645,7 +677,7 @@ impl ServerHandler for SemgraphHandler {
                     project_path.display()
                 ));
             }
-            execute_owned(&project_path, &tool_name, &args)
+            execute_owned(&project_path, &tool_name, &args, semantic_root)
         });
 
         let timed_out;
@@ -1232,7 +1264,7 @@ mod handler_tests {
     #[test]
     fn execute_owned_open_failure_returns_error_result() {
         let project = placeholder_indexed("exec-open-fail");
-        let result = execute_owned(&project.path, "semgraph_search", &json!({}));
+        let result = execute_owned(&project.path, "semgraph_search", &json!({}), true);
         assert_eq!(result.is_error, Some(true));
         let text: String = result.content.iter().map(|c| c.text.clone()).collect();
         assert!(
@@ -1464,9 +1496,19 @@ mod handler_tests {
     #[test]
     fn execute_owned_success_opens_request_scoped_engine_and_runs_tool() {
         let project = real_indexed_project("exec-ok");
-        let first = execute_owned(&project.path, "semgraph_search", &json!({ "query": "add" }));
+        let first = execute_owned(
+            &project.path,
+            "semgraph_search",
+            &json!({ "query": "add" }),
+            true,
+        );
         assert_ne!(first.is_error, Some(true), "search on indexed project");
-        let second = execute_owned(&project.path, "semgraph_search", &json!({ "query": "add" }));
+        let second = execute_owned(
+            &project.path,
+            "semgraph_search",
+            &json!({ "query": "add" }),
+            true,
+        );
         assert_ne!(
             second.is_error,
             Some(true),

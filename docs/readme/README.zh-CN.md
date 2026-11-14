@@ -5,7 +5,7 @@
 **面向编码代理与开发者的确定性代码智能。**
 
 一个原生二进制集成 tree-sitter 提取、SQLite/FTS5 检索、图遍历、CLI 与 MCP。
-索引器内部不包含 AI 或向量运行时。
+不含 AI 服务或 LLM；唯一的模型是供语义搜索使用的小型静态 embedding 表。
 
 [![CI](https://github.com/OWNER/semgraph/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/semgraph/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/OWNER/semgraph)](https://github.com/OWNER/semgraph/releases)
@@ -28,7 +28,7 @@
 Semgraph 把源码树转换成本地知识图谱：符号成为节点，调用、导入、继承、归属、
 引用和类型关系成为边。图谱按项目持久化，查询时无需让 LLM 反复全文搜索来重建结构。
 
-- **确定性：** 无模型调用、embedding 或向量检索；字节稳定 golden fixture 守护
+- **确定性：** 无 LLM 调用，图结构从不依赖模型；字节稳定 golden fixture 守护
   canonical 图谱输出。
 - **源码感知：** search、callers/callees、impact、文件源码和多文件探索共享同一索引。
 - **代理友好：** MCP 服务器暴露与 CLI 相同的图谱和逐字源码。

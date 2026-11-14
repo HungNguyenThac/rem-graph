@@ -1978,6 +1978,8 @@ name = "semgraph-embed"
 version = "0.55.2"
 dependencies = [
  "assert_fs",
+ "libc",
+ "regex",
  "serde_json",
  "thiserror",
  "tree-sitter",
@@ -2064,6 +2066,7 @@ dependencies = [
  "reqwest",
  "rmcp",
  "semgraph-core",
+ "semgraph-embed",
  "semgraph-extract",
  "semgraph-graph",
  "semgraph-mcp",

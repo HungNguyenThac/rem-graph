@@ -14,10 +14,14 @@ rust-version.workspace = true
 readme = "../../README.md"
 
 [dependencies]
+regex = "1.10"
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tree-sitter = { workspace = true }
 unicode-normalization = "0.1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 assert_fs = { workspace = true }

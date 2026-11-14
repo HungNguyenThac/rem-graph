@@ -23,6 +23,7 @@ semgraph-store = { path = "../semgraph-store" }
 semgraph-graph = { path = "../semgraph-graph" }
 semgraph-resolve = { path = "../semgraph-resolve" }
 semgraph-watch = { path = "../semgraph-watch" }
+semgraph-embed = { path = "../semgraph-embed" }
 regex = "1.10"
 # rmcp is now the SOLE MCP transport (Phase E): a regular dependency, no longer
 # feature-gated. The shipped binary links rmcp + tokio + axum unconditionally.

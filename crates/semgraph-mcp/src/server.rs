@@ -608,7 +608,7 @@ impl McpServer {
             );
         }
 
-        let engine = match self.engine_for(&project_path) {
+        let mut engine = match self.engine_for(&project_path) {
             Ok(e) => e,
             Err(e) => {
                 return Dispatch::Reply(
@@ -623,6 +623,7 @@ impl McpServer {
             }
         };
 
+        engine.set_semantic_root(self.default_project.as_ref() == Some(&project_path));
         let result = engine.execute(&tool_name, &args);
         let reply = serde_json::to_value(result).expect("ToolResult serializes");
         adopted.map_or(Dispatch::Reply(reply.clone()), |adopted| {

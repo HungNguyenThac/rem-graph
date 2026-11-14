@@ -1,0 +1,434 @@
+//! One explore call locates a natural-language question with semantic search
+//! and traces it through the graph (design R-AUTO): no second tool call, no
+//! agent orchestration. Semantic seeds apply only to the project a server was
+//! started for; another `projectPath` gets the graph-only answer.
+//!
+//! The model is the synthetic one (every token embeds alike), so the semantic
+//! channel cannot tell chunks apart and BM25 does the locating. That is enough
+//! to prove the wiring; ranking quality is the parity tests' and G0's job.
+
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+#[path = "support/semantic_project.rs"]
+mod semantic_project;
+#[path = "support/synthetic_model.rs"]
+mod synthetic_model;
+use semantic_project::{QUESTION, write_project};
+
+/// Tests run in parallel and the clock may tick in microseconds, so a counter
+/// keeps every test directory distinct.
+static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+struct TestDir(PathBuf);
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn test_dir() -> TestDir {
+    let dir = TestDir(std::env::temp_dir().join(format!(
+        "semgraph-semantic-explore-{}-{}-{}",
+        std::process::id(),
+        SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    )));
+    synthetic_model::write_model(&dir.0.join("model"));
+    dir
+}
+
+fn cli(dir: &TestDir, args: &[&str], semantic: bool) -> String {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_semgraph"));
+    cmd.args(args)
+        .env("SEMGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_WATCH", "1")
+        .env("SEMGRAPH_MODEL_PATH", dir.0.join("model"))
+        .env_remove("SEMGRAPH_SEMANTIC");
+    if !semantic {
+        cmd.env("SEMGRAPH_SEMANTIC", "0");
+    }
+    let output = cmd.output().expect("run semgraph binary");
+    assert!(output.status.success(), "{args:?}: {output:?}");
+    String::from_utf8(output.stdout).expect("utf8 stdout")
+}
+
+fn routing_log(root: &Path) -> Vec<Value> {
+    fs::read_to_string(root.join(".semgraph/routing.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+#[test]
+fn one_explore_call_locates_a_question_and_traces_its_callers() {
+    let dir = test_dir();
+    let root = dir.0.join("p");
+    write_project(&root);
+    let root_str = root.to_str().unwrap();
+    cli(&dir, &["init", root_str], true);
+
+    let on = cli(&dir, &["explore", QUESTION, "-p", root_str], true);
+    let first_file = on.lines().find(|l| l.starts_with("#### ")).unwrap_or("");
+    assert!(
+        first_file.starts_with("#### src/cache.ts"),
+        "the located file leads:\n{on}"
+    );
+    assert!(
+        on.contains("#### src/tick.ts"),
+        "its caller is traced in the same call:\n{on}"
+    );
+
+    let off = cli(&dir, &["explore", QUESTION, "-p", root_str], false);
+    assert!(
+        !off.contains("#### src/cache.ts"),
+        "the graph-only path cannot locate it, or this test proves nothing:\n{off}"
+    );
+
+    let log = routing_log(&root);
+    assert_eq!(log.len(), 1, "{log:?}");
+    assert_eq!(log[0]["route"], "nl");
+    assert_eq!(log[0]["query"], QUESTION);
+    assert!(log[0]["seeds"].as_u64().unwrap() >= 1);
+}
+
+#[test]
+fn a_name_bag_keeps_the_graph_path_and_is_logged_as_such() {
+    let dir = test_dir();
+    let root = dir.0.join("p");
+    write_project(&root);
+    let root_str = root.to_str().unwrap();
+    cli(&dir, &["init", root_str], true);
+    let on = cli(
+        &dir,
+        &["explore", "pruneLru loadUser", "-p", root_str],
+        true,
+    );
+    let off = cli(
+        &dir,
+        &["explore", "pruneLru loadUser", "-p", root_str],
+        false,
+    );
+    assert_eq!(on, off);
+    let log = routing_log(&root);
+    assert_eq!(log[0]["route"], "symbol");
+    assert_eq!(log[0]["nameRatio"], 1.0);
+    assert_eq!(log[0]["seeds"], 0);
+}
+
+/// Serve `root` over stdio, ask the question of it and of `other` by
+/// `projectPath`, and return both answers.
+fn serve_and_ask(dir: &TestDir, root: &Path, other: &Path) -> (String, String) {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_semgraph"))
+        .args(["serve", "--mcp", "--path"])
+        .arg(root)
+        .env("SEMGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_WATCH", "1")
+        .env("SEMGRAPH_MODEL_PATH", dir.0.join("model"))
+        .env_remove("SEMGRAPH_SEMANTIC")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn serve --mcp");
+    let call = |id: u64, args: Value| {
+        json!({"jsonrpc": "2.0", "id": id, "method": "tools/call",
+               "params": {"name": "semgraph_explore", "arguments": args}})
+    };
+    let frames = [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+               "params": {"protocolVersion": "2024-11-05", "capabilities": {},
+                          "clientInfo": {"name": "t", "version": "0"}}}),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        call(2, json!({"query": QUESTION})),
+        call(3, json!({"query": QUESTION, "projectPath": other})),
+    ];
+    let mut stdin = child.stdin.take().unwrap();
+    for frame in frames {
+        writeln!(stdin, "{frame}").unwrap();
+    }
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    let mut answers = std::collections::HashMap::new();
+    for line in String::from_utf8(output.stdout).unwrap().lines() {
+        let v: Value = serde_json::from_str(line).unwrap();
+        if let Some(text) = v["result"]["content"][0]["text"].as_str() {
+            answers.insert(v["id"].as_u64().unwrap(), text.to_string());
+        }
+    }
+    (
+        answers.remove(&2).expect("root answer"),
+        answers.remove(&3).expect("other answer"),
+    )
+}
+
+#[test]
+fn only_the_served_root_gets_semantic_seeds() {
+    let dir = test_dir();
+    let (root, other) = (dir.0.join("p"), dir.0.join("q"));
+    write_project(&root);
+    write_project(&other);
+    cli(&dir, &["init", root.to_str().unwrap()], true);
+    cli(&dir, &["init", other.to_str().unwrap()], true);
+
+    let (root_answer, other_answer) = serve_and_ask(&dir, &root, &other);
+    assert!(root_answer.contains("#### src/cache.ts"), "{root_answer}");
+    let graph_only = cli(
+        &dir,
+        &["explore", QUESTION, "-p", other.to_str().unwrap()],
+        false,
+    );
+    assert_eq!(
+        other_answer.trim_end(),
+        graph_only.trim_end(),
+        "another projectPath answers as the graph-only path"
+    );
+    assert_eq!(routing_log(&root).len(), 1);
+    assert!(
+        routing_log(&other).is_empty(),
+        "nothing routed for the other project"
+    );
+}
+
+/// A process that answers in-process with this model directory finds a model
+/// file but cannot load it, so it gives the graph-only answer; only the
+/// daemon, started with the good model, can give the semantic one.
+fn broken_model(dir: &TestDir) -> PathBuf {
+    let broken = dir.0.join("broken-model");
+    fs::create_dir_all(&broken).unwrap();
+    fs::write(broken.join("model.safetensors"), b"not a model").unwrap();
+    broken
+}
+
+/// Run the binary with daemons allowed and `model` as its model directory.
+fn cli_daemon(args: &[&str], model: &Path, no_daemon: bool) -> String {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_semgraph"));
+    cmd.args(args)
+        .env("SEMGRAPH_NO_WATCH", "1")
+        .env("SEMGRAPH_MODEL_PATH", model)
+        .env_remove("SEMGRAPH_SEMANTIC")
+        .env_remove("SEMGRAPH_NO_DAEMON");
+    if no_daemon {
+        cmd.env("SEMGRAPH_NO_DAEMON", "1");
+    }
+    let output = cmd.output().expect("run semgraph binary");
+    assert!(output.status.success(), "{args:?}: {output:?}");
+    String::from_utf8(output.stdout).expect("utf8 stdout")
+}
+
+/// The live daemon's pid once its socket accepts, waiting up to 20 s.
+fn running_daemon(project: &Path) -> Option<u32> {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < deadline {
+        let pid = fs::read_to_string(semgraph_daemon::daemon_pid_path(project).ok()?)
+            .ok()
+            .and_then(|raw| semgraph_daemon::decode_lock_info(&raw))
+            .map(|info| info.pid)
+            .filter(|&pid| pid > 0 && semgraph_daemon::is_process_alive(pid));
+        let socket = semgraph_daemon::recorded_socket_path(project).ok();
+        if let (Some(pid), Some(socket)) = (pid, socket)
+            && semgraph_daemon::rendezvous_accepts(&socket)
+        {
+            return Some(pid);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    None
+}
+
+struct KillOnDrop(u32);
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        let _ = Command::new("kill").arg(self.0.to_string()).status();
+    }
+}
+
+/// The first short-lived call starts the shared daemon and answers itself;
+/// later `explore` and prompt-hook calls are answered by that daemon, which
+/// keeps the model and chunk index loaded. `SEMGRAPH_NO_DAEMON=1` and
+/// `SEMGRAPH_SEMANTIC=0` still answer in-process.
+#[test]
+fn explore_and_the_prompt_hook_ask_the_running_daemon() {
+    let dir = test_dir();
+    let root = dir.0.join("p");
+    write_project(&root);
+    let root_str = root.to_str().unwrap();
+    let good = dir.0.join("model");
+    cli(&dir, &["init", root_str], true);
+
+    let first = cli_daemon(&["explore", QUESTION, "-p", root_str], &good, false);
+    assert!(first.contains("#### src/cache.ts"), "{first}");
+    let pid = running_daemon(&root).expect("the first call starts a daemon");
+    let _kill = KillOnDrop(pid);
+    let log = semgraph_daemon::daemon_log_path(&root).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !fs::read_to_string(&log).is_ok_and(|l| l.contains("semantic index loaded")) {
+        assert!(
+            Instant::now() < deadline,
+            "the daemon loads the chunk index before any query:\n{}",
+            fs::read_to_string(&log).unwrap_or_default()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    let broken = broken_model(&dir);
+    let via_daemon = cli_daemon(&["explore", QUESTION, "-p", root_str], &broken, false);
+    assert_eq!(
+        via_daemon, first,
+        "the daemon answers with its loaded model"
+    );
+
+    let hook = cli_daemon(
+        &[
+            "prompt-hook",
+            "--path",
+            root_str,
+            "--query",
+            &format!("what calls the code that will {QUESTION}"),
+        ],
+        &broken,
+        false,
+    );
+    assert!(hook.contains("#### src/cache.ts"), "{hook}");
+
+    let in_process = cli_daemon(&["explore", QUESTION, "-p", root_str], &broken, true);
+    assert!(
+        !in_process.contains("#### src/cache.ts"),
+        "SEMGRAPH_NO_DAEMON=1 answers in-process, where the model is broken:\n{in_process}"
+    );
+    let mut off = Command::new(env!("CARGO_BIN_EXE_semgraph"));
+    off.args(["explore", QUESTION, "-p", root_str])
+        .env("SEMGRAPH_SEMANTIC", "0")
+        .env("SEMGRAPH_MODEL_PATH", &good)
+        .env_remove("SEMGRAPH_NO_DAEMON");
+    let off = String::from_utf8(off.output().unwrap().stdout).unwrap();
+    assert!(
+        !off.contains("#### src/cache.ts"),
+        "the switch reaches a caller even while a semantic daemon runs:\n{off}"
+    );
+}
+
+/// Ask the question through `serve --mcp`, daemons allowed: with one running
+/// for `root`, the session is a proxy and the daemon answers.
+fn proxy_ask(dir: &TestDir, root: &Path, switch_off: bool) -> String {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_semgraph"));
+    cmd.args(["serve", "--mcp", "--path"])
+        .arg(root)
+        .env("SEMGRAPH_NO_WATCH", "1")
+        .env("SEMGRAPH_MODEL_PATH", dir.0.join("model"))
+        .env_remove("SEMGRAPH_NO_DAEMON")
+        .env_remove("SEMGRAPH_SEMANTIC")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    if switch_off {
+        cmd.env("SEMGRAPH_SEMANTIC", "0");
+    }
+    let mut child = cmd.spawn().expect("spawn serve --mcp");
+    let frames = [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+               "params": {"protocolVersion": "2024-11-05", "capabilities": {},
+                          "clientInfo": {"name": "t", "version": "0"}}}),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+               "params": {"name": "semgraph_explore", "arguments": {"query": QUESTION}}}),
+    ];
+    let mut stdin = child.stdin.take().unwrap();
+    for frame in frames {
+        writeln!(stdin, "{frame}").unwrap();
+    }
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .find(|v| v["id"] == 2)
+        .and_then(|v| v["result"]["content"][0]["text"].as_str().map(String::from))
+        .expect("an answer to the explore call")
+}
+
+/// The switch belongs to the caller, not to the daemon it shares: a session
+/// started with `SEMGRAPH_SEMANTIC=0` gets the graph-only answer from a daemon
+/// that has semantic search on, and one without it gets the semantic answer.
+#[test]
+fn the_switch_reaches_a_session_served_by_a_semantic_daemon() {
+    let dir = test_dir();
+    let root = dir.0.join("p");
+    write_project(&root);
+    let root_str = root.to_str().unwrap();
+    cli(&dir, &["init", root_str], true);
+
+    let model = dir.0.join("model");
+    cli_daemon(&["explore", QUESTION, "-p", root_str], &model, false);
+    let pid = running_daemon(&root).expect("the first call starts a daemon");
+    let _kill = KillOnDrop(pid);
+
+    let on = proxy_ask(&dir, &root, false);
+    assert!(on.contains("#### src/cache.ts"), "daemon seeds:\n{on}");
+    let off = proxy_ask(&dir, &root, true);
+    assert!(
+        !off.contains("#### src/cache.ts"),
+        "the caller's switch is honored by the daemon:\n{off}"
+    );
+}
+
+/// A watcher sync reloads the chunk index in the daemon at once, so the next
+/// question does not pay for it.
+#[test]
+fn a_watcher_sync_reloads_the_chunk_index_in_the_daemon() {
+    let dir = test_dir();
+    let root = dir.0.join("p");
+    write_project(&root);
+    let root_str = root.to_str().unwrap();
+    cli(&dir, &["init", root_str], true);
+
+    let mut first = Command::new(env!("CARGO_BIN_EXE_semgraph"));
+    first
+        .args(["explore", QUESTION, "-p", root_str])
+        .env("SEMGRAPH_MODEL_PATH", dir.0.join("model"))
+        .env_remove("SEMGRAPH_NO_WATCH")
+        .env_remove("SEMGRAPH_NO_DAEMON")
+        .env_remove("SEMGRAPH_SEMANTIC");
+    assert!(first.output().unwrap().status.success());
+    let pid = running_daemon(&root).expect("the first call starts a daemon");
+    let _kill = KillOnDrop(pid);
+
+    let log = semgraph_daemon::daemon_log_path(&root).unwrap();
+    let loads = || {
+        fs::read_to_string(&log)
+            .unwrap_or_default()
+            .matches("semantic index loaded")
+            .count()
+    };
+    let wait_for = |want: usize| {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while loads() < want {
+            assert!(
+                Instant::now() < deadline,
+                "expected {want} loads:\n{}",
+                fs::read_to_string(&log).unwrap_or_default()
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    wait_for(1);
+    let before = loads();
+    fs::write(
+        root.join("src/extra.ts"),
+        "export function sweepStale(list: Item[]) {\n  // drop expired entries\n  return list.filter((e) => e.deadline > 0);\n}\n",
+    )
+    .unwrap();
+    wait_for(before + 1);
+}

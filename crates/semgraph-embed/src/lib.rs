@@ -14,6 +14,8 @@ use serde_json::Value;
 
 pub mod bm25;
 pub mod chunk;
+mod mapped;
+pub mod search;
 mod tokenizer;
 mod unicode_tables;
 
@@ -43,8 +45,12 @@ pub enum ModelError {
 
 pub struct Model {
     tok: TokenizerConfig,
-    /// Row-major `[vocab, DIM]` F16 bit patterns.
-    embeddings: Vec<u16>,
+    /// `model.safetensors`, memory-mapped where the platform allows, so every
+    /// semgraph process on the machine shares one copy of it in the page cache.
+    file: mapped::FileBytes,
+    /// Where the row-major `[vocab, DIM]` little-endian F16 table starts in
+    /// `file`.
+    table_start: usize,
     /// model2vec truncates query text to `max_length * median_token_length` chars.
     median_token_len: usize,
     normalize: bool,
@@ -91,10 +97,11 @@ impl Model {
         if ids.is_empty() {
             return v;
         }
+        let table = &self.file[self.table_start..];
         for &id in &ids {
-            let row = &self.embeddings[id as usize * DIM..][..DIM];
-            for (acc, &h) in v.iter_mut().zip(row) {
-                *acc += f16_to_f32(h);
+            let row = &table[id as usize * DIM * 2..][..DIM * 2];
+            for (acc, h) in v.iter_mut().zip(row.as_chunks::<2>().0) {
+                *acc += f16_to_f32(u16::from_le_bytes(*h));
             }
         }
         let n = ids.len() as f32;
@@ -117,7 +124,13 @@ impl Model {
 
         let tok = json("tokenizer.json", &read("tokenizer.json")?)?;
         let tok = parse_tokenizer(&tok)?;
-        let embeddings = parse_safetensors(&read("model.safetensors")?, tok.vocab.len())?;
+        let file = mapped::FileBytes::open(&dir.join("model.safetensors")).map_err(|source| {
+            ModelError::Io {
+                file: "model.safetensors",
+                source,
+            }
+        })?;
+        let table_start = parse_safetensors(&file, tok.vocab.len())?;
         // A missing config.json means model2vec's default (no normalization);
         // any other read error is a broken model.
         let normalize = match std::fs::read(dir.join("config.json")) {
@@ -145,7 +158,8 @@ impl Model {
 
         Ok(Self {
             tok,
-            embeddings,
+            file,
+            table_start,
             median_token_len,
             normalize,
         })
@@ -385,7 +399,9 @@ struct TokenizerConfig {
     truncation: Option<usize>,
 }
 
-fn parse_safetensors(bytes: &[u8], vocab_len: usize) -> Result<Vec<u16>, ModelError> {
+/// Validate the safetensors file and return the byte offset of its
+/// `[vocab_len, DIM]` F16 `embeddings` table.
+fn parse_safetensors(bytes: &[u8], vocab_len: usize) -> Result<usize, ModelError> {
     let bad = |m: String| ModelError::Safetensors(m);
     let header_len = bytes
         .get(..8)
@@ -438,20 +454,15 @@ fn parse_safetensors(bytes: &[u8], vocab_len: usize) -> Result<Vec<u16>, ModelEr
         })
         .unwrap_or_default();
     let want = vocab_len * DIM * 2;
-    let (s, e) = match off[..] {
-        [s, e] if e >= s && e - s == want && data_start.saturating_add(e) <= bytes.len() => (s, e),
+    let s = match off[..] {
+        [s, e] if e >= s && e - s == want && data_start.saturating_add(e) <= bytes.len() => s,
         _ => {
             return Err(bad(format!(
                 "data_offsets {off:?} do not hold {want} bytes inside the file"
             )));
         }
     };
-    Ok(bytes[data_start + s..data_start + e]
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|&b| u16::from_le_bytes(b))
-        .collect())
+    Ok(data_start + s)
 }
 
 /// IEEE 754 half → single by bit rebasing (no float math on the hot path).

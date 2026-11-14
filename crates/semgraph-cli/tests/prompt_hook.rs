@@ -77,6 +77,7 @@ impl Drop for TestDir {
 fn cli(args: &[&str]) -> (String, String, bool) {
     let output = Command::new(env!("CARGO_BIN_EXE_semgraph"))
         .args(args)
+        .env("SEMGRAPH_NO_DAEMON", "1")
         .output()
         .expect("run semgraph binary");
     (
@@ -91,6 +92,7 @@ fn cli_stdin(args: &[&str], stdin_text: &str) -> (String, String, bool) {
     use std::io::Write;
     let mut child = Command::new(env!("CARGO_BIN_EXE_semgraph"))
         .args(args)
+        .env("SEMGRAPH_NO_DAEMON", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -452,7 +454,7 @@ fn prompt_hook_graceful_in_unindexed_dir() {
         "--path",
         project.to_str().unwrap(),
         "--query",
-        "how does anything work",
+        "what calls loadUser()",
     ]);
     assert!(
         ok,
@@ -461,6 +463,60 @@ fn prompt_hook_graceful_in_unindexed_dir() {
     assert!(
         !err.contains("panicked"),
         "must not panic in an unindexed dir; stderr={err}"
+    );
+    assert!(
+        out.contains("<semgraph_context")
+            && out.contains(&format!("semgraph init {}", project.display())),
+        "an unindexed project gets an init suggestion; stdout={out}"
+    );
+    assert!(
+        out.contains("Do not run it without their consent"),
+        "the agent must not index on its own; stdout={out}"
+    );
+    assert!(
+        !project.join(".semgraph").exists(),
+        "the hook never creates an index"
+    );
+}
+
+#[test]
+fn prompt_hook_unindexed_hint_needs_a_code_question_and_a_real_project() {
+    let dir = TestDir::new("unindexed-quiet");
+    let project = dir.path().join("empty");
+    fs::create_dir_all(&project).unwrap();
+
+    // Plain prose that clears no gate tier: silent, as before.
+    let (out, _err, ok) = cli(&[
+        "prompt-hook",
+        "--path",
+        project.to_str().unwrap(),
+        "--query",
+        "thanks, that looks good",
+    ]);
+    assert!(ok);
+    assert!(
+        out.is_empty(),
+        "no hint without a code question; stdout={out}"
+    );
+
+    // The home directory is never suggested for indexing.
+    let output = Command::new(env!("CARGO_BIN_EXE_semgraph"))
+        .args([
+            "prompt-hook",
+            "--path",
+            project.to_str().unwrap(),
+            "--query",
+            "what calls loadUser()",
+        ])
+        .env("SEMGRAPH_NO_DAEMON", "1")
+        .env("HOME", &project)
+        .output()
+        .expect("run semgraph binary");
+    assert!(output.status.success());
+    assert!(
+        output.stdout.is_empty(),
+        "no hint for the home directory; stdout={}",
+        String::from_utf8_lossy(&output.stdout)
     );
 }
 

@@ -2,12 +2,12 @@
 layout: home
 title: "Semgraph：供 Agent 和开发者使用的本地代码知识图谱"
 titleTemplate: false
-description: Semgraph 用 tree-sitter 把代码仓库解析成本机的符号与调用索引，回答谁调用了某个函数、改动会影响哪里、一个函数如何调用到另一个函数，可在命令行、MCP 和浏览器查看器中使用，不依赖任何模型。
+description: Semgraph 用 tree-sitter 把代码仓库解析成本机的符号与调用索引，回答谁调用了某个函数、改动会影响哪里、一个函数如何调用到另一个函数，可在命令行、MCP 和浏览器查看器中使用，不依赖任何 LLM。
 
 hero:
   name: Semgraph
   text: 谁调用了它，改动它会影响哪里
-  tagline: Semgraph 用 tree-sitter 把代码仓库解析成本机的符号、调用和导入索引，并据此回答结构性问题：在命令行中，为编码 Agent 通过 MCP，也在浏览器查看器中。它不包含任何模型，同一个仓库在任何机器上都得到同样的答案。
+  tagline: Semgraph 用 tree-sitter 把代码仓库解析成本机的符号、调用和导入索引，并据此回答结构性问题：在命令行中，为编码 Agent 通过 MCP，也在浏览器查看器中。它不包含 LLM，图结构从不依赖模型，同一个仓库在任何机器上都得到同样的图。
   actions:
     - theme: brand
       text: 安装
@@ -202,7 +202,7 @@ home:
   scope:
     title: 它不做什么
     items:
-      - 不运行任何模型，没有 embedding，也没有向量检索；只根据解析出的结构作答。
+      - 不运行 LLM，也不做推理；语义搜索只用一个小型静态 embedding 表，其余都只根据解析出的结构作答。
       - 不评判代码。代码是否正确仍由编译器、lint 工具和测试判断。
       - 看不到运行时行为。反射、运行时回调和由字符串拼出的调用不会形成边。
       - 不会猜测它无法解析的语言。

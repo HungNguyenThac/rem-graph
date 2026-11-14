@@ -17,6 +17,7 @@ mod project_service;
 pub mod proxy;
 mod session;
 pub mod spawn;
+mod tool_client;
 mod transport;
 mod writer_lock;
 
@@ -57,6 +58,7 @@ pub use spawn::{
     SEMGRAPH_HTTP_DETACH_INTERNAL, SEMGRAPH_SKIP_STARTUP_CATCHUP, spawn_detached_daemon,
     spawn_detached_daemon_for_project_service, spawn_detached_http,
 };
+pub use tool_client::call_tool;
 use tracing::{debug, info, warn};
 pub use writer_lock::{
     WriterAcquireResult, WriterLockGuard, WriterLockInfo, clear_stale_writer_lock,
@@ -582,8 +584,13 @@ async fn run_accept_loop_async(
     // the session task: per-connection would spawn N watchers.
     let watcher = start_project_watcher(&project_root, &options, &lease_loops);
 
-    let _catch_up_done = (std::env::var(SEMGRAPH_SKIP_STARTUP_CATCHUP).as_deref() != Ok("1"))
-        .then(|| spawn_catch_up(&project_root, &lease_loops));
+    let _catch_up_done = if std::env::var(SEMGRAPH_SKIP_STARTUP_CATCHUP).as_deref() != Ok("1") {
+        Some(spawn_catch_up(&project_root, &lease_loops))
+    } else {
+        let root = project_root.clone();
+        thread::spawn(move || warm_semantic(&root));
+        None
+    };
 
     // The control channel is separate from the request path by construction: a
     // session that reads a control frame never builds an engine and never takes a
@@ -845,7 +852,11 @@ fn start_project_watcher(
     // An explicit `--no-watch` (or `SEMGRAPH_NO_WATCH`) still wins over config.
     watch_options.no_watch = watch_options.no_watch || !options.watch;
     watch_options = watch_options.with_cancellation(lease_loops.clone());
+    let warm_root = project_root.to_path_buf();
     watch_options.on_sync_complete = Some(Arc::new(move |outcome: semgraph_watch::SyncOutcome| {
+        // The sync and its chunk pass are committed: reload the chunk index
+        // now, off the query path, so the next question does not pay for it.
+        warm_semantic_after_sync(&warm_root);
         let n = counter.fetch_add(1, Ordering::SeqCst) + 1;
         // Report the watcher event batch even when startup catch-up won the
         // writer lease and already indexed it. `changed_paths` deliberately
@@ -922,8 +933,52 @@ fn spawn_catch_up(
             Err(err) => warn!(error = %err, "daemon catch-up sync failed"),
         }
         thread_done.store(true, Ordering::SeqCst);
+        // After the catch-up, so the index loaded is the one it left behind.
+        warm_semantic(&root);
     });
     done
+}
+
+/// Reload the chunk index in the background after a watcher sync. Syncs that
+/// land while a reload runs are merged into one more reload afterwards; a
+/// query that arrives first reloads for itself, so this only moves the cost.
+fn warm_semantic_after_sync(project_root: &Path) {
+    static RUNNING: AtomicBool = AtomicBool::new(false);
+    static PENDING: AtomicBool = AtomicBool::new(false);
+    PENDING.store(true, Ordering::SeqCst);
+    if RUNNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let root = project_root.to_path_buf();
+    thread::spawn(move || {
+        loop {
+            while PENDING.swap(false, Ordering::SeqCst) {
+                warm_semantic(&root);
+            }
+            RUNNING.store(false, Ordering::SeqCst);
+            // A sync that set PENDING after the last check must not be lost.
+            if !PENDING.load(Ordering::SeqCst) || RUNNING.swap(true, Ordering::SeqCst) {
+                break;
+            }
+        }
+    });
+}
+
+/// Load the semantic model and the project's chunk index into this daemon's
+/// caches before any client asks, so the first natural-language explore is as
+/// fast as the ones after it. A query that arrives meanwhile waits for the
+/// same load instead of starting its own.
+fn warm_semantic(project_root: &Path) {
+    let started = std::time::Instant::now();
+    match semgraph_mcp::SemgraphEngine::open(project_root).map(|engine| engine.warm_semantic()) {
+        Ok(Some(chunks)) => info!(
+            chunks,
+            ms = started.elapsed().as_millis() as u64,
+            "semantic index loaded"
+        ),
+        Ok(None) => {}
+        Err(error) => warn!(%error, "semantic index not loaded"),
+    }
 }
 
 #[cfg(test)]

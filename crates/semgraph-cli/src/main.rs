@@ -1209,6 +1209,15 @@ fn is_agent_message_wrapper(prompt: &str) -> bool {
         && rest[open_end + 1..].ends_with("</agent-message>")
 }
 
+/// What the prompt hook adds when a code question meets a project with no
+/// index.
+fn prompt_hook_init_hint(project: &Path) -> String {
+    format!(
+        "<semgraph_context note=\"Semgraph has no index for this project, so no structural context was added.\">\nIf structural answers (callers, call paths, blast radius) would help, suggest that the user run `semgraph init {}` to index this project once. Do not run it without their consent.\n</semgraph_context>",
+        project.display()
+    )
+}
+
 /// `semgraph prompt-hook` — the Claude `UserPromptSubmit` hook entry point,
 /// now a confidence-tiered gate (upstream #1126 + #1136, telemetry EXCLUDED):
 ///
@@ -1279,6 +1288,15 @@ fn cmd_prompt_hook(path: Option<PathBuf>, query: Option<String>) -> Result<()> {
     };
     let project = resolve_project_path_optional(&start);
     if !is_initialized(&project) {
+        // Indexing needs the user's consent, so the agent is told to suggest
+        // it, never to run it. Only a clear code question earns the hint (a
+        // structural keyword or a code-shaped token; the prose tier fires on
+        // almost any prompt), and a home or filesystem root never does.
+        if (keyworded || !code_tokens.is_empty())
+            && semgraph_watch::too_broad_root_reason(&project).is_none()
+        {
+            println!("{}", prompt_hook_init_hint(&project));
+        }
         return Ok(());
     }
 
@@ -1294,7 +1312,9 @@ fn cmd_prompt_hook(path: Option<PathBuf>, query: Option<String>) -> Result<()> {
             .any(|t| matches!(engine.store_nodes_by_name(t), Ok(nodes) if !nodes.is_empty()));
 
     if keyworded || token_verified {
-        let result = engine.execute("semgraph_explore", &json!({ "query": query }));
+        let args = json!({ "query": query });
+        let result = call_via_daemon(&project, "semgraph_explore", &args, DAEMON_HOOK_TIMEOUT)
+            .unwrap_or_else(|| engine.execute("semgraph_explore", &args));
         if result.is_error == Some(true) {
             return Ok(());
         }
@@ -4994,13 +5014,61 @@ fn cmd_explore(
     json_output: bool,
 ) -> Result<()> {
     let project = resolve_required_project(path)?;
-    let engine = semgraph_mcp::SemgraphEngine::open(&project)?;
     let mut args = json!({ "query": query });
     if let Some(max_files) = max_files {
         args["maxFiles"] = json!(max_files);
     }
-    let result = engine.execute("semgraph_explore", &args);
+    let result = match call_via_daemon(&project, "semgraph_explore", &args, DAEMON_TOOL_TIMEOUT) {
+        Some(result) => result,
+        None => semgraph_mcp::SemgraphEngine::open(&project)?.execute("semgraph_explore", &args),
+    };
     print_engine_result("explore", &query, &result, json_output, false)
+}
+
+/// How long `explore` waits for the daemon's answer before answering
+/// in-process instead.
+const DAEMON_TOOL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+/// The same wait for the prompt hook, which runs before every prompt and must
+/// stay cheap: a daemon slower than this is skipped, not waited for.
+const DAEMON_HOOK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
+
+/// Run `tool` on the project's shared daemon, which keeps the semantic model
+/// and chunk index loaded across calls, so a short-lived caller does not load
+/// them each time. `None` means "answer in-process": daemons are opted out
+/// (`SEMGRAPH_NO_DAEMON=1`); semantic search is off or has no model for this
+/// caller (there is nothing to keep loaded, and the daemon reads its own
+/// environment, not ours, so `SEMGRAPH_SEMANTIC=0` must not reach it); the
+/// root is too broad for a daemon; the call failed; or no daemon runs yet, in
+/// which case one is started, best effort, for the next call.
+fn call_via_daemon(
+    project: &Path,
+    tool: &str,
+    args: &serde_json::Value,
+    timeout: std::time::Duration,
+) -> Option<semgraph_mcp::protocol::ToolResult> {
+    if daemon_opt_out()
+        || semgraph_watch::chunks::semantic_model_dir().is_err()
+        || semgraph_watch::too_broad_root_reason(project).is_some()
+    {
+        return None;
+    }
+    if !daemon_already_running(project) {
+        spawn_shared_daemon_best_effort(project, false);
+        return None;
+    }
+    let socket = semgraph_daemon::recorded_socket_path(project).ok()?;
+    let reply = semgraph_daemon::call_tool(&socket, tool, args.clone(), timeout)
+        .map_err(|error| tracing::debug!(%error, "daemon tool call failed; answering in-process"))
+        .ok()?;
+    let text = reply["content"]
+        .as_array()?
+        .iter()
+        .filter_map(|c| c["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut result = semgraph_mcp::protocol::ToolResult::text(text);
+    result.is_error = reply["isError"].as_bool().filter(|e| *e);
+    Some(result)
 }
 
 fn cmd_node(

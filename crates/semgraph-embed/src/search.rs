@@ -1,0 +1,666 @@
+//! Semble's hybrid search, ported from Semble 0.6.2: semantic and BM25
+//! candidates, each turned into RRF scores and mixed by `alpha`
+//! (`search.py`), then the file-coherence and query boosts
+//! (`ranking/boosting.py`) and the path penalties with file saturation
+//! (`ranking/penalties.py`). Parity with the Python package is pinned by
+//! `tests/semble_rank_parity.rs`.
+//!
+//! Python iterates dicts in insertion order and sorts stably; this port keeps
+//! the same orders. Where Semble's order comes from a hashed set (candidates
+//! that share a start line), ties break on chunk index instead.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
+
+use regex::Regex;
+
+use crate::bm25::{Bm25, split_identifier, stem, tokenize};
+
+const RRF_K: f64 = 60.0;
+const ALPHA_SYMBOL: f64 = 0.3;
+const ALPHA_NL: f64 = 0.5;
+const DEFINITION_BOOST: f64 = 3.0;
+const EMBEDDED_SYMBOL_SCALE: f64 = 0.5;
+const EMBEDDED_STEM_MIN_LEN: usize = 4;
+const STEM_BOOST: f64 = 1.0;
+const FILE_COHERENCE_FRAC: f64 = 0.2;
+const STRONG_PENALTY: f64 = 0.3;
+const MODERATE_PENALTY: f64 = 0.5;
+const MILD_PENALTY: f64 = 0.7;
+const SATURATION_DECAY: f64 = 0.5;
+/// Candidates fetched from each channel per requested result.
+const OVERFETCH: usize = 5;
+
+const STOPWORDS: [&str; 33] = [
+    "a", "an", "and", "are", "as", "at", "be", "by", "do", "does", "for", "from", "has", "have",
+    "how", "if", "in", "is", "it", "not", "of", "on", "or", "the", "to", "was", "what", "when",
+    "where", "which", "who", "why", "with",
+];
+
+const DEFINITION_KEYWORDS: [&str; 21] = [
+    "class",
+    "module",
+    "defmodule",
+    "def",
+    "interface",
+    "struct",
+    "enum",
+    "trait",
+    "type",
+    "func",
+    "function",
+    "object",
+    "abstract class",
+    "data class",
+    "fn",
+    "fun",
+    "package",
+    "namespace",
+    "protocol",
+    "record",
+    "typedef",
+];
+
+const SQL_KEYWORDS: [&str; 4] = [
+    "CREATE TABLE",
+    "CREATE VIEW",
+    "CREATE PROCEDURE",
+    "CREATE FUNCTION",
+];
+
+fn re(pattern: &str) -> Regex {
+    Regex::new(pattern).expect("static pattern")
+}
+
+static SYMBOL_QUERY: LazyLock<Regex> = LazyLock::new(|| {
+    re(concat!(
+        r"^(?:",
+        r"[A-Za-z_][A-Za-z0-9_]*(?:(?:::|\\|->|\.)[A-Za-z_][A-Za-z0-9_]*)+",
+        r"|_[A-Za-z0-9_]*",
+        r"|[A-Za-z][A-Za-z0-9]*[A-Z_][A-Za-z0-9_]*",
+        r"|[A-Z][A-Za-z0-9]*",
+        r")$"
+    ))
+});
+static EMBEDDED_SYMBOL: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"\b(?:[A-Z][a-z][a-zA-Z0-9]*[A-Z][a-zA-Z0-9]*|[a-z][a-zA-Z0-9]*[A-Z][a-zA-Z0-9]+)\b")
+});
+static WORD: LazyLock<Regex> = LazyLock::new(|| re(r"[a-zA-Z_][a-zA-Z0-9_]*"));
+static TEST_FILE: LazyLock<Regex> = LazyLock::new(|| {
+    re(concat!(
+        r"(?:^|/)(?:",
+        r"test_[^/]*\.py|[^/]*_test\.py|[^/]*_test\.go|[^/]*Tests?\.java|[^/]*Test\.php",
+        r"|[^/]*_spec\.rb|[^/]*_test\.rb|[^/]*\.test\.[jt]sx?|[^/]*\.spec\.[jt]sx?",
+        r"|[^/]*Tests?\.kt|[^/]*Spec\.kt|[^/]*Tests?\.swift|[^/]*Spec\.swift|[^/]*Tests?\.cs",
+        r"|test_[^/]*\.cpp|[^/]*_test\.cpp|test_[^/]*\.c|[^/]*_test\.c",
+        r"|[^/]*Spec\.scala|[^/]*Suite\.scala|[^/]*Test\.scala",
+        r"|[^/]*_test\.dart|test_[^/]*\.dart",
+        r"|[^/]*_spec\.lua|[^/]*_test\.lua|test_[^/]*\.lua",
+        r"|test_helpers?[^/]*\.\w+",
+        r")$"
+    ))
+});
+static TEST_DIR: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?:^|/)(?:tests?|__tests__|spec|testing)(?:/|$)"));
+static COMPAT_DIR: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?:^|/)(?:compat|_compat|legacy)(?:/|$)"));
+static EXAMPLES_DIR: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?:^|/)(?:_?examples?|docs?_src)(?:/|$)"));
+
+/// Where one indexed chunk lives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChunkMeta {
+    pub file_path: String,
+    pub start_line: usize,
+    pub end_line: usize,
+}
+
+/// Every chunk of an index with its embedding and BM25 postings, in one order.
+#[derive(Default)]
+pub struct SearchIndex {
+    pub chunks: Vec<ChunkMeta>,
+    vecs: Vec<f32>,
+    dim: usize,
+    bm25: Bm25,
+}
+
+impl SearchIndex {
+    pub fn push(&mut self, meta: ChunkMeta, vec: &[f32], doc_len: u32, terms: &[(String, u32)]) {
+        if self.chunks.is_empty() {
+            self.dim = vec.len();
+        }
+        assert_eq!(vec.len(), self.dim, "every vector has the index's width");
+        self.chunks.push(meta);
+        self.vecs.extend_from_slice(vec);
+        self.bm25.push(doc_len, terms);
+    }
+
+    pub fn len(&self) -> usize {
+        self.chunks.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.chunks.is_empty()
+    }
+
+    /// Semble `search(query, top_k)` with the query's embedding already
+    /// computed. `content` returns a chunk's text for the definition boosts
+    /// (`None` when it cannot be read). Returns `(chunk index, score)`, best
+    /// first.
+    pub fn search(
+        &self,
+        query: &str,
+        query_vec: &[f32],
+        top_k: usize,
+        content: &dyn Fn(usize) -> Option<String>,
+    ) -> Vec<(usize, f64)> {
+        let candidates = top_k * OVERFETCH;
+        let semantic = self.semantic(query_vec, candidates);
+        let sparse = self.sparse(query, candidates);
+        rank(&self.chunks, &semantic, &sparse, query, top_k, content)
+    }
+
+    /// Cosine similarity to every chunk, best `k` first.
+    fn semantic(&self, query_vec: &[f32], k: usize) -> Vec<(usize, f64)> {
+        if self.dim == 0 || query_vec.len() != self.dim {
+            return Vec::new();
+        }
+        let qn = norm(query_vec);
+        let mut scored: Vec<(usize, f64)> = self
+            .vecs
+            .chunks_exact(self.dim)
+            .enumerate()
+            .map(|(i, v)| {
+                let denom = qn * norm(v);
+                let dot: f64 = v.iter().zip(query_vec).map(|(a, b)| f64::from(a * b)).sum();
+                (i, if denom > 0.0 { dot / denom } else { 0.0 })
+            })
+            .collect();
+        top(&mut scored, k);
+        scored
+    }
+
+    /// BM25 over the query's tokens, best `k` first, zero scores dropped.
+    fn sparse(&self, query: &str, k: usize) -> Vec<(usize, f64)> {
+        let tokens = tokenize(query);
+        if tokens.is_empty() {
+            return Vec::new();
+        }
+        let mut scored: Vec<(usize, f64)> =
+            self.bm25.scores(&tokens).into_iter().enumerate().collect();
+        top(&mut scored, k);
+        scored.retain(|&(_, s)| s > 0.0);
+        scored
+    }
+}
+
+fn norm(v: &[f32]) -> f64 {
+    v.iter().map(|x| f64::from(x * x)).sum::<f64>().sqrt()
+}
+
+fn top(scored: &mut Vec<(usize, f64)>, k: usize) {
+    scored.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    scored.truncate(k);
+}
+
+/// Scores in Python dict order: insertion order is kept, lookups are hashed.
+#[derive(Default)]
+struct Scores {
+    order: Vec<usize>,
+    score: HashMap<usize, f64>,
+}
+
+impl Scores {
+    fn set(&mut self, chunk: usize, value: f64) {
+        if self.score.insert(chunk, value).is_none() {
+            self.order.push(chunk);
+        }
+    }
+
+    fn add(&mut self, chunk: usize, value: f64) {
+        *self.score.get_mut(&chunk).expect("known chunk") += value;
+    }
+
+    fn get(&self, chunk: usize) -> Option<f64> {
+        self.score.get(&chunk).copied()
+    }
+
+    fn max(&self) -> f64 {
+        self.order
+            .iter()
+            .map(|c| self.score[c])
+            .fold(f64::NEG_INFINITY, f64::max)
+    }
+
+    fn items(&self) -> impl Iterator<Item = (usize, f64)> + '_ {
+        self.order.iter().map(|&c| (c, self.score[&c]))
+    }
+}
+
+/// `_rrf_scores`: 1 / (60 + rank), rank 1 for the highest raw score.
+fn rrf(scores: &[(usize, f64)]) -> HashMap<usize, f64> {
+    let mut ranked: Vec<(usize, f64)> = scores.to_vec();
+    ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
+    ranked
+        .iter()
+        .enumerate()
+        .map(|(rank, &(chunk, _))| (chunk, 1.0 / (RRF_K + rank as f64 + 1.0)))
+        .collect()
+}
+
+/// Everything `search` does after retrieval: RRF mix, boosts, penalties,
+/// saturation. `semantic` and `bm25` are each channel's candidates in the
+/// order the channel returned them.
+pub fn rank(
+    chunks: &[ChunkMeta],
+    semantic: &[(usize, f64)],
+    bm25: &[(usize, f64)],
+    query: &str,
+    top_k: usize,
+    content: &dyn Fn(usize) -> Option<String>,
+) -> Vec<(usize, f64)> {
+    let alpha = resolve_alpha(query);
+    let (sem, sparse) = (rrf(semantic), rrf(bm25));
+    let mut candidates: Vec<usize> = sem.keys().chain(sparse.keys()).copied().collect();
+    candidates.sort_unstable_by_key(|&c| (chunks[c].start_line, c));
+    candidates.dedup();
+    let mut combined = Scores::default();
+    for c in candidates {
+        let score = alpha * sem.get(&c).copied().unwrap_or(0.0)
+            + (1.0 - alpha) * sparse.get(&c).copied().unwrap_or(0.0);
+        if score != 0.0 {
+            combined.set(c, score);
+        }
+    }
+    if combined.order.is_empty() {
+        return Vec::new();
+    }
+    boost_multi_chunk_files(&mut combined, chunks);
+    let mut texts = ContentCache {
+        content,
+        cache: HashMap::new(),
+    };
+    apply_query_boost(&mut combined, query, chunks, &mut texts);
+    rerank_topk(&combined, chunks, top_k, alpha < 1.0)
+}
+
+/// `resolve_alpha` with no explicit alpha.
+pub fn resolve_alpha(query: &str) -> f64 {
+    if is_symbol_query(query) {
+        ALPHA_SYMBOL
+    } else {
+        ALPHA_NL
+    }
+}
+
+/// Whether the whole query is a bare or namespace-qualified identifier.
+pub fn is_symbol_query(query: &str) -> bool {
+    SYMBOL_QUERY.is_match(query.trim())
+}
+
+fn boost_multi_chunk_files(scores: &mut Scores, chunks: &[ChunkMeta]) {
+    let max_score = scores.max();
+    if max_score == 0.0 {
+        return;
+    }
+    let mut file_order: Vec<&str> = Vec::new();
+    let mut file_sum: HashMap<&str, f64> = HashMap::new();
+    let mut best: HashMap<&str, usize> = HashMap::new();
+    for (chunk, score) in scores.items() {
+        let path = chunks[chunk].file_path.as_str();
+        match file_sum.get_mut(path) {
+            Some(sum) => *sum += score,
+            None => {
+                file_order.push(path);
+                file_sum.insert(path, score);
+            }
+        }
+        if best.get(path).is_none_or(|&b| score > scores.score[&b]) {
+            best.insert(path, chunk);
+        }
+    }
+    let max_file_sum = file_sum.values().copied().fold(f64::NEG_INFINITY, f64::max);
+    let unit = max_score * FILE_COHERENCE_FRAC;
+    for path in file_order {
+        scores.add(best[path], unit * file_sum[path] / max_file_sum);
+    }
+}
+
+struct ContentCache<'a> {
+    content: &'a dyn Fn(usize) -> Option<String>,
+    cache: HashMap<usize, Option<String>>,
+}
+
+impl ContentCache<'_> {
+    fn get(&mut self, chunk: usize) -> Option<&str> {
+        let content = self.content;
+        self.cache
+            .entry(chunk)
+            .or_insert_with(|| content(chunk))
+            .as_deref()
+    }
+}
+
+fn apply_query_boost(
+    scores: &mut Scores,
+    query: &str,
+    chunks: &[ChunkMeta],
+    texts: &mut ContentCache<'_>,
+) {
+    let max_score = scores.max();
+    if is_symbol_query(query) {
+        boost_symbol_definitions(scores, query, max_score, chunks, texts);
+    } else {
+        boost_stem_matches(scores, query, max_score, chunks);
+        boost_embedded_symbols(scores, query, max_score, chunks, texts);
+    }
+}
+
+fn extract_symbol_name(query: &str) -> &str {
+    for sep in ["::", "\\", "->", "."] {
+        if let Some((_, last)) = query.rsplit_once(sep) {
+            return last;
+        }
+    }
+    query.trim()
+}
+
+/// `(general, sql)` definition patterns for `name`. Python's `(?<=\s)`
+/// lookbehind becomes a consumed `\s`: the patterns are only tested for a
+/// match, never for its span.
+fn definition_patterns(name: &str) -> (Regex, Regex) {
+    let alternation = |words: &[&str]| {
+        words
+            .iter()
+            .map(|w| regex::escape(w))
+            .collect::<Vec<_>>()
+            .join("|")
+    };
+    let suffix = format!(
+        r")\s+(?:[A-Za-z_][A-Za-z0-9_]*(?:\.|::))*{}(?:\s|[<({{:\[;]|$)",
+        regex::escape(name)
+    );
+    (
+        re(&format!(
+            r"(?m)(?:^|\s)(?:{}{suffix}",
+            alternation(&DEFINITION_KEYWORDS)
+        )),
+        re(&format!(
+            r"(?mi)(?:^|\s)(?:{}{suffix}",
+            alternation(&SQL_KEYWORDS)
+        )),
+    )
+}
+
+fn stem_matches(stem: &str, name: &str) -> bool {
+    let norm = stem.replace('_', "");
+    stem == name
+        || norm == name
+        || stem.trim_end_matches('s') == name
+        || norm.trim_end_matches('s') == name
+}
+
+/// `Path(file_path).stem.lower()`.
+fn file_stem(file_path: &str) -> String {
+    stem(file_path.rsplit('/').next().unwrap_or("")).to_lowercase()
+}
+
+/// `Path(file_path).parent.name`, or `""` for a top-level file.
+fn parent_name(file_path: &str) -> &str {
+    let mut parts = file_path.rsplit('/').filter(|p| !p.is_empty());
+    parts.next();
+    parts.next().unwrap_or("")
+}
+
+fn boost_definitions(
+    scores: &mut Scores,
+    names: &[String],
+    unit: f64,
+    chunks: &[ChunkMeta],
+    texts: &mut ContentCache<'_>,
+    stem_ok: &dyn Fn(&str) -> bool,
+) {
+    let patterns: Vec<(Regex, Regex)> = names.iter().map(|n| definition_patterns(n)).collect();
+    let lowered: Vec<String> = names.iter().map(|n| n.to_lowercase()).collect();
+    let mut tier = |chunk: usize| -> f64 {
+        let Some(text) = texts.get(chunk) else {
+            return 0.0;
+        };
+        if !patterns
+            .iter()
+            .any(|(g, s)| g.is_match(text) || s.is_match(text))
+        {
+            return 0.0;
+        }
+        let stem = file_stem(&chunks[chunk].file_path);
+        unit * if lowered.iter().any(|n| stem_matches(&stem, n)) {
+            1.5
+        } else {
+            1.0
+        }
+    };
+    for chunk in scores.order.clone() {
+        let t = tier(chunk);
+        if t != 0.0 {
+            scores.add(chunk, t);
+        }
+    }
+    for (chunk, meta) in chunks.iter().enumerate() {
+        if !stem_ok(&file_stem(&meta.file_path)) || scores.get(chunk).is_some() {
+            continue;
+        }
+        let t = tier(chunk);
+        if t != 0.0 {
+            scores.set(chunk, t);
+        }
+    }
+}
+
+fn boost_symbol_definitions(
+    scores: &mut Scores,
+    query: &str,
+    max_score: f64,
+    chunks: &[ChunkMeta],
+    texts: &mut ContentCache<'_>,
+) {
+    let symbol = extract_symbol_name(query);
+    let mut names = vec![symbol.to_string()];
+    if symbol != query.trim() {
+        names.push(query.trim().to_string());
+    }
+    let symbol_lower = symbol.to_lowercase();
+    boost_definitions(
+        scores,
+        &names,
+        max_score * DEFINITION_BOOST,
+        chunks,
+        texts,
+        &|stem| stem_matches(stem, &symbol_lower),
+    );
+}
+
+fn boost_embedded_symbols(
+    scores: &mut Scores,
+    query: &str,
+    max_score: f64,
+    chunks: &[ChunkMeta],
+    texts: &mut ContentCache<'_>,
+) {
+    let mut names: Vec<String> = Vec::new();
+    for m in EMBEDDED_SYMBOL.find_iter(query) {
+        if !names.iter().any(|n| n == m.as_str()) {
+            names.push(m.as_str().to_string());
+        }
+    }
+    if names.is_empty() {
+        return;
+    }
+    let lowered: Vec<String> = names.iter().map(|n| n.to_lowercase()).collect();
+    let stem_ok = |stem: &str| {
+        let norm = stem.replace('_', "");
+        lowered.iter().any(|s| {
+            stem == s
+                || norm == *s
+                || (stem.chars().count() >= EMBEDDED_STEM_MIN_LEN && s.starts_with(stem))
+                || (norm.chars().count() >= EMBEDDED_STEM_MIN_LEN && s.starts_with(&norm))
+        })
+    };
+    boost_definitions(
+        scores,
+        &names,
+        max_score * DEFINITION_BOOST * EMBEDDED_SYMBOL_SCALE,
+        chunks,
+        texts,
+        &stem_ok,
+    );
+}
+
+fn count_keyword_matches(keywords: &HashSet<String>, parts: &HashSet<String>) -> usize {
+    let mut n = keywords.intersection(parts).count();
+    for keyword in keywords.difference(parts) {
+        if parts.iter().any(|part| {
+            let (short, long) = if keyword.chars().count() <= part.chars().count() {
+                (keyword, part)
+            } else {
+                (part, keyword)
+            };
+            short.chars().count() >= 3 && long.starts_with(short.as_str())
+        }) {
+            n += 1;
+        }
+    }
+    n
+}
+
+fn boost_stem_matches(scores: &mut Scores, query: &str, max_score: f64, chunks: &[ChunkMeta]) {
+    let keywords: HashSet<String> = WORD
+        .find_iter(query)
+        .map(|m| m.as_str())
+        .filter(|w| w.chars().count() > 2)
+        .map(str::to_lowercase)
+        .filter(|w| !STOPWORDS.contains(&w.as_str()))
+        .collect();
+    if keywords.is_empty() {
+        return;
+    }
+    let boost = max_score * STEM_BOOST;
+    let mut path_parts: HashMap<&str, HashSet<String>> = HashMap::new();
+    for chunk in scores.order.clone() {
+        let path = chunks[chunk].file_path.as_str();
+        let parts = path_parts.entry(path).or_insert_with(|| {
+            let name = path.rsplit('/').next().unwrap_or("");
+            let mut parts: HashSet<String> = split_identifier(stem(name)).into_iter().collect();
+            let parent = parent_name(path);
+            if !parent.is_empty() && !matches!(parent, "." | "/" | "..") {
+                parts.extend(split_identifier(parent));
+            }
+            parts
+        });
+        let n = count_keyword_matches(&keywords, parts);
+        if n > 0 {
+            let ratio = n as f64 / keywords.len() as f64;
+            if ratio >= 0.10 {
+                scores.add(chunk, boost * ratio);
+            }
+        }
+    }
+}
+
+/// `_file_path_penalty`: the product of every penalty the path earns.
+pub fn file_path_penalty(file_path: &str) -> f64 {
+    let normalised = file_path.replace('\\', "/");
+    let mut penalty = 1.0;
+    if TEST_FILE.is_match(&normalised) || TEST_DIR.is_match(&normalised) {
+        penalty *= STRONG_PENALTY;
+    }
+    let name = file_path.rsplit(['/', '\\']).next().unwrap_or("");
+    if matches!(name, "__init__.py" | "package-info.java") {
+        penalty *= MODERATE_PENALTY;
+    }
+    if COMPAT_DIR.is_match(&normalised) {
+        penalty *= STRONG_PENALTY;
+    }
+    if EXAMPLES_DIR.is_match(&normalised) {
+        penalty *= STRONG_PENALTY;
+    }
+    if normalised.ends_with(".d.ts") {
+        penalty *= MILD_PENALTY;
+    }
+    penalty
+}
+
+fn rerank_topk(
+    scores: &Scores,
+    chunks: &[ChunkMeta],
+    top_k: usize,
+    penalise_paths: bool,
+) -> Vec<(usize, f64)> {
+    let mut ranked: Vec<(usize, f64)> = scores
+        .items()
+        .map(|(c, s)| {
+            let p = if penalise_paths {
+                file_path_penalty(&chunks[c].file_path)
+            } else {
+                1.0
+            };
+            (c, s * p)
+        })
+        .collect();
+    ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let mut per_file: HashMap<&str, i32> = HashMap::new();
+    let mut selected: Vec<(f64, usize)> = Vec::new();
+    let mut min_selected = f64::INFINITY;
+    for (chunk, score) in ranked {
+        if selected.len() >= top_k && score <= min_selected {
+            break;
+        }
+        let path = chunks[chunk].file_path.as_str();
+        let already = per_file.get(path).copied().unwrap_or(0);
+        let eff = if already >= 1 {
+            score * SATURATION_DECAY.powi(already)
+        } else {
+            score
+        };
+        selected.push((eff, chunk));
+        per_file.insert(path, already + 1);
+        if selected.len() >= top_k {
+            min_selected = selected.iter().map(|s| s.0).fold(f64::INFINITY, f64::min);
+        }
+    }
+    selected.sort_by(|a, b| b.0.total_cmp(&a.0));
+    selected.truncate(top_k);
+    selected.into_iter().map(|(s, c)| (c, s)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn penalties_multiply() {
+        assert_eq!(file_path_penalty("src/main.rs"), 1.0);
+        assert_eq!(file_path_penalty("tests/test_a.py"), 0.3);
+        assert!((file_path_penalty("legacy/tests/__init__.py") - 0.3 * 0.5 * 0.3).abs() < 1e-12);
+        assert_eq!(file_path_penalty("types/index.d.ts"), 0.7);
+    }
+
+    #[test]
+    fn symbol_queries() {
+        for q in ["Foo", "foo_bar", "a::b", "_x", "getX", " Client "] {
+            assert!(is_symbol_query(q), "{q}");
+        }
+        for q in ["session", "skip unchanged files", "foo bar"] {
+            assert!(!is_symbol_query(q), "{q}");
+        }
+    }
+
+    #[test]
+    fn definition_patterns_follow_semble() {
+        let (g, s) = definition_patterns("Router");
+        assert!(g.is_match("defmodule Phoenix.Router do"));
+        assert!(g.is_match("  class Router(Base):"));
+        assert!(!g.is_match("class RouterX:"));
+        assert!(!g.is_match("Class Router"));
+        assert!(s.is_match("create table Router ("));
+    }
+}
