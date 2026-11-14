@@ -189,6 +189,16 @@ impl SemgraphEngine {
         })
     }
 
+    /// Load the semantic model and this project's chunk index into the
+    /// process-wide caches now, so the first natural-language explore does not
+    /// pay for them. Returns how many chunks are held, or `None` when semantic
+    /// search is off, the model does not load, or the index has no chunks.
+    pub fn warm_semantic(&self) -> Option<usize> {
+        semgraph_watch::chunks::semantic_model_dir().ok()?;
+        semgraph_watch::chunks::semantic_model()?;
+        crate::semantic::chunk_index(&self.db_path, &self.store).map(|loaded| loaded.index.len())
+    }
+
     /// Allow or forbid semantic seeding for this request. A server sets it to
     /// whether the addressed project is the one it was started for.
     pub fn set_semantic_root(&mut self, on: bool) {

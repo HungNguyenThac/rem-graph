@@ -116,7 +116,9 @@ mismatch is not a reason to abandon the index for grep.
 running, so the semantic model and chunk index it keeps loaded are not loaded
 again by every call; the answer is the same text an in-process call prints.
 When no daemon runs, the call answers in-process and starts one, best effort,
-for the next call. It always answers in-process with `SEMGRAPH_NO_DAEMON=1`,
+for the next call. A daemon loads the model and its project's chunk index in the
+background right after its startup catch-up sync, so even its first
+natural-language query does not wait for them. It always answers in-process with `SEMGRAPH_NO_DAEMON=1`,
 with `SEMGRAPH_SEMANTIC=0` or no installed model (the daemon reads its own
 environment, and there is nothing to keep loaded), for a root too broad for a
 daemon, or when the daemon is another build or does not answer within 30

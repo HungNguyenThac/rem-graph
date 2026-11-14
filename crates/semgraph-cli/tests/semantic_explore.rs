@@ -18,6 +18,10 @@ use serde_json::{Value, json};
 #[path = "support/synthetic_model.rs"]
 mod synthetic_model;
 
+/// Tests run in parallel and the clock may tick in microseconds, so a counter
+/// keeps every test directory distinct.
+static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 struct TestDir(PathBuf);
 
 impl Drop for TestDir {
@@ -28,8 +32,9 @@ impl Drop for TestDir {
 
 fn test_dir() -> TestDir {
     let dir = TestDir(std::env::temp_dir().join(format!(
-        "semgraph-semantic-explore-{}-{}",
+        "semgraph-semantic-explore-{}-{}-{}",
         std::process::id(),
+        SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -293,6 +298,16 @@ fn explore_and_the_prompt_hook_ask_the_running_daemon() {
     assert!(first.contains("#### src/cache.ts"), "{first}");
     let pid = running_daemon(&root).expect("the first call starts a daemon");
     let _kill = KillOnDrop(pid);
+    let log = semgraph_daemon::daemon_log_path(&root).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !fs::read_to_string(&log).is_ok_and(|l| l.contains("semantic index loaded")) {
+        assert!(
+            Instant::now() < deadline,
+            "the daemon loads the chunk index before any query:\n{}",
+            fs::read_to_string(&log).unwrap_or_default()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
 
     let broken = broken_model(&dir);
     let via_daemon = cli_daemon(&["explore", QUESTION, "-p", root_str], &broken, false);

@@ -584,8 +584,13 @@ async fn run_accept_loop_async(
     // the session task: per-connection would spawn N watchers.
     let watcher = start_project_watcher(&project_root, &options, &lease_loops);
 
-    let _catch_up_done = (std::env::var(SEMGRAPH_SKIP_STARTUP_CATCHUP).as_deref() != Ok("1"))
-        .then(|| spawn_catch_up(&project_root, &lease_loops));
+    let _catch_up_done = if std::env::var(SEMGRAPH_SKIP_STARTUP_CATCHUP).as_deref() != Ok("1") {
+        Some(spawn_catch_up(&project_root, &lease_loops))
+    } else {
+        let root = project_root.clone();
+        thread::spawn(move || warm_semantic(&root));
+        None
+    };
 
     // The control channel is separate from the request path by construction: a
     // session that reads a control frame never builds an engine and never takes a
@@ -924,8 +929,27 @@ fn spawn_catch_up(
             Err(err) => warn!(error = %err, "daemon catch-up sync failed"),
         }
         thread_done.store(true, Ordering::SeqCst);
+        // After the catch-up, so the index loaded is the one it left behind.
+        warm_semantic(&root);
     });
     done
+}
+
+/// Load the semantic model and the project's chunk index into this daemon's
+/// caches before any client asks, so the first natural-language explore is as
+/// fast as the ones after it. A query that arrives meanwhile waits for the
+/// same load instead of starting its own.
+fn warm_semantic(project_root: &Path) {
+    let started = std::time::Instant::now();
+    match semgraph_mcp::SemgraphEngine::open(project_root).map(|engine| engine.warm_semantic()) {
+        Ok(Some(chunks)) => info!(
+            chunks,
+            ms = started.elapsed().as_millis() as u64,
+            "semantic index loaded"
+        ),
+        Ok(None) => {}
+        Err(error) => warn!(%error, "semantic index not loaded"),
+    }
 }
 
 #[cfg(test)]

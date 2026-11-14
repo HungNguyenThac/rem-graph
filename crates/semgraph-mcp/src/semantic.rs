@@ -114,14 +114,14 @@ pub(crate) fn classify(query: &str, defines: &dyn Fn(&str) -> bool) -> Classifie
 }
 
 /// One chunk index, as loaded at one store revision.
-struct Loaded {
+pub(crate) struct Loaded {
     revision: (i64, i64, i64),
-    index: SearchIndex,
+    pub(crate) index: SearchIndex,
 }
 
 /// The chunk index for `db`, reloaded when the store's chunk revision moved.
 /// `None` when no chunk was ever written.
-fn chunk_index(db: &Path, store: &Store) -> Option<Arc<Loaded>> {
+pub(crate) fn chunk_index(db: &Path, store: &Store) -> Option<Arc<Loaded>> {
     // ponytail: one index per database for the life of the process; only the
     // server's root project reaches this, so that is one in practice. Evict
     // if a long-lived process ever seeds many projects.
