@@ -233,3 +233,38 @@ fn status_json_flags_partial_only_when_marker_set() {
         "a healed index must drop index.partial: {v}"
     );
 }
+
+#[test]
+fn status_json_reports_semantic_coverage_and_why_it_is_off() {
+    // GIVEN the mini fixture indexed with semantic search off.
+    let dir = TestDir::new("semantic");
+    let project = dir.path().join("mini");
+    copy_tree(&mini_fixture(), &project);
+    let p = project.to_str().unwrap();
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_semgraph"))
+            .args(args)
+            .env("SEMGRAPH_NO_DAEMON", "1")
+            .env("SEMGRAPH_SEMANTIC", "0")
+            .output()
+            .expect("run semgraph binary");
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    run(&["init", p]);
+
+    // WHEN status runs, also with semantic search off.
+    let v: Value = serde_json::from_str(run(&["status", "--json", p]).trim()).unwrap();
+
+    // THEN index.semantic says it is off, why, and that no file is chunked.
+    let semantic = &v["index"]["semantic"];
+    assert_eq!(semantic["enabled"], Value::Bool(false), "{v}");
+    assert_eq!(semantic["reason"], "disabled by SEMGRAPH_SEMANTIC=0", "{v}");
+    assert_eq!(semantic["chunkedFiles"], 0, "{v}");
+    assert_eq!(semantic["files"], v["fileCount"], "{v}");
+    let text = run(&["status", p]);
+    assert!(
+        text.contains("Semantic:  off (disabled by SEMGRAPH_SEMANTIC=0)"),
+        "{text}"
+    );
+}

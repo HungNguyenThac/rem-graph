@@ -172,6 +172,23 @@ table empty and writes no marker.
 A sync reads it to tell whether a deleted or edited file changes synthesized
 edges, so it can recompute them without re-reading every file (migration 9).
 
+### Semantic chunk tables (`chunk_files`, `chunks`, `chunk_terms`)
+
+These belong to semantic search, not to the graph schema: no migration creates
+them and the schema version does not count them. The first chunk write creates
+all three (`crates/semgraph-store/src/chunks.rs`), so an index no semantic pass
+touched has exactly the graph schema, and so do the golden databases.
+
+| Table         | Columns                                                                                          | Contract                                                                                                                                                       |
+| ------------- | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `chunk_files` | `path` TEXT primary key, `content_hash` TEXT                                                     | the file's chunks were cut from content with this hash; cascades with `files(path)`                                                                            |
+| `chunks`      | `id` INTEGER autoincrement key, `file_path`, `start_line`, `end_line`, `token_count`, `vec` BLOB | one chunk, 1-based inclusive lines; `vec` is the chunk's embedding as Semble computes it (`max_length=None`), little-endian `f32`; cascades with `chunk_files` |
+| `chunk_terms` | `chunk_id`, `term`, `tf`; primary key `(chunk_id, term)`                                         | BM25 postings of the chunk's text; `token_count` is that text's length; cascades with `chunks`                                                                 |
+
+A file's rows are replaced in one transaction. A file whose `files.content_hash`
+differs from its `chunk_files.content_hash` has stale chunks until the next
+pass replaces them.
+
 ### `project_metadata`
 
 | Column       | Type             | Contract           |

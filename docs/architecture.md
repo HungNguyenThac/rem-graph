@@ -40,6 +40,7 @@ graph TD
     watch --> extract
     watch --> resolve
     watch --> store
+    watch --> embed
     daemon --> core
     daemon --> mcp
     daemon --> watch
@@ -76,7 +77,7 @@ graph TD
 | `semgraph-ui`      | browser viewer: loopback JSON API, live channel, embedded `ui/` build |
 | `semgraph-rs`      | clap CLI, agent installer, orchestration, shipped binary              |
 | `semgraph-bench`   | equivalence oracle and benchmark harness; not shipped                 |
-| `semgraph-embed`   | static encoder, Semble chunker and BM25; not yet wired in             |
+| `semgraph-embed`   | static encoder, Semble chunker and BM25; chunks stored, not queried   |
 
 The dependency direction keeps extraction independent of persistence and keeps
 storage independent of query presentation. The CLI is the product assembly root.

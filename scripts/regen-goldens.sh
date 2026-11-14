@@ -92,7 +92,7 @@ index_corpus() {
     cp -a "$repo/crates/semgraph-bench/fixtures/$name/." "$work/"
     new_scratch "$name-init-log"
     log="$scratch_dir/init.log"
-    if ! env -u SEMGRAPH_DIR SEMGRAPH_NO_DAEMON=1 SEMGRAPH_NO_WATCH=1 \
+    if ! env -u SEMGRAPH_DIR SEMGRAPH_NO_DAEMON=1 SEMGRAPH_NO_WATCH=1 SEMGRAPH_SEMANTIC=0 \
         "$semgraph_bin" init "$work" >"$log" 2>&1; then
         cat "$log" >&2
         die "semgraph init failed for corpus $name"
@@ -156,7 +156,7 @@ mini_rebuild() {
     cp -a "$repo/crates/semgraph-bench/fixtures/mini/." "$work/"
     new_scratch mini-init-log
     log="$scratch_dir/init.log"
-    if ! env -u SEMGRAPH_DIR SEMGRAPH_NO_DAEMON=1 SEMGRAPH_NO_WATCH=1 \
+    if ! env -u SEMGRAPH_DIR SEMGRAPH_NO_DAEMON=1 SEMGRAPH_NO_WATCH=1 SEMGRAPH_SEMANTIC=0 \
         "$semgraph_bin" init "$work" >"$log" 2>&1; then
         cat "$log" >&2
         die "semgraph init failed for mini"

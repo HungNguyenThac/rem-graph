@@ -346,6 +346,11 @@ fn sync_project_once_with_scope(
             if let Some(capture) = git_capture {
                 capture.record(&store, project_root, options, !scan.links.is_empty())?;
             }
+            crate::chunks::backfill_chunks_with_model(
+                &mut store,
+                project_root,
+                options.max_file_size,
+            );
             store.finish_current_mutation()?;
             Ok(outcome)
         }
@@ -609,6 +614,11 @@ fn sync_changed_paths_current_scope(
                 started,
                 |_, _| {},
             )?;
+            crate::chunks::backfill_chunks_with_model(
+                &mut store,
+                project_root,
+                scope.options.max_file_size,
+            );
             store.finish_current_mutation()?;
             Ok(outcome)
         }
