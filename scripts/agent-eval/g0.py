@@ -127,9 +127,12 @@ def main() -> None:
     ap.add_argument("--out", required=True, type=Path, help="per-query JSONL; existing repos are kept (resume)")
     ap.add_argument("--repo", action="append", default=[])
     ap.add_argument("--no-semble", action="store_true", help="skip the real-semble parity reference")
+    ap.add_argument("--skip-language", action="append", default=[],
+                    help="leave out a language semgraph does not index (the G0 gate skips bash, zig, elixir, haskell)")
     args = ap.parse_args()
 
     specs, tasks = load_filtered_tasks(args.repo or None, None)
+    tasks = [t for t in tasks if t.language not in args.skip_language]
     done: list[dict] = []
     if args.out.exists():
         done = [json.loads(line) for line in args.out.read_text().splitlines() if line]
@@ -143,7 +146,8 @@ def main() -> None:
             fh.writelines(json.dumps(r) + "\n" for r in recs)
             fh.flush()
             done += recs
-    summarize([r for r in done if not args.repo or r["repo"] in args.repo])
+    summarize([r for r in done if (not args.repo or r["repo"] in args.repo)
+               and r["language"] not in args.skip_language])
 
 
 if __name__ == "__main__":
