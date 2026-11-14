@@ -408,9 +408,14 @@ takes the graph path above unchanged.
 Otherwise (natural language, or names mixed with prose) explore locates the
 question with Semble's hybrid search over the chunks: BM25 and cosine
 candidates mixed by reciprocal rank with Semble's weights, boosts and path
-penalties. The best ten chunks are mapped to the smallest symbol containing
-each, else the first symbols starting inside it, else the nearest symbol in its
-file (never the file node), and at most eight of those symbols replace the
+penalties. The best ten chunks are mapped to symbols of the kinds explore
+reports as meaningful roots (functions, methods, types, constants, variables,
+properties and fields; never a file, import, export, parameter, enum member or
+one-line `package` declaration): the smallest one containing each chunk, else
+the first ones starting inside it, else the nearest one in its file. A file
+with no such definition falls back, by the same rule, to its scopes with a body
+(modules, namespaces), so a located file stays among the roots while it has
+code. At most eight of those symbols replace the
 name search as the roots the graph path traces from: each chunk's first symbol
 in rank order before any chunk's second, and a definition outside test files
 before one in them. A name the query spells exactly (at most two roots per

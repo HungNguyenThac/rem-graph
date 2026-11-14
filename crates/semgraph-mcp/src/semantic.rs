@@ -187,24 +187,38 @@ pub(crate) struct Seed {
     pub rank: usize,
 }
 
-/// The symbols a chunk covers: the smallest one containing all its lines, or
-/// else the first few that start inside it, or else the nearest one in its
-/// file (a doc comment or top-level code still locates the file).
+/// The symbols a chunk covers, among the definitions explore treats as
+/// meaningful roots (`is_meaningful_kind`). A file with no such definition
+/// falls back to its scopes with a body (module, namespace), so a located file
+/// never drops out while it has code; a one-line declaration such as Kotlin's
+/// `package` is no scope and never seeds. Both tiers place the same way: see
+/// [`place`].
 fn chunk_nodes(chunk: &ChunkMeta, in_file: &[Node]) -> Vec<Node> {
-    let seedable =
-        |n: &&Node| !matches!(n.kind, NodeKind::File | NodeKind::Import | NodeKind::Export);
+    let found = place(chunk, in_file, &|n| {
+        crate::engine::is_meaningful_kind(n.kind)
+    });
+    if !found.is_empty() {
+        return found;
+    }
+    place(chunk, in_file, &|n| {
+        matches!(n.kind, NodeKind::Module | NodeKind::Namespace) && n.end_line > n.start_line
+    })
+}
+
+/// Of the nodes `eligible` admits: the smallest one containing all the
+/// chunk's lines, or else the first few that start inside it, or else the
+/// nearest one in its file (a doc comment or top-level code still locates the
+/// file).
+fn place(chunk: &ChunkMeta, in_file: &[Node], eligible: &dyn Fn(&Node) -> bool) -> Vec<Node> {
     let (start, end) = (chunk.start_line as i64, chunk.end_line as i64);
-    let containing = in_file
-        .iter()
-        .filter(seedable)
+    let candidates = || in_file.iter().filter(|n| eligible(n));
+    let containing = candidates()
         .filter(|n| n.start_line <= start && n.end_line >= end)
         .min_by_key(|n| (n.end_line - n.start_line, n.start_line, n.id.as_str()));
     if let Some(n) = containing {
         return vec![n.clone()];
     }
-    let mut inside: Vec<&Node> = in_file
-        .iter()
-        .filter(seedable)
+    let mut inside: Vec<&Node> = candidates()
         .filter(|n| n.start_line >= start && n.start_line <= end)
         .collect();
     inside.sort_by_key(|n| (n.start_line, n.start_column, n.id.as_str()));
@@ -213,9 +227,7 @@ fn chunk_nodes(chunk: &ChunkMeta, in_file: &[Node]) -> Vec<Node> {
     }
     // Nearest by line gap; a symbol after the chunk wins a tie, since a
     // comment usually documents what follows it.
-    in_file
-        .iter()
-        .filter(seedable)
+    candidates()
         .min_by_key(|n| {
             let before = n.end_line < start;
             let gap = if before {
@@ -558,6 +570,75 @@ mod tests {
             chunk_nodes(&lead, &only_file).is_empty(),
             "the file node never seeds"
         );
+    }
+
+    /// A seed is a root the agent reads and the graph traces, so it is one of
+    /// the kinds explore treats as a meaningful root (`is_meaningful_kind`):
+    /// never a package/namespace line, a module, a parameter or an enum member.
+    /// OkHttp's `ConnectInterceptor.kt` chunk opens on `package …` (a one-line
+    /// namespace node) before the object it is about.
+    #[test]
+    fn only_meaningful_symbols_seed() {
+        let kt = [
+            node(
+                "okhttp3.internal.connection",
+                "C.kt",
+                17,
+                17,
+                NodeKind::Namespace,
+            ),
+            node("chain", "C.kt", 31, 31, NodeKind::Parameter),
+            node("ConnectInterceptor", "C.kt", 30, 60, NodeKind::Class),
+            node("m", "C.kt", 1, 90, NodeKind::Module),
+        ];
+        let chunk = ChunkMeta {
+            file_path: "C.kt".into(),
+            start_line: 17,
+            end_line: 36,
+        };
+        let got: Vec<_> = chunk_nodes(&chunk, &kt)
+            .into_iter()
+            .map(|n| n.name)
+            .collect();
+        assert_eq!(got, ["ConnectInterceptor"]);
+        let only_scaffolding = [
+            node("pkg", "D.kt", 1, 1, NodeKind::Namespace),
+            node("RED", "D.kt", 3, 3, NodeKind::EnumMember),
+        ];
+        let head = ChunkMeta {
+            file_path: "D.kt".into(),
+            start_line: 1,
+            end_line: 5,
+        };
+        assert!(chunk_nodes(&head, &only_scaffolding).is_empty());
+    }
+
+    /// A file whose only definitions are scopes with a body (Rails'
+    /// `rails/rack.rb`: `module Rails; module Rack; autoload …`) keeps its
+    /// place among the roots through its scopes, placed by the same rule as
+    /// definitions; a file with a real definition never seeds a scope.
+    #[test]
+    fn a_file_of_scopes_alone_seeds_its_scopes() {
+        // As indexed (G0, T6): the chunk is the whole file, opening on a
+        // magic comment, so no scope contains it.
+        let rb = [
+            node("rack.rb", "rack.rb", 1, 9, NodeKind::File),
+            node("Rails", "rack.rb", 3, 8, NodeKind::Module),
+            node("Rack", "rack.rb", 4, 7, NodeKind::Module),
+        ];
+        let names = |start, end| -> Vec<String> {
+            let chunk = ChunkMeta {
+                file_path: "rack.rb".into(),
+                start_line: start,
+                end_line: end,
+            };
+            chunk_nodes(&chunk, &rb)
+                .into_iter()
+                .map(|n| n.name)
+                .collect()
+        };
+        assert_eq!(names(1, 8), ["Rails", "Rack"]);
+        assert_eq!(names(5, 6), ["Rack"], "the smallest scope holding it");
     }
 
     #[test]

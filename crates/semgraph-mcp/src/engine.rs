@@ -5276,7 +5276,11 @@ fn is_container(kind: NodeKind) -> bool {
     )
 }
 
-fn is_meaningful_kind(kind: NodeKind) -> bool {
+/// A symbol worth handing the agent as a root: a definition with code to read
+/// and relations to trace. Blast radius reports these roots, and semantic
+/// search seeds only these (never a package/namespace line, module, parameter,
+/// enum member, import, export or file).
+pub(crate) fn is_meaningful_kind(kind: NodeKind) -> bool {
     matches!(
         kind,
         NodeKind::Function
