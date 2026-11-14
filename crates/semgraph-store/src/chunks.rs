@@ -15,6 +15,9 @@ use semgraph_core::types::FileRecord;
 use crate::connection::Store;
 use crate::queries::row_to_file;
 
+// ponytail: f32 vectors and one text row per (chunk, term) cost +47% DB on
+// semgraph's own source (135 -> 198 MB); f16 vectors and interned term ids
+// are the upgrade if size matters.
 const CHUNK_TABLES: &str = r#"
 CREATE TABLE IF NOT EXISTS chunk_files (
     path TEXT PRIMARY KEY REFERENCES files(path) ON DELETE CASCADE,
