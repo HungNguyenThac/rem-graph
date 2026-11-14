@@ -395,6 +395,36 @@ names, then merges the resulting callable, Variable, and Constant names as
 dampened exact seeds. This recovers names such as `feedAtBottom` from "feed
 bottom" while keeping ordinary `semgraph_search` on its fast SQL/FTS path.
 
+### Semantic seeds
+
+When the index holds semantic chunks (see `semgraph status`, "semantic
+coverage") and a model is installed, explore first classifies the query after
+dropping English stopwords. A token counts as a name only when it is
+identifier-shaped (an uppercase letter after the first character, `_`, a
+digit, `.` or `::`) and a node has exactly that name, case-sensitively; a plain
+lowercase word never does. When at least half the tokens are names, the query
+takes the graph path above unchanged.
+
+Otherwise (natural language, or names mixed with prose) explore locates the
+question with Semble's hybrid search over the chunks: BM25 and cosine
+candidates mixed by reciprocal rank with Semble's weights, boosts and path
+penalties. The best eight chunks are mapped to the smallest symbol containing
+each (or the first symbols starting inside it), and those symbols replace the
+name search as the roots the graph path traces from, after any name the query
+spells exactly. A file's best seed rank orders it among the other root files.
+If nothing is found, the query keeps the graph path.
+
+Seeding applies only to the project the server was started for (or the CLI's
+project); a call with another `projectPath` answers from the graph path. The
+chunk index is loaded once per process and reloaded when a sync or chunk pass
+changes it; chunks of a file whose content changed since they were cut are
+ignored until the next pass. `SEMGRAPH_SEMANTIC=0`, a missing or broken model,
+or an index without chunks gives exactly the graph-only output.
+
+Each classified query appends one line to `<index dir>/routing.jsonl`
+(`ts`, `route`, `tokens`, `nameRatio`, `seeds`, `query`). The file stays local,
+is never sent anywhere, and rotates to `routing.jsonl.1` past 1 MiB.
+
 The blast-radius block that `explore` prints reports **measured** test coverage.
 When no test file calls a root directly, semgraph walks UP the caller graph
 before saying anything — up to 3 hops (direct callers are hop 1), bounded by 64

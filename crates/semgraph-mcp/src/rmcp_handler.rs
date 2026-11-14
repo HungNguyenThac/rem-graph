@@ -421,7 +421,12 @@ fn tool_result_to_call_result(result: &ToolResult) -> CallToolResult {
 /// Open a request-scoped engine + execute + render inside a `spawn_blocking`
 /// closure. The engine (and therefore SQLite handle + shared lease) drops only
 /// after the owned result has been fully produced.
-fn execute_owned(project_path: &Path, tool_name: &str, args: &Value) -> ToolResult {
+fn execute_owned(
+    project_path: &Path,
+    tool_name: &str,
+    args: &Value,
+    semantic_root: bool,
+) -> ToolResult {
     #[cfg(feature = "test-hooks")]
     if tool_name == PANIC_TOOL {
         panic!("simulated tool handler panic (Q5-unwind test)");
@@ -434,7 +439,7 @@ fn execute_owned(project_path: &Path, tool_name: &str, args: &Value) -> ToolResu
         return ToolResult::text(format!("slept {secs}s"));
     }
 
-    let engine = match SemgraphEngine::open(project_path) {
+    let mut engine = match SemgraphEngine::open(project_path) {
         Ok(engine) => engine,
         Err(e) => {
             return ToolResult::error(format!(
@@ -445,6 +450,7 @@ fn execute_owned(project_path: &Path, tool_name: &str, args: &Value) -> ToolResu
             ));
         }
     };
+    engine.set_semantic_root(semantic_root);
     engine.execute(tool_name, args)
 }
 
@@ -629,6 +635,8 @@ impl ServerHandler for SemgraphHandler {
         // on its own. `tool_timeout() == None` (env `0`) opts out entirely.
         let outcome_tool = tool_name.clone();
         let explicit_project = raw_project.is_some();
+        let semantic_root =
+            self.default_project_snapshot().as_deref() == Some(project_path.as_path());
         let project_services = self.project_services.clone();
         let join_future = tokio::task::spawn_blocking(move || {
             // Default-project reads keep the established startup lifecycle. An
@@ -645,7 +653,7 @@ impl ServerHandler for SemgraphHandler {
                     project_path.display()
                 ));
             }
-            execute_owned(&project_path, &tool_name, &args)
+            execute_owned(&project_path, &tool_name, &args, semantic_root)
         });
 
         let timed_out;
@@ -1232,7 +1240,7 @@ mod handler_tests {
     #[test]
     fn execute_owned_open_failure_returns_error_result() {
         let project = placeholder_indexed("exec-open-fail");
-        let result = execute_owned(&project.path, "semgraph_search", &json!({}));
+        let result = execute_owned(&project.path, "semgraph_search", &json!({}), true);
         assert_eq!(result.is_error, Some(true));
         let text: String = result.content.iter().map(|c| c.text.clone()).collect();
         assert!(
@@ -1464,9 +1472,19 @@ mod handler_tests {
     #[test]
     fn execute_owned_success_opens_request_scoped_engine_and_runs_tool() {
         let project = real_indexed_project("exec-ok");
-        let first = execute_owned(&project.path, "semgraph_search", &json!({ "query": "add" }));
+        let first = execute_owned(
+            &project.path,
+            "semgraph_search",
+            &json!({ "query": "add" }),
+            true,
+        );
         assert_ne!(first.is_error, Some(true), "search on indexed project");
-        let second = execute_owned(&project.path, "semgraph_search", &json!({ "query": "add" }));
+        let second = execute_owned(
+            &project.path,
+            "semgraph_search",
+            &json!({ "query": "add" }),
+            true,
+        );
         assert_ne!(
             second.is_error,
             Some(true),

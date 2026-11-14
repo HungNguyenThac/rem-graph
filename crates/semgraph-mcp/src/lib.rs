@@ -21,6 +21,7 @@ pub mod rmcp_handler;
 pub mod rmcp_session;
 pub(crate) mod roots;
 pub mod schemas;
+mod semantic;
 pub mod server;
 
 pub use engine::SemgraphEngine;

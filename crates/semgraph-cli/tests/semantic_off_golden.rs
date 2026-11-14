@@ -12,6 +12,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "support/synthetic_model.rs"]
+mod synthetic_model;
+
 const FIXTURES: [&str; 3] = ["typescript", "python", "rust"];
 
 /// Name-bag, natural-language and mixed queries over the three corpora.
@@ -64,45 +67,101 @@ fn project() -> TestDir {
     )));
     for name in FIXTURES {
         copy_tree(
-            &workspace().join("crates/semgraph-bench/fixtures").join(name),
-            &dir.0.join(name),
+            &workspace()
+                .join("crates/semgraph-bench/fixtures")
+                .join(name),
+            &dir.0.join("p").join(name),
         );
     }
     dir
 }
 
-fn cli(args: &[&str]) -> String {
-    let output = Command::new(env!("CARGO_BIN_EXE_semgraph"))
-        .args(args)
+/// How semantic search is set up for one run.
+#[derive(Clone, Copy)]
+enum Semantic<'a> {
+    /// `SEMGRAPH_SEMANTIC=0`.
+    Off,
+    /// On, with the model in this directory.
+    Model(&'a Path),
+}
+
+fn cli(args: &[&str], semantic: Semantic<'_>) -> String {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_semgraph"));
+    cmd.args(args)
         .env("SEMGRAPH_NO_DAEMON", "1")
         .env("SEMGRAPH_NO_WATCH", "1")
-        .env("SEMGRAPH_SEMANTIC", "0")
-        .output()
-        .expect("run semgraph binary");
+        .env_remove("SEMGRAPH_SEMANTIC");
+    match semantic {
+        Semantic::Off => cmd.env("SEMGRAPH_SEMANTIC", "0"),
+        Semantic::Model(dir) => cmd.env("SEMGRAPH_MODEL_PATH", dir),
+    };
+    let output = cmd.output().expect("run semgraph binary");
     assert!(output.status.success(), "{args:?}: {output:?}");
     String::from_utf8(output.stdout).expect("utf8 stdout")
 }
 
-#[test]
-fn explore_with_semantic_off_matches_the_graph_only_goldens() {
-    let project = project();
-    let root = project.0.to_str().unwrap();
-    cli(&["init", root]);
+/// Run every query with `semantic` and compare with (or, blessing, write)
+/// the goldens.
+fn check_goldens(root: &str, semantic: Semantic<'_>, label: &str) {
     let golden_dir = workspace().join("crates/semgraph-cli/tests/golden/semantic_off");
     let bless = std::env::var_os("SEMGRAPH_BLESS").is_some();
     for (name, query) in QUERIES {
-        let actual = cli(&["explore", query, "-p", root]);
+        let actual = cli(&["explore", query, "-p", root], semantic);
         let path = golden_dir.join(format!("{name}.txt"));
         if bless {
             fs::create_dir_all(&golden_dir).unwrap();
             fs::write(&path, &actual).unwrap();
             continue;
         }
-        let golden = fs::read_to_string(&path)
-            .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        let golden =
+            fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
         assert!(
             actual == golden,
-            "{name} ({query:?}) differs from its graph-only golden\n--- golden\n{golden}\n--- actual\n{actual}"
+            "{label}: {name} ({query:?}) differs from its graph-only golden\n--- golden\n{golden}\n--- actual\n{actual}"
         );
     }
+}
+
+#[test]
+fn explore_with_semantic_off_matches_the_graph_only_goldens() {
+    let project = project();
+    let root = project.0.join("p");
+    let root = root.to_str().unwrap();
+    cli(&["init", root], Semantic::Off);
+    check_goldens(root, Semantic::Off, "graph-only index, switch off");
+}
+
+/// A model but no chunks (an index built with semantic search off) seeds
+/// nothing, so every query keeps the graph-only answer.
+#[test]
+fn explore_with_a_model_but_no_chunks_matches_the_goldens() {
+    let project = project();
+    let root = project.0.join("p");
+    let root = root.to_str().unwrap();
+    let model = project.0.join("model");
+    synthetic_model::write_model(&model);
+    cli(&["init", root], Semantic::Off);
+    check_goldens(root, Semantic::Model(&model), "model, no chunks");
+}
+
+/// The switch overrides an index full of chunks and an installed model.
+#[test]
+fn the_switch_turns_off_semantic_search_over_a_chunked_index() {
+    let project = project();
+    let root = project.0.join("p");
+    let root = root.to_str().unwrap();
+    let model = project.0.join("model");
+    synthetic_model::write_model(&model);
+    cli(&["init", root], Semantic::Model(&model));
+    let status = cli(&["status", "--json", root], Semantic::Model(&model));
+    assert!(status.contains("\"chunkedFiles\""), "{status}");
+    assert!(
+        !status.contains("\"chunkedFiles\":0"),
+        "the index must hold chunks: {status}"
+    );
+    check_goldens(root, Semantic::Off, "chunked index, switch off");
+    assert!(
+        !project.0.join("p/.semgraph/routing.jsonl").exists(),
+        "with the switch off nothing is classified or logged"
+    );
 }

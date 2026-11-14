@@ -2065,6 +2065,7 @@ dependencies = [
  "reqwest",
  "rmcp",
  "semgraph-core",
+ "semgraph-embed",
  "semgraph-extract",
  "semgraph-graph",
  "semgraph-mcp",
