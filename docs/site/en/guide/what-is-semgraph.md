@@ -41,8 +41,9 @@ The command line and the MCP tools run the same engine. `semgraph explore` print
 
 ## The same answer every time
 
-Semgraph contains no model: no embeddings, no vector search and no language model. Parsing and resolution are
-deterministic, so the same files and configuration produce the same index, and the same question returns the same
+Semgraph contains no language model and does no inference. Its one model is a static embedding table that
+`explore` uses to locate code from a plain-language question; the graph itself never depends on it. Parsing and
+resolution are deterministic, so the same files and configuration produce the same index, and the same question returns the same
 answer, on any machine. An incremental `semgraph sync` converges with a full rebuild, and the project's test suite
 checks that byte for byte.
 

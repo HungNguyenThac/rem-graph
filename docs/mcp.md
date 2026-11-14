@@ -411,19 +411,26 @@ candidates mixed by reciprocal rank with Semble's weights, boosts and path
 penalties. The best eight chunks are mapped to the smallest symbol containing
 each (or the first symbols starting inside it), and those symbols replace the
 name search as the roots the graph path traces from, after any name the query
-spells exactly. A file's best seed rank orders it among the other root files.
+spells exactly (at most two roots per name and four in all, so a name defined
+in many files cannot crowd out the located chunks). A file's best seed rank orders it among the other root files.
 If nothing is found, the query keeps the graph path.
 
 Seeding applies only to the project the server was started for (or the CLI's
 project); a call with another `projectPath` answers from the graph path. The
 chunk index is loaded once per process and reloaded when a sync or chunk pass
-changes it; chunks of a file whose content changed since they were cut are
+changes it (a daemon reloads right after each watcher sync, so a query does not
+wait for it); chunks of a file whose content changed since they were cut are
 ignored until the next pass. `SEMGRAPH_SEMANTIC=0`, a missing or broken model,
-or an index without chunks gives exactly the graph-only output.
+or an index without chunks gives exactly the graph-only output. A session
+served by a shared daemon sends the switch with each tool call (`_meta` key
+`semgraph/semanticOff`), so the session's own environment decides, not the
+daemon's.
 
 Each classified query appends one line to `<index dir>/routing.jsonl`
-(`ts`, `route`, `tokens`, `nameRatio`, `seeds`, `query`). The file stays local,
-is never sent anywhere, and rotates to `routing.jsonl.1` past 1 MiB.
+(`ts`, `route`, `tokens`, `nameRatio`, `seeds`, `query`). The prompt hook
+passes the user's prompt as the query, so `query` keeps only its first 200
+characters. The file stays local, is never sent anywhere, and rotates to
+`routing.jsonl.1` past 1 MiB.
 
 The blast-radius block that `explore` prints reports **measured** test coverage.
 When no test file calls a root directly, semgraph walks UP the caller graph

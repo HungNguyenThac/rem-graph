@@ -4,9 +4,9 @@ This page answers the questions people ask most often when they start using Semg
 
 ## Does Semgraph use AI, or send my code anywhere?
 
-No. The `semgraph` executable runs no model of any kind, and indexing and queries run entirely on your computer. Only
-the install scripts go online: they download the release from GitHub and the potion-code-16M-v2 model for the
-upcoming semantic search from Hugging Face. Nothing reads that model yet.
+No. The `semgraph` executable runs no LLM and no inference, and indexing and queries run entirely on your computer. Its
+only model is a static embedding table (potion-code-16M-v2) that `explore` uses to find code from a plain-language
+question. Only the install scripts go online: they download the release from GitHub and that model from Hugging Face.
 [Data and network](../privacy.md) lists everything Semgraph reads, writes and opens.
 
 ## Should I commit `.semgraph/`?

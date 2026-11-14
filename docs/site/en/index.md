@@ -2,12 +2,12 @@
 layout: home
 title: "Semgraph: a local code knowledge graph for agents and people"
 titleTemplate: false
-description: Semgraph parses a repository with tree-sitter into a local index of symbols and calls, and answers who calls a function, what a change reaches and how one function reaches another, on the command line, over MCP and in a browser viewer. No model involved.
+description: Semgraph parses a repository with tree-sitter into a local index of symbols and calls, and answers who calls a function, what a change reaches and how one function reaches another, on the command line, over MCP and in a browser viewer. No LLM involved.
 
 hero:
   name: Semgraph
   text: Who calls this, and what does changing it reach
-  tagline: Semgraph parses a repository with tree-sitter into a local index of symbols, calls and imports, and answers structural questions from it, on the command line, for coding agents over MCP, and in a browser viewer. There is no model inside, so the same repository gives the same answer on every machine.
+  tagline: Semgraph parses a repository with tree-sitter into a local index of symbols, calls and imports, and answers structural questions from it, on the command line, for coding agents over MCP, and in a browser viewer. There is no LLM inside, and the graph never depends on a model, so the same repository gives the same graph on every machine.
   actions:
     - theme: brand
       text: Install
@@ -202,7 +202,7 @@ home:
   scope:
     title: What it does not do
     items:
-      - It runs no model, no embeddings and no vector search; it answers from the parsed structure only.
+      - It runs no LLM and no inference; semantic search uses a small static embedding table, and everything else comes from the parsed structure.
       - It does not judge code. Whether it is correct stays with your compiler, linter and tests.
       - It does not see run time. Reflection, runtime callbacks and calls built from strings leave no edge.
       - It does not guess at languages it cannot parse.

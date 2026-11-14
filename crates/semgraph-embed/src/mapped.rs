@@ -5,7 +5,9 @@
 //!
 //! The install scripts replace a model by writing a new file and renaming it
 //! over the old one (a new inode), so a mapped file is never rewritten in
-//! place under a running process.
+//! place under a running process. A model directory edited by hand must be
+//! replaced the same way: a file truncated while mapped faults (SIGBUS) the
+//! next process that reads the missing pages.
 // ponytail: other platforms read the file into the process (no sharing); map
 // it with CreateFileMapping if several Windows daemons make RAM matter.
 

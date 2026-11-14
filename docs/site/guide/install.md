@@ -32,7 +32,7 @@ irm https://raw.githubusercontent.com/OWNER/semgraph/main/scripts/install.ps1 | 
 
 如果该目录或 Hugging Face 缓存（Semble 等工具会把模型放在那里）中已有通过校验的副本，就不会再下载。设置 `SEMGRAPH_NO_MODEL=1` 可以完全跳过。下载失败或校验不一致不会中断安装：脚本会给出警告，`semgraph` 在没有模型时照常工作。重新运行脚本即可重试。
 
-该模型用于语义搜索层，这一层尚未接入 `semgraph`；目前没有任何功能读取它。
+`semgraph explore` 用该模型根据自然语言问题定位代码。没有模型，或设置了 `SEMGRAPH_SEMANTIC=0` 时，`explore` 只根据图结构作答。
 
 ## 安装指定版本
 

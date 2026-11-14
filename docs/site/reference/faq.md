@@ -4,7 +4,7 @@
 
 ## Semgraph 用了 AI 吗？会把我的代码发到别处吗？
 
-没有。`semgraph` 可执行文件不运行任何模型，索引和查询完全在你的电脑上进行。只有安装脚本会联网：从 GitHub 下载发布版本，并从 Hugging Face 下载供即将推出的语义搜索使用的 potion-code-16M-v2 模型。目前没有任何功能读取该模型。[数据与网络](../privacy.md)列出了 Semgraph 读取、写入和连接的全部内容。
+没有。`semgraph` 可执行文件不运行 LLM，也不做推理，索引和查询完全在你的电脑上进行。它唯一的模型是静态 embedding 表（potion-code-16M-v2），`explore` 用它根据自然语言问题定位代码。只有安装脚本会联网：从 GitHub 下载发布版本，并从 Hugging Face 下载该模型。[数据与网络](../privacy.md)列出了 Semgraph 读取、写入和连接的全部内容。
 
 ## 要把 `.semgraph/` 提交到仓库吗？
 

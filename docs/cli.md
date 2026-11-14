@@ -122,7 +122,9 @@ natural-language query does not wait for them. It always answers in-process with
 with `SEMGRAPH_SEMANTIC=0` or no installed model (the daemon reads its own
 environment, and there is nothing to keep loaded), for a root too broad for a
 daemon, or when the daemon is another build or does not answer within 30
-seconds.
+seconds (4 seconds for the prompt hook, which must stay cheap).
+An MCP session proxied to a shared daemon keeps its own `SEMGRAPH_SEMANTIC=0`:
+the proxy sends it with each tool call.
 
 `search --json` includes each result's stable internal `node.id`. That ID can be
 passed directly to `node`, avoiding name ambiguity:
