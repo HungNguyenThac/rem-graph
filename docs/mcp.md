@@ -425,10 +425,11 @@ If nothing is found, the query keeps the graph path.
 
 Seeding applies only to the project the server was started for (or the CLI's
 project); a call with another `projectPath` answers from the graph path. The
-chunk index is loaded once per process and reloaded when a sync or chunk pass
-changes it (a daemon reloads right after each watcher sync, so a query does not
-wait for it); chunks of a file whose content changed since they were cut are
-ignored until the next pass. `SEMGRAPH_SEMANTIC=0`, a missing or broken model,
+chunks are read on demand, never held whole in memory: a query reads the
+embeddings once (one pass), the BM25 postings of its own terms, and the
+locations of its candidates, so a process's memory does not grow with the
+project and every query sees what the last sync committed. Chunks of a file
+whose content changed since they were cut are ignored until the next pass. `SEMGRAPH_SEMANTIC=0`, a missing or broken model,
 or an index without chunks gives exactly the graph-only output. A session
 served by a shared daemon sends the switch with each tool call (`_meta` key
 `semgraph/semanticOff`), so the session's own environment decides, not the

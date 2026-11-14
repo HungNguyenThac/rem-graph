@@ -148,10 +148,8 @@ pub struct SemgraphEngine {
     /// callees, impact) names as locations. Checked for drift before the answer
     /// is served while auto-sync is not healthy (upstream #1959).
     answer_files: RefCell<BTreeSet<String>>,
-    /// The index directory (`.semgraph/` by default) and its database, for the
-    /// routing log and the process-wide chunk index.
+    /// The index directory (`.semgraph/` by default), for the routing log.
     index_dir: PathBuf,
-    db_path: PathBuf,
     /// Whether explore may seed from semantic search: only for the project a
     /// server was started for (or the CLI's project), never for another
     /// `projectPath` (design §6).
@@ -184,19 +182,17 @@ impl SemgraphEngine {
             source_citations: RefCell::new(HashSet::new()),
             answer_files: RefCell::new(BTreeSet::new()),
             index_dir: paths.current_root().to_path_buf(),
-            db_path: paths.current_db(),
             semantic_root: true,
         })
     }
 
-    /// Load the semantic model and this project's chunk index into the
-    /// process-wide caches now, so the first natural-language explore does not
-    /// pay for them. Returns how many chunks are held, or `None` when semantic
-    /// search is off, the model does not load, or the index has no chunks.
-    pub fn warm_semantic(&self) -> Option<usize> {
-        semgraph_watch::chunks::semantic_model_dir().ok()?;
-        semgraph_watch::chunks::semantic_model()?;
-        crate::semantic::chunk_index(&self.db_path, &self.store).map(|loaded| loaded.index.len())
+    /// Load the semantic model before any client asks, so the first
+    /// natural-language explore does not pay for it. The chunks are read on
+    /// demand by each query; nothing else is loaded. `false` when semantic
+    /// search is off or the model does not load.
+    pub fn warm_semantic(&self) -> bool {
+        semgraph_watch::chunks::semantic_model_dir().is_ok()
+            && semgraph_watch::chunks::semantic_model().is_some()
     }
 
     /// Allow or forbid semantic seeding for this request. A server sets it to
@@ -221,7 +217,6 @@ impl SemgraphEngine {
         let seeds = if let Some(model) = model {
             crate::semantic::seeds(
                 &self.store,
-                &self.db_path,
                 query,
                 &classified.names,
                 &|text| {
@@ -288,23 +283,20 @@ impl SemgraphEngine {
         let Some(model) = semgraph_watch::chunks::semantic_model() else {
             return Vec::new();
         };
-        let Some(loaded) = crate::semantic::chunk_index(&self.db_path, &self.store) else {
+        let Some(source) = crate::semantic::chunk_source(&self.store) else {
             return Vec::new();
         };
-        let index = &loaded.index;
         let query_vec = model
             .encode(query, Some(semgraph_embed::QUERY_MAX_TOKENS))
             .to_vec();
-        index
-            .search(query, &query_vec, top_k, &|i| {
-                let c = &index.chunks[i];
-                self.project_source(&c.file_path)
-                    .content
-                    .map(|text| crate::semantic::line_span(&text, c.start_line, c.end_line))
-            })
-            .into_iter()
-            .map(|(i, _)| index.chunks[i].clone())
-            .collect()
+        semgraph_embed::search::search_source(&source, query, &query_vec, top_k, &|c| {
+            self.project_source(&c.meta.file_path)
+                .content
+                .map(|text| crate::semantic::line_span(&text, c.meta.start_line, c.meta.end_line))
+        })
+        .into_iter()
+        .map(|(c, _)| c.meta)
+        .collect()
     }
 
     /// Roots from the name search: `explore`'s path when there are no
@@ -5972,7 +5964,6 @@ mod tests {
         SemgraphEngine {
             store,
             index_dir: db.parent().unwrap().to_path_buf(),
-            db_path: db,
             project_root: base,
             config: Arc::new(Config::default()),
             deprioritize: Arc::new(DeprioritizeMatcher::default()),

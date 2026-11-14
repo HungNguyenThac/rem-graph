@@ -303,7 +303,7 @@ impl Drop for KillOnDrop {
 
 /// The first short-lived call starts the shared daemon and answers itself;
 /// later `explore` and prompt-hook calls are answered by that daemon, which
-/// keeps the model and chunk index loaded. `SEMGRAPH_NO_DAEMON=1` and
+/// keeps the model loaded (chunks are read on demand by each query). `SEMGRAPH_NO_DAEMON=1` and
 /// `SEMGRAPH_SEMANTIC=0` still answer in-process.
 #[test]
 fn explore_and_the_prompt_hook_ask_the_running_daemon() {
@@ -320,10 +320,10 @@ fn explore_and_the_prompt_hook_ask_the_running_daemon() {
     let _kill = KillOnDrop(pid);
     let log = semgraph_daemon::daemon_log_path(&root).unwrap();
     let deadline = Instant::now() + Duration::from_secs(20);
-    while !fs::read_to_string(&log).is_ok_and(|l| l.contains("semantic index loaded")) {
+    while !fs::read_to_string(&log).is_ok_and(|l| l.contains("semantic model loaded")) {
         assert!(
             Instant::now() < deadline,
-            "the daemon loads the chunk index before any query:\n{}",
+            "the daemon loads the model before any query:\n{}",
             fs::read_to_string(&log).unwrap_or_default()
         );
         std::thread::sleep(Duration::from_millis(50));
@@ -431,51 +431,49 @@ fn the_switch_reaches_a_session_served_by_a_semantic_daemon() {
     );
 }
 
-/// A watcher sync reloads the chunk index in the daemon at once, so the next
-/// question does not pay for it.
+/// A file the watcher syncs is found by the very next question the daemon
+/// answers: chunks are read on demand, so there is no index to go stale.
 #[test]
-fn a_watcher_sync_reloads_the_chunk_index_in_the_daemon() {
+fn a_watcher_sync_is_seen_by_the_next_question_to_the_daemon() {
     let dir = test_dir();
     let root = dir.0.join("p");
     write_project(&root);
     let root_str = root.to_str().unwrap();
     cli(&dir, &["init", root_str], true);
-
-    let mut first = Command::new(env!("CARGO_BIN_EXE_semgraph"));
-    first
-        .args(["explore", QUESTION, "-p", root_str])
-        .env("SEMGRAPH_MODEL_PATH", dir.0.join("model"))
-        .env_remove("SEMGRAPH_NO_WATCH")
-        .env_remove("SEMGRAPH_NO_DAEMON")
-        .env_remove("SEMGRAPH_SEMANTIC");
-    assert!(first.output().unwrap().status.success());
+    let ask = |question: &str| -> String {
+        let out = Command::new(env!("CARGO_BIN_EXE_semgraph"))
+            .args(["explore", question, "-p", root_str])
+            .env("SEMGRAPH_MODEL_PATH", dir.0.join("model"))
+            .env_remove("SEMGRAPH_NO_WATCH")
+            .env_remove("SEMGRAPH_NO_DAEMON")
+            .env_remove("SEMGRAPH_SEMANTIC")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let question = "where are stale entries swept away";
+    assert!(!ask(question).contains("#### src/extra.ts"));
     let pid = running_daemon(&root).expect("the first call starts a daemon");
     let _kill = KillOnDrop(pid);
 
-    let log = semgraph_daemon::daemon_log_path(&root).unwrap();
-    let loads = || {
-        fs::read_to_string(&log)
-            .unwrap_or_default()
-            .matches("semantic index loaded")
-            .count()
-    };
-    let wait_for = |want: usize| {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while loads() < want {
-            assert!(
-                Instant::now() < deadline,
-                "expected {want} loads:\n{}",
-                fs::read_to_string(&log).unwrap_or_default()
-            );
-            std::thread::sleep(Duration::from_millis(100));
-        }
-    };
-    wait_for(1);
-    let before = loads();
     fs::write(
         root.join("src/extra.ts"),
-        "export function sweepStale(list: Item[]) {\n  // drop expired entries\n  return list.filter((e) => e.deadline > 0);\n}\n",
+        "export function sweepStale(list: Item[]) {\n  // sweep away stale entries\n  return list.filter((e) => e.deadline > 0);\n}\n",
     )
     .unwrap();
-    wait_for(before + 1);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let answer = ask(question);
+        if answer.contains("#### src/extra.ts") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the synced file never reached an answer:\n{answer}\n{}",
+            fs::read_to_string(semgraph_daemon::daemon_log_path(&root).unwrap())
+                .unwrap_or_default()
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
 }

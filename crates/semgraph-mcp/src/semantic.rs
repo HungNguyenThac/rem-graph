@@ -13,13 +13,15 @@
 
 use std::collections::HashMap;
 use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::path::Path;
 
 use semgraph_core::file_class::is_test_file;
 use semgraph_core::types::{Node, NodeKind};
-use semgraph_embed::search::{ChunkMeta, SearchIndex};
-use semgraph_store::Store;
+use semgraph_embed::bm25::Posting;
+use semgraph_embed::search::{
+    ChunkMeta, ChunkSource, Corpus, SourceChunk, cosine, norm, search_source,
+};
+use semgraph_store::{ChunkLocation, ChunkView, Store};
 
 /// Stopwords dropped before classification (Semble `boosting.py`).
 const STOPWORDS: [&str; 33] = [
@@ -123,60 +125,86 @@ pub(crate) fn classify(query: &str, defines: &dyn Fn(&str) -> bool) -> Classifie
     }
 }
 
-/// One chunk index, as loaded at one store revision.
-pub(crate) struct Loaded {
-    revision: (i64, i64, i64),
-    pub(crate) index: SearchIndex,
+/// The store's searchable chunks as a [`ChunkSource`], read on demand: a
+/// query reads the embeddings once, its own terms' postings and its
+/// candidates' locations, so no process holds a project's index in memory and
+/// every query sees what the last sync committed.
+pub(crate) struct StoreSource<'a>(ChunkView<'a>);
+
+/// `None` before any chunk was written, or when the chunks cannot be read.
+pub(crate) fn chunk_source(store: &Store) -> Option<StoreSource<'_>> {
+    match store.chunk_view(semgraph_embed::DIM) {
+        Ok(view) => view.map(StoreSource),
+        Err(error) => {
+            tracing::warn!(%error, "semantic search skipped: cannot read chunks");
+            None
+        }
+    }
 }
 
-/// The chunk index for `db`, reloaded when the store's chunk revision moved.
-/// `None` when no chunk was ever written.
-pub(crate) fn chunk_index(db: &Path, store: &Store) -> Option<Arc<Loaded>> {
-    // ponytail: one index per database for the life of the process; only the
-    // server's root project reaches this, so that is one in practice. Evict
-    // if a long-lived process ever seeds many projects.
-    static CACHE: Mutex<Option<HashMap<PathBuf, Arc<Loaded>>>> = Mutex::new(None);
-    let revision = match store.chunk_revision() {
-        Ok(Some(r)) => r,
-        Ok(None) => return None,
-        Err(error) => {
-            tracing::warn!(%error, "semantic search skipped: cannot read chunk revision");
-            return None;
-        }
-    };
-    let mut cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
-    let cache = cache.get_or_insert_with(HashMap::new);
-    if let Some(loaded) = cache.get(db)
-        && loaded.revision == revision
-    {
-        return Some(Arc::clone(loaded));
-    }
-    let chunks = match store.fresh_chunks() {
-        Ok(chunks) => chunks,
-        Err(error) => {
-            tracing::warn!(%error, "semantic search skipped: cannot load chunks");
-            return None;
-        }
-    };
-    let mut index = SearchIndex::default();
-    for c in chunks {
-        if c.vec.len() != semgraph_embed::DIM {
-            continue;
-        }
-        index.push(
-            ChunkMeta {
-                file_path: c.file_path,
-                start_line: c.start_line,
-                end_line: c.end_line,
+fn or_empty<T, E: std::fmt::Display>(read: Result<Vec<T>, E>, what: &str) -> Vec<T> {
+    read.unwrap_or_else(|error| {
+        tracing::warn!(%error, "semantic search: cannot read {what}");
+        Vec::new()
+    })
+}
+
+fn source_chunks(locations: Vec<ChunkLocation>) -> Vec<SourceChunk> {
+    locations
+        .into_iter()
+        .map(|(id, file_path, start_line, end_line)| SourceChunk {
+            id,
+            order: (file_path.clone(), start_line, id),
+            meta: ChunkMeta {
+                file_path,
+                start_line,
+                end_line,
             },
-            &c.vec,
-            c.token_count as u32,
-            &c.terms,
-        );
+        })
+        .collect()
+}
+
+impl ChunkSource for StoreSource<'_> {
+    fn scan(&self, query_vec: &[f32]) -> (Vec<(i64, f64)>, Corpus) {
+        let qn = norm(query_vec);
+        let width_ok = query_vec.len() == semgraph_embed::DIM;
+        let mut dense = Vec::new();
+        let mut corpus = Corpus::default();
+        let mut vec = vec![0.0f32; semgraph_embed::DIM];
+        let read = self.0.scan(|id, len, bytes| {
+            corpus.docs += 1;
+            corpus.total_len += u64::from(len);
+            if width_ok {
+                for (x, b) in vec.iter_mut().zip(bytes.as_chunks::<4>().0) {
+                    *x = f32::from_le_bytes(*b);
+                }
+                dense.push((id, cosine(query_vec, qn, &vec)));
+            }
+        });
+        match read {
+            Ok(()) => (dense, corpus),
+            Err(error) => {
+                tracing::warn!(%error, "semantic search skipped: cannot scan chunks");
+                (Vec::new(), Corpus::default())
+            }
+        }
     }
-    let loaded = Arc::new(Loaded { revision, index });
-    cache.insert(db.to_path_buf(), Arc::clone(&loaded));
-    Some(loaded)
+
+    fn postings(&self, term: &str) -> Vec<Posting> {
+        or_empty(self.0.postings(term), "postings")
+    }
+
+    fn chunks(&self, ids: &[i64]) -> Vec<SourceChunk> {
+        source_chunks(or_empty(self.0.locations(ids), "chunk locations"))
+    }
+
+    fn file_paths(&self) -> Vec<String> {
+        or_empty(self.0.paths(), "chunked paths")
+    }
+
+    fn chunks_in(&self, paths: &[String]) -> Vec<SourceChunk> {
+        source_chunks(or_empty(self.0.in_paths(paths), "chunks of paths"))
+    }
 }
 
 /// One seed with where it came from, for the routing log.
@@ -249,23 +277,17 @@ fn place(chunk: &ChunkMeta, in_file: &[Node], eligible: &dyn Fn(&Node) -> bool) 
 /// nothing to search with, so the caller keeps the graph path.
 pub(crate) fn seeds(
     store: &Store,
-    db: &Path,
     query: &str,
     names: &[String],
     encode: &dyn Fn(&str) -> Vec<f32>,
     content: &dyn Fn(&str, usize, usize) -> Option<String>,
 ) -> Vec<Seed> {
-    let Some(loaded) = chunk_index(db, store) else {
+    let Some(source) = chunk_source(store) else {
         return Vec::new();
     };
-    if loaded.index.is_empty() {
-        return Vec::new();
-    }
-    let index = &loaded.index;
     let query_vec = encode(query);
-    let ranked = index.search(query, &query_vec, SEARCH_CHUNKS, &|i| {
-        let c = &index.chunks[i];
-        content(&c.file_path, c.start_line, c.end_line)
+    let ranked = search_source(&source, query, &query_vec, SEARCH_CHUNKS, &|c| {
+        content(&c.meta.file_path, c.meta.start_line, c.meta.end_line)
     });
     if ranked.is_empty() {
         return Vec::new();
@@ -278,8 +300,8 @@ pub(crate) fn seeds(
     };
     let mut by_file: HashMap<&str, Vec<Node>> = HashMap::new();
     let mut per_chunk: Vec<Vec<Node>> = Vec::new();
-    for (i, _) in ranked {
-        let chunk = &index.chunks[i];
+    for (found, _) in &ranked {
+        let chunk = &found.meta;
         let in_file = by_file.entry(chunk.file_path.as_str()).or_insert_with(|| {
             store
                 .nodes_by_file_path(&chunk.file_path)
@@ -374,6 +396,7 @@ pub(crate) fn log_route(index_dir: &Path, query: &str, classified: &Classified, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     fn classify_with(query: &str, defined: &[&str]) -> Classified {
         classify(query, &|name| defined.contains(&name))
@@ -522,7 +545,7 @@ mod tests {
             v[0] = 1.0;
             v
         };
-        seeds(&db.store, &db.path, query, &[], &encode, &|_, _, _| None)
+        seeds(&db.store, query, &[], &encode, &|_, _, _| None)
             .into_iter()
             .map(|s| s.node.name)
             .collect()
@@ -666,7 +689,6 @@ mod tests {
         let encode = |_: &str| vec![0.0; semgraph_embed::DIM];
         let got = seeds(
             &db.store,
-            &db.path,
             "evict shared_x",
             &["shared".to_string()],
             &encode,
@@ -716,7 +738,6 @@ mod tests {
         let encode = |_: &str| vec![0.0; semgraph_embed::DIM];
         let got = seeds(
             &db.store,
-            &db.path,
             "evict f11_x",
             &["f11".to_string()],
             &encode,
@@ -744,7 +765,6 @@ mod tests {
         let encode = |_: &str| vec![0.0; semgraph_embed::DIM];
         let got = seeds(
             &db.store,
-            &db.path,
             "evict shared_x",
             &["shared".to_string()],
             &encode,
