@@ -1978,6 +1978,7 @@ name = "semgraph-embed"
 version = "0.55.2"
 dependencies = [
  "assert_fs",
+ "libc",
  "regex",
  "serde_json",
  "thiserror",
