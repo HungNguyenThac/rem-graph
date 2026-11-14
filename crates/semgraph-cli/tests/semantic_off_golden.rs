@@ -48,6 +48,10 @@ fn copy_tree(src: &Path, dst: &Path) {
     }
 }
 
+/// Tests run in parallel and the clock may tick in microseconds, so a counter
+/// keeps every test directory distinct.
+static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 struct TestDir(PathBuf);
 
 impl Drop for TestDir {
@@ -58,8 +62,9 @@ impl Drop for TestDir {
 
 fn project() -> TestDir {
     let dir = TestDir(std::env::temp_dir().join(format!(
-        "semgraph-semantic-off-{}-{}",
+        "semgraph-semantic-off-{}-{}-{}",
         std::process::id(),
+        SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
