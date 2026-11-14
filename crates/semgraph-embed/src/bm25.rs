@@ -96,7 +96,7 @@ pub fn enrich_for_bm25(content: &str, file_path: &str) -> String {
 }
 
 /// `PurePath.stem`: drop the last suffix unless the name is only a dot-prefix.
-fn stem(name: &str) -> &str {
+pub(crate) fn stem(name: &str) -> &str {
     match name.rfind('.') {
         Some(i) if i > 0 && i < name.len() - 1 => &name[..i],
         _ => name,
@@ -138,6 +138,18 @@ impl Bm25 {
                 .entry(term.to_owned())
                 .or_default()
                 .push((doc, tf));
+        }
+    }
+
+    /// Add a document already reduced to its length and term frequencies.
+    pub fn push(&mut self, doc_len: u32, terms: &[(String, u32)]) {
+        let doc = self.doc_lens.len();
+        self.doc_lens.push(doc_len);
+        for (term, tf) in terms {
+            self.postings
+                .entry(term.clone())
+                .or_default()
+                .push((doc, *tf));
         }
     }
 

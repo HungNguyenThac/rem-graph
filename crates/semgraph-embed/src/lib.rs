@@ -14,6 +14,7 @@ use serde_json::Value;
 
 pub mod bm25;
 pub mod chunk;
+pub mod search;
 mod tokenizer;
 mod unicode_tables;
 

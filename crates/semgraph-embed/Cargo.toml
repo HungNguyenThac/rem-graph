@@ -14,6 +14,7 @@ rust-version.workspace = true
 readme = "../../README.md"
 
 [dependencies]
+regex = "1.10"
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tree-sitter = { workspace = true }
