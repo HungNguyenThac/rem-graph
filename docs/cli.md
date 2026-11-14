@@ -1433,8 +1433,12 @@ capped at 9,000 UTF-8 bytes so the complete wrapper stays below Claude Code's
 character. A prompt that is entirely a host envelope, past leading and trailing
 whitespace, is skipped before index work: a `<task-notification>` task completion
 or an `<agent-message …>` subagent hand-back. A real prompt that mentions either
-tag, or adds a question after the envelope, is not suppressed. If no index is
-found or no query is provided, the hook exits cleanly and silently.
+tag, or adds a question after the envelope, is not suppressed. If no query is
+provided, the hook exits cleanly and silently. If the prompt carries a
+structural keyword or a code-shaped token but the project has no index, the hook prints a short context block telling the
+agent to suggest `semgraph init <project>` to the user, never to run it without
+their consent; it stays silent for a home directory or filesystem root, and it
+never creates an index itself.
 
 `semgraph install --prompt-hook` writes a `UserPromptSubmit` hook into Claude
 Code's config that calls `semgraph prompt-hook` before each prompt. This is

@@ -1223,6 +1223,15 @@ fn is_agent_message_wrapper(prompt: &str) -> bool {
 /// the raw stdin as the literal query. Project resolution: payload `.cwd` →
 /// `--path` → cwd. Honors the `SEMGRAPH_NO_PROMPT_HOOK`/`SEMGRAPH_PROMPT_HOOK`
 /// kill-switch. Degradable by contract: every failure path exits 0 silently.
+/// What the prompt hook adds when a code question meets a project with no
+/// index.
+fn prompt_hook_init_hint(project: &Path) -> String {
+    format!(
+        "<semgraph_context note=\"Semgraph has no index for this project, so no structural context was added.\">\nIf structural answers (callers, call paths, blast radius) would help, suggest that the user run `semgraph init {}` to index this project once. Do not run it without their consent.\n</semgraph_context>",
+        project.display()
+    )
+}
+
 fn cmd_prompt_hook(path: Option<PathBuf>, query: Option<String>) -> Result<()> {
     if matches!(std::env::var("SEMGRAPH_NO_PROMPT_HOOK"), Ok(v) if v == "1")
         || matches!(std::env::var("SEMGRAPH_PROMPT_HOOK"), Ok(v) if v == "0")
@@ -1279,6 +1288,15 @@ fn cmd_prompt_hook(path: Option<PathBuf>, query: Option<String>) -> Result<()> {
     };
     let project = resolve_project_path_optional(&start);
     if !is_initialized(&project) {
+        // Indexing needs the user's consent, so the agent is told to suggest
+        // it, never to run it. Only a clear code question earns the hint (a
+        // structural keyword or a code-shaped token; the prose tier fires on
+        // almost any prompt), and a home or filesystem root never does.
+        if (keyworded || !code_tokens.is_empty())
+            && semgraph_watch::too_broad_root_reason(&project).is_none()
+        {
+            println!("{}", prompt_hook_init_hint(&project));
+        }
         return Ok(());
     }
 
