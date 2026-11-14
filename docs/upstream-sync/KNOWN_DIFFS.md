@@ -169,6 +169,23 @@ confined to `codegraph_explore` and `codegraph_status`.
   Anchor-to-trace (12 grep-derived anchors, definition and caller files with
   source shown): definitions 11/12 -> 11/12, callers 19/26 -> 20/26. Small,
   single-corpus numbers; the filter is the only change from the 0.55.2 base.
+- **`codegraph_explore` renders a small file whole only when the question
+  reaches most of it, and spends leftover room on more files.** Upstream returns
+  any relevant file of at most 220 lines whole (up to three times the per-file
+  budget) and stops at `defaultMaxFiles` even when the response has room left.
+  The port keeps the whole-file rule for a file whose reached symbols span at
+  least half its lines, a file the query names by path, and a file under a
+  quarter of the per-file budget; any other small file is clustered. Room the
+  sections leave goes to the files the default cap held back, in rank order, at
+  most as many again; an explicit `maxFiles` is unchanged. The mini golden is
+  unaffected (`explore_matches_golden_structural` passes unchanged). Measured on the
+  seven README questions plus six anchor queries (gin, okhttp, alamofire, tokio,
+  excalidraw, django, vscode; rubric components scored 2 = definition in the
+  source shown, 1 = name only): README questions 20/80 -> 23/80, anchor queries
+  37/70 -> 41/70, starred components with source 12 -> 14, no question lower.
+  Before the change a 214-line file holding one seed took 32% of a response and
+  one response left 7 KB of 24 KB unused while naming the answer's file under
+  "Not shown above". Small, single-run numbers on one machine.
 - **`codegraph_status` Database size MB can differ by rounding.** colby reports
   `fs.statSync(dbPath).size` (`reference/colby/src/db/index.ts:177-180`); the
   port reports the same on-disk file size. The byte count drifts only because

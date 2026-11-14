@@ -1392,9 +1392,6 @@ mod tests {
         ));
     }
 
-    /// W5-09f: the image read into SQLite's buffer is the file's bytes, and
-    /// a file that is longer or shorter than the length read first fails the
-    /// read instead of yielding a torn image.
     /// A read-only open reads pages on demand instead of copying the whole
     /// file: VS Code's 4.2 GB index could not be opened at all, because one
     /// SQLite allocation cannot exceed ~2 GiB (T6, G1). The file is a real WAL

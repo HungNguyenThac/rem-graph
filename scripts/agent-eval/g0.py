@@ -97,12 +97,17 @@ def mean(xs: list[float]) -> float:
 
 
 def summarize(records: list[dict]) -> None:
+    if not records:
+        print("no records to summarize", file=sys.stderr)
+        return
     groups = {
         "all": records,
         "nl/mixed": [r for r in records if r["category"] != "symbol"],
         **{c: [r for r in records if r["category"] == c] for c in ("symbol", "semantic", "architecture")},
     }
-    cols = [c for c in ("port", "seeds", "graph", "semble", "overlap") if c in records[0]]
+    # A resumed file may mix runs with and without --no-semble: report a
+    # column only when every record has it.
+    cols = [c for c in ("port", "seeds", "graph", "semble", "overlap") if all(c in r for r in records)]
     print(f"{'set':<14}{'n':>6}" + "".join(f"{c:>10}" for c in cols), file=sys.stderr)
     for name, rs in groups.items():
         if rs:
@@ -114,7 +119,7 @@ def summarize(records: list[dict]) -> None:
         if rs:
             ok = sum(r["route"] == route for r in rs)
             print(f"route {cat:<13}-> {route:<7} {ok}/{len(rs)} = {ok / len(rs):.3f}", file=sys.stderr)
-    if "semble" in records[0]:
+    if "semble" in cols:
         delta = mean([r["port"] for r in records]) - mean([r["semble"] for r in records])
         ov = mean([r["overlap"] for r in records])
         verdict = "PASS" if abs(delta) <= 0.02 and ov >= 0.8 else "FAIL"

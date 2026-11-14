@@ -390,6 +390,15 @@ defines) that this ceiling clipped is rendered again into whatever budget the
 rest of the response left unspent, so a question about one file can use the
 whole response while every other file keeps exactly the section it was given.
 
+A file of at most 220 lines comes back whole only when the symbols the question
+reached span at least half of it, when the query names the file by path, or when
+it is shorter than a quarter of the tier's per-file budget; otherwise its symbols
+are clustered like a larger file's, so one located symbol does not bring a whole
+file with it. The tier's default file count is a default, not a limit: room the
+sections leave unspent goes to the next-ranked files in rank order (at most as
+many files again), and a file rendered this way leaves the "Not shown above"
+list. A `maxFiles` the caller passes is a limit and is kept.
+
 Explore also resolves prose and camelCase query segments against indexed symbol
 names, then merges the resulting callable, Variable, and Constant names as
 dampened exact seeds. This recovers names such as `feedAtBottom` from "feed
@@ -417,20 +426,21 @@ with no such definition falls back, by the same rule, to its scopes with a body
 (modules, namespaces), so a located file stays among the roots while it has
 code. At most eight of those symbols replace the
 name search as the roots the graph path traces from: each chunk's first symbol
-in rank order before any chunk's second, and a definition outside test files
-before one in them. When the ten chunks name fewer than eight symbols (chunks
-of docs or config files name none), the search goes four times deeper and the
-next chunks fill the remaining slots the same way, leaving the first ten's
-order and slots unchanged. A name the query spells exactly (at most two roots
-per name) fills only the slots the chunks leave, since the hybrid ranking
-already lifts the definition of a spelled name. A file's best seed rank orders it among the other root files.
+in rank order before any chunk's second. When the ten chunks name fewer than
+eight symbols (chunks of docs or config files name none), the search goes four
+times deeper and the next chunks fill the remaining slots the same way, leaving
+the first ten's order and slots unchanged. A name the query spells exactly (at
+most two roots per name, a definition outside test files before one in them)
+fills only the slots the chunks leave, since the hybrid ranking already lifts
+the definition of a spelled name. A file's best seed rank orders it among the other root files.
 If nothing is found, the query keeps the graph path.
 
 Seeding applies only to the project the server was started for (or the CLI's
 project); a call with another `projectPath` answers from the graph path. The
 chunks are read on demand, never held whole in memory: a query reads the
-embeddings once (one pass), the BM25 postings of its own terms, and the
-locations of its candidates, so a process's memory does not grow with the
+embeddings once (one pass, shared with the deeper search when one runs), the
+BM25 postings of its own terms, and the locations of its candidates, so a
+process's memory does not grow with the
 project and every query sees what the last sync committed. Chunks of a file
 whose content changed since they were cut are ignored until the next pass. `SEMGRAPH_SEMANTIC=0`, a missing or broken model,
 or an index without chunks gives exactly the graph-only output. A session

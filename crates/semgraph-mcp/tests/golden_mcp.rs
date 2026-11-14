@@ -1315,8 +1315,10 @@ fn explore_epilogue_never_costs_a_rendered_section() {
 }
 
 /// The Tier 5 accounting fixture (plan §2.3(d)): 515 fillers plus ten
-/// `ledger{Name}.ts` of 108 lines / ~7.0 KB — one class, 102 padding comments of
-/// exactly 65 chars, and only FOUR methods.
+/// `ledger{Name}.ts` of 116 lines / ~7.1 KB — one class, 102 padding comments of
+/// exactly 65 chars, and only FOUR methods. The padding sits inside the method
+/// bodies, so the methods a `Ledger` query reaches span most of each file and
+/// the file still renders whole (the whole-file rule asks for at least half).
 ///
 /// Four constraints hold simultaneously and the band between the middle two is
 /// at most 1,000 bytes wide by construction: believed cost <= 24,000 so three
@@ -1337,14 +1339,17 @@ fn index_accounting_fixture() -> TestProject {
     }
     for name in NAMES {
         let mut src = format!("export class Ledger{name} {{\n");
-        for i in 0..102 {
-            let head = format!("  // pad {i} for {name} ");
-            src.push_str(&format!("{head}{}\n", "-".repeat(65 - head.len())));
-        }
+        let mut pad = 0;
         for k in 0..4 {
             src.push_str(&format!(
-                "  reconcileLedger{name}Segment{k}(v: number): number {{ return v + {k}; }}\n"
+                "  reconcileLedger{name}Segment{k}(v: number): number {{\n"
             ));
+            for _ in 0..(if k < 2 { 26 } else { 25 }) {
+                let head = format!("  // pad {pad} for {name} ");
+                src.push_str(&format!("{head}{}\n", "-".repeat(65 - head.len())));
+                pad += 1;
+            }
+            src.push_str(&format!("    return v + {k};\n  }}\n"));
         }
         src.push_str("}\n");
         owned.push((format!("src/ledger{name}.ts"), src));
