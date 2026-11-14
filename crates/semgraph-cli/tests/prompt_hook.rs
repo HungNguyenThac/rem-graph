@@ -499,6 +499,21 @@ fn prompt_hook_unindexed_hint_needs_a_code_question_and_a_real_project() {
         "no hint without a code question; stdout={out}"
     );
 
+    // A structural keyword without a code-shaped token is a generic question
+    // ("how does this work"): silent too (cli_commands pins the same contract).
+    let (out, _err, ok) = cli(&[
+        "prompt-hook",
+        "--path",
+        project.to_str().unwrap(),
+        "--query",
+        "how does this work",
+    ]);
+    assert!(ok);
+    assert!(
+        out.is_empty(),
+        "no hint for a keyword-only question; stdout={out}"
+    );
+
     // The home directory is never suggested for indexing.
     let output = Command::new(env!("CARGO_BIN_EXE_semgraph"))
         .args([

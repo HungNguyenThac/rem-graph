@@ -1289,12 +1289,16 @@ fn cmd_prompt_hook(path: Option<PathBuf>, query: Option<String>) -> Result<()> {
     let project = resolve_project_path_optional(&start);
     if !is_initialized(&project) {
         // Indexing needs the user's consent, so the agent is told to suggest
-        // it, never to run it. Only a clear code question earns the hint (a
-        // structural keyword or a code-shaped token; the prose tier fires on
-        // almost any prompt), and a home or filesystem root never does.
-        if (keyworded || !code_tokens.is_empty())
-            && semgraph_watch::too_broad_root_reason(&project).is_none()
-        {
+        // it, never to run it. Only a prompt naming code (a code-shaped token)
+        // earns the hint: a structural keyword alone fires on generic questions
+        // such as "how does this work", which must stay silent, as must the
+        // prose tier. A home or filesystem root never gets it.
+        let names_code = if keyworded {
+            !structural_gate::extract_code_tokens(query).is_empty()
+        } else {
+            !code_tokens.is_empty()
+        };
+        if names_code && semgraph_watch::too_broad_root_reason(&project).is_none() {
             println!("{}", prompt_hook_init_hint(&project));
         }
         return Ok(());
