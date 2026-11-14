@@ -1,0 +1,166 @@
+## Exploration: where is runLegacy called from
+
+Found 12 symbols across 8 files.
+
+### Blast radius — what depends on these (update/verify before editing)
+
+- `legacyTarget` (typescript/legacy_helpers.xsjslib:1) — 2 callers in `typescript/legacy_consumer.xsjs`; no tests found within 3 caller hops
+
+### Source Code
+
+> The code below is the **verbatim, current on-disk source** of these files — re-read from disk on this call and line-numbered, byte-for-byte identical to what the Read tool returns. It is NOT a summary, outline, or stale cache. Treat each block as a Read you have already performed: do not Read a file shown here.
+
+#### typescript/legacy_consumer.xsjs — legacy_consumer.xsjs(file), runLegacy(function)
+
+```javascript
+1	import { legacyTarget } from './legacy_helpers';
+2	import { preferredTarget } from './legacy_priority';
+3	
+4	export function runLegacy() {
+5	  legacyTarget();
+6	  preferredTarget();
+7	}
+```
+
+#### rust/impl_ownership.rs — Own(struct), from(method)
+
+```rust
+1	pub trait Source {
+2	    fn read(&mut self) -> usize;
+3	}
+4	
+5	pub struct FileSource {
+6	    pub n: usize,
+7	}
+8	
+9	impl Source for FileSource {
+10	    fn read(&mut self) -> usize {
+11	        self.n
+12	    }
+13	}
+14	
+15	pub struct BufSource<T> {
+16	    pub inner: T,
+17	}
+18	
+19	impl<T> Source for BufSource<T> {
+20	    fn read(&mut self) -> usize {
+21	        0
+22	    }
+23	}
+24	
+25	pub struct Parents<'a> {
+26	    pub current: &'a u32,
+27	}
+28	
+29	impl<'a> Iterator for Parents<'a> {
+30	    type Item = u32;
+31	
+32	    fn next(&mut self) -> Option<u32> {
+33	        None
+34	    }
+35	}
+36	
+37	pub struct Wrapper {
+38	    pub n: usize,
+39	}
+40	
+41	impl Source for &Wrapper {
+42	    fn read(&mut self) -> usize {
+43	        1
+44	    }
+45	}
+46	
+47	pub mod nested {
+48	    pub struct Scoped {
+49	        pub n: usize,
+50	    }
+51	}
+52	
+53	impl Source for nested::Scoped {
+54	    fn read(&mut self) -> usize {
+55	        2
+56	    }
+57	}
+58	
+59	pub struct Own {
+60	    pub n: usize,
+61	}
+62	
+63	impl From<u32> for Own {
+64	    fn from(n: u32) -> Self {
+65	        Own { n: n as usize }
+66	    }
+67	}
+68	
+69	pub trait Base {
+70	    fn id(&self) -> u32;
+71	}
+72	
+73	impl Base for (u32, u32) {
+74	    fn id(&self) -> u32 {
+75	        0
+76	    }
+77	}
+78	
+79	impl Base for dyn Base {
+80	    fn id(&self) -> u32 {
+81	        1
+82	    }
+83	}
+84	
+85	impl Base for *const u8 {
+86	    fn id(&self) -> u32 {
+87	        2
+88	    }
+89	}
+90	
+91	impl Base for u32 {
+92	    fn id(&self) -> u32 {
+93	        3
+94	    }
+95	}
+```
+
+#### python/aliases.py — from_import_caller(function)
+
+```python
+1	from pkg import module as mod_alias
+2	import top_level as tl
+3	from imported_types import ImportedClass as ImportedAlias
+4	
+5	
+6	def from_import_caller():
+7	    return mod_alias.func()
+8	
+9	
+10	def plain_import_caller():
+11	    return tl.top_func()
+12	
+13	
+14	def member_alias_value():
+15	    return ImportedAlias
+```
+
+#### typescript/consumer.ts — 
+
+```typescript
+1	import { constAlias as viaConstAlias } from './exports';
+2	import { namedAlias as viaNamedAlias } from './exports';
+3	import defaultExportAlias from './exports';
+4	import { jsTarget as viaJsSpecifier } from './js_target.js';
+5	import { collisionTarget as viaCollision } from './collision.js';
+6	import { extensionlessTarget as viaExtensionless } from './extensionless';
+7	import { missingTarget as viaMissing } from './missing.js';
+8	
+9	export function runAll() {
+10	  viaConstAlias();
+11	  viaNamedAlias();
+12	  defaultExportAlias();
+13	  viaJsSpecifier();
+14	  viaCollision();
+15	  viaExtensionless();
+16	  viaMissing();
+17	}
+```
+

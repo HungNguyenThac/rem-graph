@@ -1,0 +1,62 @@
+## Exploration: runAll collisionTarget
+
+Found 10 symbols across 6 files.
+
+### Blast radius — what depends on these (update/verify before editing)
+
+- `collisionTarget` (typescript/collision.ts:1) — 2 callers in `typescript/consumer.ts`; no tests found within 3 caller hops
+
+### Source Code
+
+> The code below is the **verbatim, current on-disk source** of these files — re-read from disk on this call and line-numbered, byte-for-byte identical to what the Read tool returns. It is NOT a summary, outline, or stale cache. Treat each block as a Read you have already performed: do not Read a file shown here.
+
+#### typescript/consumer.ts — consumer.ts(file), runAll(function)
+
+```typescript
+1	import { constAlias as viaConstAlias } from './exports';
+2	import { namedAlias as viaNamedAlias } from './exports';
+3	import defaultExportAlias from './exports';
+4	import { jsTarget as viaJsSpecifier } from './js_target.js';
+5	import { collisionTarget as viaCollision } from './collision.js';
+6	import { extensionlessTarget as viaExtensionless } from './extensionless';
+7	import { missingTarget as viaMissing } from './missing.js';
+8	
+9	export function runAll() {
+10	  viaConstAlias();
+11	  viaNamedAlias();
+12	  defaultExportAlias();
+13	  viaJsSpecifier();
+14	  viaCollision();
+15	  viaExtensionless();
+16	  viaMissing();
+17	}
+```
+
+#### typescript/collision.js — collisionTarget(function)
+
+```javascript
+1	export function collisionTarget() {}
+```
+
+#### typescript/collision.ts — collisionTarget(function)
+
+```typescript
+1	export function collisionTarget() {}
+```
+
+#### typescript/exports.ts — constTarget(function), namedTarget(function), defaultTarget(function)
+
+```typescript
+1	function constTarget() {}
+2	
+3	export const constAlias = constTarget;
+4	
+5	function namedTarget() {}
+6	
+7	export { namedTarget as namedAlias };
+8	
+9	function defaultTarget() {}
+10	
+11	export default defaultTarget;
+```
+

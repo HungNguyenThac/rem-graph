@@ -1,0 +1,45 @@
+## Exploration: callableSemanticsUniqueHelper
+
+Found 7 symbols across 1 files.
+
+### Blast radius — what depends on these (update/verify before editing)
+
+- `callableSemanticsUniqueHelper` (typescript/callable_semantics.ts:8) — 6 callers in `typescript/callable_semantics.ts`; no tests found within 3 caller hops
+
+### Source Code
+
+> The code below is the **verbatim, current on-disk source** of these files — re-read from disk on this call and line-numbered, byte-for-byte identical to what the Read tool returns. It is NOT a summary, outline, or stale cache. Treat each block as a Read you have already performed: do not Read a file shown here.
+
+#### typescript/callable_semantics.ts — callableSemanticsUniqueHelper(function), generatorTask(function), Screen(function), plainHandler(function), callbackHandler(function), +2 more
+
+```typescript
+1	export interface PlatformApi {
+2	  fetchPage(id: string): Promise<string>;
+3	  version: string;
+4	}
+5	
+6	export type Handle = { stop(): void; label: string };
+7	
+8	function callableSemanticsUniqueHelper(): number {
+9	  return 1;
+10	}
+11	
+12	export function* generatorTask() {
+13	  yield callableSemanticsUniqueHelper();
+14	}
+15	
+16	export function Screen() {
+17	  const plainHandler = () => callableSemanticsUniqueHelper();
+18	  const callbackHandler = useCallback(() => callableSemanticsUniqueHelper(), []);
+19	  const eventHandler = useEffectEvent(function () {
+20	    return callableSemanticsUniqueHelper();
+21	  });
+22	  const wrappedHandler = Effect.fn("Screen.wrapped")(function* () {
+23	    yield callableSemanticsUniqueHelper();
+24	  });
+25	  const memoValue = useMemo(() => callableSemanticsUniqueHelper(), []);
+26	  const mappedValue = [1].map(() => callableSemanticsUniqueHelper());
+27	  return plainHandler() + callbackHandler() + eventHandler() + memoValue + mappedValue.length;
+28	}
+```
+
