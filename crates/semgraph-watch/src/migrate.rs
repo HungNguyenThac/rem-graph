@@ -348,6 +348,11 @@ pub(crate) fn migrate_project(
 
     // The rows the rebuild wrote, read before it closes (W5-09d).
     outcome.changed_records = Some(crate::sync::changed_records(rebuild.store(), &candidates)?);
+    crate::chunks::backfill_chunks_with_model(
+        rebuild.store_mut(),
+        project_root,
+        options.max_file_size,
+    );
 
     // Explicit fallible finalization: pragma restore, checkpoint + compaction,
     // extraction stamp, stamp checkpoint, connection close, and only then the

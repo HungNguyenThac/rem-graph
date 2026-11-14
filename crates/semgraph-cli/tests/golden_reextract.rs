@@ -115,6 +115,9 @@ fn reextract(corpus: &str) {
         .arg(work.path())
         .env("SEMGRAPH_NO_DAEMON", "1")
         .env("SEMGRAPH_NO_WATCH", "1")
+        // Goldens are graph-only; a model on this machine must not add the
+        // semantic chunk tables to their schema.
+        .env("SEMGRAPH_SEMANTIC", "0")
         .env_remove("SEMGRAPH_DIR")
         .output()
         .expect("spawn semgraph init");

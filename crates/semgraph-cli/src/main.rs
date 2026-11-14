@@ -6455,6 +6455,24 @@ fn index_project_inner(
     if let Some(capture) = git_capture {
         capture.record(&store, project, &options, !followed_links.is_empty())?;
     }
+    // Semantic chunks, after the graph is complete; a failure here costs only
+    // the failing file's chunks, never the publish.
+    if semgraph_watch::chunks::semantic_model().is_some() {
+        diagnostic_run.phase_start("semantic_chunks");
+        let chunks_started = std::time::Instant::now();
+        let pb = phase_spinner("Embedding chunks", quiet);
+        let pass = semgraph_watch::chunks::backfill_chunks_with_model(
+            &mut store,
+            project,
+            options.max_file_size,
+        );
+        finish_phase(&pb, "Embedded chunks");
+        diagnostic_run.phase_end(
+            "semantic_chunks",
+            chunks_started.elapsed(),
+            json!({ "chunked": pass.chunked, "stale": pass.stale, "failed": pass.failed }),
+        );
+    }
     let after = store.counts()?;
     // Explicit fallible finalization: pragma restore -> checkpoint + compaction ->
     // extraction stamp -> stamp checkpoint -> close the final connection ->

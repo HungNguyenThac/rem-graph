@@ -4,8 +4,9 @@ Semgraph is a deterministic tree-sitter + SQLite/FTS5 code knowledge graph. The
 single `semgraph` binary indexes source, resolves relationships, answers graph
 queries through the CLI and MCP, and can keep an index current through a local
 daemon. It contains no AI service, LLM, inference runtime, or vector database;
-the only model path is a static embedding encoder (`semgraph-embed`, not yet
-wired in) over a model the install scripts fetch.
+the only model path is a static embedding encoder (`semgraph-embed`; index and
+sync store its chunks, queries do not use them yet) over a model the install
+scripts fetch.
 
 This file is the canonical instruction source for coding agents. `CLAUDE.md`
 imports it; do not create a second agent guide. Detailed, changeable behavior
@@ -107,7 +108,7 @@ authority when the list changes.
 | `semgraph-ui`                  | browser viewer: loopback JSON API, live channel, embedded `ui/` build |
 | `semgraph-cli` (`semgraph-rs`) | CLI, installer, orchestration and shipped binary                      |
 | `semgraph-bench`               | equivalence oracle and reproducible benchmark harness; not shipped    |
-| `semgraph-embed`               | static encoder, Semble chunker and BM25; not yet wired in             |
+| `semgraph-embed`               | static encoder, Semble chunker and BM25; chunks stored, not queried   |
 
 Keep dependency direction acyclic and lower layers independent of presentation.
 Extraction must not depend on store/graph. Query rendering must not leak into core

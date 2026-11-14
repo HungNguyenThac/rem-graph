@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
+use rayon::prelude::*;
 use semgraph_core::node_id::hash_content;
 use semgraph_core::source_file::{SourceText, read_source_file};
 use semgraph_core::types::FileRecord;
@@ -70,7 +71,7 @@ pub fn backfill_chunks(
     store: &mut Store,
     project_root: &Path,
     max_file_size: u64,
-    encode: &dyn Fn(&str) -> Vec<f32>,
+    encode: &(dyn Fn(&str) -> Vec<f32> + Sync),
 ) -> ChunkPassOutcome {
     let mut outcome = ChunkPassOutcome::default();
     let files = match store.files_needing_chunks() {
@@ -81,28 +82,47 @@ pub fn backfill_chunks(
             return outcome;
         }
     };
-    for file in files {
-        let rows = match file_chunks(&file, project_root, max_file_size, encode) {
-            Ok(Some(rows)) => rows,
-            Ok(None) => {
-                outcome.stale += 1;
-                continue;
-            }
-            Err(error) => {
-                tracing::warn!(path = %file.path, %error, "semantic pass: cannot read file");
-                outcome.failed += 1;
-                continue;
-            }
-        };
-        match store.replace_file_chunks(&file.path, &file.content_hash, &rows) {
-            Ok(()) => outcome.chunked += 1,
-            Err(error) => {
-                tracing::warn!(path = %file.path, %error, "semantic pass: cannot store chunks");
-                outcome.failed += 1;
-            }
+    // Chunking and embedding run in parallel, a batch of files at a time so
+    // only one batch of vectors is held; writes stay on this connection.
+    for batch in files.chunks(FILE_BATCH) {
+        let computed: Vec<_> = batch
+            .par_iter()
+            .map(|file| file_chunks(file, project_root, max_file_size, encode))
+            .collect();
+        for (file, rows) in batch.iter().zip(computed) {
+            write_file(store, file, rows, &mut outcome);
         }
     }
     outcome
+}
+
+const FILE_BATCH: usize = 256;
+
+fn write_file(
+    store: &mut Store,
+    file: &FileRecord,
+    rows: std::io::Result<Option<Vec<ChunkRow>>>,
+    outcome: &mut ChunkPassOutcome,
+) {
+    let rows = match rows {
+        Ok(Some(rows)) => rows,
+        Ok(None) => {
+            outcome.stale += 1;
+            return;
+        }
+        Err(error) => {
+            tracing::warn!(path = %file.path, %error, "semantic pass: cannot read file");
+            outcome.failed += 1;
+            return;
+        }
+    };
+    match store.replace_file_chunks(&file.path, &file.content_hash, &rows) {
+        Ok(()) => outcome.chunked += 1,
+        Err(error) => {
+            tracing::warn!(path = %file.path, %error, "semantic pass: cannot store chunks");
+            outcome.failed += 1;
+        }
+    }
 }
 
 /// The file's chunk rows, or `None` when its content is not what its record
@@ -112,7 +132,7 @@ fn file_chunks(
     file: &FileRecord,
     project_root: &Path,
     max_file_size: u64,
-    encode: &dyn Fn(&str) -> Vec<f32>,
+    encode: &(dyn Fn(&str) -> Vec<f32> + Sync),
 ) -> std::io::Result<Option<Vec<ChunkRow>>> {
     let (_, source) = read_source_file(&project_root.join(&file.path), &file.path, max_file_size)?;
     if source
