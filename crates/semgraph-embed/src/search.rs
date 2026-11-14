@@ -115,7 +115,10 @@ pub struct ChunkMeta {
     pub end_line: usize,
 }
 
-/// Every chunk of an index with its embedding and BM25 postings, in one order.
+/// Every chunk of an index with its embedding and BM25 postings, in one order:
+/// the in-memory reference [`ChunkSource`]. No shipped path holds one (explore
+/// reads the store on demand); the tests pin [`search_source`] and the
+/// store-backed source to it.
 #[derive(Default)]
 pub struct SearchIndex {
     pub chunks: Vec<ChunkMeta>,
@@ -266,76 +269,135 @@ pub fn search_source(
     top_k: usize,
     content: &dyn Fn(&SourceChunk) -> Option<String>,
 ) -> Vec<(SourceChunk, f64)> {
-    let k = top_k * OVERFETCH;
-    let (dense, corpus) = source.scan(query_vec);
-    let mut known: HashMap<i64, SourceChunk> = HashMap::new();
-    let semantic = best(source, &mut known, dense, k);
-    let tokens = tokenize(query);
-    let sparse = if tokens.is_empty() {
-        Vec::new()
-    } else {
-        let scores = crate::bm25::corpus_scores(&tokens, corpus, &|t| source.postings(t));
-        best(source, &mut known, scores, k)
-    };
-    let mut working: Vec<SourceChunk> = known.into_values().collect();
-    if let Some(stem_ok) = definition_scope(query) {
-        let paths: Vec<String> = source
-            .file_paths()
-            .into_iter()
-            .filter(|p| stem_ok(&file_stem(p)))
-            .collect();
-        if !paths.is_empty() {
-            working.extend(source.chunks_in(&paths));
-        }
-    }
-    working.sort_by(|a, b| a.order.cmp(&b.order));
-    working.dedup_by_key(|c| c.id);
-    let local: HashMap<i64, usize> = working.iter().enumerate().map(|(i, c)| (c.id, i)).collect();
-    let metas: Vec<ChunkMeta> = working.iter().map(|c| c.meta.clone()).collect();
-    let to_local = |channel: Vec<(i64, f64)>| -> Vec<(usize, f64)> {
-        channel.into_iter().map(|(id, s)| (local[&id], s)).collect()
-    };
-    let (semantic, sparse) = (to_local(semantic), to_local(sparse));
-    rank(&metas, &semantic, &sparse, query, top_k, &|i| {
-        content(&working[i])
-    })
-    .into_iter()
-    .map(|(i, score)| (working[i].clone(), score))
-    .collect()
+    Retrieval::new(source, query, query_vec).top(top_k, content)
 }
 
-/// The `k` best of `scores` by score, ties in the source's order (Semble's
+/// What one query read from a [`ChunkSource`], searchable at any depth. The
+/// embedding pass, the BM25 scores and the files a definition boost may reach
+/// are read once, so a deeper search of the same query costs only the
+/// locations of its extra candidates. [`Self::top`] answers exactly as
+/// [`search_source`] does at that depth.
+pub struct Retrieval<'a> {
+    source: &'a dyn ChunkSource,
+    query: &'a str,
+    /// Each channel's scores, best first.
+    dense: Vec<(i64, f64)>,
+    sparse: Vec<(i64, f64)>,
+    /// Every chunk located so far.
+    known: HashMap<i64, SourceChunk>,
+    /// The chunks of the files a definition boost may reach.
+    scope: Vec<SourceChunk>,
+}
+
+impl<'a> Retrieval<'a> {
+    pub fn new(source: &'a dyn ChunkSource, query: &'a str, query_vec: &[f32]) -> Self {
+        let (mut dense, corpus) = source.scan(query_vec);
+        let tokens = tokenize(query);
+        let mut sparse = if tokens.is_empty() {
+            Vec::new()
+        } else {
+            crate::bm25::corpus_scores(&tokens, corpus, &|t| source.postings(t))
+        };
+        // Stable, so equal scores keep the order the source read them in
+        // until `best` puts them in the source's own order.
+        for channel in [&mut dense, &mut sparse] {
+            channel.sort_by(|a, b| b.1.total_cmp(&a.1));
+        }
+        let scope = definition_scope(query).map_or_else(Vec::new, |stem_ok| {
+            let paths: Vec<String> = source
+                .file_paths()
+                .into_iter()
+                .filter(|p| stem_ok(&file_stem(p)))
+                .collect();
+            if paths.is_empty() {
+                Vec::new()
+            } else {
+                source.chunks_in(&paths)
+            }
+        });
+        Self {
+            source,
+            query,
+            dense,
+            sparse,
+            known: HashMap::new(),
+            scope,
+        }
+    }
+
+    /// The best `top_k` chunks with their scores, best first.
+    pub fn top(
+        &mut self,
+        top_k: usize,
+        content: &dyn Fn(&SourceChunk) -> Option<String>,
+    ) -> Vec<(SourceChunk, f64)> {
+        let k = top_k * OVERFETCH;
+        let semantic = best(self.source, &mut self.known, &self.dense, k);
+        let sparse = best(self.source, &mut self.known, &self.sparse, k);
+        // `rank` reads a chunk outside both channels only through a
+        // definition boost's stem rule, so the candidates and that rule's
+        // files are all it needs.
+        let mut working: Vec<SourceChunk> = semantic
+            .iter()
+            .chain(&sparse)
+            .map(|(id, _)| self.known[id].clone())
+            .chain(self.scope.iter().cloned())
+            .collect();
+        working.sort_by(|a, b| a.order.cmp(&b.order));
+        working.dedup_by_key(|c| c.id);
+        let local: HashMap<i64, usize> =
+            working.iter().enumerate().map(|(i, c)| (c.id, i)).collect();
+        let metas: Vec<ChunkMeta> = working.iter().map(|c| c.meta.clone()).collect();
+        let to_local = |channel: Vec<(i64, f64)>| -> Vec<(usize, f64)> {
+            channel.into_iter().map(|(id, s)| (local[&id], s)).collect()
+        };
+        let (semantic, sparse) = (to_local(semantic), to_local(sparse));
+        rank(&metas, &semantic, &sparse, self.query, top_k, &|i| {
+            content(&working[i])
+        })
+        .into_iter()
+        .map(|(i, score)| (working[i].clone(), score))
+        .collect()
+    }
+}
+
+/// The `k` best of `scores` (best first), ties in the source's order (Semble's
 /// stable sort over its insertion order). Only the chunks at or above the
-/// `k`-th score are looked up.
+/// `k`-th score are looked up, and only once across calls. A chunk the source
+/// does not return (a failed read) is no candidate.
 fn best(
     source: &dyn ChunkSource,
     known: &mut HashMap<i64, SourceChunk>,
-    mut scores: Vec<(i64, f64)>,
+    scores: &[(i64, f64)],
     k: usize,
 ) -> Vec<(i64, f64)> {
     if k == 0 || scores.is_empty() {
         return Vec::new();
     }
-    scores.sort_by(|a, b| b.1.total_cmp(&a.1));
-    if scores.len() > k {
+    let keep = if scores.len() > k {
         let cut = scores[k - 1].1;
-        let keep = scores.partition_point(|s| s.1.total_cmp(&cut).is_ge());
-        scores.truncate(keep);
-    }
-    let missing: Vec<i64> = scores
+        scores.partition_point(|s| s.1.total_cmp(&cut).is_ge())
+    } else {
+        scores.len()
+    };
+    let mut top = scores[..keep].to_vec();
+    let missing: Vec<i64> = top
         .iter()
         .map(|s| s.0)
         .filter(|id| !known.contains_key(id))
         .collect();
-    for c in source.chunks(&missing) {
-        known.insert(c.id, c);
+    if !missing.is_empty() {
+        for c in source.chunks(&missing) {
+            known.insert(c.id, c);
+        }
     }
-    scores.sort_by(|a, b| {
+    top.retain(|s| known.contains_key(&s.0));
+    top.sort_by(|a, b| {
         b.1.total_cmp(&a.1)
             .then_with(|| known[&a.0].order.cmp(&known[&b.0].order))
     });
-    scores.truncate(k);
-    scores
+    top.truncate(k);
+    top
 }
 
 /// Whether a file stem is in a definition boost's reach.

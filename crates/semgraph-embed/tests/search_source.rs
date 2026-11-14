@@ -7,8 +7,11 @@
 //! order, and queries that trigger the definition boosts reaching beyond the
 //! candidates.
 
-use semgraph_embed::bm25::{Bm25, enrich_for_bm25, tokenize};
-use semgraph_embed::search::{ChunkMeta, SearchIndex, cosine, norm, rank};
+use semgraph_embed::bm25::{Bm25, Posting, enrich_for_bm25, tokenize};
+use semgraph_embed::search::{
+    ChunkMeta, ChunkSource, Corpus, Retrieval, SearchIndex, SourceChunk, cosine, norm, rank,
+    search_source,
+};
 
 const OVERFETCH: usize = 5;
 
@@ -226,4 +229,77 @@ fn reading_on_demand_ranks_exactly_as_the_whole_index() {
     // A query vector of another width leaves BM25 alone, as before.
     let got = index.search("evict", &[1.0, 0.0], 8, &|i| Some(CORPUS[i].text.into()));
     assert!(!got.is_empty());
+}
+
+/// The index behind a source that counts its embedding passes and can fail
+/// its location reads (returning none of the chunks asked for, as a store
+/// does when a read errors mid-query).
+struct Probed {
+    index: SearchIndex,
+    scans: std::cell::Cell<usize>,
+    locates: bool,
+}
+
+impl ChunkSource for Probed {
+    fn scan(&self, query_vec: &[f32]) -> (Vec<(i64, f64)>, Corpus) {
+        self.scans.set(self.scans.get() + 1);
+        self.index.scan(query_vec)
+    }
+    fn postings(&self, term: &str) -> Vec<Posting> {
+        self.index.postings(term)
+    }
+    fn chunks(&self, ids: &[i64]) -> Vec<SourceChunk> {
+        if self.locates {
+            self.index.chunks(ids)
+        } else {
+            Vec::new()
+        }
+    }
+    fn file_paths(&self) -> Vec<String> {
+        self.index.file_paths()
+    }
+    fn chunks_in(&self, paths: &[String]) -> Vec<SourceChunk> {
+        self.index.chunks_in(paths)
+    }
+}
+
+fn probed(locates: bool) -> Probed {
+    Probed {
+        index: index(),
+        scans: std::cell::Cell::new(0),
+        locates,
+    }
+}
+
+/// A candidate the source cannot locate is no candidate: the search answers
+/// with what it could read instead of panicking, so explore keeps the graph
+/// path.
+#[test]
+fn candidates_the_source_cannot_locate_are_dropped() {
+    let got = search_source(&probed(false), "evict", &[1.0, 0.0, 0.0, 0.0], 8, &|_| None);
+    assert!(got.is_empty(), "{got:?}");
+}
+
+/// Explore searches one query at two depths. The second depth reuses the
+/// first one's embedding pass (the costly read: every stored vector) and
+/// answers exactly as a search started at that depth.
+#[test]
+fn a_deeper_search_of_one_query_scans_the_embeddings_once() {
+    let text = |c: &SourceChunk| Some(CORPUS[c.id as usize].text.to_string());
+    for (query, vec) in [
+        ("evict", [1.0, 0.0, 0.0, 0.0]),
+        ("purgeItems", [0.0, 0.0, 1.0, 0.0]),
+        ("where does LruCache evict entries", [0.7, 0.7, 0.0, 0.0]),
+    ] {
+        let source = probed(true);
+        let mut retrieval = Retrieval::new(&source, query, &vec);
+        for top_k in [1, 8, 2] {
+            assert_eq!(
+                retrieval.top(top_k, &text),
+                search_source(&probed(true), query, &vec, top_k, &text),
+                "{query:?} top_k={top_k}"
+            );
+        }
+        assert_eq!(source.scans.get(), 1, "{query:?}");
+    }
 }

@@ -4,16 +4,16 @@
 //! graph path unchanged. Anything else (natural language, or names mixed with
 //! prose) is located by Semble's hybrid search over the stored chunks, and the
 //! symbols those chunks cover become the roots the graph path traces from.
-//! The names the query spells exactly stay roots ahead of them.
+//! The names the query spells exactly fill only the slots the chunks leave.
 //!
-//! The chunk index is held once per process per database and brought up to
-//! date when the store's chunk revision moves, so a sync or a chunk pass is
-//! seen by the next query. Only the files whose chunks changed are read again;
-//! the rest are copied from the index already held, in the order a full load
-//! uses, so the result searches exactly as a full load would. With `SEMGRAPH_SEMANTIC=0`, without a model, or without chunks, no
-//! seed is produced and explore answers exactly as the graph-only build did.
+//! No chunk index is held in memory. A query reads the store on demand: one
+//! pass over the embeddings, the postings of its own terms and the locations
+//! of its candidates, read once even when the search goes deeper, so every
+//! query sees what the last sync committed. With `SEMGRAPH_SEMANTIC=0`,
+//! without a model, or without chunks, no seed is produced and explore
+//! answers exactly as the graph-only build did.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
 
@@ -21,7 +21,7 @@ use semgraph_core::file_class::is_test_file;
 use semgraph_core::types::{Node, NodeKind};
 use semgraph_embed::bm25::Posting;
 use semgraph_embed::search::{
-    ChunkMeta, ChunkSource, Corpus, SourceChunk, cosine, norm, search_source,
+    ChunkMeta, ChunkSource, Corpus, Retrieval, SourceChunk, cosine, norm,
 };
 use semgraph_store::{ChunkLocation, ChunkView, Store};
 
@@ -293,9 +293,10 @@ pub(crate) fn seeds(
     let Some(source) = chunk_source(store) else {
         return Vec::new();
     };
-    let query_vec = encode(query);
-    let search = |top_k| {
-        search_source(&source, query, &query_vec, top_k, &|c| {
+    // One read of the store serves both depths below.
+    let mut retrieval = Retrieval::new(&source, query, &encode(query));
+    let mut search = |top_k| {
+        retrieval.top(top_k, &|c| {
             content(&c.meta.file_path, c.meta.start_line, c.meta.end_line)
         })
     };
@@ -327,12 +328,9 @@ pub(crate) fn seeds(
     };
     seed_from(&ranked, &mut out);
     if out.len() < SEED_LIMIT && ranked.len() == SEARCH_CHUNKS {
-        let seen: HashSet<i64> = ranked.iter().map(|(c, _)| c.id).collect();
-        let deeper: Vec<(SourceChunk, f64)> = search(SEARCH_CHUNKS * BACKFILL_DEPTH)
-            .into_iter()
-            .filter(|(c, _)| !seen.contains(&c.id))
-            .collect();
-        seed_from(&deeper, &mut out);
+        // The chunks already seeded come back too and add nothing: every
+        // symbol of theirs is a root by now.
+        seed_from(&search(SEARCH_CHUNKS * BACKFILL_DEPTH), &mut out);
     }
     for name in names {
         let mut exact = store.nodes_by_name(lookup_name(name)).unwrap_or_default();
@@ -610,6 +608,22 @@ mod tests {
             .map(|n| n.name)
             .collect();
         assert_eq!(got, ["after"]);
+        // Equally near on both sides: the symbol after the chunk, which a
+        // comment usually documents.
+        let between = [
+            node("above", "d.rs", 5, 7, NodeKind::Function),
+            node("below", "d.rs", 15, 20, NodeKind::Function),
+        ];
+        let gap = ChunkMeta {
+            file_path: "d.rs".into(),
+            start_line: 10,
+            end_line: 12,
+        };
+        let got: Vec<_> = chunk_nodes(&gap, &between)
+            .into_iter()
+            .map(|n| n.name)
+            .collect();
+        assert_eq!(got, ["below"]);
         let only_file = [node("c.rs", "c.rs", 1, 40, NodeKind::File)];
         assert!(
             chunk_nodes(&lead, &only_file).is_empty(),
@@ -746,7 +760,7 @@ mod tests {
     }
 
     #[test]
-    fn exact_names_lead_and_seeds_are_capped() {
+    fn seeds_are_capped_and_ranked_from_one() {
         let mut db = db("names");
         for i in 0..12 {
             add_file(
@@ -830,6 +844,142 @@ mod tests {
         }
         add_file(&mut db, "z.rs", "h", "evictCache", "evict");
         assert_eq!(seed_names(&db, "evict"), ["evictCache"]);
+    }
+
+    /// The store-backed source is the one explore searches, so it is pinned
+    /// to the in-memory reference: same chunks, same scores, and ties in
+    /// `(path, start line, id)` order whatever order the rows were written in
+    /// (Semble breaks ties in its insertion order, which is path order).
+    #[test]
+    fn the_store_source_ranks_exactly_as_the_in_memory_index() {
+        use semgraph_embed::bm25::{enrich_for_bm25, tokenize};
+        use semgraph_embed::search::{SearchIndex, search_source};
+
+        const EVICT: &str = "def evict(entry):\n    return entry";
+        const CALL: &str = "kept = purgeItems(items)";
+        // `(path, [(start line, text, hot axis)])`, written out of path order
+        // and, within a file, out of line order. Seven chunks tie on `evict`
+        // and six on `purgeItems`, more than the five each channel keeps for
+        // `top_k = 1`, so the cut itself depends on the tie order.
+        /// `(start line, text, hot embedding axis)`.
+        type Cut = (usize, &'static str, usize);
+        let files: &[(&str, &[Cut])] = &[
+            ("src/zeta/cache.py", &[(1, EVICT, 0)]),
+            (
+                "src/mid/cache.py",
+                &[
+                    (9, EVICT, 0),
+                    (1, "class LruCache:\n    def get(self, key): pass", 1),
+                ],
+            ),
+            ("src/f.py", &[(1, CALL, 2)]),
+            ("src/e.py", &[(1, CALL, 2)]),
+            ("src/d.py", &[(1, CALL, 2)]),
+            ("src/c.py", &[(1, CALL, 2)]),
+            ("src/b.py", &[(1, CALL, 2)]),
+            ("src/a.py", &[(1, CALL, 2)]),
+            ("src/beta/cache.py", &[(30, EVICT, 0), (1, EVICT, 0)]),
+            ("src/alpha/cache.py", &[(20, EVICT, 0), (1, EVICT, 0)]),
+            (
+                "src/lru_cache.py",
+                &[(3, "class LruCache:\n    size = 0", 1)],
+            ),
+            (
+                "lib/p_urgeitems.py",
+                &[(
+                    7,
+                    "# notes notes notes notes notes notes notes notes\ndef purgeItems(items):\n    return []",
+                    3,
+                )],
+            ),
+            ("lib/evict.py", &[(4, EVICT, 0)]),
+        ];
+        let hot = |axis: usize| {
+            let mut v = vec![0.0f32; semgraph_embed::DIM];
+            v[axis] = 1.0;
+            v
+        };
+        let terms = |text: &str, path: &str| -> (usize, Vec<(String, u32)>) {
+            let tokens = tokenize(&enrich_for_bm25(text, path));
+            let mut counts: Vec<(String, u32)> = Vec::new();
+            for t in &tokens {
+                match counts.iter_mut().find(|(k, _)| k == t) {
+                    Some((_, n)) => *n += 1,
+                    None => counts.push((t.clone(), 1)),
+                }
+            }
+            (tokens.len(), counts)
+        };
+        let end = |start: usize, text: &str| start + text.lines().count() - 1;
+
+        let mut db = db("parity");
+        for (path, chunks) in files {
+            db.store.upsert_file(&record(path, "h")).unwrap();
+            let rows: Vec<ChunkRow> = chunks
+                .iter()
+                .map(|&(start, text, axis)| {
+                    let (token_count, terms) = terms(text, path);
+                    ChunkRow {
+                        start_line: start,
+                        end_line: end(start, text),
+                        vec: hot(axis),
+                        token_count,
+                        terms,
+                    }
+                })
+                .collect();
+            db.store.replace_file_chunks(path, "h", &rows).unwrap();
+        }
+        // The reference holds the same chunks pushed in path, then line order.
+        let mut sorted: Vec<(&str, usize, &str, usize)> = files
+            .iter()
+            .flat_map(|(path, chunks)| chunks.iter().map(|&(s, t, a)| (*path, s, t, a)))
+            .collect();
+        sorted.sort();
+        let mut index = SearchIndex::default();
+        for &(path, start, text, axis) in &sorted {
+            let (token_count, terms) = terms(text, path);
+            let meta = ChunkMeta {
+                file_path: path.into(),
+                start_line: start,
+                end_line: end(start, text),
+            };
+            index.push(meta, &hot(axis), token_count as u32, &terms);
+        }
+        let text_at = |path: &str, start: usize| -> Option<String> {
+            sorted
+                .iter()
+                .find(|c| c.0 == path && c.1 == start)
+                .map(|c| c.2.to_string())
+        };
+
+        let source = chunk_source(&db.store).unwrap();
+        for (query, axis) in [
+            ("evict", 0),
+            ("LruCache", 1),
+            ("purgeItems", 2),
+            ("where does LruCache evict entries", 0),
+            ("unrelated words only", 3),
+        ] {
+            for top_k in [1, 2, 8] {
+                let got: Vec<(ChunkMeta, f64)> =
+                    search_source(&source, query, &hot(axis), top_k, &|c| {
+                        text_at(&c.meta.file_path, c.meta.start_line)
+                    })
+                    .into_iter()
+                    .map(|(c, score)| (c.meta, score))
+                    .collect();
+                let want: Vec<(ChunkMeta, f64)> = index
+                    .search(query, &hot(axis), top_k, &|i| {
+                        text_at(sorted[i].0, sorted[i].1)
+                    })
+                    .into_iter()
+                    .map(|(i, score)| (index.chunks[i].clone(), score))
+                    .collect();
+                assert!(!want.is_empty(), "{query:?} finds something");
+                assert_eq!(got, want, "{query:?} top_k={top_k}");
+            }
+        }
     }
 
     #[test]
