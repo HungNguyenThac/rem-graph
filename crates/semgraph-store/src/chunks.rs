@@ -9,6 +9,8 @@
 //! next pass sees `chunk_files.content_hash` differ from `files.content_hash`
 //! and replaces them; readers must treat such a file's chunks as stale.
 
+use std::collections::HashSet;
+
 use rusqlite::{OptionalExtension, params};
 use semgraph_core::types::FileRecord;
 
@@ -17,7 +19,9 @@ use crate::queries::row_to_file;
 
 // ponytail: f32 vectors and one text row per (chunk, term) cost +47% DB on
 // semgraph's own source (135 -> 198 MB); f16 vectors and interned term ids
-// are the upgrade if size matters.
+// are the upgrade if size matters. `idx_chunk_terms_term` (covering, so a
+// query reads one term's postings without touching the table) roughly doubles
+// the postings' share again (VS Code: ~400 MB on a 4.2 GB index).
 const CHUNK_TABLES: &str = r#"
 CREATE TABLE IF NOT EXISTS chunk_files (
     path TEXT PRIMARY KEY REFERENCES files(path) ON DELETE CASCADE,
@@ -38,6 +42,7 @@ CREATE TABLE IF NOT EXISTS chunk_terms (
     tf INTEGER NOT NULL,
     PRIMARY KEY (chunk_id, term)
 ) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_chunk_terms_term ON chunk_terms(term, chunk_id, tf);
 "#;
 
 /// One chunk ready to store: its 1-based inclusive lines, its embedding, and
@@ -112,6 +117,37 @@ impl Store {
             }
         }
         tx.commit()
+    }
+
+    /// Bring an existing database's chunk tables up to the current layout
+    /// (indexes added since they were created). A no-op before any chunk was
+    /// written.
+    pub fn ensure_chunk_schema(&mut self) -> rusqlite::Result<()> {
+        if self.has_chunk_tables()? {
+            self.conn.execute_batch(CHUNK_TABLES)?;
+        }
+        Ok(())
+    }
+
+    /// The searchable chunks, read on demand: those cut from their file's
+    /// current content whose embedding is `dim` wide. `None` before any chunk
+    /// was written.
+    pub fn chunk_view(&self, dim: usize) -> rusqlite::Result<Option<ChunkView<'_>>> {
+        if !self.has_chunk_tables()? {
+            return Ok(None);
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT cf.path FROM chunk_files cf LEFT JOIN files f ON f.path = cf.path
+             WHERE f.content_hash IS NOT cf.content_hash",
+        )?;
+        let stale = stmt
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<HashSet<String>>>()?;
+        Ok(Some(ChunkView {
+            store: self,
+            stale,
+            vec_bytes: (dim * 4) as i64,
+        }))
     }
 
     /// The records of files whose chunks are missing or were cut from other
@@ -216,6 +252,105 @@ impl Store {
     }
 }
 
+/// One chunk's place: `(id, file path, start line, end line)`, 1-based lines.
+pub type ChunkLocation = (i64, String, usize, usize);
+
+/// The searchable chunks of one store, read on demand (see
+/// [`Store::chunk_view`]): a query reads the embeddings once, the postings of
+/// its own terms, and the locations it asks for, never the whole index.
+pub struct ChunkView<'a> {
+    store: &'a Store,
+    stale: HashSet<String>,
+    vec_bytes: i64,
+}
+
+impl ChunkView<'_> {
+    /// Visit every searchable chunk's `(id, token count, embedding bytes)`.
+    pub fn scan(&self, mut visit: impl FnMut(i64, u32, &[u8])) -> rusqlite::Result<()> {
+        let mut stmt = self
+            .store
+            .conn
+            .prepare("SELECT id, file_path, token_count, vec FROM chunks WHERE length(vec) = ?")?;
+        let mut rows = stmt.query([self.vec_bytes])?;
+        while let Some(row) = rows.next()? {
+            if self.stale.contains(row.get_ref(1)?.as_str()?) {
+                continue;
+            }
+            visit(row.get(0)?, row.get(2)?, row.get_ref(3)?.as_blob()?);
+        }
+        Ok(())
+    }
+
+    /// The searchable chunks holding `term`: `(id, tf, token count)`.
+    pub fn postings(&self, term: &str) -> rusqlite::Result<Vec<(i64, u32, u32)>> {
+        let mut stmt = self.store.conn.prepare_cached(
+            "SELECT t.chunk_id, t.tf, c.token_count, c.file_path
+             FROM chunk_terms t JOIN chunks c ON c.id = t.chunk_id
+             WHERE t.term = ?1 AND length(c.vec) = ?2",
+        )?;
+        let mut rows = stmt.query(params![term, self.vec_bytes])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            if !self.stale.contains(row.get_ref(3)?.as_str()?) {
+                out.push((row.get(0)?, row.get(1)?, row.get(2)?));
+            }
+        }
+        Ok(out)
+    }
+
+    /// The locations of these chunks.
+    pub fn locations(&self, ids: &[i64]) -> rusqlite::Result<Vec<ChunkLocation>> {
+        let mut stmt = self.store.conn.prepare_cached(
+            "SELECT id, file_path, start_line, end_line FROM chunks WHERE id = ?",
+        )?;
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            if let Some(loc) = stmt.query_row([id], location).optional()? {
+                out.push(loc);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Every path with searchable chunks.
+    pub fn paths(&self) -> rusqlite::Result<Vec<String>> {
+        let mut stmt = self.store.conn.prepare("SELECT path FROM chunk_files")?;
+        let paths = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for path in paths {
+            let path = path?;
+            if !self.stale.contains(&path) {
+                out.push(path);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Every searchable chunk of these paths.
+    pub fn in_paths(&self, paths: &[String]) -> rusqlite::Result<Vec<ChunkLocation>> {
+        let mut stmt = self.store.conn.prepare_cached(
+            "SELECT id, file_path, start_line, end_line FROM chunks
+             WHERE file_path = ? AND length(vec) = ?",
+        )?;
+        let mut out = Vec::new();
+        for path in paths.iter().filter(|p| !self.stale.contains(*p)) {
+            for loc in stmt.query_map(params![path, self.vec_bytes], location)? {
+                out.push(loc?);
+            }
+        }
+        Ok(out)
+    }
+}
+
+fn location(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChunkLocation> {
+    Ok((
+        row.get(0)?,
+        row.get(1)?,
+        row.get::<_, i64>(2)? as usize,
+        row.get::<_, i64>(3)? as usize,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use semgraph_core::types::Language;
@@ -313,6 +448,92 @@ mod tests {
             .unwrap();
         assert_eq!(count(&store, "chunks"), 1);
         assert_eq!(count(&store, "chunk_terms"), 2);
+    }
+
+    /// The view search reads on demand holds exactly what the whole-index
+    /// load held: chunks of files still at the content they were cut from,
+    /// with embeddings of the asked width.
+    #[test]
+    fn a_chunk_view_reads_only_fresh_chunks_of_the_asked_width() {
+        let mut store = store("view");
+        assert!(store.chunk_view(2).unwrap().is_none());
+        for path in ["a.rs", "b.rs", "c.rs"] {
+            store.upsert_file(&file(path, "h1")).unwrap();
+        }
+        store
+            .replace_file_chunks("a.rs", "h1", &[chunk(1), chunk(5)])
+            .unwrap();
+        store
+            .replace_file_chunks("b.rs", "h1", &[chunk(2)])
+            .unwrap();
+        let mut wide = chunk(9);
+        wide.vec = vec![1.0, 2.0, 3.0];
+        store
+            .replace_file_chunks("c.rs", "h1", &[chunk(3), wide])
+            .unwrap();
+        // b.rs changed after its chunks were cut: stale until the next pass.
+        store.upsert_file(&file("b.rs", "h2")).unwrap();
+
+        let view = store.chunk_view(2).unwrap().unwrap();
+        let mut scanned = Vec::new();
+        view.scan(|id, len, vec| scanned.push((id, len, vec.len())))
+            .unwrap();
+        let ids: Vec<i64> = scanned.iter().map(|s| s.0).collect();
+        let located = view.locations(&ids).unwrap();
+        let places: Vec<_> = located.iter().map(|l| (l.1.as_str(), l.2)).collect();
+        assert_eq!(places, [("a.rs", 1), ("a.rs", 5), ("c.rs", 3)]);
+        assert!(scanned.iter().all(|s| s.1 == 3 && s.2 == 8));
+
+        let foo = view.postings("foo").unwrap();
+        assert_eq!(foo.iter().map(|p| p.0).collect::<Vec<_>>(), ids);
+        assert!(foo.iter().all(|p| p.1 == 2 && p.2 == 3));
+        assert!(view.postings("absent").unwrap().is_empty());
+
+        let mut paths = view.paths().unwrap();
+        paths.sort();
+        assert_eq!(paths, ["a.rs", "c.rs"]);
+        let in_c: Vec<_> = view
+            .in_paths(&["c.rs".into(), "b.rs".into()])
+            .unwrap()
+            .into_iter()
+            .map(|l| (l.1, l.2))
+            .collect();
+        assert_eq!(in_c, [("c.rs".to_string(), 3)]);
+    }
+
+    /// A database whose chunk tables predate the term index gets it on the
+    /// next write pass.
+    #[test]
+    fn ensure_chunk_schema_adds_the_term_index_to_older_tables() {
+        let mut store = store("upgrade");
+        store.ensure_chunk_schema().unwrap();
+        assert!(
+            !store.has_chunk_tables().unwrap(),
+            "no tables before a chunk"
+        );
+        store.upsert_file(&file("a.rs", "h1")).unwrap();
+        store
+            .replace_file_chunks("a.rs", "h1", &[chunk(1)])
+            .unwrap();
+        let has_index = |store: &Store| -> bool {
+            store
+                .connection()
+                .query_row(
+                    "SELECT 1 FROM sqlite_master WHERE name = 'idx_chunk_terms_term'",
+                    [],
+                    |_| Ok(()),
+                )
+                .optional()
+                .unwrap()
+                .is_some()
+        };
+        store
+            .connection()
+            .execute_batch("DROP INDEX idx_chunk_terms_term")
+            .unwrap();
+        assert!(!has_index(&store));
+        store.ensure_chunk_schema().unwrap();
+        assert!(has_index(&store));
     }
 
     #[test]

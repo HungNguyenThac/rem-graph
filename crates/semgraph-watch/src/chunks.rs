@@ -95,6 +95,11 @@ pub fn backfill_chunks(
     encode: &(dyn Fn(&str) -> Vec<f32> + Sync),
 ) -> ChunkPassOutcome {
     let mut outcome = ChunkPassOutcome::default();
+    // An index whose chunk tables predate an index search reads on demand
+    // gets it here, once; search still works without it, only slower.
+    if let Err(error) = store.ensure_chunk_schema() {
+        tracing::warn!(%error, "semantic pass: cannot update the chunk table layout");
+    }
     let files = match store.files_needing_chunks() {
         Ok(files) => files,
         Err(error) => {

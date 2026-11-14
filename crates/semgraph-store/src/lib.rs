@@ -14,7 +14,7 @@ pub mod uninit;
 pub mod viewer;
 pub mod wsl_shared_index;
 
-pub use chunks::{ChunkRow, StoredChunk};
+pub use chunks::{ChunkLocation, ChunkRow, ChunkView, StoredChunk};
 pub use connection::{
     ExtractionStampIssue, Store, StoreError, StoreStatusOpen, StoreWriteAuthorization,
     StoreWriteOpen, StoreWritePurpose,
