@@ -51,6 +51,17 @@ pub struct ChunkRow {
     pub terms: Vec<(String, u32)>,
 }
 
+/// One stored chunk as search reads it back.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredChunk {
+    pub file_path: String,
+    pub start_line: usize,
+    pub end_line: usize,
+    pub token_count: usize,
+    pub vec: Vec<f32>,
+    pub terms: Vec<(String, u32)>,
+}
+
 impl Store {
     fn has_chunk_tables(&self) -> rusqlite::Result<bool> {
         self.conn
@@ -115,6 +126,77 @@ impl Store {
         };
         let mut stmt = self.conn.prepare(sql)?;
         stmt.query_map([], row_to_file)?.collect()
+    }
+
+    /// A marker that changes whenever the searchable chunks may have: chunk
+    /// rows added or removed (ids only grow) or a file's content moving away
+    /// from, or back to, the content its chunks were cut from. `None` before
+    /// any chunk was written.
+    pub fn chunk_revision(&self) -> rusqlite::Result<Option<(i64, i64, i64)>> {
+        if !self.has_chunk_tables()? {
+            return Ok(None);
+        }
+        let (count, max_id) = self.conn.query_row(
+            "SELECT COUNT(*), COALESCE(MAX(id), 0) FROM chunks",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        Ok(Some((count, max_id, self.chunked_file_count()?)))
+    }
+
+    /// Every chunk cut from its file's current content, with its terms,
+    /// ordered by path and line. Chunks of a changed file are left out until
+    /// the next pass replaces them.
+    pub fn fresh_chunks(&self) -> rusqlite::Result<Vec<StoredChunk>> {
+        if !self.has_chunk_tables()? {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT c.id, c.file_path, c.start_line, c.end_line, c.token_count, c.vec
+             FROM chunks c
+             JOIN chunk_files cf ON cf.path = c.file_path
+             JOIN files f ON f.path = cf.path AND f.content_hash = cf.content_hash
+             ORDER BY c.file_path, c.start_line, c.id",
+        )?;
+        let mut ids = std::collections::HashMap::new();
+        let mut out = Vec::new();
+        for row in stmt.query_map([], |row| {
+            let vec: Vec<u8> = row.get(5)?;
+            Ok((
+                row.get::<_, i64>(0)?,
+                StoredChunk {
+                    file_path: row.get(1)?,
+                    start_line: row.get::<_, i64>(2)? as usize,
+                    end_line: row.get::<_, i64>(3)? as usize,
+                    token_count: row.get::<_, i64>(4)? as usize,
+                    vec: vec
+                        .chunks_exact(4)
+                        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                        .collect(),
+                    terms: Vec::new(),
+                },
+            ))
+        })? {
+            let (id, chunk) = row?;
+            ids.insert(id, out.len());
+            out.push(chunk);
+        }
+        let mut terms = self
+            .conn
+            .prepare("SELECT chunk_id, term, tf FROM chunk_terms")?;
+        for row in terms.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, u32>(2)?,
+            ))
+        })? {
+            let (id, term, tf) = row?;
+            if let Some(&i) = ids.get(&id) {
+                out[i].terms.push((term, tf));
+            }
+        }
+        Ok(out)
     }
 
     /// How many files have chunks cut from their current content: the part of
@@ -229,6 +311,42 @@ mod tests {
             .unwrap();
         assert_eq!(count(&store, "chunks"), 1);
         assert_eq!(count(&store, "chunk_terms"), 2);
+    }
+
+    #[test]
+    fn fresh_chunks_skip_stale_files_and_the_revision_moves_with_them() {
+        let mut store = store("fresh");
+        assert_eq!(store.chunk_revision().unwrap(), None);
+        store.upsert_file(&file("a.rs", "h1")).unwrap();
+        store.upsert_file(&file("b.rs", "h1")).unwrap();
+        store
+            .replace_file_chunks("b.rs", "h1", &[chunk(5), chunk(1)])
+            .unwrap();
+        store
+            .replace_file_chunks("a.rs", "h1", &[chunk(3)])
+            .unwrap();
+        let fresh = store.fresh_chunks().unwrap();
+        let lines: Vec<_> = fresh
+            .iter()
+            .map(|c| (c.file_path.as_str(), c.start_line))
+            .collect();
+        assert_eq!(lines, [("a.rs", 3), ("b.rs", 1), ("b.rs", 5)]);
+        assert_eq!(fresh[0].vec, [0.5, -1.0]);
+        let mut terms = fresh[0].terms.clone();
+        terms.sort();
+        assert_eq!(terms, [("bar".to_string(), 1), ("foo".to_string(), 2)]);
+
+        let before = store.chunk_revision().unwrap();
+        store.upsert_file(&file("a.rs", "h2")).unwrap();
+        let stale = store.chunk_revision().unwrap();
+        assert_ne!(stale, before, "a file going stale moves the revision");
+        assert_eq!(store.fresh_chunks().unwrap().len(), 2);
+        store
+            .replace_file_chunks("a.rs", "h2", &[chunk(3)])
+            .unwrap();
+        let replaced = store.chunk_revision().unwrap();
+        assert_ne!(replaced, before, "same count, but new ids");
+        assert_ne!(replaced, stale);
     }
 
     #[test]
