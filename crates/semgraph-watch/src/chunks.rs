@@ -29,26 +29,26 @@ pub struct ChunkPassOutcome {
     pub failed: usize,
 }
 
-/// The process-wide model, loaded once on first use. `None` when
-/// `SEMGRAPH_SEMANTIC=0`, when no model is installed, or when it fails to load
-/// (logged once, with the reason).
-pub fn semantic_model() -> Option<Arc<Model>> {
-    static MODEL: OnceLock<Option<Arc<Model>>> = OnceLock::new();
-    MODEL
-        .get_or_init(|| {
-            if std::env::var_os("SEMGRAPH_SEMANTIC").is_some_and(|v| v == "0") {
-                return None;
-            }
-            let dir = semgraph_embed::find_model_dir()?;
-            match Model::load(&dir) {
-                Ok(model) => Some(Arc::new(model)),
-                Err(error) => {
-                    tracing::warn!(dir = %dir.display(), %error, "semantic search off: model failed to load");
-                    None
-                }
-            }
+/// The process-wide model, loaded once on first use, or why semantic search
+/// is off: `SEMGRAPH_SEMANTIC=0`, no installed model, or one that fails to
+/// load (logged once, with the reason).
+pub fn semantic_model_state() -> &'static Result<Arc<Model>, String> {
+    static MODEL: OnceLock<Result<Arc<Model>, String>> = OnceLock::new();
+    MODEL.get_or_init(|| {
+        if std::env::var_os("SEMGRAPH_SEMANTIC").is_some_and(|v| v == "0") {
+            return Err("disabled by SEMGRAPH_SEMANTIC=0".into());
+        }
+        let dir = semgraph_embed::find_model_dir().ok_or("no model installed")?;
+        Model::load(&dir).map(Arc::new).map_err(|error| {
+            tracing::warn!(dir = %dir.display(), %error, "semantic search off: model failed to load");
+            format!("model in {} failed to load: {error}", dir.display())
         })
-        .clone()
+    })
+}
+
+/// The loaded model, when semantic search is on.
+pub fn semantic_model() -> Option<Arc<Model>> {
+    semantic_model_state().as_ref().ok().cloned()
 }
 
 /// Run the pass with the installed model, if there is one.

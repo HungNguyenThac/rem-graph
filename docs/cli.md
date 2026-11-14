@@ -949,6 +949,21 @@ are counted in neither. Human output names up to three files of each group in a
 warning, and says the index is up to date only when both groups are empty and no
 change is pending.
 
+## `semgraph status` — semantic coverage
+
+`init`, `index` and `sync` end with a semantic chunk pass when a model is
+available (see `SEMGRAPH_SEMANTIC` and `SEMGRAPH_MODEL_PATH`). `status --json`
+reports it under `index.semantic`:
+
+- `enabled`: whether this process found and loaded the model.
+- `reason`: why it is off (`disabled by SEMGRAPH_SEMANTIC=0`, `no model
+installed`, or the load error), `null` when enabled.
+- `chunkedFiles` and `files`: files whose stored chunks match their current
+  content, out of all indexed files. A file that failed the pass, or changed
+  since, is retried by the next `sync`.
+
+Human output adds one `Semantic:` line after `DB Size`.
+
 ## `semgraph status` — WAL diagnostics
 
 `status` reports the SQLite write-ahead log only when a non-empty `-wal` sidecar
