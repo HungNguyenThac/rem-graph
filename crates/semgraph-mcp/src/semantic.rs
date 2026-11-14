@@ -16,6 +16,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use semgraph_core::file_class::is_test_file;
 use semgraph_core::types::{Node, NodeKind};
 use semgraph_embed::search::{ChunkMeta, SearchIndex};
 use semgraph_store::Store;
@@ -186,7 +187,8 @@ pub(crate) struct Seed {
 }
 
 /// The symbols a chunk covers: the smallest one containing all its lines, or
-/// else the first few that start inside it.
+/// else the first few that start inside it, or else the nearest one in its
+/// file (a doc comment or top-level code still locates the file).
 fn chunk_nodes(chunk: &ChunkMeta, in_file: &[Node]) -> Vec<Node> {
     let seedable =
         |n: &&Node| !matches!(n.kind, NodeKind::File | NodeKind::Import | NodeKind::Export);
@@ -205,7 +207,26 @@ fn chunk_nodes(chunk: &ChunkMeta, in_file: &[Node]) -> Vec<Node> {
         .filter(|n| n.start_line >= start && n.start_line <= end)
         .collect();
     inside.sort_by_key(|n| (n.start_line, n.start_column, n.id.as_str()));
-    inside.into_iter().take(OVERLAP_CAP).cloned().collect()
+    if !inside.is_empty() {
+        return inside.into_iter().take(OVERLAP_CAP).cloned().collect();
+    }
+    // Nearest by line gap; a symbol after the chunk wins a tie, since a
+    // comment usually documents what follows it.
+    in_file
+        .iter()
+        .filter(seedable)
+        .min_by_key(|n| {
+            let before = n.end_line < start;
+            let gap = if before {
+                start - n.end_line
+            } else {
+                n.start_line - end
+            };
+            (gap, before, n.start_line, n.id.as_str())
+        })
+        .cloned()
+        .into_iter()
+        .collect()
 }
 
 /// Roots for an nl/mixed query: the exact names first, then the symbols of
@@ -242,12 +263,20 @@ pub(crate) fn seeds(
     };
     for name in names {
         let mut exact = store.nodes_by_name(lookup_name(name)).unwrap_or_default();
+        // A definition in a test file comes after the real one.
         exact.sort_by(|a, b| {
-            (a.file_path.as_str(), a.start_line, a.id.as_str()).cmp(&(
-                b.file_path.as_str(),
-                b.start_line,
-                b.id.as_str(),
-            ))
+            (
+                is_test_file(&a.file_path),
+                a.file_path.as_str(),
+                a.start_line,
+                a.id.as_str(),
+            )
+                .cmp(&(
+                    is_test_file(&b.file_path),
+                    b.file_path.as_str(),
+                    b.start_line,
+                    b.id.as_str(),
+                ))
         });
         for node in exact.into_iter().take(EXACT_PER_NAME) {
             if out.len() < EXACT_TOTAL {
@@ -490,7 +519,51 @@ mod tests {
         assert_eq!(names(chunk(12, 18)), ["inner"]);
         assert_eq!(names(chunk(25, 35)), ["Outer"]);
         assert_eq!(names(chunk(25, 70)), ["x", "y"], "no symbol contains it");
-        assert!(names(chunk(55, 58)).is_empty(), "the file node never seeds");
+        // G0 (T6): a chunk with no symbol of its own (a doc comment, a module
+        // docstring, top-level code) still locates its file, through the
+        // nearest symbol; the file node never seeds.
+        assert_eq!(names(chunk(55, 58)), ["Outer"]);
+        let doc_then_fn = [
+            node("b.rs", "b.rs", 1, 40, NodeKind::File),
+            node("after", "b.rs", 20, 30, NodeKind::Function),
+        ];
+        let lead = ChunkMeta {
+            file_path: "b.rs".into(),
+            start_line: 1,
+            end_line: 5,
+        };
+        let got: Vec<_> = chunk_nodes(&lead, &doc_then_fn)
+            .into_iter()
+            .map(|n| n.name)
+            .collect();
+        assert_eq!(got, ["after"]);
+        let only_file = [node("c.rs", "c.rs", 1, 40, NodeKind::File)];
+        assert!(
+            chunk_nodes(&lead, &only_file).is_empty(),
+            "the file node never seeds"
+        );
+    }
+
+    #[test]
+    fn exact_names_in_test_files_come_last() {
+        let mut db = db("tests-last");
+        for path in ["a_test.rs", "tests/b.rs", "src/z.rs"] {
+            db.store.upsert_file(&record(path, "h")).unwrap();
+            db.store
+                .upsert_nodes(&[node("shared", path, 1, 3, NodeKind::Function)])
+                .unwrap();
+        }
+        add_file(&mut db, "y.rs", "h", "evictCache", "evict");
+        let encode = |_: &str| vec![0.0; semgraph_embed::DIM];
+        let got = seeds(
+            &db.store,
+            &db.path,
+            "evict shared_x",
+            &["shared".to_string()],
+            &encode,
+            &|_, _, _| None,
+        );
+        assert_eq!(got[0].node.file_path, "src/z.rs", "{got:?}");
     }
 
     #[test]
