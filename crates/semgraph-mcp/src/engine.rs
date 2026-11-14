@@ -1367,13 +1367,22 @@ impl SemgraphEngine {
         };
         // `clamp((args.maxFiles) || budget.defaultMaxFiles, 1, 20)`
         // (`tools.ts:2030`).
-        let max_files = args
+        let asked_max_files = args
             .get("maxFiles")
             .and_then(Value::as_u64)
             .map(|n| n as usize)
-            .filter(|n| *n > 0)
+            .filter(|n| *n > 0);
+        let max_files = asked_max_files
             .unwrap_or(budget.default_max_files)
             .clamp(1, 20);
+        // The default cap is a default, not a limit the caller asked for: room
+        // the sections leave unspent goes to the next-ranked files, up to as
+        // many again. The epilogue's reserve is sized for that ceiling.
+        let file_ceiling = if asked_max_files.is_some() {
+            max_files
+        } else {
+            max_files * 2
+        };
 
         let path_extraction = if query_might_contain_paths(&query) {
             let indexed_paths = self
@@ -1531,6 +1540,8 @@ impl SemgraphEngine {
         let mut files_included = 0usize;
         let mut budget_dropped = false;
         let mut excluded_files: Vec<&String> = Vec::new();
+        // The files the file cap held back, in rank order.
+        let mut held_back: Vec<&String> = Vec::new();
         let mut rendered_sources: Vec<(String, usize)> = Vec::new();
         // Every admitted section: `(line index, path, what it elided)`.
         let mut sections: Vec<(usize, &String, Vec<WantedSpan>)> = Vec::new();
@@ -1545,13 +1556,14 @@ impl SemgraphEngine {
             .saturating_sub(fixed_epilogue_reserve(
                 &budget,
                 file_order.len(),
-                max_files,
+                file_ceiling,
                 indexed_file_count,
             ));
 
         for (file_index, file_path) in file_order.iter().enumerate() {
             if files_included >= max_files {
                 excluded_files.push(file_path);
+                held_back.push(file_path);
                 continue;
             }
             let source = self.project_source(file_path);
@@ -1626,9 +1638,9 @@ impl SemgraphEngine {
         // keeps exactly the section it was given, and the pointer list below
         // keeps the room it would have had. Where nothing is spare a named file
         // renders exactly as before.
-        let pointer_candidates: Vec<String> =
-            if budget.include_additional_files && !excluded_files.is_empty() {
-                excluded_files
+        let pointer_lines_for = |excluded: &[&String]| -> Vec<String> {
+            if budget.include_additional_files && !excluded.is_empty() {
+                excluded
                     .iter()
                     .map(|file_path| {
                         format!("- {file_path}: {}", subgraph.file_node_locations(file_path))
@@ -1636,7 +1648,9 @@ impl SemgraphEngine {
                     .collect()
             } else {
                 Vec::new()
-            };
+            }
+        };
+        let pointer_candidates = pointer_lines_for(&excluded_files);
         let pointer_reserve: usize = fit_pointer_lines(
             &pointer_candidates,
             effective_budget.saturating_sub(total_chars),
@@ -1679,6 +1693,52 @@ impl SemgraphEngine {
                 entry.2 = grown.elided;
             }
         }
+        // What is still unspent goes to the files the default cap held back,
+        // in rank order, each rendered into the room left: a file that does not
+        // fit is passed over, and at most as many files again are tried. A file
+        // admitted here leaves the "Not shown above" list.
+        if asked_max_files.is_none() {
+            for file_path in held_back.iter().take(max_files) {
+                if spare == 0 {
+                    break;
+                }
+                let source = self.project_source(file_path);
+                let Some(content) = source.content.clone() else {
+                    continue;
+                };
+                let file_lines: Vec<&str> = content.split('\n').collect();
+                let lang = subgraph.file_language(file_path);
+                let focuses = subgraph.file_focus_lines(file_path, &precise_tokens);
+                let exact_focus = self.exact_body_focus(
+                    &subgraph,
+                    file_path,
+                    &path_extraction.line_anchors,
+                    &question_ids,
+                );
+                let ctx = RenderCtx {
+                    budget: &budget,
+                    funded_headroom: spare.saturating_sub(1),
+                    focuses: &focuses,
+                    exact_focus: &exact_focus,
+                    lift_file_cap: false,
+                    drifted: source.is_possibly_drifted(),
+                };
+                let rendered =
+                    self.render_explore_file(&subgraph, file_path, &file_lines, &lang, &ctx);
+                let cost = rendered.section.len() + 1;
+                if !rendered.source_emitted || cost > spare {
+                    continue;
+                }
+                rendered_sources.push(((*file_path).clone(), lines.len()));
+                sections.push((lines.len(), file_path, rendered.elided));
+                lines.push(rendered.section);
+                total_chars += cost;
+                spare -= cost;
+                files_included += 1;
+                excluded_files.retain(|excluded| excluded != file_path);
+            }
+        }
+        let pointer_candidates = pointer_lines_for(&excluded_files);
         // Sections missing some of what they set out to deliver, in render
         // order, measured from the ranges actually sent (#2077): "complete" is
         // claimed only for sections that are.
@@ -1734,7 +1794,7 @@ impl SemgraphEngine {
         let completeness_note = if budget.include_completeness_signal {
             let candidates =
                 completeness_notes(files_included, &trimmed_shown, &subgraph.file_order);
-            let room = completeness_note_floor(max_files) + epilogue_room;
+            let room = completeness_note_floor(file_ceiling) + epilogue_room;
             candidates
                 .iter()
                 .find(|note| note.len() <= room)
@@ -1935,49 +1995,6 @@ impl SemgraphEngine {
             };
         }
 
-        // Whole-file rule (`tools.ts:2645-2672`): a relevant file small enough to
-        // afford comes back ENTIRELY — clustering exists only to tame god-files.
-        const WHOLE_FILE_MAX_LINES: usize = 220;
-        let whole_file_max_chars = budget.max_chars_per_file * 3;
-        if total_lines <= WHOLE_FILE_MAX_LINES && content.len() <= whole_file_max_chars {
-            let numbered = number_source_lines_at(&body.split('\n').collect::<Vec<_>>(), 1);
-            let names =
-                subgraph.file_header_names_capped(file_path, budget.max_symbols_in_file_header);
-            let section = format!("#### {file_path} — {names}\n\n```{lang}\n{numbered}\n```\n");
-            // The two conditions are ordered AFFORDABILITY FIRST, and that order
-            // is normative rather than stylistic.
-            //
-            // (1) Affordable ⇒ byte-for-byte today's behaviour, with no focus
-            //     logic consulted at all, so every input that is not the defect —
-            //     including every existing golden — is untouched by EVALUATION
-            //     rather than by unreachability.
-            let section_cost = section.len() + 1;
-            if section_cost <= ctx.funded_headroom {
-                return ExploreFileRender {
-                    section,
-                    source_emitted: true,
-                    clipped: false,
-                    elided: Vec::new(),
-                };
-            }
-            // (2) Unaffordable but owning NO focus and no exact target ⇒ also
-            //     today's behaviour: return whole and let the caller drop it
-            //     whole, so "an incidental file that doesn't fit is DROPPED
-            //     whole" stays literally true.
-            if ctx.focuses.is_empty() && !subgraph.holds_exact(file_path) {
-                return ExploreFileRender {
-                    section,
-                    source_emitted: true,
-                    clipped: false,
-                    elided: Vec::new(),
-                };
-            }
-            // (3) Unaffordable AND owning a focus or an exact target ⇒ fall
-            //     through to the clustering path, which windows against
-            //     `funded_headroom` and pays the named members first. The ONLY
-            //     new behaviour.
-        }
-
         // Cluster nearby symbol ranges; merge ranges within `gapThreshold`
         // lines, rank by importance, and select clusters until the per-file cap
         // is hit (`tools.ts:2674-2848`).
@@ -2059,6 +2076,61 @@ impl SemgraphEngine {
             });
         }
         ranges.sort_by_key(|r| r.start);
+
+        // Whole-file rule (`tools.ts:2645-2672`): a relevant file small enough to
+        // afford comes back ENTIRELY — clustering exists only to tame god-files.
+        // "Relevant" is measured, not assumed: the symbols the question reached
+        // must span at least half the file (or the file was named by path, or
+        // is too short for clustering to save anything). A 200-line file holding
+        // one located symbol is clustered like a larger file instead, so it
+        // does not spend the room of the files ranked after it.
+        const WHOLE_FILE_MAX_LINES: usize = 220;
+        let whole_file_max_chars = budget.max_chars_per_file * 3;
+        let mostly_relevant = ranges.is_empty()
+            || subgraph.is_pinned(file_path)
+            || content.len() <= budget.max_chars_per_file / 4
+            || covered_lines(&ranges) * 2 >= total_lines;
+        if total_lines <= WHOLE_FILE_MAX_LINES
+            && content.len() <= whole_file_max_chars
+            && mostly_relevant
+        {
+            let numbered = number_source_lines_at(&body.split('\n').collect::<Vec<_>>(), 1);
+            let names =
+                subgraph.file_header_names_capped(file_path, budget.max_symbols_in_file_header);
+            let section = format!("#### {file_path} — {names}\n\n```{lang}\n{numbered}\n```\n");
+            // The two conditions are ordered AFFORDABILITY FIRST, and that order
+            // is normative rather than stylistic.
+            //
+            // (1) Affordable ⇒ byte-for-byte today's behaviour, with no focus
+            //     logic consulted at all, so every input that is not the defect —
+            //     including every existing golden — is untouched by EVALUATION
+            //     rather than by unreachability.
+            let section_cost = section.len() + 1;
+            if section_cost <= ctx.funded_headroom {
+                return ExploreFileRender {
+                    section,
+                    source_emitted: true,
+                    clipped: false,
+                    elided: Vec::new(),
+                };
+            }
+            // (2) Unaffordable but owning NO focus and no exact target ⇒ also
+            //     today's behaviour: return whole and let the caller drop it
+            //     whole, so "an incidental file that doesn't fit is DROPPED
+            //     whole" stays literally true.
+            if ctx.focuses.is_empty() && !subgraph.holds_exact(file_path) {
+                return ExploreFileRender {
+                    section,
+                    source_emitted: true,
+                    clipped: false,
+                    elided: Vec::new(),
+                };
+            }
+            // (3) Unaffordable AND owning a focus or an exact target ⇒ fall
+            //     through to the clustering path, which windows against
+            //     `funded_headroom` and pays the named members first. The ONLY
+            //     new behaviour.
+        }
 
         if ranges.is_empty() {
             return ExploreFileRender {
@@ -5549,6 +5621,19 @@ fn is_type_declaration_kind(kind: NodeKind) -> bool {
     )
 }
 
+/// How many lines the ranges cover together (they arrive sorted by start).
+fn covered_lines(ranges: &[ClusterRange]) -> usize {
+    let (mut covered, mut reached) = (0usize, 0usize);
+    for r in ranges {
+        let start = r.start.max(reached + 1);
+        if r.end >= start {
+            covered += r.end - start + 1;
+            reached = r.end;
+        }
+    }
+    covered
+}
+
 /// Header of the "Not shown above" pointer block (`tools.ts:2910-2927`).
 const POINTER_BLOCK_HEADER: &str = "### Not shown above — explore these names for their source";
 
@@ -6816,7 +6901,9 @@ mod tests {
     fn whole_file_section_is_returned_whole_when_it_fits() {
         let engine = test_engine();
         let file = "small.ts";
-        let owned: Vec<String> = (1..=20)
+        // Short enough that the whole-file rule holds whatever share of it the
+        // question reached (under a quarter of the per-file budget).
+        let owned: Vec<String> = (1..=14)
             .map(|i| format!("export function tinyFocus{i}(): number {{ return {i}; }}"))
             .collect();
         let file_lines: Vec<&str> = owned.iter().map(String::as_str).collect();
@@ -8963,6 +9050,93 @@ mod tests {
         assert!(
             txt.contains("no call limit"),
             "the note must say so explicitly, got: {txt}"
+        );
+    }
+
+    /// One located symbol in a small file earns its own lines, not the file:
+    /// the whole-file rule holds only when the question reaches at least half
+    /// the file (or the file is too short for clustering to save anything).
+    /// Measured on the seven README questions (design G1): a 214-line file
+    /// holding one seed took a third of the response before this rule.
+    #[test]
+    fn a_small_file_comes_back_whole_only_when_the_question_reaches_most_of_it() {
+        let engine = test_engine();
+        let file = "medium.ts";
+        let owned: Vec<String> = (1..=100)
+            .map(|i| format!("export function step{i}(): number {{ return {i}; }}"))
+            .collect();
+        let file_lines: Vec<&str> = owned.iter().map(String::as_str).collect();
+        let budget = crate::explore_budget::get_explore_output_budget(3);
+        let render = |reached: std::ops::RangeInclusive<i64>| {
+            let nodes: Vec<Node> = reached
+                .map(|i| node(&format!("step{i}"), file, i, i, NodeKind::Function))
+                .collect();
+            let roots = vec![nodes[0].id.clone()];
+            let sg = subgraph_with(nodes, roots);
+            engine
+                .render_explore_file(
+                    &sg,
+                    file,
+                    &file_lines,
+                    "typescript",
+                    &render_ctx(&budget, &[]),
+                )
+                .section
+        };
+        let one = render(40..=40);
+        assert!(one.contains("\n40\texport function step40()"), "{one}");
+        assert!(
+            !one.contains("\n1\t") && !one.contains("\n100\t"),
+            "one located symbol must not bring the whole file:\n{one}"
+        );
+        let half = render(1..=50);
+        assert!(half.contains("\n1\t") && half.contains("\n100\t"), "{half}");
+        assert!(!half.contains("... (gap) ..."), "{half}");
+    }
+
+    /// The default file cap is a default: when the sections leave room, the
+    /// next-ranked files are rendered instead of being listed by name only. A
+    /// `maxFiles` the caller passes is a limit and is kept.
+    #[test]
+    fn room_left_over_goes_to_the_files_the_default_cap_held_back() {
+        let mut engine = test_engine();
+        let mut nodes = Vec::new();
+        for i in 0..8 {
+            let path = format!("step{i}.rs");
+            let name = format!("ledger_step_{i}");
+            put_indexed_source(
+                &engine,
+                &path,
+                &format!("fn {name}() {{}}\n"),
+                Language::Rust,
+                1,
+            );
+            nodes.push(node_lang(
+                &name,
+                &name,
+                &path,
+                1,
+                1,
+                NodeKind::Function,
+                Language::Rust,
+            ));
+        }
+        put_nodes(&mut engine, &nodes);
+        let query = (0..8)
+            .map(|i| format!("ledger_step_{i}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let sections = |args: serde_json::Value| {
+            text_of(&engine.execute("semgraph_explore", &args))
+                .lines()
+                .filter(|line| line.starts_with("#### "))
+                .count()
+        };
+        // Eight files in the tiny tier, whose default cap is four.
+        assert_eq!(sections(serde_json::json!({ "query": query })), 8);
+        assert_eq!(
+            sections(serde_json::json!({ "query": query, "maxFiles": 4 })),
+            4
         );
     }
 

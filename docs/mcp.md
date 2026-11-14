@@ -390,6 +390,15 @@ defines) that this ceiling clipped is rendered again into whatever budget the
 rest of the response left unspent, so a question about one file can use the
 whole response while every other file keeps exactly the section it was given.
 
+A file of at most 220 lines comes back whole only when the symbols the question
+reached span at least half of it, when the query names the file by path, or when
+it is shorter than a quarter of the tier's per-file budget; otherwise its symbols
+are clustered like a larger file's, so one located symbol does not bring a whole
+file with it. The tier's default file count is a default, not a limit: room the
+sections leave unspent goes to the next-ranked files in rank order (at most as
+many files again), and a file rendered this way leaves the "Not shown above"
+list. A `maxFiles` the caller passes is a limit and is kept.
+
 Explore also resolves prose and camelCase query segments against indexed symbol
 names, then merges the resulting callable, Variable, and Constant names as
 dampened exact seeds. This recovers names such as `feedAtBottom` from "feed
