@@ -154,29 +154,75 @@ impl Bm25 {
     }
 
     pub fn scores(&self, query: &[String]) -> Vec<f64> {
-        let n = self.doc_lens.len();
-        let mut scores = vec![0.0; n];
-        if query.is_empty() || n == 0 {
-            return scores;
-        }
-        let avgdl = self.doc_lens.iter().map(|&l| f64::from(l)).sum::<f64>() / n as f64;
-        let mut query_tf: Vec<(&str, usize)> = Vec::new();
-        for t in query {
-            match query_tf.iter_mut().find(|(q, _)| q == t) {
-                Some((_, c)) => *c += 1,
-                None => query_tf.push((t, 1)),
-            }
-        }
-        for (term, qtf) in query_tf {
-            let Some(docs) = self.postings.get(term) else {
-                continue;
-            };
-            for &(doc, tf) in docs {
-                scores[doc] += term_score(qtf, tf, self.doc_lens[doc], avgdl, docs.len(), n);
-            }
+        let mut scores = vec![0.0; self.doc_lens.len()];
+        let corpus = crate::search::Corpus {
+            docs: self.doc_lens.len(),
+            total_len: self.total_len(),
+        };
+        let postings = |term: &str| -> Vec<Posting> {
+            self.postings(term)
+                .iter()
+                .map(|&(doc, tf)| (doc as i64, tf, self.doc_lens[doc]))
+                .collect()
+        };
+        for (doc, score) in corpus_scores(query, corpus, &postings) {
+            scores[doc as usize] = score;
         }
         scores
     }
+
+    /// The documents holding `term`, with its frequency in each.
+    pub fn postings(&self, term: &str) -> &[(usize, u32)] {
+        self.postings.get(term).map_or(&[], Vec::as_slice)
+    }
+
+    pub fn doc_len(&self, doc: usize) -> u32 {
+        self.doc_lens[doc]
+    }
+
+    pub fn total_len(&self) -> u64 {
+        self.doc_lens.iter().map(|&l| u64::from(l)).sum()
+    }
+}
+
+/// One document holding a term: `(doc id, tf, doc length)`.
+pub type Posting = (i64, u32, u32);
+
+/// BM25 of `query` over a corpus read on demand: `postings(term)` gives
+/// `(doc, tf, doc length)` for the documents holding `term`. Returns every
+/// document that scored, with its score. Each document's score sums its terms
+/// in query order, as [`Bm25::scores`] does.
+pub fn corpus_scores(
+    query: &[String],
+    corpus: crate::search::Corpus,
+    postings: &dyn Fn(&str) -> Vec<Posting>,
+) -> Vec<(i64, f64)> {
+    let n = corpus.docs;
+    if query.is_empty() || n == 0 {
+        return Vec::new();
+    }
+    let avgdl = corpus.total_len as f64 / n as f64;
+    let mut query_tf: Vec<(&str, usize)> = Vec::new();
+    for t in query {
+        match query_tf.iter_mut().find(|(q, _)| q == t) {
+            Some((_, c)) => *c += 1,
+            None => query_tf.push((t, 1)),
+        }
+    }
+    let mut order: Vec<i64> = Vec::new();
+    let mut scores: HashMap<i64, f64> = HashMap::new();
+    for (term, qtf) in query_tf {
+        let docs = postings(term);
+        let df = docs.len();
+        for (doc, tf, len) in docs {
+            let entry = scores.entry(doc).or_insert_with(|| {
+                order.push(doc);
+                0.0
+            });
+            *entry += term_score(qtf, tf, len, avgdl, df, n);
+        }
+    }
+    order.into_iter().map(|d| (d, scores[&d])).collect()
 }
 
 #[cfg(test)]

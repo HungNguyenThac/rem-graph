@@ -14,7 +14,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::bm25::{Bm25, split_identifier, stem, tokenize};
+use crate::bm25::{Bm25, Posting, split_identifier, stem, tokenize};
 
 const RRF_K: f64 = 60.0;
 const ALPHA_SYMBOL: f64 = 0.3;
@@ -146,7 +146,8 @@ impl SearchIndex {
     /// Semble `search(query, top_k)` with the query's embedding already
     /// computed. `content` returns a chunk's text for the definition boosts
     /// (`None` when it cannot be read). Returns `(chunk index, score)`, best
-    /// first.
+    /// first. The in-memory index answers through [`search_source`], the same
+    /// path a store-backed source takes.
     pub fn search(
         &self,
         query: &str,
@@ -154,53 +155,239 @@ impl SearchIndex {
         top_k: usize,
         content: &dyn Fn(usize) -> Option<String>,
     ) -> Vec<(usize, f64)> {
-        let candidates = top_k * OVERFETCH;
-        let semantic = self.semantic(query_vec, candidates);
-        let sparse = self.sparse(query, candidates);
-        rank(&self.chunks, &semantic, &sparse, query, top_k, content)
+        search_source(self, query, query_vec, top_k, &|c| content(c.id as usize))
+            .into_iter()
+            .map(|(c, score)| (c.id as usize, score))
+            .collect()
     }
 
-    /// Cosine similarity to every chunk, best `k` first.
-    fn semantic(&self, query_vec: &[f32], k: usize) -> Vec<(usize, f64)> {
+    fn source_chunk(&self, i: usize) -> SourceChunk {
+        SourceChunk {
+            id: i as i64,
+            order: (String::new(), 0, i as i64),
+            meta: self.chunks[i].clone(),
+        }
+    }
+}
+
+impl ChunkSource for SearchIndex {
+    fn scan(&self, query_vec: &[f32]) -> (Vec<(i64, f64)>, Corpus) {
+        let corpus = Corpus {
+            docs: self.chunks.len(),
+            total_len: self.bm25.total_len(),
+        };
         if self.dim == 0 || query_vec.len() != self.dim {
-            return Vec::new();
+            return (Vec::new(), corpus);
         }
         let qn = norm(query_vec);
-        let mut scored: Vec<(usize, f64)> = self
+        let dense = self
             .vecs
             .chunks_exact(self.dim)
             .enumerate()
-            .map(|(i, v)| {
-                let denom = qn * norm(v);
-                let dot: f64 = v.iter().zip(query_vec).map(|(a, b)| f64::from(a * b)).sum();
-                (i, if denom > 0.0 { dot / denom } else { 0.0 })
-            })
+            .map(|(i, v)| (i as i64, cosine(query_vec, qn, v)))
             .collect();
-        top(&mut scored, k);
-        scored
+        (dense, corpus)
     }
 
-    /// BM25 over the query's tokens, best `k` first, zero scores dropped.
-    fn sparse(&self, query: &str, k: usize) -> Vec<(usize, f64)> {
-        let tokens = tokenize(query);
-        if tokens.is_empty() {
-            return Vec::new();
+    fn postings(&self, term: &str) -> Vec<Posting> {
+        self.bm25
+            .postings(term)
+            .iter()
+            .map(|&(doc, tf)| (doc as i64, tf, self.bm25.doc_len(doc)))
+            .collect()
+    }
+
+    fn chunks(&self, ids: &[i64]) -> Vec<SourceChunk> {
+        ids.iter()
+            .map(|&id| self.source_chunk(id as usize))
+            .collect()
+    }
+
+    fn file_paths(&self) -> Vec<String> {
+        let mut seen = HashSet::new();
+        self.chunks
+            .iter()
+            .filter(|c| seen.insert(c.file_path.as_str()))
+            .map(|c| c.file_path.clone())
+            .collect()
+    }
+
+    fn chunks_in(&self, paths: &[String]) -> Vec<SourceChunk> {
+        let paths: HashSet<&str> = paths.iter().map(String::as_str).collect();
+        (0..self.chunks.len())
+            .filter(|&i| paths.contains(self.chunks[i].file_path.as_str()))
+            .map(|i| self.source_chunk(i))
+            .collect()
+    }
+}
+
+/// One chunk as a [`ChunkSource`] hands it out. `order` is its place in the
+/// source's insertion order, which every tie-break follows (Semble iterates
+/// `all_chunks` in that order): `(file_path, start_line, id)` for the store,
+/// the push position for an in-memory index.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceChunk {
+    pub id: i64,
+    pub order: (String, usize, i64),
+    pub meta: ChunkMeta,
+}
+
+/// The BM25 corpus: chunk count and total token length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Corpus {
+    pub docs: usize,
+    pub total_len: u64,
+}
+
+/// Where a search reads its chunks, on demand: a query touches the
+/// embeddings once, the postings of its own terms, and the locations of its
+/// candidates, never the whole index at rest.
+pub trait ChunkSource {
+    /// Cosine of `query_vec` against every chunk embedding of its width, by
+    /// chunk id (empty on a width mismatch), and the BM25 corpus.
+    fn scan(&self, query_vec: &[f32]) -> (Vec<(i64, f64)>, Corpus);
+    /// The chunks holding `term`: `(id, tf, chunk length)`.
+    fn postings(&self, term: &str) -> Vec<Posting>;
+    /// The chunks with these ids.
+    fn chunks(&self, ids: &[i64]) -> Vec<SourceChunk>;
+    /// Every path that has chunks.
+    fn file_paths(&self) -> Vec<String>;
+    /// Every chunk of these paths.
+    fn chunks_in(&self, paths: &[String]) -> Vec<SourceChunk>;
+}
+
+/// Semble `search(query, top_k)` over a [`ChunkSource`]: each channel's best
+/// `top_k × 5` candidates, plus the chunks of the files a definition boost may
+/// reach beyond them, ranked by [`rank`] in the source's order.
+pub fn search_source(
+    source: &dyn ChunkSource,
+    query: &str,
+    query_vec: &[f32],
+    top_k: usize,
+    content: &dyn Fn(&SourceChunk) -> Option<String>,
+) -> Vec<(SourceChunk, f64)> {
+    let k = top_k * OVERFETCH;
+    let (dense, corpus) = source.scan(query_vec);
+    let mut known: HashMap<i64, SourceChunk> = HashMap::new();
+    let semantic = best(source, &mut known, dense, k);
+    let tokens = tokenize(query);
+    let sparse = if tokens.is_empty() {
+        Vec::new()
+    } else {
+        let scores = crate::bm25::corpus_scores(&tokens, corpus, &|t| source.postings(t));
+        best(source, &mut known, scores, k)
+    };
+    let mut working: Vec<SourceChunk> = known.into_values().collect();
+    if let Some(stem_ok) = definition_scope(query) {
+        let paths: Vec<String> = source
+            .file_paths()
+            .into_iter()
+            .filter(|p| stem_ok(&file_stem(p)))
+            .collect();
+        if !paths.is_empty() {
+            working.extend(source.chunks_in(&paths));
         }
-        let mut scored: Vec<(usize, f64)> =
-            self.bm25.scores(&tokens).into_iter().enumerate().collect();
-        top(&mut scored, k);
-        scored.retain(|&(_, s)| s > 0.0);
-        scored
     }
+    working.sort_by(|a, b| a.order.cmp(&b.order));
+    working.dedup_by_key(|c| c.id);
+    let local: HashMap<i64, usize> = working.iter().enumerate().map(|(i, c)| (c.id, i)).collect();
+    let metas: Vec<ChunkMeta> = working.iter().map(|c| c.meta.clone()).collect();
+    let to_local = |channel: Vec<(i64, f64)>| -> Vec<(usize, f64)> {
+        channel.into_iter().map(|(id, s)| (local[&id], s)).collect()
+    };
+    let (semantic, sparse) = (to_local(semantic), to_local(sparse));
+    rank(&metas, &semantic, &sparse, query, top_k, &|i| {
+        content(&working[i])
+    })
+    .into_iter()
+    .map(|(i, score)| (working[i].clone(), score))
+    .collect()
 }
 
-fn norm(v: &[f32]) -> f64 {
+/// The `k` best of `scores` by score, ties in the source's order (Semble's
+/// stable sort over its insertion order). Only the chunks at or above the
+/// `k`-th score are looked up.
+fn best(
+    source: &dyn ChunkSource,
+    known: &mut HashMap<i64, SourceChunk>,
+    mut scores: Vec<(i64, f64)>,
+    k: usize,
+) -> Vec<(i64, f64)> {
+    if k == 0 || scores.is_empty() {
+        return Vec::new();
+    }
+    scores.sort_by(|a, b| b.1.total_cmp(&a.1));
+    if scores.len() > k {
+        let cut = scores[k - 1].1;
+        let keep = scores.partition_point(|s| s.1.total_cmp(&cut).is_ge());
+        scores.truncate(keep);
+    }
+    let missing: Vec<i64> = scores
+        .iter()
+        .map(|s| s.0)
+        .filter(|id| !known.contains_key(id))
+        .collect();
+    for c in source.chunks(&missing) {
+        known.insert(c.id, c);
+    }
+    scores.sort_by(|a, b| {
+        b.1.total_cmp(&a.1)
+            .then_with(|| known[&a.0].order.cmp(&known[&b.0].order))
+    });
+    scores.truncate(k);
+    scores
+}
+
+/// Whether a file stem is in a definition boost's reach.
+pub type StemRule = Box<dyn Fn(&str) -> bool>;
+
+/// The file-stem rule of the definition boost that reaches beyond the
+/// candidates (Semble scans `all_chunks` for it), or `None` when the query
+/// boosts candidates only. [`rank`] applies the same rule.
+pub fn definition_scope(query: &str) -> Option<StemRule> {
+    if is_symbol_query(query) {
+        let symbol = extract_symbol_name(query).to_lowercase();
+        return Some(Box::new(move |stem| stem_matches(stem, &symbol)));
+    }
+    let lowered: Vec<String> = embedded_names(query)
+        .iter()
+        .map(|n| n.to_lowercase())
+        .collect();
+    if lowered.is_empty() {
+        return None;
+    }
+    Some(Box::new(move |stem| embedded_stem_ok(stem, &lowered)))
+}
+
+fn embedded_names(query: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for m in EMBEDDED_SYMBOL.find_iter(query) {
+        if !names.iter().any(|n| n == m.as_str()) {
+            names.push(m.as_str().to_string());
+        }
+    }
+    names
+}
+
+fn embedded_stem_ok(stem: &str, lowered: &[String]) -> bool {
+    let norm = stem.replace('_', "");
+    lowered.iter().any(|s| {
+        stem == s
+            || norm == *s
+            || (stem.chars().count() >= EMBEDDED_STEM_MIN_LEN && s.starts_with(stem))
+            || (norm.chars().count() >= EMBEDDED_STEM_MIN_LEN && s.starts_with(&norm))
+    })
+}
+
+/// Cosine of `query` (norm `qn`) and `v`, in the arithmetic every source shares.
+pub fn cosine(query: &[f32], qn: f64, v: &[f32]) -> f64 {
+    let denom = qn * norm(v);
+    let dot: f64 = v.iter().zip(query).map(|(a, b)| f64::from(a * b)).sum();
+    if denom > 0.0 { dot / denom } else { 0.0 }
+}
+
+pub fn norm(v: &[f32]) -> f64 {
     v.iter().map(|x| f64::from(x * x)).sum::<f64>().sqrt()
-}
-
-fn top(scored: &mut Vec<(usize, f64)>, k: usize) {
-    scored.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-    scored.truncate(k);
 }
 
 /// Scores in Python dict order: insertion order is kept, lookups are hashed.
@@ -486,25 +673,12 @@ fn boost_embedded_symbols(
     chunks: &[ChunkMeta],
     texts: &mut ContentCache<'_>,
 ) {
-    let mut names: Vec<String> = Vec::new();
-    for m in EMBEDDED_SYMBOL.find_iter(query) {
-        if !names.iter().any(|n| n == m.as_str()) {
-            names.push(m.as_str().to_string());
-        }
-    }
+    let names = embedded_names(query);
     if names.is_empty() {
         return;
     }
     let lowered: Vec<String> = names.iter().map(|n| n.to_lowercase()).collect();
-    let stem_ok = |stem: &str| {
-        let norm = stem.replace('_', "");
-        lowered.iter().any(|s| {
-            stem == s
-                || norm == *s
-                || (stem.chars().count() >= EMBEDDED_STEM_MIN_LEN && s.starts_with(stem))
-                || (norm.chars().count() >= EMBEDDED_STEM_MIN_LEN && s.starts_with(&norm))
-        })
-    };
+    let stem_ok = |stem: &str| embedded_stem_ok(stem, &lowered);
     boost_definitions(
         scores,
         &names,
