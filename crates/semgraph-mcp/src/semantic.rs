@@ -31,10 +31,18 @@ const MAX_QUERY_TERMS: usize = 128;
 /// Chunks asked of the hybrid search, and roots handed to the graph path (the
 /// graph path's own search limit).
 pub(crate) const SEED_LIMIT: usize = 8;
+/// Roots one spelled name may claim, and all names together: a name defined in
+/// many files must not take every slot before a located chunk gets one.
+const EXACT_PER_NAME: usize = 2;
+const EXACT_TOTAL: usize = SEED_LIMIT / 2;
 /// Symbols one chunk may seed when no single symbol contains it.
 const OVERLAP_CAP: usize = 3;
 const ROUTING_LOG: &str = "routing.jsonl";
 const ROUTING_LOG_MAX_BYTES: u64 = 1 << 20;
+/// Characters of the query the routing log keeps: the prompt hook passes the
+/// user's whole prompt as the query, and the log is for routing, not a record
+/// of what was asked.
+const ROUTING_LOG_QUERY_CHARS: usize = 200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Route {
@@ -241,8 +249,10 @@ pub(crate) fn seeds(
                 b.id.as_str(),
             ))
         });
-        for node in exact {
-            push(node, &mut out);
+        for node in exact.into_iter().take(EXACT_PER_NAME) {
+            if out.len() < EXACT_TOTAL {
+                push(node, &mut out);
+            }
         }
     }
     let mut by_file: HashMap<&str, Vec<Node>> = HashMap::new();
@@ -276,7 +286,8 @@ pub(crate) fn line_span(text: &str, start: usize, end: usize) -> String {
 }
 
 /// Append one routing record to `<index dir>/routing.jsonl`, never sent
-/// anywhere. The file rotates to `routing.jsonl.1` past 1 MiB. Failures are
+/// anywhere. The query is cut to [`ROUTING_LOG_QUERY_CHARS`] characters, so a
+/// record stays small. The file rotates to `routing.jsonl.1` past 1 MiB. Failures are
 /// ignored: the log must never fail a query.
 pub(crate) fn log_route(index_dir: &Path, query: &str, classified: &Classified, seeds: usize) {
     let path = index_dir.join(ROUTING_LOG);
@@ -292,7 +303,7 @@ pub(crate) fn log_route(index_dir: &Path, query: &str, classified: &Classified, 
         "tokens": classified.tokens,
         "nameRatio": classified.name_ratio,
         "seeds": seeds,
-        "query": query,
+        "query": query.chars().take(ROUTING_LOG_QUERY_CHARS).collect::<String>(),
     });
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
@@ -537,9 +548,54 @@ mod tests {
     }
 
     #[test]
+    fn a_name_defined_everywhere_leaves_room_for_the_located_chunks() {
+        let mut db = db("crowd");
+        // `shared` is defined in 10 files; `evictCache` is the only chunk hit.
+        for i in 0..10 {
+            let path = format!("a{i}.rs");
+            db.store.upsert_file(&record(&path, "h")).unwrap();
+            db.store
+                .upsert_nodes(&[node("shared", &path, 1, 3, NodeKind::Function)])
+                .unwrap();
+        }
+        add_file(&mut db, "z.rs", "h", "evictCache", "evict");
+        let encode = |_: &str| vec![0.0; semgraph_embed::DIM];
+        let got = seeds(
+            &db.store,
+            &db.path,
+            "evict shared_x",
+            &["shared".to_string()],
+            &encode,
+            &|_, _, _| None,
+        );
+        let names: Vec<_> = got.iter().map(|s| s.node.name.as_str()).collect();
+        assert_eq!(
+            names.iter().filter(|n| **n == "shared").count(),
+            EXACT_PER_NAME
+        );
+        assert!(names.contains(&"evictCache"), "{names:?}");
+    }
+
+    #[test]
     fn no_chunks_means_no_seeds() {
         let db = db("empty");
         assert!(seed_names(&db, "evict").is_empty());
+    }
+
+    #[test]
+    fn the_routing_log_keeps_only_the_start_of_a_long_query() {
+        let dir = std::env::temp_dir().join(format!("semgraph-routing-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let query = "é".repeat(5_000);
+        log_route(&dir, &query, &classify_with(&query, &[]), 0);
+        let line = std::fs::read_to_string(dir.join(ROUTING_LOG)).unwrap();
+        let record: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(
+            record["query"].as_str().unwrap().chars().count(),
+            ROUTING_LOG_QUERY_CHARS
+        );
+        assert!(line.len() < 1_000, "{} bytes", line.len());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
