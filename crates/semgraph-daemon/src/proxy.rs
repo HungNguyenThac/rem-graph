@@ -233,8 +233,18 @@ pub fn run_proxy<R: BufRead, W: Write + Send + 'static>(
 
     // host -> daemon pump (this thread): answer initialize/tools-list locally,
     // forward the rest. Runs to completion on host_in EOF.
-    let up_result =
-        pump_host_to_daemon(host_in, send, &host_out, &shutdown, &suppressed_id, &ledger);
+    // The daemon reads its own environment, so this caller's switch rides on
+    // each tool call.
+    let semantic_off = std::env::var_os("SEMGRAPH_SEMANTIC").is_some_and(|v| v == "0");
+    let up_result = pump_host_to_daemon(
+        host_in,
+        send,
+        &host_out,
+        &shutdown,
+        &suppressed_id,
+        &ledger,
+        semantic_off,
+    );
 
     // Host side is done, but the daemon may still owe replies to requests we
     // forwarded. Wait for the LEDGER to settle — every owed reply written, or the
@@ -421,6 +431,7 @@ fn pump_host_to_daemon<R, S, W>(
     shutdown: &Arc<AtomicBool>,
     suppressed_id: &Arc<Mutex<Option<Value>>>,
     ledger: &Arc<ReplyLedger>,
+    semantic_off: bool,
 ) -> Result<()>
 where
     R: BufRead,
@@ -512,7 +523,13 @@ where
                 if let Some(id) = id {
                     ledger.record(id);
                 }
-                forward_to_daemon(&mut daemon_send, &line)?;
+                match parsed {
+                    Some(mut request) if semantic_off && method == Some("tools/call") => {
+                        semgraph_mcp::mark_semantic_off(&mut request);
+                        forward_to_daemon(&mut daemon_send, &request.to_string())?;
+                    }
+                    _ => forward_to_daemon(&mut daemon_send, &line)?,
+                }
             }
         }
     }
@@ -892,6 +909,38 @@ mod tests {
         assert_eq!(String::from_utf8(daemon).unwrap(), "frame\n");
     }
 
+    /// A caller with the switch off marks its tool calls, keeping any `_meta`
+    /// it already sent; other requests pass through byte for byte.
+    #[test]
+    fn pump_host_to_daemon_marks_tool_calls_when_the_switch_is_off() {
+        let call = json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+            "params": {"name": "semgraph_explore", "_meta": {"progressToken": 7}}});
+        let ping = json!({"jsonrpc": "2.0", "id": 4, "method": "ping"});
+        let input = format!("{call}\n{ping}\n");
+        let run = |off: bool| {
+            let mut sink = Vec::<u8>::new();
+            pump_host_to_daemon(
+                std::io::Cursor::new(input.clone().into_bytes()),
+                &mut sink,
+                &Arc::new(Mutex::new(Vec::<u8>::new())),
+                &Arc::new(AtomicBool::new(false)),
+                &Arc::new(Mutex::new(None)),
+                &Arc::new(ReplyLedger::default()),
+                off,
+            )
+            .unwrap();
+            String::from_utf8(sink).unwrap()
+        };
+        assert_eq!(run(false), input, "switch on: forwarded verbatim");
+        let sent: Vec<Value> = run(true)
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(sent[0]["params"]["_meta"]["semgraph/semanticOff"], true);
+        assert_eq!(sent[0]["params"]["_meta"]["progressToken"], 7);
+        assert_eq!(sent[1], ping, "only tools/call is marked");
+    }
+
     #[test]
     fn pump_host_to_daemon_answers_initialize_and_tools_list_locally() {
         let host_in = std::io::Cursor::new(
@@ -915,6 +964,7 @@ mod tests {
             &shutdown,
             &suppressed,
             &ledger,
+            false,
         )
         .expect("pump runs to host_in EOF");
 
@@ -968,6 +1018,7 @@ mod tests {
             &Arc::new(AtomicBool::new(false)),
             &Arc::new(Mutex::new(None)),
             &ledger,
+            false,
         )
         .expect("pump runs to host_in EOF");
         let lines = |bytes: Vec<u8>| -> Vec<Value> {
@@ -1108,6 +1159,7 @@ mod tests {
             &shutdown,
             &suppressed,
             &ledger,
+            false,
         )
         .expect("pump exits promptly on a pre-set shutdown");
         assert!(

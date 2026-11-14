@@ -488,6 +488,27 @@ pub fn request_declares_protocol_version(request: &Value) -> bool {
         .is_some_and(|meta| meta.protocol_version().is_some())
 }
 
+/// `_meta` key a proxy sets on a `tools/call` when its own environment has
+/// `SEMGRAPH_SEMANTIC=0`. A shared daemon reads its own environment, not the
+/// caller's, so the switch travels with the request.
+pub const SEMANTIC_OFF_META: &str = "semgraph/semanticOff";
+
+/// Mark a JSON-RPC `tools/call` as coming from a caller that turned semantic
+/// search off. Other requests, and a `_meta` that is not an object, are left
+/// untouched.
+pub fn mark_semantic_off(request: &mut Value) {
+    if request.get("method").and_then(Value::as_str) != Some("tools/call") {
+        return;
+    }
+    let Some(params) = request.get_mut("params").and_then(Value::as_object_mut) else {
+        return;
+    };
+    let meta = params.entry("_meta").or_insert_with(|| json!({}));
+    if let Some(meta) = meta.as_object_mut() {
+        meta.insert(SEMANTIC_OFF_META.into(), json!(true));
+    }
+}
+
 impl ServerHandler for SemgraphHandler {
     fn get_info(&self) -> ServerConfig {
         // capabilities = exactly {"tools":{}} (enable_tools, NO list_changed);
@@ -557,9 +578,11 @@ impl ServerHandler for SemgraphHandler {
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let tool_name = request.name.to_string();
+        // rmcp moves a request's `_meta` onto the context.
+        let semantic_off = context.meta.get(SEMANTIC_OFF_META) == Some(&json!(true));
 
         // Unknown tool → JSON-RPC -32602 (keep our own lookup so rmcp's built-in
         // -32601 method-not-found never fires); `__panic__` is test-only-known.
@@ -635,8 +658,9 @@ impl ServerHandler for SemgraphHandler {
         // on its own. `tool_timeout() == None` (env `0`) opts out entirely.
         let outcome_tool = tool_name.clone();
         let explicit_project = raw_project.is_some();
-        let semantic_root =
-            self.default_project_snapshot().as_deref() == Some(project_path.as_path());
+        let semantic_root = self.default_project_snapshot().as_deref()
+            == Some(project_path.as_path())
+            && !semantic_off;
         let project_services = self.project_services.clone();
         let join_future = tokio::task::spawn_blocking(move || {
             // Default-project reads keep the established startup lifecycle. An
