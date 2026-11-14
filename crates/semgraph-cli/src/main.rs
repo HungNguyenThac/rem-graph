@@ -1209,6 +1209,15 @@ fn is_agent_message_wrapper(prompt: &str) -> bool {
         && rest[open_end + 1..].ends_with("</agent-message>")
 }
 
+/// What the prompt hook adds when a code question meets a project with no
+/// index.
+fn prompt_hook_init_hint(project: &Path) -> String {
+    format!(
+        "<semgraph_context note=\"Semgraph has no index for this project, so no structural context was added.\">\nIf structural answers (callers, call paths, blast radius) would help, suggest that the user run `semgraph init {}` to index this project once. Do not run it without their consent.\n</semgraph_context>",
+        project.display()
+    )
+}
+
 /// `semgraph prompt-hook` — the Claude `UserPromptSubmit` hook entry point,
 /// now a confidence-tiered gate (upstream #1126 + #1136, telemetry EXCLUDED):
 ///
@@ -1223,15 +1232,6 @@ fn is_agent_message_wrapper(prompt: &str) -> bool {
 /// the raw stdin as the literal query. Project resolution: payload `.cwd` →
 /// `--path` → cwd. Honors the `SEMGRAPH_NO_PROMPT_HOOK`/`SEMGRAPH_PROMPT_HOOK`
 /// kill-switch. Degradable by contract: every failure path exits 0 silently.
-/// What the prompt hook adds when a code question meets a project with no
-/// index.
-fn prompt_hook_init_hint(project: &Path) -> String {
-    format!(
-        "<semgraph_context note=\"Semgraph has no index for this project, so no structural context was added.\">\nIf structural answers (callers, call paths, blast radius) would help, suggest that the user run `semgraph init {}` to index this project once. Do not run it without their consent.\n</semgraph_context>",
-        project.display()
-    )
-}
-
 fn cmd_prompt_hook(path: Option<PathBuf>, query: Option<String>) -> Result<()> {
     if matches!(std::env::var("SEMGRAPH_NO_PROMPT_HOOK"), Ok(v) if v == "1")
         || matches!(std::env::var("SEMGRAPH_PROMPT_HOOK"), Ok(v) if v == "0")
@@ -1313,7 +1313,7 @@ fn cmd_prompt_hook(path: Option<PathBuf>, query: Option<String>) -> Result<()> {
 
     if keyworded || token_verified {
         let args = json!({ "query": query });
-        let result = call_via_daemon(&project, "semgraph_explore", &args)
+        let result = call_via_daemon(&project, "semgraph_explore", &args, DAEMON_HOOK_TIMEOUT)
             .unwrap_or_else(|| engine.execute("semgraph_explore", &args));
         if result.is_error == Some(true) {
             return Ok(());
@@ -5018,16 +5018,19 @@ fn cmd_explore(
     if let Some(max_files) = max_files {
         args["maxFiles"] = json!(max_files);
     }
-    let result = match call_via_daemon(&project, "semgraph_explore", &args) {
+    let result = match call_via_daemon(&project, "semgraph_explore", &args, DAEMON_TOOL_TIMEOUT) {
         Some(result) => result,
         None => semgraph_mcp::SemgraphEngine::open(&project)?.execute("semgraph_explore", &args),
     };
     print_engine_result("explore", &query, &result, json_output, false)
 }
 
-/// How long a short-lived caller waits for the daemon's answer before
-/// answering in-process instead.
+/// How long `explore` waits for the daemon's answer before answering
+/// in-process instead.
 const DAEMON_TOOL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+/// The same wait for the prompt hook, which runs before every prompt and must
+/// stay cheap: a daemon slower than this is skipped, not waited for.
+const DAEMON_HOOK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
 
 /// Run `tool` on the project's shared daemon, which keeps the semantic model
 /// and chunk index loaded across calls, so a short-lived caller does not load
@@ -5041,6 +5044,7 @@ fn call_via_daemon(
     project: &Path,
     tool: &str,
     args: &serde_json::Value,
+    timeout: std::time::Duration,
 ) -> Option<semgraph_mcp::protocol::ToolResult> {
     if daemon_opt_out()
         || semgraph_watch::chunks::semantic_model_dir().is_err()
@@ -5053,7 +5057,7 @@ fn call_via_daemon(
         return None;
     }
     let socket = semgraph_daemon::recorded_socket_path(project).ok()?;
-    let reply = semgraph_daemon::call_tool(&socket, tool, args.clone(), DAEMON_TOOL_TIMEOUT)
+    let reply = semgraph_daemon::call_tool(&socket, tool, args.clone(), timeout)
         .map_err(|error| tracing::debug!(%error, "daemon tool call failed; answering in-process"))
         .ok()?;
     let text = reply["content"]

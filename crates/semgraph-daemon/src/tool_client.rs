@@ -51,11 +51,15 @@ pub fn call_tool(
     (&stream).write_all(out.as_bytes())?;
     #[cfg(unix)]
     stream.set_recv_timeout(Some(timeout))?;
-    #[cfg(not(unix))]
-    let _ = timeout;
     let mut reader = BufReader::new(&stream);
     let mut line = String::new();
+    // The receive timeout bounds each read; the deadline bounds the whole call
+    // when the daemon keeps sending frames that are not the answer.
+    let deadline = std::time::Instant::now() + timeout;
     loop {
+        if std::time::Instant::now() >= deadline {
+            bail!("daemon did not answer within {timeout:?}");
+        }
         line.clear();
         if reader.read_line(&mut line)? == 0 {
             bail!("daemon closed the session before answering");

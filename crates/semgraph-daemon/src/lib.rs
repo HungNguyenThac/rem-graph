@@ -852,7 +852,11 @@ fn start_project_watcher(
     // An explicit `--no-watch` (or `SEMGRAPH_NO_WATCH`) still wins over config.
     watch_options.no_watch = watch_options.no_watch || !options.watch;
     watch_options = watch_options.with_cancellation(lease_loops.clone());
+    let warm_root = project_root.to_path_buf();
     watch_options.on_sync_complete = Some(Arc::new(move |outcome: semgraph_watch::SyncOutcome| {
+        // The sync and its chunk pass are committed: reload the chunk index
+        // now, off the query path, so the next question does not pay for it.
+        warm_semantic_after_sync(&warm_root);
         let n = counter.fetch_add(1, Ordering::SeqCst) + 1;
         // Report the watcher event batch even when startup catch-up won the
         // writer lease and already indexed it. `changed_paths` deliberately
@@ -933,6 +937,31 @@ fn spawn_catch_up(
         warm_semantic(&root);
     });
     done
+}
+
+/// Reload the chunk index in the background after a watcher sync. Syncs that
+/// land while a reload runs are merged into one more reload afterwards; a
+/// query that arrives first reloads for itself, so this only moves the cost.
+fn warm_semantic_after_sync(project_root: &Path) {
+    static RUNNING: AtomicBool = AtomicBool::new(false);
+    static PENDING: AtomicBool = AtomicBool::new(false);
+    PENDING.store(true, Ordering::SeqCst);
+    if RUNNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let root = project_root.to_path_buf();
+    thread::spawn(move || {
+        loop {
+            while PENDING.swap(false, Ordering::SeqCst) {
+                warm_semantic(&root);
+            }
+            RUNNING.store(false, Ordering::SeqCst);
+            // A sync that set PENDING after the last check must not be lost.
+            if !PENDING.load(Ordering::SeqCst) || RUNNING.swap(true, Ordering::SeqCst) {
+                break;
+            }
+        }
+    });
 }
 
 /// Load the semantic model and the project's chunk index into this daemon's
