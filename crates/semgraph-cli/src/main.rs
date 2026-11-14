@@ -514,6 +514,15 @@ enum Command {
         #[arg(long = "no-centrality")]
         no_centrality: bool,
     },
+    /// Benchmark probe (T6): reads one query per stdin line and prints one
+    /// JSON line each with the route, `explore`'s roots and the top chunks.
+    #[command(hide = true)]
+    Probe {
+        #[arg(short, long)]
+        path: Option<PathBuf>,
+        #[arg(long = "top-k", default_value_t = 10)]
+        top_k: usize,
+    },
     /// Explore an area of the codebase (the shell equivalent of the MCP
     /// `semgraph_explore` tool). Runs the SAME deterministic engine and prints
     /// the same output — relevant symbols' verbatim source grouped by file plus
@@ -841,6 +850,7 @@ fn run(cli: Cli) -> Result<()> {
             out,
             no_centrality,
         } => cmd_export(path, out, no_centrality),
+        Command::Probe { path, top_k } => cmd_probe(path, top_k),
         Command::Explore {
             query,
             path,
@@ -5003,6 +5013,15 @@ fn cmd_impact(
             print_by_file(&definition.affected);
         }
         godot.print_cli(affected.is_empty());
+    }
+    Ok(())
+}
+
+fn cmd_probe(path: Option<PathBuf>, top_k: usize) -> Result<()> {
+    let engine = semgraph_mcp::SemgraphEngine::open(&resolve_required_project(path)?)?;
+    let mut out = io::stdout().lock();
+    for line in io::stdin().lock().lines() {
+        writeln!(out, "{}", engine.probe(&line?, top_k)?)?;
     }
     Ok(())
 }

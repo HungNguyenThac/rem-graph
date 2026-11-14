@@ -212,11 +212,7 @@ impl SemgraphEngine {
         if !self.semantic_root || semgraph_watch::chunks::semantic_model_dir().is_err() {
             return None;
         }
-        let classified = crate::semantic::classify(query, &|name| {
-            self.store
-                .nodes_by_name(name)
-                .is_ok_and(|nodes| !nodes.is_empty())
-        });
+        let classified = self.classify(query);
         // The model loads on the first nl query, not before; a broken model
         // leaves the query on the graph path.
         let model = (classified.route == crate::semantic::Route::Nl)
@@ -244,6 +240,97 @@ impl SemgraphEngine {
         };
         crate::semantic::log_route(&self.index_dir, query, &classified, seeds.len());
         (!seeds.is_empty()).then_some(seeds)
+    }
+
+    fn classify(&self, query: &str) -> crate::semantic::Classified {
+        crate::semantic::classify(query, &|name| {
+            self.store
+                .nodes_by_name(name)
+                .is_ok_and(|nodes| !nodes.is_empty())
+        })
+    }
+
+    /// Benchmark probe (T6, G0), not a tool: the classifier's route, the roots
+    /// `explore` would start from, and the hybrid search's own top `top_k`
+    /// chunks (empty when semantic search is off). Each location is
+    /// `{path, start, end}` with 1-based lines.
+    pub fn probe(&self, query: &str, top_k: usize) -> anyhow::Result<Value> {
+        // ponytail: skips explore's path/line-anchor extraction; benchmark
+        // queries carry no paths. Route through it if probe queries ever do.
+        let query = query.trim();
+        let route = match self.classify(query).route {
+            crate::semantic::Route::Symbol => "symbol",
+            crate::semantic::Route::Nl => "nl",
+        };
+        let roots = match self.semantic_seeds(query) {
+            Some(seeds) => seeds.into_iter().map(|seed| seed.node).collect(),
+            None => self.name_search_roots(query)?,
+        };
+        let loc = |path: &str, start: i64, end: i64| serde_json::json!({ "path": path, "start": start, "end": end });
+        let roots: Vec<Value> = roots
+            .iter()
+            .map(|n| loc(&n.file_path, n.start_line, n.end_line))
+            .collect();
+        let chunks: Vec<Value> = self
+            .top_chunks(query, top_k)
+            .iter()
+            .map(|c| loc(&c.file_path, c.start_line as i64, c.end_line as i64))
+            .collect();
+        Ok(serde_json::json!({ "route": route, "roots": roots, "chunks": chunks }))
+    }
+
+    /// The hybrid search's best chunks for `query`, as `explore` ranks them
+    /// before mapping chunks to symbols.
+    fn top_chunks(&self, query: &str, top_k: usize) -> Vec<semgraph_embed::search::ChunkMeta> {
+        if semgraph_watch::chunks::semantic_model_dir().is_err() {
+            return Vec::new();
+        }
+        let Some(model) = semgraph_watch::chunks::semantic_model() else {
+            return Vec::new();
+        };
+        let Some(loaded) = crate::semantic::chunk_index(&self.db_path, &self.store) else {
+            return Vec::new();
+        };
+        let index = &loaded.index;
+        let query_vec = model
+            .encode(query, Some(semgraph_embed::QUERY_MAX_TOKENS))
+            .to_vec();
+        index
+            .search(query, &query_vec, top_k, &|i| {
+                let c = &index.chunks[i];
+                self.project_source(&c.file_path)
+                    .content
+                    .map(|text| crate::semantic::line_span(&text, c.start_line, c.end_line))
+            })
+            .into_iter()
+            .map(|(i, _)| index.chunks[i].clone())
+            .collect()
+    }
+
+    /// Roots from the name search: `explore`'s path when there are no
+    /// semantic seeds.
+    fn name_search_roots(&self, query: &str) -> anyhow::Result<Vec<Node>> {
+        if query.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        let seed_names = get_segment_matches(&self.store, &extract_segment_search_words(query), 8)
+            .into_iter()
+            .map(|matched| matched.name)
+            .collect();
+        Ok(search_nodes(
+            &self.store,
+            query,
+            &SearchOptions {
+                limit: Some(8),
+                seed_names,
+                deprioritize: Some(Arc::clone(&self.deprioritize)),
+                ..Default::default()
+            },
+            &self.project_name_tokens(),
+        )?
+        .into_iter()
+        .map(|r| r.node)
+        .collect())
     }
 
     /// This project's own immutable configuration for the current request.
@@ -3231,28 +3318,8 @@ impl SemgraphEngine {
                     .or_insert(seed.rank);
             }
             seeds.iter().map(|seed| seed.node.clone()).collect()
-        } else if query.trim().is_empty() {
-            Vec::new()
         } else {
-            let seed_names =
-                get_segment_matches(&self.store, &extract_segment_search_words(query), 8)
-                    .into_iter()
-                    .map(|matched| matched.name)
-                    .collect();
-            search_nodes(
-                &self.store,
-                query,
-                &SearchOptions {
-                    limit: Some(8),
-                    seed_names,
-                    deprioritize: Some(Arc::clone(&self.deprioritize)),
-                    ..Default::default()
-                },
-                &self.project_name_tokens(),
-            )?
-            .into_iter()
-            .map(|r| r.node)
-            .collect()
+            self.name_search_roots(query)?
         };
         for node in results {
             let id = node.id.clone();

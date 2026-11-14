@@ -102,6 +102,53 @@ fn one_explore_call_locates_a_question_and_traces_its_callers() {
     assert!(log[0]["seeds"].as_u64().unwrap() >= 1);
 }
 
+fn probe(dir: &TestDir, root: &str, query: &str, semantic: bool) -> Value {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_semgraph"));
+    cmd.args(["probe", "-p", root])
+        .env("SEMGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_WATCH", "1")
+        .env("SEMGRAPH_MODEL_PATH", dir.0.join("model"))
+        .env_remove("SEMGRAPH_SEMANTIC")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped());
+    if !semantic {
+        cmd.env("SEMGRAPH_SEMANTIC", "0");
+    }
+    let mut child = cmd.spawn().expect("run semgraph probe");
+    writeln!(child.stdin.take().unwrap(), "{query}").unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    serde_json::from_slice(&output.stdout).expect("one JSON line")
+}
+
+/// The G0 benchmark (T6) scores the probe's roots as `explore`'s roots, so
+/// they must be the ones `explore` renders.
+#[test]
+fn the_probe_reports_the_roots_explore_starts_from() {
+    let dir = test_dir();
+    let root = dir.0.join("p");
+    write_project(&root);
+    let root_str = root.to_str().unwrap();
+    cli(&dir, &["init", root_str], true);
+
+    let on = probe(&dir, root_str, QUESTION, true);
+    assert_eq!(on["route"], "nl");
+    assert_eq!(on["roots"][0]["path"], "src/cache.ts", "{on}");
+    assert!(on["roots"][0]["start"].as_i64().unwrap() >= 1, "{on}");
+    assert!(!on["chunks"].as_array().unwrap().is_empty(), "{on}");
+
+    let off = probe(&dir, root_str, QUESTION, false);
+    assert_eq!(off["chunks"], json!([]), "{off}");
+    assert!(
+        off["roots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["path"] != "src/cache.ts"),
+        "semantic off roots on the name search, as explore does:\n{off}"
+    );
+}
+
 #[test]
 fn a_name_bag_keeps_the_graph_path_and_is_logged_as_such() {
     let dir = test_dir();
