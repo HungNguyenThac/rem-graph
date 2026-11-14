@@ -115,6 +115,18 @@ pub struct ChunkMeta {
     pub end_line: usize,
 }
 
+/// One chunk of an index [`SearchIndex::rebuilt`] makes.
+pub enum Slot<'a> {
+    /// The chunk at this index of the index being rebuilt.
+    Old(usize),
+    New {
+        meta: ChunkMeta,
+        vec: &'a [f32],
+        doc_len: u32,
+        terms: &'a [(String, u32)],
+    },
+}
+
 /// Every chunk of an index with its embedding and BM25 postings, in one order.
 #[derive(Default)]
 pub struct SearchIndex {
@@ -133,6 +145,36 @@ impl SearchIndex {
         self.chunks.push(meta);
         self.vecs.extend_from_slice(vec);
         self.bm25.push(doc_len, terms);
+    }
+
+    /// A new index whose chunks are `slots` in order: a chunk of this index
+    /// (its vector and postings copied, nothing re-read) or a new one. Built
+    /// in the same order a full build would use, it searches identically.
+    pub fn rebuilt<'a>(&self, slots: impl IntoIterator<Item = Slot<'a>>) -> SearchIndex {
+        let mut out = SearchIndex::default();
+        let mut kept = Vec::new();
+        for slot in slots {
+            match slot {
+                Slot::Old(i) => {
+                    if out.chunks.is_empty() {
+                        out.dim = self.dim;
+                    }
+                    kept.push((i, out.chunks.len()));
+                    out.chunks.push(self.chunks[i].clone());
+                    out.vecs
+                        .extend_from_slice(&self.vecs[i * self.dim..(i + 1) * self.dim]);
+                    out.bm25.push_len(self.bm25.doc_len(i));
+                }
+                Slot::New {
+                    meta,
+                    vec,
+                    doc_len,
+                    terms,
+                } => out.push(meta, vec, doc_len, terms),
+            }
+        }
+        out.bm25.copy_postings(&self.bm25, &kept);
+        out
     }
 
     pub fn len(&self) -> usize {
@@ -662,5 +704,77 @@ mod tests {
         assert!(!g.is_match("class RouterX:"));
         assert!(!g.is_match("Class Router"));
         assert!(s.is_match("create table Router ("));
+    }
+
+    /// `(path, vector, terms)` per chunk; the doc length is the term total.
+    type Doc = (&'static str, [f32; 2], Vec<(String, u32)>);
+
+    fn doc(path: &'static str, v: [f32; 2], words: &[&str]) -> Doc {
+        (
+            path,
+            v,
+            words.iter().map(|w| ((*w).to_string(), 1)).collect(),
+        )
+    }
+
+    fn build(docs: &[Doc]) -> SearchIndex {
+        let mut index = SearchIndex::default();
+        for (i, (path, v, terms)) in docs.iter().enumerate() {
+            index.push(meta(path, i), v, terms.len() as u32, terms);
+        }
+        index
+    }
+
+    fn meta(path: &str, line: usize) -> ChunkMeta {
+        ChunkMeta {
+            file_path: path.to_string(),
+            start_line: line + 1,
+            end_line: line + 1,
+        }
+    }
+
+    fn new_slot((path, v, terms): &Doc, line: usize) -> Slot<'_> {
+        Slot::New {
+            meta: meta(path, line),
+            vec: v,
+            doc_len: terms.len() as u32,
+            terms,
+        }
+    }
+
+    #[test]
+    fn a_rebuilt_index_searches_exactly_as_a_full_build() {
+        let a = doc("a.rs", [1.0, 0.0], &["evict", "cache"]);
+        let b_old = doc("b.rs", [0.0, 1.0], &["prune", "cache"]);
+        let b_new = doc("b.rs", [0.5, 0.5], &["prune", "entries", "entries"]);
+        let c = doc("c.rs", [0.2, 0.9], &["cache", "entries"]);
+        let d = doc("d.rs", [0.9, 0.1], &["evict"]);
+        // Held: a, b (old content), c. Fresh now: a, b (new content), d.
+        let old = build(&[a.clone(), b_old, c]);
+        let full = build(&[a, b_new.clone(), d.clone()]);
+        let rebuilt = old.rebuilt([Slot::Old(0), new_slot(&b_new, 1), new_slot(&d, 2)]);
+        assert_eq!(rebuilt.chunks, full.chunks);
+        assert_eq!(rebuilt.vecs, full.vecs);
+        for q in [
+            "cache",
+            "evict entries",
+            "prune",
+            "entries cache evict",
+            "nothing",
+        ] {
+            let tokens = tokenize(q);
+            assert_eq!(
+                rebuilt.bm25.scores(&tokens),
+                full.bm25.scores(&tokens),
+                "{q}"
+            );
+            for v in [[1.0, 0.0], [0.3, 0.7]] {
+                assert_eq!(
+                    rebuilt.search(q, &v, 3, &|_| None),
+                    full.search(q, &v, 3, &|_| None),
+                    "{q} {v:?}"
+                );
+            }
+        }
     }
 }

@@ -409,7 +409,9 @@ Otherwise (natural language, or names mixed with prose) explore locates the
 question with Semble's hybrid search over the chunks: BM25 and cosine
 candidates mixed by reciprocal rank with Semble's weights, boosts and path
 penalties. The best eight chunks are mapped to the smallest symbol containing
-each (or the first symbols starting inside it), and those symbols replace the
+each (or the first symbols starting inside it); when they name fewer than eight
+symbols (chunks of docs or config files name none), the search goes four times
+deeper and the next chunks fill the remaining slots. Those symbols replace the
 name search as the roots the graph path traces from, after any name the query
 spells exactly (at most two roots per name and four in all, so a name defined
 in many files cannot crowd out the located chunks). A file's best seed rank orders it among the other root files.
@@ -417,10 +419,11 @@ If nothing is found, the query keeps the graph path.
 
 Seeding applies only to the project the server was started for (or the CLI's
 project); a call with another `projectPath` answers from the graph path. The
-chunk index is loaded once per process and reloaded when a sync or chunk pass
-changes it (a daemon reloads right after each watcher sync, so a query does not
-wait for it); chunks of a file whose content changed since they were cut are
-ignored until the next pass. `SEMGRAPH_SEMANTIC=0`, a missing or broken model,
+chunk index is loaded once per process and brought up to date when a sync or
+chunk pass changes it: only files whose chunks changed are read again, the rest
+are kept, and the result is the same as a full load (a daemon updates right
+after each watcher sync, so a query does not wait for it). Chunks of a file
+whose content changed since they were cut are ignored until the next pass. `SEMGRAPH_SEMANTIC=0`, a missing or broken model,
 or an index without chunks gives exactly the graph-only output. A session
 served by a shared daemon sends the switch with each tool call (`_meta` key
 `semgraph/semanticOff`), so the session's own environment decides, not the
