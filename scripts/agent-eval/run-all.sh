@@ -63,22 +63,25 @@ has() { case " $ARMLIST " in *" $1 "*) return 0;; esac; return 1; }
 case "$MODE" in headless|tmux|all) ;; *) die "mode must be headless|tmux|all (got '$MODE')";; esac
 [ -d "$REPO/${SEMGRAPH_DIR:-.semgraph}" ] || die "no ${SEMGRAPH_DIR:-.semgraph} index at $REPO — index it first"
 
-# Model: only the sem-graph arm ('with') runs semantic, so only it needs one. Same lookup
-# order as design doc item 3 — SEMGRAPH_MODEL_PATH, else the HF cache — except that a set
-# SEMGRAPH_MODEL_PATH is authoritative: pointing it at nothing must fail, not quietly
-# measure a different model.
-# ponytail: presence of model.safetensors + tokenizer.json only. Integrity (header, dtype,
-# shape) is the encoder's validator (T3, D7); `semgraph status` doesn't report semantic yet,
-# so the doc's "status says model present, coverage 100%" gate lands with T4 and replaces this.
+# Model + chunks: only the sem-graph arm ('with') runs semantic, so only it needs them. Ask the
+# binary under test, under the env its arm server gets (SEMGRAPH_SEMANTIC=1), instead of guessing
+# its lookup here: `status --json` reports whether it finds a model (SEMGRAPH_MODEL_PATH, the
+# install dir, the PINNED HF snapshot) and how many files have chunks cut from their current
+# content. Short of every file, part of the repo answers graph-only in the 'with' arm.
+# ponytail: status checks that a model is found, not that it loads; a corrupt model shows up as
+# chunkedFiles < files after the sync that tried it, which this also refuses.
 if has with; then
-  m="${SEMGRAPH_MODEL_PATH:-}"
-  if [ -z "$m" ]; then
-    hub="${HF_HUB_CACHE:-${HF_HOME:-$HOME/.cache/huggingface}/hub}/models--minishlab--potion-code-16M-v2/snapshots"
-    for m in "$hub"/*; do [ -f "$m/model.safetensors" ] && break; done   # first snapshot that has the model
-    why="no SEMGRAPH_MODEL_PATH and no snapshot with model.safetensors under $hub"
-  else why="SEMGRAPH_MODEL_PATH=$m"; fi
-  [ -f "$m/model.safetensors" ] && [ -f "$m/tokenizer.json" ] \
-    || die "semantic model missing — the sem-graph arm would silently run as plain CodeGraph ($why: need model.safetensors + tokenizer.json)"
+  st="$(SEMGRAPH_SEMANTIC=1 "$CG_BIN" status "$REPO" --json 2>/dev/null)" \
+    || die "'$CG_BIN status $REPO --json' failed — cannot tell whether the sem-graph arm has semantic search"
+  sem="$(printf '%s' "$st" | jq -c '.index.semantic // empty' 2>/dev/null)"
+  [ -n "$sem" ] || die "$CG_BIN status reports no index.semantic (a build before the chunk store?) — the sem-graph arm would silently run as plain CodeGraph"
+  [ "$(printf '%s' "$sem" | jq -r '.enabled')" = true ] \
+    || die "semantic search off for the sem-graph arm ($(printf '%s' "$sem" | jq -r '.reason // "no reason given"')) — it would silently run as plain CodeGraph"
+  cov="$(printf '%s' "$sem" | jq -r '"\(.chunkedFiles) \(.files)"')"
+  case "$cov" in
+    "0 0") die "semantic chunks: the index at $REPO has no files" ;;
+    *) [ "${cov% *}" = "${cov#* }" ] || die "semantic chunks cover ${cov% *} of ${cov#* } files at $REPO — run '$CG_BIN sync $REPO' with the model installed, then retry" ;;
+  esac
 fi
 
 if has 2mcp; then

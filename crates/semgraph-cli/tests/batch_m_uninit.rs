@@ -6,6 +6,9 @@
 //! another `uninit --force` continuation authorized. The store-owned fault
 //! matrix for every private mutation boundary lives in `semgraph-store`.
 
+#[path = "support/temp_root.rs"]
+mod temp_root;
+
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -40,7 +43,7 @@ struct TestDir(PathBuf);
 
 impl TestDir {
     fn new(label: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
+        let path = temp_root::temp_root().join(format!(
             "semgraph-batchm-uninit-{label}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()

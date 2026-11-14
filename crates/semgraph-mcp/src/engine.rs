@@ -1439,7 +1439,7 @@ impl SemgraphEngine {
         // here). Applied at EVERY size tier: the semgraph reference removed the
         // per-tier `excludeLowValueFiles` gate as dead config, because one test file
         // slipping through on a mid/large project dominated the per-file budget
-        // (`tools.ts:5134-5152`). `budget.exclude_low_value_files` is no longer read.
+        // (`tools.ts:5134-5152`); the budget no longer carries a per-tier flag.
         let mut file_order: Vec<&String> = subgraph.file_order.iter().collect();
         if !query_mentions_tests(&match_query) {
             let non_low: Vec<&String> = file_order

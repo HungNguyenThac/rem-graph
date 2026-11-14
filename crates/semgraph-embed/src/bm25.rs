@@ -153,6 +153,36 @@ impl Bm25 {
         }
     }
 
+    /// The documents of `old` listed in `kept` as `(old doc, doc here)`, with
+    /// their postings, merged into this index. Each `doc here` must already
+    /// have its length pushed ([`Self::push_len`]). A term's posting order
+    /// does not matter: each document appears once per term.
+    pub(crate) fn copy_postings(&mut self, old: &Bm25, kept: &[(usize, usize)]) {
+        let mut to_new = vec![usize::MAX; old.doc_lens.len()];
+        for &(from, to) in kept {
+            to_new[from] = to;
+        }
+        for (term, docs) in &old.postings {
+            let moved = docs
+                .iter()
+                .filter(|(doc, _)| to_new[*doc] != usize::MAX)
+                .map(|&(doc, tf)| (to_new[doc], tf));
+            let mut moved = moved.peekable();
+            if moved.peek().is_some() {
+                self.postings.entry(term.clone()).or_default().extend(moved);
+            }
+        }
+    }
+
+    pub(crate) fn doc_len(&self, doc: usize) -> u32 {
+        self.doc_lens[doc]
+    }
+
+    /// A document whose postings [`Self::copy_postings`] brings later.
+    pub(crate) fn push_len(&mut self, doc_len: u32) {
+        self.doc_lens.push(doc_len);
+    }
+
     pub fn scores(&self, query: &[String]) -> Vec<f64> {
         let n = self.doc_lens.len();
         let mut scores = vec![0.0; n];

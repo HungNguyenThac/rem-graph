@@ -967,8 +967,13 @@ fn warm_semantic_after_sync(project_root: &Path) {
 /// Load the semantic model and the project's chunk index into this daemon's
 /// caches before any client asks, so the first natural-language explore is as
 /// fast as the ones after it. A query that arrives meanwhile waits for the
-/// same load instead of starting its own.
+/// same load instead of starting its own. With semantic search off or no
+/// model installed it returns before opening the project, so it never takes
+/// a reader lease (or a connection) a graph-only daemon has no use for.
 fn warm_semantic(project_root: &Path) {
+    if semgraph_watch::chunks::semantic_model_dir().is_err() {
+        return;
+    }
     let started = std::time::Instant::now();
     match semgraph_mcp::SemgraphEngine::open(project_root).map(|engine| engine.warm_semantic()) {
         Ok(Some(chunks)) => info!(

@@ -6,19 +6,22 @@
 //! symbols those chunks cover become the roots the graph path traces from.
 //! The names the query spells exactly stay roots ahead of them.
 //!
-//! The chunk index is held once per process per database and reloaded when the
-//! store's chunk revision moves, so a sync or a chunk pass is seen by the next
-//! query. With `SEMGRAPH_SEMANTIC=0`, without a model, or without chunks, no
+//! The chunk index is held once per process per database and brought up to
+//! date when the store's chunk revision moves, so a sync or a chunk pass is
+//! seen by the next query. Only the files whose chunks changed are read again;
+//! the rest are copied from the index already held, in the order a full load
+//! uses, so the result searches exactly as a full load would. With `SEMGRAPH_SEMANTIC=0`, without a model, or without chunks, no
 //! seed is produced and explore answers exactly as the graph-only build did.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use semgraph_core::types::{Node, NodeKind};
-use semgraph_embed::search::{ChunkMeta, SearchIndex};
-use semgraph_store::Store;
+use semgraph_embed::search::{ChunkMeta, SearchIndex, Slot};
+use semgraph_store::{ChunkRevision, ChunkSnapshot, FreshChunkFile, Store};
 
 /// Stopwords dropped before classification (Semble `boosting.py`).
 const STOPWORDS: [&str; 33] = [
@@ -37,6 +40,9 @@ const EXACT_PER_NAME: usize = 2;
 const EXACT_TOTAL: usize = SEED_LIMIT / 2;
 /// Symbols one chunk may seed when no single symbol contains it.
 const OVERLAP_CAP: usize = 3;
+/// How much deeper the search goes when the best [`SEED_LIMIT`] chunks name
+/// too few symbols (chunks of docs or config files seed nothing).
+const BACKFILL_DEPTH: usize = 4;
 const ROUTING_LOG: &str = "routing.jsonl";
 const ROUTING_LOG_MAX_BYTES: u64 = 1 << 20;
 /// Characters of the query the routing log keeps: the prompt hook passes the
@@ -123,12 +129,14 @@ pub(crate) fn classify(query: &str, defines: &dyn Fn(&str) -> bool) -> Classifie
 
 /// One chunk index, as loaded at one store revision.
 pub(crate) struct Loaded {
-    revision: (i64, i64, i64),
+    revision: ChunkRevision,
     pub(crate) index: SearchIndex,
+    /// The fresh files it holds, by path, each with its chunks in `index`.
+    files: Vec<(FreshChunkFile, Range<usize>)>,
 }
 
-/// The chunk index for `db`, reloaded when the store's chunk revision moved.
-/// `None` when no chunk was ever written.
+/// The chunk index for `db`, brought up to date when the store's chunk
+/// revision moved. `None` when no chunk was ever written.
 pub(crate) fn chunk_index(db: &Path, store: &Store) -> Option<Arc<Loaded>> {
     // ponytail: one index per database for the life of the process; only the
     // server's root project reaches this, so that is one in practice. Evict
@@ -144,37 +152,77 @@ pub(crate) fn chunk_index(db: &Path, store: &Store) -> Option<Arc<Loaded>> {
     };
     let mut cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
     let cache = cache.get_or_insert_with(HashMap::new);
-    if let Some(loaded) = cache.get(db)
+    let held = cache.get(db).cloned();
+    if let Some(loaded) = &held
         && loaded.revision == revision
     {
         return Some(Arc::clone(loaded));
     }
-    let chunks = match store.fresh_chunks() {
-        Ok(chunks) => chunks,
+    let held_files: HashMap<&str, &(FreshChunkFile, Range<usize>)> = held
+        .iter()
+        .flat_map(|loaded| &loaded.files)
+        .map(|entry| (entry.0.path.as_str(), entry))
+        .collect();
+    let is_held = |f: &FreshChunkFile| held_files.get(f.path.as_str()).is_some_and(|(h, _)| h == f);
+    let snapshot = match store.fresh_chunk_update(&is_held) {
+        Ok(Some(snapshot)) => snapshot,
+        Ok(None) => return None,
         Err(error) => {
             tracing::warn!(%error, "semantic search skipped: cannot load chunks");
             return None;
         }
     };
-    let mut index = SearchIndex::default();
-    for c in chunks {
-        if c.vec.len() != semgraph_embed::DIM {
-            continue;
-        }
-        index.push(
-            ChunkMeta {
-                file_path: c.file_path,
-                start_line: c.start_line,
-                end_line: c.end_line,
-            },
-            &c.vec,
-            c.token_count as u32,
-            &c.terms,
-        );
-    }
-    let loaded = Arc::new(Loaded { revision, index });
+    let empty = SearchIndex::default();
+    let base = held.as_ref().map_or(&empty, |loaded| &loaded.index);
+    let loaded = Arc::new(update(base, &held_files, snapshot));
     cache.insert(db.to_path_buf(), Arc::clone(&loaded));
     Some(loaded)
+}
+
+/// The index `snapshot` describes: held files copied from `base`, the others
+/// from the rows the snapshot read, in the snapshot's (path) order.
+fn update(
+    base: &SearchIndex,
+    held: &HashMap<&str, &(FreshChunkFile, Range<usize>)>,
+    snapshot: ChunkSnapshot,
+) -> Loaded {
+    let ChunkSnapshot {
+        revision,
+        files: manifest,
+        chunks,
+    } = snapshot;
+    let mut read: HashMap<&str, Vec<&semgraph_store::StoredChunk>> = HashMap::new();
+    for c in &chunks {
+        if c.vec.len() == semgraph_embed::DIM {
+            read.entry(c.file_path.as_str()).or_default().push(c);
+        }
+    }
+    let mut slots = Vec::new();
+    let mut files = Vec::with_capacity(manifest.len());
+    for file in manifest {
+        let start = slots.len();
+        match held.get(file.path.as_str()) {
+            Some((h, range)) if *h == file => slots.extend(range.clone().map(Slot::Old)),
+            _ => slots.extend(read.get(file.path.as_str()).into_iter().flatten().map(|c| {
+                Slot::New {
+                    meta: ChunkMeta {
+                        file_path: c.file_path.clone(),
+                        start_line: c.start_line,
+                        end_line: c.end_line,
+                    },
+                    vec: &c.vec,
+                    doc_len: c.token_count as u32,
+                    terms: &c.terms,
+                }
+            })),
+        }
+        files.push((file, start..slots.len()));
+    }
+    Loaded {
+        revision,
+        index: base.rebuilt(slots),
+        files,
+    }
 }
 
 /// One seed with where it came from, for the routing log.
@@ -227,10 +275,13 @@ pub(crate) fn seeds(
     }
     let index = &loaded.index;
     let query_vec = encode(query);
-    let ranked = index.search(query, &query_vec, SEED_LIMIT, &|i| {
-        let c = &index.chunks[i];
-        content(&c.file_path, c.start_line, c.end_line)
-    });
+    let search = |top_k| {
+        index.search(query, &query_vec, top_k, &|i| {
+            let c = &index.chunks[i];
+            content(&c.file_path, c.start_line, c.end_line)
+        })
+    };
+    let ranked = search(SEED_LIMIT);
     if ranked.is_empty() {
         return Vec::new();
     }
@@ -256,16 +307,29 @@ pub(crate) fn seeds(
         }
     }
     let mut by_file: HashMap<&str, Vec<Node>> = HashMap::new();
-    for (i, _) in ranked {
-        let chunk = &index.chunks[i];
-        let in_file = by_file.entry(chunk.file_path.as_str()).or_insert_with(|| {
-            store
-                .nodes_by_file_path(&chunk.file_path)
-                .unwrap_or_default()
-        });
-        for node in chunk_nodes(chunk, in_file) {
-            push(node, &mut out);
+    let mut seed_from = |chunks: &[(usize, f64)], out: &mut Vec<Node>| {
+        for &(i, _) in chunks {
+            let chunk = &index.chunks[i];
+            let in_file = by_file.entry(chunk.file_path.as_str()).or_insert_with(|| {
+                store
+                    .nodes_by_file_path(&chunk.file_path)
+                    .unwrap_or_default()
+            });
+            for node in chunk_nodes(chunk, in_file) {
+                push(node, out);
+            }
         }
+    };
+    seed_from(&ranked, &mut out);
+    // The best chunks keep their order and their slots; only when they name
+    // too few symbols does a deeper search fill the rest, skipping them.
+    if out.len() < SEED_LIMIT && ranked.len() == SEED_LIMIT {
+        let seen: HashSet<usize> = ranked.iter().map(|&(i, _)| i).collect();
+        let deeper: Vec<(usize, f64)> = search(SEED_LIMIT * BACKFILL_DEPTH)
+            .into_iter()
+            .filter(|(i, _)| !seen.contains(i))
+            .collect();
+        seed_from(&deeper, &mut out);
     }
     out.into_iter()
         .enumerate()
@@ -574,6 +638,82 @@ mod tests {
             EXACT_PER_NAME
         );
         assert!(names.contains(&"evictCache"), "{names:?}");
+    }
+
+    #[test]
+    fn chunks_that_name_no_symbol_leave_room_for_deeper_ones() {
+        let mut db = db("backfill");
+        // Eight doc files rank first (equal scores, earlier paths) and hold
+        // no symbol; the ninth chunk is the one that names a function.
+        for i in 0..SEED_LIMIT {
+            let path = format!("doc{i}.md");
+            db.store.upsert_file(&record(&path, "h")).unwrap();
+            let mut vec = vec![0.0; semgraph_embed::DIM];
+            vec[0] = 1.0;
+            db.store
+                .replace_file_chunks(
+                    &path,
+                    "h",
+                    &[ChunkRow {
+                        start_line: 2,
+                        end_line: 4,
+                        vec,
+                        token_count: 1,
+                        terms: vec![("evict".into(), 1)],
+                    }],
+                )
+                .unwrap();
+        }
+        add_file(&mut db, "z.rs", "h", "evictCache", "evict");
+        assert_eq!(seed_names(&db, "evict"), ["evictCache"]);
+    }
+
+    /// `loaded` holds what a load from scratch would, and searches the same.
+    fn assert_same_as_full_load(db: &Db, loaded: &Loaded) {
+        let full = update(
+            &SearchIndex::default(),
+            &HashMap::new(),
+            db.store.fresh_chunk_update(&|_| false).unwrap().unwrap(),
+        );
+        assert_eq!(loaded.files, full.files);
+        assert_eq!(loaded.index.chunks, full.index.chunks);
+        let mut v = vec![0.0; semgraph_embed::DIM];
+        v[0] = 1.0;
+        for q in ["evict", "prune", "trim", "flush prune", "nothing"] {
+            assert_eq!(
+                loaded.index.search(q, &v, 3, &|_| None),
+                full.index.search(q, &v, 3, &|_| None),
+                "{q}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_updated_index_matches_a_full_load() {
+        let mut db = db("update");
+        add_file(&mut db, "a.rs", "h1", "evictCache", "evict");
+        add_file(&mut db, "b.rs", "h1", "pruneEntries", "prune");
+        let first = chunk_index(&db.path, &db.store).unwrap();
+        add_file(&mut db, "c.rs", "h1", "flushQueue", "flush");
+        db.store.upsert_file(&record("a.rs", "h2")).unwrap();
+        let updated = chunk_index(&db.path, &db.store).unwrap();
+        let paths = |l: &Loaded| -> Vec<String> {
+            l.index.chunks.iter().map(|c| c.file_path.clone()).collect()
+        };
+        assert_eq!(paths(&first), ["a.rs", "b.rs"]);
+        assert_eq!(
+            paths(&updated),
+            ["b.rs", "c.rs"],
+            "stale a.rs dropped, c.rs added"
+        );
+        assert_same_as_full_load(&db, &updated);
+        assert_eq!(
+            seed_names(&db, "prune flush"),
+            ["pruneEntries", "flushQueue"]
+        );
+        // A held file whose chunks were replaced is read again, not copied.
+        add_file(&mut db, "b.rs", "h2", "pruneEntries", "trim");
+        assert_same_as_full_load(&db, &chunk_index(&db.path, &db.store).unwrap());
     }
 
     #[test]

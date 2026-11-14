@@ -779,6 +779,10 @@ fn reader_lease_spans_stamp_check_through_last_row() {
             .arg("--no-watch")
             .env(semgraph_daemon::SEMGRAPH_DAEMON_INTERNAL, "1")
             .env("SEMGRAPH_NO_WATCH", "1")
+            // With a model installed the daemon warms its semantic index after
+            // catch-up, one more shared lease that would reach this barrier
+            // ahead of the request lease the test counts.
+            .env("SEMGRAPH_SEMANTIC", "0")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());

@@ -1,10 +1,14 @@
-//! `bench --ab`: cold-`init` A/B timing of two CodeGraph binaries.
+//! `bench --ab`: cold-`init` A/B timing of two semgraph (or upstream
+//! CodeGraph) binaries.
 //!
 //! For every corpus, thread count and run, the harness copies the corpus
 //! subtree into a fresh temporary project (without `.git` or an index
 //! directory) and runs `<binary> init <project>` with
-//! `RAYON_NUM_THREADS=<threads>`, `CODEGRAPH_NO_DAEMON=1` and
-//! `CODEGRAPH_NO_WATCH=1`, and with `CODEGRAPH_DIR` removed. The CLI has no
+//! `RAYON_NUM_THREADS=<threads>` and [`RUN_ENV`]: the daemon and watcher
+//! opt-outs under both names (`SEMGRAPH_*` for semgraph builds, `CODEGRAPH_*`
+//! for upstream ones) and `SEMGRAPH_SEMANTIC=0`, so the A/B times graph
+//! indexing alone whether or not the machine has the semantic model; and with
+//! [`RUN_ENV_REMOVED`] (both index-directory overrides) removed. The CLI has no
 //! thread flag; parsing and resolution run on rayon's global pool, which reads
 //! `RAYON_NUM_THREADS`. Each run records its wall time, its peak RSS and the
 //! canonical fingerprint of the database it wrote. On Linux the peak RSS is the
@@ -37,6 +41,18 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use semgraph_core::index_paths::{DEFAULT_CURRENT_DIR, WSL_CURRENT_DIR};
+
+/// Set on every `init` run: the daemon/watch opt-outs under both name
+/// families, and semantic search off so only graph indexing is timed.
+pub const RUN_ENV: [(&str, &str); 5] = [
+    ("SEMGRAPH_NO_DAEMON", "1"),
+    ("SEMGRAPH_NO_WATCH", "1"),
+    ("SEMGRAPH_SEMANTIC", "0"),
+    ("CODEGRAPH_NO_DAEMON", "1"),
+    ("CODEGRAPH_NO_WATCH", "1"),
+];
+/// Removed from every `init` run: the index-directory overrides.
+pub const RUN_ENV_REMOVED: [&str; 2] = ["SEMGRAPH_DIR", "CODEGRAPH_DIR"];
 use serde::{Deserialize, Serialize};
 
 use crate::corpus::{Corpus, benchmark_path_in, checkout_path_in};
@@ -581,12 +597,11 @@ fn measure_run(
         .arg(&project)
         .current_dir(run_dir)
         .env(THREAD_ENV, threads.to_string())
-        .env("CODEGRAPH_NO_DAEMON", "1")
-        .env("CODEGRAPH_NO_WATCH", "1")
-        .env_remove("CODEGRAPH_DIR")
-        .stdin(Stdio::null())
-        .stdout(stdout)
-        .stderr(stderr);
+        .envs(RUN_ENV);
+    for key in RUN_ENV_REMOVED {
+        command.env_remove(key);
+    }
+    command.stdin(Stdio::null()).stdout(stdout).stderr(stderr);
     let measured = spawn_measured(&mut command, timeout)
         .with_context(|| format!("running {} init", binary.path))?;
     match measured.exit {
@@ -972,18 +987,15 @@ fn rss_collector() -> &'static str {
 
 impl AbSettings {
     fn of(config: &AbConfig) -> Self {
-        let env_set = [
-            ("CODEGRAPH_NO_DAEMON", "1"),
-            ("CODEGRAPH_NO_WATCH", "1"),
-            (THREAD_ENV, "<threads>"),
-        ]
-        .into_iter()
-        .map(|(key, value)| (key.to_string(), value.to_string()))
-        .collect();
+        let env_set = RUN_ENV
+            .into_iter()
+            .chain([(THREAD_ENV, "<threads>")])
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect();
         Self {
             invocation: "<binary> init <fresh copy of the corpus>".to_string(),
             env_set,
-            env_removed: vec!["CODEGRAPH_DIR".to_string()],
+            env_removed: RUN_ENV_REMOVED.map(str::to_string).to_vec(),
             thread_env: THREAD_ENV.to_string(),
             threads: config.threads.clone(),
             runs: config.runs,
