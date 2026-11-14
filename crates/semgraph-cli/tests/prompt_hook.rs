@@ -77,6 +77,7 @@ impl Drop for TestDir {
 fn cli(args: &[&str]) -> (String, String, bool) {
     let output = Command::new(env!("CARGO_BIN_EXE_semgraph"))
         .args(args)
+        .env("SEMGRAPH_NO_DAEMON", "1")
         .output()
         .expect("run semgraph binary");
     (
@@ -91,6 +92,7 @@ fn cli_stdin(args: &[&str], stdin_text: &str) -> (String, String, bool) {
     use std::io::Write;
     let mut child = Command::new(env!("CARGO_BIN_EXE_semgraph"))
         .args(args)
+        .env("SEMGRAPH_NO_DAEMON", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

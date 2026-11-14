@@ -11,6 +11,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -218,5 +219,114 @@ fn only_the_served_root_gets_semantic_seeds() {
     assert!(
         routing_log(&other).is_empty(),
         "nothing routed for the other project"
+    );
+}
+
+/// A process that answers in-process with this model directory finds a model
+/// file but cannot load it, so it gives the graph-only answer; only the
+/// daemon, started with the good model, can give the semantic one.
+fn broken_model(dir: &TestDir) -> PathBuf {
+    let broken = dir.0.join("broken-model");
+    fs::create_dir_all(&broken).unwrap();
+    fs::write(broken.join("model.safetensors"), b"not a model").unwrap();
+    broken
+}
+
+/// Run the binary with daemons allowed and `model` as its model directory.
+fn cli_daemon(args: &[&str], model: &Path, no_daemon: bool) -> String {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_semgraph"));
+    cmd.args(args)
+        .env("SEMGRAPH_NO_WATCH", "1")
+        .env("SEMGRAPH_MODEL_PATH", model)
+        .env_remove("SEMGRAPH_SEMANTIC")
+        .env_remove("SEMGRAPH_NO_DAEMON");
+    if no_daemon {
+        cmd.env("SEMGRAPH_NO_DAEMON", "1");
+    }
+    let output = cmd.output().expect("run semgraph binary");
+    assert!(output.status.success(), "{args:?}: {output:?}");
+    String::from_utf8(output.stdout).expect("utf8 stdout")
+}
+
+/// The live daemon's pid once its socket accepts, waiting up to 20 s.
+fn running_daemon(project: &Path) -> Option<u32> {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < deadline {
+        let pid = fs::read_to_string(semgraph_daemon::daemon_pid_path(project).ok()?)
+            .ok()
+            .and_then(|raw| semgraph_daemon::decode_lock_info(&raw))
+            .map(|info| info.pid)
+            .filter(|&pid| pid > 0 && semgraph_daemon::is_process_alive(pid));
+        let socket = semgraph_daemon::recorded_socket_path(project).ok();
+        if let (Some(pid), Some(socket)) = (pid, socket)
+            && semgraph_daemon::rendezvous_accepts(&socket)
+        {
+            return Some(pid);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    None
+}
+
+struct KillOnDrop(u32);
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        let _ = Command::new("kill").arg(self.0.to_string()).status();
+    }
+}
+
+/// The first short-lived call starts the shared daemon and answers itself;
+/// later `explore` and prompt-hook calls are answered by that daemon, which
+/// keeps the model and chunk index loaded. `SEMGRAPH_NO_DAEMON=1` and
+/// `SEMGRAPH_SEMANTIC=0` still answer in-process.
+#[test]
+fn explore_and_the_prompt_hook_ask_the_running_daemon() {
+    let dir = test_dir();
+    let root = dir.0.join("p");
+    write_project(&root);
+    let root_str = root.to_str().unwrap();
+    let good = dir.0.join("model");
+    cli(&dir, &["init", root_str], true);
+
+    let first = cli_daemon(&["explore", QUESTION, "-p", root_str], &good, false);
+    assert!(first.contains("#### src/cache.ts"), "{first}");
+    let pid = running_daemon(&root).expect("the first call starts a daemon");
+    let _kill = KillOnDrop(pid);
+
+    let broken = broken_model(&dir);
+    let via_daemon = cli_daemon(&["explore", QUESTION, "-p", root_str], &broken, false);
+    assert_eq!(
+        via_daemon, first,
+        "the daemon answers with its loaded model"
+    );
+
+    let hook = cli_daemon(
+        &[
+            "prompt-hook",
+            "--path",
+            root_str,
+            "--query",
+            &format!("what calls the code that will {QUESTION}"),
+        ],
+        &broken,
+        false,
+    );
+    assert!(hook.contains("#### src/cache.ts"), "{hook}");
+
+    let in_process = cli_daemon(&["explore", QUESTION, "-p", root_str], &broken, true);
+    assert!(
+        !in_process.contains("#### src/cache.ts"),
+        "SEMGRAPH_NO_DAEMON=1 answers in-process, where the model is broken:\n{in_process}"
+    );
+    let mut off = Command::new(env!("CARGO_BIN_EXE_semgraph"));
+    off.args(["explore", QUESTION, "-p", root_str])
+        .env("SEMGRAPH_SEMANTIC", "0")
+        .env("SEMGRAPH_MODEL_PATH", &good)
+        .env_remove("SEMGRAPH_NO_DAEMON");
+    let off = String::from_utf8(off.output().unwrap().stdout).unwrap();
+    assert!(
+        !off.contains("#### src/cache.ts"),
+        "the switch reaches a caller even while a semantic daemon runs:\n{off}"
     );
 }
