@@ -241,13 +241,19 @@ mod tests {
         zombie_children_of_current_process() == 0
     }
 
+    /// A `true` binary that exits 0 at once: `/bin/true` on Linux, only
+    /// `/usr/bin/true` on macOS.
+    fn true_bin() -> &'static Path {
+        ["/bin/true", "/usr/bin/true"]
+            .into_iter()
+            .map(Path::new)
+            .find(|exe| exe.exists())
+            .expect("a `true` binary at /bin/true or /usr/bin/true")
+    }
+
     #[test]
     fn spawn_detached_daemon_reaps_exited_child() {
-        let exe = Path::new("/bin/true");
-        assert!(
-            exe.exists(),
-            "/bin/true is required for this Unix lifecycle test"
-        );
+        let exe = true_bin();
         let root = temp_root("reap-exited-child");
 
         spawn_detached_daemon(exe, &root, false).expect("spawn short-lived daemon command");
@@ -262,8 +268,7 @@ mod tests {
 
     #[test]
     fn lockless_root_recovery_spawn_does_not_create_absent_index_root() {
-        let exe = Path::new("/bin/true");
-        assert!(exe.exists(), "/bin/true is required for this Unix test");
+        let exe = true_bin();
         let project = temp_root("lockless-absent-root");
         let log = crate::paths::daemon_log_path(&project).expect("resolve daemon log");
         let index_root = log.parent().expect("daemon log has an index root");
@@ -283,8 +288,7 @@ mod tests {
 
     #[test]
     fn lockless_root_recovery_spawn_keeps_existing_index_root_log() {
-        let exe = Path::new("/bin/true");
-        assert!(exe.exists(), "/bin/true is required for this Unix test");
+        let exe = true_bin();
         let project = temp_root("lockless-existing-root");
         let log = crate::paths::daemon_log_path(&project).expect("resolve daemon log");
         let index_root = log.parent().expect("daemon log has an index root");
@@ -302,8 +306,7 @@ mod tests {
 
     #[test]
     fn spawn_detached_http_returns_pid_and_reaps_child() {
-        let exe = Path::new("/bin/true");
-        assert!(exe.exists(), "/bin/true is required for this test");
+        let exe = true_bin();
         let root = temp_root("http-reap");
         let log = root.join("http.log");
 

@@ -6,12 +6,14 @@
 //! symbols those chunks cover become the roots the graph path traces from.
 //! The names the query spells exactly stay roots ahead of them.
 //!
-//! The chunk index is held once per process per database and reloaded when the
-//! store's chunk revision moves, so a sync or a chunk pass is seen by the next
-//! query. With `SEMGRAPH_SEMANTIC=0`, without a model, or without chunks, no
+//! The chunk index is held once per process per database and brought up to
+//! date when the store's chunk revision moves, so a sync or a chunk pass is
+//! seen by the next query. Only the files whose chunks changed are read again;
+//! the rest are copied from the index already held, in the order a full load
+//! uses, so the result searches exactly as a full load would. With `SEMGRAPH_SEMANTIC=0`, without a model, or without chunks, no
 //! seed is produced and explore answers exactly as the graph-only build did.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::Path;
 
@@ -41,6 +43,9 @@ const SEARCH_CHUNKS: usize = 10;
 const EXACT_PER_NAME: usize = 2;
 /// Symbols one chunk may seed when no single symbol contains it.
 const OVERLAP_CAP: usize = 3;
+/// How much deeper the search goes when the best [`SEARCH_CHUNKS`] chunks name
+/// too few symbols (chunks of docs or config files seed nothing).
+const BACKFILL_DEPTH: usize = 4;
 const ROUTING_LOG: &str = "routing.jsonl";
 const ROUTING_LOG_MAX_BYTES: u64 = 1 << 20;
 /// Characters of the query the routing log keeps: the prompt hook passes the
@@ -271,10 +276,13 @@ fn place(chunk: &ChunkMeta, in_file: &[Node], eligible: &dyn Fn(&Node) -> bool) 
 }
 
 /// Roots for an nl/mixed query: the symbols of the best chunks, one per chunk
-/// in rank order before any chunk gets a second, then the exact names in the
-/// slots left, deduplicated, at most [`SEED_LIMIT`]. The hybrid ranking already
-/// lifts the definition of a name the query spells (G0, design T6). Empty when there is
-/// nothing to search with, so the caller keeps the graph path.
+/// in rank order before any chunk gets a second; when they name too few (chunks
+/// of docs or config files name none), a search [`BACKFILL_DEPTH`] times deeper
+/// fills the rest the same way, leaving the best chunks' order and slots
+/// unchanged; then the exact names in the slots left. Deduplicated, at most
+/// [`SEED_LIMIT`]. The hybrid ranking already lifts the definition of a name the
+/// query spells (G0, design T6). Empty when there is nothing to search with, so
+/// the caller keeps the graph path.
 pub(crate) fn seeds(
     store: &Store,
     query: &str,
@@ -286,9 +294,12 @@ pub(crate) fn seeds(
         return Vec::new();
     };
     let query_vec = encode(query);
-    let ranked = search_source(&source, query, &query_vec, SEARCH_CHUNKS, &|c| {
-        content(&c.meta.file_path, c.meta.start_line, c.meta.end_line)
-    });
+    let search = |top_k| {
+        search_source(&source, query, &query_vec, top_k, &|c| {
+            content(&c.meta.file_path, c.meta.start_line, c.meta.end_line)
+        })
+    };
+    let ranked = search(SEARCH_CHUNKS);
     if ranked.is_empty() {
         return Vec::new();
     }
@@ -298,19 +309,30 @@ pub(crate) fn seeds(
             out.push(node);
         }
     };
-    let mut by_file: HashMap<&str, Vec<Node>> = HashMap::new();
-    let mut per_chunk: Vec<Vec<Node>> = Vec::new();
-    for (found, _) in &ranked {
-        let chunk = &found.meta;
-        let in_file = by_file.entry(chunk.file_path.as_str()).or_insert_with(|| {
-            store
-                .nodes_by_file_path(&chunk.file_path)
-                .unwrap_or_default()
-        });
-        per_chunk.push(chunk_nodes(chunk, in_file));
-    }
-    for node in round_robin(per_chunk) {
-        push(node, &mut out);
+    let mut by_file: HashMap<String, Vec<Node>> = HashMap::new();
+    let mut seed_from = |chunks: &[(SourceChunk, f64)], out: &mut Vec<Node>| {
+        let mut per_chunk: Vec<Vec<Node>> = Vec::new();
+        for (found, _) in chunks {
+            let chunk = &found.meta;
+            let in_file = by_file.entry(chunk.file_path.clone()).or_insert_with(|| {
+                store
+                    .nodes_by_file_path(&chunk.file_path)
+                    .unwrap_or_default()
+            });
+            per_chunk.push(chunk_nodes(chunk, in_file));
+        }
+        for node in round_robin(per_chunk) {
+            push(node, out);
+        }
+    };
+    seed_from(&ranked, &mut out);
+    if out.len() < SEED_LIMIT && ranked.len() == SEARCH_CHUNKS {
+        let seen: HashSet<i64> = ranked.iter().map(|(c, _)| c.id).collect();
+        let deeper: Vec<(SourceChunk, f64)> = search(SEARCH_CHUNKS * BACKFILL_DEPTH)
+            .into_iter()
+            .filter(|(c, _)| !seen.contains(&c.id))
+            .collect();
+        seed_from(&deeper, &mut out);
     }
     for name in names {
         let mut exact = store.nodes_by_name(lookup_name(name)).unwrap_or_default();
@@ -779,6 +801,35 @@ mod tests {
             EXACT_PER_NAME
         );
         assert!(names.contains(&"evictCache"), "{names:?}");
+    }
+
+    #[test]
+    fn chunks_that_name_no_symbol_leave_room_for_deeper_ones() {
+        let mut db = db("backfill");
+        // Ten doc files fill the first search (equal scores, earlier paths)
+        // and hold no symbol; only the deeper search reaches the chunk that
+        // names a function.
+        for i in 0..SEARCH_CHUNKS {
+            let path = format!("doc{i}.md");
+            db.store.upsert_file(&record(&path, "h")).unwrap();
+            let mut vec = vec![0.0; semgraph_embed::DIM];
+            vec[0] = 1.0;
+            db.store
+                .replace_file_chunks(
+                    &path,
+                    "h",
+                    &[ChunkRow {
+                        start_line: 2,
+                        end_line: 4,
+                        vec,
+                        token_count: 1,
+                        terms: vec![("evict".into(), 1)],
+                    }],
+                )
+                .unwrap();
+        }
+        add_file(&mut db, "z.rs", "h", "evictCache", "evict");
+        assert_eq!(seed_names(&db, "evict"), ["evictCache"]);
     }
 
     #[test]

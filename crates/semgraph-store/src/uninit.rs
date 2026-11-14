@@ -551,7 +551,16 @@ mod tests {
 
         let outer = TempProject::new("non-utf8-sidecar");
         let project_path = outer.0.join(OsString::from_vec(b"project-\xff".to_vec()));
-        std::fs::create_dir(&project_path).expect("create non-UTF-8 project");
+        match std::fs::create_dir(&project_path) {
+            Ok(()) => {}
+            // APFS/HFS+ keep names as Unicode and answer EILSEQ (92 on Darwin):
+            // a non-UTF-8 project cannot exist there. Linux runs this in full.
+            Err(error) if cfg!(target_os = "macos") && error.raw_os_error() == Some(92) => {
+                eprintln!("skipped: this filesystem rejects non-UTF-8 names ({error})");
+                return;
+            }
+            Err(error) => panic!("create non-UTF-8 project: {error}"),
+        }
         let project = TempProject(project_path.canonicalize().expect("canonicalize project"));
         let paths = project.paths();
         stage_building_with_all_residue(&paths);

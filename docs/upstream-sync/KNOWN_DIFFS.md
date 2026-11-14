@@ -163,8 +163,7 @@ confined to `codegraph_explore` and `codegraph_status`.
   reference does (`tools.ts:5134-5152` calls the per-tier flag dead config): it
   is skipped when the query mentions tests, kept only when at least two
   non-low-value files remain, and exempts pinned files.
-  `ExploreOutputBudget::exclude_low_value_files` is still computed but no longer
-  read. Measured on a 1,484-file TypeScript corpus (10 explore queries against
+  The per-tier flag is gone from `ExploreOutputBudget`. Measured on a 1,484-file TypeScript corpus (10 explore queries against
   grep-derived expected files): files shown that are tests or outside `src/`
   fell from 20 of 58 to 5 of 50, with expected files found 9/16 -> 10/16.
   Anchor-to-trace (12 grep-derived anchors, definition and caller files with

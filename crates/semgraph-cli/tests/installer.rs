@@ -5,6 +5,9 @@
 //! files match the per-agent shapes the upstream targets produce — install →
 //! re-install (no dup) → uninstall (removed, siblings kept).
 
+#[path = "support/temp_root.rs"]
+mod temp_root;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -24,7 +27,7 @@ struct Fixture {
 
 impl Fixture {
     fn new(label: &str) -> Self {
-        let root = std::env::temp_dir().join(format!(
+        let root = temp_root::temp_root().join(format!(
             "semgraph-installer-test-{label}-{}-{}",
             std::process::id(),
             now_nanos()

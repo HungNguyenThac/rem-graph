@@ -418,9 +418,12 @@ with no such definition falls back, by the same rule, to its scopes with a body
 code. At most eight of those symbols replace the
 name search as the roots the graph path traces from: each chunk's first symbol
 in rank order before any chunk's second, and a definition outside test files
-before one in them. A name the query spells exactly (at most two roots per
-name) fills only the slots the chunks leave, since the hybrid ranking already
-lifts the definition of a spelled name. A file's best seed rank orders it among the other root files.
+before one in them. When the ten chunks name fewer than eight symbols (chunks
+of docs or config files name none), the search goes four times deeper and the
+next chunks fill the remaining slots the same way, leaving the first ten's
+order and slots unchanged. A name the query spells exactly (at most two roots
+per name) fills only the slots the chunks leave, since the hybrid ranking
+already lifts the definition of a spelled name. A file's best seed rank orders it among the other root files.
 If nothing is found, the query keeps the graph path.
 
 Seeding applies only to the project the server was started for (or the CLI's

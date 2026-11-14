@@ -9,6 +9,9 @@
 //! resolution, and asserts on STDERR: a mutating command's stdout is parsed by
 //! scripts, and `stdout_purity.rs` pins that contract.
 
+#[path = "support/temp_root.rs"]
+mod temp_root;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -19,7 +22,7 @@ struct TestDir {
 
 impl TestDir {
     fn new(label: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
+        let path = temp_root::temp_root().join(format!(
             "semgraph-cli-ancestor-{label}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()

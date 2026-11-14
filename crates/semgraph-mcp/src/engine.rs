@@ -186,15 +186,6 @@ impl SemgraphEngine {
         })
     }
 
-    /// Load the semantic model before any client asks, so the first
-    /// natural-language explore does not pay for it. The chunks are read on
-    /// demand by each query; nothing else is loaded. `false` when semantic
-    /// search is off or the model does not load.
-    pub fn warm_semantic(&self) -> bool {
-        semgraph_watch::chunks::semantic_model_dir().is_ok()
-            && semgraph_watch::chunks::semantic_model().is_some()
-    }
-
     /// Allow or forbid semantic seeding for this request. A server sets it to
     /// whether the addressed project is the one it was started for.
     pub fn set_semantic_root(&mut self, on: bool) {
@@ -1518,7 +1509,7 @@ impl SemgraphEngine {
         // here). Applied at EVERY size tier: the semgraph reference removed the
         // per-tier `excludeLowValueFiles` gate as dead config, because one test file
         // slipping through on a mid/large project dominated the per-file budget
-        // (`tools.ts:5134-5152`). `budget.exclude_low_value_files` is no longer read.
+        // (`tools.ts:5134-5152`); the budget no longer carries a per-tier flag.
         let mut file_order: Vec<&String> = subgraph.file_order.iter().collect();
         if !query_mentions_tests(&match_query) {
             let non_low: Vec<&String> = file_order

@@ -17,13 +17,12 @@ expect() {
   ok "$name"
 }
 
-# ---- fixtures: stub binaries first on PATH, a fake repo, a valid fake model dir
-B="$T/bin"; mkdir -p "$B" "$T/repo/.semgraph" "$T/model" "$T/instr"
+# ---- fixtures: stub binaries first on PATH, a fake repo
+B="$T/bin"; mkdir -p "$B" "$T/repo/.semgraph" "$T/instr"
 for a in with without cg 2mcp; do echo "$a-INSTR" > "$T/instr/$a.md"; done
 # the repo's auto-memory, under a fake HOME so the harness finds it (key: non-alphanumerics -> '-')
 MEMD="$T/home/.claude/projects/$(cd "$T/repo" && pwd -P | sed 's/[^A-Za-z0-9]/-/g')/memory"; mkdir -p "$MEMD"
 echo "- [MEMTITLE-abc](a.md) — a hook" > "$MEMD/MEMORY.md"
-touch "$T/model/model.safetensors" "$T/model/tokenizer.json" "$T/model/config.json"
 cat > "$B/claude" <<'EOF'
 #!/usr/bin/env bash
 # Stub. --help lists the flags; the setting-sources probe answers from $STUB_*;
@@ -55,13 +54,25 @@ cat > "$B/semble" <<'EOF'
 [ -z "${STUB_SEMBLE_FAIL:-}" ] || exit 1
 echo "src/a.ts:1 hit"
 EOF
-printf '#!/usr/bin/env bash\necho semgraph stub\n' > "$B/semgraph"
+cat > "$B/semgraph" <<'EOF'
+#!/usr/bin/env bash
+# Stub. `status <repo> --json` reports index.semantic from $STUB_SEMANTIC (default: on, all files
+# chunked), and honors SEMGRAPH_SEMANTIC=0 as the real binary does.
+if [ "${1:-}" = status ]; then
+  [ -z "${STUB_STATUS_FAIL:-}" ] || exit 1
+  d='{"enabled":true,"reason":null,"chunkedFiles":2,"files":2}'
+  [ "${SEMGRAPH_SEMANTIC:-}" = 0 ] && d='{"enabled":false,"reason":"disabled by SEMGRAPH_SEMANTIC=0","chunkedFiles":2,"files":2}'
+  echo "{\"index\":{\"semantic\":${STUB_SEMANTIC:-$d}}}"
+  exit 0
+fi
+echo semgraph stub
+EOF
 chmod +x "$B"/*
 export STUB_LOG="$T/stub.log"; : > "$STUB_LOG"
 # run-all.sh as a subprocess; CG_PREFLIGHT_ONLY=1 stops right after the preflight (no configs written).
 runall() { # runall <env…> -- (env assignments before the dashes)
   env PATH="$B:$PATH" HOME="$T/home" CG_BIN="$B/semgraph" AGENT_EVAL_OUT="$T/out" HF_HOME="$T/nohf" \
-      CG_INSTR_DIR="$T/instr" SEMGRAPH_MODEL_PATH="$T/model" "$@" \
+      CG_INSTR_DIR="$T/instr" "$@" \
       bash "$H/run-all.sh" "$T/repo" "q" headless
 }
 
@@ -155,21 +166,23 @@ expect "denied attempt is fine: blocked=1 leaked=0, run exits 0" 0 "blocked=1 le
 ! grep -q CONTAMINATED "$T/last" && ok "a denied attempt is not contamination" || bad "denied attempt flagged"
 expect "claude dying mid-run is RUN FAILED, not a clean arm" nz "RUN FAILED" -- runall CG_ARMS=cg STUB_FAIL=1
 
-echo "[5] preflight: a missing model fails loudly and no arm runs"
-NOMODEL="$T/does/not/exist"
+echo "[5] preflight: no semantic search for the sem-graph arm fails loudly and no arm runs"
+# The model and chunk check asks the binary (`status --json`), so the stub's answer drives it here;
+# [7] checks the same against the real binary's lookup and JSON.
+OFF='{"enabled":false,"reason":"no model installed","chunkedFiles":0,"files":2}'
 : > "$STUB_LOG"
-expect "SEMGRAPH_MODEL_PATH -> nowhere: sem-graph arm refuses to run" nz "PREFLIGHT FAIL.*model.*$NOMODEL" -- runall CG_ARMS=with SEMGRAPH_MODEL_PATH="$NOMODEL"
-expect "same for g1 (the missing model blocks ALL arms, not just its own)" nz "PREFLIGHT FAIL.*model" -- runall CG_ARMS=g1 SEMGRAPH_MODEL_PATH="$NOMODEL"
+expect "no model found by the binary: sem-graph arm refuses to run" nz "PREFLIGHT FAIL.*semantic search off.*no model installed" -- runall CG_ARMS=with STUB_SEMANTIC="$OFF"
+expect "same for g1 (the missing model blocks ALL arms, not just its own)" nz "PREFLIGHT FAIL.*semantic search off" -- runall CG_ARMS=g1 STUB_SEMANTIC="$OFF"
 [ ! -s "$STUB_LOG" ] && ok "no claude arm run was started after a failed preflight" || bad "an arm ran despite failed preflight"
-expect "semantic-off arms don't need a model (cg)" 0 "headless-cg" -- runall CG_ARMS=cg SEMGRAPH_MODEL_PATH="$NOMODEL"
-expect "semantic-off arms don't need a model (2mcp)" 0 "headless-2mcp" -- runall CG_ARMS=2mcp SEMGRAPH_MODEL_PATH="$NOMODEL"
-mkdir -p "$T/emptymodel"
-expect "model dir without model.safetensors fails" nz "PREFLIGHT FAIL.*model" -- runall CG_ARMS=with SEMGRAPH_MODEL_PATH="$T/emptymodel"
-expect "valid SEMGRAPH_MODEL_PATH passes" 0 "headless-with" -- runall CG_ARMS=with
-HUB="$T/hf/hub/models--minishlab--potion-code-16M-v2/snapshots/abc"; mkdir -p "$HUB"; cp "$T/model"/* "$HUB/"
-expect "no env path, HF cache has the model: passes" 0 "headless-with" -- runall CG_ARMS=with SEMGRAPH_MODEL_PATH= HF_HOME="$T/hf"
-expect "no env path, HF cache empty: fails" nz "PREFLIGHT FAIL.*model" -- runall CG_ARMS=with SEMGRAPH_MODEL_PATH= HF_HOME="$T/nohf"
-expect "env path set but wrong: no silent fallback to the HF cache" nz "PREFLIGHT FAIL.*model" -- runall CG_ARMS=with SEMGRAPH_MODEL_PATH="$NOMODEL" HF_HOME="$T/hf"
+expect "semantic-off arms don't ask for a model (cg)" 0 "headless-cg" -- runall CG_ARMS=cg STUB_SEMANTIC="$OFF"
+expect "semantic-off arms don't ask for a model (2mcp)" 0 "headless-2mcp" -- runall CG_ARMS=2mcp STUB_STATUS_FAIL=1
+expect "partial chunk coverage fails (part of the repo would answer graph-only)" nz "PREFLIGHT FAIL.*cover 1 of 2 files" -- \
+  runall CG_ARMS=with STUB_SEMANTIC='{"enabled":true,"reason":null,"chunkedFiles":1,"files":2}'
+expect "an empty index fails" nz "PREFLIGHT FAIL.*no files" -- runall CG_ARMS=with STUB_SEMANTIC='{"enabled":true,"reason":null,"chunkedFiles":0,"files":0}'
+expect "a status without index.semantic (older build) fails" nz "PREFLIGHT FAIL.*no index.semantic" -- runall CG_ARMS=with STUB_SEMANTIC=null
+expect "status itself failing fails" nz "PREFLIGHT FAIL.*status.*failed" -- runall CG_ARMS=with STUB_STATUS_FAIL=1
+expect "model found, every file chunked: passes" 0 "headless-with" -- runall CG_ARMS=with
+expect "an ambient SEMGRAPH_SEMANTIC=0 cannot turn the check (or the arm) off" 0 "headless-with" -- runall CG_ARMS=with SEMGRAPH_SEMANTIC=0
 for a in 2mcp cg with without; do
   mv "$T/instr/$a.md" "$T/instr/$a.md.bak"
   expect "$a arm without its instructions file fails" nz "PREFLIGHT FAIL.*instructions.*$a" -- runall CG_ARMS=$a
@@ -202,7 +215,7 @@ echo "[6] tmux/interactive mode gets the same isolation (hook layer)"
 HX="$T/harness"; mkdir -p "$HX"; cp "$H/run-all.sh" "$H/no-cli-shim.sh" "$HX/"
 printf '#!/usr/bin/env bash\necho "ITRUN $2 EXTRA=$CLAUDE_EXTRA_ARGS" >> "$STUB_LOG"\n' > "$HX/itrun.sh"
 : > "$STUB_LOG"
-env PATH="$B:$PATH" CG_BIN="$B/semgraph" AGENT_EVAL_OUT="$T/outtmux" HF_HOME="$T/nohf" SEMGRAPH_MODEL_PATH="$T/model" CG_ARMS=with \
+env PATH="$B:$PATH" CG_BIN="$B/semgraph" AGENT_EVAL_OUT="$T/outtmux" HF_HOME="$T/nohf" CG_ARMS=with \
   bash "$HX/run-all.sh" "$T/repo" q tmux >/dev/null 2>&1
 for a in int-with int-without; do
   l="$(grep "^ITRUN $a " "$STUB_LOG")"
@@ -225,7 +238,7 @@ else
   (cd "$R" && git init -q . && git add -A && git -c user.email=t@t -c user.name=t commit -qm init) >/dev/null 2>&1
   expect "real: semgraph init indexes the fixture" 0 "" -- "$RB" init "$R"
   preflight_real() { env PATH="$B:$PATH" HOME="$T/home" CG_BIN="$B/semgraph" AGENT_EVAL_OUT="$T/outr" HF_HOME="$T/nohf" \
-    CG_INSTR_DIR="$T/instr" SEMGRAPH_MODEL_PATH="$T/model" CG_PREFLIGHT_ONLY=1 CG_ARMS=cg bash "$H/run-all.sh" "$R" q headless; }
+    CG_INSTR_DIR="$T/instr" CG_PREFLIGHT_ONLY=1 CG_ARMS=cg bash "$H/run-all.sh" "$R" q headless; }
   # Same command and env as the arm MCP configs run-all.sh writes (sg()), stdin held open on a FIFO.
   mkfifo "$T/mcp-in"
   SEMGRAPH_SEMANTIC=0 SEMGRAPH_NO_DAEMON=1 "$RB" serve --mcp --path "$R" <"$T/mcp-in" >"$T/mcp-out" 2>"$T/mcp-err" &
@@ -249,6 +262,20 @@ else
   for _ in $(seq 1 40); do kill -0 "$srv" 2>/dev/null || break; sleep 0.25; done
   kill "$srv" 2>/dev/null; wait "$srv" 2>/dev/null
   expect "real: the guard frees once the server exits" 0 "preflight only" -- preflight_real
+  # The sem-graph arm's model/chunk check reads the real binary's status JSON and model lookup.
+  with_real() { env -u XDG_DATA_HOME -u HF_HUB_CACHE PATH="$B:$PATH" CG_BIN="$RB" AGENT_EVAL_OUT="$T/outr" \
+    CG_INSTR_DIR="$T/instr" CG_PREFLIGHT_ONLY=1 CG_ARMS=with "$@" bash "$H/run-all.sh" "$R" q headless; }
+  expect "real: no model anywhere the binary looks -> sem-graph arm refuses" nz "PREFLIGHT FAIL.*semantic search off.*no model installed" -- \
+    with_real HOME="$T/home" HF_HOME="$T/nohf" SEMGRAPH_MODEL_PATH="$T/does/not/exist"
+  if [ "$(SEMGRAPH_SEMANTIC=1 "$RB" status "$R" --json 2>/dev/null | jq -r '.index.semantic.enabled')" = true ]; then
+    # A model is installed here, so `init` above chunked the fixture: the real check passes. Same
+    # model env as the init; the fake HOME only hides the auto-memory the probe looks for.
+    expect "real: installed model + fully chunked index -> sem-graph arm passes" 0 "preflight only" -- \
+      with_real HOME="$T/home" HF_HOME="${HF_HOME:-$HOME/.cache/huggingface}" \
+        XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}" SEMGRAPH_MODEL_PATH="${SEMGRAPH_MODEL_PATH:-}"
+  else
+    echo "  skip real: no installed model, so a passing sem-graph preflight is not checked against the real binary"
+  fi
 fi
 
 if [ "${T2_REAL:-0}" = 1 ]; then

@@ -587,8 +587,7 @@ async fn run_accept_loop_async(
     let _catch_up_done = if std::env::var(SEMGRAPH_SKIP_STARTUP_CATCHUP).as_deref() != Ok("1") {
         Some(spawn_catch_up(&project_root, &lease_loops))
     } else {
-        let root = project_root.clone();
-        thread::spawn(move || warm_semantic(&root));
+        thread::spawn(warm_semantic);
         None
     };
 
@@ -929,23 +928,28 @@ fn spawn_catch_up(
             Err(err) => warn!(error = %err, "daemon catch-up sync failed"),
         }
         thread_done.store(true, Ordering::SeqCst);
-        warm_semantic(&root);
+        warm_semantic();
     });
     done
 }
 
 /// Load the semantic model before any client asks, so the first
-/// natural-language explore does not pay for it. Chunks are read on demand by
-/// each query, so there is no index to load or to reload after a sync.
-fn warm_semantic(project_root: &Path) {
+/// natural-language explore does not pay for it. The model belongs to no
+/// project, so this opens none and takes no lease; chunks are read on demand
+/// by each query, so there is no index to load or to reload after a sync.
+/// With semantic search off or no model installed it does nothing.
+fn warm_semantic() {
+    if semgraph_watch::chunks::semantic_model_dir().is_err() {
+        return;
+    }
     let started = std::time::Instant::now();
-    match semgraph_mcp::SemgraphEngine::open(project_root).map(|engine| engine.warm_semantic()) {
-        Ok(true) => info!(
+    if semgraph_watch::chunks::semantic_model().is_some() {
+        info!(
             ms = started.elapsed().as_millis() as u64,
             "semantic model loaded"
-        ),
-        Ok(false) => {}
-        Err(error) => warn!(%error, "semantic model not loaded"),
+        );
+    } else {
+        warn!("semantic model not loaded");
     }
 }
 

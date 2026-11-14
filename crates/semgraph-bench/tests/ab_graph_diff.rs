@@ -351,7 +351,8 @@ mod ab {
                  [ -e \"$project/.semgraph\" ] && exit 66\n\
                  [ -e \"$project/.git\" ] && exit 67\n\
                  echo \"${{0##*/}} ${{RAYON_NUM_THREADS:-unset}} ${{CODEGRAPH_NO_DAEMON:-unset}} \
-                 ${{CODEGRAPH_NO_WATCH:-unset}} ${{CODEGRAPH_DIR:-unset}}\" >> {log}\n\
+                 ${{CODEGRAPH_NO_WATCH:-unset}} ${{CODEGRAPH_DIR:-unset}} ${{SEMGRAPH_NO_DAEMON:-unset}} \
+                 ${{SEMGRAPH_NO_WATCH:-unset}} ${{SEMGRAPH_DIR:-unset}} ${{SEMGRAPH_SEMANTIC:-unset}}\" >> {log}\n\
                  mkdir \"$project/.semgraph\" && cp {db} \"$project/.semgraph/codegraph.db\"",
                 log = quoted(log),
                 db = quoted(db)
@@ -459,7 +460,8 @@ mod ab {
         }
 
         // Every run got its thread count and the daemon/watch opt-outs, with
-        // CODEGRAPH_DIR removed, and the binaries alternated which went first.
+        // both index-directory overrides removed, semantic search off, and the
+        // binaries alternated which went first.
         let lines: Vec<String> = fs::read_to_string(&log)
             .unwrap()
             .lines()
@@ -475,7 +477,7 @@ mod ab {
                 "baseline",
                 "candidate",
             ] {
-                expected_lines.push(format!("{binary} {threads} 1 1 unset"));
+                expected_lines.push(format!("{binary} {threads} 1 1 unset 1 1 unset 0"));
             }
         }
         assert_eq!(lines, expected_lines);
