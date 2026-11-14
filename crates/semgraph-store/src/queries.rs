@@ -697,6 +697,44 @@ impl Store {
         rows.collect()
     }
 
+    /// The distinct names of non-file, non-import nodes that may hold one of
+    /// `fragments` as a lowercased name segment, ordered by name: every name
+    /// with one of them as a substring (ASCII case-insensitively), plus every
+    /// name with a character outside printable ASCII, since SQLite folds case
+    /// for ASCII only and those are left to the caller to judge. Always a
+    /// superset of the names a segment match can return, read off the name
+    /// index without loading every name: on a large index that is thousands
+    /// of names per query instead of hundreds of thousands. No fragment, or
+    /// too many for the filter to pay, reads every name.
+    pub fn distinct_non_file_node_names_containing(
+        &self,
+        fragments: &[String],
+    ) -> rusqlite::Result<Vec<String>> {
+        const MAX_FRAGMENTS: usize = 200;
+        if fragments.is_empty() || fragments.len() > MAX_FRAGMENTS {
+            let names = self.distinct_non_file_node_names()?;
+            return Ok(names.into_iter().map(|(name, _)| name).collect());
+        }
+        // A fragment with a non-ASCII character can only be a segment of a
+        // name the GLOB term already admits.
+        let patterns: Vec<String> = fragments
+            .iter()
+            .filter(|fragment| fragment.is_ascii())
+            .map(|fragment| format!("%{fragment}%"))
+            .collect();
+        let likes: String = patterns.iter().map(|_| " OR name LIKE ?").collect();
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT name FROM nodes \
+             WHERE kind != 'file' AND kind != 'import' \
+             AND (name GLOB '*[^ -~]*'{likes}) \
+             GROUP BY name ORDER BY name"
+        ))?;
+        stmt.query_map(rusqlite::params_from_iter(patterns.iter()), |row| {
+            row.get::<_, String>(0)
+        })?
+        .collect()
+    }
+
     /// Ports `insertEdge` / `insertEdges` from `upstream db/queries.ts:1255-1298`.
     /// Inserts in one transaction, skips edges whose endpoints are absent, and uses `INSERT OR IGNORE`.
     pub fn insert_edges(&mut self, edges: &[Edge]) -> rusqlite::Result<()> {
@@ -3993,6 +4031,50 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    /// The filtered read is a superset of every name a fragment can be a
+    /// segment of: ASCII case is folded, a `LIKE` wildcard in a fragment only
+    /// widens it, and a name SQLite cannot case-fold is always returned.
+    #[test]
+    fn names_containing_a_fragment_fold_ascii_case_and_keep_non_ascii_names() {
+        let mut store = store("names-containing");
+        store.upsert_file(&file("src/svc.rs")).unwrap();
+        let mut nodes = Vec::new();
+        for (i, name) in [
+            "CheckoutService",
+            "HTMLParser",
+            "parse_html_tree",
+            "Unrelated",
+            "ÉcoleRegistry",
+            "render",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            nodes.push(node(&format!("function:n{i}"), name, "src/svc.rs"));
+        }
+        let mut import = node("import:html", "htmlImport", "src/svc.rs");
+        import.kind = NodeKind::Import;
+        nodes.push(import);
+        store.upsert_nodes(&nodes).unwrap();
+
+        let read = |fragments: &[&str]| -> Vec<String> {
+            let owned: Vec<String> = fragments.iter().map(|f| f.to_string()).collect();
+            store
+                .distinct_non_file_node_names_containing(&owned)
+                .unwrap()
+        };
+        assert_eq!(
+            read(&["html"]),
+            ["HTMLParser", "parse_html_tree", "ÉcoleRegistry"]
+        );
+        assert_eq!(
+            read(&["service", "école"]),
+            ["CheckoutService", "ÉcoleRegistry"]
+        );
+        // No fragment reads every name, as the unfiltered query does.
+        assert_eq!(read(&[]).len(), 6);
     }
 
     #[test]
