@@ -15,8 +15,11 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+#[path = "support/semantic_project.rs"]
+mod semantic_project;
 #[path = "support/synthetic_model.rs"]
 mod synthetic_model;
+use semantic_project::{QUESTION, write_project};
 
 /// Tests run in parallel and the clock may tick in microseconds, so a counter
 /// keeps every test directory distinct.
@@ -44,34 +47,6 @@ fn test_dir() -> TestDir {
     dir
 }
 
-/// A cache-pruning function whose name shares no word with the question, its
-/// caller, and two unrelated files.
-fn write_project(root: &Path) {
-    let files = [
-        (
-            "src/cache.ts",
-            "export function pruneLru(list: Item[], now: number) {\n  // keep what has not expired yet\n  return list.filter((e) => e.deadline > now);\n}\n",
-        ),
-        (
-            "src/tick.ts",
-            "import { pruneLru } from './cache';\nexport function tick(items: Item[]) {\n  return pruneLru(items, Date.now());\n}\n",
-        ),
-        (
-            "src/user.ts",
-            "export function loadUser(id: string) {\n  return db.find(id);\n}\n",
-        ),
-        (
-            "src/router.ts",
-            "export function route(path: string) {\n  return handlers[path];\n}\n",
-        ),
-    ];
-    for (path, text) in files {
-        let path = root.join(path);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-}
-
 fn cli(dir: &TestDir, args: &[&str], semantic: bool) -> String {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_semgraph"));
     cmd.args(args)
@@ -86,8 +61,6 @@ fn cli(dir: &TestDir, args: &[&str], semantic: bool) -> String {
     assert!(output.status.success(), "{args:?}: {output:?}");
     String::from_utf8(output.stdout).expect("utf8 stdout")
 }
-
-const QUESTION: &str = "drop entries past their deadline";
 
 fn routing_log(root: &Path) -> Vec<Value> {
     fs::read_to_string(root.join(".semgraph/routing.jsonl"))
@@ -344,4 +317,118 @@ fn explore_and_the_prompt_hook_ask_the_running_daemon() {
         !off.contains("#### src/cache.ts"),
         "the switch reaches a caller even while a semantic daemon runs:\n{off}"
     );
+}
+
+/// Ask the question through `serve --mcp`, daemons allowed: with one running
+/// for `root`, the session is a proxy and the daemon answers.
+fn proxy_ask(dir: &TestDir, root: &Path, switch_off: bool) -> String {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_semgraph"));
+    cmd.args(["serve", "--mcp", "--path"])
+        .arg(root)
+        .env("SEMGRAPH_NO_WATCH", "1")
+        .env("SEMGRAPH_MODEL_PATH", dir.0.join("model"))
+        .env_remove("SEMGRAPH_NO_DAEMON")
+        .env_remove("SEMGRAPH_SEMANTIC")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    if switch_off {
+        cmd.env("SEMGRAPH_SEMANTIC", "0");
+    }
+    let mut child = cmd.spawn().expect("spawn serve --mcp");
+    let frames = [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+               "params": {"protocolVersion": "2024-11-05", "capabilities": {},
+                          "clientInfo": {"name": "t", "version": "0"}}}),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+               "params": {"name": "semgraph_explore", "arguments": {"query": QUESTION}}}),
+    ];
+    let mut stdin = child.stdin.take().unwrap();
+    for frame in frames {
+        writeln!(stdin, "{frame}").unwrap();
+    }
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .find(|v| v["id"] == 2)
+        .and_then(|v| v["result"]["content"][0]["text"].as_str().map(String::from))
+        .expect("an answer to the explore call")
+}
+
+/// The switch belongs to the caller, not to the daemon it shares: a session
+/// started with `SEMGRAPH_SEMANTIC=0` gets the graph-only answer from a daemon
+/// that has semantic search on, and one without it gets the semantic answer.
+#[test]
+fn the_switch_reaches_a_session_served_by_a_semantic_daemon() {
+    let dir = test_dir();
+    let root = dir.0.join("p");
+    write_project(&root);
+    let root_str = root.to_str().unwrap();
+    cli(&dir, &["init", root_str], true);
+
+    let model = dir.0.join("model");
+    cli_daemon(&["explore", QUESTION, "-p", root_str], &model, false);
+    let pid = running_daemon(&root).expect("the first call starts a daemon");
+    let _kill = KillOnDrop(pid);
+
+    let on = proxy_ask(&dir, &root, false);
+    assert!(on.contains("#### src/cache.ts"), "daemon seeds:\n{on}");
+    let off = proxy_ask(&dir, &root, true);
+    assert!(
+        !off.contains("#### src/cache.ts"),
+        "the caller's switch is honored by the daemon:\n{off}"
+    );
+}
+
+/// A watcher sync reloads the chunk index in the daemon at once, so the next
+/// question does not pay for it.
+#[test]
+fn a_watcher_sync_reloads_the_chunk_index_in_the_daemon() {
+    let dir = test_dir();
+    let root = dir.0.join("p");
+    write_project(&root);
+    let root_str = root.to_str().unwrap();
+    cli(&dir, &["init", root_str], true);
+
+    let mut first = Command::new(env!("CARGO_BIN_EXE_semgraph"));
+    first
+        .args(["explore", QUESTION, "-p", root_str])
+        .env("SEMGRAPH_MODEL_PATH", dir.0.join("model"))
+        .env_remove("SEMGRAPH_NO_WATCH")
+        .env_remove("SEMGRAPH_NO_DAEMON")
+        .env_remove("SEMGRAPH_SEMANTIC");
+    assert!(first.output().unwrap().status.success());
+    let pid = running_daemon(&root).expect("the first call starts a daemon");
+    let _kill = KillOnDrop(pid);
+
+    let log = semgraph_daemon::daemon_log_path(&root).unwrap();
+    let loads = || {
+        fs::read_to_string(&log)
+            .unwrap_or_default()
+            .matches("semantic index loaded")
+            .count()
+    };
+    let wait_for = |want: usize| {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while loads() < want {
+            assert!(
+                Instant::now() < deadline,
+                "expected {want} loads:\n{}",
+                fs::read_to_string(&log).unwrap_or_default()
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    wait_for(1);
+    let before = loads();
+    fs::write(
+        root.join("src/extra.ts"),
+        "export function sweepStale(list: Item[]) {\n  // drop expired entries\n  return list.filter((e) => e.deadline > 0);\n}\n",
+    )
+    .unwrap();
+    wait_for(before + 1);
 }
