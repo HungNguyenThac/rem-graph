@@ -2323,7 +2323,10 @@ fn note_python_global_readers(
             .with_max_file_size(scope.options.max_file_size);
     let mut names = BTreeSet::new();
     let mut sites = Vec::new();
-    let mut sources: BTreeMap<String, Option<String>> = BTreeMap::new();
+    // Each reader's lines, split once: a hub module has many sites per reader,
+    // and finding a site's line by walking the file from its top for each one
+    // made this pass quadratic in the reader's length.
+    let mut sources: BTreeMap<String, Option<Vec<String>>> = BTreeMap::new();
     for (file, change) in &changed_names.python_files {
         let mut modules =
             imported_module_files(file, change.statements.iter().map(String::as_str), &context);
@@ -2370,13 +2373,13 @@ fn note_python_global_readers(
                     sites.push(found);
                     continue;
                 };
-                let source = sources.entry(found.file_path.clone()).or_insert_with(|| {
-                    fs::read_to_string(project_root.join(&found.file_path)).ok()
+                let lines = sources.entry(found.file_path.clone()).or_insert_with(|| {
+                    fs::read_to_string(project_root.join(&found.file_path))
+                        .ok()
+                        .map(|source| source.lines().map(str::to_owned).collect())
                 });
-                let before = source.as_deref().and_then(|source| {
-                    let line = source
-                        .lines()
-                        .nth(usize::try_from(site.line).ok()?.checked_sub(1)?)?;
+                let before = lines.as_deref().and_then(|lines| {
+                    let line = lines.get(usize::try_from(site.line).ok()?.checked_sub(1)?)?;
                     line.get(..usize::try_from(site.col).ok()?)
                 });
                 if before.is_none_or(|before| reads_through_global(before, &globals)) {
