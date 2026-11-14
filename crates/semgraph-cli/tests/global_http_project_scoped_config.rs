@@ -87,10 +87,12 @@ fn copy_tree(src: &Path, dst: &Path) {
 
 fn project_fixture(root: &Path) -> PathBuf {
     copy_tree(&mini_fixture(), root);
-    fs::write(root.join(".gitignore"), "Tools/\n").unwrap();
-    fs::create_dir_all(root.join("Tools")).unwrap();
+    // Not `Tools/`: the fixture already has `tools/`, and on a case-insensitive
+    // filesystem (APFS) the two are one directory.
+    fs::write(root.join(".gitignore"), "Extras/\n").unwrap();
+    fs::create_dir_all(root.join("Extras")).unwrap();
     fs::write(
-        root.join("Tools/helper.ts"),
+        root.join("Extras/helper.ts"),
         "export function toolsHelper() { return 1; }\n",
     )
     .unwrap();
@@ -285,10 +287,10 @@ impl Drop for ServeProcess {
     }
 }
 
-/// ALPHA force-indexes its gitignored `Tools/`, drops the `tools/` python dir,
+/// ALPHA force-indexes its gitignored `Extras/`, drops the `tools/` python dir,
 /// and caps `max_file_size` far below the fixture's TypeScript sources.
-const ALPHA_CONFIG: &str = "[app]\nname = \"alpha\"\n\n[indexing]\nmax_file_size = 120\ninclude = [\"Tools/\"]\nexclude = [\"tools/\"]\n";
-/// BETA is the mirror image: no `include` (so `Tools/` stays gitignored), keeps
+const ALPHA_CONFIG: &str = "[app]\nname = \"alpha\"\n\n[indexing]\nmax_file_size = 120\ninclude = [\"Extras/\"]\nexclude = [\"tools/\"]\n";
+/// BETA is the mirror image: no `include` (so `Extras/` stays gitignored), keeps
 /// `tools/`, drops `src/math.ts`, and leaves `max_file_size` at the default.
 const BETA_CONFIG: &str = "[app]\nname = \"beta\"\n\n[indexing]\nexclude = [\"src/math.ts\"]\n";
 
@@ -318,15 +320,15 @@ fn global_http_uses_project_scoped_configs() {
     let alpha_files = indexed_files(&alpha, None);
     let beta_files = indexed_files(&beta, None);
     assert!(
-        alpha_files.contains(&"Tools/helper.ts".to_string()),
-        "alpha's own include must force its gitignored Tools/ in: {alpha_files:?}"
+        alpha_files.contains(&"Extras/helper.ts".to_string()),
+        "alpha's own include must force its gitignored Extras/ in: {alpha_files:?}"
     );
     assert!(
         !alpha_files.iter().any(|path| path.starts_with("tools/")),
         "alpha's own exclude must drop tools/: {alpha_files:?}"
     );
     assert!(
-        !beta_files.contains(&"Tools/helper.ts".to_string()),
+        !beta_files.contains(&"Extras/helper.ts".to_string()),
         "beta must not inherit alpha's include: {beta_files:?}"
     );
     assert!(
@@ -343,11 +345,11 @@ fn global_http_uses_project_scoped_configs() {
     );
 
     // The SYNC path is scoped the same way: an identical new file under the
-    // gitignored `Tools/` is picked up by alpha (whose config includes it) and
+    // gitignored `Extras/` is picked up by alpha (whose config includes it) and
     // ignored by beta (whose own config does not include it).
     for project in [&alpha, &beta] {
         fs::write(
-            project.join("Tools/synced.ts"),
+            project.join("Extras/synced.ts"),
             "export function syncedMarker() { return 1; }\n",
         )
         .unwrap();
@@ -357,11 +359,11 @@ fn global_http_uses_project_scoped_configs() {
     let (out, err, ok) = cli(&["sync", beta.to_str().unwrap()], &[]);
     assert!(ok, "beta sync failed: stdout={out} stderr={err}");
     assert!(
-        indexed_files(&alpha, None).contains(&"Tools/synced.ts".to_string()),
+        indexed_files(&alpha, None).contains(&"Extras/synced.ts".to_string()),
         "alpha's sync must honor alpha's include"
     );
     assert!(
-        !indexed_files(&beta, None).contains(&"Tools/synced.ts".to_string()),
+        !indexed_files(&beta, None).contains(&"Extras/synced.ts".to_string()),
         "beta's sync must not adopt alpha's include"
     );
 
@@ -459,12 +461,12 @@ fn global_http_uses_project_scoped_configs() {
 
     // ------------------------------------------------------------- watcher ---
     // The live watcher scopes by the ADDRESSED project's config: a new file under
-    // the gitignored `Tools/` is auto-synced for alpha (which includes it) and
+    // the gitignored `Extras/` is auto-synced for alpha (which includes it) and
     // never for beta (which does not).
     let mut alpha_serve = ServeProcess::spawn(&alpha);
     alpha_serve.handshake();
     fs::write(
-        alpha.join("Tools/watched.ts"),
+        alpha.join("Extras/watched.ts"),
         "export function alphaWatchedMarker() { return 1; }\n",
     )
     .unwrap();
@@ -477,7 +479,7 @@ fn global_http_uses_project_scoped_configs() {
     let mut beta_serve = ServeProcess::spawn(&beta);
     beta_serve.handshake();
     fs::write(
-        beta.join("Tools/watched.ts"),
+        beta.join("Extras/watched.ts"),
         "export function betaWatchedMarker() { return 1; }\n",
     )
     .unwrap();
@@ -500,7 +502,7 @@ fn app_config_overrides_both_projects_with_same_local_index_name() {
     let override_path = home.path().join("process-wide.toml");
     fs::write(
         &override_path,
-        "[app]\nname = \"process-wide\"\n\n[indexing]\ninclude = [\"Tools/\"]\n",
+        "[app]\nname = \"process-wide\"\n\n[indexing]\ninclude = [\"Extras/\"]\n",
     )
     .unwrap();
     let override_arg = override_path.to_string_lossy().into_owned();
@@ -517,7 +519,7 @@ fn app_config_overrides_both_projects_with_same_local_index_name() {
 
     // Initialize both namespaces first (so each has a published current root),
     // write each project's OWN config — which forbids the other's scope and, for
-    // alpha, `Tools/` too — then reindex under the process-wide APP_CONFIG.
+    // alpha, `Extras/` too — then reindex under the process-wide APP_CONFIG.
     for project in [&alpha, &beta] {
         let (out, err, ok) = cli(
             &["init", project.to_str().unwrap()],
@@ -546,12 +548,12 @@ fn app_config_overrides_both_projects_with_same_local_index_name() {
         );
     }
 
-    // APP_CONFIG won for BOTH: each index carries `Tools/helper.ts`, which
+    // APP_CONFIG won for BOTH: each index carries `Extras/helper.ts`, which
     // alpha's own config allows but beta's forbids.
     for (label, project) in [("alpha", &alpha), ("beta", &beta)] {
         let files = indexed_files(project, Some(configured_dir));
         assert!(
-            files.contains(&"Tools/helper.ts".to_string()),
+            files.contains(&"Extras/helper.ts".to_string()),
             "APP_CONFIG must override {label}'s own config: {files:?}"
         );
         // Storage stayed separate: each project's DB holds only its own tree.
@@ -574,7 +576,7 @@ fn app_config_overrides_both_projects_with_same_local_index_name() {
     assert!(ok, "beta reindex failed: stdout={out} stderr={err}");
     let beta_files = indexed_files(&beta, Some(configured_dir));
     assert!(
-        !beta_files.contains(&"Tools/helper.ts".to_string()),
+        !beta_files.contains(&"Extras/helper.ts".to_string()),
         "without APP_CONFIG beta must use its own config again: {beta_files:?}"
     );
 }

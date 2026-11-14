@@ -3,6 +3,9 @@
 //! rendezvous state leaks. The default `init` target is `none`, so no agent
 //! config is written.
 
+#[path = "support/temp_root.rs"]
+mod temp_root;
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -33,7 +36,7 @@ struct TestDir {
 
 impl TestDir {
     fn new(label: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
+        let path = temp_root::temp_root().join(format!(
             "semgraph-batchm-{label}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()

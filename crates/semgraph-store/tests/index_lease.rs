@@ -47,10 +47,20 @@ impl Drop for PermissionsGuard {
     }
 }
 
+/// A short temp base: macOS's `$TMPDIR` (`/var/folders/…/T/`) is ~50 bytes,
+/// so a socket under a test project there overflows the 104-byte `sun_path`.
+fn short_temp_dir() -> std::path::PathBuf {
+    if cfg!(target_os = "macos") {
+        std::path::PathBuf::from("/tmp")
+    } else {
+        std::env::temp_dir()
+    }
+}
+
 impl TempProject {
     fn new(label: &str) -> Self {
         let serial = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
+        let path = short_temp_dir().join(format!(
             "semgraph-index-lease-{label}-{}-{serial}",
             std::process::id()
         ));
