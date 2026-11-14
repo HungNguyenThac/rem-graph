@@ -117,22 +117,18 @@ impl Store {
         stmt.query_map([], row_to_file)?.collect()
     }
 
-    /// `(files with current chunks, files)`: how much of the index semantic
-    /// search covers.
-    pub fn chunk_coverage(&self) -> rusqlite::Result<(i64, i64)> {
-        let total = self
-            .conn
-            .query_row("SELECT COUNT(*) FROM files", [], |row| row.get(0))?;
+    /// How many files have chunks cut from their current content: the part of
+    /// the index semantic search covers.
+    pub fn chunked_file_count(&self) -> rusqlite::Result<i64> {
         if !self.has_chunk_tables()? {
-            return Ok((0, total));
+            return Ok(0);
         }
-        let covered = self.conn.query_row(
+        self.conn.query_row(
             "SELECT COUNT(*) FROM chunk_files c JOIN files f
              ON f.path = c.path AND f.content_hash = c.content_hash",
             [],
             |row| row.get(0),
-        )?;
-        Ok((covered, total))
+        )
     }
 }
 
@@ -195,7 +191,7 @@ mod tests {
         store.upsert_file(&file("a.rs", "h1")).unwrap();
         assert!(!store.has_chunk_tables().unwrap());
         assert_eq!(needing(&store), ["a.rs", "b.rs"]);
-        assert_eq!(store.chunk_coverage().unwrap(), (0, 2));
+        assert_eq!(store.chunked_file_count().unwrap(), 0);
     }
 
     #[test]
@@ -207,7 +203,7 @@ mod tests {
             .replace_file_chunks("a.rs", "h1", &[chunk(1), chunk(5)])
             .unwrap();
         assert_eq!(needing(&store), ["b.rs"]);
-        assert_eq!(store.chunk_coverage().unwrap(), (1, 2));
+        assert_eq!(store.chunked_file_count().unwrap(), 1);
         let vec: Vec<u8> = store
             .connection()
             .query_row("SELECT vec FROM chunks WHERE start_line = 5", [], |r| {
@@ -226,7 +222,7 @@ mod tests {
         // The file changes: its chunks are stale until replaced, and a
         // replacement drops the old rows instead of adding to them.
         store.upsert_file(&file("a.rs", "h2")).unwrap();
-        assert_eq!(store.chunk_coverage().unwrap(), (0, 2));
+        assert_eq!(store.chunked_file_count().unwrap(), 0);
         assert_eq!(store.files_needing_chunks().unwrap().len(), 2);
         store
             .replace_file_chunks("a.rs", "h2", &[chunk(1)])

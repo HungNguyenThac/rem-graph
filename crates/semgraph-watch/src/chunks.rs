@@ -5,16 +5,20 @@
 //! cannot be read or stored keeps no chunks and is retried by the next pass;
 //! the graph never depends on this pass succeeding. Without a model (missing,
 //! invalid, or `SEMGRAPH_SEMANTIC=0`) it does not run at all.
+//!
+//! Each file is parsed again here; the extraction's own tree is gone by now.
+// ponytail: second tree-sitter parse per file (inside the measured +22% index
+// cost); hand the extraction's trees to this pass if the index budget tightens.
 
 use std::collections::HashMap;
-use std::path::Path;
-use std::sync::{Arc, OnceLock};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use rayon::prelude::*;
 use semgraph_core::node_id::hash_content;
 use semgraph_core::source_file::{SourceText, read_source_file};
 use semgraph_core::types::FileRecord;
-use semgraph_embed::{Model, QUERY_MAX_TOKENS, bm25, chunk};
+use semgraph_embed::{Model, bm25, chunk};
 use semgraph_store::{ChunkRow, Store};
 
 /// What one pass did.
@@ -29,26 +33,39 @@ pub struct ChunkPassOutcome {
     pub failed: usize,
 }
 
-/// The process-wide model, loaded once on first use, or why semantic search
-/// is off: `SEMGRAPH_SEMANTIC=0`, no installed model, or one that fails to
-/// load (logged once, with the reason).
-pub fn semantic_model_state() -> &'static Result<Arc<Model>, String> {
-    static MODEL: OnceLock<Result<Arc<Model>, String>> = OnceLock::new();
-    MODEL.get_or_init(|| {
-        if std::env::var_os("SEMGRAPH_SEMANTIC").is_some_and(|v| v == "0") {
-            return Err("disabled by SEMGRAPH_SEMANTIC=0".into());
-        }
-        let dir = semgraph_embed::find_model_dir().ok_or("no model installed")?;
-        Model::load(&dir).map(Arc::new).map_err(|error| {
-            tracing::warn!(dir = %dir.display(), %error, "semantic search off: model failed to load");
-            format!("model in {} failed to load: {error}", dir.display())
-        })
-    })
+/// The model directory semantic search would use, or why it is off
+/// (`SEMGRAPH_SEMANTIC=0`, or no installed model). Cheap: nothing is loaded.
+pub fn semantic_model_dir() -> Result<PathBuf, &'static str> {
+    if std::env::var_os("SEMGRAPH_SEMANTIC").is_some_and(|v| v == "0") {
+        return Err("disabled by SEMGRAPH_SEMANTIC=0");
+    }
+    semgraph_embed::find_model_dir().ok_or("no model installed")
 }
 
-/// The loaded model, when semantic search is on.
+/// The loaded model, when semantic search is on. A successful load is kept for
+/// the life of the process; a missing or broken model is looked for again on
+/// the next call, so a long-running daemon picks up a model installed (or
+/// repaired) after it started. A load failure is logged on every attempt.
 pub fn semantic_model() -> Option<Arc<Model>> {
-    semantic_model_state().as_ref().ok().cloned()
+    static LOADED: Mutex<Option<(PathBuf, Arc<Model>)>> = Mutex::new(None);
+    let dir = semantic_model_dir().ok()?;
+    let mut loaded = LOADED.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((loaded_dir, model)) = loaded.as_ref()
+        && *loaded_dir == dir
+    {
+        return Some(Arc::clone(model));
+    }
+    match Model::load(&dir) {
+        Ok(model) => {
+            let model = Arc::new(model);
+            *loaded = Some((dir, Arc::clone(&model)));
+            Some(model)
+        }
+        Err(error) => {
+            tracing::warn!(dir = %dir.display(), %error, "semantic search off: model failed to load");
+            None
+        }
+    }
 }
 
 /// Run the pass with the installed model, if there is one.
@@ -58,8 +75,12 @@ pub fn backfill_chunks_with_model(
     max_file_size: u64,
 ) -> ChunkPassOutcome {
     match semantic_model() {
+        // `max_length=None`, as Semble embeds chunks: only the tokenizer's own
+        // truncation applies. A query's `Some(512)` would first cut the text to
+        // 512 x median-token-length chars, dropping tokens from chunks that are
+        // mostly whitespace.
         Some(model) => backfill_chunks(store, project_root, max_file_size, &|text| {
-            model.encode(text, Some(QUERY_MAX_TOKENS)).to_vec()
+            model.encode(text, None).to_vec()
         }),
         None => ChunkPassOutcome::default(),
     }
@@ -78,7 +99,6 @@ pub fn backfill_chunks(
         Ok(files) => files,
         Err(error) => {
             tracing::warn!(%error, "semantic pass skipped: cannot list files");
-            outcome.failed = 1;
             return outcome;
         }
     };
@@ -275,11 +295,11 @@ mod tests {
         fs::remove_file(p.root.join("a.rs")).unwrap();
         let outcome = p.pass();
         assert_eq!((outcome.chunked, outcome.failed), (1, 1));
-        assert_eq!(p.store.chunk_coverage().unwrap(), (1, 2));
+        assert_eq!(p.store.chunked_file_count().unwrap(), 1);
         // The file comes back: the next pass picks up exactly that one.
         fs::write(p.root.join("a.rs"), RUST).unwrap();
         assert_eq!(p.pass().chunked, 1);
-        assert_eq!(p.store.chunk_coverage().unwrap(), (2, 2));
+        assert_eq!(p.store.chunked_file_count().unwrap(), 2);
     }
 
     #[test]
@@ -288,7 +308,7 @@ mod tests {
         p.index("a.rs", Language::Rust, RUST);
         fs::write(p.root.join("a.rs"), "fn changed() {}\n").unwrap();
         assert_eq!(p.pass().stale, 1);
-        assert_eq!(p.store.chunk_coverage().unwrap(), (0, 1));
+        assert_eq!(p.store.chunked_file_count().unwrap(), 0);
     }
 
     #[test]

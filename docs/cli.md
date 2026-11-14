@@ -955,12 +955,15 @@ change is pending.
 available (see `SEMGRAPH_SEMANTIC` and `SEMGRAPH_MODEL_PATH`). `status --json`
 reports it under `index.semantic`:
 
-- `enabled`: whether this process found and loaded the model.
-- `reason`: why it is off (`disabled by SEMGRAPH_SEMANTIC=0`, `no model
-installed`, or the load error), `null` when enabled.
+- `enabled`: whether a model is installed and `SEMGRAPH_SEMANTIC` is not `0`.
+  `status` does not load the model; one that fails to load is logged by the
+  pass, and its files stay out of `chunkedFiles`.
+- `reason`: why it is off (`disabled by SEMGRAPH_SEMANTIC=0` or `no model
+installed`), `null` when enabled.
 - `chunkedFiles` and `files`: files whose stored chunks match their current
   content, out of all indexed files. A file that failed the pass, or changed
-  since, is retried by the next `sync`.
+  since, is retried by the next `sync`. A daemon keeps a loaded model for its
+  lifetime and looks for a missing or broken one again on each sync.
 
 Human output adds one `Semantic:` line after `DB Size`.
 
@@ -1256,7 +1259,7 @@ Three escape hatches:
 | `SEMGRAPH_UI`                      | —                                                                     | `1` enables                  | Enable the browser viewer commands `ui` / `web` (preview); otherwise they are refused and hidden from `--help`                                                                                                                                                                                 |
 | `SEMGRAPH_BROWSER`                 | —                                                                     | —                            | The program `semgraph ui` opens its URL with; `none`, `0`, `false`, `off` or empty open nothing                                                                                                                                                                                                |
 | `SEMGRAPH_SEMANTIC`                | —                                                                     | `0` disables                 | `0` turns semantic search off: `init`, `index` and `sync` skip the chunk pass, and nothing loads the model                                                                                                                                                                                     |
-| `SEMGRAPH_MODEL_PATH`              | `${XDG_DATA_HOME:-~/.local/share}/semgraph/models/potion-code-16M-v2` | —                            | Where the semantic model is read from (the install scripts put it there); if it holds no model, the Hugging Face cache copy of the pinned revision is used. No model means no chunk pass                                                                                                       |
+| `SEMGRAPH_MODEL_PATH`              | `${XDG_DATA_HOME:-~/.local/share}/semgraph/models/potion-code-16M-v2` | —                            | Where the semantic model is read from (the install scripts put it there; on Windows the default is `%LOCALAPPDATA%\semgraph\models\potion-code-16M-v2`); if it holds no model, the Hugging Face cache copy of the pinned revision is used. No model means no chunk pass                        |
 | `SEMGRAPH_DIR`                     | `.semgraph`                                                           | —                            | Select one non-empty project-local directory name; absolute paths, separators, `.`, `..`, and aliases are rejected. Unset on a WSL Windows drive (`/mnt/<drive>/`), the default is `.semgraph-wsl` unless `.semgraph/semgraph.db` already exists, so WSL never shares Windows Semgraph's index |
 
 Timeout/debounce values outside their clamp range are silently clamped to the

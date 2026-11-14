@@ -156,33 +156,44 @@ impl Model {
     }
 }
 
-/// The Hugging Face revision `scripts/install.sh` pins.
+/// The Hugging Face revision the install scripts pin.
 const MODEL_REV: &str = "e9d2a44ca6a05ac6685f3b23709ea57eb7352d5b";
 
 /// Where the install scripts put the model, in the order they look:
-/// `SEMGRAPH_MODEL_PATH`, else `${XDG_DATA_HOME:-~/.local/share}/semgraph/models/
-/// potion-code-16M-v2`; then the Hugging Face cache snapshot of the pinned
-/// revision. The first that holds `model.safetensors` wins.
+/// `SEMGRAPH_MODEL_PATH`, else the default install directory
+/// (`${XDG_DATA_HOME:-~/.local/share}/semgraph/models/potion-code-16M-v2` from
+/// `install.sh`, `%LOCALAPPDATA%\semgraph\models\potion-code-16M-v2` from
+/// `install.ps1`); then the Hugging Face cache snapshot of the pinned revision.
+/// The first that holds `model.safetensors` wins.
 pub fn find_model_dir() -> Option<PathBuf> {
-    model_dir_candidates(|k| std::env::var_os(k))
+    model_dir_candidates(cfg!(windows), |k| std::env::var_os(k))
         .into_iter()
         .find(|d| d.join("model.safetensors").is_file())
 }
 
-fn model_dir_candidates(env: impl Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
+fn model_dir_candidates(windows: bool, env: impl Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
     let set = |k: &str| env(k).filter(|v| !v.is_empty()).map(PathBuf::from);
-    let home = set("HOME");
+    let home = set(if windows { "USERPROFILE" } else { "HOME" });
     let installed = set("SEMGRAPH_MODEL_PATH").or_else(|| {
-        let data =
-            set("XDG_DATA_HOME").or_else(|| home.as_ref().map(|h| h.join(".local/share")))?;
-        Some(data.join("semgraph/models/potion-code-16M-v2"))
+        let data = if windows {
+            set("LOCALAPPDATA")
+        } else {
+            set("XDG_DATA_HOME").or_else(|| home.as_ref().map(|h| h.join(".local").join("share")))
+        }?;
+        Some(
+            data.join("semgraph")
+                .join("models")
+                .join("potion-code-16M-v2"),
+        )
     });
     let hub = set("HF_HUB_CACHE").or_else(|| {
-        let hf = set("HF_HOME").or_else(|| home.as_ref().map(|h| h.join(".cache/huggingface")))?;
+        let hf = set("HF_HOME")
+            .or_else(|| home.as_ref().map(|h| h.join(".cache").join("huggingface")))?;
         Some(hf.join("hub"))
     });
     let snapshot = hub.map(|h| {
-        h.join("models--minishlab--potion-code-16M-v2/snapshots")
+        h.join("models--minishlab--potion-code-16M-v2")
+            .join("snapshots")
             .join(MODEL_REV)
     });
     installed.into_iter().chain(snapshot).collect()
@@ -193,7 +204,11 @@ mod locate_tests {
     use super::*;
 
     fn candidates(vars: &[(&str, &str)]) -> Vec<PathBuf> {
-        model_dir_candidates(|k| {
+        candidates_on(false, vars)
+    }
+
+    fn candidates_on(windows: bool, vars: &[(&str, &str)]) -> Vec<PathBuf> {
+        model_dir_candidates(windows, |k| {
             vars.iter()
                 .find(|(n, _)| *n == k)
                 .map(|(_, v)| OsString::from(v))
@@ -233,6 +248,30 @@ mod locate_tests {
             PathBuf::from("/x/semgraph/models/potion-code-16M-v2")
         );
         assert!(dirs[1].starts_with("/hf/hub/"));
+    }
+
+    #[test]
+    fn windows_defaults_follow_install_ps1() {
+        // HOME and XDG_DATA_HOME are not what install.ps1 reads.
+        let vars = [
+            ("HOME", "/h"),
+            ("XDG_DATA_HOME", "/x"),
+            ("USERPROFILE", "/u"),
+            ("LOCALAPPDATA", "/l"),
+        ];
+        assert_eq!(
+            candidates_on(true, &vars),
+            [
+                PathBuf::from("/l/semgraph/models/potion-code-16M-v2"),
+                PathBuf::from(format!(
+                    "/u/.cache/huggingface/hub/models--minishlab--potion-code-16M-v2/snapshots/{MODEL_REV}"
+                )),
+            ]
+        );
+        // Without LOCALAPPDATA only the Hugging Face copy is left to look at.
+        let dirs = candidates_on(true, &[("USERPROFILE", "/u")]);
+        assert_eq!(dirs.len(), 1);
+        assert!(dirs[0].starts_with("/u/.cache/huggingface/hub/"));
     }
 }
 

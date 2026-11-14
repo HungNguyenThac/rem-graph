@@ -2167,10 +2167,11 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
     // Files whose content is current but whose symbols are missing: the content
     // hash behind "up to date" cannot see them (upstream #2336).
     let health = FilesMissingSymbols::of(&store)?;
-    // Files whose semantic chunks match their content, and whether the pass
-    // that keeps them current can run.
-    let (chunked_files, _) = store.chunk_coverage()?;
-    let semantic = semgraph_watch::chunks::semantic_model_state();
+    // Files whose semantic chunks match their content, and whether a model is
+    // there for the pass that keeps them current. Status does not load it: a
+    // model that fails to load shows as files left unchunked after a sync.
+    let chunked_files = store.chunked_file_count()?;
+    let semantic = semgraph_watch::chunks::semantic_model_dir();
 
     if json_output {
         let mut index_obj = json!({
@@ -2182,7 +2183,7 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
             "filesWithParseErrors": health.parse_errors.len(),
             "semantic": {
                 "enabled": semantic.is_ok(),
-                "reason": semantic.as_ref().err(),
+                "reason": semantic.as_ref().err().copied(),
                 "chunkedFiles": chunked_files,
                 "files": counts.file_count,
             },
