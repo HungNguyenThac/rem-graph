@@ -5,8 +5,8 @@ single `semgraph` binary indexes source, resolves relationships, answers graph
 queries through the CLI and MCP, and can keep an index current through a local
 daemon. It contains no AI service, LLM, inference runtime, or vector database;
 the only model path is a static embedding encoder (`semgraph-embed`; index and
-sync store its chunks, natural-language `explore` queries search them) over a
-model the install scripts fetch.
+sync store its chunks, natural-language `explore` queries search them) over an
+optional model the install scripts fetch on request.
 
 This file is the canonical instruction source for coding agents. `CLAUDE.md`
 imports it; do not create a second agent guide. Detailed, changeable behavior
@@ -72,10 +72,12 @@ exclude = ["crates/semgraph-ui/viewer/"]
    add AI, LLM, inference, ML-framework, tokenizer, or vector-database
    dependencies; `scripts/guardrail.sh` enforces the dependency boundary. The one
    embedding path is `semgraph-embed`: a hand-written static encoder (token
-   lookup and mean, no neural network) for one pinned model. The binary never
-   downloads the model (the install scripts do). A missing or invalid model turns
-   semantic search off, and output is then identical to graph-only output. Graph
-   artifacts (nodes, edges, IDs, goldens) never depend on the model.
+   lookup and mean, no neural network) for one pinned, optional model. The binary
+   never downloads the model (the install scripts do, unless
+   `SEMGRAPH_NO_MODEL=1`). Without a valid model, semantic search runs on BM25
+   and Semble's ranking alone; `SEMGRAPH_SEMANTIC=0` turns it off, and output is
+   then identical to graph-only output. Graph artifacts (nodes, edges, IDs,
+   goldens) never depend on the model.
 5. **Project containment.** Managed state stays under the selected project index
    root. Filesystem fallbacks must prove lexical containment before probing or
    reading a path. Do not broaden project authority through ancestor discovery,

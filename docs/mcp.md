@@ -304,9 +304,9 @@ native remote MCP support.
 
 ## Default vs. Full Tool Set
 
-`tools/list` surfaces only the **4 default tools** by default
-(`explore`, `node`, `search`, `callers` — the `DEFAULT_MCP_TOOLS` set). All 10
-tools remain callable via `tools/call`. To expose additional tools in `tools/list`,
+`tools/list` surfaces only the **5 default tools** by default
+(`explore`, `node`, `search`, `callers`, `semantic` — the `DEFAULT_MCP_TOOLS`
+set). All 11 tools remain callable via `tools/call`. To expose additional tools in `tools/list`,
 set the `SEMGRAPH_MCP_TOOLS` environment variable to a comma-separated list of
 short names, e.g.:
 
@@ -316,20 +316,21 @@ SEMGRAPH_MCP_TOOLS=explore,node,search,callers,impact,check semgraph serve --mcp
 
 ---
 
-## All 10 Tools
+## All 11 Tools
 
-| Tool               | Purpose                                                                                                                                 |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `semgraph_explore` | PRIMARY tool: blast radius + relationship map + dynamic-dispatch boundaries + source blocks (output is size-adaptive to project scale). |
-| `semgraph_search`  | FTS5 + multi-signal scored symbol search.                                                                                               |
-| `semgraph_node`    | Node detail (symbol view) or file view (line-numbered source). A smarter `Read`.                                                        |
-| `semgraph_callers` | Callers of a symbol (along calls/references/imports edges).                                                                             |
-| `semgraph_callees` | Targets a symbol calls.                                                                                                                 |
-| `semgraph_impact`  | Blast radius of changing a symbol (transitive incoming deps).                                                                           |
-| `semgraph_status`  | Index status summary (files/nodes/edges/DB size/stale files).                                                                           |
-| `semgraph_files`   | List/tree indexed files under a path.                                                                                                   |
-| `semgraph_check`   | Circular-dependency detection. Returns each cycle as `a.ts -> b.ts -> a.ts`.                                                            |
-| `semgraph_export`  | Whole-graph NetworkX node-link JSON export with optional PageRank centrality.                                                           |
+| Tool                | Purpose                                                                                                                                 |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `semgraph_explore`  | PRIMARY tool: blast radius + relationship map + dynamic-dispatch boundaries + source blocks (output is size-adaptive to project scale). |
+| `semgraph_search`   | FTS5 + multi-signal scored symbol search.                                                                                               |
+| `semgraph_node`     | Node detail (symbol view) or file view (line-numbered source). A smarter `Read`.                                                        |
+| `semgraph_callers`  | Callers of a symbol (along calls/references/imports edges).                                                                             |
+| `semgraph_callees`  | Targets a symbol calls.                                                                                                                 |
+| `semgraph_impact`   | Blast radius of changing a symbol (transitive incoming deps).                                                                           |
+| `semgraph_status`   | Index status summary (files/nodes/edges/DB size/stale files).                                                                           |
+| `semgraph_files`    | List/tree indexed files under a path.                                                                                                   |
+| `semgraph_check`    | Circular-dependency detection. Returns each cycle as `a.ts -> b.ts -> a.ts`.                                                            |
+| `semgraph_export`   | Whole-graph NetworkX node-link JSON export with optional PageRank centrality.                                                           |
+| `semgraph_semantic` | Semble's hybrid search over the indexed chunks: file paths, line ranges, symbol names and snippets; graph neighbors of a spelled name.                          |
 
 Every tool is query-only, so each carries MCP tool **annotations** in
 `tools/list` — `readOnlyHint: true`, `destructiveHint: false`,
@@ -404,10 +405,44 @@ names, then merges the resulting callable, Variable, and Constant names as
 dampened exact seeds. This recovers names such as `feedAtBottom` from "feed
 bottom" while keeping ordinary `semgraph_search` on its fast SQL/FTS path.
 
+### `semgraph_semantic`
+
+The two entry points split the work the same way an agent pairs Semble with a
+code graph. `semgraph_semantic` only **locates**: it runs the same Semble
+hybrid search explore seeds from (below) and returns the chunks it ranks; the
+graph adds only the neighbors of a name the query spells (`related`, below). `semgraph_explore` **locates and traces**: a natural-language query
+is located the same way and then traced through the graph, and a bag of names
+skips the search and goes straight to the graph. So an agent that already knows
+the names calls explore; one that does not can call semantic, read the file and
+line ranges, and pass the names it finds to explore or `semgraph_node`.
+
+Arguments mirror Semble's `search`: `query`; `topK` (default 5, at most 100);
+`maxSnippetLines` (default 10, `0` for locations only, `null` for the whole
+chunk). The text is Semble's MCP JSON,
+`{"query", "results": [{"file_path", "start_line", "end_line", "score", "symbols", "content"}]}`,
+or `{"error": "No results found."}`. `symbols` is semgraph's addition: the
+names of the graph symbols the chunk maps to, chosen exactly as explore picks
+its seeds (the smallest definition holding the chunk, else those starting in
+it, else the nearest one in the file; empty for a file with no symbols), ready
+to pass to `semgraph_explore` or `semgraph_node`, even with
+`maxSnippetLines: 0`. When the query spells a name the index defines (an
+identifier-shaped token, as explore's classifier reads it), the answer also
+carries `related`: up to five definitions one graph edge away from that name's
+definitions (any edge but `contains`, either direction) that no returned chunk
+already holds, as `{"file_path", "start_line", "end_line", "symbol", "of"}`
+with `of` the spelled name. They are ordered by the number of edges to the
+named symbol, then its own file, then position. The chunk ranking itself is
+unchanged, and a query that names nothing has no `related` field. A result whose file may have changed since
+its last sync keeps its location and omits `content`, since its stored lines
+may be stale. Without a model it ranks by BM25 and Semble's ranking alone. With
+semantic search off (`SEMGRAPH_SEMANTIC=0`) or no
+chunks, the call is an error that points to `semgraph_explore`. The CLI
+equivalent is `semgraph semantic "<query>" -p .`.
+
 ### Semantic seeds
 
 When the index holds semantic chunks (see `semgraph status`, "semantic
-coverage") and a model is installed, explore first classifies the query after
+coverage") and `SEMGRAPH_SEMANTIC` is not `0`, explore first classifies the query after
 dropping English stopwords. A token counts as a name only when it is
 identifier-shaped (an uppercase letter after the first character, `_`, a
 digit, `.` or `::`) and a node has exactly that name, case-sensitively; a plain
@@ -417,7 +452,8 @@ takes the graph path above unchanged.
 Otherwise (natural language, or names mixed with prose) explore locates the
 question with Semble's hybrid search over the chunks: BM25 and cosine
 candidates mixed by reciprocal rank with Semble's weights, boosts and path
-penalties. The best ten chunks are mapped to symbols of the kinds explore
+penalties. Without a model (or for chunks cut without one) there is no cosine
+channel, and BM25 carries the whole score, as in Semble's BM25 mode. The best ten chunks are mapped to symbols of the kinds explore
 reports as meaningful roots (functions, methods, types, constants, variables,
 properties and fields; never a file, import, export, parameter, enum member or
 one-line `package` declaration): the smallest one containing each chunk, else
@@ -441,7 +477,14 @@ chunks are read on demand, never held whole in memory: a query reads the
 embeddings once (one pass, shared with the deeper search when one runs), the
 BM25 postings of its own terms, and the locations of its candidates, so a
 process's memory does not grow with the
-project and every query sees what the last sync committed. Chunks of a file
+project and every query sees what the last sync committed. The server that
+sessions share is the exception for the embeddings alone: a project's daemon
+and an HTTP server keep them in memory between queries, about 1 KB a chunk for
+the project searched last, and read them again when the stored chunks change.
+Every session of the project then searches the one copy. The scores and the
+order are the same as a read of the index gives; postings and locations are
+still read per query. A session that answers in-process (`SEMGRAPH_NO_DAEMON=1`,
+or the session that started the daemon) holds nothing. Chunks of a file
 whose content changed since they were cut are ignored until the next pass. `SEMGRAPH_SEMANTIC=0`, a missing or broken model,
 or an index without chunks gives exactly the graph-only output. A session
 served by a shared daemon sends the switch with each tool call (`_meta` key
@@ -645,7 +688,7 @@ connections last until the server exits.
 
 ## Project resolution
 
-`tools/list` **always** returns the full default tool surface (4 tools by
+`tools/list` **always** returns the full default tool surface (5 tools by
 default, or the `SEMGRAPH_MCP_TOOLS` allowlist). What changes depending on
 whether a default project was resolved is which tool parameters are required:
 

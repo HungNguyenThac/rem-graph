@@ -220,6 +220,39 @@ below remain immutable historical evidence.
 
 ## Sync log
 
+### 2026-11-16 — The scan reads every directory's own `.gitignore`
+
+Not an upstream port: the scan, the watcher and single-path membership read
+only the project-root `.gitignore` (and `.git/info/exclude`), so a file that a
+directory's own `.gitignore` ignores was indexed. On a monorepo of 18,626
+indexed files, 19 were ones `git check-ignore --no-index` reports ignored
+through two nested `.gitignore` files (a generated Prisma client, a coverage
+report): 2,312 nodes and 2,157 semantic chunks of generated code in name and
+semantic search. A sync under the new rule removed exactly those 19. Upstream's index of the same checkout was reported to hold none of
+them; that report was not re-run for this entry and upstream's source was not
+read. The earlier rows below record that upstream discovers files through
+`git ls-files`, which would give that result.
+
+- **Rule.** A `.gitignore` in any directory the scan walks applies below that
+  directory with git's rules; the file nearest a path with a rule for it
+  decides; none is read below an ignored directory. `include` still forces a
+  path in, and the user-wide `core.excludesFile` is still never read. A scan of
+  a twelve-file fixture with three nested files matches
+  `git ls-files -o --exclude-standard` on it.
+- **One matcher.** `ProjectGitignore` (was `RootGitignore`) serves the scan,
+  `scan_membership` and the watch policy, so they cannot disagree.
+- **Watcher.** The `.gitignore` of a watched directory is a control file: an
+  edit reloads the scope and schedules one full reconcile, as the root's does.
+- **Pending status.** A nested `.gitignore` no longer forces the full
+  inventory by itself. The git fast path declines when a `.gitignore` is among
+  its candidates or git itself ignores one in a directory the scan walks, and
+  the scope fingerprint carries an ignore-rules revision, so a record written
+  under the old rule is not trusted.
+- **Graph and schema impact.** None per file: extraction output, node IDs and
+  the extraction version are unchanged, and no golden corpus holds a nested
+  `.gitignore`. An existing index drops the newly ignored files on its next
+  full sync.
+
 ### 2026-10-22 — `b635dd46..e8ddc4e2` AUDITED; its `DEFER` rows join the follow-up pull request
 
 - **Range:** colby `main` of 2026-10-07 (`b635dd46`) to colby `main` of

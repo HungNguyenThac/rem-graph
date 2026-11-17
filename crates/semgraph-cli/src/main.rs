@@ -540,6 +540,24 @@ enum Command {
         #[arg(short = 'j', long = "json")]
         json: bool,
     },
+    /// Locate code by meaning (the shell equivalent of the MCP
+    /// `semgraph_semantic` tool): Semble's hybrid search over the indexed
+    /// chunks. Prints Semble's JSON results (file, line range, score, snippet),
+    /// with no graph; pass the names it finds to `explore` or `node`. NO LLM.
+    Semantic {
+        /// A natural-language or code query.
+        query: String,
+        /// Project root. Query commands require `-p/--path`; do not append the
+        /// project as another positional argument.
+        #[arg(short, long)]
+        path: Option<PathBuf>,
+        /// Number of results.
+        #[arg(long = "top-k", default_value_t = 5)]
+        top_k: usize,
+        /// Source lines per result (0: locations only).
+        #[arg(long = "max-snippet-lines")]
+        max_snippet_lines: Option<usize>,
+    },
     /// Read one symbol or file (the shell equivalent of the MCP `semgraph_node`
     /// tool). Runs the SAME engine: for a symbol it prints its source plus the
     /// caller/callee trail; for a file it prints the line-numbered source plus
@@ -857,6 +875,12 @@ fn run(cli: Cli) -> Result<()> {
             max_files,
             json,
         } => cmd_explore(query, path, max_files, json),
+        Command::Semantic {
+            query,
+            path,
+            top_k,
+            max_snippet_lines,
+        } => cmd_semantic(query, path, top_k, max_snippet_lines),
         Command::Node {
             target,
             path,
@@ -2201,11 +2225,12 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
     // Files whose content is current but whose symbols are missing: the content
     // hash behind "up to date" cannot see them (upstream #2336).
     let health = FilesMissingSymbols::of(&store)?;
-    // Files whose semantic chunks match their content, and whether a model is
-    // there for the pass that keeps them current. Status does not load it: a
-    // model that fails to load shows as files left unchunked after a sync.
+    // Files whose semantic chunks match their content, whether semantic search
+    // is on, and whether a model embeds the chunks (without one, BM25 alone
+    // searches them). Status does not load the model.
     let chunked_files = store.chunked_file_count()?;
-    let semantic = semgraph_watch::chunks::semantic_model_dir();
+    let semantic_on = semgraph_watch::chunks::semantic_enabled();
+    let model = semgraph_watch::chunks::semantic_model_dir();
 
     if json_output {
         let mut index_obj = json!({
@@ -2216,8 +2241,9 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
             "filesNeedingReindex": health.needs_reindex.len(),
             "filesWithParseErrors": health.parse_errors.len(),
             "semantic": {
-                "enabled": semantic.is_ok(),
-                "reason": semantic.as_ref().err().copied(),
+                "enabled": semantic_on,
+                "reason": (!semantic_on).then_some("disabled by SEMGRAPH_SEMANTIC=0"),
+                "model": model.is_ok(),
                 "chunkedFiles": chunked_files,
                 "files": counts.file_count,
             },
@@ -2277,13 +2303,19 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
     println!("  Edges:     {}", format_number(counts.edge_count));
     println!("  DB Size:   {:.2} MB", db_size as f64 / 1024.0 / 1024.0);
     print_wal_status(wal_size, db_size);
-    match semantic {
-        Ok(_) => println!(
-            "  Semantic:  {} of {} files chunked",
+    if semantic_on {
+        println!(
+            "  Semantic:  {} of {} files chunked{}",
             format_number(chunked_files),
-            format_number(counts.file_count)
-        ),
-        Err(reason) => println!("  Semantic:  off ({reason})"),
+            format_number(counts.file_count),
+            if model.is_ok() {
+                ""
+            } else {
+                " (BM25, no model)"
+            }
+        );
+    } else {
+        println!("  Semantic:  off (disabled by SEMGRAPH_SEMANTIC=0)");
     }
     println!("  Backend:   rusqlite - bundled SQLite");
     println!("  Journal:   {}\n", journal_mode(&store)?);
@@ -2760,6 +2792,9 @@ fn cmd_serve(
                 // A failed upgrade stops this daemon before the gate.
                 upgrade_outdated_index_for_daemon(&project_root)
                     .context("running as detached MCP daemon")?;
+                // Every session of the project searches through this one
+                // process: its embeddings are read once and shared.
+                semgraph_mcp::share_embeddings_in_memory();
                 let gate = |root: &Path| authorize_daemon_startup(root);
                 return semgraph_daemon::run_foreground_gated(
                     &project_root,
@@ -3077,6 +3112,9 @@ fn resolve_http_addr(http_addr: &str) -> Result<std::net::SocketAddr> {
 /// Indirection to `semgraph_mcp::serve_http` (streamable-HTTP via rmcp, the
 /// sole HTTP transport).
 fn serve_http_impl(default_project: Option<PathBuf>, addr: std::net::SocketAddr) -> Result<()> {
+    // One process answers every client of this address: it shares the
+    // embeddings of the project searched last.
+    semgraph_mcp::share_embeddings_in_memory();
     semgraph_mcp::serve_http_with_project_services(
         default_project,
         addr,
@@ -5048,6 +5086,24 @@ fn cmd_explore(
     print_engine_result("explore", &query, &result, json_output, false)
 }
 
+fn cmd_semantic(
+    query: String,
+    path: Option<PathBuf>,
+    top_k: usize,
+    max_snippet_lines: Option<usize>,
+) -> Result<()> {
+    let project = resolve_required_project(path)?;
+    let mut args = json!({ "query": query, "topK": top_k });
+    if let Some(lines) = max_snippet_lines {
+        args["maxSnippetLines"] = json!(lines);
+    }
+    let result = match call_via_daemon(&project, "semgraph_semantic", &args, DAEMON_TOOL_TIMEOUT) {
+        Some(result) => result,
+        None => semgraph_mcp::SemgraphEngine::open(&project)?.execute("semgraph_semantic", &args),
+    };
+    print_engine_result("semantic", &query, &result, false, false)
+}
+
 /// How long `explore` waits for the daemon's answer before answering
 /// in-process instead.
 const DAEMON_TOOL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -6000,6 +6056,10 @@ fn index_project_inner(
 
     let mut spill = SpillWriter::new(index_root.clone())?;
     let mut pending_nodes: Vec<Node> = Vec::with_capacity(NODE_FLUSH_ROWS);
+    // WAL-valve fold threshold (#1231): with bulk autocheckpoint deferred
+    // (set_bulk_index_pragmas), every write loop below folds the WAL back
+    // whenever it grows past this size, so it never balloons unbounded.
+    let wal_valve_bytes = semgraph_store::wal_valve_threshold_bytes();
 
     let bar = progress_bar(
         files.len() as u64,
@@ -6235,6 +6295,7 @@ fn index_project_inner(
                 if pending_nodes.len() >= NODE_FLUSH_ROWS {
                     store.upsert_nodes(&pending_nodes)?;
                     pending_nodes.clear();
+                    store.checkpoint_wal_if_over(wal_valve_bytes)?;
                 }
                 spill.write_edges(&result.edges)?;
                 spill.write_refs(&result.unresolved_references)?;
@@ -6404,10 +6465,6 @@ fn index_project_inner(
     finish_phase(&pb, "Persisted nodes");
     diagnostic_run.phase_end("node_write", node_write_started.elapsed(), json!({}));
 
-    // WAL-valve fold threshold (#1231): with bulk autocheckpoint deferred
-    // (set_bulk_index_pragmas), fold the WAL back whenever it grows past this
-    // size so it never balloons unbounded across the edge/ref replay passes.
-    let wal_valve_bytes = semgraph_store::wal_valve_threshold_bytes();
     let mut spill = spill.into_reader()?;
     diagnostic_run.phase_start("edge_write");
     let edge_write_started = std::time::Instant::now();
@@ -6567,16 +6624,17 @@ fn index_project_inner(
     }
     // Semantic chunks, after the graph is complete; a failure here costs only
     // the failing file's chunks, never the publish.
-    if semgraph_watch::chunks::semantic_model().is_some() {
+    if semgraph_watch::chunks::semantic_enabled() {
         diagnostic_run.phase_start("semantic_chunks");
         let chunks_started = std::time::Instant::now();
-        let pb = phase_spinner("Embedding chunks", quiet);
-        let pass = semgraph_watch::chunks::backfill_chunks_with_model(
+        let pb = phase_spinner("Chunking for search", quiet);
+        let pass = semgraph_watch::chunks::run_chunk_pass(
             &mut store,
             project,
             options.max_file_size,
+            Some(wal_valve_bytes),
         );
-        finish_phase(&pb, "Embedded chunks");
+        finish_phase(&pb, "Chunked for search");
         diagnostic_run.phase_end(
             "semantic_chunks",
             chunks_started.elapsed(),

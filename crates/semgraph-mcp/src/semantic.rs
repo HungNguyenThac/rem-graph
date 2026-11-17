@@ -6,24 +6,30 @@
 //! symbols those chunks cover become the roots the graph path traces from.
 //! The names the query spells exactly fill only the slots the chunks leave.
 //!
-//! No chunk index is held in memory. A query reads the store on demand: one
-//! pass over the embeddings, the postings of its own terms and the locations
-//! of its candidates, read once even when the search goes deeper, so every
-//! query sees what the last sync committed. With `SEMGRAPH_SEMANTIC=0`,
-//! without a model, or without chunks, no seed is produced and explore
-//! answers exactly as the graph-only build did.
+//! A query reads the store on demand: one pass over the embeddings, the
+//! postings of its own terms and the locations of its candidates, read once
+//! even when the search goes deeper, so every query sees what the last sync
+//! committed. Only the server sessions share (the project daemon, an HTTP
+//! server) keeps anything between queries: the embeddings, read again when
+//! the stored chunks move ([`share_embeddings_in_memory`]). Postings and
+//! locations are never held. Without a model the search runs on
+//! BM25 and Semble's ranking alone. With `SEMGRAPH_SEMANTIC=0` or without
+//! chunks, no seed is produced and explore answers exactly as the graph-only
+//! build did.
 
 use std::collections::HashMap;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use semgraph_core::file_class::is_test_file;
-use semgraph_core::types::{Node, NodeKind};
+use semgraph_core::types::{EdgeKind, Node, NodeKind};
 use semgraph_embed::bm25::Posting;
 use semgraph_embed::search::{
-    ChunkMeta, ChunkSource, Corpus, Retrieval, SourceChunk, cosine, norm,
+    ChunkMeta, ChunkSource, Corpus, Retrieval, SourceChunk, cosine, cosine_with_norm, norm,
 };
-use semgraph_store::{ChunkLocation, ChunkView, Store};
+use semgraph_store::{ChunkLocation, ChunkRevision, ChunkView, Store};
 
 /// Stopwords dropped before classification (Semble `boosting.py`).
 const STOPWORDS: [&str; 33] = [
@@ -46,6 +52,8 @@ const OVERLAP_CAP: usize = 3;
 /// How much deeper the search goes when the best [`SEARCH_CHUNKS`] chunks name
 /// too few symbols (chunks of docs or config files seed nothing).
 const BACKFILL_DEPTH: usize = 4;
+/// Graph neighbors of the named symbols one `semgraph_semantic` answer lists.
+const RELATED_CAP: usize = 5;
 const ROUTING_LOG: &str = "routing.jsonl";
 const ROUTING_LOG_MAX_BYTES: u64 = 1 << 20;
 /// Characters of the query the routing log keeps: the prompt hook passes the
@@ -130,16 +138,179 @@ pub(crate) fn classify(query: &str, defines: &dyn Fn(&str) -> bool) -> Classifie
     }
 }
 
+/// Whether this process keeps a project's embeddings between queries.
+static SHARE_EMBEDDINGS: AtomicBool = AtomicBool::new(false);
+
+/// The embeddings this process holds: those of the project searched last.
+// ponytail: one project per process and a full re-read whenever its chunks
+// move (the cost every query paid before). Hold more projects, or patch the
+// rows of the files a sync rewrote, if a server searches several projects or
+// one under constant edits.
+static HELD_EMBEDDINGS: Mutex<Option<Arc<Embeddings>>> = Mutex::new(None);
+
+/// Keep a project's embeddings in memory between this process's queries, about
+/// 1 KB a chunk. For the one server that sessions share (the project daemon,
+/// an HTTP server): there one copy serves every session. A process that serves
+/// a single session never calls this and reads the store for every query, so
+/// several of them do not each hold a copy.
+pub fn share_embeddings_in_memory() {
+    SHARE_EMBEDDINGS.store(true, Ordering::Relaxed);
+}
+
+/// Every chunk row of one database at one revision, in scan order, with the
+/// embeddings decoded and their norms taken once.
+struct Embeddings {
+    db: PathBuf,
+    revision: ChunkRevision,
+    ids: Vec<i64>,
+    token_counts: Vec<u32>,
+    /// Each chunk's file, an index into `paths`.
+    files: Vec<u32>,
+    paths: Vec<String>,
+    /// Each chunk's row in `vecs` and `norms`; `None` for one cut without a
+    /// model.
+    embedded: Vec<Option<u32>>,
+    vecs: Vec<f32>,
+    norms: Vec<f64>,
+}
+
+impl Embeddings {
+    fn read(db: &Path, view: &ChunkView<'_>) -> anyhow::Result<Self> {
+        let dim = semgraph_embed::DIM;
+        let (mut ids, mut token_counts, mut files) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut paths, mut embedded) = (Vec::<String>::new(), Vec::new());
+        let (mut vecs, mut norms) = (Vec::new(), Vec::new());
+        let mut file_of: HashMap<String, u32> = HashMap::new();
+        let revision = view.snapshot(|id, path, token_count, bytes| {
+            let file = match file_of.get(path) {
+                Some(file) => *file,
+                None => {
+                    paths.push(path.to_string());
+                    let file = (paths.len() - 1) as u32;
+                    file_of.insert(path.to_string(), file);
+                    file
+                }
+            };
+            ids.push(id);
+            token_counts.push(token_count);
+            files.push(file);
+            embedded.push((bytes.len() == dim * 4).then(|| {
+                let row = norms.len();
+                vecs.extend(
+                    bytes
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|b| f32::from_le_bytes(*b)),
+                );
+                norms.push(norm(&vecs[row * dim..]));
+                row as u32
+            }));
+        })?;
+        Ok(Self {
+            db: db.to_path_buf(),
+            revision,
+            ids,
+            token_counts,
+            files,
+            paths,
+            embedded,
+            vecs,
+            norms,
+        })
+    }
+
+    /// What [`ChunkView::scan`] and the store source's arithmetic give for
+    /// the same rows, to the bit: the chunks of fresh files, each embedded
+    /// one scored by the same sum over its own elements.
+    fn scan(&self, view: &ChunkView<'_>, query_vec: &[f32]) -> (Vec<(i64, f64)>, Corpus) {
+        let dim = semgraph_embed::DIM;
+        let fresh: Vec<bool> = self.paths.iter().map(|path| !view.is_stale(path)).collect();
+        let width_ok = query_vec.len() == dim;
+        let mut corpus = Corpus::default();
+        let mut scored: Vec<(i64, usize)> = Vec::new();
+        for (chunk, file) in self.files.iter().enumerate() {
+            if !fresh[*file as usize] {
+                continue;
+            }
+            corpus.docs += 1;
+            corpus.total_len += u64::from(self.token_counts[chunk]);
+            if let Some(row) = self.embedded[chunk].filter(|_| width_ok) {
+                scored.push((self.ids[chunk], row as usize));
+            }
+        }
+        let qn = norm(query_vec);
+        let mut dense = vec![(0, 0.0); scored.len()];
+        let workers = std::thread::available_parallelism().map_or(1, usize::from);
+        let share = scored.len().div_ceil(workers).max(1);
+        // One chunk's score never reads another's, so splitting the chunks
+        // across threads changes no value and no order.
+        std::thread::scope(|scope| {
+            for (rows, out) in scored.chunks(share).zip(dense.chunks_mut(share)) {
+                scope.spawn(move || {
+                    for (&(id, row), slot) in rows.iter().zip(out) {
+                        let vec = &self.vecs[row * dim..(row + 1) * dim];
+                        *slot = (id, cosine_with_norm(query_vec, qn, vec, self.norms[row]));
+                    }
+                });
+            }
+        });
+        (dense, corpus)
+    }
+}
+
+/// The held embeddings of `store` at its current revision. `None` unless
+/// this process shares them, or when they cannot be read: the query then
+/// reads the store as any other.
+fn held_embeddings(store: &Store, view: &ChunkView<'_>) -> Option<Arc<Embeddings>> {
+    if !SHARE_EMBEDDINGS.load(Ordering::Relaxed) {
+        return None;
+    }
+    hold_embeddings(&HELD_EMBEDDINGS, store, view)
+        .inspect_err(|error| tracing::warn!(%error, "semantic search: cannot hold embeddings"))
+        .ok()
+}
+
+/// The embeddings `held` keeps when they are `store`'s at its current
+/// revision; otherwise read now and kept in their place (it held none,
+/// another project's, or an older revision's).
+fn hold_embeddings(
+    held: &Mutex<Option<Arc<Embeddings>>>,
+    store: &Store,
+    view: &ChunkView<'_>,
+) -> anyhow::Result<Arc<Embeddings>> {
+    let revision = view.revision()?;
+    let mut held = held.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(current) = held.as_ref()
+        && current.db == store.path()
+        && current.revision == revision
+    {
+        return Ok(Arc::clone(current));
+    }
+    // Dropped before the read, so two revisions are not held at once.
+    *held = None;
+    let current = Arc::new(Embeddings::read(store.path(), view)?);
+    *held = Some(Arc::clone(&current));
+    Ok(current)
+}
+
 /// The store's searchable chunks as a [`ChunkSource`], read on demand: a
 /// query reads the embeddings once, its own terms' postings and its
-/// candidates' locations, so no process holds a project's index in memory and
-/// every query sees what the last sync committed.
-pub(crate) struct StoreSource<'a>(ChunkView<'a>);
+/// candidates' locations, so every query sees what the last sync committed.
+/// In a process that shares embeddings the pass over them reads memory
+/// instead ([`share_embeddings_in_memory`]), with the same result.
+pub(crate) struct StoreSource<'a> {
+    view: ChunkView<'a>,
+    held: Option<Arc<Embeddings>>,
+}
 
 /// `None` before any chunk was written, or when the chunks cannot be read.
 pub(crate) fn chunk_source(store: &Store) -> Option<StoreSource<'_>> {
     match store.chunk_view(semgraph_embed::DIM) {
-        Ok(view) => view.map(StoreSource),
+        Ok(view) => view.map(|view| StoreSource {
+            held: held_embeddings(store, &view),
+            view,
+        }),
         Err(error) => {
             tracing::warn!(%error, "semantic search skipped: cannot read chunks");
             None
@@ -171,15 +342,19 @@ fn source_chunks(locations: Vec<ChunkLocation>) -> Vec<SourceChunk> {
 
 impl ChunkSource for StoreSource<'_> {
     fn scan(&self, query_vec: &[f32]) -> (Vec<(i64, f64)>, Corpus) {
+        if let Some(held) = &self.held {
+            return held.scan(&self.view, query_vec);
+        }
         let qn = norm(query_vec);
         let width_ok = query_vec.len() == semgraph_embed::DIM;
         let mut dense = Vec::new();
         let mut corpus = Corpus::default();
         let mut vec = vec![0.0f32; semgraph_embed::DIM];
-        let read = self.0.scan(|id, len, bytes| {
+        let read = self.view.scan(|id, len, bytes| {
             corpus.docs += 1;
             corpus.total_len += u64::from(len);
-            if width_ok {
+            // A chunk cut without a model has no embedding: BM25 alone sees it.
+            if width_ok && bytes.len() == semgraph_embed::DIM * 4 {
                 for (x, b) in vec.iter_mut().zip(bytes.as_chunks::<4>().0) {
                     *x = f32::from_le_bytes(*b);
                 }
@@ -196,19 +371,19 @@ impl ChunkSource for StoreSource<'_> {
     }
 
     fn postings(&self, term: &str) -> Vec<Posting> {
-        or_empty(self.0.postings(term), "postings")
+        or_empty(self.view.postings(term), "postings")
     }
 
     fn chunks(&self, ids: &[i64]) -> Vec<SourceChunk> {
-        source_chunks(or_empty(self.0.locations(ids), "chunk locations"))
+        source_chunks(or_empty(self.view.locations(ids), "chunk locations"))
     }
 
     fn file_paths(&self) -> Vec<String> {
-        or_empty(self.0.paths(), "chunked paths")
+        or_empty(self.view.paths(), "chunked paths")
     }
 
     fn chunks_in(&self, paths: &[String]) -> Vec<SourceChunk> {
-        source_chunks(or_empty(self.0.in_paths(paths), "chunks of paths"))
+        source_chunks(or_empty(self.view.in_paths(paths), "chunks of paths"))
     }
 }
 
@@ -226,7 +401,7 @@ pub(crate) struct Seed {
 /// never drops out while it has code; a one-line declaration such as Kotlin's
 /// `package` is no scope and never seeds. Both tiers place the same way: see
 /// [`place`].
-fn chunk_nodes(chunk: &ChunkMeta, in_file: &[Node]) -> Vec<Node> {
+pub(crate) fn chunk_nodes(chunk: &ChunkMeta, in_file: &[Node]) -> Vec<Node> {
     let found = place(chunk, in_file, &|n| {
         crate::engine::is_meaningful_kind(n.kind)
     });
@@ -333,23 +508,7 @@ pub(crate) fn seeds(
         seed_from(&search(SEARCH_CHUNKS * BACKFILL_DEPTH), &mut out);
     }
     for name in names {
-        let mut exact = store.nodes_by_name(lookup_name(name)).unwrap_or_default();
-        // A definition in a test file comes after the real one.
-        exact.sort_by(|a, b| {
-            (
-                is_test_file(&a.file_path),
-                a.file_path.as_str(),
-                a.start_line,
-                a.id.as_str(),
-            )
-                .cmp(&(
-                    is_test_file(&b.file_path),
-                    b.file_path.as_str(),
-                    b.start_line,
-                    b.id.as_str(),
-                ))
-        });
-        for node in exact.into_iter().take(EXACT_PER_NAME) {
+        for node in exact_nodes(store, name) {
             push(node, &mut out);
         }
     }
@@ -357,6 +516,101 @@ pub(crate) fn seeds(
         .enumerate()
         .map(|(i, node)| Seed { node, rank: i + 1 })
         .collect()
+}
+
+/// The definitions of a name the query spells: at most [`EXACT_PER_NAME`], one
+/// outside test files before one in them.
+fn exact_nodes(store: &Store, name: &str) -> Vec<Node> {
+    let mut exact = store.nodes_by_name(lookup_name(name)).unwrap_or_default();
+    exact.sort_by(|a, b| {
+        (
+            is_test_file(&a.file_path),
+            a.file_path.as_str(),
+            a.start_line,
+            a.id.as_str(),
+        )
+            .cmp(&(
+                is_test_file(&b.file_path),
+                b.file_path.as_str(),
+                b.start_line,
+                b.id.as_str(),
+            ))
+    });
+    exact.truncate(EXACT_PER_NAME);
+    exact
+}
+
+/// A symbol the graph ties to a name the query spells.
+#[derive(Debug, Clone)]
+pub(crate) struct Related {
+    pub node: Node,
+    /// The spelled name it is tied to.
+    pub of: String,
+}
+
+/// What the graph adds to a located answer: the definitions one edge away
+/// (any kind but `contains`, either direction) from the symbols the query
+/// names, which a chunk ranking does not reach from the name alone. Most
+/// edges to the named symbol first, then its own file, then position; without
+/// those a `shown` chunk already holds, at most [`RELATED_CAP`]. Empty for a
+/// query that names nothing.
+pub(crate) fn related(store: &Store, names: &[String], shown: &[ChunkMeta]) -> Vec<Related> {
+    let mut found: Vec<(std::cmp::Reverse<usize>, bool, Related)> = Vec::new();
+    for name in names {
+        let named = exact_nodes(store, name);
+        let ids: Vec<String> = named.iter().map(|n| n.id.clone()).collect();
+        let mut edges: HashMap<String, usize> = HashMap::new();
+        let ends = or_empty(
+            store.outgoing_edges_from(&ids, &[]),
+            "edges of a named symbol",
+        )
+        .into_iter()
+        .map(|e| (e.kind, e.target))
+        .chain(
+            or_empty(
+                store.incoming_edges_to(&ids, &[]),
+                "edges to a named symbol",
+            )
+            .into_iter()
+            .map(|e| (e.kind, e.source)),
+        );
+        for (kind, other) in ends {
+            if kind != EdgeKind::Contains && !ids.contains(&other) {
+                *edges.entry(other).or_default() += 1;
+            }
+        }
+        let others: Vec<String> = edges.keys().cloned().collect();
+        for (id, node) in store.nodes_by_ids(&others).unwrap_or_default() {
+            if crate::engine::is_meaningful_kind(node.kind) {
+                let away = !named.iter().any(|n| n.file_path == node.file_path);
+                let of = name.clone();
+                found.push((std::cmp::Reverse(edges[&id]), away, Related { node, of }));
+            }
+        }
+    }
+    found.sort_by(|a, b| {
+        let place = |r: &Related| {
+            (
+                r.node.file_path.clone(),
+                r.node.start_line,
+                r.node.id.clone(),
+            )
+        };
+        (a.0, a.1, place(&a.2)).cmp(&(b.0, b.1, place(&b.2)))
+    });
+    let mut out: Vec<Related> = Vec::new();
+    for (_, _, related) in found {
+        let node = &related.node;
+        let held = shown.iter().any(|c| {
+            c.file_path == node.file_path
+                && c.start_line as i64 <= node.start_line
+                && node.start_line <= c.end_line as i64
+        });
+        if !held && out.len() < RELATED_CAP && !out.iter().any(|r| r.node.id == node.id) {
+            out.push(related);
+        }
+    }
+    out
 }
 
 /// Each chunk's first symbol in chunk order, then each one's second, and so
@@ -569,6 +823,62 @@ mod tests {
             .into_iter()
             .map(|s| s.node.name)
             .collect()
+    }
+
+    #[test]
+    fn related_lists_the_graph_neighbors_of_a_spelled_name() {
+        let mut db = db("related");
+        for path in ["a.rs", "b.rs"] {
+            db.store.upsert_file(&record(path, "h")).unwrap();
+        }
+        let named = node("runJob", "a.rs", 10, 20, NodeKind::Function);
+        let inner = node("local", "a.rs", 12, 12, NodeKind::Variable);
+        let twice = node("farTwice", "b.rs", 1, 5, NodeKind::Function);
+        let near = node("nearOnce", "a.rs", 30, 40, NodeKind::Function);
+        let caller = node("callsIt", "b.rs", 50, 60, NodeKind::Function);
+        let shown = node("alreadyShown", "b.rs", 70, 80, NodeKind::Function);
+        let nodes = [&named, &inner, &twice, &near, &caller, &shown];
+        db.store.upsert_nodes(&nodes.map(|n| n.clone())).unwrap();
+        let edge = |source: &Node, target: &Node, kind, line| semgraph_core::types::Edge {
+            id: None,
+            source: source.id.clone(),
+            target: target.id.clone(),
+            kind,
+            metadata: None,
+            line: Some(line),
+            col: None,
+            provenance: None,
+        };
+        db.store
+            .insert_edges(&[
+                edge(&named, &inner, EdgeKind::Contains, 12),
+                edge(&named, &twice, EdgeKind::Calls, 13),
+                edge(&named, &twice, EdgeKind::Calls, 14),
+                edge(&named, &near, EdgeKind::References, 15),
+                edge(&caller, &named, EdgeKind::Calls, 55),
+                edge(&named, &shown, EdgeKind::Calls, 16),
+            ])
+            .unwrap();
+        let chunk = ChunkMeta {
+            file_path: "b.rs".into(),
+            start_line: 65,
+            end_line: 75,
+        };
+        let names = |query: &[&str]| -> Vec<String> {
+            let query: Vec<String> = query.iter().map(|n| (*n).to_string()).collect();
+            related(&db.store, &query, std::slice::from_ref(&chunk))
+                .into_iter()
+                .map(|r| format!("{}<{}", r.node.name, r.of))
+                .collect()
+        };
+        // Most edges first, then the named symbol's own file, then position;
+        // never what it contains, nor what a returned chunk already holds.
+        assert_eq!(
+            names(&["runJob"]),
+            ["farTwice<runJob", "nearOnce<runJob", "callsIt<runJob"]
+        );
+        assert!(names(&[]).is_empty());
+        assert!(names(&["noSuchName"]).is_empty());
     }
 
     #[test]
@@ -980,6 +1290,89 @@ mod tests {
                 assert_eq!(got, want, "{query:?} top_k={top_k}");
             }
         }
+    }
+
+    /// Held embeddings score as a read of the store does, to the bit; they
+    /// leave a stale file out without being read again, and are read again
+    /// exactly when the stored chunks move.
+    #[test]
+    fn held_embeddings_scan_as_the_store_does_and_follow_its_chunks() {
+        let mut db = db("held");
+        let vec_of = |seed: usize| -> Vec<f32> {
+            (0..semgraph_embed::DIM)
+                .map(|i| ((i * 31 + seed * 17) % 23) as f32 / 7.0 - 1.5)
+                .collect()
+        };
+        let chunk = |start: usize, vec: Vec<f32>, token_count: usize| ChunkRow {
+            start_line: start,
+            end_line: start + 2,
+            vec,
+            token_count,
+            terms: vec![("word".into(), 1)],
+        };
+        let write = |db: &mut Db, path: &str, hash: &str, rows: &[ChunkRow]| {
+            db.store.upsert_file(&record(path, hash)).unwrap();
+            db.store.replace_file_chunks(path, hash, rows).unwrap();
+        };
+        // Written out of path order; `b.rs` holds a chunk cut without a model.
+        write(&mut db, "c.rs", "h", &[chunk(1, vec_of(1), 5)]);
+        write(
+            &mut db,
+            "a.rs",
+            "h",
+            &[chunk(1, vec_of(2), 7), chunk(9, vec_of(3), 4)],
+        );
+        write(
+            &mut db,
+            "b.rs",
+            "h",
+            &[chunk(1, vec_of(4), 3), chunk(9, Vec::new(), 6)],
+        );
+        let held = Mutex::new(None);
+        // Both passes for one query; the embeddings the second one read from.
+        let compare = |db: &Db, context: &str| -> (Arc<Embeddings>, Corpus, usize) {
+            let view = || db.store.chunk_view(semgraph_embed::DIM).unwrap().unwrap();
+            let from_store = StoreSource {
+                view: view(),
+                held: None,
+            };
+            let kept = hold_embeddings(&held, &db.store, &view()).unwrap();
+            let from_memory = StoreSource {
+                view: view(),
+                held: Some(Arc::clone(&kept)),
+            };
+            let query = vec_of(9);
+            let want = from_store.scan(&query);
+            assert_eq!(from_memory.scan(&query), want, "{context}");
+            // A query of another width has no dense scores on either pass.
+            assert_eq!(
+                from_memory.scan(&[1.0]),
+                from_store.scan(&[1.0]),
+                "{context}"
+            );
+            (kept, want.1, want.0.len())
+        };
+
+        let (first, corpus, scored) = compare(&db, "as written");
+        assert_eq!((corpus.docs, corpus.total_len, scored), (5, 25, 4));
+        let (again, ..) = compare(&db, "unchanged");
+        assert!(Arc::ptr_eq(&first, &again), "the same revision is kept");
+
+        // A record that moved on makes the file stale: left out, not re-read.
+        db.store.upsert_file(&record("b.rs", "h2")).unwrap();
+        let (stale, corpus, scored) = compare(&db, "b.rs stale");
+        assert!(Arc::ptr_eq(&first, &stale));
+        assert_eq!((corpus.docs, scored), (3, 3));
+
+        // Its chunks rewritten, then a file gone: each moves the revision.
+        write(&mut db, "b.rs", "h2", &[chunk(1, vec_of(5), 2)]);
+        let (rewritten, corpus, scored) = compare(&db, "b.rs rewritten");
+        assert!(!Arc::ptr_eq(&first, &rewritten));
+        assert_eq!((corpus.docs, scored), (4, 4));
+        db.store.delete_file_record("c.rs").unwrap();
+        let (removed, corpus, _) = compare(&db, "c.rs removed");
+        assert!(!Arc::ptr_eq(&rewritten, &removed));
+        assert_eq!(corpus.docs, 3);
     }
 
     #[test]

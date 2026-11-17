@@ -138,6 +138,10 @@ indexes, and migration history.
 
 `ReferenceResolver` reads the complete extracted snapshot (or the bounded
 streaming path for very large graphs), then applies deterministic strategies.
+A sync resolves its scoped references in turn over the store; one whose scope
+is tens of thousands of references (the sync after an interrupted one, which
+re-resolves whole languages) resolves them in parallel over the same snapshot
+a full index uses, with the same result.
 Every entry (the full index's batches, the serial pass, a sync's scoped pass)
 resolves and persists the wiring references first, imports and `extends`/
 `implements` supertypes, and the rest after them, so a call on a receiver

@@ -37,6 +37,24 @@ use crate::query_paths::{
 /// list a single hop); the MCP tools call them with no depth override.
 const CALL_DEPTH: usize = 1;
 
+/// A query's embedding, or none without a model (it loads on the first query
+/// that needs it; a broken one counts as none): the search then runs on BM25
+/// and Semble's ranking alone.
+fn query_embedding(query: &str) -> Vec<f32> {
+    semgraph_watch::chunks::semantic_model().map_or_else(Vec::new, |model| {
+        model
+            .encode(query, Some(semgraph_embed::QUERY_MAX_TOKENS))
+            .to_vec()
+    })
+}
+/// `semgraph_semantic` results by default (Semble's `search` `top_k`).
+const SEMANTIC_DEFAULT_TOP_K: usize = 5;
+/// The most results one `semgraph_semantic` call returns.
+const SEMANTIC_MAX_TOP_K: u64 = 100;
+/// Source lines per `semgraph_semantic` result by default (Semble's
+/// `max_snippet_lines`): a signature and the first body lines.
+const SEMANTIC_SNIPPET_LINES: usize = 10;
+
 /// `TRAIL_CAP` from `tools.ts` — max callees/callers shown in a node trail.
 const TRAIL_CAP: usize = 8;
 
@@ -193,28 +211,19 @@ impl SemgraphEngine {
     }
 
     /// Semantic roots for an nl/mixed query, or `None` to keep the graph path:
-    /// semantic search is off (switch, model, root), the query is a name bag,
-    /// or the search found nothing. Every routed query is logged locally.
+    /// semantic search is off (switch, root), the query is a name bag, or the
+    /// search found nothing. Every routed query is logged locally.
     fn semantic_seeds(&self, query: &str) -> Option<Vec<crate::semantic::Seed>> {
-        if !self.semantic_root || semgraph_watch::chunks::semantic_model_dir().is_err() {
+        if !self.semantic_root || !semgraph_watch::chunks::semantic_enabled() {
             return None;
         }
         let classified = self.classify(query);
-        // The model loads on the first nl query, not before; a broken model
-        // leaves the query on the graph path.
-        let model = (classified.route == crate::semantic::Route::Nl)
-            .then(semgraph_watch::chunks::semantic_model)
-            .flatten();
-        let seeds = if let Some(model) = model {
+        let seeds = if classified.route == crate::semantic::Route::Nl {
             crate::semantic::seeds(
                 &self.store,
                 query,
                 &classified.names,
-                &|text| {
-                    model
-                        .encode(text, Some(semgraph_embed::QUERY_MAX_TOKENS))
-                        .to_vec()
-                },
+                &query_embedding,
                 &|path, start, end| {
                     self.project_source(path)
                         .content
@@ -255,39 +264,147 @@ impl SemgraphEngine {
         let loc = |path: &str, start: i64, end: i64| serde_json::json!({ "path": path, "start": start, "end": end });
         let roots: Vec<Value> = roots
             .iter()
-            .map(|n| loc(&n.file_path, n.start_line, n.end_line))
+            .map(|n| {
+                let mut root = loc(&n.file_path, n.start_line, n.end_line);
+                root["name"] = Value::from(n.name.as_str());
+                root
+            })
             .collect();
         let chunks: Vec<Value> = self
             .top_chunks(query, top_k)
+            .unwrap_or_default()
             .iter()
-            .map(|c| loc(&c.file_path, c.start_line as i64, c.end_line as i64))
+            .map(|(c, _)| loc(&c.file_path, c.start_line as i64, c.end_line as i64))
             .collect();
         Ok(serde_json::json!({ "route": route, "roots": roots, "chunks": chunks }))
     }
 
-    /// The hybrid search's best chunks for `query`, as `explore` ranks them
-    /// before mapping chunks to symbols.
-    fn top_chunks(&self, query: &str, top_k: usize) -> Vec<semgraph_embed::search::ChunkMeta> {
-        if semgraph_watch::chunks::semantic_model_dir().is_err() {
-            return Vec::new();
+    /// The hybrid search's best chunks for `query` with their scores, as
+    /// `explore` ranks them before mapping chunks to symbols. `None` when
+    /// semantic search is off or the index has no chunks.
+    fn top_chunks(
+        &self,
+        query: &str,
+        top_k: usize,
+    ) -> Option<Vec<(semgraph_embed::search::ChunkMeta, f64)>> {
+        if !semgraph_watch::chunks::semantic_enabled() {
+            return None;
         }
-        let Some(model) = semgraph_watch::chunks::semantic_model() else {
-            return Vec::new();
+        let source = crate::semantic::chunk_source(&self.store)?;
+        let query_vec = query_embedding(query);
+        let ranked =
+            semgraph_embed::search::search_source(&source, query, &query_vec, top_k, &|c| {
+                self.project_source(&c.meta.file_path).content.map(|text| {
+                    crate::semantic::line_span(&text, c.meta.start_line, c.meta.end_line)
+                })
+            });
+        Some(
+            ranked
+                .into_iter()
+                .map(|(c, score)| (c.meta, score))
+                .collect(),
+        )
+    }
+
+    /// `semgraph_semantic`: Semble's `search` over the stored chunks, the
+    /// locating half of explore with no graph. The text is Semble's MCP JSON
+    /// (`format_results`): `{query, results: [{file_path, start_line,
+    /// end_line, score, symbols, content?}]}`, or `{"error": "No results
+    /// found."}`. `symbols` (additive) names the graph symbols the chunk maps
+    /// to, as explore seeds them, so the caller can pass them on. `related`
+    /// (additive, only for a query that spells a defined name) lists that
+    /// name's graph neighbors the chunks do not hold.
+    /// `maxSnippetLines` is Semble's: 10 by default, 0 for locations only,
+    /// `null` for the whole chunk. A file that may have changed since its sync
+    /// keeps its location but no content: its stored lines may be stale.
+    fn handle_semantic(&self, args: &Value) -> anyhow::Result<ToolResult> {
+        let query = match require_string(args, "query") {
+            Ok(q) => q,
+            Err(msg) => return Ok(ToolResult::error(msg)),
         };
-        let Some(source) = crate::semantic::chunk_source(&self.store) else {
-            return Vec::new();
+        let top_k = args
+            .get("topK")
+            .and_then(Value::as_u64)
+            .filter(|n| *n > 0)
+            .map_or(SEMANTIC_DEFAULT_TOP_K, |n| {
+                n.min(SEMANTIC_MAX_TOP_K) as usize
+            });
+        let snippet_lines = match args.get("maxSnippetLines") {
+            Some(Value::Null) => None,
+            Some(v) => Some(v.as_u64().map_or(SEMANTIC_SNIPPET_LINES, |n| n as usize)),
+            None => Some(SEMANTIC_SNIPPET_LINES),
         };
-        let query_vec = model
-            .encode(query, Some(semgraph_embed::QUERY_MAX_TOKENS))
-            .to_vec();
-        semgraph_embed::search::search_source(&source, query, &query_vec, top_k, &|c| {
-            self.project_source(&c.meta.file_path)
-                .content
-                .map(|text| crate::semantic::line_span(&text, c.meta.start_line, c.meta.end_line))
-        })
-        .into_iter()
-        .map(|(c, _)| c.meta)
-        .collect()
+        let Some(ranked) = self.top_chunks(query.trim(), top_k) else {
+            return Ok(ToolResult::error(
+                "Semantic search is unavailable: it is off (SEMGRAPH_SEMANTIC=0), or this \
+                 index has no chunks yet (run `semgraph sync`). Use semgraph_explore or \
+                 semgraph_search instead.",
+            ));
+        };
+        if ranked.is_empty() {
+            return Ok(ToolResult::text(
+                serde_json::json!({ "error": "No results found." }).to_string(),
+            ));
+        }
+        self.answer_files
+            .borrow_mut()
+            .extend(ranked.iter().map(|(c, _)| c.file_path.clone()));
+        let mut by_file: HashMap<String, Vec<Node>> = HashMap::new();
+        let results: Vec<Value> = ranked
+            .iter()
+            .map(|(c, score)| {
+                let in_file = by_file.entry(c.file_path.clone()).or_insert_with(|| {
+                    self.store
+                        .nodes_by_file_path(&c.file_path)
+                        .unwrap_or_default()
+                });
+                let symbols: Vec<String> = crate::semantic::chunk_nodes(c, in_file)
+                    .into_iter()
+                    .map(|n| n.name)
+                    .collect();
+                let mut entry = serde_json::json!({
+                    "file_path": c.file_path,
+                    "start_line": c.start_line,
+                    "end_line": c.end_line,
+                    "score": score,
+                    "symbols": symbols,
+                });
+                let source = self.project_source(&c.file_path);
+                let content = (snippet_lines != Some(0) && !source.is_possibly_drifted())
+                    .then_some(source.content)
+                    .flatten()
+                    .map(|text| crate::semantic::line_span(&text, c.start_line, c.end_line));
+                if let Some(content) = content {
+                    entry["content"] = Value::from(match snippet_lines {
+                        Some(n) => content.lines().take(n).collect::<Vec<_>>().join("\n"),
+                        None => content,
+                    });
+                }
+                entry
+            })
+            .collect();
+        let shown: Vec<_> = ranked.iter().map(|(c, _)| c.clone()).collect();
+        let names = self.classify(query.trim()).names;
+        let related: Vec<Value> = crate::semantic::related(&self.store, &names, &shown)
+            .into_iter()
+            .map(|r| {
+                self.answer_files
+                    .borrow_mut()
+                    .insert(r.node.file_path.clone());
+                serde_json::json!({
+                    "file_path": r.node.file_path,
+                    "start_line": r.node.start_line,
+                    "end_line": r.node.end_line,
+                    "symbol": r.node.name,
+                    "of": r.of,
+                })
+            })
+            .collect();
+        let mut answer = serde_json::json!({ "query": query, "results": results });
+        if !related.is_empty() {
+            answer["related"] = Value::from(related);
+        }
+        Ok(ToolResult::text(answer.to_string()))
     }
 
     /// Roots from the name search: `explore`'s path when there are no
@@ -510,6 +627,7 @@ impl SemgraphEngine {
             "semgraph_files" => self.handle_files(args),
             "semgraph_check" => self.handle_check(args),
             "semgraph_export" => self.handle_export(args),
+            "semgraph_semantic" => self.handle_semantic(args),
             other => return ToolResult::error(format!("Unknown tool: {other}")),
         };
         match result {

@@ -87,6 +87,9 @@ pub(crate) fn migrate_project(
     rebuild.set_bulk_index_pragmas()?;
 
     let mut pending_nodes: Vec<Node> = Vec::with_capacity(NODE_FLUSH_ROWS);
+    // WAL autocheckpoint is deferred for the whole rebuild: every write loop
+    // folds the log back once it passes this size, so it stays bounded.
+    let wal_valve_bytes = semgraph_store::wal_valve_threshold_bytes();
     let mut surfaces = Vec::new();
     let mut namespace_scans = Vec::new();
     let mut head_rows = Vec::new();
@@ -208,6 +211,7 @@ pub(crate) fn migrate_project(
         if pending_nodes.len() >= NODE_FLUSH_ROWS {
             rebuild.store_mut().upsert_nodes(&pending_nodes)?;
             pending_nodes.clear();
+            rebuild.checkpoint_wal_if_over(wal_valve_bytes)?;
         }
         edges.append(&mut result.edges);
         refs.append(&mut result.unresolved_references);
@@ -290,7 +294,6 @@ pub(crate) fn migrate_project(
     // ALL nodes are persisted before ANY edge, because `insert_edges` drops edges
     // whose endpoints are absent. The WAL valve folds the log back during the
     // replay passes exactly as the CLI full index does.
-    let wal_valve_bytes = semgraph_store::wal_valve_threshold_bytes();
     for batch in edges.chunks(EDGE_FLUSH_ROWS) {
         rebuild.store_mut().insert_edges(batch)?;
         rebuild.checkpoint_wal_if_over(wal_valve_bytes)?;
@@ -348,10 +351,11 @@ pub(crate) fn migrate_project(
 
     // The rows the rebuild wrote, read before it closes (W5-09d).
     outcome.changed_records = Some(crate::sync::changed_records(rebuild.store(), &candidates)?);
-    crate::chunks::backfill_chunks_with_model(
+    crate::chunks::run_chunk_pass(
         rebuild.store_mut(),
         project_root,
         options.max_file_size,
+        Some(wal_valve_bytes),
     );
 
     // Explicit fallible finalization: pragma restore, checkpoint + compaction,

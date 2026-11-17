@@ -9,10 +9,10 @@ use rayon::prelude::*;
 use regex::Regex;
 use semgraph_core::config::{Config, IndexingConfig};
 use semgraph_core::types::{ExtractionResult, Language};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 use tree_sitter::Parser;
 
@@ -691,7 +691,7 @@ pub fn scan_membership(
         .iter()
         .map(String::as_str)
         .collect::<HashSet<_>>();
-    let gitignore = RootGitignore::load(root);
+    let gitignore = ProjectGitignore::load(root);
     let pattern_sets: Vec<&[String]> = vec![&options.ignore_paths, &options.exclude];
     let include = IncludeSet::new(&options.include, &options.exclude);
     let reserved_roots = semgraph_core::IndexPaths::reserved_index_roots(
@@ -758,7 +758,7 @@ pub fn scan_project_with_stats(root: &Path, options: &ExtractOptions) -> Result<
         .iter()
         .map(String::as_str)
         .collect::<HashSet<_>>();
-    let gitignore = RootGitignore::load(root);
+    let gitignore = ProjectGitignore::load(root);
     // Evaluated in order (default paths → config exclude → .gitignore), so a
     // later `!pattern` negation re-includes a path an earlier set excluded.
     let pattern_sets: Vec<&[String]> = vec![&options.ignore_paths, &options.exclude];
@@ -816,7 +816,7 @@ struct ScanRules<'a> {
     ignored_dirs: &'a HashSet<&'a str>,
     reserved_roots: &'a std::collections::BTreeSet<PathBuf>,
     pattern_sets: &'a [&'a [String]],
-    gitignore: &'a RootGitignore,
+    gitignore: &'a ProjectGitignore,
     include: &'a IncludeSet<'a>,
     overrides: &'a ExtensionOverrides,
 }
@@ -861,7 +861,7 @@ impl ScanRules<'_> {
     }
 
     fn decide(&self, relative: &str, is_dir: bool, above: GitignoreAncestry) -> EntryDecision {
-        let own = self.gitignore.matched(relative, is_dir);
+        let own = self.gitignore.matched(relative, is_dir, above);
         let ignored = is_path_ignored(relative, self.pattern_sets, above.decide(own));
         if is_dir {
             // A model-ignored dir is normally pruned before descent, so a FILE
@@ -1104,66 +1104,125 @@ pub fn read_repository_exclude(root: &Path) -> Option<String> {
     }
 }
 
-/// The project-root `.gitignore`, together with the repository's own
-/// [`REPOSITORY_EXCLUDE`], read with git's own rules through the `ignore`
-/// crate, as upstream reads them with the `ignore` package: a leading or inner
-/// `/` anchors a rule to the root, a slash-less rule applies at any depth, `*`
-/// and `**` glob, a trailing `/` matches directories only, and `!` re-includes.
-/// git ranks a `.gitignore` above the exclude file, so the exclude rules are
-/// read first and a `.gitignore` line wins a conflict with them. Shared with
-/// `semgraph-watch`, so the watcher's verdict is the scan's by construction.
-/// An unreadable, non-UTF-8 or NUL-laden `.gitignore` is treated as absent and
-/// an unparseable line is skipped, never fatal.
+/// The project's `.gitignore` files, the root's and every directory's own,
+/// together with the repository's [`REPOSITORY_EXCLUDE`], read with git's own
+/// rules through the `ignore` crate: a leading or inner `/` anchors a rule to
+/// the directory of its file, a slash-less rule applies at any depth below it,
+/// `*` and `**` glob, a trailing `/` matches directories only, and `!`
+/// re-includes. git ranks a `.gitignore` above the exclude file and a deeper
+/// `.gitignore` above a shallower one: the exclude rules are read ahead of the
+/// root's lines, and the file nearest a path with a rule for it decides.
+/// A directory's file is read when a path below that directory is first
+/// judged, and never below an ignored directory, where git reads none.
+/// Shared with `semgraph-watch`, so the watcher's verdict is the scan's by
+/// construction. An unreadable, non-UTF-8 or NUL-laden `.gitignore` is treated
+/// as absent and an unparseable line is skipped, never fatal.
 #[derive(Debug, Clone, Default)]
-pub struct RootGitignore {
+pub struct ProjectGitignore {
+    root: PathBuf,
+    /// The root `.gitignore`, after the repository's exclude file.
     matcher: Option<ignore::gitignore::Gitignore>,
+    /// Each directory's own `.gitignore` by root-relative directory, `None`
+    /// where it has none. Clones share it: they read the same tree.
+    nested: Arc<Mutex<HashMap<String, Option<Arc<ignore::gitignore::Gitignore>>>>>,
 }
 
-impl RootGitignore {
+impl ProjectGitignore {
     pub fn load(root: &Path) -> Self {
-        let gitignore = fs::read_to_string(root.join(".gitignore"))
-            .ok()
-            .filter(|text| !text.contains('\0'));
-        // Rooted at `.` so a root-relative candidate is never prefix-stripped.
-        let mut builder = ignore::gitignore::GitignoreBuilder::new(".");
-        for text in [read_repository_exclude(root), gitignore]
-            .into_iter()
-            .flatten()
-        {
-            for line in text.lines() {
-                // An invalid glob drops only its own line; the rest still apply.
-                let _ = builder.add_line(None, line);
-            }
+        let texts = [read_repository_exclude(root), read_gitignore(root)];
+        Self {
+            root: root.to_path_buf(),
+            matcher: build_gitignore(texts.iter().flatten()),
+            nested: Arc::default(),
         }
-        let matcher = builder.build().ok().filter(|matcher| !matcher.is_empty());
-        Self { matcher }
     }
 
-    /// The root `.gitignore` verdict for `relative` (root-relative,
-    /// `/`-separated): `Some(true)` ignored, `Some(false)` re-included, `None`
-    /// undecided. Walks the directories above it; the scan instead carries
-    /// that state down its walk in a [`GitignoreAncestry`].
+    /// The verdict for `relative` (root-relative, `/`-separated):
+    /// `Some(true)` ignored, `Some(false)` re-included, `None` undecided.
+    /// Walks the directories above it; the scan instead carries that state
+    /// down its walk in a [`GitignoreAncestry`].
     pub fn verdict(&self, relative: &str, is_dir: bool) -> Option<bool> {
-        self.matcher.as_ref()?;
         let above = relative
             .match_indices('/')
             .fold(GitignoreAncestry::default(), |above, (end, _)| {
-                above.child(self.matched(&relative[..end], true))
+                above.child(self.matched(&relative[..end], true, above))
             });
-        above.decide(self.matched(relative, is_dir))
+        above.decide(self.matched(relative, is_dir, above))
     }
 
-    /// The last rule matching `relative` itself, ignoring its ancestors.
-    fn matched(&self, relative: &str, is_dir: bool) -> Option<bool> {
-        match self.matcher.as_ref()?.matched(relative, is_dir) {
-            ignore::Match::None => None,
-            ignore::Match::Ignore(_) => Some(true),
-            ignore::Match::Whitelist(_) => Some(false),
+    /// The last rule matching `relative` itself below the directories `above`
+    /// it: the nearest directory's `.gitignore` with a rule for it, the
+    /// root's last. Nothing below an ignored directory, whose verdict stands
+    /// and whose files git does not read.
+    fn matched(&self, relative: &str, is_dir: bool, above: GitignoreAncestry) -> Option<bool> {
+        if above.ignored {
+            return None;
         }
+        let mut dir = relative;
+        while let Some(end) = dir.rfind('/') {
+            dir = &dir[..end];
+            if let Some(own) = self
+                .nested(dir)
+                .and_then(|rules| rule_verdict(&rules, &relative[end + 1..], is_dir))
+            {
+                return Some(own);
+            }
+        }
+        rule_verdict(self.matcher.as_ref()?, relative, is_dir)
+    }
+
+    /// The `.gitignore` of the directory `dir`, read once.
+    fn nested(&self, dir: &str) -> Option<Arc<ignore::gitignore::Gitignore>> {
+        let mut nested = self
+            .nested
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(known) = nested.get(dir) {
+            return known.clone();
+        }
+        let rules = build_gitignore(read_gitignore(&self.root.join(dir)).iter()).map(Arc::new);
+        nested.insert(dir.to_string(), rules.clone());
+        rules
     }
 }
 
-/// What the root `.gitignore` decided for the directories above a path.
+/// The text of `dir`'s own `.gitignore`, when it is readable text.
+fn read_gitignore(dir: &Path) -> Option<String> {
+    fs::read_to_string(dir.join(".gitignore"))
+        .ok()
+        .filter(|text| !text.contains('\0'))
+}
+
+/// The rules of `texts` in order, later lines winning, matched against paths
+/// relative to the directory they were read in; `None` when they hold none.
+fn build_gitignore<'a>(
+    texts: impl Iterator<Item = &'a String>,
+) -> Option<ignore::gitignore::Gitignore> {
+    // Rooted at `.` so a relative candidate is never prefix-stripped.
+    let mut builder = ignore::gitignore::GitignoreBuilder::new(".");
+    for text in texts {
+        for line in text.lines() {
+            // An invalid glob drops only its own line; the rest still apply.
+            let _ = builder.add_line(None, line);
+        }
+    }
+    builder.build().ok().filter(|rules| !rules.is_empty())
+}
+
+/// The last rule of `rules` matching `relative` itself.
+fn rule_verdict(
+    rules: &ignore::gitignore::Gitignore,
+    relative: &str,
+    is_dir: bool,
+) -> Option<bool> {
+    match rules.matched(relative, is_dir) {
+        ignore::Match::None => None,
+        ignore::Match::Ignore(_) => Some(true),
+        ignore::Match::Whitelist(_) => Some(false),
+    }
+}
+
+/// What the `.gitignore` files decided for the directories above a path.
 #[derive(Debug, Clone, Copy, Default)]
 struct GitignoreAncestry {
     ignored: bool,
@@ -2148,6 +2207,100 @@ mod tests {
             assert_eq!(files, expected, "{gitignore:?}");
             fs::remove_dir_all(&project).ok();
         }
+    }
+
+    /// A directory's own `.gitignore` prunes below that directory with git's
+    /// rules: its patterns are relative to it, the file nearest a path decides
+    /// over one above, nothing is re-included below an ignored directory, and
+    /// no rule reaches a sibling directory. Single-path membership agrees.
+    #[test]
+    fn scan_project_honors_each_directorys_own_gitignore() {
+        let project = unique_project("nested_gitignore");
+        touch(
+            &project,
+            ".gitignore",
+            "*.log.ts
+vendor/
+",
+        );
+        // Anchored and slash-less rules, relative to `api/`.
+        touch(
+            &project,
+            "api/.gitignore",
+            "/generated/
+local.ts
+",
+        );
+        // The nearer file re-includes what the root's rule ignored.
+        touch(
+            &project,
+            "api/keep/.gitignore",
+            "!trace.log.ts
+",
+        );
+        // Below an ignored directory nothing is read or re-included.
+        touch(
+            &project,
+            "vendor/.gitignore",
+            "!*
+",
+        );
+        for file in [
+            "src/app.ts",
+            "src/generated/kept.ts",
+            "src/local.ts",
+            "src/drop.log.ts",
+            "api/main.ts",
+            "api/generated/client.ts",
+            "api/deep/generated/kept.ts",
+            "api/deep/local.ts",
+            "api/keep/trace.log.ts",
+            "api/keep/other/trace.log.ts",
+            "api/drop.log.ts",
+            "vendor/lib.ts",
+        ] {
+            touch(&project, file, "export const x = 1;\n");
+        }
+        let options = ExtractOptions::default();
+        let files = scan_project(&project, &options).expect("scan");
+        assert_eq!(
+            files,
+            vec![
+                "api/deep/generated/kept.ts",
+                "api/keep/other/trace.log.ts",
+                "api/keep/trace.log.ts",
+                "api/main.ts",
+                "src/app.ts",
+                "src/generated/kept.ts",
+                "src/local.ts",
+            ]
+        );
+        for (path, dir, admitted) in [
+            ("api/main.ts", false, true),
+            ("api/keep/trace.log.ts", false, true),
+            ("api/generated", true, false),
+            ("api/generated/client.ts", false, false),
+            ("api/deep/local.ts", false, false),
+            ("api/drop.log.ts", false, false),
+            ("vendor/lib.ts", false, false),
+        ] {
+            assert_eq!(
+                scan_membership(&project, &options, path, dir) == Membership::Admitted,
+                admitted,
+                "{path}"
+            );
+        }
+        // An `include` reaches a file its directory's own rule ignores.
+        let forced = ExtractOptions {
+            include: vec!["api/generated/client.ts".to_string()],
+            ..ExtractOptions::default()
+        };
+        assert!(
+            scan_project(&project, &forced)
+                .expect("scan")
+                .contains(&"api/generated/client.ts".to_string())
+        );
+        fs::remove_dir_all(&project).ok();
     }
 
     #[test]

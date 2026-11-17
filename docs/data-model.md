@@ -189,6 +189,12 @@ A file's rows are replaced in one transaction. A file whose `files.content_hash`
 differs from its `chunk_files.content_hash` has stale chunks until the next
 pass replaces them.
 
+`idx_chunks_file_vec` on `chunks(file_path, length(vec))` serves the lookups by
+path and holds each chunk's embedding width, so the pass finds the files whose
+chunks were cut without the installed model from the index alone. A pass adds it
+to tables created before it existed and drops `idx_chunks_file_path`, which it
+replaces.
+
 ### `project_metadata`
 
 | Column       | Type             | Contract           |
@@ -538,7 +544,12 @@ mmap_size = 268435456
 A rebuild validates its exclusive `IndexLease` between file-touching PRAGMAs.
 Bulk indexing temporarily uses `synchronous=OFF` and a larger page cache, turns
 memory mapping off (`mmap_size=0`, so database pages are not held twice), and
-normally disables WAL autocheckpoint; a fallible finalizer restores defaults,
+normally disables WAL autocheckpoint. Each of its write loops (file and node
+rows, edges, references, resolution, and the semantic chunk pass) then folds
+the log back into the database once it passes `SEMGRAPH_WAL_VALVE_MB`, so the
+`-wal` sidecar stays near that size however large the project is. A sync keeps
+SQLite's own autocheckpoint and never forces a fold, which would wait on the
+readers of a live index. A fallible finalizer restores defaults,
 compacts, and publishes the completed namespace. Early failure leaves the
 building namespace unreadable rather than publishing a partial database.
 

@@ -91,14 +91,15 @@ impl RuntimeWatchScope {
 struct ControlChanges {
     config_toml: bool,
     semgraph_json: bool,
-    /// The root `.gitignore` or the repository's `.git/info/exclude`: the two
-    /// files [`RootGitignore`](semgraph_extract::RootGitignore) reads.
-    root_gitignore: bool,
+    /// A `.gitignore` the scan reads, the root's or a watched directory's
+    /// own, or the repository's `.git/info/exclude`: the files
+    /// [`ProjectGitignore`](semgraph_extract::ProjectGitignore) reads.
+    gitignore: bool,
 }
 
 impl ControlChanges {
     fn any(self) -> bool {
-        self.config_toml || self.semgraph_json || self.root_gitignore
+        self.config_toml || self.semgraph_json || self.gitignore
     }
 }
 
@@ -128,7 +129,7 @@ impl ControlFiles {
             changes.semgraph_json = true;
             true
         } else if relative == self.root_gitignore || relative == self.repository_exclude {
-            changes.root_gitignore = true;
+            changes.gitignore = true;
             true
         } else {
             false
@@ -177,7 +178,7 @@ fn reload_runtime_scope(
     changes: ControlChanges,
 ) -> (RuntimeWatchScope, bool, Option<String>) {
     let mut next = previous.clone();
-    let mut applied = changes.root_gitignore;
+    let mut applied = changes.gitignore;
     let mut error = None;
 
     if changes.config_toml {
@@ -1664,7 +1665,10 @@ fn event_loop(ctx: EventLoopCtx) {
                 for path in paths {
                     let path = logical_event_path(&path, &project_root, &supplemental);
                     if let Some(relative) = runtime_scope.policy.normalize_relative(&path) {
-                        let is_control = control_files.classify(&relative, &mut control_changes);
+                        let nested_gitignore = runtime_scope.policy.is_nested_gitignore(&relative);
+                        control_changes.gitignore |= nested_gitignore;
+                        let is_control = control_files.classify(&relative, &mut control_changes)
+                            || nested_gitignore;
                         normalized.push((path, relative, is_control));
                     }
                 }
@@ -2854,6 +2858,61 @@ mod tests {
             semgraph_store::Store::open(&paths.current_db())
                 .unwrap()
                 .file_by_path("generated/drop.ts")
+                .unwrap()
+                .is_some()
+        );
+        watcher.stop();
+    }
+
+    /// A directory's own `.gitignore` decides scan membership below it, so
+    /// an edit to one reloads the scope and reconciles like the root's.
+    #[test]
+    fn nested_gitignore_reload_reconciles_and_readmits_sources() {
+        let _env = crate::test_env::env_guard();
+        let dir = crate::sync::tests::TestDir::new("watch-nested-gitignore-reload");
+        fs::create_dir_all(dir.path().join("api/generated")).unwrap();
+        fs::write(
+            dir.path().join("api/generated/drop.ts"),
+            "export function drop() { return 1; }\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("api/keep.ts"),
+            "export function keep() { return 1; }\n",
+        )
+        .unwrap();
+        let paths = IndexPaths::resolve(dir.path(), None).unwrap();
+        let initial = crate::sync::sync_project_once(dir.path()).unwrap();
+        assert_eq!(initial.files_reindexed, 2);
+        let (outcome_tx, outcome_rx) = mpsc::channel();
+        let mut options = live_project_options(dir.path());
+        options.debounce = Duration::from_secs(30);
+        options.inert_for_tests = true;
+        options.on_sync_complete = Some(Arc::new(move |outcome| {
+            outcome_tx.send(outcome).unwrap();
+        }));
+        let watcher = ProjectWatcher::start(dir.path(), options).unwrap().unwrap();
+
+        fs::write(dir.path().join("api/.gitignore"), "generated/\n").unwrap();
+        watcher.ingest_event_for_tests("api/.gitignore");
+        watcher.flush_for_tests();
+        let removed = outcome_rx
+            .recv_timeout(FULL_SYNC_WAIT)
+            .expect("nested-gitignore-removal full sync");
+        assert_eq!(removed.files_removed, 1);
+        assert_eq!(removed.trigger_paths, vec!["api/.gitignore".to_string()]);
+
+        fs::remove_file(dir.path().join("api/.gitignore")).unwrap();
+        watcher.ingest_event_for_tests("api/.gitignore");
+        watcher.flush_for_tests();
+        let readmitted = outcome_rx
+            .recv_timeout(FULL_SYNC_WAIT)
+            .expect("nested-gitignore-readmission full sync");
+        assert_eq!(readmitted.files_reindexed, 1);
+        assert!(
+            semgraph_store::Store::open(&paths.current_db())
+                .unwrap()
+                .file_by_path("api/generated/drop.ts")
                 .unwrap()
                 .is_some()
         );

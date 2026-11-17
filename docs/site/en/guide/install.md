@@ -35,14 +35,15 @@ In Git Bash, MSYS2 or Cygwin, use the PowerShell script: the shell script stops 
 
 ## The semantic search model
 
-After the executable, both scripts download the `minishlab/potion-code-16M-v2` model (about 32 MB, MIT licensed)
-from Hugging Face, pinned to one revision. Each file must match the SHA-256 written in the script; nothing is placed
+Both scripts also download the `minishlab/potion-code-16M-v2` model (about 32 MB, MIT
+licensed) from Hugging Face, pinned to one revision, to add embeddings; `SEMGRAPH_NO_MODEL=1` skips it. The model is optional: without it, semantic search runs on BM25 and Semble's ranking alone. Each file must match the SHA-256 written in the script; nothing is placed
 until every file does. The model goes into `${XDG_DATA_HOME:-$HOME/.local/share}/semgraph/models/potion-code-16M-v2`,
 or `%LOCALAPPDATA%\semgraph\models\potion-code-16M-v2` on Windows; `SEMGRAPH_MODEL_PATH` chooses another directory.
 
 The download is skipped when that directory, or the Hugging Face cache (where tools such as Semble keep it), already
-holds a verified copy. Set `SEMGRAPH_NO_MODEL=1` to skip it altogether. A failed or mismatched download does not stop
-the install: the script warns and `semgraph` works without the model. Run the script again to retry.
+holds a verified copy. A failed or mismatched download does not stop the install: the script warns and `semgraph`
+works without the model. Run the script again to retry. A model installed later is used from the next `sync`, which
+embeds the chunks cut without it.
 
 `semgraph explore` reads the model to locate code from a plain-language question. Without it, or with
 `SEMGRAPH_SEMANTIC=0`, `explore` answers from the graph alone.

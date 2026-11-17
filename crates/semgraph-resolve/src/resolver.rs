@@ -358,6 +358,13 @@ const RESOLVE_STREAMING_NODE_THRESHOLD: usize = 1_000_000;
 /// fallback on any non-empty graph, letting the dual-path equivalence test exercise
 /// it on a tiny fixture. Empty / non-numeric falls back to the default, so production
 /// behavior is unchanged unless the operator explicitly sets it.
+/// How many references a sync resolves before it resolves them as a full index
+/// does, in parallel over a whole-graph snapshot. Below it the store context's
+/// serial pass is faster than building the snapshot. A sync that re-resolves a
+/// whole project (the one after an interrupted sync, a framework that came or
+/// went) is far above it, and resolved for minutes on one core without this.
+const INCREMENTAL_PARALLEL_REFS: usize = 50_000;
+
 fn resolve_streaming_threshold() -> usize {
     match std::env::var("SEMGRAPH_RESOLVE_STREAMING_THRESHOLD") {
         Ok(raw) if !raw.is_empty() => raw
@@ -3366,6 +3373,29 @@ impl ReferenceResolver {
         scope_sites: &BTreeSet<ReferenceSite>,
         changed_names: &std::collections::HashSet<String>,
     ) -> anyhow::Result<ResolutionResult> {
+        self.resolve_incremental_and_persist_inner(
+            store,
+            scope_files,
+            scope_sites,
+            changed_names,
+            INCREMENTAL_PARALLEL_REFS,
+        )
+    }
+
+    /// [`Self::resolve_incremental_and_persist`], parameterized on the scope
+    /// size from which the references resolve in parallel, so tests can force
+    /// either path. Both resolve each phase against the same store state and
+    /// yield the same ordered result: the parallel one is the full index's
+    /// snapshot path with the whole phase as its one batch, and like it gives
+    /// way to the store context on a graph past the streaming threshold.
+    fn resolve_incremental_and_persist_inner(
+        &mut self,
+        store: &mut Store,
+        scope_files: &std::collections::HashSet<String>,
+        scope_sites: &BTreeSet<ReferenceSite>,
+        changed_names: &std::collections::HashSet<String>,
+        parallel_refs: usize,
+    ) -> anyhow::Result<ResolutionResult> {
         let files: Vec<String> = scope_files.iter().cloned().collect();
         let sites: Vec<ReferenceSite> = scope_sites.iter().cloned().collect();
         let names: Vec<String> = changed_names.iter().cloned().collect();
@@ -3389,6 +3419,10 @@ impl ReferenceResolver {
         )?;
         let scoped = union_persisted_refs([by_files, by_sites, by_names, by_retry])?;
 
+        let parallel = scoped.len() >= parallel_refs
+            && (store.counts()?.node_count as usize) < resolve_streaming_threshold();
+        let mut snapshot: Option<SnapshotResolutionContext> = None;
+
         // The wiring references first, persisted, then the rest against
         // their edges, as a full index orders them (upstream #1789).
         let mut result = empty_resolution();
@@ -3396,7 +3430,23 @@ impl ReferenceResolver {
             if phase.is_empty() {
                 continue;
             }
-            let phase_result = {
+            let phase_result = if parallel {
+                if self.known_names.is_none() {
+                    let context = self.store_context(store);
+                    self.warm_caches(&context);
+                }
+                let base = match &snapshot {
+                    Some(snapshot) => snapshot,
+                    None => snapshot.insert(
+                        SnapshotResolutionContext::from_store(store, &self.project_root)?
+                            .with_max_file_size(self.max_file_size),
+                    ),
+                };
+                // The inheritance edges as the store holds them now: the
+                // wiring phase's are persisted before the rest resolve.
+                let context = base.with_edge_adjacency(build_edge_adjacency(store)?);
+                self.resolve_chunk_parallel(&phase, &context)
+            } else {
                 let context = self.store_context(store);
                 self.resolve_all(&phase, &context)
             };
@@ -4931,6 +4981,75 @@ mod tests {
             .resolve_incremental_and_persist(&mut store, &scope, &sites, &names)
             .expect("incremental");
         assert_eq!(result.stats.resolved, 1);
+    }
+
+    /// A scope at or past the parallel threshold resolves over the snapshot,
+    /// a smaller one over the store: the same edges and the same rows left.
+    #[test]
+    fn incremental_resolution_is_the_same_serial_and_parallel() {
+        let run = |tag: &str, parallel_refs: usize| {
+            let mut store = Store::open(&temp_db(tag)).expect("open");
+            let base = mk_node("class:base", NodeKind::Class, "Base", "base.ts");
+            let child = mk_node("class:child", NodeKind::Class, "Child", "app.ts");
+            let add = mk_node("function:add", NodeKind::Function, "add", "math.ts");
+            let caller = mk_node("function:run", NodeKind::Function, "run", "app.ts");
+            for file in ["base.ts", "math.ts", "app.ts"] {
+                store.upsert_file(&file_rec(file)).expect("file");
+            }
+            store
+                .upsert_nodes(&[base, child.clone(), add, caller.clone()])
+                .expect("nodes");
+            let reference = |from: &str, name: &str, kind: EdgeKind, line: i64| UnresolvedRef {
+                id: None,
+                from_node_id: from.to_string(),
+                reference_name: name.to_string(),
+                reference_kind: kind,
+                line,
+                col: 0,
+                candidates: None,
+                file_path: "app.ts".to_string(),
+                language: Language::TypeScript,
+                is_function_ref: false,
+                reference_subkind: None,
+            };
+            store
+                .insert_unresolved_refs(&[
+                    reference(&caller.id, "add", EdgeKind::Calls, 1),
+                    reference(&caller.id, "add", EdgeKind::Calls, 2),
+                    reference(&caller.id, "missing", EdgeKind::Calls, 3),
+                    reference(&child.id, "Base", EdgeKind::Extends, 4),
+                ])
+                .expect("refs");
+            let scope = std::collections::HashSet::from(["app.ts".to_string()]);
+            let mut resolver = ReferenceResolver::new("/root");
+            let result = resolver
+                .resolve_incremental_and_persist_inner(
+                    &mut store,
+                    &scope,
+                    &BTreeSet::new(),
+                    &std::collections::HashSet::new(),
+                    parallel_refs,
+                )
+                .expect("incremental");
+            let mut edges = Vec::new();
+            for kind in [EdgeKind::Calls, EdgeKind::Extends] {
+                for edge in store.edges_by_kind(kind).expect("edges") {
+                    edges.push((edge.source, edge.target, edge.kind, edge.line));
+                }
+            }
+            let left: Vec<String> = store
+                .all_unresolved_refs()
+                .expect("left")
+                .into_iter()
+                .map(|reference| reference.reference_name)
+                .collect();
+            (result.stats, edges, left)
+        };
+        let serial = run("incremental-serial", usize::MAX);
+        let parallel = run("incremental-parallel", 0);
+        assert_eq!(serial.0.resolved, 3, "{:?}", serial.0);
+        assert_eq!(serial.2, ["missing"]);
+        assert_eq!(serial, parallel);
     }
 
     #[test]

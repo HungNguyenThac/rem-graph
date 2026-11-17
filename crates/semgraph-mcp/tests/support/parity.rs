@@ -286,6 +286,13 @@ pub fn assert_parity(fixture: &str, old: &Value, new: &Value, ctx: &str) {
         "tools_list" => {
             let old_tools = old_result["tools"].as_array().expect("old tools array");
             let new_tools = new_result["tools"].as_array().expect("new tools array");
+            // `semgraph_semantic` is additive: listed after the golden's tools,
+            // which stay byte-equal.
+            let (additive, new_tools) = new_tools.split_last().expect("new tools listed");
+            assert_eq!(
+                additive["name"], "semgraph_semantic",
+                "{ctx}: additive tool"
+            );
             let onames: Vec<&str> = old_tools
                 .iter()
                 .map(|t| t["name"].as_str().unwrap())

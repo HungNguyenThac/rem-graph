@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use semgraph_extract::{ExtensionOverrides, RootGitignore, detect_language_with};
+use semgraph_extract::{ExtensionOverrides, ProjectGitignore, detect_language_with};
 
 pub const SEMGRAPH_NO_WATCH: &str = "SEMGRAPH_NO_WATCH";
 
@@ -34,13 +34,13 @@ pub struct WatchPolicy {
     /// uses, never [`rule_matches`] — whose `*` form compares BASENAMES, so it
     /// could never match a `res/values*` prefix against `res/values/strings.xml`.
     ignore_paths: Vec<String>,
-    /// The root `.gitignore`, with `.git/info/exclude` read ahead of it — the
-    /// NEGOTIABLE tail of the last-match-wins stream (`ignore_paths` and
+    /// The project's `.gitignore` files (the root's, with `.git/info/exclude`
+    /// read ahead of it, and each directory's own) — the NEGOTIABLE tail of the last-match-wins stream (`ignore_paths` and
     /// `exclude` first, it last, mirroring the scan), so a `!pattern` line here
     /// re-includes what an `ignore_paths`, `exclude`, or earlier line dropped.
     /// It is the scan's own git-rules matcher, so the two read every line
     /// identically.
-    gitignore: RootGitignore,
+    gitignore: ProjectGitignore,
     include: Vec<String>,
     exclude: Vec<String>,
     /// The addressed project's custom extension→language overrides, so a file the
@@ -90,7 +90,7 @@ impl WatchPolicy {
                     .map(str::to_string),
             )
             .collect::<Vec<_>>();
-        let gitignore = RootGitignore::load(&root);
+        let gitignore = ProjectGitignore::load(&root);
         Self {
             root,
             structural_ignores,
@@ -160,6 +160,15 @@ impl WatchPolicy {
             && semgraph_extract::embedded::shopify::is_shopify_marker_folder(
                 relative.rsplit('/').next().unwrap_or(relative),
             )
+    }
+
+    /// Whether `relative` is the `.gitignore` of a directory below the root
+    /// that the scan reads: one in a directory this policy watches. An edit
+    /// to it moves the scope like an edit to the root's.
+    pub fn is_nested_gitignore(&self, relative: &str) -> bool {
+        relative
+            .strip_suffix("/.gitignore")
+            .is_some_and(|dir| self.should_watch_dir(dir))
     }
 
     pub fn should_watch_dir(&self, relative: &str) -> bool {
@@ -232,7 +241,7 @@ impl WatchPolicy {
     /// whole-path [`semgraph_extract::include_exclude_pattern_matches`] (its
     /// trailing-`*` form is a whole-path prefix, so `res/values*` matches
     /// `res/values/strings.xml`), and `.gitignore` the SHARED git-rules
-    /// [`RootGitignore`]. A `!` in a config set is stripped and then re-matched
+    /// [`ProjectGitignore`]. A `!` in a config set is stripped and then re-matched
     /// with that set's OWN matcher, mirroring how the scan strips then calls
     /// `pattern_matches`. The config sets are also matched WITHOUT `is_dir`,
     /// exactly as the scan feeds a bare `relative` to `is_path_ignored`; only
@@ -566,6 +575,33 @@ mod tests {
         assert!(policy.should_handle_file("Tools/first_party.ts"));
         assert!(!policy.should_handle_file("vendor/first_party.ts"));
         assert!(!policy.should_handle_file("node_modules/pkg/index.ts"));
+    }
+
+    /// A directory's own `.gitignore` prunes below that directory as the
+    /// scan does, and is itself a scope file wherever the watcher watches.
+    #[test]
+    fn a_directorys_own_gitignore_prunes_below_it_and_is_a_scope_file() {
+        let dir = crate::sync::tests::TestDir::new("watch-policy-nested-gitignore");
+        fs::write(dir.path().join(".gitignore"), "out/\n").unwrap();
+        fs::create_dir_all(dir.path().join("api")).unwrap();
+        fs::write(dir.path().join("api/.gitignore"), "generated/\n").unwrap();
+        let policy = WatchPolicy::new(dir.path());
+
+        assert!(!policy.should_watch_dir("api/generated"));
+        assert!(policy.should_watch_dir("api/src"));
+        assert!(policy.should_watch_dir("web/generated"));
+        assert!(!policy.should_handle_file("api/generated/client.ts"));
+        assert!(policy.should_handle_file("api/main.ts"));
+        assert!(policy.should_handle_file("web/generated/client.ts"));
+
+        assert!(policy.is_nested_gitignore("api/.gitignore"));
+        assert!(policy.is_nested_gitignore("web/deep/.gitignore"));
+        // The root's is a control file of its own; the others sit where
+        // neither git nor the scan reads a `.gitignore`.
+        assert!(!policy.is_nested_gitignore(".gitignore"));
+        assert!(!policy.is_nested_gitignore("out/.gitignore"));
+        assert!(!policy.is_nested_gitignore("api/generated/.gitignore"));
+        assert!(!policy.is_nested_gitignore("node_modules/pkg/.gitignore"));
     }
 
     #[test]

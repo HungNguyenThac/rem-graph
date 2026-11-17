@@ -149,6 +149,74 @@ fn the_probe_reports_the_roots_explore_starts_from() {
     );
 }
 
+/// `semantic` only locates: Semble's JSON for the chunk that answers the
+/// question, snippet trimmed by `--max-snippet-lines`, no graph. With semantic
+/// search off it fails and points to explore.
+#[test]
+fn semantic_locates_the_question_as_semble_json() {
+    let dir = test_dir();
+    let root = dir.0.join("p");
+    write_project(&root);
+    let root_str = root.to_str().unwrap();
+    cli(&dir, &["init", root_str], true);
+
+    let run = |extra: &[&str]| -> Value {
+        let mut args = vec!["semantic", QUESTION, "-p", root_str];
+        args.extend_from_slice(extra);
+        serde_json::from_str(cli(&dir, &args, true).trim()).expect("Semble JSON")
+    };
+    let out = run(&[]);
+    assert_eq!(out["query"], QUESTION, "{out}");
+    let first = &out["results"][0];
+    assert_eq!(first["file_path"], "src/cache.ts", "{out}");
+    assert_eq!(first["start_line"], 1, "{out}");
+    assert!(first["score"].as_f64().unwrap() > 0.0, "{out}");
+    assert!(
+        first["content"].as_str().unwrap().contains("pruneLru"),
+        "{out}"
+    );
+    let located = run(&["--max-snippet-lines", "0", "--top-k", "1"]);
+    assert_eq!(located["results"].as_array().unwrap().len(), 1, "{located}");
+    assert!(located["results"][0].get("content").is_none(), "{located}");
+    // Locations only still name the symbol to pass on to explore.
+    assert_eq!(
+        located["results"][0]["symbols"],
+        serde_json::json!(["pruneLru"]),
+        "{located}"
+    );
+
+    // No model anywhere: BM25 and Semble's ranking still locate it.
+    let empty = dir.0.join("no-model");
+    fs::create_dir_all(&empty).unwrap();
+    let bare = Command::new(env!("CARGO_BIN_EXE_semgraph"))
+        .args(["semantic", QUESTION, "-p", root_str])
+        .env("SEMGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_WATCH", "1")
+        .env("SEMGRAPH_MODEL_PATH", &empty)
+        .env("HF_HOME", &empty)
+        .env_remove("HF_HUB_CACHE")
+        .env_remove("SEMGRAPH_SEMANTIC")
+        .output()
+        .unwrap();
+    assert!(bare.status.success(), "{bare:?}");
+    let bare: Value = serde_json::from_slice(&bare.stdout).expect("Semble JSON");
+    assert_eq!(bare["results"][0]["file_path"], "src/cache.ts", "{bare}");
+
+    let off = Command::new(env!("CARGO_BIN_EXE_semgraph"))
+        .args(["semantic", QUESTION, "-p", root_str])
+        .env("SEMGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_NO_WATCH", "1")
+        .env("SEMGRAPH_MODEL_PATH", dir.0.join("model"))
+        .env("SEMGRAPH_SEMANTIC", "0")
+        .output()
+        .unwrap();
+    assert!(!off.status.success(), "{off:?}");
+    assert!(
+        String::from_utf8_lossy(&off.stdout).contains("semgraph_explore"),
+        "{off:?}"
+    );
+}
+
 #[test]
 fn a_name_bag_keeps_the_graph_path_and_is_logged_as_such() {
     let dir = test_dir();
@@ -248,8 +316,8 @@ fn only_the_served_root_gets_semantic_seeds() {
 }
 
 /// A process that answers in-process with this model directory finds a model
-/// file but cannot load it, so it gives the graph-only answer; only the
-/// daemon, started with the good model, can give the semantic one.
+/// file but cannot load it, so it searches with BM25 alone; the daemon,
+/// started with the good model, answers with it.
 fn broken_model(dir: &TestDir) -> PathBuf {
     let broken = dir.0.join("broken-model");
     fs::create_dir_all(&broken).unwrap();
@@ -303,8 +371,9 @@ impl Drop for KillOnDrop {
 
 /// The first short-lived call starts the shared daemon and answers itself;
 /// later `explore` and prompt-hook calls are answered by that daemon, which
-/// keeps the model loaded (chunks are read on demand by each query). `SEMGRAPH_NO_DAEMON=1` and
-/// `SEMGRAPH_SEMANTIC=0` still answer in-process.
+/// keeps the model loaded (chunks are read on demand by each query).
+/// `SEMGRAPH_SEMANTIC=0` still reaches the caller, and `SEMGRAPH_NO_DAEMON=1`
+/// answers in-process.
 #[test]
 fn explore_and_the_prompt_hook_ask_the_running_daemon() {
     let dir = test_dir();
@@ -349,11 +418,6 @@ fn explore_and_the_prompt_hook_ask_the_running_daemon() {
     );
     assert!(hook.contains("#### src/cache.ts"), "{hook}");
 
-    let in_process = cli_daemon(&["explore", QUESTION, "-p", root_str], &broken, true);
-    assert!(
-        !in_process.contains("#### src/cache.ts"),
-        "SEMGRAPH_NO_DAEMON=1 answers in-process, where the model is broken:\n{in_process}"
-    );
     let mut off = Command::new(env!("CARGO_BIN_EXE_semgraph"));
     off.args(["explore", QUESTION, "-p", root_str])
         .env("SEMGRAPH_SEMANTIC", "0")
@@ -364,6 +428,27 @@ fn explore_and_the_prompt_hook_ask_the_running_daemon() {
         !off.contains("#### src/cache.ts"),
         "the switch reaches a caller even while a semantic daemon runs:\n{off}"
     );
+
+    // With the daemon gone, `SEMGRAPH_NO_DAEMON=1` answers in-process and
+    // starts none; its broken model leaves BM25 alone, which still locates
+    // the question.
+    drop(_kill);
+    let gone = Instant::now() + Duration::from_secs(20);
+    while semgraph_daemon::is_process_alive(pid) {
+        assert!(Instant::now() < gone, "the daemon stops");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let in_process = cli_daemon(&["explore", QUESTION, "-p", root_str], &broken, true);
+    assert!(
+        in_process.contains("#### src/cache.ts"),
+        "a broken model falls back to BM25:\n{in_process}"
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    let restarted = fs::read_to_string(semgraph_daemon::daemon_pid_path(&root).unwrap())
+        .ok()
+        .and_then(|raw| semgraph_daemon::decode_lock_info(&raw))
+        .is_some_and(|info| info.pid != pid && semgraph_daemon::is_process_alive(info.pid));
+    assert!(!restarted, "SEMGRAPH_NO_DAEMON=1 starts no daemon");
 }
 
 /// Ask the question through `serve --mcp`, daemons allowed: with one running

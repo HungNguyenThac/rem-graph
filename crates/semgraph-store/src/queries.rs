@@ -24,6 +24,11 @@ pub const SEMGRAPH_WAL_VALVE_MB: &str = "SEMGRAPH_WAL_VALVE_MB";
 /// Default WAL-valve fold threshold in MB (#1231, mirrors upstream 256).
 pub const DEFAULT_WAL_VALVE_MB: u64 = 256;
 
+const NODE_REFERENCE_NAMES_SQL: &str = "SELECT DISTINCT reference_name FROM unresolved_refs \
+     WHERE from_node_id = ?1 ORDER BY reference_name";
+const NODE_WITH_SIGNATURE_SQL: &str = "SELECT EXISTS(SELECT 1 FROM nodes \
+     WHERE language = ?1 AND +kind = ?2 AND signature = ?3)";
+
 fn wal_defer_disabled() -> bool {
     matches!(std::env::var(SEMGRAPH_NO_WAL_DEFER), Ok(v) if v == "1")
 }
@@ -965,6 +970,35 @@ impl Store {
         let mut stmt = self.conn.prepare("SELECT * FROM unresolved_refs")?;
         let rows = stmt.query_map([], row_to_unresolved_ref)?;
         rows.collect()
+    }
+
+    /// The distinct names one node's unresolved references carry, in byte
+    /// order. A seek on `idx_unresolved_from_name`, which covers it, so a
+    /// per-symbol question never reads the whole table.
+    pub fn unresolved_ref_names_from_node(
+        &self,
+        from_node_id: &str,
+    ) -> rusqlite::Result<Vec<String>> {
+        let mut stmt = self.conn.prepare_cached(NODE_REFERENCE_NAMES_SQL)?;
+        let rows = stmt.query_map([from_node_id], |row| row.get(0))?;
+        rows.collect()
+    }
+
+    /// Whether a node of `kind` in `language` carries exactly `signature`.
+    /// The unary `+` keeps the seek on `idx_nodes_language` whatever the
+    /// planner statistics say: a language is far more selective than a kind.
+    pub fn node_with_signature_exists(
+        &self,
+        kind: NodeKind,
+        language: Language,
+        signature: &str,
+    ) -> rusqlite::Result<bool> {
+        self.conn
+            .prepare_cached(NODE_WITH_SIGNATURE_SQL)?
+            .query_row(
+                params![language.as_str(), kind.as_str(), signature],
+                |row| row.get(0),
+            )
     }
 
     /// Every unresolved reference of `kind`, in row order.
@@ -5011,6 +5045,92 @@ mod tests {
         );
         assert!(names(&[]).is_empty());
         assert!(names(&["repo.save"]).is_empty());
+    }
+
+    #[test]
+    fn per_node_reference_names_and_signature_lookup_seek_their_indexes() {
+        let mut store = store("node-ref-names");
+        let mut autoload = node("constant:game", "Game", "project.godot");
+        autoload.kind = NodeKind::Constant;
+        autoload.language = Language::GodotProject;
+        autoload.signature = Some("autoload -> src/game.gd".to_string());
+        store
+            .upsert_nodes(&[
+                node("function:a", "a", "a.rs"),
+                node("function:b", "b", "a.rs"),
+                autoload,
+            ])
+            .unwrap();
+        let reference = |from: &str, name: &str, line: i64| UnresolvedRef {
+            id: None,
+            from_node_id: from.to_string(),
+            reference_name: name.to_string(),
+            reference_kind: EdgeKind::Calls,
+            line,
+            col: 0,
+            candidates: None,
+            file_path: "a.rs".to_string(),
+            language: Language::Rust,
+            is_function_ref: false,
+            reference_subkind: None,
+        };
+        store
+            .insert_unresolved_refs(&[
+                reference("function:a", "zeta", 1),
+                reference("function:a", "alpha", 2),
+                reference("function:a", "zeta", 3),
+                reference("function:b", "other", 4),
+            ])
+            .unwrap();
+
+        // One node's names only, distinct, in byte order.
+        assert_eq!(
+            store.unresolved_ref_names_from_node("function:a").unwrap(),
+            ["alpha", "zeta"]
+        );
+        assert!(
+            store
+                .unresolved_ref_names_from_node("function:none")
+                .unwrap()
+                .is_empty()
+        );
+        let exists = |kind, language, signature: &str| {
+            store
+                .node_with_signature_exists(kind, language, signature)
+                .unwrap()
+        };
+        let binding = "autoload -> src/game.gd";
+        assert!(exists(NodeKind::Constant, Language::GodotProject, binding));
+        assert!(!exists(NodeKind::Function, Language::GodotProject, binding));
+        assert!(!exists(NodeKind::Constant, Language::Gdscript, binding));
+        assert!(!exists(
+            NodeKind::Constant,
+            Language::GodotProject,
+            "autoload -> src/other.gd"
+        ));
+
+        // Both are index seeks: a full scan of either table is what made
+        // every callers answer cost seconds on a large index.
+        let plan = |sql: &str, parameters: usize| -> String {
+            let mut stmt = store
+                .conn
+                .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+                .unwrap();
+            let unbound = std::iter::repeat_n(rusqlite::types::Null, parameters);
+            let rows = stmt
+                .query_map(rusqlite::params_from_iter(unbound), |row| {
+                    row.get::<_, String>(3)
+                })
+                .unwrap();
+            rows.map(Result::unwrap).collect::<Vec<_>>().join("\n")
+        };
+        let names = plan(NODE_REFERENCE_NAMES_SQL, 1);
+        assert!(
+            names.contains("COVERING INDEX idx_unresolved_from_name"),
+            "{names}"
+        );
+        let signature = plan(NODE_WITH_SIGNATURE_SQL, 3);
+        assert!(signature.contains("idx_nodes_language"), "{signature}");
     }
 
     #[test]

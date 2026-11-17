@@ -67,7 +67,7 @@ model_fetches() { grep -c 'huggingface.co/.*/resolve/' "$downloads" || true; }
 
 # The model is unreachable: the binary still installs, with a warning.
 name=A_unreachable; R=$work/A; make_release "$R"; run $name "$R"
-check $name eval 'installed_ok && no_model && err_has "model download failed: config.json" && err_has "semantic search stays off"'
+check $name eval 'installed_ok && no_model && err_has "model download failed: config.json" && err_has "runs on BM25 alone"'
 
 # A model file that does not match its pinned hash is never placed.
 name=B_tampered; R=$work/B; make_release "$R"

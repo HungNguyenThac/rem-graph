@@ -2,7 +2,7 @@
 <# Install semgraph from a GitHub Release after mandatory SHA-256 verification,
 then fetch the potion-code-16M-v2 model for semantic search, pinned by revision
 and SHA-256. A failed model fetch only warns: semgraph runs without it, with
-semantic search off.
+semantic search on BM25 alone.
 Environment: SEMGRAPH_VERSION, SEMGRAPH_INSTALL_DIR, SEMGRAPH_MODEL_PATH (model
 directory, default %LOCALAPPDATA%\semgraph\models\potion-code-16M-v2) and
 SEMGRAPH_NO_MODEL=1 (skip the model). #>
@@ -160,7 +160,7 @@ if ($env:SEMGRAPH_NO_MODEL -eq '1') {
             Write-Host "Model: sha256 OK, installed in $modelDir"
         } catch {
             Write-Warning "$($_.Exception.Message)"
-            Write-Warning 'semgraph is installed without its model; semantic search stays off. Re-run the installer to retry.'
+            Write-Warning 'semgraph is installed without its model; semantic search runs on BM25 alone. Re-run the installer to retry.'
         } finally {
             $ProgressPreference = $savedProgress
             Remove-Item -Path $modelTmp -Recurse -Force -ErrorAction SilentlyContinue

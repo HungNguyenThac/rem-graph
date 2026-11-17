@@ -30,7 +30,7 @@ deprioritize = ["vendor/**"]
 | `watch.enabled`          | `true`                                                           | 后台进程是否监听文件。                                                                                                                                           |
 | `watch.debounce_ms`      | `2000`                                                           | 监听等待一连串变化平息的时间。                                                                                                                                   |
 
-项目的 `.gitignore` 同样生效：Git 忽略的文件，Semgraph 不会索引。修改 `config.toml` 或根目录的 `.gitignore` 后无需重启即可生效；如果没有后台进程在运行，请执行 `semgraph sync`。
+项目的 `.gitignore` 同样生效，包括根目录和各子目录自己的 `.gitignore`：它们忽略的文件，Semgraph 不会索引。修改 `config.toml` 或任一 `.gitignore` 后无需重启即可生效；如果没有后台进程在运行，请执行 `semgraph sync`。
 
 ## `.semgraph/semgraph.json`
 

@@ -335,5 +335,44 @@
       "idempotentHint": true,
       "openWorldHint": false
     }
+  },
+  {
+    "name": "semgraph_semantic",
+    "description": "Locate code by MEANING when you do not know its names: Semble's search over the indexed chunks (BM25 and Semble's ranking, plus static embeddings when the optional model is installed). Returns file paths, exact line ranges, the symbol names each chunk maps to and a short snippet: locations only, no call graph. Then pass the symbols you found to semgraph_explore (their source plus the call path among them) or semgraph_node (one symbol). Already know the names? Skip this and call semgraph_explore.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "Natural language or code query: what the code does, or its name."
+        },
+        "topK": {
+          "type": "number",
+          "description": "Number of results to return (default: 5)",
+          "default": 5
+        },
+        "maxSnippetLines": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Lines of source per result. Default 10: signature plus first body lines. 0: file path and line range only. null: the full chunk.",
+          "default": 10
+        },
+        "projectPath": {
+          "type": "string",
+          "description": "Path to a different project with .semgraph/ initialized. If omitted, uses current project. Use this to query other codebases."
+        }
+      },
+      "required": [
+        "query"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
   }
 ]

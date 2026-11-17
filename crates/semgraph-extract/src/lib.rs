@@ -22,7 +22,7 @@ mod value_refs;
 pub mod walker;
 
 pub use engine::{
-    ExtractOptions, ExtractionStage, PARSE_COLLAPSE_WARNING, RootGitignore, detect_language,
+    ExtractOptions, ExtractionStage, PARSE_COLLAPSE_WARNING, ProjectGitignore, detect_language,
     detect_language_for_source, detect_language_of, detect_language_with, extract_file,
     extract_file_with_options, extract_file_with_options_observer, extract_project, extract_source,
     extract_source_with, extract_source_with_observer, include_exclude_pattern_matches,

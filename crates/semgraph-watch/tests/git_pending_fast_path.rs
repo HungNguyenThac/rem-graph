@@ -458,7 +458,7 @@ fn a_project_below_its_work_tree_root_rebases_git_paths() {
     );
     assert!(repo.assert_fast("subdir after incremental").is_empty());
 
-    // An ignored file the scan keeps is invisible to git status: decline.
+    // A new `.gitignore` may have moved the scope: decline.
     fs::write(repo.root.join("src/.gitignore"), "local.ts\n").unwrap();
     repo.write("src/local.ts", "export const l = 1;\n");
     repo.assert_declines("subdir nested .gitignore");
@@ -575,6 +575,68 @@ fn nested_repositories_submodules_and_hidden_changes_decline() {
         host.assert_declines("a submodule with ignore = all")
             .modified,
         paths(&["sub/lib.ts"])
+    );
+}
+
+/// A directory's own `.gitignore` is read by git and by the scan alike, so
+/// what it ignores keeps the fast path; an edit to it moves the scope.
+#[test]
+fn a_directorys_own_gitignore_keeps_the_fast_path_until_it_changes() {
+    let _hooks = hooks_guard();
+    if !git_available() {
+        return;
+    }
+    let repo = Repo::new("nested-gitignore");
+    repo.write("src/a.ts", "export const a = 1;\n");
+    repo.write("api/.gitignore", "generated/\n");
+    repo.write("api/main.ts", "export const m = 1;\n");
+    repo.write("api/generated/client.ts", "export const c = 1;\n");
+    repo.commit("init");
+    repo.sync();
+    assert!(
+        repo.store()
+            .file_by_path("api/generated/client.ts")
+            .unwrap()
+            .is_none(),
+        "the scan honors api/.gitignore"
+    );
+    assert!(repo.assert_fast("nested .gitignore, clean").is_empty());
+    repo.write("api/generated/client.ts", "export const c = 2;\n");
+    repo.write("api/main.ts", "export const m = 2;\n");
+    assert_eq!(
+        repo.assert_fast("an edit beside an ignored one").modified,
+        paths(&["api/main.ts"])
+    );
+    repo.write("api/.gitignore", "");
+    assert_eq!(
+        repo.assert_declines("the nested .gitignore changed").added,
+        paths(&["api/generated/client.ts"])
+    );
+}
+
+/// A `.gitignore` that ignores itself is invisible to `git status`, and so is
+/// what an edit to it does to tracked files the scan now drops: decline.
+#[test]
+fn a_gitignore_git_itself_ignores_declines() {
+    let _hooks = hooks_guard();
+    if !git_available() {
+        return;
+    }
+    let repo = Repo::new("self-ignored-gitignore");
+    repo.write("src/a.ts", "export const a = 1;\n");
+    repo.write("cov/.gitignore", "*.html\n.gitignore\n");
+    repo.write("cov/report.ts", "export const r = 1;\n");
+    repo.commit("init");
+    repo.sync();
+    assert!(
+        repo.assert_declines("a self-ignored .gitignore").is_empty(),
+        "nothing pending yet"
+    );
+    repo.write("cov/.gitignore", "*.html\n.gitignore\nreport.ts\n");
+    assert_eq!(
+        repo.assert_declines("its edit drops a tracked file")
+            .removed,
+        paths(&["cov/report.ts"])
     );
 }
 

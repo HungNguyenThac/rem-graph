@@ -6,19 +6,22 @@
 //! the upstream (`codegraph_trace`/`semgraph_context` do NOT exist in the pinned
 //! snapshot). `semgraph_check` is an ADDITIVE, non-upstream analysis tool (cycle
 //! detection) that runs ahead of the v1.0.1 pin; it is NOT part of the default
-//! surface, so the golden default `tools/list` stays byte-equal.
+//! surface. `semgraph_semantic` (Semble's search, the locating half of
+//! explore) is additive too and IS listed by default, after the upstream four,
+//! whose definitions stay byte-equal to the golden.
 
 use serde_json::Value;
 
 /// The raw tool-definition array (8 verbatim upstream tools + additive
-/// `semgraph_check`).
+/// `semgraph_check`, `semgraph_export` and `semgraph_semantic`).
 const TOOLS_JSON: &str = include_str!("tools_list.json");
 
 /// Every known tool name, in definition order. The first 8 are the upstream's
 /// (`tools.ts:378-568`); `semgraph_explore` is the PRIMARY tool.
 /// `semgraph_check` (cycle detection) and `semgraph_export` (full node-link
-/// graph dump) are additive, non-upstream analysis tools.
-pub const TOOL_NAMES: [&str; 10] = [
+/// graph dump) are additive, non-upstream analysis tools; `semgraph_semantic`
+/// is the additive semantic locator.
+pub const TOOL_NAMES: [&str; 11] = [
     "semgraph_search",
     "semgraph_callers",
     "semgraph_callees",
@@ -29,6 +32,7 @@ pub const TOOL_NAMES: [&str; 10] = [
     "semgraph_files",
     "semgraph_check",
     "semgraph_export",
+    "semgraph_semantic",
 ];
 
 /// Returns the `tools/list` array exactly as the upstream serves it.
@@ -40,9 +44,10 @@ pub fn tool_definitions() -> Value {
 }
 
 /// Short names of the tools served by DEFAULT (`DEFAULT_MCP_TOOLS`,
-/// `tools.ts:740`). The other tools stay fully functional and callable; they
-/// are just not LISTED unless re-enabled via `SEMGRAPH_MCP_TOOLS`.
-const DEFAULT_MCP_TOOLS: [&str; 4] = ["explore", "node", "search", "callers"];
+/// `tools.ts:740`, plus the additive `semantic`). The other tools stay fully
+/// functional and callable; they are just not LISTED unless re-enabled via
+/// `SEMGRAPH_MCP_TOOLS`.
+const DEFAULT_MCP_TOOLS: [&str; 5] = ["explore", "node", "search", "callers", "semantic"];
 
 fn short_name(name: &str) -> &str {
     name.strip_prefix(semgraph_core::brand::TOOL_PREFIX)
@@ -64,7 +69,7 @@ fn tool_allowlist() -> Option<std::collections::HashSet<String>> {
     (!set.is_empty()).then_some(set)
 }
 
-/// The `tools/list` surface: the default 4-tool set, or — when
+/// The `tools/list` surface: the default 5-tool set, or — when
 /// `SEMGRAPH_MCP_TOOLS` is set — exactly that allowlist (any known tool).
 /// Ports `ToolHandler.getTools()` allowlist branch (`tools.ts:733-740`).
 pub fn visible_tool_definitions() -> Value {
@@ -92,7 +97,7 @@ pub fn visible_tool_definitions() -> Value {
     Value::Array(visible)
 }
 
-/// True if `name` is one of the 8 known tools. Used to reject unknown tool
+/// True if `name` is one of the known tools. Used to reject unknown tool
 /// names with a JSON-RPC `-32602` error (`session.ts:217-225`).
 pub fn is_known_tool(name: &str) -> bool {
     TOOL_NAMES.contains(&name)
@@ -155,8 +160,8 @@ mod tests {
         let arr = tools.as_array().expect("tools is an array");
         assert_eq!(
             arr.len(),
-            10,
-            "8 verbatim upstream tools + additive semgraph_check + semgraph_export"
+            11,
+            "8 verbatim upstream tools + additive semgraph_check, semgraph_export, semgraph_semantic"
         );
         let names: Vec<&str> = arr
             .iter()
@@ -360,8 +365,8 @@ mod tests {
         let visible = visible_tool_definitions();
         assert_eq!(
             visible.as_array().unwrap().len(),
-            4,
-            "blank allowlist → default 4-tool surface"
+            5,
+            "blank allowlist → default 5-tool surface"
         );
         unsafe {
             std::env::remove_var("SEMGRAPH_MCP_TOOLS");

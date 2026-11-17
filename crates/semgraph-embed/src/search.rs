@@ -443,7 +443,13 @@ fn embedded_stem_ok(stem: &str, lowered: &[String]) -> bool {
 
 /// Cosine of `query` (norm `qn`) and `v`, in the arithmetic every source shares.
 pub fn cosine(query: &[f32], qn: f64, v: &[f32]) -> f64 {
-    let denom = qn * norm(v);
+    cosine_with_norm(query, qn, v, norm(v))
+}
+
+/// [`cosine`] for a `v` whose norm `vn` is already known: the same value, to
+/// the bit, without computing the norm again for every query.
+pub fn cosine_with_norm(query: &[f32], qn: f64, v: &[f32], vn: f64) -> f64 {
+    let denom = qn * vn;
     let dot: f64 = v.iter().zip(query).map(|(a, b)| f64::from(a * b)).sum();
     if denom > 0.0 { dot / denom } else { 0.0 }
 }
@@ -508,7 +514,13 @@ pub fn rank(
     top_k: usize,
     content: &dyn Fn(usize) -> Option<String>,
 ) -> Vec<(usize, f64)> {
-    let alpha = resolve_alpha(query);
+    // No embeddings (no model, or chunks cut without one): Semble's BM25 mode,
+    // `alpha=0.0` with the ranking stack (`ablations.py` "semble-bm25").
+    let alpha = if semantic.is_empty() {
+        0.0
+    } else {
+        resolve_alpha(query)
+    };
     let (sem, sparse) = (rrf(semantic), rrf(bm25));
     let mut candidates: Vec<usize> = sem.keys().chain(sparse.keys()).copied().collect();
     candidates.sort_unstable_by_key(|&c| (chunks[c].start_line, c));
@@ -871,6 +883,31 @@ fn rerank_topk(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// No embeddings: Semble's BM25 mode (`alpha=0.0`), so BM25 carries the
+    /// whole score instead of the half it gets beside a dense channel.
+    #[test]
+    fn without_embeddings_bm25_carries_the_whole_score() {
+        let meta = |path: &str| ChunkMeta {
+            file_path: path.into(),
+            start_line: 1,
+            end_line: 2,
+        };
+        let chunks = [meta("src/x.rs"), meta("src/y.rs")];
+        let score_of_x = |semantic: &[(usize, f64)]| {
+            rank(&chunks, semantic, &[(0, 3.0)], "zzz qqq", 5, &|_| None)
+                .into_iter()
+                .find(|(c, _)| *c == 0)
+                .unwrap()
+                .1
+        };
+        let bm25_only = score_of_x(&[]);
+        let hybrid = score_of_x(&[(1, 1.0)]);
+        assert!(
+            (bm25_only / hybrid - 2.0).abs() < 1e-9,
+            "{bm25_only} vs {hybrid}"
+        );
+    }
 
     #[test]
     fn penalties_multiply() {

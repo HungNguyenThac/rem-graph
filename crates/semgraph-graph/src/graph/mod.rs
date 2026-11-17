@@ -475,17 +475,10 @@ impl<'store> GraphTraverser<'store> {
             reached_by.push(GodotReach::Autoload);
         }
 
-        let mut dynamic_unresolved: Vec<String> = self
-            .store
-            .all_unresolved_refs()?
-            .into_iter()
-            .filter(|r| {
-                r.from_node_id == node.id && r.reference_name.starts_with(GODOT_DYNAMIC_PREFIX)
-            })
-            .map(|r| r.reference_name)
-            .collect();
-        dynamic_unresolved.sort();
-        dynamic_unresolved.dedup();
+        // Sorted and distinct already; per-node seeks keep this off the whole
+        // `unresolved_refs` table, which every caller pays for once per symbol.
+        let mut dynamic_unresolved = self.store.unresolved_ref_names_from_node(&node.id)?;
+        dynamic_unresolved.retain(|name| name.starts_with(GODOT_DYNAMIC_PREFIX));
 
         Ok(GodotDynamicReach {
             reached_by,
@@ -494,15 +487,11 @@ impl<'store> GraphTraverser<'store> {
     }
 
     fn file_is_autoload_bound(&self, file_path: &str) -> rusqlite::Result<bool> {
-        let binding = format!("autoload -> {file_path}");
-        Ok(self
-            .store
-            .nodes_by_kind(NodeKind::Constant)?
-            .into_iter()
-            .any(|n| {
-                n.language == Language::GodotProject
-                    && n.signature.as_deref() == Some(binding.as_str())
-            }))
+        self.store.node_with_signature_exists(
+            NodeKind::Constant,
+            Language::GodotProject,
+            &format!("autoload -> {file_path}"),
+        )
     }
 
     /// Ports `getCallees` from `upstream graph/traversal.ts:275-310`.

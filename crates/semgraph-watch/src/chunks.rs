@@ -1,10 +1,12 @@
 //! The semantic pass: cut every file whose chunks are missing or stale into
-//! Semble chunks, embed each, and store them with their BM25 postings.
+//! Semble chunks and store them with their BM25 postings, each embedded when
+//! a model is installed (BM25 alone searches them otherwise; the first pass
+//! with a model embeds the chunks cut without one).
 //!
 //! It runs after the graph is committed, one transaction per file. A file that
 //! cannot be read or stored keeps no chunks and is retried by the next pass;
-//! the graph never depends on this pass succeeding. Without a model (missing,
-//! invalid, or `SEMGRAPH_SEMANTIC=0`) it does not run at all.
+//! the graph never depends on this pass succeeding. With `SEMGRAPH_SEMANTIC=0`
+//! it does not run at all.
 //!
 //! Each file is parsed again here; the extraction's own tree is gone by now.
 // ponytail: second tree-sitter parse per file (inside the measured +22% index
@@ -33,7 +35,13 @@ pub struct ChunkPassOutcome {
     pub failed: usize,
 }
 
-/// The model directory semantic search would use, or why it is off
+/// Whether semantic search is on: everything but `SEMGRAPH_SEMANTIC=0`. With
+/// no model it runs on BM25 and Semble's ranking alone.
+pub fn semantic_enabled() -> bool {
+    std::env::var_os("SEMGRAPH_SEMANTIC").is_none_or(|v| v != "0")
+}
+
+/// The model directory semantic search would use, or why there is none
 /// (`SEMGRAPH_SEMANTIC=0`, or no installed model). Cheap: nothing is loaded.
 pub fn semantic_model_dir() -> Result<PathBuf, &'static str> {
     if std::env::var_os("SEMGRAPH_SEMANTIC").is_some_and(|v| v == "0") {
@@ -68,31 +76,51 @@ pub fn semantic_model() -> Option<Arc<Model>> {
     }
 }
 
-/// Run the pass with the installed model, if there is one.
-pub fn backfill_chunks_with_model(
+/// Embeds a chunk's text into a vector `.0` wide.
+pub type Embed<'a> = (usize, &'a (dyn Fn(&str) -> Vec<f32> + Sync));
+
+/// Run the pass, embedding with the installed model if there is one. Nothing
+/// with `SEMGRAPH_SEMANTIC=0`.
+///
+/// `wal_valve_bytes` is for a bulk index, whose connection defers WAL
+/// autocheckpointing: the pass then folds the log back whenever it passes that
+/// size. A sync passes `None`; its connection checkpoints on its own, and a
+/// fold there would wait on the readers a live index has.
+pub fn run_chunk_pass(
     store: &mut Store,
     project_root: &Path,
     max_file_size: u64,
+    wal_valve_bytes: Option<u64>,
 ) -> ChunkPassOutcome {
+    if !semantic_enabled() {
+        return ChunkPassOutcome::default();
+    }
     match semantic_model() {
         // `max_length=None`, as Semble embeds chunks: only the tokenizer's own
         // truncation applies. A query's `Some(512)` would first cut the text to
         // 512 x median-token-length chars, dropping tokens from chunks that are
         // mostly whitespace.
-        Some(model) => backfill_chunks(store, project_root, max_file_size, &|text| {
-            model.encode(text, None).to_vec()
-        }),
-        None => ChunkPassOutcome::default(),
+        Some(model) => backfill_chunks(
+            store,
+            project_root,
+            max_file_size,
+            Some((semgraph_embed::DIM, &|text| {
+                model.encode(text, None).to_vec()
+            })),
+            wal_valve_bytes,
+        ),
+        None => backfill_chunks(store, project_root, max_file_size, None, wal_valve_bytes),
     }
 }
 
-/// Chunk, embed (`encode`) and store every file that needs it. Never fails:
-/// each file's error is logged and counted.
+/// Chunk, embed (`embed`, when given) and store every file that needs it.
+/// Never fails: each file's error is logged and counted.
 pub fn backfill_chunks(
     store: &mut Store,
     project_root: &Path,
     max_file_size: u64,
-    encode: &(dyn Fn(&str) -> Vec<f32> + Sync),
+    embed: Option<Embed<'_>>,
+    wal_valve_bytes: Option<u64>,
 ) -> ChunkPassOutcome {
     let mut outcome = ChunkPassOutcome::default();
     // An index whose chunk tables predate an index search reads on demand
@@ -100,7 +128,7 @@ pub fn backfill_chunks(
     if let Err(error) = store.ensure_chunk_schema() {
         tracing::warn!(%error, "semantic pass: cannot update the chunk table layout");
     }
-    let files = match store.files_needing_chunks() {
+    let files = match store.files_needing_chunks(embed.map(|(dim, _)| dim)) {
         Ok(files) => files,
         Err(error) => {
             tracing::warn!(%error, "semantic pass skipped: cannot list files");
@@ -112,10 +140,18 @@ pub fn backfill_chunks(
     for batch in files.chunks(FILE_BATCH) {
         let computed: Vec<_> = batch
             .par_iter()
-            .map(|file| file_chunks(file, project_root, max_file_size, encode))
+            .map(|file| file_chunks(file, project_root, max_file_size, embed))
             .collect();
         for (file, rows) in batch.iter().zip(computed) {
             write_file(store, file, rows, &mut outcome);
+            // One transaction per file rewrites the postings index's pages
+            // over and over: with autocheckpoint deferred the log outgrows
+            // the database many times over unless it is folded back here.
+            if let Some(threshold) = wal_valve_bytes
+                && let Err(error) = store.checkpoint_wal_if_over(threshold)
+            {
+                tracing::warn!(%error, "semantic pass: cannot fold the write-ahead log");
+            }
         }
     }
     outcome
@@ -157,7 +193,7 @@ fn file_chunks(
     file: &FileRecord,
     project_root: &Path,
     max_file_size: u64,
-    encode: &(dyn Fn(&str) -> Vec<f32> + Sync),
+    embed: Option<Embed<'_>>,
 ) -> std::io::Result<Option<Vec<ChunkRow>>> {
     let (_, source) = read_source_file(&project_root.join(&file.path), &file.path, max_file_size)?;
     if source
@@ -190,7 +226,7 @@ fn file_chunks(
                 ChunkRow {
                     start_line: span.start_line,
                     end_line: span.end_line,
-                    vec: encode(content),
+                    vec: embed.map_or_else(Vec::new, |(_, encode)| encode(content)),
                     token_count: tokens.len(),
                     terms: tf.into_iter().collect(),
                 }
@@ -244,9 +280,13 @@ mod tests {
         }
 
         fn pass(&mut self) -> ChunkPassOutcome {
-            backfill_chunks(&mut self.store, &self.root, 1 << 20, &|t| {
-                vec![t.len() as f32]
-            })
+            backfill_chunks(
+                &mut self.store,
+                &self.root,
+                1 << 20,
+                Some((1, &|t| vec![t.len() as f32])),
+                None,
+            )
         }
 
         fn rows(&self, sql: &str) -> Vec<(String, i64)> {
@@ -292,6 +332,32 @@ mod tests {
         assert_eq!(p.pass(), ChunkPassOutcome::default());
     }
 
+    /// Without a model a file still gets its chunks and BM25 terms, with no
+    /// vector; the first pass with a model embeds them, and then rests.
+    #[test]
+    fn without_a_model_chunks_keep_their_terms_and_a_model_embeds_them_later() {
+        let mut p = Project::new("no-model");
+        p.index("lib.rs", Language::Rust, RUST);
+        let outcome = backfill_chunks(&mut p.store, &p.root, 1 << 20, None, None);
+        assert_eq!(outcome.chunked, 1);
+        let bytes = p.rows("SELECT file_path, length(vec) FROM chunks");
+        assert_eq!(bytes, [("lib.rs".to_string(), 0)]);
+        let terms = p.rows("SELECT term, tf FROM chunk_terms ORDER BY term");
+        assert!(terms.contains(&("alpha".to_string(), 2)), "{terms:?}");
+        assert_eq!(
+            backfill_chunks(&mut p.store, &p.root, 1 << 20, None, None),
+            ChunkPassOutcome::default()
+        );
+        assert_eq!(
+            p.pass().chunked,
+            1,
+            "a model embeds what was cut without one"
+        );
+        let bytes = p.rows("SELECT file_path, length(vec) FROM chunks");
+        assert_eq!(bytes, [("lib.rs".to_string(), 4)]);
+        assert_eq!(p.pass(), ChunkPassOutcome::default());
+    }
+
     #[test]
     fn a_failing_file_loses_only_its_chunks_and_is_retried() {
         let mut p = Project::new("isolate");
@@ -314,6 +380,24 @@ mod tests {
         fs::write(p.root.join("a.rs"), "fn changed() {}\n").unwrap();
         assert_eq!(p.pass().stale, 1);
         assert_eq!(p.store.chunked_file_count().unwrap(), 0);
+    }
+
+    /// A bulk index defers WAL autocheckpointing, so the pass must fold the
+    /// log itself: left alone it holds every file's transaction.
+    #[test]
+    fn a_bulk_pass_folds_the_deferred_write_ahead_log() {
+        let wal_after = |name: &str, valve: Option<u64>| {
+            let mut p = Project::new(name);
+            p.index("a.rs", Language::Rust, RUST);
+            p.index("b.rs", Language::Rust, RUST);
+            p.store.set_bulk_index_pragmas().unwrap();
+            let outcome = backfill_chunks(&mut p.store, &p.root, 1 << 20, None, valve);
+            assert_eq!(outcome.chunked, 2);
+            assert_eq!(p.store.chunked_file_count().unwrap(), 2);
+            p.store.wal_size_bytes().unwrap()
+        };
+        assert!(wal_after("wal-unbounded", None) > 0);
+        assert_eq!(wal_after("wal-valve", Some(0)), 0);
     }
 
     #[test]

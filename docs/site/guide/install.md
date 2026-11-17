@@ -28,9 +28,9 @@ irm https://raw.githubusercontent.com/OWNER/semgraph/main/scripts/install.ps1 | 
 
 ## 语义搜索模型
 
-安装可执行文件之后，两个脚本都会从 Hugging Face 下载固定版本的 `minishlab/potion-code-16M-v2` 模型（约 32 MB，MIT 许可）。每个文件都必须与脚本中写明的 SHA-256 一致；只有全部文件都通过校验后才会放入目标目录。模型保存在 `${XDG_DATA_HOME:-$HOME/.local/share}/semgraph/models/potion-code-16M-v2`，Windows 上为 `%LOCALAPPDATA%\semgraph\models\potion-code-16M-v2`；可以用 `SEMGRAPH_MODEL_PATH` 指定其他目录。
+两个脚本还会从 Hugging Face 下载固定版本的 `minishlab/potion-code-16M-v2` 模型（约 32 MB，MIT 许可），为搜索加入向量；设置 `SEMGRAPH_NO_MODEL=1` 可跳过。模型是可选的：没有模型时，语义搜索只用 BM25 和 Semble 的排序。每个文件都必须与脚本中写明的 SHA-256 一致；只有全部文件都通过校验后才会放入目标目录。模型保存在 `${XDG_DATA_HOME:-$HOME/.local/share}/semgraph/models/potion-code-16M-v2`，Windows 上为 `%LOCALAPPDATA%\semgraph\models\potion-code-16M-v2`；可以用 `SEMGRAPH_MODEL_PATH` 指定其他目录。
 
-如果该目录或 Hugging Face 缓存（Semble 等工具会把模型放在那里）中已有通过校验的副本，就不会再下载。设置 `SEMGRAPH_NO_MODEL=1` 可以完全跳过。下载失败或校验不一致不会中断安装：脚本会给出警告，`semgraph` 在没有模型时照常工作。重新运行脚本即可重试。
+如果该目录或 Hugging Face 缓存（Semble 等工具会把模型放在那里）中已有通过校验的副本，就不会再下载。下载失败或校验不一致不会中断安装：脚本会给出警告，`semgraph` 在没有模型时照常工作。重新运行脚本即可重试。之后安装的模型会在下一次 `sync` 时生效，并为之前没有向量的分块补上向量。
 
 `semgraph explore` 用该模型根据自然语言问题定位代码。没有模型，或设置了 `SEMGRAPH_SEMANTIC=0` 时，`explore` 只根据图结构作答。
 

@@ -32,8 +32,8 @@ When the file exists it must have an `[app]` table with a `name`; without it eve
 | `watch.enabled`          | `true`                                                                                       | Whether the background process watches the files.                                                                                                                                                                    |
 | `watch.debounce_ms`      | `2000`                                                                                       | How long the watcher waits for a burst of changes to settle.                                                                                                                                                         |
 
-The project's `.gitignore` applies too: what Git ignores, Semgraph does not index. A change to `config.toml` or to
-the root `.gitignore` takes effect without a restart; run `semgraph sync` if no background process is running.
+The project's `.gitignore` files apply too, the root's and each directory's own: what they ignore, Semgraph does not
+index. A change to `config.toml` or to a `.gitignore` takes effect without a restart; run `semgraph sync` if no background process is running.
 
 ## `.semgraph/semgraph.json`
 

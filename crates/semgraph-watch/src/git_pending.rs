@@ -21,6 +21,8 @@
 //! - an untracked nested repository, a directory or symlink candidate, an
 //!   `assume-unchanged` or `skip-worktree` entry, or an ignored path the scan
 //!   would keep;
+//! - a `.gitignore` among the candidates, or one git itself ignores: either
+//!   may have moved the scope of files git reports nothing about;
 //! - git may call changed bytes clean: `core.autocrlf`, any gitattributes
 //!   source, or a case-insensitive or Unicode-precomposing name match;
 //! - a Shopify theme marker among the candidates, one git may hide (an
@@ -74,8 +76,10 @@ struct Record {
 
 /// A stable identity of everything that decides scan membership. A record
 /// made under another scope (config, extension overrides, root `.gitignore`,
-/// `.git/info/exclude`, index root, extraction rules, binary) proves nothing
-/// about this one.
+/// `.git/info/exclude`, index root, extraction rules, ignore rules, binary)
+/// proves nothing about this one. A directory's own `.gitignore` is not
+/// hashed here: the fast path declines when one is among its candidates or
+/// hidden from git.
 pub fn scope_fingerprint(root: &Path, options: &ExtractOptions) -> String {
     let gitignore = fs::read(root.join(".gitignore")).unwrap_or_default();
     let repository_exclude =
@@ -102,6 +106,8 @@ pub fn scope_fingerprint(root: &Path, options: &ExtractOptions) -> String {
             .map(|path| path.to_string_lossy().into_owned())
             .collect::<Vec<_>>(),
         "extraction_version": CURRENT_EXTRACTION_VERSION,
+        // 2: the scan reads every directory's own `.gitignore`.
+        "ignore_rules": 2,
         "version": env!("CARGO_PKG_VERSION"),
     });
     hash_content(&identity.to_string())
@@ -376,9 +382,10 @@ fn index_flags(root: &Path, repo: &Repo) -> Option<IndexFlags> {
     Some(flags)
 }
 
-/// Whether git ignores a path the scan would keep, or one that may hold a
-/// Shopify theme marker (which counts though ignored): a working-tree change
-/// there is invisible to `git status`. `None` when git fails.
+/// Whether git ignores a path the scan would keep, one that may hold a
+/// Shopify theme marker (which counts though ignored), or a `.gitignore`
+/// (whose rules the scan reads all the same): a working-tree change there is
+/// invisible to `git status`. `None` when git fails.
 fn ignores_scanned_path(root: &Path, repo: &Repo, options: &ExtractOptions) -> Option<bool> {
     let out = git(
         root,
@@ -402,6 +409,13 @@ fn ignores_scanned_path(root: &Path, repo: &Repo, options: &ExtractOptions) -> O
         // does a theme marker (W4-LIQ-01).
         if Path::new(&relative).file_name() == Some(std::ffi::OsStr::new(".gitattributes"))
             || crate::shopify_themes::may_hide_a_marker(root, &relative)
+        {
+            return Some(true);
+        }
+        // A directory's own `.gitignore` the scan reads: one in a directory
+        // it walks (never an index root's). The root's is in the fingerprint.
+        if let Some(dir) = relative.strip_suffix("/.gitignore")
+            && scan_membership(root, options, dir, true) != Membership::Rejected
         {
             return Some(true);
         }
@@ -578,10 +592,10 @@ pub(crate) fn git_fast_pending(
     let mut candidates = status;
     candidates.extend(committed);
     candidates.extend(record.dirty);
-    if candidates
-        .iter()
-        .any(|path| semgraph_extract::embedded::shopify::is_shopify_theme_marker(path))
-        || crate::shopify_themes::a_recorded_theme_lost_its_marker(store, root)?
+    if candidates.iter().any(|path| {
+        semgraph_extract::embedded::shopify::is_shopify_theme_marker(path)
+            || path.rsplit('/').next() == Some(".gitignore")
+    }) || crate::shopify_themes::a_recorded_theme_lost_its_marker(store, root)?
     {
         return Ok(None);
     }

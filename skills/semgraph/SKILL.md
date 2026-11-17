@@ -96,7 +96,8 @@ server retries at most once every five seconds, so an index created later can be
 adopted.
 
 The watcher hot-reloads the selected index root's `config.toml` and
-`semgraph.json`, plus the project root `.gitignore`. A control-file change
+`semgraph.json`, plus the project's `.gitignore` files (the root's and each
+watched directory's own). A control-file change
 atomically replaces the live scope and triggers one full reconcile, so newly
 excluded files are removed and newly included/custom-extension files are added
 without restarting the MCP server. Invalid TOML keeps the last valid scope and

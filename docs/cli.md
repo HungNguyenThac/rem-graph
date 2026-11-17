@@ -6,7 +6,8 @@
 
 - **Positional or `-p/--path`:** `init`, `uninit`, `index`, `sync`, `status`,
   `callers`, `callees`, `impact`, `affected`, `unlock`, `check`, `export`.
-- **`-p/--path` only:** `search`, `files`, `serve`, `audit`, `explore`, `node`.
+- **`-p/--path` only:** `search`, `files`, `serve`, `audit`, `explore`,
+  `semantic`, `node`.
 - **No project path:** `install`, `uninstall`, `skill`, `version`,
   `completions`, `http`, `mcp`.
 
@@ -14,38 +15,39 @@
 
 ## Full Subcommand Table
 
-| Subcommand        | Purpose                                                                                                                      | Key flags                                                                                                                                  |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `install`         | Write the semgraph MCP server into each AI agent's config                                                                    | `-t/--target`, `-l/--location`, `--global`, `--local`, `-y/--yes`, `-i/--init`, `--no-permissions`, `--print-config <id>`, `--prompt-hook` |
-| `uninstall`       | Remove semgraph from agent configs (inverse of `install`)                                                                    | `-t/--target`, `-l/--location`, `--global`, `--local`, `-y/--yes`                                                                          |
-| `skill`           | Install / update / uninstall / check the embedded agent skill                                                                | `<action>` (install, update, uninstall, status)                                                                                            |
-| `skill install`   | Write the embedded SKILL.md into each agent's skill directory                                                                | `-t/--target`, `--global`, `--local`, `-y/--yes`                                                                                           |
-| `skill update`    | Refresh the installed skill and marker-managed agent instructions                                                            | `-t/--target`, `--global`, `--local`, `--force`, `--diff`, `--dry-run`                                                                     |
-| `skill uninstall` | Remove the skill from agent skill directories                                                                                | `-t/--target`, `--global`, `--local`, `-y/--yes`                                                                                           |
-| `skill status`    | Report install state per agent (up to date / locally modified / outdated / not installed)                                    | `-t/--target`, `--global`, `--local`                                                                                                       |
-| `init`            | Initialize `.semgraph/` and run the first full index                                                                         | `[path]`, `-t/--target` (also write project-level MCP config; default `none`), `-y/--yes`                                                  |
-| `uninit`          | Delete the project's `.semgraph/` index                                                                                      | `[path]`, `-f/--force`                                                                                                                     |
-| `index`           | (Re-)index in full                                                                                                           | `[path]`, `-f/--force`, `-q/--quiet`, `-v/--verbose`                                                                                       |
-| `sync`            | Incremental sync: re-index only changed files, drop deleted ones, re-resolve                                                 | `[path]`, `-q/--quiet`                                                                                                                     |
-| `status`          | Print index stats (files/nodes/edges/DB size/journal)                                                                        | `[path]`, `-j/--json`                                                                                                                      |
-| `search`          | FTS5 + multi-signal scored symbol search                                                                                     | `<search>`, `-p`, `-l/--limit`, `-k/--kind`, `-j/--json`, `--strict`                                                                       |
-| `files`           | List indexed files (tree/flat/grouped)                                                                                       | `-p`, `--filter <DIR>`, `--language <LANG>`, `--pattern`, `--format`, `--max-depth`, `-j`                                                  |
-| `serve`           | Start the server; `--mcp` enters MCP stdio mode                                                                              | `-p`, `--mcp`, `--no-watch`                                                                                                                |
-| `unlock`          | Clear a stale daemon lock (keeps live pids)                                                                                  | `[path]`                                                                                                                                   |
-| `callers`         | Who calls a symbol (along calls/references/imports)                                                                          | `<symbol>`, `-p`, `-l`, `-j`, `--strict`, `--file <FILE>`                                                                                  |
-| `callees`         | What a symbol calls                                                                                                          | `<symbol>`, `-p`, `-l`, `-j`, `--strict`, `--file <FILE>`                                                                                  |
-| `impact`          | Blast radius of changing a symbol (incoming deps, transitive)                                                                | `<symbol>`, `-p`, `-d/--depth`, `-j`, `--strict`, `--file <FILE>`                                                                          |
-| `affected`        | Given changed files, the affected symbol set                                                                                 | `[files...]`, `-p`, `-d/--depth`, `--filter`                                                                                               |
-| `check`           | Detect circular dependencies (each cycle as `a.ts -> b.ts -> a.ts`)                                                          | `-p/--path`, `-j/--json`                                                                                                                   |
-| `audit`           | Read-only Godot resource audit: orphan resources, dangling references, impact                                                | `-p`, `--orphans`, `--dangling`, `--impact <path>` (≥1 required), `--verify-plan`, `--include <PREFIX>`, `--exclude <PREFIX>`, `-j/--json` |
-| `export`          | Export the whole code graph as NetworkX node-link JSON                                                                       | `-p/--path`, `-o/--out <file>`, `--no-centrality`                                                                                          |
-| `explore`         | Explore an area with the same deterministic engine/output as `semgraph_explore`                                              | `<query>`, `-p`, `--max-files <1..20>`, `-j/--json`                                                                                        |
-| `node`            | Read a symbol name, exact node ID, or indexed file with the `semgraph_node` engine                                           | `<target>`, `-p`, `-f/--file`, `--symbols-only`, `-j/--json`, `--strict`                                                                   |
-| `http`            | Inspect or stop detached HTTP MCP servers                                                                                    | `<action>` (`list`, `status`, `stop`)                                                                                                      |
-| `mcp`             | Inspect foreground stdio MCP processes                                                                                       | `list`, optional `--json`                                                                                                                  |
-| `ui`              | Open the browser viewer over the existing index (preview: refused unless `SEMGRAPH_UI=1`; see [the viewer reference](ui.md)) | `[path]`, `--port <N>`, `--no-open`, `--read-only`; alias `web`                                                                            |
-| `version`         | Print the semgraph version (same as `--version`)                                                                             | —                                                                                                                                          |
-| `completions`     | Print or install shell completions                                                                                           | `<shell>` (bash, zsh, fish, powershell, elvish), `--install`                                                                               |
+| Subcommand        | Purpose                                                                                                                                  | Key flags                                                                                                                                  |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `install`         | Write the semgraph MCP server into each AI agent's config                                                                                | `-t/--target`, `-l/--location`, `--global`, `--local`, `-y/--yes`, `-i/--init`, `--no-permissions`, `--print-config <id>`, `--prompt-hook` |
+| `uninstall`       | Remove semgraph from agent configs (inverse of `install`)                                                                                | `-t/--target`, `-l/--location`, `--global`, `--local`, `-y/--yes`                                                                          |
+| `skill`           | Install / update / uninstall / check the embedded agent skill                                                                            | `<action>` (install, update, uninstall, status)                                                                                            |
+| `skill install`   | Write the embedded SKILL.md into each agent's skill directory                                                                            | `-t/--target`, `--global`, `--local`, `-y/--yes`                                                                                           |
+| `skill update`    | Refresh the installed skill and marker-managed agent instructions                                                                        | `-t/--target`, `--global`, `--local`, `--force`, `--diff`, `--dry-run`                                                                     |
+| `skill uninstall` | Remove the skill from agent skill directories                                                                                            | `-t/--target`, `--global`, `--local`, `-y/--yes`                                                                                           |
+| `skill status`    | Report install state per agent (up to date / locally modified / outdated / not installed)                                                | `-t/--target`, `--global`, `--local`                                                                                                       |
+| `init`            | Initialize `.semgraph/` and run the first full index                                                                                     | `[path]`, `-t/--target` (also write project-level MCP config; default `none`), `-y/--yes`                                                  |
+| `uninit`          | Delete the project's `.semgraph/` index                                                                                                  | `[path]`, `-f/--force`                                                                                                                     |
+| `index`           | (Re-)index in full                                                                                                                       | `[path]`, `-f/--force`, `-q/--quiet`, `-v/--verbose`                                                                                       |
+| `sync`            | Incremental sync: re-index only changed files, drop deleted ones, re-resolve                                                             | `[path]`, `-q/--quiet`                                                                                                                     |
+| `status`          | Print index stats (files/nodes/edges/DB size/journal)                                                                                    | `[path]`, `-j/--json`                                                                                                                      |
+| `search`          | FTS5 + multi-signal scored symbol search                                                                                                 | `<search>`, `-p`, `-l/--limit`, `-k/--kind`, `-j/--json`, `--strict`                                                                       |
+| `files`           | List indexed files (tree/flat/grouped)                                                                                                   | `-p`, `--filter <DIR>`, `--language <LANG>`, `--pattern`, `--format`, `--max-depth`, `-j`                                                  |
+| `serve`           | Start the server; `--mcp` enters MCP stdio mode                                                                                          | `-p`, `--mcp`, `--no-watch`                                                                                                                |
+| `unlock`          | Clear a stale daemon lock (keeps live pids)                                                                                              | `[path]`                                                                                                                                   |
+| `callers`         | Who calls a symbol (along calls/references/imports)                                                                                      | `<symbol>`, `-p`, `-l`, `-j`, `--strict`, `--file <FILE>`                                                                                  |
+| `callees`         | What a symbol calls                                                                                                                      | `<symbol>`, `-p`, `-l`, `-j`, `--strict`, `--file <FILE>`                                                                                  |
+| `impact`          | Blast radius of changing a symbol (incoming deps, transitive)                                                                            | `<symbol>`, `-p`, `-d/--depth`, `-j`, `--strict`, `--file <FILE>`                                                                          |
+| `affected`        | Given changed files, the affected symbol set                                                                                             | `[files...]`, `-p`, `-d/--depth`, `--filter`                                                                                               |
+| `check`           | Detect circular dependencies (each cycle as `a.ts -> b.ts -> a.ts`)                                                                      | `-p/--path`, `-j/--json`                                                                                                                   |
+| `audit`           | Read-only Godot resource audit: orphan resources, dangling references, impact                                                            | `-p`, `--orphans`, `--dangling`, `--impact <path>` (≥1 required), `--verify-plan`, `--include <PREFIX>`, `--exclude <PREFIX>`, `-j/--json` |
+| `export`          | Export the whole code graph as NetworkX node-link JSON                                                                                   | `-p/--path`, `-o/--out <file>`, `--no-centrality`                                                                                          |
+| `explore`         | Explore an area with the same deterministic engine/output as `semgraph_explore`                                                          | `<query>`, `-p`, `--max-files <1..20>`, `-j/--json`                                                                                        |
+| `semantic`        | Locate code by meaning with the `semgraph_semantic` engine (Semble's hybrid search; JSON locations, symbol names and snippets, no graph) | `<query>`, `-p`, `--top-k` (default 5), `--max-snippet-lines` (default 10, `0` = locations only)                                           |
+| `node`            | Read a symbol name, exact node ID, or indexed file with the `semgraph_node` engine                                                       | `<target>`, `-p`, `-f/--file`, `--symbols-only`, `-j/--json`, `--strict`                                                                   |
+| `http`            | Inspect or stop detached HTTP MCP servers                                                                                                | `<action>` (`list`, `status`, `stop`)                                                                                                      |
+| `mcp`             | Inspect foreground stdio MCP processes                                                                                                   | `list`, optional `--json`                                                                                                                  |
+| `ui`              | Open the browser viewer over the existing index (preview: refused unless `SEMGRAPH_UI=1`; see [the viewer reference](ui.md))             | `[path]`, `--port <N>`, `--no-open`, `--read-only`; alias `web`                                                                            |
+| `version`         | Print the semgraph version (same as `--version`)                                                                                         | —                                                                                                                                          |
+| `completions`     | Print or install shell completions                                                                                                       | `<shell>` (bash, zsh, fish, powershell, elvish), `--install`                                                                               |
 
 `query` remains a visible backward-compatible alias for `search`; new scripts,
 documentation, and diagnostics should use `search`.
@@ -75,8 +77,11 @@ inventory still answers whenever git might not see a change:
 - the index was built through symlinks, or the repository has submodules;
 - an untracked nested repository or an `assume-unchanged` or `skip-worktree` entry
   is present;
-- git ignores a path the scan keeps, such as one under a nested `.gitignore` or an
-  `include` override;
+- git ignores a path the scan keeps, such as one an `include` override forces
+  or one only the user-wide `core.excludesFile` ignores;
+- a `.gitignore` below the root is among the candidates, or git itself ignores
+  one in a directory the scan walks: its rules may have moved the scope of
+  files git reports nothing about;
 - git might call changed bytes or names clean: `core.autocrlf`, any gitattributes
   source (`.gitattributes`, `info/attributes`, and the global and system attributes
   files git resolves, including `core.attributesFile`), or a
@@ -112,16 +117,18 @@ Do not append `.` as a second positional argument to `search`, `explore`, or
 `node`. On an argument error, use `semgraph <command> --help`; a CLI-shape
 mismatch is not a reason to abandon the index for grep.
 
-`explore` (and the prompt hook) asks the project's shared daemon when one is
+`explore` and `semantic` (and the prompt hook) ask the project's shared daemon when one is
 running, so the semantic model it keeps loaded is not loaded again by every
 call; the answer is the same text an in-process call prints. When no daemon
 runs, the call answers in-process and starts one, best effort, for the next
 call. A daemon loads the model in the background right after its startup
 catch-up sync, so even its first natural-language query does not wait for it;
 a daemon whose own environment has `SEMGRAPH_SEMANTIC=0` or no model skips
-this. Loading the model opens no project and takes no lease. Chunks are never
-held in memory: each query reads them on demand from the index (see
-[`mcp.md`](mcp.md#semantic-seeds)). It always answers in-process with `SEMGRAPH_NO_DAEMON=1`,
+this. Loading the model opens no project and takes no lease. The daemon also
+keeps the project's embeddings in memory between queries, one copy for every
+session and call it answers, read on its first semantic query and again when the
+stored chunks change; a call that answers in-process reads them from the index
+each time and holds nothing (see [`mcp.md`](mcp.md#semantic-seeds)). It always answers in-process with `SEMGRAPH_NO_DAEMON=1`,
 with `SEMGRAPH_SEMANTIC=0` or no installed model (the daemon reads its own
 environment, and there is nothing to keep loaded), for a root too broad for a
 daemon, or when the daemon is another build or does not answer within 30
@@ -968,15 +975,16 @@ change is pending.
 
 ## `semgraph status` — semantic coverage
 
-`init`, `index` and `sync` end with a semantic chunk pass when a model is
-available (see `SEMGRAPH_SEMANTIC` and `SEMGRAPH_MODEL_PATH`). `status --json`
-reports it under `index.semantic`:
+`init`, `index` and `sync` end with a semantic chunk pass unless
+`SEMGRAPH_SEMANTIC=0`: chunks and their BM25 terms always, an embedding per
+chunk when a model is installed (see `SEMGRAPH_MODEL_PATH`). The first pass
+with a model embeds the chunks cut without one. `status --json` reports it
+under `index.semantic`:
 
-- `enabled`: whether a model is installed and `SEMGRAPH_SEMANTIC` is not `0`.
-  `status` does not load the model; one that fails to load is logged by the
-  pass, and its files stay out of `chunkedFiles`.
-- `reason`: why it is off (`disabled by SEMGRAPH_SEMANTIC=0` or `no model
-installed`), `null` when enabled.
+- `enabled`: whether `SEMGRAPH_SEMANTIC` is not `0`.
+- `reason`: `disabled by SEMGRAPH_SEMANTIC=0` when it is off, `null` otherwise.
+- `model`: whether a model is installed. `status` does not load it; without a
+  valid one, search runs on BM25 and Semble's ranking alone.
 - `chunkedFiles` and `files`: files whose stored chunks match their current
   content, out of all indexed files. A file that failed the pass, or changed
   since, is retried by the next `sync`. A daemon keeps a loaded model for its
@@ -1167,10 +1175,14 @@ pruning `node_modules`, `.venv`, `__pycache__`, `target`, `dist`, `.godot`,
 any nesting depth, so a `node_modules` buried several levels deep is never walked.
 A `build` directory that is a Java, Kotlin or Scala package under a source root
 (`src/<sourceSet>/{java,kotlin,scala}/…/build`) is source rather than build
-output, so it stays indexed and watched. The root `.gitignore` prunes the index
-and the watcher alike, with git's own rules: a slash-less rule applies at any
-depth, a leading or inner `/` anchors it to the project root, `*` and `**` glob,
-and `!` re-includes a path unless a directory above it is ignored. The
+output, so it stays indexed and watched. Every `.gitignore`, the root's and each
+directory's own, prunes the index and the watcher alike, with git's own rules: a
+slash-less rule applies at any depth below its file's directory, a leading or
+inner `/` anchors it to that directory, `*` and `**` glob, and `!` re-includes a
+path unless a directory above it is ignored. The file nearest a path with a rule
+for it decides, so a directory's own `.gitignore` overrides one above it. A
+`.gitignore` below an ignored directory is not read, as git reads none there. A
+rule hides a matching file whether or not git tracks it. The
 repository's own `.git/info/exclude` prunes them the same way. git ranks a
 `.gitignore` above it, so a `.gitignore` rule wins a conflict with an exclude
 rule. It is read only from a real `.git` directory at the project root, never
@@ -1220,9 +1232,10 @@ runs:
 In each case the watcher reports RECOVERING, naming the cause, until that full
 reconcile commits; a reconcile that fails is retried like any other failed sync.
 
-Four project-control files are recognized before ordinary include/exclude
+These project-control files are recognized before ordinary include/exclude
 filtering: the selected index root's `config.toml` and `semgraph.json`, the
-project-root `.gitignore`, and `.git/info/exclude`. Editing one reloads the
+project-root `.gitignore`, the `.gitignore` of any watched directory, and
+`.git/info/exclude`. Editing one reloads the
 effective Config, extension overrides, and watch policy, atomically replaces the
 live scope, reconciles per-directory OS watches, and schedules one full project
 reconcile. Per-directory backends watch `.git/info` for its exclude file when
@@ -1276,7 +1289,7 @@ Three escape hatches:
 | `SEMGRAPH_UI`                      | —                                                                     | `1` enables                  | Enable the browser viewer commands `ui` / `web` (preview); otherwise they are refused and hidden from `--help`                                                                                                                                                                                 |
 | `SEMGRAPH_BROWSER`                 | —                                                                     | —                            | The program `semgraph ui` opens its URL with; `none`, `0`, `false`, `off` or empty open nothing                                                                                                                                                                                                |
 | `SEMGRAPH_SEMANTIC`                | —                                                                     | `0` disables                 | `0` turns semantic search off: `init`, `index` and `sync` skip the chunk pass, `explore` keeps the graph-only path, and nothing loads the model                                                                                                                                                |
-| `SEMGRAPH_MODEL_PATH`              | `${XDG_DATA_HOME:-~/.local/share}/semgraph/models/potion-code-16M-v2` | —                            | Where the semantic model is read from (the install scripts put it there; on Windows the default is `%LOCALAPPDATA%\semgraph\models\potion-code-16M-v2`); if it holds no model, the Hugging Face cache copy of the pinned revision is used. No model means no chunk pass                        |
+| `SEMGRAPH_MODEL_PATH`              | `${XDG_DATA_HOME:-~/.local/share}/semgraph/models/potion-code-16M-v2` | —                            | Where the semantic model is read from (the install scripts put it there; on Windows the default is `%LOCALAPPDATA%\semgraph\models\potion-code-16M-v2`); if it holds no model, the Hugging Face cache copy of the pinned revision is used. Without one, BM25 alone                             |
 | `SEMGRAPH_DIR`                     | `.semgraph`                                                           | —                            | Select one non-empty project-local directory name; absolute paths, separators, `.`, `..`, and aliases are rejected. Unset on a WSL Windows drive (`/mnt/<drive>/`), the default is `.semgraph-wsl` unless `.semgraph/semgraph.db` already exists, so WSL never shares Windows Semgraph's index |
 
 Timeout/debounce values outside their clamp range are silently clamped to the

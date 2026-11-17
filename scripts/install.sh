@@ -3,7 +3,7 @@
 #
 # Then fetch the potion-code-16M-v2 model for semantic search, pinned by
 # revision and SHA-256. A failed model fetch only warns: semgraph runs
-# without it, with semantic search off.
+# without it, with semantic search on BM25 alone.
 #
 # Environment:
 #   SEMGRAPH_VERSION      release version, with or without v (default: latest)
@@ -142,7 +142,7 @@ install_model() {
 if [ "${SEMGRAPH_NO_MODEL:-}" = 1 ]; then
 	info "Model: skipped (SEMGRAPH_NO_MODEL=1)"
 elif ! install_model; then
-	warn "semgraph is installed without its model; semantic search stays off. Re-run the installer to retry."
+	warn "semgraph is installed without its model; semantic search runs on BM25 alone. Re-run the installer to retry."
 fi
 
 case ":$PATH:" in
