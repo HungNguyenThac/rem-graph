@@ -310,6 +310,19 @@ impl ChunkView<'_> {
         Ok(out)
     }
 
+    /// Every stored chunk holding `term`, searchable or not: `(id, tf)`, read
+    /// from the term index alone. For a caller that holds the chunk rows
+    /// ([`Self::snapshot`]) and so knows each one's length and file without
+    /// the row lookup per chunk that [`Self::postings`] pays.
+    pub fn term_rows(&self, term: &str) -> rusqlite::Result<Vec<(i64, u32)>> {
+        let mut stmt = self
+            .store
+            .conn
+            .prepare_cached("SELECT chunk_id, tf FROM chunk_terms WHERE term = ?1")?;
+        stmt.query_map([term], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect()
+    }
+
     /// The locations of these chunks.
     pub fn locations(&self, ids: &[i64]) -> rusqlite::Result<Vec<ChunkLocation>> {
         let mut stmt = self.store.conn.prepare_cached(

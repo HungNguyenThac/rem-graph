@@ -259,6 +259,22 @@ impl Embeddings {
     }
 }
 
+impl Embeddings {
+    /// What [`ChunkView::postings`] gives for the same term: of `rows` (a
+    /// term's `(id, tf)`), the held chunks of fresh files, each with its
+    /// token count. `ids` must be ascending, as a walk of the table reads
+    /// them.
+    fn postings(&self, view: &ChunkView<'_>, rows: Vec<(i64, u32)>) -> Vec<Posting> {
+        let fresh: Vec<bool> = self.paths.iter().map(|path| !view.is_stale(path)).collect();
+        rows.into_iter()
+            .filter_map(|(id, tf)| {
+                let chunk = self.ids.binary_search(&id).ok()?;
+                fresh[self.files[chunk] as usize].then(|| (id, tf, self.token_counts[chunk]))
+            })
+            .collect()
+    }
+}
+
 /// The held embeddings of `store` at its current revision. `None` unless
 /// this process shares them, or when they cannot be read: the query then
 /// reads the store as any other.
@@ -371,6 +387,12 @@ impl ChunkSource for StoreSource<'_> {
     }
 
     fn postings(&self, term: &str) -> Vec<Posting> {
+        // The held rows already know each chunk's length and file, so the
+        // term index alone answers: the store's own read looks every chunk's
+        // row up, which costs most of a query on a large index.
+        if let Some(held) = self.held.as_ref().filter(|held| held.ids.is_sorted()) {
+            return held.postings(&self.view, or_empty(self.view.term_rows(term), "postings"));
+        }
         or_empty(self.view.postings(term), "postings")
     }
 
@@ -1344,6 +1366,14 @@ mod tests {
             let query = vec_of(9);
             let want = from_store.scan(&query);
             assert_eq!(from_memory.scan(&query), want, "{context}");
+            // A term's postings too, whichever order each pass reads them in.
+            let postings = |source: &StoreSource<'_>| {
+                let mut postings = source.postings("word");
+                postings.sort_unstable();
+                postings
+            };
+            assert_eq!(postings(&from_memory), postings(&from_store), "{context}");
+            assert_eq!(postings(&from_store).len(), want.1.docs, "{context}");
             // A query of another width has no dense scores on either pass.
             assert_eq!(
                 from_memory.scan(&[1.0]),
