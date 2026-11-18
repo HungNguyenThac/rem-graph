@@ -109,6 +109,13 @@ fn tool_timeout() -> Option<Duration> {
 type DefaultProject = Arc<Mutex<Option<PathBuf>>>;
 type RootDiscovery = Arc<Mutex<ServerRootDiscovery>>;
 
+/// Answers a default-project tool call somewhere other than this process: the
+/// arguments are the project, the tool name, its arguments, and whether the
+/// caller turned semantic search off. `None` means "answer it here". The
+/// daemon crate supplies the one implementation, which asks the project's
+/// shared daemon; it is injected to keep this crate free of the daemon.
+pub type ToolForwarder = Arc<dyn Fn(&Path, &str, &Value, bool) -> Option<ToolResult> + Send + Sync>;
+
 /// rmcp handler state: the default project / cwd used to resolve a per-call
 /// `projectPath`. `no_roots` mirrors the
 /// [`crate::McpServer::http`] pin — when set, roots adoption is OFF (HTTP /
@@ -119,9 +126,18 @@ pub struct SemgraphHandler {
     no_roots: bool,
     root_discovery: Option<RootDiscovery>,
     project_services: Option<ProjectServiceBroker>,
+    tool_forwarder: Option<ToolForwarder>,
 }
 
 impl SemgraphHandler {
+    /// Offer every default-project tool call to `forwarder` before answering
+    /// it in this process.
+    #[must_use]
+    pub fn with_tool_forwarder(mut self, forwarder: Option<ToolForwarder>) -> Self {
+        self.tool_forwarder = forwarder;
+        self
+    }
+
     pub fn new(default_project: Option<PathBuf>) -> Self {
         Self::new_with_project_services(default_project, None)
     }
@@ -139,6 +155,7 @@ impl SemgraphHandler {
             no_roots: true,
             root_discovery: None,
             project_services,
+            tool_forwarder: None,
         }
     }
 
@@ -199,6 +216,7 @@ impl SemgraphHandler {
             no_roots,
             root_discovery: Some(Arc::new(Mutex::new(discovery))),
             project_services,
+            tool_forwarder: None,
         }
     }
 
@@ -246,6 +264,7 @@ impl SemgraphHandler {
             no_roots,
             root_discovery: Some(Arc::new(Mutex::new(discovery))),
             project_services,
+            tool_forwarder: None,
         }
     }
 
@@ -658,10 +677,11 @@ impl ServerHandler for SemgraphHandler {
         // on its own. `tool_timeout() == None` (env `0`) opts out entirely.
         let outcome_tool = tool_name.clone();
         let explicit_project = raw_project.is_some();
-        let semantic_root = self.default_project_snapshot().as_deref()
-            == Some(project_path.as_path())
-            && !semantic_off;
+        let default_project =
+            self.default_project_snapshot().as_deref() == Some(project_path.as_path());
+        let semantic_root = default_project && !semantic_off;
         let project_services = self.project_services.clone();
+        let tool_forwarder = self.tool_forwarder.clone().filter(|_| default_project);
         let join_future = tokio::task::spawn_blocking(move || {
             // Default-project reads keep the established startup lifecycle. An
             // explicit path is unambiguous and may lazily attach its EXISTING
@@ -676,6 +696,14 @@ impl ServerHandler for SemgraphHandler {
                     "Failed to prepare live synchronization for {}: {error:#}",
                     project_path.display()
                 ));
+            }
+            // A cold-start session hands its default project's calls to the
+            // shared daemon once that is up, and answers here until then and
+            // whenever the daemon cannot.
+            if let Some(forward) = &tool_forwarder
+                && let Some(result) = forward(&project_path, &tool_name, &args, semantic_off)
+            {
+                return result;
             }
             execute_owned(&project_path, &tool_name, &args, semantic_root)
         });
@@ -740,6 +768,16 @@ pub fn serve_stdio_rmcp_with_project_services(
     project: Option<PathBuf>,
     project_services: Option<ProjectServiceBroker>,
 ) -> anyhow::Result<()> {
+    serve_stdio_rmcp_forwarding(project, project_services, None)
+}
+
+/// [`serve_stdio_rmcp_with_project_services`] for a session that offers its
+/// default project's tool calls to `tool_forwarder` first.
+pub fn serve_stdio_rmcp_forwarding(
+    project: Option<PathBuf>,
+    project_services: Option<ProjectServiceBroker>,
+    tool_forwarder: Option<ToolForwarder>,
+) -> anyhow::Result<()> {
     use rmcp::ServiceExt;
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -748,7 +786,8 @@ pub fn serve_stdio_rmcp_with_project_services(
     runtime.block_on(async move {
         let cwd = std::env::current_dir().ok();
         let handler =
-            SemgraphHandler::serve_with_roots_and_project_services(project, cwd, project_services);
+            SemgraphHandler::serve_with_roots_and_project_services(project, cwd, project_services)
+                .with_tool_forwarder(tool_forwarder);
         let running = handler
             .serve(rmcp::transport::stdio())
             .await
@@ -1577,6 +1616,62 @@ mod handler_tests {
                 text.contains("No indexed project found for projectPath"),
                 "bad-projectPath message, got: {text}"
             );
+            let _ = client.cancel().await;
+            let _ = task.await;
+        });
+    }
+
+    #[test]
+    fn a_tool_forwarder_is_offered_default_project_calls_only_and_may_decline() {
+        rt().block_on(async {
+            let project = real_indexed_project("forwarder");
+            let other = real_indexed_project("forwarder-other");
+            let offered = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
+            let seen = Arc::clone(&offered);
+            // Answers `semgraph_search` and declines every other tool.
+            let forwarder: ToolForwarder = Arc::new(move |project, tool, _args, _off| {
+                seen.lock().unwrap().push(project.to_path_buf());
+                (tool == "semgraph_search").then(|| ToolResult::text("from the forwarder"))
+            });
+            let handler = SemgraphHandler::new(Some(project.path.clone()))
+                .with_tool_forwarder(Some(forwarder));
+            let (client, task) = connect(handler).await;
+            let text = |result: rmcp::model::CallToolResult| -> String {
+                result
+                    .content
+                    .iter()
+                    .filter_map(|c| c.as_text().map(|t| t.text.clone()))
+                    .collect()
+            };
+
+            let forwarded = client
+                .call_tool(call_params("semgraph_search", json!({ "query": "add" })))
+                .await
+                .unwrap();
+            assert_eq!(text(forwarded), "from the forwarder");
+
+            // Declined: the handler answers it in-process.
+            let declined = client
+                .call_tool(call_params("semgraph_files", json!({})))
+                .await
+                .unwrap();
+            assert_ne!(declined.is_error, Some(true));
+            assert_ne!(text(declined), "from the forwarder");
+
+            // Another project is never offered.
+            let elsewhere = client
+                .call_tool(call_params(
+                    "semgraph_search",
+                    json!({ "query": "add", "projectPath": other.path }),
+                ))
+                .await
+                .unwrap();
+            assert_ne!(text(elsewhere), "from the forwarder");
+            assert_eq!(
+                *offered.lock().unwrap(),
+                [project.path.clone(), project.path.clone()]
+            );
+
             let _ = client.cancel().await;
             let _ = task.await;
         });

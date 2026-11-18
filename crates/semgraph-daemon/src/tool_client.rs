@@ -3,19 +3,25 @@
 //! the semantic model themselves. It speaks to the daemon exactly as a proxied
 //! MCP session does: read the hello, `initialize`, `notifications/initialized`,
 //! then one `tools/call`, and hang up.
+//!
+//! [`session_tool_forwarder`] is the same conversation kept open: a stdio
+//! session that answered its own handshake because no daemon was up yet sends
+//! its tool calls here once the daemon it spawned answers.
 
 use std::io::{BufRead, BufReader, Write};
-use std::path::Path;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 #[cfg(unix)]
 use interprocess::local_socket::traits::Stream as _;
+use semgraph_mcp::protocol::{ToolContent, ToolResult};
 use serde_json::{Value, json};
 
 use crate::proxy::{DaemonPeer, classify_daemon_hello};
 use crate::session::read_daemon_hello;
-use crate::transport::{Rendezvous, connect};
+use crate::transport::{Rendezvous, Stream, connect};
 
 const CALL_ID: u64 = 2;
 
@@ -77,5 +83,362 @@ pub fn call_tool(
             .get("result")
             .cloned()
             .context("daemon reply has no result");
+    }
+}
+
+/// How long a forwarded call waits for the daemon's hello and `initialize`
+/// reply. A daemon that is up answers both at once; one still starting is not
+/// waited for, the session answers the call itself.
+const ATTACH_TIMEOUT: Duration = Duration::from_millis(250);
+
+/// How long a session that failed to attach answers by itself before it tries
+/// the daemon again, so a starting, foreign or absent daemon costs a call at
+/// most one attempt per interval.
+const ATTACH_RETRY_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Added to the daemon's own per-call timeout: a daemon that hits it answers
+/// with its timeout result, and that answer must still be read.
+const REPLY_MARGIN: Duration = Duration::from_secs(5);
+
+/// One initialized MCP session on the daemon.
+struct DaemonSession {
+    reader: BufReader<Stream>,
+    next_id: u64,
+}
+
+impl DaemonSession {
+    /// Connect, check the hello is this build's, and complete the handshake.
+    fn open(socket_path: &Path) -> Result<Self> {
+        let stream = connect(&Rendezvous::from_socket_path(socket_path))
+            .with_context(|| format!("connecting to daemon socket {}", socket_path.display()))?;
+        #[cfg(unix)]
+        stream.set_recv_timeout(Some(ATTACH_TIMEOUT))?;
+        let mut session = Self {
+            reader: BufReader::new(stream),
+            next_id: 1,
+        };
+        let mut hello = String::new();
+        session.reader.read_line(&mut hello)?;
+        let hello: Value = serde_json::from_str(hello.trim()).context("reading daemon hello")?;
+        if classify_daemon_hello(&hello) != DaemonPeer::Same {
+            bail!("daemon is another build: {hello}");
+        }
+        // The client hello names this process: the daemon reaps the session
+        // when it is gone.
+        session.send(&json!({ "hostPid": std::process::id() }))?;
+        session.request(
+            "initialize",
+            json!({"protocolVersion": "2024-11-05", "capabilities": {},
+                   "clientInfo": {"name": "semgraph-session", "version": env!("CARGO_PKG_VERSION")}}),
+        )?;
+        session.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))?;
+        // The daemon answers a call within its own tool timeout; unbounded when
+        // that is switched off.
+        #[cfg(unix)]
+        session.reader.get_ref().set_recv_timeout(
+            semgraph_mcp::parse_tool_timeout(
+                std::env::var(semgraph_mcp::TOOL_TIMEOUT_ENV)
+                    .ok()
+                    .as_deref(),
+            )
+            .map(|timeout| timeout + REPLY_MARGIN),
+        )?;
+        Ok(session)
+    }
+
+    fn send(&mut self, frame: &Value) -> Result<()> {
+        let mut stream = self.reader.get_ref();
+        stream.write_all(format!("{frame}\n").as_bytes())?;
+        stream.flush()?;
+        Ok(())
+    }
+
+    /// Send one request and return its `result`; a JSON-RPC error, a closed
+    /// session and a read timeout are all errors.
+    fn request(&mut self, method: &str, params: Value) -> Result<Value> {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))?;
+        let mut line = String::new();
+        loop {
+            line.clear();
+            if self.reader.read_line(&mut line)? == 0 {
+                bail!("daemon closed the session before answering");
+            }
+            let Ok(mut reply) = serde_json::from_str::<Value>(line.trim()) else {
+                continue;
+            };
+            if reply.get("id").and_then(Value::as_u64) != Some(id) {
+                continue;
+            }
+            if let Some(error) = reply.get("error") {
+                bail!("daemon answered with an error: {error}");
+            }
+            return reply
+                .get_mut("result")
+                .map(Value::take)
+                .context("daemon reply has no result");
+        }
+    }
+}
+
+/// A `tools/call` result as the engine's own [`ToolResult`]; `None` for any
+/// shape the engine does not produce.
+fn tool_result_from_reply(reply: &Value) -> Option<ToolResult> {
+    let content = reply
+        .get("content")?
+        .as_array()?
+        .iter()
+        .map(|block| {
+            (block.get("type")? == "text").then_some(())?;
+            Some(ToolContent {
+                content_type: "text",
+                text: block.get("text")?.as_str()?.to_owned(),
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(ToolResult {
+        content,
+        is_error: reply.get("isError").and_then(Value::as_bool).filter(|e| *e),
+        not_found: None,
+    })
+}
+
+#[derive(Default)]
+struct ForwarderState {
+    /// A session no call is using. A call takes it and returns it after a
+    /// clean answer, so concurrent calls each hold their own and a failed one
+    /// is simply dropped.
+    idle: Option<DaemonSession>,
+    /// No attach is attempted before this instant.
+    retry_at: Option<Instant>,
+}
+
+/// Forward a stdio session's tool calls for `project_root` to the project's
+/// shared daemon, for [`semgraph_mcp::SemgraphHandler::with_tool_forwarder`].
+///
+/// A call is forwarded when the daemon is up and is this build, and is
+/// answered by the session itself (`None`) otherwise: no daemon yet, one that
+/// is still starting, another build, a session that broke mid-call, a JSON-RPC
+/// error, or a call for another project. Tool calls only read, so answering a
+/// call the daemon may have started is safe, and the host gets one answer
+/// either way. The daemon runs the call against its own pinned project, which
+/// is why `projectPath` is not sent.
+#[must_use]
+pub fn session_tool_forwarder(project_root: &Path) -> semgraph_mcp::ToolForwarder {
+    let root = project_root.to_path_buf();
+    forwarder_to(project_root, move || crate::recorded_socket_path(&root))
+}
+
+/// [`session_tool_forwarder`] with the daemon's rendezvous looked up by
+/// `socket_path` before each attach.
+fn forwarder_to(
+    project_root: &Path,
+    socket_path: impl Fn() -> Result<PathBuf> + Send + Sync + 'static,
+) -> semgraph_mcp::ToolForwarder {
+    let project_root = project_root.to_path_buf();
+    let canonical_root = std::fs::canonicalize(&project_root).ok();
+    // The daemon reads its own environment, so this session's switch rides on
+    // each call, as it does through the proxy.
+    let env_semantic_off = std::env::var_os("SEMGRAPH_SEMANTIC").is_some_and(|v| v == "0");
+    let state = Arc::new(Mutex::new(ForwarderState::default()));
+    Arc::new(move |project, tool, arguments, semantic_off| {
+        let same_project = project == project_root
+            || (canonical_root.is_some() && std::fs::canonicalize(project).ok() == canonical_root);
+        if !same_project {
+            return None;
+        }
+        let mut session = attach(&state, &socket_path)?;
+        let mut params = json!({"name": tool, "arguments": arguments});
+        if let Some(arguments) = params["arguments"].as_object_mut() {
+            arguments.remove("projectPath");
+        }
+        if semantic_off || env_semantic_off {
+            params["_meta"] = json!({ semgraph_mcp::SEMANTIC_OFF_META: true });
+        }
+        let reply = session
+            .request("tools/call", params)
+            .map_err(|error| {
+                tracing::debug!(error = %format!("{error:#}"), "daemon tool call failed; answering in-process");
+            })
+            .ok()?;
+        let result = tool_result_from_reply(&reply)?;
+        state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .idle
+            .get_or_insert(session);
+        Some(result)
+    })
+}
+
+/// The idle session, or a new one unless an attach failed within the last
+/// [`ATTACH_RETRY_INTERVAL`].
+fn attach(
+    state: &Mutex<ForwarderState>,
+    socket_path: &impl Fn() -> Result<PathBuf>,
+) -> Option<DaemonSession> {
+    {
+        let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(session) = state.idle.take() {
+            return Some(session);
+        }
+        if state.retry_at.is_some_and(|at| Instant::now() < at) {
+            return None;
+        }
+    }
+    match socket_path().and_then(|socket| DaemonSession::open(&socket)) {
+        Ok(session) => Some(session),
+        Err(error) => {
+            tracing::debug!(error = %format!("{error:#}"), "no daemon session; answering in-process");
+            state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retry_at = Some(Instant::now() + ATTACH_RETRY_INTERVAL);
+            None
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::thread;
+
+    use interprocess::local_socket::traits::Listener as _;
+
+    use super::*;
+    use crate::transport::bind;
+
+    /// A daemon stand-in on a real socket: says `hello`, then answers every
+    /// request with a text result naming the request's params, until it has
+    /// answered `calls` tool calls and hangs up. Counts the frames it read.
+    struct FakeDaemon {
+        dir: PathBuf,
+        socket: PathBuf,
+        frames: Arc<AtomicUsize>,
+    }
+
+    impl FakeDaemon {
+        fn start(tag: &str, version: &str, calls: usize) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "sg-fwd-{tag}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            let socket = dir.join("d.sock");
+            let listener = bind(&Rendezvous::from_socket_path(&socket)).expect("bind");
+            let frames = Arc::new(AtomicUsize::new(0));
+            let seen = Arc::clone(&frames);
+            let hello = json!({"semgraph": version, "protocol": 1}).to_string();
+            thread::spawn(move || {
+                let deadline = Instant::now() + Duration::from_secs(10);
+                let stream = loop {
+                    match listener.accept() {
+                        Ok(stream) => break stream,
+                        Err(_) if Instant::now() < deadline => {
+                            thread::sleep(Duration::from_millis(5));
+                        }
+                        Err(_) => return,
+                    }
+                };
+                // The listener is non-blocking; its streams must not be.
+                stream.set_nonblocking(false).unwrap();
+                let _ = (&stream).write_all(format!("{hello}\n").as_bytes());
+                let mut answered = 0;
+                for line in BufReader::new(&stream).lines() {
+                    let Ok(line) = line else { return };
+                    seen.fetch_add(1, Ordering::SeqCst);
+                    let frame: Value = serde_json::from_str(&line).unwrap();
+                    let Some(id) = frame.get("id") else { continue };
+                    if frame["method"] == "tools/call" {
+                        if answered == calls {
+                            return;
+                        }
+                        answered += 1;
+                    }
+                    let text = frame["params"].to_string();
+                    let reply = json!({"jsonrpc": "2.0", "id": id,
+                        "result": {"content": [{"type": "text", "text": text}]}});
+                    let _ = (&stream).write_all(format!("{reply}\n").as_bytes());
+                }
+            });
+            Self {
+                dir,
+                socket,
+                frames,
+            }
+        }
+
+        fn forwarder(&self) -> semgraph_mcp::ToolForwarder {
+            let socket = self.socket.clone();
+            forwarder_to(&self.dir, move || Ok(socket.clone()))
+        }
+    }
+
+    impl Drop for FakeDaemon {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn text(result: Option<ToolResult>) -> Option<String> {
+        result.map(|result| result.content[0].text.clone())
+    }
+
+    #[test]
+    fn a_ready_daemon_answers_calls_over_one_session_without_the_project_path() {
+        let daemon = FakeDaemon::start("ready", env!("CARGO_PKG_VERSION"), 2);
+        let forward = daemon.forwarder();
+        let args = json!({"query": "q", "projectPath": daemon.dir});
+        assert_eq!(
+            text(forward(&daemon.dir, "semgraph_search", &args, false)).as_deref(),
+            Some(r#"{"arguments":{"query":"q"},"name":"semgraph_search"}"#)
+        );
+        assert_eq!(
+            text(forward(&daemon.dir, "semgraph_search", &args, true)).as_deref(),
+            Some(
+                r#"{"_meta":{"semgraph/semanticOff":true},"arguments":{"query":"q"},"name":"semgraph_search"}"#
+            )
+        );
+        // The stand-in accepts one connection: both calls used it.
+    }
+
+    #[test]
+    fn a_daemon_that_hangs_up_mid_call_leaves_the_call_to_the_session() {
+        let daemon = FakeDaemon::start("dies", env!("CARGO_PKG_VERSION"), 1);
+        let forward = daemon.forwarder();
+        let args = json!({});
+        assert!(forward(&daemon.dir, "semgraph_search", &args, false).is_some());
+        assert!(forward(&daemon.dir, "semgraph_search", &args, false).is_none());
+        // Nothing listens any more: still answered in-process, at once.
+        let started = Instant::now();
+        assert!(forward(&daemon.dir, "semgraph_search", &args, false).is_none());
+        assert!(started.elapsed() < ATTACH_TIMEOUT);
+    }
+
+    #[test]
+    fn a_daemon_of_another_build_is_never_sent_a_call() {
+        let daemon = FakeDaemon::start("foreign", "0.0.0-other", 1);
+        let forward = daemon.forwarder();
+        assert!(forward(&daemon.dir, "semgraph_search", &json!({}), false).is_none());
+        thread::sleep(Duration::from_millis(50));
+        assert_eq!(daemon.frames.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn no_daemon_and_another_project_are_answered_by_the_session() {
+        let dir = std::env::temp_dir();
+        let forward = forwarder_to(&dir, || bail!("no rendezvous"));
+        assert!(forward(&dir, "semgraph_search", &json!({}), false).is_none());
+
+        let daemon = FakeDaemon::start("other", env!("CARGO_PKG_VERSION"), 1);
+        let forward = daemon.forwarder();
+        assert!(forward(&dir, "semgraph_search", &json!({}), false).is_none());
+        assert_eq!(daemon.frames.load(Ordering::SeqCst), 0);
     }
 }

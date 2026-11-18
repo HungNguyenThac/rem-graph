@@ -3833,19 +3833,22 @@ fn serve_direct(
     // would then be rejected as "already indexed cwd").
     let _catch_up_done = (run_services && should_run_daemon_services(project_root))
         .then(|| spawn_catch_up(project_root));
-    serve_direct_stdio(project, explicit_project_services(no_watch))
+    serve_direct_stdio(project, explicit_project_services(no_watch), None)
 }
 
 /// Serve the direct (pinned) stdio path through the rmcp [`SemgraphHandler`]
 /// (the sole MCP transport). Blocks until stdin EOF. The broad-root/unindexed-cwd
 /// adoption handoff keeps the hand-rolled path (`serve_direct_no_services` →
 /// [`McpServer::run_until_adoption`]), since rmcp owns its read loop and cannot
-/// hand the reader back for the daemon proxy.
+/// hand the reader back for the daemon proxy. A session that spawned the shared
+/// daemon passes `tool_forwarder`, which moves its tool calls to that daemon
+/// once it is up; rmcp keeps the transport and answers the handshake itself.
 fn serve_direct_stdio(
     project: Option<PathBuf>,
     project_services: Option<semgraph_mcp::ProjectServiceBroker>,
+    tool_forwarder: Option<semgraph_mcp::ToolForwarder>,
 ) -> Result<()> {
-    semgraph_mcp::serve_stdio_rmcp_with_project_services(project, project_services)
+    semgraph_mcp::serve_stdio_rmcp_forwarding(project, project_services, tool_forwarder)
         .context("running rmcp MCP stdio server")
 }
 
@@ -4106,7 +4109,8 @@ pub enum ColdStartAction {
     /// COLD start (no live daemon): spawn the shared daemon FIRE-AND-FORGET, serve
     /// THIS session DIRECT immediately so the MCP handshake is answered without
     /// waiting on daemon readiness, and retain a passive lease on the daemon in
-    /// the background so it stays alive for this session.
+    /// the background so it stays alive for this session. The session keeps its
+    /// transport; its tool calls go to the daemon once that answers.
     SpawnDaemonAndServeDirect,
 }
 
@@ -4165,7 +4169,7 @@ fn serve_spawn_or_proxy(
             // A failed transport attach does not grant a second watcher. Keep the
             // request path available as a read-only direct session while the live
             // daemon retains the sole background-writer capability.
-            serve_direct_stdio(project, explicit_project_services(no_watch))
+            serve_direct_stdio(project, explicit_project_services(no_watch), None)
         }
         ColdStartAction::SpawnDaemonAndServeDirect => {
             serve_cold_start(project, project_root, no_watch, explicit_path)
@@ -4182,7 +4186,8 @@ const READ_ONLY_SESSION_NOTICE: &str = "Serving reads in-process without auto-sy
 /// pid lock) makes N concurrent cold sessions converge on at most one daemon,
 /// and a failed/lost race just means this session serves direct (which it does
 /// anyway). We deliberately do NOT poll or proxy here: that prelude is exactly
-/// what blew past opencode's handshake timeout.
+/// what blew past opencode's handshake timeout. The handshake is rmcp's own;
+/// only tool calls are offered to the daemon, each falling back to this process.
 fn serve_cold_start(
     project: Option<PathBuf>,
     project_root: &Path,
@@ -4201,9 +4206,18 @@ fn serve_cold_start(
         // starts or re-attaches a daemon with backoff (upstream #2293). It runs
         // on its own thread, so the handshake below still never waits on the
         // daemon.
+        //
+        // Tool calls move to the daemon once it answers: it keeps the project's
+        // embeddings in memory, so the machine holds one copy and this session
+        // is as fast as a later, proxied one. Until then, and whenever the
+        // daemon is gone or another build, the session answers by itself.
         let _lease_keeper =
             semgraph_daemon::keep_session_attached(project_root.to_path_buf(), no_watch);
-        serve_direct_stdio(project, explicit_project_services(no_watch))
+        serve_direct_stdio(
+            project,
+            explicit_project_services(no_watch),
+            Some(semgraph_daemon::session_tool_forwarder(project_root)),
+        )
     } else {
         // If the child could not even be spawned, preserve the established
         // in-process fallback. It takes writer.pid itself, so two fallback
@@ -4230,7 +4244,11 @@ fn serve_after_replacement(
     }
     let _lease_keeper =
         semgraph_daemon::keep_session_attached(project_root.to_path_buf(), no_watch);
-    serve_direct_stdio(project, explicit_project_services(no_watch))
+    serve_direct_stdio(
+        project,
+        explicit_project_services(no_watch),
+        Some(semgraph_daemon::session_tool_forwarder(project_root)),
+    )
 }
 
 /// What attaching to a running daemon came to.

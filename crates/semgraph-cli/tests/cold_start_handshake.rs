@@ -123,8 +123,13 @@ struct ServeProcess {
 
 impl ServeProcess {
     fn spawn(project: &Path) -> Self {
+        Self::spawn_with_env(project, &[])
+    }
+
+    fn spawn_with_env(project: &Path, env: &[(&str, &str)]) -> Self {
         let mut cmd = Command::new(bin());
-        cmd.arg("serve")
+        cmd.envs(env.iter().copied())
+            .arg("serve")
             .arg("--mcp")
             .arg("--path")
             .arg(project)
@@ -291,4 +296,125 @@ fn cold_start_serve_answers_handshake_within_bound() {
     }
     // The serve child is killed+reaped by ServeProcess::drop; the temp project
     // tree (incl. .semgraph/) is removed by TestDir::drop.
+}
+
+/// An indexed copy of the mini fixture.
+fn indexed_project(dir: &TestDir) -> PathBuf {
+    let project = dir.path().join("mini");
+    copy_tree(&mini_fixture(), &project);
+    let (out, err, ok) = cli(&["init", project.to_str().unwrap()]);
+    assert!(ok, "init failed: stdout={out} stderr={err}");
+    let (out, err, ok) = cli(&["index", "--force", project.to_str().unwrap()]);
+    assert!(ok, "index --force failed: stdout={out} stderr={err}");
+    project
+}
+
+fn handshake(serve: &mut ServeProcess) {
+    serve.send(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"cold-start-test","version":"0"}}}"#);
+    serve
+        .read_response(1, Instant::now() + HANDSHAKE_BOUND)
+        .expect("initialize must respond within the cold-start handshake bound");
+    serve.send(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
+}
+
+/// One `semgraph_search`; returns its result text.
+fn search(serve: &mut ServeProcess, id: u64) -> String {
+    serve.send(&format!(
+        r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"semgraph_search","arguments":{{"query":"main"}}}}}}"#
+    ));
+    let reply = serve
+        .read_response(id, Instant::now() + Duration::from_secs(20))
+        .expect("tools/call must be answered");
+    assert_ne!(
+        reply["result"]["isError"],
+        serde_json::json!(true),
+        "{reply}"
+    );
+    reply["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("tools/call result has no text: {reply}"))
+        .to_owned()
+}
+
+/// How many tool calls the daemon has completed, read from the debug lines its
+/// stderr appends to the project's daemon log (`SEMGRAPH_DEBUG=1`).
+fn daemon_tool_calls(project: &Path) -> usize {
+    let log = semgraph_daemon::daemon_log_path(project).expect("daemon log path");
+    fs::read_to_string(log)
+        .unwrap_or_default()
+        .matches("tool call complete")
+        .count()
+}
+
+/// Search until the daemon's log shows it answered a call, up to `timeout`.
+fn search_until_daemon_answers(
+    serve: &mut ServeProcess,
+    project: &Path,
+    first_id: u64,
+    timeout: Duration,
+) -> bool {
+    let before = daemon_tool_calls(project);
+    let deadline = Instant::now() + timeout;
+    let mut id = first_id;
+    while Instant::now() < deadline {
+        search(serve, id);
+        if daemon_tool_calls(project) > before {
+            return true;
+        }
+        id += 1;
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    false
+}
+
+#[test]
+fn cold_start_session_moves_tool_calls_to_the_daemon_and_survives_its_death() {
+    let dir = TestDir::new("forward");
+    let project = indexed_project(&dir);
+    let mut serve = ServeProcess::spawn_with_env(&project, &[("SEMGRAPH_DEBUG", "1")]);
+    handshake(&mut serve);
+
+    // Whether or not the daemon is up yet, the first call is answered.
+    let direct = search(&mut serve, 10);
+
+    assert!(
+        search_until_daemon_answers(&mut serve, &project, 100, Duration::from_secs(15)),
+        "once the spawned daemon is ready, the cold session's tool calls must be answered by it"
+    );
+    assert_eq!(
+        search(&mut serve, 11),
+        direct,
+        "the daemon's answer must equal the session's own"
+    );
+
+    // The daemon dies mid-session: the very next call is still answered.
+    let daemon_pid = recorded_daemon_pid(&project).expect("daemon pid recorded");
+    kill_pid(daemon_pid);
+    while semgraph_daemon::is_process_alive(daemon_pid) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(search(&mut serve, 12), direct);
+
+    if let Some(pid) = recorded_daemon_pid(&project) {
+        kill_pid(pid);
+    }
+}
+
+#[test]
+fn no_daemon_opt_out_serves_every_call_in_process() {
+    let dir = TestDir::new("optout");
+    let project = indexed_project(&dir);
+    let mut serve = ServeProcess::spawn_with_env(
+        &project,
+        &[("SEMGRAPH_NO_DAEMON", "1"), ("SEMGRAPH_DEBUG", "1")],
+    );
+    handshake(&mut serve);
+    let first = search(&mut serve, 10);
+    assert_eq!(search(&mut serve, 11), first);
+    assert_eq!(
+        recorded_daemon_pid(&project).filter(|pid| semgraph_daemon::is_process_alive(*pid)),
+        None,
+        "SEMGRAPH_NO_DAEMON=1 must not start a daemon"
+    );
+    assert_eq!(daemon_tool_calls(&project), 0);
 }

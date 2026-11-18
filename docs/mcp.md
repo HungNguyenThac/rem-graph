@@ -619,7 +619,18 @@ but starts no second watcher. It then retains a passive connection to the daemon
 it started, so the daemon keeps live sync running for as long as the session is
 open instead of idle-exiting under it; if that connection is lost, the session
 starts or re-attaches a daemon with backoff (`SEMGRAPH_DAEMON_RETRY_MS`, see
-[`cli.md`](cli.md#detached-daemon-lifecycle)). A daemon left running by an older
+[`cli.md`](cli.md#detached-daemon-lifecycle)). That session keeps its own stdio
+transport and answers `initialize` and `tools/list` itself for its whole life,
+but once the daemon answers, each `tools/call` for the session's default project
+is sent to the daemon over a session of its own, so the project's embeddings are
+held by one process and the first session is served like a later, proxied one.
+A call is answered in the foreground process instead, with the same result,
+whenever the daemon cannot take it: it is not up yet, it does not greet within
+250 ms, it is another build, or the connection breaks or returns a JSON-RPC
+error mid-call. After a failed attach the session answers by itself for one
+second before trying the daemon again. A call whose `projectPath` selects
+another project is never sent to the daemon and follows the explicit-project
+rules below. A daemon left running by an older
 release is drained and replaced by one from the session's own install; a newer or
 unresponsive one is left alone, and the session then serves reads without
 auto-sync and says so on stderr. When `SEMGRAPH_NO_DAEMON=1` is used, the foreground

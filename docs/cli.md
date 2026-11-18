@@ -1096,7 +1096,10 @@ direct writers cannot alternate syncs.
 
 Cold-start latency remains bounded: after a successful fire-and-forget daemon
 spawn, the first foreground stdio process answers MCP directly but starts no
-watcher/catch-up of its own. If the child cannot be spawned, that foreground
+watcher/catch-up of its own. Its handshake never waits for the daemon; once the
+daemon answers, the session sends its default project's tool calls to it and
+answers by itself whenever the daemon cannot (see
+[`mcp.md`](mcp.md)). If the child cannot be spawned, that foreground
 process falls back to direct writer mode and takes `writer.pid` itself.
 
 That cold-start session still depends on the daemon for live sync, so once the

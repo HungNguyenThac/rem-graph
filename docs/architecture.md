@@ -646,7 +646,13 @@ start the foreground stdio session answers immediately without its own backgroun
 services while the detached daemon takes ownership. Once the daemon's socket is
 up, the session retains a passive lease on it, the same client connection an
 explicit `projectPath` service holds, so the daemon does not idle-exit while the
-session lives. If that lease stops being live (the daemon died, was replaced, or
+session lives. rmcp owns that session's stdio read loop and does not give the
+transport back, so the session is not turned into a proxy: it keeps answering
+the handshake, and its handler offers each default-project `tools/call` to the
+daemon through an injected forwarder (`semgraph-daemon`'s
+`session_tool_forwarder`), answering in-process whenever the daemon is not up,
+is another build, or fails the call. Tool calls only read, so the fallback is
+safe and the host receives exactly one answer. If that lease stops being live (the daemon died, was replaced, or
 the index was re-created), the session starts or re-attaches a daemon with
 exponential backoff, and never creates an index that is gone. A session that
 meets a daemon of an older plain `X.Y.Z` release asks it to drain over the
