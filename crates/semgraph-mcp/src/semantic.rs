@@ -10,8 +10,9 @@
 //! postings of its own terms and the locations of its candidates, read once
 //! even when the search goes deeper, so every query sees what the last sync
 //! committed. Only the server sessions share (the project daemon, an HTTP
-//! server) keeps anything between queries: the embeddings, read again when
-//! the stored chunks move ([`share_embeddings_in_memory`]). Postings and
+//! server) keeps anything between queries: the embeddings, brought up to
+//! date when the stored chunks move ([`share_embeddings_in_memory`]) by
+//! reading the chunks written since. Postings and
 //! locations are never held. Without a model the search runs on
 //! BM25 and Semble's ranking alone. With `SEMGRAPH_SEMANTIC=0` or without
 //! chunks, no seed is produced and explore answers exactly as the graph-only
@@ -142,10 +143,8 @@ pub(crate) fn classify(query: &str, defines: &dyn Fn(&str) -> bool) -> Classifie
 static SHARE_EMBEDDINGS: AtomicBool = AtomicBool::new(false);
 
 /// The embeddings this process holds: those of the project searched last.
-// ponytail: one project per process and a full re-read whenever its chunks
-// move (the cost every query paid before). Hold more projects, or patch the
-// rows of the files a sync rewrote, if a server searches several projects or
-// one under constant edits.
+// ponytail: one project per process, read whole again when another project
+// is searched. Hold more projects if a server searches several.
 static HELD_EMBEDDINGS: Mutex<Option<Arc<Embeddings>>> = Mutex::new(None);
 
 /// Keep a project's embeddings in memory between this process's queries, about
@@ -159,6 +158,7 @@ pub fn share_embeddings_in_memory() {
 
 /// Every chunk row of one database at one revision, in scan order, with the
 /// embeddings decoded and their norms taken once.
+#[derive(Clone)]
 struct Embeddings {
     db: PathBuf,
     revision: ChunkRevision,
@@ -167,6 +167,8 @@ struct Embeddings {
     /// Each chunk's file, an index into `paths`.
     files: Vec<u32>,
     paths: Vec<String>,
+    /// The content hash each chunked file's chunks were cut from, by path.
+    hashes: HashMap<String, String>,
     /// Each chunk's row in `vecs` and `norms`; `None` for one cut without a
     /// model.
     embedded: Vec<Option<u32>>,
@@ -181,7 +183,7 @@ impl Embeddings {
         let (mut paths, mut embedded) = (Vec::<String>::new(), Vec::new());
         let (mut vecs, mut norms) = (Vec::new(), Vec::new());
         let mut file_of: HashMap<String, u32> = HashMap::new();
-        let revision = view.snapshot(|id, path, token_count, bytes| {
+        let snapshot = view.snapshot(|id, path, token_count, bytes| {
             let file = match file_of.get(path) {
                 Some(file) => *file,
                 None => {
@@ -209,15 +211,115 @@ impl Embeddings {
         })?;
         Ok(Self {
             db: db.to_path_buf(),
-            revision,
+            revision: snapshot.revision,
             ids,
             token_counts,
             files,
             paths,
+            hashes: snapshot.files,
             embedded,
             vecs,
             norms,
         })
+    }
+
+    /// These rows brought to the store's current revision, reading only the
+    /// chunks written since: element for element what [`Self::read`] gives
+    /// now. `None` when the store is another build of the index (see
+    /// [`ChunkView::snapshot_since`]), or when most rows left: the caller
+    /// reads everything.
+    ///
+    /// A file's chunks leave together and its new ones come after every row
+    /// held, so the rows kept close up in place, in their order, and the new
+    /// ones follow: no second copy of the embeddings is made.
+    fn advanced(mut self, view: &ChunkView<'_>) -> anyhow::Result<Option<Self>> {
+        let dim = semgraph_embed::DIM;
+        let started = std::time::Instant::now();
+        let mut new: Vec<(i64, String, u32, Vec<f32>)> = Vec::new();
+        let changes = view.snapshot_since(&self.revision, |id, path, token_count, bytes| {
+            let vec = if bytes.len() == dim * 4 {
+                let floats = bytes.as_chunks::<4>().0;
+                floats.iter().map(|b| f32::from_le_bytes(*b)).collect()
+            } else {
+                Vec::new()
+            };
+            new.push((id, path.to_string(), token_count, vec));
+        })?;
+        let Some(changes) = changes else {
+            return Ok(None);
+        };
+        tracing::debug!(
+            read_ms = started.elapsed().as_millis() as u64,
+            written = new.len(),
+            "semantic search: chunks written since the held embeddings read"
+        );
+        // The files whose held chunks are gone: cut again, or chunked no more.
+        let rewritten: std::collections::HashSet<&str> =
+            new.iter().map(|(_, path, ..)| path.as_str()).collect();
+        let mut remap: Vec<Option<u32>> = Vec::with_capacity(self.paths.len());
+        let mut paths = Vec::with_capacity(self.paths.len());
+        for path in std::mem::take(&mut self.paths) {
+            if rewritten.contains(path.as_str())
+                || changes.files.get(&path) != self.hashes.get(&path)
+            {
+                remap.push(None);
+            } else {
+                remap.push(Some(paths.len() as u32));
+                paths.push(path);
+            }
+        }
+        drop(rewritten);
+        let (mut kept, mut rows) = (0, 0);
+        for chunk in 0..self.ids.len() {
+            let Some(file) = remap[self.files[chunk] as usize] else {
+                continue;
+            };
+            self.ids[kept] = self.ids[chunk];
+            self.token_counts[kept] = self.token_counts[chunk];
+            self.files[kept] = file;
+            self.embedded[kept] = self.embedded[chunk].map(|row| {
+                let row = row as usize;
+                self.vecs
+                    .copy_within(row * dim..(row + 1) * dim, rows * dim);
+                self.norms[rows] = self.norms[row];
+                rows += 1;
+                (rows - 1) as u32
+            });
+            kept += 1;
+        }
+        if kept < self.ids.len() / 2 {
+            return Ok(None);
+        }
+        self.ids.truncate(kept);
+        self.token_counts.truncate(kept);
+        self.files.truncate(kept);
+        self.embedded.truncate(kept);
+        self.vecs.truncate(rows * dim);
+        self.norms.truncate(rows);
+        let mut file_of: HashMap<String, u32> = HashMap::new();
+        for (id, path, token_count, vec) in new {
+            let file = match file_of.get(&path) {
+                Some(file) => *file,
+                None => {
+                    paths.push(path.clone());
+                    let file = (paths.len() - 1) as u32;
+                    file_of.insert(path, file);
+                    file
+                }
+            };
+            self.ids.push(id);
+            self.token_counts.push(token_count);
+            self.files.push(file);
+            self.embedded.push((!vec.is_empty()).then(|| {
+                self.norms.push(norm(&vec));
+                self.vecs.extend(vec);
+                (self.norms.len() - 1) as u32
+            }));
+        }
+        self.paths = paths;
+        self.hashes = changes.files;
+        self.revision = changes.revision;
+        Ok(Some(self))
     }
 
     /// What [`ChunkView::scan`] and the store source's arithmetic give for
@@ -288,8 +390,10 @@ fn held_embeddings(store: &Store, view: &ChunkView<'_>) -> Option<Arc<Embeddings
 }
 
 /// The embeddings `held` keeps when they are `store`'s at its current
-/// revision; otherwise read now and kept in their place (it held none,
-/// another project's, or an older revision's).
+/// revision. An older revision's are brought to it by the chunks written
+/// since ([`Embeddings::advanced`]); otherwise (it held none, another
+/// project's, or ones that cannot be brought forward) they are read now and
+/// kept in their place.
 fn hold_embeddings(
     held: &Mutex<Option<Arc<Embeddings>>>,
     store: &Store,
@@ -303,9 +407,32 @@ fn hold_embeddings(
     {
         return Ok(Arc::clone(current));
     }
-    // Dropped before the read, so two revisions are not held at once.
-    *held = None;
-    let current = Arc::new(Embeddings::read(store.path(), view)?);
+    // Taken out before anything is read, so two revisions are not held at
+    // once. A query still scanning the older one keeps it until it is done:
+    // only then is a copy brought forward, in place of the rows themselves.
+    let started = std::time::Instant::now();
+    let mut copied = false;
+    let advanced = match held.take().filter(|older| older.db == store.path()) {
+        Some(older) => Arc::try_unwrap(older)
+            .unwrap_or_else(|shared| {
+                copied = true;
+                (*shared).clone()
+            })
+            .advanced(view)?,
+        None => None,
+    };
+    let brought_forward = advanced.is_some();
+    let current = Arc::new(match advanced {
+        Some(current) => current,
+        None => Embeddings::read(store.path(), view)?,
+    });
+    tracing::debug!(
+        brought_forward,
+        copied,
+        chunks = current.ids.len(),
+        ms = started.elapsed().as_millis() as u64,
+        "semantic search: held embeddings follow the stored chunks"
+    );
     *held = Some(Arc::clone(&current));
     Ok(current)
 }
@@ -766,10 +893,13 @@ mod tests {
             std::process::id(),
             std::time::SystemTime::now()
         ));
-        Db {
-            store: Store::open(&path).unwrap(),
-            path,
-        }
+        let store = Store::open(&path).unwrap();
+        // As a finished rebuild stamps it: held embeddings are brought
+        // forward only within one build.
+        store
+            .set_project_metadata(semgraph_store::EXTRACTION_VERSION_KEY, "1")
+            .unwrap();
+        Db { store, path }
     }
 
     fn record(path: &str, hash: &str) -> FileRecord {
@@ -1403,6 +1533,144 @@ mod tests {
         let (removed, corpus, _) = compare(&db, "c.rs removed");
         assert!(!Arc::ptr_eq(&rewritten, &removed));
         assert_eq!(corpus.docs, 3);
+    }
+
+    /// Held embeddings brought forward by what a sync wrote are, element for
+    /// element and bit for bit, what reading every chunk gives; and when that
+    /// cannot be told from what was written, they are not brought forward.
+    #[test]
+    fn held_embeddings_are_brought_forward_to_exactly_what_a_full_read_gives() {
+        let mut db = db("advance");
+        let vec_of = |seed: usize| -> Vec<f32> {
+            (0..semgraph_embed::DIM)
+                .map(|i| ((i * 29 + seed * 13) % 31) as f32 / 9.0 - 1.25)
+                .collect()
+        };
+        // `seeds`: one chunk each, `0` for one cut without a model.
+        let write = |db: &mut Db, path: &str, hash: &str, seeds: &[usize]| {
+            let rows: Vec<ChunkRow> = seeds
+                .iter()
+                .enumerate()
+                .map(|(at, &seed)| ChunkRow {
+                    start_line: at * 10 + 1,
+                    end_line: at * 10 + 4,
+                    vec: if seed == 0 { Vec::new() } else { vec_of(seed) },
+                    token_count: seed + at + 1,
+                    terms: vec![("word".into(), 1)],
+                })
+                .collect();
+            db.store.upsert_file(&record(path, hash)).unwrap();
+            db.store.replace_file_chunks(path, hash, &rows).unwrap();
+        };
+        let read = |db: &Db| {
+            let view = db.store.chunk_view(semgraph_embed::DIM).unwrap().unwrap();
+            Embeddings::read(&db.path, &view).unwrap()
+        };
+        let advance = |db: &Db, held: Embeddings| {
+            let view = db.store.chunk_view(semgraph_embed::DIM).unwrap().unwrap();
+            held.advanced(&view).unwrap()
+        };
+        fn same(got: &Embeddings, want: &Embeddings, context: &str) {
+            assert_eq!(got.db, want.db, "{context}");
+            assert_eq!(got.revision, want.revision, "{context}");
+            assert_eq!(got.ids, want.ids, "{context}");
+            assert_eq!(got.token_counts, want.token_counts, "{context}");
+            assert_eq!(got.files, want.files, "{context}");
+            assert_eq!(got.paths, want.paths, "{context}");
+            assert_eq!(got.hashes, want.hashes, "{context}");
+            assert_eq!(got.embedded, want.embedded, "{context}");
+            let bits = |vecs: &[f32]| vecs.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+            assert_eq!(bits(&got.vecs), bits(&want.vecs), "{context}");
+            let bits = |norms: &[f64]| norms.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+            assert_eq!(bits(&got.norms), bits(&want.norms), "{context}");
+        }
+
+        // Written out of path order, some chunks cut without a model.
+        for (at, path) in [
+            "m.rs", "c.rs", "x.rs", "a.rs", "k.rs", "b.rs", "t.rs", "e.rs",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            write(
+                &mut db,
+                path,
+                "h",
+                &[at * 2 + 1, if at == 5 { 0 } else { at * 2 + 2 }],
+            );
+        }
+        let mut held = read(&db);
+        assert_eq!(held.ids.len(), 16);
+        let step = |db: &Db, held: &mut Embeddings, context: &str| {
+            let forward = advance(db, held.clone()).unwrap_or_else(|| panic!("{context}"));
+            same(&forward, &read(db), context);
+            *held = forward;
+        };
+
+        step(&db, &mut held, "nothing written");
+        // A file in the middle of the scan order, cut again into more chunks.
+        write(&mut db, "x.rs", "h2", &[40, 0, 41]);
+        step(&db, &mut held, "a file edited");
+        write(&mut db, "0.rs", "h", &[50]);
+        write(&mut db, "z.rs", "h", &[51, 52]);
+        step(&db, &mut held, "files added");
+        db.store.delete_file_record("c.rs").unwrap();
+        step(&db, &mut held, "a file removed");
+        // A model installed since: the same content, embedded now.
+        write(&mut db, "b.rs", "h", &[11, 60]);
+        step(&db, &mut held, "a file embedded");
+        // One sync's worth, the first and the last file of the scan among it;
+        // a record that moved on changes no chunk.
+        write(&mut db, "m.rs", "h3", &[70]);
+        db.store.delete_file_record("z.rs").unwrap();
+        write(&mut db, "n.rs", "h", &[71, 72]);
+        write(&mut db, "a.rs", "h4", &[73, 74]);
+        db.store.upsert_file(&record("k.rs", "moved-on")).unwrap();
+        step(&db, &mut held, "several files at once");
+
+        // The process holding them brings them forward too, for the queries
+        // to come; a query still reading the older rows keeps them as read.
+        let mutex = Mutex::new(None);
+        let view = || db.store.chunk_view(semgraph_embed::DIM).unwrap().unwrap();
+        let older = hold_embeddings(&mutex, &db.store, &view()).unwrap();
+        same(&older, &held, "held by the process");
+        write(&mut db, "t.rs", "h5", &[80]);
+        let view = || db.store.chunk_view(semgraph_embed::DIM).unwrap().unwrap();
+        let newer = hold_embeddings(&mutex, &db.store, &view()).unwrap();
+        same(&older, &held, "the rows a query was reading");
+        same(&newer, &read(&db), "held by the process, a file edited");
+        drop((older, newer));
+        write(&mut db, "t.rs", "h6", &[81, 82]);
+        let view = || db.store.chunk_view(semgraph_embed::DIM).unwrap().unwrap();
+        let alone = hold_embeddings(&mutex, &db.store, &view()).unwrap();
+        same(&alone, &read(&db), "held by the process alone");
+        let mut held = read(&db);
+
+        // A file cut again into no chunks writes none to find it by.
+        write(&mut db, "e.rs", "h7", &[]);
+        step(&db, &mut held, "a file left empty");
+        // Most rows gone: reading the rest costs no more than keeping them.
+        for path in ["0.rs", "a.rs", "b.rs", "k.rs", "m.rs", "n.rs"] {
+            db.store.delete_file_record(path).unwrap();
+        }
+        assert!(advance(&db, held).is_none(), "most files removed");
+        let held = read(&db);
+        // Another build of the index may give the same ids to other chunks.
+        db.store
+            .connection()
+            .execute(
+                "UPDATE project_metadata SET updated_at = updated_at + 1 WHERE key = ?1",
+                [semgraph_store::EXTRACTION_VERSION_KEY],
+            )
+            .unwrap();
+        assert!(advance(&db, held).is_none(), "the index rebuilt");
+        db.store
+            .delete_project_metadata(semgraph_store::EXTRACTION_VERSION_KEY)
+            .unwrap();
+        assert!(
+            advance(&db, read(&db)).is_none(),
+            "an index no rebuild finished"
+        );
     }
 
     #[test]

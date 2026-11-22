@@ -126,9 +126,9 @@ catch-up sync, so even its first natural-language query does not wait for it;
 a daemon whose own environment has `SEMGRAPH_SEMANTIC=0` or no model skips
 this. Loading the model opens no project and takes no lease. The daemon also
 keeps the project's embeddings in memory between queries, one copy for every
-session and call it answers, read on its first semantic query and again when the
-stored chunks change; a call that answers in-process reads them from the index
-each time and holds nothing (see [`mcp.md`](mcp.md#semantic-seeds)). It always answers in-process with `SEMGRAPH_NO_DAEMON=1`,
+session and call it answers, read on its first semantic query and brought up to
+date, from the chunks written since, when the stored chunks change; a call that
+answers in-process reads them from the index each time and holds nothing (see [`mcp.md`](mcp.md#semantic-seeds)). It always answers in-process with `SEMGRAPH_NO_DAEMON=1`,
 with `SEMGRAPH_SEMANTIC=0` or no installed model (the daemon reads its own
 environment, and there is nothing to keep loaded), for a root too broad for a
 daemon, or when the daemon is another build or does not answer within 30

@@ -10,7 +10,7 @@
 //! next pass sees `chunk_files.content_hash` differ from `files.content_hash`
 //! and replaces them; readers must treat such a file's chunks as stale.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{OptionalExtension, params};
 use semgraph_core::types::FileRecord;
@@ -191,14 +191,29 @@ impl Store {
 
 /// What tells one state of the stored chunk rows from another, for a process
 /// that holds them between queries: the `chunks` AUTOINCREMENT high-water mark,
-/// which every chunk written moves, and a digest of the file contents the
-/// chunks were cut from, which a file's chunks leaving moves, and a rebuilt
-/// index too. Chunk rows are never updated in place, so equal revisions of one
-/// database mean equal rows.
+/// which every chunk written moves, a digest of the file contents the chunks
+/// were cut from, which a file's chunks leaving moves, and when the index was
+/// built, which a rebuild moves. Chunk rows are never updated in place, so
+/// equal revisions of one database mean equal rows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChunkRevision {
     sequence: i64,
     files: u64,
+    /// When the rebuild that made this database stamped it; `None` for a
+    /// database no rebuild finished. Within one build a chunk id is never
+    /// used twice, which is what [`ChunkView::snapshot_since`] relies on.
+    built: Option<i64>,
+}
+
+/// What [`ChunkView::snapshot`] and [`ChunkView::snapshot_since`] read
+/// besides the rows they visit.
+#[derive(Debug)]
+pub struct ChunkSnapshot {
+    /// The revision the rows are at.
+    pub revision: ChunkRevision,
+    /// The content hash each chunked file's chunks were cut from, by path:
+    /// what the revision digests. A file cut into no chunks is here too.
+    pub files: HashMap<String, String>,
 }
 
 /// The embedding pass every query makes, in the order SQLite stores the rows.
@@ -207,6 +222,11 @@ pub struct ChunkRevision {
 /// order, one seek each.
 const CHUNK_ROWS_SQL: &str =
     "SELECT id, file_path, token_count, vec FROM chunks WHERE +length(vec) IN (0, ?)";
+
+/// The rows of [`CHUNK_ROWS_SQL`] written after an id, in the same order: a
+/// walk of the table from that id on.
+const CHUNK_ROWS_SINCE_SQL: &str = "SELECT id, file_path, token_count, vec FROM chunks
+     WHERE id > ?1 AND +length(vec) IN (0, ?2) ORDER BY id";
 
 /// One chunk's place: `(id, file path, start line, end line)`, 1-based lines.
 pub type ChunkLocation = (i64, String, usize, usize);
@@ -255,6 +275,12 @@ impl ChunkView<'_> {
 
     /// The revision of the chunk rows as this connection sees them now.
     pub fn revision(&self) -> rusqlite::Result<ChunkRevision> {
+        self.revision_of(|_, _| {})
+    }
+
+    /// [`Self::revision`], handing `file` each `(path, content hash)` it
+    /// digests.
+    fn revision_of(&self, mut file: impl FnMut(&str, &str)) -> rusqlite::Result<ChunkRevision> {
         use std::hash::{Hash as _, Hasher as _};
 
         let conn = &self.store.conn;
@@ -271,12 +297,22 @@ impl ChunkView<'_> {
             conn.prepare_cached("SELECT path, content_hash FROM chunk_files ORDER BY path")?;
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
-            row.get_ref(0)?.as_str()?.hash(&mut files);
-            row.get_ref(1)?.as_str()?.hash(&mut files);
+            let (path, hash) = (row.get_ref(0)?.as_str()?, row.get_ref(1)?.as_str()?);
+            path.hash(&mut files);
+            hash.hash(&mut files);
+            file(path, hash);
         }
+        let built = conn
+            .query_row(
+                "SELECT updated_at FROM project_metadata WHERE key = ?1",
+                [crate::EXTRACTION_VERSION_KEY],
+                |row| row.get(0),
+            )
+            .optional()?;
         Ok(ChunkRevision {
             sequence,
             files: files.finish(),
+            built,
         })
     }
 
@@ -285,12 +321,66 @@ impl ChunkView<'_> {
     pub fn snapshot(
         &self,
         visit: impl FnMut(i64, &str, u32, &[u8]),
-    ) -> rusqlite::Result<ChunkRevision> {
+    ) -> rusqlite::Result<ChunkSnapshot> {
         let read = self.store.conn.unchecked_transaction()?;
-        let revision = self.revision()?;
+        let snapshot = self.revision_and_files()?;
         self.rows(visit)?;
         read.finish()?;
-        Ok(revision)
+        Ok(snapshot)
+    }
+
+    fn revision_and_files(&self) -> rusqlite::Result<ChunkSnapshot> {
+        let mut files = HashMap::new();
+        let revision = self.revision_of(|path, hash| {
+            files.insert(path.to_string(), hash.to_string());
+        })?;
+        Ok(ChunkSnapshot { revision, files })
+    }
+
+    /// For a holder of [`Self::snapshot`]'s rows at `since`: visit the rows
+    /// written after it, in scan order, and report the files as they are now.
+    /// Read in one transaction, as a snapshot is.
+    ///
+    /// Within one build of a database, chunk ids only grow and a file's chunks
+    /// leave all together, when the file is cut again or is gone. The rows at
+    /// `since` that are still there are therefore unchanged, and the rows
+    /// visited here are every other row. The ones that left are those of a
+    /// file visited here, or whose entry in [`ChunkSnapshot::files`] is gone
+    /// or names another content hash. This reads a file's chunks from what
+    /// the revision itself reads them from, its hash and its chunk ids: a
+    /// file cut again from the same content into no chunks, which changes
+    /// neither, is not seen, here or by comparing revisions.
+    ///
+    /// `None` when `since` is of another build, or ahead of this database: the
+    /// holder then reads a snapshot.
+    pub fn snapshot_since(
+        &self,
+        since: &ChunkRevision,
+        mut visit: impl FnMut(i64, &str, u32, &[u8]),
+    ) -> rusqlite::Result<Option<ChunkSnapshot>> {
+        let conn = &self.store.conn;
+        let read = conn.unchecked_transaction()?;
+        let snapshot = self.revision_and_files()?;
+        if since.built.is_none()
+            || snapshot.revision.built != since.built
+            || snapshot.revision.sequence < since.sequence
+        {
+            return Ok(None);
+        }
+        {
+            let mut stmt = conn.prepare(CHUNK_ROWS_SINCE_SQL)?;
+            let mut rows = stmt.query(params![since.sequence, self.vec_bytes])?;
+            while let Some(row) = rows.next()? {
+                visit(
+                    row.get(0)?,
+                    row.get_ref(1)?.as_str()?,
+                    row.get(2)?,
+                    row.get_ref(3)?.as_blob()?,
+                );
+            }
+        }
+        read.finish()?;
+        Ok(Some(snapshot))
     }
 
     /// The searchable chunks holding `term`: `(id, tf, token count)`.

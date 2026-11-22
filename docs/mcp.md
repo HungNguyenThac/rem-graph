@@ -480,7 +480,10 @@ process's memory does not grow with the
 project and every query sees what the last sync committed. The server that
 sessions share is the exception for the embeddings alone: a project's daemon
 and an HTTP server keep them in memory between queries, about 1 KB a chunk for
-the project searched last, and read them again when the stored chunks change.
+the project searched last. When the stored chunks change, the first query
+after it drops the chunks of the files a sync cut again or removed and reads
+the chunks written since; it reads all of them again only after a rebuild or
+when most chunks changed.
 Every session of the project then searches the one copy. The scores and the
 order are the same as a read of the index gives; postings and locations are
 still read per query. A session that answers in-process (`SEMGRAPH_NO_DAEMON=1`,
