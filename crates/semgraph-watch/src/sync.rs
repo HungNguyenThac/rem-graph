@@ -304,51 +304,56 @@ fn sync_project_once_with_scope(
     let _active = cancel.map(SyncCancellation::enter);
     match open_sync_writer(paths, cancel)? {
         SyncWriter::Incremental(mut store) => {
-            // Forget the git record before any row moves, and capture git
-            // before the scan, so the record this sync writes is race-safe.
-            crate::git_pending::forget(&store)?;
-            let git_capture = GitIndexCapture::begin(project_root, options);
-            let scan = semgraph_extract::engine::scan_project_with_stats(project_root, options)?;
-            // Re-read whatever a new, retargeted or unrecorded link reaches, so a
-            // same-stat file behind a moved link cannot keep its old graph (#935).
-            let rehash = RehashUnder::for_scan(&store, &scan.links)?;
-            let mut candidates = scan.files;
-            // Cold CLI sync has no watcher event list, so removals are found by
-            // diffing tracked files against scan_project's current in-scope set.
-            // This includes both physically absent files and still-present files
-            // that a newly loaded include/exclude/.gitignore rule moved out of
-            // scope. Both flow through sync_one's forced-absent branch.
-            let on_disk = candidates.iter().cloned().collect::<HashSet<_>>();
-            let mut absent = Vec::new();
-            for tracked in store.all_files()? {
-                if !on_disk.contains(&tracked.path) {
-                    absent.push(tracked.path);
+            let body = (|| {
+                // Forget the git record before any row moves, and capture git
+                // before the scan, so the record this sync writes is race-safe.
+                crate::git_pending::forget(&store)?;
+                let git_capture = GitIndexCapture::begin(project_root, options);
+                let scan =
+                    semgraph_extract::engine::scan_project_with_stats(project_root, options)?;
+                // Re-read whatever a new, retargeted or unrecorded link reaches,
+                // so a same-stat file behind a moved link cannot keep its old
+                // graph (#935).
+                let rehash = RehashUnder::for_scan(&store, &scan.links)?;
+                let mut candidates = scan.files;
+                // Cold CLI sync has no watcher event list, so removals are found
+                // by diffing tracked files against scan_project's current
+                // in-scope set. This includes both physically absent files and
+                // still-present files that a newly loaded
+                // include/exclude/.gitignore rule moved out of scope. Both flow
+                // through sync_one's forced-absent branch.
+                let on_disk = candidates.iter().cloned().collect::<HashSet<_>>();
+                let mut absent = Vec::new();
+                for tracked in store.all_files()? {
+                    if !on_disk.contains(&tracked.path) {
+                        absent.push(tracked.path);
+                    }
                 }
-            }
-            // `all_files` is ordered by path, but sort explicitly so the appended
-            // tail is deterministic regardless of the query's ordering.
-            absent.sort();
-            candidates.extend(absent);
+                // `all_files` is ordered by path, but sort explicitly so the
+                // appended tail is deterministic regardless of the query's
+                // ordering.
+                absent.sort();
+                candidates.extend(absent);
 
-            let outcome = sync_paths_with_store(
-                &mut store,
-                project_root,
-                candidates,
-                Some(&on_disk),
-                &rehash,
-                scope,
-                &include,
-                &exclude,
-                started,
-                on_progress,
-            )?;
-            record_followed_links(&store, &scan.links)?;
-            if let Some(capture) = git_capture {
-                capture.record(&store, project_root, options, !scan.links.is_empty())?;
-            }
-            crate::chunks::run_chunk_pass(&mut store, project_root, options.max_file_size, None);
-            store.finish_current_mutation()?;
-            Ok(outcome)
+                let outcome = sync_paths_with_store(
+                    &mut store,
+                    project_root,
+                    candidates,
+                    Some(&on_disk),
+                    &rehash,
+                    scope,
+                    &include,
+                    &exclude,
+                    started,
+                    on_progress,
+                )?;
+                record_followed_links(&store, &scan.links)?;
+                if let Some(capture) = git_capture {
+                    capture.record(&store, project_root, options, !scan.links.is_empty())?;
+                }
+                Ok(outcome)
+            })();
+            fold_sync(store, project_root, options.max_file_size, body)
         }
         SyncWriter::MigrationRequired(authorization) => crate::migrate::migrate_project(
             project_root,
@@ -496,6 +501,46 @@ pub(crate) fn index_paths(project_root: &Path) -> Result<IndexPaths> {
     )?)
 }
 
+/// Keep an incremental sync's write-ahead log bounded: checked after each
+/// file's rows are written, and before and throughout the chunk pass. Past the
+/// bound ([`Store::fold_wal_if_over`]) the sync folds the log in and holds the
+/// exclusive lease from there on, so readers wait for the rest of it. A fold
+/// readers do not leave in time for is logged, and the sync goes on.
+fn relieve_wal(store: &mut Store, wal_valve_bytes: u64) {
+    if let Err(error) = store.fold_wal_if_over(wal_valve_bytes) {
+        tracing::warn!(%error, "sync: cannot fold the write-ahead log yet; it grows until the sync ends");
+    }
+}
+
+/// End one incremental sync: fold its writes into the database file, which is
+/// when readers see them, and close. A sync whose `body` failed is folded too,
+/// as a sync has no transaction around it: what it wrote before failing is
+/// published, and the next sync reconciles it. The body's error is the one
+/// reported.
+fn fold_sync(
+    mut store: Box<Store>,
+    project_root: &Path,
+    max_file_size: u64,
+    body: Result<SyncOutcome>,
+) -> Result<SyncOutcome> {
+    let wal_valve_bytes = semgraph_store::wal_valve_threshold_bytes();
+    let body = body.inspect(|_| {
+        relieve_wal(&mut store, wal_valve_bytes);
+        crate::chunks::run_chunk_pass(
+            &mut store,
+            project_root,
+            max_file_size,
+            Some(wal_valve_bytes),
+        );
+    });
+    #[cfg(test)]
+    tests::run_before_sync_fold_hook();
+    let folded = store.finish_current_mutation();
+    let outcome = body?;
+    folded?;
+    Ok(outcome)
+}
+
 /// Acquire the ONE outer exclusive lease and classify under it. The retained
 /// status decides policy; no precheck-then-reclassify happens anywhere.
 fn open_sync_writer(paths: &IndexPaths, cancel: Option<&SyncCancellation>) -> Result<SyncWriter> {
@@ -511,7 +556,12 @@ fn open_sync_writer(paths: &IndexPaths, cancel: Option<&SyncCancellation>) -> Re
     let cancelled = || cancel.is_some_and(SyncCancellation::is_cancelled);
     let lease = IndexLease::acquire_or_create_exclusive(paths, deadline, cancelled)?;
     match Store::open_for_write(paths, lease, StoreWritePurpose::IncrementalSync)? {
-        StoreWriteOpen::Current(store) => Ok(SyncWriter::Incremental(store)),
+        StoreWriteOpen::Current(mut store) => {
+            // Readers do not wait for an incremental sync: its writes stay in
+            // the write-ahead log until `fold_sync` ends it.
+            store.begin_isolated_sync(SYNC_LEASE_TIMEOUT)?;
+            Ok(SyncWriter::Incremental(store))
+        }
         StoreWriteOpen::FullRebuildRequired(authorization) => {
             Ok(SyncWriter::MigrationRequired(authorization))
         }
@@ -580,44 +630,39 @@ fn sync_changed_paths_current_scope(
     let _active = cancel.map(SyncCancellation::enter);
     match open_sync_writer(&paths, cancel)? {
         SyncWriter::Incremental(mut store) => {
-            // Rows change only for these paths, so the git record stays valid
-            // once they are in its always-reclassified set (#1878). That is
-            // written before the first row moves.
-            let changed = changed
-                .into_iter()
-                .map(|path| path.as_ref().to_path_buf())
-                .collect::<Vec<_>>();
-            let normalizer = WatchPolicy::new(project_root);
-            let requested = changed
-                .iter()
-                .filter_map(|path| normalizer.normalize_relative(path))
-                .collect::<BTreeSet<_>>();
-            crate::git_pending::extend_for_incremental(
-                &store,
-                project_root,
-                &scope.options,
-                &requested,
-            )?;
-            let outcome = sync_paths_with_store(
-                &mut store,
-                project_root,
-                changed,
-                None,
-                &RehashUnder::default(),
-                &scope,
-                &include,
-                &exclude,
-                started,
-                |_, _| {},
-            )?;
-            crate::chunks::run_chunk_pass(
-                &mut store,
-                project_root,
-                scope.options.max_file_size,
-                None,
-            );
-            store.finish_current_mutation()?;
-            Ok(outcome)
+            let body = (|| {
+                // Rows change only for these paths, so the git record stays
+                // valid once they are in its always-reclassified set (#1878).
+                // That is written before the first row moves.
+                let changed = changed
+                    .into_iter()
+                    .map(|path| path.as_ref().to_path_buf())
+                    .collect::<Vec<_>>();
+                let normalizer = WatchPolicy::new(project_root);
+                let requested = changed
+                    .iter()
+                    .filter_map(|path| normalizer.normalize_relative(path))
+                    .collect::<BTreeSet<_>>();
+                crate::git_pending::extend_for_incremental(
+                    &store,
+                    project_root,
+                    &scope.options,
+                    &requested,
+                )?;
+                sync_paths_with_store(
+                    &mut store,
+                    project_root,
+                    changed,
+                    None,
+                    &RehashUnder::default(),
+                    &scope,
+                    &include,
+                    &exclude,
+                    started,
+                    |_, _| {},
+                )
+            })();
+            fold_sync(store, project_root, scope.options.max_file_size, body)
         }
         SyncWriter::MigrationRequired(authorization) => crate::migrate::migrate_project(
             project_root,
@@ -754,6 +799,7 @@ fn sync_paths_with_store(
         bail!("injected sync failure after the theme lane's refresh");
     }
     let total = paths.len();
+    let wal_valve_bytes = semgraph_store::wal_valve_threshold_bytes();
     for (done, path) in paths.into_iter().enumerate() {
         let Some(relative) = policy.normalize_relative(path.as_path()) else {
             outcome.files_ignored += 1;
@@ -795,6 +841,7 @@ fn sync_paths_with_store(
             changed = true;
             reindexed.insert(relative);
         }
+        relieve_wal(store, wal_valve_bytes);
         on_progress(done + 1, total);
     }
 
@@ -895,6 +942,7 @@ fn sync_paths_with_store(
             )? {
                 reindexed.insert(file.path);
             }
+            relieve_wal(store, wal_valve_bytes);
         }
     }
 
@@ -3068,6 +3116,11 @@ pub(crate) mod tests {
         /// written, before their framework references.
         pub(crate) static FAIL_BEFORE_FRAMEWORK_REFS: std::cell::Cell<bool> =
             const { std::cell::Cell::new(false) };
+        /// Runs once inside the next incremental sync on this thread, after
+        /// its graph and chunk writes and before it folds them into the
+        /// database file.
+        static BEFORE_SYNC_FOLD: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+            const { std::cell::RefCell::new(None) };
         /// How the syncs on this thread refreshed each dependent file.
         static DEPENDENT_REFRESHES: std::cell::RefCell<Vec<DependentRefresh>> =
             const { std::cell::RefCell::new(Vec::new()) };
@@ -3080,6 +3133,12 @@ pub(crate) mod tests {
         pub(crate) file: String,
         pub(crate) stored: bool,
         pub(crate) whole: bool,
+    }
+
+    pub(crate) fn run_before_sync_fold_hook() {
+        if let Some(hook) = BEFORE_SYNC_FOLD.with(std::cell::RefCell::take) {
+            hook();
+        }
     }
 
     pub(crate) fn note_dependent_refresh(file: &str, stored: bool, whole: bool) {
@@ -3256,6 +3315,115 @@ pub(crate) mod tests {
         assert_eq!(
             edge_projection(&db),
             fresh_edges("surface-fail-fresh-a", &[A, B, TO_A, USE, OTHER_EDITED])
+        );
+    }
+
+    /// What a reader that must answer within two seconds sees of `path`: its
+    /// function names, the content hash of its file row, and the content hash
+    /// its chunks were cut from. `Err` is the reader's refusal.
+    type ReaderView = std::result::Result<(Vec<String>, Option<String>, Option<String>), String>;
+
+    fn reader_view(paths: &IndexPaths, path: &str) -> ReaderView {
+        use rusqlite::OptionalExtension as _;
+
+        let store = Store::open_for_read(paths, Instant::now() + Duration::from_secs(2), || false)
+            .map_err(|error| error.to_string())?;
+        let conn = store.connection();
+        let names = conn
+            .prepare(
+                "SELECT name FROM nodes WHERE file_path = ?1 AND kind = 'function' ORDER BY name",
+            )
+            .unwrap()
+            .query_map([path], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<String>>>()
+            .unwrap();
+        let hash = |sql: &str| {
+            conn.query_row(sql, [path], |row| row.get::<_, String>(0))
+                .optional()
+                .unwrap()
+        };
+        Ok((
+            names,
+            hash("SELECT content_hash FROM files WHERE path = ?1"),
+            hash("SELECT content_hash FROM chunk_files WHERE path = ?1"),
+        ))
+    }
+
+    /// An incremental sync never makes a reader wait: until the sync folds
+    /// its writes in, a reader answers at once from the index as it was before
+    /// the sync, graph and chunks alike, and `status` reports it current.
+    /// Everything that needs the index to itself still waits for the sync.
+    #[test]
+    fn a_reader_during_an_incremental_sync_answers_at_once_from_the_index_before_it() {
+        const FILE: &str = "src/a.ts";
+        let dir = TestDir::new("sync-isolated-reader");
+        let db = default_db_path(dir.path()).unwrap();
+        let paths = index_paths(dir.path()).unwrap();
+        write_files(
+            dir.path(),
+            &[(FILE, "export function before() {\n  return 1;\n}\n")],
+        );
+        sync_changed_paths(dir.path(), &db, [FILE]).unwrap();
+        let before = reader_view(&paths, FILE).expect("read the index before the sync");
+        assert_eq!(before.0, ["before"]);
+        assert!(before.1.is_some() && before.1 == before.2, "{before:?}");
+
+        #[derive(Debug)]
+        struct DuringSync {
+            reader: ReaderView,
+            status: String,
+            exclusive: String,
+            uninit: String,
+        }
+        let during = std::rc::Rc::new(std::cell::RefCell::new(None));
+        write_files(
+            dir.path(),
+            &[(FILE, "export function after() {\n  return 2;\n}\n")],
+        );
+        BEFORE_SYNC_FOLD.with(|hook| {
+            let (during, paths) = (std::rc::Rc::clone(&during), paths.clone());
+            let soon = || Instant::now() + Duration::from_millis(300);
+            *hook.borrow_mut() = Some(Box::new(move || {
+                let status =
+                    Store::open_for_status(&paths, Instant::now() + Duration::from_secs(2), || {
+                        false
+                    })
+                    .map(|open| format!("{:?} rebuilding={}", open.status, open.rebuilding))
+                    .unwrap_or_else(|error| error.to_string());
+                *during.borrow_mut() = Some(DuringSync {
+                    reader: reader_view(&paths, FILE),
+                    status,
+                    exclusive: IndexLease::acquire_exclusive_existing(&paths, soon(), || false)
+                        .map_or_else(|error| error.to_string(), |_| "acquired".to_string()),
+                    uninit: semgraph_store::uninit_index(&paths, soon(), || false)
+                        .map_or_else(|error| error.to_string(), |_| "removed".to_string()),
+                });
+            }));
+        });
+        sync_changed_paths(dir.path(), &db, [FILE]).unwrap();
+
+        let during = during
+            .borrow_mut()
+            .take()
+            .expect("the sync reached its fold");
+        assert_eq!(
+            during.reader,
+            Ok(before.clone()),
+            "a reader during the sync answers from the index before it"
+        );
+        assert_eq!(during.status, "Some(Current) rebuilding=false");
+        for refused in [&during.exclusive, &during.uninit] {
+            assert!(
+                refused.starts_with("timed out acquiring permanent index lock"),
+                "a second writer waits for the sync: {refused}"
+            );
+        }
+        let after = reader_view(&paths, FILE).expect("read the index after the sync");
+        assert_eq!(after.0, ["after"]);
+        assert!(
+            after.1.is_some() && after.1 == after.2 && after.1 != before.1,
+            "{after:?}"
         );
     }
 

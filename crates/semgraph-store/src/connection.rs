@@ -1,9 +1,12 @@
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use semgraph_core::IndexPaths;
 
+use crate::file_identity::PathIdentity;
+use crate::index_lease::{IsolatedSyncLock, sync_lock_is_held};
 use crate::migrations;
 use crate::{
     CURRENT_EXTRACTION_VERSION, EXTRACTION_VERSION_KEY, ExtractionStatus, IndexLease,
@@ -257,6 +260,10 @@ pub enum StoreError {
         #[source]
         source: rusqlite::Error,
     },
+    #[error(
+        "SQLite database {path} was replaced while a sync was writing to it; the sync's writes were not folded in"
+    )]
+    DatabaseReplacedDuringSync { path: PathBuf },
 }
 
 pub type Result<T> = std::result::Result<T, StoreError>;
@@ -272,6 +279,23 @@ pub struct Store {
     access: StoreAccess,
     guarded_paths: Option<IndexPaths>,
     lease: Option<IndexLease>,
+    isolation: Option<SyncIsolation>,
+}
+
+/// One incremental sync whose writes stay in the write-ahead log until it
+/// ends: see [`Store::begin_isolated_sync`].
+#[derive(Debug)]
+struct SyncIsolation {
+    /// Dropped (and so released) only under the exclusive index lock, before
+    /// the first byte of the log is folded into the database file.
+    sync_lock: IsolatedSyncLock,
+    /// The database file the sync opened; the fold is refused for another.
+    database: PathIdentity,
+    lease_timeout: Duration,
+    /// A fold for size could not take the exclusive lease back. The sync's
+    /// end tries once more; the size valve does not, or every later check
+    /// would wait out `lease_timeout` again.
+    valve_refused: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -321,6 +345,7 @@ impl Store {
             access: StoreAccess::Legacy,
             guarded_paths: None,
             lease: None,
+            isolation: None,
         })
     }
 
@@ -539,6 +564,7 @@ impl Store {
                     access: StoreAccess::StateWrite,
                     guarded_paths: Some(paths.clone()),
                     lease: Some(lease),
+                    isolation: None,
                 })))
             }
             // Frozen plan lines 557-565: an incremental sync classifies BEFORE
@@ -658,6 +684,7 @@ impl Store {
             access: StoreAccess::StateWrite,
             guarded_paths: Some(paths.clone()),
             lease: Some(lease.clone()),
+            isolation: None,
         })
     }
 
@@ -735,10 +762,184 @@ impl Store {
     /// The checkpoint is best-effort by SQLite's own contract: a concurrent
     /// reader can leave the log un-truncated, which is reported as busy rather
     /// than as an error. Any genuine failure propagates.
-    pub fn finish_current_mutation(self) -> Result<()> {
+    pub fn finish_current_mutation(mut self) -> Result<()> {
+        self.end_isolated_sync()?;
         self.validate_state_write_authority()?;
         self.checkpoint_wal_truncate()?;
         self.close()
+    }
+
+    /// Keep the rest of this incremental sync's writes in the write-ahead log,
+    /// so the sync no longer makes a reader wait.
+    ///
+    /// Under the exclusive lease this Store was opened with: fold every earlier
+    /// commit into the database file, stop this connection from checkpointing
+    /// (on its own, or when it closes), take the sync lock, and give the
+    /// exclusive lease up for a shared one. From then on the database file is
+    /// the index as it was before this sync and does not change, which is what
+    /// a reader's `immutable` handle needs; the reader accepts the sidecars
+    /// because the sync lock is held. Nothing that needs the index to itself
+    /// can start: it finds the sync lock held.
+    ///
+    /// [`Self::finish_current_mutation`] takes the exclusive lease back (waiting
+    /// at most `lease_timeout` for readers to leave) and folds the log in, as
+    /// does [`Self::fold_wal_if_over`] when the log grows too large.
+    ///
+    /// A Store dropped while isolated (a panic, or a lease that could not be
+    /// taken back) leaves its log behind and releases the sync lock: readers
+    /// then refuse the namespace until the next writer folds the log in.
+    pub fn begin_isolated_sync(&mut self, lease_timeout: Duration) -> Result<()> {
+        self.validate_state_write_authority()?;
+        let paths = self
+            .guarded_paths
+            .clone()
+            .expect("state-gated write Store always retains its IndexPaths");
+        self.set_checkpointing(false)?;
+        if !self.wal_is_folded()? {
+            // Something else has this database open: stay an ordinary
+            // exclusive writer rather than isolate over an unfolded log.
+            return self.set_checkpointing(true);
+        }
+        let isolated = (|| {
+            let database =
+                PathIdentity::of(&self.path).map_err(|source| StoreError::InspectArtifact {
+                    path: self.path.clone(),
+                    source,
+                })?;
+            self.validate_state_write_authority()?;
+            let sync_lock = IsolatedSyncLock::acquire(&paths)?;
+            drop(self.lease.take());
+            self.lease =
+                Some(sync_lock.index_lease(&paths, false, Instant::now() + lease_timeout)?);
+            Ok(SyncIsolation {
+                sync_lock,
+                database,
+                lease_timeout,
+                valve_refused: false,
+            })
+        })();
+        match isolated {
+            Ok(isolation) => {
+                self.isolation = Some(isolation);
+                Ok(())
+            }
+            Err(error) => {
+                // The log is empty: let the close remove it.
+                let _ = self.set_checkpointing(true);
+                Err(error)
+            }
+        }
+    }
+
+    /// Whether this Store's writes are staying in the write-ahead log.
+    #[must_use]
+    pub fn is_isolated_sync(&self) -> bool {
+        self.isolation.is_some()
+    }
+
+    /// Fold the write-ahead log in when it has grown past `threshold_bytes`,
+    /// reporting whether it did.
+    ///
+    /// An isolated sync's log is allowed more: up to the size of the database
+    /// file, when that is larger, so the index at most doubles on disk before
+    /// readers are made to wait. Past that the isolation ends: the sync takes
+    /// the exclusive lease back, folds, and keeps the lease, so readers wait
+    /// for the rest of it, as they wait for a full index.
+    ///
+    /// When readers do not leave in time the fold fails, and the sync goes on
+    /// isolated with its log growing: later calls report `false` without
+    /// waiting again, and the sync's end makes the one further attempt.
+    pub fn fold_wal_if_over(&mut self, threshold_bytes: u64) -> Result<bool> {
+        if let Some(isolation) = &self.isolation {
+            let wal = self.wal_size_bytes()?;
+            if isolation.valve_refused
+                || wal <= threshold_bytes
+                || wal <= artifact_len(&self.path)?.unwrap_or(0)
+            {
+                return Ok(false);
+            }
+            if let Err(error) = self.end_isolated_sync() {
+                if let Some(isolation) = &mut self.isolation {
+                    isolation.valve_refused = true;
+                }
+                return Err(error);
+            }
+        }
+        self.checkpoint_wal_if_over(threshold_bytes)
+    }
+
+    /// Take the exclusive lease back from an isolated sync and let this
+    /// connection checkpoint again. A no-op for any other Store.
+    ///
+    /// The namespace is checked again under the lease, because a writer that
+    /// predates the sync lock could have taken it between the two holds: a
+    /// state that is no longer `Current`, a tombstone, or another database
+    /// file fails here, and the log is then left alone rather than folded into
+    /// something this sync did not open.
+    fn end_isolated_sync(&mut self) -> Result<()> {
+        let Some(isolation) = self.isolation.as_ref() else {
+            return Ok(());
+        };
+        let paths = self
+            .guarded_paths
+            .clone()
+            .expect("state-gated write Store always retains its IndexPaths");
+        drop(self.lease.take());
+        self.lease = Some(isolation.sync_lock.index_lease(
+            &paths,
+            true,
+            Instant::now() + isolation.lease_timeout,
+        )?);
+        self.validate_state_write_authority()?;
+        let status = Self::extraction_status(&paths);
+        if status != ExtractionStatus::Current {
+            return Err(StoreError::StateRejected { status });
+        }
+        if artifact_exists(&paths.tombstone())? {
+            return Err(StoreError::CurrentTombstoned {
+                path: paths.tombstone(),
+            });
+        }
+        if PathIdentity::of(&self.path).ok() != Some(isolation.database) {
+            return Err(StoreError::DatabaseReplacedDuringSync {
+                path: self.path.clone(),
+            });
+        }
+        // The database file changes from here on, so the sync lock goes first:
+        // a reader must never take this writer's sidecars for an isolated
+        // sync's while the file is half folded.
+        self.isolation = None;
+        self.set_checkpointing(true)
+    }
+
+    /// Turn this connection's own checkpoints (every 1000 pages, and when it
+    /// closes) off or back on.
+    fn set_checkpointing(&self, enabled: bool) -> Result<()> {
+        self.conn
+            .pragma_update(None, "wal_autocheckpoint", if enabled { 1000 } else { 0 })
+            .and_then(|()| {
+                self.conn
+                    .set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, !enabled)
+            })
+            .map(|_| ())
+            .map_err(|source| StoreError::Configure {
+                path: self.path.clone(),
+                source,
+            })
+    }
+
+    /// Fold the write-ahead log into the database file and report whether all
+    /// of it went in, leaving the log empty.
+    fn wal_is_folded(&self) -> Result<bool> {
+        self.validate_state_write_authority()?;
+        let busy: i64 = self
+            .conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
+            .map_err(|source| StoreError::CheckpointWal {
+                path: self.path.clone(),
+                source,
+            })?;
+        Ok(busy == 0 && self.wal_size_bytes()? == 0)
     }
 
     /// Fold the write-ahead log back into the main database file and truncate the
@@ -777,6 +978,7 @@ impl Store {
             access: _,
             guarded_paths: _,
             lease,
+            isolation: _,
         } = self;
         drop(_source_conn);
         conn.close().map_err(|(_conn, source)| StoreError::Close {
@@ -851,6 +1053,7 @@ fn open_current_read_only(paths: &IndexPaths, lease: IndexLease) -> Result<Store
         access: StoreAccess::StateRead,
         guarded_paths: Some(paths.clone()),
         lease: Some(lease),
+        isolation: None,
     })
 }
 
@@ -891,7 +1094,16 @@ fn corroborate_current_database_options(
     if !artifact_exists(&db_path)? {
         return Err(StoreError::CurrentDatabaseMissing { path: db_path });
     }
-    if !allow_live_sidecar && let Some(path) = first_existing_database_sidecar(paths)? {
+    // Sidecars beside a `Current` database are a running incremental sync's
+    // only while that sync holds the sync lock: its writes are in the log and
+    // the database file is the index as it was before the sync, unchanged for
+    // as long as this caller holds its shared lease (see
+    // `Store::begin_isolated_sync`). With the lock free they are a dead
+    // writer's, and the file may be half folded.
+    if !allow_live_sidecar
+        && let Some(path) = first_existing_database_sidecar(paths)?
+        && !sync_lock_is_held(&paths.sync_lock()).unwrap_or(false)
+    {
         return Err(StoreError::CurrentWithDatabaseSidecar { path });
     }
     let (conn, source_conn) = open_read_only_without_sidecars(&db_path)?;

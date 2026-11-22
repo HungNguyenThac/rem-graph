@@ -999,6 +999,11 @@ exists. Human output adds `WAL Size` immediately after `DB Size`; JSON adds the
 top-level integer `walSizeBytes` in raw bytes. A healthy sidecar-free index omits
 `walSizeBytes`, preserving the existing JSON key set.
 
+While an incremental sync runs, its writes are in the WAL and the index stays
+`current` and readable: `status` reports the size as above and nothing is
+blocked. A leftover WAL, one beside which no sync holds `.semgraph/sync.lock`,
+is different.
+
 A leftover WAL blocks the strict `Current` read gate, so `status` switches to a
 read-only degraded diagnostic instead of querying uncorroborated database rows. It
 reports `initialized: false`, `extractionStatus: "current"`, the typed refusal in

@@ -211,6 +211,13 @@ impl IndexPaths {
         self.current_root.join("index.lock")
     }
 
+    /// `<current_root>/sync.lock` — held by the one incremental sync whose
+    /// writes are still only in the write-ahead log. Created by the first such
+    /// sync and never deleted.
+    pub fn sync_lock(&self) -> PathBuf {
+        self.current_root.join("sync.lock")
+    }
+
     /// The two fixed state-slot files `index-state.{0,1}.json`, in slot order.
     pub fn state_slots(&self) -> [PathBuf; 2] {
         [

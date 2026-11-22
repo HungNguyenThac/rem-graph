@@ -1953,7 +1953,9 @@ impl Store {
     ///
     /// Must be called with no active transaction.
     pub fn checkpoint_wal_if_over(&self, threshold_bytes: u64) -> crate::connection::Result<bool> {
-        if self.wal_size_bytes()? <= threshold_bytes {
+        // An isolated sync's log is folded only once the sync has the
+        // exclusive lease back: `Store::fold_wal_if_over`.
+        if self.is_isolated_sync() || self.wal_size_bytes()? <= threshold_bytes {
             return Ok(false);
         }
         self.conn

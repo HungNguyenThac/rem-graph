@@ -50,6 +50,12 @@ struct LeaseInner {
 
 struct PendingAcquisition {
     lock_path: PathBuf,
+    /// The sync lock an exclusive acquisition must find free, see
+    /// [`IsolatedSyncLock`].
+    sync_lock: PathBuf,
+    /// The acquisition is the holder of that sync lock changing the kind of
+    /// its own index lock, not a new operation arriving.
+    isolated_sync: bool,
     mode: LeaseMode,
     db_parent: PathBuf,
     deadline: Instant,
@@ -240,6 +246,8 @@ impl IndexLease {
             file,
             PendingAcquisition {
                 lock_path,
+                sync_lock: paths.sync_lock(),
+                isolated_sync: false,
                 mode: LeaseMode::Exclusive,
                 db_parent: db_parent(paths),
                 deadline,
@@ -331,6 +339,8 @@ impl IndexLease {
             file,
             PendingAcquisition {
                 lock_path,
+                sync_lock: paths.sync_lock(),
+                isolated_sync: false,
                 mode: LeaseMode::Exclusive,
                 db_parent: db_parent(paths),
                 deadline,
@@ -394,6 +404,17 @@ impl IndexLease {
         paths: &IndexPaths,
         mode: LeaseMode,
         deadline: Instant,
+        cancelled: impl FnMut() -> bool,
+        checkpoint: impl FnMut(AcquireCheckpoint),
+    ) -> Result<Self, IndexLeaseError> {
+        Self::acquire_existing_as(paths, mode, false, deadline, cancelled, checkpoint)
+    }
+
+    fn acquire_existing_as(
+        paths: &IndexPaths,
+        mode: LeaseMode,
+        isolated_sync: bool,
+        deadline: Instant,
         mut cancelled: impl FnMut() -> bool,
         mut checkpoint: impl FnMut(AcquireCheckpoint),
     ) -> Result<Self, IndexLeaseError> {
@@ -435,6 +456,8 @@ impl IndexLease {
             file,
             PendingAcquisition {
                 lock_path,
+                sync_lock: paths.sync_lock(),
+                isolated_sync,
                 mode,
                 db_parent: db_parent(paths),
                 deadline,
@@ -453,6 +476,8 @@ impl IndexLease {
     ) -> Result<Self, IndexLeaseError> {
         let PendingAcquisition {
             lock_path,
+            sync_lock,
+            isolated_sync,
             mode,
             db_parent,
             deadline,
@@ -479,33 +504,36 @@ impl IndexLease {
                         return Err(changed(&lock_path));
                     }
                     checkpoint(AcquireCheckpoint::FinalPathCorroborated);
-                    let lease = Self {
-                        inner: Arc::new(LeaseInner {
-                            file,
-                            mode,
-                            db_parent,
-                            lock_path,
-                        }),
-                    };
-                    #[cfg(feature = "test-hooks")]
-                    lease_test_barrier(mode);
-                    return Ok(lease);
-                }
-                Err(std::fs::TryLockError::WouldBlock) => {
-                    // Check cancellation after every observed contention, then
-                    // bound the next retry by the monotonic deadline. The short
-                    // park avoids a hot spin but never substitutes for try_lock
-                    // as the lock authority.
-                    if cancelled() {
-                        return Err(IndexLeaseError::Cancelled { path: lock_path });
+                    if mode == LeaseMode::Exclusive
+                        && !isolated_sync
+                        && sync_lock_is_held(&sync_lock)?
+                    {
+                        // An incremental sync is between its shared and its
+                        // exclusive hold of this lock: its writes are in the
+                        // write-ahead log, not yet in the database file. Give
+                        // the lock back and wait, so that sync can fold them.
+                        file.unlock().map_err(|source| IndexLeaseError::Lock {
+                            path: lock_path.clone(),
+                            source,
+                        })?;
+                    } else {
+                        let lease = Self {
+                            inner: Arc::new(LeaseInner {
+                                file,
+                                mode,
+                                db_parent,
+                                lock_path,
+                            }),
+                        };
+                        // The barrier marks an operation arriving at its lease.
+                        #[cfg(feature = "test-hooks")]
+                        if !isolated_sync {
+                            lease_test_barrier(mode);
+                        }
+                        return Ok(lease);
                     }
-                    let now = Instant::now();
-                    if now >= deadline {
-                        return Err(IndexLeaseError::TimedOut { path: lock_path });
-                    }
-                    let remaining = deadline.saturating_duration_since(now);
-                    std::thread::park_timeout(remaining.min(Duration::from_millis(5)));
                 }
+                Err(std::fs::TryLockError::WouldBlock) => {}
                 Err(std::fs::TryLockError::Error(source)) => {
                     return Err(IndexLeaseError::Lock {
                         path: lock_path,
@@ -513,8 +541,152 @@ impl IndexLease {
                     });
                 }
             }
+            // Check cancellation after every observed contention, then bound
+            // the next retry by the monotonic deadline. The short park avoids a
+            // hot spin but never substitutes for try_lock as the lock authority.
+            if cancelled() {
+                return Err(IndexLeaseError::Cancelled { path: lock_path });
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return Err(IndexLeaseError::TimedOut { path: lock_path });
+            }
+            let remaining = deadline.saturating_duration_since(now);
+            std::thread::park_timeout(remaining.min(Duration::from_millis(5)));
         }
     }
+}
+
+/// The kernel lock on `sync.lock`, held by the one incremental sync whose
+/// writes are still only in the write-ahead log.
+///
+/// It is taken under the exclusive index lock, once the database file holds
+/// every earlier commit, and released under the exclusive index lock before
+/// the log is folded in. While it is held the database file therefore does not
+/// change, whichever index lock its holder has at that moment. Two things read
+/// it, both through [`sync_lock_is_held`]:
+///
+/// - a reader under its shared index lock, to tell a running sync's sidecars
+///   (the database file is the index as it was before that sync) from a dead
+///   writer's (the file may be half folded);
+/// - every exclusive acquisition, which waits for it to be free, so nothing
+///   takes the namespace over while the sync holds no index lock at all,
+///   between its shared and its exclusive hold.
+///
+/// The file is created by the first such sync and never deleted.
+#[derive(Debug)]
+pub(crate) struct IsolatedSyncLock {
+    file: File,
+}
+
+impl IsolatedSyncLock {
+    /// Take the lock. The caller holds the exclusive index lock, so nothing
+    /// else can be holding or probing this one.
+    pub(crate) fn acquire(paths: &IndexPaths) -> Result<Self, IndexLeaseError> {
+        let path = paths.sync_lock();
+        let (file, identity) = match open_existing_sync_lock(&path, true)? {
+            Some(opened) => opened,
+            None => {
+                // `create_new` never follows an alias at the final component.
+                let file = OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .create_new(true)
+                    .open(&path)
+                    .map_err(|source| classify_create_error(&path, source))?;
+                let identity = opened_identity(&file, &path, None)?;
+                (file, identity)
+            }
+        };
+        match file.try_lock() {
+            Ok(()) if final_path_matches(&path, &file, identity) => Ok(Self { file }),
+            Ok(()) => Err(changed(&path)),
+            Err(std::fs::TryLockError::WouldBlock) => Err(IndexLeaseError::TimedOut { path }),
+            Err(std::fs::TryLockError::Error(source)) => {
+                Err(IndexLeaseError::Lock { path, source })
+            }
+        }
+    }
+
+    /// The holder's index lock, shared for the sync's writes or exclusive to
+    /// fold them in. Rust's lock API cannot change a held lock's kind, so the
+    /// caller drops the lease it has and takes this one on a new handle;
+    /// nothing can take the namespace over in between, because every other
+    /// exclusive acquisition waits for this sync lock.
+    pub(crate) fn index_lease(
+        &self,
+        paths: &IndexPaths,
+        exclusive: bool,
+        deadline: Instant,
+    ) -> Result<IndexLease, IndexLeaseError> {
+        let mode = if exclusive {
+            LeaseMode::Exclusive
+        } else {
+            LeaseMode::Shared
+        };
+        IndexLease::acquire_existing_as(paths, mode, true, deadline, || false, |_| {})
+    }
+}
+
+impl Drop for IsolatedSyncLock {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
+}
+
+/// Whether an incremental sync holds the sync lock at `path` right now. A
+/// missing file is a free lock. The probe is a shared lock on a read-only
+/// handle, released at once: two probes never see each other, and a reader
+/// needs no write access to the index root.
+pub(crate) fn sync_lock_is_held(path: &Path) -> Result<bool, IndexLeaseError> {
+    let Some((file, _)) = open_existing_sync_lock(path, false)? else {
+        return Ok(false);
+    };
+    match file.try_lock_shared() {
+        Ok(()) => {
+            let _ = file.unlock();
+            Ok(false)
+        }
+        Err(std::fs::TryLockError::WouldBlock) => Ok(true),
+        Err(std::fs::TryLockError::Error(source)) => Err(IndexLeaseError::Lock {
+            path: path.to_path_buf(),
+            source,
+        }),
+    }
+}
+
+/// Open the sync lock if it exists, refusing an alias or a non-regular entry
+/// exactly as the permanent lock is refused.
+fn open_existing_sync_lock(
+    path: &Path,
+    write: bool,
+) -> Result<Option<(File, FileIdentity)>, IndexLeaseError> {
+    let initial = match validated_path_metadata(path) {
+        Ok(initial) => initial,
+        Err(IndexLeaseError::LockNotFound { .. }) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let initial_identity =
+        identity_for_validated_path(path, &initial).map_err(|_| changed(path))?;
+    let file = OpenOptions::new()
+        .read(true)
+        .write(write)
+        .open(path)
+        .map_err(|source| {
+            if source.kind() == io::ErrorKind::NotFound {
+                changed(path)
+            } else {
+                IndexLeaseError::OpenLock {
+                    path: path.to_path_buf(),
+                    source,
+                }
+            }
+        })?;
+    let identity = opened_identity(&file, path, Some(&initial))?;
+    if identity != initial_identity {
+        return Err(changed(path));
+    }
+    Ok(Some((file, identity)))
 }
 
 /// Deterministic cross-process barriers used only by integration-test builds.
@@ -1245,6 +1417,68 @@ mod tests {
             "the create remains bound to the directory capability that was opened"
         );
         drop(lease);
+    }
+
+    /// The sync lock held with the index lock free is an incremental sync
+    /// between its shared and its exclusive hold.
+    #[test]
+    fn an_exclusive_lease_waits_for_the_sync_lock_and_a_shared_one_does_not() {
+        let project = TempProject::new("sync-lock-held");
+        let paths = project.paths();
+        let short = || Instant::now() + Duration::from_millis(100);
+        let lease = IndexLease::create_exclusive(&paths, deadline(), || false)
+            .expect("create the namespace");
+        assert!(!sync_lock_is_held(&paths.sync_lock()).unwrap());
+        let sync_lock = IsolatedSyncLock::acquire(&paths).expect("take the sync lock");
+        drop(lease);
+
+        assert!(sync_lock_is_held(&paths.sync_lock()).unwrap());
+        assert!(matches!(
+            IndexLease::acquire_exclusive_existing(&paths, short(), || false),
+            Err(IndexLeaseError::TimedOut { path }) if path == paths.permanent_lock()
+        ));
+        drop(
+            IndexLease::acquire_shared_existing(&paths, short(), || false)
+                .expect("a reader does not wait for the sync lock"),
+        );
+        drop(
+            sync_lock
+                .index_lease(&paths, true, short())
+                .expect("the sync takes its own exclusive lease back"),
+        );
+
+        drop(sync_lock);
+        assert!(!sync_lock_is_held(&paths.sync_lock()).unwrap());
+        drop(
+            IndexLease::acquire_exclusive_existing(&paths, short(), || false)
+                .expect("the sync lock is free again"),
+        );
+    }
+
+    #[test]
+    fn an_aliased_sync_lock_is_never_lock_authority() {
+        let project = TempProject::new("sync-lock-alias");
+        let paths = project.paths();
+        drop(
+            IndexLease::create_exclusive(&paths, deadline(), || false)
+                .expect("create the namespace"),
+        );
+        let external = project.0.join("external.lock");
+        std::fs::write(&external, b"external").expect("write external target");
+        symlink(&external, paths.sync_lock()).expect("alias the sync lock");
+
+        for error in [
+            sync_lock_is_held(&paths.sync_lock()).expect_err("probe an alias"),
+            IsolatedSyncLock::acquire(&paths).expect_err("take an alias"),
+            IndexLease::acquire_exclusive_existing(&paths, deadline(), || false)
+                .expect_err("an exclusive lease probes the sync lock"),
+        ] {
+            assert!(matches!(
+                error,
+                IndexLeaseError::AliasedLock { path } if path == paths.sync_lock()
+            ));
+        }
+        assert_eq!(std::fs::read(&external).unwrap(), b"external");
     }
 
     #[test]

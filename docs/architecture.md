@@ -636,10 +636,16 @@ always for `project.godot`, whose extraction reads other files, an in-memory
 extraction, run in parallel across the dependents. Every dependent's new
 resolution state is then written in one transaction. Each mutation acquires the
 store's short-lived `index.lock` writer authority; readers use corroborated state
-and shared leases. A separate persistent `writer.pid` file carries an OS kernel
-exclusive lock for the lifetime of the ONE process allowed to run watcher/catch-up
-services for that project. Its JSON (`pid`, mode, start time) is diagnostic only;
-the kernel lock is authority and is released automatically on process exit.
+and shared leases. An incremental sync holds that authority exclusively only
+twice, briefly: to open, and to fold its writes in at its end. In between it
+holds `sync.lock` and a shared lease and writes to the write-ahead log alone,
+so a reader answers at once from the index as it was before the sync
+([connection policy](data-model.md#connection-policy)). A full rebuild, a
+migration and `uninit` hold it exclusively throughout. A separate persistent
+`writer.pid` file carries an OS kernel exclusive lock for the lifetime of the
+ONE process allowed to run watcher/catch-up services for that project. Its JSON
+(`pid`, mode, start time) is diagnostic only; the kernel lock is authority and
+is released automatically on process exit.
 
 Default daemon mode multiplexes every MCP client onto that one writer. On a cold
 start the foreground stdio session answers immediately without its own background

@@ -609,6 +609,14 @@ Each request-scoped engine loads the addressed project's JSON rules followed by
 its authoritative TOML rules, so a long-lived stdio or HTTP process observes
 edits on its next search/explore request without changing the graph.
 
+A tool call does not wait for an incremental sync, the watcher's or a
+`semgraph sync` beside it. It answers from the index as it was before that
+sync, and from the sync's result once the sync has folded it in; a call that
+arrives during that fold waits for it. Source read for an answer is checked
+for [drift](#stale-index-warning) as before, so a file edited since the index a
+call reads ships whole or not at all. A full rebuild or a migration still makes
+calls wait, up to the read lease timeout.
+
 Exactly one process owns background writes for each indexed project. Besides the
 short-lived `index.lock` leases taken by individual mutations, the daemon holds an
 OS kernel exclusive lock on `.semgraph/writer.pid` for its whole watcher/catch-up

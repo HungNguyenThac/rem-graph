@@ -547,15 +547,47 @@ memory mapping off (`mmap_size=0`, so database pages are not held twice), and
 normally disables WAL autocheckpoint. Each of its write loops (file and node
 rows, edges, references, resolution, and the semantic chunk pass) then folds
 the log back into the database once it passes `SEMGRAPH_WAL_VALVE_MB`, so the
-`-wal` sidecar stays near that size however large the project is. A sync keeps
-SQLite's own autocheckpoint and never forces a fold, which would wait on the
-readers of a live index. A fallible finalizer restores defaults,
-compacts, and publishes the completed namespace. Early failure leaves the
-building namespace unreadable rather than publishing a partial database.
+`-wal` sidecar stays near that size however large the project is. A fallible
+finalizer restores defaults, compacts, and publishes the completed namespace.
+Early failure leaves the building namespace unreadable rather than publishing a
+partial database.
+
+An incremental sync writes to the log only, so readers do not wait for it. It
+opens under the exclusive `index.lock` lease, as every writer does, and there
+folds any earlier log into the database file, turns its connection's
+checkpoints off (the automatic one, and the one a closing connection runs),
+takes a kernel lock on `sync.lock`, and gives the exclusive lease up for a
+shared one. From then until it ends, the database file is the index as it was
+before the sync and does not change. A reader, which opens that file
+`immutable` under its own shared lease, answers at once and sees none of the
+sync's writes, graph or chunks.
+
+The sync ends by taking the exclusive lease back (it waits at most 30 seconds
+for readers to leave), releasing `sync.lock`, folding the log in with one
+truncating checkpoint, and closing. That fold is the only part of an
+incremental sync a reader waits for, and it is when the sync's writes become
+visible, all of them at once. A sync that fails after its first write is folded
+the same way: no transaction surrounds a sync, and the next one reconciles
+what it left. The log of such a sync is bounded: once it passes both
+`SEMGRAPH_WAL_VALVE_MB` and the size of the database file, checked after each
+file's rows are written and after each file of the chunk pass, the sync takes
+the exclusive lease back at that point, folds, and keeps the lease to its end,
+so readers wait for the rest of that sync as they wait for a rebuild. Until
+then the index can take up to twice its size on disk.
 
 Readers and writers are state-gated. The permanent lock file is a capability tied
 to the resolved database parent; a path string or stale PID alone is not write
-authority.
+authority. A reader refuses a `Current` database beside a `-wal` or `-shm`
+sidecar unless `sync.lock` is held. Held, the sidecars are a running sync's and
+the database file is stable. Free, they are a dead writer's (a killed process,
+or a sync that could not take its lease back): the file may be half folded, so
+the namespace stays unreadable until the next writer, or a daemon starting,
+folds the log in. Every exclusive `index.lock` acquisition waits for
+`sync.lock` to be free, so no rebuild, migration, `uninit`, recovery or second
+sync starts while a sync holds no exclusive lease. `sync.lock` is created by
+the first incremental sync and never deleted; a version that predates it does
+not wait for it, and a sync that finds the namespace changed when it takes its
+lease back leaves its log unfolded.
 
 ## Canonical schema proof
 

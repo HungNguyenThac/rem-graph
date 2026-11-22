@@ -1347,6 +1347,274 @@ fn current_with_committed_wal_fails_closed_without_ignoring_or_mutating_sidecars
     }
 }
 
+const ISOLATED_PROBE: &str = "isolated_sync_probe";
+
+/// The incremental-sync writer of a staged `Current` namespace, its writes
+/// kept in the write-ahead log (`Store::begin_isolated_sync`).
+fn isolated_sync_writer(paths: &IndexPaths, lease_timeout: Duration) -> Box<Store> {
+    let lease = IndexLease::acquire_exclusive_existing(paths, deadline(), || false)
+        .expect("acquire the sync's exclusive lease");
+    let StoreWriteOpen::Current(mut store) =
+        Store::open_for_write(paths, lease, StoreWritePurpose::IncrementalSync)
+            .expect("open the sync writer")
+    else {
+        panic!("a Current namespace opens for incremental sync");
+    };
+    store
+        .begin_isolated_sync(lease_timeout)
+        .expect("isolate the sync");
+    assert!(store.is_isolated_sync());
+    store
+}
+
+/// What a reader that may wait `SHORT_DEADLINE` sees of the probe row.
+fn read_isolated_probe(paths: &IndexPaths) -> Result<Option<String>, StoreError> {
+    let store = Store::open_for_read(paths, deadline_after(SHORT_DEADLINE), || false)?;
+    Ok(store
+        .get_project_metadata(ISOLATED_PROBE)
+        .expect("read the probe row"))
+}
+
+fn wal_len(paths: &IndexPaths) -> u64 {
+    std::fs::metadata(sqlite_sidecar(&paths.current_db(), "-wal")).map_or(0, |wal| wal.len())
+}
+
+/// Write through `store` until its log is larger than the database file, the
+/// most an isolated sync's log may grow to.
+fn grow_log_past_database(store: &Store, paths: &IndexPaths) {
+    let database = std::fs::metadata(paths.current_db())
+        .expect("stat the database")
+        .len();
+    let filler = "x".repeat(4096);
+    let mut row = 0;
+    while wal_len(paths) <= database {
+        store
+            .set_project_metadata(&format!("filler-{row}"), &filler)
+            .expect("grow the log");
+        row += 1;
+    }
+}
+
+#[test]
+fn an_isolated_sync_is_unseen_by_readers_until_it_folds_and_never_makes_them_wait() {
+    let project = TempProject::new("isolated-sync");
+    let paths = stage_current(&project, Some(&CURRENT_EXTRACTION_VERSION.to_string()));
+    let store = isolated_sync_writer(&paths, CHILD_WAIT);
+    store
+        .set_project_metadata(ISOLATED_PROBE, "written")
+        .expect("write through the isolated sync");
+    assert!(wal_len(&paths) > 0, "the write is in the log");
+
+    assert_eq!(
+        read_isolated_probe(&paths).expect("a reader does not wait for the sync"),
+        None,
+        "a reader sees the index as it was before the sync"
+    );
+    let status = Store::open_for_status(&paths, deadline_after(SHORT_DEADLINE), || false)
+        .expect("status does not wait for the sync");
+    assert_eq!(
+        (status.status.as_ref(), status.rebuilding),
+        (Some(&ExtractionStatus::Current), false)
+    );
+    drop(status);
+    assert!(
+        matches!(
+            IndexLease::acquire_exclusive_existing(&paths, deadline_after(SHORT_DEADLINE), || {
+                false
+            }),
+            Err(semgraph_store::IndexLeaseError::TimedOut { .. })
+        ),
+        "a second writer waits for the sync"
+    );
+
+    store.finish_current_mutation().expect("fold the sync in");
+    assert_eq!(
+        read_isolated_probe(&paths).expect("read after the sync"),
+        Some("written".to_string())
+    );
+    assert_eq!(wal_len(&paths), 0);
+    assert!(!sqlite_sidecar(&paths.current_db(), "-wal").exists());
+    assert!(
+        paths.sync_lock().is_file(),
+        "the sync lock is never deleted"
+    );
+}
+
+/// A sync that cannot take the exclusive lease back, because a reader never
+/// leaves, fails with its log unfolded. With the sync gone its sidecars are no
+/// running sync's: readers refuse them, a queued writer does not change that,
+/// and the next sync folds the log in before it isolates.
+#[test]
+fn an_isolated_sync_that_cannot_fold_leaves_a_log_readers_refuse_until_the_next_writer() {
+    let project = TempProject::new("isolated-sync-unfolded");
+    let paths = stage_current(&project, Some(&CURRENT_EXTRACTION_VERSION.to_string()));
+    let store = isolated_sync_writer(&paths, SHORT_DEADLINE);
+    store
+        .set_project_metadata(ISOLATED_PROBE, "written")
+        .expect("write through the isolated sync");
+    let reader = Store::open_for_read(&paths, deadline(), || false).expect("a reader stays");
+    assert!(matches!(
+        store.finish_current_mutation(),
+        Err(StoreError::Lease(
+            semgraph_store::IndexLeaseError::TimedOut { .. }
+        ))
+    ));
+    assert!(wal_len(&paths) > 0, "the unfolded log is kept");
+
+    let refuses_the_sidecar = || {
+        matches!(
+            read_isolated_probe(&paths),
+            Err(StoreError::CurrentWithDatabaseSidecar { .. })
+        )
+    };
+    assert!(refuses_the_sidecar());
+    // The reader that stayed keeps a writer queued for the exclusive lease.
+    std::thread::scope(|scope| {
+        let queued = scope.spawn(|| {
+            IndexLease::acquire_exclusive_existing(
+                &paths,
+                deadline_after(SHORT_DEADLINE * 4),
+                || false,
+            )
+        });
+        while !queued.is_finished() {
+            assert!(
+                refuses_the_sidecar(),
+                "a queued writer makes no dead writer's sidecar readable"
+            );
+        }
+        assert!(matches!(
+            queued.join().expect("join the queued writer"),
+            Err(semgraph_store::IndexLeaseError::TimedOut { .. })
+        ));
+    });
+    drop(reader);
+
+    let next = isolated_sync_writer(&paths, CHILD_WAIT);
+    assert_eq!(
+        read_isolated_probe(&paths).expect("a reader of the next sync"),
+        Some("written".to_string()),
+        "the next sync folded the earlier log in before isolating"
+    );
+    next.finish_current_mutation().expect("fold the next sync");
+}
+
+#[test]
+fn a_sync_whose_log_grows_too_large_folds_under_the_exclusive_lease_and_keeps_it() {
+    let project = TempProject::new("isolated-sync-valve");
+    let paths = stage_current(&project, Some(&CURRENT_EXTRACTION_VERSION.to_string()));
+    let mut store = isolated_sync_writer(&paths, CHILD_WAIT);
+    store
+        .set_project_metadata(ISOLATED_PROBE, "written")
+        .expect("write through the isolated sync");
+    assert!(
+        !store
+            .fold_wal_if_over(0)
+            .expect("a log smaller than the database")
+    );
+    grow_log_past_database(&store, &paths);
+    assert!(!store.fold_wal_if_over(u64::MAX).expect("under the valve"));
+    assert!(!store.checkpoint_wal_if_over(0).expect("the plain valve"));
+    assert!(store.is_isolated_sync());
+    assert!(wal_len(&paths) > 0, "an isolated sync never checkpoints");
+
+    assert!(store.fold_wal_if_over(0).expect("over the valve"));
+    assert!(!store.is_isolated_sync());
+    assert_eq!(wal_len(&paths), 0);
+    assert!(
+        matches!(
+            read_isolated_probe(&paths),
+            Err(StoreError::Lease(
+                semgraph_store::IndexLeaseError::TimedOut { .. }
+            ))
+        ),
+        "readers wait for the rest of the sync"
+    );
+    let status = Store::open_for_status(&paths, deadline_after(SHORT_DEADLINE), || false)
+        .expect("probe status behind the writer");
+    assert!(status.rebuilding);
+
+    store.finish_current_mutation().expect("finish the sync");
+    assert_eq!(
+        read_isolated_probe(&paths).expect("read after the sync"),
+        Some("written".to_string())
+    );
+}
+
+/// A fold for size that readers do not leave in time for is not tried again
+/// at every later check: the sync stays isolated and folds at its end.
+#[test]
+fn a_size_fold_readers_block_is_tried_once_and_the_sync_still_folds_at_its_end() {
+    let project = TempProject::new("isolated-sync-valve-refused");
+    let paths = stage_current(&project, Some(&CURRENT_EXTRACTION_VERSION.to_string()));
+    let mut store = isolated_sync_writer(&paths, SHORT_DEADLINE);
+    store
+        .set_project_metadata(ISOLATED_PROBE, "written")
+        .expect("write through the isolated sync");
+    grow_log_past_database(&store, &paths);
+    let reader = Store::open_for_read(&paths, deadline(), || false).expect("a reader stays");
+    assert!(matches!(
+        store.fold_wal_if_over(0),
+        Err(StoreError::Lease(
+            semgraph_store::IndexLeaseError::TimedOut { .. }
+        ))
+    ));
+    let asked = Instant::now();
+    assert!(!store.fold_wal_if_over(0).expect("no second wait"));
+    assert!(asked.elapsed() < SHORT_DEADLINE, "the valve waited again");
+    assert!(store.is_isolated_sync());
+    store
+        .set_project_metadata(ISOLATED_PROBE, "written twice")
+        .expect("the sync goes on writing to its log");
+    assert_eq!(
+        reader
+            .get_project_metadata(ISOLATED_PROBE)
+            .expect("the reader that stayed"),
+        None
+    );
+    drop(reader);
+
+    store.finish_current_mutation().expect("fold at the end");
+    assert_eq!(
+        read_isolated_probe(&paths).expect("read after the sync"),
+        Some("written twice".to_string())
+    );
+}
+
+/// A writer that predates the sync lock can take the namespace over while an
+/// isolated sync holds no exclusive lease. The sync finds out when it takes
+/// the lease back, and leaves its log alone.
+#[test]
+fn an_isolated_sync_does_not_fold_into_a_namespace_that_changed_under_it() {
+    let project = TempProject::new("isolated-sync-tombstoned");
+    let paths = stage_current(&project, Some(&CURRENT_EXTRACTION_VERSION.to_string()));
+    let store = isolated_sync_writer(&paths, CHILD_WAIT);
+    store
+        .set_project_metadata(ISOLATED_PROBE, "written")
+        .expect("write through the isolated sync");
+    std::fs::write(paths.tombstone(), b"").expect("another writer's tombstone");
+    assert!(matches!(
+        store.finish_current_mutation(),
+        Err(StoreError::CurrentTombstoned { .. })
+    ));
+    assert!(wal_len(&paths) > 0, "the log was not folded");
+
+    let project = TempProject::new("isolated-sync-replaced");
+    let paths = stage_current(&project, Some(&CURRENT_EXTRACTION_VERSION.to_string()));
+    let store = isolated_sync_writer(&paths, CHILD_WAIT);
+    store
+        .set_project_metadata(ISOLATED_PROBE, "written")
+        .expect("write through the isolated sync");
+    let replacement = paths.current_root().join("replacement.db");
+    std::fs::copy(paths.current_db(), &replacement).expect("copy the database");
+    std::fs::rename(&replacement, paths.current_db()).expect("replace the database");
+    assert!(matches!(
+        store.finish_current_mutation(),
+        Err(StoreError::DatabaseReplacedDuringSync { .. })
+    ));
+    assert!(wal_len(&paths) > 0, "the log was not folded");
+}
+
 /// Build a project whose DIRECTORY NAME carries bytes that are not valid UTF-8.
 ///
 /// A Unix path is an arbitrary byte string, so `Path::display()` renders such a
