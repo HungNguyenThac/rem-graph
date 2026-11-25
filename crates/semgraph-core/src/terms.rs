@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::File;
 use std::io::{ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
@@ -22,7 +22,34 @@ const MAX_FILE_BYTES: u64 = 1 << 20;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TermsFile {
-    terms: BTreeMap<String, Names>,
+    terms: Phrases,
+}
+
+/// `terms` in file order with every key kept, so a key written twice reaches
+/// the duplicate check instead of being merged away by a map.
+struct Phrases(Vec<(String, Names)>);
+
+impl<'de> Deserialize<'de> for Phrases {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = Phrases;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("an object of phrases")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Phrases, A::Error> {
+                let mut out = Vec::with_capacity(map.size_hint().unwrap_or(0));
+                while let Some(pair) = map.next_entry()? {
+                    out.push(pair);
+                }
+                Ok(Phrases(out))
+            }
+        }
+        deserializer.deserialize_map(Visitor)
+    }
 }
 
 #[derive(Deserialize)]
@@ -45,6 +72,8 @@ pub struct Terms {
     ignore_diacritics: bool,
     /// `[terms] explore_note`: whether `explore` says which terms it applied.
     pub explore_note: bool,
+    /// What was left out of a table that otherwise applies, one line each.
+    pub warnings: Vec<String>,
 }
 
 /// A phrase the query contains and the names it stands for.
@@ -104,11 +133,22 @@ impl Terms {
     fn parse(json: &str, config: &TermsConfig) -> Result<Self> {
         let file: TermsFile = serde_json::from_str(json)?;
         let ignore_diacritics = config.ignore_diacritics;
-        let mut entries = Vec::with_capacity(file.terms.len());
-        for (phrase, names) in file.terms {
+        let mut entries = Vec::with_capacity(file.terms.0.len());
+        let mut phrases: BTreeMap<Vec<String>, String> = BTreeMap::new();
+        let mut clashing: BTreeSet<Vec<String>> = BTreeSet::new();
+        let mut warnings = Vec::new();
+        for (phrase, names) in file.terms.0 {
             let words = words(&phrase, ignore_diacritics);
             if words.is_empty() {
                 bail!("phrase {phrase:?} has no word");
+            }
+            // Phrases that read the same once folded would race for one span,
+            // and which one wins must not depend on how keys sort.
+            if let Some(other) = phrases.insert(words.clone(), phrase.clone()) {
+                warnings.push(format!(
+                    "phrases {other:?} and {phrase:?} match the same words; neither is applied"
+                ));
+                clashing.insert(words.clone());
             }
             let names = match names {
                 Names::One(name) => vec![name],
@@ -127,10 +167,12 @@ impl Terms {
                 names,
             });
         }
+        entries.retain(|entry: &Entry| !clashing.contains(&entry.words));
         Ok(Self {
             entries,
             ignore_diacritics,
             explore_note: config.explore_note,
+            warnings,
         })
     }
 
@@ -333,6 +375,25 @@ mod tests {
         assert_eq!(table(false).expand(&decomposed).added, ["PaymentService"]);
         assert!(table(false).expand("hoc vien").added.is_empty());
         assert_eq!(table(true).expand("hoc vien").added.len(), 2);
+    }
+
+    #[test]
+    fn phrases_that_read_the_same_are_left_out_alone() {
+        // Differing in case and spacing, and one key written twice.
+        let json = r#"{"terms": {"Học viên": "A", "học  viên": "B",
+            "quyền": "C", "quyền": "D", "thanh toán": "E"}}"#;
+        let terms = Terms::parse(json, &TermsConfig::default()).unwrap();
+        assert_eq!(terms.expand("học viên quyền thanh toán").added, ["E"]);
+        assert_eq!(terms.warnings.len(), 2, "{:?}", terms.warnings);
+        // Two words that only differ by their marks clash once marks are off.
+        let json = r#"{"terms": {"bán": "Sale", "bạn": "Friend", "mua": "Buy"}}"#;
+        let folded = TermsConfig {
+            ignore_diacritics: true,
+            ..TermsConfig::default()
+        };
+        let terms = Terms::parse(json, &folded).unwrap();
+        assert_eq!(terms.expand("ban mua").added, ["Buy"]);
+        assert_eq!(terms.warnings.len(), 1);
     }
 
     #[test]

@@ -220,7 +220,12 @@ impl SemgraphEngine {
             &self.project_root,
             &self.index_dir,
         ) {
-            Ok(terms) => (terms.expand(query), terms.explore_note),
+            Ok(terms) => {
+                for warning in &terms.warnings {
+                    tracing::warn!("terms: {warning}");
+                }
+                (terms.expand(query), terms.explore_note)
+            }
             Err(error) => {
                 tracing::warn!("terms ignored: {error:#}");
                 Default::default()

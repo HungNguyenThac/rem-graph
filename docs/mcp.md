@@ -482,7 +482,8 @@ explore_note = false
 A table or `[terms]` section that cannot be read never fails a query: the query
 is searched as asked and a warning goes to stderr (`daemon.log` when the daemon
 answers). That includes a table that is a symlink, not a regular file or over
-1 MiB.
+1 MiB. Phrases that match the same words (or one key written twice) are warned
+about the same way and none of them applies; the rest of the table does.
 
 ### Semantic seeds
 
