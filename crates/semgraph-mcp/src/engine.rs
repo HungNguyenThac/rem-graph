@@ -360,7 +360,8 @@ impl SemgraphEngine {
             Some(v) => Some(v.as_u64().map_or(SEMANTIC_SNIPPET_LINES, |n| n as usize)),
             None => Some(SEMANTIC_SNIPPET_LINES),
         };
-        let Some(ranked) = self.top_chunks(query.trim(), top_k) else {
+        let (terms, _) = self.expand_terms(query.trim());
+        let Some(ranked) = self.top_chunks(&terms.apply(query.trim()), top_k) else {
             return Ok(ToolResult::error(
                 "Semantic search is unavailable: it is off (SEMGRAPH_SEMANTIC=0), or this \
                  index has no chunks yet (run `semgraph sync`). Use semgraph_explore or \
@@ -410,7 +411,8 @@ impl SemgraphEngine {
             })
             .collect();
         let shown: Vec<_> = ranked.iter().map(|(c, _)| c.clone()).collect();
-        let names = self.classify(query.trim()).names;
+        let mut names = self.classify(query.trim()).names;
+        names.extend_from_slice(&terms.added);
         let related: Vec<Value> = crate::semantic::related(&self.store, &names, &shown)
             .into_iter()
             .map(|r| {
@@ -427,6 +429,9 @@ impl SemgraphEngine {
             })
             .collect();
         let mut answer = serde_json::json!({ "query": query, "results": results });
+        if !terms.matched.is_empty() {
+            answer["terms"] = serde_json::json!(terms.matched);
+        }
         if !related.is_empty() {
             answer["related"] = Value::from(related);
         }

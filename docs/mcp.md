@@ -455,11 +455,13 @@ the code is written in). The table is `terms.json` in the index directory:
 ```
 
 A phrase matches when its words appear adjacent and whole in the query,
-ignoring case and Unicode composition. `semgraph_explore` (and its CLI form)
-then searches for the query with the matched names appended, and treats those
-names as spelled by the query. Whether it takes the graph path or semantic seeds
-is still decided on the query as asked. The table is read on every call, so an
-edit needs no `sync`; a project without one answers as before.
+ignoring case and Unicode composition. `semgraph_explore` and
+`semgraph_semantic` (and their CLI forms) then search for the query with the
+matched names appended, and treat those names as spelled by the query. Whether
+`explore` takes the graph path or semantic seeds is still decided on the query
+as asked. `semgraph_semantic` reports what matched in an added `terms` field,
+`[{"phrase", "names"}]`. The table is read on every call, so an edit needs no
+`sync`; a project without one answers as before.
 
 Optional settings in the index directory's `config.toml`:
 

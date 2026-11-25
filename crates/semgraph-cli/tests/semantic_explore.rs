@@ -241,6 +241,52 @@ fn a_name_bag_keeps_the_graph_path_and_is_logged_as_such() {
     assert_eq!(log[0]["seeds"], 0);
 }
 
+/// The terms table maps words the code never spells to its names. Those names
+/// are searched for, but the question stays a prose question even when they
+/// outnumber its own words.
+#[test]
+fn a_term_locates_what_the_question_does_not_spell() {
+    const ASKED: &str = "quá hạn";
+    let dir = test_dir();
+    let root = dir.0.join("p");
+    write_project(&root);
+    let root_str = root.to_str().unwrap();
+    cli(&dir, &["init", root_str], true);
+    let semantic = || -> Value {
+        let out = cli(&dir, &["semantic", ASKED, "-p", root_str], true);
+        serde_json::from_str(out.trim()).expect("Semble JSON")
+    };
+    assert!(semantic().get("terms").is_none());
+
+    fs::write(
+        root.join(".semgraph/terms.json"),
+        r#"{"terms": {"quá hạn": ["pruneLru", "loadUser"]}}"#,
+    )
+    .unwrap();
+    let out = semantic();
+    assert_eq!(out["query"], ASKED, "{out}");
+    assert_eq!(
+        out["terms"],
+        json!([{"phrase": "quá hạn", "names": ["pruneLru", "loadUser"]}]),
+        "{out}"
+    );
+    let located: Vec<&str> = out["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .take(2)
+        .map(|r| r["file_path"].as_str().unwrap())
+        .collect();
+    assert!(located.contains(&"src/cache.ts"), "{out}");
+
+    let explored = cli(&dir, &["explore", ASKED, "-p", root_str], true);
+    assert!(explored.contains("#### src/cache.ts"), "{explored}");
+    let log = routing_log(&root);
+    assert_eq!(log.len(), 1, "{log:?}");
+    assert_eq!(log[0]["route"], "nl", "{log:?}");
+    assert_eq!(log[0]["query"], ASKED);
+}
+
 /// Serve `root` over stdio, ask the question of it and of `other` by
 /// `projectPath`, and return both answers.
 fn serve_and_ask(dir: &TestDir, root: &Path, other: &Path) -> (String, String) {
