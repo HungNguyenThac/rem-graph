@@ -270,3 +270,84 @@ fn touched_names_the_steps_the_changes_reach() {
     let (ok, text) = project.run(&["flows", "touched", "--base", "nowhere"]);
     assert!(!ok && text.contains("git diff"), "{text}");
 }
+
+#[test]
+fn a_draft_is_reviewed_then_imported() {
+    let project = Project::new();
+    project.write(
+        "test/enroll.spec.ts",
+        "import { EnrollmentService } from '../src/service';\n\
+         export function checks(): boolean {\n  return new EnrollmentService().enroll('a');\n}\n",
+    );
+    let (ok, text) = project.run(&["sync"]);
+    assert!(ok, "{text}");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_semgraph"))
+        .args(["flows", "draft", "EnrollmentService.enroll", "-p"])
+        .arg(&project.0)
+        .env("SEMGRAPH_NO_DAEMON", "1")
+        .env("SEMGRAPH_SEMANTIC", "0")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let draft: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(draft["id"], "enrollment-service-enroll", "{draft}");
+    let steps = draft["steps"].as_array().unwrap();
+    assert_eq!(steps[0]["symbol"], "EnrollmentService.enroll", "{draft}");
+    assert_eq!(steps[0]["role"], "entry", "{draft}");
+    assert_eq!(steps[1]["symbol"], "save", "{draft}");
+    assert_eq!(steps[1]["file"], "src/repo.ts", "{draft}");
+    assert_eq!(steps[1]["role"], "storage", "{draft}");
+    // Nothing is saved by drafting.
+    let (_, listed) = project.run(&["flows", "list"]);
+    assert!(listed.contains("No flows declared"), "{listed}");
+
+    project.write("draft.json", &String::from_utf8(output.stdout).unwrap());
+    let source = project.0.join("draft.json");
+    let source = source.to_str().unwrap();
+    let (ok, text) = project.run(&["flows", "import", source]);
+    assert!(
+        ok && text.contains("Saved") && text.contains("steps, ok"),
+        "{text}"
+    );
+    let (ok, text) = project.run(&["flows", "check"]);
+    assert!(ok, "{text}");
+    let (ok, text) = project.run(&["flows", "import", source]);
+    assert!(!ok && text.contains("--force"), "{text}");
+    let (ok, text) = project.run(&["flows", "import", source, "--force", "--dir", "docs/flows"]);
+    assert!(ok && text.contains("docs/flows"), "{text}");
+
+    project.write(
+        "draft.json",
+        &FLOW.replace("\"enrollment\"", "\"../escape\""),
+    );
+    let (ok, text) = project.run(&["flows", "import", source]);
+    assert!(
+        !ok && !project.0.join(".semgraph/escape.json").exists(),
+        "{text}"
+    );
+
+    let (ok, text) = project.run(&["flows", "draft", "nothing"]);
+    assert!(!ok && text.contains("not defined"), "{text}");
+}
+
+#[test]
+fn the_guide_needs_no_project() {
+    let output = Command::new(env!("CARGO_BIN_EXE_semgraph"))
+        .args(["flows", "guide"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && text.contains("## Format"),
+        "{text}"
+    );
+    // The example it teaches is one `import` accepts.
+    let example: String = text
+        .lines()
+        .skip_while(|line| *line != "    {")
+        .take_while(|line| line.starts_with("    "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    semgraph_core::flows::declaration(&example).unwrap();
+}

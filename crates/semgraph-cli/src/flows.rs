@@ -2,12 +2,13 @@
 //! index it already has.
 
 use std::collections::BTreeSet;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
 use semgraph_core::config::Config;
-use semgraph_core::flows::{Flow, Flows};
+use semgraph_core::flows::{Flow, Flows, ROLES, declaration, directory};
 use semgraph_core::types::Node;
 use semgraph_mcp::flows::{
     Resolution, Status, index_path, mention_json, mentions, render, report, resolve_flow, section,
@@ -15,6 +16,8 @@ use semgraph_mcp::flows::{
 };
 use semgraph_store::Store;
 use serde_json::{Value, json};
+
+mod draft;
 
 use super::{index_paths, open_store, print_json_pretty, resolve_required_project};
 
@@ -37,6 +40,31 @@ pub(crate) enum FlowsAction {
         #[command(flatten)]
         at: FlowsAt,
     },
+    /// Print a draft declaration built from what an entry point calls, to
+    /// review, complete and save with `flows import`. Writes nothing.
+    Draft {
+        /// The entry point, bare or qualified (`Controller.create`).
+        symbol: String,
+        /// Tell apart same-named definitions: the file it is defined in.
+        #[arg(long, value_name = "FILE")]
+        file: Option<String>,
+        /// How many calls deep to follow.
+        #[arg(short, long, default_value_t = 3)]
+        depth: usize,
+        #[command(flatten)]
+        at: FlowsAt,
+    },
+    /// Check a declaration and save it as `<id>.json`. `-` reads stdin.
+    Import {
+        source: PathBuf,
+        /// Replace the flow already saved under this id.
+        #[arg(long)]
+        force: bool,
+        #[command(flatten)]
+        at: FlowsAt,
+    },
+    /// What a flow is for, its format, and how to declare one that works.
+    Guide,
     /// Look every step up again. Fails on a missing or ambiguous step, on an
     /// unreadable declaration, and when there is no flow at all.
     Check(FlowsAt),
@@ -97,6 +125,17 @@ pub(crate) fn run(action: FlowsAction) -> Result<()> {
         FlowsAction::List(at) => list(&at),
         FlowsAction::Show { id, at } => show(&id, &at),
         FlowsAction::Touched { base, at } => touched(base.as_deref(), &at),
+        FlowsAction::Draft {
+            symbol,
+            file,
+            depth,
+            at,
+        } => draft::run(&symbol, file, depth, &at),
+        FlowsAction::Import { source, force, at } => import(&source, force, &at),
+        FlowsAction::Guide => {
+            print!("{}", include_str!("flows_guide.md"));
+            Ok(())
+        }
         FlowsAction::Check(at) => check(&at),
     }
 }
@@ -235,6 +274,66 @@ fn touched(base: Option<&str>, at: &FlowsAt) -> Result<()> {
         println!("No flow touched by {} changed file(s)", changed.len());
     } else {
         println!("{}", lines.join("\n"));
+    }
+    Ok(())
+}
+
+fn import(source: &Path, force: bool, at: &FlowsAt) -> Result<()> {
+    let root = resolve_required_project(at.path.clone())?;
+    let paths = index_paths(&root)?;
+    let config = Config::load_for_paths(None, &paths)?;
+    let json = if source == Path::new("-") {
+        std::io::read_to_string(std::io::stdin())?
+    } else {
+        std::fs::read_to_string(source).with_context(|| format!("read {}", source.display()))?
+    };
+    let flow = declaration(&json)?;
+    let dir = directory(
+        config.flows.as_ref(),
+        &root,
+        paths.current_root(),
+        at.dir.as_deref(),
+    )?;
+    let target = dir.join(format!("{}.json", flow.id));
+    if !force && target.symlink_metadata().is_ok() {
+        bail!("{} exists; pass --force to replace it", target.display());
+    }
+    std::fs::create_dir_all(&dir).with_context(|| format!("create {}", dir.display()))?;
+    // Renamed into place, so a reader never sees half a file and a link at the
+    // target is replaced, not written through.
+    let partial = dir.join(format!(".{}.json.partial", flow.id));
+    let _ = std::fs::remove_file(&partial);
+    std::fs::File::options()
+        .write(true)
+        .create_new(true)
+        .open(&partial)
+        .and_then(|mut file| file.write_all(json.as_bytes()))
+        .and_then(|()| std::fs::rename(&partial, &target))
+        .with_context(|| format!("write {}", target.display()))?;
+    let store = open_store(&root)?;
+    let resolutions = resolve_flow(&store, &root, &flow)?;
+    println!("Saved {} ({})", target.display(), summary(&resolutions));
+    // Saved all the same: the steps may be code still to be written.
+    for (number, (step, resolution)) in (1..).zip(flow.steps.iter().zip(&resolutions)) {
+        if resolution.status != Status::Ok {
+            eprintln!(
+                "warning: step {number} [{}] {}: {}",
+                step.role,
+                step_name(step),
+                resolution.status.as_str()
+            );
+        }
+    }
+    for step in flow
+        .steps
+        .iter()
+        .filter(|step| !ROLES.contains(&step.role.as_str()))
+    {
+        eprintln!(
+            "warning: role {:?} is not one of {}",
+            step.role,
+            ROLES.join(", ")
+        );
     }
     Ok(())
 }

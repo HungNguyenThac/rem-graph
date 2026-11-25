@@ -39,7 +39,7 @@
 | `affected`        | Given changed files, the affected symbol set                                                                                             | `[files...]`, `-p`, `-d/--depth`, `--filter`                                                                                               |
 | `check`           | Detect circular dependencies (each cycle as `a.ts -> b.ts -> a.ts`)                                                                      | `-p/--path`, `-j/--json`                                                                                                                   |
 | `audit`           | Read-only Godot resource audit: orphan resources, dangling references, impact                                                            | `-p`, `--orphans`, `--dangling`, `--impact <path>` (≥1 required), `--verify-plan`, `--include <PREFIX>`, `--exclude <PREFIX>`, `-j/--json` |
-| `flows`           | Declared business flows: list, show one, check every step against the index                                                              | `<action>` (`list`, `show <id>`, `check`, `touched`), `-p`, `--dir`, `-j/--json`                                                           |
+| `flows`           | Declared business flows: list, show, check, draft, import                                                                                | `<action>` (`list`, `show`, `check`, `touched`, `draft`, `import`, `guide`), `-p`, `--dir`                                                 |
 | `export`          | Export the whole code graph as NetworkX node-link JSON                                                                                   | `-p/--path`, `-o/--out <file>`, `--no-centrality`                                                                                          |
 | `explore`         | Explore an area with the same deterministic engine/output as `semgraph_explore`                                                          | `<query>`, `-p`, `--max-files <1..20>`, `-j/--json`                                                                                        |
 | `semantic`        | Locate code by meaning with the `semgraph_semantic` engine (Semble's hybrid search; JSON locations, symbol names and snippets, no graph) | `<query>`, `-p`, `--top-k` (default 5), `--max-snippet-lines` (default 10, `0` = locations only)                                           |
@@ -682,7 +682,7 @@ what the graph cannot connect. Each flow is one JSON file, `<id>.json`:
 ```
 
 `id`, `title`, `description` and `steps` are required; `id` equals the file
-name. A step has a `role` and a `symbol`, a `file`, or both; `kind` (`method`,
+name and holds only letters, digits, `-`, `_` and `.`. A step has a `role` and a `symbol`, a `file`, or both; `kind` (`method`,
 `class`, `component`...), `via` and `note` are optional. Unknown keys are
 refused. The shared roles are `entry`, `guard`, `logic`, `storage`, `event`,
 `job`, `ui`, `config` and `test`; another role is accepted with a warning.
@@ -725,6 +725,19 @@ only reports (exit 0), and like `check` reads the index as it is.
 ```bash
 semgraph sync . && semgraph flows touched -p . --base origin/main
 ```
+
+Declaring them:
+
+- `flows draft <symbol>` prints a declaration built from what the entry point
+  calls (`--depth`, default 3; `--file` tells apart same names): steps in call
+  order, roles guessed from paths and names, and the test files that call it.
+  It saves nothing. Review it: events, jobs and UI the call graph cannot see are
+  not in it.
+- `flows import <file>` (`-` for stdin) checks a declaration and saves it as
+  `<id>.json` in the flows directory, creating it; an existing flow needs
+  `--force`. Steps that do not resolve are warned about and saved all the same.
+- `flows guide` prints the purpose, the format and how to declare a flow that
+  works. An agent reads it before declaring one.
 
 Once flows are declared, query answers name them on their own; see
 [Business flows in answers](mcp.md#business-flows-in-answers). `impact --json`

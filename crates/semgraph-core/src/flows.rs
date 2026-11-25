@@ -90,15 +90,9 @@ impl Flows {
         index_dir: &Path,
         dir: Option<&Path>,
     ) -> Result<Self> {
-        let config: FlowsConfig = match section {
-            Some(value) => value.clone().try_into().context("reading [flows]")?,
-            None => FlowsConfig::default(),
-        };
-        let named = dir.or(config.dir.as_deref());
-        let path = match named {
-            Some(dir) => contained(project_root, dir, "the flows directory")?,
-            None => index_dir.join(DIR_NAME),
-        };
+        let config = config(section)?;
+        let named = dir.is_some() || config.dir.is_some();
+        let path = directory(section, project_root, index_dir, dir)?;
         let mut out = Self {
             warnings: config
                 .unknown
@@ -112,7 +106,7 @@ impl Flows {
             Ok(_) => bail!("{} is not a directory", path.display()),
             // Only the default directory may be absent: a named one is meant
             // to exist.
-            Err(e) if e.kind() == ErrorKind::NotFound && named.is_none() => {
+            Err(e) if e.kind() == ErrorKind::NotFound && !named => {
                 out.dir = path;
                 return Ok(out);
             }
@@ -197,6 +191,35 @@ impl Flows {
     }
 }
 
+fn config(section: Option<&toml::Value>) -> Result<FlowsConfig> {
+    match section {
+        Some(value) => value.clone().try_into().context("reading [flows]"),
+        None => Ok(FlowsConfig::default()),
+    }
+}
+
+/// Where this project's declarations are, whether or not it exists yet.
+pub fn directory(
+    section: Option<&toml::Value>,
+    project_root: &Path,
+    index_dir: &Path,
+    dir: Option<&Path>,
+) -> Result<PathBuf> {
+    match dir.or(config(section)?.dir.as_deref()) {
+        Some(dir) => contained(project_root, dir, "the flows directory"),
+        None => Ok(index_dir.join(DIR_NAME)),
+    }
+}
+
+/// Whether `id` can name a flow, and so its file.
+fn is_id(id: &str) -> bool {
+    !id.is_empty()
+        && !id.starts_with('.')
+        && id
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
 fn read_flow(path: &Path) -> Result<Flow> {
     let Some(json) = read_regular(path)? else {
         bail!("removed while being read");
@@ -207,9 +230,21 @@ fn read_flow(path: &Path) -> Result<Flow> {
 
 /// One declaration, as read from `<id>.json`.
 pub fn parse(json: &str, id: &str) -> Result<Flow> {
-    let flow: Flow = serde_json::from_str(json.strip_prefix('\u{feff}').unwrap_or(json))?;
+    let flow = declaration(json)?;
     if flow.id != id {
         bail!("id {:?} differs from the file name {id:?}", flow.id);
+    }
+    Ok(flow)
+}
+
+/// One declaration, wherever it comes from.
+pub fn declaration(json: &str) -> Result<Flow> {
+    let flow: Flow = serde_json::from_str(json.strip_prefix('\u{feff}').unwrap_or(json))?;
+    if !is_id(&flow.id) {
+        bail!(
+            "id {:?} may hold letters, digits, `-`, `_` and `.` only",
+            flow.id
+        );
     }
     if flow.title.trim().is_empty() {
         bail!("title is empty");
@@ -253,6 +288,10 @@ mod tests {
         let flow = parse(ENROLL, "enroll").unwrap();
         assert_eq!(flow.steps[0].kind, Some(NodeKind::Method));
         assert!(parse(ENROLL, "other").is_err(), "id differs from the file");
+        for id in ["../escape", "a/b", ".hidden", ""] {
+            let json = ENROLL.replace(r#""id": "enroll""#, &format!(r#""id": "{id}""#));
+            assert!(declaration(&json).is_err(), "{id}");
+        }
         for (from, to) in [
             (r#""title": "Enroll""#, r#""title": " ""#),
             (r#""role": "entry""#, r#""rol": "entry""#),
