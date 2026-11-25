@@ -703,6 +703,7 @@ impl SemgraphEngine {
             "semgraph_check" => self.handle_check(args),
             "semgraph_export" => self.handle_export(args),
             "semgraph_semantic" => self.handle_semantic(args),
+            "semgraph_flow" => self.handle_flow(args),
             other => return ToolResult::error(format!("Unknown tool: {other}")),
         };
         match result {
@@ -718,6 +719,61 @@ impl SemgraphEngine {
             }
             Err(e) => ToolResult::error(format!("Tool execution failed: {e}")),
         }
+    }
+
+    /// `semgraph_flow`: the declared flows, or one flow's skeleton.
+    fn handle_flow(&self, args: &Value) -> anyhow::Result<ToolResult> {
+        let flows = Flows::load(
+            self.config.flows.as_ref(),
+            &self.project_root,
+            &self.index_dir,
+            None,
+        )?;
+        let resolve = |flow: &semgraph_core::flows::Flow| {
+            let resolutions = crate::flows::resolve_flow(&self.store, &self.project_root, flow)?;
+            self.mark_answer_files(resolutions.iter().flat_map(|r| &r.nodes));
+            anyhow::Ok(resolutions)
+        };
+        let unreadable = flows
+            .problems
+            .iter()
+            .map(|p| format!("⚠ {}: {}", p.file, p.message));
+        if let Some(id) = args.get("id").and_then(Value::as_str) {
+            let Some(flow) = flows.get(id) else {
+                let known: Vec<&str> = flows.flows.iter().map(|f| f.id.as_str()).collect();
+                let mut lines = vec![format!(
+                    "No flow \"{id}\". Declared: {}.",
+                    if known.is_empty() {
+                        "none".to_string()
+                    } else {
+                        known.join(", ")
+                    }
+                )];
+                lines.extend(unreadable);
+                return Ok(ToolResult::not_found_text(lines.join("\n")));
+            };
+            let resolutions = resolve(flow)?;
+            return Ok(ToolResult::text(truncate_output(&crate::flows::render(
+                flow,
+                &resolutions,
+            ))));
+        }
+        let mut lines = Vec::new();
+        for flow in &flows.flows {
+            let state = crate::flows::summary(&resolve(flow)?);
+            lines.push(format!(
+                "- `{}` {} ({state}): {}",
+                flow.id, flow.title, flow.description
+            ));
+        }
+        if lines.is_empty() {
+            lines.push("No business flows are declared in this project.".to_string());
+        } else {
+            lines.insert(0, "## Business flows".to_string());
+            lines.push("Pass `id` for one flow's skeleton.".to_string());
+        }
+        lines.extend(unreadable);
+        Ok(ToolResult::text(truncate_output(&lines.join("\n"))))
     }
 
     /// End an answer with the flows its symbols take part in or its question
@@ -6679,6 +6735,40 @@ mod tests {
         let exact = engine.exact_targets(&question.join(" "), &added, &[]);
         let ids: Vec<&str> = exact.nodes.iter().map(|n| n.id.as_str()).collect();
         assert_eq!(ids, [target.id.as_str()]);
+    }
+
+    #[test]
+    fn the_flow_tool_lists_flows_and_prints_one() {
+        let mut engine = test_engine();
+        let call =
+            |engine: &SemgraphEngine, args: Value| text_of(&engine.execute("semgraph_flow", &args));
+        let none = call(&engine, serde_json::json!({}));
+        assert_eq!(none, "No business flows are declared in this project.");
+
+        put_nodes(
+            &mut engine,
+            &[node("enroll", "src/a.ts", 3, 9, NodeKind::Function)],
+        );
+        let dir = engine.index_dir.join(semgraph_core::flows::DIR_NAME);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("join.json"),
+            r#"{"id": "join", "title": "Join", "description": "A student joins.",
+                "steps": [{"role": "logic", "symbol": "enroll"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(dir.join("bad.json"), "{").unwrap();
+
+        let list = call(&engine, serde_json::json!({}));
+        assert!(
+            list.contains("- `join` Join (1 steps, ok): A student joins."),
+            "{list}"
+        );
+        assert!(list.contains("⚠ bad.json:"), "{list}");
+        let one = call(&engine, serde_json::json!({ "id": "join" }));
+        assert!(one.contains("1. [logic] enroll — src/a.ts:3"), "{one}");
+        let unknown = call(&engine, serde_json::json!({ "id": "leave" }));
+        assert!(unknown.contains("Declared: join."), "{unknown}");
     }
 
     #[test]

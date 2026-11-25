@@ -280,7 +280,9 @@ pub fn section(mentions: &[Mention<'_>]) -> Option<String> {
     if more > 0 {
         lines.push(format!("(+{more} more flows)"));
     }
-    lines.push("`semgraph flows show <id>` prints a whole flow.".to_string());
+    lines.push(
+        "Whole flow: `semgraph_flow` with `id` (CLI: `semgraph flows show <id>`).".to_string(),
+    );
     Some(lines.join("\n"))
 }
 
@@ -343,6 +345,21 @@ fn whereabouts(step: &Step, resolution: &Resolution) -> String {
         }
         _ => "missing".to_string(),
     }
+}
+
+/// `3 steps, ok`, or what is wrong with them.
+pub fn summary(resolutions: &[Resolution]) -> String {
+    let mut parts = vec![format!("{} steps", resolutions.len())];
+    for status in [Status::Missing, Status::Ambiguous, Status::Moved] {
+        let count = resolutions.iter().filter(|r| r.status == status).count();
+        if count > 0 {
+            parts.push(format!("{count} {}", status.as_str()));
+        }
+    }
+    if parts.len() == 1 {
+        parts.push("ok".to_string());
+    }
+    parts.join(", ")
 }
 
 /// The same as [`render`], as data.

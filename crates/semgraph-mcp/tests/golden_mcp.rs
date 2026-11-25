@@ -225,15 +225,16 @@ fn tools_list_matches_upstream_names_and_schemas() {
     // the upstream v1.0.1 trims the default surface to 4 tools (f9fcc2cd:
     // DEFAULT_MCP_TOOLS = explore/node/search/callers). The other 4 stay
     // callable but unlisted; SEMGRAPH_MCP_TOOLS re-enables them. Semgraph
-    // lists its additive `semgraph_semantic` after them; the upstream four
+    // lists its additive `semgraph_semantic` and `semgraph_flow` after them; the upstream four
     // stay byte-equal to the golden.
     assert_eq!(golden_tools.len(), 4, "golden has 4 tools");
     assert_eq!(
         actual_tools.len(),
-        5,
-        "default surface is 4 upstream + semantic"
+        6,
+        "default surface is 4 upstream + semantic + flow"
     );
     assert_eq!(actual_tools[4]["name"], "semgraph_semantic");
+    assert_eq!(actual_tools[5]["name"], "semgraph_flow");
     let actual_tools = &actual_tools[..4];
 
     let gnames: Vec<&str> = golden_tools
@@ -289,8 +290,8 @@ fn tools_list_exposed_with_required_project_path_when_workspace_not_indexed() {
         .expect("tools is an array");
     assert_eq!(
         tools.len(),
-        5,
-        "unindexed workspace must still expose the 5-tool default surface"
+        6,
+        "unindexed workspace must still expose the 6-tool default surface"
     );
     for tool in tools {
         let required = tool["inputSchema"]["required"]
@@ -309,7 +310,7 @@ fn default_project_indexed_serves_full_tools_list_after_initialize() {
     // Regression for the `serve --mcp` (no --path) bug: the installer launches
     // the server with the agent's project root as cwd and no projectPath, so the
     // CLI must default the project to that indexed root. With a Some(indexed)
-    // default_project, the initialize->tools/list handshake must expose 5 tools.
+    // default_project, the initialize->tools/list handshake must expose 6 tools.
     let _env = lock_env();
     let project = index_fixture(&[(
         "src/app.ts",
@@ -335,8 +336,8 @@ fn default_project_indexed_serves_full_tools_list_after_initialize() {
         .expect("tools is an array");
     assert_eq!(
         tools.len(),
-        5,
-        "indexed default project must serve the 5-tool default surface"
+        6,
+        "indexed default project must serve the 6-tool default surface"
     );
     for tool in tools {
         let has_pp = tool["inputSchema"]["required"]
@@ -391,8 +392,8 @@ fn default_project_unindexed_serves_tools_with_required_project_path() {
         .expect("tools is an array");
     assert_eq!(
         tools.len(),
-        5,
-        "unindexed default project must still expose the 5-tool default surface"
+        6,
+        "unindexed default project must still expose the 6-tool default surface"
     );
     for tool in tools {
         let required = tool["inputSchema"]["required"]
@@ -434,8 +435,8 @@ fn no_default_project_exposes_tools_with_required_project_path() {
         .expect("tools is an array");
     assert_eq!(
         tools.len(),
-        5,
-        "no-default project must still expose the 5-tool default surface (#94 / colby #964)"
+        6,
+        "no-default project must still expose the 6-tool default surface (#94 / colby #964)"
     );
     for tool in tools {
         let required = tool["inputSchema"]["required"]

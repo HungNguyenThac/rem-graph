@@ -10,6 +10,7 @@ use semgraph_core::flows::{Flow, Flows};
 use semgraph_core::types::Node;
 use semgraph_mcp::flows::{
     Resolution, Status, mention_json, mentions, render, report, resolve_flow, section, step_name,
+    summary,
 };
 use semgraph_store::Store;
 use serde_json::{Value, json};
@@ -115,21 +116,6 @@ pub(crate) fn held_by(
     })
 }
 
-/// `3 steps, ok`, or what is wrong with them.
-fn state(resolutions: &[Resolution]) -> String {
-    let mut parts = vec![format!("{} steps", resolutions.len())];
-    for status in [Status::Missing, Status::Ambiguous, Status::Moved] {
-        let count = resolutions.iter().filter(|r| r.status == status).count();
-        if count > 0 {
-            parts.push(format!("{count} {}", status.as_str()));
-        }
-    }
-    if parts.len() == 1 {
-        parts.push("ok".to_string());
-    }
-    parts.join(", ")
-}
-
 fn list(at: &FlowsAt) -> Result<()> {
     let project = Project::open(at)?;
     project.warn();
@@ -141,7 +127,7 @@ fn list(at: &FlowsAt) -> Result<()> {
             "{}  {}  ({})",
             flow.id,
             flow.title,
-            state(&resolutions)
+            summary(&resolutions)
         ));
         reports.push(report(flow, &resolutions));
     }
@@ -187,7 +173,7 @@ fn check(at: &FlowsAt) -> Result<()> {
     let mut broken = 0;
     for flow in &flows.flows {
         let resolutions = project.resolve(flow)?;
-        lines.push(format!("{}: {}", flow.id, state(&resolutions)));
+        lines.push(format!("{}: {}", flow.id, summary(&resolutions)));
         for (number, (step, resolution)) in (1..).zip(flow.steps.iter().zip(&resolutions)) {
             if resolution.status != Status::Ok {
                 lines.push(format!(

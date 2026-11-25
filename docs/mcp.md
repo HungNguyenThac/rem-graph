@@ -304,9 +304,9 @@ native remote MCP support.
 
 ## Default vs. Full Tool Set
 
-`tools/list` surfaces only the **5 default tools** by default
-(`explore`, `node`, `search`, `callers`, `semantic` — the `DEFAULT_MCP_TOOLS`
-set). All 11 tools remain callable via `tools/call`. To expose additional tools in `tools/list`,
+`tools/list` surfaces only the **6 default tools** by default
+(`explore`, `node`, `search`, `callers`, `semantic`, `flow` — the
+`DEFAULT_MCP_TOOLS` set). All 12 tools remain callable via `tools/call`. To expose additional tools in `tools/list`,
 set the `SEMGRAPH_MCP_TOOLS` environment variable to a comma-separated list of
 short names, e.g.:
 
@@ -316,7 +316,7 @@ SEMGRAPH_MCP_TOOLS=explore,node,search,callers,impact,check semgraph serve --mcp
 
 ---
 
-## All 11 Tools
+## All 12 Tools
 
 | Tool                | Purpose                                                                                                                                 |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
@@ -331,6 +331,7 @@ SEMGRAPH_MCP_TOOLS=explore,node,search,callers,impact,check semgraph serve --mcp
 | `semgraph_check`    | Circular-dependency detection. Returns each cycle as `a.ts -> b.ts -> a.ts`.                                                            |
 | `semgraph_export`   | Whole-graph NetworkX node-link JSON export with optional PageRank centrality.                                                           |
 | `semgraph_semantic` | Semble's hybrid search over the indexed chunks: file paths, line ranges, symbol names and snippets; graph neighbors of a spelled name.                          |
+| `semgraph_flow`     | The project's declared business flows: the list, or one flow's skeleton.                                                                                        |
 
 Every tool is query-only, so each carries MCP tool **annotations** in
 `tools/list` — `readOnlyHint: true`, `destructiveHint: false`,
@@ -499,6 +500,8 @@ reach an agent through the tools it already calls, with no extra call:
 - `semgraph_explore` and `semgraph_semantic` also name a flow whose `phrases`
   the query uses as whole, adjacent words, even when nothing else is found.
   `[terms] ignore_diacritics` applies to these phrases too;
+- `semgraph_flow` reads them directly: without `id` the list, each flow with the
+  state of its steps; with `id` the skeleton, as `semgraph flows show` prints it;
 - `semgraph_semantic` carries them in an added `flows` field,
   `[{"id", "title", "steps": [{"step", "of", "role", "symbol"}], "phrase"}]`,
   with `moreFlows` when some are left out.
@@ -780,7 +783,7 @@ connections last until the server exits.
 
 ## Project resolution
 
-`tools/list` **always** returns the full default tool surface (5 tools by
+`tools/list` **always** returns the full default tool surface (6 tools by
 default, or the `SEMGRAPH_MCP_TOOLS` allowlist). What changes depending on
 whether a default project was resolved is which tool parameters are required:
 

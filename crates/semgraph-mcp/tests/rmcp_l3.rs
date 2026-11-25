@@ -264,7 +264,7 @@ fn tools_list_indexed_default_serves_optional_project_path() {
         let listed = client.list_tools(paginated()).await.expect("list_tools");
         let value = serde_json::to_value(&listed).expect("serialize");
         let tools = value["tools"].as_array().expect("tools array");
-        assert_eq!(tools.len(), 5, "indexed default → 5-tool default surface");
+        assert_eq!(tools.len(), 6, "indexed default → 6-tool default surface");
         for tool in tools {
             let has_pp = tool["inputSchema"]["required"]
                 .as_array()
@@ -301,7 +301,7 @@ fn tools_list_no_indexed_default_marks_project_path_required() {
         let listed = client.list_tools(paginated()).await.expect("list_tools");
         let value = serde_json::to_value(&listed).expect("serialize");
         let tools = value["tools"].as_array().expect("tools array");
-        assert_eq!(tools.len(), 5, "unindexed default still lists 5 tools");
+        assert_eq!(tools.len(), 6, "unindexed default still lists 6 tools");
         for tool in tools {
             let required = tool["inputSchema"]["required"]
                 .as_array()

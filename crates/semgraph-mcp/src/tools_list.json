@@ -374,5 +374,28 @@
       "idempotentHint": true,
       "openWorldHint": false
     }
+  },
+  {
+    "name": "semgraph_flow",
+    "description": "The project's declared business flows: what takes part in a piece of business behavior, in order, including what the call graph cannot connect. Without `id`: the list. With `id`: the skeleton (each step's role, location, signature and notes). Call it when an answer names a business flow, and before adding a feature next to one, so the new code joins the flow instead of running beside it.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Flow id, as an answer or the list names it. Omit to list the flows."
+        },
+        "projectPath": {
+          "type": "string",
+          "description": "Path to a different project with .semgraph/ initialized. If omitted, uses current project."
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
   }
 ]
