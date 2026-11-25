@@ -12,7 +12,9 @@ use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
-const FILE_NAME: &str = "terms.json";
+/// The table's file name in the index directory, unless `[terms] file` says
+/// otherwise.
+pub const FILE_NAME: &str = "terms.json";
 const MAX_FILE_BYTES: u64 = 1 << 20;
 
 #[derive(Deserialize)]

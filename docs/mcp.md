@@ -458,8 +458,9 @@ A phrase matches when its words appear adjacent and whole in the query,
 ignoring case and Unicode composition. `semgraph_explore` and
 `semgraph_semantic` (and their CLI forms) then search for the query with the
 matched names appended, and treat those names as spelled by the query. Whether
-`explore` takes the graph path or semantic seeds is still decided on the query
-as asked. `semgraph_semantic` reports what matched in an added `terms` field,
+`explore` takes the graph path or semantic seeds, and the explanation it gives
+when it finds nothing, are still decided on the query as asked.
+`semgraph_semantic` reports what matched in an added `terms` field,
 `[{"phrase", "names"}]`. The table is read on every call, so an edit needs no
 `sync`; a project without one answers as before.
 

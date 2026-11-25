@@ -1580,7 +1580,9 @@ impl SemgraphEngine {
                 .as_ref()
                 .map(|spans| format!(" (no indexed file uniquely matches {spans})"))
                 .unwrap_or_default();
-            let explanation = self.explore_miss_explanation(&match_query);
+            // On the words asked: names the table added are not the user's,
+            // and a stale one would be reported as their miss.
+            let explanation = self.explore_miss_explanation(asked);
             return Ok(ToolResult::text(format!(
                 "No relevant code found for \"{query}\"{miss_note}{explanation}"
             )));
@@ -6448,9 +6450,15 @@ mod tests {
                 &serde_json::json!({ "query": "ghi danh học viên" }),
             ))
         };
-        let table = engine.index_dir.join("terms.json");
+        let table = engine.index_dir.join(semgraph_core::terms::FILE_NAME);
 
         assert!(explore(&engine).contains("No relevant code found"));
+
+        // A stale name the table added is not reported as the user's miss.
+        std::fs::write(&table, r#"{"terms": {"học viên": "Vanished"}}"#).unwrap();
+        let text = explore(&engine);
+        assert!(text.contains("No relevant code found"), "{text}");
+        assert!(!text.to_lowercase().contains("vanished"), "{text}");
 
         std::fs::write(&table, r#"{"terms": {"học viên": "enrollStudent"}}"#).unwrap();
         let text = explore(&engine);
