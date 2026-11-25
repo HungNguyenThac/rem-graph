@@ -17,6 +17,7 @@ use semgraph_core::config::Config;
 use semgraph_core::deprioritize::DeprioritizeMatcher;
 use semgraph_core::file_class::{is_generated_file, is_test_file};
 use semgraph_core::node_id::hash_content;
+use semgraph_core::terms::{Expansion, Terms};
 use semgraph_core::types::{EdgeKind, FileRecord, Node, NodeKind};
 use semgraph_graph::graph::{GodotReach, GraphTraverser, NodeEdge, group_definitions};
 use semgraph_graph::query::{SearchOptions, search_nodes};
@@ -210,19 +211,42 @@ impl SemgraphEngine {
         self.semantic_root = on;
     }
 
+    /// What the project's terms table adds to `query`, and whether `explore`
+    /// should say so. A table that cannot be read is warned about on stderr
+    /// and the query is searched as asked.
+    fn expand_terms(&self, query: &str) -> (Expansion, bool) {
+        match Terms::load(
+            self.config.terms.as_ref(),
+            &self.project_root,
+            &self.index_dir,
+        ) {
+            Ok(terms) => (terms.expand(query), terms.explore_note),
+            Err(error) => {
+                tracing::warn!("terms ignored: {error:#}");
+                Default::default()
+            }
+        }
+    }
+
     /// Semantic roots for an nl/mixed query, or `None` to keep the graph path:
     /// semantic search is off (switch, root), the query is a name bag, or the
     /// search found nothing. Every routed query is logged locally.
-    fn semantic_seeds(&self, query: &str) -> Option<Vec<crate::semantic::Seed>> {
+    ///
+    /// The route is decided on `query` as asked: names the terms table adds
+    /// must not turn a prose question into a name bag. The search itself sees
+    /// them, and they count as spelled names.
+    fn semantic_seeds(&self, query: &str, terms: &Expansion) -> Option<Vec<crate::semantic::Seed>> {
         if !self.semantic_root || !semgraph_watch::chunks::semantic_enabled() {
             return None;
         }
         let classified = self.classify(query);
         let seeds = if classified.route == crate::semantic::Route::Nl {
+            let search = terms.apply(query);
+            let names = [classified.names.as_slice(), &terms.added].concat();
             crate::semantic::seeds(
                 &self.store,
-                query,
-                &classified.names,
+                &search,
+                &names,
                 &query_embedding,
                 &|path, start, end| {
                     self.project_source(path)
@@ -257,9 +281,11 @@ impl SemgraphEngine {
             crate::semantic::Route::Symbol => "symbol",
             crate::semantic::Route::Nl => "nl",
         };
-        let roots = match self.semantic_seeds(query) {
+        let (terms, _) = self.expand_terms(query);
+        let search = terms.apply(query);
+        let roots = match self.semantic_seeds(query, &terms) {
             Some(seeds) => seeds.into_iter().map(|seed| seed.node).collect(),
-            None => self.name_search_roots(query)?,
+            None => self.name_search_roots(&search)?,
         };
         let loc = |path: &str, start: i64, end: i64| serde_json::json!({ "path": path, "start": start, "end": end });
         let roots: Vec<Value> = roots
@@ -271,7 +297,7 @@ impl SemgraphEngine {
             })
             .collect();
         let chunks: Vec<Value> = self
-            .top_chunks(query, top_k)
+            .top_chunks(&search, top_k)
             .unwrap_or_default()
             .iter()
             .map(|(c, _)| loc(&c.file_path, c.start_line as i64, c.end_line as i64))
@@ -1525,9 +1551,11 @@ impl SemgraphEngine {
                 None,
             )
         };
-        let match_query = path_extraction.stripped_query.trim().to_string();
+        let asked = path_extraction.stripped_query.trim();
+        let (terms, explore_note) = self.expand_terms(asked);
+        let match_query = terms.apply(asked).into_owned();
         let exact = self.exact_targets(&match_query, &path_extraction.line_anchors);
-        let semantic = self.semantic_seeds(&match_query);
+        let semantic = self.semantic_seeds(asked, &terms);
         let subgraph = self.find_relevant_context_with_pins(
             &match_query,
             &path_extraction.pinned_files,
@@ -1576,6 +1604,14 @@ impl SemgraphEngine {
         }
         if let Some(spans) = &unresolved_note {
             lines.push(format!("No indexed file uniquely matches {spans}."));
+        }
+        if explore_note && !terms.matched.is_empty() {
+            let applied: Vec<String> = terms
+                .matched
+                .iter()
+                .map(|m| format!("\"{}\" → {}", m.phrase, m.names.join(", ")))
+                .collect();
+            lines.push(format!("Terms applied: {}.", applied.join("; ")));
         }
         // A same-named file a span did not pin is named, so an agent that did
         // mean it sees where it went instead of a silent drop (#2071).
@@ -6377,6 +6413,58 @@ mod tests {
             text.contains("No shared-word symbol candidates found"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn explore_searches_for_the_names_a_term_stands_for() {
+        let mut engine = test_engine();
+        put_indexed_source(
+            &engine,
+            "src/a.ts",
+            "function enrollStudent() {\n  return 1;\n}\n",
+            Language::TypeScript,
+            1,
+        );
+        put_nodes(
+            &mut engine,
+            &[node_lang(
+                "enrollStudent",
+                "enrollStudent",
+                "src/a.ts",
+                1,
+                3,
+                NodeKind::Function,
+                Language::TypeScript,
+            )],
+        );
+        let explore = |engine: &SemgraphEngine| {
+            text_of(&engine.execute(
+                "semgraph_explore",
+                &serde_json::json!({ "query": "ghi danh học viên" }),
+            ))
+        };
+        let table = engine.index_dir.join("terms.json");
+
+        assert!(explore(&engine).contains("No relevant code found"));
+
+        std::fs::write(&table, r#"{"terms": {"học viên": "enrollStudent"}}"#).unwrap();
+        let text = explore(&engine);
+        assert!(text.contains("function enrollStudent"), "{text}");
+        assert!(!text.contains("Terms applied"), "{text}");
+
+        engine.config = Arc::new(Config {
+            terms: serde_json::from_value(serde_json::json!({ "explore_note": true })).unwrap(),
+            ..Config::default()
+        });
+        let text = explore(&engine);
+        assert!(
+            text.contains("Terms applied: \"học viên\" → enrollStudent."),
+            "{text}"
+        );
+
+        // A broken table never fails the query: it is searched as asked.
+        std::fs::write(&table, "{").unwrap();
+        assert!(explore(&engine).contains("No relevant code found"));
     }
 
     #[test]

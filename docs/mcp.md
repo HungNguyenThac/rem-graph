@@ -439,6 +439,45 @@ semantic search off (`SEMGRAPH_SEMANTIC=0`) or no
 chunks, the call is an error that points to `semgraph_explore`. The CLI
 equivalent is `semgraph semantic "<query>" -p .`.
 
+### Query terms
+
+A project can map the words its people type to names in its code, which helps
+where the two share no vocabulary (domain language, languages other than the one
+the code is written in). The table is `terms.json` in the index directory:
+
+```json
+{
+  "terms": {
+    "học viên": ["StudentService", "enrollStudent"],
+    "thanh toán": "PaymentService"
+  }
+}
+```
+
+A phrase matches when its words appear adjacent and whole in the query,
+ignoring case and Unicode composition. `semgraph_explore` (and its CLI form)
+then searches for the query with the matched names appended, and treats those
+names as spelled by the query. Whether it takes the graph path or semantic seeds
+is still decided on the query as asked. The table is read on every call, so an
+edit needs no `sync`; a project without one answers as before.
+
+Optional settings in the index directory's `config.toml`:
+
+```toml
+[terms]
+# The table, relative to the project root. Absolute paths, `..` and symlinks
+# are refused. Default: terms.json in the index directory.
+file = "docs/semgraph-terms.json"
+# Also match "hoc vien" against the phrase "học viên".
+ignore_diacritics = false
+# Have explore print which terms it applied.
+explore_note = false
+```
+
+A table or `[terms]` section that cannot be read never fails a query: the query
+is searched as asked and a warning goes to stderr (`daemon.log` when the daemon
+answers).
+
 ### Semantic seeds
 
 When the index holds semantic chunks (see `semgraph status`, "semantic
