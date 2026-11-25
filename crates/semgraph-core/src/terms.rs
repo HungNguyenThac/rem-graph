@@ -119,15 +119,23 @@ impl Terms {
             Some(file) => contained(project_root, file)?,
             None => index_dir.join(FILE_NAME),
         };
-        let json =
+        let mut terms =
             match read_regular(&path).with_context(|| format!("reading {}", path.display()))? {
-                Some(json) => json,
+                Some(json) => Self::parse(&json, &config)
+                    .with_context(|| format!("parsing {}", path.display()))?,
                 // Only the default file may be absent: one named by `file` is meant
                 // to exist, and a typo there must not silently turn terms off.
-                None if config.file.is_none() => return Ok(Self::default()),
+                None if config.file.is_none() => Self::default(),
                 None => bail!("{} does not exist", path.display()),
             };
-        Self::parse(&json, &config).with_context(|| format!("parsing {}", path.display()))
+        // Also without a table: a misspelt `file` leaves exactly that.
+        terms.warnings.extend(
+            config
+                .unknown
+                .keys()
+                .map(|key| format!("[terms] {key} is not read by this version; ignored")),
+        );
+        Ok(terms)
     }
 
     fn parse(json: &str, config: &TermsConfig) -> Result<Self> {
@@ -420,8 +428,13 @@ mod tests {
             Terms::load(Some(&section), &root, &index)
         };
         assert!(Terms::load(None, &root, &index).unwrap().entries.is_empty());
+        assert_eq!(load("fil = \"x.json\"").unwrap().warnings.len(), 1);
         std::fs::write(&path, TABLE).unwrap();
         assert_eq!(Terms::load(None, &root, &index).unwrap().entries.len(), 4);
+        // A key this version does not read never turns the table off.
+        let terms = load("explore_note = true\nmax_names_per_phrase = 5").unwrap();
+        assert_eq!((terms.entries.len(), terms.explore_note), (4, true));
+        assert_eq!(terms.warnings.len(), 1, "{:?}", terms.warnings);
         assert!(load("file = \"../terms.json\"").is_err());
         assert!(load("file = \"/etc/hosts\"").is_err());
         assert!(load("file = \"absent.json\"").is_err());

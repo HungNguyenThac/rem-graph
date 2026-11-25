@@ -24,6 +24,7 @@
 use crate::IndexPaths;
 use anyhow::{Context, Result};
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -53,6 +54,10 @@ pub struct TermsConfig {
     pub ignore_diacritics: bool,
     /// Have `explore` say which terms it applied.
     pub explore_note: bool,
+    /// Keys not read here, kept so they can be warned about: refusing them
+    /// would turn terms off over a typo or a setting a later version adds.
+    #[serde(flatten)]
+    pub unknown: BTreeMap<String, toml::Value>,
 }
 
 /// Application settings.
