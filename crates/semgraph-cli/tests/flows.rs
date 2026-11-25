@@ -142,3 +142,31 @@ fn a_named_directory_serves_a_checkout_without_local_config() {
     let (ok, text) = project.run(&["flows", "list", "--json"]);
     assert!(ok && text.contains("\"status\": \"ok\""), "{text}");
 }
+
+#[test]
+fn node_and_impact_name_the_flows_they_touch() {
+    let project = Project::new();
+    let (ok, before) = project.run(&["node", "save"]);
+    assert!(ok && !before.contains("Business flows"), "{before}");
+
+    project.write(".semgraph/flows/enrollment.json", FLOW);
+    let label = "- `enrollment` Student enrollment — step 2/2 [storage] save";
+    let (ok, text) = project.run(&["node", "save"]);
+    assert!(ok && text.contains(label), "{text}");
+    // The same answer, with the flows added at its end.
+    assert!(text.starts_with(before.trim_end()), "{text}");
+    let (ok, text) = project.run(&["node", "src/repo.ts"]);
+    assert!(ok && text.contains(label), "{text}");
+
+    // Changing `save` reaches the caller, which is step 1.
+    let (ok, text) = project.run(&["impact", "save"]);
+    assert!(
+        ok && text.contains(&format!("{label} (also steps 1)")),
+        "{text}"
+    );
+    let (ok, text) = project.run(&["impact", "save", "--json"]);
+    assert!(ok, "{text}");
+    let answer: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(answer["flows"][0]["id"], "enrollment", "{text}");
+    assert_eq!(answer["flows"][0]["steps"][0]["step"], 2, "{text}");
+}

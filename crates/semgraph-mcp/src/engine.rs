@@ -16,6 +16,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 use semgraph_core::config::Config;
 use semgraph_core::deprioritize::DeprioritizeMatcher;
 use semgraph_core::file_class::{is_generated_file, is_test_file};
+use semgraph_core::flows::Flows;
 use semgraph_core::node_id::hash_content;
 use semgraph_core::terms::{Expansion, Terms};
 use semgraph_core::types::{EdgeKind, FileRecord, Node, NodeKind};
@@ -167,6 +168,9 @@ pub struct SemgraphEngine {
     /// callees, impact) names as locations. Checked for drift before the answer
     /// is served while auto-sync is not healthy (upstream #1959).
     answer_files: RefCell<BTreeSet<String>>,
+    /// Request-local symbols the answer holds, most relevant first, for the
+    /// business flows it names.
+    answer_symbols: RefCell<Vec<Node>>,
     /// The index directory (`.semgraph/` by default), for the routing log.
     index_dir: PathBuf,
     /// Whether explore may seed from semantic search: only for the project a
@@ -200,6 +204,7 @@ impl SemgraphEngine {
             source_probes: RefCell::new(HashMap::new()),
             source_citations: RefCell::new(HashSet::new()),
             answer_files: RefCell::new(BTreeSet::new()),
+            answer_symbols: RefCell::new(Vec::new()),
             index_dir: paths.current_root().to_path_buf(),
             semantic_root: true,
         })
@@ -650,6 +655,7 @@ impl SemgraphEngine {
         self.source_probes.borrow_mut().clear();
         self.source_citations.borrow_mut().clear();
         self.answer_files.borrow_mut().clear();
+        self.answer_symbols.borrow_mut().clear();
         let health = semgraph_watch::watch_health(&self.project_root);
         let result = match tool_name {
             "semgraph_search" => self.handle_search(args),
@@ -667,6 +673,7 @@ impl SemgraphEngine {
         };
         match result {
             Ok(tr) => {
+                let tr = self.with_flows(tr);
                 let tr = match &health {
                     Some(health) if *health != semgraph_watch::WatchHealth::Healthy => {
                         self.refuse_drifted_answer(tr)
@@ -677,6 +684,58 @@ impl SemgraphEngine {
             }
             Err(e) => ToolResult::error(format!("Tool execution failed: {e}")),
         }
+    }
+
+    /// End an answer with the flows its symbols take part in. Added after the
+    /// answer's own truncation, which cuts from the end.
+    fn with_flows(&self, mut result: ToolResult) -> ToolResult {
+        let symbols = std::mem::take(&mut *self.answer_symbols.borrow_mut());
+        if result.is_error == Some(true) || symbols.is_empty() {
+            return result;
+        }
+        let Some(flows) = self.load_flows() else {
+            return result;
+        };
+        let symbols: Vec<&Node> = symbols.iter().collect();
+        match crate::flows::mentions(&self.store, &self.project_root, &flows, &symbols) {
+            Ok(mentions) => {
+                if let Some(section) = crate::flows::section(&mentions)
+                    && let Some(content) = result.content.first_mut()
+                {
+                    content.text = format!("{}\n\n{section}", content.text);
+                }
+            }
+            // A label is extra: it never costs the answer.
+            Err(error) => tracing::warn!("flows ignored: {error:#}"),
+        }
+        result
+    }
+
+    /// The project's declared flows, `None` when it has none that can be read.
+    fn load_flows(&self) -> Option<Flows> {
+        match Flows::load(
+            self.config.flows.as_ref(),
+            &self.project_root,
+            &self.index_dir,
+            None,
+        ) {
+            Ok(flows) => {
+                for problem in &flows.problems {
+                    tracing::warn!("flows: {}: {}", problem.file, problem.message);
+                }
+                (!flows.flows.is_empty()).then_some(flows)
+            }
+            Err(error) => {
+                tracing::warn!("flows ignored: {error:#}");
+                None
+            }
+        }
+    }
+
+    fn note_symbols<'a>(&self, nodes: impl IntoIterator<Item = &'a Node>) {
+        self.answer_symbols
+            .borrow_mut()
+            .extend(nodes.into_iter().cloned());
     }
 
     fn mark_answer_files<'a>(&self, nodes: impl IntoIterator<Item = &'a Node>) {
@@ -994,10 +1053,12 @@ impl SemgraphEngine {
                 }
             }
             self.mark_answer_files(nodes.values());
+            self.note_symbols(order.iter().filter_map(|id| nodes.get(id)));
             Ok((order, nodes))
         };
         let selected = grouped.groups.iter().flatten().cloned().collect::<Vec<_>>();
         self.mark_answer_files(&selected);
+        self.note_symbols(&selected);
         let godot = self.godot_honesty(&selected)?;
 
         if grouped.groups.len() == 1 {
@@ -1138,6 +1199,7 @@ impl SemgraphEngine {
                     "Symbol \"{symbol}\" not found{scope}"
                 )));
             }
+            self.note_symbols(&pinned);
             if pinned.len() == 1 {
                 let rendered = self.render_node_section(&pinned[0], include_code)?;
                 return Ok(ToolResult::text(truncate_output(&rendered)));
@@ -1146,6 +1208,7 @@ impl SemgraphEngine {
                 &self.render_ambiguous_node(symbol, &pinned, include_code)?,
             )));
         }
+        self.note_symbols(&matches);
         if matches.len() == 1 {
             let rendered = self.render_node_section(&matches[0], include_code)?;
             return Ok(ToolResult::text(truncate_output(&rendered)));
@@ -1411,6 +1474,7 @@ impl SemgraphEngine {
         let mut nodes = self.store.nodes_by_file_path(&file_path)?;
         nodes.retain(|n| n.kind != NodeKind::File);
         nodes.sort_by_key(|n| n.start_line);
+        self.note_symbols(&nodes);
         let dependents = self.store.dependent_file_paths(&file_path)?;
         let dep_summary = dependents_summary(&dependents);
 
@@ -6224,6 +6288,7 @@ mod tests {
             source_probes: RefCell::new(HashMap::new()),
             source_citations: RefCell::new(HashSet::new()),
             answer_files: RefCell::new(BTreeSet::new()),
+            answer_symbols: RefCell::new(Vec::new()),
             semantic_root: false,
         }
     }

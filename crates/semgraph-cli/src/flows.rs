@@ -1,15 +1,18 @@
 //! `semgraph flows`: the project's declared business flows, looked up in the
 //! index it already has.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
 use clap::{Args, Subcommand};
 use semgraph_core::config::Config;
 use semgraph_core::flows::{Flow, Flows};
-use semgraph_mcp::flows::{Resolution, Status, render, report, resolve_flow, step_name};
+use semgraph_core::types::Node;
+use semgraph_mcp::flows::{
+    Resolution, Status, mention_json, mentions, render, report, resolve_flow, section, step_name,
+};
 use semgraph_store::Store;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{index_paths, open_store, print_json_pretty, resolve_required_project};
 
@@ -84,6 +87,32 @@ pub(crate) fn run(action: FlowsAction) -> Result<()> {
         FlowsAction::Show { id, at } => show(&id, &at),
         FlowsAction::Check(at) => check(&at),
     }
+}
+
+/// The flows `nodes` take part in, for a command that builds its own answer:
+/// as data, and as the text that ends it. Empty when none is declared; a
+/// declaration that cannot be read is warned about and never costs the answer.
+pub(crate) fn held_by(
+    root: &Path,
+    store: &Store,
+    nodes: impl FnOnce() -> Result<Vec<Node>>,
+) -> (Vec<Value>, Option<String>) {
+    let held = || -> Result<(Vec<Value>, Option<String>)> {
+        let paths = index_paths(root)?;
+        let config = Config::load_for_paths(None, &paths)?;
+        let flows = Flows::load(config.flows.as_ref(), root, paths.current_root(), None)?;
+        if flows.flows.is_empty() {
+            return Ok(Default::default());
+        }
+        let nodes = nodes()?;
+        let nodes: Vec<&Node> = nodes.iter().collect();
+        let held = mentions(store, root, &flows, &nodes)?;
+        Ok((held.iter().map(mention_json).collect(), section(&held)))
+    };
+    held().unwrap_or_else(|error| {
+        eprintln!("warning: flows ignored: {error:#}");
+        Default::default()
+    })
 }
 
 /// `3 steps, ok`, or what is wrong with them.

@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use semgraph_core::file_class::is_test_file;
-use semgraph_core::flows::{Flow, Step};
+use semgraph_core::flows::{Flow, Flows, Step};
 use semgraph_core::types::Node;
 use semgraph_store::Store;
 use serde::Serialize;
@@ -17,6 +17,8 @@ use crate::engine::{is_ambient_bookkeeping_kind, project_regular_file_exists};
 
 /// Candidates listed for an ambiguous step.
 const SHOWN_CANDIDATES: usize = 5;
+/// Flows one answer names, so that they never crowd it (design D5).
+const SHOWN_FLOWS: usize = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -160,6 +162,121 @@ pub fn resolve_flow(
         .iter()
         .map(|step| resolve_step(store, project_root, step))
         .collect()
+}
+
+/// A flow an answer holds steps of.
+pub struct Mention<'a> {
+    pub flow: &'a Flow,
+    /// 1-based numbers of the steps held, the most relevant first.
+    pub steps: Vec<usize>,
+}
+
+/// Whether `node` could be what `step` declares, judged without the index: the
+/// cheap test that decides which steps are worth looking up.
+fn may_be(step: &Step, node: &Node) -> bool {
+    match &step.symbol {
+        Some(symbol) => {
+            symbol.ends_with(node.name.as_str())
+                && step.kind.is_none_or(|kind| kind == node.kind)
+                && names(symbol, node)
+        }
+        None => step
+            .file
+            .as_deref()
+            .is_some_and(|file| index_path(file) == node.file_path),
+    }
+}
+
+/// The flows holding any of `nodes`, which come most relevant first. A step
+/// that is ambiguous or missing holds nothing.
+pub fn mentions<'a>(
+    store: &Store,
+    project_root: &Path,
+    flows: &'a Flows,
+    nodes: &[&Node],
+) -> anyhow::Result<Vec<Mention<'a>>> {
+    let mut found: Vec<(usize, Mention<'a>)> = Vec::new();
+    for flow in &flows.flows {
+        let mut held: Vec<(usize, usize)> = Vec::new();
+        for (number, step) in (1..).zip(&flow.steps) {
+            if !nodes.iter().any(|node| may_be(step, node)) {
+                continue;
+            }
+            let at = if step.symbol.is_some() {
+                let resolution = resolve_step(store, project_root, step)?;
+                if resolution.status.is_broken() {
+                    continue;
+                }
+                nodes
+                    .iter()
+                    .position(|node| resolution.nodes.iter().any(|n| n.id == node.id))
+            } else {
+                nodes.iter().position(|node| may_be(step, node))
+            };
+            if let Some(at) = at {
+                held.push((at, number));
+            }
+        }
+        held.sort_unstable();
+        if let Some(&(first, _)) = held.first() {
+            let steps = held.into_iter().map(|(_, number)| number).collect();
+            found.push((first, Mention { flow, steps }));
+        }
+    }
+    found.sort_by(|a, b| (a.0, &a.1.flow.id).cmp(&(b.0, &b.1.flow.id)));
+    Ok(found.into_iter().map(|(_, mention)| mention).collect())
+}
+
+/// The section an answer ends with: a line per flow, at most three. `None`
+/// when it holds no flow.
+pub fn section(mentions: &[Mention<'_>]) -> Option<String> {
+    if mentions.is_empty() {
+        return None;
+    }
+    let mut lines = vec!["### Business flows".to_string()];
+    for mention in mentions.iter().take(SHOWN_FLOWS) {
+        let flow = mention.flow;
+        let mut line = format!("- `{}` {}", flow.id, flow.title);
+        if let Some((&first, rest)) = mention.steps.split_first() {
+            let step = &flow.steps[first - 1];
+            line.push_str(&format!(
+                " — step {first}/{} [{}] {}",
+                flow.steps.len(),
+                step.role,
+                step_name(step)
+            ));
+            if !rest.is_empty() {
+                let rest: Vec<String> = rest.iter().map(usize::to_string).collect();
+                line.push_str(&format!(" (also steps {})", rest.join(", ")));
+            }
+        }
+        lines.push(line);
+    }
+    let more = mentions.len().saturating_sub(SHOWN_FLOWS);
+    if more > 0 {
+        lines.push(format!("(+{more} more flows)"));
+    }
+    lines.push("`semgraph flows show <id>` prints a whole flow.".to_string());
+    Some(lines.join("\n"))
+}
+
+/// A [`Mention`] as data, for answers that are JSON.
+pub fn mention_json(mention: &Mention<'_>) -> Value {
+    let flow = mention.flow;
+    let steps: Vec<Value> = mention
+        .steps
+        .iter()
+        .map(|&number| {
+            let step = &flow.steps[number - 1];
+            json!({
+                "step": number,
+                "of": flow.steps.len(),
+                "role": step.role,
+                "symbol": step_name(step),
+            })
+        })
+        .collect();
+    json!({ "id": flow.id, "title": flow.title, "steps": steps })
 }
 
 /// What a step declares, as one phrase.
@@ -376,6 +493,60 @@ mod tests {
             text.contains("2. [ui] Button — src/ui/button.tsx:3 (moved; declared in src/old.tsx)"),
             "{text}"
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_answer_names_at_most_three_flows_most_relevant_first() {
+        let root = std::env::temp_dir().join(format!("cg-flow-mention-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut store = Store::open(&root.join("index.db")).unwrap();
+        let save = node("Repo::save", "src/repo.ts", 1, NodeKind::Method);
+        let send = node("send", "src/mail.ts", 1, NodeKind::Function);
+        let draft = node("Draft::save", "src/draft.ts", 1, NodeKind::Method);
+        store
+            .upsert_nodes(&[save.clone(), send.clone(), draft.clone()])
+            .unwrap();
+        let flow = |id: &str, steps: Vec<Step>| Flow {
+            id: id.to_string(),
+            title: id.to_uppercase(),
+            description: String::new(),
+            phrases: Vec::new(),
+            related: Vec::new(),
+            steps,
+        };
+        let flows = Flows {
+            flows: vec![
+                // Ambiguous: `save` alone claims nothing.
+                flow("a", vec![step("storage", Some("save"), None)]),
+                flow("b", vec![step("event", Some("send"), None)]),
+                flow(
+                    "c",
+                    vec![
+                        step("event", Some("send"), None),
+                        step("storage", Some("Repo.save"), None),
+                    ],
+                ),
+                flow("d", vec![step("job", None, Some("src/mail.ts"))]),
+                flow("e", vec![step("event", Some("send"), None)]),
+            ],
+            ..Flows::default()
+        };
+        let held = mentions(&store, &root, &flows, &[&save, &send]).unwrap();
+        let ids: Vec<&str> = held.iter().map(|m| m.flow.id.as_str()).collect();
+        assert_eq!(ids, ["c", "b", "d", "e"]);
+        assert_eq!(held[0].steps, [2, 1]);
+        let text = section(&held).unwrap();
+        assert!(
+            text.contains("- `c` C — step 2/2 [storage] Repo.save (also steps 1)"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("`e`") && text.contains("(+1 more flows)"),
+            "{text}"
+        );
+        assert!(section(&mentions(&store, &root, &flows, &[&draft]).unwrap()).is_none());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

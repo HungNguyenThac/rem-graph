@@ -4981,6 +4981,16 @@ fn cmd_impact(
         resource_referrers.extend(definition.resource_referrers.iter().cloned());
     }
     let godot = godot_honesty_for_symbol(&store, &project, &symbol)?;
+    let (in_flows, flows_section) = flows::held_by(&project, &store, || {
+        let mut held: Vec<Node> = definitions.iter().flat_map(|d| d.roots.clone()).collect();
+        for id in definitions
+            .iter()
+            .flat_map(|d| d.affected_ids.iter().flatten())
+        {
+            held.extend(store.node_by_id(id)?);
+        }
+        Ok(held)
+    });
     if json_output {
         let targets = definitions
             .iter()
@@ -5029,7 +5039,7 @@ fn cmd_impact(
                 value
             })
             .collect::<Vec<_>>();
-        print_json_pretty(&json!({
+        let mut answer = json!({
             "symbol": symbol,
             "depth": depth,
             "targets": targets,
@@ -5044,7 +5054,11 @@ fn cmd_impact(
             "resourceEdgeCount": resource_referrers.len(),
             "affected": affected,
             "godotDynamic": godot.as_json(),
-        }))?;
+        });
+        if !in_flows.is_empty() {
+            answer["flows"] = in_flows.into();
+        }
+        print_json_pretty(&answer)?;
     } else {
         if let Some(note) = &note {
             println!("Note: {note}");
@@ -5080,6 +5094,9 @@ fn cmd_impact(
             print_by_file(&definition.affected);
         }
         godot.print_cli(affected.is_empty());
+        if let Some(section) = flows_section {
+            println!("\n{section}");
+        }
     }
     Ok(())
 }
