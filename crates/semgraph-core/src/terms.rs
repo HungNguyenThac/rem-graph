@@ -364,6 +364,15 @@ mod tests {
     }
 
     #[test]
+    fn only_a_name_spelled_exactly_is_not_appended_again() {
+        let json = r#"{"terms": {"lưu": ["UserService.save", "Store::put", "Payment"]}}"#;
+        let terms = Terms::parse(json, &TermsConfig::default()).unwrap();
+        // Another case is another name: the exact spelling still has to be added.
+        let expansion = terms.expand("lưu (UserService.save), Store::put? payment");
+        assert_eq!(expansion.added, ["Payment"]);
+    }
+
+    #[test]
     fn the_longest_overlapping_phrase_wins() {
         let expansion = table(false).expand("ghi danh học viên");
         assert_eq!(expansion.added, ["StudentService", "enrollStudent"]);
