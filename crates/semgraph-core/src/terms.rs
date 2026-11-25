@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashSet};
-use std::io::ErrorKind;
+use std::fs::File;
+use std::io::{ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
@@ -89,18 +90,14 @@ impl Terms {
             Some(file) => contained(project_root, file)?,
             None => index_dir.join(FILE_NAME),
         };
-        let meta = match path.symlink_metadata() {
-            Ok(meta) => meta,
-            Err(e) if e.kind() == ErrorKind::NotFound && config.file.is_none() => {
-                return Ok(Self::default());
-            }
-            Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
-        };
-        if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
-            bail!("{} is not a regular file of at most 1 MiB", path.display());
-        }
-        let json = std::fs::read_to_string(&path)
-            .with_context(|| format!("reading {}", path.display()))?;
+        let json =
+            match read_regular(&path).with_context(|| format!("reading {}", path.display()))? {
+                Some(json) => json,
+                // Only the default file may be absent: one named by `file` is meant
+                // to exist, and a typo there must not silently turn terms off.
+                None if config.file.is_none() => return Ok(Self::default()),
+                None => bail!("{} does not exist", path.display()),
+            };
         Self::parse(&json, &config).with_context(|| format!("parsing {}", path.display()))
     }
 
@@ -186,6 +183,64 @@ impl Terms {
     }
 }
 
+/// The contents of `path` if it is a regular file of at most
+/// [`MAX_FILE_BYTES`], `None` if it does not exist. The file read is the one
+/// checked: a symlink, or a swap between the check and the open, is refused.
+fn read_regular(path: &Path) -> Result<Option<String>> {
+    let before = match path.symlink_metadata() {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    if !before.is_file() {
+        bail!("not a regular file");
+    }
+    let file = open_no_follow(path)?;
+    let opened = file.metadata()?;
+    if !opened.is_file() || !same_file(&before, &opened) {
+        bail!("changed while being read");
+    }
+    if opened.len() > MAX_FILE_BYTES {
+        bail!("larger than 1 MiB");
+    }
+    let mut json = String::new();
+    file.take(MAX_FILE_BYTES + 1).read_to_string(&mut json)?;
+    if json.len() as u64 > MAX_FILE_BYTES {
+        bail!("larger than 1 MiB");
+    }
+    Ok(Some(json))
+}
+
+#[cfg(windows)]
+fn open_no_follow(path: &Path) -> std::io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+}
+
+#[cfg(not(windows))]
+fn open_no_follow(path: &Path) -> std::io::Result<File> {
+    // A symlink swapped in after the check is followed here, but then names
+    // another file, which `same_file` refuses.
+    File::open(path)
+}
+
+#[cfg(unix)]
+fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    a.dev() == b.dev() && a.ino() == b.ino()
+}
+
+#[cfg(not(unix))]
+fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+    // Windows opened the link itself, never its target; a reparse point is
+    // not a regular file and fails `is_file`.
+    a.len() == b.len() && a.modified().ok() == b.modified().ok()
+}
+
 /// Lowercase words of `text`, composed (NFC) so that precomposed and
 /// decomposed Vietnamese compare equal.
 fn words(text: &str, strip_diacritics: bool) -> Vec<String> {
@@ -207,7 +262,8 @@ fn words(text: &str, strip_diacritics: bool) -> Vec<String> {
 }
 
 /// `file` under `root`, refusing anything that could name a path outside it:
-/// absolute paths, `..`, and symlinks on the way.
+/// absolute paths, `..`, and symlinks on the way. The last component is
+/// checked again when it is opened (see [`read_regular`]).
 fn contained(root: &Path, file: &Path) -> Result<PathBuf> {
     let mut path = root.to_path_buf();
     for part in file.components() {
@@ -297,17 +353,26 @@ mod tests {
         let root = std::env::temp_dir().join(format!("cg-terms-{}", std::process::id()));
         let index = root.join(".semgraph");
         std::fs::create_dir_all(&index).unwrap();
+        let path = index.join(FILE_NAME);
         let load = |section: &str| {
             let section: toml::Value = toml::Value::Table(toml::from_str(section).unwrap());
             Terms::load(Some(&section), &root, &index)
         };
         assert!(Terms::load(None, &root, &index).unwrap().entries.is_empty());
-        std::fs::write(index.join(FILE_NAME), TABLE).unwrap();
+        std::fs::write(&path, TABLE).unwrap();
         assert_eq!(Terms::load(None, &root, &index).unwrap().entries.len(), 4);
         assert!(load("file = \"../terms.json\"").is_err());
         assert!(load("file = \"/etc/hosts\"").is_err());
         assert!(load("file = \"absent.json\"").is_err());
         assert!(load("ignore_diacritics = \"yes\"").is_err());
+        #[cfg(unix)]
+        {
+            let outside = root.join("outside.json");
+            std::fs::write(&outside, TABLE).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            std::os::unix::fs::symlink(&outside, &path).unwrap();
+            assert!(Terms::load(None, &root, &index).is_err());
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 }
