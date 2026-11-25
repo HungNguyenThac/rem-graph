@@ -1,6 +1,5 @@
 //! Resolution for a binding whose initializer is only another callable.
 
-use regex::Regex;
 use semgraph_core::types::{EdgeKind, Node, NodeKind};
 
 use crate::name_matcher::{is_object_literal_language, same_language_family};
@@ -36,25 +35,25 @@ pub(crate) fn alias_target_name(
     let initializer = signature?.trim();
     if let Some(member) = member_name {
         let key = regex_escape(member);
-        let explicit = Regex::new(&format!(
+        let explicit = crate::regex_cache::regex(&format!(
             r"(?:\{{|,)\s*{key}\s*:\s*([A-Za-z_$][\w$]*)\s*(?:,|\}})"
-        ))
-        .ok()?;
+        ))?;
         if let Some(target) = explicit
             .captures(initializer)
             .and_then(|captures| captures.get(1))
         {
             return Some(target.as_str().to_string());
         }
-        let shorthand = Regex::new(&format!(r"(?:\{{|,)\s*({key})\s*(?:,|\}})")).ok()?;
+        let shorthand = crate::regex_cache::regex(&format!(r"(?:\{{|,)\s*({key})\s*(?:,|\}})"))?;
         return shorthand
             .captures(initializer)
             .and_then(|captures| captures.get(1))
             .map(|capture| capture.as_str().to_string());
     }
 
-    let bare =
-        Regex::new(r"^=\s*([A-Za-z_$][\w$]*)\s*(?:as\s+[A-Za-z_$][\w.$<>\[\]]*\s*)?;?$").ok()?;
+    let bare = crate::regex_cache::regex(
+        r"^=\s*([A-Za-z_$][\w$]*)\s*(?:as\s+[A-Za-z_$][\w.$<>\[\]]*\s*)?;?$",
+    )?;
     bare.captures(initializer)
         .and_then(|captures| captures.get(1))
         .map(|capture| capture.as_str().to_string())

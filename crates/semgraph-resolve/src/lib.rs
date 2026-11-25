@@ -65,6 +65,7 @@ pub mod php_scope;
 pub mod python_globals;
 mod python_values;
 pub mod r_scope;
+mod regex_cache;
 pub mod resolver;
 pub mod ruby_scope;
 mod rust_lexical;

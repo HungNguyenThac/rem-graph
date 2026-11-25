@@ -4562,7 +4562,7 @@ impl PatternCheck {
 /// The receiver-type patterns of `language`, each with the check its match
 /// needs.
 fn local_receiver_type_patterns_tagged(language: Language, r: &str) -> Vec<(Regex, PatternCheck)> {
-    let build = |src: String| Regex::new(&src).ok().map(|re| (re, PatternCheck::None));
+    let build = |src: String| crate::regex_cache::regex(&src).map(|re| (re, PatternCheck::None));
     let pats: Vec<String> = match language {
         Language::TypeScript | Language::Tsx | Language::JavaScript | Language::Jsx => vec![
             format!(r"\b{r}\b\s*=\s*new\s+([A-Za-z_$][\w.$]*)"),
@@ -4705,7 +4705,7 @@ fn local_receiver_type_patterns_tagged(language: Language, r: &str) -> Vec<(Rege
                     out.push(pattern);
                 }
             }
-            if let Ok(re) = Regex::new(&format!(r"\b{r}\b\s*:\s*([A-Z][\w.]*)")) {
+            if let Some(re) = crate::regex_cache::regex(&format!(r"\b{r}\b\s*:\s*([A-Z][\w.]*)")) {
                 out.push((re, PatternCheck::LuaAnnotation));
             }
             return out;
@@ -7832,11 +7832,10 @@ pub(crate) fn bare_call_receiver(
     let window = facts.join_lines(start, end, "\n");
     let column = usize::try_from(reference.column).unwrap_or(0);
     let text = window.get(column..)?;
-    let tail = Regex::new(&format!(
+    let tail = crate::regex_cache::regex(&format!(
         r"^{}\s*(?:<[^<>()]*>|\[(?:[^\[\]]|\[[^\[\]]*\])*\])?\s*[({{]",
         regex::escape(name)
-    ))
-    .ok()?;
+    ))?;
     let at = text.match_indices(name).map(|(at, _)| at).find(|&at| {
         !text[..at].bytes().next_back().is_some_and(is_js_word_byte) && tail.is_match(&text[at..])
     })?;
