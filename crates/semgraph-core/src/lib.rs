@@ -5,6 +5,7 @@ pub mod config;
 pub mod deprioritize;
 pub mod errors;
 pub mod file_class;
+pub mod flows;
 pub mod generated_header;
 pub mod index_paths;
 pub mod logger;

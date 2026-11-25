@@ -41,6 +41,21 @@ pub struct Config {
     /// disables terms alone instead of failing the whole file.
     #[serde(default)]
     pub terms: Option<toml::Value>,
+    /// `[flows]` as written, read by [`crate::flows`] for the same reason.
+    #[serde(default)]
+    pub flows: Option<toml::Value>,
+}
+
+/// `[flows]`: the project's declared business flows.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct FlowsConfig {
+    /// The declarations' directory, relative to the project root. Default:
+    /// `flows` in the index directory.
+    pub dir: Option<PathBuf>,
+    /// Keys not read here, kept so they can be warned about.
+    #[serde(flatten)]
+    pub unknown: BTreeMap<String, toml::Value>,
 }
 
 /// `[terms]`: the project's query terms table.

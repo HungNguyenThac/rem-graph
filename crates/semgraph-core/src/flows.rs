@@ -1,0 +1,269 @@
+//! The project's flows: business flows declared once, one JSON file each,
+//! naming the symbols and files that take part and the role of each.
+//!
+//! Nothing here is stored in the index: the files are read on every call, so
+//! an edit needs no sync. A step is kept by name, kind and file, never by line
+//! or node ID, and is looked up when it is read.
+
+use crate::config::FlowsConfig;
+use crate::terms::{contained, read_regular};
+use crate::types::NodeKind;
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+
+/// The directory's name in the index directory, unless `[flows] dir` or
+/// `--dir` says otherwise.
+pub const DIR_NAME: &str = "flows";
+
+/// The roles flows share, so that two flows can be compared step by step.
+/// Another role is accepted with a warning.
+pub const ROLES: [&str; 9] = [
+    "entry", "guard", "logic", "storage", "event", "job", "ui", "config", "test",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Flow {
+    /// The stable name, also the file's name.
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    /// Business wording that makes a question suggest this flow.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub phrases: Vec<String>,
+    /// Variant and sibling flows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub related: Vec<String>,
+    /// What takes part, in the order it runs.
+    pub steps: Vec<Step>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Step {
+    pub role: String,
+    /// As the index defines it, bare or qualified. Absent: the step is `file`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol: Option<String>,
+    /// Project-relative; tells apart same-named symbols.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// Tells apart same-named symbols of different kinds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<NodeKind>,
+    /// How the step is reached when the graph sees no call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// A declaration left out because it cannot be used.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Problem {
+    pub file: String,
+    pub message: String,
+}
+
+/// The declarations of one project.
+#[derive(Debug, Default)]
+pub struct Flows {
+    /// The directory read.
+    pub dir: PathBuf,
+    /// Sorted by id.
+    pub flows: Vec<Flow>,
+    pub problems: Vec<Problem>,
+    /// What applies all the same but deserves a look, one line each.
+    pub warnings: Vec<String>,
+}
+
+impl Flows {
+    /// Read every `*.json` of the flows directory. `section` is `[flows]` as
+    /// written; `dir` overrides it, for a machine with no `config.toml`. A
+    /// bad declaration is reported in [`Flows::problems`] and the rest load.
+    pub fn load(
+        section: Option<&toml::Value>,
+        project_root: &Path,
+        index_dir: &Path,
+        dir: Option<&Path>,
+    ) -> Result<Self> {
+        let config: FlowsConfig = match section {
+            Some(value) => value.clone().try_into().context("reading [flows]")?,
+            None => FlowsConfig::default(),
+        };
+        let named = dir.or(config.dir.as_deref());
+        let path = match named {
+            Some(dir) => contained(project_root, dir, "the flows directory")?,
+            None => index_dir.join(DIR_NAME),
+        };
+        let mut out = Self {
+            warnings: config
+                .unknown
+                .keys()
+                .map(|key| format!("[flows] {key} is not read by this version; ignored"))
+                .collect(),
+            ..Self::default()
+        };
+        match path.symlink_metadata() {
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => bail!("{} is not a directory", path.display()),
+            // Only the default directory may be absent: a named one is meant
+            // to exist.
+            Err(e) if e.kind() == ErrorKind::NotFound && named.is_none() => {
+                out.dir = path;
+                return Ok(out);
+            }
+            Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+        }
+        let mut names = Vec::new();
+        for entry in
+            std::fs::read_dir(&path).with_context(|| format!("reading {}", path.display()))?
+        {
+            let name = entry?.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".json") {
+                names.push(name);
+            }
+        }
+        names.sort();
+        for name in names {
+            match read_flow(&path.join(&name)) {
+                Ok(flow) => out.flows.push(flow),
+                Err(error) => out.problems.push(Problem {
+                    file: name,
+                    message: format!("{error:#}"),
+                }),
+            }
+        }
+        out.dir = path;
+        out.flows.sort_by(|a, b| a.id.cmp(&b.id));
+        out.warn();
+        Ok(out)
+    }
+
+    pub fn get(&self, id: &str) -> Option<&Flow> {
+        self.flows.iter().find(|flow| flow.id == id)
+    }
+
+    fn warn(&mut self) {
+        let ids: BTreeSet<&str> = self.flows.iter().map(|f| f.id.as_str()).collect();
+        for flow in &self.flows {
+            for step in &flow.steps {
+                if !ROLES.contains(&step.role.as_str()) {
+                    self.warnings.push(format!(
+                        "{}: role {:?} is not one of {}",
+                        flow.id,
+                        step.role,
+                        ROLES.join(", ")
+                    ));
+                }
+            }
+            for related in &flow.related {
+                if !ids.contains(related.as_str()) {
+                    self.warnings
+                        .push(format!("{}: related flow {related:?} not found", flow.id));
+                }
+            }
+        }
+    }
+}
+
+fn read_flow(path: &Path) -> Result<Flow> {
+    let Some(json) = read_regular(path)? else {
+        bail!("removed while being read");
+    };
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    parse(&json, stem)
+}
+
+/// One declaration, as read from `<id>.json`.
+pub fn parse(json: &str, id: &str) -> Result<Flow> {
+    let flow: Flow = serde_json::from_str(json.strip_prefix('\u{feff}').unwrap_or(json))?;
+    if flow.id != id {
+        bail!("id {:?} differs from the file name {id:?}", flow.id);
+    }
+    if flow.title.trim().is_empty() {
+        bail!("title is empty");
+    }
+    if flow.steps.is_empty() {
+        bail!("steps is empty");
+    }
+    for (number, step) in (1..).zip(&flow.steps) {
+        let blank = |value: &Option<String>| value.as_deref().is_some_and(|v| v.trim().is_empty());
+        if step.role.trim().is_empty() {
+            bail!("step {number} has an empty role");
+        }
+        if blank(&step.symbol) || blank(&step.file) {
+            bail!("step {number} has an empty symbol or file");
+        }
+        if step.symbol.is_none() && step.file.is_none() {
+            bail!("step {number} needs a symbol or a file");
+        }
+    }
+    Ok(flow)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ENROLL: &str = r#"{
+        "id": "enroll", "title": "Enroll", "description": "A student enrolls.",
+        "phrases": ["ghi danh"], "related": ["group"],
+        "steps": [
+            {"role": "entry", "symbol": "Controller.create", "kind": "method"},
+            {"role": "mailer", "file": "src/mail.ts", "via": "queue"}
+        ]
+    }"#;
+
+    #[test]
+    fn a_declaration_is_checked_strictly() {
+        let flow = parse(ENROLL, "enroll").unwrap();
+        assert_eq!(flow.steps[0].kind, Some(NodeKind::Method));
+        assert!(parse(ENROLL, "other").is_err(), "id differs from the file");
+        for (from, to) in [
+            (r#""title": "Enroll""#, r#""title": " ""#),
+            (r#""role": "entry""#, r#""rol": "entry""#),
+            (r#""symbol": "Controller.create", "#, ""),
+            (r#""kind": "method""#, r#""kind": "procedure""#),
+            (r#""file": "src/mail.ts""#, r#""file": """#),
+        ] {
+            let json = ENROLL.replace(from, to);
+            assert_ne!(json, ENROLL, "{from}");
+            assert!(parse(&json, "enroll").is_err(), "{to}");
+        }
+    }
+
+    #[test]
+    fn a_bad_file_leaves_the_others_loaded() {
+        let root = std::env::temp_dir().join(format!("cg-flows-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let index = root.join(".semgraph");
+        let load = |dir: Option<&str>| Flows::load(None, &root, &index, dir.map(Path::new));
+        std::fs::create_dir_all(&index).unwrap();
+        // No directory at all is a project without flows.
+        assert!(load(None).unwrap().flows.is_empty());
+        assert!(load(Some("docs/flows")).is_err(), "a named one must exist");
+        assert!(load(Some("../flows")).is_err());
+
+        let dir = root.join("docs/flows");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("enroll.json"), ENROLL).unwrap();
+        std::fs::write(dir.join("broken.json"), "{").unwrap();
+        std::fs::write(dir.join("README.md"), "not a flow").unwrap();
+        let flows = load(Some("docs/flows")).unwrap();
+        assert_eq!(flows.flows.len(), 1);
+        assert_eq!(flows.problems.len(), 1);
+        assert_eq!(flows.problems[0].file, "broken.json");
+        // The unknown role and the missing related flow.
+        assert_eq!(flows.warnings.len(), 2, "{:?}", flows.warnings);
+
+        let section: toml::Value =
+            toml::Value::Table(toml::from_str("dir = 'docs/flows'").unwrap());
+        let flows = Flows::load(Some(&section), &root, &index, None).unwrap();
+        assert!(flows.get("enroll").is_some());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

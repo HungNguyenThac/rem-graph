@@ -130,7 +130,7 @@ impl Terms {
             None => TermsConfig::default(),
         };
         let path = match &config.file {
-            Some(file) => contained(project_root, file)?,
+            Some(file) => contained(project_root, file, "[terms] file")?,
             None => index_dir.join(FILE_NAME),
         };
         let mut terms =
@@ -251,7 +251,7 @@ impl Terms {
 /// The contents of `path` if it is a regular file of at most
 /// [`MAX_FILE_BYTES`], `None` if it does not exist. The file read is the one
 /// checked: a symlink, or a swap between the check and the open, is refused.
-fn read_regular(path: &Path) -> Result<Option<String>> {
+pub(crate) fn read_regular(path: &Path) -> Result<Option<String>> {
     let before = match path.symlink_metadata() {
         Ok(meta) => meta,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
@@ -330,19 +330,19 @@ fn words(text: &str, strip_diacritics: bool) -> Vec<String> {
         .collect()
 }
 
-/// `file` under `root`, refusing anything that could name a path outside it:
+/// `file` under `root`, called `what` in errors, refusing anything that could name a path outside it:
 /// absolute paths, `..`, and symlinks on the way. The last component is
 /// checked again when it is opened (see [`read_regular`]).
-fn contained(root: &Path, file: &Path) -> Result<PathBuf> {
+pub(crate) fn contained(root: &Path, file: &Path, what: &str) -> Result<PathBuf> {
     let mut path = root.to_path_buf();
     for part in file.components() {
         match part {
             Component::Normal(name) => path.push(name),
             Component::CurDir => continue,
-            _ => bail!("[terms] file must be a path inside the project"),
+            _ => bail!("{what} must be a path inside the project"),
         }
         if path.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
-            bail!("[terms] file must not go through a symlink");
+            bail!("{what} must not go through a symlink");
         }
     }
     Ok(path)
