@@ -106,7 +106,7 @@ pub(crate) fn held_by(
         }
         let nodes = nodes()?;
         let nodes: Vec<&Node> = nodes.iter().collect();
-        let held = mentions(store, root, &flows, &nodes)?;
+        let held = mentions(store, root, &flows, &nodes, &[])?;
         Ok((held.iter().map(mention_json).collect(), section(&held)))
     };
     held().unwrap_or_else(|error| {

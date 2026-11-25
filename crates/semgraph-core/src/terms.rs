@@ -248,6 +248,14 @@ impl Terms {
     }
 }
 
+/// `[terms] ignore_diacritics`: how this project's people type, which flow
+/// phrases are matched by too.
+pub fn ignore_diacritics(section: Option<&toml::Value>) -> bool {
+    section
+        .and_then(|value| value.clone().try_into::<TermsConfig>().ok())
+        .is_some_and(|config| config.ignore_diacritics)
+}
+
 /// The contents of `path` if it is a regular file of at most
 /// [`MAX_FILE_BYTES`], `None` if it does not exist. The file read is the one
 /// checked: a symlink, or a swap between the check and the open, is refused.
@@ -310,7 +318,7 @@ fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
 /// decomposed Vietnamese compare equal. An identifier (`load_user`,
 /// `UserService.save`, `Store::put`) is one word, so a phrase never matches a
 /// part of a name the query writes.
-fn words(text: &str, strip_diacritics: bool) -> Vec<String> {
+pub(crate) fn words(text: &str, strip_diacritics: bool) -> Vec<String> {
     let folded: String = if strip_diacritics {
         text.nfd().filter(|c| !is_combining_mark(*c)).collect()
     } else {

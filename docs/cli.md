@@ -716,12 +716,9 @@ as it is, so run `semgraph sync` first, for instance in CI:
 semgraph sync . && semgraph flows check -p . --dir docs/flows
 ```
 
-Once flows are declared, `semgraph node` and `semgraph impact` (and their MCP
-tools) end an answer that holds a flow's step with a `### Business flows`
-section: one line per flow naming the step and its role, at most three flows,
-those of the symbols asked about first. A `missing` or `ambiguous` step labels
-nothing. `impact --json` carries the same in an added `flows` field. Without
-flows, answers are unchanged.
+Once flows are declared, query answers name them on their own; see
+[Business flows in answers](mcp.md#business-flows-in-answers). `impact --json`
+carries them in an added `flows` field. Without flows, answers are unchanged.
 
 ---
 

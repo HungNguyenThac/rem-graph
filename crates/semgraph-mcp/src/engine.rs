@@ -171,6 +171,8 @@ pub struct SemgraphEngine {
     /// Request-local symbols the answer holds, most relevant first, for the
     /// business flows it names.
     answer_symbols: RefCell<Vec<Node>>,
+    /// Request-local words the user asked, for the flows they name.
+    answer_question: RefCell<Option<String>>,
     /// The index directory (`.semgraph/` by default), for the routing log.
     index_dir: PathBuf,
     /// Whether explore may seed from semantic search: only for the project a
@@ -205,6 +207,7 @@ impl SemgraphEngine {
             source_citations: RefCell::new(HashSet::new()),
             answer_files: RefCell::new(BTreeSet::new()),
             answer_symbols: RefCell::new(Vec::new()),
+            answer_question: RefCell::new(None),
             index_dir: paths.current_root().to_path_buf(),
             semantic_root: true,
         })
@@ -371,22 +374,35 @@ impl SemgraphEngine {
             None => Some(SEMANTIC_SNIPPET_LINES),
         };
         let (terms, _) = self.expand_terms(query.trim());
+        let flows = self.load_flows();
         let Some(ranked) = self.top_chunks(&terms.apply(query.trim()), top_k) else {
-            return Ok(ToolResult::error(
-                "Semantic search is unavailable: it is off (SEMGRAPH_SEMANTIC=0), or this \
-                 index has no chunks yet (run `semgraph sync`). Use semgraph_explore or \
-                 semgraph_search instead.",
-            ));
+            let mut message = "Semantic search is unavailable: it is off (SEMGRAPH_SEMANTIC=0), \
+                               or this index has no chunks yet (run `semgraph sync`). Use \
+                               semgraph_explore or semgraph_search instead."
+                .to_string();
+            // The question alone may still name a flow.
+            if let Some(flows) = &flows {
+                self.flow_mentions(flows, &[], Some(query.trim()), |mentions| {
+                    if let Some(section) = crate::flows::section(mentions) {
+                        message = format!("{message}\n\n{section}");
+                    }
+                });
+            }
+            return Ok(ToolResult::error(message));
         };
         if ranked.is_empty() {
-            return Ok(ToolResult::text(
-                serde_json::json!({ "error": "No results found." }).to_string(),
-            ));
+            let mut answer = serde_json::json!({ "error": "No results found." });
+            if let Some(flows) = &flows {
+                self.add_flows(&mut answer, flows, &[], query.trim());
+            }
+            return Ok(ToolResult::text(answer.to_string()));
         }
         self.answer_files
             .borrow_mut()
             .extend(ranked.iter().map(|(c, _)| c.file_path.clone()));
         let mut by_file: HashMap<String, Vec<Node>> = HashMap::new();
+        // The symbols of the answer, best result first.
+        let mut held: Vec<Node> = Vec::new();
         let results: Vec<Value> = ranked
             .iter()
             .map(|(c, score)| {
@@ -395,10 +411,9 @@ impl SemgraphEngine {
                         .nodes_by_file_path(&c.file_path)
                         .unwrap_or_default()
                 });
-                let symbols: Vec<String> = crate::semantic::chunk_nodes(c, in_file)
-                    .into_iter()
-                    .map(|n| n.name)
-                    .collect();
+                let nodes = crate::semantic::chunk_nodes(c, in_file);
+                held.extend(nodes.iter().cloned());
+                let symbols: Vec<String> = nodes.into_iter().map(|n| n.name).collect();
                 let mut entry = serde_json::json!({
                     "file_path": c.file_path,
                     "start_line": c.start_line,
@@ -425,6 +440,7 @@ impl SemgraphEngine {
         let related: Vec<Value> = crate::semantic::related(&self.store, &names, &shown)
             .into_iter()
             .map(|r| {
+                held.push(r.node.clone());
                 self.answer_files
                     .borrow_mut()
                     .insert(r.node.file_path.clone());
@@ -444,7 +460,24 @@ impl SemgraphEngine {
         if !related.is_empty() {
             answer["related"] = Value::from(related);
         }
+        if let Some(flows) = &flows {
+            let held: Vec<&Node> = held.iter().collect();
+            self.add_flows(&mut answer, flows, &held, query.trim());
+        }
         Ok(ToolResult::text(answer.to_string()))
+    }
+
+    /// The `flows` field of a JSON answer, with `moreFlows` past the third.
+    fn add_flows(&self, answer: &mut Value, flows: &Flows, symbols: &[&Node], question: &str) {
+        self.flow_mentions(flows, symbols, Some(question), |mentions| {
+            let (named, more) = crate::flows::shown(mentions);
+            if !named.is_empty() {
+                answer["flows"] = named.iter().map(crate::flows::mention_json).collect();
+            }
+            if more > 0 {
+                answer["moreFlows"] = more.into();
+            }
+        });
     }
 
     /// Roots from the name search: `explore`'s path when there are no
@@ -656,6 +689,7 @@ impl SemgraphEngine {
         self.source_citations.borrow_mut().clear();
         self.answer_files.borrow_mut().clear();
         self.answer_symbols.borrow_mut().clear();
+        self.answer_question.borrow_mut().take();
         let health = semgraph_watch::watch_health(&self.project_root);
         let result = match tool_name {
             "semgraph_search" => self.handle_search(args),
@@ -686,29 +720,43 @@ impl SemgraphEngine {
         }
     }
 
-    /// End an answer with the flows its symbols take part in. Added after the
-    /// answer's own truncation, which cuts from the end.
+    /// End an answer with the flows its symbols take part in or its question
+    /// names. Added after the answer's own truncation, which cuts from the end.
     fn with_flows(&self, mut result: ToolResult) -> ToolResult {
         let symbols = std::mem::take(&mut *self.answer_symbols.borrow_mut());
-        if result.is_error == Some(true) || symbols.is_empty() {
+        let question = self.answer_question.borrow_mut().take();
+        if result.is_error == Some(true) || (symbols.is_empty() && question.is_none()) {
             return result;
         }
         let Some(flows) = self.load_flows() else {
             return result;
         };
         let symbols: Vec<&Node> = symbols.iter().collect();
-        match crate::flows::mentions(&self.store, &self.project_root, &flows, &symbols) {
-            Ok(mentions) => {
-                if let Some(section) = crate::flows::section(&mentions)
-                    && let Some(content) = result.content.first_mut()
-                {
-                    content.text = format!("{}\n\n{section}", content.text);
-                }
+        self.flow_mentions(&flows, &symbols, question.as_deref(), |mentions| {
+            if let Some(section) = crate::flows::section(mentions)
+                && let Some(content) = result.content.first_mut()
+            {
+                content.text = format!("{}\n\n{section}", content.text);
             }
-            // A label is extra: it never costs the answer.
+        });
+        result
+    }
+
+    /// Hand `then` the flows an answer holding `symbols`, to `question`, names.
+    /// A label is extra: a failure is warned about and never costs the answer.
+    fn flow_mentions(
+        &self,
+        flows: &Flows,
+        symbols: &[&Node],
+        question: Option<&str>,
+        then: impl FnOnce(&[crate::flows::Mention<'_>]),
+    ) {
+        let bare = semgraph_core::terms::ignore_diacritics(self.config.terms.as_ref());
+        let asked = question.map_or_else(Vec::new, |q| flows.asked_about(q, bare));
+        match crate::flows::mentions(&self.store, &self.project_root, flows, symbols, &asked) {
+            Ok(mentions) => then(&mentions),
             Err(error) => tracing::warn!("flows ignored: {error:#}"),
         }
-        result
     }
 
     /// The project's declared flows, `None` when it has none that can be read.
@@ -1625,6 +1673,7 @@ impl SemgraphEngine {
             )
         };
         let asked = path_extraction.stripped_query.trim();
+        self.answer_question.replace(Some(asked.to_string()));
         let (terms, explore_note) = self.expand_terms(asked);
         let match_query = terms.apply(asked).into_owned();
         let exact = self.exact_targets(asked, &terms.added, &path_extraction.line_anchors);
@@ -1666,6 +1715,12 @@ impl SemgraphEngine {
             )));
         }
 
+        let leading = subgraph.exact_ids.iter().chain(&subgraph.roots);
+        self.note_symbols(
+            leading
+                .filter_map(|id| subgraph.node(id))
+                .chain(&subgraph.nodes),
+        );
         let file_count = subgraph.file_order.len();
 
         let mut lines = vec![
@@ -6289,6 +6344,7 @@ mod tests {
             source_citations: RefCell::new(HashSet::new()),
             answer_files: RefCell::new(BTreeSet::new()),
             answer_symbols: RefCell::new(Vec::new()),
+            answer_question: RefCell::new(None),
             semantic_root: false,
         }
     }

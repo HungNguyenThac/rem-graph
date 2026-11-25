@@ -488,6 +488,27 @@ answers). That includes a table that is a symlink, not a regular file or over
 about the same way and none of them applies; the rest of the table does. An
 unknown key in `[terms]` is warned about and ignored.
 
+### Business flows in answers
+
+A project's [declared flows](cli.md#semgraph-flows--declared-business-flows)
+reach an agent through the tools it already calls, with no extra call:
+
+- `semgraph_node`, `semgraph_impact` and `semgraph_explore` (and their CLI
+  forms) end an answer that holds a flow's step with a `### Business flows`
+  section, one line per flow naming the step and its role;
+- `semgraph_explore` and `semgraph_semantic` also name a flow whose `phrases`
+  the query uses as whole, adjacent words, even when nothing else is found.
+  `[terms] ignore_diacritics` applies to these phrases too;
+- `semgraph_semantic` carries them in an added `flows` field,
+  `[{"id", "title", "steps": [{"step", "of", "role", "symbol"}], "phrase"}]`,
+  with `moreFlows` when some are left out.
+
+An answer names at most three flows: those the question names, then those of
+the symbols it leads with. A `missing` or `ambiguous` step labels nothing. The
+files are read on every call, so an edit needs no `sync`; a declaration that
+cannot be read is warned about on stderr and never fails a query. A project
+without flows answers exactly as before.
+
 ### Semantic seeds
 
 When the index holds semantic chunks (see `semgraph status`, "semantic

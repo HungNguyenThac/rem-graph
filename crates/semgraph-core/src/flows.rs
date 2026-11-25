@@ -6,7 +6,7 @@
 //! or node ID, and is looked up when it is read.
 
 use crate::config::FlowsConfig;
-use crate::terms::{contained, read_regular};
+use crate::terms::{contained, read_regular, words};
 use crate::types::NodeKind;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -147,6 +147,33 @@ impl Flows {
         self.flows.iter().find(|flow| flow.id == id)
     }
 
+    /// The flows whose phrases `question` contains as whole, adjacent words,
+    /// each with the longest such phrase; longest first, then by id. Unlike
+    /// terms, one flow's phrase never hides another's.
+    pub fn asked_about(&self, question: &str, ignore_diacritics: bool) -> Vec<(&Flow, &str)> {
+        let asked = words(question, ignore_diacritics);
+        let mut found: Vec<(usize, &Flow, &str)> = self
+            .flows
+            .iter()
+            .filter_map(|flow| {
+                flow.phrases
+                    .iter()
+                    .filter_map(|phrase| {
+                        let wanted = words(phrase, ignore_diacritics);
+                        let said = !wanted.is_empty()
+                            && asked.windows(wanted.len()).any(|window| window == wanted);
+                        said.then_some((wanted.len(), flow, phrase.as_str()))
+                    })
+                    .max_by_key(|(length, _, _)| *length)
+            })
+            .collect();
+        found.sort_by_key(|(length, flow, _)| (std::cmp::Reverse(*length), &flow.id));
+        found
+            .into_iter()
+            .map(|(_, flow, phrase)| (flow, phrase))
+            .collect()
+    }
+
     fn warn(&mut self) {
         let ids: BTreeSet<&str> = self.flows.iter().map(|f| f.id.as_str()).collect();
         for flow in &self.flows {
@@ -189,6 +216,9 @@ pub fn parse(json: &str, id: &str) -> Result<Flow> {
     }
     if flow.steps.is_empty() {
         bail!("steps is empty");
+    }
+    if let Some(phrase) = flow.phrases.iter().find(|p| words(p, false).is_empty()) {
+        bail!("phrase {phrase:?} has no word");
     }
     for (number, step) in (1..).zip(&flow.steps) {
         let blank = |value: &Option<String>| value.as_deref().is_some_and(|v| v.trim().is_empty());
@@ -234,6 +264,42 @@ mod tests {
             assert_ne!(json, ENROLL, "{from}");
             assert!(parse(&json, "enroll").is_err(), "{to}");
         }
+    }
+
+    #[test]
+    fn every_flow_a_question_names_is_found() {
+        let flow = |id: &str, phrases: &[&str]| {
+            let mut flow = parse(ENROLL, "enroll").unwrap();
+            flow.id = id.to_string();
+            flow.phrases = phrases.iter().map(|p| p.to_string()).collect();
+            flow
+        };
+        let flows = Flows {
+            flows: vec![
+                flow("a", &["đăng ký"]),
+                flow("b", &["đăng ký học", "enroll"]),
+                flow("c", &["đăng ký"]),
+                flow("d", &["học phí"]),
+            ],
+            ..Flows::default()
+        };
+        let found = |question: &str, bare: bool| -> Vec<(&str, &str)> {
+            flows
+                .asked_about(question, bare)
+                .into_iter()
+                .map(|(flow, phrase)| (flow.id.as_str(), phrase))
+                .collect()
+        };
+        // A longer phrase of one flow does not hide the others.
+        assert_eq!(
+            found("Đăng ký học thế nào?", false),
+            [("b", "đăng ký học"), ("a", "đăng ký"), ("c", "đăng ký")]
+        );
+        assert_eq!(found("dang ky", true), [("a", "đăng ký"), ("c", "đăng ký")]);
+        assert!(found("dang ky", false).is_empty());
+        // Not inside an identifier.
+        assert!(found("call enroll_student", false).is_empty());
+        assert!(parse(&ENROLL.replace("ghi danh", "?"), "enroll").is_err());
     }
 
     #[test]

@@ -5,6 +5,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "support/synthetic_model.rs"]
+mod synthetic_model;
+
 struct Project(PathBuf);
 
 impl Drop for Project {
@@ -64,18 +67,26 @@ impl Project {
     }
 
     /// Run in the project: whether it succeeded, and everything it printed.
+    /// Semantic search is off unless [`Project::with_model`] set it up.
     fn run(&self, args: &[&str]) -> (bool, String) {
         let mut command = Command::new(env!("CARGO_BIN_EXE_semgraph"));
         command.args(args);
-        if args[0] == "init" || args[0] == "sync" {
+        if ["init", "sync", "index"].contains(&args[0]) {
             command.arg(&self.0);
         } else {
             command.arg("-p").arg(&self.0);
         }
+        let model = self.0.join(".model");
+        if model.is_dir() {
+            command
+                .env("SEMGRAPH_MODEL_PATH", &model)
+                .env_remove("SEMGRAPH_SEMANTIC");
+        } else {
+            command.env("SEMGRAPH_SEMANTIC", "0");
+        }
         let output = command
             .env("SEMGRAPH_NO_DAEMON", "1")
             .env("SEMGRAPH_NO_WATCH", "1")
-            .env("SEMGRAPH_SEMANTIC", "0")
             .current_dir(Path::new(&self.0))
             .output()
             .expect("run semgraph binary");
@@ -169,4 +180,45 @@ fn node_and_impact_name_the_flows_they_touch() {
     let answer: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(answer["flows"][0]["id"], "enrollment", "{text}");
     assert_eq!(answer["flows"][0]["steps"][0]["step"], 2, "{text}");
+}
+
+#[test]
+fn explore_and_semantic_suggest_the_flow_a_question_names() {
+    let project = Project::new();
+    project.write(".semgraph/flows/enrollment.json", FLOW);
+
+    // A name in a flow brings its label.
+    let (ok, text) = project.run(&["explore", "EnrollmentService.enroll"]);
+    assert!(
+        ok && text.contains("- `enrollment` Student enrollment — step 1/2 [logic]"),
+        "{text}"
+    );
+    // The wording alone does, when nothing else is found.
+    let (ok, text) = project.run(&["explore", "ghi danh khoá mới"]);
+    assert!(
+        ok && text.contains("No relevant code found") && text.contains("matches \"ghi danh\""),
+        "{text}"
+    );
+    // Semantic search is off in this run: the flow is still suggested.
+    let (ok, text) = project.run(&["semantic", "ghi danh"]);
+    assert!(
+        !ok && text.contains("`enrollment` Student enrollment"),
+        "{text}"
+    );
+}
+
+#[test]
+fn semantic_results_carry_the_flows_they_hold() {
+    let project = Project::new();
+    synthetic_model::write_model(&project.0.join(".model"));
+    let (ok, text) = project.run(&["index"]);
+    assert!(ok, "{text}");
+    project.write(".semgraph/flows/enrollment.json", FLOW);
+
+    let (ok, text) = project.run(&["semantic", "save student"]);
+    assert!(ok, "{text}");
+    let answer: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(answer["flows"][0]["id"], "enrollment", "{text}");
+    assert!(answer["flows"][0]["steps"][0]["step"].is_number(), "{text}");
+    assert!(answer["flows"][0].get("phrase").is_none(), "{text}");
 }

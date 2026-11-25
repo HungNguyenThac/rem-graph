@@ -164,11 +164,13 @@ pub fn resolve_flow(
         .collect()
 }
 
-/// A flow an answer holds steps of.
+/// A flow an answer holds steps of, or the question named.
 pub struct Mention<'a> {
     pub flow: &'a Flow,
     /// 1-based numbers of the steps held, the most relevant first.
     pub steps: Vec<usize>,
+    /// The flow's phrase the question used.
+    pub phrase: Option<&'a str>,
 }
 
 /// Whether `node` could be what `step` declares, judged without the index: the
@@ -187,15 +189,18 @@ fn may_be(step: &Step, node: &Node) -> bool {
     }
 }
 
-/// The flows holding any of `nodes`, which come most relevant first. A step
-/// that is ambiguous or missing holds nothing.
+/// The flows `asked` names (see [`Flows::asked_about`]), then those holding
+/// any of `nodes`, which come most relevant first. A step that is ambiguous or
+/// missing holds nothing.
 pub fn mentions<'a>(
     store: &Store,
     project_root: &Path,
     flows: &'a Flows,
     nodes: &[&Node],
+    asked: &[(&'a Flow, &'a str)],
 ) -> anyhow::Result<Vec<Mention<'a>>> {
-    let mut found: Vec<(usize, Mention<'a>)> = Vec::new();
+    // Rank: the question's flows in their order, then by the first node held.
+    let mut found: Vec<((bool, usize), Mention<'a>)> = Vec::new();
     for flow in &flows.flows {
         let mut held: Vec<(usize, usize)> = Vec::new();
         for (number, step) in (1..).zip(&flow.steps) {
@@ -218,23 +223,38 @@ pub fn mentions<'a>(
             }
         }
         held.sort_unstable();
-        if let Some(&(first, _)) = held.first() {
-            let steps = held.into_iter().map(|(_, number)| number).collect();
-            found.push((first, Mention { flow, steps }));
-        }
+        let named = asked.iter().position(|(named, _)| named.id == flow.id);
+        let rank = match (named, held.first()) {
+            (Some(order), _) => (false, order),
+            (None, Some(&(first, _))) => (true, first),
+            (None, None) => continue,
+        };
+        let mention = Mention {
+            flow,
+            steps: held.into_iter().map(|(_, number)| number).collect(),
+            phrase: named.map(|order| asked[order].1),
+        };
+        found.push((rank, mention));
     }
     found.sort_by(|a, b| (a.0, &a.1.flow.id).cmp(&(b.0, &b.1.flow.id)));
     Ok(found.into_iter().map(|(_, mention)| mention).collect())
 }
 
+/// The flows an answer names, and how many more there are.
+pub fn shown<'a, 'm>(mentions: &'m [Mention<'a>]) -> (&'m [Mention<'a>], usize) {
+    let count = mentions.len().min(SHOWN_FLOWS);
+    (&mentions[..count], mentions.len() - count)
+}
+
 /// The section an answer ends with: a line per flow, at most three. `None`
-/// when it holds no flow.
+/// when it names no flow.
 pub fn section(mentions: &[Mention<'_>]) -> Option<String> {
     if mentions.is_empty() {
         return None;
     }
     let mut lines = vec!["### Business flows".to_string()];
-    for mention in mentions.iter().take(SHOWN_FLOWS) {
+    let (named, more) = shown(mentions);
+    for mention in named {
         let flow = mention.flow;
         let mut line = format!("- `{}` {}", flow.id, flow.title);
         if let Some((&first, rest)) = mention.steps.split_first() {
@@ -249,10 +269,14 @@ pub fn section(mentions: &[Mention<'_>]) -> Option<String> {
                 let rest: Vec<String> = rest.iter().map(usize::to_string).collect();
                 line.push_str(&format!(" (also steps {})", rest.join(", ")));
             }
+        } else {
+            line.push_str(&format!(" — {} steps", flow.steps.len()));
+        }
+        if let Some(phrase) = mention.phrase {
+            line.push_str(&format!("; matches \"{phrase}\""));
         }
         lines.push(line);
     }
-    let more = mentions.len().saturating_sub(SHOWN_FLOWS);
     if more > 0 {
         lines.push(format!("(+{more} more flows)"));
     }
@@ -276,7 +300,11 @@ pub fn mention_json(mention: &Mention<'_>) -> Value {
             })
         })
         .collect();
-    json!({ "id": flow.id, "title": flow.title, "steps": steps })
+    let mut out = json!({ "id": flow.id, "title": flow.title, "steps": steps });
+    if let Some(phrase) = mention.phrase {
+        out["phrase"] = json!(phrase);
+    }
+    out
 }
 
 /// What a step declares, as one phrase.
@@ -533,7 +561,7 @@ mod tests {
             ],
             ..Flows::default()
         };
-        let held = mentions(&store, &root, &flows, &[&save, &send]).unwrap();
+        let held = mentions(&store, &root, &flows, &[&save, &send], &[]).unwrap();
         let ids: Vec<&str> = held.iter().map(|m| m.flow.id.as_str()).collect();
         assert_eq!(ids, ["c", "b", "d", "e"]);
         assert_eq!(held[0].steps, [2, 1]);
@@ -546,7 +574,17 @@ mod tests {
             !text.contains("`e`") && text.contains("(+1 more flows)"),
             "{text}"
         );
-        assert!(section(&mentions(&store, &root, &flows, &[&draft]).unwrap()).is_none());
+        assert!(section(&mentions(&store, &root, &flows, &[&draft], &[]).unwrap()).is_none());
+
+        // A flow the question names leads, and needs no symbol at all.
+        let asked = [(&flows.flows[0], "lưu")];
+        let named = mentions(&store, &root, &flows, &[&send], &asked).unwrap();
+        assert_eq!(named[0].flow.id, "a");
+        let text = section(&named).unwrap();
+        assert!(
+            text.contains("- `a` A — 1 steps; matches \"lưu\""),
+            "{text}"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }
