@@ -36,6 +36,23 @@ pub struct Config {
     pub indexing: IndexingConfig,
     #[serde(default)]
     pub watch: WatchConfig,
+    /// `[terms]` as written. [`crate::terms`] reads it, so a wrong value there
+    /// disables terms alone instead of failing the whole file.
+    #[serde(default)]
+    pub terms: Option<toml::Value>,
+}
+
+/// `[terms]`: the project's query terms table.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct TermsConfig {
+    /// The table, relative to the project root. Default: `terms.json` in the
+    /// index directory.
+    pub file: Option<PathBuf>,
+    /// Match phrases without diacritics.
+    pub ignore_diacritics: bool,
+    /// Have `explore` say which terms it applied.
+    pub explore_note: bool,
 }
 
 /// Application settings.

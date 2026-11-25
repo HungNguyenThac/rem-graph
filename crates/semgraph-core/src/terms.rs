@@ -1,0 +1,279 @@
+//! The project's `terms` table: phrases people type, mapped to names in code.
+//!
+//! A query that contains a phrase gets that phrase's names appended before it
+//! is searched. The table is read on every call, so an edit needs no sync.
+
+use crate::config::TermsConfig;
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashSet};
+use std::io::ErrorKind;
+use std::path::{Component, Path, PathBuf};
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
+
+const FILE_NAME: &str = "terms.json";
+const MAX_FILE_BYTES: u64 = 1 << 20;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TermsFile {
+    terms: BTreeMap<String, Names>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Names {
+    One(String),
+    Many(Vec<String>),
+}
+
+struct Entry {
+    words: Vec<String>,
+    phrase: String,
+    names: Vec<String>,
+}
+
+/// A loaded table.
+#[derive(Default)]
+pub struct Terms {
+    entries: Vec<Entry>,
+    ignore_diacritics: bool,
+    /// `[terms] explore_note`: whether `explore` says which terms it applied.
+    pub explore_note: bool,
+}
+
+/// A phrase the query contains and the names it stands for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Match {
+    pub phrase: String,
+    pub names: Vec<String>,
+}
+
+/// What a table adds to one query.
+#[derive(Debug, Default)]
+pub struct Expansion {
+    /// Matched phrases, in the order the query reaches them.
+    pub matched: Vec<Match>,
+    /// Their names the query does not already spell, each once.
+    pub added: Vec<String>,
+}
+
+impl Expansion {
+    /// The text to search for.
+    pub fn apply<'a>(&self, query: &'a str) -> Cow<'a, str> {
+        if self.added.is_empty() {
+            Cow::Borrowed(query)
+        } else {
+            Cow::Owned(format!("{query} {}", self.added.join(" ")))
+        }
+    }
+}
+
+impl Terms {
+    /// Read the table of one project. `section` is `[terms]` as written. A
+    /// project with no `terms.json` and no `file` setting has an empty table.
+    pub fn load(
+        section: Option<&toml::Value>,
+        project_root: &Path,
+        index_dir: &Path,
+    ) -> Result<Self> {
+        let config: TermsConfig = match section {
+            Some(value) => value.clone().try_into().context("reading [terms]")?,
+            None => TermsConfig::default(),
+        };
+        let path = match &config.file {
+            Some(file) => contained(project_root, file)?,
+            None => index_dir.join(FILE_NAME),
+        };
+        let meta = match path.symlink_metadata() {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == ErrorKind::NotFound && config.file.is_none() => {
+                return Ok(Self::default());
+            }
+            Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+        };
+        if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
+            bail!("{} is not a regular file of at most 1 MiB", path.display());
+        }
+        let json = std::fs::read_to_string(&path)
+            .with_context(|| format!("reading {}", path.display()))?;
+        Self::parse(&json, &config).with_context(|| format!("parsing {}", path.display()))
+    }
+
+    fn parse(json: &str, config: &TermsConfig) -> Result<Self> {
+        let file: TermsFile = serde_json::from_str(json)?;
+        let ignore_diacritics = config.ignore_diacritics;
+        let mut entries = Vec::with_capacity(file.terms.len());
+        for (phrase, names) in file.terms {
+            let words = words(&phrase, ignore_diacritics);
+            if words.is_empty() {
+                bail!("phrase {phrase:?} has no word");
+            }
+            let names = match names {
+                Names::One(name) => vec![name],
+                Names::Many(names) => names,
+            };
+            if names.is_empty()
+                || names
+                    .iter()
+                    .any(|n| n.is_empty() || n.contains(char::is_whitespace))
+            {
+                bail!("phrase {phrase:?} needs names without spaces");
+            }
+            entries.push(Entry {
+                words,
+                phrase,
+                names,
+            });
+        }
+        Ok(Self {
+            entries,
+            ignore_diacritics,
+            explore_note: config.explore_note,
+        })
+    }
+
+    /// The phrases `query` contains as whole, adjacent words.
+    // ponytail: linear scan of the table, and words are split on
+    // non-alphanumerics, so scripts written without spaces never match.
+    pub fn expand(&self, query: &str) -> Expansion {
+        let asked = words(query, self.ignore_diacritics);
+        let mut found: Vec<(usize, &Entry)> = self
+            .entries
+            .iter()
+            .filter_map(|entry| {
+                asked
+                    .windows(entry.words.len())
+                    .position(|window| window == entry.words)
+                    .map(|at| (at, entry))
+            })
+            .collect();
+        // Stable, so phrases at one position keep the table's order.
+        found.sort_by_key(|(at, _)| *at);
+        let mut seen: HashSet<&str> = query
+            .split_whitespace()
+            .map(|t| t.trim_matches(|c: char| !(c.is_alphanumeric() || c == '_')))
+            .collect();
+        let mut out = Expansion::default();
+        for (_, entry) in found {
+            for name in &entry.names {
+                if seen.insert(name) {
+                    out.added.push(name.clone());
+                }
+            }
+            out.matched.push(Match {
+                phrase: entry.phrase.clone(),
+                names: entry.names.clone(),
+            });
+        }
+        out
+    }
+}
+
+/// Lowercase words of `text`, composed (NFC) so that precomposed and
+/// decomposed Vietnamese compare equal.
+fn words(text: &str, strip_diacritics: bool) -> Vec<String> {
+    let folded: String = if strip_diacritics {
+        text.nfd().filter(|c| !is_combining_mark(*c)).collect()
+    } else {
+        text.nfc().collect()
+    };
+    let mut folded = folded.to_lowercase();
+    if strip_diacritics {
+        // `đ` is a letter of its own, with no mark to decompose.
+        folded = folded.replace('đ', "d");
+    }
+    folded
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// `file` under `root`, refusing anything that could name a path outside it:
+/// absolute paths, `..`, and symlinks on the way.
+fn contained(root: &Path, file: &Path) -> Result<PathBuf> {
+    let mut path = root.to_path_buf();
+    for part in file.components() {
+        match part {
+            Component::Normal(name) => path.push(name),
+            Component::CurDir => continue,
+            _ => bail!("[terms] file must be a path inside the project"),
+        }
+        if path.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
+            bail!("[terms] file must not go through a symlink");
+        }
+    }
+    Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TABLE: &str = r#"{"terms": {
+        "học viên": ["StudentService", "enrollStudent"],
+        "quyền": "AccessPolicy",
+        "thanh toán": "PaymentService"
+    }}"#;
+
+    fn table(ignore_diacritics: bool) -> Terms {
+        let config = TermsConfig {
+            ignore_diacritics,
+            ..TermsConfig::default()
+        };
+        Terms::parse(TABLE, &config).unwrap()
+    }
+
+    #[test]
+    fn whole_adjacent_words_match_in_query_order() {
+        let expansion = table(false).expand("Quyền của HỌC VIÊN? StudentService");
+        let phrases: Vec<_> = expansion.matched.iter().map(|m| &m.phrase).collect();
+        assert_eq!(phrases, ["quyền", "học viên"]);
+        // The name the query already spells is not appended again.
+        assert_eq!(expansion.added, ["AccessPolicy", "enrollStudent"]);
+        assert!(table(false).expand("học sinh viên").matched.is_empty());
+        assert_eq!(table(false).expand("nothing").apply("nothing"), "nothing");
+    }
+
+    #[test]
+    fn decomposed_input_matches_and_diacritics_are_optional() {
+        let decomposed: String = "thanh toán".nfd().collect();
+        assert_eq!(table(false).expand(&decomposed).added, ["PaymentService"]);
+        assert!(table(false).expand("hoc vien").added.is_empty());
+        assert_eq!(table(true).expand("hoc vien").added.len(), 2);
+    }
+
+    #[test]
+    fn malformed_tables_are_refused() {
+        let config = TermsConfig::default();
+        for json in [
+            r#"{"term": {}}"#,
+            r#"{"terms": {" ? ": "A"}}"#,
+            r#"{"terms": {"a": []}}"#,
+            r#"{"terms": {"a": "Two Words"}}"#,
+        ] {
+            assert!(Terms::parse(json, &config).is_err(), "{json}");
+        }
+    }
+
+    #[test]
+    fn loading_stays_inside_the_project() {
+        let root = std::env::temp_dir().join(format!("cg-terms-{}", std::process::id()));
+        let index = root.join(".semgraph");
+        std::fs::create_dir_all(&index).unwrap();
+        let load = |section: &str| {
+            let section: toml::Value = toml::Value::Table(toml::from_str(section).unwrap());
+            Terms::load(Some(&section), &root, &index)
+        };
+        assert!(Terms::load(None, &root, &index).unwrap().entries.is_empty());
+        std::fs::write(index.join(FILE_NAME), TABLE).unwrap();
+        assert_eq!(Terms::load(None, &root, &index).unwrap().entries.len(), 3);
+        assert!(load("file = \"../terms.json\"").is_err());
+        assert!(load("file = \"/etc/hosts\"").is_err());
+        assert!(load("file = \"absent.json\"").is_err());
+        assert!(load("ignore_diacritics = \"yes\"").is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
