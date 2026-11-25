@@ -410,7 +410,9 @@ pub fn render(flow: &Flow, resolutions: &[Resolution]) -> String {
             .first()
             .and_then(|n| n.signature.as_deref());
         if let Some(signature) = signature.filter(|_| one_place) {
-            lines.push(format!("   `{}`", signature.replace('\n', " ")));
+            // A signature written over several lines keeps its indentation.
+            let signature: Vec<&str> = signature.split_whitespace().collect();
+            lines.push(format!("   `{}`", signature.join(" ")));
         }
         if let Some(via) = &step.via {
             lines.push(format!("   via: {via}"));
