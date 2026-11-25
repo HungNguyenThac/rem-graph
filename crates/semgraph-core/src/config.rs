@@ -24,21 +24,45 @@
 use crate::IndexPaths;
 use anyhow::{Context, Result};
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// Top-level configuration.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct Config {
+    #[serde(default)]
     pub app: AppConfig,
     #[serde(default)]
     pub indexing: IndexingConfig,
     #[serde(default)]
     pub watch: WatchConfig,
+    /// `[terms]` as written. [`crate::terms`] reads it, so a wrong value there
+    /// disables terms alone instead of failing the whole file.
+    #[serde(default)]
+    pub terms: Option<toml::Value>,
+}
+
+/// `[terms]`: the project's query terms table.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct TermsConfig {
+    /// The table, relative to the project root. Default: `terms.json` in the
+    /// index directory.
+    pub file: Option<PathBuf>,
+    /// Match phrases without diacritics.
+    pub ignore_diacritics: bool,
+    /// Have `explore` say which terms it applied.
+    pub explore_note: bool,
+    /// Keys not read here, kept so they can be warned about: refusing them
+    /// would turn terms off over a typo or a setting a later version adds.
+    #[serde(flatten)]
+    pub unknown: BTreeMap<String, toml::Value>,
 }
 
 /// Application settings.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
 pub struct AppConfig {
     pub name: String,
     #[serde(default = "default_log_level")]
@@ -47,6 +71,15 @@ pub struct AppConfig {
 
 fn default_log_level() -> String {
     "info".to_string()
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            name: "semgraph".to_string(),
+            log_level: default_log_level(),
+        }
+    }
 }
 
 /// Indexing configuration.
@@ -268,19 +301,6 @@ impl Default for WatchConfig {
         Self {
             enabled: default_watch_enabled(),
             debounce_ms: default_watch_debounce_ms(),
-        }
-    }
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            app: AppConfig {
-                name: "semgraph".to_string(),
-                log_level: default_log_level(),
-            },
-            indexing: IndexingConfig::default(),
-            watch: WatchConfig::default(),
         }
     }
 }
@@ -563,6 +583,13 @@ max_file_size = 2097152
         assert_eq!(cfg.indexing.max_file_size, default_max_file_size());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_without_an_app_section_parses() {
+        let cfg: Config = toml::from_str("[watch]\nenabled = false\n").expect("parses");
+        assert_eq!(cfg.app.name, "semgraph");
+        assert!(!cfg.watch.enabled);
     }
 
     #[test]
