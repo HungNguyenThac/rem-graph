@@ -93,6 +93,20 @@ pub struct Expansion {
 }
 
 impl Expansion {
+    /// The names a search treats as spelled by the query: `recognized` (those
+    /// the query writes in a form read as a name), then every name of the
+    /// applied phrases. A name the query already writes is not in `added`, so
+    /// `added` alone would drop it.
+    pub fn spelled_names(&self, recognized: &[String]) -> Vec<String> {
+        let mut names = recognized.to_vec();
+        for name in self.matched.iter().flat_map(|m| &m.names) {
+            if !names.contains(name) {
+                names.push(name.clone());
+            }
+        }
+        names
+    }
+
     /// The text to search for.
     pub fn apply<'a>(&self, query: &'a str) -> Cow<'a, str> {
         if self.added.is_empty() {
@@ -139,7 +153,8 @@ impl Terms {
     }
 
     fn parse(json: &str, config: &TermsConfig) -> Result<Self> {
-        let file: TermsFile = serde_json::from_str(json)?;
+        // Windows editors save UTF-8 with a mark JSON does not allow.
+        let file: TermsFile = serde_json::from_str(json.strip_prefix('\u{feff}').unwrap_or(json))?;
         let ignore_diacritics = config.ignore_diacritics;
         let mut entries = Vec::with_capacity(file.terms.0.len());
         let mut phrases: BTreeMap<Vec<String>, String> = BTreeMap::new();
@@ -292,7 +307,9 @@ fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
 }
 
 /// Lowercase words of `text`, composed (NFC) so that precomposed and
-/// decomposed Vietnamese compare equal.
+/// decomposed Vietnamese compare equal. An identifier (`load_user`,
+/// `UserService.save`, `Store::put`) is one word, so a phrase never matches a
+/// part of a name the query writes.
 fn words(text: &str, strip_diacritics: bool) -> Vec<String> {
     let folded: String = if strip_diacritics {
         text.nfd().filter(|c| !is_combining_mark(*c)).collect()
@@ -305,8 +322,10 @@ fn words(text: &str, strip_diacritics: bool) -> Vec<String> {
         folded = folded.replace('đ', "d");
     }
     folded
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
+        .split(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '.' | ':')))
+        // A sentence's period or a label's colon is not part of the word.
+        .map(|w| w.trim_matches(['.', ':']))
+        .filter(|w| w.chars().any(char::is_alphanumeric))
         .map(str::to_owned)
         .collect()
 }
@@ -370,6 +389,36 @@ mod tests {
         // Another case is another name: the exact spelling still has to be added.
         let expansion = terms.expand("lưu (UserService.save), Store::put? payment");
         assert_eq!(expansion.added, ["Payment"]);
+    }
+
+    #[test]
+    fn a_phrase_never_matches_inside_an_identifier() {
+        let json = r#"{"terms": {"save": "Gateway", "user": "Account", "node.js": "Runtime"}}"#;
+        let terms = Terms::parse(json, &TermsConfig::default()).unwrap();
+        let query = "UserService.save load_user user_id Store::save";
+        assert!(terms.expand(query).matched.is_empty());
+        // Punctuation around a word is still not part of it.
+        let expansion = terms.expand("user: (save). Node.js?");
+        assert_eq!(expansion.added, ["Account", "Gateway", "Runtime"]);
+    }
+
+    #[test]
+    fn a_name_the_query_writes_still_counts_as_spelled() {
+        let json = r#"{"terms": {"thanh toán": ["Payment", "Gateway.charge"]}}"#;
+        let terms = Terms::parse(json, &TermsConfig::default()).unwrap();
+        let expansion = terms.expand("thanh toán Payment");
+        assert_eq!(expansion.added, ["Gateway.charge"]);
+        assert_eq!(
+            expansion.spelled_names(&["Gateway.charge".to_string()]),
+            ["Gateway.charge", "Payment"]
+        );
+    }
+
+    #[test]
+    fn a_byte_order_mark_does_not_turn_the_table_off() {
+        let json = format!("\u{feff}{TABLE}");
+        let terms = Terms::parse(&json, &TermsConfig::default()).unwrap();
+        assert_eq!(terms.entries.len(), 4);
     }
 
     #[test]

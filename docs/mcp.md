@@ -455,13 +455,15 @@ the code is written in). The table is `terms.json` in the index directory:
 ```
 
 A phrase matches when its words appear adjacent and whole in the query,
-ignoring case and Unicode composition. Where matches overlap, even partly, the
-longest phrase wins (the earlier one if equally long) and the others are not
-applied there. `semgraph_explore` and
+ignoring case and Unicode composition. An identifier in the query (`load_user`,
+`UserService.save`, `Store::put`) is one word, so no phrase matches a part of
+it. Where matches overlap, even partly, the longest phrase wins (the earlier one
+if equally long) and the others are not applied there. `semgraph_explore` and
 `semgraph_semantic` (and their CLI forms) then search for the query with the
 matched names appended, and treat those names as spelled by the query. Whether
-`explore` takes the graph path or semantic seeds, and the explanation it gives
-when it finds nothing, are still decided on the query as asked.
+`explore` takes the graph path or semantic seeds, whether it keeps test files,
+and the explanation it gives when it finds nothing, are still decided on the
+query as asked.
 `semgraph_semantic` reports the applied phrases in an added `terms` field,
 `[{"phrase", "names"}]`. The table is read on every call, so an edit needs no
 `sync`; a project without one answers as before.
