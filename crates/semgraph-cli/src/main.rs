@@ -39,6 +39,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 mod diagnostics;
+mod flows;
 mod installer;
 mod structural_gate;
 mod viewer_gate;
@@ -504,6 +505,11 @@ enum Command {
         #[arg(short = 'j', long = "json")]
         json: bool,
     },
+    /// The project's declared business flows, checked against the index.
+    Flows {
+        #[command(subcommand)]
+        action: flows::FlowsAction,
+    },
     Export {
         /// Project root. Query commands require `-p/--path`; do not append the
         /// project as another positional argument.
@@ -844,6 +850,7 @@ fn run(cli: Cli) -> Result<()> {
             filter,
         } => cmd_affected(files, path, depth, filter),
         Command::Check { path, json } => cmd_check(path, json),
+        Command::Flows { action } => flows::run(action),
         Command::Audit {
             path,
             orphans,

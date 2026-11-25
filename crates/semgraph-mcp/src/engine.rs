@@ -5287,7 +5287,7 @@ fn is_bare_windows_drive(path: &str) -> bool {
 /// index does not contain? Lexical escapes and platform prefixes are rejected
 /// before any metadata call; symlink components are rejected rather than
 /// followed, so this honesty probe cannot leave the project tree.
-fn project_regular_file_exists(project_root: &Path, relative: &str) -> bool {
+pub(crate) fn project_regular_file_exists(project_root: &Path, relative: &str) -> bool {
     let normalized = relative.replace('\\', "/");
     let bytes = normalized.as_bytes();
     if normalized.starts_with('/') || bytes.get(1) == Some(&b':') && bytes[0].is_ascii_alphabetic()
@@ -5779,7 +5779,7 @@ fn query_mentions_tests(query: &str) -> bool {
 
 /// Kinds the ambient-declaration predicate ignores: they describe a file's
 /// plumbing rather than what it declares (upstream `9efae0f`).
-fn is_ambient_bookkeeping_kind(kind: NodeKind) -> bool {
+pub(crate) fn is_ambient_bookkeeping_kind(kind: NodeKind) -> bool {
     matches!(
         kind,
         NodeKind::File | NodeKind::Import | NodeKind::Export | NodeKind::Parameter

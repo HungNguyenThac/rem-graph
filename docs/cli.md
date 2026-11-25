@@ -39,6 +39,7 @@
 | `affected`        | Given changed files, the affected symbol set                                                                                             | `[files...]`, `-p`, `-d/--depth`, `--filter`                                                                                               |
 | `check`           | Detect circular dependencies (each cycle as `a.ts -> b.ts -> a.ts`)                                                                      | `-p/--path`, `-j/--json`                                                                                                                   |
 | `audit`           | Read-only Godot resource audit: orphan resources, dangling references, impact                                                            | `-p`, `--orphans`, `--dangling`, `--impact <path>` (≥1 required), `--verify-plan`, `--include <PREFIX>`, `--exclude <PREFIX>`, `-j/--json` |
+| `flows`           | Declared business flows: list, show one, check every step against the index                                                              | `<action>` (`list`, `show <id>`, `check`), `-p`, `--dir`, `-j/--json`                                                                      |
 | `export`          | Export the whole code graph as NetworkX node-link JSON                                                                                   | `-p/--path`, `-o/--out <file>`, `--no-centrality`                                                                                          |
 | `explore`         | Explore an area with the same deterministic engine/output as `semgraph_explore`                                                          | `<query>`, `-p`, `--max-files <1..20>`, `-j/--json`                                                                                        |
 | `semantic`        | Locate code by meaning with the `semgraph_semantic` engine (Semble's hybrid search; JSON locations, symbol names and snippets, no graph) | `<query>`, `-p`, `--top-k` (default 5), `--max-snippet-lines` (default 10, `0` = locations only)                                           |
@@ -656,6 +657,64 @@ resource files that have no tree-sitter grammar and so no graph edges of their
 own. Such a target used to report `nodeCount: 13, edgeCount: 0` while listing 12
 referrers under `affected`; it now reports `edgeCount: 12` with
 `resourceEdgeCount: 12`. See [`godot.md`](godot.md#resource-audit-semgraph-audit).
+
+---
+
+## `semgraph flows` — declared business flows
+
+A flow names, once, what takes part in a piece of business behavior, including
+what the graph cannot connect. Each flow is one JSON file, `<id>.json`:
+
+```json
+{
+  "id": "student-enrollment",
+  "title": "Student enrollment",
+  "description": "A student picks a course; the seat is checked, saved, announced.",
+  "phrases": ["enroll", "ghi danh"],
+  "related": ["group-enrollment"],
+  "steps": [
+    { "role": "entry", "symbol": "EnrollmentController.create" },
+    { "role": "logic", "symbol": "EnrollmentService.enroll", "note": "Extend here." },
+    { "role": "event", "symbol": "EnrollmentCreatedHandler.handle", "via": "event enrollment.created" },
+    { "role": "test", "file": "test/enrollment.e2e-spec.ts" }
+  ]
+}
+```
+
+`id`, `title`, `description` and `steps` are required; `id` equals the file
+name. A step has a `role` and a `symbol`, a `file`, or both; `kind` (`method`,
+`class`, `component`...), `via` and `note` are optional. Unknown keys are
+refused. The shared roles are `entry`, `guard`, `logic`, `storage`, `event`,
+`job`, `ui`, `config` and `test`; another role is accepted with a warning.
+
+The files are read from `flows/` in the index directory. `[flows] dir` in the
+index directory's `config.toml` names a directory of the project instead (for
+example `docs/flows`, to review and version them); `--dir` overrides both, for a
+machine with no local config such as CI. Absolute paths, `..` and symlinks are
+refused. Nothing is written to the index, so an edit needs no `sync`.
+
+Each step is looked up in the current index when it is read. A symbol is
+matched by exact name; a qualified one (`A.b`, `A::b`) by whole segments, so
+`EnrollmentService.enroll` does not match `GroupEnrollmentService.enroll`.
+Definitions in test files count only when there is no other, except for a step
+whose role is `test`. A step is:
+
+- `ok`: one definition (overloads in one file count once), or, for a step that
+  is only a file, the file exists;
+- `moved`: no longer in its declared `file`, and defined in exactly one other
+  place;
+- `ambiguous`: more than one definition fits;
+- `missing`: none does.
+
+`flows list` prints each flow with the state of its steps, `flows show <id>`
+the skeleton (role, place, signature, `via`, `note`). `flows check` exits
+non-zero on a `missing` or `ambiguous` step, on a declaration it cannot read,
+and when there is no flow at all; `moved` is only reported. It reads the index
+as it is, so run `semgraph sync` first, for instance in CI:
+
+```bash
+semgraph sync . && semgraph flows check -p . --dir docs/flows
+```
 
 ---
 
