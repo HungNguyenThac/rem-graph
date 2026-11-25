@@ -7,6 +7,7 @@ use crate::config::TermsConfig;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashSet};
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
@@ -55,7 +56,7 @@ pub struct Match {
 /// What a table adds to one query.
 #[derive(Debug, Default)]
 pub struct Expansion {
-    /// Matched phrases, in the order the query reaches them.
+    /// Applied phrases, in the order the query reaches them.
     pub matched: Vec<Match>,
     /// Their names the query does not already spell, each once.
     pub added: Vec<String>,
@@ -136,22 +137,30 @@ impl Terms {
         })
     }
 
-    /// The phrases `query` contains as whole, adjacent words.
+    /// The phrases `query` contains as whole, adjacent words. Of matches that
+    /// overlap, even partly, the longest wins (the earlier one on a tie).
     // ponytail: linear scan of the table, and words are split on
     // non-alphanumerics, so scripts written without spaces never match.
     pub fn expand(&self, query: &str) -> Expansion {
         let asked = words(query, self.ignore_diacritics);
-        let mut found: Vec<(usize, &Entry)> = self
-            .entries
-            .iter()
-            .filter_map(|entry| {
-                asked
-                    .windows(entry.words.len())
-                    .position(|window| window == entry.words)
-                    .map(|at| (at, entry))
-            })
-            .collect();
-        // Stable, so phrases at one position keep the table's order.
+        let mut found: Vec<(usize, &Entry)> = Vec::new();
+        for entry in &self.entries {
+            for (at, window) in asked.windows(entry.words.len()).enumerate() {
+                if window == entry.words {
+                    found.push((at, entry));
+                }
+            }
+        }
+        found.sort_by_key(|(at, entry)| (Reverse(entry.words.len()), *at));
+        let mut covered = vec![false; asked.len()];
+        found.retain(|(at, entry)| {
+            let span = &mut covered[*at..*at + entry.words.len()];
+            let free = !span.contains(&true);
+            if free {
+                span.fill(true);
+            }
+            free
+        });
         found.sort_by_key(|(at, _)| *at);
         let mut seen: HashSet<&str> = query
             .split_whitespace()
@@ -159,6 +168,10 @@ impl Terms {
             .collect();
         let mut out = Expansion::default();
         for (_, entry) in found {
+            // A phrase the query repeats is applied once.
+            if out.matched.iter().any(|m| m.phrase == entry.phrase) {
+                continue;
+            }
             for name in &entry.names {
                 if seen.insert(name) {
                     out.added.push(name.clone());
@@ -216,6 +229,7 @@ mod tests {
 
     const TABLE: &str = r#"{"terms": {
         "học viên": ["StudentService", "enrollStudent"],
+        "viên": "EmployeeService",
         "quyền": "AccessPolicy",
         "thanh toán": "PaymentService"
     }}"#;
@@ -235,8 +249,26 @@ mod tests {
         assert_eq!(phrases, ["quyền", "học viên"]);
         // The name the query already spells is not appended again.
         assert_eq!(expansion.added, ["AccessPolicy", "enrollStudent"]);
-        assert!(table(false).expand("học sinh viên").matched.is_empty());
+        // The words of a phrase must be adjacent: only "viên" matches here.
+        assert_eq!(
+            table(false).expand("học sinh viên").added,
+            ["EmployeeService"]
+        );
         assert_eq!(table(false).expand("nothing").apply("nothing"), "nothing");
+    }
+
+    #[test]
+    fn the_longest_overlapping_phrase_wins() {
+        let expansion = table(false).expand("ghi danh học viên");
+        assert_eq!(expansion.added, ["StudentService", "enrollStudent"]);
+        // Outside a longer match the short phrase still applies, once.
+        let expansion = table(false).expand("viên, học viên, viên");
+        let phrases: Vec<_> = expansion.matched.iter().map(|m| &m.phrase).collect();
+        assert_eq!(phrases, ["viên", "học viên"]);
+        // A partial overlap of equal lengths goes to the earlier one.
+        let json = r#"{"terms": {"danh sách": "List", "ghi danh": "Enroll"}}"#;
+        let terms = Terms::parse(json, &TermsConfig::default()).unwrap();
+        assert_eq!(terms.expand("ghi danh sách").added, ["Enroll"]);
     }
 
     #[test]
@@ -271,7 +303,7 @@ mod tests {
         };
         assert!(Terms::load(None, &root, &index).unwrap().entries.is_empty());
         std::fs::write(index.join(FILE_NAME), TABLE).unwrap();
-        assert_eq!(Terms::load(None, &root, &index).unwrap().entries.len(), 3);
+        assert_eq!(Terms::load(None, &root, &index).unwrap().entries.len(), 4);
         assert!(load("file = \"../terms.json\"").is_err());
         assert!(load("file = \"/etc/hosts\"").is_err());
         assert!(load("file = \"absent.json\"").is_err());
