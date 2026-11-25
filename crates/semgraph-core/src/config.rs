@@ -28,8 +28,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// Top-level configuration.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct Config {
+    #[serde(default)]
     pub app: AppConfig,
     #[serde(default)]
     pub indexing: IndexingConfig,
@@ -39,6 +40,7 @@ pub struct Config {
 
 /// Application settings.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
 pub struct AppConfig {
     pub name: String,
     #[serde(default = "default_log_level")]
@@ -47,6 +49,15 @@ pub struct AppConfig {
 
 fn default_log_level() -> String {
     "info".to_string()
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            name: "semgraph".to_string(),
+            log_level: default_log_level(),
+        }
+    }
 }
 
 /// Indexing configuration.
@@ -268,19 +279,6 @@ impl Default for WatchConfig {
         Self {
             enabled: default_watch_enabled(),
             debounce_ms: default_watch_debounce_ms(),
-        }
-    }
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            app: AppConfig {
-                name: "semgraph".to_string(),
-                log_level: default_log_level(),
-            },
-            indexing: IndexingConfig::default(),
-            watch: WatchConfig::default(),
         }
     }
 }
@@ -563,6 +561,13 @@ max_file_size = 2097152
         assert_eq!(cfg.indexing.max_file_size, default_max_file_size());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_without_an_app_section_parses() {
+        let cfg: Config = toml::from_str("[watch]\nenabled = false\n").expect("parses");
+        assert_eq!(cfg.app.name, "semgraph");
+        assert!(!cfg.watch.enabled);
     }
 
     #[test]
