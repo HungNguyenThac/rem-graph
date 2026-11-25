@@ -39,7 +39,7 @@
 | `affected`        | Given changed files, the affected symbol set                                                                                             | `[files...]`, `-p`, `-d/--depth`, `--filter`                                                                                               |
 | `check`           | Detect circular dependencies (each cycle as `a.ts -> b.ts -> a.ts`)                                                                      | `-p/--path`, `-j/--json`                                                                                                                   |
 | `audit`           | Read-only Godot resource audit: orphan resources, dangling references, impact                                                            | `-p`, `--orphans`, `--dangling`, `--impact <path>` (≥1 required), `--verify-plan`, `--include <PREFIX>`, `--exclude <PREFIX>`, `-j/--json` |
-| `flows`           | Declared business flows: list, show one, check every step against the index                                                              | `<action>` (`list`, `show <id>`, `check`), `-p`, `--dir`, `-j/--json`                                                                      |
+| `flows`           | Declared business flows: list, show one, check every step against the index                                                              | `<action>` (`list`, `show <id>`, `check`, `touched`), `-p`, `--dir`, `-j/--json`                                                           |
 | `export`          | Export the whole code graph as NetworkX node-link JSON                                                                                   | `-p/--path`, `-o/--out <file>`, `--no-centrality`                                                                                          |
 | `explore`         | Explore an area with the same deterministic engine/output as `semgraph_explore`                                                          | `<query>`, `-p`, `--max-files <1..20>`, `-j/--json`                                                                                        |
 | `semantic`        | Locate code by meaning with the `semgraph_semantic` engine (Semble's hybrid search; JSON locations, symbol names and snippets, no graph) | `<query>`, `-p`, `--top-k` (default 5), `--max-snippet-lines` (default 10, `0` = locations only)                                           |
@@ -714,6 +714,16 @@ as it is, so run `semgraph sync` first, for instance in CI:
 
 ```bash
 semgraph sync . && semgraph flows check -p . --dir docs/flows
+```
+
+`flows touched` lists the flows and steps whose file changed: the file a step
+declares or the one its symbol is in. Without `--base` the changes are those
+against `HEAD`; with `--base <ref>`, those since the ref's merge base with
+`HEAD`. Uncommitted and untracked files count in both. It needs a git work tree,
+only reports (exit 0), and like `check` reads the index as it is.
+
+```bash
+semgraph sync . && semgraph flows touched -p . --base origin/main
 ```
 
 Once flows are declared, query answers name them on their own; see

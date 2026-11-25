@@ -1,6 +1,7 @@
 //! `semgraph flows`: the project's declared business flows, looked up in the
 //! index it already has.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
@@ -9,8 +10,8 @@ use semgraph_core::config::Config;
 use semgraph_core::flows::{Flow, Flows};
 use semgraph_core::types::Node;
 use semgraph_mcp::flows::{
-    Resolution, Status, mention_json, mentions, render, report, resolve_flow, section, step_name,
-    summary,
+    Resolution, Status, index_path, mention_json, mentions, render, report, resolve_flow, section,
+    step_name, summary,
 };
 use semgraph_store::Store;
 use serde_json::{Value, json};
@@ -24,6 +25,15 @@ pub(crate) enum FlowsAction {
     /// Print one flow's skeleton: role, place and signature of every step.
     Show {
         id: String,
+        #[command(flatten)]
+        at: FlowsAt,
+    },
+    /// Which flows the changed files take part in, and at which step.
+    Touched {
+        /// Compare with this ref's merge base with `HEAD`. Default: `HEAD`,
+        /// the uncommitted changes.
+        #[arg(long, value_name = "REF")]
+        base: Option<String>,
         #[command(flatten)]
         at: FlowsAt,
     },
@@ -86,6 +96,7 @@ pub(crate) fn run(action: FlowsAction) -> Result<()> {
     match action {
         FlowsAction::List(at) => list(&at),
         FlowsAction::Show { id, at } => show(&id, &at),
+        FlowsAction::Touched { base, at } => touched(base.as_deref(), &at),
         FlowsAction::Check(at) => check(&at),
     }
 }
@@ -161,6 +172,69 @@ fn show(id: &str, at: &FlowsAt) -> Result<()> {
         print_json_pretty(&report(flow, &resolutions))?;
     } else {
         println!("{}", render(flow, &resolutions));
+    }
+    Ok(())
+}
+
+/// A step is touched when a changed file is the one it declares or one it
+/// resolves to. Reads the index as it is, so sync it to the changed code first.
+fn touched(base: Option<&str>, at: &FlowsAt) -> Result<()> {
+    let project = Project::open(at)?;
+    project.warn();
+    let changed: BTreeSet<String> = semgraph_watch::changed_files(&project.root, base)?
+        .into_iter()
+        .collect();
+    let mut reports = Vec::new();
+    let mut lines = Vec::new();
+    for flow in &project.flows.flows {
+        let resolutions = project.resolve(flow)?;
+        let mut steps = Vec::new();
+        let mut text = Vec::new();
+        for (number, (step, resolution)) in (1..).zip(flow.steps.iter().zip(&resolutions)) {
+            let files: BTreeSet<String> = step
+                .file
+                .iter()
+                .map(|file| index_path(file))
+                .chain(resolution.nodes.iter().map(|n| n.file_path.clone()))
+                .filter(|file| changed.contains(file))
+                .collect();
+            if files.is_empty() {
+                continue;
+            }
+            let listed: Vec<&str> = files.iter().map(String::as_str).collect();
+            let state = match resolution.status {
+                Status::Ok => String::new(),
+                status => format!(" ({})", status.as_str()),
+            };
+            text.push(format!(
+                "  step {number}/{} [{}] {}{state}: {}",
+                flow.steps.len(),
+                step.role,
+                step_name(step),
+                listed.join(", ")
+            ));
+            steps.push(json!({
+                "step": number,
+                "role": step.role,
+                "symbol": step_name(step),
+                "status": resolution.status,
+                "files": files,
+            }));
+        }
+        if !steps.is_empty() {
+            lines.push(format!("{}  {}", flow.id, flow.title));
+            lines.extend(text);
+            reports.push(json!({ "id": flow.id, "title": flow.title, "steps": steps }));
+        }
+    }
+    if at.json {
+        print_json_pretty(&json!({ "changedFiles": changed, "flows": reports }))?;
+    } else if project.flows.flows.is_empty() {
+        println!("No flows declared in {}", project.flows.dir.display());
+    } else if lines.is_empty() {
+        println!("No flow touched by {} changed file(s)", changed.len());
+    } else {
+        println!("{}", lines.join("\n"));
     }
     Ok(())
 }

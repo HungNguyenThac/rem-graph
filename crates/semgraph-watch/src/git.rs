@@ -73,6 +73,45 @@ pub fn hide_console_window(command: &mut Command) -> &mut Command {
     command
 }
 
+/// The files under `project_root`, relative to it, that differ from `base`'s
+/// merge base with `HEAD` (from `HEAD` without a `base`), uncommitted and
+/// untracked ones included. A rename lists both names.
+pub fn changed_files(project_root: &Path, base: Option<&str>) -> Result<Vec<String>> {
+    let run = |args: &[&str]| -> Result<Vec<String>> {
+        let output = git_command(project_root)
+            .arg("--no-optional-locks")
+            .args(args)
+            .output()
+            .context("run git")?;
+        if !output.status.success() {
+            anyhow::bail!(
+                "git {}: {}",
+                args[0],
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+        }
+        Ok(output
+            .stdout
+            .split(|byte| *byte == 0)
+            .filter(|path| !path.is_empty())
+            .map(|path| String::from_utf8_lossy(path).into_owned())
+            .collect())
+    };
+    let mut diff = vec!["diff", "--name-only", "-z", "--no-renames", "--relative"];
+    match base {
+        // A ref never starts with a dash; as an argument it would be an option.
+        Some(base) if base.starts_with('-') => anyhow::bail!("not a ref: {base}"),
+        Some(base) => diff.extend(["--merge-base", base]),
+        None => diff.push("HEAD"),
+    }
+    diff.push("--");
+    let mut files = run(&diff)?;
+    files.extend(run(&["ls-files", "--others", "--exclude-standard", "-z"])?);
+    files.sort();
+    files.dedup();
+    Ok(files)
+}
+
 pub fn install_git_sync_hooks(project_root: impl AsRef<Path>) -> Result<GitHookResult> {
     let Some(hooks_dir) = git_hooks_dir(project_root.as_ref()) else {
         return Ok(skipped("not a git repository"));

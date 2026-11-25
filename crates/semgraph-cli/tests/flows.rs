@@ -222,3 +222,51 @@ fn semantic_results_carry_the_flows_they_hold() {
     assert!(answer["flows"][0]["steps"][0]["step"].is_number(), "{text}");
     assert!(answer["flows"][0].get("phrase").is_none(), "{text}");
 }
+
+#[test]
+fn touched_names_the_steps_the_changes_reach() {
+    let project = Project::new();
+    project.write(".semgraph/flows/enrollment.json", FLOW);
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args([
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .args(args)
+            .current_dir(&project.0)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .output()
+            .expect("run git");
+        assert!(output.status.success(), "{args:?}: {output:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["add", "src"]);
+    git(&["commit", "-q", "-m", "base"]);
+
+    let (ok, text) = project.run(&["flows", "touched"]);
+    assert!(ok && text.contains("No flow touched by"), "{text}");
+
+    project.write("src/repo.ts", &REPO.replace("> 0", "> 1"));
+    let step = "step 2/2 [storage] save: src/repo.ts";
+    let (ok, text) = project.run(&["flows", "touched"]);
+    assert!(
+        ok && text.contains(step) && !text.contains("step 1/2"),
+        "{text}"
+    );
+
+    // Committed on a branch: only a base shows it.
+    git(&["checkout", "-q", "-b", "work"]);
+    git(&["commit", "-q", "-am", "change"]);
+    let (ok, text) = project.run(&["flows", "touched"]);
+    assert!(ok && !text.contains(step), "{text}");
+    let (ok, text) = project.run(&["flows", "touched", "--base", "main"]);
+    assert!(ok && text.contains(step), "{text}");
+    let (ok, text) = project.run(&["flows", "touched", "--base", "nowhere"]);
+    assert!(!ok && text.contains("git diff"), "{text}");
+}

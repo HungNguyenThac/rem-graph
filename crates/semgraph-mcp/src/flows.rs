@@ -57,7 +57,7 @@ pub struct Resolution {
 }
 
 /// A declared path as the index spells it.
-pub(crate) fn index_path(declared: &str) -> String {
+pub fn index_path(declared: &str) -> String {
     let path = declared.replace('\\', "/");
     path.strip_prefix("./").unwrap_or(&path).to_string()
 }
