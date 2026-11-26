@@ -26,31 +26,71 @@ One JSON file per flow, `<id>.json`:
 
 - Required: `id` (letters, digits, `-`, `_`, `.`), `title`, `description`, `steps`.
 - A step has a `role` and a `symbol`, a `file`, or both. Optional: `kind`
-  (`method`, `class`, `component`...), `via`, `note`. Unknown keys are refused.
+  (`method`, `class`, `component`...), `via`, `note`. Unknown keys are refused:
+  that flow is left out, the others still load.
 - Roles: `entry`, `guard`, `logic`, `storage`, `event`, `job`, `ui`, `config`,
   `test`.
 
 ## What makes a flow work
 
+- One flow is one behavior someone would ask to change ("student enrollment"),
+  not a layer ("services") or a module. A variant is its own flow, in `related`.
 - Declare the landmarks, in the order they run. The graph already knows the
-  calls and branches between them; a variant is its own flow, in `related`.
-- List what the graph cannot connect (events, queues, UI, config, tests) and say
-  how it is reached in `via`.
-- Write `note` where someone adding a feature would go wrong.
-- `phrases` are what people actually type for this behavior, in every language
-  the team asks in. A phrase too general suggests the flow everywhere.
-- Spell symbols as the code does; add `file` when two share a name.
+  calls and branches between them. A flow too long to review should be split.
+- List what the graph cannot connect (events, queues, injected interfaces, UI,
+  config, tests) and say how it is reached in `via`.
+- Write `note` where someone adding a feature would go wrong. `note` and `via`
+  are read in `flows show` and `semgraph_flow`, not in the labels.
 - A few core flows beat many shallow ones.
+
+## Choosing steps
+
+- Spell `Class.method` as the code does, and add `file` when two share a name. A
+  bare `create` turns ambiguous when a second one appears, and an ambiguous or
+  missing step labels nothing.
+- Leave out shared helpers (logger, base repository, config loader). Every
+  answer holding one names your flow, and an answer names at most three flows.
+- A step with only a `file` labels every symbol in that file. Use it for specs,
+  config and templates, not for a large source file.
+
+## Choosing phrases
+
+- Use what people actually type for this behavior, in every language the team
+  asks in. A phrase matches whole, adjacent words.
+- A phrase too general suggests the flow everywhere.
+- A phrase only names the flow; it does not change what is searched. For words
+  the code does not use, add a term too (`semgraph terms guide`).
+
+## Check what you declared
+
+1. `semgraph flows check`: no step may be `missing` or `ambiguous`.
+2. `semgraph flows show <id>`: every step is the place you meant, in run order.
+   `ok` only says one definition fits, not that it is the right one.
+3. `semgraph node <the entry symbol>` ends with the flow.
+4. `semgraph explore "<a phrase>"` names it.
+
+## When to update
+
+semgraph never rewrites a declaration. After changing code, run `semgraph sync`,
+then `semgraph flows touched` and `semgraph flows check`.
+
+- `missing` or `ambiguous`: fix `symbol`, or add the class name or `file`.
+- `moved`: point `file` at the new place.
+- A new part of a flow (guard, handler, job, screen, test): add its step. No
+  command detects this.
+- An edit inside a function body: nothing to do.
 
 ## Steps for an agent
 
-1. Read this guide and `semgraph flows list`.
+1. Read this guide and `semgraph flows list`: extend a flow before adding one.
 2. Take the flows from real sources (the request, the docs, tickets). Do not
-   invent business behavior.
-3. `semgraph flows draft <entry point>` for a starting point; check every step
-   with `semgraph node`, fix roles and order, add the missing parts.
+   invent business behavior; ask the developer when it is unclear.
+3. `semgraph flows draft <entry point>` for a starting point. It follows only
+   calls the graph resolved (depth 3, at most 20 steps) and guesses roles from
+   paths and names: delete what is not the behavior, check each step with
+   `semgraph node`, fix roles and order, add the missing parts.
 4. `semgraph flows import <file>` (or `-` for stdin).
-5. `semgraph flows check` and report to the developer what is still open.
+5. Check as above and report to the developer what is still open.
 
 Files are read from `flows/` in the index directory, or from the directory
 `[flows] dir` names in its `config.toml`; keep them in the repository to review

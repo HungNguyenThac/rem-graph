@@ -143,16 +143,17 @@ repository is trusted.
 
 Pick your entry point based on what you're trying to answer:
 
-| Question                            | First tool         |
-| ----------------------------------- | ------------------ |
-| "How does this feature/area work?"  | `semgraph_explore` |
-| "Where is symbol X defined?"        | `semgraph_search`  |
-| "Show me the source + callers of X" | `semgraph_node`    |
-| "Who calls X?"                      | `semgraph_callers` |
-| "What does X call?"                 | `semgraph_callees` |
-| "What breaks if I change X?"        | `semgraph_impact`  |
-| "What files are under path P?"      | `semgraph_files`   |
-| "Is the index up to date?"          | `semgraph_status`  |
+| Question                              | First tool         |
+| ------------------------------------- | ------------------ |
+| "How does this feature/area work?"    | `semgraph_explore` |
+| "Where is symbol X defined?"          | `semgraph_search`  |
+| "Show me the source + callers of X"   | `semgraph_node`    |
+| "Who calls X?"                        | `semgraph_callers` |
+| "What does X call?"                   | `semgraph_callees` |
+| "What breaks if I change X?"          | `semgraph_impact`  |
+| "What files are under path P?"        | `semgraph_files`   |
+| "Is the index up to date?"            | `semgraph_status`  |
+| "What takes part in business flow X?" | `semgraph_flow`    |
 
 These are MCP tool names. Shell project-path syntax is intentionally split:
 
@@ -281,6 +282,42 @@ whole project on its own. Until that catch-up commits, responses can start with
 `⚠️ Semgraph auto-sync is RECOVERING …`; read the files you rely on directly
 in the meantime. Large renames never need `semgraph index`: `semgraph sync`
 reconciles the whole project against the index.
+
+---
+
+## Keeping terms and flows current
+
+Two optional files help a query land where a project's words differ from its
+code: **terms** (`.semgraph/terms.json`, what people say → code names, as
+`{"terms": {"học viên": ["StudentService"]}}`) and **flows** (one JSON file per
+business behavior in `.semgraph/flows/`, naming the symbols that take part).
+`[terms] file` and `[flows] dir` in `.semgraph/config.toml` may place them
+elsewhere. Nothing rewrites them, and a stale entry fails quietly.
+
+At the end of a task that changed code, in a project that has them:
+
+```bash
+semgraph sync .
+semgraph flows touched -p .   # flows whose files this work changed
+semgraph flows check -p .     # steps that are missing, ambiguous or moved
+```
+
+| When                                                            | Do                                                                              |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| A step is `missing` or `ambiguous`                              | Fix its `symbol`, or add the class name or `file`                               |
+| A step is `moved`                                               | Point its `file` at the new place                                               |
+| You added a part to a flow (guard, handler, job, screen, test)  | Add the step. No command detects this                                           |
+| You built a core behavior no flow covers                        | Propose a flow to the developer (`semgraph flows guide`)                        |
+| You renamed or deleted a symbol                                 | Search the terms table for the old name and fix it. No command checks the table |
+| A query in the user's words missed and the code had other names | Add that phrase with those names                                                |
+
+An edit inside a function body needs no change: steps are looked up on every
+read. Editing either file needs no `sync`.
+
+Before declaring or changing either, read its guide: `semgraph terms guide` and
+`semgraph flows guide` give the format, how to choose phrases, names and steps,
+and how to check the result. Never invent business behavior, and tell the
+developer what you changed.
 
 ---
 

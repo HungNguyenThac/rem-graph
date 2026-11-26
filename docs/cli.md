@@ -660,6 +660,14 @@ referrers under `affected`; it now reports `edgeCount: 12` with
 
 ---
 
+## `semgraph terms` — query terms
+
+`terms guide` prints when to add a [query term](mcp.md#query-terms), its format,
+how to choose phrases and names, and how to check the result. An agent reads it
+before editing the table.
+
+---
+
 ## `semgraph flows` — declared business flows
 
 A flow names, once, what takes part in a piece of business behavior, including
@@ -675,7 +683,11 @@ what the graph cannot connect. Each flow is one JSON file, `<id>.json`:
   "steps": [
     { "role": "entry", "symbol": "EnrollmentController.create" },
     { "role": "logic", "symbol": "EnrollmentService.enroll", "note": "Extend here." },
-    { "role": "event", "symbol": "EnrollmentCreatedHandler.handle", "via": "event enrollment.created" },
+    {
+      "role": "event",
+      "symbol": "EnrollmentCreatedHandler.handle",
+      "via": "event enrollment.created"
+    },
     { "role": "test", "file": "test/enrollment.e2e-spec.ts" }
   ]
 }
@@ -736,8 +748,8 @@ Declaring them:
 - `flows import <file>` (`-` for stdin) checks a declaration and saves it as
   `<id>.json` in the flows directory, creating it; an existing flow needs
   `--force`. Steps that do not resolve are warned about and saved all the same.
-- `flows guide` prints the purpose, the format and how to declare a flow that
-  works. An agent reads it before declaring one.
+- `flows guide` prints the purpose, the format, how to choose steps and phrases,
+  how to check a flow and when to update one. An agent reads it before declaring one.
 
 Once flows are declared, query answers name them on their own; see
 [Business flows in answers](mcp.md#business-flows-in-answers). `impact --json`

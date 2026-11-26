@@ -256,6 +256,12 @@ struct Cli {
 }
 
 #[derive(Debug, Subcommand)]
+enum TermsAction {
+    /// When to add a term, its format, and how to declare one that works.
+    Guide,
+}
+
+#[derive(Debug, Subcommand)]
 enum Command {
     // Upstream flags/output: upstream bin/codegraph.ts:420-424, 431-470.
     Init {
@@ -509,6 +515,11 @@ enum Command {
     Flows {
         #[command(subcommand)]
         action: flows::FlowsAction,
+    },
+    /// Query terms: the phrases a project maps to names in its code.
+    Terms {
+        #[command(subcommand)]
+        action: TermsAction,
     },
     Export {
         /// Project root. Query commands require `-p/--path`; do not append the
@@ -851,6 +862,12 @@ fn run(cli: Cli) -> Result<()> {
         } => cmd_affected(files, path, depth, filter),
         Command::Check { path, json } => cmd_check(path, json),
         Command::Flows { action } => flows::run(action),
+        Command::Terms {
+            action: TermsAction::Guide,
+        } => {
+            print!("{}", include_str!("terms_guide.md"));
+            Ok(())
+        }
         Command::Audit {
             path,
             orphans,

@@ -330,8 +330,8 @@ SEMGRAPH_MCP_TOOLS=explore,node,search,callers,impact,check semgraph serve --mcp
 | `semgraph_files`    | List/tree indexed files under a path.                                                                                                   |
 | `semgraph_check`    | Circular-dependency detection. Returns each cycle as `a.ts -> b.ts -> a.ts`.                                                            |
 | `semgraph_export`   | Whole-graph NetworkX node-link JSON export with optional PageRank centrality.                                                           |
-| `semgraph_semantic` | Semble's hybrid search over the indexed chunks: file paths, line ranges, symbol names and snippets; graph neighbors of a spelled name.                          |
-| `semgraph_flow`     | The project's declared business flows: the list, or one flow's skeleton.                                                                                        |
+| `semgraph_semantic` | Semble's hybrid search over the indexed chunks: file paths, line ranges, symbol names and snippets; graph neighbors of a spelled name.  |
+| `semgraph_flow`     | The project's declared business flows: the list, or one flow's skeleton.                                                                |
 
 Every tool is query-only, so each carries MCP tool **annotations** in
 `tools/list` — `readOnlyHint: true`, `destructiveHint: false`,
@@ -441,6 +441,8 @@ chunks, the call is an error that points to `semgraph_explore`. The CLI
 equivalent is `semgraph semantic "<query>" -p .`.
 
 ### Query terms
+
+`semgraph terms guide` says how to declare terms that work.
 
 A project can map the words its people type to names in its code, which helps
 where the two share no vocabulary (domain language, languages other than the one

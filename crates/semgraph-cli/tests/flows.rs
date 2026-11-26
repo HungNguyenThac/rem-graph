@@ -351,3 +351,26 @@ fn the_guide_needs_no_project() {
         .join("\n");
     semgraph_core::flows::declaration(&example).unwrap();
 }
+
+#[test]
+fn the_terms_guide_teaches_a_table_that_loads() {
+    let output = Command::new(env!("CARGO_BIN_EXE_semgraph"))
+        .args(["terms", "guide"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    let example: String = text
+        .lines()
+        .skip_while(|line| *line != "    {")
+        .take_while(|line| line.starts_with("    "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let project = Project::new();
+    project.write(".semgraph/terms.json", &example);
+    project.write(".semgraph/config.toml", "[terms]\nexplore_note = true\n");
+    let (ok, answer) = project.run(&["explore", "ghi danh"]);
+    assert!(
+        ok && answer.contains("Terms applied") && !answer.contains("terms ignored"),
+        "{answer}"
+    );
+}
