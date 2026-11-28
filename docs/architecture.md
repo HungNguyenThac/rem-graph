@@ -309,8 +309,11 @@ segment), and one written with `::` (an Erlang `util::double/1`, a MyBatis
 include's `app.CommonMapper::userColumns`) by the whole qualified name of a node
 that came, went or changed, however many share its segment, since a node's id
 holds no qualified name (a mapper namespace renamed in place keeps every id);
-a PHP node that only moved (its id changed with its line, nothing a
-reference reads did) changes no name: the edges into its file re-resolve at
+a PHP, TypeScript, TSX, JavaScript or JSX node that only moved (its id
+changed with its line, nothing a reference reads did; what another file reads
+of a JS/TS declaration beyond its node is read through the node's own lines,
+or is an import target's whole-file default export) changes no name: the edges
+into its file re-resolve at
 their sites, and the references elsewhere to a node of its name keep their
 targets unless the order of that name's nodes in its file changed (as upstream
 pairs a re-indexed file's old and new nodes and keeps the edges whose target

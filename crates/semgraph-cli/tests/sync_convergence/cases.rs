@@ -4809,8 +4809,8 @@ pub fn objc_namesake_protocol_keeps_its_own_header_when_a_copy_appears() -> Case
 
 /// A line added above a function moves its id: the edge into it follows it,
 /// and an edge to a namesake in another file stays as a fresh index has it
-/// (a moved TypeScript node still touches its name; W4-PHP-01's move-aware
-/// touch is PHP's only).
+/// (a moved TypeScript node touches its name no more than a moved PHP one,
+/// W4-PHP-01's move-aware touch; the namesake's edge is never re-resolved).
 pub fn typescript_line_shift_above_a_function_keeps_namesake_edges_elsewhere() -> Case {
     Case::new(Change::BodyEdit, &[Language::TypeScript])
         .file("src/a.ts", "export function run() {\n  return 1;\n}\n")
@@ -4835,7 +4835,7 @@ pub fn typescript_line_shift_above_a_function_keeps_namesake_edges_elsewhere() -
 /// records: a blank line added above a `static` function that loses `static`
 /// moves its id and nothing its node holds, and makes it visible to another
 /// file's parked call, so a moved C node keeps touching its name (W4-PHP-01's
-/// move-aware touch is PHP's only). A comment there would not do: it becomes
+/// move-aware touch covers PHP and the JS/TS scripts only). A comment there would not do: it becomes
 /// the node's docstring.
 pub fn c_static_function_becomes_visible_with_a_line_added_above() -> Case {
     Case::new(Change::AddCompetitor, &[Language::C])

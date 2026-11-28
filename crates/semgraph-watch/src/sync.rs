@@ -2503,8 +2503,17 @@ fn reextract_into_store(
     // node, while its URI, when written as a bare file name, names every file
     // of that name (an `import 'internals.dart';` moving one line down
     // re-resolved riverpod's 112 imports of its `internals.dart` files).
-    // Other languages read declaration text no node records (a C function's
-    // `static`), so their moved nodes still touch.
+    // A moved TypeScript, TSX, JavaScript or JSX node is exempt on the same
+    // ground. What another file's resolution reads of such a declaration
+    // beyond its node is read through the node's own line range (a value's
+    // initializer, a callee's returned keys, a store action, a class head,
+    // type parameters), so a move changes nothing those reads see; an edit of
+    // that text which keeps the node's key touches no name with or without a
+    // move, as a tail edit never has. The rest is a whole-file fact of an
+    // import's target (a default export), whose importers re-resolve with the
+    // edges into this file. Vue, Svelte and Astro add template text and keep
+    // touching. Other languages read declaration text no node records (a C
+    // function's `static`), so their moved nodes still touch.
     let old_nodes = store.nodes_by_file_path(relative)?;
     let old_ids: HashSet<(&str, &str)> = old_nodes
         .iter()
@@ -2521,8 +2530,14 @@ fn reextract_into_store(
         .iter()
         .chain(&result.nodes)
         .filter(|node| {
-            node.language != Language::Php
-                && !(node.language == Language::Dart && node.kind == NodeKind::Import)
+            !matches!(
+                node.language,
+                Language::Php
+                    | Language::TypeScript
+                    | Language::Tsx
+                    | Language::JavaScript
+                    | Language::Jsx
+            ) && !(node.language == Language::Dart && node.kind == NodeKind::Import)
         })
         .map(|node| node.name.as_str())
         .collect();
