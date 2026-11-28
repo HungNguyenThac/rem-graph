@@ -332,13 +332,17 @@ no node records; a changed `conftest.py`, or a module one pulls in, refreshes
 the functions under its reach that take a parameter named like one of its
 fixtures, since a fixture's return type types that parameter; a
 JavaScript-family file whose module surface moved (its re-exports, export
-aliases and lists, CommonJS default, sealed-ness or component scripts, kept as
-a digest per file in `project_metadata`), and every file that came or went,
-sends the direct dependents of it and of the barrels that forward it (by the
-targets their rows recorded or what their sources resolve to now) down the
-whole-file lane and touches the names it declares, since no node records any
-of that text; a sync withdraws the surface marker before its first mutation
-and restores it last, so one that fails in between leaves the next sync to
+aliases and lists, CommonJS default, sealed-ness or component scripts, and the
+types, literal keys, import bindings, bare aliases and awaited return types of
+the declarations an import can reach, kept as a digest per file in
+`project_metadata`), and every file that came or went, sends the direct
+dependents of it and of the barrels that forward it (by the targets their rows
+recorded or what their sources resolve to now, an importable declaration's
+imports counting as forwards) down the whole-file lane and touches the names it
+declares, since no edge into the file records any of that; a global holder
+(`window.X = {…}`, a classic script's `var X = {…}`) read by a file that does
+not import it is outside the digest's reach; a sync withdraws the surface
+marker before its first mutation and restores it last, so one that fails in between leaves the next sync to
 reconcile every JavaScript-family file; a changed C or C++ header (`.h`,
 `.hpp`, `.hxx`) sends its same-stem sources (`.c`, `.cc`, `.cpp`, `.cxx`) down
 the whole-file lane, since receiver inference reads a member's declared type
