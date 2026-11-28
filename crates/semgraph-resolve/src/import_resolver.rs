@@ -16,6 +16,7 @@ use crate::types::{ImportMapping, ReExport, RefView, ResolutionContext, Resolved
 use crate::workspace_packages::resolve_workspace_import;
 use regex::Regex;
 use semgraph_core::types::{Language, Node, NodeKind};
+use std::borrow::Borrow;
 use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
 
@@ -2512,17 +2513,7 @@ pub(crate) enum CommonJsDefault {
     Binding(String),
 }
 
-fn commonjs_default_export(
-    file_path: &str,
-    context: &dyn ResolutionContext,
-) -> Option<CommonJsDefault> {
-    if !is_js_family_file(file_path) {
-        return None;
-    }
-    commonjs_default_of(&context.read_file_shared(file_path)?)
-}
-
-/// [`commonjs_default_export`] read from a JS-family file's text.
+/// A JS-family file's `module.exports = …` default, read from its text.
 pub(crate) fn commonjs_default_of(source: &str) -> Option<CommonJsDefault> {
     static COMMONJS_DEFAULT_EXPORT: OnceLock<Regex> = OnceLock::new();
     if !source.contains("module.exports") {
@@ -2572,11 +2563,11 @@ fn is_esm_import_language(language: Language) -> bool {
 /// The node a CommonJS export alias (`exports.x = impl`) names for
 /// `exported_name`: the file's first node of that local name (upstream
 /// `exportedByName`'s clause aliases).
-fn commonjs_alias_target(
+fn commonjs_alias_target<'n, N: Borrow<Node>>(
     exported_name: &str,
     re_exports: &[ReExport],
-    nodes_in_file: &[Arc<Node>],
-) -> Option<Node> {
+    nodes_in_file: &'n [N],
+) -> Option<&'n Node> {
     let local = re_exports.iter().find_map(|rex| match rex {
         ReExport::CommonJsAlias {
             exported_name: exported,
@@ -2586,8 +2577,8 @@ fn commonjs_alias_target(
     })?;
     nodes_in_file
         .iter()
+        .map(Borrow::borrow)
         .find(|n| n.name == local && n.kind != NodeKind::File)
-        .map(|n| n.as_ref().clone())
 }
 
 /// Whether a JS-family file's text holds an `export default` statement
@@ -2608,22 +2599,20 @@ pub(crate) fn has_esm_default_statement(source: &str) -> bool {
 /// default NAME` statement names, else the first exported function or class
 /// of a file with an `export default` statement. A CommonJS module has none,
 /// though its `exports.x = function` declarations are exported.
-fn esm_default_export(
+fn esm_default_export<'n, N: Borrow<Node>>(
     file_path: &str,
-    nodes_in_file: &[Arc<Node>],
+    nodes_in_file: &'n [N],
     re_exports: &[ReExport],
-    context: &dyn ResolutionContext,
-) -> Option<Node> {
-    if let Some(component) = nodes_in_file
-        .iter()
-        .find(|n| n.is_exported && n.kind == NodeKind::Component)
-    {
-        return Some(component.as_ref().clone());
+    text: &dyn Fn() -> Option<Arc<str>>,
+) -> Option<&'n Node> {
+    let nodes = || nodes_in_file.iter().map(Borrow::borrow);
+    if let Some(component) = nodes().find(|n| n.is_exported && n.kind == NodeKind::Component) {
+        return Some(component);
     }
     if !is_js_family_file(file_path) {
         return None;
     }
-    if !has_esm_default_statement(&context.read_file_shared(file_path)?) {
+    if !has_esm_default_statement(&text()?) {
         return None;
     }
     let bound = re_exports.iter().find_map(|rex| match rex {
@@ -2634,62 +2623,65 @@ fn esm_default_export(
         _ => None,
     });
     bound
-        .and_then(|name| {
-            nodes_in_file
-                .iter()
-                .filter(|n| {
-                    n.name == name
-                        && matches!(
-                            n.kind,
-                            NodeKind::Function
-                                | NodeKind::Class
-                                | NodeKind::Component
-                                | NodeKind::Constant
-                                | NodeKind::Variable
-                        )
-                })
-                .min_by_key(|n| (n.start_line, n.start_column))
-        })
+        .and_then(|name| bound_declaration(name, nodes_in_file))
         .or_else(|| {
-            nodes_in_file
-                .iter()
+            nodes()
                 .find(|n| n.is_exported && matches!(n.kind, NodeKind::Function | NodeKind::Class))
         })
-        .map(|n| n.as_ref().clone())
+}
+
+/// The first declaration of `name` an export statement can bind.
+fn bound_declaration<'n, N: Borrow<Node>>(name: &str, nodes_in_file: &'n [N]) -> Option<&'n Node> {
+    nodes_in_file
+        .iter()
+        .map(Borrow::borrow)
+        .filter(|n| {
+            n.name == name
+                && matches!(
+                    n.kind,
+                    NodeKind::Function
+                        | NodeKind::Class
+                        | NodeKind::Component
+                        | NodeKind::Constant
+                        | NodeKind::Variable
+                )
+        })
+        .min_by_key(|n| (n.start_line, n.start_column))
 }
 
 /// Recursive depth cap for re-export chains (`REEXPORT_MAX_DEPTH`,
 /// `import-resolver.ts:1798`).
 const REEXPORT_MAX_DEPTH: u32 = 8;
 
-struct Want {
-    is_default: bool,
-    is_namespace: bool,
-    exported_name: String,
-    member_name: Option<String>,
+pub(crate) struct Want {
+    pub(crate) is_default: bool,
+    pub(crate) is_namespace: bool,
+    pub(crate) exported_name: String,
+    pub(crate) member_name: Option<String>,
 }
 
-/// Find an exported symbol through explicit local aliases and re-export chains
-/// (`findExportedSymbol`, `import-resolver.ts:1810-1896`).
-fn find_exported_symbol(
+/// What a file's own declarations and statements answer for a [`Want`],
+/// before any re-export is followed.
+pub(crate) enum InFile<'n> {
+    Hit(&'n Node),
+    /// `module.exports = require(…)`: the answer is in that module.
+    Forward(String),
+    Miss,
+}
+
+/// The half of [`find_exported_symbol`] that reads one file. The module
+/// surface asks it too ([`crate::module_surface`]): which declarations an
+/// import can reach has this one answer.
+pub(crate) fn exported_in_file<'n, N: Borrow<Node>>(
     file_path: &str,
     want: &Want,
     language: Language,
-    context: &dyn ResolutionContext,
-    visited: &mut BTreeSet<String>,
     depth: u32,
-) -> Option<Node> {
-    if depth > REEXPORT_MAX_DEPTH {
-        return None;
-    }
-    if visited.contains(file_path) {
-        return None;
-    }
-    visited.insert(file_path.to_string());
-
-    let nodes_in_file = context.get_nodes_in_file_shared(file_path);
-    let re_exports = context.get_re_exports(file_path, language);
-
+    nodes_in_file: &'n [N],
+    re_exports: &[ReExport],
+    text: &dyn Fn() -> Option<Arc<str>>,
+) -> InFile<'n> {
+    let nodes = || nodes_in_file.iter().map(Borrow::borrow);
     // A default request is answered below, where a component file and the
     // `export default NAME` binding take precedence (upstream F13).
     let requested_name = if want.is_default {
@@ -2700,18 +2692,17 @@ fn find_exported_symbol(
         Some(want.exported_name.as_str())
     };
     if let Some(requested_name) = requested_name {
-        for rex in &re_exports {
+        for rex in re_exports {
             if let ReExport::LocalAlias {
                 exported_name,
                 original_name,
             } = rex
             {
                 if exported_name == requested_name {
-                    if let Some(target) = nodes_in_file
-                        .iter()
+                    if let Some(target) = nodes()
                         .find(|node| node.name == *original_name && node.kind == NodeKind::Function)
                     {
-                        return Some(target.as_ref().clone());
+                        return InFile::Hit(target);
                     }
                 }
             }
@@ -2736,99 +2727,51 @@ fn find_exported_symbol(
             } if exported_name == "default" => Some(original_name.as_str()),
             _ => None,
         });
-        let bound = || {
-            let name = bound_name?;
-            nodes_in_file
-                .iter()
-                .filter(|n| {
-                    n.name == name
-                        && matches!(
-                            n.kind,
-                            NodeKind::Function
-                                | NodeKind::Class
-                                | NodeKind::Component
-                                | NodeKind::Constant
-                                | NodeKind::Variable
-                        )
-                })
-                .min_by_key(|n| (n.start_line, n.start_column))
-        };
-        if let Some(direct) = bound()
+        if let Some(direct) = bound_name
+            .and_then(|name| bound_declaration(name, nodes_in_file))
+            .or_else(|| nodes().find(|n| n.is_exported && n.kind == NodeKind::Component))
             .or_else(|| {
-                nodes_in_file
-                    .iter()
-                    .find(|n| n.is_exported && n.kind == NodeKind::Component)
-            })
-            .or_else(|| {
-                nodes_in_file.iter().find(|n| {
+                nodes().find(|n| {
                     n.is_exported && matches!(n.kind, NodeKind::Function | NodeKind::Class)
                 })
             })
         {
-            return Some(direct.as_ref().clone());
+            return InFile::Hit(direct);
         }
         // CommonJS: `module.exports = createApplication`, or `=
         // require('./lib/express')` (upstream #2189).
-        match commonjs_default_export(file_path, context) {
-            Some(CommonJsDefault::Forward(source)) => {
-                if let Some(next) = resolve_import_path(&source, file_path, language, context) {
-                    return find_exported_symbol(
-                        &next,
-                        want,
-                        language,
-                        context,
-                        visited,
-                        depth + 1,
-                    );
-                }
-            }
+        let commonjs = is_js_family_file(file_path)
+            .then(|| text())
+            .flatten()
+            .and_then(|source| commonjs_default_of(&source));
+        match commonjs {
+            Some(CommonJsDefault::Forward(source)) => return InFile::Forward(source),
             Some(CommonJsDefault::Binding(name)) => {
-                if let Some(bound) = nodes_in_file
-                    .iter()
-                    .filter(|n| {
-                        n.name == name
-                            && matches!(
-                                n.kind,
-                                NodeKind::Function
-                                    | NodeKind::Class
-                                    | NodeKind::Component
-                                    | NodeKind::Constant
-                                    | NodeKind::Variable
-                            )
-                    })
-                    .min_by_key(|n| (n.start_line, n.start_column))
-                {
-                    return Some(bound.as_ref().clone());
+                if let Some(bound) = bound_declaration(&name, nodes_in_file) {
+                    return InFile::Hit(bound);
                 }
             }
             None => {}
         }
     } else if want.is_namespace {
         if let Some(member) = &want.member_name {
-            if let Some(direct) = nodes_in_file
-                .iter()
-                .find(|n| &n.name == member && n.is_exported)
-            {
-                return Some(direct.as_ref().clone());
+            if let Some(direct) = nodes().find(|n| &n.name == member && n.is_exported) {
+                return InFile::Hit(direct);
             }
-            if let Some(aliased) = commonjs_alias_target(member, &re_exports, &nodes_in_file) {
-                return Some(aliased);
+            if let Some(aliased) = commonjs_alias_target(member, re_exports, nodes_in_file) {
+                return InFile::Hit(aliased);
             }
         }
-    } else if let Some(direct) = nodes_in_file
-        .iter()
-        .find(|n| n.name == want.exported_name && n.is_exported)
-    {
-        return Some(direct.as_ref().clone());
+    } else if let Some(direct) = nodes().find(|n| n.name == want.exported_name && n.is_exported) {
+        return InFile::Hit(direct);
     } else if let Some(aliased) =
-        commonjs_alias_target(&want.exported_name, &re_exports, &nodes_in_file)
+        commonjs_alias_target(&want.exported_name, re_exports, nodes_in_file)
     {
-        return Some(aliased);
+        return InFile::Hit(aliased);
     } else if depth == 0
         && want.exported_name == "default"
         && is_esm_import_language(language)
-        && let Some(esm_default) =
-            esm_default_export(file_path, &nodes_in_file, &re_exports, context)
+        && let Some(esm_default) = esm_default_export(file_path, nodes_in_file, re_exports, text)
     {
         // `require('./x').default` and `const { default: X } = require('./x')`
         // read the `default` property of module.exports. A CommonJS module
@@ -2836,7 +2779,48 @@ fn find_exported_symbol(
         // written as an ES module sets it to its default export, which is no
         // named export (upstream #2433). Only in the module asked for:
         // `export * from` never forwards a default.
-        return Some(esm_default);
+        return InFile::Hit(esm_default);
+    }
+    InFile::Miss
+}
+
+/// Find an exported symbol through explicit local aliases and re-export chains
+/// (`findExportedSymbol`, `import-resolver.ts:1810-1896`).
+fn find_exported_symbol(
+    file_path: &str,
+    want: &Want,
+    language: Language,
+    context: &dyn ResolutionContext,
+    visited: &mut BTreeSet<String>,
+    depth: u32,
+) -> Option<Node> {
+    if depth > REEXPORT_MAX_DEPTH {
+        return None;
+    }
+    if visited.contains(file_path) {
+        return None;
+    }
+    visited.insert(file_path.to_string());
+
+    let nodes_in_file = context.get_nodes_in_file_shared(file_path);
+    let re_exports = context.get_re_exports(file_path, language);
+
+    match exported_in_file(
+        file_path,
+        want,
+        language,
+        depth,
+        &nodes_in_file,
+        &re_exports,
+        &|| context.read_file_shared(file_path),
+    ) {
+        InFile::Hit(node) => return Some(node.clone()),
+        InFile::Forward(source) => {
+            if let Some(next) = resolve_import_path(&source, file_path, language, context) {
+                return find_exported_symbol(&next, want, language, context, visited, depth + 1);
+            }
+        }
+        InFile::Miss => {}
     }
 
     // Cross-file re-export hits (import-resolver.ts:1855-1893).
@@ -2970,31 +2954,8 @@ fn resolve_imported_instance_member(
     let member = remainder.split('.').next().filter(|s| !s.is_empty())?;
 
     let source = context.read_file(&value.file_path)?;
-    let lines: Vec<&str> = source
-        .split('\n')
-        .map(|l| l.trim_end_matches('\r'))
-        .collect();
-    let start = (value.start_line.max(1) - 1) as usize;
-    let end = (value.end_line.max(value.start_line) as usize).min(lines.len());
-    if start >= end {
-        return None;
-    }
-    let decl_slice = lines[start..end].join("\n");
-
-    let escaped = regex_escape(&value.name);
-    for (pattern, check) in local_receiver_type_patterns(value.language, &escaped) {
-        let Some(captures) = pattern.captures(&decl_slice) else {
-            continue;
-        };
-        let (Some(whole), Some(captured)) = (captures.get(0), captures.get(1)) else {
-            continue;
-        };
-        if !check.passes(&decl_slice, whole, captured) {
-            continue;
-        }
-        let Some(type_name) = normalize_inferred_type_name(captured.as_str()) else {
-            continue;
-        };
+    let decl_slice = declaration_slice(&source_lines(&source), value)?;
+    for type_name in declared_value_types(value.language, &value.name, &decl_slice) {
         if let Some(resolved) = resolve_method_on_type(
             &type_name,
             member,
@@ -3009,6 +2970,40 @@ fn resolve_imported_instance_member(
         }
     }
     None
+}
+
+/// `source` as the lines a node's line range counts.
+pub(crate) fn source_lines(source: &str) -> Vec<&str> {
+    source
+        .split('\n')
+        .map(|l| l.trim_end_matches('\r'))
+        .collect()
+}
+
+/// The lines of `node`'s declaration.
+pub(crate) fn declaration_slice(lines: &[&str], node: &Node) -> Option<String> {
+    let start = (node.start_line.max(1) - 1) as usize;
+    let end = (node.end_line.max(node.start_line) as usize).min(lines.len());
+    (start < end).then(|| lines[start..end].join("\n"))
+}
+
+/// The types a value named `name` can have by its declaration, in the order
+/// resolution tries them: one per receiver-type pattern that matches.
+pub(crate) fn declared_value_types<'a>(
+    language: Language,
+    name: &str,
+    decl_slice: &'a str,
+) -> impl Iterator<Item = String> + 'a {
+    local_receiver_type_patterns(language, &regex_escape(name))
+        .into_iter()
+        .filter_map(move |(pattern, check)| {
+            let captures = pattern.captures(decl_slice)?;
+            let (whole, captured) = (captures.get(0)?, captures.get(1)?);
+            if !check.passes(decl_slice, whole, captured) {
+                return None;
+            }
+            normalize_inferred_type_name(captured.as_str())
+        })
 }
 
 fn is_static_member_container(kind: NodeKind) -> bool {

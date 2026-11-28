@@ -10,6 +10,7 @@
 //! written: a visible declaration of the file first, else one of its imports,
 //! and never through a shadowing parameter or nearer value.
 
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use regex::Regex;
@@ -219,16 +220,18 @@ fn brace_scope(facts: &SourceFacts, node: &Node) -> Option<Vec<usize>> {
     Some(stack)
 }
 
-fn read_literal_property(facts: &SourceFacts, container: &Node, member: &str) -> LiteralLookup {
+/// The top-level members of `container`'s object literal in source order, or
+/// `None` when its source is not a readable literal.
+fn literal_members(facts: &SourceFacts, container: &Node) -> Option<Vec<LiteralMember>> {
     let (Some(from), Some(to)) = (
         byte_position(facts, container.start_line, container.start_column),
         byte_position(facts, container.end_line, container.end_column),
     ) else {
-        return LiteralLookup::Unknown;
+        return None;
     };
     let source = facts.source();
     if from >= to || !source.is_char_boundary(from) || !source.is_char_boundary(to) {
-        return LiteralLookup::Unknown;
+        return None;
     }
     let extent = strip_comments_for_regex(&source[from..to], CommentLang::TypeScript);
     let code = blank_string_contents(&extent);
@@ -240,7 +243,7 @@ fn read_literal_property(facts: &SourceFacts, container: &Node, member: &str) ->
             .expect("object literal opening pattern")
     });
     let Some(opening) = open.find(&code) else {
-        return LiteralLookup::Unknown;
+        return None;
     };
     let code = code.chars().collect::<Vec<_>>();
     let extent = extent.chars().collect::<Vec<_>>();
@@ -266,37 +269,77 @@ fn read_literal_property(facts: &SourceFacts, container: &Node, member: &str) ->
         index += 1;
     }
 
+    Some(
+        members
+            .into_iter()
+            .filter_map(|(start, end)| {
+                let raw = extent[start..end].iter().collect::<String>();
+                let text = raw.trim();
+                if text.starts_with("...") || text.starts_with('[') {
+                    return Some(LiteralMember::Unknown);
+                }
+                let (key, key_len) = property_key(text)?;
+                let value = text[key_len..].trim();
+                let binding = if value.is_empty() {
+                    Some(key.clone())
+                } else {
+                    value
+                        .strip_prefix(':')
+                        .map(str::trim_start)
+                        .filter(|name| is_identifier(name))
+                        .map(str::to_string)
+                };
+                Some(LiteralMember::Own(
+                    key,
+                    LiteralProperty {
+                        binding,
+                        start,
+                        end,
+                    },
+                ))
+            })
+            .collect(),
+    )
+}
+
+/// One member as written: an own property, or a spread or computed key, which
+/// can define anything.
+enum LiteralMember {
+    Own(String, LiteralProperty),
+    Unknown,
+}
+
+fn read_literal_property(facts: &SourceFacts, container: &Node, member: &str) -> LiteralLookup {
+    let Some(members) = literal_members(facts, container) else {
+        return LiteralLookup::Unknown;
+    };
     let mut selected = None;
-    for (start, end) in members {
-        let raw = extent[start..end].iter().collect::<String>();
-        let text = raw.trim();
-        if text.starts_with("...") || text.starts_with('[') {
-            selected = None;
-            continue;
+    for found in members {
+        match found {
+            LiteralMember::Unknown => selected = None,
+            LiteralMember::Own(key, property) if key == member => selected = Some(property),
+            LiteralMember::Own(..) => {}
         }
-        let Some((key, key_len)) = property_key(text) else {
-            continue;
-        };
-        if key != member {
-            continue;
-        }
-        let value = text[key_len..].trim();
-        let binding = if value.is_empty() {
-            Some(member.to_string())
-        } else {
-            value
-                .strip_prefix(':')
-                .map(str::trim_start)
-                .filter(|name| is_identifier(name))
-                .map(str::to_string)
-        };
-        selected = Some(LiteralProperty {
-            binding,
-            start,
-            end,
-        });
     }
     selected.map_or(LiteralLookup::Absent, LiteralLookup::Property)
+}
+
+/// Every name [`read_literal_property`] finds a property for in `container`'s
+/// literal, with the identifier it binds: the literal read once.
+pub(crate) fn literal_properties(
+    facts: &SourceFacts,
+    container: &Node,
+) -> BTreeMap<String, Option<String>> {
+    let mut properties = BTreeMap::new();
+    for found in literal_members(facts, container).unwrap_or_default() {
+        match found {
+            LiteralMember::Unknown => properties.clear(),
+            LiteralMember::Own(key, property) => {
+                properties.insert(key, property.binding);
+            }
+        }
+    }
+    properties
 }
 
 /// A property's key and the byte length of the text that spells it:

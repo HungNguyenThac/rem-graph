@@ -409,6 +409,38 @@ pub(crate) fn import_shadowed_at(
         })
 }
 
+/// The type name a function's `signature` says awaiting it yields: `T` of
+/// `): Promise<T>` or `): T`, when it is a name and not a primitive.
+pub(crate) fn annotated_return_type(signature: &str) -> Option<&str> {
+    static ANNOTATION: OnceLock<Regex> = OnceLock::new();
+    let annotation =
+        ANNOTATION.get_or_init(|| Regex::new(r"^\s*:\s*([\s\S]+)$").expect("return annotation"));
+    let after_params = &signature[signature
+        .rfind(')')
+        .map_or(signature.len(), |close| close + 1)..];
+    let annotation = annotation
+        .captures(after_params)
+        .and_then(|captures| captures.get(1))
+        .map(|found| found.as_str().trim())?;
+    static PROMISE: OnceLock<Regex> = OnceLock::new();
+    let promise = PROMISE
+        .get_or_init(|| Regex::new(r"^Promise\s*<\s*([0-9A-Za-z_$]+)\s*>$").expect("Promise<T>"));
+    let returned = promise
+        .captures(annotation)
+        .and_then(|captures| captures.get(1))
+        .map_or(annotation, |inner| inner.as_str());
+    let named = returned
+        .chars()
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_' || first == '$')
+        && returned.chars().all(|ch| is_word(ch) || ch == '$');
+    if !named || TS_PRIMITIVE_TYPES.contains(&returned) {
+        // A primitive awaited value is a built-in, never a project method.
+        return None;
+    }
+    Some(returned)
+}
+
 /// Infer the project type of an awaited receiver (`inferEsmAwaitedCallType`).
 pub(crate) fn infer_awaited_receiver(
     receiver: &str,
@@ -642,35 +674,9 @@ fn resolve_awaited(
             }
         }
     }
-    static ANNOTATION: OnceLock<Regex> = OnceLock::new();
-    let annotation =
-        ANNOTATION.get_or_init(|| Regex::new(r"^\s*:\s*([\s\S]+)$").expect("return annotation"));
-    let after_params = &signature[signature
-        .rfind(')')
-        .map_or(signature.len(), |close| close + 1)..];
-    let Some(annotation) = annotation
-        .captures(after_params)
-        .and_then(|captures| captures.get(1))
-        .map(|found| found.as_str().trim())
-    else {
+    let Some(returned) = annotated_return_type(signature) else {
         return unknown;
     };
-    static PROMISE: OnceLock<Regex> = OnceLock::new();
-    let promise = PROMISE
-        .get_or_init(|| Regex::new(r"^Promise\s*<\s*([0-9A-Za-z_$]+)\s*>$").expect("Promise<T>"));
-    let returned = promise
-        .captures(annotation)
-        .and_then(|captures| captures.get(1))
-        .map_or(annotation, |inner| inner.as_str());
-    let named = returned
-        .chars()
-        .next()
-        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_' || first == '$')
-        && returned.chars().all(|ch| is_word(ch) || ch == '$');
-    if !named || TS_PRIMITIVE_TYPES.contains(&returned) {
-        // A primitive awaited value is a built-in, never a project method.
-        return unknown;
-    }
     let mut type_ref = binding_ref.clone();
     type_ref.from_node_id = declaring.id.clone();
     type_ref.file_path = declaring.file_path.clone();
