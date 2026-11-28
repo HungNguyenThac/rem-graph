@@ -12718,3 +12718,549 @@ pub fn typescript_imported_object_literal_property_edit_moves_the_member_call() 
         .edge_after("function run", "calls", "function fetchUserV2")
         .no_edge_after("function run", "calls", "function fetchUser")
 }
+
+const CLASSES: &str = "export class ApiClient {\n  query() {\n    return 1;\n  }\n}\n\nexport class OtherClient {\n  query() {\n    return 2;\n  }\n}\n";
+const USERS: &str = "export function fetchUser() {\n  return 1;\n}\n\nexport function fetchUserV2() {\n  return 2;\n}\n";
+
+/// [`typescript_imported_value_initializer_edit_moves_the_member_call`]
+/// written in JavaScript.
+pub fn javascript_imported_value_initializer_edit_moves_the_member_call() -> Case {
+    Case::new(Change::BodyEdit, &[Language::JavaScript])
+        .file("src/api.js", CLASSES)
+        .file(
+            "src/client.js",
+            "import { ApiClient, OtherClient } from './api';\nexport const client = new ApiClient();\n",
+        )
+        .file(
+            "src/app.js",
+            "import { client } from './client';\nexport function run() {\n  return client.query();\n}\n",
+        )
+        .write(
+            "src/client.js",
+            "import { ApiClient, OtherClient } from './api';\nexport const client = new OtherClient();\n",
+        )
+        .edge_before("function run", "calls", "method ApiClient::query")
+        .edge_after("function run", "calls", "method OtherClient::query")
+        .no_edge_after("function run", "calls", "method ApiClient::query")
+}
+
+/// The annotation is the type tried when the constructed one has no such
+/// member.
+pub fn typescript_imported_value_annotation_fallback_edit_moves_the_member_call() -> Case {
+    Case::new(Change::BodyEdit, &[Language::TypeScript])
+        .file("src/api.ts", CLASSES)
+        .file("src/empty.ts", "export class Empty {}\n")
+        .file(
+            "src/client.ts",
+            "import { ApiClient, OtherClient } from './api';\nimport { Empty } from './empty';\nexport const client: ApiClient = new Empty();\n",
+        )
+        .file(
+            "src/app.ts",
+            "import { client } from './client';\nexport function run() {\n  return client.query();\n}\n",
+        )
+        .write(
+            "src/client.ts",
+            "import { ApiClient, OtherClient } from './api';\nimport { Empty } from './empty';\nexport const client: OtherClient = new Empty();\n",
+        )
+        .edge_before("function run", "calls", "method ApiClient::query")
+        .edge_after("function run", "calls", "method OtherClient::query")
+        .no_edge_after("function run", "calls", "method ApiClient::query")
+}
+
+/// A spread after a property can redefine it, so the call no longer reaches
+/// what the property bound.
+pub fn typescript_imported_object_literal_spread_takes_the_member_back() -> Case {
+    Case::new(Change::BodyEdit, &[Language::TypeScript])
+        .file("src/users.ts", USERS)
+        .file(
+            "src/api.ts",
+            "import { fetchUser } from './users';\nconst extra = {};\nexport const api = { rename: fetchUser };\n",
+        )
+        .file(
+            "src/app.ts",
+            "import { api } from './api';\nexport function run() {\n  return api.rename();\n}\n",
+        )
+        .write(
+            "src/api.ts",
+            "import { fetchUser } from './users';\nconst extra = {};\nexport const api = { rename: fetchUser, ...extra };\n",
+        )
+        .edge_before("function run", "calls", "function fetchUser")
+        .no_edge_after("function run", "calls", "function fetchUser")
+}
+
+/// A member read as a value before the literal has it: nothing points into
+/// the literal's file but the import, so the key set is what moves.
+pub fn typescript_imported_object_literal_gains_a_key_a_value_read_waits_for() -> Case {
+    Case::new(Change::BodyEdit, &[Language::TypeScript])
+        .file(
+            "src/api.ts",
+            "function persist() {}\nexport const api = { load: persist };\n",
+        )
+        .file(
+            "src/app.ts",
+            "import { api } from './api';\ndeclare function on(handler: unknown): void;\nexport function run() {\n  on(api.save);\n}\nexport function view() {\n  return { onClick: api.save };\n}\n",
+        )
+        .write(
+            "src/api.ts",
+            "function persist() {}\nexport const api = { load: persist, save: persist };\n",
+        )
+        .edge_after("function run", "references", "function persist")
+}
+
+pub fn typescript_imported_object_literal_gains_a_called_key() -> Case {
+    Case::new(Change::BodyEdit, &[Language::TypeScript])
+        .file(
+            "src/api.ts",
+            "function persist() {}\nexport const api = { load: persist };\n",
+        )
+        .file(
+            "src/app.ts",
+            "import { api } from './api';\nexport function run() {\n  api.save();\n}\n",
+        )
+        .write(
+            "src/api.ts",
+            "function persist() {}\nexport const api = { load: persist, save: persist };\n",
+        )
+        .edge_before("function run", "calls", "constant api")
+        .edge_after("function run", "calls", "function persist")
+}
+
+pub fn typescript_imported_object_literal_loses_a_called_key() -> Case {
+    Case::new(Change::BodyEdit, &[Language::TypeScript])
+        .file(
+            "src/api.ts",
+            "function persist() {}\nexport const api = { load: persist, save: persist };\n",
+        )
+        .file(
+            "src/app.ts",
+            "import { api } from './api';\nexport function run() {\n  api.save();\n}\n",
+        )
+        .write(
+            "src/api.ts",
+            "function persist() {}\nexport const api = { load: persist };\n",
+        )
+        .edge_before("function run", "calls", "function persist")
+        .edge_after("function run", "calls", "constant api")
+        .no_edge_after("function run", "calls", "function persist")
+}
+
+/// A literal whose property binds `impl`, called through `api.rename()`.
+fn imported_binding(change: Change) -> Case {
+    Case::new(change, &[Language::TypeScript])
+        .file(
+            "src/app.ts",
+            "import { api } from './api';\nexport function run() {\n  return api.rename();\n}\n",
+        )
+        .file(
+            "src/users.ts",
+            "export function a() {\n  return 1;\n}\nexport function b() {\n  return 2;\n}\n",
+        )
+}
+
+pub fn typescript_literal_binding_specifier_names_another_module() -> Case {
+    imported_binding(Change::ReexportEdit)
+        .file("src/users2.ts", "export function a() {\n  return 3;\n}\n")
+        .file(
+            "src/api.ts",
+            "import { a as impl } from './users';\nexport const api = { rename: impl };\n",
+        )
+        .write(
+            "src/api.ts",
+            "import { a as impl } from './users2';\nexport const api = { rename: impl };\n",
+        )
+        .edge_before("function run", "calls", "function a @src/users.ts")
+        .edge_after("function run", "calls", "function a @src/users2.ts")
+        .no_edge_after("function run", "calls", "function a @src/users.ts")
+}
+
+pub fn typescript_literal_binding_imports_another_name_under_the_alias() -> Case {
+    imported_binding(Change::ReexportEdit)
+        .file(
+            "src/api.ts",
+            "import { a as impl } from './users';\nexport const api = { rename: impl };\n",
+        )
+        .write(
+            "src/api.ts",
+            "import { b as impl } from './users';\nexport const api = { rename: impl };\n",
+        )
+        .edge_before("function run", "calls", "function a")
+        .edge_after("function run", "calls", "function b")
+        .no_edge_after("function run", "calls", "function a")
+}
+
+pub fn typescript_literal_binding_barrel_names_another_module() -> Case {
+    imported_binding(Change::ReexportEdit)
+        .file("src/users2.ts", "export function a() {\n  return 3;\n}\n")
+        .file("src/index.ts", "export { a } from './users';\n")
+        .file(
+            "src/api.ts",
+            "import { a } from './index';\nexport const api = { rename: a };\n",
+        )
+        .write("src/index.ts", "export { a } from './users2';\n")
+        .edge_before("function run", "calls", "function a @src/users.ts")
+        .edge_after("function run", "calls", "function a @src/users2.ts")
+        .no_edge_after("function run", "calls", "function a @src/users.ts")
+}
+
+pub fn typescript_literal_binding_target_file_is_added() -> Case {
+    imported_binding(Change::AddImportTarget)
+        .file(
+            "src/api.ts",
+            "import { later } from './later';\nexport const api = { rename: later };\n",
+        )
+        .write("src/later.ts", "export function later() {}\n")
+        .edge_before("function run", "calls", "constant api")
+        .edge_after("function run", "calls", "function later")
+}
+
+/// A barrel forwards a name under another one, and its target gains the
+/// export later.
+pub fn typescript_renaming_barrel_target_gains_its_export() -> Case {
+    imported_binding(Change::ReexportEdit)
+        .file("src/late.ts", "export const other = 1;\n")
+        .file("src/api.ts", "export const unused = 1;\n")
+        .file("src/index.ts", "export { late as rename } from './late';\n")
+        .file(
+            "src/use.ts",
+            "import { rename } from './index';\nexport function check() {\n  rename();\n}\n",
+        )
+        .write(
+            "src/late.ts",
+            "export const other = 1;\nexport function late() {}\n",
+        )
+        .edge_after("function check", "calls", "function late")
+}
+
+// gstack-shortcut(dec-0763a884): the digest reaches a global holder's readers only
+// through importers, which it has none of; upgrade when a corpus shows holder
+// globals enough to give surface rows names to touch.
+pub fn javascript_global_holder_gains_a_key() -> Case {
+    Case::new(Change::BodyEdit, &[Language::JavaScript])
+        .file(
+            "src/app.js",
+            "function persist() {}\nvar App = {\n  render: function () {},\n};\n",
+        )
+        .file("src/main.js", "function run() {\n  App.save();\n}\n")
+        .write(
+            "src/app.js",
+            "function persist() {}\nvar App = {\n  render: function () {},\n  save: persist,\n};\n",
+        )
+        .edge_after("function run", "calls", "function persist")
+}
+
+// gstack-shortcut(dec-0763a884): see `javascript_global_holder_gains_a_key`.
+pub fn javascript_global_holder_binds_another_import() -> Case {
+    Case::new(Change::BodyEdit, &[Language::JavaScript])
+        .file(
+            "src/impls.js",
+            "export function a() {}\nexport function b() {}\n",
+        )
+        .file(
+            "src/holder.js",
+            "import { a, b } from './impls';\nwindow.App = { render() {}, save: a };\n",
+        )
+        .file("src/main.js", "function run() {\n  App.save();\n}\n")
+        .write(
+            "src/holder.js",
+            "import { a, b } from './impls';\nwindow.App = { render() {}, save: b };\n",
+        )
+        .edge_before("function run", "calls", "function a")
+        .edge_after("function run", "calls", "function b")
+        .no_edge_after("function run", "calls", "function a")
+}
+
+/// A literal an import reaches through `export`, whose property moves from
+/// one imported function to another.
+fn reachable_literal(app: &'static str, before: &'static str, after: &'static str) -> Case {
+    Case::new(Change::BodyEdit, &[Language::TypeScript])
+        .file("src/users.ts", USERS)
+        .file("src/app.ts", app)
+        .file("src/theme.ts", before)
+        .write("src/theme.ts", after)
+        .edge_before("function run", "calls", "function fetchUser")
+        .edge_after("function run", "calls", "function fetchUserV2")
+        .no_edge_after("function run", "calls", "function fetchUser")
+}
+
+const NAMED_THEME: &str =
+    "import { theme } from './theme';\nexport function run() {\n  theme.go();\n}\n";
+const DEFAULT_THEME: &str =
+    "import theme from './theme';\nexport function run() {\n  theme.go();\n}\n";
+
+macro_rules! theme {
+    ($member:literal, $export:literal) => {
+        concat!(
+            "import { fetchUser, fetchUserV2 } from './users';\nconst theme = { go: ",
+            $member,
+            " };\n",
+            $export,
+            "\n"
+        )
+    };
+}
+
+pub fn typescript_literal_exported_by_default_statement_moves() -> Case {
+    reachable_literal(
+        DEFAULT_THEME,
+        theme!("fetchUser", "export default theme;"),
+        theme!("fetchUserV2", "export default theme;"),
+    )
+}
+
+pub fn typescript_literal_exported_as_default_clause_moves() -> Case {
+    reachable_literal(
+        DEFAULT_THEME,
+        theme!("fetchUser", "export { theme as default };"),
+        theme!("fetchUserV2", "export { theme as default };"),
+    )
+}
+
+pub fn typescript_literal_exported_in_a_commonjs_object_moves() -> Case {
+    reachable_literal(
+        NAMED_THEME,
+        theme!("fetchUser", "module.exports = { theme };"),
+        theme!("fetchUserV2", "module.exports = { theme };"),
+    )
+}
+
+pub fn typescript_literal_exported_as_commonjs_default_moves() -> Case {
+    reachable_literal(
+        DEFAULT_THEME,
+        theme!("fetchUser", "module.exports = theme;"),
+        theme!("fetchUserV2", "module.exports = theme;"),
+    )
+}
+
+pub fn typescript_literal_exported_as_commonjs_member_moves() -> Case {
+    reachable_literal(
+        NAMED_THEME,
+        theme!("fetchUser", "exports.theme = theme;"),
+        theme!("fetchUserV2", "exports.theme = theme;"),
+    )
+}
+
+/// `export { theme }` of a value is reachable by no import, a fresh index
+/// included: a guard that goes red when resolution starts following it.
+fn unreachable_literal(app: &'static str, before: &'static str, after: &'static str) -> Case {
+    Case::new(Change::BodyEdit, &[Language::TypeScript])
+        .file("src/users.ts", USERS)
+        .file("src/app.ts", app)
+        .file("src/theme.ts", before)
+        .write("src/theme.ts", after)
+        .no_edge_after("function run", "calls", "function fetchUserV2")
+        .no_edge_after("function run", "calls", "function fetchUser")
+}
+
+pub fn typescript_literal_in_an_export_clause_stays_unreached() -> Case {
+    unreachable_literal(
+        NAMED_THEME,
+        theme!("fetchUser", "export { theme };"),
+        theme!("fetchUserV2", "export { theme };"),
+    )
+}
+
+pub fn typescript_literal_renamed_in_an_export_clause_stays_unreached() -> Case {
+    unreachable_literal(
+        "import { skin } from './theme';\nexport function run() {\n  skin.go();\n}\n",
+        theme!("fetchUser", "export { theme as skin };"),
+        theme!("fetchUserV2", "export { theme as skin };"),
+    )
+}
+
+/// Resolution follows no local alias to a literal: a guard that goes red when
+/// it starts to, so the surface follows.
+pub fn typescript_literal_behind_a_local_alias_stays_unfollowed() -> Case {
+    Case::new(Change::BodyEdit, &[Language::TypeScript])
+        .file(
+            "src/theme.ts",
+            "function a() {}\nfunction b() {}\nconst styles = { go: a };\nexport const theme = styles;\n",
+        )
+        .file("src/app.ts", NAMED_THEME)
+        .write(
+            "src/theme.ts",
+            "function a() {}\nfunction b() {}\nconst styles = { go: b };\nexport const theme = styles;\n",
+        )
+        .edge_throughout("function run", "calls", "constant theme")
+}
+
+/// A call of an imported bare alias, which resolution forwards to the
+/// function the alias names.
+fn imported_alias(app: &'static str, before: &'static str, after: &'static str) -> Case {
+    Case::new(Change::BodyEdit, &[Language::TypeScript])
+        .file("src/users.ts", USERS)
+        .file("src/app.ts", app)
+        .file("src/alias.ts", before)
+        .write("src/alias.ts", after)
+        .edge_before("function main", "calls", "function fetchUser")
+        .edge_after("function main", "calls", "function fetchUserV2")
+        .no_edge_after("function main", "calls", "function fetchUser")
+}
+
+const NAMED_RUN: &str = "import { run } from './alias';\nexport function main() {\n  run();\n}\n";
+const DEFAULT_RUN: &str = "import run from './alias';\nexport function main() {\n  run();\n}\n";
+
+macro_rules! alias {
+    ($target:literal, $head:literal, $tail:literal) => {
+        concat!(
+            "import { fetchUser, fetchUserV2 } from './users';\n",
+            $head,
+            $target,
+            $tail,
+            "\n"
+        )
+    };
+}
+
+macro_rules! alias_case {
+    ($name:ident, $app:expr, $head:literal, $tail:literal) => {
+        pub fn $name() -> Case {
+            imported_alias(
+                $app,
+                alias!("fetchUser", $head, $tail),
+                alias!("fetchUserV2", $head, $tail),
+            )
+        }
+    };
+}
+
+alias_case!(
+    typescript_imported_typed_alias_moves,
+    NAMED_RUN,
+    "export const run: Handler = ",
+    ";"
+);
+alias_case!(
+    typescript_imported_let_alias_moves,
+    NAMED_RUN,
+    "export let run = ",
+    ";"
+);
+alias_case!(
+    typescript_imported_asserted_alias_moves,
+    NAMED_RUN,
+    "export const run = ",
+    " as Handler;"
+);
+alias_case!(
+    typescript_imported_wrapped_alias_moves,
+    NAMED_RUN,
+    "export const run: Handler =\n  ",
+    ";"
+);
+alias_case!(
+    typescript_imported_default_statement_alias_moves,
+    DEFAULT_RUN,
+    "const run = ",
+    ";\nexport default run;"
+);
+alias_case!(
+    typescript_imported_default_clause_alias_moves,
+    DEFAULT_RUN,
+    "const run = ",
+    ";\nexport { run as default };"
+);
+// A guard: the unresolved import of an export clause already retries it.
+alias_case!(
+    typescript_imported_clause_alias_moves,
+    NAMED_RUN,
+    "const run = ",
+    ";\nexport { run };"
+);
+
+/// An alias of an imported name, called through its own import.
+fn alias_of_a_name(change: Change) -> Case {
+    Case::new(change, &[Language::TypeScript]).file("src/app.ts", NAMED_RUN)
+}
+
+pub fn typescript_alias_of_an_import_reaches_an_added_module() -> Case {
+    alias_of_a_name(Change::AddImportTarget)
+        .file(
+            "src/alias.ts",
+            "import { later } from './later';\nexport const run: Handler = later;\n",
+        )
+        .write("src/later.ts", "export function later() {}\n")
+        .edge_before("function main", "calls", "constant run")
+        .edge_after("function main", "calls", "function later")
+}
+
+// gstack-shortcut(dec-0763a884): a global name has no import for the surface to
+// record; upgrade with the global holders.
+pub fn typescript_alias_of_a_global_name_reaches_an_added_function() -> Case {
+    alias_of_a_name(Change::AddImportTarget)
+        .file("src/alias.ts", "export const run: Handler = later;\n")
+        .write("src/later.ts", "export function later() {}\n")
+        .edge_after("function main", "calls", "function later")
+}
+
+// gstack-shortcut(dec-ffd217de): an alias is forwarded by name project-wide, not
+// through its import; upgrade when the name lane can touch the aliases of a name.
+pub fn typescript_alias_of_an_import_gains_its_target_in_an_existing_module() -> Case {
+    alias_of_a_name(Change::AddImportTarget)
+        .file(
+            "src/alias.ts",
+            "import { later } from './later';\nexport const run: Handler = later;\n",
+        )
+        .file("src/later.ts", "export const other = 1;\n")
+        .write(
+            "src/later.ts",
+            "export const other = 1;\nexport function later() {}\n",
+        )
+        .edge_before("function main", "calls", "constant run")
+        .edge_after("function main", "calls", "function later")
+}
+
+// gstack-shortcut(dec-ffd217de): see
+// `typescript_alias_of_an_import_gains_its_target_in_an_existing_module`.
+pub fn typescript_alias_of_an_import_outlives_a_namesake() -> Case {
+    alias_of_a_name(Change::RenameSymbol)
+        .file(
+            "src/alias.ts",
+            "import { later } from './later';\nexport const run: Handler = later;\n",
+        )
+        .file("src/later.ts", "export function later() {}\n")
+        .file("src/other.ts", "export function later() {}\n")
+        .write("src/other.ts", "export function renamed() {}\n")
+        .edge_before("function main", "calls", "constant run")
+        .edge_after("function main", "calls", "function later")
+}
+
+/// A method called on what awaiting an imported factory yields, which the
+/// factory's own return annotation names.
+fn awaited_factory(app_from: &'static str, change: Change) -> Case {
+    Case::new(change, &[Language::TypeScript])
+        .file("src/api.ts", CLASSES)
+        .file("src/app.ts", app_from)
+}
+
+const AWAIT_MAKE: &str = "import { make } from './factory';\nexport async function run() {\n  const c = await make();\n  return c.query();\n}\n";
+
+pub fn typescript_awaited_factory_return_type_edit_moves_the_member_call() -> Case {
+    awaited_factory(AWAIT_MAKE, Change::BodyEdit)
+        .file(
+            "src/factory.ts",
+            "import { ApiClient, OtherClient } from './api';\nexport const make = async (): Promise<ApiClient> => null as any;\n",
+        )
+        .write(
+            "src/factory.ts",
+            "import { ApiClient, OtherClient } from './api';\nexport const make = async (): Promise<OtherClient> => null as any;\n",
+        )
+        .edge_before("function run", "calls", "method ApiClient::query")
+        .edge_after("function run", "calls", "method OtherClient::query")
+        .no_edge_after("function run", "calls", "method ApiClient::query")
+}
+
+pub fn typescript_awaited_factory_return_type_import_names_another_module() -> Case {
+    awaited_factory(AWAIT_MAKE, Change::ReexportEdit)
+        .file("src/api2.ts", "export class ApiClient {\n  query() {}\n}\n")
+        .file(
+            "src/factory.ts",
+            "import { ApiClient } from './api';\nexport async function make(): Promise<ApiClient> {\n  return null as any;\n}\n",
+        )
+        .write(
+            "src/factory.ts",
+            "import { ApiClient } from './api2';\nexport async function make(): Promise<ApiClient> {\n  return null as any;\n}\n",
+        )
+        .edge_before("function run", "calls", "method ApiClient::query @src/api.ts")
+        .edge_after("function run", "calls", "method ApiClient::query @src/api2.ts")
+        .no_edge_after("function run", "calls", "method ApiClient::query @src/api.ts")
+}
