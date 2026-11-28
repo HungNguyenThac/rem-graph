@@ -429,12 +429,27 @@ pub(crate) fn check(
             None => files.insert(store.all_files()?),
         };
         let now = digests_of(kind, project_root, files);
-        if bootstrap || recorded.get(&kind).and_then(Option::as_ref) != Some(&now) {
+        let moved = recorded
+            .get(&kind)
+            .and_then(Option::as_ref)
+            .is_none_or(|row| inputs_moved(row, &now));
+        if bootstrap || moved {
             out.changed.insert(kind);
         }
         out.rows.insert(kind, now);
     }
     Ok(out)
+}
+
+/// Whether any input's digest differs between `before` and `after`. A key on
+/// one side only is an input absent on the other: a file added in a new
+/// folder lists that folder's manifests, which no reader read before, and
+/// while none of them exists nothing a reader reads has moved. Comparing the
+/// keys themselves re-resolved every JavaScript file of the project for it.
+fn inputs_moved(before: &Digests, after: &Digests) -> bool {
+    before.keys().chain(after.keys()).any(|key| {
+        before.get(key).and_then(Option::as_deref) != after.get(key).and_then(Option::as_deref)
+    })
 }
 
 /// Whether no finished sync recorded the frameworks: the row or the

@@ -5724,6 +5724,53 @@ pub(crate) mod tests {
         assert!(!recorded.may_move("docs/package.json", false));
     }
 
+    /// W5-06: a file added in a new folder lists the manifests that folder
+    /// could hold, and one removed with its folder unlists them. While none
+    /// exists no reader's input moved, so the other JS files do not re-resolve.
+    /// A folder that comes with its manifest adds an input that exists (fail
+    /// closed), so every JS file re-resolves as a fresh index resolves it.
+    #[test]
+    fn a_file_in_a_new_folder_reresolves_other_files_only_with_a_manifest() {
+        let dir = TestDir::new("control-inputs-new-folder");
+        let db = default_db_path(dir.path()).unwrap();
+        let initial = [TS_CONFIG_PATHS, TS_MATH, TS_MAIN];
+        write_files(dir.path(), &initial);
+        sync_changed_paths(dir.path(), &db, initial.iter().map(|(path, _)| *path)).unwrap();
+        assert!(imports_double(&db), "{:#?}", edge_projection(&db));
+        let dropped = Store::open(&db)
+            .unwrap()
+            .connection()
+            .execute(DROP_DOUBLE_IMPORT, [])
+            .unwrap();
+        assert_eq!(dropped, 1, "the import edge an older sync lost");
+
+        let added = ("scripts/voice/seed.ts", "export const seed = 1;\n");
+        write_files(dir.path(), &[added]);
+        sync_changed_paths(dir.path(), &db, [added.0]).unwrap();
+        fs::remove_dir_all(dir.path().join("scripts")).unwrap();
+        sync_changed_paths(dir.path(), &db, [added.0]).unwrap();
+        assert!(
+            !imports_double(&db),
+            "src/main.ts re-resolved: {:#?}",
+            edge_projection(&db)
+        );
+
+        let manifest = ("scripts/voice/package.json", "{\"name\":\"voice\"}\n");
+        write_files(dir.path(), &[added, manifest]);
+        sync_changed_paths(dir.path(), &db, [added.0, manifest.0]).unwrap();
+        assert!(
+            imports_double(&db),
+            "src/main.ts did not re-resolve: {:#?}",
+            edge_projection(&db)
+        );
+        let mut fresh = initial.to_vec();
+        fresh.extend([added, manifest]);
+        assert_eq!(
+            edge_projection(&db),
+            fresh_edges("control-inputs-new-folder-fresh", &fresh)
+        );
+    }
+
     fn case_folded_marker(db: &Path) -> Option<String> {
         Store::open(db)
             .unwrap()
