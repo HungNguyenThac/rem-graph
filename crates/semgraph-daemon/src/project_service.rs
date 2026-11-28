@@ -17,7 +17,7 @@ use anyhow::{Context, Result, bail};
 use semgraph_core::IndexPaths;
 use serde_json::json;
 
-use crate::proxy::verify_daemon_hello;
+use crate::peer::{DaemonPeer, classify_daemon_hello};
 use crate::session::read_daemon_hello;
 use crate::transport::{Rendezvous, Stream, connect};
 
@@ -219,7 +219,7 @@ fn connect_project_daemon_until(
                 let hello = read_daemon_hello(&mut stream).with_context(|| {
                     format!("reading shared daemon hello at {}", socket_path.display())
                 })?;
-                if verify_daemon_hello(&hello).is_some() {
+                if classify_daemon_hello(&hello) != DaemonPeer::Same {
                     bail!(
                         "shared daemon at {} has an incompatible version/protocol: {}",
                         socket_path.display(),

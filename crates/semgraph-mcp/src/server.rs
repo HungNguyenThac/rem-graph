@@ -789,9 +789,8 @@ fn json_response(response: JsonRpcResponse) -> Value {
 
 /// [`initialize_result`] with the `protocolVersion` an `initialize` asking for
 /// `requested` negotiates with the rmcp handler
-/// ([`crate::rmcp_handler::negotiated_initialize_version`]): the answer the
-/// daemon proxy gives a host on the direct server's behalf.
-pub fn initialize_result_for(requested: Option<&str>) -> Value {
+/// ([`crate::rmcp_handler::negotiated_initialize_version`]).
+pub(crate) fn initialize_result_for(requested: Option<&str>) -> Value {
     let mut result = initialize_result();
     result["protocolVersion"] = json!(crate::rmcp_handler::negotiated_initialize_version(
         requested

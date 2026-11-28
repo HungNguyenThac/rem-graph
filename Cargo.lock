@@ -1959,6 +1959,7 @@ version = "0.55.2"
 dependencies = [
  "anyhow",
  "interprocess",
+ "libc",
  "notify",
  "rustix",
  "semgraph-core",

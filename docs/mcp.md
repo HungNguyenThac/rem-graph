@@ -652,21 +652,16 @@ Two distinct error channels:
 ## Daemon & live watch
 
 When the project is indexed (`.semgraph/` exists), `serve --mcp` does not run
-inline. Instead it spawns — or proxies to — a single shared detached daemon
+inline. Instead it spawns — or attaches to — a single shared detached daemon
 process per project. Multiple agent clients (e.g. Claude Code + Cursor open
 simultaneously) all attach to the same daemon, so the index is loaded and
 maintained once.
 
-A session that attaches to a running daemon is a proxy, and it answers as a
-direct server would. It answers `initialize` itself, at once, with the
-`protocolVersion` the direct server negotiates (the requested version when it
-has an `initialize` handshake, 2024-11-05 for 2026-07-28 or an unknown one), and
-also forwards it to prime the daemon. A `tools/list` after that `initialize`
-that names no protocol version in its `_meta` is answered by the proxy too. A
-2026-07-28 session opens with `server/discover` instead and names its version
-in every request's `_meta`; the proxy forwards its `tools/list`, like every
-other request, and the daemon's handler answers it with
-`resultType: "complete"`.
+Every such session keeps its own stdio transport and answers the protocol
+itself, as a direct server does; only its `tools/call` requests are offered to
+the daemon of the project each one addresses. A request therefore never depends on the
+daemon staying alive: if the daemon is killed, crashes or is replaced, the
+session answers the call in its own process.
 
 The daemon runs a file watcher (`semgraph-watch`) that live-reindexes changed
 files. Events are debounced (default ~2 s; tunable via
@@ -699,27 +694,31 @@ Exactly one process owns background writes for each indexed project. Besides the
 short-lived `index.lock` leases taken by individual mutations, the daemon holds an
 OS kernel exclusive lock on `.semgraph/writer.pid` for its whole watcher/catch-up
 lifetime. The file's JSON is diagnostic; process death releases the kernel lock
-without trusting PID reuse or deleting/recreating the authority path. On a cold
-daemon start, the foreground stdio process answers the first handshake directly
-but starts no second watcher. It then retains a passive connection to the daemon
-it started, so the daemon keeps live sync running for as long as the session is
+without trusting PID reuse or deleting/recreating the authority path. A
+foreground stdio process, whether it started the daemon or found it running,
+answers the handshake directly and starts no second watcher. It retains a
+passive connection to the daemon, so the daemon keeps live sync running for as long as the session is
 open instead of idle-exiting under it; if that connection is lost, the session
 starts or re-attaches a daemon with backoff (`SEMGRAPH_DAEMON_RETRY_MS`, see
 [`cli.md`](cli.md#detached-daemon-lifecycle)). That session keeps its own stdio
 transport and answers `initialize` and `tools/list` itself for its whole life,
-but once the daemon answers, each `tools/call` for the session's default project
-is sent to the daemon over a session of its own, so the project's embeddings are
-held by one process and the first session is served like a later, proxied one.
+but while a daemon answers, each `tools/call` is sent to the daemon of the project
+it addresses over a session of its own, so a project's embeddings are held by one
+process however many sessions ask about it. A call whose `projectPath` selects
+another project goes to that project's daemon, still without semantic seeding for
+`explore` (the explicit-project rules below). `[daemon] share_queries = false` in
+a project's config keeps calls about it in the session
+([`cli.md`](cli.md#daemon-settings-daemon)).
 A call is answered in the foreground process instead, with the same result,
 whenever the daemon cannot take it: it is not up yet, it does not greet within
 250 ms, it is another build, or the connection breaks or returns a JSON-RPC
-error mid-call. After a failed attach the session answers by itself for one
-second before trying the daemon again. A call whose `projectPath` selects
-another project is never sent to the daemon and follows the explicit-project
-rules below. A daemon left running by an older
+error mid-call. A connection kept from an earlier call that turns out to be dead
+is first replaced once, so a daemon restarted since then still serves the call. After a failed attach the session answers by itself for one
+second before trying the daemon again. A daemon left running by an older
 release is drained and replaced by one from the session's own install; a newer or
 unresponsive one is left alone, and the session then serves reads without
-auto-sync and says so on stderr. When `SEMGRAPH_NO_DAEMON=1` is used, the foreground
+auto-sync and says so on stderr. A session also exits once the process that
+started it does, even if its stdin is still open (Unix). When `SEMGRAPH_NO_DAEMON=1` is used, the foreground
 process owns this writer lock; a second direct server for the same project exits
 with actionable guidance. Read-only/no-default sessions take no writer lock.
 When the resolved root is exactly `$HOME` or the filesystem root (`/`), the
@@ -731,7 +730,8 @@ tree and peg a CPU at 99%. In this initial safe mode the server still answers th
 handshake, but it will not start background services against `$HOME`. If the
 client advertises MCP roots support, the server sends `roots/list`, adopts the
 first indexed root from the client's response, starts or attaches to that root's
-shared project daemon, then proxies the current stdio session to that daemon.
+shared project daemon, then serves the current stdio session as a session of
+that project.
 That lets a single global config recover the real project even when the launch
 CWD was home, without hardcoding `--path`. An `initialize` is answered with the
 protocol version a direct session would negotiate. A client on MCP 2026-07-28
@@ -845,11 +845,14 @@ default project.
 > `projectPath` gives that project its own daemon and watcher.
 
 The daemon exits automatically after all clients disconnect and an idle timeout
-elapses. Logs are appended to `.semgraph/daemon.log`. A stale lock (e.g. after
+elapses. It also exits to release memory once its footprint stays over the
+project's limit, and sessions start the next one. Logs are appended to
+`.semgraph/daemon.log`, whose old entries are removed; both are set in
+[`[daemon]`](cli.md#daemon-settings-daemon). A stale lock (e.g. after
 a crash) can be cleared with `semgraph unlock`.
 
 On Unix, the detached daemon calls `setsid` to become a session leader, so when
-the short-lived proxy that spawned it exits the daemon is reparented to `init`
+the session that spawned it exits the daemon is reparented to `init`
 and reaped automatically — no `<defunct>` zombie appears in the process table.
 The daemon exits when its real host (the IDE or agent running `serve --mcp`)
 dies, detected via `host_pid` liveness; raw parent-pid divergence is not used
@@ -858,7 +861,7 @@ to `init`.
 
 To disable the daemon entirely and run the MCP server in the foreground, set
 `SEMGRAPH_NO_DAEMON=1`. Run only one such writer per indexed project; additional
-clients should leave daemon mode enabled and proxy to the shared process. For the
+clients should leave daemon mode enabled and use the shared process. For the
 full set of env-var knobs — timeouts, sweep intervals, watch settings — see
 [`docs/cli.md`](cli.md).
 

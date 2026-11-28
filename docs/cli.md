@@ -134,8 +134,8 @@ with `SEMGRAPH_SEMANTIC=0` or no installed model (the daemon reads its own
 environment, and there is nothing to keep loaded), for a root too broad for a
 daemon, or when the daemon is another build or does not answer within 30
 seconds (4 seconds for the prompt hook, which must stay cheap).
-An MCP session proxied to a shared daemon keeps its own `SEMGRAPH_SEMANTIC=0`:
-the proxy sends it with each tool call.
+An MCP session of a shared daemon keeps its own `SEMGRAPH_SEMANTIC=0`: it sends
+it with each tool call it hands to the daemon.
 
 `search --json` includes each result's stable internal `node.id`. That ID can be
 passed directly to `node`, avoiding name ambiguity:
@@ -1177,7 +1177,7 @@ The launcher selects a mode in this exact order:
    for that launch root (an explicit `--path` pins queries but never creates
    index state; a later per-call path to a different existing index may still
    acquire its own lazy shared-daemon services)
-3. Otherwise → **SpawnOrProxy**: spawn a new shared detached daemon, or proxy to one already running
+3. Otherwise → **SpawnOrProxy**: spawn a new shared detached daemon, or use the one already running
 
 > `SEMGRAPH_DAEMON_INTERNAL=1` is **internal-only** — it is set automatically on
 > the daemon child process by the spawner. Do not set it yourself.
@@ -1194,18 +1194,19 @@ before it publishes the rendezvous. That stable file is never unlink/recreated a
 part of ordinary ownership: the lock follows the open handle and is released by
 the OS on exit; the JSON payload is only diagnostic. The permanent `index.lock`
 still guards each individual read/write operation. Keeping these capabilities
-separate means many proxy clients can share one watcher while two long-lived
+separate means many client sessions can share one watcher while two long-lived
 direct writers cannot alternate syncs.
 
-Cold-start latency remains bounded: after a successful fire-and-forget daemon
-spawn, the first foreground stdio process answers MCP directly but starts no
-watcher/catch-up of its own. Its handshake never waits for the daemon; once the
-daemon answers, the session sends its default project's tool calls to it and
-answers by itself whenever the daemon cannot (see
-[`mcp.md`](mcp.md)). If the child cannot be spawned, that foreground
-process falls back to direct writer mode and takes `writer.pid` itself.
+Every foreground stdio session of a project with a daemon, the one that spawns
+it and every later one, answers MCP directly and starts no watcher/catch-up of
+its own. Its handshake never waits for a starting daemon; while the daemon
+answers, the session sends each tool call to the daemon of the project it
+addresses, and it answers by itself whenever that daemon cannot (see
+[`mcp.md`](mcp.md)). No request is lost when the daemon dies. The session exits
+once the process that started it does (Unix). If the daemon cannot be spawned,
+the foreground process falls back to direct writer mode and takes `writer.pid` itself.
 
-That cold-start session still depends on the daemon for live sync, so once the
+Such a session still depends on the daemon for live sync, so once the
 daemon's socket is up it retains a passive client connection to it for as long
 as the session runs. The daemon therefore never idle-exits under an open
 session. If the connection stops being live — the daemon crashed, was replaced,
@@ -1227,8 +1228,8 @@ session that meets a daemon of another version reads the version from the
 daemon's hello and replaces it only when it is an older plain `X.Y.Z` release:
 it asks the daemon to drain over its control channel, which is bound to this
 project's identity, so no process is ever signalled by pid, then starts a daemon
-from its own install and attaches to it. Sessions attached to the old daemon end
-when it drains, and their clients reconnect. A daemon of a newer release, a
+from its own install and attaches to it. Sessions of the old daemon stay open
+and answer their calls in process until they are restarted. A daemon of a newer release, a
 prerelease or an unknown version is never stopped, so two installs cannot take
 turns replacing each other's daemon. Neither is one that does not answer the
 drain request. In those cases the session serves reads without auto-sync and
@@ -1236,7 +1237,7 @@ says so on stderr (`Serving reads in-process without auto-sync: …`); the daemo
 keeps the writer slot. Independently, every daemon checks its own executable
 every `SEMGRAPH_DAEMON_INSTALL_CHECK_MS` and drains and exits once the file is
 replaced or removed, so the next session starts one from the current install.
-A cold-start session whose own install changed stops starting daemons, keeps
+A session whose own install changed stops starting daemons, keeps
 serving reads, and asks on stderr to be restarted.
 
 On filesystems that reject binding an `AF_UNIX` socket inside the project
@@ -1246,6 +1247,41 @@ through a deterministic candidate chain — first the project-dir
 records the socket it actually bound in the lock file. The pid/lock file always
 stays at `.semgraph/daemon.pid`, and clients read the recorded socket from the
 lock, so they attach to whichever candidate the daemon chose.
+
+#### Daemon settings (`[daemon]`)
+
+One daemon serves each index: the kernel lock on `writer.pid` refuses a second.
+The project's `config.toml` (in its index directory) sets how it behaves. The
+values shown are the defaults:
+
+```toml
+[daemon]
+# Sessions send each tool call to the daemon of the project it addresses.
+# false: every session reads the index itself.
+share_queries = true
+# The daemon exits to release memory once its footprint is over this, in MiB.
+# 0 never.
+memory_limit_mb = 1536
+# Entries of daemon.log older than this many days are removed. 0 keeps all.
+log_retention_days = 7
+```
+
+The daemon checks its footprint every `SEMGRAPH_DAEMON_MEMORY_CHECK_MS`
+(physical footprint on macOS, anonymous resident memory on Linux; not checked on
+other platforms). Memory a large sync used stays with the process after it, so
+the daemon releases it by exiting: attached sessions answer their calls
+themselves until they have started the next daemon (`SEMGRAPH_DAEMON_RETRY_MS`),
+which builds up its caches again from the index. Startup catch-up and a running
+sync are not counted, and a daemon runs at least
+`SEMGRAPH_DAEMON_MEMORY_MIN_UPTIME_MS` first, so a limit below what the project
+needs restarts it at most that often. `semgraph init` and `semgraph index` are
+separate processes and are not limited. Each restart is logged with the
+footprint and the limit.
+
+`daemon.log` is pruned when the daemon starts and once a day. The settings are
+read each time they are used, so an edit needs no restart. A `[daemon]` value of
+the wrong type leaves the defaults in force and is reported in `daemon.log`; an
+unknown key is ignored with a warning.
 
 If the daemon crashes and leaves a stale lock:
 
@@ -1358,7 +1394,7 @@ commonly happens when an IDE or agent (e.g. Kiro) launches `semgraph serve
 case the watcher is disabled and the reason is logged. Clients that advertise
 MCP roots support are asked for `roots/list`; once the server adopts their first
 indexed workspace root, it starts or attaches to that root's shared daemon and
-proxies the current stdio session to it. The remedy for clients that do not
+serves the current stdio session as a session of that project. The remedy for clients that do not
 support roots: open a specific project folder, let the client send its workspace
 root via the MCP `initialize` handshake, or pass `--path <project>` explicitly.
 `SEMGRAPH_FORCE_WATCH=1` does **not** override this guard (it only overrides the
@@ -1381,8 +1417,10 @@ Three escape hatches:
 | `SEMGRAPH_DAEMON_IDLE_TIMEOUT_MS`  | `300000`                                                              | 1000–3600000                 | Exit after this long with no connected clients                                                                                                                                                                                                                                                 |
 | `SEMGRAPH_DAEMON_MAX_IDLE_MS`      | `1800000`                                                             | 1000–3600000                 | Hard cap on total daemon lifetime when idle                                                                                                                                                                                                                                                    |
 | `SEMGRAPH_DAEMON_CLIENT_SWEEP_MS`  | `30000`                                                               | 50–600000                    | How often the daemon sweeps for dead clients                                                                                                                                                                                                                                                   |
-| `SEMGRAPH_DAEMON_RETRY_MS`         | `5000`                                                                | ≥0; `0` disables             | How long a cold-start stdio session waits before starting or re-attaching the shared daemon after its connection was lost; doubles after each miss. Empty, malformed, or negative values use the default                                                                                       |
+| `SEMGRAPH_DAEMON_RETRY_MS`         | `5000`                                                                | ≥0; `0` disables             | How long a daemon-backed stdio session waits before starting or re-attaching the shared daemon after its connection was lost; doubles after each miss. Empty, malformed, or negative values use the default                                                                                    |
 | `SEMGRAPH_DAEMON_RETRY_MAX_MS`     | `300000`                                                              | ≥ `SEMGRAPH_DAEMON_RETRY_MS` | Cap for that doubling wait                                                                                                                                                                                                                                                                     |
+| `SEMGRAPH_DAEMON_MEMORY_CHECK_MS`  | `10000`                                                               | ≥0                           | How often the daemon compares its footprint with `[daemon] memory_limit_mb` |
+| `SEMGRAPH_DAEMON_MEMORY_MIN_UPTIME_MS` | `600000`                                                          | ≥0                           | How long a daemon runs before it may exit to release memory |
 | `SEMGRAPH_DAEMON_INSTALL_CHECK_MS` | `30000`                                                               | ≥0; `0` disables             | How often a daemon checks whether its own executable was replaced or removed, and then drains and exits. Empty or malformed values use the default                                                                                                                                             |
 | `SEMGRAPH_WATCH_DEBOUNCE_MS`       | `2000`                                                                | 100–60000                    | File-change debounce window before a re-index triggers                                                                                                                                                                                                                                         |
 | `SEMGRAPH_WATCH_SENTINEL_MS`       | `60000`                                                               | 0 or 1000–3600000            | Windows only: how often an idle watcher checks the index for changes no event reported; `0` disables. Empty or malformed values use the default                                                                                                                                                |

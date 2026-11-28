@@ -126,6 +126,28 @@ where
     )
 }
 
+/// [`serve_session_rmcp_with_project_services`] that offers the pinned
+/// project's tool calls to `tool_forwarder` first; see
+/// [`crate::ToolForwarder`].
+pub fn serve_session_rmcp_forwarding<R, W>(
+    reader: R,
+    writer: W,
+    project_root: PathBuf,
+    project_services: Option<ProjectServiceBroker>,
+    tool_forwarder: crate::ToolForwarder,
+) -> anyhow::Result<()>
+where
+    R: BufRead + Send + 'static,
+    W: Write + Send + 'static,
+{
+    serve_handler_blocking(
+        SemgraphHandler::new_with_project_services(Some(project_root), project_services)
+            .with_tool_forwarder(Some(tool_forwarder)),
+        reader,
+        writer,
+    )
+}
+
 /// [`serve_session_rmcp_with_project_services`] for a handler the caller built:
 /// the blocking halves bridged onto [`serve_handler_async`].
 pub(crate) fn serve_handler_blocking<R, W>(

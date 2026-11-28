@@ -1,3 +1,6 @@
+/// Poll cadence of [`exit_when_orphaned`].
+const PPID_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(500);
+
 #[derive(Clone, Debug)]
 pub struct SupervisionState {
     pub original_ppid: u32,
@@ -6,8 +9,8 @@ pub struct SupervisionState {
     /// True when this process is its own session leader (it called `setsid`).
     /// A session leader was DELIBERATELY daemonized and reparents to init on
     /// spawner exit, so ppid divergence is expected, not orphaning — suppress
-    /// the ppid branch and rely on `host_pid` liveness. The proxy (NOT a session
-    /// leader) sets this `false` and keeps the ppid-divergence signal.
+    /// the ppid branch and rely on `host_pid` liveness. A process that is not a
+    /// session leader sets this `false` and keeps the ppid-divergence signal.
     pub session_leader: bool,
 }
 
@@ -27,7 +30,7 @@ where
     // makes ppid divergence the NORMAL state for a session leader, so a session
     // leader MUST NOT self-trip on it — doing so would suicide the daemon on its
     // first tick. A genuinely dead host is still caught by the `host_pid`
-    // liveness branch below, which the proxy announces via the client-hello.
+    // liveness branch below, which a session announces via the client-hello.
     #[cfg(unix)]
     if !state.session_leader && state.current_ppid != state.original_ppid {
         return Some(format!(
@@ -41,6 +44,21 @@ where
         return Some(format!("host pid {host_pid} exited"));
     }
     None
+}
+
+/// Exit this process once its parent is gone. A host killed outright need not
+/// close a stdio session's stdin, and a session left running holds a daemon
+/// lease for nobody. Never fires on Windows, where `current_ppid` is always 0.
+pub fn exit_when_orphaned() {
+    let parent = current_ppid();
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(PPID_POLL_INTERVAL);
+            if current_ppid() != parent {
+                std::process::exit(0);
+            }
+        }
+    });
 }
 
 /// True when the calling process is its own session leader (`getsid(0) ==

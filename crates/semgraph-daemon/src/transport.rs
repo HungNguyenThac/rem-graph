@@ -23,7 +23,7 @@ use interprocess::local_socket::{GenericNamespaced, ToNsName};
 
 #[cfg(all(test, unix))]
 pub use interprocess::local_socket::Listener;
-pub use interprocess::local_socket::{SendHalf, Stream};
+pub use interprocess::local_socket::Stream;
 
 /// Async (tokio) local-socket types for the daemon accept loop. `AsyncListener`
 /// yields `AsyncStream`s whose split halves are `AsyncRead`/`AsyncWrite`, and on

@@ -1,11 +1,11 @@
 //! Deterministic acceptance tests for v2 reader/writer lease topology.
 
 use std::fs;
-use std::io::{Cursor, Read, Write};
+use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, mpsc};
+use std::sync::{Mutex, MutexGuard, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 use semgraph_core::IndexPaths;
@@ -336,23 +336,6 @@ fn wait_for_daemon(project: &Path) {
         }
         assert!(Instant::now() < deadline, "daemon did not become ready");
         std::thread::park_timeout(Duration::from_millis(5));
-    }
-}
-
-#[derive(Clone)]
-struct SharedSink(Arc<Mutex<Vec<u8>>>);
-
-impl Write for SharedSink {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .extend_from_slice(buf);
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
     }
 }
 
@@ -769,7 +752,7 @@ fn reader_lease_spans_stamp_check_through_last_row() {
         assert_successful_mcp_output(&reader.finish(), "stdio MCP reader");
     }
 
-    // Daemon session reached through the real local-handshake proxy.
+    // A tool call on a real daemon session.
     {
         let barrier = LeaseBarrier::new();
         let mut daemon_command = Command::new(bin());
@@ -798,43 +781,24 @@ fn reader_lease_spans_stamp_check_through_last_row() {
             .expect("release the daemon startup lease");
         wait_for_daemon(project.path());
 
-        let output = Arc::new(Mutex::new(Vec::new()));
-        let sink = SharedSink(Arc::clone(&output));
         let socket = semgraph_daemon::recorded_socket_path(project.path())
             .expect("resolve the recorded v2 rendezvous socket");
-        let frames = mcp_frames(project.path());
+        // `projectPath` makes the daemon finish its catch-up before it answers,
+        // so the kill below leaves no write-ahead log behind.
+        let arguments = serde_json::json!({"query": "add", "projectPath": project.path()});
         let (done_tx, done_rx) = mpsc::channel();
         std::thread::spawn(move || {
-            let result = semgraph_daemon::run_proxy(
-                &socket,
-                Some(semgraph_daemon::current_ppid()),
-                Cursor::new(frames),
-                sink,
-            );
+            let result = semgraph_daemon::call_tool(&socket, "semgraph_search", arguments, WAIT);
             let _ = done_tx.send(result);
         });
 
         let mut release = barrier.wait(b'S');
-        assert_writer_blocked(project.path(), "daemon proxy MCP");
-        release
-            .write_all(b"R")
-            .expect("release daemon proxy reader");
-        let proxy = done_rx
+        assert_writer_blocked(project.path(), "daemon session MCP");
+        release.write_all(b"R").expect("release daemon reader");
+        done_rx
             .recv_timeout(WAIT)
-            .expect("proxy completed before deadline")
-            .expect("proxy completed successfully");
-        assert_eq!(proxy, semgraph_daemon::ProxyOutcome::Proxied);
-        let proxy_output = String::from_utf8(
-            output
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone(),
-        )
-        .expect("proxy output utf8");
-        assert!(
-            proxy_output.contains("\"id\":2"),
-            "proxy output: {proxy_output}"
-        );
+            .expect("daemon call completed before deadline")
+            .expect("daemon call answered");
         let _ = daemon.child_mut().kill();
         let _ = daemon.child_mut().wait();
     }

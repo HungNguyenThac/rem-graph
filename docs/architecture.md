@@ -647,18 +647,20 @@ ONE process allowed to run watcher/catch-up services for that project. Its JSON
 (`pid`, mode, start time) is diagnostic only; the kernel lock is authority and
 is released automatically on process exit.
 
-Default daemon mode multiplexes every MCP client onto that one writer. On a cold
-start the foreground stdio session answers immediately without its own background
-services while the detached daemon takes ownership. Once the daemon's socket is
-up, the session retains a passive lease on it, the same client connection an
+Default daemon mode multiplexes every MCP client onto that one writer. Each
+foreground stdio session, on a cold start or beside a running daemon, answers
+immediately without its own background services while the detached daemon owns
+them. Once the daemon's socket is up, the session retains a passive lease on it, the same client connection an
 explicit `projectPath` service holds, so the daemon does not idle-exit while the
-session lives. rmcp owns that session's stdio read loop and does not give the
-transport back, so the session is not turned into a proxy: it keeps answering
-the handshake, and its handler offers each default-project `tools/call` to the
-daemon through an injected forwarder (`semgraph-daemon`'s
+session lives. The session is never a byte bridge to the daemon: it keeps its
+own transport and answers the protocol itself, and its handler offers each
+`tools/call` to the daemon of the project it addresses through an injected forwarder (`semgraph-daemon`'s
 `session_tool_forwarder`), answering in-process whenever the daemon is not up,
 is another build, or fails the call. Tool calls only read, so the fallback is
-safe and the host receives exactly one answer. If that lease stops being live (the daemon died, was replaced, or
+safe and the host receives exactly one answer, whatever happens to the daemon.
+The daemon itself exits when its footprint passes `[daemon] memory_limit_mb`,
+which the same fallback makes harmless. The session watches its parent process
+and exits with it. If that lease stops being live (the daemon died, was replaced, or
 the index was re-created), the session starts or re-attaches a daemon with
 exponential backoff, and never creates an index that is gone. A session that
 meets a daemon of an older plain `X.Y.Z` release asks it to drain over the

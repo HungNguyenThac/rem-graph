@@ -53,5 +53,9 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Threading",
 ] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# proc_pid_rusage, for the daemon's memory limit.
+libc = "0.2"
+
 [dev-dependencies]
 semgraph-core = { path = "../semgraph-core" }

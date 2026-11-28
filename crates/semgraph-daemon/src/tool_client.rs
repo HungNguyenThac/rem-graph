@@ -1,13 +1,14 @@
 //! One tool call on a running daemon, for short-lived callers (`semgraph
 //! explore`, the prompt hook) that would otherwise open the project and load
-//! the semantic model themselves. It speaks to the daemon exactly as a proxied
-//! MCP session does: read the hello, `initialize`, `notifications/initialized`,
+//! the semantic model themselves. It speaks plain MCP to
+//! the daemon: read the hello, `initialize`, `notifications/initialized`,
 //! then one `tools/call`, and hang up.
 //!
 //! [`session_tool_forwarder`] is the same conversation kept open: a stdio
-//! session that answered its own handshake because no daemon was up yet sends
-//! its tool calls here once the daemon it spawned answers.
+//! session answers its own handshake and sends each tool call to the daemon of
+//! the project it addresses, whenever that daemon answers.
 
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -19,7 +20,7 @@ use interprocess::local_socket::traits::Stream as _;
 use semgraph_mcp::protocol::{ToolContent, ToolResult};
 use serde_json::{Value, json};
 
-use crate::proxy::{DaemonPeer, classify_daemon_hello};
+use crate::peer::{DaemonPeer, classify_daemon_hello};
 use crate::session::read_daemon_hello;
 use crate::transport::{Rendezvous, Stream, connect};
 
@@ -204,6 +205,7 @@ fn tool_result_from_reply(reply: &Value) -> Option<ToolResult> {
     })
 }
 
+/// What a session keeps for one project's daemon.
 #[derive(Default)]
 struct ForwarderState {
     /// A session no call is using. A call takes it and returns it after a
@@ -214,41 +216,49 @@ struct ForwarderState {
     retry_at: Option<Instant>,
 }
 
-/// Forward a stdio session's tool calls for `project_root` to the project's
-/// shared daemon, for [`semgraph_mcp::SemgraphHandler::with_tool_forwarder`].
+type Projects = Mutex<HashMap<PathBuf, ForwarderState>>;
+
+fn with_state<T>(
+    projects: &Projects,
+    project: &Path,
+    use_state: impl FnOnce(&mut ForwarderState) -> T,
+) -> T {
+    let mut projects = projects.lock().unwrap_or_else(PoisonError::into_inner);
+    use_state(projects.entry(project.to_path_buf()).or_default())
+}
+
+/// Forward a stdio session's tool calls to the shared daemon of the project
+/// each one addresses, for
+/// [`semgraph_mcp::SemgraphHandler::with_tool_forwarder`], so one process
+/// holds a project's index in memory for every session.
 ///
-/// A call is forwarded when the daemon is up and is this build, and is
+/// A call is forwarded when that daemon is up and is this build, and is
 /// answered by the session itself (`None`) otherwise: no daemon yet, one that
 /// is still starting, another build, a session that broke mid-call, a JSON-RPC
-/// error, or a call for another project. Tool calls only read, so answering a
+/// error, or a project whose `[daemon] share_queries` is off. A session kept
+/// from an earlier call that fails is replaced once first, so a daemon
+/// restarted in between still answers. Tool calls only read, so answering a
 /// call the daemon may have started is safe, and the host gets one answer
 /// either way. The daemon runs the call against its own pinned project, which
 /// is why `projectPath` is not sent.
 #[must_use]
-pub fn session_tool_forwarder(project_root: &Path) -> semgraph_mcp::ToolForwarder {
-    let root = project_root.to_path_buf();
-    forwarder_to(project_root, move || crate::recorded_socket_path(&root))
+pub fn session_tool_forwarder() -> semgraph_mcp::ToolForwarder {
+    forwarder_to(crate::recorded_socket_path)
 }
 
-/// [`session_tool_forwarder`] with the daemon's rendezvous looked up by
+/// [`session_tool_forwarder`] with a project's daemon rendezvous looked up by
 /// `socket_path` before each attach.
 fn forwarder_to(
-    project_root: &Path,
-    socket_path: impl Fn() -> Result<PathBuf> + Send + Sync + 'static,
+    socket_path: impl Fn(&Path) -> Result<PathBuf> + Send + Sync + 'static,
 ) -> semgraph_mcp::ToolForwarder {
-    let project_root = project_root.to_path_buf();
-    let canonical_root = std::fs::canonicalize(&project_root).ok();
     // The daemon reads its own environment, so this session's switch rides on
-    // each call, as it does through the proxy.
+    // each call.
     let env_semantic_off = std::env::var_os("SEMGRAPH_SEMANTIC").is_some_and(|v| v == "0");
-    let state = Arc::new(Mutex::new(ForwarderState::default()));
+    let projects = Arc::new(Projects::default());
     Arc::new(move |project, tool, arguments, semantic_off| {
-        let same_project = project == project_root
-            || (canonical_root.is_some() && std::fs::canonicalize(project).ok() == canonical_root);
-        if !same_project {
+        if !crate::project_settings(project).0.share_queries {
             return None;
         }
-        let mut session = attach(&state, &socket_path)?;
         let mut params = json!({"name": tool, "arguments": arguments});
         if let Some(arguments) = params["arguments"].as_object_mut() {
             arguments.remove("projectPath");
@@ -256,45 +266,47 @@ fn forwarder_to(
         if semantic_off || env_semantic_off {
             params["_meta"] = json!({ semgraph_mcp::SEMANTIC_OFF_META: true });
         }
-        let reply = session
-            .request("tools/call", params)
-            .map_err(|error| {
-                tracing::debug!(error = %format!("{error:#}"), "daemon tool call failed; answering in-process");
-            })
-            .ok()?;
+        let call = |mut session: DaemonSession| {
+            session
+                .request("tools/call", params.clone())
+                .map_err(|error| {
+                    tracing::debug!(error = %format!("{error:#}"), "daemon tool call failed");
+                })
+                .ok()
+                .map(|reply| (session, reply))
+        };
+        let kept = with_state(&projects, project, |state| state.idle.take());
+        // A kept session may belong to a daemon replaced since its last call,
+        // so its failure earns one fresh attach.
+        let (session, reply) = kept
+            .and_then(call)
+            .or_else(|| attach(&projects, project, &socket_path).and_then(call))?;
         let result = tool_result_from_reply(&reply)?;
-        state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .idle
-            .get_or_insert(session);
+        with_state(&projects, project, |state| {
+            state.idle.get_or_insert(session);
+        });
         Some(result)
     })
 }
 
-/// The idle session, or a new one unless an attach failed within the last
+/// A new session, unless an attach failed within the last
 /// [`ATTACH_RETRY_INTERVAL`].
 fn attach(
-    state: &Mutex<ForwarderState>,
-    socket_path: &impl Fn() -> Result<PathBuf>,
+    projects: &Projects,
+    project: &Path,
+    socket_path: &impl Fn(&Path) -> Result<PathBuf>,
 ) -> Option<DaemonSession> {
-    {
-        let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(session) = state.idle.take() {
-            return Some(session);
-        }
-        if state.retry_at.is_some_and(|at| Instant::now() < at) {
-            return None;
-        }
+    let retry_at = with_state(projects, project, |state| state.retry_at);
+    if retry_at.is_some_and(|at| Instant::now() < at) {
+        return None;
     }
-    match socket_path().and_then(|socket| DaemonSession::open(&socket)) {
+    match socket_path(project).and_then(|socket| DaemonSession::open(&socket)) {
         Ok(session) => Some(session),
         Err(error) => {
             tracing::debug!(error = %format!("{error:#}"), "no daemon session; answering in-process");
-            state
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .retry_at = Some(Instant::now() + ATTACH_RETRY_INTERVAL);
+            with_state(projects, project, |state| {
+                state.retry_at = Some(Instant::now() + ATTACH_RETRY_INTERVAL);
+            });
             None
         }
     }
@@ -376,7 +388,7 @@ mod tests {
 
         fn forwarder(&self) -> semgraph_mcp::ToolForwarder {
             let socket = self.socket.clone();
-            forwarder_to(&self.dir, move || Ok(socket.clone()))
+            forwarder_to(move |_| Ok(socket.clone()))
         }
     }
 
@@ -422,6 +434,21 @@ mod tests {
     }
 
     #[test]
+    fn a_session_kept_from_a_daemon_since_replaced_is_reopened() {
+        let old = FakeDaemon::start("old", env!("CARGO_PKG_VERSION"), 1);
+        let new = FakeDaemon::start("new", env!("CARGO_PKG_VERSION"), 1);
+        let sockets = [old.socket.clone(), new.socket.clone()];
+        let attaches = AtomicUsize::new(0);
+        let forward = forwarder_to(move |_| {
+            Ok(sockets[attaches.fetch_add(1, Ordering::SeqCst).min(1)].clone())
+        });
+        assert!(forward(&old.dir, "semgraph_search", &json!({}), false).is_some());
+        // The old daemon hangs up on this one; the new daemon answers it.
+        assert!(forward(&old.dir, "semgraph_search", &json!({}), false).is_some());
+        assert!(new.frames.load(Ordering::SeqCst) > 0);
+    }
+
+    #[test]
     fn a_daemon_of_another_build_is_never_sent_a_call() {
         let daemon = FakeDaemon::start("foreign", "0.0.0-other", 1);
         let forward = daemon.forwarder();
@@ -431,14 +458,36 @@ mod tests {
     }
 
     #[test]
-    fn no_daemon_and_another_project_are_answered_by_the_session() {
-        let dir = std::env::temp_dir();
-        let forward = forwarder_to(&dir, || bail!("no rendezvous"));
-        assert!(forward(&dir, "semgraph_search", &json!({}), false).is_none());
+    fn each_project_is_sent_to_its_own_daemon() {
+        let first = FakeDaemon::start("first", env!("CARGO_PKG_VERSION"), 2);
+        let second = FakeDaemon::start("second", env!("CARGO_PKG_VERSION"), 1);
+        let sockets = HashMap::from([
+            (first.dir.clone(), first.socket.clone()),
+            (second.dir.clone(), second.socket.clone()),
+        ]);
+        let forward =
+            forwarder_to(move |project| sockets.get(project).cloned().context("no daemon"));
+        for project in [&first.dir, &second.dir, &first.dir] {
+            assert!(forward(project, "semgraph_search", &json!({}), false).is_some());
+        }
+        assert!(second.frames.load(Ordering::SeqCst) > 0);
+        // A project with no daemon is answered by the session.
+        let none = std::env::temp_dir();
+        assert!(forward(&none, "semgraph_search", &json!({}), false).is_none());
+    }
 
-        let daemon = FakeDaemon::start("other", env!("CARGO_PKG_VERSION"), 1);
+    #[test]
+    fn a_project_that_does_not_share_queries_is_never_sent_one() {
+        let daemon = FakeDaemon::start("unshared", env!("CARGO_PKG_VERSION"), 1);
+        let index = daemon.dir.join(".semgraph");
+        std::fs::create_dir_all(&index).unwrap();
+        std::fs::write(
+            index.join("config.toml"),
+            "[daemon]\nshare_queries = false\n",
+        )
+        .unwrap();
         let forward = daemon.forwarder();
-        assert!(forward(&dir, "semgraph_search", &json!({}), false).is_none());
+        assert!(forward(&daemon.dir, "semgraph_search", &json!({}), false).is_none());
         assert_eq!(daemon.frames.load(Ordering::SeqCst), 0);
     }
 }

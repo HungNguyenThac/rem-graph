@@ -3864,9 +3864,9 @@ fn serve_direct(
 /// (the sole MCP transport). Blocks until stdin EOF. The broad-root/unindexed-cwd
 /// adoption handoff keeps the hand-rolled path (`serve_direct_no_services` →
 /// [`McpServer::run_until_adoption`]), since rmcp owns its read loop and cannot
-/// hand the reader back for the daemon proxy. A session that spawned the shared
-/// daemon passes `tool_forwarder`, which moves its tool calls to that daemon
-/// once it is up; rmcp keeps the transport and answers the handshake itself.
+/// hand the reader back to the adopted project's session. A session of a project
+/// with a shared daemon passes `tool_forwarder`, which sends its tool calls to
+/// that daemon; rmcp keeps the transport and answers the handshake itself.
 fn serve_direct_stdio(
     project: Option<PathBuf>,
     project_services: Option<semgraph_mcp::ProjectServiceBroker>,
@@ -3927,7 +3927,7 @@ where
     R: BufRead + Send + 'static + Unpin,
     W: Write + Send + 'static + Unpin,
 {
-    let Some(socket_path) = start_daemon_for_adopted_root(&project_root, no_watch) else {
+    if !start_daemon_for_adopted_root(&project_root, no_watch) {
         return semgraph_mcp::rmcp_session::serve_session_rmcp_with_project_services(
             reader,
             writer,
@@ -3935,89 +3935,42 @@ where
             explicit_project_services(no_watch),
         )
         .context("running rmcp MCP stdio server for adopted project");
-    };
-
-    match semgraph_daemon::attach_to_daemon(&socket_path) {
-        Ok(client) if semgraph_daemon::verify_daemon_hello(&client.hello).is_none() => {}
-        Ok(_) => {
-            tracing::debug!("serve_adopted: daemon version mismatch; serving direct");
-            return semgraph_mcp::rmcp_session::serve_session_rmcp_with_project_services(
-                reader,
-                writer,
-                project_root,
-                explicit_project_services(no_watch),
-            )
-            .context("running rmcp MCP stdio server for adopted project");
-        }
-        Err(err) => {
-            tracing::debug!(error = %err, "serve_adopted: daemon preflight failed; serving direct");
-            heal_stale_daemon_if_dead(&project_root);
-            return semgraph_mcp::rmcp_session::serve_session_rmcp_with_project_services(
-                reader,
-                writer,
-                project_root,
-                explicit_project_services(no_watch),
-            )
-            .context("running rmcp MCP stdio server for adopted project");
-        }
     }
-
-    match semgraph_daemon::run_proxy(
-        &socket_path,
-        Some(semgraph_daemon::current_ppid()),
+    semgraph_daemon::exit_when_orphaned();
+    let _lease_keeper = semgraph_daemon::keep_session_attached(project_root.clone(), no_watch);
+    let forwarder = semgraph_daemon::session_tool_forwarder();
+    semgraph_mcp::rmcp_session::serve_session_rmcp_forwarding(
         reader,
         writer,
-    ) {
-        Ok(semgraph_daemon::ProxyOutcome::Proxied) => Ok(()),
-        Ok(semgraph_daemon::ProxyOutcome::VersionMismatch) => Ok(()),
-        Err(err) => {
-            tracing::debug!(error = %err, "serve_adopted: proxy attach failed");
-            heal_stale_daemon_if_dead(&project_root);
-            Ok(())
-        }
-    }
+        project_root,
+        explicit_project_services(no_watch),
+        forwarder,
+    )
+    .context("running rmcp MCP stdio server for adopted project")
 }
 
-fn start_daemon_for_adopted_root(project_root: &Path, no_watch: bool) -> Option<PathBuf> {
+/// Whether the adopted root has a shared daemon, running or just spawned.
+fn start_daemon_for_adopted_root(project_root: &Path, no_watch: bool) -> bool {
     if daemon_opt_out() || is_daemon_internal() || !should_run_daemon_services(project_root) {
-        return None;
+        return false;
     }
     if !semgraph_dir(project_root)
         .map(|d| d.is_dir())
         .unwrap_or(false)
     {
-        return None;
+        return false;
     }
     if daemon_already_running(project_root) {
-        let socket_path = semgraph_daemon::recorded_socket_path(project_root).ok()?;
-        tracing::debug!(
-            socket_path = %socket_path.display(),
-            "adopted-root: attaching to existing daemon"
+        return true;
+    }
+    let spawned = spawn_shared_daemon_best_effort(project_root, no_watch);
+    if spawned {
+        tracing::info!(
+            project = %project_root.display(),
+            "started shared daemon for adopted project root"
         );
-        return Some(socket_path);
     }
-    let Ok(exe) = std::env::current_exe() else {
-        return None;
-    };
-    match semgraph_daemon::spawn_detached_daemon(&exe, project_root, no_watch) {
-        Ok(()) => {
-            poll_for_daemon_socket(project_root);
-            tracing::info!(
-                project = %project_root.display(),
-                "started shared daemon for adopted project root"
-            );
-            let socket_path = semgraph_daemon::recorded_socket_path(project_root).ok()?;
-            tracing::debug!(
-                socket_path = %socket_path.display(),
-                "adopted-root: spawned new daemon"
-            );
-            semgraph_daemon::rendezvous_accepts(&socket_path).then_some(socket_path)
-        }
-        Err(err) => {
-            tracing::warn!(error = %err, "adopted project daemon start failed");
-            None
-        }
-    }
+    spawned
 }
 
 /// Whether daemon-style background services (detached daemon, file watcher,
@@ -4119,45 +4072,12 @@ fn start_direct_watcher(
     }
 }
 
-const DAEMON_SOCKET_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(25);
-const DAEMON_SOCKET_POLL_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(400);
-
-/// What a `SpawnOrProxy` serve should do given whether a shared daemon is
-/// already live for this project. Split out as a pure decision so the cold vs
-/// warm handshake behavior is unit-testable without touching sockets/processes.
-#[derive(Debug, PartialEq, Eq)]
-pub enum ColdStartAction {
-    /// A daemon is ALREADY running: attach to it via the real proxy (the proxy
-    /// answers `initialize`/`tools/list` locally and forwards tool calls). Fast.
-    ProxyToRunningDaemon,
-    /// COLD start (no live daemon): spawn the shared daemon FIRE-AND-FORGET, serve
-    /// THIS session DIRECT immediately so the MCP handshake is answered without
-    /// waiting on daemon readiness, and retain a passive lease on the daemon in
-    /// the background so it stays alive for this session. The session keeps its
-    /// transport; its tool calls go to the daemon once that answers.
-    SpawnDaemonAndServeDirect,
-}
-
-/// Decide the `SpawnOrProxy` handshake strategy. WARM (daemon live) proxies;
-/// COLD spawns the shared daemon fire-and-forget and serves this session direct.
-pub fn cold_start_action(daemon_running: bool) -> ColdStartAction {
-    if daemon_running {
-        ColdStartAction::ProxyToRunningDaemon
-    } else {
-        ColdStartAction::SpawnDaemonAndServeDirect
-    }
-}
-
-/// `SpawnOrProxy` serve entry point. On a WARM start (a shared daemon is already
-/// live) it attaches via [`run_proxy`], falling back to direct serving only if
-/// the attach fails. On a COLD start (no live daemon) it spawns the shared
-/// daemon FIRE-AND-FORGET — so the NEXT session attaches warm — and immediately
-/// serves THIS session DIRECT, answering the MCP `initialize`/`tools/list`
-/// handshake without blocking on daemon socket readiness. This is the fix for
-/// the cold-start handshake race (opencode marking semgraph `failed` when the
-/// spawn→poll→proxy→heal prelude exceeded its MCP init timeout under load).
-/// A background keeper then retains a passive lease on that daemon, so it does
-/// not idle-exit while this session lives (upstream #2293).
+/// `SpawnOrProxy` serve entry point. Every session keeps its own transport and
+/// answers the MCP handshake itself; only its tool calls are offered to the
+/// project's shared daemon, and one the daemon does not answer is answered in
+/// this process. No request depends on the daemon staying alive. A session that
+/// bridged bytes to the daemon instead lost the request that met a dead socket,
+/// and the host waited out its idle timeout for it.
 fn serve_spawn_or_proxy(
     project: Option<PathBuf>,
     project_root: &Path,
@@ -4168,50 +4088,43 @@ fn serve_spawn_or_proxy(
         rendezvous = %describe_rendezvous(project_root),
         "serve_spawn_or_proxy: begin"
     );
-    match cold_start_action(daemon_already_running(project_root)) {
-        ColdStartAction::ProxyToRunningDaemon => {
-            tracing::debug!("serve_spawn_or_proxy: attaching to existing daemon (warm)");
-            match proxy_to_running_daemon(project_root) {
-                WarmAttach::Proxied(result) => return result,
-                WarmAttach::VersionMismatch => match replace_older_daemon(project_root) {
-                    DaemonReplacement::Drained => {
-                        return serve_after_replacement(
-                            project,
-                            project_root,
-                            no_watch,
-                            explicit_path,
-                        );
-                    }
-                    DaemonReplacement::Kept(reason) => {
-                        // stdout carries JSON-RPC only; MCP hosts log stderr, so a
-                        // session that quietly stopped syncing is visible there.
-                        eprintln!("[Semgraph MCP] {READ_ONLY_SESSION_NOTICE}: {reason}.");
-                    }
-                },
-                WarmAttach::Unavailable => {}
+    if !daemon_already_running(project_root) {
+        return serve_cold_start(project, project_root, no_watch, explicit_path);
+    }
+    tracing::debug!("serve_spawn_or_proxy: the daemon is running");
+    // The hello is read and the connection dropped before the session starts.
+    let peer = semgraph_daemon::recorded_socket_path(project_root)
+        .and_then(|socket| semgraph_daemon::attach_to_daemon(&socket))
+        .map(|client| semgraph_daemon::classify_daemon_hello(&client.hello));
+    match peer {
+        Ok(semgraph_daemon::DaemonPeer::Same) => {}
+        Ok(_) => match replace_older_daemon(project_root) {
+            DaemonReplacement::Drained => {
+                return serve_cold_start(project, project_root, no_watch, explicit_path);
             }
-            // A failed transport attach does not grant a second watcher. Keep the
-            // request path available as a read-only direct session while the live
-            // daemon retains the sole background-writer capability.
-            serve_direct_stdio(project, explicit_project_services(no_watch), None)
-        }
-        ColdStartAction::SpawnDaemonAndServeDirect => {
-            serve_cold_start(project, project_root, no_watch, explicit_path)
+            DaemonReplacement::Kept(reason) => {
+                // stdout carries JSON-RPC only; MCP hosts log stderr, so a
+                // session that quietly stopped syncing is visible there.
+                eprintln!("[Semgraph MCP] {READ_ONLY_SESSION_NOTICE}: {reason}.");
+                return serve_direct_stdio(project, explicit_project_services(no_watch), None);
+            }
+        },
+        Err(error) => {
+            tracing::debug!(%error, "serve_spawn_or_proxy: the daemon did not answer");
+            heal_stale_daemon_if_dead(project_root);
         }
     }
+    serve_forwarding(project, project_root, no_watch)
 }
 
 /// The stderr notice of a session that serves reads while another process owns
 /// the project's writer slot (upstream's `readOnlyFallback`).
 const READ_ONLY_SESSION_NOTICE: &str = "Serving reads in-process without auto-sync";
 
-/// Cold: kick off the shared daemon, then serve this session direct immediately.
-/// The spawn is best-effort and idempotent — `start_or_attach` (via the daemon's
-/// pid lock) makes N concurrent cold sessions converge on at most one daemon,
-/// and a failed/lost race just means this session serves direct (which it does
-/// anyway). We deliberately do NOT poll or proxy here: that prelude is exactly
-/// what blew past opencode's handshake timeout. The handshake is rmcp's own;
-/// only tool calls are offered to the daemon, each falling back to this process.
+/// Cold: kick off the shared daemon, then serve this session at once. The spawn
+/// is best-effort and idempotent — the daemon's pid lock makes N concurrent cold
+/// sessions converge on at most one daemon. We deliberately do NOT wait for it:
+/// that prelude is exactly what blew past opencode's handshake timeout.
 fn serve_cold_start(
     project: Option<PathBuf>,
     project_root: &Path,
@@ -4219,29 +4132,7 @@ fn serve_cold_start(
     explicit_path: bool,
 ) -> Result<()> {
     if spawn_shared_daemon_best_effort(project_root, no_watch) {
-        // The detached daemon is the sole writer. This foreground process exists
-        // only to answer the first MCP handshake without waiting for socket
-        // readiness; starting another watcher/catch-up here recreated the exact
-        // dual-writer race #1740 guards against.
-        //
-        // The daemon is also what keeps this session's index live, and a daemon
-        // with no client idle-exits. Once its socket is up, the keeper retains a
-        // passive lease for the life of the session and, if that lease is lost,
-        // starts or re-attaches a daemon with backoff (upstream #2293). It runs
-        // on its own thread, so the handshake below still never waits on the
-        // daemon.
-        //
-        // Tool calls move to the daemon once it answers: it keeps the project's
-        // embeddings in memory, so the machine holds one copy and this session
-        // is as fast as a later, proxied one. Until then, and whenever the
-        // daemon is gone or another build, the session answers by itself.
-        let _lease_keeper =
-            semgraph_daemon::keep_session_attached(project_root.to_path_buf(), no_watch);
-        serve_direct_stdio(
-            project,
-            explicit_project_services(no_watch),
-            Some(semgraph_daemon::session_tool_forwarder(project_root)),
-        )
+        serve_forwarding(project, project_root, no_watch)
     } else {
         // If the child could not even be spawned, preserve the established
         // in-process fallback. It takes writer.pid itself, so two fallback
@@ -4250,76 +4141,26 @@ fn serve_cold_start(
     }
 }
 
-/// After an older install's daemon drained: start this install's daemon and
-/// proxy to it once its socket is up within the usual poll window; a slower
-/// start is served like a cold start, which attaches as soon as it can.
-fn serve_after_replacement(
-    project: Option<PathBuf>,
-    project_root: &Path,
-    no_watch: bool,
-    explicit_path: bool,
-) -> Result<()> {
-    if !spawn_shared_daemon_best_effort(project_root, no_watch) {
-        return serve_direct(project, project_root, no_watch, explicit_path);
-    }
-    poll_for_daemon_socket(project_root);
-    if let WarmAttach::Proxied(result) = proxy_to_running_daemon(project_root) {
-        return result;
-    }
+/// Serve a session of a project whose shared daemon is up or starting.
+///
+/// The daemon is the sole writer, so this process starts no watcher or catch-up
+/// of its own (the dual-writer race #1740 guards against). It keeps the
+/// project's index live, and a daemon with no client idle-exits, so the keeper
+/// retains a passive lease for the life of the session and starts or re-attaches
+/// a daemon with backoff when that lease is lost (upstream #2293).
+///
+/// Tool calls go to the daemon, which keeps the project's embeddings in memory,
+/// so the machine holds one copy. Whenever it is not up, is another build or
+/// fails a call, the session answers by itself.
+fn serve_forwarding(project: Option<PathBuf>, project_root: &Path, no_watch: bool) -> Result<()> {
+    semgraph_daemon::exit_when_orphaned();
     let _lease_keeper =
         semgraph_daemon::keep_session_attached(project_root.to_path_buf(), no_watch);
     serve_direct_stdio(
         project,
         explicit_project_services(no_watch),
-        Some(semgraph_daemon::session_tool_forwarder(project_root)),
+        Some(semgraph_daemon::session_tool_forwarder()),
     )
-}
-
-/// What attaching to a running daemon came to.
-enum WarmAttach {
-    /// The proxy bridged the session until one side closed.
-    Proxied(Result<()>),
-    /// The daemon is another build: its hello did not match this one.
-    VersionMismatch,
-    /// No usable socket, or the attach failed.
-    Unavailable,
-}
-
-/// Attach to an ALREADY-running shared daemon via the real proxy. On
-/// [`WarmAttach::Proxied`] the caller must NOT also serve direct; otherwise it
-/// may replace an older daemon or fall back to direct serving. Unchanged proxy
-/// semantics: `run_proxy` answers `initialize`/`tools/list` locally and
-/// forwards tool calls; its fd half-close / ppid-watchdog teardown is untouched.
-/// A mismatch is reported before `run_proxy` reads any client input.
-fn proxy_to_running_daemon(project_root: &Path) -> WarmAttach {
-    let Ok(socket_path) = semgraph_daemon::recorded_socket_path(project_root) else {
-        return WarmAttach::Unavailable;
-    };
-    if !semgraph_daemon::rendezvous_accepts(&socket_path) {
-        tracing::debug!("proxy_to_running_daemon: daemon socket missing; falling back to direct");
-        heal_stale_daemon_if_dead(project_root);
-        return WarmAttach::Unavailable;
-    }
-
-    let host_ppid = Some(semgraph_daemon::current_ppid());
-    let stdin = io::stdin();
-    match semgraph_daemon::run_proxy(
-        &socket_path,
-        host_ppid,
-        BufReader::new(stdin.lock()),
-        io::stdout(),
-    ) {
-        Ok(semgraph_daemon::ProxyOutcome::Proxied) => WarmAttach::Proxied(Ok(())),
-        Ok(semgraph_daemon::ProxyOutcome::VersionMismatch) => {
-            tracing::debug!("proxy_to_running_daemon: daemon version mismatch");
-            WarmAttach::VersionMismatch
-        }
-        Err(err) => {
-            tracing::debug!(error = %err, "proxy_to_running_daemon: proxy attach failed; falling back to direct");
-            heal_stale_daemon_if_dead(project_root);
-            WarmAttach::Unavailable
-        }
-    }
 }
 
 /// What a session did about a running daemon of another build.
@@ -4436,12 +4277,12 @@ fn spawn_shared_daemon_best_effort(project_root: &Path, no_watch: bool) -> bool 
     }
 }
 
-/// Self-heal a project's stale daemon artifacts on a failed proxy attach when
+/// Self-heal a project's stale daemon artifacts on a failed daemon attach when
 /// the recorded pid is not alive (Fix A): removes the dead daemon's leftover
 /// `daemon.sock` + pid lock so the NEXT `serve --mcp` spawns a fresh daemon
 /// instead of re-attaching to a socket that never answers. Liveness-gated — a
 /// LIVE daemon's artifacts are preserved — so it is safe on any attach failure;
-/// the current request still falls back to DIRECT serving regardless.
+/// the session is served regardless.
 fn heal_stale_daemon_if_dead(project_root: &Path) {
     if semgraph_daemon::clear_stale_daemon_socket(project_root) {
         tracing::debug!("cleared stale daemon artifacts (dead pid) so the next start spawns fresh");
@@ -4458,21 +4299,6 @@ fn daemon_already_running(project_root: &Path) -> bool {
     semgraph_daemon::decode_lock_info(&raw)
         .filter(|info| info.pid > 0)
         .is_some_and(|info| semgraph_daemon::is_process_alive(info.pid))
-}
-
-fn poll_for_daemon_socket(project_root: &Path) {
-    let deadline = std::time::Instant::now() + DAEMON_SOCKET_POLL_TIMEOUT;
-    while std::time::Instant::now() < deadline {
-        // Re-read the lock each tick: the daemon rewrites the recorded socket to
-        // its bind-fallback choice during startup, so the path can change while
-        // we poll (D-Daemon-b).
-        if semgraph_daemon::recorded_socket_path(project_root)
-            .is_ok_and(|socket| semgraph_daemon::rendezvous_accepts(&socket))
-        {
-            return;
-        }
-        std::thread::sleep(DAEMON_SOCKET_POLL_INTERVAL);
-    }
 }
 
 fn daemon_opt_out() -> bool {
@@ -4509,9 +4335,9 @@ pub fn select_serve_mode(
 #[cfg(test)]
 mod serve_mode_tests {
     use super::{
-        ColdStartAction, ServeMode, cold_start_action, debug_enabled, effective_log_level,
-        emit_serve_startup_debug, guard_indexable_root, select_serve_mode,
-        should_run_daemon_services, should_run_serve_services,
+        ServeMode, debug_enabled, effective_log_level, emit_serve_startup_debug,
+        guard_indexable_root, select_serve_mode, should_run_daemon_services,
+        should_run_serve_services,
     };
     use crate::test_env::env_guard;
     use std::path::Path;
@@ -4571,20 +4397,6 @@ mod serve_mode_tests {
         assert_eq!(
             select_serve_mode(false, false, true),
             ServeMode::SpawnOrProxy
-        );
-    }
-
-    #[test]
-    fn cold_start_action_warm_proxies_cold_spawns_then_serves_direct() {
-        assert_eq!(
-            cold_start_action(true),
-            ColdStartAction::ProxyToRunningDaemon,
-            "a live daemon ⇒ attach via proxy (warm path unchanged)"
-        );
-        assert_eq!(
-            cold_start_action(false),
-            ColdStartAction::SpawnDaemonAndServeDirect,
-            "no live daemon ⇒ fire-and-forget spawn + serve direct immediately (no blocking proxy)"
         );
     }
 

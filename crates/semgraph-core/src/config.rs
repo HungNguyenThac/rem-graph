@@ -44,6 +44,40 @@ pub struct Config {
     /// `[flows]` as written, read by [`crate::flows`] for the same reason.
     #[serde(default)]
     pub flows: Option<toml::Value>,
+    /// `[daemon]` as written, read by [`Config::daemon_settings`] so a wrong
+    /// value there does not fail the whole file and stop indexing.
+    #[serde(default)]
+    pub daemon: Option<toml::Value>,
+}
+
+/// `[daemon]`: how the project's shared daemon behaves.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct DaemonConfig {
+    /// MCP sessions send their tool calls to the daemon of the project each
+    /// call addresses, so one process holds that index in memory. Off: every
+    /// session reads the index itself.
+    pub share_queries: bool,
+    /// The daemon restarts itself, releasing its memory, once its footprint
+    /// stays above this. `0` never restarts it.
+    pub memory_limit_mb: u64,
+    /// Entries of `daemon.log` older than this many days are removed. `0`
+    /// keeps them all.
+    pub log_retention_days: u32,
+    /// Keys not read here, kept so they can be warned about.
+    #[serde(flatten)]
+    pub unknown: BTreeMap<String, toml::Value>,
+}
+
+impl Default for DaemonConfig {
+    fn default() -> Self {
+        Self {
+            share_queries: true,
+            memory_limit_mb: 1536,
+            log_retention_days: 7,
+            unknown: BTreeMap::new(),
+        }
+    }
 }
 
 /// `[flows]`: the project's declared business flows.
@@ -361,6 +395,29 @@ impl Config {
             Self::default()
         };
         Ok(Arc::new(config))
+    }
+
+    /// The `[daemon]` settings, and what to warn about: a section that cannot
+    /// be read gives the defaults, and an unknown key is ignored.
+    #[must_use]
+    pub fn daemon_settings(&self) -> (DaemonConfig, Vec<String>) {
+        let Some(written) = &self.daemon else {
+            return (DaemonConfig::default(), Vec::new());
+        };
+        match written.clone().try_into::<DaemonConfig>() {
+            Ok(settings) => {
+                let warnings = settings
+                    .unknown
+                    .keys()
+                    .map(|key| format!("unknown [daemon] key `{key}` ignored"))
+                    .collect();
+                (settings, warnings)
+            }
+            Err(error) => (
+                DaemonConfig::default(),
+                vec![format!("[daemon] ignored, using the defaults: {error}")],
+            ),
+        }
     }
 
     /// Load the PROCESS-BOOTSTRAP config, before any project is addressed.
@@ -749,6 +806,23 @@ max_file_size = 2097152
         assert!(config.indexing.exclude.is_empty());
 
         let _ = std::fs::remove_dir_all(project);
+    }
+
+    #[test]
+    fn daemon_settings_default_read_and_survive_a_wrong_value() {
+        let settings = |text: &str| toml::from_str::<Config>(text).unwrap().daemon_settings();
+        assert_eq!(settings(""), (DaemonConfig::default(), Vec::new()));
+
+        let (read, warnings) = settings(
+            "[daemon]\nshare_queries = false\nmemory_limit_mb = 0\nlog_retention_days = 3\ntypo = 1\n",
+        );
+        assert!(!read.share_queries);
+        assert_eq!((read.memory_limit_mb, read.log_retention_days), (0, 3));
+        assert_eq!(warnings, ["unknown [daemon] key `typo` ignored"]);
+
+        let (fallback, warnings) = settings("[daemon]\nmemory_limit_mb = \"big\"\n");
+        assert_eq!(fallback, DaemonConfig::default());
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
     }
 
     #[test]

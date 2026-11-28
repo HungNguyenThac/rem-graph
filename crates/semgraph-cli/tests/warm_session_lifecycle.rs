@@ -1,15 +1,14 @@
-//! A `serve --mcp` session proxied to a running daemon answers as a direct one.
+//! A `serve --mcp` session of a running daemon answers as a direct one.
 //!
 //! MCP 2026-07-28 (Claude Code 2.1.294 and later) has no `initialize`: a session
 //! opens with `server/discover` and names its protocol version in every
-//! request's `_meta`, and a result there carries `resultType: "complete"`. The
-//! proxy used to answer every `tools/list` itself without it, and the client
-//! refused the tools, but only in the second and later sessions of a project,
-//! the ones a running daemon serves. Its local `initialize` answer also pinned
-//! `2024-11-05` where the direct server echoes a version it can handshake at.
+//! request's `_meta`, and a result there carries `resultType: "complete"`. A
+//! session started while the project's daemon runs answers its own handshake and
+//! sends only tool calls to the daemon, so the second and later sessions of a
+//! project must answer exactly as the first.
 //!
-//! Each case drives the same requests through a proxied session (a warm
-//! `serve --mcp` while the project's daemon runs) and a direct one
+//! Each case drives the same requests through a warm session (a `serve --mcp`
+//! started while the project's daemon runs) and a direct one
 //! (`SEMGRAPH_NO_DAEMON=1`, in a copy of the project so it does not contend
 //! with the daemon for the writer slot), and compares every reply but its `id`.
 
@@ -37,7 +36,7 @@ struct Workspace {
 impl Workspace {
     fn new() -> Self {
         let base = std::env::temp_dir().join(format!(
-            "semgraph-proxy-lifecycle-{}-{}",
+            "semgraph-warm-lifecycle-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -247,23 +246,23 @@ impl Drop for Daemon {
     }
 }
 
-/// Drive `script` through a proxied session on `proxied_root` (whose daemon
+/// Drive `script` through a warm session on `warm_root` (whose daemon
 /// runs) and a direct one on `direct_root`, and return both reply lists.
 fn both(
     workspace: &Workspace,
-    proxied_root: &Path,
+    warm_root: &Path,
     direct_root: &Path,
     label: &str,
     script: &[Value],
 ) -> (Vec<Value>, Vec<Value>) {
-    let proxied_log = workspace.base.join(format!("proxied-{label}.log"));
-    let mut proxied_command = workspace.command(proxied_root);
-    proxied_command.env("RUST_LOG", "debug");
-    let proxied = replies(Session::start(proxied_command, &proxied_log), script);
-    let log = std::fs::read_to_string(&proxied_log).unwrap();
+    let warm_log = workspace.base.join(format!("warm-{label}.log"));
+    let mut warm_command = workspace.command(warm_root);
+    warm_command.env("RUST_LOG", "debug");
+    let warm = replies(Session::start(warm_command, &warm_log), script);
+    let log = std::fs::read_to_string(&warm_log).unwrap();
     assert!(
-        log.contains("attaching to existing daemon (warm)"),
-        "the {label} session was not proxied:\n{log}"
+        log.contains("serve_spawn_or_proxy: the daemon is running"),
+        "the {label} session was not warm:\n{log}"
     );
     let mut direct_command = workspace.command(direct_root);
     direct_command
@@ -271,29 +270,25 @@ fn both(
         .env("SEMGRAPH_NO_WATCH", "1");
     let direct_log = workspace.base.join(format!("direct-{label}.log"));
     let direct = replies(Session::start(direct_command, &direct_log), script);
-    (proxied, direct)
+    (warm, direct)
 }
 
 #[test]
-fn a_proxied_session_answers_both_lifecycles_as_a_direct_one() {
+fn a_warm_session_answers_both_lifecycles_as_a_direct_one() {
     let workspace = Workspace::new();
-    let proxied_root = workspace.indexed_project("proxied");
+    let warm_root = workspace.indexed_project("warm");
     let direct_root = workspace.indexed_project("direct");
-    let _daemon = Daemon::start(&workspace, &proxied_root);
+    let _daemon = Daemon::start(&workspace, &warm_root);
 
     // 2026-07-28: discover, then tools/list, each naming its version in _meta.
     let modern = [
         json!({"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {"_meta": meta()}}),
         json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {"_meta": meta()}}),
     ];
-    let (proxied, direct) = both(&workspace, &proxied_root, &direct_root, "2026", &modern);
-    assert_eq!(proxied, direct);
-    assert_eq!(
-        proxied[1]["result"]["resultType"], "complete",
-        "{:#}",
-        proxied[1]
-    );
-    assert!(!proxied[1]["result"]["tools"].as_array().unwrap().is_empty());
+    let (warm, direct) = both(&workspace, &warm_root, &direct_root, "2026", &modern);
+    assert_eq!(warm, direct);
+    assert_eq!(warm[1]["result"]["resultType"], "complete", "{:#}", warm[1]);
+    assert!(!warm[1]["result"]["tools"].as_array().unwrap().is_empty());
 
     // The initialize lifecycle, asking for each kind of version.
     for (asked, negotiated) in [
@@ -302,18 +297,15 @@ fn a_proxied_session_answers_both_lifecycles_as_a_direct_one() {
         ("2026-07-28", "2024-11-05"),
         ("1999-01-01", "2024-11-05"),
     ] {
-        let (proxied, direct) = both(
+        let (warm, direct) = both(
             &workspace,
-            &proxied_root,
+            &warm_root,
             &direct_root,
             &format!("initialize-{asked}"),
             &legacy(asked),
         );
-        assert_eq!(proxied, direct, "initialize asking for {asked}");
-        assert_eq!(
-            proxied[0]["result"]["protocolVersion"], negotiated,
-            "{asked}"
-        );
-        assert!(proxied[1]["result"].get("resultType").is_none(), "{asked}");
+        assert_eq!(warm, direct, "initialize asking for {asked}");
+        assert_eq!(warm[0]["result"]["protocolVersion"], negotiated, "{asked}");
+        assert!(warm[1]["result"].get("resultType").is_none(), "{asked}");
     }
 }

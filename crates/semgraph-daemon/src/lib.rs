@@ -10,11 +10,13 @@ pub mod http_registry;
 mod install;
 mod lease_keeper;
 mod lock;
+mod log_retention;
 pub mod mcp_registry;
+mod memory;
 mod paths;
+pub mod peer;
 mod process;
 mod project_service;
-pub mod proxy;
 mod session;
 pub mod spawn;
 mod tool_client;
@@ -44,15 +46,16 @@ pub use lock::{
     unlock_project,
 };
 pub use paths::{daemon_log_path, daemon_pid_path, daemon_socket_path};
+pub use peer::{DaemonPeer, classify_daemon_hello};
 pub use process::{
-    SupervisionState, current_ppid, is_process_alive, is_session_leader, supervision_lost_reason,
-    terminate_pid,
+    SupervisionState, current_ppid, exit_when_orphaned, is_process_alive, is_session_leader,
+    supervision_lost_reason, terminate_pid,
 };
 pub use project_service::{
     ProjectDaemonLease, attach_project_daemon_passive, project_service_broker,
     retain_project_daemon, retain_project_daemon_passive,
 };
-pub use proxy::{DaemonPeer, ProxyOutcome, classify_daemon_hello, run_proxy, verify_daemon_hello};
+use semgraph_core::config::{Config, DaemonConfig};
 pub use session::{SessionRegistry, read_daemon_hello, run_session_recv};
 pub use spawn::{
     SEMGRAPH_HTTP_DETACH_INTERNAL, SEMGRAPH_SKIP_STARTUP_CATCHUP, spawn_detached_daemon,
@@ -72,6 +75,20 @@ use crate::transport::{AsyncListener, Rendezvous, bind_tokio, connect};
 
 const DEFAULT_WATCHDOG_INTERVAL: Duration = Duration::from_millis(500);
 const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(250);
+
+/// Env var: milliseconds between the daemon's checks of its memory footprint
+/// against `[daemon] memory_limit_mb`.
+pub const SEMGRAPH_DAEMON_MEMORY_CHECK_MS: &str = "SEMGRAPH_DAEMON_MEMORY_CHECK_MS";
+
+/// Env var: how long a daemon runs before it may restart to release memory, so
+/// a limit below what the project needs cannot restart it continuously.
+pub const SEMGRAPH_DAEMON_MEMORY_MIN_UPTIME_MS: &str = "SEMGRAPH_DAEMON_MEMORY_MIN_UPTIME_MS";
+
+const DEFAULT_MEMORY_CHECK_MS: u128 = 10_000;
+const DEFAULT_MEMORY_MIN_UPTIME_MS: u128 = 600_000;
+
+/// How often `daemon.log` is pruned after the first pass at startup.
+const LOG_PRUNE_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Bounded budget for the post-control-frame drain: cancelled watcher/catch-up
 /// lease loops must exit and active sessions must close before the daemon removes
@@ -584,7 +601,7 @@ async fn run_accept_loop_async(
     // the session task: per-connection would spawn N watchers.
     let watcher = start_project_watcher(&project_root, &options, &lease_loops);
 
-    let _catch_up_done = if std::env::var(SEMGRAPH_SKIP_STARTUP_CATCHUP).as_deref() != Ok("1") {
+    let catch_up_done = if std::env::var(SEMGRAPH_SKIP_STARTUP_CATCHUP).as_deref() != Ok("1") {
         Some(spawn_catch_up(&project_root, &lease_loops))
     } else {
         thread::spawn(warm_semantic);
@@ -606,6 +623,23 @@ async fn run_accept_loop_async(
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut last_sweep = std::time::Instant::now();
     let mut last_install_check = std::time::Instant::now();
+    let mut last_log_prune: Option<std::time::Instant> = None;
+    let memory_check_ms = resolve_ms_env(
+        SEMGRAPH_DAEMON_MEMORY_CHECK_MS,
+        DEFAULT_MEMORY_CHECK_MS,
+        0,
+        u128::MAX,
+    );
+    let memory_min_uptime_ms = resolve_ms_env(
+        SEMGRAPH_DAEMON_MEMORY_MIN_UPTIME_MS,
+        DEFAULT_MEMORY_MIN_UPTIME_MS,
+        0,
+        u128::MAX,
+    );
+    let mut last_memory_check = std::time::Instant::now();
+    for warning in project_settings(&project_root).1 {
+        warn!("{warning}");
+    }
 
     let stop_reason: Option<anyhow::Error> = loop {
         if shutdown.load(Ordering::SeqCst) {
@@ -668,6 +702,38 @@ async fn run_accept_loop_async(
                         "daemon exiting on startup-handshake backstop: no client connected"
                     );
                     break None;
+                }
+                // The first tick prunes, then once a day. The settings are
+                // read each time, so an edited config applies without restart.
+                if last_log_prune.is_none_or(|at| at.elapsed() >= LOG_PRUNE_INTERVAL) {
+                    last_log_prune = Some(std::time::Instant::now());
+                    prune_daemon_log(
+                        &project_root,
+                        project_settings(&project_root).0.log_retention_days,
+                    );
+                }
+                // Memory freed after a sync stays with the process, so only a
+                // restart returns it: sessions answer by themselves meanwhile
+                // and start the next daemon. Startup work and a running sync
+                // are not counted; their peaks are transient, and restarting
+                // into one would only repeat it.
+                if last_memory_check.elapsed().as_millis() >= memory_check_ms {
+                    last_memory_check = std::time::Instant::now();
+                    let settled = catch_up_done
+                        .as_ref()
+                        .is_none_or(|done| done.load(Ordering::SeqCst))
+                        && lease_loops.active_syncs() == 0
+                        && accept_loop_started.elapsed().as_millis() >= memory_min_uptime_ms;
+                    if settled
+                        && let Some((used, limit)) = over_memory_limit(&project_root)
+                    {
+                        info!(
+                            used_mb = used,
+                            limit_mb = limit,
+                            "daemon exiting to release memory: over [daemon] memory_limit_mb"
+                        );
+                        break None;
+                    }
                 }
                 if last_sweep.elapsed().as_millis() >= client_sweep_ms {
                     sweep_dead_clients(&registry);
@@ -749,6 +815,46 @@ async fn run_accept_loop_async(
     match stop_reason {
         Some(err) => Err(err),
         None => Ok(()),
+    }
+}
+
+/// The project's `[daemon]` settings and what to warn about. A config that
+/// cannot be read gives the defaults.
+pub(crate) fn project_settings(project_root: &Path) -> (DaemonConfig, Vec<String>) {
+    paths::index_paths(project_root)
+        .and_then(|paths| Config::load_for_paths(None, &paths))
+        .map_or_else(
+            |error| {
+                let warning = format!("[daemon] settings unread, using the defaults: {error:#}");
+                (DaemonConfig::default(), vec![warning])
+            },
+            |config| config.daemon_settings(),
+        )
+}
+
+/// `(footprint, limit)` in MiB when this process is over the project's
+/// `memory_limit_mb`.
+fn over_memory_limit(project_root: &Path) -> Option<(u64, u64)> {
+    let limit = project_settings(project_root).0.memory_limit_mb;
+    if limit == 0 {
+        return None;
+    }
+    let used = memory::footprint_bytes()? >> 20;
+    (used > limit).then_some((used, limit))
+}
+
+/// Remove `daemon.log` entries older than `days`; `0` keeps them all.
+fn prune_daemon_log(project_root: &Path, days: u32) {
+    if days == 0 {
+        return;
+    }
+    let keep_from = (time::OffsetDateTime::now_utc() - time::Duration::days(i64::from(days)))
+        .date()
+        .to_string();
+    let pruned = daemon_log_path(project_root)
+        .and_then(|log| log_retention::prune_log(&log, &keep_from).context("rewriting daemon.log"));
+    if let Err(error) = pruned {
+        warn!(error = %format!("{error:#}"), "could not prune daemon.log");
     }
 }
 

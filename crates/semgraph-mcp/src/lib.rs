@@ -31,11 +31,10 @@ pub use project_services::{
     ProjectServiceStarter,
 };
 pub use rmcp_handler::{
-    SEMANTIC_OFF_META, TOOL_TIMEOUT_ENV, ToolForwarder, mark_semantic_off,
-    negotiated_initialize_version, parse_tool_timeout, request_declares_protocol_version,
-    serve_http, serve_http_with_project_services, serve_stdio_rmcp, serve_stdio_rmcp_forwarding,
+    SEMANTIC_OFF_META, TOOL_TIMEOUT_ENV, ToolForwarder, parse_tool_timeout, serve_http,
+    serve_http_with_project_services, serve_stdio_rmcp, serve_stdio_rmcp_forwarding,
     serve_stdio_rmcp_with_project_services,
 };
 pub use roots::{ServerRootResolution, resolve_server_root};
 pub use semantic::share_embeddings_in_memory;
-pub use server::{McpServer, RunUntilAdoption, initialize_result, initialize_result_for};
+pub use server::{McpServer, RunUntilAdoption, initialize_result};

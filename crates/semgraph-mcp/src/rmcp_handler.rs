@@ -109,11 +109,11 @@ fn tool_timeout() -> Option<Duration> {
 type DefaultProject = Arc<Mutex<Option<PathBuf>>>;
 type RootDiscovery = Arc<Mutex<ServerRootDiscovery>>;
 
-/// Answers a default-project tool call somewhere other than this process: the
-/// arguments are the project, the tool name, its arguments, and whether the
-/// caller turned semantic search off. `None` means "answer it here". The
-/// daemon crate supplies the one implementation, which asks the project's
-/// shared daemon; it is injected to keep this crate free of the daemon.
+/// Answers a tool call somewhere other than this process: the arguments are the
+/// project the call addresses, the tool name, its arguments, and whether the
+/// call gets no semantic seeding. `None` means "answer it here". The daemon
+/// crate supplies the one implementation, which asks that project's shared
+/// daemon; it is injected to keep this crate free of the daemon.
 pub type ToolForwarder = Arc<dyn Fn(&Path, &str, &Value, bool) -> Option<ToolResult> + Send + Sync>;
 
 /// rmcp handler state: the default project / cwd used to resolve a per-call
@@ -481,10 +481,9 @@ const FALLBACK_PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion::V_2024_11_05
 /// [`SemgraphHandler`], by the rule rmcp applies to it (the handler supports
 /// every version rmcp knows): a known version that still has an `initialize`
 /// handshake is echoed; 2026-07-28, which has none, an unknown version, or none
-/// at all gets [`FALLBACK_PROTOCOL_VERSION`]. The daemon proxy answers a host's
-/// `initialize` with this, so a proxied session negotiates what a direct one
-/// does.
-pub fn negotiated_initialize_version(requested: Option<&str>) -> String {
+/// at all gets [`FALLBACK_PROTOCOL_VERSION`]. The hand-rolled root-adoption server answers `initialize` with this, so
+/// it negotiates what the handler does.
+pub(crate) fn negotiated_initialize_version(requested: Option<&str>) -> String {
     ProtocolVersion::KNOWN_VERSIONS
         .iter()
         .find(|known| Some(known.as_str()) == requested && known.has_initialize())
@@ -499,7 +498,7 @@ pub fn negotiated_initialize_version(requested: Option<&str>) -> String {
 /// rules (a 2026-07-28 result carries `resultType`), which only the handler
 /// applies. Read the way rmcp reads it: a value that is not a version string
 /// names none.
-pub fn request_declares_protocol_version(request: &Value) -> bool {
+pub(crate) fn request_declares_protocol_version(request: &Value) -> bool {
     request
         .get("params")
         .and_then(|params| params.get("_meta"))
@@ -507,26 +506,10 @@ pub fn request_declares_protocol_version(request: &Value) -> bool {
         .is_some_and(|meta| meta.protocol_version().is_some())
 }
 
-/// `_meta` key a proxy sets on a `tools/call` when its own environment has
-/// `SEMGRAPH_SEMANTIC=0`. A shared daemon reads its own environment, not the
-/// caller's, so the switch travels with the request.
+/// `_meta` key a session sets on a `tools/call` it forwards when its own
+/// environment has `SEMGRAPH_SEMANTIC=0`. A shared daemon reads its own
+/// environment, not the caller's, so the switch travels with the request.
 pub const SEMANTIC_OFF_META: &str = "semgraph/semanticOff";
-
-/// Mark a JSON-RPC `tools/call` as coming from a caller that turned semantic
-/// search off. Other requests, and a `_meta` that is not an object, are left
-/// untouched.
-pub fn mark_semantic_off(request: &mut Value) {
-    if request.get("method").and_then(Value::as_str) != Some("tools/call") {
-        return;
-    }
-    let Some(params) = request.get_mut("params").and_then(Value::as_object_mut) else {
-        return;
-    };
-    let meta = params.entry("_meta").or_insert_with(|| json!({}));
-    if let Some(meta) = meta.as_object_mut() {
-        meta.insert(SEMANTIC_OFF_META.into(), json!(true));
-    }
-}
 
 impl ServerHandler for SemgraphHandler {
     fn get_info(&self) -> ServerConfig {
@@ -681,7 +664,7 @@ impl ServerHandler for SemgraphHandler {
             self.default_project_snapshot().as_deref() == Some(project_path.as_path());
         let semantic_root = default_project && !semantic_off;
         let project_services = self.project_services.clone();
-        let tool_forwarder = self.tool_forwarder.clone().filter(|_| default_project);
+        let tool_forwarder = self.tool_forwarder.clone();
         let join_future = tokio::task::spawn_blocking(move || {
             // Default-project reads keep the established startup lifecycle. An
             // explicit path is unambiguous and may lazily attach its EXISTING
@@ -697,11 +680,12 @@ impl ServerHandler for SemgraphHandler {
                     project_path.display()
                 ));
             }
-            // A cold-start session hands its default project's calls to the
-            // shared daemon once that is up, and answers here until then and
-            // whenever the daemon cannot.
+            // A session hands each call to the shared daemon of the project it
+            // addresses, and answers here whenever that daemon cannot. The
+            // daemon sees every project as its own, so the session says when
+            // this one gets no semantic seeding.
             if let Some(forward) = &tool_forwarder
-                && let Some(result) = forward(&project_path, &tool_name, &args, semantic_off)
+                && let Some(result) = forward(&project_path, &tool_name, &args, !semantic_root)
             {
                 return result;
             }
@@ -1622,15 +1606,15 @@ mod handler_tests {
     }
 
     #[test]
-    fn a_tool_forwarder_is_offered_default_project_calls_only_and_may_decline() {
+    fn a_tool_forwarder_is_offered_every_project_and_may_decline() {
         rt().block_on(async {
             let project = real_indexed_project("forwarder");
             let other = real_indexed_project("forwarder-other");
-            let offered = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
+            let offered = Arc::new(Mutex::new(Vec::<(PathBuf, bool)>::new()));
             let seen = Arc::clone(&offered);
             // Answers `semgraph_search` and declines every other tool.
-            let forwarder: ToolForwarder = Arc::new(move |project, tool, _args, _off| {
-                seen.lock().unwrap().push(project.to_path_buf());
+            let forwarder: ToolForwarder = Arc::new(move |project, tool, _args, off| {
+                seen.lock().unwrap().push((project.to_path_buf(), off));
                 (tool == "semgraph_search").then(|| ToolResult::text("from the forwarder"))
             });
             let handler = SemgraphHandler::new(Some(project.path.clone()))
@@ -1658,7 +1642,8 @@ mod handler_tests {
             assert_ne!(declined.is_error, Some(true));
             assert_ne!(text(declined), "from the forwarder");
 
-            // Another project is never offered.
+            // Another project is offered too, without semantic seeding: the
+            // server was not started for it.
             let elsewhere = client
                 .call_tool(call_params(
                     "semgraph_search",
@@ -1666,11 +1651,13 @@ mod handler_tests {
                 ))
                 .await
                 .unwrap();
-            assert_ne!(text(elsewhere), "from the forwarder");
+            assert_eq!(text(elsewhere), "from the forwarder");
+            let offered = offered.lock().unwrap().clone();
             assert_eq!(
-                *offered.lock().unwrap(),
-                [project.path.clone(), project.path.clone()]
+                offered[..2],
+                [(project.path.clone(), false), (project.path.clone(), false)]
             );
+            assert_eq!(offered[2], (other.path.clone(), true));
 
             let _ = client.cancel().await;
             let _ = task.await;
