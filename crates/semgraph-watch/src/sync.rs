@@ -7852,6 +7852,110 @@ pub(crate) mod tests {
         assert!(moved.contains(&"src/consumer.ts".to_string()), "{moved:?}");
     }
 
+    /// A change to declaration facts alone reaches the dependents that write
+    /// a name it moved: through barrels, renames, aliases and the values made
+    /// from it, and no other. A module no name can be told of keeps them all.
+    #[test]
+    fn a_moved_declaration_refreshes_the_dependents_that_write_its_names() {
+        const THEME: &str = "export const theme = { a: 1 };\nexport const other = { z: 1 };\n";
+        let reads = |import: &str, name: &str| {
+            format!("{import};\nexport function read() {{\n  return {name};\n}}\n")
+        };
+        let named = reads("import { theme } from './lib'", "theme");
+        let sibling = reads("import { other } from './lib'", "other");
+        let aliased = reads("import { theme as t } from './lib'", "t");
+        let barrelled = reads("import { theme } from './index'", "theme");
+        let barrel_other = reads("import { other } from './index'", "other");
+        let renamed = reads("import { skin } from './renaming'", "skin");
+        let star = reads("import * as ns from './lib'", "ns.other");
+        let star_key = reads("import * as ns from './lib'", "[ns.other, ns[\"theme\"]]");
+        let chained = reads("import { mine } from './chain'", "mine");
+        let by_default = reads("import anything from './def'", "anything");
+        let cjs_user = reads("const { one } = require('./cjs')", "one");
+        let (dir, db) = fully_indexed(
+            "surface-names",
+            &[
+                ("src/lib.ts", THEME),
+                ("src/index.ts", "export * from './lib';\n"),
+                (
+                    "src/renaming.ts",
+                    "export { theme as skin } from './lib';\n",
+                ),
+                (
+                    "src/chain.ts",
+                    "import { theme } from './lib';\nexport const mine = theme;\n",
+                ),
+                (
+                    "src/def.ts",
+                    "const palette = { a: 1 };\nexport default palette;\n",
+                ),
+                (
+                    "src/cjs.js",
+                    "const one = { a: 1 };\nconst two = { b: 1 };\nmodule.exports = { one, two };\n",
+                ),
+                ("src/named.ts", &named),
+                ("src/sibling.ts", &sibling),
+                ("src/aliased.ts", &aliased),
+                ("src/barrelled.ts", &barrelled),
+                ("src/barrel_other.ts", &barrel_other),
+                ("src/renamed.ts", &renamed),
+                ("src/star.ts", &star),
+                ("src/star_key.ts", &star_key),
+                ("src/chained.ts", &chained),
+                ("src/by_default.ts", &by_default),
+                ("src/cjs_user.js", &cjs_user),
+            ],
+        );
+        let refreshed = |path: &str, contents: &str| {
+            take_dependent_refreshes();
+            write_files(dir.path(), &[(path, contents)]);
+            sync_changed_paths(dir.path(), &db, [path]).unwrap();
+            take_dependent_refreshes()
+                .into_iter()
+                // The name lane re-resolves single sites; the surface, files.
+                .filter(|refresh| refresh.whole)
+                .map(|refresh| refresh.file)
+                .filter(|file| !["src/index.ts", "src/renaming.ts"].contains(&file.as_str()))
+                .collect::<BTreeSet<_>>()
+        };
+        let files = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| format!("src/{name}"))
+                .collect::<BTreeSet<_>>()
+        };
+        assert_eq!(
+            refreshed(
+                "src/lib.ts",
+                "export const theme = { a: 1, b: 2 };\nexport const other = { z: 1 };\n"
+            ),
+            files(&[
+                "aliased.ts",
+                "barrelled.ts",
+                "chain.ts",
+                "chained.ts",
+                "named.ts",
+                "renamed.ts",
+                "star_key.ts",
+            ])
+        );
+        assert_eq!(
+            refreshed(
+                "src/def.ts",
+                "const palette = { a: 1, b: 2 };\nexport default palette;\n"
+            ),
+            files(&["by_default.ts"])
+        );
+        // No name tells who reads a CommonJS module: every dependent.
+        assert_eq!(
+            refreshed(
+                "src/cjs.js",
+                "const one = { a: 1 };\nconst two = { b: 1, c: 2 };\nmodule.exports = { one, two };\n"
+            ),
+            files(&["cjs_user.js"])
+        );
+    }
+
     #[test]
     fn a_site_without_stored_references_takes_the_whole_file_lane() {
         let (dir, db) = fully_indexed("stored-refs-site", &[STORED_LIB, STORED_A, STORED_B]);

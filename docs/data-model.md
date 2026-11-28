@@ -214,15 +214,18 @@ awaiting a function yields). Which declarations an import can reach is answered
 by import resolution's own same-file lookup; a file that is no ES module, or
 assigns CommonJS exports, counts them all. Bodies and line numbers are not part
 of it. `js_module_surface:<path>` holds the JSON `{"digest", "module",
-"sources", "targets", "uses", "use_targets"}`: the sha256 of the canonical
+"sources", "targets", "uses", "use_targets", "names"}`: the sha256 of the canonical
 encoding of those facts; the sha256 of all of them but the declarations'; the
 specifiers the module forwards, and every project file they resolved to when the
 row was written, in each language an import following them can be written in
 (TypeScript, TSX, JavaScript, JSX, Vue, Svelte, Astro, ArkTS order extensions
 differently), sorted; and the same two of the imports its importable
-declarations resolve through. A file whose surface is the default one (an ES
-module with none of these facts) has no row. `js_module_surface_version`
-records the row format (4).
+declarations resolve through. `names` maps each name a declaration is reached
+by (its own, and each it is exported under) to the sha256 of those
+declarations' facts, and is null when names cannot tell who reads them (a file
+not read, no ES module, or assigning CommonJS exports). A file whose surface is
+the default one (an ES module with none of these facts) has no row.
+`js_module_surface_version` records the row format (5).
 
 A full index and a migration write every row and the marker once the file rows
 are stored, before resolution. A sync withdraws the marker before its first

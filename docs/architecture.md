@@ -341,7 +341,11 @@ recorded or what their sources resolve to now) down the whole-file lane and
 touches the names it declares, since no edge into the file records any of that;
 a module whose importable declarations only resolve through an import of one of
 those joins them too, unless what moved there is its declaration facts alone,
-which no other declaration reads; a global holder
+which no other declaration reads; when only declaration facts moved, just the
+dependents whose text holds one of the names that moved, as a substring, go
+down that lane, those names carried through renaming barrels and into the
+values made from them, a `default` one also taking every default or namespace
+import and `require`, and only those names are touched; a global holder
 (`window.X = {…}`, a classic script's `var X = {…}`) read by a file that does
 not import it is outside the digest's reach; a sync withdraws the surface
 marker before its first mutation and restores it last, so one that fails in between leaves the next sync to

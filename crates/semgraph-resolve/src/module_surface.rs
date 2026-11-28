@@ -22,8 +22,14 @@
 //! Resolution follows no declaration into another's, so a change to those
 //! facts alone passes up the barrels that forward the module, not the modules
 //! that only use it.
+//!
+//! The facts are also digested per name a file can reach them by. Reading a
+//! declaration's facts takes writing such a name (`import { X }`, `X as y`,
+//! `ns.X`, a reference matched by name), or taking a `default`; so a change
+//! to declaration facts alone reaches only the dependents whose text holds one
+//! of the names that moved ([`mentions`], [`may_take_default`]).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::sync::Arc;
 
@@ -49,7 +55,8 @@ pub const VERSION_KEY: &str = "js_module_surface_version";
 /// JavaScript-family resolution languages (W4a-F4). 3: the digest holds what
 /// resolution reads of importable declarations. 4: the module part has a
 /// digest of its own, and the specifiers declarations go through are `uses`.
-pub const VERSION: &str = "4";
+/// 5: a digest per name of the declaration facts.
+pub const VERSION: &str = "5";
 
 /// The canonical encoding of the default surface: an ES module none of whose
 /// text another file's resolution reads. No row records it.
@@ -75,6 +82,11 @@ pub struct ModuleSurface {
     /// The specifiers of the imports its importable declarations resolve
     /// through, in order of first appearance.
     pub uses: Vec<String>,
+    /// The sha256 of the declaration facts reached by each name: a
+    /// declaration's own and every name it is exported under. `None` when no
+    /// name tells who reads them (a file not read, no ES module, or assigning
+    /// CommonJS exports).
+    pub names: Option<BTreeMap<String, String>>,
 }
 
 /// [`ModuleSurface::module`] of the default surface, which no row records.
@@ -95,6 +107,7 @@ pub struct SurfaceRow {
     pub uses: Vec<String>,
     /// [`resolve_targets`] of `uses`.
     pub use_targets: Vec<String>,
+    pub names: Option<BTreeMap<String, String>>,
 }
 
 impl SurfaceRow {
@@ -111,6 +124,7 @@ impl SurfaceRow {
             targets: resolve_targets(file_path, &surface.sources, context),
             uses: surface.uses.clone(),
             use_targets: resolve_targets(file_path, &surface.uses, context),
+            names: surface.names.clone(),
         }
     }
 
@@ -162,6 +176,7 @@ pub fn module_surface(
             module: unread,
             sources: Vec::new(),
             uses: Vec::new(),
+            names: None,
         });
     };
     let Canonical {
@@ -169,12 +184,14 @@ pub fn module_surface(
         declarations,
         sources,
         uses,
+        names,
     } = canonical_surface(file_path, language, text, nodes);
     (module != DEFAULT_CANONICAL || !declarations.is_empty()).then(|| ModuleSurface {
         digest: hash_content(&format!("{module}{declarations}")),
         module: hash_content(&module),
         sources,
         uses,
+        names,
     })
 }
 
@@ -219,6 +236,7 @@ struct Canonical {
     declarations: String,
     sources: Vec<String>,
     uses: Vec<String>,
+    names: Option<BTreeMap<String, String>>,
 }
 
 /// Each fact is computed by the function resolution itself calls, so whatever
@@ -298,8 +316,22 @@ fn canonical_surface(file_path: &str, language: Language, text: &str, nodes: &[N
         }
     }
     let mut uses = Vec::new();
-    let (lines, whole) =
+    let (declared, whole) =
         declaration_facts(file_path, language, &facts, &re_exports, nodes, &mut uses);
+    let mut lines: Vec<&str> = Vec::new();
+    let mut by_name: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for declaration in &declared {
+        for line in &declaration.lines {
+            lines.push(line);
+        }
+        for name in &declaration.names {
+            by_name
+                .entry(name)
+                .or_default()
+                .extend(declaration.lines.iter().map(String::as_str));
+        }
+    }
+    lines.sort_unstable();
     let mut declarations = String::new();
     for line in &lines {
         declarations.push_str(line);
@@ -308,11 +340,21 @@ fn canonical_surface(file_path: &str, language: Language, text: &str, nodes: &[N
     if whole && !lines.is_empty() {
         out.push_str("whole\n");
     }
+    let names = (!whole).then(|| {
+        by_name
+            .into_iter()
+            .map(|(name, mut lines)| {
+                lines.sort_unstable();
+                (name.to_string(), hash_content(&lines.join("\n")))
+            })
+            .collect()
+    });
     Canonical {
         module: out,
         declarations,
         sources,
         uses,
+        names,
     }
 }
 
@@ -322,8 +364,14 @@ fn forward(source: &str, sources: &mut Vec<String>) {
     }
 }
 
+/// What resolution reads of one declaration, and the names it is reached by.
+struct Declared {
+    names: BTreeSet<String>,
+    lines: Vec<String>,
+}
+
 /// What resolution reads of the declarations of `file_path` an import can
-/// reach, sorted: no line numbers, no bodies, so editing a body or moving a
+/// reach: no line numbers, no bodies, so editing a body or moving a
 /// declaration keeps the digest. `true` when every declaration counts
 /// ([`importable_declarations`]).
 fn declaration_facts(
@@ -333,14 +381,14 @@ fn declaration_facts(
     re_exports: &[ReExport],
     nodes: &[Node],
     uses: &mut Vec<String>,
-) -> (Vec<String>, bool) {
+) -> (Vec<Declared>, bool) {
     let (declarations, whole) = importable_declarations(file_path, facts, re_exports, nodes);
     if declarations.is_empty() {
         return (Vec::new(), whole);
     }
     let lines = import_resolver::source_lines(facts.source());
     let mappings = std::cell::OnceCell::new();
-    let mut out = Vec::new();
+    let mut declared = Vec::new();
     // A name this file imports is followed through the import: record where
     // it goes, and its specifier.
     let mut through_import = |name: &str, out: &mut Vec<String>| {
@@ -354,8 +402,17 @@ fn declaration_facts(
             forward(&import.source, uses);
         }
     };
-    for node in declarations {
+    for (node, names) in declarations {
         let name = node.name.as_str();
+        let mut out = Vec::new();
+        let mut keep = |lines: Vec<String>| {
+            if !lines.is_empty() {
+                declared.push(Declared {
+                    names: names.clone(),
+                    lines,
+                });
+            }
+        };
         if node.kind == NodeKind::Function {
             if let Some(returned) = node
                 .signature
@@ -365,6 +422,7 @@ fn declaration_facts(
                 out.push(format!("returns\t{name}\t{returned}"));
                 through_import(returned, &mut out);
             }
+            keep(out);
             continue;
         }
         if let Some(target) = alias_target_name(node.signature.as_deref(), None)
@@ -374,6 +432,7 @@ fn declaration_facts(
             through_import(&target, &mut out);
         }
         let Some(slice) = import_resolver::declaration_slice(&lines, node) else {
+            keep(out);
             continue;
         };
         if might_declare_type(&slice, name) {
@@ -397,9 +456,9 @@ fn declaration_facts(
                 }
             }
         }
+        keep(out);
     }
-    out.sort_unstable();
-    (out, whole)
+    (declared, whole)
 }
 
 /// The values and functions of `file_path` another file's import can reach,
@@ -411,7 +470,7 @@ fn importable_declarations<'n>(
     facts: &SourceFacts,
     re_exports: &[ReExport],
     nodes: &'n [Node],
-) -> (Vec<&'n Node>, bool) {
+) -> (Vec<(&'n Node, BTreeSet<String>)>, bool) {
     // The store's order, and only what extraction itself yields: a framework
     // adds components and signature-less hooks later, which a bootstrap would
     // read back and an index would not.
@@ -428,12 +487,14 @@ fn importable_declarations<'n>(
         .collect();
     own.sort_by_key(|node| node.start_line);
     let holds_facts = |node: &&Node| node.kind != NodeKind::Class;
+    let own_name = |node: &&'n Node| (*node, BTreeSet::from([node.name.clone()]));
     let es_module = own.iter().any(|node| node.is_exported)
         || facts.with_ts_blanked(|code| {
             js_import_marker().is_match(code) || js_export_marker().is_match(code)
         });
     if !es_module || cjs_export_marker().is_match(facts.source()) {
-        return (own.into_iter().filter(holds_facts).collect(), true);
+        let every = own.iter().copied().filter(holds_facts);
+        return (every.map(|node| own_name(&node)).collect(), true);
     }
 
     let mut names: BTreeSet<&str> = own.iter().copied().map(|node| node.name.as_str()).collect();
@@ -444,7 +505,8 @@ fn importable_declarations<'n>(
     names.insert("default");
     let text: Arc<str> = Arc::from(facts.source());
     let text = || Some(Arc::clone(&text));
-    let mut reached = BTreeSet::new();
+    // Each reached declaration, with the names that reach it.
+    let mut reached: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     // ponytail: one lookup per name, each walking the file's declarations;
     // index by name if a generated module with thousands of them shows up.
     for name in names {
@@ -467,16 +529,111 @@ fn importable_declarations<'n>(
                 re_exports,
                 &text,
             ) {
-                reached.insert(node.id.clone());
+                reached
+                    .entry(node.id.clone())
+                    .or_default()
+                    .insert(want.exported_name.clone());
             }
         }
     }
     let reached = own
         .into_iter()
         .filter(holds_facts)
-        .filter(|node| reached.contains(&node.id))
+        .filter_map(|node| {
+            let mut names = reached.remove(&node.id)?;
+            names.insert(node.name.clone());
+            Some((node, names))
+        })
         .collect();
     (reached, false)
+}
+
+/// Whether `text` holds any of `names` other than `default`, anywhere: as a
+/// substring, not a token. A superset on purpose: a name in a comment or a
+/// string only costs re-resolving one file, while `ns["X"]` and every other
+/// spelling that reaches a declaration still has its characters.
+pub fn mentions(text: &str, names: &BTreeSet<String>) -> bool {
+    names
+        .iter()
+        .any(|name| name != "default" && text.contains(name.as_str()))
+}
+
+/// Whether the file of `text` can read a module's `default` export, which it
+/// does under a name of its own: a default or namespace import, or a
+/// `require` or dynamic `import(`.
+pub fn may_take_default(text: &str, language: Language) -> bool {
+    text.contains("require(")
+        || text.contains("import(")
+        || import_resolver::extract_import_mappings(text, language)
+            .iter()
+            .any(|import| {
+                import.is_default || import.is_namespace || import.exported_name == "default"
+            })
+}
+
+/// `names` with what `re_exports` renames them to on the way through.
+pub fn renamed(re_exports: &[ReExport], names: &BTreeSet<String>) -> BTreeSet<String> {
+    let mut out = names.clone();
+    for re_export in re_exports {
+        let (exported, original) = match re_export {
+            ReExport::Named {
+                exported_name,
+                original_name,
+                ..
+            }
+            | ReExport::LocalAlias {
+                exported_name,
+                original_name,
+            }
+            | ReExport::CommonJsAlias {
+                exported_name,
+                original_name,
+            } => (exported_name, original_name),
+            ReExport::Wildcard { .. } | ReExport::Namespace { .. } => continue,
+        };
+        if names.contains(original) {
+            out.insert(exported.clone());
+        }
+    }
+    out
+}
+
+/// The names under which `file_path` hands on a value made from one of
+/// `names`: those of each importable value whose declaration holds one, and
+/// of each function whose signature does, repeated until no declaration is
+/// added. Resolution follows no declaration into another's today; this keeps
+/// the search right if it comes to.
+pub fn derived_names(
+    file_path: &str,
+    text: &str,
+    nodes: &[Node],
+    names: &BTreeSet<String>,
+) -> BTreeSet<String> {
+    let facts = SourceFacts::new(Arc::from(text));
+    let re_exports = import_resolver::extract_re_exports(text, Language::TypeScript);
+    let (declarations, _) = importable_declarations(file_path, &facts, &re_exports, nodes);
+    let lines = import_resolver::source_lines(text);
+    let mut search = names.clone();
+    let mut derived = BTreeSet::new();
+    loop {
+        let before = derived.len();
+        for (node, reached_by) in &declarations {
+            let written = if node.kind == NodeKind::Function {
+                node.signature.clone()
+            } else {
+                // The initializer and annotation, without the declared name.
+                import_resolver::declaration_slice(&lines, node)
+                    .map(|slice| slice.replacen(node.name.as_str(), "", 1))
+            };
+            if written.is_some_and(|written| mentions(&written, &search)) {
+                derived.extend(reached_by.iter().cloned());
+                search.extend(reached_by.iter().cloned());
+            }
+        }
+        if derived.len() == before {
+            return derived;
+        }
+    }
 }
 
 /// Whether `slice` writes `name` where a receiver-type pattern can match it:
@@ -622,6 +779,7 @@ mod tests {
             targets: vec!["src/a.js".into(), "src/a.ts".into()],
             uses: vec!["./b".into()],
             use_targets: vec!["src/b.ts".into()],
+            names: Some(BTreeMap::from([("x".into(), "h".into())])),
         };
         assert_eq!(SurfaceRow::decode(&row.encode()), Some(row));
         // Format 1 aligned a nullable target with each source.
@@ -788,5 +946,99 @@ mod tests {
         assert!(might_declare_type("const my$client: Api", "my$client"));
         assert!(!might_declare_type("const client = make()", "client"));
         assert!(!might_declare_type("const clientB = new Api()", "client"));
+    }
+
+    fn names(text: &str) -> BTreeMap<String, String> {
+        surface("src/m.ts", Language::TypeScript, text)
+            .expect("facts")
+            .names
+            .expect("an ES module is narrowable")
+    }
+
+    fn set(names: &[&str]) -> BTreeSet<String> {
+        names.iter().map(|name| name.to_string()).collect()
+    }
+
+    #[test]
+    fn only_the_names_whose_declaration_moved_change_their_digest() {
+        let before = "export const a = { x: 1 };\nexport const b = new B();\nconst c = new C();\nexport default c;\nexport { c as other };\n";
+        let after = before.replace("{ x: 1 }", "{ x: 1, y: 2 }");
+        let (before, after) = (names(before), names(&after));
+        assert_ne!(before["a"], after["a"]);
+        assert_eq!(before["b"], after["b"]);
+        // A declaration is reached by its own name and each it is exported as.
+        assert_eq!(
+            before.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["a", "b", "c", "default"]
+        );
+        // No name tells who reads a CommonJS module's declarations.
+        let cjs = surface(
+            "src/c.js",
+            Language::JavaScript,
+            "const a = { x: 1 };\nmodule.exports = a;\n",
+        )
+        .expect("facts");
+        assert_eq!(cjs.names, None);
+    }
+
+    #[test]
+    fn a_mention_is_any_substring_but_default() {
+        let wanted = set(&["api", "default"]);
+        for text in [
+            "ns[\"api\"]",
+            "// the api",
+            "apiClient.x()",
+            "import { api as y }",
+        ] {
+            assert!(mentions(text, &wanted), "{text}");
+        }
+        assert!(!mentions("export default other;", &wanted));
+        for text in [
+            "import x from './a';",
+            "import * as ns from './a';",
+            "import { default as x } from './a';",
+            "const x = require('./a');",
+            "const x = await import('./a');",
+        ] {
+            assert!(may_take_default(text, Language::TypeScript), "{text}");
+        }
+        assert!(!may_take_default(
+            "import { x } from './a';\nswitch (x) { default: break; }\n",
+            Language::TypeScript
+        ));
+    }
+
+    #[test]
+    fn a_value_made_from_a_moved_name_is_searched_for_too() {
+        let text = "import { api, make } from './a';\nexport const one = api;\nexport const two = { sub: one };\nexport const three = new two.Thing();\nexport const four = make();\nexport function five(): Promise<api> {}\nexport function six() { return api; }\nexport const apiary = 1;\n";
+        let source = semgraph_core::source_file::SourceText::Text(text.to_string());
+        let nodes = semgraph_extract::engine::extraction_of(
+            "src/m.ts",
+            &source,
+            &semgraph_extract::engine::ExtractOptions::default(),
+            |_| {},
+        )
+        .nodes;
+        assert_eq!(
+            derived_names("src/m.ts", text, &nodes, &set(&["api"])),
+            // `five`, the first exported function, is also the default guess.
+            set(&["one", "two", "three", "five", "default"])
+        );
+        assert_eq!(
+            derived_names("src/m.ts", text, &nodes, &set(&["make"])),
+            set(&["four"])
+        );
+    }
+
+    #[test]
+    fn names_are_carried_through_a_renaming_re_export() {
+        let re_exports = import_resolver::extract_re_exports(
+            "export { api as svc, other as o } from './a';\nexport { default as def } from './b';\n",
+            Language::TypeScript,
+        );
+        assert_eq!(
+            renamed(&re_exports, &set(&["api", "default"])),
+            set(&["api", "default", "svc", "def"])
+        );
     }
 }

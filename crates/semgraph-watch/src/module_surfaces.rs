@@ -16,20 +16,25 @@
 //! re-resolves whole, and the names the moved files declare are touched for
 //! the name matcher. A module whose declarations only use a moved one joins
 //! the closure when what it reaches can move, not when the other's
-//! declaration facts alone did. An index without the marker was built before the rows
+//! declaration facts alone did.
+//!
+//! When declaration facts alone moved, only the names they are reached by
+//! did: those names, carried through renaming barrels and into the values
+//! made from them, pick the dependents that re-resolve (those whose text
+//! holds one) and are the names touched. An index without the marker was built before the rows
 //! existed and may hold edges an older sync left stale: the sync reconciles
 //! every JS-family file once and writes the marker last.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::path::Path;
 
 use anyhow::Result;
 use semgraph_core::source_file::SourceText;
 use semgraph_core::types::{Language, Node};
-use semgraph_resolve::StoreResolutionContext;
 use semgraph_resolve::module_surface::{
     self, ModuleSurface, ROW_KEY_PREFIX, SurfaceRow, VERSION, VERSION_KEY, has_module_surface,
 };
+use semgraph_resolve::{ResolutionContext, StoreResolutionContext};
 use semgraph_store::Store;
 
 /// `source`'s surface, as an index computes it from the text it extracts and
@@ -108,6 +113,15 @@ impl OldRow {
         }
     }
 
+    /// The per-name digests; `None` when they cannot tell who reads what.
+    fn names(&self) -> Option<BTreeMap<String, String>> {
+        match self {
+            Self::Default => Some(BTreeMap::new()),
+            Self::Row(row) => row.names.clone(),
+            Self::Unreadable => None,
+        }
+    }
+
     fn use_targets(&self) -> &[String] {
         match self {
             Self::Row(row) => &row.use_targets,
@@ -173,6 +187,24 @@ impl SurfaceChange {
             });
         !self.added && !self.removed && before == after
     }
+
+    /// The names whose declaration facts differ; `None` when the files that
+    /// read them cannot be told by name.
+    fn moved_names(&self) -> Option<BTreeSet<String>> {
+        let before = self.old.names()?;
+        let after = match &self.new {
+            None => BTreeMap::new(),
+            Some(surface) => surface.names.clone()?,
+        };
+        Some(
+            before
+                .keys()
+                .chain(after.keys())
+                .filter(|name| before.get(*name) != after.get(*name))
+                .cloned()
+                .collect(),
+        )
+    }
 }
 
 /// What the surfaces of a sync's changed files call for.
@@ -226,6 +258,29 @@ impl Barrel {
             path,
             forwards: rows.clone().flat_map(|row| row.targets.clone()).collect(),
             uses: rows.flat_map(|row| row.use_targets.clone()).collect(),
+        }
+    }
+}
+
+/// The names whose readers of a member re-resolve; `None` for all of them.
+type Names = Option<BTreeSet<String>>;
+
+/// Add `names` to what `member` is searched for; whether that grew it.
+fn widen(declared: &mut BTreeMap<String, Names>, member: &str, names: Names) -> bool {
+    let Some(known) = declared.get_mut(member) else {
+        declared.insert(member.to_string(), names);
+        return true;
+    };
+    match (known.as_mut(), names) {
+        (None, _) => false,
+        (Some(_), None) => {
+            *known = None;
+            true
+        }
+        (Some(known), Some(names)) => {
+            let before = known.len();
+            known.extend(names);
+            known.len() != before
         }
     }
 }
@@ -289,16 +344,22 @@ pub(crate) fn note_surface_changes(
     // holds those whose reach can differ, `declared` those whose declaration
     // facts alone moved.
     let mut closure: BTreeSet<String> = BTreeSet::new();
-    let mut declared: BTreeSet<String> = BTreeSet::new();
+    let mut declared: BTreeMap<String, Names> = BTreeMap::new();
     for (path, change) in changes {
         if change.seeds() {
+            let moved_names = change.moved_names();
             if change.declarations_only() {
-                declared.insert(path.clone());
+                declared.insert(path.clone(), moved_names.clone());
             } else {
                 closure.insert(path.clone());
             }
             if !change.added && !change.removed {
-                refresh.names.extend(change.names.iter().cloned());
+                match moved_names.filter(|_| change.declarations_only()) {
+                    Some(names) => refresh
+                        .names
+                        .extend(names.into_iter().filter(|name| name != "default")),
+                    None => refresh.names.extend(change.names.iter().cloned()),
+                }
             }
         }
     }
@@ -362,40 +423,107 @@ pub(crate) fn note_surface_changes(
     // to now: a deleted or renamed member is only found the first way. A
     // module that uses a moved one reaches elsewhere with it.
     loop {
-        let before = (closure.len(), declared.len());
+        let before = closure.len();
         for barrel in &barrels {
-            if closure.contains(&barrel.path) {
-                continue;
-            }
-            let reaches = |targets: &[String], members: &BTreeSet<String>| {
-                targets.iter().any(|target| members.contains(target))
-            };
-            if reaches(&barrel.forwards, &closure) || reaches(&barrel.uses, &closure) {
+            if !closure.contains(&barrel.path)
+                && barrel
+                    .forwards
+                    .iter()
+                    .chain(&barrel.uses)
+                    .any(|target| closure.contains(target))
+            {
                 closure.insert(barrel.path.clone());
-            } else if reaches(&barrel.forwards, &declared) {
-                declared.insert(barrel.path.clone());
             }
         }
-        if (closure.len(), declared.len()) == before {
+        if closure.len() == before {
             break;
         }
     }
-    closure.extend(declared);
-    // Every direct dependent of the closure re-resolves whole.
-    for member in &closure {
-        let importers = match changes.get(member) {
+    let dependents_of = |member: &str| -> Result<BTreeSet<String>> {
+        Ok(match changes.get(member) {
             Some(change) => change.importers.clone(),
             None => store
                 .reference_sites_dependent_on_file(member)?
                 .into_iter()
                 .map(|site| site.file_path)
                 .collect(),
-        };
-        refresh.files.extend(
-            importers
-                .into_iter()
-                .filter(|importer| !reindexed.contains(importer)),
-        );
+        })
+    };
+    // Every direct dependent of the closure re-resolves whole.
+    let mut files: BTreeSet<String> = BTreeSet::new();
+    for member in &closure {
+        files.extend(dependents_of(member)?);
     }
+    // Where declaration facts alone moved: the barrels forwarding a member
+    // carry its names on, and a dependent that writes one re-resolves and
+    // hands on the names of the values it makes from them, until nothing is
+    // added.
+    let mut texts: BTreeMap<String, Option<(Language, String)>> = BTreeMap::new();
+    let mut queue: VecDeque<String> = declared.keys().cloned().collect();
+    while let Some(member) = queue.pop_front() {
+        let names = declared[&member].clone();
+        for barrel in &barrels {
+            if closure.contains(&barrel.path) || !barrel.forwards.contains(&member) {
+                continue;
+            }
+            let carried = match (&names, store.file_by_path(&barrel.path)?) {
+                (Some(names), Some(file)) => Some(module_surface::renamed(
+                    &context.get_re_exports(&barrel.path, file.language),
+                    names,
+                )),
+                _ => None,
+            };
+            if widen(&mut declared, &barrel.path, carried) {
+                queue.push_back(barrel.path.clone());
+            }
+        }
+        for dependent in dependents_of(&member)? {
+            let Some(names) = &names else {
+                files.insert(dependent);
+                continue;
+            };
+            if !texts.contains_key(&dependent) {
+                let text = match store.file_by_path(&dependent)? {
+                    Some(file) => match semgraph_core::source_file::read_source_file(
+                        &project_root.join(&dependent),
+                        &dependent,
+                        max_file_size,
+                    ) {
+                        Ok((_, SourceText::Text(text))) => Some((file.language, text)),
+                        _ => None,
+                    },
+                    None => None,
+                };
+                texts.insert(dependent.clone(), text);
+            }
+            // A dependent that cannot be read cannot be ruled out.
+            let Some((language, text)) = &texts[&dependent] else {
+                files.insert(dependent);
+                continue;
+            };
+            let writes = module_surface::mentions(text, names);
+            if writes
+                || (names.contains("default") && module_surface::may_take_default(text, *language))
+            {
+                files.insert(dependent.clone());
+            }
+            if writes && !closure.contains(&dependent) {
+                let derived = module_surface::derived_names(
+                    &dependent,
+                    text,
+                    &store.nodes_by_file_path(&dependent)?,
+                    names,
+                );
+                if !derived.is_empty() && widen(&mut declared, &dependent, Some(derived)) {
+                    queue.push_back(dependent);
+                }
+            }
+        }
+    }
+    refresh.files.extend(
+        files
+            .into_iter()
+            .filter(|dependent| !reindexed.contains(dependent)),
+    );
     Ok(refresh)
 }

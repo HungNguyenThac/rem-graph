@@ -13264,3 +13264,193 @@ pub fn typescript_awaited_factory_return_type_import_names_another_module() -> C
         .edge_after("function run", "calls", "method ApiClient::query @src/api2.ts")
         .no_edge_after("function run", "calls", "method ApiClient::query @src/api.ts")
 }
+
+/// A call through an imported value whose initializer changes, with the value
+/// reached the way `app` imports it.
+fn reached_value(
+    app: &'static str,
+    barrel: &'static str,
+    before: &'static str,
+    after: &'static str,
+) -> Case {
+    Case::new(Change::BodyEdit, &[Language::TypeScript])
+        .file("src/api.ts", CLASSES)
+        .file("src/client.ts", before)
+        .file("src/index.ts", barrel)
+        .file("src/app.ts", app)
+        .write("src/client.ts", after)
+        .edge_before("function run", "calls", "method ApiClient::query")
+        .edge_after("function run", "calls", "method OtherClient::query")
+        .no_edge_after("function run", "calls", "method ApiClient::query")
+}
+
+/// `src/client.ts` constructing `$class`, followed by `$tail`.
+macro_rules! client {
+    ($class:literal, $tail:literal) => {
+        concat!(
+            "import { ApiClient, OtherClient } from './api';\nexport const client = new ",
+            $class,
+            "();\n",
+            $tail
+        )
+    };
+}
+
+macro_rules! reached {
+    ($app:expr, $barrel:literal, $tail:literal) => {
+        reached_value(
+            $app,
+            $barrel,
+            client!("ApiClient", $tail),
+            client!("OtherClient", $tail),
+        )
+    };
+}
+
+const NAMED_SVC: &str =
+    "import { svc } from './index';\nexport function run() {\n  return svc.query();\n}\n";
+
+pub fn typescript_value_through_a_wildcard_barrel_moves() -> Case {
+    reached!(
+        "import { client } from './index';\nexport function run() {\n  return client.query();\n}\n",
+        "export * from './client';\n",
+        ""
+    )
+}
+
+pub fn typescript_value_through_a_renaming_barrel_moves() -> Case {
+    reached!(NAMED_SVC, "export { client as svc } from './client';\n", "")
+}
+
+pub fn typescript_default_value_renamed_by_a_barrel_moves() -> Case {
+    reached!(
+        NAMED_SVC,
+        "export { default as svc } from './client';\n",
+        "export default client;\n"
+    )
+}
+
+/// The importer writes no name of the value: not even the module's path.
+pub fn typescript_default_imported_value_moves() -> Case {
+    reached!(
+        "import anything from './index';\nexport function run() {\n  return anything.query();\n}\n",
+        "export { default } from './client';\n",
+        "export default client;\n"
+    )
+}
+
+pub fn typescript_import_aliased_value_moves() -> Case {
+    reached!(
+        "import { client as other } from './client';\nexport function run() {\n  return other.query();\n}\n",
+        "export const unused = 1;\n",
+        ""
+    )
+}
+
+/// A value made from a value made from the edited one. Resolution follows no
+/// declaration into another's, so the call stays on the outermost value: a
+/// guard that goes red when it starts to, and the sync must then still match.
+fn two_level_chain(
+    first: [&'static str; 2],
+    second: &'static str,
+    third: &'static str,
+    call: &'static str,
+    stays: &'static str,
+) -> Case {
+    Case::new(Change::BodyEdit, &[Language::TypeScript])
+        .file("src/api.ts", CLASSES)
+        .file("src/users.ts", USERS)
+        .file("src/a.ts", first[0])
+        .file("src/b.ts", second)
+        .file("src/c.ts", third)
+        .file("src/app.ts", call)
+        .write("src/a.ts", first[1])
+        .edge_throughout("function run", "calls", stays)
+}
+
+pub fn typescript_alias_chain_of_two_levels_stays_unfollowed() -> Case {
+    two_level_chain(
+        [
+            "import { fetchUser } from './users';\nexport const x = fetchUser;\n",
+            "import { fetchUserV2 } from './users';\nexport const x = fetchUserV2;\n",
+        ],
+        "import { x } from './a';\nexport const y = x;\n",
+        "import { y } from './b';\nexport const z = y;\n",
+        "import { z } from './c';\nexport function run() {\n  z();\n}\n",
+        "constant z",
+    )
+}
+
+pub fn typescript_constructed_chain_of_two_levels_stays_unfollowed() -> Case {
+    two_level_chain(
+        [
+            "import { ApiClient } from './api';\nexport const x = new ApiClient();\n",
+            "import { OtherClient } from './api';\nexport const x = new OtherClient();\n",
+        ],
+        "import { x } from './a';\nexport const y = x;\n",
+        "import { y } from './b';\nexport const z = y;\n",
+        "import { z } from './c';\nexport function run() {\n  z.query();\n}\n",
+        "constant z",
+    )
+}
+
+pub fn typescript_awaited_chain_of_two_levels_stays_unfollowed() -> Case {
+    two_level_chain(
+        [
+            "import { ApiClient } from './api';\nexport async function make(): Promise<ApiClient> {\n  return null as any;\n}\n",
+            "import { OtherClient } from './api';\nexport async function make(): Promise<OtherClient> {\n  return null as any;\n}\n",
+        ],
+        "import { make } from './a';\nexport const make2 = make;\n",
+        "import { make2 } from './b';\nexport const make3 = make2;\n",
+        "import { make3 } from './c';\nexport async function run() {\n  const c = await make3();\n  c.query();\n}\n",
+        "constant make3",
+    )
+}
+
+pub fn typescript_literal_chain_of_two_levels_stays_unfollowed() -> Case {
+    two_level_chain(
+        [
+            "import { fetchUser } from './users';\nexport const x = { go: fetchUser };\n",
+            "import { fetchUserV2 } from './users';\nexport const x = { go: fetchUserV2 };\n",
+        ],
+        "import { x } from './a';\nexport const y = { ...x };\n",
+        "import { y } from './b';\nexport const z = { ...y };\n",
+        "import { z } from './c';\nexport function run() {\n  z.go();\n}\n",
+        "constant z",
+    )
+}
+
+/// Paths that could read a declaration's facts without writing its name, if
+/// resolution followed them: a destructured namespace, and a renaming barrel
+/// whose specifier resolves nowhere. Neither reaches the literal's binding,
+/// before or after: guards that go red when one does.
+fn unfollowed_literal_path(app: &'static str, barrel: &'static str) -> Case {
+    Case::new(Change::BodyEdit, &[Language::TypeScript])
+        .file("src/users.ts", USERS)
+        .file("src/barrel.ts", barrel)
+        .file("src/app.ts", app)
+        .file(
+            "src/theme.ts",
+            "import { fetchUser } from './users';\nexport const theme = { go: fetchUser };\n",
+        )
+        .write(
+            "src/theme.ts",
+            "import { fetchUserV2 } from './users';\nexport const theme = { go: fetchUserV2 };\n",
+        )
+        .no_edge_after("function run", "calls", "function fetchUserV2")
+        .no_edge_after("function run", "calls", "function fetchUser")
+}
+
+pub fn typescript_destructured_namespace_literal_stays_unfollowed() -> Case {
+    unfollowed_literal_path(
+        "import * as ns from './theme';\nexport function run() {\n  const { theme: picked } = ns;\n  picked.go();\n}\n",
+        "export const unused = 1;\n",
+    )
+}
+
+pub fn typescript_literal_renamed_by_an_unresolved_barrel_stays_unfollowed() -> Case {
+    unfollowed_literal_path(
+        "import { skin } from './barrel';\nexport function run() {\n  skin.go();\n}\n",
+        "export { theme as skin } from '@unresolved/theme';\n",
+    )
+}
