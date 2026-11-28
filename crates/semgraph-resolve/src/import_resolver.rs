@@ -2741,7 +2741,7 @@ pub(crate) fn exported_in_file<'n, N: Borrow<Node>>(
         // CommonJS: `module.exports = createApplication`, or `=
         // require('./lib/express')` (upstream #2189).
         let commonjs = is_js_family_file(file_path)
-            .then(|| text())
+            .then(text)
             .flatten()
             .and_then(|source| commonjs_default_of(&source));
         match commonjs {

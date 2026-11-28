@@ -242,9 +242,7 @@ fn literal_members(facts: &SourceFacts, container: &Node) -> Option<Vec<LiteralM
         Regex::new(r"^[^=]*=\s*(?:(?:Object\.(?:freeze|seal)\s*)?\(\s*)*\{")
             .expect("object literal opening pattern")
     });
-    let Some(opening) = open.find(&code) else {
-        return None;
-    };
+    let opening = open.find(&code)?;
     let code = code.chars().collect::<Vec<_>>();
     let extent = extent.chars().collect::<Vec<_>>();
     let mut members = Vec::new();

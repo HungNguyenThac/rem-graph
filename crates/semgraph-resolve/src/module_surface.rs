@@ -30,7 +30,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::alias_binding::alias_target_name;
 use crate::import_resolver::{self, CommonJsDefault, InFile, Want};
-use crate::name_matcher::{cjs_export_marker, is_object_literal_language, js_export_marker};
+use crate::name_matcher::{
+    cjs_export_marker, is_object_literal_language, js_export_marker, js_import_marker,
+};
 use crate::source_facts::SourceFacts;
 use crate::types::{ImportMapping, ReExport, ResolutionContext};
 
@@ -362,9 +364,9 @@ fn declaration_facts(
 }
 
 /// The values and functions of `file_path` another file's import can reach,
-/// by the lookup import resolution itself does. A file that is no ES module,
-/// or assigns CommonJS exports, can hand out any of them in ways the lookup
-/// does not read: all of them count.
+/// by the lookup import resolution itself does. A file that is no ES module
+/// (neither imports nor exports), or assigns CommonJS exports, can hand out
+/// any of them in ways the lookup does not read: all of them count.
 fn importable_declarations<'n>(
     file_path: &str,
     facts: &SourceFacts,
@@ -387,9 +389,11 @@ fn importable_declarations<'n>(
         .collect();
     own.sort_by_key(|node| node.start_line);
     let holds_facts = |node: &&Node| node.kind != NodeKind::Class;
-    if !facts.with_ts_blanked(|code| js_export_marker().is_match(code))
-        || cjs_export_marker().is_match(facts.source())
-    {
+    let es_module = own.iter().any(|node| node.is_exported)
+        || facts.with_ts_blanked(|code| {
+            js_import_marker().is_match(code) || js_export_marker().is_match(code)
+        });
+    if !es_module || cjs_export_marker().is_match(facts.source()) {
         return own.into_iter().filter(holds_facts).collect();
     }
 
@@ -661,6 +665,11 @@ mod tests {
             (
                 "export const c = new A();\nexport const api = { save: local };\n",
                 "\n\nexport const c = new A({ retries: 2 });\nexport const api = { save: other };\n",
+            ),
+            // A module that imports and exports nothing hands out nothing.
+            (
+                "import { a } from './x';\nconst api = { a };\n",
+                "import { a } from './x';\nconst api = { a, b: 2 };\n",
             ),
             // Private: no import reaches it.
             (
