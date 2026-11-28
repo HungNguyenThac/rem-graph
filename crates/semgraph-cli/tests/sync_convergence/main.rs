@@ -817,6 +817,12 @@ macro_rules! matrix {
 
 // Every `#[ignore]` below fails when run.
 matrix! {
+    #[ignore = "sync gap: what an imported JS/TS value reads of its declaration (a `new` initializer, an object literal property) is in no row, so editing it re-resolves no importer"]
+    typescript_imported_value_initializer_edit_moves_the_member_call,
+    #[ignore = "sync gap: what an imported JS/TS value reads of its declaration (a `new` initializer, an object literal property) is in no row, so editing it re-resolves no importer"]
+    typescript_imported_value_initializer_edit_with_a_line_shift_moves_the_member_call,
+    #[ignore = "sync gap: what an imported JS/TS value reads of its declaration (a `new` initializer, an object literal property) is in no row, so editing it re-resolves no importer"]
+    typescript_imported_object_literal_property_edit_moves_the_member_call,
     typescript_named_import_of_an_added_file,
     typescript_default_import_of_an_added_file,
     typescript_aliased_named_import_of_an_added_file,

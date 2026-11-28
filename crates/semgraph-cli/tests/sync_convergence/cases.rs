@@ -12637,3 +12637,84 @@ pub fn dart_chain_link_reaches_an_unnamed_extension_once_its_file_joins_the_libr
         .edge_after("function run", "calls", "method <anonymous>::area")
         .edge_after("function run", "calls", "method Item::save")
 }
+
+/// A call through an imported value reaches the method of the class the
+/// value's initializer constructs, read from the value's declaration in its
+/// own file (`resolve_imported_instance_member`). Editing that initializer
+/// in place moves the edge, as a fresh index of the edit finds.
+pub fn typescript_imported_value_initializer_edit_moves_the_member_call() -> Case {
+    Case::new(Change::BodyEdit, &[Language::TypeScript])
+        .file(
+            "src/api.ts",
+            "export class ApiClient {\n  query() {\n    return 1;\n  }\n}\n\nexport class OtherClient {\n  query() {\n    return 2;\n  }\n}\n",
+        )
+        .file(
+            "src/client.ts",
+            "import { ApiClient, OtherClient } from './api';\nexport const client = new ApiClient();\n",
+        )
+        .file(
+            "src/app.ts",
+            "import { client } from './client';\nexport function run() {\n  return client.query();\n}\n",
+        )
+        .write(
+            "src/client.ts",
+            "import { ApiClient, OtherClient } from './api';\nexport const client = new OtherClient();\n",
+        )
+        .edge_before("function run", "calls", "method ApiClient::query")
+        .edge_after("function run", "calls", "method OtherClient::query")
+        .no_edge_after("function run", "calls", "method ApiClient::query")
+}
+
+/// The same edit with a line added above the value, which moves its id: a
+/// moved JS/TS node touches no name, so the call must still move with the
+/// initializer, as a fresh index of the edit finds.
+pub fn typescript_imported_value_initializer_edit_with_a_line_shift_moves_the_member_call() -> Case
+{
+    Case::new(Change::BodyEdit, &[Language::TypeScript])
+        .file(
+            "src/api.ts",
+            "export class ApiClient {\n  query() {\n    return 1;\n  }\n}\n\nexport class OtherClient {\n  query() {\n    return 2;\n  }\n}\n",
+        )
+        .file(
+            "src/client.ts",
+            "import { ApiClient, OtherClient } from './api';\nexport const client = new ApiClient();\n",
+        )
+        .file(
+            "src/app.ts",
+            "import { client } from './client';\nexport function run() {\n  return client.query();\n}\n",
+        )
+        .write(
+            "src/client.ts",
+            "import { ApiClient, OtherClient } from './api';\n\nexport const client = new OtherClient();\n",
+        )
+        .edge_before("function run", "calls", "method ApiClient::query")
+        .edge_after("function run", "calls", "method OtherClient::query")
+        .no_edge_after("function run", "calls", "method ApiClient::query")
+}
+
+/// A call through an imported object literal's member reaches the function
+/// its identifier-valued property names (upstream #1932), read from the
+/// literal in its own file. Pointing that property at another imported
+/// function moves the edge, as a fresh index of the edit finds.
+pub fn typescript_imported_object_literal_property_edit_moves_the_member_call() -> Case {
+    Case::new(Change::BodyEdit, &[Language::TypeScript])
+        .file(
+            "src/users.ts",
+            "export function fetchUser() {\n  return 1;\n}\n\nexport function fetchUserV2() {\n  return 2;\n}\n",
+        )
+        .file(
+            "src/api.ts",
+            "import { fetchUser, fetchUserV2 } from './users';\nexport const api = { rename: fetchUser };\n",
+        )
+        .file(
+            "src/app.ts",
+            "import { api } from './api';\nexport function run() {\n  return api.rename();\n}\n",
+        )
+        .write(
+            "src/api.ts",
+            "import { fetchUser, fetchUserV2 } from './users';\nexport const api = { rename: fetchUserV2 };\n",
+        )
+        .edge_before("function run", "calls", "function fetchUser")
+        .edge_after("function run", "calls", "function fetchUserV2")
+        .no_edge_after("function run", "calls", "function fetchUser")
+}
