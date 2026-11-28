@@ -14,7 +14,9 @@
 //! over the barrels that forward it (by the targets their rows recorded, or by
 //! what their sources resolve to now); every direct dependent of the closure
 //! re-resolves whole, and the names the moved files declare are touched for
-//! the name matcher. An index without the marker was built before the rows
+//! the name matcher. A module whose declarations only use a moved one joins
+//! the closure when what it reaches can move, not when the other's
+//! declaration facts alone did. An index without the marker was built before the rows
 //! existed and may hold edges an older sync left stale: the sync reconciles
 //! every JS-family file once and writes the marker last.
 
@@ -105,6 +107,13 @@ impl OldRow {
             Self::Default | Self::Unreadable => &[],
         }
     }
+
+    fn use_targets(&self) -> &[String] {
+        match self {
+            Self::Row(row) => &row.use_targets,
+            Self::Default | Self::Unreadable => &[],
+        }
+    }
 }
 
 /// `relative`'s row as the store holds it.
@@ -147,6 +156,23 @@ impl SurfaceChange {
             || self.old == OldRow::Unreadable
             || self.old.digest() != self.new.as_ref().map(|surface| surface.digest.as_str())
     }
+
+    /// Whether nothing but its declaration facts moved: it still reaches the
+    /// same modules, under the same names.
+    fn declarations_only(&self) -> bool {
+        let before = match &self.old {
+            OldRow::Default => module_surface::default_module_digest(),
+            OldRow::Row(row) => row.module.clone(),
+            OldRow::Unreadable => return false,
+        };
+        let after = self
+            .new
+            .as_ref()
+            .map_or_else(module_surface::default_module_digest, |surface| {
+                surface.module.clone()
+            });
+        !self.added && !self.removed && before == after
+    }
 }
 
 /// What the surfaces of a sync's changed files call for.
@@ -184,13 +210,24 @@ impl SurfaceRefresh {
     }
 }
 
-/// A file that forwards other modules, for the closure.
+/// A file that forwards or uses other modules, for the closure.
 struct Barrel {
     path: String,
-    /// What its sources resolved to when its row was written.
-    recorded: Vec<String>,
-    /// What they resolve to now.
-    now: Vec<String>,
+    /// What its sources resolve to: when its row was written, and now.
+    forwards: Vec<String>,
+    /// The same of its uses.
+    uses: Vec<String>,
+}
+
+impl Barrel {
+    fn new(path: String, rows: [Option<&SurfaceRow>; 2]) -> Self {
+        let rows = rows.into_iter().flatten();
+        Self {
+            path,
+            forwards: rows.clone().flat_map(|row| row.targets.clone()).collect(),
+            uses: rows.flat_map(|row| row.use_targets.clone()).collect(),
+        }
+    }
 }
 
 /// Read what the surfaces of a sync's changed files call for, after every
@@ -248,17 +285,24 @@ pub(crate) fn note_surface_changes(
 
     // Seeds: the changed files whose surface moved, and the files that came
     // or went. A sync that moved no surface and kept the file set (a body
-    // edit) rewrites nothing: every row still says what it said.
+    // edit) rewrites nothing: every row still says what it said. `moved`
+    // holds those whose reach can differ, `declared` those whose declaration
+    // facts alone moved.
     let mut closure: BTreeSet<String> = BTreeSet::new();
+    let mut declared: BTreeSet<String> = BTreeSet::new();
     for (path, change) in changes {
         if change.seeds() {
-            closure.insert(path.clone());
+            if change.declarations_only() {
+                declared.insert(path.clone());
+            } else {
+                closure.insert(path.clone());
+            }
             if !change.added && !change.removed {
                 refresh.names.extend(change.names.iter().cloned());
             }
         }
     }
-    if closure.is_empty() && !file_set_changed {
+    if closure.is_empty() && declared.is_empty() && !file_set_changed {
         return Ok(refresh);
     }
     let mut barrels: Vec<Barrel> = Vec::new();
@@ -267,16 +311,11 @@ pub(crate) fn note_surface_changes(
             .new
             .as_ref()
             .map(|surface| SurfaceRow::resolved(path, surface, &context));
-        let now = row
-            .as_ref()
-            .map(|row| row.targets.clone())
-            .unwrap_or_default();
-        if !change.old.targets().is_empty() || !now.is_empty() {
-            barrels.push(Barrel {
-                path: path.clone(),
-                recorded: change.old.targets().to_vec(),
-                now,
-            });
+        let mut barrel = Barrel::new(path.clone(), [row.as_ref(), None]);
+        barrel.forwards.extend_from_slice(change.old.targets());
+        barrel.uses.extend_from_slice(change.old.use_targets());
+        if !barrel.forwards.is_empty() || !barrel.uses.is_empty() {
+            barrels.push(barrel);
         }
         refresh.rows.insert(path.clone(), row);
     }
@@ -305,49 +344,43 @@ pub(crate) fn note_surface_changes(
             );
             continue;
         };
-        if row.sources.is_empty() {
+        if row.sources.is_empty() && row.uses.is_empty() {
             continue;
         }
-        let now = if file_set_changed {
-            module_surface::resolve_targets(&path, &row.sources, &context)
-        } else {
-            row.targets.clone()
-        };
-        if now != row.targets {
-            closure.insert(path.clone());
-            refresh.rows.insert(
-                path.clone(),
-                Some(SurfaceRow {
-                    targets: now.clone(),
-                    ..row.clone()
-                }),
-            );
+        let mut now = row.clone();
+        if file_set_changed {
+            now.targets = module_surface::resolve_targets(&path, &row.sources, &context);
+            now.use_targets = module_surface::resolve_targets(&path, &row.uses, &context);
         }
-        barrels.push(Barrel {
-            path,
-            recorded: row.targets,
-            now,
-        });
+        if now != row {
+            closure.insert(path.clone());
+            refresh.rows.insert(path.clone(), Some(now.clone()));
+        }
+        barrels.push(Barrel::new(path, [Some(&row), Some(&now)]));
     }
     // Up the barrels that forward a member, by what they recorded or resolve
-    // to now: a deleted or renamed member is only found the first way.
+    // to now: a deleted or renamed member is only found the first way. A
+    // module that uses a moved one reaches elsewhere with it.
     loop {
-        let before = closure.len();
+        let before = (closure.len(), declared.len());
         for barrel in &barrels {
-            if !closure.contains(&barrel.path)
-                && barrel
-                    .recorded
-                    .iter()
-                    .chain(&barrel.now)
-                    .any(|target| closure.contains(target))
-            {
+            if closure.contains(&barrel.path) {
+                continue;
+            }
+            let reaches = |targets: &[String], members: &BTreeSet<String>| {
+                targets.iter().any(|target| members.contains(target))
+            };
+            if reaches(&barrel.forwards, &closure) || reaches(&barrel.uses, &closure) {
                 closure.insert(barrel.path.clone());
+            } else if reaches(&barrel.forwards, &declared) {
+                declared.insert(barrel.path.clone());
             }
         }
-        if closure.len() == before {
+        if (closure.len(), declared.len()) == before {
             break;
         }
     }
+    closure.extend(declared);
     // Every direct dependent of the closure re-resolves whole.
     for member in &closure {
         let importers = match changes.get(member) {

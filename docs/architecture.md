@@ -337,9 +337,11 @@ types, literal keys, import bindings, bare aliases and awaited return types of
 the declarations an import can reach, kept as a digest per file in
 `project_metadata`), and every file that came or went, sends the direct
 dependents of it and of the barrels that forward it (by the targets their rows
-recorded or what their sources resolve to now, an importable declaration's
-imports counting as forwards) down the whole-file lane and touches the names it
-declares, since no edge into the file records any of that; a global holder
+recorded or what their sources resolve to now) down the whole-file lane and
+touches the names it declares, since no edge into the file records any of that;
+a module whose importable declarations only resolve through an import of one of
+those joins them too, unless what moved there is its declaration facts alone,
+which no other declaration reads; a global holder
 (`window.X = {…}`, a classic script's `var X = {…}`) read by a file that does
 not import it is outside the digest's reach; a sync withdraws the surface
 marker before its first mutation and restores it last, so one that fails in between leaves the next sync to

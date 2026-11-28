@@ -7805,6 +7805,53 @@ pub(crate) mod tests {
 
     /// W5-09e: a captured site with no stored reference sends its file down
     /// the whole-file lane, as a site the extraction cannot reproduce does.
+    /// A module whose declarations only use another is not pulled in by that
+    /// one's declaration facts moving, and is when what it reaches can move.
+    #[test]
+    fn a_module_that_only_uses_a_moved_declaration_keeps_its_importers() {
+        const LIB: &str = "export function helper() {}\nexport const theme = { a: 1 };\n";
+        let (dir, db) = fully_indexed(
+            "surface-uses",
+            &[
+                ("src/lib.ts", LIB),
+                ("src/index.ts", "export * from './lib';\n"),
+                (
+                    "src/user.ts",
+                    "import { helper } from './index';\nexport const api = { helper };\n",
+                ),
+                (
+                    "src/consumer.ts",
+                    "import { api } from './user';\nexport function run() {\n  return api;\n}\n",
+                ),
+            ],
+        );
+        let refreshed = |files: &[(&str, &str)]| {
+            take_dependent_refreshes();
+            write_files(dir.path(), files);
+            sync_changed_paths(dir.path(), &db, files.iter().map(|(path, _)| *path)).unwrap();
+            take_dependent_refreshes()
+                .into_iter()
+                .map(|refresh| refresh.file)
+                .collect::<Vec<_>>()
+        };
+        let facts = refreshed(&[(
+            "src/lib.ts",
+            "export function helper() {}\nexport const theme = { a: 1, b: 2 };\n",
+        )]);
+        assert!(facts.contains(&"src/user.ts".to_string()), "{facts:?}");
+        assert!(!facts.contains(&"src/consumer.ts".to_string()), "{facts:?}");
+
+        // `export *` gaining a specifier moves what the barrel reaches.
+        let moved = refreshed(&[
+            ("src/more.ts", "export const more = 1;\n"),
+            (
+                "src/index.ts",
+                "export * from './lib';\nexport * from './more';\n",
+            ),
+        ]);
+        assert!(moved.contains(&"src/consumer.ts".to_string()), "{moved:?}");
+    }
+
     #[test]
     fn a_site_without_stored_references_takes_the_whole_file_lane() {
         let (dir, db) = fully_indexed("stored-refs-site", &[STORED_LIB, STORED_A, STORED_B]);

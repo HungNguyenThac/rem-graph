@@ -213,15 +213,16 @@ the imports they bind, the name a bare alias forwards to, and the return type
 awaiting a function yields). Which declarations an import can reach is answered
 by import resolution's own same-file lookup; a file that is no ES module, or
 assigns CommonJS exports, counts them all. Bodies and line numbers are not part
-of it. `js_module_surface:<path>` holds the JSON `{"digest", "sources",
-"targets"}`: the sha256 of the canonical encoding of those facts; the
-specifiers the module forwards and those of the imports its importable
-declarations resolve through; and every project file they resolved to when the
+of it. `js_module_surface:<path>` holds the JSON `{"digest", "module",
+"sources", "targets", "uses", "use_targets"}`: the sha256 of the canonical
+encoding of those facts; the sha256 of all of them but the declarations'; the
+specifiers the module forwards, and every project file they resolved to when the
 row was written, in each language an import following them can be written in
 (TypeScript, TSX, JavaScript, JSX, Vue, Svelte, Astro, ArkTS order extensions
-differently), sorted. A file whose surface is the default one (an ES module
-with none of these facts) has no row. `js_module_surface_version` records the
-row format (3).
+differently), sorted; and the same two of the imports its importable
+declarations resolve through. A file whose surface is the default one (an ES
+module with none of these facts) has no row. `js_module_surface_version`
+records the row format (4).
 
 A full index and a migration write every row and the marker once the file rows
 are stored, before resolution. A sync withdraws the marker before its first

@@ -18,7 +18,10 @@
 //! awaiting a function yields. Those targets live in other files, so no edge
 //! into this one says to resolve its importers again: the digest holds the
 //! same facts, computed by the functions resolution calls, and the
-//! specifiers of the imports they go through are sources like a barrel's.
+//! specifiers of the imports they go through are recorded as `uses`.
+//! Resolution follows no declaration into another's, so a change to those
+//! facts alone passes up the barrels that forward the module, not the modules
+//! that only use it.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -44,9 +47,9 @@ pub const ROW_KEY_PREFIX: &str = "js_module_surface:";
 pub const VERSION_KEY: &str = "js_module_surface_version";
 /// The row format this build writes. 2: `targets` is the union over the
 /// JavaScript-family resolution languages (W4a-F4). 3: the digest holds what
-/// resolution reads of importable declarations, and `sources` the specifiers
-/// those go through.
-pub const VERSION: &str = "3";
+/// resolution reads of importable declarations. 4: the module part has a
+/// digest of its own, and the specifiers declarations go through are `uses`.
+pub const VERSION: &str = "4";
 
 /// The canonical encoding of the default surface: an ES module none of whose
 /// text another file's resolution reads. No row records it.
@@ -62,11 +65,21 @@ pub fn row_key(file_path: &str) -> String {
 pub struct ModuleSurface {
     /// The sha256 of the canonical encoding of every fact.
     pub digest: String,
+    /// The sha256 of every fact but the declarations': what moves which
+    /// module another file reaches through this one.
+    pub module: String,
     /// The specifiers it forwards (`export * from`, `export * as … from`,
     /// `export { … } from`, `module.exports = require(…)`), in order of first
-    /// appearance, then those of the imports its importable declarations
-    /// resolve through.
+    /// appearance.
     pub sources: Vec<String>,
+    /// The specifiers of the imports its importable declarations resolve
+    /// through, in order of first appearance.
+    pub uses: Vec<String>,
+}
+
+/// [`ModuleSurface::module`] of the default surface, which no row records.
+pub fn default_module_digest() -> String {
+    hash_content(DEFAULT_CANONICAL)
 }
 
 /// A surface as its row stores it: with every project file its sources
@@ -75,9 +88,13 @@ pub struct ModuleSurface {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SurfaceRow {
     pub digest: String,
+    pub module: String,
     pub sources: Vec<String>,
     /// [`resolve_targets`] of `sources`: sorted, each file once.
     pub targets: Vec<String>,
+    pub uses: Vec<String>,
+    /// [`resolve_targets`] of `uses`.
+    pub use_targets: Vec<String>,
 }
 
 impl SurfaceRow {
@@ -89,8 +106,11 @@ impl SurfaceRow {
     ) -> Self {
         Self {
             digest: surface.digest.clone(),
+            module: surface.module.clone(),
             sources: surface.sources.clone(),
             targets: resolve_targets(file_path, &surface.sources, context),
+            uses: surface.uses.clone(),
+            use_targets: resolve_targets(file_path, &surface.uses, context),
         }
     }
 
@@ -136,15 +156,25 @@ pub fn module_surface(
         return None;
     }
     let Some(text) = text else {
+        let unread = hash_content("surface/1\nunread\n");
         return Some(ModuleSurface {
-            digest: hash_content("surface/1\nunread\n"),
+            digest: unread.clone(),
+            module: unread,
             sources: Vec::new(),
+            uses: Vec::new(),
         });
     };
-    let (canonical, sources) = canonical_surface(file_path, language, text, nodes);
-    (canonical != DEFAULT_CANONICAL).then(|| ModuleSurface {
-        digest: hash_content(&canonical),
+    let Canonical {
+        module,
+        declarations,
         sources,
+        uses,
+    } = canonical_surface(file_path, language, text, nodes);
+    (module != DEFAULT_CANONICAL || !declarations.is_empty()).then(|| ModuleSurface {
+        digest: hash_content(&format!("{module}{declarations}")),
+        module: hash_content(&module),
+        sources,
+        uses,
     })
 }
 
@@ -182,15 +212,18 @@ pub fn resolve_targets(
     targets.into_iter().collect()
 }
 
-/// The canonical encoding of every fact and the forwarded specifiers. Each
-/// fact is computed by the function resolution itself calls, so whatever it
-/// reads differently moves the encoding.
-fn canonical_surface(
-    file_path: &str,
-    language: Language,
-    text: &str,
-    nodes: &[Node],
-) -> (String, Vec<String>) {
+/// The canonical encoding of every fact, the module's apart from its
+/// declarations', with the specifiers each goes through.
+struct Canonical {
+    module: String,
+    declarations: String,
+    sources: Vec<String>,
+    uses: Vec<String>,
+}
+
+/// Each fact is computed by the function resolution itself calls, so whatever
+/// it reads differently moves the encoding.
+fn canonical_surface(file_path: &str, language: Language, text: &str, nodes: &[Node]) -> Canonical {
     let mut out = String::from(DEFAULT_CANONICAL);
     let mut sources: Vec<String> = Vec::new();
     // `get_re_exports` reads a JS-family barrel with the TypeScript rules,
@@ -264,18 +297,23 @@ fn canonical_surface(
             );
         }
     }
-    for line in declaration_facts(
-        file_path,
-        language,
-        &facts,
-        &re_exports,
-        nodes,
-        &mut sources,
-    ) {
-        out.push_str(&line);
-        out.push('\n');
+    let mut uses = Vec::new();
+    let (lines, whole) =
+        declaration_facts(file_path, language, &facts, &re_exports, nodes, &mut uses);
+    let mut declarations = String::new();
+    for line in &lines {
+        declarations.push_str(line);
+        declarations.push('\n');
     }
-    (out, sources)
+    if whole && !lines.is_empty() {
+        out.push_str("whole\n");
+    }
+    Canonical {
+        module: out,
+        declarations,
+        sources,
+        uses,
+    }
 }
 
 fn forward(source: &str, sources: &mut Vec<String>) {
@@ -286,24 +324,25 @@ fn forward(source: &str, sources: &mut Vec<String>) {
 
 /// What resolution reads of the declarations of `file_path` an import can
 /// reach, sorted: no line numbers, no bodies, so editing a body or moving a
-/// declaration keeps the digest.
+/// declaration keeps the digest. `true` when every declaration counts
+/// ([`importable_declarations`]).
 fn declaration_facts(
     file_path: &str,
     language: Language,
     facts: &SourceFacts,
     re_exports: &[ReExport],
     nodes: &[Node],
-    sources: &mut Vec<String>,
-) -> Vec<String> {
-    let declarations = importable_declarations(file_path, facts, re_exports, nodes);
+    uses: &mut Vec<String>,
+) -> (Vec<String>, bool) {
+    let (declarations, whole) = importable_declarations(file_path, facts, re_exports, nodes);
     if declarations.is_empty() {
-        return Vec::new();
+        return (Vec::new(), whole);
     }
     let lines = import_resolver::source_lines(facts.source());
     let mappings = std::cell::OnceCell::new();
     let mut out = Vec::new();
     // A name this file imports is followed through the import: record where
-    // it goes, and follow its specifier like a barrel's.
+    // it goes, and its specifier.
     let mut through_import = |name: &str, out: &mut Vec<String>| {
         let mappings: &Vec<ImportMapping> = mappings
             .get_or_init(|| import_resolver::extract_import_mappings(facts.source(), language));
@@ -312,7 +351,7 @@ fn declaration_facts(
                 "import\t{name}\t{}\t{}\t{}\t{}",
                 import.source, import.exported_name, import.is_default, import.is_namespace
             ));
-            forward(&import.source, sources);
+            forward(&import.source, uses);
         }
     };
     for node in declarations {
@@ -360,7 +399,7 @@ fn declaration_facts(
         }
     }
     out.sort_unstable();
-    out
+    (out, whole)
 }
 
 /// The values and functions of `file_path` another file's import can reach,
@@ -372,7 +411,7 @@ fn importable_declarations<'n>(
     facts: &SourceFacts,
     re_exports: &[ReExport],
     nodes: &'n [Node],
-) -> Vec<&'n Node> {
+) -> (Vec<&'n Node>, bool) {
     // The store's order, and only what extraction itself yields: a framework
     // adds components and signature-less hooks later, which a bootstrap would
     // read back and an index would not.
@@ -394,7 +433,7 @@ fn importable_declarations<'n>(
             js_import_marker().is_match(code) || js_export_marker().is_match(code)
         });
     if !es_module || cjs_export_marker().is_match(facts.source()) {
-        return own.into_iter().filter(holds_facts).collect();
+        return (own.into_iter().filter(holds_facts).collect(), true);
     }
 
     let mut names: BTreeSet<&str> = own.iter().copied().map(|node| node.name.as_str()).collect();
@@ -432,10 +471,12 @@ fn importable_declarations<'n>(
             }
         }
     }
-    own.into_iter()
+    let reached = own
+        .into_iter()
         .filter(holds_facts)
         .filter(|node| reached.contains(&node.id))
-        .collect()
+        .collect();
+    (reached, false)
 }
 
 /// Whether `slice` writes `name` where a receiver-type pattern can match it:
@@ -576,8 +617,11 @@ mod tests {
     fn a_row_round_trips_and_rejects_another_format() {
         let row = SurfaceRow {
             digest: "d".into(),
+            module: "m".into(),
             sources: vec!["./a".into(), "pkg".into()],
             targets: vec!["src/a.js".into(), "src/a.ts".into()],
+            uses: vec!["./b".into()],
+            use_targets: vec!["src/b.ts".into()],
         };
         assert_eq!(SurfaceRow::decode(&row.encode()), Some(row));
         // Format 1 aligned a nullable target with each source.
@@ -646,7 +690,9 @@ mod tests {
     fn an_imported_binding_records_its_import_and_is_a_source() {
         let text = "import { a as impl } from './users';\nexport const api = { rename: impl };\n";
         let found = surface("src/api.ts", Language::TypeScript, text).expect("facts");
-        assert_eq!(found.sources, ["./users"]);
+        assert_eq!(found.uses, ["./users"]);
+        assert!(found.sources.is_empty());
+        assert_eq!(found.module, default_module_digest());
         for moved in [
             text.replace("'./users'", "'./users2'"),
             text.replace("a as impl", "b as impl"),
