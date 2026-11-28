@@ -3,8 +3,8 @@
 //!
 //! Other files' resolution reads a JS-family module's own text (its
 //! re-exports, export aliases and lists, CommonJS default, sealed-ness,
-//! component scripts), which no node records and which is gone once the file
-//! changes on disk. Every full index and migration writes a row for each file
+//! component scripts, and what its importable declarations say), which no row
+//! of the graph records and which is gone once the file changes on disk. Every full index and migration writes a row for each file
 //! whose surface is not the default one, holding its digest, the specifiers it
 //! forwards and what they resolved to, and the version marker, once the file
 //! rows are stored and before resolution.
@@ -30,16 +30,20 @@ use semgraph_resolve::module_surface::{
 };
 use semgraph_store::Store;
 
-/// `source`'s surface, as an index computes it from the text it extracts.
-/// An MPEG transport stream named `.ts` is no source and has none.
+/// `source`'s surface, as an index computes it from the text it extracts and
+/// the `nodes` that gave. An MPEG transport stream named `.ts` is no source
+/// and has none.
 pub fn surface_of(
     relative: &str,
     language: Language,
     source: &SourceText,
+    nodes: &[Node],
 ) -> Option<ModuleSurface> {
     match source {
-        SourceText::Text(text) => module_surface::module_surface(relative, language, Some(text)),
-        SourceText::Oversize(_) => module_surface::module_surface(relative, language, None),
+        SourceText::Text(text) => {
+            module_surface::module_surface(relative, language, Some(text), nodes)
+        }
+        SourceText::Oversize(_) => module_surface::module_surface(relative, language, None, nodes),
         SourceText::MpegTransportStream => None,
     }
 }
@@ -221,7 +225,12 @@ pub(crate) fn note_surface_changes(
                         &file.path,
                         max_file_size,
                     ) {
-                        Ok((_, source)) => surface_of(&file.path, file.language, &source),
+                        Ok((_, source)) => surface_of(
+                            &file.path,
+                            file.language,
+                            &source,
+                            &store.nodes_by_file_path(&file.path)?,
+                        ),
                         // Gone or unreadable since it was indexed: its own
                         // sync removes it, and its row with it.
                         Err(_) => None,
@@ -283,11 +292,12 @@ pub(crate) fn note_surface_changes(
         let Some(row) = SurfaceRow::decode(&value) else {
             closure.insert(path.clone());
             let file = store.file_by_path(&path)?;
+            let nodes = store.nodes_by_file_path(&path)?;
             let surface = file.and_then(|file| {
                 let full = project_root.join(&path);
                 semgraph_core::source_file::read_source_file(&full, &path, max_file_size)
                     .ok()
-                    .and_then(|(_, source)| surface_of(&path, file.language, &source))
+                    .and_then(|(_, source)| surface_of(&path, file.language, &source, &nodes))
             });
             refresh.rows.insert(
                 path.clone(),

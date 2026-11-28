@@ -146,7 +146,8 @@ pub(crate) fn migrate_project(
         };
 
         rebuild.store().upsert_file(&file)?;
-        if let Some(surface) = crate::module_surfaces::surface_of(relative, file.language, &source)
+        if let Some(surface) =
+            crate::module_surfaces::surface_of(relative, file.language, &source, &result.nodes)
         {
             surfaces.push((relative.clone(), surface));
         }

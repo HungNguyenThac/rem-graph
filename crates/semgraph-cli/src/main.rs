@@ -6061,7 +6061,12 @@ fn index_project_inner(
                 generated: detect_generated_file(relative, &hash_input),
             };
             parse_tracker.parsed(index, &result);
-            let surface = semgraph_watch::module_surfaces::surface_of(relative, language, &source);
+            let surface = semgraph_watch::module_surfaces::surface_of(
+                relative,
+                language,
+                &source,
+                &result.nodes,
+            );
             let namespace_scan =
                 semgraph_watch::cpp_namespace_rows::scan_of(relative, language, &source);
             let head_row = semgraph_watch::java_heads::row_of(language, &source, &result.nodes);

@@ -11,17 +11,28 @@
 //! module forwards and what they resolved to: a sync that sees the digest
 //! move refreshes the files that resolve through the module, and the barrels
 //! that forward a changed module are found from the rows alone.
+//!
+//! Resolution also reads into the declarations an import can reach: a
+//! value's constructed or annotated type, its object literal's keys and the
+//! imports they bind, the name a bare alias forwards to, and the return type
+//! awaiting a function yields. Those targets live in other files, so no edge
+//! into this one says to resolve its importers again: the digest holds the
+//! same facts, computed by the functions resolution calls, and the
+//! specifiers of the imports they go through are sources like a barrel's.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
 use semgraph_core::node_id::hash_content;
-use semgraph_core::types::Language;
+use semgraph_core::types::{Language, Node, NodeKind};
 use serde::{Deserialize, Serialize};
 
-use crate::import_resolver::{self, CommonJsDefault};
+use crate::alias_binding::alias_target_name;
+use crate::import_resolver::{self, CommonJsDefault, InFile, Want};
+use crate::name_matcher::{cjs_export_marker, is_object_literal_language, js_export_marker};
 use crate::source_facts::SourceFacts;
-use crate::types::{ReExport, ResolutionContext};
+use crate::types::{ImportMapping, ReExport, ResolutionContext};
 
 /// `project_metadata` key prefix of a file's surface row.
 pub const ROW_KEY_PREFIX: &str = "js_module_surface:";
@@ -30,8 +41,10 @@ pub const ROW_KEY_PREFIX: &str = "js_module_surface:";
 /// rows to trust.
 pub const VERSION_KEY: &str = "js_module_surface_version";
 /// The row format this build writes. 2: `targets` is the union over the
-/// JavaScript-family resolution languages (W4a-F4).
-pub const VERSION: &str = "2";
+/// JavaScript-family resolution languages (W4a-F4). 3: the digest holds what
+/// resolution reads of importable declarations, and `sources` the specifiers
+/// those go through.
+pub const VERSION: &str = "3";
 
 /// The canonical encoding of the default surface: an ES module none of whose
 /// text another file's resolution reads. No row records it.
@@ -49,7 +62,8 @@ pub struct ModuleSurface {
     pub digest: String,
     /// The specifiers it forwards (`export * from`, `export * as … from`,
     /// `export { … } from`, `module.exports = require(…)`), in order of first
-    /// appearance.
+    /// appearance, then those of the imports its importable declarations
+    /// resolve through.
     pub sources: Vec<String>,
 }
 
@@ -106,13 +120,15 @@ pub fn has_module_surface(file_path: &str, language: Language) -> bool {
         )
 }
 
-/// The surface of `file_path` read from `text`, or `None` when it is the
-/// default one. `text` is `None` when the file was not read (over the size
-/// limit, or no source), which the resolver reads as no facts at all.
+/// The surface of `file_path` read from `text` and the `nodes` extracted from
+/// it, or `None` when it is the default one. `text` is `None` when the file
+/// was not read (over the size limit, or no source), which the resolver reads
+/// as no facts at all.
 pub fn module_surface(
     file_path: &str,
     language: Language,
     text: Option<&str>,
+    nodes: &[Node],
 ) -> Option<ModuleSurface> {
     if !has_module_surface(file_path, language) {
         return None;
@@ -123,7 +139,7 @@ pub fn module_surface(
             sources: Vec::new(),
         });
     };
-    let (canonical, sources) = canonical_surface(file_path, text);
+    let (canonical, sources) = canonical_surface(file_path, language, text, nodes);
     (canonical != DEFAULT_CANONICAL).then(|| ModuleSurface {
         digest: hash_content(&canonical),
         sources,
@@ -153,7 +169,7 @@ pub fn resolve_targets(
     sources: &[String],
     context: &dyn ResolutionContext,
 ) -> Vec<String> {
-    let mut targets = std::collections::BTreeSet::new();
+    let mut targets = BTreeSet::new();
     for source in sources {
         for language in RESOLUTION_LANGUAGES {
             targets.extend(import_resolver::resolve_import_path(
@@ -167,18 +183,19 @@ pub fn resolve_targets(
 /// The canonical encoding of every fact and the forwarded specifiers. Each
 /// fact is computed by the function resolution itself calls, so whatever it
 /// reads differently moves the encoding.
-fn canonical_surface(file_path: &str, text: &str) -> (String, Vec<String>) {
-    fn forward(source: &str, sources: &mut Vec<String>) {
-        if !sources.iter().any(|known| known == source) {
-            sources.push(source.to_string());
-        }
-    }
+fn canonical_surface(
+    file_path: &str,
+    language: Language,
+    text: &str,
+    nodes: &[Node],
+) -> (String, Vec<String>) {
     let mut out = String::from(DEFAULT_CANONICAL);
     let mut sources: Vec<String> = Vec::new();
     // `get_re_exports` reads a JS-family barrel with the TypeScript rules,
     // and any other file with the importer's: TypeScript is the superset.
-    for re_export in import_resolver::extract_re_exports(text, Language::TypeScript) {
-        let _ = match &re_export {
+    let re_exports = import_resolver::extract_re_exports(text, Language::TypeScript);
+    for re_export in &re_exports {
+        let _ = match re_export {
             ReExport::Wildcard { source } => {
                 forward(source, &mut sources);
                 writeln!(out, "wildcard\t{source}")
@@ -245,15 +262,218 @@ fn canonical_surface(file_path: &str, text: &str) -> (String, Vec<String>) {
             );
         }
     }
+    for line in declaration_facts(
+        file_path,
+        language,
+        &facts,
+        &re_exports,
+        nodes,
+        &mut sources,
+    ) {
+        out.push_str(&line);
+        out.push('\n');
+    }
     (out, sources)
+}
+
+fn forward(source: &str, sources: &mut Vec<String>) {
+    if !sources.iter().any(|known| known == source) {
+        sources.push(source.to_string());
+    }
+}
+
+/// What resolution reads of the declarations of `file_path` an import can
+/// reach, sorted: no line numbers, no bodies, so editing a body or moving a
+/// declaration keeps the digest.
+fn declaration_facts(
+    file_path: &str,
+    language: Language,
+    facts: &SourceFacts,
+    re_exports: &[ReExport],
+    nodes: &[Node],
+    sources: &mut Vec<String>,
+) -> Vec<String> {
+    let declarations = importable_declarations(file_path, facts, re_exports, nodes);
+    if declarations.is_empty() {
+        return Vec::new();
+    }
+    let lines = import_resolver::source_lines(facts.source());
+    let mappings = std::cell::OnceCell::new();
+    let mut out = Vec::new();
+    // A name this file imports is followed through the import: record where
+    // it goes, and follow its specifier like a barrel's.
+    let mut through_import = |name: &str, out: &mut Vec<String>| {
+        let mappings: &Vec<ImportMapping> = mappings
+            .get_or_init(|| import_resolver::extract_import_mappings(facts.source(), language));
+        for import in mappings.iter().filter(|import| import.local_name == name) {
+            out.push(format!(
+                "import\t{name}\t{}\t{}\t{}\t{}",
+                import.source, import.exported_name, import.is_default, import.is_namespace
+            ));
+            forward(&import.source, sources);
+        }
+    };
+    for node in declarations {
+        let name = node.name.as_str();
+        if node.kind == NodeKind::Function {
+            if let Some(returned) = node
+                .signature
+                .as_deref()
+                .and_then(crate::awaited::annotated_return_type)
+            {
+                out.push(format!("returns\t{name}\t{returned}"));
+                through_import(returned, &mut out);
+            }
+            continue;
+        }
+        if let Some(target) = alias_target_name(node.signature.as_deref(), None)
+            && target != node.name
+        {
+            out.push(format!("alias\t{name}\t{target}"));
+            through_import(&target, &mut out);
+        }
+        let Some(slice) = import_resolver::declaration_slice(&lines, node) else {
+            continue;
+        };
+        if might_declare_type(&slice, name) {
+            let types: Vec<String> =
+                import_resolver::declared_value_types(node.language, name, &slice).collect();
+            if !types.is_empty() {
+                out.push(format!("types\t{name}\t{}", types.join("\t")));
+            }
+        }
+        if is_object_literal_language(node.language) && slice.contains('{') {
+            // A binding of this file needs no line: the edge to it points
+            // into this file.
+            for (key, binding) in crate::object_literal::literal_properties(facts, node) {
+                out.push(format!("key\t{name}\t{key}"));
+                if let Some(binding) = binding {
+                    let before = out.len();
+                    through_import(&binding, &mut out);
+                    if out.len() > before {
+                        out.push(format!("binds\t{name}\t{key}\t{binding}"));
+                    }
+                }
+            }
+        }
+    }
+    out.sort_unstable();
+    out
+}
+
+/// The values and functions of `file_path` another file's import can reach,
+/// by the lookup import resolution itself does. A file that is no ES module,
+/// or assigns CommonJS exports, can hand out any of them in ways the lookup
+/// does not read: all of them count.
+fn importable_declarations<'n>(
+    file_path: &str,
+    facts: &SourceFacts,
+    re_exports: &[ReExport],
+    nodes: &'n [Node],
+) -> Vec<&'n Node> {
+    // The store's order, and only what extraction itself yields: a framework
+    // adds components and signature-less hooks later, which a bootstrap would
+    // read back and an index would not.
+    let mut own: Vec<&Node> = nodes
+        .iter()
+        .filter(|node| {
+            node.file_path == file_path
+                && match node.kind {
+                    NodeKind::Constant | NodeKind::Variable | NodeKind::Class => true,
+                    NodeKind::Function => node.signature.is_some(),
+                    _ => false,
+                }
+        })
+        .collect();
+    own.sort_by_key(|node| node.start_line);
+    let holds_facts = |node: &&Node| node.kind != NodeKind::Class;
+    if !facts.with_ts_blanked(|code| js_export_marker().is_match(code))
+        || cjs_export_marker().is_match(facts.source())
+    {
+        return own.into_iter().filter(holds_facts).collect();
+    }
+
+    let mut names: BTreeSet<&str> = own.iter().copied().map(|node| node.name.as_str()).collect();
+    names.extend(re_exports.iter().filter_map(|re_export| match re_export {
+        ReExport::LocalAlias { exported_name, .. } => Some(exported_name.as_str()),
+        _ => None,
+    }));
+    names.insert("default");
+    let text: Arc<str> = Arc::from(facts.source());
+    let text = || Some(Arc::clone(&text));
+    let mut reached = BTreeSet::new();
+    // ponytail: one lookup per name, each walking the file's declarations;
+    // index by name if a generated module with thousands of them shows up.
+    for name in names {
+        for is_default in [false, true] {
+            if is_default && name != "default" {
+                continue;
+            }
+            let want = Want {
+                is_default,
+                is_namespace: false,
+                exported_name: name.to_string(),
+                member_name: None,
+            };
+            if let InFile::Hit(node) = import_resolver::exported_in_file(
+                file_path,
+                &want,
+                Language::TypeScript,
+                0,
+                &own,
+                re_exports,
+                &text,
+            ) {
+                reached.insert(node.id.clone());
+            }
+        }
+    }
+    own.into_iter()
+        .filter(holds_facts)
+        .filter(|node| reached.contains(&node.id))
+        .collect()
+}
+
+/// Whether `slice` writes `name` where a receiver-type pattern can match it:
+/// followed by `:` and a capital, or by `= new`. Never false where a pattern
+/// matches; it spares compiling two regexes for every other value.
+fn might_declare_type(slice: &str, name: &str) -> bool {
+    let Some(first) = name.chars().next() else {
+        return false;
+    };
+    let mut from = 0;
+    // Occurrences can overlap, which `match_indices` would skip.
+    while let Some(found) = slice[from..].find(name) {
+        let at = from + found;
+        let rest = slice[at + name.len()..].trim_start();
+        if rest.strip_prefix(':').is_some_and(|rest| {
+            rest.trim_start()
+                .starts_with(|c: char| c.is_ascii_uppercase())
+        }) || rest
+            .strip_prefix('=')
+            .is_some_and(|rest| rest.trim_start().starts_with("new"))
+        {
+            return true;
+        }
+        from = at + first.len_utf8();
+    }
+    false
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// The surface of `text` with the nodes extraction gives it.
+    fn surface(path: &str, language: Language, text: &str) -> Option<ModuleSurface> {
+        let source = semgraph_core::source_file::SourceText::Text(text.to_string());
+        let options = semgraph_extract::engine::ExtractOptions::default();
+        let nodes = semgraph_extract::engine::extraction_of(path, &source, &options, |_| {}).nodes;
+        module_surface(path, language, Some(text), &nodes)
+    }
+
     fn digest(path: &str, text: &str) -> Option<String> {
-        module_surface(path, Language::TypeScript, Some(text)).map(|surface| surface.digest)
+        surface(path, Language::TypeScript, text).map(|surface| surface.digest)
     }
 
     #[test]
@@ -270,7 +490,7 @@ mod tests {
             None
         );
         assert_eq!(
-            module_surface("src/main.py", Language::Python, Some("export * from './x'")),
+            surface("src/main.py", Language::Python, "export * from './x'"),
             None
         );
     }
@@ -307,7 +527,7 @@ mod tests {
             );
             seen.push(moved);
         }
-        let cjs = |text: &str| module_surface("src/c.js", Language::JavaScript, Some(text));
+        let cjs = |text: &str| surface("src/c.js", Language::JavaScript, text);
         let forward_a = cjs("module.exports = require('./a');\n").expect("a forward");
         assert_eq!(forward_a.sources, ["./a"]);
         let forward_b = cjs("module.exports = require('./b');\n").expect("a forward");
@@ -320,10 +540,10 @@ mod tests {
 
     #[test]
     fn sources_are_the_forwarded_specifiers_in_order() {
-        let surface = module_surface(
+        let surface = surface(
             "src/index.ts",
             Language::TypeScript,
-            Some("export * from './b';\nexport { x } from './a';\nexport * as ns from './b';\n"),
+            "export * from './b';\nexport { x } from './a';\nexport * as ns from './b';\n",
         )
         .expect("a barrel");
         assert_eq!(surface.sources, ["./b", "./a"]);
@@ -331,17 +551,16 @@ mod tests {
 
     #[test]
     fn a_component_script_block_moving_moves_the_digest() {
-        let surface = |text: &str| {
-            module_surface("src/App.svelte", Language::Svelte, Some(text)).map(|s| s.digest)
-        };
+        let digest =
+            |text: &str| surface("src/App.svelte", Language::Svelte, text).map(|s| s.digest);
         let instance = "<script>\n  export let a = 1;\n</script>\n";
         let module = "<script context=\"module\">\n  export let a = 1;\n</script>\n";
-        assert_ne!(surface(instance), surface(module));
+        assert_ne!(digest(instance), digest(module));
     }
 
     #[test]
     fn an_unread_file_has_a_surface_of_its_own() {
-        let unread = module_surface("src/big.ts", Language::TypeScript, None).expect("unread");
+        let unread = module_surface("src/big.ts", Language::TypeScript, None, &[]).expect("unread");
         assert!(unread.sources.is_empty());
         assert_ne!(
             Some(unread.digest),
@@ -363,5 +582,156 @@ mod tests {
             None
         );
         assert_eq!(SurfaceRow::decode("not json"), None);
+    }
+
+    /// The digest of `text` as a TypeScript module.
+    fn ts(text: &str) -> Option<String> {
+        digest("src/m.ts", text)
+    }
+
+    #[test]
+    fn what_resolution_reads_of_an_importable_declaration_moves_the_digest() {
+        let imports = "import { A, B, f, g } from './x';\n";
+        for (before, after) in [
+            ("export const c = new A();", "export const c = new B();"),
+            ("export const c: A = make();", "export const c: B = make();"),
+            // The annotation is tried when the constructed type has no member.
+            (
+                "export const c: A = new Empty();",
+                "export const c: B = new Empty();",
+            ),
+            (
+                "export const api = { rename: f };",
+                "export const api = { rename: g };",
+            ),
+            ("export const api = { f };", "export const api = { g };"),
+            (
+                "export const api = { rename: f };",
+                "export const api = { rename: f, ...more };",
+            ),
+            ("export const api = {};", "export const api = { save: 1 };"),
+            ("export const run: H = f;", "export const run: H = g;"),
+            ("export let run = f as H;", "export let run = g as H;"),
+            ("export const run: H =\n  f;", "export const run: H =\n  g;"),
+            (
+                "const run = f;\nexport default run;",
+                "const run = g;\nexport default run;",
+            ),
+            (
+                "const run = f;\nexport { run as default };",
+                "const run = g;\nexport { run as default };",
+            ),
+            (
+                "export async function make(): Promise<A> {}",
+                "export async function make(): Promise<B> {}",
+            ),
+            (
+                "async function make(): A {}\nexport { make as build };",
+                "async function make(): B {}\nexport { make as build };",
+            ),
+        ] {
+            assert_ne!(
+                ts(&format!("{imports}{before}\n")),
+                ts(&format!("{imports}{after}\n")),
+                "{before:?} -> {after:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_imported_binding_records_its_import_and_is_a_source() {
+        let text = "import { a as impl } from './users';\nexport const api = { rename: impl };\n";
+        let found = surface("src/api.ts", Language::TypeScript, text).expect("facts");
+        assert_eq!(found.sources, ["./users"]);
+        for moved in [
+            text.replace("'./users'", "'./users2'"),
+            text.replace("a as impl", "b as impl"),
+        ] {
+            assert_ne!(ts(&moved), ts(text), "{moved}");
+        }
+    }
+
+    #[test]
+    fn bodies_lines_and_unimported_declarations_leave_the_digest_alone() {
+        for (before, after) in [
+            (
+                "export const Foo = (a: Props) => {\n  return a.one;\n};\n",
+                "export const Foo = (a: Props) => {\n  return a.two;\n};\n",
+            ),
+            (
+                "export const c = new A();\nexport const api = { save: local };\n",
+                "\n\nexport const c = new A({ retries: 2 });\nexport const api = { save: other };\n",
+            ),
+            // Private: no import reaches it.
+            (
+                "const styles = { a: 1 };\nexport function f() {}\n",
+                "const styles = { a: 1, b: 2 };\nexport function f() {}\n",
+            ),
+            (
+                "const theme = new A();\nexport { theme };\n",
+                "const theme = new B();\nexport { theme };\n",
+            ),
+        ] {
+            assert_eq!(ts(before), ts(after), "{before:?} -> {after:?}");
+        }
+    }
+
+    #[test]
+    fn a_file_that_is_no_es_module_or_assigns_commonjs_exports_hands_out_everything() {
+        for (before, after) in [
+            ("const api = { a: 1 };\n", "const api = { a: 1, b: 2 };\n"),
+            (
+                "const api = { a: 1 };\nmodule.exports = build(api);\n",
+                "const api = { a: 1, b: 2 };\nmodule.exports = build(api);\n",
+            ),
+        ] {
+            assert_ne!(
+                digest("src/m.js", before),
+                digest("src/m.js", after),
+                "{before:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_cheap_filter_never_refuses_what_a_receiver_pattern_matches() {
+        let slices = [
+            "const client = new Api()",
+            "const client=new Api()",
+            "const client\n  =\n  new\n  Api()",
+            "const client: Api = make()",
+            "const client\u{a0}:\u{2028}Api",
+            "const client: api = make()",
+            "const client = newish",
+            "const client = make()",
+            "const clientB = new Api()",
+            "const client = clientclient: Api",
+            "const my$client = new Api()",
+            "const $client = new Api()",
+            "const client$ = new Api()",
+            "{ client : Api }",
+            "client == new Api()",
+            "a.client.client = new Api()",
+        ];
+        let names = ["client", "clientB", "my$client", "$client", "client$", "aa"];
+        let overlapping = ["aaa: Api", "aaaa = new Api()"];
+        for slice in slices.into_iter().chain(overlapping) {
+            for name in names {
+                let matched = crate::name_matcher::local_receiver_type_patterns(
+                    Language::TypeScript,
+                    &crate::name_matcher::regex_escape(name),
+                )
+                .iter()
+                .any(|(pattern, _)| pattern.is_match(slice));
+                assert!(
+                    !matched || might_declare_type(slice, name),
+                    "{name:?} in {slice:?}"
+                );
+            }
+        }
+        assert!(might_declare_type("const client\n=\nnew Api()", "client"));
+        assert!(might_declare_type("const my$client: Api", "my$client"));
+        assert!(!might_declare_type("const client = make()", "client"));
+        assert!(!might_declare_type("const clientB = new Api()", "client"));
     }
 }
