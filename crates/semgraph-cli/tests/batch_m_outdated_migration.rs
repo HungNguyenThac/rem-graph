@@ -991,6 +991,88 @@ fn outdated_migration_writes_the_ruby_head_rows_of_index_force() {
     );
 }
 
+/// A migration writes the module-surface rows a fresh `index --force`
+/// writes for the declarations resolution reads into: a constructed value, an
+/// object literal, an alias and a factory.
+#[test]
+fn outdated_migration_writes_the_declaration_surface_rows_of_index_force() {
+    let dir = TestDir::new("outdated-declaration-surfaces");
+    let project = dir.path().join("mini");
+    for (path, contents) in [
+        (
+            "src/users.ts",
+            "export class User {}\nexport function load() {}\n",
+        ),
+        (
+            "src/client.ts",
+            "import { User } from './users';\nexport const client = new User();\n",
+        ),
+        (
+            "src/api.ts",
+            "import { load } from './users';\nexport const api = { load };\n",
+        ),
+        (
+            "src/run.ts",
+            "import { load } from './users';\nexport const run: Handler = load;\n",
+        ),
+        (
+            "src/factory.ts",
+            "import { User } from './users';\nexport async function make(): Promise<User> {\n  return new User();\n}\n",
+        ),
+    ] {
+        let full = project.join(path);
+        fs::create_dir_all(full.parent().unwrap()).expect("create the source directory");
+        fs::write(full, contents).expect("write a source file");
+    }
+    let run = cli(&["init", project.to_str().unwrap()]);
+    assert!(
+        run.ok,
+        "setup: `semgraph init` must succeed (stdout={}, stderr={})",
+        run.stdout, run.stderr
+    );
+    let paths = IndexPaths::resolve(&project, None).expect("resolve v2 paths");
+    stage_state_slot(
+        &paths,
+        100,
+        CURRENT_STORAGE_PROTOCOL,
+        CURRENT_EXTRACTION_VERSION - 1,
+        "current",
+    );
+    let run = cli(&["sync", project.to_str().unwrap()]);
+    assert!(
+        run.ok,
+        "sync must migrate an Outdated namespace: stdout={}, stderr={}",
+        run.stdout, run.stderr
+    );
+    let (_scratch, peer) = fresh_force_peer("outdated-declaration-surfaces", &project);
+    let surface_rows = |paths: &IndexPaths| {
+        Store::open_for_read(paths, deadline(), || false)
+            .expect("readable namespace")
+            .project_metadata_with_prefix("js_module_surface")
+            .expect("module-surface rows")
+    };
+    let migrated = surface_rows(&paths);
+    assert_eq!(
+        migrated
+            .iter()
+            .map(|(key, _)| key.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "js_module_surface:src/api.ts",
+            "js_module_surface:src/client.ts",
+            "js_module_surface:src/factory.ts",
+            "js_module_surface:src/run.ts",
+            "js_module_surface_version",
+        ],
+        "a migration writes the rows and their marker: {migrated:?}"
+    );
+    assert_eq!(
+        migrated,
+        surface_rows(&IndexPaths::resolve(&peer, None).expect("resolve peer v2 paths")),
+        "a forced migration must write the module-surface rows of `index --force`"
+    );
+}
+
 /// W4-CF-01: a migration writes the CFML component rows and their marker a
 /// fresh `index --force` writes.
 #[test]

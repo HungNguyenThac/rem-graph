@@ -1524,6 +1524,107 @@ fn surface_bootstrap_reconciles_an_index_built_before_the_rows() {
     }
 }
 
+/// An index of the previous row format holds no row for what resolution
+/// reads of a declaration, so an edge an older sync left stale survives it.
+/// One sync reconciles it, and the rows it computes from the stored nodes are
+/// the rows a fresh index computes from extraction.
+#[test]
+fn surface_format_upgrade_reconciles_a_stale_imported_value_call() {
+    const FILES: [(&str, &str); 7] = [
+        (
+            "src/classes.ts",
+            "export class ApiClient {\n  query() {}\n}\nexport class OtherClient {\n  query() {}\n}\n",
+        ),
+        (
+            "src/client.ts",
+            "import { ApiClient, OtherClient } from './classes';\nexport const client = new OtherClient();\n",
+        ),
+        (
+            "src/literal.ts",
+            "import { client } from './client';\nexport const api = { client, extra: 1 };\n",
+        ),
+        (
+            "src/alias.ts",
+            "import { client } from './client';\nexport const same: Handler = client;\n",
+        ),
+        (
+            "src/factory.ts",
+            "import { ApiClient } from './classes';\nexport async function make(): Promise<ApiClient> {\n  return null as any;\n}\n",
+        ),
+        (
+            "src/app.ts",
+            "import { client } from './client';\nexport function run() {\n  return client.query();\n}\n",
+        ),
+        ("src/other.ts", "export const other = 1;\n"),
+    ];
+    const OTHER: &str = "export const other = 2;\n";
+    let index = |label: &str, files: &[(&str, &str)]| {
+        files
+            .iter()
+            .fold(
+                support::Project::named(label),
+                |project, (path, contents)| project.file(path, contents),
+            )
+            .index()
+    };
+    let stale = |label: &str| {
+        let mut project = index(label, &FILES);
+        let conn = rusqlite::Connection::open(project.db()).unwrap();
+        let moved = conn
+            .execute(
+                "UPDATE edges SET target = (SELECT id FROM nodes WHERE qualified_name = 'ApiClient::query') \
+                 WHERE target = (SELECT id FROM nodes WHERE qualified_name = 'OtherClient::query') \
+                 AND kind = 'calls'",
+                [],
+            )
+            .unwrap();
+        assert_eq!(moved, 1);
+        conn.execute(
+            "DELETE FROM project_metadata WHERE substr(key, 1, 18) = 'js_module_surface:'",
+            [],
+        )
+        .unwrap();
+        let marked = conn
+            .execute(
+                "UPDATE project_metadata SET value = '2' WHERE key = 'js_module_surface_version'",
+                [],
+            )
+            .unwrap();
+        assert_eq!(marked, 1);
+        conn.close().unwrap();
+        project.reload();
+        project.write("src/other.ts", OTHER);
+        project
+    };
+
+    let mut cli = stale("cli");
+    cli.sync();
+    let mut watch = stale("watch");
+    watcher_sync(&watch, &["src/other.ts"]);
+    watch.reload();
+
+    let mut after = FILES;
+    after[6].1 = OTHER;
+    let fresh = index("fresh", &after);
+    let expected = canonicalize_db(&fresh.db()).expect("canonicalize the fresh index");
+    let surface_rows = support::project_metadata_with_prefix(&fresh.db(), "js_module_surface");
+    assert!(surface_rows.len() > 4, "{surface_rows:?}");
+    for (driver, project) in [("cli", &cli), ("watch", &watch)] {
+        let actual = canonicalize_db(&project.db()).expect("canonicalize the synced index");
+        if let Err(diff) = diff_canonical(&expected, &actual, None) {
+            panic!(
+                "[{driver}] the reconciled index differs from a fresh one\n{}{diff}",
+                readable_difference(fresh.graph(), project.graph()),
+            );
+        }
+        assert_eq!(
+            support::project_metadata_with_prefix(&project.db(), "js_module_surface"),
+            surface_rows,
+            "[{driver}] module-surface rows"
+        );
+    }
+}
+
 #[test]
 fn sync_matrix_covers_every_extracted_language() {
     let mut running = BTreeMap::<&str, Vec<&str>>::new();
