@@ -7803,8 +7803,6 @@ pub(crate) mod tests {
         assert_eq!(stored_refs_marker(&db), None, "a stale marker is dropped");
     }
 
-    /// W5-09e: a captured site with no stored reference sends its file down
-    /// the whole-file lane, as a site the extraction cannot reproduce does.
     /// A module whose declarations only use another is not pulled in by that
     /// one's declaration facts moving, and is when what it reaches can move.
     #[test]
@@ -7957,6 +7955,8 @@ pub(crate) mod tests {
         );
     }
 
+    /// W5-09e: a captured site with no stored reference sends its file down
+    /// the whole-file lane, as a site the extraction cannot reproduce does.
     #[test]
     fn a_site_without_stored_references_takes_the_whole_file_lane() {
         let (dir, db) = fully_indexed("stored-refs-site", &[STORED_LIB, STORED_A, STORED_B]);
