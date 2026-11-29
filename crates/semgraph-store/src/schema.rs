@@ -143,10 +143,13 @@ CREATE TABLE IF NOT EXISTS l_edges (
     died INTEGER
 );
 -- idx_edges_source / idx_edges_target are intentionally omitted: the
--- (source, kind) and (target, kind) composites cover the source-only and
--- target-only lookups by left prefix.
+-- (source, kind, target) and (target, kind) composites cover the source-only
+-- and target-only lookups by left prefix.
 CREATE INDEX IF NOT EXISTS idx_edges_kind ON l_edges(kind);
-CREATE INDEX IF NOT EXISTS idx_edges_source_kind ON l_edges(source, kind);
+-- `target` after (source, kind): a lens checks an edge identity across layers
+-- through its view, which the per-layer partial unique index cannot serve.
+-- With it the check reads the edges between two nodes, not every edge of one.
+CREATE INDEX IF NOT EXISTS idx_edges_source_kind_target ON l_edges(source, kind, target);
 CREATE INDEX IF NOT EXISTS idx_edges_target_kind ON l_edges(target, kind);
 -- Edge identity (#1034): an edge IS (source, target, kind, line, col), and
 -- IFNULL folds the nullable coordinates so coordinate-less edges dedup too.

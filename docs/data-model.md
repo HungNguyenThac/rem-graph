@@ -589,7 +589,7 @@ The base schema creates:
 
 - node indexes on kind, name, qualified name, file path, language,
   `(file_path, start_line)`, and `lower(name)`;
-- edge indexes on kind, `(source, kind)`, `(target, kind)`, provenance, the
+- edge indexes on kind, `(source, kind, target)`, `(target, kind)`, provenance, the
   unique semantic identity tuple, and the partial `idx_edges_synthesis_site`
   over synthesized edges' `metadata.registeredAt` (only rows whose metadata
   names `synthesizedBy`; `json_valid` guards keep malformed metadata out);

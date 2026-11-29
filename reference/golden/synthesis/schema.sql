@@ -114,7 +114,7 @@ born INTEGER NOT NULL DEFAULT 1,
 died INTEGER
 );
 CREATE INDEX idx_edges_kind ON l_edges(kind);
-CREATE INDEX idx_edges_source_kind ON l_edges(source, kind);
+CREATE INDEX idx_edges_source_kind_target ON l_edges(source, kind, target);
 CREATE INDEX idx_edges_target_kind ON l_edges(target, kind);
 CREATE UNIQUE INDEX idx_edges_identity
 ON l_edges(layer, source, target, kind, IFNULL(line, -1), IFNULL(col, -1)) WHERE died IS NULL;

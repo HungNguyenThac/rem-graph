@@ -428,7 +428,7 @@ fn reuse_key(view: &str) -> Option<(&'static str, Vec<&'static str>)> {
     match view {
         "nodes" => Some(("p.id = NEW.id", NODE_COLS.to_vec())),
         "edges" => Some((
-            "p.source = NEW.source AND p.kind = NEW.kind",
+            "p.source = NEW.source AND p.kind = NEW.kind AND p.target = NEW.target",
             vec![
                 "source",
                 "target",
@@ -471,9 +471,13 @@ fn reuse_sql(t: &T, layer: i64, guard: Option<&str>) -> Option<String> {
         .join(" AND ");
     let guard = guard.map_or(String::new(), |g| format!(" AND {g}"));
     Some(format!(
+        // The hide is a correlated probe of `hidden`'s key, so the search is
+        // driven by `lookup` (an index of `phys`). Written as a join, SQLite
+        // walked every hide record of the table for each inserted row.
         "INSERT INTO lens_reuse(rid) SELECT p.rid FROM {phys} p \
-           JOIN hidden h ON h.tbl = {code} AND h.rid = p.rid AND h.layer = {layer} \
-           WHERE {lookup} AND {eq} AND p.layer <> {layer}{guard} ORDER BY p.rid LIMIT 1;\n\
+           WHERE {lookup} AND {eq} AND p.layer <> {layer} \
+           AND EXISTS (SELECT 1 FROM hidden h WHERE h.tbl = {code} AND h.rid = p.rid AND h.layer = {layer})\
+           {guard} ORDER BY p.rid LIMIT 1;\n\
          DELETE FROM hidden WHERE tbl = {code} AND layer = {layer} AND rid IN (SELECT rid FROM lens_reuse);\n\
          DELETE FROM x_{view} WHERE rid IN (SELECT rid FROM lens_reuse);\n",
         phys = t.phys,
@@ -1493,6 +1497,39 @@ mod tests {
             .execute("DELETE FROM nodes WHERE id = 'b'", [])
             .unwrap();
         assert!(child.execute(EDGE, []).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// What a child's edge insert costs: the identity guard and the un-hide
+    /// search both seek the edges between the two nodes, and the hide record
+    /// by its key. Neither walks a node's edges or the hide records.
+    #[test]
+    fn a_child_edge_insert_seeks_by_identity() {
+        let (dir, _root) = layered("plans");
+        let child = open(&dir.join("db.sqlite"), 2);
+        let plan = |sql: &str| -> String {
+            let mut stmt = child.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            let steps = stmt.query_map([], |r| r.get::<_, String>(3)).unwrap();
+            steps.map(Result::unwrap).collect::<Vec<_>>().join(" | ")
+        };
+        let guard = plan(
+            "SELECT 1 FROM edges v WHERE v.source = 'a' AND v.target = 'b' AND v.kind = 'calls' \
+             AND IFNULL(v.line, -1) = 3 AND IFNULL(v.col, -1) = 4",
+        );
+        assert!(
+            guard.contains("idx_edges_source_kind_target (source=? AND kind=? AND target=?)"),
+            "{guard}"
+        );
+        let reuse = plan(
+            "SELECT p.rid FROM l_edges p WHERE p.source = 'a' AND p.kind = 'calls' AND p.target = 'b' \
+             AND p.layer <> 2 AND EXISTS (SELECT 1 FROM hidden h WHERE h.tbl = 2 AND h.rid = p.rid \
+             AND h.layer = 2) ORDER BY p.rid LIMIT 1",
+        );
+        assert!(
+            reuse.contains("idx_edges_source_kind_target (source=? AND kind=? AND target=?)")
+                && reuse.contains("USING PRIMARY KEY (tbl=? AND rid=? AND layer=?)"),
+            "{reuse}"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
