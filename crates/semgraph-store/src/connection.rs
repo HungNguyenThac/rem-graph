@@ -1150,8 +1150,16 @@ impl Store {
 /// readable layered store there.
 /// ponytail: `layers` records identities, not worktree paths, so only ids can
 /// be named; the path column belongs with `semgraph layers` (S4).
+///
+/// Read through `immutable=1` (`open_read_only_without_sidecars`): a plain
+/// read-only open of a WAL database leaves `-wal`/`-shm` behind, which every
+/// later reader refuses. The caller's exclusive lease keeps the file still,
+/// and `layers` only changes in a mutation that folds its log.
 fn active_child_layers(db: &Path) -> Vec<i64> {
-    let Ok(conn) = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY) else {
+    if !db.is_file() {
+        return Vec::new();
+    }
+    let Ok((conn, _source)) = open_read_only_without_sidecars(db) else {
         return Vec::new();
     };
     let ids = conn
