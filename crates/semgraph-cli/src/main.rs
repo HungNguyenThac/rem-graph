@@ -4262,7 +4262,7 @@ fn replace_older_daemon(project_root: &Path) -> DaemonReplacement {
         }
     };
     let identity = match index_paths(project_root) {
-        Ok(paths) => paths.project_identity().to_string(),
+        Ok(paths) => paths.own_identity().to_string(),
         Err(error) => {
             return DaemonReplacement::Kept(format!(
                 "the semgraph {version} daemon was left running: {error:#}"

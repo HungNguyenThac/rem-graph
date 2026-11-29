@@ -88,6 +88,14 @@ pub enum IndexPathsError {
          reparse point below its canonical ancestor"
     )]
     SymlinkComponent { path: PathBuf },
+
+    /// `<index root>/layer.json` exists but cannot be used. Fail closed:
+    /// treating the worktree as an independent project would hide that its
+    /// layer of the shared store is lost.
+    #[error(
+        "cannot use the layer link {path}: {reason}; run `semgraph init --parent <worktree>` here again"
+    )]
+    LayerLink { path: PathBuf, reason: String },
 }
 
 /// The resolved, physical, fail-closed set of index paths for one project.
@@ -100,6 +108,14 @@ pub struct IndexPaths {
     project: PathBuf,
     project_identity: String,
     current_root: PathBuf,
+    /// Layer this worktree reads and writes in the shared store (1 = root).
+    layer: i64,
+    /// This worktree's own index root and identity. They own its processes
+    /// (daemon, watcher writer lock) and its `layer.json`; `current_root` and
+    /// `project_identity` own the store. The same pair for a root worktree; a
+    /// child layer's store is its root worktree's.
+    own_root: PathBuf,
+    own_identity: String,
 }
 
 impl IndexPaths {
@@ -111,6 +127,16 @@ impl IndexPaths {
     /// identity). Fails closed on unsafe names, symlink aliases, and unsupported
     /// filesystems.
     pub fn resolve(project: &Path, semgraph_dir: Option<&str>) -> Result<Self, IndexPathsError> {
+        Self::resolve_with(project, semgraph_dir, true)
+    }
+
+    /// [`resolve`](Self::resolve); `follow_link` false resolves `project` as a
+    /// root worktree and leaves any `layer.json` unread.
+    fn resolve_with(
+        project: &Path,
+        semgraph_dir: Option<&str>,
+        follow_link: bool,
+    ) -> Result<Self, IndexPathsError> {
         let project =
             project
                 .canonicalize()
@@ -129,11 +155,81 @@ impl IndexPaths {
         reject_project_alias(&project, &candidate, directory_name)?;
         let current_root = physical_normalize(&project, &candidate)?;
 
+        // A worktree carrying `layer.json` is a child layer: it addresses the
+        // store of the root worktree the link names, which the user chose
+        // explicitly with `init --parent` (the one exception to containment
+        // the layered store makes, docs/data-model.md).
+        if let Some(link) = follow_link
+            .then(|| read_layer_link(&current_root))
+            .transpose()?
+            .flatten()
+        {
+            let invalid = |reason: String| IndexPathsError::LayerLink {
+                path: current_root.join(LAYER_LINK_FILE),
+                reason,
+            };
+            let root = Self::resolve_with(&link.root_project, semgraph_dir, false)
+                .map_err(|error| invalid(format!("the root worktree is unusable: {error}")))?;
+            if root.project_identity == project_identity {
+                return Err(invalid(
+                    "it names this worktree as its own root".to_string(),
+                ));
+            }
+            if root.current_root.join(LAYER_LINK_FILE).exists() {
+                return Err(invalid(format!(
+                    "{} is itself a child layer",
+                    root.project.display()
+                )));
+            }
+            return Ok(Self {
+                project,
+                project_identity: root.project_identity,
+                current_root: root.current_root,
+                layer: link.layer,
+                own_root: current_root,
+                own_identity: project_identity,
+            });
+        }
+
         Ok(Self {
             project,
+            own_root: current_root.clone(),
+            own_identity: project_identity.clone(),
             project_identity,
             current_root,
+            layer: ROOT_LAYER,
         })
+    }
+
+    /// Layer id of this worktree in the shared store ([`ROOT_LAYER`] for a
+    /// worktree without a layer link).
+    pub fn layer(&self) -> i64 {
+        self.layer
+    }
+
+    /// Whether this worktree is a child layer of another worktree's store.
+    pub fn is_child_layer(&self) -> bool {
+        self.layer != ROOT_LAYER
+    }
+
+    /// This worktree's own index root: its process artifacts (daemon pid, log,
+    /// socket, watcher writer lock) and its `layer.json` live here. Equal to
+    /// [`current_root`](Self::current_root) except in a child layer.
+    pub fn own_root(&self) -> &Path {
+        &self.own_root
+    }
+
+    /// The physical identity of this worktree itself. A daemon serving it binds
+    /// this (socket name, control frames), and a child layer's `layers` row
+    /// carries it. Equal to [`project_identity`](Self::project_identity) except
+    /// in a child layer, whose daemon must never be mistaken for the root's.
+    pub fn own_identity(&self) -> &str {
+        &self.own_identity
+    }
+
+    /// `<own_root>/layer.json`, the link a child layer's worktree carries.
+    pub fn layer_link(&self) -> PathBuf {
+        self.own_root.join(LAYER_LINK_FILE)
     }
 
     /// The EXACT resolved physical index-root PATHS the scanner/watcher must
@@ -170,6 +266,7 @@ impl IndexPaths {
                 };
                 roots.insert(project.join(DEFAULT_CURRENT_DIR));
                 roots.insert(reanchor(paths.current_root()));
+                roots.insert(reanchor(paths.own_root()));
             }
             Err(_) => {
                 roots.insert(project.join(DEFAULT_CURRENT_DIR));
@@ -242,22 +339,62 @@ impl IndexPaths {
         self.current_root.join("semgraph.json")
     }
 
-    /// `<current_root>/daemon.pid`.
+    /// `<own_root>/daemon.pid`.
     pub fn daemon_pid(&self) -> PathBuf {
-        self.current_root.join("daemon.pid")
+        self.own_root.join("daemon.pid")
     }
 
-    /// `<current_root>/daemon.log`.
+    /// `<own_root>/daemon.log`.
     pub fn daemon_log(&self) -> PathBuf {
-        self.current_root.join("daemon.log")
+        self.own_root.join("daemon.log")
     }
 
-    /// `<current_root>/daemon.sock` — the in-root daemon socket identity. (The
+    /// `<own_root>/daemon.sock` — the in-root daemon socket identity. (The
     /// POSIX tmp-socket fallback and Windows namespaced-pipe forms are owned by
     /// the daemon lifecycle layer.)
     pub fn daemon_socket(&self) -> PathBuf {
-        self.current_root.join("daemon.sock")
+        self.own_root.join("daemon.sock")
     }
+}
+
+/// The layer id of a worktree without a layer link: the store's own root layer.
+pub const ROOT_LAYER: i64 = 1;
+
+/// File name of a child layer's link inside its own index root.
+pub const LAYER_LINK_FILE: &str = "layer.json";
+
+/// What `layer.json` records: the root worktree whose store this worktree is a
+/// layer of, and the layer id. Everything else (the store path, the identity
+/// the store owner gate checks) is derived from the root worktree.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LayerLink {
+    pub root_project: PathBuf,
+    pub layer: i64,
+}
+
+/// The layer link in `index_root`, `None` when there is none.
+fn read_layer_link(index_root: &Path) -> Result<Option<LayerLink>, IndexPathsError> {
+    let path = index_root.join(LAYER_LINK_FILE);
+    let invalid = |reason: String| IndexPathsError::LayerLink {
+        path: path.clone(),
+        reason,
+    };
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(invalid(error.to_string())),
+    };
+    let link: LayerLink =
+        serde_json::from_slice(&bytes).map_err(|error| invalid(error.to_string()))?;
+    if link.layer <= ROOT_LAYER {
+        return Err(invalid(format!("{} is not a child layer id", link.layer)));
+    }
+    if !link.root_project.is_absolute() {
+        return Err(invalid(
+            "`root_project` is not an absolute path".to_string(),
+        ));
+    }
+    Ok(Some(link))
 }
 
 /// Lexically normalize an absolute path: drop `.` components and fold each `..`
@@ -687,6 +824,73 @@ mod tests {
         assert_eq!(paths.daemon_socket(), root.join("daemon.sock"));
 
         let _ = std::fs::remove_dir_all(&project);
+    }
+
+    /// A child layer reads and writes its root worktree's store, but its
+    /// daemon and link are its own: sharing the root's socket would answer the
+    /// child's requests from the root layer.
+    #[test]
+    fn a_child_layer_shares_the_store_but_not_the_daemon() {
+        let root_project = temp_dir("layer-root");
+        let child_project = temp_dir("layer-child");
+        let root = IndexPaths::resolve(&root_project, None).expect("resolve root");
+        let link_dir = child_project.join(".semgraph");
+        std::fs::create_dir_all(&link_dir).unwrap();
+        let write_link =
+            |body: String| std::fs::write(link_dir.join(LAYER_LINK_FILE), body).unwrap();
+        write_link(serde_json::json!({ "root_project": root.project(), "layer": 2 }).to_string());
+        let child = IndexPaths::resolve(&child_project, None).expect("resolve child");
+        let own = child_project.canonicalize().unwrap().join(".semgraph");
+
+        assert_eq!(child.layer(), 2);
+        assert!(child.is_child_layer() && !root.is_child_layer());
+        assert_eq!(child.project(), child_project.canonicalize().unwrap());
+        assert_eq!(child.current_db(), root.current_db());
+        assert_eq!(child.permanent_lock(), root.permanent_lock());
+        assert_eq!(child.project_identity(), root.project_identity());
+        assert_eq!(child.own_root(), own);
+        assert_eq!(child.layer_link(), own.join(LAYER_LINK_FILE));
+        assert_eq!(child.daemon_socket(), own.join("daemon.sock"));
+        assert_eq!(child.daemon_pid(), own.join("daemon.pid"));
+        assert_ne!(child.own_identity(), root.own_identity());
+        assert_eq!(root.own_identity(), root.project_identity());
+        assert!(
+            IndexPaths::reserved_index_roots(&child_project.canonicalize().unwrap(), None)
+                .contains(&own)
+        );
+
+        // A link that cannot be used is an error, never an independent project.
+        let refused = |body: String| {
+            write_link(body);
+            matches!(
+                IndexPaths::resolve(&child_project, None),
+                Err(IndexPathsError::LayerLink { .. })
+            )
+        };
+        assert!(refused("{".to_string()));
+        assert!(refused(
+            serde_json::json!({ "root_project": root.project(), "layer": 1 }).to_string()
+        ));
+        assert!(refused(
+            serde_json::json!({ "root_project": "relative", "layer": 2 }).to_string()
+        ));
+        assert!(refused(
+            serde_json::json!({ "root_project": root.project().join("gone"), "layer": 2 })
+                .to_string()
+        ));
+        assert!(refused(
+            serde_json::json!({ "root_project": child.project(), "layer": 2 }).to_string()
+        ));
+        // The root of a link must be a root: chains go through the store's
+        // `layer_lens`, never through links.
+        std::fs::create_dir_all(root.current_root()).unwrap();
+        std::fs::write(root.current_root().join(LAYER_LINK_FILE), "{}").unwrap();
+        assert!(refused(
+            serde_json::json!({ "root_project": root.project(), "layer": 2 }).to_string()
+        ));
+
+        let _ = std::fs::remove_dir_all(&root_project);
+        let _ = std::fs::remove_dir_all(&child_project);
     }
 
     #[test]

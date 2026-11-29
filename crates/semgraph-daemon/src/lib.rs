@@ -453,7 +453,7 @@ fn start_with_lock(
         }
     };
     let project_identity = paths::index_paths(&project_root)?
-        .project_identity()
+        .own_identity()
         .to_string();
 
     // The async interprocess Listener must be created inside a tokio runtime

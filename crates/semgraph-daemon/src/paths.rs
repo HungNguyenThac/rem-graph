@@ -27,9 +27,10 @@ pub(crate) fn index_paths(project_root: &Path) -> Result<IndexPaths> {
     )?)
 }
 
-/// The rendezvous directory: the resolved current index root.
+/// The rendezvous directory: the worktree's own resolved index root (a
+/// child layer's daemon is its own, never the root worktree's).
 pub(crate) fn rendezvous_dir(project_root: &Path) -> Result<PathBuf> {
-    Ok(index_paths(project_root)?.current_root().to_path_buf())
+    Ok(index_paths(project_root)?.own_root().to_path_buf())
 }
 
 pub fn daemon_pid_path(project_root: &Path) -> Result<PathBuf> {
@@ -110,7 +111,7 @@ pub fn daemon_socket_path(project_root: &Path) -> Result<PathBuf> {
 fn rendezvous_name(paths: &IndexPaths) -> String {
     let mut hasher = Sha256::new();
     hasher.update(V2_RENDEZVOUS_PREFIX.as_bytes());
-    hasher.update(paths.project_identity().as_bytes());
+    hasher.update(paths.own_identity().as_bytes());
     let digest = hasher.finalize();
     let mut out = String::with_capacity(16);
     for byte in digest.iter().take(8) {

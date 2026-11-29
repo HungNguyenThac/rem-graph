@@ -80,7 +80,7 @@ pub fn writer_pid_path(project_root: &Path) -> Result<PathBuf> {
         project_root,
         std::env::var(semgraph_core::brand::ENV_DIR).ok().as_deref(),
     )?;
-    Ok(paths.current_root().join("writer.pid"))
+    Ok(paths.own_root().join("writer.pid"))
 }
 
 /// The diagnostic record beside [`writer_pid_path`].
