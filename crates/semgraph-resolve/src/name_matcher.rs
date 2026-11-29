@@ -4729,7 +4729,7 @@ pub(crate) fn enclosing_scope_start_line(
 ) -> i64 {
     scope_start_line_in(
         context
-            .get_nodes_in_file_shared(&reference.file_path)
+            .nodes_in_file(&reference.file_path)
             .iter()
             .map(AsRef::as_ref),
         reference.language,
@@ -5837,13 +5837,14 @@ pub fn match_method_call(
     if matches!(reference.language, Language::Lua | Language::Luau) {
         let want = format!("{object_or_class}::{method_name}");
         let exact = context
-            .get_nodes_by_name_shared(&method_name)
-            .into_iter()
+            .nodes_by_name(&method_name)
+            .iter()
             .filter(|candidate| {
                 candidate.language == reference.language
                     && matches!(candidate.kind, NodeKind::Function | NodeKind::Method)
                     && candidate.qualified_name == want
             })
+            .cloned()
             .collect::<Vec<_>>();
         if !exact.is_empty() {
             let same_file = exact
@@ -6000,7 +6001,7 @@ pub fn match_method_call(
         if let Some(type_name) = inferred.clone()
             && crate::member_types::is_member_typed_language(reference.language)
             && !context
-                .get_nodes_by_name_shared(&type_name)
+                .nodes_by_name(&type_name)
                 .iter()
                 .any(|n| crate::kotlin_scope::is_method_owner_kind(n))
         {
@@ -6286,7 +6287,7 @@ pub fn match_method_call(
             if tables
                 .method_owners(&method_name, || {
                     context
-                        .get_nodes_by_name_shared(&method_name)
+                        .nodes_by_name(&method_name)
                         .iter()
                         .filter(|node| node.kind == NodeKind::Method)
                         .map(|node| member_owner_name(&node.qualified_name).to_string())
@@ -6298,8 +6299,8 @@ pub fn match_method_call(
             }
             let walk = tables.supertype_walk(reference.language, &object_or_class, || {
                 context
-                    .get_nodes_by_name_shared(&object_or_class)
-                    .into_iter()
+                    .nodes_by_name(&object_or_class)
+                    .iter()
                     .filter(|class_node| {
                         class_node.language == reference.language
                             && (matches!(
@@ -6310,6 +6311,7 @@ pub fn match_method_call(
                                     | NodeKind::Interface
                             ) || crate::types::is_scala_singleton(class_node))
                     })
+                    .cloned()
                     .collect()
             });
             inherited_class_method(&walk, &method_name, context)
@@ -6377,22 +6379,19 @@ pub fn match_method_call(
         Language::CSharp | Language::Java | Language::Rust
     );
     if names_external_type(&object_or_class, reference.language)
-        && !context
-            .get_nodes_by_name_shared(&object_or_class)
-            .iter()
-            .any(|n| {
-                same_language_family(n.language, reference.language)
-                    && (!types_only
-                        || crate::kotlin_scope::is_method_owner_kind(n)
-                        || matches!(
-                            n.kind,
-                            NodeKind::Enum
-                                | NodeKind::Namespace
-                                | NodeKind::Module
-                                | NodeKind::Trait
-                                | NodeKind::TypeAlias
-                        ))
-            })
+        && !context.nodes_by_name(&object_or_class).iter().any(|n| {
+            same_language_family(n.language, reference.language)
+                && (!types_only
+                    || crate::kotlin_scope::is_method_owner_kind(n)
+                    || matches!(
+                        n.kind,
+                        NodeKind::Enum
+                            | NodeKind::Namespace
+                            | NodeKind::Module
+                            | NodeKind::Trait
+                            | NodeKind::TypeAlias
+                    ))
+        })
     {
         return None;
     }
@@ -6463,19 +6462,20 @@ pub fn match_method_call(
 
     // Strategy 3: methods-by-name, receiver-overlap scoring
     // (name-matcher.ts:882-933).
-    let method_candidates = context.get_nodes_by_name_shared(&method_name);
+    let method_candidates = context.nodes_by_name(&method_name);
     // Ubiquitous-method ceiling (#999): bail before the O(K) scoring work when a
     // method name is re-declared across a vendored theme/SDK.
     if method_candidates.len() > ambiguous_name_ceiling() {
         return None;
     }
     let methods: Vec<Arc<Node>> = method_candidates
-        .into_iter()
+        .iter()
         .filter(|n| {
             n.kind == NodeKind::Method
                 && n.name == method_name
                 && callable_on_a_value(n, reference, context)
         })
+        .cloned()
         .collect();
     let same_language: Vec<Arc<Node>> = methods
         .iter()
