@@ -786,10 +786,8 @@ Two constraints in that transplant are load-bearing, and the script keeps both:
 - **Do NOT transplant `schema_versions`.** `semgraph_store::test_support::
 finalize_current_test_fixture` calls `Store::open` on a COPY of this database
   from seven call sites. Copying `mini`'s rows would leave `MAX(version)` behind
-  the current schema on a database that already HAS the new column, so
-  `run_pending_migrations` would fire the `ALTER TABLE` against it and every one of
-  those tests would die on `duplicate column name: …`. Keeping the fresh rows
-  leaves nothing pending, so `Store::open` is a no-op on the copy.
+  the layered schema on a database that already has its tables, and `Store::open`
+  refuses such a database. Keeping the fresh rows makes the copy open as current.
 
 Verify the rebuild preserved provenance and normalised the order:
 

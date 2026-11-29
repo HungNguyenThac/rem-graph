@@ -209,7 +209,7 @@ impl Store {
     }
 
     /// Ports `deleteNodesByFile` from `upstream db/queries.ts:396-410`.
-    /// Edge cleanup is delegated to the schema's `ON DELETE CASCADE` foreign keys.
+    /// The `nodes` delete trigger (`lens.rs`) removes the nodes' edges and refs.
     pub fn delete_nodes_by_file_path(&self, file_path: &str) -> rusqlite::Result<usize> {
         counted(&self.conn, "nodes", || {
             self.conn
@@ -889,7 +889,8 @@ impl Store {
     }
 
     /// Ports `deleteFile` from `upstream db/queries.ts:1457-1468`.
-    /// Deletes nodes first so FK cascades remove their edges, then deletes the file row.
+    /// Deletes nodes first, with their edges and refs, then the file row; the delete
+    /// triggers (`lens.rs`) cascade both.
     pub fn delete_file_record(&mut self, file_path: &str) -> rusqlite::Result<()> {
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM nodes WHERE file_path = ?", [file_path])?;
@@ -950,8 +951,8 @@ impl Store {
     /// Ports `insertUnresolvedRef` / batch wrapper from `upstream db/queries.ts:1518-1552`.
     ///
     /// Skips refs whose `from_node_id` is absent from `nodes` (like
-    /// [`Self::insert_edges`] does for endpoints): the column is an
-    /// `ON DELETE CASCADE` FK to `nodes(id)`, and a node-id collision during
+    /// [`Self::insert_edges`] does for endpoints): the insert trigger requires
+    /// the node (`lens.rs`), and a node-id collision during
     /// `upsert_nodes` (two distinct nodes hashing to the same id) can leave a
     /// ref pointing at an id that never materialized — inserting it raises
     /// `FOREIGN KEY constraint failed` and aborts the whole index. An orphan ref

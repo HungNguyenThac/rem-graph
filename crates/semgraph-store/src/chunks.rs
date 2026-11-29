@@ -2,11 +2,9 @@
 //! of each chunk's enriched text, and its embedding when a model cut it (an
 //! empty `vec` otherwise: BM25 alone searches it).
 //!
-//! These tables are not part of the graph schema. They are created on the
-//! first write, so a database no semantic pass has touched has exactly the
-//! graph schema (and the `reference/golden` artifacts never see them).
-//! Every row hangs off `files(path)` with `ON DELETE CASCADE`, so deleting a
-//! file record drops its chunks. A changed file keeps its old chunks until the
+//! The tables are part of the base schema and stay empty until a semantic
+//! pass writes them. Every row hangs off `files.path`, and the delete triggers
+//! (`lens.rs`) drop a file record's chunks with it. A changed file keeps its old chunks until the
 //! next pass sees `chunk_files.content_hash` differ from `files.content_hash`
 //! and replaces them; readers must treat such a file's chunks as stale.
 

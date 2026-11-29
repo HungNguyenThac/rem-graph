@@ -5,7 +5,7 @@ This is the AS-BUILT storage contract owned by `semgraph-store`.
 - Current schema version: **11**
 - Base DDL: `crates/semgraph-store/src/schema.rs`
 - Per-connection views and write triggers: `crates/semgraph-store/src/lens.rs`
-- Ordered migrations: `crates/semgraph-store/src/migrations.rs`
+- Schema setup and version check: `crates/semgraph-store/src/migrations.rs`
 - Connection and lease policy: `crates/semgraph-store/src/connection.rs`
 - Canonical schema oracle: `reference/golden/*/schema.sql` and
   `crates/semgraph-store/tests/schema_parity.rs`
@@ -18,21 +18,14 @@ so version prose cannot silently drift.
 A new database is configured before its first page is written, then receives the
 complete base schema. The base DDL inserts schema row `1`; initialization also
 records the current version with description `Initial schema includes all
-migrations`. A database at schema 11 or later runs every missing migration in
-ascending order, each in its own transaction, when a write-capable connection
-opens a current index (a sync, a mutation, a stale-sidecar recovery), under its
-exclusive lease and before its first write; a full rebuild starts a new database
-at the current schema instead. A read-only open never migrates.
+migrations`. No in-place migration exists: a full rebuild starts a new database
+at the current schema, and a read-only open never changes one.
 
 Schema 11 is the layered store (below) and has no in-place path from an earlier
 schema: the tables changed name and shape. It moved the extraction version with
 it, so an index an earlier version built classifies as `Outdated` and the next
 `semgraph sync` or `semgraph index` rebuilds it. A write-capable open that still
 meets a schema below 11 stops with an error naming `semgraph index`.
-
-Migrations that add a column first inspect `PRAGMA table_info`. This makes replay
-safe when a newer base schema already contains the column while still failing
-loudly if the table itself is absent.
 
 | Version | Change                                                                       |
 | ------: | ---------------------------------------------------------------------------- |
@@ -48,8 +41,8 @@ loudly if the table itself is absent.
 |      10 | `resolved_refs`, the references resolution took out of `unresolved_refs`     |
 |      11 | Layered store: physical `l_*` tables, layer tables, chunk tables in the base |
 
-Schema version and extraction version are independent. A DDL change needs a
-schema migration; a change in graph meaning may need an extraction-version move
+The table records what each schema version changed. Schema version and extraction
+version are independent. A DDL change needs a new schema version; a change in graph meaning may need an extraction-version move
 even when DDL is unchanged.
 
 ## Layered storage
@@ -80,9 +73,9 @@ tables.
 A write-capable connection also gets `INSTEAD OF` triggers on the views. They
 write rows of the connection's layer, replace the row with the same key on an
 insert into `files`, `project_metadata` and `chunk_files`, keep one visible row
-per edge identity and per `resolved_refs.id`, refuse a row whose parent row
-(below) is not visible with `FOREIGN KEY constraint failed`, and cascade
-deletes. SQLite reports zero changed rows for a statement a trigger answers, so
+per edge identity and per `resolved_refs.id`, refuse an inserted or updated row
+whose parent row (below) is not visible with `FOREIGN KEY constraint failed`,
+and cascade deletes; a deleted `files` row takes its `file_stats` row. SQLite reports zero changed rows for a statement a trigger answers, so
 the triggers count per table and `Store::changed_rows` reports the number.
 
 The physical tables declare no foreign keys, because a parent row can belong
@@ -162,7 +155,7 @@ documented compatibility ID are the exception, not a second general formula.
 | Column             | Type                              | Contract                                       |
 | ------------------ | --------------------------------- | ---------------------------------------------- |
 | `id`               | INTEGER primary key autoincrement | row identity; not semantic                     |
-| `source`, `target` | TEXT not null                     | foreign keys to `nodes(id)`, cascade on delete |
+| `source`, `target` | TEXT not null                     | reference `nodes.id`; deleted with the node    |
 | `kind`             | TEXT not null                     | serialized `EdgeKind`                          |
 | `metadata`         | TEXT nullable                     | JSON object                                    |
 | `line`, `col`      | INTEGER nullable                  | source location when known                     |
@@ -209,8 +202,7 @@ removes repeat-pass duplicates, including coordinate-less edges.
 | `errors`                    | TEXT nullable              | JSON array of extraction errors                 |
 | `generated`                 | INTEGER not null default 0 | path/header generated-file signal (migration 8) |
 
-Migration 8 deliberately does not read source to backfill `generated`; older rows
-remain zero until re-extraction. Readers combine the stored flag with compatible
+Readers combine the stored flag with compatible
 path classification where required.
 
 ### `unresolved_refs`
@@ -218,7 +210,7 @@ path classification where required.
 | Column                             | Type                              | Contract                                      |
 | ---------------------------------- | --------------------------------- | --------------------------------------------- |
 | `id`                               | INTEGER primary key autoincrement | row identity                                  |
-| `from_node_id`                     | TEXT not null                     | foreign key to source node, cascade on delete |
+| `from_node_id`                     | TEXT not null                     | source node; deleted with it                  |
 | `reference_name`, `reference_kind` | TEXT not null                     | unresolved target evidence                    |
 | `line`, `col`                      | INTEGER not null                  | reference location                            |
 | `candidates`                       | TEXT nullable                     | JSON array                                    |
@@ -238,8 +230,7 @@ Re-extracting a file deletes its rows from both tables, replacing a dependent's
 resolution state deletes them at the replaced sites or for the whole file, and
 a deleted source node cascades. So a file's rows in the two tables are every
 reference of its last extraction, the multiset at each site unchanged, which
-the `resolved_refs_version` marker below vouches for. Migration 10 creates the
-table empty and writes no marker.
+the `resolved_refs_version` marker below vouches for.
 
 ### `synthesis_inputs`
 
@@ -554,8 +545,8 @@ withdraws it with the other markers at that change, and writes it back once the
 sync is persisted only when it held at the start and the digest is the same at
 the end; a sync never creates it. While it holds, a sync re-resolves an
 unchanged dependent from the stored rows instead of extracting it, except
-`project.godot`, whose extraction reads other files. A schema-9 index migrated
-to 10, a sync that failed partway and an index whose inputs moved keep
+`project.godot`, whose extraction reads other files. A sync that failed partway
+and an index whose inputs moved keep
 extracting dependents until the next full index. It is not a canonical surface.
 
 ## FTS5

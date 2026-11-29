@@ -295,24 +295,29 @@ fn prefixed(prefix: &str, cols: &[&str]) -> String {
 ///
 /// `filtered` is false for a layer that has nothing to exclude (a root with no
 /// other layer's rows in the table): its view is the table itself.
+///
+/// A view must never be a join: SQLite cannot flatten a join on the right of a
+/// LEFT JOIN, and builds the whole view for each such statement. `files` reads
+/// its stats with subqueries for that reason.
 fn view_select(t: &T, layer: i64, filtered: bool) -> String {
     let view = t.view;
     let cols = |cols: &[&str]| prefixed(&format!("{view}."), cols);
+    let stat = |col: &str| {
+        format!(
+            "COALESCE((SELECT s.{col} FROM main.file_stats s \
+             WHERE s.layer = {layer} AND s.path = files.path), -1) AS {col}"
+        )
+    };
     let list = match (view, t.rid_col) {
-        ("files", _) => {
-            "files.path, files.content_hash, files.language, COALESCE(s.size, -1) AS size, \
-             COALESCE(s.modified_at, -1) AS modified_at, files.indexed_at, files.node_count, \
-             files.errors, files.generated"
-                .to_string()
-        }
+        ("files", _) => format!(
+            "files.path, files.content_hash, files.language, {size}, {modified_at}, \
+             files.indexed_at, files.node_count, files.errors, files.generated",
+            size = stat("size"),
+            modified_at = stat("modified_at"),
+        ),
         (_, Some("rowid")) => format!("{}, {view}.rid AS rowid", cols(t.cols)),
         (_, Some(_)) => format!("{view}.rid AS id, {}", cols(t.cols)),
         (_, None) => cols(t.cols),
-    };
-    let stats = if view == "files" {
-        format!(" LEFT JOIN main.file_stats s ON s.layer = {layer} AND s.path = files.path")
-    } else {
-        String::new()
     };
     let filter = if filtered {
         format!(" WHERE NOT EXISTS (SELECT 1 FROM temp.x_{view} x WHERE x.rid = {view}.rid)")
@@ -320,7 +325,7 @@ fn view_select(t: &T, layer: i64, filtered: bool) -> String {
         String::new()
     };
     format!(
-        "CREATE TEMP VIEW {view} AS SELECT {list} FROM main.{phys} AS {view}{stats}{filter}",
+        "CREATE TEMP VIEW {view} AS SELECT {list} FROM main.{phys} AS {view}{filter}",
         phys = t.phys
     )
 }
@@ -369,8 +374,10 @@ fn hide_or_delete(t: &T, row: &str, layer: i64) -> String {
     sql
 }
 
-fn cascade(t: &T) -> &'static str {
-    match t.view {
+/// What goes with a deleted row: the rows that reference it, and for a file the
+/// layer's stats of it.
+fn cascade(t: &T, layer: i64) -> String {
+    let referencing = match t.view {
         "nodes" => {
             "DELETE FROM edges WHERE source = OLD.id;\n\
              DELETE FROM edges WHERE target = OLD.id;\n\
@@ -383,13 +390,19 @@ fn cascade(t: &T) -> &'static str {
         }
         "chunk_files" => "DELETE FROM chunks WHERE file_path = OLD.path;\n",
         _ => "",
-    }
+    };
+    let stats = if t.view == "files" {
+        format!("DELETE FROM file_stats WHERE layer = {layer} AND path = OLD.path;\n")
+    } else {
+        String::new()
+    };
+    format!("{referencing}{stats}")
 }
 
 /// The foreign keys the tables had before they were versioned, as (column,
 /// parent view, parent column). A physical table cannot declare them: the
-/// parent row may live in another layer. The insert trigger checks them
-/// against the rows this lens sees, with SQLite's own message.
+/// parent row may live in another layer. The insert and update triggers check
+/// them against the rows this lens sees, with SQLite's own message.
 fn parents(view: &str) -> &'static [(&'static str, &'static str, &'static str)] {
     match view {
         "edges" => &[("source", "nodes", "id"), ("target", "nodes", "id")],
@@ -548,11 +561,11 @@ fn root_triggers(t: &T, layer: i64, children: i64) -> String {
          CREATE TEMP TRIGGER {view}_lens_ins INSTEAD OF INSERT ON {view} BEGIN\n\
          {ins_guard}{parents}{body}{extra}END;\n\
          CREATE TEMP TRIGGER {view}_lens_upd INSTEAD OF UPDATE ON {view} BEGIN\n\
-         {upd_guard}UPDATE {phys} SET {set} WHERE {old};\n{extra}{tick}END;\n",
+         {upd_guard}{parents}UPDATE {phys} SET {set} WHERE {old};\n{extra}{tick}END;\n",
         del_guard = freeze_guard(t, layer, children, "DELETE", "OLD"),
         ins_guard = freeze_guard(t, layer, children, "INSERT", "NEW"),
         upd_guard = freeze_guard(t, layer, children, "UPDATE", "OLD"),
-        cascade = cascade(t),
+        cascade = cascade(t, layer),
         parents = parent_guard(t, layer),
         old = own("OLD"),
     )
@@ -565,7 +578,7 @@ fn triggers(t: &T, layer: i64, children: i64) -> String {
     let mut sql = format!(
         "CREATE TEMP TRIGGER {view}_lens_del INSTEAD OF DELETE ON {view} BEGIN\n{}{}{}{tick}END;\n",
         freeze_guard(t, layer, children, "DELETE", "OLD"),
-        cascade(t),
+        cascade(t, layer),
         hide_or_delete(t, "OLD", layer)
     );
 
@@ -625,7 +638,7 @@ fn triggers(t: &T, layer: i64, children: i64) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     sql += &format!(
-        "CREATE TEMP TRIGGER {view}_lens_upd INSTEAD OF UPDATE ON {view} BEGIN\n{guard}\
+        "CREATE TEMP TRIGGER {view}_lens_upd INSTEAD OF UPDATE ON {view} BEGIN\n{guard}{parents}\
          UPDATE {phys} SET {set} WHERE rid IN (SELECT p.rid FROM {phys} p WHERE {old} AND p.layer = {layer});\n\
          INSERT OR IGNORE INTO hidden(tbl, rid, layer, born) \
            SELECT {code}, p.rid, {layer}, 1 FROM {phys} p WHERE {old} AND p.layer <> {layer};\n\
@@ -634,6 +647,7 @@ fn triggers(t: &T, layer: i64, children: i64) -> String {
          INSERT OR IGNORE INTO x_{view} SELECT p.rid FROM {phys} p WHERE {old} AND p.layer <> {layer};\n\
          {extra}{tick}END;\n",
         guard = freeze_guard(t, layer, children, "UPDATE", "OLD"),
+        parents = parent_guard(t, layer),
         phys = t.phys,
         code = t.code,
     );
@@ -1013,6 +1027,93 @@ mod tests {
                 .unwrap();
         }
         (dir, root)
+    }
+
+    /// A root with no child layers (so not frozen), nodes `a`, `b` and one
+    /// unresolved ref: the lens every index is opened with.
+    fn unlayered(tag: &str) -> (std::path::PathBuf, Connection) {
+        let dir = std::env::temp_dir().join(format!("lens-root-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("db.sqlite");
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(BASE_SCHEMA)
+            .unwrap();
+        let root = open(&path, 1);
+        node(&root, "a", "alpha");
+        node(&root, "b", "beta");
+        root.execute(REF, []).unwrap();
+        (dir, root)
+    }
+
+    const FILE: &str = "INSERT INTO files (path, content_hash, language, size, modified_at, \
+                        indexed_at, node_count, generated) \
+                        VALUES ('f.ts', 'h', 'typescript', 10, 5, 0, 0, 0)";
+
+    #[test]
+    fn deleting_a_file_drops_its_stats() {
+        let (dir, root) = unlayered("stats");
+        root.execute(FILE, []).unwrap();
+        assert_eq!(count(&root, "SELECT count(*) FROM file_stats"), 1);
+        root.execute("DELETE FROM files WHERE path = 'f.ts'", [])
+            .unwrap();
+        assert_eq!(count(&root, "SELECT count(*) FROM file_stats"), 0);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A view that is a join cannot be flattened as the right side of a LEFT
+    /// JOIN: SQLite then builds the whole table for every statement. Holds for
+    /// every view, unfiltered (a lone root) and filtered (a child).
+    #[test]
+    fn no_view_is_materialized_on_the_right_of_a_left_join() {
+        let (lone_dir, lone) = unlayered("plans");
+        let (dir, _root) = layered("join-plans");
+        let child = open(&dir.join("db.sqlite"), 2);
+        for conn in [&lone, &child] {
+            for t in TABLES {
+                let key = match t.view {
+                    "nodes" => "id",
+                    "edges" => "source",
+                    "files" | "chunk_files" => "path",
+                    "unresolved_refs" | "resolved_refs" => "from_node_id",
+                    "project_metadata" => "key",
+                    _ => "file_path",
+                };
+                let sql = format!(
+                    "EXPLAIN QUERY PLAN SELECT v.* FROM nodes n LEFT JOIN {view} v \
+                     ON v.{key} = n.id WHERE n.id = 'a'",
+                    view = t.view
+                );
+                let mut stmt = conn.prepare(&sql).unwrap();
+                let plan = stmt
+                    .query_map([], |row| row.get::<_, String>(3))
+                    .unwrap()
+                    .map(Result::unwrap)
+                    .collect::<Vec<_>>()
+                    .join(" | ");
+                assert!(
+                    !plan.contains("MATERIALIZE") && !plan.contains("CO-ROUTINE"),
+                    "{}: {plan}",
+                    t.view
+                );
+            }
+        }
+        // The stats read as the file's: NULL for no file, -1 for no stat.
+        let size = |path: &str| -> Option<i64> {
+            lone.query_row(
+                "SELECT f.size FROM nodes n LEFT JOIN files f ON f.path = ?1 WHERE n.id = 'a'",
+                [path],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        lone.execute(FILE, []).unwrap();
+        assert_eq!((size("f.ts"), size("gone.ts")), (Some(10), None));
+        lone.execute("DELETE FROM file_stats", []).unwrap();
+        assert_eq!(size("f.ts"), Some(-1));
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&lone_dir).unwrap();
     }
 
     /// Multiplicity: each identical re-insert un-hides at most one hidden row;
@@ -1446,6 +1547,11 @@ mod tests {
         assert_eq!(count(&child, "SELECT count(*) FROM chunk_files"), 0);
         assert_eq!(count(&child, "SELECT count(*) FROM chunks"), 0);
         assert_eq!(count(&child, "SELECT count(*) FROM chunk_terms"), 1);
+        let stats = |layer: i64| {
+            let sql = format!("SELECT count(*) FROM file_stats WHERE layer = {layer}");
+            count(&child, &sql)
+        };
+        assert_eq!((stats(1), stats(id)), (1, 0));
         file(&child, "h3", 30);
         chunk(&child);
         assert_eq!(count(&child, "SELECT count(*) FROM chunk_terms"), 2);
@@ -1477,6 +1583,22 @@ mod tests {
     fn an_insert_without_its_parent_row_is_refused() {
         let (dir, _root) = layered("parents");
         let child = open(&dir.join("db.sqlite"), 2);
+        let (lone_dir, lone) = unlayered("parents-root");
+        for conn in [&child, &lone] {
+            conn.execute(EDGE, []).unwrap();
+            for sql in [
+                "UPDATE edges SET target = 'gone' WHERE source = 'a'",
+                "UPDATE edges SET source = 'gone' WHERE source = 'a'",
+                "UPDATE unresolved_refs SET from_node_id = 'gone' WHERE from_node_id = 'a'",
+            ] {
+                let error = conn.execute(sql, []).map(drop).unwrap_err().to_string();
+                assert!(
+                    error.contains("FOREIGN KEY constraint failed"),
+                    "{sql}: {error}"
+                );
+            }
+        }
+        std::fs::remove_dir_all(&lone_dir).unwrap();
         for sql in [
             "INSERT OR IGNORE INTO edges(source, target, kind) VALUES ('a', 'gone', 'calls')",
             "INSERT OR IGNORE INTO edges(source, target, kind) VALUES ('gone', 'a', 'calls')",

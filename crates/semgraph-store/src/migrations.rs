@@ -11,31 +11,12 @@ pub const FRESH_SCHEMA_DESCRIPTION: &str = "Initial schema includes all migratio
 /// it `Outdated` and the next sync or `semgraph index` rebuilds it.
 const LAYERED_SCHEMA_VERSION: i64 = 11;
 
-/// Migrations of the layered schema, each above [`LAYERED_SCHEMA_VERSION`].
-const MIGRATIONS: &[Migration] = &[];
-
-#[derive(Debug, Clone, Copy)]
-struct Migration {
-    version: i64,
-    description: &'static str,
-    sql: &'static str,
-    /// A `(table, column)` this migration ADDS. When the column is already
-    /// present the `sql` is skipped and only the version row is recorded.
-    ///
-    /// Needed because `ALTER TABLE` has no `IF NOT EXISTS` and
-    /// `run_pending_migrations` can legitimately replay a migration over a
-    /// database created from a NEWER `BASE_SCHEMA` that already carries the
-    /// column. Measured: without this, replaying migration 8 over a
-    /// `BASE_SCHEMA` database fails with `duplicate column name: generated`.
-    adds_column: Option<(&'static str, &'static str)>,
-}
-
 pub fn ensure_schema_and_migrations(conn: &mut Connection) -> rusqlite::Result<()> {
     if get_current_version(conn)? == 0 {
         initialize_fresh_schema(conn)?;
     }
 
-    run_pending_migrations(conn)?;
+    require_layered_schema(conn)?;
 
     // The upstream golden `.schema` includes sqlite_stat1 from maintenance/ANALYZE;
     // rusqlite's bundled SQLite may also emit sqlite_stat4, which the upstream lacks.
@@ -120,10 +101,10 @@ fn initialize_fresh_schema(conn: &mut Connection) -> rusqlite::Result<()> {
     tx.commit()
 }
 
-fn run_pending_migrations(conn: &mut Connection) -> rusqlite::Result<()> {
+/// Fail closed: there is no in-place path from the pre-layer tables.
+fn require_layered_schema(conn: &Connection) -> rusqlite::Result<()> {
     let current = get_current_version(conn)?;
     if current < LAYERED_SCHEMA_VERSION {
-        // Fail closed: there is no in-place path from the pre-layer tables.
         return Err(rusqlite::Error::SqliteFailure(
             rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_SCHEMA),
             Some(format!(
@@ -132,53 +113,6 @@ fn run_pending_migrations(conn: &mut Connection) -> rusqlite::Result<()> {
             )),
         ));
     }
-    let mut pending = MIGRATIONS
-        .iter()
-        .copied()
-        .filter(|migration| migration.version > current)
-        .collect::<Vec<_>>();
-    pending.sort_by_key(|migration| migration.version);
-
-    for migration in pending {
-        let tx = conn.transaction()?;
-        let already_applied = match migration.adds_column {
-            Some((table, column)) => table_has_column(&tx, table, column)?,
-            None => false,
-        };
-        if !already_applied {
-            tx.execute_batch(migration.sql)?;
-        }
-        record_migration(&tx, migration.version, migration.description)?;
-        tx.commit()?;
-    }
-
-    Ok(())
-}
-
-/// Whether `table` already declares `column`, read from `PRAGMA table_info`.
-///
-/// A missing table reports `false`, so a guarded migration still runs its `sql`
-/// and fails loudly there rather than being silently skipped.
-fn table_has_column(conn: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
-    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
-    let mut rows = stmt.query([])?;
-    while let Some(row) = rows.next()? {
-        if row.get::<_, String>(1)? == column {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-fn record_migration(
-    conn: &Connection,
-    version: i64,
-    description: &'static str,
-) -> rusqlite::Result<()> {
-    conn.execute(
-        "INSERT INTO schema_versions (version, applied_at, description) VALUES (?, ?, ?)",
-        params![version, now_millis(), description],
-    )?;
     Ok(())
 }
 

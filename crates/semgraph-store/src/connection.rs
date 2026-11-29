@@ -549,11 +549,9 @@ impl Store {
                     path: db_path.clone(),
                     source,
                 })?;
-                // A Current index this binary did not build may be a schema
-                // behind: migrate it under the same exclusive lease before the
-                // first write (W5-09e). The layered schema is the floor: an
-                // index below it has an older extraction version too, so it
-                // is `Outdated`, not `Current`, and never reaches this open.
+                // Refuses a schema below the layered store before the first
+                // write. Such an index has an older extraction version too, so
+                // it is `Outdated`, not `Current`, and never reaches this open.
                 migrations::ensure_schema_and_migrations(&mut conn).map_err(|source| {
                     StoreError::Migrate {
                         path: db_path.clone(),
