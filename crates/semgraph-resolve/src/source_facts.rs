@@ -51,6 +51,11 @@ impl LineIndex {
         }
     }
 
+    /// The 0-based line the byte at `offset` is on.
+    pub fn line_at(&self, offset: usize) -> usize {
+        self.newlines.partition_point(|&newline| newline < offset)
+    }
+
     /// How many segments `text.split('\n')` yields: one more than the
     /// newlines (W5-08).
     pub fn raw_line_count(&self) -> usize {

@@ -183,11 +183,11 @@ fn macros_in(source: &str) -> Vec<MacroFact> {
         if found.get(2).is_some() {
             // (a trailing pragma macro, `PYBIND11_WARNING_PUSH`, rides along)
             let opens_its_parameter = found.get(3).is_some_and(|parameter| {
-                Regex::new(&format!(
+                crate::regex_cache::regex(&format!(
                     r"^namespace\s+{}\s*\{{[0-9A-Za-z_\s]*$",
                     regex::escape(parameter.as_str())
                 ))
-                .is_ok_and(|opens| opens.is_match(body))
+                .is_some_and(|opens| opens.is_match(body))
             });
             if opens_its_parameter {
                 out.push(MacroFact::OpenerFn { name });
@@ -748,11 +748,10 @@ fn cpp_paren_list_after(
     }
     let text = facts.join_lines(start, end, "\n");
     let rest = text.get(column..)?;
-    let at = Regex::new(&format!(
+    let at = crate::regex_cache::regex(&format!(
         r"\b{}\s*(?:<[^<>()]*>)?\s*\(",
         regex::escape(name)
-    ))
-    .ok()?
+    ))?
     .find(rest)?;
     let open = column + at.end() - 1;
     let mut depth = 0usize;

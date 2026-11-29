@@ -299,7 +299,7 @@ pub(crate) fn is_member_reachable_through(
         if position_within(reference.line, reference.column, node)
             && let Some(text) =
                 line_from(context, &node.file_path, node.start_line, node.start_column)
-            && let Ok(named) = Regex::new(&format!(
+            && let Some(named) = crate::regex_cache::regex(&format!(
                 r"^(?:async\s+)?function\s*\*?\s*{}",
                 regex::escape(&node.name)
             ))
@@ -446,11 +446,12 @@ fn binding_scopes(name: &str, facts: &SourceFacts, scan: &JsObjectScan) -> Scope
             (start, block_of(start).1)
         };
         let n = regex::escape(name);
-        let declaration = Regex::new(&format!(
+        let declaration = crate::regex_cache::regex(&format!(
             r"(?-u:\b)(?:const|let|var)\s+(?:{n}(?-u:\b)|[{{\[][^;=]*?(?-u:\b){n}(?-u:\b)[^;=]*?[}}\]])\s*(?:=\s*([^;\n]*))?"
         ));
-        let function = Regex::new(&format!(r"(?-u:\b)(?:function|class)\s+{n}(?-u:\b)"));
-        let parameter = Regex::new(&format!(
+        let function =
+            crate::regex_cache::regex(&format!(r"(?-u:\b)(?:function|class)\s+{n}(?-u:\b)"));
+        let parameter = crate::regex_cache::regex(&format!(
             r"\(\s*(?:(?:\.\.\.)?[0-9A-Za-z_$]+(?:\s*(?:\?\s*)?:[^,()]+|\s*=[^,()]+|\s*),\s*)*{n}(?-u:\b)(?:\s*\??\s*:[^,()]*)?(?:\s*=[^,()]*)?(?:\s*,\s*[^()]*)?\)\s*(?::[^=;{{]*)?(?:=>|\{{)"
         ));
         for found in declaration

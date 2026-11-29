@@ -878,7 +878,8 @@ pub(crate) fn lambda_parameter_type(
     let modifier = MODIFIER.get_or_init(|| {
         Regex::new(r"^\s*(?:noinline|crossinline)\s+").expect("kotlin parameter modifier")
     });
-    let open_re = Regex::new(&format!(r"(?-u:\b){}\s*\(", regex::escape(&function.name))).ok()?;
+    let open_re =
+        crate::regex_cache::regex(&format!(r"(?-u:\b){}\s*\(", regex::escape(&function.name)))?;
     let start = usize::try_from(function.start_line)
         .unwrap_or(1)
         .saturating_sub(1);

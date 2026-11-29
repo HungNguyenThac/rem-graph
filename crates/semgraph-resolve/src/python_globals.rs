@@ -450,12 +450,15 @@ impl<'n> NamePatterns<'n> {
         let n = regex::escape(name);
         Some(Self {
             name,
-            annotated_target: Regex::new(&format!(r#"^{n}\s*:\s*["']?([0-9A-Za-z_.]+)["']?$"#))
-                .ok()?,
-            annotated_line: Regex::new(&format!(r#"^\s*{n}\s*:\s*["']?([0-9A-Za-z_.]+)["']?\s*$"#))
-                .ok()?,
-            walrus_or_as: Regex::new(&format!(r"(?-u:\b){n}[ \t]*:=|(?-u:\b)as[ \t]+{n}(?-u:\b)"))
-                .ok()?,
+            annotated_target: crate::regex_cache::regex(&format!(
+                r#"^{n}\s*:\s*["']?([0-9A-Za-z_.]+)["']?$"#
+            ))?,
+            annotated_line: crate::regex_cache::regex(&format!(
+                r#"^\s*{n}\s*:\s*["']?([0-9A-Za-z_.]+)["']?\s*$"#
+            ))?,
+            walrus_or_as: crate::regex_cache::regex(&format!(
+                r"(?-u:\b){n}[ \t]*:=|(?-u:\b)as[ \t]+{n}(?-u:\b)"
+            ))?,
         })
     }
 }
@@ -619,9 +622,9 @@ pub(crate) fn binds_locally(
     let Some(facts) = context.source_facts(&reference.file_path) else {
         return false;
     };
-    let (Some(patterns), Ok(param)) = (
+    let (Some(patterns), Some(param)) = (
         NamePatterns::new(name),
-        Regex::new(&format!(
+        crate::regex_cache::regex(&format!(
             r"[(,]\s*\*{{0,2}}{}\s*[:=,)]",
             regex::escape(name)
         )),
@@ -1233,10 +1236,10 @@ fn external_writes<'m>(
             } else {
                 spell(&aliases)
             };
-            let (Ok(target_pattern), Ok(exact), Ok(dynamic)) = (
-                Regex::new(&format!(r"(?:^|[^0-9A-Za-z_.]){receiver}\.{n}(?-u:\b)")),
-                Regex::new(&format!(r"^{exact_receiver}\.{n}(?:\s*:[^=]*)?$")),
-                Regex::new(&format!(
+            let (Some(target_pattern), Some(exact), Some(dynamic)) = (
+                crate::regex_cache::regex(&format!(r"(?:^|[^0-9A-Za-z_.]){receiver}\.{n}(?-u:\b)")),
+                crate::regex_cache::regex(&format!(r"^{exact_receiver}\.{n}(?:\s*:[^=]*)?$")),
+                crate::regex_cache::regex(&format!(
                     r#"(?-u:\b)(?:setattr|patch\.object)\s*\(\s*{receiver}\s*,\s*['"]{n}['"]|(?:^|[^0-9A-Za-z_.]){receiver}\.__dict__\s*(?:\[|\.\s*update\s*\()"#
                 )),
             ) else {

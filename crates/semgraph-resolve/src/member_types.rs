@@ -18,6 +18,7 @@ use regex::Regex;
 use semgraph_core::generated_header::is_js_whitespace;
 use semgraph_core::types::{Language, Node, NodeKind};
 
+use crate::name_pattern;
 use crate::types::{RefView, ResolutionContext};
 
 /// The languages whose fields and properties declare their type where the
@@ -246,12 +247,9 @@ fn binds_name_itself(function: &Node, name: &str, context: &dyn ResolutionContex
     }
     let end = usize::try_from(function.end_line).unwrap_or(0);
     let body = joined_lines(function, end, "\n", context);
-    let r = regex::escape(name);
-    let w = "[A-Za-z0-9_]";
-    let binds = Regex::new(&format!(
-        r"(?-u:\b)(?:var|val|let|out\s+[{w}.<>?]+|foreach\s*\(\s*[{w}.<>?,\s]+?)\s+{r}(?-u:\b)|(?-u:\b)for\s*\([^;)]*\s{r}\s*:|(?-u:\b){r}\s*=>|[(,]\s*{r}\s*(?:,[^()]*)?\)\s*=>|(?-u:\b){r}\s*(?:,[^{{}}]*)?->"
-    ))
-    .is_ok_and(|binds| binds.is_match(&body));
+    let binds = name_pattern::BINDS_NAME
+        .iter()
+        .any(|shape| shape.matches(&body, name));
     memo_set(&tables.shadows, key, binds);
     binds
 }
@@ -403,7 +401,9 @@ fn class_type_parameters_in(facts: &crate::source_facts::SourceFacts, decl: &Nod
     if !written {
         return Vec::new();
     }
-    let Ok(at) = Regex::new(&format!(r"(?-u:\b){}\s*<", regex::escape(&decl.name))) else {
+    let Some(at) =
+        crate::regex_cache::regex(&format!(r"(?-u:\b){}\s*<", regex::escape(&decl.name)))
+    else {
         return Vec::new();
     };
     let Some(found) = at.find(&head) else {
@@ -431,7 +431,7 @@ fn class_type_parameters_in(facts: &crate::source_facts::SourceFacts, decl: &Nod
 /// (upstream `headTypeArguments`, nine lines of its head).
 fn head_type_arguments(class: &Node, sup: &str, context: &dyn ResolutionContext) -> Vec<String> {
     let head = head_before_brace(class, 9, context);
-    let Ok(at) = Regex::new(&format!(
+    let Some(at) = crate::regex_cache::regex(&format!(
         r"(?:[:,]|(?-u:\b)extends|(?-u:\b)implements)\s*(?:[A-Za-z0-9_.]+\.)?{}\s*<",
         regex::escape(sup)
     )) else {
@@ -482,28 +482,18 @@ pub fn member_type_in_lines(
     name: &str,
     language: Language,
 ) -> Option<String> {
-    let r = regex::escape(name);
-    let pattern = if matches!(language, Language::Kotlin | Language::Swift) {
-        Regex::new(&format!(
-            r"(?-u:\b)(?:val|var|let)\s+{r}\s*:\s*([A-Z][A-Za-z0-9_.]*)"
-        ))
+    let shape = if matches!(language, Language::Kotlin | Language::Swift) {
+        &name_pattern::KEYWORD_MEMBER
     } else {
-        Regex::new(&format!(
-            r"(?:^|[\s(,])([A-Za-z_][A-Za-z0-9_.]*)\s*{TYPE_ARGS}\??\s+{r}\s*(?:[=;,)]|\{{)"
-        ))
+        &name_pattern::TYPED_MEMBER
     };
-    let pattern = pattern.ok()?;
     for (text, depth) in lines {
-        if !text.contains(name) {
-            continue;
-        }
-        let Some(caps) = pattern.captures(text) else {
+        let Some((at, _, written)) = shape.find(text, name) else {
             continue;
         };
-        let at = caps.get(0).map_or(0, |m| m.start());
         let before = &text[..at];
         let in_parens = *depth == 1 && before.matches('(').count() > before.matches(')').count();
-        let written = caps.get(1).map_or("", |m| m.as_str());
+        let written = written.unwrap_or_default();
         if !in_parens && !MEMBER_TYPE_NON_TYPES.contains(&written) {
             return crate::name_matcher::normalize_inferred_type_name(written);
         }
@@ -617,12 +607,12 @@ fn type_parameter_bound_in(
     }
     let t = regex::escape(type_name);
     let variance = r"(?:in\s+|out\s+|reified\s+)?";
-    let (Ok(bound), Ok(where_bound), Ok(declared)) = (
-        Regex::new(&format!(
+    let (Some(bound), Some(where_bound), Some(declared)) = (
+        crate::regex_cache::regex(&format!(
             r"[<,]\s*{variance}{t}\s*(?:extends|:)\s*([A-Z][A-Za-z0-9_.]*)"
         )),
-        Regex::new(&format!(r"(?-u:\b)where\s+{t}\s*:\s*([A-Z][A-Za-z0-9_.]*)")),
-        Regex::new(&format!(r"[<,]\s*{variance}{t}\s*[,>]")),
+        crate::regex_cache::regex(&format!(r"(?-u:\b)where\s+{t}\s*:\s*([A-Z][A-Za-z0-9_.]*)")),
+        crate::regex_cache::regex(&format!(r"[<,]\s*{variance}{t}\s*[,>]")),
     ) else {
         return TypeParameterBound::NotParameter;
     };

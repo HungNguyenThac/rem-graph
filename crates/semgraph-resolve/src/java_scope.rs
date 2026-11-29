@@ -680,15 +680,15 @@ impl<'r> JavaTypeSite<'r> {
             .map_or("", |index| segments[index]);
         let line = self.line(context);
         let name = regex::escape(&self.reference.reference_name);
-        let in_case = Regex::new(&format!(
+        let in_case = crate::regex_cache::regex(&format!(
             r"(?-u:\b)case(?-u:\b)[^:;]*(?-u:\b){name}(?-u:\b)"
         ))
-        .is_ok_and(|label| label.is_match(line));
-        let through_enum = Regex::new(&format!(
+        .is_some_and(|label| label.is_match(line));
+        let through_enum = crate::regex_cache::regex(&format!(
             r"(?-u:\b){}\s*\.\s*{name}(?-u:\b)",
             regex::escape(enum_name)
         ))
-        .is_ok_and(|written| written.is_match(line));
+        .is_some_and(|written| written.is_match(line));
         if in_case || through_enum {
             return true;
         }
@@ -812,9 +812,9 @@ impl<'r> JavaTypeSite<'r> {
                 return Written::default();
             }
             let name = regex::escape(&self.reference.reference_name);
-            let through_new = Regex::new(&format!(r"\.\s*new\s+{name}(?-u:\b)"))
-                .is_ok_and(|shape| shape.is_match(line));
-            let qualifiers = Regex::new(&format!(
+            let through_new = crate::regex_cache::regex(&format!(r"\.\s*new\s+{name}(?-u:\b)"))
+                .is_some_and(|shape| shape.is_match(line));
+            let qualifiers = crate::regex_cache::regex(&format!(
                 r"([A-Za-z_$][A-Za-z0-9_$.]*)\s*\.\s*(?:@[A-Za-z0-9_.]+(?:\([^)]*\))?\s+)*{name}(?-u:\b)"
             ))
             .map(|shape| {

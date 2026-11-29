@@ -874,7 +874,7 @@ pub fn csharp_declared_supers(
         }
     }
     // JavaScript's `.` stops at a line terminator.
-    let Ok(list) = Regex::new(&format!(
+    let Some(list) = crate::regex_cache::regex(&format!(
         r"(?-u:\b){}{}*:{}*([^\n\r\x{{2028}}\x{{2029}}]*?)(?:(?-u:\b)where(?-u:\b)|$)",
         regex::escape(&decl.name),
         JS_SPACE,

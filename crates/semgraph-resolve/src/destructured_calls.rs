@@ -170,10 +170,9 @@ fn destructured_call_target(
     context: &dyn ResolutionContext,
 ) -> Option<ResolvedRef> {
     let name = regex::escape(&reference.reference_name);
-    let shadow = Regex::new(&format!(
+    let shadow = crate::regex_cache::regex(&format!(
         r"(?-u:\b)(?:const|let|var|function|class)\s+(?:{name}(?-u:\b)|\{{[^}}]*(?-u:\b){name}(?-u:\b))"
-    ))
-    .ok()?;
+    ))?;
     if shadow.is_match(rest) {
         return None;
     }
@@ -219,11 +218,10 @@ fn destructured_call_target(
         return None;
     }
     let callee_text = facts.join_lines(first, last, "\n");
-    let returns = Regex::new(&format!(
+    let returns = crate::regex_cache::regex(&format!(
         r"(?s)(?-u:\b)return\s*\{{.*?(?-u:\b){}(?-u:\b)",
         regex::escape(key)
-    ))
-    .ok()?;
+    ))?;
     if !returns.is_match(&callee_text) {
         return None;
     }

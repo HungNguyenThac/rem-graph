@@ -302,14 +302,14 @@ pub(crate) fn is_python_locally_bound(
             // Code only: a docstring's `as user_display` binds nothing.
             let (code, lines) = facts.python_comment_free();
             let line = |index: usize| (index < lines.line_count()).then(|| lines.line(code, index));
-            let (Ok(assigns), Ok(targets), Ok(params)) = (
-                Regex::new(&format!(
+            let (Some(assigns), Some(targets), Some(params)) = (
+                crate::regex_cache::regex(&format!(
                     r"^\s*(?:[0-9A-Za-z_\s,*()\[\]]*,\s*)?\(?\*?{n}\)?\s*(?:,[0-9A-Za-z_\s,*()\[\]]*)?(?::[^=]+)?=(?:[^=]|$)"
                 )),
-                Regex::new(&format!(
+                crate::regex_cache::regex(&format!(
                     r"(?-u:\b)for\s+[0-9A-Za-z_\s,()]*(?-u:\b){n}(?-u:\b)[0-9A-Za-z_\s,()]*\s+in(?-u:\b)|(?-u:\b)as\s+{n}(?-u:\b)"
                 )),
-                Regex::new(&format!(r"[(,]\s*\*{{0,2}}{n}\s*(?:[:=,)]|$)")),
+                crate::regex_cache::regex(&format!(r"[(,]\s*\*{{0,2}}{n}\s*(?:[:=,)]|$)")),
             ) else {
                 return false;
             };
@@ -346,10 +346,10 @@ pub(crate) fn is_python_locally_bound(
     locally
         || facts.node_decision("python_module_binding", name, |facts| {
             let (code, lines) = facts.python_comment_free();
-            Regex::new(&format!(
+            crate::regex_cache::regex(&format!(
                 r"^(?:[0-9A-Za-z_,\s]*,\s*)?{n}\s*(?:,[0-9A-Za-z_\s,]*)?(?::[^=]+)?=(?:[^=]|$)"
             ))
-            .is_ok_and(|top| {
+            .is_some_and(|top| {
                 (0..lines.line_count()).any(|index| top.is_match(lines.line(code, index)))
             })
         })
@@ -536,11 +536,10 @@ pub(crate) fn python_fixture_return_type(
         let signature = signature_end
             .find(&header)
             .map_or(header.as_str(), |end| &header[..end.start()]);
-        let param = Regex::new(&format!(
+        let param = crate::regex_cache::regex(&format!(
             r"[(,]\s*{}\s*(?:[:=,)]|$)",
             regex::escape(receiver)
-        ))
-        .ok()?;
+        ))?;
         if !param.is_match(signature) {
             return None;
         }
@@ -579,11 +578,10 @@ pub(crate) fn python_fixture_return_type(
         let direct = if found.get(2).is_some() {
             Some(value.to_string())
         } else {
-            Regex::new(&format!(
+            crate::regex_cache::regex(&format!(
                 r"(?m)^\s*{}\s*=\s*([A-Za-z_][0-9A-Za-z_.]*)\s*\(",
                 regex::escape(value)
-            ))
-            .ok()?
+            ))?
             .captures(&body)
             .and_then(|assigned| assigned.get(1))
             .map(|callee| callee.as_str().to_string())

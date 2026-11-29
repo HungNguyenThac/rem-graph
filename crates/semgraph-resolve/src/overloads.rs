@@ -426,7 +426,7 @@ fn generic_head(
     let text = crate::csharp_scopes::blank_non_code(&facts.join_lines(start, end, "\n"));
     // The first `name(` or `name<…>(` is the declaration's own head, as in
     // [`paren_list_after`]; a later overload's type parameters are not its.
-    let Ok(pattern) = Regex::new(&format!(
+    let Some(pattern) = crate::regex_cache::regex(&format!(
         r"(?-u:\b){}\s*(?:<([^<>()]*)>)?\s*\(",
         regex::escape(name)
     )) else {
@@ -694,11 +694,10 @@ pub(crate) fn paren_list_after(
     }
     let text = facts.join_lines(start, end, "\n");
     let rest = text.get(column..)?;
-    let at = Regex::new(&format!(
+    let at = crate::regex_cache::regex(&format!(
         r"(?-u:\b){}\s*(?:<[^<>()]*>)?\s*\(",
         regex::escape(name)
-    ))
-    .ok()?
+    ))?
     .find(rest)?;
     let open = column + at.end() - 1;
     let mut depth = 0usize;

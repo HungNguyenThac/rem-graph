@@ -1863,12 +1863,12 @@ impl ReferenceResolver {
         else {
             return Some(result);
         };
-        let via_super = Regex::new(&format!(
+        let via_super = crate::regex_cache::regex(&format!(
             r"(?:(?-u:\b)(?:super|base)\s*(?:\(\s*(?:[A-Za-z0-9_.]+\s*,\s*[A-Za-z0-9_]+)?\s*\))?\s*\??\.\s*|\[\s*super\s+|(?-u:\b)parent\s*::\s*){}(?-u:\b)",
             regex::escape(name)
         ));
         match via_super {
-            Ok(via_super) if via_super.is_match(&line) => None,
+            Some(via_super) if via_super.is_match(&line) => None,
             _ => Some(result),
         }
     }

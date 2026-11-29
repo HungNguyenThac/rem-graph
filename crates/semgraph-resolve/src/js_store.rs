@@ -335,11 +335,10 @@ fn match_selected_store_call(
         return None;
     }
     let code = code_before(&facts, 0, reference)?;
-    let binding = Regex::new(&format!(
+    let binding = crate::regex_cache::regex(&format!(
         r"(?-u:\b)const\s+{}\s*=\s*([A-Za-z0-9_$]+)\s*\(\s*(?:\(\s*([A-Za-z0-9_$]+)\s*\)|([A-Za-z0-9_$]+))\s*=>\s*([A-Za-z0-9_$]+)\.([A-Za-z0-9_$]+)\s*\)",
         regex::escape(name)
-    ))
-    .ok()?;
+    ))?;
     let call_scope = brace_stack(&code, code.len());
     let bindings = binding.captures_iter(&code).collect::<Vec<_>>();
     for captures in bindings.iter().rev() {

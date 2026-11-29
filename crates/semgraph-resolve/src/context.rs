@@ -84,9 +84,6 @@ struct Caches {
     lua_tables: Option<Arc<crate::lua_scope::LuaTables>>,
     dart_tables: Option<Arc<crate::dart_scope::DartTables>>,
     dart_libraries: Option<Arc<crate::dart_libraries::DartLibraries>>,
-    /// The last few compiled pattern sets, most recent last
-    /// ([`ResolutionContext::compiled_patterns`]).
-    patterns: std::collections::VecDeque<CompiledPatterns>,
     /// The last few nodes read by id, most recent last.
     nodes_by_id: std::collections::VecDeque<(String, Option<Arc<Node>>)>,
     cfml_tables: Option<Arc<crate::cfml_scope::CfmlTables>>,
@@ -95,17 +92,6 @@ struct Caches {
     go_tables: Option<Arc<crate::go_packages::GoTables>>,
     solidity_tables: Option<Arc<crate::solidity_scope::SolidityTables>>,
 }
-
-/// A compiled pattern set by its key.
-type CompiledPatterns = (
-    String,
-    Arc<Vec<(regex::Regex, crate::name_matcher::PatternCheck)>>,
-);
-
-/// The most compiled pattern sets a store context keeps: a set takes a
-/// megabyte or more (CFML's eight about 3.3 MB), so a few, enough for the
-/// receivers one file's references write in turn.
-const PATTERN_MEMO_LIMIT: usize = 8;
 
 /// The most nodes a store context keeps by id: the gates one reference passes
 /// read its target's node in turn, each a query of its own otherwise.
@@ -152,7 +138,6 @@ impl Caches {
             lua_tables: None,
             dart_tables: None,
             dart_libraries: None,
-            patterns: std::collections::VecDeque::new(),
             nodes_by_id: std::collections::VecDeque::new(),
             cfml_tables: None,
             swift_tables: None,
@@ -222,7 +207,6 @@ impl<'a> StoreResolutionContext<'a> {
         c.lua_tables = None;
         c.dart_tables = None;
         c.dart_libraries = None;
-        c.patterns.clear();
         c.nodes_by_id.clear();
         c.cfml_tables = None;
         c.swift_tables = None;
@@ -676,30 +660,6 @@ impl ResolutionContext for StoreResolutionContext<'_> {
                 .dart_libraries
                 .get_or_insert_with(|| Arc::new(crate::dart_libraries::DartLibraries::new())),
         )
-    }
-
-    fn compiled_patterns(
-        &self,
-        key: &str,
-        build: &dyn Fn() -> Vec<(regex::Regex, crate::name_matcher::PatternCheck)>,
-    ) -> Arc<Vec<(regex::Regex, crate::name_matcher::PatternCheck)>> {
-        {
-            let mut c = self.caches.borrow_mut();
-            if let Some(at) = c.patterns.iter().position(|(k, _)| k == key)
-                && let Some(entry) = c.patterns.remove(at)
-            {
-                let set = Arc::clone(&entry.1);
-                c.patterns.push_back(entry);
-                return set;
-            }
-        }
-        let set = Arc::new(build());
-        let mut c = self.caches.borrow_mut();
-        while c.patterns.len() >= PATTERN_MEMO_LIMIT {
-            c.patterns.pop_front();
-        }
-        c.patterns.push_back((key.to_string(), Arc::clone(&set)));
-        set
     }
 
     fn cfml_tables(&self) -> Arc<crate::cfml_scope::CfmlTables> {

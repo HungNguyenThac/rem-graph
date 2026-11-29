@@ -1,10 +1,11 @@
 //! Compiled regexes for patterns resolution builds from names at run time.
 //!
-//! A pattern such as `\bclient\b\s*=\s*new\s+…` is built per reference from
-//! its receiver or member name, and the same name recurs across a file's
+//! A pattern such as `\bclient\b\s*=\s*([A-Z][\w.]*)` is built per reference
+//! from its receiver or member name, and the same name recurs across a file's
 //! references: compiling it each time was 37% of an incremental sync's
 //! resolution (anhduong-academy, 22.6k references). A regex is a pure function
-//! of its pattern, so reusing one changes no answer.
+//! of its pattern, so reusing one changes no answer. The receiver and member
+//! declaration patterns compile no name at all ([`crate::name_pattern`]).
 
 use std::cell::RefCell;
 use std::collections::HashMap;

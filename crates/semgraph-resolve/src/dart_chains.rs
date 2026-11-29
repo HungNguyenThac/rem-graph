@@ -1449,11 +1449,10 @@ impl Typing<'_> {
         let code = self.code(&constant.file_path)?;
         let from = code.line_start(constant.start_line)?;
         let window = &code.text[from..floor_boundary(&code.text, from + 600)];
-        let head = Regex::new(&format!(
+        let head = crate::regex_cache::regex(&format!(
             r"(?-u:\b)(?:const|final|var)\s+(?:([A-Za-z_$][A-Za-z0-9_$.]*)\s*(?:<[^;=]*>)?\s*\??\s+)?{}\s*(=)(?:[^=>]|$)",
             regex::escape(&constant.name)
-        ))
-        .ok()?;
+        ))?;
         let caps = head.captures(window)?;
         if let Some(written) = caps.get(1)
             && !NON_TYPE_WORDS.contains(&written.as_str())
@@ -1476,16 +1475,14 @@ impl Typing<'_> {
         let lineage = dart_lineage(type_name, self.context);
         let mut order: Vec<&(String, u64)> = lineage.order.iter().collect();
         order.sort_by_key(|(_, depth)| *depth);
-        let getter = Regex::new(&format!(
+        let getter = crate::regex_cache::regex(&format!(
             r"(?:^|[\s;{{}}])([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^;{{}}=]*>)?\s*\??\s+get\s+{}\s*;",
             regex::escape(name)
-        ))
-        .ok()?;
-        let initializer = Regex::new(&format!(
+        ))?;
+        let initializer = crate::regex_cache::regex(&format!(
             r"(?-u:\b)(?:final|var|late)\s+{}\s*(=)(?:[^=>]|$)",
             regex::escape(name)
-        ))
-        .ok()?;
+        ))?;
         for (owner, _) in order {
             for decl in self.context.get_nodes_by_name_shared(owner) {
                 if decl.language != Language::Dart || !is_dart_type_kind(decl.kind) {
@@ -1568,11 +1565,11 @@ pub(crate) fn is_setter(node: &Node, context: &dyn ResolutionContext) -> bool {
     let head = head.as_str();
     let setter = head.contains("set")
         && head.contains(node.name.as_str())
-        && Regex::new(&format!(
+        && crate::regex_cache::regex(&format!(
             r"^[^={{;]*?(?-u:\b)set\s+{}\s*\(",
             regex::escape(&node.name)
         ))
-        .is_ok_and(|setter| setter.is_match(head));
+        .is_some_and(|setter| setter.is_match(head));
     if let Ok(mut memo) = tables.setters.lock() {
         memo.insert(node.id.clone(), setter);
     }

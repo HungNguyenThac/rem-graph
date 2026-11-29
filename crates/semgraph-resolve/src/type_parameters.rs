@@ -276,12 +276,12 @@ fn scala_member_in_scope(
     }
     // Imported: `import cats.data.FreeT.FlatMapped._`, `Owner.{A, B}`, `Owner.*`.
     let text = context.read_file(&reference.file_path).unwrap_or_default();
-    Regex::new(&format!(
+    crate::regex_cache::regex(&format!(
         r"(?-u:\b)import\s+[\w.]*(?-u:\b){owner}\.(?:_|\*|given(?-u:\b)|\{{[^}}]*(?-u:\b)(?:_|\*|{target})(?-u:\b)[^}}]*\}}|{target}(?-u:\b))",
         owner = regex::escape(&owner.name),
         target = regex::escape(&target.name),
     ))
-    .is_ok_and(|imports| imports.is_match(&text))
+    .is_some_and(|imports| imports.is_match(&text))
 }
 
 /// Line `line` (1-based) of `file`.

@@ -612,20 +612,6 @@ pub trait ResolutionContext {
         Arc::new(crate::dart_libraries::DartLibraries::new())
     }
 
-    /// The compiled pattern set `build` makes for `key` (a receiver's type
-    /// patterns, a PHP property's). A context that resolves one sync's
-    /// references in turn keeps the last few, since the same receivers recur
-    /// within a file; one shared by a parallel pass compiles each time, as a
-    /// set takes a megabyte or more (W4-PHP-01).
-    fn compiled_patterns(
-        &self,
-        key: &str,
-        build: &dyn Fn() -> Vec<(regex::Regex, crate::name_matcher::PatternCheck)>,
-    ) -> Arc<Vec<(regex::Regex, crate::name_matcher::PatternCheck)>> {
-        let _ = key;
-        Arc::new(build())
-    }
-
     /// The CFML `extends` chains of one resolution pass (W4-CF-01).
     fn cfml_tables(&self) -> Arc<crate::cfml_scope::CfmlTables> {
         Arc::new(crate::cfml_scope::CfmlTables::new())

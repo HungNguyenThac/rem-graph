@@ -370,11 +370,11 @@ pub(crate) fn python_members(
         let start = class.start_line.saturating_sub(1).max(0) as usize;
         let end = (class.end_line.max(0) as usize).min(lines.line_count());
         let body = lines.join(code, start.min(end), end, "\n");
-        let shadow = Regex::new(&format!(
+        let shadow = crate::regex_cache::regex(&format!(
             r"(?m)^\s*(?:(?:self|cls)\.)?{}\s*(?:=|:)",
             regex::escape(member)
         ));
-        if shadow.is_ok_and(|pattern| pattern.is_match(&body)) {
+        if shadow.is_some_and(|pattern| pattern.is_match(&body)) {
             return vec![Arc::new(class.clone())];
         }
     }
@@ -433,11 +433,10 @@ fn python_local_type(
     let facts = context.source_facts(&reference.file_path)?;
     let (code, lines) = facts.python_comment_free();
     let name = regex::escape(receiver);
-    let declaration = Regex::new(&format!(
+    let declaration = crate::regex_cache::regex(&format!(
         r#"^\s*{name}\s*(?::\s*["']?([\w.]+)["']?)?\s*=\s*(.*)$"#
-    ))
-    .ok()?;
-    let annotation = Regex::new(&format!(r#"^\s*{name}\s*:\s*["']?([\w.]+)"#)).ok()?;
+    ))?;
+    let annotation = crate::regex_cache::regex(&format!(r#"^\s*{name}\s*:\s*["']?([\w.]+)"#))?;
     let constructor = Regex::new(r"^([A-Z][\w.]*)\s*\(").expect("constructor pattern");
     let lowest = caller.as_ref().map_or(1, |caller| caller.start_line).max(1) - 1;
     let mut index = reference.line - 1;
@@ -469,8 +468,7 @@ fn python_local_type(
         index -= 1;
     }
     let signature = caller?.signature.clone()?;
-    Regex::new(&format!(r#"(?-u:\b){name}\s*:\s*["']?([\w.]+)"#))
-        .ok()?
+    crate::regex_cache::regex(&format!(r#"(?-u:\b){name}\s*:\s*["']?([\w.]+)"#))?
         .captures(&signature)
         .and_then(|captures| captures.get(1))
         .map(|declared| declared.as_str().to_string())
@@ -489,14 +487,12 @@ fn python_field_type(
     let facts = context.source_facts(&reference.file_path)?;
     let (code, lines) = facts.python_comment_free();
     let field = regex::escape(field);
-    let assignment = Regex::new(&format!(
+    let assignment = crate::regex_cache::regex(&format!(
         r#"^\s*(?:self|cls)\.{field}\s*(?::\s*["']?([\w.]+)["']?)?\s*=\s*(.*)$"#
-    ))
-    .ok()?;
-    let annotation = Regex::new(&format!(
+    ))?;
+    let annotation = crate::regex_cache::regex(&format!(
         r#"^\s*(?:(?:self|cls)\.)?{field}\s*:\s*["']?([\w.]+)"#
-    ))
-    .ok()?;
+    ))?;
     let receiver_prefix = Regex::new(r"^\s*(?:self|cls)\.").expect("receiver prefix pattern");
     let constructor = Regex::new(r"^([A-Z][\w.]*)\s*\(").expect("constructor pattern");
     let member_prefix = format!("{}::", owner.qualified_name);
@@ -551,11 +547,10 @@ fn python_field_type(
             && is_word(parameter)
         {
             if let Some(declared) = method.signature.as_deref().and_then(|signature| {
-                Regex::new(&format!(
+                crate::regex_cache::regex(&format!(
                     r#"(?-u:\b){}\s*:\s*["']?([\w.]+)"#,
                     regex::escape(parameter)
-                ))
-                .ok()?
+                ))?
                 .captures(signature)
                 .and_then(|captures| captures.get(1))
                 .map(|declared| declared.as_str().to_string())

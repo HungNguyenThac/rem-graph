@@ -435,12 +435,10 @@ fn declaration_facts(
             keep(out);
             continue;
         };
-        if might_declare_type(&slice, name) {
-            let types: Vec<String> =
-                import_resolver::declared_value_types(node.language, name, &slice).collect();
-            if !types.is_empty() {
-                out.push(format!("types\t{name}\t{}", types.join("\t")));
-            }
+        let types: Vec<String> =
+            import_resolver::declared_value_types(node.language, name, &slice).collect();
+        if !types.is_empty() {
+            out.push(format!("types\t{name}\t{}", types.join("\t")));
         }
         if is_object_literal_language(node.language) && slice.contains('{') {
             // A binding of this file needs no line: the edge to it points
@@ -596,32 +594,6 @@ pub fn renamed(re_exports: &[ReExport], names: &BTreeSet<String>) -> BTreeSet<St
         }
     }
     out
-}
-
-/// Whether `slice` writes `name` where a receiver-type pattern can match it:
-/// followed by `:` and a capital, or by `= new`. Never false where a pattern
-/// matches; it spares compiling two regexes for every other value.
-fn might_declare_type(slice: &str, name: &str) -> bool {
-    let Some(first) = name.chars().next() else {
-        return false;
-    };
-    let mut from = 0;
-    // Occurrences can overlap, which `match_indices` would skip.
-    while let Some(found) = slice[from..].find(name) {
-        let at = from + found;
-        let rest = slice[at + name.len()..].trim_start();
-        if rest.strip_prefix(':').is_some_and(|rest| {
-            rest.trim_start()
-                .starts_with(|c: char| c.is_ascii_uppercase())
-        }) || rest
-            .strip_prefix('=')
-            .is_some_and(|rest| rest.trim_start().starts_with("new"))
-        {
-            return true;
-        }
-        from = at + first.len_utf8();
-    }
-    false
 }
 
 #[cfg(test)]
@@ -866,48 +838,6 @@ mod tests {
                 "{before:?}"
             );
         }
-    }
-
-    #[test]
-    fn the_cheap_filter_never_refuses_what_a_receiver_pattern_matches() {
-        let slices = [
-            "const client = new Api()",
-            "const client=new Api()",
-            "const client\n  =\n  new\n  Api()",
-            "const client: Api = make()",
-            "const client\u{a0}:\u{2028}Api",
-            "const client: api = make()",
-            "const client = newish",
-            "const client = make()",
-            "const clientB = new Api()",
-            "const client = clientclient: Api",
-            "const my$client = new Api()",
-            "const $client = new Api()",
-            "const client$ = new Api()",
-            "{ client : Api }",
-            "client == new Api()",
-            "a.client.client = new Api()",
-        ];
-        let names = ["client", "clientB", "my$client", "$client", "client$", "aa"];
-        let overlapping = ["aaa: Api", "aaaa = new Api()"];
-        for slice in slices.into_iter().chain(overlapping) {
-            for name in names {
-                let matched = crate::name_matcher::local_receiver_type_patterns(
-                    Language::TypeScript,
-                    &crate::name_matcher::regex_escape(name),
-                )
-                .iter()
-                .any(|(pattern, _)| pattern.is_match(slice));
-                assert!(
-                    !matched || might_declare_type(slice, name),
-                    "{name:?} in {slice:?}"
-                );
-            }
-        }
-        assert!(might_declare_type("const client\n=\nnew Api()", "client"));
-        assert!(might_declare_type("const my$client: Api", "my$client"));
-        assert!(!might_declare_type("const client = make()", "client"));
-        assert!(!might_declare_type("const clientB = new Api()", "client"));
     }
 
     fn names(text: &str) -> BTreeMap<String, String> {

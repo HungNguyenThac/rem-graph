@@ -5,7 +5,7 @@
 //! cross-language family gate — mirror the upstream exactly. Every strategy cites its
 //! upstream source range.
 
-use crate::member_types::TYPE_ARGS;
+use crate::name_pattern;
 use crate::object_literal::{LiteralLookup, object_literal_property, property_contains};
 use crate::source_facts::{SourceFacts, TsFieldDeclaration};
 use crate::strip_comments::{CommentLang, strip_comments_for_regex};
@@ -256,8 +256,10 @@ fn has_bridge_evidence(
             };
             return cgo_import()
                 .is_match(&strip_comments_for_regex(facts.source(), CommentLang::Go))
-                && Regex::new(&format!(r"(?m)^//export {name}\r?\nfunc {name}\s*\("))
-                    .is_ok_and(|export| export.is_match(&declaration));
+                && crate::regex_cache::regex(&format!(
+                    r"(?m)^//export {name}\r?\nfunc {name}\s*\("
+                ))
+                .is_some_and(|export| export.is_match(&declaration));
         }
         if candidate.language == Language::Rust {
             let start = (candidate.start_line.max(1) - 1) as usize;
@@ -268,10 +270,10 @@ fn has_bridge_evidence(
             } else {
                 String::new()
             };
-            return Regex::new(&format!(
+            return crate::regex_cache::regex(&format!(
                 r#"(?-u:\b)pub\s+extern\s+"C"\s+fn\s+{name}(?-u:\b)"#
             ))
-            .is_ok_and(|export| {
+            .is_some_and(|export| {
                 export.is_match(&strip_comments_for_regex(&declaration, CommentLang::Rust))
             });
         }
@@ -286,10 +288,10 @@ fn has_bridge_evidence(
                 && reference.reference_name == format!("C.{}", candidate.name);
         }
         if reference.language == Language::Rust {
-            return Regex::new(&format!(
+            return crate::regex_cache::regex(&format!(
                 r#"extern\s+"C"\s*\{{[^}}]*(?-u:\b)fn\s+{name}\s*\("#
             ))
-            .is_ok_and(|block| {
+            .is_some_and(|block| {
                 block.is_match(&strip_comments_for_regex(facts.source(), CommentLang::Rust))
             });
         }
@@ -2118,11 +2120,11 @@ fn is_this_call_in_own_file(
     else {
         return false;
     };
-    Regex::new(&format!(
+    crate::regex_cache::regex(&format!(
         r"(?-u:\b)this\s*\??\.\s*{}\s*\(",
         regex::escape(&node.name)
     ))
-    .is_ok_and(|pattern| pattern.is_match(&line))
+    .is_some_and(|pattern| pattern.is_match(&line))
 }
 
 /// A plain JS identifier, `/^[A-Za-z_$][\w$]*$/`.
@@ -2973,6 +2975,7 @@ pub fn match_by_exact_name(
     let kotlin_site = crate::kotlin_scope::KotlinSite::new(reference);
     let kotlin_std_chain = crate::kotlin_scope::std_chain_receiver(reference, context);
     let scala_bare = crate::scala_scope::is_scala_bare_call(reference);
+    let scala_site = crate::scala_scope::ScalaSite::new(reference, context);
     let csharp_type_ref = crate::csharp_types::is_csharp_type_ref(reference, context);
     // A bare C# name whose line shows no receiver (upstream #2151).
     let csharp_bare = crate::csharp_types::is_csharp_bare_name(reference)
@@ -3174,9 +3177,7 @@ pub fn match_by_exact_name(
         .filter(|n| !crate::kotlin_scope::is_kotlin_number_bitwise(n, reference))
         // A bare Scala name reaches only a member in reach (upstream #2160,
         // #2193, #2199).
-        .filter(|n| {
-            !scala_bare || crate::scala_scope::is_scala_member_in_scope(n, reference, context)
-        })
+        .filter(|n| !scala_bare || scala_site.can_mean(n))
         // A C# type position names a type, never a member sharing its name
         // (upstream #2121).
         .filter(|n| !csharp_type_ref || crate::csharp_types::can_name_in_type_position(n))
@@ -3869,11 +3870,10 @@ struct CppRebinding {
 impl CppRebinding {
     fn new(escaped_receiver: &str) -> Option<Self> {
         Some(Self {
-            range_variable: Regex::new(&format!(r"\b{escaped_receiver}\s*:")).ok()?,
-            binding: Regex::new(&format!(
+            range_variable: crate::regex_cache::regex(&format!(r"\b{escaped_receiver}\s*:"))?,
+            binding: crate::regex_cache::regex(&format!(
                 r"\bauto\s*&{{0,2}}\s*\[[^\]]*\b{escaped_receiver}\b[^\]]*\]"
-            ))
-            .ok()?,
+            ))?,
         })
     }
 
@@ -3911,7 +3911,7 @@ fn infer_cpp_auto_initializer_type(
     depth: u32,
 ) -> Option<String> {
     let escaped = regex_escape(receiver_name);
-    let assign = Regex::new(&format!(r"\b{escaped}\b\s*=\s*([^;]+)")).ok()?;
+    let assign = crate::regex_cache::regex(&format!(r"\b{escaped}\b\s*=\s*([^;]+)"))?;
     let init = assign.captures(line)?.get(1)?.as_str().trim();
 
     static NEW_RE: OnceLock<Regex> = OnceLock::new();
@@ -4512,214 +4512,6 @@ pub(crate) fn normalize_inferred_type_name(raw: &str) -> Option<String> {
     Some(seg.to_string())
 }
 
-/// Per-language patterns recovering a local variable's (or typed parameter's)
-/// declared type from its declaration/initializer line. Each regex captures the
-/// type in group 1; `r` is the already-escaped receiver name. Ordered
-/// most-specific first. The type-annotation / typed-parameter forms (#1125) are
-/// baked into the second pattern per language. Languages without a pattern set
-/// (the C++ path uses its own dedicated inferrer) return an empty vector.
-pub(crate) fn local_receiver_type_patterns(
-    language: Language,
-    r: &str,
-) -> Vec<(Regex, PatternCheck)> {
-    local_receiver_type_patterns_tagged(language, r)
-}
-
-/// What a receiver-type pattern needs checked beyond its regex, which the
-/// `regex` crate cannot say: it has no look-around.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PatternCheck {
-    /// Nothing beyond the match.
-    None,
-    /// The Lua/Luau `receiver: Type` ANNOTATION: `lg:Log()` is byte-identical
-    /// to the Luau annotation `lg: Logger`, so the call form is rejected here
-    /// (#1124).
-    LuaAnnotation,
-    /// A Python `name = Cls(…)` is a statement of its own: one whose line goes
-    /// on to end in a comma is a keyword argument inside a call
-    /// (`prefix=IPNetwork(…),`, upstream #2169 `(?![^\n]*,\s*$)`).
-    PythonStatement,
-}
-
-impl PatternCheck {
-    /// Whether a match of the pattern in `text` (`whole`, with its type
-    /// `capture`) passes.
-    pub fn passes(self, text: &str, whole: regex::Match<'_>, capture: regex::Match<'_>) -> bool {
-        match self {
-            Self::None => true,
-            Self::LuaAnnotation => !lua_annotation_is_method_call(text, capture.end()),
-            Self::PythonStatement => {
-                let rest = &text[whole.end()..];
-                let line_end = rest.find('\n').unwrap_or(rest.len());
-                !rest[..line_end]
-                    .rfind(',')
-                    .is_some_and(|comma| rest[comma + 1..].trim().is_empty())
-            }
-        }
-    }
-}
-
-/// The receiver-type patterns of `language`, each with the check its match
-/// needs.
-fn local_receiver_type_patterns_tagged(language: Language, r: &str) -> Vec<(Regex, PatternCheck)> {
-    let build = |src: String| crate::regex_cache::regex(&src).map(|re| (re, PatternCheck::None));
-    let pats: Vec<String> = match language {
-        Language::TypeScript | Language::Tsx | Language::JavaScript | Language::Jsx => vec![
-            format!(r"\b{r}\b\s*=\s*new\s+([A-Za-z_$][\w.$]*)"),
-            format!(r"\b{r}\b\s*:\s*([A-Z][\w.$]*)"),
-        ],
-        Language::Python => {
-            let mut out = Vec::new();
-            for (src, check) in [
-                // group = VLANGroup.objects.create(…): a Django manager call
-                // that returns one instance of the model, not `filter` / `all`
-                // (a QuerySet; upstream #2175).
-                (
-                    format!(
-                        r"(?:^|;)\s*{r}\s*=\s*([A-Z]\w*)\.objects\.(?:create|get|first|last|latest|earliest|get_by_natural_key)\s*\("
-                    ),
-                    PatternCheck::None,
-                ),
-                // lg = Logger(...), a statement of its own (upstream #2169).
-                (
-                    format!(r"(?:^|;)\s*{r}\s*=\s*([A-Z][\w.]*)\s*\("),
-                    PatternCheck::PythonStatement,
-                ),
-                // Quoted forward references are ordinary Python annotations
-                // (and the form produced by `from __future__ import
-                // annotations`). Keep this stricter shape before the unquoted
-                // annotation pattern so `obj: "pkg.Type"` recovers the same
-                // receiver type as `obj: pkg.Type` (#1684).
-                (
-                    format!(r#"\b{r}\b\s*:\s*["']([A-Z][\w.]*)["']"#),
-                    PatternCheck::None,
-                ),
-                (format!(r"\b{r}\b\s*:\s*([A-Z][\w.]*)"), PatternCheck::None),
-            ] {
-                if let Ok(re) = Regex::new(&src) {
-                    out.push((re, check));
-                }
-            }
-            return out;
-        }
-        // `FMResultSet *rs = …`, `NSString * _Nullable name;`, a block's
-        // `^(FMResultSet *rs)`, never a function `Foo *rs(void)` (upstream's
-        // `(?!\s*\()`, read here as the character after the name), and a
-        // method parameter, `- (void)read:(nullable FMResultSet *)rs`
-        // (upstream #2150).
-        Language::ObjC => vec![
-            format!(
-                r"\b([A-Z]\w*)\s*(?:<[^<>;]*>\s*)?\*\s*(?:(?:_Nullable|_Nonnull|__strong|__weak|__unsafe_unretained|const)\s+)*{r}\b(?:\s*$|\s*[^\s(])"
-            ),
-            format!(
-                r"\(\s*(?:(?:nullable|nonnull|__kindof)\s+)*([A-Z]\w*)\s*(?:<[^<>)]*>\s*)?\*[^)]*\)\s*{r}\b"
-            ),
-        ],
-        // A generic or array type (`Pair<L, R> pair`, `String[] args`) and an
-        // enhanced-for variable (upstream #2171).
-        Language::Java => vec![
-            format!(r"\b{r}\b\s*=\s*new\s+([A-Za-z_][\w.]*)"),
-            format!(r"\b([A-Z][\w.]*)\s*{TYPE_ARGS}\s+{r}\b\s*[=;,)]"),
-            format!(r"\bfor\s*\(\s*(?:final\s+)?([A-Z][\w.]*)\s*{TYPE_ARGS}\s+{r}\s*:"),
-        ],
-        Language::Kotlin => vec![
-            format!(r"\b{r}\b\s*=\s*([A-Z][\w.]*)\s*\("),
-            format!(r"\b{r}\b\s*:\s*([A-Z][\w.]*)"),
-        ],
-        // A generic, nullable or array type (`List<string> names`,
-        // `JProperty? p`) and a `foreach` variable (upstream #2171).
-        Language::CSharp => vec![
-            format!(r"\b{r}\b\s*=\s*new\s+([A-Za-z_][\w.]*)"),
-            format!(r"\b([A-Z][\w.]*)\s*{TYPE_ARGS}\??\s+{r}\b\s*[=;,)]"),
-            format!(r"\bforeach\s*\(\s*([A-Z][\w.]*)\s*{TYPE_ARGS}\??\s+{r}\s+in\b"),
-        ],
-        Language::Swift => vec![
-            format!(r"\b{r}\b\s*=\s*([A-Z][\w.]*)\s*\("),
-            format!(r"\b{r}\b\s*:\s*([A-Z][\w.]*)"),
-        ],
-        // CFML (upstream #1155): `svc = new UserService()` / `new
-        // path.to.UserService()` (the type is the last segment; the path
-        // tells same-named components apart, `cfml_scope::typed_receiver_call`),
-        // `createObject("component", "path.to.X")` and the one-argument
-        // `createObject("path.to.X")`, a typed cfscript parameter
-        // (`required UserService svc`; CFML's built-in types are lowercase by
-        // convention), a `<cfargument>` and a component `property` (WireBox's
-        // `inject` included), either attribute order. The scan reads raw
-        // lines, so tag markup (`<cfset svc = new X()>`) matches too.
-        Language::Cfml => vec![
-            format!(r"\b{r}\b\s*=\s*new\s+([A-Za-z_][\w.]*)"),
-            format!(
-                r#"\b{r}\b\s*=\s*[Cc]reate[Oo]bject\s*\(\s*["']component["']\s*,\s*["']([\w.]+)["']"#
-            ),
-            format!(r#"\b{r}\b\s*=\s*[Cc]reate[Oo]bject\s*\(\s*["']([\w.]+)["']\s*\)"#),
-            format!(r"\b([A-Z][\w.]*)\s+{r}\b\s*[=;,)]"),
-            format!(
-                r#"(?i)\bcfargument[^>\n]*\bname\s*=\s*["']{r}["'][^>\n]*\btype\s*=\s*["']([\w.]+)["']"#
-            ),
-            format!(
-                r#"(?i)\bcfargument[^>\n]*\btype\s*=\s*["']([\w.]+)["'][^>\n]*\bname\s*=\s*["']{r}["']"#
-            ),
-            format!(
-                r#"(?i)\b(?:cf)?property\b[^;\n]*\bname\s*=\s*["']{r}["'][^;\n]*\b(?:type|inject)\s*=\s*["']([\w.]+)["']"#
-            ),
-            format!(
-                r#"(?i)\b(?:cf)?property\b[^;\n]*\b(?:type|inject)\s*=\s*["']([\w.]+)["'][^;\n]*\bname\s*=\s*["']{r}["']"#
-            ),
-        ],
-        Language::Rust => vec![
-            format!(r"\blet\s+(?:mut\s+)?{r}\b(?:\s*:[^=]+)?\s*=\s*&?(?:mut\s+)?([A-Z]\w*)"),
-            format!(r"\b{r}\s*:\s*&?(?:mut\s+)?([A-Z]\w*)"),
-        ],
-        Language::Go => vec![
-            format!(r"\b{r}\b\s*:=\s*&?([A-Za-z_][\w.]*)\s*\{{"),
-            format!(r"\bvar\s+{r}\s+\*?([A-Za-z_][\w.]*)"),
-            // A method receiver or parameter of an unexported type — `func (s
-            // *server)`, `func (c *cache[T])`, `func handle(h *handler)`, a
-            // line of a multi-line parameter list or `var (…)` block: a
-            // lowercase type only where a parameter list puts it, after `(`,
-            // `,` or nothing and before `,`, `)` or the line's end (upstream
-            // #2323).
-            format!(r"(?:^|[(,])\s*{r}\s+\*?([a-z_]\w*)\s*(?:\[[^\]]*\])?\s*(?:[,)]|$)"),
-            format!(r"\b{r}\s+\*?([A-Z][\w.]*)"),
-        ],
-        Language::Ruby => vec![format!(r"\b{r}\b\s*=\s*([A-Z][\w:]*)\.new\b")],
-        Language::Scala => vec![
-            format!(r"\b{r}\b\s*=\s*(?:new\s+)?([A-Z][\w.]*)"),
-            format!(r"\b{r}\b\s*:\s*([A-Z][\w.]*)"),
-        ],
-        Language::Dart => vec![
-            format!(r"\b{r}\b\s*=\s*([A-Z][\w.]*)\s*\("),
-            format!(r"\b([A-Z][\w.]*)\s+{r}\b\s*[=;,)]"),
-        ],
-        Language::Php => vec![
-            format!(r"\$?{r}\b\s*=\s*new\s+([A-Za-z_\\][\w\\]*)"),
-            format!(r"\b([A-Za-z_\\][\w\\]*)\s+&?\${r}\b"),
-        ],
-        Language::Lua | Language::Luau => {
-            let mut out: Vec<(Regex, PatternCheck)> = Vec::new();
-            for src in [
-                format!(r"\b{r}\b\s*=\s*([A-Z]\w*)\.new\b"),
-                format!(r"\b{r}\b\s*=\s*([A-Z]\w*)\s*\("),
-            ] {
-                if let Some(pattern) = build(src) {
-                    out.push(pattern);
-                }
-            }
-            if let Some(re) = crate::regex_cache::regex(&format!(r"\b{r}\b\s*:\s*([A-Z][\w.]*)")) {
-                out.push((re, PatternCheck::LuaAnnotation));
-            }
-            return out;
-        }
-        Language::R => vec![format!(r"\b{r}\b\s*(?:<-|<<-|=)\s*([A-Z][\w.]*)\$new\b")],
-        Language::Pascal => vec![
-            format!(r"\b{r}\b\s*:\s*([A-Z]\w*)"),
-            format!(r"\b{r}\b\s*:=\s*([A-Z][\w.]*)\.Create\b"),
-        ],
-        _ => Vec::new(),
-    };
-    pats.into_iter().filter_map(build).collect()
-}
-
 /// 1-based start line of the tightest function/method enclosing the call
 /// (`enclosingScopeStartLine`, name-matcher.ts:#1108). Bounds the backward scan
 /// so a same-named variable in another function can't leak in.
@@ -4762,7 +4554,7 @@ pub(crate) fn scope_start_line_in<'n>(
 
 /// Infer a receiver's type from its local declaration/initializer in the
 /// enclosing function body (`inferLocalReceiverType`, name-matcher.ts:#1108).
-/// Language-dispatched via `local_receiver_type_patterns`; returns `None` for
+/// Language-dispatched via [`name_pattern::receiver_shapes`]; returns `None` for
 /// languages without patterns or when no declaration is found. Bounded to the
 /// enclosing scope. The caller validates the method via `resolve_method_on_type`,
 /// so a mis-inference produces no edge.
@@ -4799,24 +4591,10 @@ pub(crate) fn infer_local_receiver_declaration(
         None => (receiver_name, false),
     };
     // A language with no receiver patterns has no declaration to find.
-    if !has_receiver_patterns(reference.language) {
+    let shapes = name_pattern::receiver_shapes(reference.language);
+    if shapes.is_empty() {
         return None;
     }
-    let escaped = regex_escape(scan_receiver);
-    // The scan compiles its patterns only once a line could match one
-    // ([`line_may_declare`]): compiled for every member call, CFML's eight
-    // made re-resolving a file of a few hundred calls take seconds, a PHP
-    // pair costs a millisecond and a megabyte, and C#'s and Java's, with
-    // their type arguments, three quarters of a Newtonsoft index.
-    let compiled: OnceCell<Arc<Vec<(Regex, PatternCheck)>>> = OnceCell::new();
-    let patterns = || {
-        compiled.get_or_init(|| {
-            context.compiled_patterns(
-                &format!("receiver:{}:{escaped}", reference.language.as_str()),
-                &|| local_receiver_type_patterns_tagged(reference.language, &escaped),
-            )
-        })
-    };
     // The file's lines, `split('\n')` with each `\r` trimmed, from its
     // cached facts rather than a copy split per call (W5-08).
     let facts = context.source_facts(&reference.file_path)?;
@@ -4842,164 +4620,54 @@ pub(crate) fn infer_local_receiver_declaration(
         if line.len() > 10_000 {
             return None;
         }
-        if !line_may_declare(reference.language, line, scan_receiver) {
+        shapes.iter().find_map(|shape| {
+            let written = shape.captured(line, scan_receiver)?;
+            Some((normalize_inferred_type_name(written)?, written.to_string()))
+        })
+    };
+    // CFML's attribute patterns read the name in any case, so its lines are
+    // read one by one.
+    if reference.language == Language::Cfml {
+        let below = if component_scoped {
+            call_idx + 1..line_count
+        } else {
+            0..0
+        };
+        return (start_idx..=call_idx)
+            .rev()
+            .chain(below)
+            .find_map(|i| match_line(line(i)));
+    }
+    lines_writing(&facts, scan_receiver, start_idx..call_idx + 1).find_map(|i| match_line(line(i)))
+}
+
+/// The lines of `range` (0-based) that write `name`, last first. One search
+/// jumps from each to the one before, so the lines between are never read:
+/// only a line that writes the name can declare it.
+fn lines_writing<'a>(
+    facts: &'a SourceFacts,
+    name: &'a str,
+    range: std::ops::Range<usize>,
+) -> impl Iterator<Item = usize> + 'a {
+    let (lines, source) = (facts.lines(), facts.source());
+    let start_of = move |index| lines.raw_line_start(index).unwrap_or(source.len());
+    let from = start_of(range.start);
+    let mut to = start_of(range.end);
+    std::iter::from_fn(move || {
+        // An empty name is written everywhere and would never move on.
+        if name.is_empty() {
             return None;
         }
-        for (re, check) in patterns().iter() {
-            if let Some(caps) = re.captures(line) {
-                if let (Some(whole), Some(m)) = (caps.get(0), caps.get(1)) {
-                    if !check.passes(line, whole, m) {
-                        continue;
-                    }
-                    if let Some(ty) = normalize_inferred_type_name(m.as_str()) {
-                        return Some((ty, m.as_str().to_string()));
-                    }
-                }
-            }
-        }
-        None
-    };
-    for i in (start_idx..=call_idx).rev() {
-        if let Some(declared) = match_line(line(i)) {
-            return Some(declared);
-        }
-    }
-    if component_scoped {
-        for i in call_idx + 1..line_count {
-            if let Some(declared) = match_line(line(i)) {
-                return Some(declared);
-            }
-        }
-    }
-    None
-}
-
-/// Whether `line` could match a lazily compiled receiver pattern of
-/// `language` for `receiver`; never false where one does.
-fn line_may_declare(language: Language, line: &str, receiver: &str) -> bool {
-    match language {
-        Language::Cfml => cfml_line_may_declare(line, receiver),
-        // Both Objective-C forms write a `*` and the receiver.
-        Language::ObjC => line.contains('*') && line.contains(receiver),
-        // `$x = new T` writes the receiver, then past whitespace `=` and
-        // `new`; `T $x` writes `$` and the receiver after whitespace (an `&`
-        // between).
-        Language::Php => {
-            writes_assignment_of(line, receiver, "new") || writes_typed_variable(line, receiver)
-        }
-        // `x = Foo(` and `Foo x;` both write the receiver followed, past
-        // whitespace, by `=`, `;`, `,` or `)`.
-        Language::Dart => writes_before_terminator(line, receiver),
-        // The same, and C#'s `foreach (T x in` the receiver, whitespace and
-        // `in`.
-        Language::CSharp => {
-            writes_before_terminator(line, receiver) || writes_before_word(line, receiver, "in")
-        }
-        // The same, and Java's enhanced-for variable before `:`.
-        Language::Java => {
-            writes_before_terminator(line, receiver)
-                || occurrences(line, receiver)
-                    .any(|at| line[at + receiver.len()..].trim_start().starts_with(':'))
-        }
-        // `let conn = …` and `let conn: <any type> = …` (the annotation is
-        // `[^=]+`, so `crate::db::Connection` too), and `conn: &mut T`: the
-        // receiver followed, past whitespace, by `:` or `=`.
-        Language::Rust => occurrences(line, receiver).any(|at| {
-            line[at + receiver.len()..]
-                .trim_start()
-                .starts_with([':', '='])
-        }),
-        // `svc = new T` and `svc: T`: the receiver followed, past
-        // whitespace, by `=` and `new`, or by `:` and an uppercase letter.
-        Language::TypeScript | Language::Tsx | Language::JavaScript | Language::Jsx => {
-            writes_assignment_of(line, receiver, "new")
-                || occurrences(line, receiver).any(|at| {
-                    line[at + receiver.len()..]
-                        .trim_start()
-                        .strip_prefix(':')
-                        .is_some_and(|annotation| {
-                            annotation
-                                .trim_start()
-                                .starts_with(|c: char| c.is_ascii_uppercase())
-                        })
-                })
-        }
-        // Every other language's patterns write the receiver followed by
-        // whitespace (Go's `r T`) or by `=`, `;`, `,`, `)`, `<` (R's `<-`) or
-        // a `:` that a type annotation or `:=` follows: past whitespace an
-        // uppercase letter, a quote, `&`, `mut` or `=` (so Lua's `svc:call()`
-        // and an object literal's `svc: value` are no declaration).
-        _ => occurrences(line, receiver).any(|at| {
-            let rest = &line[at + receiver.len()..];
-            if rest.starts_with(char::is_whitespace) {
-                return true;
-            }
-            match rest.chars().next() {
-                Some('=' | ';' | ',' | ')' | '<') => true,
-                Some(':') => {
-                    let annotation = rest[1..].trim_start();
-                    annotation.starts_with(|c: char| c.is_ascii_uppercase())
-                        || annotation.starts_with(['"', '\'', '&', '='])
-                        || annotation.starts_with("mut")
-                }
-                _ => false,
-            }
-        }),
-    }
-}
-
-/// Whether [`local_receiver_type_patterns_tagged`] has patterns for
-/// `language` (`receiver_patterns_cover_every_language_with_patterns` keeps
-/// the two in step).
-fn has_receiver_patterns(language: Language) -> bool {
-    matches!(
-        language,
-        Language::TypeScript
-            | Language::Tsx
-            | Language::JavaScript
-            | Language::Jsx
-            | Language::Python
-            | Language::ObjC
-            | Language::Java
-            | Language::Kotlin
-            | Language::CSharp
-            | Language::Swift
-            | Language::Cfml
-            | Language::Rust
-            | Language::Go
-            | Language::Ruby
-            | Language::Scala
-            | Language::Dart
-            | Language::Php
-            | Language::Lua
-            | Language::Luau
-            | Language::R
-            | Language::Pascal
-    )
-}
-
-/// Whether `line` writes `name`, whitespace and then the word `word`: what
-/// `{name}\s+{word}\b` needs (never false where that matches).
-fn writes_before_word(line: &str, name: &str, word: &str) -> bool {
-    occurrences(line, name).any(|at| {
-        let rest = &line[at + name.len()..];
-        rest.starts_with(char::is_whitespace) && rest.trim_start().starts_with(word)
-    })
-}
-
-/// Whether `line` writes `name` followed, past whitespace, by `=`, `;`, `,`
-/// or `)`: what `{name}\b\s*[=;,)]` needs (never false where that matches).
-fn writes_before_terminator(line: &str, name: &str) -> bool {
-    occurrences(line, name).any(|at| {
-        line[at + name.len()..]
-            .trim_start()
-            .starts_with(['=', ';', ',', ')'])
+        let at = from + source.get(from..to)?.rfind(name)?;
+        let index = lines.line_at(at);
+        to = start_of(index);
+        Some(index)
     })
 }
 
 /// The byte offsets where `needle` starts in `text`, overlapping ones
 /// included (`aa` twice in `aaa`).
-fn occurrences<'t>(text: &'t str, needle: &'t str) -> impl Iterator<Item = usize> + 't {
+pub(crate) fn occurrences<'t>(text: &'t str, needle: &'t str) -> impl Iterator<Item = usize> + 't {
     let step = needle.chars().next().map_or(1, char::len_utf8);
     let mut from = 0;
     std::iter::from_fn(move || {
@@ -5014,7 +4682,7 @@ fn occurrences<'t>(text: &'t str, needle: &'t str) -> impl Iterator<Item = usize
 
 /// Whether `c` is a word character as the `regex` crate's Unicode `\w` and
 /// `\b` read one.
-fn is_regex_word_char(c: char) -> bool {
+pub(crate) fn is_regex_word_char(c: char) -> bool {
     if c.is_ascii() {
         return c.is_ascii_alphanumeric() || c == '_';
     }
@@ -5044,52 +4712,6 @@ fn writes_word(text: &str, word: &str) -> bool {
         return text.chars().any(is_regex_word_char);
     }
     word_occurrences(text, word).next().is_some()
-}
-
-/// Whether `text` writes `name` followed, past whitespace, by `=` and then,
-/// past whitespace, by `next`: what `{name}\b\s*=\s*{next}` needs (never
-/// false where that matches).
-fn writes_assignment_of(text: &str, name: &str, next: &str) -> bool {
-    occurrences(text, name).any(|at| {
-        text[at + name.len()..]
-            .trim_start()
-            .strip_prefix('=')
-            .is_some_and(|rest| rest.trim_start().starts_with(next))
-    })
-}
-
-/// Whether `text` writes `$name` after a word and whitespace, an optional
-/// `&` between: what `[\w\\]\s+&?\$name` needs (never false where that
-/// matches; any non-ASCII character counts as a word's).
-fn writes_typed_variable(text: &str, name: &str) -> bool {
-    let variable = format!("${name}");
-    occurrences(text, &variable).any(|at| {
-        let before = &text[..at];
-        let before = before.strip_suffix('&').unwrap_or(before);
-        before.ends_with(char::is_whitespace)
-            && before
-                .trim_end()
-                .chars()
-                .next_back()
-                .is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '\\' || !c.is_ascii())
-    })
-}
-
-/// Whether `line` could match a CFML receiver pattern for `receiver`
-/// ([`local_receiver_type_patterns_tagged`]); never false where one does.
-/// The `new`, `createObject` and typed-parameter forms all write the
-/// receiver followed, past whitespace, by `=`, `;`, `,` or `)`; the
-/// `<cfargument>` and `property` forms, which read the receiver in any case,
-/// an `=` on a line naming `cfargument` or `property` (no letter of either
-/// folds to a non-ASCII one, so ASCII lowercasing finds every case).
-fn cfml_line_may_declare(line: &str, receiver: &str) -> bool {
-    if line.contains('=') {
-        let lower = line.to_ascii_lowercase();
-        if lower.contains("cfargument") || lower.contains("property") {
-            return true;
-        }
-    }
-    receiver.is_empty() || writes_before_terminator(line, receiver)
 }
 
 /// The CFML scope a receiver is written through.
@@ -5133,29 +4755,15 @@ fn csharp_keyword_local_type(
     reference: &RefView,
     context: &dyn ResolutionContext,
 ) -> Option<String> {
-    let source = context.read_file(&reference.file_path)?;
-    let lines: Vec<&str> = source
-        .split('\n')
-        .map(|l| l.trim_end_matches('\r'))
-        .collect();
-    if lines.is_empty() {
-        return None;
-    }
-    let call_idx = ((reference.line - 1).max(0) as usize).min(lines.len() - 1);
+    let facts = context.source_facts(&reference.file_path)?;
+    let call_idx = ((reference.line - 1).max(0) as usize)
+        .min(facts.lines().raw_line_count().saturating_sub(1));
     let start_idx = (enclosing_scope_start_line(reference, context) - 1).max(0) as usize;
-    // The pattern writes the receiver followed, past whitespace, by `=`, `;`,
-    // `,` or `)`: only such a line can match, and most calls have none.
-    let mut candidates = (start_idx..=call_idx)
-        .rev()
-        .filter(|&i| lines[i].len() <= 10_000 && writes_before_terminator(lines[i], receiver_name))
-        .peekable();
-    candidates.peek()?;
-    let pattern = Regex::new(&format!(
-        r"(?-u:\b)(string|object|int|long|short|byte|bool|char|double|float|decimal|uint|ulong|ushort|sbyte)\??\s+{}(?-u:\b)\s*[=;,)]",
-        regex_escape(receiver_name)
-    ))
-    .ok()?;
-    candidates.find_map(|i| pattern.captures(lines[i]).map(|caps| caps[1].to_string()))
+    lines_writing(&facts, receiver_name, start_idx..call_idx + 1)
+        .filter_map(|i| facts.raw_line(i).map(|line| line.trim_end_matches('\r')))
+        .filter(|line| line.len() <= 10_000)
+        .find_map(|line| name_pattern::CSHARP_KEYWORD_LOCAL.captured(line, receiver_name))
+        .map(str::to_string)
 }
 
 /// Span end of `node`, falling back to its start when `end_line` was not
@@ -5176,7 +4784,7 @@ fn span_end_line(node: &Node) -> i64 {
 /// unreachable from a call inside it. This reads the field's OWN declaration
 /// line instead: the tightest enclosing class-like node spanning the call, then
 /// its `Property`/`Field` member of the receiver's name, then the existing
-/// [`local_receiver_type_patterns`] applied to that single line.
+/// [`name_pattern::receiver_shapes`] applied to that single line.
 ///
 /// Deliberately a bounded NODE lookup, not a widened scan window. The window
 /// scan takes the nearest match ABOVE the call, so a class-wide window would
@@ -5218,14 +4826,6 @@ fn infer_class_field_receiver_type(
             && n.qualified_name == want
             && n.language == reference.language
     })?;
-    // Compiled only for a field the call's class declares: the answer is
-    // the same, and most receivers are none (W5-08).
-    let escaped = regex_escape(receiver_name);
-    let patterns = local_receiver_type_patterns_tagged(reference.language, &escaped);
-    if patterns.is_empty() {
-        return None;
-    }
-
     let source = context.read_file(&reference.file_path)?;
     let line = source
         .split('\n')
@@ -5234,19 +4834,9 @@ fn infer_class_field_receiver_type(
     if line.len() > 10_000 {
         return None;
     }
-    for (re, check) in &patterns {
-        if let Some(caps) = re.captures(line) {
-            if let (Some(whole), Some(m)) = (caps.get(0), caps.get(1)) {
-                if !check.passes(line, whole, m) {
-                    continue;
-                }
-                if let Some(ty) = normalize_inferred_type_name(m.as_str()) {
-                    return Some(ty);
-                }
-            }
-        }
-    }
-    None
+    name_pattern::receiver_shapes(reference.language)
+        .iter()
+        .find_map(|shape| normalize_inferred_type_name(shape.captured(line, receiver_name)?))
 }
 
 /// Resolve a JS/TS `this.<field>.<method>()` exclusively through the field's
@@ -5528,7 +5118,7 @@ fn is_receiver_type_bound_at_call_site(
 /// annotation (#1124). Reproduces upstream's `(?![\w.]|\s*[({"'\[])` look-ahead in
 /// code, since the `regex` crate has no look-ahead. `capture_end` is the byte
 /// offset just past the captured type on `line`.
-fn lua_annotation_is_method_call(line: &str, capture_end: usize) -> bool {
+pub(crate) fn lua_annotation_is_method_call(line: &str, capture_end: usize) -> bool {
     let rest = &line[capture_end..];
     if let Some(next) = rest.chars().next() {
         if next.is_alphanumeric() || next == '_' || next == '.' {
@@ -5562,33 +5152,6 @@ fn php_this_prop_call_re() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"^(this->\w+)\.(\w+)$").expect("php this-prop call re"))
 }
 
-/// Patterns that recover a PHP class property's declared type for a `$this->prop`
-/// receiver (`phpPropertyTypePatterns`, `name-matcher.ts:1367-1384`). Deliberately
-/// NOT `local_receiver_type_patterns`: only PROPERTY-shaped declarations qualify —
-/// a modifier-prefixed typed declaration (covering both a typed property
-/// `private ?Foo $prop;` and a promoted constructor parameter
-/// `private readonly Foo $prop`), and the pseudoconstructor assignment
-/// `$this->prop = new Foo(...)`. A bare `X $prop` parameter or `$prop = new X()`
-/// local elsewhere in the file must NOT match — those variables can never alias
-/// `$this->prop`. Union-typed properties (`Foo|Bar $prop`) yield no match and thus
-/// no edge (silent beats wrong). The classic untyped-property-assigned-in-constructor
-/// shape is handled by `infer_php_assigned_property_type` instead. `escaped_prop`
-/// is already regex-escaped; the type is captured in group 1.
-fn php_property_type_patterns(escaped_prop: &str) -> Vec<Regex> {
-    let build = |src: String| Regex::new(&src).ok();
-    [
-        // private readonly ?Foo $prop  (typed property / promoted ctor param)
-        format!(
-            r"\b(?:(?:private|protected|public|readonly|static|final)(?:\(set\))?\s+)+\??([A-Za-z_\\][\w\\]*)\s+&?\${escaped_prop}\b"
-        ),
-        // $this->prop = new Foo()
-        format!(r"\$this->{escaped_prop}\b\s*=\s*new\s+([A-Za-z_\\][\w\\]*)"),
-    ]
-    .into_iter()
-    .filter_map(build)
-    .collect()
-}
-
 /// Second-chance typing for a PHP `$this->prop` receiver whose property
 /// declaration carries no static type (classic pre-7.4 style): find the
 /// `$this->prop = $var` assignment, then recover `$var`'s type from its own
@@ -5598,36 +5161,12 @@ fn php_property_type_patterns(escaped_prop: &str) -> Vec<Regex> {
 /// match first — a single-line `__construct(Foo $var) { ... }` carries the typed
 /// parameter itself), so a same-named variable in another method can never type
 /// the property. Ports `inferPhpAssignedPropertyType` (`name-matcher.ts:1396-1445`).
-fn infer_php_assigned_property_type(
-    prop: &str,
-    escaped_prop: &str,
-    lines: &[&str],
-    call_idx: usize,
-    context: &dyn ResolutionContext,
-) -> Option<String> {
-    // Compiled only once a line writes `$this->prop =` and then a `$`.
-    let compiled: OnceCell<Arc<Vec<(Regex, PatternCheck)>>> = OnceCell::new();
-    let property = format!("this->{prop}");
+fn infer_php_assigned_property_type(prop: &str, lines: &[&str], call_idx: usize) -> Option<String> {
     let assign_at = |i: usize| -> Option<String> {
-        let line = lines.get(i)?;
-        if line.len() > 10_000 || !writes_assignment_of(line, &property, "$") {
-            return None;
-        }
-        compiled
-            .get_or_init(|| {
-                context.compiled_patterns(&format!("php-assignment:{escaped_prop}"), &|| {
-                    Regex::new(&format!(r"\$this->{escaped_prop}\b\s*=\s*\$(\w+)\b"))
-                        .ok()
-                        .map(|re| (re, PatternCheck::None))
-                        .into_iter()
-                        .collect()
-                })
-            })
-            .first()?
-            .0
-            .captures(line)
-            .and_then(|c| c.get(1))
-            .map(|m| m.as_str().to_string())
+        let line = lines.get(i).filter(|line| line.len() <= 10_000)?;
+        name_pattern::PHP_PROPERTY_ASSIGNMENT
+            .captured(line, prop)
+            .map(str::to_string)
     };
 
     // The assignment is position-independent relative to the call — nearest-
@@ -5652,21 +5191,17 @@ fn infer_php_assigned_property_type(
     }
     let (assign_idx, var_name) = (assign_idx?, var_name?);
 
-    let var_patterns = local_receiver_type_patterns(Language::Php, &regex_escape(&var_name));
     static FUNCTION_RE: OnceLock<Regex> = OnceLock::new();
     let function_re =
         FUNCTION_RE.get_or_init(|| Regex::new(r"\bfunction\b").expect("php function re"));
     for i in (0..=assign_idx).rev() {
         let line = lines[i];
         if line.len() <= 10_000 {
-            for (re, _) in &var_patterns {
-                if let Some(caps) = re.captures(line) {
-                    if let Some(m) = caps.get(1) {
-                        if let Some(ty) = normalize_inferred_type_name(m.as_str()) {
-                            return Some(ty);
-                        }
-                    }
-                }
+            let found = name_pattern::receiver_shapes(Language::Php)
+                .iter()
+                .find_map(|shape| normalize_inferred_type_name(shape.captured(line, &var_name)?));
+            if found.is_some() {
+                return found;
             }
         }
         if function_re.is_match(line) {
@@ -5681,7 +5216,7 @@ fn infer_php_assigned_property_type(
 /// `name-matcher.ts:1283-1359`). `receiver_with_prefix` is the raw `this->prop`
 /// receiver; the `this->` prefix is stripped, and the scan widens to the WHOLE
 /// FILE (the property/ctor declaration lives outside the calling method), unlike
-/// the scope-bounded `infer_local_receiver_type`. Only `php_property_type_patterns`
+/// the scope-bounded `infer_local_receiver_type`. Only `name_pattern::PHP_PROPERTY`
 /// are consulted (a same-named local/param can never mistype the property); when
 /// no property-shaped declaration matches, the classic-ctor assignment
 /// second-chance (`infer_php_assigned_property_type`) runs. Returns `None` when
@@ -5692,14 +5227,6 @@ fn infer_php_property_receiver_type(
     context: &dyn ResolutionContext,
 ) -> Option<String> {
     let prop = receiver_with_prefix.strip_prefix("this->")?;
-    let escaped = regex_escape(prop);
-    // Compiled only once a line could match one: `… ?Foo $prop` writes the
-    // property after whitespace, `$this->prop = new Foo` its assignment.
-    let compiled: OnceCell<Arc<Vec<(Regex, PatternCheck)>>> = OnceCell::new();
-    let property = format!("this->{prop}");
-    let may_declare = |line: &str| {
-        writes_typed_variable(line, prop) || writes_assignment_of(line, &property, "new")
-    };
     let source = context.read_file(&reference.file_path)?;
     let lines: Vec<&str> = source
         .split('\n')
@@ -5713,30 +5240,19 @@ fn infer_php_property_receiver_type(
     for line in &lines {
         // A generated/minified line is not where a human declaration lives, and
         // regexing multi-KB text per ref is pure waste — skip it.
-        if line.len() > 10_000 || !may_declare(line) {
+        if line.len() > 10_000 {
             continue;
         }
-        let patterns = compiled.get_or_init(|| {
-            context.compiled_patterns(&format!("php-property:{escaped}"), &|| {
-                php_property_type_patterns(&escaped)
-                    .into_iter()
-                    .map(|re| (re, PatternCheck::None))
-                    .collect()
-            })
-        });
-        for (re, _) in patterns.iter() {
-            if let Some(caps) = re.captures(line) {
-                if let Some(m) = caps.get(1) {
-                    if let Some(ty) = normalize_inferred_type_name(m.as_str()) {
-                        return Some(ty);
-                    }
-                }
-            }
+        let found = name_pattern::PHP_PROPERTY
+            .iter()
+            .find_map(|shape| normalize_inferred_type_name(shape.captured(line, prop)?));
+        if found.is_some() {
+            return found;
         }
     }
 
     // Classic pre-7.4 untyped-property-assigned-in-constructor second chance.
-    infer_php_assigned_property_type(prop, &escaped, &lines, call_idx, context)
+    infer_php_assigned_property_type(prop, &lines, call_idx)
 }
 
 /// Try to resolve by method name on a class/object (`matchMethodCall`,
@@ -6879,7 +6395,8 @@ fn match_rust_self_field_call(
     if start >= end {
         return None;
     }
-    let field_re = Regex::new(&format!(r"\b{}\s*:\s*([^,{{}}]+)", regex::escape(field))).ok()?;
+    let field_re =
+        crate::regex_cache::regex(&format!(r"\b{}\s*:\s*([^,{{}}]+)", regex::escape(field)))?;
 
     for raw_line in &lines[start..end] {
         let line = strip_rust_field_line_comments(raw_line);
@@ -7385,6 +6902,7 @@ pub fn match_fuzzy(reference: &RefView, context: &dyn ResolutionContext) -> Opti
     let kotlin_site = crate::kotlin_scope::KotlinSite::new(reference);
     let kotlin_std_chain = crate::kotlin_scope::std_chain_receiver(reference, context);
     let scala_bare = crate::scala_scope::is_scala_bare_call(reference);
+    let scala_site = crate::scala_scope::ScalaSite::new(reference, context);
     let csharp_type_ref = crate::csharp_types::is_csharp_type_ref(reference, context);
     // A bare C# name whose line shows no receiver (upstream #2151).
     let csharp_bare = crate::csharp_types::is_csharp_bare_name(reference)
@@ -7489,9 +7007,7 @@ pub fn match_fuzzy(reference: &RefView, context: &dyn ResolutionContext) -> Opti
                     .is_none_or(|receiver| crate::kotlin_scope::is_std_chain_target(n, receiver))
             })
             // A bare Scala name, only a member in reach (upstream #2160).
-            .filter(|n| {
-                !scala_bare || crate::scala_scope::is_scala_member_in_scope(n, reference, context)
-            })
+            .filter(|n| !scala_bare || scala_site.can_mean(n))
             // A C# type position, only a type (upstream #2121).
             .filter(|n| !csharp_type_ref || crate::csharp_types::can_name_in_type_position(n))
             // A bare C# name, only a member in scope (upstream #2151).
@@ -7942,20 +7458,15 @@ fn is_collapsed_self_recursion(
     }
     let body = facts.join_lines(first, last, "\n");
     let field = regex::escape(field);
-    let annotated = Regex::new(&format!(
+    let annotated = crate::regex_cache::regex(&format!(
         r"(?m)(?:^|[\s(,])#?{field}\s*[?!]?\s*:\s*([A-Za-z_$][A-Za-z0-9_$]*)"
     ));
-    let constructed = Regex::new(&format!(
+    let constructed = crate::regex_cache::regex(&format!(
         r"(?-u:\b)this\.{field}\s*=\s*new\s+([A-Za-z_$][A-Za-z0-9_$]*)"
     ));
     let declared = annotated
-        .ok()
         .and_then(|re| re.captures(&body).map(|c| c[1].to_string()))
-        .or_else(|| {
-            constructed
-                .ok()
-                .and_then(|re| re.captures(&body).map(|c| c[1].to_string()))
-        });
+        .or_else(|| constructed.and_then(|re| re.captures(&body).map(|c| c[1].to_string())));
     declared.as_deref() == Some(owner)
 }
 
@@ -8016,11 +7527,10 @@ fn other_supertype_named(
         .unwrap_or_default();
     let column = usize::try_from(reference.column).unwrap_or(0);
     let rest = line.get(column..).unwrap_or_default();
-    let qualifier = Regex::new(&format!(
+    let qualifier = crate::regex_cache::regex(&format!(
         r"^\s*((?:[A-Za-z0-9_$]+\.)+){}(?-u:\b)",
         regex::escape(name)
     ))
-    .ok()
     .and_then(|re| {
         re.captures(rest)
             .map(|c| c[1].trim_end_matches('.').to_string())
@@ -8284,10 +7794,9 @@ fn follows_control_keyword(before: &str) -> bool {
 /// `filter(canRowExpand)` is no return type.
 fn js_parameter_pattern(name: &str) -> Option<Regex> {
     let n = regex::escape(name);
-    Regex::new(&format!(
+    crate::regex_cache::regex(&format!(
         r"^\(\s*(?:(?:\.\.\.)?[0-9A-Za-z_$]+(?:\s*(?:\?\s*)?:[^,()]+|\s*=[^,()]+|\s*),\s*)*{n}(?-u:\b)(?:\s*\??\s*:[^,()]*)?(?:\s*=[^,()]*)?(?:\s*,\s*[^()]*)?\)\s*(?::[^=;{{}}()\n]*)?(?:=>|\{{)"
     ))
-    .ok()
 }
 
 /// C has no methods, and C code cannot call a C++ one (upstream #2234, in
@@ -8360,7 +7869,7 @@ fn objc_call_shape(reference: &RefView, context: &dyn ResolutionContext) -> Opti
     if name.is_empty() {
         return None;
     }
-    let word = Regex::new(&format!(r"\b{}\b", regex_escape(name))).ok()?;
+    let word = crate::regex_cache::regex(&format!(r"\b{}\b", regex_escape(name)))?;
     let message = MESSAGE.get_or_init(|| Regex::new(r"\[\s*[\w.]+\s+$").expect("message"));
     let to_super = SUPER.get_or_init(|| Regex::new(r"\[\s*super\s+$").expect("super"));
     let to_self =
@@ -8502,7 +8011,8 @@ pub fn match_reference(
     let in_link_scope = |result: ResolvedRef| -> Option<ResolvedRef> {
         if let Some(bare) = scala_link.as_ref() {
             let target = context.get_node_by_id_shared(&result.target_node_id)?;
-            return crate::scala_scope::is_scala_member_in_scope(&target, bare, context)
+            return crate::scala_scope::ScalaSite::new(bare, context)
+                .can_mean(&target)
                 .then_some(result);
         }
         if let Some(bare) = swift_link.as_ref() {
@@ -14189,13 +13699,26 @@ mod tests {
     }
 
     #[test]
-    fn local_receiver_type_patterns_empty_for_unpatterned_language() {
+    fn receiver_shapes_are_empty_for_an_unpatterned_language() {
         // C has no shared patterns (C++ uses its own inferrer) → empty;
         // Objective-C has its declaration and parameter forms (upstream
         // #2150).
-        assert!(local_receiver_type_patterns(Language::C, "lg").is_empty());
-        assert_eq!(local_receiver_type_patterns(Language::ObjC, "lg").len(), 2);
-        assert!(!local_receiver_type_patterns(Language::TypeScript, "lg").is_empty());
+        assert!(name_pattern::receiver_shapes(Language::C).is_empty());
+        assert_eq!(name_pattern::receiver_shapes(Language::ObjC).len(), 2);
+        assert!(!name_pattern::receiver_shapes(Language::TypeScript).is_empty());
+    }
+
+    /// The jump between lines visits each line writing the name once, last
+    /// first, and nothing outside the range.
+    #[test]
+    fn lines_writing_visits_each_line_with_the_name_once_last_first() {
+        let facts = SourceFacts::new(std::sync::Arc::from("svc\r\nother\nsvc.a(svc)\n\nsvc\n"));
+        let visited = |range| lines_writing(&facts, "svc", range).collect::<Vec<_>>();
+        assert_eq!(visited(0..6), [4, 2, 0]);
+        assert_eq!(visited(1..4), [2]);
+        assert_eq!(visited(3..4), [0usize; 0]);
+        assert_eq!(visited(5..9), [0usize; 0]);
+        assert_eq!(lines_writing(&facts, "", 0..6).count(), 0);
     }
 
     #[test]
@@ -14228,146 +13751,10 @@ mod tests {
         assert!(infer_local_receiver_type("lg", &r, &ctx).is_none());
     }
 
+    /// The lines of each language that its receiver shapes read as a
+    /// declaration; a plain member call is none.
     #[test]
-    fn cfml_line_prefilter_admits_every_line_a_receiver_pattern_matches() {
-        let lines = [
-            "    var svc = new UserService();",
-            "<cfset svc = new app.models.UserService()>",
-            "    svc = createObject(\"component\", \"svc.UserService\");",
-            "    svc=CreateObject('svc.OrderService')",
-            "  function process(required UserService svc) {",
-            "  function process(UserService svc, any other) {",
-            "    UserService svc;",
-            "  <cfargument name=\"svc\" type=\"svc.UserService\">",
-            "  <CFARGUMENT type='UserService' NAME='SVC'>",
-            "  property name=\"svc\" inject=\"UserService\";",
-            "  <cfproperty type=\"UserService\" name=\"svc\">",
-            "    return svc.save(1);",
-            "    svc.save(1);",
-            "    n50.save(svc);",
-            "    var other = svc;",
-        ];
-        let patterns = local_receiver_type_patterns_tagged(Language::Cfml, "svc");
-        let mut declaring = 0;
-        for line in lines {
-            let matched = patterns.iter().any(|(re, check)| {
-                re.captures(line).is_some_and(|caps| {
-                    matches!((caps.get(0), caps.get(1)), (Some(whole), Some(m)) if check.passes(line, whole, m))
-                })
-            });
-            if matched {
-                declaring += 1;
-                assert!(cfml_line_may_declare(line, "svc"), "{line}");
-            }
-        }
-        assert_eq!(declaring, 11);
-        // A plain member call declares nothing, so no pattern is compiled
-        // for it.
-        assert!(!cfml_line_may_declare("    svc.save(1);", "svc"));
-        assert!(!cfml_line_may_declare("    n50.save(50);", "n5"));
-        assert!(cfml_line_may_declare("    aaa = new X();", "aa"));
-    }
-
-    #[test]
-    fn php_line_prefilters_admit_every_line_a_pattern_matches() {
-        let lines = [
-            "        $repo = new UserRepository();",
-            "        $repo=new \\App\\Repo;",
-            "        repo  =  new  Repo();",
-            "    public function handle(UserRepository $repo) {",
-            "    public function handle(Repo &$repo, $other) {",
-            "    private readonly ?Repo $repo;",
-            "    public function __construct(protected Repo $repo) {}",
-            "        $this->repo = new Repo();",
-            "        $this->repo = $repo;",
-            "        $this->repo->save();",
-            "        $repo->save();",
-            "        if ($repo == new Repo()) {}",
-            "        $repos = new Repo();",
-        ];
-        let receiver = local_receiver_type_patterns_tagged(Language::Php, "repo");
-        let property = php_property_type_patterns("repo");
-        let assignment = Regex::new(r"\$this->repo\b\s*=\s*\$(\w+)\b").unwrap();
-        let (mut by_receiver, mut by_property, mut by_assignment) = (0, 0, 0);
-        for line in lines {
-            if receiver.iter().any(|(re, _)| re.is_match(line)) {
-                by_receiver += 1;
-                assert!(line_may_declare(Language::Php, line, "repo"), "{line}");
-            }
-            if property.iter().any(|re| re.is_match(line)) {
-                by_property += 1;
-                assert!(
-                    writes_typed_variable(line, "repo")
-                        || writes_assignment_of(line, "this->repo", "new"),
-                    "{line}"
-                );
-            }
-            if assignment.is_match(line) {
-                by_assignment += 1;
-                assert!(writes_assignment_of(line, "this->repo", "$"), "{line}");
-            }
-        }
-        assert_eq!((by_receiver, by_property, by_assignment), (8, 3, 1));
-        // A plain member call declares nothing, so no pattern is compiled
-        // for it.
-        assert!(!line_may_declare(
-            Language::Php,
-            "        $repo->save();",
-            "repo"
-        ));
-        assert!(!writes_assignment_of(
-            "        $this->repo->save();",
-            "this->repo",
-            "new"
-        ));
-        assert!(!writes_typed_variable(
-            "        $this->repo->save();",
-            "repo"
-        ));
-        assert!(writes_assignment_of("    aaa = new X();", "aa", "new"));
-    }
-
-    #[test]
-    fn dart_line_prefilter_admits_every_line_a_pattern_matches() {
-        let lines = [
-            "    final repo = Repo();",
-            "    var repo=Repo.named();",
-            "    Repo repo;",
-            "    Repo repo = makeRepo();",
-            "  void go(Repo repo, int n) {",
-            "  void go(Repo repo) {",
-            "    repo\u{a0}= Repo();",
-            "    repo.save();",
-            "    if (repo == Repo()) {}",
-            "    final repos = Repo();",
-            "    expect(repo, isNotNull);",
-        ];
-        let patterns = local_receiver_type_patterns_tagged(Language::Dart, "repo");
-        assert_eq!(patterns.len(), 2);
-        let mut matched = 0;
-        for line in lines {
-            if patterns.iter().any(|(re, _)| re.is_match(line)) {
-                matched += 1;
-                assert!(line_may_declare(Language::Dart, line, "repo"), "{line}");
-            }
-        }
-        assert_eq!(matched, 7);
-        // A plain member call declares nothing, so no pattern is compiled
-        // for it.
-        assert!(!line_may_declare(
-            Language::Dart,
-            "    repo.save();",
-            "repo"
-        ));
-        assert!(writes_before_terminator("    aaa = X();", "aa"));
-    }
-
-    /// The receiver scan compiles its patterns only once a line could match
-    /// one (W4d end, the A/B's Newtonsoft and gson regressions): for every
-    /// language with patterns, a line a pattern matches is admitted, and a
-    /// plain member call is not.
-    #[test]
-    fn every_line_prefilter_admits_every_line_a_receiver_pattern_matches() {
+    fn receiver_shapes_match_declaration_lines() {
         let cases: &[(Language, &str, &[&str], usize)] = &[
             (
                 Language::CSharp,
@@ -14513,75 +13900,79 @@ mod tests {
                 ],
                 2,
             ),
+            (
+                Language::Cfml,
+                "svc",
+                &[
+                    "    var svc = new UserService();",
+                    "<cfset svc = new app.models.UserService()>",
+                    "    svc = createObject(\"component\", \"svc.UserService\");",
+                    "    svc=CreateObject('svc.OrderService')",
+                    "  function process(required UserService svc) {",
+                    "  function process(UserService svc, any other) {",
+                    "    UserService svc;",
+                    "  <cfargument name=\"svc\" type=\"svc.UserService\">",
+                    "  <CFARGUMENT type='UserService' NAME='SVC'>",
+                    "  property name=\"svc\" inject=\"UserService\";",
+                    "  <cfproperty type=\"UserService\" name=\"svc\">",
+                    "    var other = svc;",
+                    "    svc.save(1);",
+                ],
+                11,
+            ),
+            (
+                Language::Php,
+                "repo",
+                &[
+                    "        $repo = new UserRepository();",
+                    "        $repo=new \\App\\Repo;",
+                    "        repo  =  new  Repo();",
+                    "    public function handle(UserRepository $repo) {",
+                    "    public function handle(Repo &$repo, $other) {",
+                    "    private readonly ?Repo $repo;",
+                    "    public function __construct(protected Repo $repo) {}",
+                    "        $this->repo = new Repo();",
+                    "        $repos = new Repo();",
+                    "        $repo->save();",
+                ],
+                8,
+            ),
+            (
+                Language::Dart,
+                "repo",
+                &[
+                    "    final repo = Repo();",
+                    "    var repo=Repo.named();",
+                    "    Repo repo;",
+                    "    Repo repo = makeRepo();",
+                    "  void go(Repo repo, int n) {",
+                    "  void go(Repo repo) {",
+                    "    repo\u{a0}= Repo();",
+                    "    final repos = Repo();",
+                    "    repo.save();",
+                ],
+                7,
+            ),
+            (
+                Language::ObjC,
+                "rs",
+                &[
+                    "    FMResultSet *rs = [db executeQuery:sql];",
+                    "- (void)read:(nullable FMResultSet *)rs {",
+                    "    Foo *rs(void);",
+                    "    [rs next];",
+                ],
+                2,
+            ),
         ];
         for (language, receiver, lines, expected) in cases {
-            let patterns = local_receiver_type_patterns_tagged(*language, &regex_escape(receiver));
-            assert!(!patterns.is_empty(), "{language:?}");
-            let mut matched = 0;
-            for line in *lines {
-                if patterns.iter().any(|(re, _)| re.is_match(line)) {
-                    matched += 1;
-                    assert!(
-                        line_may_declare(*language, line, receiver),
-                        "{language:?}: {line}"
-                    );
-                }
-            }
+            let shapes = name_pattern::receiver_shapes(*language);
+            assert!(!shapes.is_empty(), "{language:?}");
+            let matched = lines
+                .iter()
+                .filter(|line| shapes.iter().any(|shape| shape.matches(line, receiver)))
+                .count();
             assert_eq!(matched, *expected, "{language:?}");
-            // The last line is a plain member call: nothing is compiled for it.
-            let call = lines.last().unwrap();
-            if *language != Language::CSharp && *language != Language::Java {
-                assert!(
-                    !line_may_declare(*language, call, receiver),
-                    "{language:?}: {call}"
-                );
-            }
-        }
-        assert!(!line_may_declare(
-            Language::CSharp,
-            "    writer.WriteEndObject();",
-            "writer"
-        ));
-        assert!(!line_may_declare(
-            Language::Java,
-            "    list.add(1);",
-            "list"
-        ));
-    }
-
-    /// The JS-family arm admits only what its two patterns write, a `new`
-    /// assignment and an uppercase annotation (W4d end, typescript-large):
-    /// the other shapes the generic rule admits compile nothing here.
-    #[test]
-    fn js_receiver_prefilter_admits_new_assignments_and_annotations_only() {
-        for line in [
-            "  const svc = new UserService();",
-            "  svc =new Svc()",
-            "  let svc: UserService;",
-            "  function f(svc : Svc) {}",
-        ] {
-            assert!(
-                line_may_declare(Language::TypeScript, line, "svc"),
-                "{line}"
-            );
-        }
-        for line in [
-            "  use(svc, 1);",
-            "  return svc;",
-            "  if (svc) {",
-            "  svc = other;",
-            "  svc <T>()",
-            "  const x = { svc: value };",
-            "  svc.save();",
-        ] {
-            assert!(
-                !line_may_declare(Language::TypeScript, line, "svc"),
-                "{line}"
-            );
-            assert!(
-                !line_may_declare(Language::JavaScript, line, "svc"),
-                "{line}"
-            );
         }
     }
 
@@ -14759,19 +14150,6 @@ mod tests {
         for call in calls {
             assert!(!may_declare_cpp_receiver(call, receiver), "{call}");
             assert!(!may_rebind_cpp_receiver(call, receiver), "{call}");
-        }
-    }
-
-    /// [`has_receiver_patterns`] names exactly the languages
-    /// [`local_receiver_type_patterns_tagged`] has patterns for.
-    #[test]
-    fn receiver_patterns_cover_every_language_with_patterns() {
-        for language in Language::ALL {
-            assert_eq!(
-                has_receiver_patterns(language),
-                !local_receiver_type_patterns_tagged(language, "x").is_empty(),
-                "{language:?}"
-            );
         }
     }
 

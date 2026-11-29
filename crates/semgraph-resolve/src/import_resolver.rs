@@ -7,8 +7,7 @@
 //! ported branch cites its upstream source range.
 
 use crate::name_matcher::{
-    local_receiver_type_patterns, normalize_inferred_type_name, regex_escape,
-    resolve_method_on_type, resolve_object_literal_member,
+    normalize_inferred_type_name, resolve_method_on_type, resolve_object_literal_member,
 };
 use crate::path_aliases::apply_aliases;
 use crate::pathutil;
@@ -2994,16 +2993,10 @@ pub(crate) fn declared_value_types<'a>(
     name: &str,
     decl_slice: &'a str,
 ) -> impl Iterator<Item = String> + 'a {
-    local_receiver_type_patterns(language, &regex_escape(name))
-        .into_iter()
-        .filter_map(move |(pattern, check)| {
-            let captures = pattern.captures(decl_slice)?;
-            let (whole, captured) = (captures.get(0)?, captures.get(1)?);
-            if !check.passes(decl_slice, whole, captured) {
-                return None;
-            }
-            normalize_inferred_type_name(captured.as_str())
-        })
+    let name = name.to_string();
+    crate::name_pattern::receiver_shapes(language)
+        .iter()
+        .filter_map(move |shape| normalize_inferred_type_name(shape.captured(decl_slice, &name)?))
 }
 
 fn is_static_member_container(kind: NodeKind) -> bool {

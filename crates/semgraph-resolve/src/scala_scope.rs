@@ -17,6 +17,7 @@
 //! [`scala_nested_chain_link`] tells the two apart, so the matcher can hold
 //! such a reference to upstream's chain-link rule.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -309,10 +310,10 @@ impl ScalaImports {
 /// or a parameter `[(,]\s*root\s*:`.
 fn declares_value(source: &str, root: &str) -> bool {
     let root = regex::escape(root);
-    Regex::new(&format!(
+    crate::regex_cache::regex(&format!(
         r"(?-u:\b)(?:val|var|lazy\s+val)\s+{root}(?-u:\b)|[(,]\s*{root}\s*:"
     ))
-    .is_ok_and(|declares| declares.is_match(source))
+    .is_some_and(|declares| declares.is_match(source))
 }
 
 /// `file`'s imports, read once.
@@ -694,110 +695,143 @@ fn scala_anonymous_bases(reference: &RefView, context: &dyn ResolutionContext) -
     bases
 }
 
-/// Whether a bare Scala name can mean the member `n`, read at its site
-/// (upstream `isScalaMemberInScope`).
-pub(crate) fn is_scala_member_in_scope(
-    n: &Node,
-    reference: &RefView,
-    context: &dyn ResolutionContext,
-) -> bool {
-    let Some(line) = raw_line(&reference.file_path, reference.line, context) else {
-        return true;
-    };
-    let name = reference.reference_name.as_str();
-    let Some(at) = first_name_occurrence(&line, name) else {
-        return true;
-    };
-    let before = &line[..at];
-    if before.trim_end().ends_with('.') {
-        // A later link of a chain: a member of what the receiver is named
-        // after, never a package object's function unless it is an
-        // `extension` method.
+/// What a Scala site says about a bare name, read once for all of a
+/// reference's candidates: the line, what binds the name locally and the
+/// types around the site depend on the reference alone.
+pub(crate) struct ScalaSite<'a> {
+    reference: &'a RefView,
+    context: &'a dyn ResolutionContext,
+    line: OnceCell<Option<String>>,
+    local: OnceCell<Option<Arc<Node>>>,
+    ancestors: OnceCell<Option<HashSet<String>>>,
+}
+
+impl<'a> ScalaSite<'a> {
+    pub(crate) fn new(reference: &'a RefView, context: &'a dyn ResolutionContext) -> Self {
+        Self {
+            reference,
+            context,
+            line: OnceCell::new(),
+            local: OnceCell::new(),
+            ancestors: OnceCell::new(),
+        }
+    }
+
+    /// Whether the bare name can mean the member `n`, read at this site
+    /// (upstream `isScalaMemberInScope`).
+    pub(crate) fn can_mean(&self, n: &Node) -> bool {
+        let (reference, context) = (self.reference, self.context);
+        let Some(line) = self
+            .line
+            .get_or_init(|| raw_line(&reference.file_path, reference.line, context))
+        else {
+            return true;
+        };
+        let name = reference.reference_name.as_str();
+        let Some(at) = first_name_occurrence(line, name) else {
+            return true;
+        };
+        let before = &line[..at];
+        if before.trim_end().ends_with('.') {
+            // A later link of a chain: a member of what the receiver is named
+            // after, never a package object's function unless it is an
+            // `extension` method.
+            if n.file_path == reference.file_path {
+                return true;
+            }
+            // A type or object as a chain link (`pkg.Obj(…)`) is named by what
+            // holds it: cats' `arbitrary[Int].map { … }` is no call of
+            // alleycats' `object map` (#2199).
+            if is_scala_type_kind(n.kind) {
+                let holder = type_holder(n, context);
+                return !holder.is_empty()
+                    && scala_receiver_name(before).rsplit('.').next() == Some(holder.as_str());
+            }
+            if !is_scala_member_kind(n.kind) {
+                return n.kind != NodeKind::Function || is_scala_extension_method(n, context);
+            }
+            let receiver = scala_receiver_name(before);
+            return !receiver.is_empty() && crate::kotlin_scope::shares_receiver_word(&receiver, n);
+        }
+        // A name the enclosing definition binds is that local: `f(true)` with
+        // `f: A => B` is not a case class's field `f`.
+        if let Some(local) = self
+            .local
+            .get_or_init(|| scala_local_binder(name, reference, context))
+        {
+            return n.file_path == reference.file_path
+                && n.start_line >= local.start_line
+                && n.end_line <= local.end_line;
+        }
+        if !is_scala_member_kind(n.kind) {
+            return true;
+        }
+        let Some(cut) = n.qualified_name.rfind("::") else {
+            return true;
+        };
         if n.file_path == reference.file_path {
             return true;
         }
-        // A type or object as a chain link (`pkg.Obj(…)`) is named by what
-        // holds it: cats' `arbitrary[Int].map { … }` is no call of
-        // alleycats' `object map` (#2199).
-        if is_scala_type_kind(n.kind) {
-            let holder = type_holder(n, context);
-            return !holder.is_empty()
-                && scala_receiver_name(before).rsplit('.').next() == Some(holder.as_str());
-        }
-        if !is_scala_member_kind(n.kind) {
-            return n.kind != NodeKind::Function || is_scala_extension_method(n, context);
-        }
-        let receiver = scala_receiver_name(before);
-        return !receiver.is_empty() && crate::kotlin_scope::shares_receiver_word(&receiver, n);
-    }
-    // A name the enclosing definition binds is that local: `f(true)` with
-    // `f: A => B` is not a case class's field `f`.
-    if let Some(local) = scala_local_binder(name, reference, context) {
-        return n.file_path == reference.file_path
-            && n.start_line >= local.start_line
-            && n.end_line <= local.end_line;
-    }
-    if !is_scala_member_kind(n.kind) {
-        return true;
-    }
-    let Some(cut) = n.qualified_name.rfind("::") else {
-        return true;
-    };
-    if n.file_path == reference.file_path {
-        return true;
-    }
-    let owner = n.qualified_name[..cut]
-        .rsplit("::")
-        .next()
-        .unwrap_or_default();
-    let imports = scala_imports_of(&reference.file_path, context);
-    if imports.owners.iter().any(|imported| imported == owner)
-        || imports.members.contains(&format!("{owner}.{name}"))
-    {
-        return true;
-    }
-    // `import builder._` brings in a value's members, of a type the file
-    // doesn't say.
-    if !imports.values.is_empty() {
-        return true;
-    }
-    // An imported object's inherited members: `import sttp.client4._` is
-    // `package object client4 extends SttpApi`, so `multipart(…)` is
-    // SttpApi's (#2193).
-    if scala_imported_supertypes(&reference.file_path, &imports, context).contains(owner) {
-        return true;
-    }
-    let around: Vec<String> = context
-        .get_nodes_in_file_shared(&reference.file_path)
-        .iter()
-        .filter(|t| {
-            is_scala_type_kind(t.kind)
-                && t.start_line <= reference.line
-                && t.end_line >= reference.line
-        })
-        .map(|t| t.name.clone())
-        .collect();
-    if around.is_empty() {
-        return true;
-    }
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut queue: VecDeque<String> = around
-        .into_iter()
-        .chain(scala_anonymous_bases(reference, context))
-        .collect();
-    while seen.len() < 60 {
-        let Some(type_name) = queue.pop_front() else {
-            break;
-        };
-        if !seen.insert(type_name.clone()) {
-            continue;
-        }
-        if type_name == owner {
+        let owner = n.qualified_name[..cut]
+            .rsplit("::")
+            .next()
+            .unwrap_or_default();
+        let imports = scala_imports_of(&reference.file_path, context);
+        if imports.owners.iter().any(|imported| imported == owner)
+            || imports.members.contains(&format!("{owner}.{name}"))
+        {
             return true;
         }
-        queue.extend(scala_supertypes(&type_name, context).iter().cloned());
+        // `import builder._` brings in a value's members, of a type the file
+        // doesn't say.
+        if !imports.values.is_empty() {
+            return true;
+        }
+        // An imported object's inherited members: `import sttp.client4._` is
+        // `package object client4 extends SttpApi`, so `multipart(…)` is
+        // SttpApi's (#2193).
+        if scala_imported_supertypes(&reference.file_path, &imports, context).contains(owner) {
+            return true;
+        }
+        self.ancestors
+            .get_or_init(|| self.read_ancestors())
+            .as_ref()
+            .is_none_or(|ancestors| ancestors.contains(owner))
     }
-    false
+
+    /// The names of the types around the site and of their supertypes, at
+    /// most 60; `None` outside every type.
+    fn read_ancestors(&self) -> Option<HashSet<String>> {
+        let (reference, context) = (self.reference, self.context);
+        let around: Vec<String> = context
+            .get_nodes_in_file_shared(&reference.file_path)
+            .iter()
+            .filter(|t| {
+                is_scala_type_kind(t.kind)
+                    && t.start_line <= reference.line
+                    && t.end_line >= reference.line
+            })
+            .map(|t| t.name.clone())
+            .collect();
+        if around.is_empty() {
+            return None;
+        }
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut queue: VecDeque<String> = around
+            .into_iter()
+            .chain(scala_anonymous_bases(reference, context))
+            .collect();
+        while seen.len() < 60 {
+            let Some(type_name) = queue.pop_front() else {
+                break;
+            };
+            if !seen.insert(type_name.clone()) {
+                continue;
+            }
+            queue.extend(scala_supertypes(&type_name, context).iter().cloned());
+        }
+        Some(seen)
+    }
 }
 
 /// Whether a member of a Scala package object is in scope at `reference`:
@@ -823,11 +857,11 @@ pub(crate) fn is_scala_package_object_member_visible(
         return true;
     }
     let last = object_package.rsplit('.').next().unwrap_or_default();
-    Regex::new(&format!(
+    crate::regex_cache::regex(&format!(
         r"(?m)^\s*import\s+[^\n]*(?-u:\b){}(?-u:\b)",
         regex::escape(last)
     ))
-    .is_ok_and(|import| import.is_match(text))
+    .is_some_and(|import| import.is_match(text))
 }
 
 /// `^[^\w\s]+$`: a symbolic name (`*`, `~>`).
@@ -898,12 +932,11 @@ pub(crate) fn scala_nested_chain_link(
         .find(|&at| line.is_char_boundary(at))
         .unwrap_or(0);
     let rest = &line[from..];
-    let link = Regex::new(&format!(
+    let link = crate::regex_cache::regex(&format!(
         r"(?:^|[^A-Za-z0-9_$]){}\s*\.\s*{}(?:[^A-Za-z0-9_$]|$)",
         regex::escape(segment),
         regex::escape(name)
-    ))
-    .ok()?;
+    ))?;
     let found = link.find(rest)?;
     let mut start = found.start();
     if !rest[start..].starts_with(segment) {
