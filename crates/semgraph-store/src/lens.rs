@@ -44,6 +44,27 @@ pub(crate) const ROOT: i64 = 1;
 /// every sync rewrites them, changed files or not.
 const LAYER_LOCAL_KEYS: &str = "'git_pending_state', 'followed_links'";
 
+/// `project_metadata` keys that describe the whole store: the build every
+/// layer's rows come from (`EXTRACTION_VERSION_KEY`, and the binary version
+/// `semgraph status` reports). Only a rebuild writes them, and a rebuild is
+/// the root's; a child layer always sees the root's row and never writes one.
+///
+/// The other keys are facts derived from files (`js_module_surface:<path>`,
+/// `class_heads:<path>`, a surface's format version, ...): a layer inherits
+/// them and overrides them like any row, as its sync rewrites them.
+const STORE_WIDE_KEYS: &str = "'indexed_with_extraction_version', 'indexed_with_version'";
+
+/// The statement that refuses a child layer's write of a store-wide key.
+fn store_wide_guard(t: &T, layer: i64, row: &str) -> String {
+    if t.view != "project_metadata" {
+        return String::new();
+    }
+    format!(
+        "SELECT RAISE(ABORT, 'layer {layer} is a child layer and cannot change the store-wide \
+         metadata key ' || {row}.key) WHERE {row}.key IN ({STORE_WIDE_KEYS});\n"
+    )
+}
+
 /// The statement that opens every trigger of a layer with `children`: abort,
 /// except for a layer-local metadata row.
 fn freeze_guard(t: &T, layer: i64, children: i64, op: &str, row: &str) -> String {
@@ -460,6 +481,9 @@ fn reuse_key(view: &str) -> Option<(&'static str, Vec<&'static str>)> {
             "p.from_node_id = NEW.from_node_id AND p.line = NEW.line AND p.col = NEW.col",
             RESOLVED_COLS[1..].to_vec(),
         )),
+        // A sync deletes a whole prefix (`delete_project_metadata_with_prefix`)
+        // and writes it again, mostly unchanged. `updated_at` is when, not what.
+        "project_metadata" => Some(("p.key = NEW.key", vec!["key", "value"])),
         _ => None,
     }
 }
@@ -576,8 +600,9 @@ fn triggers(t: &T, layer: i64, children: i64) -> String {
     // `changes()` is 0 behind an INSTEAD OF trigger; see [`counted`].
     let tick = format!("UPDATE lens_changes SET n = n + 1 WHERE view = '{view}';\n");
     let mut sql = format!(
-        "CREATE TEMP TRIGGER {view}_lens_del INSTEAD OF DELETE ON {view} BEGIN\n{}{}{}{tick}END;\n",
+        "CREATE TEMP TRIGGER {view}_lens_del INSTEAD OF DELETE ON {view} BEGIN\n{}{}{}{}{tick}END;\n",
         freeze_guard(t, layer, children, "DELETE", "OLD"),
+        store_wide_guard(t, layer, "OLD"),
         cascade(t, layer),
         hide_or_delete(t, "OLD", layer)
     );
@@ -609,9 +634,16 @@ fn triggers(t: &T, layer: i64, children: i64) -> String {
             "{reuse}{}DELETE FROM lens_reuse;\n",
             write(Some(&format!("{fresh} AND {g}")))
         ),
-        (Insert::Replace, _) => {
+        (Insert::Replace, None) => {
             format!("{}{}{tick}", hide_or_delete(t, "NEW", layer), write(None))
         }
+        // Hide the visible row first, so an ancestor row that equals NEW is
+        // hidden by this layer and the reuse finds it.
+        (Insert::Replace, Some(reuse)) => format!(
+            "{}{reuse}{}DELETE FROM lens_reuse;\n{tick}",
+            hide_or_delete(t, "NEW", layer),
+            write(Some(fresh))
+        ),
     };
     let extra = if view == "files" {
         format!(
@@ -622,8 +654,9 @@ fn triggers(t: &T, layer: i64, children: i64) -> String {
         String::new()
     };
     sql += &format!(
-        "CREATE TEMP TRIGGER {view}_lens_ins INSTEAD OF INSERT ON {view} BEGIN\n{}{}{body}{extra}END;\n",
+        "CREATE TEMP TRIGGER {view}_lens_ins INSTEAD OF INSERT ON {view} BEGIN\n{}{}{}{body}{extra}END;\n",
         freeze_guard(t, layer, children, "INSERT", "NEW"),
+        store_wide_guard(t, layer, "NEW"),
         parent_guard(t, layer)
     );
 
@@ -638,7 +671,7 @@ fn triggers(t: &T, layer: i64, children: i64) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     sql += &format!(
-        "CREATE TEMP TRIGGER {view}_lens_upd INSTEAD OF UPDATE ON {view} BEGIN\n{guard}{parents}\
+        "CREATE TEMP TRIGGER {view}_lens_upd INSTEAD OF UPDATE ON {view} BEGIN\n{guard}{wide}{parents}\
          UPDATE {phys} SET {set} WHERE rid IN (SELECT p.rid FROM {phys} p WHERE {old} AND p.layer = {layer});\n\
          INSERT OR IGNORE INTO hidden(tbl, rid, layer, born) \
            SELECT {code}, p.rid, {layer}, 1 FROM {phys} p WHERE {old} AND p.layer <> {layer};\n\
@@ -647,6 +680,7 @@ fn triggers(t: &T, layer: i64, children: i64) -> String {
          INSERT OR IGNORE INTO x_{view} SELECT p.rid FROM {phys} p WHERE {old} AND p.layer <> {layer};\n\
          {extra}{tick}END;\n",
         guard = freeze_guard(t, layer, children, "UPDATE", "OLD"),
+        wide = store_wide_guard(t, layer, "OLD"),
         parents = parent_guard(t, layer),
         phys = t.phys,
         code = t.code,
@@ -1314,6 +1348,93 @@ mod tests {
             buffer
         );
         assert_eq!(count(&raw, "SELECT count(*) FROM layers"), layers);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `project_metadata` has three kinds of key (design "Cấu trúc dữ liệu"
+    /// 7): store-wide keys a child never writes; layer-local keys it never
+    /// inherits (`a_layer_with_children_refuses_writes`); and derived keys it
+    /// inherits, where writing a prefix back unchanged copies nothing.
+    #[test]
+    fn a_child_inherits_derived_metadata_and_never_writes_store_wide_keys() {
+        assert!(STORE_WIDE_KEYS.contains(&format!("'{}'", crate::EXTRACTION_VERSION_KEY)));
+        let dir = std::env::temp_dir().join(format!("lens-metadata-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("db.sqlite");
+        let raw = Connection::open(&path).unwrap();
+        raw.execute_batch(BASE_SCHEMA).unwrap();
+        let set = |conn: &Connection, key: &str, value: &str, at: i64| {
+            conn.execute(
+                "INSERT INTO project_metadata(key, value, updated_at) VALUES (?1, ?2, ?3)",
+                rusqlite::params![key, value, at],
+            )
+        };
+        let root = open(&path, 1);
+        for (key, value) in [
+            ("surface:a", "1"),
+            ("surface:b", "2"),
+            (crate::EXTRACTION_VERSION_KEY, "23"),
+        ] {
+            set(&root, key, value, 1).unwrap();
+        }
+        drop(root);
+        let child = open(&path, create_child_layer(&raw, "child", 1).unwrap());
+        let own_rows = |conn: &Connection| {
+            count(
+                conn,
+                "SELECT count(*) FROM main.l_project_metadata WHERE layer <> 1",
+            ) + count(conn, "SELECT count(*) FROM main.hidden")
+        };
+        let value = |conn: &Connection, key: &str| -> String {
+            conn.query_row(
+                "SELECT value FROM project_metadata WHERE key = ?1",
+                [key],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+
+        // A sync writes the prefix back as it was: nothing is copied.
+        child
+            .execute(
+                "DELETE FROM project_metadata WHERE key LIKE 'surface:%'",
+                [],
+            )
+            .unwrap();
+        set(&child, "surface:a", "1", 9).unwrap();
+        set(&child, "surface:b", "2", 9).unwrap();
+        assert_eq!(own_rows(&child), 0);
+        assert_eq!(value(&child, "surface:a"), "1");
+
+        // A changed value overrides the parent's for the child only.
+        set(&child, "surface:b", "3", 9).unwrap();
+        assert_eq!(value(&child, "surface:b"), "3");
+        assert_eq!(
+            count(
+                &child,
+                "SELECT count(*) FROM project_metadata WHERE key LIKE 'surface:%'"
+            ),
+            2
+        );
+        // Written back to the parent's value, the override goes away.
+        set(&child, "surface:b", "2", 9).unwrap();
+        assert_eq!(own_rows(&child), 0);
+        assert_eq!(value(&open(&path, 1), "surface:b"), "2");
+
+        // Store-wide keys: the root's row, and no write from a child.
+        assert_eq!(value(&child, crate::EXTRACTION_VERSION_KEY), "23");
+        assert!(set(&child, crate::EXTRACTION_VERSION_KEY, "23", 9).is_err());
+        assert!(
+            child
+                .execute(
+                    "DELETE FROM project_metadata WHERE key = ?1",
+                    [crate::EXTRACTION_VERSION_KEY]
+                )
+                .is_err()
+        );
+        assert_eq!(own_rows(&child), 0);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
