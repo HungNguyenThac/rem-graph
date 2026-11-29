@@ -9,8 +9,8 @@
 //! deleting it, check parent rows and cascade deletes in place of foreign
 //! keys, and count affected rows (`counted`).
 //!
-//! Only the root layer is opened so far; the child-layer paths are exercised
-//! by this module's tests.
+//! A worktree opens the layer its `IndexPaths` names: the root, or the
+//! child layer `semgraph init --parent` created (`create_child_layer`).
 //!
 //! ponytail: no epochs yet. `born` is always 1, `died` is never set, a parent
 //! is pinned at its current epoch, and a layer with children refuses writes
@@ -789,43 +789,80 @@ pub fn install(
     Ok(())
 }
 
-/// Add a layer of `parent`: its lens is the parent's, plus the parent pinned
-/// at its current epoch.
+/// Add a layer of `parent` for the worktree `identity` (design G1 step 2):
+/// its lens is the parent's, plus the parent pinned at its current epoch.
+/// The caller holds the store's exclusive lease, so the check that no layer
+/// of the chain is mid-sync and the pin are one step no sync can enter.
+///
+/// A worktree asking again (its link was lost, damaged or refused) gets its
+/// layer back. A worktree that is a layer of another parent is refused:
+/// moving a layer is `uninit` and `init --parent` again.
 ///
 /// ponytail: no epochs yet. Every write is `born = 1` and no epoch ever moves,
 /// so a new layer starts at epoch 1 like the root: a child pinned at 0 would
 /// see none of its parent's rows.
-#[cfg(test)]
-fn create_child_layer(conn: &Connection, identity: &str, parent: i64) -> rusqlite::Result<i64> {
+pub(crate) fn create_child_layer(
+    conn: &Connection,
+    identity: &str,
+    parent: i64,
+) -> Result<i64, LensError> {
     let tx = conn.unchecked_transaction()?;
-    let parent_epoch: i64 = tx.query_row(
-        "SELECT epoch FROM layers WHERE id = ?1 AND status = 'active'",
-        [parent],
-        |r| r.get(0),
-    )?;
-    // A worktree asking again (its link was lost or refused) gets its layer back.
-    let existing: Option<i64> = tx
+    let parent_epoch: Option<i64> = tx
         .query_row(
-            "SELECT id FROM layers WHERE project_identity = ?1 AND parent_id = ?2 AND status = 'active'",
-            rusqlite::params![identity, parent],
+            "SELECT epoch FROM main.layers WHERE id = ?1 AND status = 'active'",
+            [parent],
             |r| r.get(0),
         )
         .optional()?;
-    if let Some(id) = existing {
-        return Ok(id);
+    let Some(parent_epoch) = parent_epoch else {
+        return refused(parent, "the store has no such active layer to be a parent");
+    };
+    let dirty: Option<i64> = tx
+        .query_row(
+            "SELECT id FROM main.layers WHERE working_epoch IS NOT NULL AND (id = ?1 \
+             OR id IN (SELECT ancestor FROM main.layer_lens WHERE layer = ?1)) \
+             ORDER BY id LIMIT 1",
+            [parent],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(dirty) = dirty {
+        return refused(
+            dirty,
+            "its last sync did not finish, so it cannot be pinned; run `semgraph sync` in its \
+             worktree first, or choose another parent",
+        );
+    }
+    let existing: Option<(i64, Option<i64>, String)> = tx
+        .query_row(
+            "SELECT id, parent_id, status FROM main.layers WHERE project_identity = ?1",
+            [identity],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    match existing {
+        Some((id, Some(p), status)) if p == parent && status == "active" => return Ok(id),
+        Some((id, _, _)) => {
+            return refused(
+                id,
+                "this worktree is already a layer with another parent; run `semgraph uninit` \
+                 there before choosing a new parent",
+            );
+        }
+        None => {}
     }
     tx.execute(
-        "INSERT INTO layers(project_identity, parent_id, epoch, status) VALUES (?1, ?2, 1, 'active')",
+        "INSERT INTO main.layers(project_identity, parent_id, epoch, status) VALUES (?1, ?2, 1, 'active')",
         rusqlite::params![identity, parent],
     )?;
     let id = tx.last_insert_rowid();
     tx.execute(
-        "INSERT INTO layer_lens(layer, ancestor, pin, depth) \
-         SELECT ?1, ancestor, pin, depth + 1 FROM layer_lens WHERE layer = ?2",
+        "INSERT INTO main.layer_lens(layer, ancestor, pin, depth) \
+         SELECT ?1, ancestor, pin, depth + 1 FROM main.layer_lens WHERE layer = ?2",
         [id, parent],
     )?;
     tx.execute(
-        "INSERT INTO layer_lens(layer, ancestor, pin, depth) VALUES (?1, ?2, ?3, 1)",
+        "INSERT INTO main.layer_lens(layer, ancestor, pin, depth) VALUES (?1, ?2, ?3, 1)",
         [id, parent, parent_epoch],
     )?;
     tx.commit()?;
@@ -1231,6 +1268,56 @@ mod tests {
     /// buffer's changes over master plus its own; the buffer, a sibling ticket
     /// of master and master itself see none of the ticket's rows, and the
     /// sibling sees none of the buffer's.
+    /// Design G1: a layer is pinned only on a chain whose every layer finished
+    /// its last sync; a worktree gets its own layer back, never a second one.
+    #[test]
+    fn creating_a_child_layer_checks_the_chain_and_the_worktree() {
+        let dir = std::env::temp_dir().join(format!("lens-create-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("db.sqlite");
+        let raw = Connection::open(&path).unwrap();
+        raw.execute_batch(BASE_SCHEMA).unwrap();
+        let refused_layer = |result: Result<i64, LensError>| match result {
+            Err(LensError::Layer { layer, .. }) => layer,
+            other => panic!("expected a refusal, got {other:?}"),
+        };
+
+        let buffer = create_child_layer(&raw, "buffer", 1).unwrap();
+        let ticket = create_child_layer(&raw, "ticket", buffer).unwrap();
+        assert_eq!(
+            count(
+                &raw,
+                &format!("SELECT count(*) FROM layer_lens WHERE layer = {ticket}")
+            ),
+            2,
+            "a ticket of a buffer sees the buffer and the root"
+        );
+        assert_eq!(create_child_layer(&raw, "ticket", buffer).unwrap(), ticket);
+        assert_eq!(refused_layer(create_child_layer(&raw, "ticket", 1)), ticket);
+        assert_eq!(refused_layer(create_child_layer(&raw, "x", 99)), 99);
+
+        // An unfinished sync anywhere in the chain refuses, and writes nothing.
+        let layers = count(&raw, "SELECT count(*) FROM layers");
+        raw.execute("UPDATE layers SET working_epoch = 2 WHERE id = 1", [])
+            .unwrap();
+        assert_eq!(refused_layer(create_child_layer(&raw, "second", buffer)), 1);
+        raw.execute("UPDATE layers SET working_epoch = NULL WHERE id = 1", [])
+            .unwrap();
+        raw.execute(
+            "UPDATE layers SET working_epoch = 2 WHERE id = ?1",
+            [buffer],
+        )
+        .unwrap();
+        assert_eq!(
+            refused_layer(create_child_layer(&raw, "second", buffer)),
+            buffer
+        );
+        assert_eq!(count(&raw, "SELECT count(*) FROM layers"), layers);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_three_layer_chain_isolates_each_layer() {
         let dir = std::env::temp_dir().join(format!("lens-chain-{}", std::process::id()));

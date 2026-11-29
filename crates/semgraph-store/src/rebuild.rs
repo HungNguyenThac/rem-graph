@@ -256,22 +256,40 @@ pub struct ActiveFullRebuild {
 /// Acquire the single outer exclusive lease, optionally normalize an explicit
 /// init's all-`OwnerMismatch` slots to `Missing`, classify under that same lease,
 /// publish `phase=building`, and remove the previous database files.
+///
+/// Refuses a store with child layers; see [`begin_full_rebuild_dropping_layers`].
 pub fn begin_full_rebuild(
     paths: &IndexPaths,
     kind: RebuildKind,
     deadline: Instant,
     cancelled: impl FnMut() -> bool,
 ) -> Result<FullRebuild, RebuildError> {
-    begin_full_rebuild_with(paths, kind, deadline, cancelled, &mut NoFault)
+    begin_full_rebuild_with(paths, kind, false, deadline, cancelled, &mut NoFault)
 }
 
-fn begin_full_rebuild_with(
+/// [`begin_full_rebuild`] of a store that may have child layers: the new
+/// database has none of them, so each child must `init --parent` again
+/// (its `layer.json` names a layer the new store does not have).
+pub fn begin_full_rebuild_dropping_layers(
     paths: &IndexPaths,
     kind: RebuildKind,
     deadline: Instant,
     cancelled: impl FnMut() -> bool,
+) -> Result<FullRebuild, RebuildError> {
+    begin_full_rebuild_with(paths, kind, true, deadline, cancelled, &mut NoFault)
+}
+
+const DROP_LAYERS_REMEDY: &str = "Run `semgraph init --drop-layers` in this worktree to rebuild anyway; each child layer then runs `semgraph init --parent <worktree>` again.";
+
+fn begin_full_rebuild_with(
+    paths: &IndexPaths,
+    kind: RebuildKind,
+    drop_layers: bool,
+    deadline: Instant,
+    cancelled: impl FnMut() -> bool,
     fault: &mut impl RebuildFault,
 ) -> Result<FullRebuild, RebuildError> {
+    Store::refuse_in_child_layer(paths, "index")?;
     let lease = acquire_outer_exclusive(paths, deadline, cancelled)?;
     checkpoint(fault, RebuildCheckpoint::BeforeWriteAuthorization)?;
     if kind == RebuildKind::ExplicitInit {
@@ -303,6 +321,10 @@ fn begin_full_rebuild_with(
     }
     if kind != RebuildKind::ExplicitInit {
         refuse_tombstoned_namespace(paths, &lease)?;
+    }
+    if !drop_layers {
+        lease.validate_exclusive(paths)?;
+        Store::refuse_with_child_layers(paths, "rebuild", DROP_LAYERS_REMEDY)?;
     }
 
     begin_from_authorization(paths, lease, kind, authorization, fault)
@@ -428,6 +450,9 @@ fn resume_full_rebuild_with(
     }
     let lease = authorization.clone_lease();
     refuse_tombstoned_namespace(paths, &lease)?;
+    // A sync never drops layers on its own: the user decides with `init`.
+    lease.validate_exclusive(paths)?;
+    Store::refuse_with_child_layers(paths, "rebuild", DROP_LAYERS_REMEDY)?;
     begin_from_authorization(paths, lease, RebuildKind::Reindex, authorization, fault)
 }
 
@@ -1127,6 +1152,7 @@ mod tests {
             let begun = begin_full_rebuild_with(
                 &paths,
                 RebuildKind::ExplicitInit,
+                false,
                 deadline(),
                 || false,
                 &mut fault,
@@ -1176,6 +1202,7 @@ mod tests {
             let rebuild = begin_full_rebuild_with(
                 &paths,
                 RebuildKind::ExplicitInit,
+                false,
                 deadline(),
                 || false,
                 &mut fault,
@@ -1223,6 +1250,7 @@ mod tests {
             let begun = begin_full_rebuild_with(
                 &paths,
                 RebuildKind::ExplicitInit,
+                false,
                 deadline(),
                 || false,
                 &mut fault,
@@ -1283,6 +1311,7 @@ mod tests {
         let rebuild = begin_full_rebuild_with(
             &paths,
             RebuildKind::ExplicitInit,
+            false,
             deadline(),
             || false,
             &mut fault,
@@ -1347,6 +1376,7 @@ mod tests {
             let begun = begin_full_rebuild_with(
                 &paths,
                 RebuildKind::ExplicitInit,
+                false,
                 deadline(),
                 || false,
                 &mut fault,
@@ -1555,6 +1585,7 @@ mod tests {
         let error = begin_full_rebuild_with(
             &paths,
             RebuildKind::Reindex,
+            false,
             deadline(),
             || false,
             &mut fault,
@@ -1635,6 +1666,7 @@ mod tests {
         let rebuild = begin_full_rebuild_with(
             &paths,
             RebuildKind::ExplicitInit,
+            false,
             deadline(),
             || false,
             &mut fault,

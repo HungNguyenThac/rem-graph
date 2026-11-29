@@ -155,6 +155,7 @@ fn uninit_index_with(
     drain: impl FnOnce() -> Result<(), String>,
     fault: &mut impl UninitFault,
 ) -> Result<UninitOutcome, UninitError> {
+    Store::refuse_in_child_layer(paths, "uninit")?;
     // An index an older version built is removed as it is: uninit reads no
     // row of it, so it need not be rebuilt first.
     let visible = Store::extraction_status(paths);
@@ -170,6 +171,11 @@ fn uninit_index_with(
 
     let lease = IndexLease::acquire_exclusive_existing(paths, deadline, cancelled)?;
     checkpoint(fault, UninitCheckpoint::BeforeAuthorization)?;
+    Store::refuse_with_child_layers(
+        paths,
+        "uninit",
+        "Drop them first with `semgraph init --drop-layers` in this worktree.",
+    )?;
     let authorization =
         match Store::open_for_write(paths, lease.clone(), StoreWritePurpose::UninitContinuation)? {
             StoreWriteOpen::UninitContinuation(authorization) => authorization,

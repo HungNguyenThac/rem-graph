@@ -161,8 +161,30 @@ impl StoreStatusOpen {
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
-    #[error("cannot open the index as layer {layer}: {reason}")]
+    #[error(
+        "cannot open the index as layer {layer}: {reason}; run `semgraph init --parent <worktree>` here again"
+    )]
     LayerRejected { layer: i64, reason: String },
+    #[error(
+        "{project} is layer {layer} of the shared index in {store}; `{operation}` would replace or remove every layer's data, so it runs only in the root worktree"
+    )]
+    ChildLayerRejected {
+        project: PathBuf,
+        store: PathBuf,
+        layer: i64,
+        operation: &'static str,
+    },
+    #[error("cannot create a child layer: layer {layer}: {reason}")]
+    ParentLayerRejected { layer: i64, reason: String },
+    #[error(
+        "the index in {store} has child layer(s) {layers} of other worktrees; `{operation}` would remove their data. {remedy}"
+    )]
+    ChildLayersExist {
+        store: PathBuf,
+        layers: String,
+        operation: &'static str,
+        remedy: &'static str,
+    },
     #[error("failed to create database directory {path}: {source}")]
     CreateDir {
         path: PathBuf,
@@ -339,7 +361,7 @@ impl Store {
                 source,
             }
         })?;
-        open_lens(&conn, true, db_path)?;
+        open_lens(&conn, None, true, db_path)?;
 
         Ok(Self {
             conn,
@@ -491,6 +513,16 @@ impl Store {
     ) -> Result<StoreWriteOpen> {
         lease.validate_exclusive(paths)?;
         let status = Self::extraction_status(paths);
+        // A child layer only ever changes rows of a Current store. Every other
+        // outcome of this gate hands out the authority to rebuild or remove it.
+        if status != ExtractionStatus::Current
+            || matches!(
+                purpose,
+                StoreWritePurpose::FullRebuild | StoreWritePurpose::UninitContinuation
+            )
+        {
+            Self::refuse_in_child_layer(paths, "rebuild or uninit")?;
+        }
         // Every Corrupt classification that reaches this gate is refused. The
         // explicit-init OwnerMismatch-only normalization, when applicable, has
         // already removed every mismatched present slot under this same lease,
@@ -558,7 +590,7 @@ impl Store {
                         source,
                     }
                 })?;
-                open_lens(&conn, true, &db_path)?;
+                open_lens(&conn, Some(paths), true, &db_path)?;
                 Ok(StoreWriteOpen::Current(Box::new(Self {
                     conn,
                     _source_conn: None,
@@ -679,7 +711,8 @@ impl Store {
                 source,
             }
         })?;
-        open_lens(&conn, true, &db_path)?;
+        // A rebuild always builds the root layer (`refuse_in_child_layer`).
+        open_lens(&conn, None, true, &db_path)?;
         Ok(Self {
             conn,
             _source_conn: None,
@@ -1042,15 +1075,108 @@ impl Store {
         Ok(artifact_len(&wal)?.unwrap_or(0))
     }
 
+    /// A child layer shares its root worktree's database. An operation that
+    /// replaces or removes that database (rebuild, uninit) is the root's alone.
+    pub(crate) fn refuse_in_child_layer(paths: &IndexPaths, operation: &'static str) -> Result<()> {
+        if !paths.is_child_layer() {
+            return Ok(());
+        }
+        Err(StoreError::ChildLayerRejected {
+            project: paths.project().to_path_buf(),
+            store: paths.current_root().to_path_buf(),
+            layer: paths.layer(),
+            operation,
+        })
+    }
+
+    /// Refuse `operation`, which replaces or removes the store, while the store
+    /// has active child layers. Runs under the exclusive lease the operation
+    /// already holds, so no child is created in between.
+    ///
+    /// A database that cannot be read, or predates the layered schema, has no
+    /// child a reader could still open (the lens refuses it), so it has none.
+    pub(crate) fn refuse_with_child_layers(
+        paths: &IndexPaths,
+        operation: &'static str,
+        remedy: &'static str,
+    ) -> Result<()> {
+        let layers = active_child_layers(&paths.current_db());
+        if layers.is_empty() {
+            return Ok(());
+        }
+        Err(StoreError::ChildLayersExist {
+            store: paths.current_root().to_path_buf(),
+            layers: layers
+                .iter()
+                .map(i64::to_string)
+                .collect::<Vec<_>>()
+                .join(", "),
+            operation,
+            remedy,
+        })
+    }
+
+    /// Add a child layer of `parent` for the worktree whose physical identity
+    /// is `identity`, or return the one it already has (design G1). This
+    /// Store must be a state-gated writer of a Current store: it holds the
+    /// exclusive lease, so no sync of the chain runs while the layer is pinned.
+    pub fn create_child_layer(&self, identity: &str, parent: i64) -> Result<i64> {
+        self.validate_state_write_authority()?;
+        crate::lens::create_child_layer(&self.conn, identity, parent).map_err(|error| match error {
+            crate::lens::LensError::Sql(source) => StoreError::Configure {
+                path: self.path.clone(),
+                source,
+            },
+            crate::lens::LensError::Layer { layer, reason } => {
+                StoreError::ParentLayerRejected { layer, reason }
+            }
+        })
+    }
+
+    /// Layer this Store works as in the shared store (1 = root).
+    #[must_use]
+    pub fn layer(&self) -> i64 {
+        self.guarded_paths
+            .as_ref()
+            .map_or(crate::lens::ROOT, IndexPaths::layer)
+    }
+
     pub fn schema_version(&self) -> rusqlite::Result<i64> {
         migrations::get_current_version(&self.conn)
     }
 }
 
-/// Put the root layer's lens on `conn`: every table name the queries use is
-/// a TEMP view of this connection (see `lens.rs`).
-fn open_lens(conn: &Connection, writable: bool, db_path: &Path) -> Result<()> {
-    crate::lens::install(conn, crate::lens::ROOT, None, writable).map_err(|error| match error {
+/// Ids of the active child layers in the store at `db`; empty when there is no
+/// readable layered store there.
+/// ponytail: `layers` records identities, not worktree paths, so only ids can
+/// be named; the path column belongs with `semgraph layers` (S4).
+fn active_child_layers(db: &Path) -> Vec<i64> {
+    let Ok(conn) = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY) else {
+        return Vec::new();
+    };
+    let ids = conn
+        .prepare("SELECT id FROM layers WHERE id <> ?1 AND status = 'active' ORDER BY id")
+        .and_then(|mut stmt| {
+            stmt.query_map([crate::lens::ROOT], |row| row.get(0))?
+                .collect::<rusqlite::Result<Vec<i64>>>()
+        });
+    ids.unwrap_or_default()
+}
+
+/// Put the lens of the layer `paths` names (the root layer without `paths`)
+/// on `conn`: every table name the queries use is a TEMP view of this
+/// connection (see `lens.rs`). A child layer must be this very worktree's.
+fn open_lens(
+    conn: &Connection,
+    paths: Option<&IndexPaths>,
+    writable: bool,
+    db_path: &Path,
+) -> Result<()> {
+    let layer = paths.map_or(crate::lens::ROOT, IndexPaths::layer);
+    let owner = paths
+        .filter(|paths| paths.is_child_layer())
+        .map(IndexPaths::own_identity);
+    crate::lens::install(conn, layer, owner, writable).map_err(|error| match error {
         crate::lens::LensError::Sql(source) => StoreError::Configure {
             path: db_path.to_path_buf(),
             source,
@@ -1063,7 +1189,7 @@ fn open_lens(conn: &Connection, writable: bool, db_path: &Path) -> Result<()> {
 
 fn open_current_read_only(paths: &IndexPaths, lease: IndexLease) -> Result<Store> {
     let (conn, source_conn) = corroborate_current_database(paths)?;
-    open_lens(&conn, false, &paths.current_db())?;
+    open_lens(&conn, Some(paths), false, &paths.current_db())?;
     Ok(Store {
         conn,
         _source_conn: Some(source_conn),

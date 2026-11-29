@@ -37,7 +37,7 @@ pub use queries::{
 };
 pub use rebuild::{
     ActiveFullRebuild, FullRebuild, RebuildError, RebuildKind, begin_full_rebuild,
-    resume_full_rebuild,
+    begin_full_rebuild_dropping_layers, resume_full_rebuild,
 };
 pub use uninit::{UninitError, UninitOutcome, uninit_index, uninit_index_with_drain};
 pub use viewer::{FilePairEdgeRow, RoutingRow, TopCallingFile};
