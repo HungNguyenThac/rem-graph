@@ -24,7 +24,7 @@
 | `skill update`    | Refresh the installed skill and marker-managed agent instructions                                                                        | `-t/--target`, `--global`, `--local`, `--force`, `--diff`, `--dry-run`                                                                     |
 | `skill uninstall` | Remove the skill from agent skill directories                                                                                            | `-t/--target`, `--global`, `--local`, `-y/--yes`                                                                                           |
 | `skill status`    | Report install state per agent (up to date / locally modified / outdated / not installed)                                                | `-t/--target`, `--global`, `--local`                                                                                                       |
-| `init`            | Initialize `.semgraph/` and run the first full index                                                                                     | `[path]`, `-t/--target` (also write project-level MCP config; default `none`), `-y/--yes`                                                  |
+| `init`            | Initialize `.semgraph/` and run the first full index                                                                                     | `[path]`, `-t/--target` (also write project-level MCP config; default `none`), `-y/--yes`, `--parent <worktree>`, `--drop-layers`          |
 | `uninit`          | Delete the project's `.semgraph/` index                                                                                                  | `[path]`, `-f/--force`                                                                                                                     |
 | `index`           | (Re-)index in full                                                                                                                       | `[path]`, `-f/--force`, `-q/--quiet`, `-v/--verbose`                                                                                       |
 | `sync`            | Incremental sync: re-index only changed files, drop deleted ones, re-resolve                                                             | `[path]`, `-q/--quiet`                                                                                                                     |
@@ -344,6 +344,36 @@ semgraph init --yes                 # same init flow, explicit non-interactive e
 semgraph init --target=kiro         # index, then write this project's .kiro/settings/mcp.json with --path
 semgraph init . --target=kiro,cursor  # index + wire both editors project-level
 semgraph init /path/to/proj -t auto  # index that project + wire detected editors there
+```
+
+### `semgraph init --parent` — child layers of one index
+
+`init --parent <worktree> [path]` makes the git worktree `[path]` a child layer
+of the index `<worktree>` reads, instead of giving it an index of its own. Both
+must be worktrees of one repository. The new layer starts with everything its
+parent sees and stores only what its own tree changes; its first sync runs
+right away. `<worktree>` may itself be a child layer, so a chain such as
+master, buffer, ticket works. `semgraph sync`, the daemon and every read
+command in `[path]` then work on the layer
+([data model](data-model.md#layered-storage)).
+
+It refuses, changing nothing, when `[path]` already has its own index (run
+`semgraph uninit --force` there first) or already is a layer, when the
+parent has no current index, and when a layer of the parent's chain has an
+unfinished sync. Running it again in a worktree whose link the index no longer
+accepts relinks it, and the worktree gets its own layer back.
+
+A parent stands still while it has child layers: its sync is refused at the
+first change of content. In the root worktree, `index`, a rebuilding `init`,
+and `uninit` refuse while child layers exist; `init --drop-layers` rebuilds
+anyway, and each child then runs `init --parent` again. In a child worktree,
+`index` and `uninit` are refused, and `init` without `--parent` points at
+`sync`.
+
+```bash
+semgraph init ~/src/app                              # the root worktree's index
+semgraph init --parent ~/src/app ~/src/app-ticket-1  # a layer of it
+semgraph init --drop-layers ~/src/app                # rebuild the root, dropping its layers
 ```
 
 ---

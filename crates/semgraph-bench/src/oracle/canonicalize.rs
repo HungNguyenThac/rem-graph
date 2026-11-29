@@ -18,6 +18,12 @@ pub struct CanonicalDb {
 }
 
 pub fn canonicalize_db(db_path: &Path) -> Result<CanonicalDb> {
+    canonicalize_db_at(db_path, 1)
+}
+
+/// [`canonicalize_db`] of what `layer` of a layered store sees: the graph a
+/// child layer's worktree answers from.
+pub fn canonicalize_db_at(db_path: &Path, layer: i64) -> Result<CanonicalDb> {
     let conn =
         Connection::open(db_path).with_context(|| format!("opening {}", db_path.display()))?;
     // An index stores its rows in physical `l_*` tables and reads them through
@@ -30,8 +36,12 @@ pub fn canonicalize_db(db_path: &Path) -> Result<CanonicalDb> {
         |row| row.get(0),
     )?;
     if layered {
-        semgraph_store::install_lens(&conn, 1, None, false)
-            .with_context(|| format!("building the lens of {}", db_path.display()))?;
+        semgraph_store::install_lens(&conn, layer, None, false).with_context(|| {
+            format!(
+                "building the lens of layer {layer} of {}",
+                db_path.display()
+            )
+        })?;
     }
     Ok(CanonicalDb {
         nodes: canonical_nodes(&conn)?,

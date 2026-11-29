@@ -116,6 +116,9 @@ pub struct IndexPaths {
     /// child layer's store is its root worktree's.
     own_root: PathBuf,
     own_identity: String,
+    /// The worktree that owns the store: the root worktree of a child layer,
+    /// `project` itself otherwise.
+    store_project: PathBuf,
 }
 
 impl IndexPaths {
@@ -128,6 +131,16 @@ impl IndexPaths {
     /// filesystems.
     pub fn resolve(project: &Path, semgraph_dir: Option<&str>) -> Result<Self, IndexPathsError> {
         Self::resolve_with(project, semgraph_dir, true)
+    }
+
+    /// `project` resolved as a root worktree, ignoring any `layer.json`: what
+    /// its own index root and identity are while its link is being replaced.
+    /// Never open a store through it.
+    pub fn resolve_unlinked(
+        project: &Path,
+        semgraph_dir: Option<&str>,
+    ) -> Result<Self, IndexPathsError> {
+        Self::resolve_with(project, semgraph_dir, false)
     }
 
     /// [`resolve`](Self::resolve); `follow_link` false resolves `project` as a
@@ -183,6 +196,7 @@ impl IndexPaths {
             }
             return Ok(Self {
                 project,
+                store_project: root.project,
                 project_identity: root.project_identity,
                 current_root: root.current_root,
                 layer: link.layer,
@@ -192,6 +206,7 @@ impl IndexPaths {
         }
 
         Ok(Self {
+            store_project: project.clone(),
             project,
             own_root: current_root.clone(),
             own_identity: project_identity.clone(),
@@ -225,6 +240,12 @@ impl IndexPaths {
     /// in a child layer, whose daemon must never be mistaken for the root's.
     pub fn own_identity(&self) -> &str {
         &self.own_identity
+    }
+
+    /// The worktree that owns the store this worktree reads: its root
+    /// worktree for a child layer, [`project`](Self::project) otherwise.
+    pub fn store_project(&self) -> &Path {
+        &self.store_project
     }
 
     /// `<own_root>/layer.json`, the link a child layer's worktree carries.
@@ -843,6 +864,8 @@ mod tests {
         let own = child_project.canonicalize().unwrap().join(".semgraph");
 
         assert_eq!(child.layer(), 2);
+        assert_eq!(child.store_project(), root.project());
+        assert_eq!(root.store_project(), root.project());
         assert!(child.is_child_layer() && !root.is_child_layer());
         assert_eq!(child.project(), child_project.canonicalize().unwrap());
         assert_eq!(child.current_db(), root.current_db());

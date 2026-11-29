@@ -98,17 +98,38 @@ rows, and across layers by the triggers.
 
 Four tables describe the layers themselves:
 
-| Table        | Columns                                                                   | Contract                                                                   |
-| ------------ | ------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| `layers`     | `id`, `project_identity`, `parent_id`, `epoch`, `working_epoch`, `status` | one row per layer; the base schema inserts the root layer, `id = 1`        |
-| `layer_lens` | `layer`, `ancestor`, `pin`, `depth`                                       | a layer's ancestors and the epoch it sees each one at                      |
-| `hidden`     | `tbl`, `rid`, `layer`, `born`, `died`                                     | an ancestor's row that a layer replaced or deleted for itself              |
-| `file_stats` | `layer`, `path`, `size`, `modified_at`                                    | each layer's observation of its working tree; written with the `files` row |
+| Table        | Columns                                                                   | Contract                                                                                                             |
+| ------------ | ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `layers`     | `id`, `project_identity`, `parent_id`, `epoch`, `working_epoch`, `status` | one row per layer; the base schema inserts the root layer, `id = 1`                                                  |
+| `layer_lens` | `layer`, `ancestor`, `pin`, `depth`                                       | a layer's ancestors and the epoch it sees each one at                                                                |
+| `hidden`     | `tbl`, `rid`, `layer`, `born`, `died`                                     | an ancestor's row that a layer replaced or deleted for itself                                                        |
+| `file_stats` | `layer`, `path`, `size`, `modified_at`                                    | each layer's observation of its working tree; written with the `files` row, and by a sync whose content hash matched |
 
-Every index is the root layer today: no command creates another layer, every
-row has `layer = 1`, `born = 1` and `died IS NULL`, and `layer_lens` and
-`hidden` are empty. A lens refuses a layer id that `layers` does not list as
-`active`.
+An index is the root layer of its worktree. `semgraph init --parent <worktree>`
+([CLI](cli.md#semgraph-init---parent--child-layers-of-one-index)) adds a child
+layer for another git worktree of the same repository: a `layers` row whose
+`project_identity` is that worktree's physical identity, and `layer_lens` rows
+for its parent and every ancestor of the parent. The child worktree keeps only
+`<index root>/layer.json` (`{"root_project", "layer"}`) and a `.gitignore`; the
+database, locks, state slots and `config.toml` are the root worktree's, while
+its daemon pid, log, socket and watcher writer lock stay in its own index
+root. A child layer stores only the rows its tree changes, and the bookkeeping
+records `hidden` for the parent rows it replaced or deleted.
+
+Each open of a child layer checks that `layers` lists the id of `layer.json`
+as `active` and as this worktree's; otherwise the command stops and asks for
+`init --parent` again (the link outlived a rebuild, or was copied to another
+worktree). Epochs do not move yet: every row is `born = 1` and `died` is never
+set, so a layer with active children is frozen and its triggers refuse every
+write except its own layer-local metadata.
+
+`project_metadata` keys fall in three kinds for layers. Store-wide keys
+(`indexed_with_extraction_version`, `indexed_with_version`) are the root's:
+only a rebuild writes them, and a child's triggers refuse them. Layer-local
+keys (`git_pending_state`, `followed_links`) describe a worktree, so a layer
+never sees an ancestor's. Every other key is derived from files and inherited
+like any row; a child that writes one back with its parent's value un-hides the
+parent's row instead of copying it.
 
 A root layer with nothing to exclude gets the reduced lens: each view is the
 table's documented columns with no filter, and each trigger writes the root's

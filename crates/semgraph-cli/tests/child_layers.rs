@@ -1,0 +1,599 @@
+//! Child layers of a shared index (design `layered-index-store.md`, S2: a
+//! child layer on a parent that stands still).
+//!
+//! Every worktree here is a git worktree of one repository. A child layer is
+//! checked against an independent index of a worktree with the same tree:
+//! `graph_diff` of the two must be empty (criteria 1a, 1b), and two tickets of
+//! one parent never see each other's rows (criterion 5). The rest covers the
+//! three checks a child makes when it opens the store and the preconditions
+//! of `init --parent` (G1).
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use semgraph_bench::oracle::{CanonicalDb, canonicalize_db_at, diff_canonical};
+
+const MATH: &str = "export function add(left: number, right: number): number {\n  return left + right;\n}\n\nexport class Counter {\n  private value = 0;\n\n  increment(step: number = 1): number {\n    this.value = add(this.value, step);\n    return this.value;\n  }\n}\n";
+const APP: &str = "import { Counter, add } from './math';\nimport { twice } from './util';\n\nexport function runDemo(): number {\n  const counter = new Counter();\n  counter.increment(add(1, twice(2)));\n  return counter.increment();\n}\n";
+const UTIL: &str = "import { add } from './math';\n\nexport function twice(x: number): number {\n  return add(x, x);\n}\n";
+const OLD: &str = "export function legacy(): number {\n  return 1;\n}\n";
+const GREETER: &str = "def greet(name):\n    return 'hi ' + name\n";
+
+/// A ticket's change: one edit that moves every declaration of `math.ts`
+/// (so the files that import it resolve again), one edited dependent, one
+/// added file and one deleted file.
+fn ticket_change(tree: &Path) {
+    write(
+        tree,
+        "src/math.ts",
+        &format!(
+            "// ticket\n{MATH}\nexport function sub(a: number, b: number): number {{\n  return add(a, -b);\n}}\n"
+        ),
+    );
+    write(
+        tree,
+        "src/util.ts",
+        "import { add, sub } from './math';\n\nexport function twice(x: number): number {\n  return sub(add(x, x), 0);\n}\n",
+    );
+    write(
+        tree,
+        "src/extra.ts",
+        "import { twice } from './util';\n\nexport function quad(x: number): number {\n  return twice(twice(x));\n}\n",
+    );
+    fs::remove_file(tree.join("src/old.ts")).unwrap();
+}
+
+/// A buffer's change, under the tickets of a three-layer chain.
+fn buffer_change(tree: &Path) {
+    write(
+        tree,
+        "src/util.ts",
+        &format!(
+            "{UTIL}\nexport function thrice(x: number): number {{\n  return add(twice(x), x);\n}}\n"
+        ),
+    );
+}
+
+/// Another ticket's change, disjoint from [`ticket_change`].
+fn other_change(tree: &Path) {
+    write(
+        tree,
+        "src/app.ts",
+        &format!("{APP}\nexport function onlyInOther(): number {{\n  return runDemo();\n}}\n"),
+    );
+}
+
+fn write(tree: &Path, path: &str, body: &str) {
+    let path = tree.join(path);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, body).unwrap();
+}
+
+struct Repo {
+    base: PathBuf,
+}
+
+impl Repo {
+    /// A repository whose `master` worktree holds the base tree, committed.
+    fn new(label: &str) -> Self {
+        let base = std::env::temp_dir().join(format!(
+            "semgraph-layers-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(base.join("master")).unwrap();
+        let repo = Self {
+            base: base.canonicalize().unwrap(),
+        };
+        let master = repo.path("master");
+        for (path, body) in [
+            ("src/math.ts", MATH),
+            ("src/app.ts", APP),
+            ("src/util.ts", UTIL),
+            ("src/old.ts", OLD),
+            ("tools/greeter.py", GREETER),
+        ] {
+            write(&master, path, body);
+        }
+        git(&master, &["init", "-q"]);
+        git(&master, &["add", "."]);
+        git(
+            &master,
+            &[
+                "-c",
+                "user.email=t@example.com",
+                "-c",
+                "user.name=t",
+                "commit",
+                "-qm",
+                "base",
+            ],
+        );
+        repo
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.base.join(name)
+    }
+
+    /// A new worktree of the repository at the base commit.
+    fn worktree(&self, name: &str) -> PathBuf {
+        let path = self.path(name);
+        git(
+            &self.path("master"),
+            &["worktree", "add", "-q", "--detach", path.to_str().unwrap()],
+        );
+        path.canonicalize().unwrap()
+    }
+}
+
+impl Drop for Repo {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.base);
+    }
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .status()
+        .expect("run git");
+    assert!(status.success(), "git {args:?} failed in {}", dir.display());
+}
+
+struct Run {
+    stdout: String,
+    stderr: String,
+    ok: bool,
+}
+
+fn semgraph(args: &[&str]) -> Run {
+    let output = Command::new(env!("CARGO_BIN_EXE_semgraph"))
+        .args(args)
+        .env("SEMGRAPH_SEMANTIC", "0")
+        .env_remove("SEMGRAPH_DIR")
+        .output()
+        .expect("run semgraph");
+    Run {
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        ok: output.status.success(),
+    }
+}
+
+#[track_caller]
+fn ok(args: &[&str]) -> Run {
+    let run = semgraph(args);
+    assert!(
+        run.ok,
+        "semgraph {args:?} failed: stdout={} stderr={}",
+        run.stdout, run.stderr
+    );
+    run
+}
+
+/// Run `args`, which must fail, and return its stderr.
+#[track_caller]
+fn refused(args: &[&str]) -> String {
+    let run = semgraph(args);
+    assert!(
+        !run.ok,
+        "semgraph {args:?} succeeded: stdout={} stderr={}",
+        run.stdout, run.stderr
+    );
+    run.stderr
+}
+
+fn s(path: &Path) -> &str {
+    path.to_str().unwrap()
+}
+
+/// Whether `semgraph search` in `worktree` lists a symbol named `name`
+/// (a result line is `<kind>  <name>`; search also lists near matches).
+fn finds(worktree: &Path, name: &str) -> bool {
+    ok(&["search", name, "-p", s(worktree)])
+        .stdout
+        .lines()
+        .any(|line| line.split_whitespace().nth(1) == Some(name))
+}
+
+fn init_parent(child: &Path, parent: &Path) -> Run {
+    ok(&["init", "--parent", s(parent), s(child)])
+}
+
+fn layer_of(worktree: &Path) -> i64 {
+    let link: serde_json::Value =
+        serde_json::from_slice(&fs::read(worktree.join(".semgraph/layer.json")).unwrap()).unwrap();
+    link["layer"].as_i64().unwrap()
+}
+
+/// What `layer` of the store in `root` sees, read from a copy of the store
+/// (canonicalizing opens it for write).
+fn view(root: &Path, layer: i64) -> CanonicalDb {
+    let copy = std::env::temp_dir().join(format!(
+        "semgraph-layers-view-{}-{}.db",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::copy(root.join(".semgraph/semgraph.db"), &copy).unwrap();
+    let graph = canonicalize_db_at(&copy, layer).unwrap();
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = fs::remove_file(format!("{}{suffix}", copy.display()));
+    }
+    graph
+}
+
+/// The graph of an independent index of `worktree`.
+fn independent(worktree: &Path) -> CanonicalDb {
+    ok(&["init", s(worktree)]);
+    view(worktree, 1)
+}
+
+#[track_caller]
+fn assert_same(expected: &CanonicalDb, actual: &CanonicalDb, what: &str) {
+    if let Err(diff) = diff_canonical(expected, actual, None) {
+        panic!("{what}: {diff:?}");
+    }
+}
+
+/// The paths whose bytes differ between two [`snapshot`]s.
+fn changed(
+    before: &BTreeMap<PathBuf, Vec<u8>>,
+    after: &BTreeMap<PathBuf, Vec<u8>>,
+) -> Vec<PathBuf> {
+    before
+        .keys()
+        .chain(after.keys())
+        .filter(|path| before.get(*path) != after.get(*path))
+        .cloned()
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+/// Every file under `dir` with its bytes, to prove a refused command changed
+/// nothing.
+fn snapshot(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut files = BTreeMap::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(next) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&next) else {
+            continue;
+        };
+        for entry in entries {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                files.insert(path.clone(), fs::read(&path).unwrap_or_default());
+            }
+        }
+    }
+    files
+}
+
+/// Criterion 1a: a ticket that differs from master in a few files sees what
+/// an independent index of its tree sees, and master's view does not move.
+#[test]
+fn a_ticket_layer_matches_an_independent_index_of_its_tree() {
+    let repo = Repo::new("ticket");
+    let master = repo.path("master");
+    let ticket = repo.worktree("ticket");
+    let control = repo.worktree("control");
+    ok(&["init", s(&master)]);
+    let master_before = view(&master, 1);
+
+    let created = init_parent(&ticket, &master);
+    assert!(
+        created.stdout.contains("0 reindexed"),
+        "an unchanged tree inherits every file: {}",
+        created.stdout
+    );
+    let layer = layer_of(&ticket);
+    assert_same(&master_before, &view(&master, layer), "a fresh layer");
+
+    ticket_change(&ticket);
+    let synced = ok(&["sync", s(&ticket)]);
+    assert!(synced.stdout.contains("1 removed"), "{}", synced.stdout);
+    ticket_change(&control);
+    assert_same(
+        &independent(&control),
+        &view(&master, layer),
+        "the ticket against an independent index of the same tree",
+    );
+    assert_same(
+        &master_before,
+        &view(&master, 1),
+        "master after the ticket's sync",
+    );
+
+    // The CLI reads of each worktree answer from its own layer.
+    assert!(finds(&ticket, "quad"));
+    assert!(!finds(&master, "quad"));
+    assert!(finds(&master, "legacy"));
+    assert!(!finds(&ticket, "legacy"));
+
+    // A sync with nothing to do is a no-op for the ticket too.
+    assert!(ok(&["sync", s(&ticket)]).stdout.contains("0 reindexed"));
+    assert_same(
+        &view(&control, 1),
+        &view(&master, layer),
+        "the ticket after a second sync",
+    );
+}
+
+/// Criteria 1b and 5: master, buffer, two tickets of the buffer. Each layer
+/// sees its own tree, and neither ticket sees the other's rows.
+#[test]
+fn a_three_layer_chain_isolates_each_layer() {
+    let repo = Repo::new("chain");
+    let master = repo.path("master");
+    let buffer = repo.worktree("buffer");
+    let ticket = repo.worktree("ticket");
+    let other = repo.worktree("other");
+    ok(&["init", s(&master)]);
+
+    // The buffer changes before its tickets pin it: a parent stands still
+    // while it has children (S3 lifts this).
+    init_parent(&buffer, &master);
+    buffer_change(&buffer);
+    ok(&["sync", s(&buffer)]);
+    for tree in [&ticket, &other] {
+        buffer_change(tree);
+    }
+    init_parent(&ticket, &buffer);
+    init_parent(&other, &buffer);
+    ticket_change(&ticket);
+    other_change(&other);
+    ok(&["sync", s(&ticket)]);
+    ok(&["sync", s(&other)]);
+
+    let control_buffer = repo.worktree("control-buffer");
+    buffer_change(&control_buffer);
+    let control_ticket = repo.worktree("control-ticket");
+    buffer_change(&control_ticket);
+    ticket_change(&control_ticket);
+    let control_other = repo.worktree("control-other");
+    buffer_change(&control_other);
+    other_change(&control_other);
+    let control_master = repo.worktree("control-master");
+
+    assert_same(&independent(&control_master), &view(&master, 1), "master");
+    assert_same(
+        &independent(&control_buffer),
+        &view(&master, layer_of(&buffer)),
+        "buffer",
+    );
+    assert_same(
+        &independent(&control_ticket),
+        &view(&master, layer_of(&ticket)),
+        "ticket of the buffer",
+    );
+    assert_same(
+        &independent(&control_other),
+        &view(&master, layer_of(&other)),
+        "other ticket of the buffer",
+    );
+
+    // Criterion 5, through the CLI: what one ticket adds, the other never sees.
+    assert!(finds(&ticket, "quad"));
+    assert!(!finds(&other, "quad"));
+    assert!(finds(&other, "onlyInOther"));
+    assert!(!finds(&ticket, "onlyInOther"));
+    // The buffer's `thrice`: the other ticket inherits it, the ticket that
+    // rewrote `util.ts` hides it, and master never had it.
+    assert!(finds(&other, "thrice"));
+    assert!(!finds(&ticket, "thrice"));
+    assert!(!finds(&master, "thrice"));
+
+    // A buffer with children is frozen: its sync is refused at the first
+    // write of content, and no layer's graph changes. (It may drop its own
+    // `git_pending_state`, which only makes its next sync scan everything.)
+    write(
+        &buffer,
+        "src/late.ts",
+        "export function late(): number {\n  return 2;\n}\n",
+    );
+    let layers = [1, layer_of(&buffer), layer_of(&ticket), layer_of(&other)];
+    let before: Vec<_> = layers.iter().map(|layer| view(&master, *layer)).collect();
+    for _ in 0..2 {
+        let error = refused(&["sync", s(&buffer)]);
+        assert!(error.contains("child layer"), "{error}");
+    }
+    for (layer, graph) in layers.iter().zip(&before) {
+        assert_same(
+            graph,
+            &view(&master, *layer),
+            &format!("layer {layer} after a refused sync"),
+        );
+    }
+}
+
+/// The three checks a child layer makes when it opens the store: a link the
+/// rebuilt store does not have, a link copied to another worktree, and a
+/// store that is gone all stop with an error that points at `init --parent`.
+#[test]
+fn a_child_layer_opens_only_a_store_that_vouches_for_it() {
+    let repo = Repo::new("open");
+    let master = repo.path("master");
+    let ticket = repo.worktree("ticket");
+    let copy = repo.worktree("copy");
+    ok(&["init", s(&master)]);
+    init_parent(&ticket, &master);
+    ticket_change(&ticket);
+    ok(&["sync", s(&ticket)]);
+
+    // A link copied into another worktree names someone else's layer.
+    fs::create_dir_all(copy.join(".semgraph")).unwrap();
+    fs::copy(
+        ticket.join(".semgraph/layer.json"),
+        copy.join(".semgraph/layer.json"),
+    )
+    .unwrap();
+    for args in [
+        vec!["search", "add", "-p", s(&copy)],
+        vec!["sync", s(&copy)],
+    ] {
+        let error = refused(&args);
+        assert!(error.contains("another worktree"), "{error}");
+        assert!(error.contains("init --parent"), "{error}");
+    }
+
+    // The root refuses to drop its layers unless told to.
+    for args in [
+        vec!["index", s(&master)],
+        vec!["uninit", "--force", s(&master)],
+    ] {
+        let error = refused(&args);
+        assert!(error.contains("child layer"), "{error}");
+        assert!(error.contains("--drop-layers"), "{error}");
+    }
+    assert!(finds(&ticket, "quad"));
+
+    // After `init --drop-layers`, the old link names a layer the store lacks.
+    ok(&["init", "--drop-layers", s(&master)]);
+    for args in [
+        vec!["search", "add", "-p", s(&ticket)],
+        vec!["sync", s(&ticket)],
+    ] {
+        let error = refused(&args);
+        assert!(error.contains("no such layer"), "{error}");
+        assert!(error.contains("init --parent"), "{error}");
+    }
+    // Linking again is the way back, and the layer sees its tree.
+    init_parent(&ticket, &master);
+    assert!(finds(&ticket, "quad"));
+    // So is it for the copy, which gets a layer of its own.
+    init_parent(&copy, &master);
+    assert_ne!(layer_of(&copy), layer_of(&ticket));
+    assert!(!finds(&copy, "quad"));
+
+    // A store that is gone stops the child.
+    fs::rename(master.join(".semgraph"), repo.path("gone")).unwrap();
+    for args in [
+        vec!["search", "add", "-p", s(&ticket)],
+        vec!["sync", s(&ticket)],
+    ] {
+        let error = refused(&args);
+        assert!(error.contains("is missing"), "{error}");
+        assert!(error.contains("init --parent"), "{error}");
+    }
+}
+
+/// Design G1, the table of preconditions: each refusal exits non-zero and
+/// changes no byte of the store or of the worktree's index root.
+#[test]
+fn init_parent_refuses_what_it_cannot_link() {
+    let repo = Repo::new("preconditions");
+    let master = repo.path("master");
+    let ticket = repo.worktree("ticket");
+    let standalone = repo.worktree("standalone");
+    let unrelated = Repo::new("unrelated");
+    let foreign = unrelated.path("master");
+
+    // The parent has no index yet.
+    let error = refused(&["init", "--parent", s(&master), s(&ticket)]);
+    assert!(error.contains("semgraph init"), "{error}");
+    assert!(!ticket.join(".semgraph").exists());
+
+    ok(&["init", s(&master)]);
+    ok(&["init", s(&standalone)]);
+    ok(&["init", s(&foreign)]);
+    let unchanged = |run: &dyn Fn() -> String, dirs: &[&Path]| -> String {
+        let before: Vec<_> = dirs
+            .iter()
+            .map(|d| snapshot(&d.join(".semgraph")))
+            .collect();
+        let error = run();
+        let after: Vec<_> = dirs
+            .iter()
+            .map(|d| snapshot(&d.join(".semgraph")))
+            .collect();
+        let diff: Vec<_> = before
+            .iter()
+            .zip(&after)
+            .flat_map(|(b, a)| changed(b, a))
+            .collect();
+        assert!(
+            diff.is_empty(),
+            "a refused command changed {diff:?}: {error}"
+        );
+        error
+    };
+
+    // A worktree with an independent index of its own.
+    let error = unchanged(
+        &|| refused(&["init", "--parent", s(&master), s(&standalone)]),
+        &[&master, &standalone],
+    );
+    assert!(error.contains("uninit"), "{error}");
+
+    // A parent from another repository.
+    let error = unchanged(
+        &|| refused(&["init", "--parent", s(&foreign), s(&ticket)]),
+        &[&foreign, &ticket],
+    );
+    assert!(error.contains("same git repository"), "{error}");
+
+    // A worktree as a layer of itself.
+    let error = unchanged(
+        &|| refused(&["init", "--parent", s(&master), s(&master)]),
+        &[&master],
+    );
+    assert!(!error.is_empty());
+
+    init_parent(&ticket, &master);
+    let layer = layer_of(&ticket);
+
+    // `init` without `--parent` in a child layer, and `init --parent` of a
+    // worktree that already is a layer.
+    for args in [
+        vec!["init", s(&ticket)],
+        vec!["init", "--parent", s(&master), s(&ticket)],
+    ] {
+        let error = unchanged(&|| refused(&args), &[&master, &ticket]);
+        assert!(error.contains("semgraph sync"), "{error}");
+    }
+
+    // A child layer never rebuilds or removes the shared store.
+    for args in [
+        vec!["index", s(&ticket)],
+        vec!["uninit", "--force", s(&ticket)],
+    ] {
+        let error = unchanged(&|| refused(&args), &[&master, &ticket]);
+        assert!(error.contains("root worktree"), "{error}");
+    }
+
+    // An ancestor whose last sync did not finish cannot be pinned.
+    let mark = |epoch: Option<i64>| {
+        let conn = rusqlite::Connection::open(master.join(".semgraph/semgraph.db")).unwrap();
+        conn.execute("UPDATE layers SET working_epoch = ?1 WHERE id = 1", [epoch])
+            .unwrap();
+    };
+    mark(Some(2));
+    let other = repo.worktree("other");
+    let error = unchanged(
+        &|| refused(&["init", "--parent", s(&master), s(&other)]),
+        &[&master, &other],
+    );
+    assert!(error.contains("semgraph sync"), "{error}");
+    mark(None);
+
+    // A damaged link is repaired by linking again: the worktree gets its own
+    // layer back.
+    fs::write(ticket.join(".semgraph/layer.json"), "{").unwrap();
+    assert!(refused(&["sync", s(&ticket)]).contains("init --parent"));
+    init_parent(&ticket, &master);
+    assert_eq!(layer_of(&ticket), layer);
+    init_parent(&other, &master);
+}

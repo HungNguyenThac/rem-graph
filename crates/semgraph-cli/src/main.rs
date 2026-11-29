@@ -289,6 +289,14 @@ enum Command {
         /// confirmation prompt today, so this is intentionally behavior-neutral.
         #[arg(short = 'y', long)]
         yes: bool,
+        /// Make this worktree a child layer of the index of the worktree
+        /// `<PARENT>` (same git repository): it stores only what differs.
+        #[arg(long, value_name = "PARENT", conflicts_with = "drop_layers")]
+        parent: Option<PathBuf>,
+        /// Rebuild the index even when other worktrees are child layers of
+        /// it. Their data is dropped; each runs `init --parent` again.
+        #[arg(long)]
+        drop_layers: bool,
         #[command(flatten)]
         diagnostics: DiagnosticArgs,
     },
@@ -799,8 +807,13 @@ fn run(cli: Cli) -> Result<()> {
             path,
             target,
             yes,
+            parent,
+            drop_layers,
             diagnostics,
-        } => cmd_init(path, &target, yes, diagnostics),
+        } => match parent {
+            Some(parent) => cmd_init_child(path, parent, diagnostics),
+            None => cmd_init(path, &target, yes, drop_layers, diagnostics),
+        },
         Command::Uninit { path, force } => cmd_uninit(path, force),
         Command::Index {
             path,
@@ -948,7 +961,7 @@ fn run(cli: Cli) -> Result<()> {
                 print_config,
             })?;
             if init && !print_only {
-                cmd_init(None, "none", yes, DiagnosticArgs::default())?;
+                cmd_init(None, "none", yes, false, DiagnosticArgs::default())?;
             }
             Ok(())
         }
@@ -1448,10 +1461,22 @@ fn cmd_init(
     path: Option<PathBuf>,
     target: &str,
     _yes: bool,
+    drop_layers: bool,
     diagnostics: DiagnosticArgs,
 ) -> Result<()> {
     let project = absolute_path(path.unwrap_or_else(|| PathBuf::from(".")));
-    if explicit_init_observes_readable_current(&project)? {
+    if let Ok(paths) = index_paths(&project)
+        && paths.is_child_layer()
+    {
+        bail!(
+            "{} is layer {} of the index of {}; run `semgraph sync` to update it, or `semgraph init --parent <worktree>` to link it again",
+            project.display(),
+            paths.layer(),
+            paths.store_project().display()
+        );
+    }
+    // `--drop-layers` asks for the rebuild that drops them, Current or not.
+    if !drop_layers && explicit_init_observes_readable_current(&project)? {
         println!("Already initialized in {}", project.display());
         println!("Use \"semgraph index\" to re-index or \"semgraph sync\" to update");
         return installer::run_install_local_targets(project, target);
@@ -1463,6 +1488,7 @@ fn cmd_init(
     let result = index_project(
         &project,
         semgraph_store::RebuildKind::ExplicitInit,
+        drop_layers,
         &diagnostics,
         "init",
     )?;
@@ -1485,6 +1511,156 @@ fn cmd_init(
     }
     print_index_result(&result);
     installer::run_install_local_targets(project, target)
+}
+
+/// `semgraph init --parent <PARENT>` (design G1): make `path` a child layer of
+/// the index `<PARENT>` reads, in the store of their root worktree.
+///
+/// Running it again repairs a link the store refuses (a store rebuilt with
+/// `--drop-layers`, a damaged or copied `layer.json`) and finishes a run that
+/// stopped between the layer row and the link: the worktree's layer is found
+/// again by its identity.
+fn cmd_init_child(
+    path: Option<PathBuf>,
+    parent: PathBuf,
+    diagnostics: DiagnosticArgs,
+) -> Result<()> {
+    use semgraph_core::index_paths::IndexPathsError;
+    let project = absolute_path(path.unwrap_or_else(|| PathBuf::from(".")));
+    let parent = absolute_path(parent);
+    // A link the store vouches for is a layer already; any other link is
+    // stale, and the new link replaces it below.
+    match index_paths(&project) {
+        Ok(paths) if paths.is_child_layer() => {
+            match Store::open_for_read(
+                &paths,
+                std::time::Instant::now() + READ_LEASE_TIMEOUT,
+                || false,
+            ) {
+                Ok(_) => bail!(
+                    "{} is already layer {} of the index of {}; run `semgraph sync` to update it",
+                    project.display(),
+                    paths.layer(),
+                    paths.store_project().display()
+                ),
+                Err(semgraph_store::StoreError::LayerRejected { .. }) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(paths) => {
+            if Store::extraction_status(&paths) != semgraph_store::ExtractionStatus::Missing
+                || paths.current_db().exists()
+            {
+                bail!(
+                    "{} already has its own index; run `semgraph uninit --force` there first to make it a layer of {}",
+                    project.display(),
+                    parent.display()
+                );
+            }
+        }
+        Err(error) => {
+            if !matches!(
+                error.downcast_ref::<IndexPathsError>(),
+                Some(IndexPathsError::LayerLink { .. })
+            ) {
+                return Err(error);
+            }
+        }
+    }
+    let parent_paths = index_paths(&parent)?;
+    // This worktree as a root, link or not: its own index root and identity.
+    let own = semgraph_core::IndexPaths::resolve_unlinked(
+        &project,
+        std::env::var(semgraph_core::brand::ENV_DIR).ok().as_deref(),
+    )?;
+    let (own_root, own_identity) = (own.own_root(), own.own_identity());
+    if own_identity == parent_paths.own_identity() {
+        bail!("{} cannot be a layer of itself", project.display());
+    }
+    if git_common_dir(&project)? != git_common_dir(&parent)? {
+        bail!(
+            "{} and {} are not worktrees of the same git repository",
+            project.display(),
+            parent.display()
+        );
+    }
+
+    let lease = IndexLease::acquire_exclusive_existing(
+        &parent_paths,
+        std::time::Instant::now() + REBUILD_LEASE_TIMEOUT,
+        || false,
+    )
+    .with_context(|| {
+        format!(
+            "{} has no index; run `semgraph init` there first",
+            parent.display()
+        )
+    })?;
+    let store = match Store::open_for_write(
+        &parent_paths,
+        lease,
+        semgraph_store::StoreWritePurpose::CurrentMutation,
+    )? {
+        semgraph_store::StoreWriteOpen::Current(store) => store,
+        _ => bail!(
+            "the index of {} is not current; run `semgraph init` in {} first",
+            parent.display(),
+            parent_paths.store_project().display()
+        ),
+    };
+    let layer = store.create_child_layer(own_identity, parent_paths.layer())?;
+    store.finish_current_mutation()?;
+
+    fs::create_dir_all(own_root).with_context(|| format!("creating {}", own_root.display()))?;
+    let gitignore = own_root.join(".gitignore");
+    if !gitignore.exists() {
+        fs::write(&gitignore, "*\n").with_context(|| format!("writing {}", gitignore.display()))?;
+    }
+    let link = own_root.join(semgraph_core::index_paths::LAYER_LINK_FILE);
+    let body = serde_json::to_vec_pretty(&semgraph_core::index_paths::LayerLink {
+        root_project: parent_paths.store_project().to_path_buf(),
+        layer,
+    })?;
+    // Written whole and renamed into place: a half-written link would read as
+    // damaged.
+    let partial = own_root.join(format!(
+        "{}.tmp",
+        semgraph_core::index_paths::LAYER_LINK_FILE
+    ));
+    fs::write(&partial, body).with_context(|| format!("writing {}", partial.display()))?;
+    fs::rename(&partial, &link).with_context(|| format!("writing {}", link.display()))?;
+    println!(
+        "Layer {layer} of {} created for {}",
+        parent.display(),
+        project.display()
+    );
+    cmd_sync(Some(project.clone()), false, diagnostics).with_context(|| {
+        format!(
+            "layer {layer} was created but its first sync did not finish; run `semgraph sync {}`",
+            project.display()
+        )
+    })
+}
+
+/// The absolute, physical git common directory of the worktree `dir`.
+fn git_common_dir(dir: &Path) -> Result<PathBuf> {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        .output()
+        .with_context(|| format!("running git in {}", dir.display()))?;
+    if !output.status.success() {
+        bail!(
+            "{} is not a git worktree: a child layer and its parent must be worktrees of one repository",
+            dir.display()
+        );
+    }
+    let text = String::from_utf8(output.stdout).context("git printed a non-UTF-8 path")?;
+    let common = PathBuf::from(text.trim_end_matches(['\n', '\r']));
+    common
+        .canonicalize()
+        .with_context(|| format!("resolving {}", common.display()))
 }
 
 fn cmd_uninit(path: Option<PathBuf>, force: bool) -> Result<()> {
@@ -1743,6 +1919,7 @@ fn cmd_index(
         semgraph_store::RebuildKind::Reindex,
         verbose,
         quiet,
+        false,
         &diagnostics,
         "index",
     )?;
@@ -5623,10 +5800,19 @@ fn finish_phase(bar: &ProgressBar, label: &str) {
 fn index_project(
     project: &Path,
     kind: semgraph_store::RebuildKind,
+    drop_layers: bool,
     diagnostics: &DiagnosticArgs,
     command: &'static str,
 ) -> Result<IndexSummary> {
-    index_project_inner(project, kind, false, false, diagnostics, command)
+    index_project_inner(
+        project,
+        kind,
+        false,
+        false,
+        drop_layers,
+        diagnostics,
+        command,
+    )
 }
 
 /// Owns one destructive v2 rebuild for the whole full-index body.
@@ -5656,9 +5842,17 @@ const READ_LEASE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3
 const STATUS_LEASE_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(100);
 
 impl BulkIndexPragmaGuard {
-    fn begin(paths: &semgraph_core::IndexPaths, kind: semgraph_store::RebuildKind) -> Result<Self> {
+    fn begin(
+        paths: &semgraph_core::IndexPaths,
+        kind: semgraph_store::RebuildKind,
+        drop_layers: bool,
+    ) -> Result<Self> {
         let deadline = std::time::Instant::now() + REBUILD_LEASE_TIMEOUT;
-        let rebuild = semgraph_store::begin_full_rebuild(paths, kind, deadline, || false)?;
+        let rebuild = if drop_layers {
+            semgraph_store::begin_full_rebuild_dropping_layers(paths, kind, deadline, || false)?
+        } else {
+            semgraph_store::begin_full_rebuild(paths, kind, deadline, || false)?
+        };
         let rebuild = rebuild.open_store()?;
         Ok(Self {
             rebuild: Some(rebuild),
@@ -5857,6 +6051,7 @@ fn index_project_inner(
     kind: semgraph_store::RebuildKind,
     verbose: bool,
     quiet: bool,
+    drop_layers: bool,
     diagnostics: &DiagnosticArgs,
     command: &'static str,
 ) -> Result<IndexSummary> {
@@ -5945,7 +6140,7 @@ fn index_project_inner(
     // If the body bails out early, the guard's Drop only attempts state-gated
     // pragma repair/compaction/close and publishes nothing: the namespace stays
     // `phase=building` and unreadable.
-    let mut store = BulkIndexPragmaGuard::begin(&paths, kind)?;
+    let mut store = BulkIndexPragmaGuard::begin(&paths, kind, drop_layers)?;
     diagnostic_run.relocate_to_index_root(&index_root);
     store.set_bulk_index_pragmas()?;
 
@@ -7512,11 +7707,36 @@ fn uninit_tombstone_present(paths: &semgraph_core::IndexPaths) -> bool {
 /// authorizing mutation. Only an all-present-slot OwnerMismatch or a Missing
 /// existing root with no permanent lock names explicit init; mixed or other
 /// corruption continues to require manual recovery.
+/// A child layer reads and syncs only a Current store of its root worktree.
+/// Every other state is the root's to repair, so the recovery advice the
+/// root's state would give (`semgraph init <this worktree>`) is wrong here.
+fn refuse_unusable_parent_store(paths: &semgraph_core::IndexPaths) -> Result<()> {
+    if !paths.is_child_layer() {
+        return Ok(());
+    }
+    let status = Store::extraction_status(paths);
+    if status == ExtractionStatus::Current && paths.current_db().is_file() {
+        return Ok(());
+    }
+    let state = match status {
+        ExtractionStatus::Missing => "missing".to_string(),
+        other => format!("not usable ({other})"),
+    };
+    bail!(
+        "{} is layer {} of the index of {}, and that index is {state}. Run `semgraph status {}` there and follow its advice; a rebuilt index has none of its layers, so then run `semgraph init --parent <worktree>` here again",
+        paths.project().display(),
+        paths.layer(),
+        paths.store_project().display(),
+        paths.store_project().display(),
+    )
+}
+
 fn resolve_required_project(path: Option<PathBuf>) -> Result<PathBuf> {
     let start = absolute_path(path.unwrap_or_else(|| PathBuf::from(".")));
     index_paths(&start)?;
     let project = resolve_project_path_optional(&start);
     let paths = index_paths(&project)?;
+    refuse_unusable_parent_store(&paths)?;
     match Store::extraction_status(&paths) {
         ExtractionStatus::Current if paths.current_db().is_file() => Ok(project),
         ExtractionStatus::Current => bail!(
@@ -7651,7 +7871,7 @@ fn resolve_required_rebuild_project(
     allow_ancestor: bool,
 ) -> Result<PathBuf> {
     let start = absolute_path(path.unwrap_or_else(|| PathBuf::from(".")));
-    index_paths(&start)?;
+    refuse_unusable_parent_store(&index_paths(&start)?)?;
     if has_rebuild_namespace(&start) {
         return Ok(start);
     }

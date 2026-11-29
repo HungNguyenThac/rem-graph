@@ -6,7 +6,7 @@ use std::path::Path;
 
 use anyhow::Result;
 
-pub use canonicalize::{CanonicalDb, CanonicalRow, canonicalize_db};
+pub use canonicalize::{CanonicalDb, CanonicalRow, canonicalize_db, canonicalize_db_at};
 
 pub use diff::{DiffEntry, DiffError, KnownDiffs, Tier, diff_canonical};
 pub use golden::{load_golden, write_golden};
