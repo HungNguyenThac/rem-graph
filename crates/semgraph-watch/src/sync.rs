@@ -1973,6 +1973,10 @@ fn sync_one(
             .as_ref()
             .is_some_and(|file| file.content_hash == content_hash)
     {
+        // The stat pre-filter above missed (a touched file, or a child layer
+        // that inherits the row): remember this tree's stat so the next sync
+        // skips the hash.
+        store.record_file_stat(relative, metadata.len() as i64, modified_millis(&metadata))?;
         outcome.files_skipped_unchanged += 1;
         return Ok(false);
     }
@@ -7577,9 +7581,28 @@ pub(crate) mod tests {
             "export function answer() { return 42; }\n",
         )
         .unwrap();
+        // A touch the stat pre-filter cannot see past.
+        let touched = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        fs::File::options()
+            .write(true)
+            .open(dir.path().join("src/app.ts"))
+            .unwrap()
+            .set_modified(touched)
+            .unwrap();
         let second = sync_changed_paths(dir.path(), &db, ["src/app.ts"]).unwrap();
         assert_eq!(second.files_reindexed, 0);
         assert_eq!(second.files_skipped_unchanged, 1);
+        // The hash matched, so the tree's new stat is remembered (`file_stats`)
+        // and the next sync skips the hash.
+        let recorded: i64 = rusqlite::Connection::open(&db)
+            .unwrap()
+            .query_row(
+                "SELECT modified_at FROM file_stats WHERE path = 'src/app.ts'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(recorded, 1_000_000_000);
     }
 
     #[test]

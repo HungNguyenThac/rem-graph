@@ -888,6 +888,24 @@ impl Store {
         }
     }
 
+    /// Remember that this layer's working tree has `path` at `size` and
+    /// `modified_at`, for a file whose content the sync found unchanged.
+    /// Stats are a fact about a checkout (`file_stats`), not about content: a
+    /// child layer records its own even when the `files` row is its parent's,
+    /// so its next sync skips the hash.
+    pub fn record_file_stat(
+        &self,
+        path: &str,
+        size: i64,
+        modified_at: i64,
+    ) -> rusqlite::Result<usize> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO main.file_stats(layer, path, size, modified_at) \
+             VALUES (?1, ?2, ?3, ?4)",
+            params![self.layer(), path, size, modified_at],
+        )
+    }
+
     /// Ports `upsertFile` from `upstream db/queries.ts:1426-1455`.
     pub fn upsert_file(&self, file: &FileRecord) -> rusqlite::Result<usize> {
         let errors = json_array_or_null(&file.errors)?;
