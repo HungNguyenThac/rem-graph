@@ -598,44 +598,6 @@ pub fn renamed(re_exports: &[ReExport], names: &BTreeSet<String>) -> BTreeSet<St
     out
 }
 
-/// The names under which `file_path` hands on a value made from one of
-/// `names`: those of each importable value whose declaration holds one, and
-/// of each function whose signature does, repeated until no declaration is
-/// added. Resolution follows no declaration into another's today; this keeps
-/// the search right if it comes to.
-pub fn derived_names(
-    file_path: &str,
-    text: &str,
-    nodes: &[Node],
-    names: &BTreeSet<String>,
-) -> BTreeSet<String> {
-    let facts = SourceFacts::new(Arc::from(text));
-    let re_exports = import_resolver::extract_re_exports(text, Language::TypeScript);
-    let (declarations, _) = importable_declarations(file_path, &facts, &re_exports, nodes);
-    let lines = import_resolver::source_lines(text);
-    let mut search = names.clone();
-    let mut derived = BTreeSet::new();
-    loop {
-        let before = derived.len();
-        for (node, reached_by) in &declarations {
-            let written = if node.kind == NodeKind::Function {
-                node.signature.clone()
-            } else {
-                // The initializer and annotation, without the declared name.
-                import_resolver::declaration_slice(&lines, node)
-                    .map(|slice| slice.replacen(node.name.as_str(), "", 1))
-            };
-            if written.is_some_and(|written| mentions(&written, &search)) {
-                derived.extend(reached_by.iter().cloned());
-                search.extend(reached_by.iter().cloned());
-            }
-        }
-        if derived.len() == before {
-            return derived;
-        }
-    }
-}
-
 /// Whether `slice` writes `name` where a receiver-type pattern can match it:
 /// followed by `:` and a capital, or by `= new`. Never false where a pattern
 /// matches; it spares compiling two regexes for every other value.
@@ -1006,28 +968,6 @@ mod tests {
             "import { x } from './a';\nswitch (x) { default: break; }\n",
             Language::TypeScript
         ));
-    }
-
-    #[test]
-    fn a_value_made_from_a_moved_name_is_searched_for_too() {
-        let text = "import { api, make } from './a';\nexport const one = api;\nexport const two = { sub: one };\nexport const three = new two.Thing();\nexport const four = make();\nexport function five(): Promise<api> {}\nexport function six() { return api; }\nexport const apiary = 1;\n";
-        let source = semgraph_core::source_file::SourceText::Text(text.to_string());
-        let nodes = semgraph_extract::engine::extraction_of(
-            "src/m.ts",
-            &source,
-            &semgraph_extract::engine::ExtractOptions::default(),
-            |_| {},
-        )
-        .nodes;
-        assert_eq!(
-            derived_names("src/m.ts", text, &nodes, &set(&["api"])),
-            // `five`, the first exported function, is also the default guess.
-            set(&["one", "two", "three", "five", "default"])
-        );
-        assert_eq!(
-            derived_names("src/m.ts", text, &nodes, &set(&["make"])),
-            set(&["four"])
-        );
     }
 
     #[test]

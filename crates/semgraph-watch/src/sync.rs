@@ -7853,8 +7853,10 @@ pub(crate) mod tests {
     }
 
     /// A change to declaration facts alone reaches the dependents that write
-    /// a name it moved: through barrels, renames, aliases and the values made
-    /// from it, and no other. A module no name can be told of keeps them all.
+    /// a name it moved: through barrels, renames and aliases, and no other, not
+    /// even the importers of a value made from it, which resolution reads
+    /// nothing of the name through. A module no name can be told of keeps them
+    /// all.
     #[test]
     fn a_moved_declaration_refreshes_the_dependents_that_write_its_names() {
         const THEME: &str = "export const theme = { a: 1 };\nexport const other = { z: 1 };\n";
@@ -7933,7 +7935,6 @@ pub(crate) mod tests {
                 "aliased.ts",
                 "barrelled.ts",
                 "chain.ts",
-                "chained.ts",
                 "named.ts",
                 "renamed.ts",
                 "star_key.ts",

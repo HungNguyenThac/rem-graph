@@ -19,9 +19,11 @@
 //! declaration facts alone did.
 //!
 //! When declaration facts alone moved, only the names they are reached by
-//! did: those names, carried through renaming barrels and into the values
-//! made from them, pick the dependents that re-resolve (those whose text
-//! holds one) and are the names touched. An index without the marker was built before the rows
+//! did: those names, carried through renaming barrels, pick the dependents
+//! that re-resolve (those whose text holds one) and are the names touched.
+//! Resolution reads no declaration through another's, so the values a
+//! dependent makes from a name are not followed to their own importers. An
+//! index without the marker was built before the rows
 //! existed and may hold edges an older sync left stale: the sync reconciles
 //! every JS-family file once and writes the marker last.
 
@@ -455,9 +457,7 @@ pub(crate) fn note_surface_changes(
         files.extend(dependents_of(member)?);
     }
     // Where declaration facts alone moved: the barrels forwarding a member
-    // carry its names on, and a dependent that writes one re-resolves and
-    // hands on the names of the values it makes from them, until nothing is
-    // added.
+    // carry its names on, and a dependent that writes one re-resolves.
     let mut texts: BTreeMap<String, Option<(Language, String)>> = BTreeMap::new();
     let mut queue: VecDeque<String> = declared.keys().cloned().collect();
     while let Some(member) = queue.pop_front() {
@@ -501,22 +501,10 @@ pub(crate) fn note_surface_changes(
                 files.insert(dependent);
                 continue;
             };
-            let writes = module_surface::mentions(text, names);
-            if writes
+            if module_surface::mentions(text, names)
                 || (names.contains("default") && module_surface::may_take_default(text, *language))
             {
-                files.insert(dependent.clone());
-            }
-            if writes && !closure.contains(&dependent) {
-                let derived = module_surface::derived_names(
-                    &dependent,
-                    text,
-                    &store.nodes_by_file_path(&dependent)?,
-                    names,
-                );
-                if !derived.is_empty() && widen(&mut declared, &dependent, Some(derived)) {
-                    queue.push_back(dependent);
-                }
+                files.insert(dependent);
             }
         }
     }
