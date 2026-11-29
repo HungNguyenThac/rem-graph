@@ -1930,6 +1930,7 @@ dependencies = [
  "rusqlite",
  "semgraph-core",
  "semgraph-extract",
+ "semgraph-store",
  "serde",
  "serde_json",
  "sha2",

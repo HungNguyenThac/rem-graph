@@ -836,13 +836,17 @@ fn open_immutable(db: &Path) -> Connection {
         );
     }
     let uri = format!("{}?immutable=1", sqlite_file_uri(db));
-    Connection::open_with_flags(
+    let conn = Connection::open_with_flags(
         &uri,
         OpenFlags::SQLITE_OPEN_READ_ONLY
             | OpenFlags::SQLITE_OPEN_URI
             | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
-    .unwrap_or_else(|err| panic!("open {uri}: {err}"))
+    .unwrap_or_else(|err| panic!("open {uri}: {err}"));
+    // The tables are the store's per-connection views (`lens.rs`).
+    semgraph_store::install_lens(&conn, 1, None, false)
+        .unwrap_or_else(|err| panic!("lens of {uri}: {err}"));
+    conn
 }
 
 /// `path` as an absolute SQLite `file:` URI. A Windows verbatim prefix

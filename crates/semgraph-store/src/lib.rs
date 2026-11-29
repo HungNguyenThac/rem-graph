@@ -4,6 +4,7 @@ mod file_identity;
 pub mod index_lease;
 pub mod index_state;
 pub mod index_state_publisher;
+mod lens;
 pub mod migrations;
 pub mod queries;
 pub mod rebuild;
@@ -29,6 +30,7 @@ pub use index_state::{
 pub use index_state_publisher::{
     ParentSyncStatus, PublishedState, StatePublishError, publish_index_state,
 };
+pub use lens::{LensError, install as install_lens};
 pub use queries::{
     DEFAULT_WAL_VALVE_MB, SEMGRAPH_NO_WAL_DEFER, SEMGRAPH_WAL_VALVE_MB, import_path_keys,
     reference_name_tail, wal_valve_threshold_bytes,

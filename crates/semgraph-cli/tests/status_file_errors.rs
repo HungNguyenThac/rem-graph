@@ -100,7 +100,7 @@ fn wipe_row(project: &Path) {
     let conn = rusqlite::Connection::open(&db).unwrap();
     let updated = conn
         .execute(
-            "UPDATE files SET node_count = 0 WHERE path = 'src/healthy.ts'",
+            "UPDATE l_files SET node_count = 0 WHERE path = 'src/healthy.ts'",
             [],
         )
         .unwrap();

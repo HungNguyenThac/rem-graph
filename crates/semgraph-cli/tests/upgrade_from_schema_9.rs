@@ -1,15 +1,12 @@
-//! Migrating a current index one schema behind (W5-09e).
+//! Upgrading an index written before the layered store.
 //!
 //! `tests/fixtures/upgrade_schema_9/semgraph.db` is the schema-9 database a
-//! release build of 3878d52 (extraction version 22, the current one) wrote for
-//! the mini corpus. Each test plants it in a fresh project namespace as a
-//! `Current` index, edits a file other files depend on, and syncs it through
-//! one of the two incremental paths: `semgraph sync` from the shell, and the
-//! watcher's sync of the changed paths. Both must migrate the schema to the
-//! current one in place, without a rebuild, leave the stored-references marker
-//! unwritten (the migration creates `resolved_refs` empty, so the dependents
-//! are extracted), and leave a canonical graph equal to a fresh `init` of the
-//! edited tree. A full `index` afterwards writes the marker.
+//! release build of 3878d52 (extraction version 22) wrote for the mini corpus.
+//! Its tables are the plain ones every schema before 11 had. The layered store
+//! has no in-place path from them, which is why schema 11 moved the extraction
+//! version: such an index reads as outdated and the next sync rebuilds it from
+//! source. A namespace that claims to be current over such a database is
+//! refused: never migrated, never served, never changed.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -22,51 +19,82 @@ use semgraph_store::{
     CURRENT_EXTRACTION_VERSION, CURRENT_STORAGE_PROTOCOL, ExtractionStatus, Store, checksum_hex,
 };
 
+/// The extraction version of every release that wrote the pre-layer tables at
+/// schema 9 or 10.
+const PRE_LAYER_EXTRACTION_VERSION: u64 = 22;
+
 /// The edit: one line above everything `src/app.ts` imports from it.
 const MATH_EDITED: &str = "// one line down\nexport function add(left: number, right: number): number {\n  return left + right;\n}\n\nexport class Counter {\n  private value = 0;\n\n  increment(step: number = 1): number {\n    this.value = add(this.value, step);\n    return this.value;\n  }\n}\n";
 
 #[test]
-fn cli_sync_migrates_a_schema_9_index_in_place() {
+fn cli_sync_rebuilds_an_index_from_before_the_layered_store() {
     let dir = TestDir::new("cli");
-    let project = plant_schema_9_index(&dir);
+    let project = plant_schema_9_index(&dir, PRE_LAYER_EXTRACTION_VERSION);
     fs::write(project.join("src/math.ts"), MATH_EDITED).unwrap();
+
+    let status = cli(&["status", path_str(&project), "--json"]);
+    assert!(status.ok, "status failed: {}", status.stderr);
+    let json: serde_json::Value = serde_json::from_str(&status.stdout).expect("status JSON");
+    assert_eq!(
+        json["extractionStatus"], "outdated",
+        "a pre-layer index must read as outdated: {}",
+        status.stdout
+    );
 
     let sync = cli(&["sync", path_str(&project)]);
     assert!(
         sync.ok,
-        "sync over a schema-9 index failed:\nstdout:\n{}\nstderr:\n{}",
+        "sync over a pre-layer index failed:\nstdout:\n{}\nstderr:\n{}",
         sync.stdout, sync.stderr
     );
-    let report = format!("{}{}", sync.stdout, sync.stderr);
-    assert!(
-        report.contains("1 reindexed, 2 skipped (unchanged)"),
-        "an incremental sync, not a rebuild: {report}"
-    );
 
-    assert_migrated_like_a_fresh_init(&project, "cli");
-    assert_full_index_writes_the_marker(&project);
+    let paths = index_paths(&project);
+    assert_eq!(Store::extraction_status(&paths), ExtractionStatus::Current);
+    assert_eq!(
+        schema_version(&open_immutable(&paths.current_db())),
+        CURRENT_SCHEMA_VERSION
+    );
+    let peer_dir = TestDir::new("cli-fresh");
+    let peer = peer_dir.path().join("project");
+    copy_tree(&mini_fixture(), &peer);
+    fs::write(peer.join("src/math.ts"), MATH_EDITED).unwrap();
+    let init = cli(&["init", path_str(&peer)]);
+    assert!(init.ok, "fresh init failed: {}", init.stderr);
+    let rebuilt = canonicalize_db(&paths.current_db()).expect("canonicalize rebuilt index");
+    let fresh =
+        canonicalize_db(&index_paths(&peer).current_db()).expect("canonicalize fresh index");
+    if let Err(report) = diff_canonical(&fresh, &rebuilt, None) {
+        panic!("the rebuilt index differs from a fresh init:\n{report}");
+    }
 }
 
 #[test]
-fn watcher_sync_migrates_a_schema_9_index_in_place() {
-    let dir = TestDir::new("watcher");
-    let project = plant_schema_9_index(&dir);
+fn a_pre_layer_database_published_as_current_is_refused_untouched() {
+    let dir = TestDir::new("refused");
+    let project = plant_schema_9_index(&dir, CURRENT_EXTRACTION_VERSION);
     fs::write(project.join("src/math.ts"), MATH_EDITED).unwrap();
-
     let db = index_paths(&project).current_db();
-    let outcome = semgraph_watch::sync_changed_paths(&project, &db, ["src/math.ts"])
-        .expect("watcher sync over a schema-9 index");
-    assert_eq!(outcome.files_reindexed, 1, "an incremental sync");
-    assert_eq!(outcome.changed_paths, ["src/math.ts"]);
+    let before = fs::read(&db).unwrap();
 
-    assert_migrated_like_a_fresh_init(&project, "watcher");
-    assert_full_index_writes_the_marker(&project);
+    let sync = cli(&["sync", path_str(&project)]);
+    assert!(
+        !sync.ok,
+        "sync over a pre-layer database must not succeed:\n{}",
+        sync.stdout
+    );
+    let search = cli(&["search", "add", "-p", path_str(&project)]);
+    assert!(
+        !search.ok,
+        "a pre-layer database must not be served: {}",
+        search.stdout
+    );
+    assert_eq!(fs::read(&db).unwrap(), before, "the database is unchanged");
 }
 
 /// Copy the mini corpus into `dir`, create a namespace with the current binary,
 /// then replace its database with the schema-9 one and publish it as a current
-/// index of this extraction version.
-fn plant_schema_9_index(dir: &TestDir) -> PathBuf {
+/// index of `extraction_version`.
+fn plant_schema_9_index(dir: &TestDir, extraction_version: u64) -> PathBuf {
     let project = dir.path().join("project");
     copy_tree(&mini_fixture(), &project);
     let init = cli(&["init", path_str(&project)]);
@@ -82,89 +110,15 @@ fn plant_schema_9_index(dir: &TestDir) -> PathBuf {
         &paths,
         2,
         CURRENT_STORAGE_PROTOCOL,
-        CURRENT_EXTRACTION_VERSION,
+        extraction_version,
         "current",
     );
     assert_eq!(
-        Store::extraction_status(&paths),
-        ExtractionStatus::Current,
-        "the planted namespace must classify as current"
+        schema_version(&open_immutable(&db)),
+        9,
+        "the fixture is a schema-9 index"
     );
-    let conn = open_immutable(&db);
-    assert_eq!(schema_version(&conn), 9, "the fixture is a schema-9 index");
-    assert!(!has_table(&conn, "resolved_refs"));
     project
-}
-
-fn assert_migrated_like_a_fresh_init(project: &Path, label: &str) {
-    let paths = index_paths(project);
-    assert_eq!(
-        Store::extraction_status(&paths),
-        ExtractionStatus::Current,
-        "the migrated namespace must stay current"
-    );
-    let conn = open_immutable(&paths.current_db());
-    assert_eq!(
-        schema_version(&conn),
-        CURRENT_SCHEMA_VERSION,
-        "schema must be current"
-    );
-    assert!(has_table(&conn, "resolved_refs"), "migration 10 ran");
-    assert_eq!(
-        marker(&conn),
-        None,
-        "a migrated index is not trusted for stored references"
-    );
-    drop(conn);
-
-    let peer_dir = TestDir::new(&format!("{label}-fresh"));
-    let peer = peer_dir.path().join("project");
-    copy_tree(&mini_fixture(), &peer);
-    fs::write(peer.join("src/math.ts"), MATH_EDITED).unwrap();
-    let init = cli(&["init", path_str(&peer)]);
-    assert!(init.ok, "fresh init failed: {}", init.stderr);
-
-    let mut migrated = canonicalize_db(&paths.current_db()).expect("canonicalize migrated index");
-    let fresh =
-        canonicalize_db(&index_paths(&peer).current_db()).expect("canonicalize fresh index");
-    // A migration creates its objects after the ones already there, so only
-    // the order of the schema dump differs from a fresh index's.
-    let statements = |schema: &str| {
-        let mut statements = schema.split(";\n").map(str::to_string).collect::<Vec<_>>();
-        statements.sort();
-        statements
-    };
-    assert_eq!(
-        statements(&migrated.schema),
-        statements(&fresh.schema),
-        "the migrated schema holds a fresh index's objects"
-    );
-    migrated.schema.clone_from(&fresh.schema);
-    if let Err(report) = diff_canonical(&fresh, &migrated, None) {
-        panic!("the migrated index differs from a fresh init:\n{report}");
-    }
-}
-
-fn assert_full_index_writes_the_marker(project: &Path) {
-    let index = cli(&["index", path_str(project)]);
-    assert!(index.ok, "index failed: {}", index.stderr);
-    let conn = open_immutable(&index_paths(project).current_db());
-    assert!(
-        marker(&conn).is_some_and(|marker| marker.starts_with("1:")),
-        "a full index writes the marker"
-    );
-}
-
-/// The stored-references marker (`semgraph_watch::resolved_refs::VERSION_KEY`).
-fn marker(conn: &rusqlite::Connection) -> Option<String> {
-    use rusqlite::OptionalExtension;
-    conn.query_row(
-        "SELECT value FROM project_metadata WHERE key = ?1",
-        [semgraph_watch::resolved_refs::VERSION_KEY],
-        |row| row.get(0),
-    )
-    .optional()
-    .expect("read the marker")
 }
 
 fn schema_version(conn: &rusqlite::Connection) -> i64 {
@@ -172,16 +126,6 @@ fn schema_version(conn: &rusqlite::Connection) -> i64 {
         row.get(0)
     })
     .expect("schema version")
-}
-
-fn has_table(conn: &rusqlite::Connection, name: &str) -> bool {
-    conn.query_row(
-        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
-        [name],
-        |row| row.get::<_, i64>(0),
-    )
-    .expect("read sqlite_master")
-        > 0
 }
 
 /// `immutable=1` takes no lock and leaves no `-wal`/`-shm` beside the index.

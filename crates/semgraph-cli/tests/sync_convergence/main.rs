@@ -1406,14 +1406,23 @@ fn surface_bootstrap_reconciles_an_index_built_before_the_rows() {
             .unwrap()
             .as_millis() as i64;
         let conn = rusqlite::Connection::open(&db).unwrap();
-        let updated = conn
-            .execute(
-                "UPDATE files SET content_hash = ?1, size = ?2, modified_at = ?3 WHERE path = 'src/index.ts'",
-                rusqlite::params![
-                    semgraph_core::node_id::hash_content(TO_B),
-                    TO_B.len() as i64,
-                    modified
-                ],
+        semgraph_store::install_lens(&conn, 1, None, true).unwrap();
+        // `files` is a view with INSTEAD OF triggers, so `execute` reports no
+        // row count: read the row back instead.
+        conn.execute(
+            "UPDATE files SET content_hash = ?1, size = ?2, modified_at = ?3 WHERE path = 'src/index.ts'",
+            rusqlite::params![
+                semgraph_core::node_id::hash_content(TO_B),
+                TO_B.len() as i64,
+                modified
+            ],
+        )
+        .unwrap();
+        let updated: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM files WHERE path = 'src/index.ts' AND content_hash = ?1 AND modified_at = ?2",
+                rusqlite::params![semgraph_core::node_id::hash_content(TO_B), modified],
+                |row| row.get(0),
             )
             .unwrap();
         assert_eq!(updated, 1);

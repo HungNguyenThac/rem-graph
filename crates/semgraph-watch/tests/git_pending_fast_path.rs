@@ -99,7 +99,7 @@ fn raw_record(root: &Path) -> Option<serde_json::Value> {
         rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .unwrap();
     conn.query_row(
-        "SELECT value FROM project_metadata WHERE key = ?1",
+        "SELECT value FROM l_project_metadata WHERE key = ?1",
         [GIT_PENDING_KEY],
         |row| row.get::<_, String>(0),
     )
@@ -497,7 +497,7 @@ fn no_git_an_empty_repo_or_no_record_declines() {
     rusqlite::Connection::open(db)
         .unwrap()
         .execute(
-            "DELETE FROM project_metadata WHERE key = ?1",
+            "DELETE FROM l_project_metadata WHERE key = ?1",
             [GIT_PENDING_KEY],
         )
         .unwrap();
@@ -875,7 +875,7 @@ fn a_full_sync_forgets_the_record_before_it_scans() {
                 .unwrap();
         let present: Option<String> = conn
             .query_row(
-                "SELECT value FROM project_metadata WHERE key = ?1",
+                "SELECT value FROM l_project_metadata WHERE key = ?1",
                 [GIT_PENDING_KEY],
                 |row| row.get(0),
             )

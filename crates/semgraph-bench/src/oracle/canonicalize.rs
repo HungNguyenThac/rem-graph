@@ -20,6 +20,19 @@ pub struct CanonicalDb {
 pub fn canonicalize_db(db_path: &Path) -> Result<CanonicalDb> {
     let conn =
         Connection::open(db_path).with_context(|| format!("opening {}", db_path.display()))?;
+    // An index stores its rows in physical `l_*` tables and reads them through
+    // the store's lens. Reading through that same lens here means a row the
+    // lens wrongly shows or hides is a difference, not masked. A database an
+    // older binary wrote has the tables under their plain names.
+    let layered: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'l_nodes')",
+        [],
+        |row| row.get(0),
+    )?;
+    if layered {
+        semgraph_store::install_lens(&conn, 1, None, false)
+            .with_context(|| format!("building the lens of {}", db_path.display()))?;
+    }
     Ok(CanonicalDb {
         nodes: canonical_nodes(&conn)?,
         edges: canonical_edges(&conn)?,

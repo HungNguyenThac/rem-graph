@@ -287,6 +287,7 @@ fn an_index_without_the_link_record_rereads_every_link() {
     let paths = IndexPaths::resolve(&project, None).unwrap();
     {
         let db = rusqlite::Connection::open(paths.current_db()).unwrap();
+        semgraph_store::install_lens(&db, 1, None, true).unwrap();
         db.execute(
             "DELETE FROM project_metadata WHERE key = ?1",
             [semgraph_watch::FOLLOWED_LINKS_KEY],

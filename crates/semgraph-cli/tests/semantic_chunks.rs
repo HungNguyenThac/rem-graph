@@ -136,7 +136,7 @@ fn every_index_and_sync_path_leaves_every_file_chunked() {
     let vec: Vec<u8> = rusqlite::Connection::open(&db)
         .unwrap()
         .query_row(
-            "SELECT vec FROM chunks WHERE file_path = 'src/long.ts'",
+            "SELECT vec FROM l_chunks WHERE file_path = 'src/long.ts'",
             [],
             |r| r.get(0),
         )
