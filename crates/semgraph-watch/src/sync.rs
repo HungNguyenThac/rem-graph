@@ -3078,10 +3078,12 @@ fn delete_unresolved_refs_by_file(store: &Store, relative: &str) -> rusqlite::Re
     store
         .connection()
         .execute("DELETE FROM resolved_refs WHERE file_path = ?", [relative])?;
-    store.connection().execute(
-        "DELETE FROM unresolved_refs WHERE file_path = ?",
-        [relative],
-    )
+    store.changed_rows("unresolved_refs", |conn| {
+        conn.execute(
+            "DELETE FROM unresolved_refs WHERE file_path = ?",
+            [relative],
+        )
+    })
 }
 
 pub(crate) fn modified_millis(metadata: &fs::Metadata) -> i64 {
@@ -3673,12 +3675,13 @@ pub(crate) mod tests {
         {
             let store = Store::open(&db).unwrap();
             let dropped = store
-                .connection()
-                .execute(
-                    "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
+                .changed_rows("edges", |conn| {
+                    conn.execute(
+                        "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
                      WHERE name = 'assist' AND qualified_name = 'app::Root::assist')",
-                    [],
-                )
+                        [],
+                    )
+                })
                 .unwrap();
             assert_eq!(dropped, 1, "the call edge an older sync lost");
             store
@@ -3841,12 +3844,13 @@ pub(crate) mod tests {
         {
             let store = Store::open(&db).unwrap();
             let dropped = store
-                .connection()
-                .execute(
-                    "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
+                .changed_rows("edges", |conn| {
+                    conn.execute(
+                        "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
                      WHERE qualified_name = 'app::Root::assist')",
-                    [],
-                )
+                        [],
+                    )
+                })
                 .unwrap();
             assert_eq!(dropped, 1, "the call edge an older sync lost");
             store
@@ -4014,12 +4018,13 @@ pub(crate) mod tests {
         {
             let store = Store::open(&db).unwrap();
             let dropped = store
-                .connection()
-                .execute(
-                    "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
+                .changed_rows("edges", |conn| {
+                    conn.execute(
+                        "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
                      WHERE qualified_name = 'Root::assist')",
-                    [],
-                )
+                        [],
+                    )
+                })
                 .unwrap();
             assert_eq!(dropped, 1, "the call edge an older sync lost");
             store
@@ -4169,12 +4174,13 @@ pub(crate) mod tests {
         {
             let store = Store::open(&db).unwrap();
             let dropped = store
-                .connection()
-                .execute(
-                    "DELETE FROM edges WHERE kind = 'references' AND target = (SELECT id FROM \
+                .changed_rows("edges", |conn| {
+                    conn.execute(
+                        "DELETE FROM edges WHERE kind = 'references' AND target = (SELECT id FROM \
                      nodes WHERE qualified_name = 'Lib::Reader::State')",
-                    [],
-                )
+                        [],
+                    )
+                })
                 .unwrap();
             assert_eq!(dropped, 1, "the reference edge an older sync lost");
             store
@@ -4354,12 +4360,13 @@ pub(crate) mod tests {
         {
             let store = Store::open(&db).unwrap();
             let dropped = store
-                .connection()
-                .execute(
-                    "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
+                .changed_rows("edges", |conn| {
+                    conn.execute(
+                        "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
                      WHERE qualified_name = 'App.Json::JsonWriter::WriteValue')",
-                    [],
-                )
+                        [],
+                    )
+                })
                 .unwrap();
             assert_eq!(dropped, 1, "the call edge an older sync lost");
             store
@@ -4425,12 +4432,13 @@ pub(crate) mod tests {
         {
             let store = Store::open(&db).unwrap();
             let dropped = store
-                .connection()
-                .execute(
-                    "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
+                .changed_rows("edges", |conn| {
+                    conn.execute(
+                        "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
                      WHERE qualified_name = 'Box::area')",
-                    [],
-                )
+                        [],
+                    )
+                })
                 .unwrap();
             assert_eq!(dropped, 1, "the read edge an older index lacked");
             store
@@ -4603,12 +4611,13 @@ pub(crate) mod tests {
         {
             let store = Store::open(&db).unwrap();
             let dropped = store
-                .connection()
-                .execute(
-                    "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
+                .changed_rows("edges", |conn| {
+                    conn.execute(
+                        "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
                      WHERE qualified_name = 'Helpers::helper')",
-                    [],
-                )
+                        [],
+                    )
+                })
                 .unwrap();
             assert_eq!(dropped, 1, "the call edge an older sync lost");
             store
@@ -5061,12 +5070,13 @@ pub(crate) mod tests {
         {
             let store = Store::open(&db).unwrap();
             let dropped = store
-                .connection()
-                .execute(
-                    "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
+                .changed_rows("edges", |conn| {
+                    conn.execute(
+                        "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
                      WHERE qualified_name = 'SDBase::prepare')",
-                    [],
-                )
+                        [],
+                    )
+                })
                 .unwrap();
             assert_eq!(dropped, 1, "the call edge an older sync lost");
             store
@@ -5212,12 +5222,13 @@ pub(crate) mod tests {
         {
             let store = Store::open(&db).unwrap();
             let dropped = store
-                .connection()
-                .execute(
-                    "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
+                .changed_rows("edges", |conn| {
+                    conn.execute(
+                        "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
                      WHERE qualified_name = 'App::Base::prepare')",
-                    [],
-                )
+                        [],
+                    )
+                })
                 .unwrap();
             assert_eq!(dropped, 1, "the call edge an older sync lost");
             store
@@ -5362,12 +5373,13 @@ pub(crate) mod tests {
         {
             let store = Store::open(&db).unwrap();
             let dropped = store
-                .connection()
-                .execute(
-                    "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
+                .changed_rows("edges", |conn| {
+                    conn.execute(
+                        "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
                      WHERE qualified_name = 'Base::create')",
-                    [],
-                )
+                        [],
+                    )
+                })
                 .unwrap();
             assert_eq!(dropped, 1, "the call edge an older sync lost");
             store
@@ -5488,7 +5500,9 @@ pub(crate) mod tests {
         let expected = edge_projection(&db);
         {
             let store = Store::open(&db).unwrap();
-            let dropped = store.connection().execute(DROP_DOUBLE_IMPORT, []).unwrap();
+            let dropped = store
+                .changed_rows("edges", |conn| conn.execute(DROP_DOUBLE_IMPORT, []))
+                .unwrap();
             assert_eq!(dropped, 1, "the import edge an older sync lost");
             store
                 .delete_project_metadata(crate::control_inputs::VERSION_KEY)
@@ -5707,8 +5721,7 @@ pub(crate) mod tests {
         let lose_the_import = || {
             let dropped = Store::open(&db)
                 .unwrap()
-                .connection()
-                .execute(DROP_DOUBLE_IMPORT, [])
+                .changed_rows("edges", |conn| conn.execute(DROP_DOUBLE_IMPORT, []))
                 .unwrap();
             assert_eq!(dropped, 1, "the import edge an older sync lost");
         };
@@ -5755,8 +5768,7 @@ pub(crate) mod tests {
         assert!(imports_double(&db), "{:#?}", edge_projection(&db));
         let dropped = Store::open(&db)
             .unwrap()
-            .connection()
-            .execute(DROP_DOUBLE_IMPORT, [])
+            .changed_rows("edges", |conn| conn.execute(DROP_DOUBLE_IMPORT, []))
             .unwrap();
         assert_eq!(dropped, 1, "the import edge an older sync lost");
 
@@ -5895,12 +5907,13 @@ pub(crate) mod tests {
         {
             let store = Store::open(&db).unwrap();
             let dropped = store
-                .connection()
-                .execute(
-                    "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
+                .changed_rows("edges", |conn| {
+                    conn.execute(
+                        "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
                      WHERE name = 'FormatPrice')",
-                    [],
-                )
+                        [],
+                    )
+                })
                 .unwrap();
             assert_eq!(dropped, 1, "the call edge an older sync lost");
             store
@@ -6027,12 +6040,13 @@ pub(crate) mod tests {
         {
             let store = Store::open(&db).unwrap();
             let dropped = store
-                .connection()
-                .execute(
-                    "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
+                .changed_rows("edges", |conn| {
+                    conn.execute(
+                        "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
                      WHERE name = 'check_phase')",
-                    [],
-                )
+                        [],
+                    )
+                })
                 .unwrap();
             assert_eq!(dropped, 1, "the call edge an older sync lost");
             store
@@ -6073,12 +6087,13 @@ pub(crate) mod tests {
         {
             let store = Store::open(&db).unwrap();
             let dropped = store
-                .connection()
-                .execute(
-                    "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
+                .changed_rows("edges", |conn| {
+                    conn.execute(
+                        "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
                      WHERE name = 'check_phase')",
-                    [],
-                )
+                        [],
+                    )
+                })
                 .unwrap();
             assert_eq!(dropped, 1, "the call edge an older sync lost");
             store
@@ -6133,12 +6148,13 @@ pub(crate) mod tests {
         assert_eq!(lua_rows(&db).len(), 1, "{:#?}", lua_rows(&db));
         let dropped = Store::open(&db)
             .unwrap()
-            .connection()
-            .execute(
-                "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
+            .changed_rows("edges", |conn| {
+                conn.execute(
+                    "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
                  WHERE name = 'check_phase')",
-                [],
-            )
+                    [],
+                )
+            })
             .unwrap();
         assert_eq!(dropped, 1, "the call edge a later loss takes");
         sync_changed_paths(dir.path(), &db, Vec::<&str>::new()).unwrap();
@@ -6228,12 +6244,13 @@ pub(crate) mod tests {
         {
             let store = Store::open(&db).unwrap();
             let dropped = store
-                .connection()
-                .execute(
-                    "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
+                .changed_rows("edges", |conn| {
+                    conn.execute(
+                        "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
                      WHERE name = 'c')",
-                    [],
-                )
+                        [],
+                    )
+                })
                 .unwrap();
             assert_eq!(dropped, 1, "the call edge an older sync lost");
             store
@@ -6354,12 +6371,13 @@ pub(crate) mod tests {
         {
             let store = Store::open(&db).unwrap();
             let dropped = store
-                .connection()
-                .execute(
-                    "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
+                .changed_rows("edges", |conn| {
+                    conn.execute(
+                        "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
                      WHERE qualified_name = 'Base::emit')",
-                    [],
-                )
+                        [],
+                    )
+                })
                 .unwrap();
             assert_eq!(dropped, 1, "the call edge an older sync lost");
             store
@@ -6420,12 +6438,13 @@ pub(crate) mod tests {
         assert_eq!(dart_rows(&db).len(), 1, "{:#?}", dart_rows(&db));
         let dropped = Store::open(&db)
             .unwrap()
-            .connection()
-            .execute(
-                "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
+            .changed_rows("edges", |conn| {
+                conn.execute(
+                    "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
                  WHERE qualified_name = 'Base::emit')",
-                [],
-            )
+                    [],
+                )
+            })
             .unwrap();
         assert_eq!(dropped, 1, "the call edge a later loss takes");
         sync_changed_paths(dir.path(), &db, Vec::<&str>::new()).unwrap();
@@ -6638,13 +6657,14 @@ pub(crate) mod tests {
             {
                 let store = Store::open(&db).unwrap();
                 let dropped = store
-                    .connection()
-                    .execute(
-                        "DELETE FROM edges WHERE kind = 'imports' AND target = \
+                    .changed_rows("edges", |conn| {
+                        conn.execute(
+                            "DELETE FROM edges WHERE kind = 'imports' AND target = \
                          (SELECT id FROM nodes WHERE kind = 'file' \
                          AND file_path = 'packages/kit/lib/kit.dart')",
-                        [],
-                    )
+                            [],
+                        )
+                    })
                     .unwrap();
                 assert_eq!(dropped, 1, "the import edge an older sync lost");
                 if corrupt {
@@ -6720,12 +6740,13 @@ pub(crate) mod tests {
         {
             let store = Store::open(&db).unwrap();
             let dropped = store
-                .connection()
-                .execute(
-                    "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
+                .changed_rows("edges", |conn| {
+                    conn.execute(
+                        "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
                      WHERE file_path = 'lib/util.dart' AND name = 'helper')",
-                    [],
-                )
+                        [],
+                    )
+                })
                 .unwrap();
             assert_eq!(dropped, 1, "the call edge an older sync lost");
             store
@@ -6792,12 +6813,13 @@ pub(crate) mod tests {
         );
         let dropped = Store::open(&db)
             .unwrap()
-            .connection()
-            .execute(
-                "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
+            .changed_rows("edges", |conn| {
+                conn.execute(
+                    "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
                  WHERE file_path = 'lib/util.dart' AND name = 'helper')",
-                [],
-            )
+                    [],
+                )
+            })
             .unwrap();
         assert_eq!(dropped, 1, "the call edge a later loss takes");
         sync_changed_paths(dir.path(), &db, Vec::<&str>::new()).unwrap();
@@ -7009,12 +7031,13 @@ pub(crate) mod tests {
         {
             let store = Store::open(&db).unwrap();
             let dropped = store
-                .connection()
-                .execute(
-                    "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
+                .changed_rows("edges", |conn| {
+                    conn.execute(
+                        "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
                      WHERE qualified_name = 'Widget::fresh')",
-                    [],
-                )
+                        [],
+                    )
+                })
                 .unwrap();
             assert_eq!(dropped, 1, "the call edge an older sync lost");
             store
@@ -7053,12 +7076,13 @@ pub(crate) mod tests {
         {
             let store = Store::open(&db).unwrap();
             let dropped = store
-                .connection()
-                .execute(
-                    "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
+                .changed_rows("edges", |conn| {
+                    conn.execute(
+                        "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
                      WHERE qualified_name = 'BaseAPI::SendError')",
-                    [],
-                )
+                        [],
+                    )
+                })
                 .unwrap();
             assert_eq!(dropped, 1, "the call edge an older sync lost");
             store
@@ -7111,12 +7135,13 @@ pub(crate) mod tests {
         {
             let store = Store::open(&db).unwrap();
             let dropped = store
-                .connection()
-                .execute(
-                    "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
+                .changed_rows("edges", |conn| {
+                    conn.execute(
+                        "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
                      WHERE qualified_name = 'First::getSetting')",
-                    [],
-                )
+                        [],
+                    )
+                })
                 .unwrap();
             assert_eq!(dropped, 1, "the call edge an older sync lost");
             store
@@ -7208,13 +7233,14 @@ pub(crate) mod tests {
         {
             let store = Store::open(&db).unwrap();
             let moved = store
-                .connection()
-                .execute(
-                    "UPDATE edges SET target = (SELECT id FROM nodes WHERE qualified_name = \
+                .changed_rows("edges", |conn| {
+                    conn.execute(
+                        "UPDATE edges SET target = (SELECT id FROM nodes WHERE qualified_name = \
                      'ERC2771Context::_msgSender') WHERE kind = 'calls' AND target = (SELECT id \
                      FROM nodes WHERE qualified_name = 'Context::_msgSender')",
-                    [],
-                )
+                        [],
+                    )
+                })
                 .unwrap();
             assert_eq!(moved, 1, "the call edge an older index linked elsewhere");
             store
@@ -7412,13 +7438,14 @@ pub(crate) mod tests {
         {
             let store = Store::open(&db).unwrap();
             let moved = store
-                .connection()
-                .execute(
-                    "UPDATE edges SET target = (SELECT id FROM nodes WHERE qualified_name = \
+                .changed_rows("edges", |conn| {
+                    conn.execute(
+                        "UPDATE edges SET target = (SELECT id FROM nodes WHERE qualified_name = \
                      'leveldb::OtherList::Insert') WHERE kind = 'calls' AND target = (SELECT id \
                      FROM nodes WHERE qualified_name = 'leveldb::SkipList::Insert')",
-                    [],
-                )
+                        [],
+                    )
+                })
                 .unwrap();
             assert_eq!(moved, 1, "the call edge to make stale");
             store
@@ -7478,12 +7505,13 @@ pub(crate) mod tests {
         {
             let store = Store::open(&db).unwrap();
             let dropped = store
-                .connection()
-                .execute(
-                    "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
+                .changed_rows("edges", |conn| {
+                    conn.execute(
+                        "DELETE FROM edges WHERE kind = 'calls' AND target = (SELECT id FROM nodes \
                      WHERE name = 'run' AND kind = 'function')",
-                    [],
-                )
+                        [],
+                    )
+                })
                 .unwrap();
             assert_eq!(dropped, 1, "the call edge an older sync lost");
             store
@@ -7962,12 +7990,11 @@ pub(crate) mod tests {
         let (dir, db) = fully_indexed("stored-refs-site", &[STORED_LIB, STORED_A, STORED_B]);
         let gone = Store::open(&db)
             .unwrap()
-            .connection()
-            .execute(
+                .changed_rows("resolved_refs", |conn| conn.execute(
                 "DELETE FROM resolved_refs WHERE file_path = 'src/a.ts' AND reference_name = 'helper' AND reference_kind = 'calls'",
                 [],
-            )
-            .unwrap();
+            ))
+                .unwrap();
         assert_eq!(
             gone, 1,
             "the call of `helper` in a.ts was resolved and kept"

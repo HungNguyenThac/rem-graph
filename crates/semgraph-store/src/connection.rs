@@ -161,6 +161,8 @@ impl StoreStatusOpen {
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
+    #[error("cannot open the index as layer {layer}: {reason}")]
+    LayerRejected { layer: i64, reason: String },
     #[error("failed to create database directory {path}: {source}")]
     CreateDir {
         path: PathBuf,
@@ -337,6 +339,7 @@ impl Store {
                 source,
             }
         })?;
+        open_lens(&conn, true, db_path)?;
 
         Ok(Self {
             conn,
@@ -488,7 +491,6 @@ impl Store {
     ) -> Result<StoreWriteOpen> {
         lease.validate_exclusive(paths)?;
         let status = Self::extraction_status(paths);
-
         // Every Corrupt classification that reaches this gate is refused. The
         // explicit-init OwnerMismatch-only normalization, when applicable, has
         // already removed every mismatched present slot under this same lease,
@@ -547,16 +549,16 @@ impl Store {
                     path: db_path.clone(),
                     source,
                 })?;
-                // A Current index this binary did not build may be a schema
-                // behind (an extraction-version-22 index is schema 9 or later,
-                // so this is v10's DDL at most): migrate it under the same
-                // exclusive lease before the first write (W5-09e).
+                // Refuses a schema below the layered store before the first
+                // write. Such an index has an older extraction version too, so
+                // it is `Outdated`, not `Current`, and never reaches this open.
                 migrations::ensure_schema_and_migrations(&mut conn).map_err(|source| {
                     StoreError::Migrate {
                         path: db_path.clone(),
                         source,
                     }
                 })?;
+                open_lens(&conn, true, &db_path)?;
                 Ok(StoreWriteOpen::Current(Box::new(Self {
                     conn,
                     _source_conn: None,
@@ -677,6 +679,7 @@ impl Store {
                 source,
             }
         })?;
+        open_lens(&conn, true, &db_path)?;
         Ok(Self {
             conn,
             _source_conn: None,
@@ -1044,8 +1047,23 @@ impl Store {
     }
 }
 
+/// Put the root layer's lens on `conn`: every table name the queries use is
+/// a TEMP view of this connection (see `lens.rs`).
+fn open_lens(conn: &Connection, writable: bool, db_path: &Path) -> Result<()> {
+    crate::lens::install(conn, crate::lens::ROOT, None, writable).map_err(|error| match error {
+        crate::lens::LensError::Sql(source) => StoreError::Configure {
+            path: db_path.to_path_buf(),
+            source,
+        },
+        crate::lens::LensError::Layer { layer, reason } => {
+            StoreError::LayerRejected { layer, reason }
+        }
+    })
+}
+
 fn open_current_read_only(paths: &IndexPaths, lease: IndexLease) -> Result<Store> {
     let (conn, source_conn) = corroborate_current_database(paths)?;
+    open_lens(&conn, false, &paths.current_db())?;
     Ok(Store {
         conn,
         _source_conn: Some(source_conn),
@@ -1109,7 +1127,7 @@ fn corroborate_current_database_options(
     let (conn, source_conn) = open_read_only_without_sidecars(&db_path)?;
     let stamp = conn
         .query_row(
-            "SELECT value FROM project_metadata WHERE key = ?1",
+            "SELECT value FROM l_project_metadata WHERE key = ?1 AND layer = 1 AND died IS NULL",
             [EXTRACTION_VERSION_KEY],
             |row| row.get::<_, String>(0),
         )

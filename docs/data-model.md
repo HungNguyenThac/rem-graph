@@ -2,9 +2,10 @@
 
 This is the AS-BUILT storage contract owned by `semgraph-store`.
 
-- Current schema version: **10**
+- Current schema version: **11**
 - Base DDL: `crates/semgraph-store/src/schema.rs`
-- Ordered migrations: `crates/semgraph-store/src/migrations.rs`
+- Per-connection views and write triggers: `crates/semgraph-store/src/lens.rs`
+- Schema setup and version check: `crates/semgraph-store/src/migrations.rs`
 - Connection and lease policy: `crates/semgraph-store/src/connection.rs`
 - Canonical schema oracle: `reference/golden/*/schema.sql` and
   `crates/semgraph-store/tests/schema_parity.rs`
@@ -17,16 +18,14 @@ so version prose cannot silently drift.
 A new database is configured before its first page is written, then receives the
 complete base schema. The base DDL inserts schema row `1`; initialization also
 records the current version with description `Initial schema includes all
-migrations`. Existing databases run every missing migration in ascending order,
-each in its own transaction, when a write-capable connection opens a current
-index (a sync, a mutation, a stale-sidecar recovery), under its exclusive lease
-and before its first write; a full rebuild starts a new database at the current
-schema instead. A read-only open never migrates, and nothing it runs reads
-`resolved_refs`.
+migrations`. No in-place migration exists: a full rebuild starts a new database
+at the current schema, and a read-only open never changes one.
 
-Migrations that add a column first inspect `PRAGMA table_info`. This makes replay
-safe when a newer base schema already contains the column while still failing
-loudly if the table itself is absent.
+Schema 11 is the layered store (below) and has no in-place path from an earlier
+schema: the tables changed name and shape. It moved the extraction version with
+it, so an index an earlier version built classifies as `Outdated` and the next
+`semgraph sync` or `semgraph index` rebuilds it. A write-capable open that still
+meets a schema below 11 stops with an error naming `semgraph index`.
 
 | Version | Change                                                                       |
 | ------: | ---------------------------------------------------------------------------- |
@@ -40,10 +39,82 @@ loudly if the table itself is absent.
 |       8 | `files.generated` plus the partial generated-file index                      |
 |       9 | `synthesis_inputs` plus the partial synthesized-edge site index              |
 |      10 | `resolved_refs`, the references resolution took out of `unresolved_refs`     |
+|      11 | Layered store: physical `l_*` tables, layer tables, chunk tables in the base |
 
-Schema version and extraction version are independent. A DDL change needs a
-schema migration; a change in graph meaning may need an extraction-version move
+The table records what each schema version changed. Schema version and extraction
+version are independent. A DDL change needs a new schema version; a change in graph meaning may need an extraction-version move
 even when DDL is unchanged.
+
+## Layered storage
+
+Every table in the sections below is stored as a physical table with the prefix
+`l_` (`l_nodes`, `l_edges`, `l_files`, `l_unresolved_refs`, `l_resolved_refs`,
+`l_synthesis_inputs`, `l_project_metadata`, `l_chunk_files`, `l_chunks`). Each
+physical row carries four more columns:
+
+| Column  | Type                              | Contract                                          |
+| ------- | --------------------------------- | ------------------------------------------------- |
+| `rid`   | INTEGER primary key autoincrement | the physical key, never reused                    |
+| `layer` | INTEGER not null, default `1`     | the layer that owns the row; `1` is the root      |
+| `born`  | INTEGER not null, default `1`     | the owning layer's epoch when the row was written |
+| `died`  | INTEGER nullable                  | the epoch that ended the row; `NULL` while live   |
+
+No query names a physical table. When a connection opens, the store builds its
+lens: for each table a `TEMP` table of the `rid`s the connection's layer must
+not see, and a `TEMP` view with the plain name (`nodes`, `edges`, ...) that
+selects the documented columns of every other row. The sections below describe
+those views; they are what every query, the CLI, MCP and the viewer read. In a
+view, `edges.id`, `unresolved_refs.id` and `chunks.id` are the row's `rid`, and
+`nodes` also exposes it as `rowid`, which is the FTS5 rowid. `files.size` and
+`files.modified_at` come from `file_stats`. A program that opens the database
+file without the store (the `sqlite3` shell, for one) sees only the physical
+tables.
+
+A write-capable connection also gets `INSTEAD OF` triggers on the views. They
+write rows of the connection's layer, replace the row with the same key on an
+insert into `files`, `project_metadata` and `chunk_files`, keep one visible row
+per edge identity and per `resolved_refs.id`, refuse an inserted or updated row
+whose parent row (below) is not visible with `FOREIGN KEY constraint failed`,
+and cascade deletes; a deleted `files` row takes its `file_stats` row. SQLite reports zero changed rows for a statement a trigger answers, so
+the triggers count per table and `Store::changed_rows` reports the number.
+
+The physical tables declare no foreign keys, because a parent row can belong
+to another layer. The relationships the triggers keep are:
+
+| Child                          | Parent             | On parent delete |
+| ------------------------------ | ------------------ | ---------------- |
+| `edges.source`, `edges.target` | `nodes.id`         | delete           |
+| `unresolved_refs.from_node_id` | `nodes.id`         | delete           |
+| `resolved_refs.from_node_id`   | `nodes.id`         | delete           |
+| `synthesis_inputs.file_path`   | `files.path`       | delete           |
+| `chunk_files.path`             | `files.path`       | delete           |
+| `chunks.file_path`             | `chunk_files.path` | delete           |
+| `chunk_terms.chunk_id`         | `chunks.id`        | delete           |
+
+Uniqueness of `nodes.id`, `files.path`, `project_metadata.key`,
+`chunk_files.path`, `synthesis_inputs.file_path`, `resolved_refs.id` and the
+edge identity is held by partial unique indexes over `(layer, key)` for live
+rows, and across layers by the triggers.
+
+Four tables describe the layers themselves:
+
+| Table        | Columns                                                                   | Contract                                                                   |
+| ------------ | ------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `layers`     | `id`, `project_identity`, `parent_id`, `epoch`, `working_epoch`, `status` | one row per layer; the base schema inserts the root layer, `id = 1`        |
+| `layer_lens` | `layer`, `ancestor`, `pin`, `depth`                                       | a layer's ancestors and the epoch it sees each one at                      |
+| `hidden`     | `tbl`, `rid`, `layer`, `born`, `died`                                     | an ancestor's row that a layer replaced or deleted for itself              |
+| `file_stats` | `layer`, `path`, `size`, `modified_at`                                    | each layer's observation of its working tree; written with the `files` row |
+
+Every index is the root layer today: no command creates another layer, every
+row has `layer = 1`, `born = 1` and `died IS NULL`, and `layer_lens` and
+`hidden` are empty. A lens refuses a layer id that `layers` does not list as
+`active`.
+
+A root layer with nothing to exclude gets the reduced lens: each view is the
+table's documented columns with no filter, and each trigger writes the root's
+own row directly, leaving the identity guards to the per-layer unique indexes
+(`INSERT OR IGNORE`). Its cost over the plain tables is the trigger dispatch
+and the parent check.
 
 ## Application tables
 
@@ -84,7 +155,7 @@ documented compatibility ID are the exception, not a second general formula.
 | Column             | Type                              | Contract                                       |
 | ------------------ | --------------------------------- | ---------------------------------------------- |
 | `id`               | INTEGER primary key autoincrement | row identity; not semantic                     |
-| `source`, `target` | TEXT not null                     | foreign keys to `nodes(id)`, cascade on delete |
+| `source`, `target` | TEXT not null                     | reference `nodes.id`; deleted with the node    |
 | `kind`             | TEXT not null                     | serialized `EdgeKind`                          |
 | `metadata`         | TEXT nullable                     | JSON object                                    |
 | `line`, `col`      | INTEGER nullable                  | source location when known                     |
@@ -131,8 +202,7 @@ removes repeat-pass duplicates, including coordinate-less edges.
 | `errors`                    | TEXT nullable              | JSON array of extraction errors                 |
 | `generated`                 | INTEGER not null default 0 | path/header generated-file signal (migration 8) |
 
-Migration 8 deliberately does not read source to backfill `generated`; older rows
-remain zero until re-extraction. Readers combine the stored flag with compatible
+Readers combine the stored flag with compatible
 path classification where required.
 
 ### `unresolved_refs`
@@ -140,7 +210,7 @@ path classification where required.
 | Column                             | Type                              | Contract                                      |
 | ---------------------------------- | --------------------------------- | --------------------------------------------- |
 | `id`                               | INTEGER primary key autoincrement | row identity                                  |
-| `from_node_id`                     | TEXT not null                     | foreign key to source node, cascade on delete |
+| `from_node_id`                     | TEXT not null                     | source node; deleted with it                  |
 | `reference_name`, `reference_kind` | TEXT not null                     | unresolved target evidence                    |
 | `line`, `col`                      | INTEGER not null                  | reference location                            |
 | `candidates`                       | TEXT nullable                     | JSON array                                    |
@@ -160,8 +230,7 @@ Re-extracting a file deletes its rows from both tables, replacing a dependent's
 resolution state deletes them at the replaced sites or for the whole file, and
 a deleted source node cascades. So a file's rows in the two tables are every
 reference of its last extraction, the multiset at each site unchanged, which
-the `resolved_refs_version` marker below vouches for. Migration 10 creates the
-table empty and writes no marker.
+the `resolved_refs_version` marker below vouches for.
 
 ### `synthesis_inputs`
 
@@ -174,10 +243,10 @@ edges, so it can recompute them without re-reading every file (migration 9).
 
 ### Semantic chunk tables (`chunk_files`, `chunks`, `chunk_terms`)
 
-These belong to semantic search, not to the graph schema: no migration creates
-them and the schema version does not count them. The first chunk write creates
-all three (`crates/semgraph-store/src/chunks.rs`), so an index no semantic pass
-touched has exactly the graph schema, and so do the golden databases.
+These belong to semantic search. The base schema creates all three, because a
+connection's views exist from the moment it opens; an index no semantic pass
+touched holds them empty, and so do the golden databases. `chunk_terms` is not
+layered: a posting is visible exactly when its chunk is.
 
 | Table         | Columns                                                                                          | Contract                                                                                                                                                       |
 | ------------- | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -191,9 +260,7 @@ pass replaces them.
 
 `idx_chunks_file_vec` on `chunks(file_path, length(vec))` serves the lookups by
 path and holds each chunk's embedding width, so the pass finds the files whose
-chunks were cut without the installed model from the index alone. A pass adds it
-to tables created before it existed and drops `idx_chunks_file_path`, which it
-replaces.
+chunks were cut without the installed model from the index alone.
 
 ### `project_metadata`
 
@@ -489,8 +556,8 @@ withdraws it with the other markers at that change, and writes it back once the
 sync is persisted only when it held at the start and the digest is the same at
 the end; a sync never creates it. While it holds, a sync re-resolves an
 unchanged dependent from the stored rows instead of extracting it, except
-`project.godot`, whose extraction reads other files. A schema-9 index migrated
-to 10, a sync that failed partway and an index whose inputs moved keep
+`project.godot`, whose extraction reads other files. A sync that failed partway
+and an index whose inputs moved keep
 extracting dependents until the next full index. It is not a canonical surface.
 
 ## FTS5
@@ -524,18 +591,23 @@ The base schema creates:
 
 - node indexes on kind, name, qualified name, file path, language,
   `(file_path, start_line)`, and `lower(name)`;
-- edge indexes on kind, `(source, kind)`, `(target, kind)`, provenance, the
+- edge indexes on kind, `(source, kind, target)`, `(target, kind)`, provenance, the
   unique semantic identity tuple, and the partial `idx_edges_synthesis_site`
   over synthesized edges' `metadata.registeredAt` (only rows whose metadata
   names `synthesizedBy`; `json_valid` guards keep malformed metadata out);
-- file indexes on language, modified time, and the partial `generated = 1` set;
+- file indexes on language and the partial `generated = 1` set;
 - unresolved-reference indexes on source node, name, file path, and
   `(from_node_id, reference_name)`;
-- resolved-reference indexes on `(from_node_id, line, col)` and file path.
+- resolved-reference indexes on `(from_node_id, line, col)` and file path;
+- on every layered table, the partial unique index of its key within a layer
+  (above), an index on the key alone where the key is not the edge identity,
+  `idx_*_nonbase` on `(layer, born, died)` over rows that are not live root
+  rows, and `idx_*_root_born` on `born` over root rows written after epoch 1.
+  The last two are what a lens reads to find the rows it must hide, and both
+  are empty in a single-layer index.
 
 The former `idx_edges_source` and `idx_edges_target` are intentionally absent:
-the composite indexes cover their left-prefix lookups and migration 4 removes
-them from old databases.
+the composite indexes cover their left-prefix lookups.
 
 ## Connection policy
 

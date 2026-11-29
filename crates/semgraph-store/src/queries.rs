@@ -9,6 +9,7 @@ use semgraph_core::types::{
 use serde_json::Value;
 
 use crate::connection::Store;
+use crate::lens::counted;
 
 pub(crate) const SQLITE_PARAM_CHUNK_SIZE: usize = 500;
 
@@ -119,7 +120,25 @@ impl Store {
         validate_nodes(nodes)?;
         let tx = self.conn.transaction()?;
         {
-            let mut stmt = tx.prepare_cached(
+            // `nodes` is a view (see `lens.rs`): an upsert cannot use ON CONFLICT
+            // on it, so look the id up, then UPDATE or INSERT.
+            let mut exists = tx.prepare_cached("SELECT 1 FROM nodes WHERE id = ?1")?;
+            let mut update = tx.prepare_cached(
+                r#"
+                UPDATE nodes SET
+                  kind = @kind, name = @name, qualified_name = @qualifiedName,
+                  file_path = @filePath, language = @language,
+                  start_line = @startLine, end_line = @endLine,
+                  start_column = @startColumn, end_column = @endColumn,
+                  docstring = @docstring, signature = @signature, visibility = @visibility,
+                  is_exported = @isExported, is_async = @isAsync, is_static = @isStatic,
+                  is_abstract = @isAbstract, decorators = @decorators,
+                  type_parameters = @typeParameters, return_type = @returnType,
+                  updated_at = @updatedAt
+                WHERE id = @id
+                "#,
+            )?;
+            let mut insert = tx.prepare_cached(
                 r#"
                 INSERT INTO nodes (
                   id, kind, name, qualified_name, file_path, language,
@@ -134,33 +153,14 @@ impl Store {
                   @isExported, @isAsync, @isStatic, @isAbstract,
                   @decorators, @typeParameters, @returnType, @updatedAt
                 )
-                ON CONFLICT(id) DO UPDATE SET
-                  kind = excluded.kind,
-                  name = excluded.name,
-                  qualified_name = excluded.qualified_name,
-                  file_path = excluded.file_path,
-                  language = excluded.language,
-                  start_line = excluded.start_line,
-                  end_line = excluded.end_line,
-                  start_column = excluded.start_column,
-                  end_column = excluded.end_column,
-                  docstring = excluded.docstring,
-                  signature = excluded.signature,
-                  visibility = excluded.visibility,
-                  is_exported = excluded.is_exported,
-                  is_async = excluded.is_async,
-                  is_static = excluded.is_static,
-                  is_abstract = excluded.is_abstract,
-                  decorators = excluded.decorators,
-                  type_parameters = excluded.type_parameters,
-                  return_type = excluded.return_type,
-                  updated_at = excluded.updated_at
                 "#,
             )?;
 
             for node in nodes {
                 let decorators = json_array_or_null(&node.decorators)?;
                 let type_parameters = json_array_or_null(&node.type_parameters)?;
+                let present = exists.exists([&node.id])?;
+                let stmt = if present { &mut update } else { &mut insert };
                 stmt.execute(named_params! {
                     "@id": node.id,
                     "@kind": node.kind.as_str(),
@@ -189,16 +189,32 @@ impl Store {
         tx.commit()
     }
 
+    /// Run `write` and report how many rows of `table` it deleted, updated or
+    /// replaced. The tables are views with INSTEAD OF triggers (`lens.rs`), so
+    /// the count `execute` returns for a statement on one is always 0: a
+    /// caller that needs the number asks here.
+    pub fn changed_rows<T>(
+        &self,
+        table: &str,
+        write: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+    ) -> rusqlite::Result<usize> {
+        counted(&self.conn, table, || write(&self.conn))
+    }
+
     /// Ports `deleteNode` from `upstream db/queries.ts:384-394`.
     pub fn delete_node(&self, id: &str) -> rusqlite::Result<usize> {
-        self.conn.execute("DELETE FROM nodes WHERE id = ?", [id])
+        counted(&self.conn, "nodes", || {
+            self.conn.execute("DELETE FROM nodes WHERE id = ?", [id])
+        })
     }
 
     /// Ports `deleteNodesByFile` from `upstream db/queries.ts:396-410`.
-    /// Edge cleanup is delegated to the schema's `ON DELETE CASCADE` foreign keys.
+    /// The `nodes` delete trigger (`lens.rs`) removes the nodes' edges and refs.
     pub fn delete_nodes_by_file_path(&self, file_path: &str) -> rusqlite::Result<usize> {
-        self.conn
-            .execute("DELETE FROM nodes WHERE file_path = ?", [file_path])
+        counted(&self.conn, "nodes", || {
+            self.conn
+                .execute("DELETE FROM nodes WHERE file_path = ?", [file_path])
+        })
     }
 
     /// Ports `getNodeById` from `upstream db/queries.ts:412-436`.
@@ -396,7 +412,7 @@ impl Store {
             r#"
             SELECT nodes.*, bm25(nodes_fts, 0, 20, 5, 1, 2) as score
             FROM nodes_fts
-            JOIN nodes ON nodes_fts.id = nodes.id
+            JOIN nodes ON nodes.rowid = nodes_fts.rowid
             WHERE nodes_fts MATCH ?
             ORDER BY score LIMIT ? OFFSET ?
             "#,
@@ -433,7 +449,7 @@ impl Store {
             r#"
             SELECT nodes.*, bm25(nodes_fts, 0, 20, 5, 1, 2) as score
             FROM nodes_fts
-            JOIN nodes ON nodes_fts.id = nodes.id
+            JOIN nodes ON nodes.rowid = nodes_fts.rowid
             WHERE nodes_fts MATCH ?
             "#,
         );
@@ -851,19 +867,11 @@ impl Store {
     /// Ports `upsertFile` from `upstream db/queries.ts:1426-1455`.
     pub fn upsert_file(&self, file: &FileRecord) -> rusqlite::Result<usize> {
         let errors = json_array_or_null(&file.errors)?;
-        self.conn.execute(
+        counted(&self.conn, "files", || {
+            self.conn.execute(
             r#"
             INSERT INTO files (path, content_hash, language, size, modified_at, indexed_at, node_count, errors, generated)
             VALUES (@path, @contentHash, @language, @size, @modifiedAt, @indexedAt, @nodeCount, @errors, @generated)
-            ON CONFLICT(path) DO UPDATE SET
-              content_hash = @contentHash,
-              language = @language,
-              size = @size,
-              modified_at = @modifiedAt,
-              indexed_at = @indexedAt,
-              node_count = @nodeCount,
-              errors = @errors,
-              generated = @generated
             "#,
             named_params! {
                 "@path": file.path,
@@ -876,11 +884,13 @@ impl Store {
                 "@errors": errors,
                 "@generated": i64::from(file.generated),
             },
-        )
+            )
+        })
     }
 
     /// Ports `deleteFile` from `upstream db/queries.ts:1457-1468`.
-    /// Deletes nodes first so FK cascades remove their edges, then deletes the file row.
+    /// Deletes nodes first, with their edges and refs, then the file row; the delete
+    /// triggers (`lens.rs`) cascade both.
     pub fn delete_file_record(&mut self, file_path: &str) -> rusqlite::Result<()> {
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM nodes WHERE file_path = ?", [file_path])?;
@@ -941,8 +951,8 @@ impl Store {
     /// Ports `insertUnresolvedRef` / batch wrapper from `upstream db/queries.ts:1518-1552`.
     ///
     /// Skips refs whose `from_node_id` is absent from `nodes` (like
-    /// [`Self::insert_edges`] does for endpoints): the column is an
-    /// `ON DELETE CASCADE` FK to `nodes(id)`, and a node-id collision during
+    /// [`Self::insert_edges`] does for endpoints): the insert trigger requires
+    /// the node (`lens.rs`), and a node-id collision during
     /// `upsert_nodes` (two distinct nodes hashing to the same id) can leave a
     /// ref pointing at an id that never materialized — inserting it raises
     /// `FOREIGN KEY constraint failed` and aborts the whole index. An orphan ref
@@ -1234,16 +1244,16 @@ impl Store {
             return Ok(0);
         }
         let tx = self.conn.transaction()?;
-        let mut removed = 0;
-        {
+        let removed = counted(&tx, "unresolved_refs", || {
             let mut stmt = tx.prepare_cached(
                 r#"DELETE FROM unresolved_refs
                 WHERE from_node_id = ?1 AND line = ?2 AND col = ?3"#,
             )?;
             for site in unique {
-                removed += stmt.execute(params![site.from_node_id, site.line, site.col])?;
+                stmt.execute(params![site.from_node_id, site.line, site.col])?;
             }
-        }
+            Ok(())
+        })?;
         tx.commit()?;
         Ok(removed)
     }
@@ -1994,18 +2004,22 @@ impl Store {
 
     /// Ports `setMetadata` from `upstream db/queries.ts:1806-1813`.
     pub fn set_project_metadata(&self, key: &str, value: &str) -> rusqlite::Result<usize> {
-        self.conn.execute(
-            "INSERT INTO project_metadata (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-            params![key, value, now_millis()],
-        )
+        counted(&self.conn, "project_metadata", || {
+            self.conn.execute(
+                "INSERT INTO project_metadata (key, value, updated_at) VALUES (?, ?, ?)",
+                params![key, value, now_millis()],
+            )
+        })
     }
 
     /// Delete a `project_metadata` row. Missing key is a no-op (returns 0).
     /// Complements [`Self::set_project_metadata`] for flags whose ABSENCE is the
     /// healthy state (see [`Self::clear_resolution_incomplete`]).
     pub fn delete_project_metadata(&self, key: &str) -> rusqlite::Result<usize> {
-        self.conn
-            .execute("DELETE FROM project_metadata WHERE key = ?", [key])
+        counted(&self.conn, "project_metadata", || {
+            self.conn
+                .execute("DELETE FROM project_metadata WHERE key = ?", [key])
+        })
     }
 
     /// Every `project_metadata` row whose key starts with `prefix`, by key.
@@ -2024,10 +2038,12 @@ impl Store {
 
     /// Delete every `project_metadata` row whose key starts with `prefix`.
     pub fn delete_project_metadata_with_prefix(&self, prefix: &str) -> rusqlite::Result<usize> {
-        self.conn.execute(
-            "DELETE FROM project_metadata WHERE substr(key, 1, ?2) = ?1",
-            params![prefix, prefix.chars().count() as i64],
-        )
+        counted(&self.conn, "project_metadata", || {
+            self.conn.execute(
+                "DELETE FROM project_metadata WHERE substr(key, 1, ?2) = ?1",
+                params![prefix, prefix.chars().count() as i64],
+            )
+        })
     }
 
     /// `project_metadata` key for the incomplete-resolution MARKER (#1187).
@@ -2363,9 +2379,10 @@ impl Store {
     /// Extraction edges are left intact because the file's nodes are not
     /// re-extracted.
     pub fn delete_resolved_edges_from_file(&self, file_path: &str) -> rusqlite::Result<usize> {
-        self.conn.execute(
-            &format!(
-                r#"DELETE FROM edges
+        counted(&self.conn, "edges", || {
+            self.conn.execute(
+                &format!(
+                    r#"DELETE FROM edges
             WHERE id IN (
               SELECT e.id
               FROM edges e
@@ -2373,9 +2390,10 @@ impl Store {
               WHERE src.file_path = ?1
                 AND {RESOLUTION_EDGE}
             )"#
-            ),
-            [file_path],
-        )
+                ),
+                [file_path],
+            )
+        })
     }
 
     /// Delete every non-`contains` edge in the selected source-site groups while
@@ -2391,17 +2409,17 @@ impl Store {
             return Ok(0);
         }
         let tx = self.conn.transaction()?;
-        let mut removed = 0;
-        {
+        let removed = counted(&tx, "edges", || {
             let mut stmt = tx.prepare_cached(
                 r#"DELETE FROM edges
                 WHERE source = ?1 AND line = ?2 AND col = ?3
                   AND kind != 'contains'"#,
             )?;
             for site in unique {
-                removed += stmt.execute(params![site.from_node_id, site.line, site.col])?;
+                stmt.execute(params![site.from_node_id, site.line, site.col])?;
             }
-        }
+            Ok(())
+        })?;
         tx.commit()?;
         Ok(removed)
     }
@@ -3161,9 +3179,10 @@ fn replace_file_resolution_in(
     file_path: &str,
     refs: &[UnresolvedRef],
 ) -> rusqlite::Result<usize> {
-    let removed = tx.execute(
-        &format!(
-            r#"DELETE FROM edges
+    let removed = counted(tx, "edges", || {
+        tx.execute(
+            &format!(
+                r#"DELETE FROM edges
             WHERE id IN (
               SELECT e.id
               FROM edges e
@@ -3171,9 +3190,10 @@ fn replace_file_resolution_in(
               WHERE src.file_path = ?1
                 AND {RESOLUTION_EDGE}
             )"#
-        ),
-        [file_path],
-    )?;
+            ),
+            [file_path],
+        )
+    })?;
     tx.execute(
         "DELETE FROM unresolved_refs WHERE file_path = ?1",
         [file_path],
@@ -3196,8 +3216,7 @@ fn replace_site_resolution_in(
     if unique.is_empty() {
         return Ok(0);
     }
-    let mut removed = 0;
-    {
+    let removed = counted(tx, "edges", || {
         let mut delete_edges = tx.prepare_cached(
             r#"DELETE FROM edges
                 WHERE source = ?1 AND line = ?2 AND col = ?3
@@ -3212,12 +3231,12 @@ fn replace_site_resolution_in(
                 WHERE from_node_id = ?1 AND line = ?2 AND col = ?3"#,
         )?;
         for site in unique {
-            removed +=
-                delete_edges.execute(params![site.from_node_id.as_str(), site.line, site.col])?;
+            delete_edges.execute(params![site.from_node_id.as_str(), site.line, site.col])?;
             delete_refs.execute(params![site.from_node_id.as_str(), site.line, site.col])?;
             delete_resolved.execute(params![site.from_node_id.as_str(), site.line, site.col])?;
         }
-    }
+        Ok(())
+    })?;
     insert_unresolved_refs_in_connection(tx, refs)?;
     Ok(removed)
 }
@@ -5808,7 +5827,7 @@ mod tests {
             .connection()
             .execute_batch(
                 r#"CREATE TRIGGER interrupt_fresh_requeue
-                BEFORE INSERT ON unresolved_refs
+                BEFORE INSERT ON l_unresolved_refs
                 WHEN NEW.reference_name = 'fresh'
                 BEGIN
                   SELECT RAISE(ABORT, 'forced requeue interruption');

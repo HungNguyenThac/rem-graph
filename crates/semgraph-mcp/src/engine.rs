@@ -11857,7 +11857,7 @@ mod tests {
         engine
             .store
             .connection()
-            .execute_batch("DROP TABLE edges")
+            .execute_batch("DROP VIEW edges")
             .unwrap();
 
         let note = engine.indirect_test_note(&[&direct_caller]);

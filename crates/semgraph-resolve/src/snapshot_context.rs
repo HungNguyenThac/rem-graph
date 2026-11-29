@@ -508,6 +508,19 @@ impl ResolutionContext for SnapshotResolutionContext {
             .unwrap_or_default()
     }
 
+    fn nodes_in_file(&self, file_path: &str) -> std::borrow::Cow<'_, [Arc<Node>]> {
+        std::borrow::Cow::Borrowed(
+            self.snapshot
+                .by_file_path
+                .get(file_path)
+                .map_or(&[], Vec::as_slice),
+        )
+    }
+
+    fn nodes_by_name(&self, name: &str) -> std::borrow::Cow<'_, [Arc<Node>]> {
+        std::borrow::Cow::Borrowed(self.snapshot.by_name.get(name).map_or(&[], Vec::as_slice))
+    }
+
     fn get_nodes_by_name(&self, name: &str) -> Vec<Node> {
         self.get_nodes_by_name_shared(name)
             .into_iter()

@@ -3,9 +3,9 @@
 `codegraph.db` is the database a release build of commit `3878d52` (schema 9,
 extraction version 22, the head before schema 10 added `resolved_refs`) wrote
 for `crates/codegraph-bench/fixtures/mini/`. The upgrade tests open it with the
-current binary to prove that a current index one schema behind migrates in
-place on its first incremental sync, without a rebuild, and is not trusted for
-stored references until a full index.
+current binary to prove that an index written before the layered store
+(schema 11) reads as outdated and is rebuilt from source by the next sync, and
+that such a database published as current is refused untouched.
 
 Provenance:
 

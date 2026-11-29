@@ -1,0 +1,1657 @@
+//! The per-connection "lens" of the layered store.
+//!
+//! The fact tables are physical `l_*` tables (`schema.rs`). Each connection
+//! builds, for the layer it works as, one TEMP exclusion table per fact table
+//! (the rids that layer must not see) and a TEMP view with the plain table
+//! name over the physical table, so every query in the workspace reads its
+//! layer without naming it. A writer also gets `INSTEAD OF` triggers on the
+//! views: they write the layer's own rows, hide an ancestor's row instead of
+//! deleting it, check parent rows and cascade deletes in place of foreign
+//! keys, and count affected rows (`counted`).
+//!
+//! Only the root layer is opened so far; the child-layer paths are exercised
+//! by this module's tests.
+//!
+//! ponytail: no epochs yet. `born` is always 1, `died` is never set, a parent
+//! is pinned at its current epoch, and a layer with children refuses writes
+//! (`freeze_guard`). Real working epochs lift the freeze.
+
+use rusqlite::{Connection, OptionalExtension};
+
+/// Why a lens could not be built.
+#[derive(Debug, thiserror::Error)]
+pub enum LensError {
+    #[error(transparent)]
+    Sql(#[from] rusqlite::Error),
+    /// The store does not vouch for this layer id: never read or write as it.
+    #[error("layer {layer}: {reason}")]
+    Layer { layer: i64, reason: String },
+}
+
+fn refused<T>(layer: i64, reason: impl Into<String>) -> Result<T, LensError> {
+    Err(LensError::Layer {
+        layer,
+        reason: reason.into(),
+    })
+}
+
+/// Layer 1 owns the base rows; the partial `*_nonbase` indexes cover the rest.
+pub(crate) const ROOT: i64 = 1;
+
+/// `project_metadata` keys that describe a worktree, not its content
+/// (`semgraph-watch`: `GIT_PENDING_KEY`, `FOLLOWED_LINKS_KEY`). A layer never
+/// sees an ancestor's, so they are also the only rows a frozen layer may write:
+/// every sync rewrites them, changed files or not.
+const LAYER_LOCAL_KEYS: &str = "'git_pending_state', 'followed_links'";
+
+/// The statement that opens every trigger of a layer with `children`: abort,
+/// except for a layer-local metadata row.
+fn freeze_guard(t: &T, layer: i64, children: i64, op: &str, row: &str) -> String {
+    if children == 0 {
+        return String::new();
+    }
+    let local = if t.view == "project_metadata" {
+        format!(" WHERE {row}.key NOT IN ({LAYER_LOCAL_KEYS})")
+    } else {
+        String::new()
+    };
+    format!(
+        "SELECT RAISE(ABORT, 'layer {layer} has {children} child layer(s) pinned on it and \
+         cannot change while they exist ({op} on {view})'){local};\n",
+        view = t.view
+    )
+}
+
+struct T {
+    view: &'static str,
+    phys: &'static str,
+    code: i64,
+    /// Columns of the view (excluding a leading/trailing rid alias).
+    cols: &'static [&'static str],
+    /// Columns written to the physical table, in the same order as `cols`
+    /// minus the ones that live elsewhere.
+    phys_cols: &'static [&'static str],
+    /// View column that carries the physical rid: `rowid` (trailing) for nodes,
+    /// `id` (leading) for edges, unresolved_refs and chunks.
+    rid_col: Option<&'static str>,
+    /// Natural key for tables whose view carries no rid.
+    key: &'static [&'static str],
+    insert: Insert,
+}
+
+enum Insert {
+    /// Always write a row.
+    Plain,
+    /// Write only when no visible row has the same identity.
+    Guarded(&'static str),
+    /// Replace the visible row with the same key.
+    Replace,
+}
+
+const NODE_COLS: &[&str] = &[
+    "id",
+    "kind",
+    "name",
+    "qualified_name",
+    "file_path",
+    "language",
+    "start_line",
+    "end_line",
+    "start_column",
+    "end_column",
+    "docstring",
+    "signature",
+    "visibility",
+    "is_exported",
+    "is_async",
+    "is_static",
+    "is_abstract",
+    "decorators",
+    "type_parameters",
+    "return_type",
+    "updated_at",
+];
+const REF_COLS: &[&str] = &[
+    "from_node_id",
+    "reference_name",
+    "reference_kind",
+    "line",
+    "col",
+    "candidates",
+    "file_path",
+    "language",
+    "reference_subkind",
+];
+const RESOLVED_COLS: &[&str] = &[
+    "id",
+    "from_node_id",
+    "reference_name",
+    "reference_kind",
+    "line",
+    "col",
+    "candidates",
+    "file_path",
+    "language",
+    "reference_subkind",
+];
+const FILE_COLS: &[&str] = &[
+    "path",
+    "content_hash",
+    "language",
+    "size",
+    "modified_at",
+    "indexed_at",
+    "node_count",
+    "errors",
+    "generated",
+];
+const FILE_PHYS_COLS: &[&str] = &[
+    "path",
+    "content_hash",
+    "language",
+    "indexed_at",
+    "node_count",
+    "errors",
+    "generated",
+];
+
+const TABLES: &[T] = &[
+    T {
+        view: "nodes",
+        phys: "l_nodes",
+        code: 1,
+        cols: NODE_COLS,
+        phys_cols: NODE_COLS,
+        rid_col: Some("rowid"),
+        key: &[],
+        insert: Insert::Plain,
+    },
+    T {
+        view: "edges",
+        phys: "l_edges",
+        code: 2,
+        cols: &[
+            "source",
+            "target",
+            "kind",
+            "metadata",
+            "line",
+            "col",
+            "provenance",
+        ],
+        phys_cols: &[
+            "source",
+            "target",
+            "kind",
+            "metadata",
+            "line",
+            "col",
+            "provenance",
+        ],
+        rid_col: Some("id"),
+        key: &[],
+        insert: Insert::Guarded(
+            "NOT EXISTS (SELECT 1 FROM edges v WHERE v.source = NEW.source AND v.target = NEW.target \
+             AND v.kind = NEW.kind AND IFNULL(v.line, -1) = IFNULL(NEW.line, -1) \
+             AND IFNULL(v.col, -1) = IFNULL(NEW.col, -1))",
+        ),
+    },
+    T {
+        view: "files",
+        phys: "l_files",
+        code: 3,
+        cols: FILE_COLS,
+        phys_cols: FILE_PHYS_COLS,
+        rid_col: None,
+        key: &["path"],
+        insert: Insert::Replace,
+    },
+    T {
+        view: "unresolved_refs",
+        phys: "l_unresolved_refs",
+        code: 4,
+        cols: REF_COLS,
+        phys_cols: REF_COLS,
+        rid_col: Some("id"),
+        key: &[],
+        insert: Insert::Plain,
+    },
+    T {
+        view: "resolved_refs",
+        phys: "l_resolved_refs",
+        code: 5,
+        cols: RESOLVED_COLS,
+        phys_cols: RESOLVED_COLS,
+        rid_col: None,
+        key: &["id"],
+        insert: Insert::Guarded("NOT EXISTS (SELECT 1 FROM resolved_refs v WHERE v.id = NEW.id)"),
+    },
+    T {
+        view: "synthesis_inputs",
+        phys: "l_synthesis_inputs",
+        code: 6,
+        cols: &["file_path"],
+        phys_cols: &["file_path"],
+        rid_col: None,
+        key: &["file_path"],
+        insert: Insert::Guarded(
+            "NOT EXISTS (SELECT 1 FROM synthesis_inputs v WHERE v.file_path = NEW.file_path)",
+        ),
+    },
+    T {
+        view: "project_metadata",
+        phys: "l_project_metadata",
+        code: 7,
+        cols: &["key", "value", "updated_at"],
+        phys_cols: &["key", "value", "updated_at"],
+        rid_col: None,
+        key: &["key"],
+        insert: Insert::Replace,
+    },
+    T {
+        view: "chunk_files",
+        phys: "l_chunk_files",
+        code: 8,
+        cols: &["path", "content_hash"],
+        phys_cols: &["path", "content_hash"],
+        rid_col: None,
+        key: &["path"],
+        insert: Insert::Replace,
+    },
+    T {
+        view: "chunks",
+        phys: "l_chunks",
+        code: 9,
+        cols: &["file_path", "start_line", "end_line", "token_count", "vec"],
+        phys_cols: &["file_path", "start_line", "end_line", "token_count", "vec"],
+        rid_col: Some("id"),
+        key: &[],
+        insert: Insert::Plain,
+    },
+];
+
+fn vis(alias: &str, layer: i64, ancestors: &[(i64, i64)]) -> String {
+    let mut parts = vec![format!(
+        "({alias}.layer = {layer} AND {alias}.died IS NULL)"
+    )];
+    for (ancestor, pin) in ancestors {
+        parts.push(format!(
+            "({alias}.layer = {ancestor} AND {alias}.born <= {pin} \
+             AND ({alias}.died IS NULL OR {alias}.died > {pin}))"
+        ));
+    }
+    parts.join(" OR ")
+}
+
+fn prefixed(prefix: &str, cols: &[&str]) -> String {
+    cols.iter()
+        .map(|c| format!("{prefix}{c}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The view of one table. The physical table is aliased by the view's own
+/// name, so a query plan names `nodes`, not the alias of a view's internals.
+///
+/// `filtered` is false for a layer that has nothing to exclude (a root with no
+/// other layer's rows in the table): its view is the table itself.
+///
+/// A view must never be a join: SQLite cannot flatten a join on the right of a
+/// LEFT JOIN, and builds the whole view for each such statement. `files` reads
+/// its stats with subqueries for that reason.
+fn view_select(t: &T, layer: i64, filtered: bool) -> String {
+    let view = t.view;
+    let cols = |cols: &[&str]| prefixed(&format!("{view}."), cols);
+    let stat = |col: &str| {
+        format!(
+            "COALESCE((SELECT s.{col} FROM main.file_stats s \
+             WHERE s.layer = {layer} AND s.path = files.path), -1) AS {col}"
+        )
+    };
+    let list = match (view, t.rid_col) {
+        ("files", _) => format!(
+            "files.path, files.content_hash, files.language, {size}, {modified_at}, \
+             files.indexed_at, files.node_count, files.errors, files.generated",
+            size = stat("size"),
+            modified_at = stat("modified_at"),
+        ),
+        (_, Some("rowid")) => format!("{}, {view}.rid AS rowid", cols(t.cols)),
+        (_, Some(_)) => format!("{view}.rid AS id, {}", cols(t.cols)),
+        (_, None) => cols(t.cols),
+    };
+    let filter = if filtered {
+        format!(" WHERE NOT EXISTS (SELECT 1 FROM temp.x_{view} x WHERE x.rid = {view}.rid)")
+    } else {
+        String::new()
+    };
+    format!(
+        "CREATE TEMP VIEW {view} AS SELECT {list} FROM main.{phys} AS {view}{filter}",
+        phys = t.phys
+    )
+}
+
+/// `p` rows of `phys` that `row` (OLD or NEW) designates.
+fn sel(t: &T, row: &str) -> String {
+    match t.rid_col {
+        Some(c) => format!("p.rid = {row}.{c}"),
+        None => {
+            let key = t
+                .key
+                .iter()
+                .map(|k| format!("p.{k} = {row}.{k}"))
+                .collect::<Vec<_>>()
+                .join(" AND ");
+            format!(
+                "{key} AND NOT EXISTS (SELECT 1 FROM x_{} q WHERE q.rid = p.rid)",
+                t.view
+            )
+        }
+    }
+}
+
+/// Hide the designated ancestor row, delete the designated own row, and keep
+/// the ancestor row out of this connection's view.
+fn hide_or_delete(t: &T, row: &str, layer: i64) -> String {
+    let sel = sel(t, row);
+    let mut sql = format!(
+        "INSERT OR IGNORE INTO hidden(tbl, rid, layer, born) \
+         SELECT {code}, p.rid, {layer}, 1 FROM {phys} p WHERE {sel} AND p.layer <> {layer};\n",
+        code = t.code,
+        phys = t.phys
+    );
+    if t.view == "chunks" {
+        sql += &format!(
+            "DELETE FROM chunk_terms WHERE chunk_id IN \
+             (SELECT p.rid FROM l_chunks p WHERE {sel} AND p.layer = {layer});\n"
+        );
+    }
+    sql += &format!(
+        "DELETE FROM {phys} WHERE rid IN (SELECT p.rid FROM {phys} p WHERE {sel} AND p.layer = {layer});\n\
+         INSERT OR IGNORE INTO x_{view} SELECT p.rid FROM {phys} p WHERE {sel} AND p.layer <> {layer};\n",
+        phys = t.phys,
+        view = t.view
+    );
+    sql
+}
+
+/// What goes with a deleted row: the rows that reference it, and for a file the
+/// layer's stats of it.
+fn cascade(t: &T, layer: i64) -> String {
+    let referencing = match t.view {
+        "nodes" => {
+            "DELETE FROM edges WHERE source = OLD.id;\n\
+             DELETE FROM edges WHERE target = OLD.id;\n\
+             DELETE FROM unresolved_refs WHERE from_node_id = OLD.id;\n\
+             DELETE FROM resolved_refs WHERE from_node_id = OLD.id;\n"
+        }
+        "files" => {
+            "DELETE FROM chunk_files WHERE path = OLD.path;\n\
+             DELETE FROM synthesis_inputs WHERE file_path = OLD.path;\n"
+        }
+        "chunk_files" => "DELETE FROM chunks WHERE file_path = OLD.path;\n",
+        _ => "",
+    };
+    let stats = if t.view == "files" {
+        format!("DELETE FROM file_stats WHERE layer = {layer} AND path = OLD.path;\n")
+    } else {
+        String::new()
+    };
+    format!("{referencing}{stats}")
+}
+
+/// The foreign keys the tables had before they were versioned, as (column,
+/// parent view, parent column). A physical table cannot declare them: the
+/// parent row may live in another layer. The insert and update triggers check
+/// them against the rows this lens sees, with SQLite's own message.
+fn parents(view: &str) -> &'static [(&'static str, &'static str, &'static str)] {
+    match view {
+        "edges" => &[("source", "nodes", "id"), ("target", "nodes", "id")],
+        "unresolved_refs" | "resolved_refs" => &[("from_node_id", "nodes", "id")],
+        "synthesis_inputs" => &[("file_path", "files", "path")],
+        "chunk_files" => &[("path", "files", "path")],
+        "chunks" => &[("file_path", "chunk_files", "path")],
+        _ => &[],
+    }
+}
+
+/// The parent is almost always a live row of this very layer, which one seek
+/// of the layer's unique index proves; only otherwise is the view asked.
+fn parent_guard(t: &T, layer: i64) -> String {
+    parents(t.view)
+        .iter()
+        .map(|(col, parent, key)| {
+            format!(
+                "SELECT RAISE(ABORT, 'FOREIGN KEY constraint failed') \
+                 WHERE NOT EXISTS (SELECT 1 FROM l_{parent} p WHERE p.layer = {layer} \
+                   AND p.{key} = NEW.{col} AND p.died IS NULL) \
+                 AND NOT EXISTS (SELECT 1 FROM {parent} WHERE {key} = NEW.{col});\n"
+            )
+        })
+        .collect()
+}
+
+/// Lookup clause (by an index of `phys`) and compared columns for the tables
+/// whose re-insert of a row this layer hid may bring that row back instead.
+/// Sync deletes then re-inserts every row it re-derives, and most come back
+/// byte-identical (measured: 97.5% of edges, 99.95% of resolved_refs): un-hiding
+/// keeps the layer from copying them. `resolved_refs.id` is left out (a
+/// re-resolved row carries its new unresolved id); `chunks` is left out
+/// because `chunk_terms` attach to the rid just inserted.
+fn reuse_key(view: &str) -> Option<(&'static str, Vec<&'static str>)> {
+    match view {
+        "nodes" => Some(("p.id = NEW.id", NODE_COLS.to_vec())),
+        "edges" => Some((
+            "p.source = NEW.source AND p.kind = NEW.kind AND p.target = NEW.target",
+            vec![
+                "source",
+                "target",
+                "kind",
+                "metadata",
+                "line",
+                "col",
+                "provenance",
+            ],
+        )),
+        "unresolved_refs" => Some((
+            "p.from_node_id = NEW.from_node_id AND p.reference_name = NEW.reference_name",
+            REF_COLS.to_vec(),
+        )),
+        "resolved_refs" => Some((
+            "p.from_node_id = NEW.from_node_id AND p.line = NEW.line AND p.col = NEW.col",
+            RESOLVED_COLS[1..].to_vec(),
+        )),
+        _ => None,
+    }
+}
+
+/// Statements that pick ONE ancestor row this layer hid and that equals NEW in
+/// every compared column, and un-hide it (`temp.lens_reuse` holds its rid
+/// until the trigger ends). One row per insert keeps multiplicity.
+///
+/// ponytail: no epochs yet (`born` always 1). With epochs, only a record
+/// hidden in the current working epoch may be removed, or a pinned reader of
+/// an earlier epoch would lose the hide.
+///
+/// `guard` is the identity guard of a [`Insert::Guarded`] table. It applies
+/// here too: when a visible row already has NEW's identity, the insert is a
+/// no-op, and un-hiding a second row with that identity would show two.
+fn reuse_sql(t: &T, layer: i64, guard: Option<&str>) -> Option<String> {
+    let (lookup, cols) = reuse_key(t.view)?;
+    let eq = cols
+        .iter()
+        .map(|c| format!("p.{c} IS NEW.{c}"))
+        .collect::<Vec<_>>()
+        .join(" AND ");
+    let guard = guard.map_or(String::new(), |g| format!(" AND {g}"));
+    Some(format!(
+        // The hide is a correlated probe of `hidden`'s key, so the search is
+        // driven by `lookup` (an index of `phys`). Written as a join, SQLite
+        // walked every hide record of the table for each inserted row.
+        "INSERT INTO lens_reuse(rid) SELECT p.rid FROM {phys} p \
+           WHERE {lookup} AND {eq} AND p.layer <> {layer} \
+           AND EXISTS (SELECT 1 FROM hidden h WHERE h.tbl = {code} AND h.rid = p.rid AND h.layer = {layer})\
+           {guard} ORDER BY p.rid LIMIT 1;\n\
+         DELETE FROM hidden WHERE tbl = {code} AND layer = {layer} AND rid IN (SELECT rid FROM lens_reuse);\n\
+         DELETE FROM x_{view} WHERE rid IN (SELECT rid FROM lens_reuse);\n",
+        phys = t.phys,
+        code = t.code,
+        view = t.view
+    ))
+}
+
+/// The triggers of a layer without ancestors (the root). It sees only its own
+/// rows, so nothing is hidden or un-hidden, and the layer's unique indexes are
+/// the identity guards: a guarded insert is `INSERT OR IGNORE`. This is the
+/// path every single-layer index takes, kept close to what the plain tables
+/// cost; [`triggers`] is the general form.
+fn root_triggers(t: &T, layer: i64, children: i64) -> String {
+    let view = t.view;
+    let phys = t.phys;
+    let tick = format!("UPDATE lens_changes SET n = n + 1 WHERE view = '{view}';\n");
+    let own = |row: &str| match t.rid_col {
+        Some(c) => format!("rid = {row}.{c}"),
+        None => {
+            let key = t
+                .key
+                .iter()
+                .map(|k| format!("{k} = {row}.{k}"))
+                .collect::<Vec<_>>()
+                .join(" AND ");
+            format!("{key} AND layer = {layer} AND died IS NULL")
+        }
+    };
+    let terms = if view == "chunks" {
+        "DELETE FROM chunk_terms WHERE chunk_id = OLD.id;\n"
+    } else {
+        ""
+    };
+    let cols = t.phys_cols.join(", ");
+    let new_cols = prefixed("NEW.", t.phys_cols);
+    let insert = |or_ignore: &str| {
+        format!(
+            "INSERT{or_ignore} INTO {phys}({cols}, layer, born) VALUES ({new_cols}, {layer}, 1);\n"
+        )
+    };
+    let body = match t.insert {
+        Insert::Plain => insert(""),
+        Insert::Guarded(_) => insert(" OR IGNORE"),
+        Insert::Replace => format!(
+            "DELETE FROM {phys} WHERE {};\n{}{tick}",
+            own("NEW"),
+            insert("")
+        ),
+    };
+    let extra = if view == "files" {
+        format!(
+            "INSERT OR REPLACE INTO file_stats(layer, path, size, modified_at) \
+             VALUES ({layer}, NEW.path, NEW.size, NEW.modified_at);\n"
+        )
+    } else {
+        String::new()
+    };
+    let set = t
+        .phys_cols
+        .iter()
+        .map(|c| format!("{c} = NEW.{c}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "CREATE TEMP TRIGGER {view}_lens_del INSTEAD OF DELETE ON {view} BEGIN\n\
+         {del_guard}{cascade}{terms}DELETE FROM {phys} WHERE {old};\n{tick}END;\n\
+         CREATE TEMP TRIGGER {view}_lens_ins INSTEAD OF INSERT ON {view} BEGIN\n\
+         {ins_guard}{parents}{body}{extra}END;\n\
+         CREATE TEMP TRIGGER {view}_lens_upd INSTEAD OF UPDATE ON {view} BEGIN\n\
+         {upd_guard}{parents}UPDATE {phys} SET {set} WHERE {old};\n{extra}{tick}END;\n",
+        del_guard = freeze_guard(t, layer, children, "DELETE", "OLD"),
+        ins_guard = freeze_guard(t, layer, children, "INSERT", "NEW"),
+        upd_guard = freeze_guard(t, layer, children, "UPDATE", "OLD"),
+        cascade = cascade(t, layer),
+        parents = parent_guard(t, layer),
+        old = own("OLD"),
+    )
+}
+
+fn triggers(t: &T, layer: i64, children: i64) -> String {
+    let view = t.view;
+    // `changes()` is 0 behind an INSTEAD OF trigger; see [`counted`].
+    let tick = format!("UPDATE lens_changes SET n = n + 1 WHERE view = '{view}';\n");
+    let mut sql = format!(
+        "CREATE TEMP TRIGGER {view}_lens_del INSTEAD OF DELETE ON {view} BEGIN\n{}{}{}{tick}END;\n",
+        freeze_guard(t, layer, children, "DELETE", "OLD"),
+        cascade(t, layer),
+        hide_or_delete(t, "OLD", layer)
+    );
+
+    let cols = t.phys_cols.join(", ");
+    let new_cols = prefixed("NEW.", t.phys_cols);
+    let write = |guard: Option<&str>| match guard {
+        None => format!(
+            "INSERT INTO {phys}({cols}, layer, born) VALUES ({new_cols}, {layer}, 1);\n",
+            phys = t.phys
+        ),
+        Some(g) => format!(
+            "INSERT INTO {phys}({cols}, layer, born) SELECT {new_cols}, {layer}, 1 WHERE {g};\n",
+            phys = t.phys
+        ),
+    };
+    let fresh = "NOT EXISTS (SELECT 1 FROM lens_reuse)";
+    let guard = match &t.insert {
+        Insert::Guarded(g) => Some(*g),
+        _ => None,
+    };
+    let body = match (&t.insert, reuse_sql(t, layer, guard)) {
+        (Insert::Plain, None) => write(None),
+        (Insert::Plain, Some(reuse)) => {
+            format!("{reuse}{}DELETE FROM lens_reuse;\n", write(Some(fresh)))
+        }
+        (Insert::Guarded(g), None) => write(Some(g)),
+        (Insert::Guarded(g), Some(reuse)) => format!(
+            "{reuse}{}DELETE FROM lens_reuse;\n",
+            write(Some(&format!("{fresh} AND {g}")))
+        ),
+        (Insert::Replace, _) => {
+            format!("{}{}{tick}", hide_or_delete(t, "NEW", layer), write(None))
+        }
+    };
+    let extra = if view == "files" {
+        format!(
+            "INSERT OR REPLACE INTO file_stats(layer, path, size, modified_at) \
+             VALUES ({layer}, NEW.path, NEW.size, NEW.modified_at);\n"
+        )
+    } else {
+        String::new()
+    };
+    sql += &format!(
+        "CREATE TEMP TRIGGER {view}_lens_ins INSTEAD OF INSERT ON {view} BEGIN\n{}{}{body}{extra}END;\n",
+        freeze_guard(t, layer, children, "INSERT", "NEW"),
+        parent_guard(t, layer)
+    );
+
+    // UPDATE: an own row changes in place; an ancestor's row is hidden and its
+    // new version written in this layer. No cascade: a key that other rows
+    // reference does not change (sync deletes and re-inserts instead).
+    let old = sel(t, "OLD");
+    let set = t
+        .phys_cols
+        .iter()
+        .map(|c| format!("{c} = NEW.{c}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    sql += &format!(
+        "CREATE TEMP TRIGGER {view}_lens_upd INSTEAD OF UPDATE ON {view} BEGIN\n{guard}{parents}\
+         UPDATE {phys} SET {set} WHERE rid IN (SELECT p.rid FROM {phys} p WHERE {old} AND p.layer = {layer});\n\
+         INSERT OR IGNORE INTO hidden(tbl, rid, layer, born) \
+           SELECT {code}, p.rid, {layer}, 1 FROM {phys} p WHERE {old} AND p.layer <> {layer};\n\
+         INSERT INTO {phys}({cols}, layer, born) \
+           SELECT {new_cols}, {layer}, 1 FROM {phys} p WHERE {old} AND p.layer <> {layer};\n\
+         INSERT OR IGNORE INTO x_{view} SELECT p.rid FROM {phys} p WHERE {old} AND p.layer <> {layer};\n\
+         {extra}{tick}END;\n",
+        guard = freeze_guard(t, layer, children, "UPDATE", "OLD"),
+        parents = parent_guard(t, layer),
+        phys = t.phys,
+        code = t.code,
+    );
+    sql
+}
+
+/// How many rows of `view` the statements `write` runs delete, update or
+/// replace (an upsert into a keyed table). SQLite's `changes()` reports 0 for
+/// a statement an INSTEAD OF trigger answers, so each such trigger counts in
+/// `temp.lens_changes` instead, per view: a cascade into another view does
+/// not count, as a foreign-key cascade did not. Plain bulk inserts are not
+/// counted; no caller reads their number.
+pub(crate) fn counted<T>(
+    conn: &Connection,
+    view: &str,
+    write: impl FnOnce() -> rusqlite::Result<T>,
+) -> rusqlite::Result<usize> {
+    let read = || {
+        conn.query_row("SELECT n FROM lens_changes WHERE view = ?1", [view], |r| {
+            r.get::<_, i64>(0)
+        })
+    };
+    let before = read()?;
+    write()?;
+    Ok((read()? - before) as usize)
+}
+
+/// Root rows a reader pinned at `pin` must not see because they were born
+/// later. The `*_nonbase` indexes leave out live root rows, so these come
+/// from `idx_*_root_born`; the literal `born > 1` lets SQLite use it.
+fn pinned_root_rows(phys: &str, pin: i64) -> String {
+    format!("SELECT rid FROM main.{phys} WHERE layer = {ROOT} AND born > 1 AND born > {pin}")
+}
+
+/// Build the lens of `layer` on `conn`. `writable` also installs the triggers.
+///
+/// Fails closed unless the store has `layer` as an active layer and, when the
+/// caller is a worktree (`owner` is its physical identity), as THAT worktree's
+/// layer. A `layer.json` that outlived a rebuild of the store, or was copied
+/// to another worktree, names a layer that is gone or someone else's.
+pub fn install(
+    conn: &Connection,
+    layer: i64,
+    owner: Option<&str>,
+    writable: bool,
+) -> Result<(), LensError> {
+    let row: Option<(String, String)> = conn
+        .query_row(
+            "SELECT status, project_identity FROM main.layers WHERE id = ?1",
+            [layer],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    match row {
+        None => return refused(layer, "the store has no such layer"),
+        Some((status, _)) if status != "active" => {
+            return refused(layer, format!("the layer is {status}"));
+        }
+        Some((_, identity)) if owner.is_some_and(|owner| owner != identity) => {
+            return refused(layer, "the layer belongs to another worktree");
+        }
+        Some(_) => {}
+    }
+    conn.pragma_update(None, "temp_store", "MEMORY")?;
+    let ancestors: Vec<(i64, i64)> = {
+        let mut stmt = conn
+            .prepare("SELECT ancestor, pin FROM main.layer_lens WHERE layer = ?1 ORDER BY depth")?;
+        stmt.query_map([layer], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    let vis_p = vis("p", layer, &ancestors);
+    let vis_h = vis("h", layer, &ancestors);
+
+    for t in TABLES {
+        conn.execute_batch(&format!(
+            "CREATE TEMP TABLE x_{view}(rid INTEGER PRIMARY KEY);\n\
+             INSERT OR IGNORE INTO x_{view} SELECT p.rid FROM main.{phys} p \
+               WHERE (p.layer <> {ROOT} OR p.died IS NOT NULL) AND NOT ({vis_p});\n\
+             INSERT OR IGNORE INTO x_{view} SELECT h.rid FROM main.hidden h \
+               WHERE h.tbl = {code} AND ({vis_h});\n",
+            view = t.view,
+            phys = t.phys,
+            code = t.code,
+        ))?;
+        if let Some(&(_, pin)) = ancestors.iter().find(|(a, _)| *a == ROOT) {
+            // The root starts at epoch 1 (schema), so a child pins it at 1 or
+            // later; `born > 1` would keep epoch-1 rows visible to a pin of 0.
+            if pin < 1 {
+                return refused(layer, format!("it pins the root at epoch {pin}"));
+            }
+            conn.execute_batch(&format!(
+                "INSERT OR IGNORE INTO x_{view} {};",
+                pinned_root_rows(t.phys, pin),
+                view = t.view
+            ))?;
+        }
+        if t.view == "project_metadata" {
+            conn.execute_batch(&format!(
+                "INSERT OR IGNORE INTO x_project_metadata SELECT rid FROM main.l_project_metadata \
+                 WHERE key IN ({LAYER_LOCAL_KEYS}) AND layer <> {layer};"
+            ))?;
+        }
+        let filtered = !ancestors.is_empty()
+            || conn.query_row(
+                &format!("SELECT EXISTS (SELECT 1 FROM x_{})", t.view),
+                [],
+                |r| r.get(0),
+            )?;
+        conn.execute_batch(&view_select(t, layer, filtered))?;
+    }
+    if writable {
+        // Every write is born at epoch 1 and a delete of an own row is
+        // physical, so a write here would change what a child pinned on this
+        // layer sees. Until rows carry real epochs, a layer with children
+        // is frozen (`freeze_guard`). Decided once per connection: creating a
+        // child takes the store's exclusive lease, which a writer of this
+        // layer would hold.
+        let children: i64 = conn.query_row(
+            "SELECT count(*) FROM main.layers WHERE parent_id = ?1 AND status = 'active'",
+            [layer],
+            |r| r.get(0),
+        )?;
+        conn.execute_batch(
+            "CREATE TEMP TABLE lens_reuse(rid INTEGER PRIMARY KEY);
+             CREATE TEMP TABLE lens_changes(view TEXT PRIMARY KEY, n INTEGER NOT NULL) WITHOUT ROWID;",
+        )?;
+        for t in TABLES {
+            conn.execute("INSERT INTO lens_changes VALUES (?1, 0)", [t.view])?;
+        }
+        for t in TABLES {
+            let sql = if ancestors.is_empty() {
+                root_triggers(t, layer, children)
+            } else {
+                triggers(t, layer, children)
+            };
+            conn.execute_batch(&sql)?;
+        }
+    }
+    Ok(())
+}
+
+/// Add a layer of `parent`: its lens is the parent's, plus the parent pinned
+/// at its current epoch.
+///
+/// ponytail: no epochs yet. Every write is `born = 1` and no epoch ever moves,
+/// so a new layer starts at epoch 1 like the root: a child pinned at 0 would
+/// see none of its parent's rows.
+#[cfg(test)]
+fn create_child_layer(conn: &Connection, identity: &str, parent: i64) -> rusqlite::Result<i64> {
+    let tx = conn.unchecked_transaction()?;
+    let parent_epoch: i64 = tx.query_row(
+        "SELECT epoch FROM layers WHERE id = ?1 AND status = 'active'",
+        [parent],
+        |r| r.get(0),
+    )?;
+    // A worktree asking again (its link was lost or refused) gets its layer back.
+    let existing: Option<i64> = tx
+        .query_row(
+            "SELECT id FROM layers WHERE project_identity = ?1 AND parent_id = ?2 AND status = 'active'",
+            rusqlite::params![identity, parent],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(id) = existing {
+        return Ok(id);
+    }
+    tx.execute(
+        "INSERT INTO layers(project_identity, parent_id, epoch, status) VALUES (?1, ?2, 1, 'active')",
+        rusqlite::params![identity, parent],
+    )?;
+    let id = tx.last_insert_rowid();
+    tx.execute(
+        "INSERT INTO layer_lens(layer, ancestor, pin, depth) \
+         SELECT ?1, ancestor, pin, depth + 1 FROM layer_lens WHERE layer = ?2",
+        [id, parent],
+    )?;
+    tx.execute(
+        "INSERT INTO layer_lens(layer, ancestor, pin, depth) VALUES (?1, ?2, ?3, 1)",
+        [id, parent, parent_epoch],
+    )?;
+    tx.commit()?;
+    Ok(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schema::BASE_SCHEMA;
+
+    fn open(path: &std::path::Path, layer: i64) -> Connection {
+        let conn = Connection::open(path).unwrap();
+        install(&conn, layer, None, true).unwrap();
+        conn
+    }
+
+    fn count(conn: &Connection, sql: &str) -> i64 {
+        conn.query_row(sql, [], |row| row.get(0)).unwrap()
+    }
+
+    fn node(conn: &Connection, id: &str, name: &str) {
+        conn.execute(
+            "INSERT INTO nodes (id, kind, name, qualified_name, file_path, language, start_line, \
+             end_line, start_column, end_column, updated_at) \
+             VALUES (?1, 'function', ?2, ?2, 'f.ts', 'typescript', 1, 1, 0, 0, 0)",
+            [id, name],
+        )
+        .unwrap();
+    }
+
+    const EDGE: &str = "INSERT OR IGNORE INTO edges(source, target, kind, line, col) \
+                        VALUES ('a', 'b', 'calls', 3, 4)";
+
+    /// A child that re-resolves a reference
+    /// and produces an edge with the identity of a parent edge sees ONE row.
+    #[test]
+    fn child_edge_with_the_identity_of_a_parent_edge_is_one_row() {
+        let dir = std::env::temp_dir().join(format!("lens-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("db.sqlite");
+        {
+            let setup = Connection::open(&path).unwrap();
+            setup.execute_batch(BASE_SCHEMA).unwrap();
+        }
+        let root = open(&path, 1);
+        node(&root, "a", "alpha");
+        node(&root, "b", "beta");
+        root.execute(EDGE, []).unwrap();
+        root.execute(
+            "INSERT INTO layers(id, project_identity, parent_id, epoch, status) VALUES (2, 't', 1, 0, 'active')",
+            [],
+        )
+        .unwrap();
+        root.execute("INSERT INTO layer_lens VALUES (2, 1, 1, 1)", [])
+            .unwrap();
+
+        let child = open(&path, 2);
+        assert_eq!(count(&child, "SELECT count(*) FROM edges"), 1);
+
+        // The parent's edge is still visible: the guarded insert refuses the twin.
+        child.execute(EDGE, []).unwrap();
+        assert_eq!(count(&child, "SELECT count(*) FROM edges"), 1);
+        assert_eq!(
+            count(&child, "SELECT count(*) FROM l_edges WHERE layer = 2"),
+            0
+        );
+
+        // Re-resolution to the same edge: the child hides the parent's edge,
+        // and the identical re-insert brings that row back (no copy).
+        child
+            .execute("DELETE FROM edges WHERE source = 'a'", [])
+            .unwrap();
+        assert_eq!(count(&child, "SELECT count(*) FROM edges"), 0);
+        child.execute(EDGE, []).unwrap();
+        child.execute(EDGE, []).unwrap();
+        assert_eq!(
+            count(
+                &child,
+                "SELECT count(*) FROM edges WHERE source = 'a' AND target = 'b'"
+            ),
+            1
+        );
+        assert_eq!(
+            count(&child, "SELECT count(*) FROM l_edges WHERE layer = 2"),
+            0
+        );
+        assert_eq!(
+            count(
+                &child,
+                "SELECT count(*) FROM hidden WHERE tbl = 2 AND layer = 2"
+            ),
+            0
+        );
+
+        // Re-resolution to the same identity with other metadata: the child
+        // writes its own row once, the parent's stays hidden.
+        child
+            .execute("DELETE FROM edges WHERE source = 'a'", [])
+            .unwrap();
+        let changed = "INSERT OR IGNORE INTO edges(source, target, kind, metadata, line, col) \
+                       VALUES ('a', 'b', 'calls', '{\"confidence\":0.9}', 3, 4)";
+        child.execute(changed, []).unwrap();
+        child.execute(changed, []).unwrap();
+        assert_eq!(
+            count(
+                &child,
+                "SELECT count(*) FROM edges WHERE source = 'a' AND target = 'b'"
+            ),
+            1
+        );
+        assert_eq!(
+            count(
+                &child,
+                "SELECT count(*) FROM edges WHERE metadata = '{\"confidence\":0.9}'"
+            ),
+            1
+        );
+        assert_eq!(
+            count(&child, "SELECT count(*) FROM l_edges WHERE layer = 2"),
+            1
+        );
+        assert_eq!(
+            count(
+                &child,
+                "SELECT count(*) FROM hidden WHERE tbl = 2 AND layer = 2"
+            ),
+            1
+        );
+
+        // The parent is untouched.
+        let root_again = open(&path, 1);
+        assert_eq!(count(&root_again, "SELECT count(*) FROM edges"), 1);
+        assert_eq!(
+            count(
+                &root_again,
+                "SELECT count(*) FROM l_edges WHERE layer = 1 AND died IS NULL"
+            ),
+            1
+        );
+
+        // Renaming a parent's node in the child: FTS joined by rowid finds the
+        // new row once and the stale parent row not at all.
+        child
+            .execute("UPDATE nodes SET name = 'gamma' WHERE id = 'a'", [])
+            .unwrap();
+        let fts = |conn: &Connection, term: &str| {
+            count(
+                conn,
+                &format!(
+                    "SELECT count(*) FROM nodes_fts JOIN nodes ON nodes.rowid = nodes_fts.rowid \
+                     WHERE nodes_fts MATCH 'name:{term}'"
+                ),
+            )
+        };
+        assert_eq!((fts(&child, "gamma"), fts(&child, "alpha")), (1, 0));
+        // A lens is built when the connection opens; a new connection sees the
+        // child's rows excluded.
+        let root_fresh = open(&path, 1);
+        assert_eq!(
+            (fts(&root_fresh, "gamma"), fts(&root_fresh, "alpha")),
+            (0, 1)
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    const REF: &str = "INSERT INTO unresolved_refs(from_node_id, reference_name, reference_kind, line, col, \
+                       file_path, language) VALUES ('a', 'beta', 'calls', 3, 4, 'f.ts', 'typescript')";
+
+    /// A root with nodes `a`, `b`, two identical unresolved refs and one
+    /// resolved ref; layers 2 and 3 are its children.
+    fn layered(tag: &str) -> (std::path::PathBuf, Connection) {
+        let dir = std::env::temp_dir().join(format!("lens-reuse-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("db.sqlite");
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(BASE_SCHEMA)
+            .unwrap();
+        let root = open(&path, 1);
+        node(&root, "a", "alpha");
+        node(&root, "b", "beta");
+        root.execute(REF, []).unwrap();
+        root.execute(REF, []).unwrap();
+        root.execute(
+            "INSERT INTO resolved_refs(id, from_node_id, reference_name, reference_kind, line, col, \
+             file_path, language) VALUES (7, 'a', 'gamma', 'calls', 5, 6, 'f.ts', 'typescript')",
+            [],
+        )
+        .unwrap();
+        for layer in [2, 3] {
+            root.execute(
+                "INSERT INTO layers(id, project_identity, parent_id, epoch, status) VALUES (?1, ?2, 1, 0, 'active')",
+                rusqlite::params![layer, format!("t{layer}")],
+            )
+            .unwrap();
+            root.execute("INSERT INTO layer_lens VALUES (?1, 1, 1, 1)", [layer])
+                .unwrap();
+        }
+        (dir, root)
+    }
+
+    /// A root with no child layers (so not frozen), nodes `a`, `b` and one
+    /// unresolved ref: the lens every index is opened with.
+    fn unlayered(tag: &str) -> (std::path::PathBuf, Connection) {
+        let dir = std::env::temp_dir().join(format!("lens-root-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("db.sqlite");
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(BASE_SCHEMA)
+            .unwrap();
+        let root = open(&path, 1);
+        node(&root, "a", "alpha");
+        node(&root, "b", "beta");
+        root.execute(REF, []).unwrap();
+        (dir, root)
+    }
+
+    const FILE: &str = "INSERT INTO files (path, content_hash, language, size, modified_at, \
+                        indexed_at, node_count, generated) \
+                        VALUES ('f.ts', 'h', 'typescript', 10, 5, 0, 0, 0)";
+
+    #[test]
+    fn deleting_a_file_drops_its_stats() {
+        let (dir, root) = unlayered("stats");
+        root.execute(FILE, []).unwrap();
+        assert_eq!(count(&root, "SELECT count(*) FROM file_stats"), 1);
+        root.execute("DELETE FROM files WHERE path = 'f.ts'", [])
+            .unwrap();
+        assert_eq!(count(&root, "SELECT count(*) FROM file_stats"), 0);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A view that is a join cannot be flattened as the right side of a LEFT
+    /// JOIN: SQLite then builds the whole table for every statement. Holds for
+    /// every view, unfiltered (a lone root) and filtered (a child).
+    #[test]
+    fn no_view_is_materialized_on_the_right_of_a_left_join() {
+        let (lone_dir, lone) = unlayered("plans");
+        let (dir, _root) = layered("join-plans");
+        let child = open(&dir.join("db.sqlite"), 2);
+        for conn in [&lone, &child] {
+            for t in TABLES {
+                let key = match t.view {
+                    "nodes" => "id",
+                    "edges" => "source",
+                    "files" | "chunk_files" => "path",
+                    "unresolved_refs" | "resolved_refs" => "from_node_id",
+                    "project_metadata" => "key",
+                    _ => "file_path",
+                };
+                let sql = format!(
+                    "EXPLAIN QUERY PLAN SELECT v.* FROM nodes n LEFT JOIN {view} v \
+                     ON v.{key} = n.id WHERE n.id = 'a'",
+                    view = t.view
+                );
+                let mut stmt = conn.prepare(&sql).unwrap();
+                let plan = stmt
+                    .query_map([], |row| row.get::<_, String>(3))
+                    .unwrap()
+                    .map(Result::unwrap)
+                    .collect::<Vec<_>>()
+                    .join(" | ");
+                assert!(
+                    !plan.contains("MATERIALIZE") && !plan.contains("CO-ROUTINE"),
+                    "{}: {plan}",
+                    t.view
+                );
+            }
+        }
+        // The stats read as the file's: NULL for no file, -1 for no stat.
+        let size = |path: &str| -> Option<i64> {
+            lone.query_row(
+                "SELECT f.size FROM nodes n LEFT JOIN files f ON f.path = ?1 WHERE n.id = 'a'",
+                [path],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        lone.execute(FILE, []).unwrap();
+        assert_eq!((size("f.ts"), size("gone.ts")), (Some(10), None));
+        lone.execute("DELETE FROM file_stats", []).unwrap();
+        assert_eq!(size("f.ts"), Some(-1));
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&lone_dir).unwrap();
+    }
+
+    /// Multiplicity: each identical re-insert un-hides at most one hidden row;
+    /// past them, the layer writes its own.
+    #[test]
+    fn identical_reinserts_unhide_one_row_each() {
+        let (dir, _root) = layered("multi");
+        let path = dir.join("db.sqlite");
+        let child = open(&path, 2);
+        child
+            .execute("DELETE FROM unresolved_refs WHERE from_node_id = 'a'", [])
+            .unwrap();
+        assert_eq!(count(&child, "SELECT count(*) FROM unresolved_refs"), 0);
+        for _ in 0..3 {
+            child.execute(REF, []).unwrap();
+        }
+        assert_eq!(count(&child, "SELECT count(*) FROM unresolved_refs"), 3);
+        assert_eq!(
+            count(
+                &child,
+                "SELECT count(*) FROM l_unresolved_refs WHERE layer = 2"
+            ),
+            1
+        );
+        assert_eq!(
+            count(
+                &child,
+                "SELECT count(*) FROM hidden WHERE tbl = 4 AND layer = 2"
+            ),
+            0
+        );
+        // A new connection builds the same view from `hidden`.
+        let again = open(&path, 2);
+        assert_eq!(count(&again, "SELECT count(*) FROM unresolved_refs"), 3);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A re-resolved ref carries its new unresolved id: same content, other
+    /// id, still the parent's row (whose id stays visible).
+    #[test]
+    fn resolved_ref_with_a_new_id_unhides_the_parent_row() {
+        let (dir, _root) = layered("resolved");
+        let path = dir.join("db.sqlite");
+        let child = open(&path, 2);
+        child
+            .execute("DELETE FROM resolved_refs WHERE from_node_id = 'a'", [])
+            .unwrap();
+        child
+            .execute(
+                "INSERT INTO resolved_refs(id, from_node_id, reference_name, reference_kind, line, col, \
+                 file_path, language) VALUES (99, 'a', 'gamma', 'calls', 5, 6, 'f.ts', 'typescript')",
+                [],
+            )
+            .unwrap();
+        assert_eq!(count(&child, "SELECT id FROM resolved_refs"), 7);
+        assert_eq!(
+            count(
+                &child,
+                "SELECT count(*) FROM l_resolved_refs WHERE layer = 2"
+            ),
+            0
+        );
+        // Another candidate list is another row.
+        child
+            .execute("DELETE FROM resolved_refs WHERE from_node_id = 'a'", [])
+            .unwrap();
+        child
+            .execute(
+                "INSERT INTO resolved_refs(id, from_node_id, reference_name, reference_kind, line, col, \
+                 candidates, file_path, language) \
+                 VALUES (100, 'a', 'gamma', 'calls', 5, 6, '[\"x\"]', 'f.ts', 'typescript')",
+                [],
+            )
+            .unwrap();
+        assert_eq!(count(&child, "SELECT id FROM resolved_refs"), 100);
+        assert_eq!(
+            count(
+                &child,
+                "SELECT count(*) FROM hidden WHERE tbl = 5 AND layer = 2"
+            ),
+            1
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Design G3 / criterion 6: a root row written after a child's pin (here
+    /// a root sync at epoch 2) stays out of the child's lens, and is found
+    /// through an index rather than a scan of the root's rows.
+    #[test]
+    fn root_row_born_after_the_pin_is_hidden_from_the_child() {
+        let (dir, root) = layered("pin");
+        let path = dir.join("db.sqlite");
+        root.execute_batch(
+            "UPDATE layers SET epoch = 2 WHERE id = 1;
+             INSERT INTO l_nodes (id, kind, name, qualified_name, file_path, language, start_line,
+               end_line, start_column, end_column, updated_at, layer, born)
+             VALUES ('n', 'function', 'newer', 'newer', 'g.ts', 'typescript', 1, 1, 0, 0, 0, 1, 2);",
+        )
+        .unwrap();
+        assert_eq!(count(&open(&path, 1), "SELECT count(*) FROM nodes"), 3);
+        let child = open(&path, 2);
+        assert_eq!(count(&child, "SELECT count(*) FROM nodes"), 2);
+        let plan: String = child
+            .query_row(
+                &format!("EXPLAIN QUERY PLAN {}", pinned_root_rows("l_nodes", 1)),
+                [],
+                |r| r.get(3),
+            )
+            .unwrap();
+        assert!(plan.contains("idx_nodes_root_born"), "{plan}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Design criteria 1b and 5: master → buffer → ticket. The ticket sees the
+    /// buffer's changes over master plus its own; the buffer, a sibling ticket
+    /// of master and master itself see none of the ticket's rows, and the
+    /// sibling sees none of the buffer's.
+    #[test]
+    fn a_three_layer_chain_isolates_each_layer() {
+        let dir = std::env::temp_dir().join(format!("lens-chain-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("db.sqlite");
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(BASE_SCHEMA)
+            .unwrap();
+        let root = open(&path, 1);
+        node(&root, "a", "alpha");
+        node(&root, "b", "beta");
+        root.execute(EDGE, []).unwrap();
+        let raw = Connection::open(&path).unwrap();
+        let buffer = create_child_layer(&raw, "buffer", 1).unwrap();
+        assert_eq!(create_child_layer(&raw, "buffer", 1).unwrap(), buffer);
+        let sibling = create_child_layer(&raw, "sibling", 1).unwrap();
+
+        // The buffer renames `b` to `b2`, the way a sync does it.
+        let buf = open(&path, buffer);
+        buf.execute("DELETE FROM nodes WHERE id = 'b'", []).unwrap();
+        node(&buf, "b2", "beta2");
+        buf.execute(
+            "INSERT OR IGNORE INTO edges(source, target, kind, line, col) VALUES ('a', 'b2', 'calls', 3, 4)",
+            [],
+        )
+        .unwrap();
+        let ticket = create_child_layer(&raw, "ticket", buffer).unwrap();
+
+        let names = |conn: &Connection| -> Vec<String> {
+            let mut stmt = conn.prepare("SELECT id FROM nodes ORDER BY id").unwrap();
+            stmt.query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
+        let targets = |conn: &Connection| -> Vec<String> {
+            let mut stmt = conn
+                .prepare("SELECT target FROM edges ORDER BY target")
+                .unwrap();
+            stmt.query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
+
+        let t = open(&path, ticket);
+        assert_eq!(names(&t), ["a", "b2"]);
+        assert_eq!(targets(&t), ["b2"]);
+        // The ticket adds `c` and drops the buffer's `b2`.
+        node(&t, "c", "gamma");
+        t.execute("DELETE FROM nodes WHERE id = 'b2'", []).unwrap();
+        let t = open(&path, ticket);
+        assert_eq!(names(&t), ["a", "c"]);
+        assert_eq!(targets(&t), Vec::<String>::new());
+
+        assert_eq!(names(&open(&path, buffer)), ["a", "b2"]);
+        assert_eq!(targets(&open(&path, buffer)), ["b2"]);
+        assert_eq!(names(&open(&path, sibling)), ["a", "b"]);
+        assert_eq!(targets(&open(&path, sibling)), ["b"]);
+        assert_eq!(names(&open(&path, 1)), ["a", "b"]);
+        assert_eq!(targets(&open(&path, 1)), ["b"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Only a hide of this layer is undone: a sibling's hide stays, and a node
+    /// re-inserted unchanged after its cascade comes back without its edges,
+    /// which return (or not) by their own inserts.
+    #[test]
+    fn unhide_is_scoped_to_the_layer_and_to_the_row() {
+        let (dir, _root) = layered("scope");
+        let path = dir.join("db.sqlite");
+        let sibling = open(&path, 3);
+        sibling
+            .execute("DELETE FROM unresolved_refs WHERE from_node_id = 'a'", [])
+            .unwrap();
+        let child = open(&path, 2);
+        child.execute(REF, []).unwrap();
+        assert_eq!(count(&child, "SELECT count(*) FROM unresolved_refs"), 3);
+        assert_eq!(
+            count(
+                &child,
+                "SELECT count(*) FROM hidden WHERE tbl = 4 AND layer = 3"
+            ),
+            2
+        );
+        assert_eq!(
+            count(&open(&path, 3), "SELECT count(*) FROM unresolved_refs"),
+            0
+        );
+
+        child.execute(EDGE, []).unwrap();
+        let fresh = open(&path, 2);
+        fresh
+            .execute("DELETE FROM nodes WHERE id = 'b'", [])
+            .unwrap();
+        assert_eq!(count(&fresh, "SELECT count(*) FROM edges"), 0);
+        node(&fresh, "b", "beta");
+        assert_eq!(
+            count(&fresh, "SELECT count(*) FROM nodes WHERE id = 'b'"),
+            1
+        );
+        assert_eq!(
+            count(&fresh, "SELECT count(*) FROM l_nodes WHERE layer = 2"),
+            0
+        );
+        assert_eq!(count(&fresh, "SELECT count(*) FROM edges"), 0);
+        node(&fresh, "c", "gamma");
+        fresh
+            .execute("DELETE FROM nodes WHERE id = 'a'", [])
+            .unwrap();
+        fresh
+            .execute(
+                "INSERT INTO nodes (id, kind, name, qualified_name, file_path, language, start_line, \
+                 end_line, start_column, end_column, updated_at) \
+                 VALUES ('a', 'function', 'alpha', 'alpha', 'f.ts', 'typescript', 2, 2, 0, 0, 0)",
+                [],
+            )
+            .unwrap();
+        assert_eq!(
+            count(&fresh, "SELECT start_line FROM nodes WHERE id = 'a'"),
+            2
+        );
+        assert_eq!(
+            count(
+                &fresh,
+                "SELECT count(*) FROM hidden WHERE tbl = 1 AND layer = 2"
+            ),
+            1
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Two emissions of one edge identity in a sync, the first with new
+    /// metadata, the second identical to the parent's hidden edge: the second
+    /// is ignored as in a flat store, not answered by un-hiding a twin.
+    #[test]
+    fn an_identical_reinsert_does_not_unhide_a_twin_of_a_visible_edge() {
+        let (dir, root) = layered("twin");
+        let path = dir.join("db.sqlite");
+        root.execute(EDGE, []).unwrap();
+        let child = open(&path, 2);
+        child
+            .execute("DELETE FROM edges WHERE source = 'a'", [])
+            .unwrap();
+        child
+            .execute(
+                "INSERT OR IGNORE INTO edges(source, target, kind, metadata, line, col) \
+                 VALUES ('a', 'b', 'calls', '{\"confidence\":0.9}', 3, 4)",
+                [],
+            )
+            .unwrap();
+        child.execute(EDGE, []).unwrap();
+        for conn in [&child, &open(&path, 2)] {
+            assert_eq!(
+                count(
+                    conn,
+                    "SELECT count(*) FROM edges WHERE metadata = '{\"confidence\":0.9}'"
+                ),
+                1
+            );
+            assert_eq!(count(conn, "SELECT count(*) FROM edges"), 1);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A layer id the store does not vouch for is refused, not served: the
+    /// store was rebuilt, the layer is being removed, or `layer.json` came
+    /// from another worktree.
+    #[test]
+    fn a_layer_the_store_does_not_vouch_for_is_refused() {
+        let (dir, root) = layered("vouch");
+        let path = dir.join("db.sqlite");
+        let raw = || Connection::open(&path).unwrap();
+        let reason = |layer: i64, owner: Option<&str>| match install(&raw(), layer, owner, true) {
+            Err(LensError::Layer { reason, .. }) => reason,
+            other => panic!("expected a refusal, got {other:?}"),
+        };
+        assert_eq!(reason(99, None), "the store has no such layer");
+        assert_eq!(
+            reason(2, Some("t3")),
+            "the layer belongs to another worktree"
+        );
+        install(&raw(), 2, Some("t2"), true).unwrap();
+        root.execute("UPDATE layers SET status = 'removing' WHERE id = 3", [])
+            .unwrap();
+        assert_eq!(reason(3, Some("t3")), "the layer is removing");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A write to a layer would change what a child pinned on it sees (no
+    /// epochs yet), so the layer refuses writes while it has children. Reads,
+    /// and the children's own writes, go on.
+    #[test]
+    fn a_layer_with_children_refuses_writes() {
+        let (dir, _root) = layered("frozen");
+        let path = dir.join("db.sqlite");
+        let parent = open(&path, 1);
+        for sql in [
+            "DELETE FROM nodes WHERE id = 'a'",
+            "UPDATE nodes SET name = 'x' WHERE id = 'a'",
+            "INSERT INTO project_metadata(key, value, updated_at) VALUES ('k', 'v', 0)",
+            EDGE,
+        ] {
+            let error = parent.execute(sql, []).unwrap_err().to_string();
+            assert!(
+                error.contains("layer 1 has 2 child layer(s)"),
+                "{sql}: {error}"
+            );
+        }
+        assert_eq!(count(&parent, "SELECT count(*) FROM nodes"), 2);
+        // Its own worktree state is not content: it stays writable, and no
+        // child sees it.
+        for value in ["one", "two"] {
+            parent
+                .execute(
+                    "INSERT INTO project_metadata(key, value, updated_at) VALUES ('git_pending_state', ?1, 0)",
+                    [value],
+                )
+                .unwrap();
+        }
+        parent
+            .execute(
+                "DELETE FROM project_metadata WHERE key = 'followed_links'",
+                [],
+            )
+            .unwrap();
+        let local = "SELECT count(*) FROM project_metadata WHERE key = 'git_pending_state'";
+        assert_eq!(count(&parent, local), 1);
+        assert_eq!(count(&open(&path, 2), local), 0);
+        let child = open(&path, 2);
+        child
+            .execute("DELETE FROM nodes WHERE id = 'a'", [])
+            .unwrap();
+        assert_eq!(count(&child, "SELECT count(*) FROM nodes"), 1);
+        assert_eq!(count(&open(&path, 3), "SELECT count(*) FROM nodes"), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The tables sync writes besides nodes, edges and refs: a child replaces
+    /// keyed rows and cascades deletes for itself alone, keeps its own file
+    /// stats, and a read-only lens shows the same rows without triggers.
+    #[test]
+    fn a_child_replaces_and_cascades_without_touching_the_parent() {
+        let dir = std::env::temp_dir().join(format!("lens-tables-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("db.sqlite");
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(BASE_SCHEMA)
+            .unwrap();
+        let file = |conn: &Connection, hash: &str, size: i64| {
+            conn.execute(
+                "INSERT INTO files (path, content_hash, language, size, modified_at, indexed_at, \
+                 node_count, generated) VALUES ('f.ts', ?1, 'typescript', ?2, 5, 0, 2, 0)",
+                rusqlite::params![hash, size],
+            )
+            .unwrap();
+        };
+        let chunk = |conn: &Connection| {
+            conn.execute_batch(
+                "INSERT INTO chunk_files (path, content_hash) VALUES ('f.ts', 'h');
+                 INSERT INTO chunks (file_path, start_line, end_line, token_count, vec)
+                   VALUES ('f.ts', 1, 2, 3, x'00');
+                 INSERT INTO chunk_terms (chunk_id, term, tf)
+                   SELECT MAX(rid), 'alpha', 1 FROM l_chunks;",
+            )
+            .unwrap();
+        };
+        let meta = |conn: &Connection, value: &str| {
+            conn.execute(
+                "INSERT INTO project_metadata (key, value, updated_at) VALUES ('k', ?1, 0)",
+                [value],
+            )
+            .unwrap();
+        };
+        let root = open(&path, 1);
+        node(&root, "a", "alpha");
+        node(&root, "b", "beta");
+        file(&root, "h1", 10);
+        chunk(&root);
+        meta(&root, "v1");
+        root.execute(
+            "INSERT INTO resolved_refs(id, from_node_id, reference_name, reference_kind, line, col, \
+             file_path, language) VALUES (7, 'a', 'gamma', 'calls', 5, 6, 'f.ts', 'typescript')",
+            [],
+        )
+        .unwrap();
+        let id = create_child_layer(&Connection::open(&path).unwrap(), "child", 1).unwrap();
+        let child = open(&path, id);
+        let text = |conn: &Connection, sql: &str| -> String {
+            conn.query_row(sql, [], |row| row.get(0)).unwrap()
+        };
+        let file_row = "SELECT content_hash || ':' || size FROM files";
+        let meta_row = "SELECT group_concat(value) FROM project_metadata WHERE key = 'k'";
+
+        // Keyed tables replace; the stat is the child's own.
+        file(&child, "h2", 20);
+        meta(&child, "v2");
+        assert_eq!(text(&child, file_row), "h2:20");
+        assert_eq!(text(&child, meta_row), "v2");
+
+        // Deletes cascade through the child's view only. A parent's chunk is
+        // hidden, so its terms stay; the child's own chunk takes its terms along.
+        child
+            .execute("DELETE FROM nodes WHERE id = 'a'", [])
+            .unwrap();
+        assert_eq!(count(&child, "SELECT count(*) FROM resolved_refs"), 0);
+        child
+            .execute("DELETE FROM files WHERE path = 'f.ts'", [])
+            .unwrap();
+        assert_eq!(count(&child, "SELECT count(*) FROM chunk_files"), 0);
+        assert_eq!(count(&child, "SELECT count(*) FROM chunks"), 0);
+        assert_eq!(count(&child, "SELECT count(*) FROM chunk_terms"), 1);
+        let stats = |layer: i64| {
+            let sql = format!("SELECT count(*) FROM file_stats WHERE layer = {layer}");
+            count(&child, &sql)
+        };
+        assert_eq!((stats(1), stats(id)), (1, 0));
+        file(&child, "h3", 30);
+        chunk(&child);
+        assert_eq!(count(&child, "SELECT count(*) FROM chunk_terms"), 2);
+        child
+            .execute("DELETE FROM chunk_files WHERE path = 'f.ts'", [])
+            .unwrap();
+        assert_eq!(count(&child, "SELECT count(*) FROM chunk_terms"), 1);
+
+        // A read-only lens of the child shows the same rows and has no triggers.
+        let reader = Connection::open(&path).unwrap();
+        install(&reader, id, None, false).unwrap();
+        assert_eq!(count(&reader, "SELECT count(*) FROM nodes"), 1);
+        assert_eq!(text(&reader, meta_row), "v2");
+        assert!(reader.execute("DELETE FROM nodes", []).is_err());
+
+        // The parent saw none of it.
+        let parent = open(&path, 1);
+        assert_eq!(text(&parent, file_row), "h1:10");
+        assert_eq!(text(&parent, meta_row), "v1");
+        assert_eq!(count(&parent, "SELECT count(*) FROM resolved_refs"), 1);
+        assert_eq!(count(&parent, "SELECT count(*) FROM chunks"), 1);
+        assert_eq!(count(&parent, "SELECT count(*) FROM nodes"), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The foreign keys of the unversioned tables still hold: a row whose
+    /// parent this lens does not see is refused, `OR IGNORE` or not.
+    #[test]
+    fn an_insert_without_its_parent_row_is_refused() {
+        let (dir, _root) = layered("parents");
+        let child = open(&dir.join("db.sqlite"), 2);
+        let (lone_dir, lone) = unlayered("parents-root");
+        for conn in [&child, &lone] {
+            conn.execute(EDGE, []).unwrap();
+            for sql in [
+                "UPDATE edges SET target = 'gone' WHERE source = 'a'",
+                "UPDATE edges SET source = 'gone' WHERE source = 'a'",
+                "UPDATE unresolved_refs SET from_node_id = 'gone' WHERE from_node_id = 'a'",
+            ] {
+                let error = conn.execute(sql, []).map(drop).unwrap_err().to_string();
+                assert!(
+                    error.contains("FOREIGN KEY constraint failed"),
+                    "{sql}: {error}"
+                );
+            }
+        }
+        std::fs::remove_dir_all(&lone_dir).unwrap();
+        for sql in [
+            "INSERT OR IGNORE INTO edges(source, target, kind) VALUES ('a', 'gone', 'calls')",
+            "INSERT OR IGNORE INTO edges(source, target, kind) VALUES ('gone', 'a', 'calls')",
+            "INSERT INTO unresolved_refs(from_node_id, reference_name, reference_kind, line, col, \
+             file_path, language) VALUES ('gone', 'x', 'calls', 1, 1, 'f.ts', 'typescript')",
+            "INSERT INTO chunk_files(path, content_hash) VALUES ('gone.ts', 'h')",
+            "INSERT INTO chunks(file_path, start_line, end_line, token_count, vec) \
+             VALUES ('gone.ts', 1, 2, 3, x'00')",
+        ] {
+            let error = child.execute(sql, []).unwrap_err().to_string();
+            assert!(
+                error.contains("FOREIGN KEY constraint failed"),
+                "{sql}: {error}"
+            );
+        }
+        // A parent the child deleted is gone for the child, though the row is the root's.
+        child
+            .execute("DELETE FROM nodes WHERE id = 'b'", [])
+            .unwrap();
+        assert!(child.execute(EDGE, []).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// What a child's edge insert costs: the identity guard and the un-hide
+    /// search both seek the edges between the two nodes, and the hide record
+    /// by its key. Neither walks a node's edges or the hide records.
+    #[test]
+    fn a_child_edge_insert_seeks_by_identity() {
+        let (dir, _root) = layered("plans");
+        let child = open(&dir.join("db.sqlite"), 2);
+        let plan = |sql: &str| -> String {
+            let mut stmt = child.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            let steps = stmt.query_map([], |r| r.get::<_, String>(3)).unwrap();
+            steps.map(Result::unwrap).collect::<Vec<_>>().join(" | ")
+        };
+        let guard = plan(
+            "SELECT 1 FROM edges v WHERE v.source = 'a' AND v.target = 'b' AND v.kind = 'calls' \
+             AND IFNULL(v.line, -1) = 3 AND IFNULL(v.col, -1) = 4",
+        );
+        assert!(
+            guard.contains("idx_edges_source_kind_target (source=? AND kind=? AND target=?)"),
+            "{guard}"
+        );
+        let reuse = plan(
+            "SELECT p.rid FROM l_edges p WHERE p.source = 'a' AND p.kind = 'calls' AND p.target = 'b' \
+             AND p.layer <> 2 AND EXISTS (SELECT 1 FROM hidden h WHERE h.tbl = 2 AND h.rid = p.rid \
+             AND h.layer = 2) ORDER BY p.rid LIMIT 1",
+        );
+        assert!(
+            reuse.contains("idx_edges_source_kind_target (source=? AND kind=? AND target=?)")
+                && reuse.contains("USING PRIMARY KEY (tbl=? AND rid=? AND layer=?)"),
+            "{reuse}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

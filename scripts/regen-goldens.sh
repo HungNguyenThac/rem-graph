@@ -164,30 +164,36 @@ mini_rebuild() {
     fresh="$work/.semgraph/semgraph.db"
     # Keep the fresh schema_versions rows: copying mini's would leave
     # MAX(version) behind the schema the fresh database already has.
+    # The sqlite3 CLI has no lens, so these statements name the physical
+    # l_* tables; every row of a golden belongs to the root layer.
     local relations=""
     if [ "$keep" = transplant ]; then
         relations="
-        DELETE FROM unresolved_refs; DELETE FROM edges;
-        INSERT INTO edges            SELECT * FROM src.edges;
-        INSERT INTO unresolved_refs  SELECT * FROM src.unresolved_refs;"
+        DELETE FROM l_unresolved_refs; DELETE FROM l_edges;
+        INSERT INTO l_edges            SELECT * FROM src.l_edges;
+        INSERT INTO l_unresolved_refs  SELECT * FROM src.l_unresolved_refs;"
     else
         # The fresh nodes must be the committed ones, so the fresh edges and
         # references point at nodes the golden keeps.
         local differ
         differ="$(sqlite3 "$fresh" "
             ATTACH DATABASE '$committed' AS src;
-            SELECT (SELECT COUNT(*) FROM (SELECT id FROM nodes EXCEPT SELECT id FROM src.nodes))
-                 + (SELECT COUNT(*) FROM (SELECT id FROM src.nodes EXCEPT SELECT id FROM nodes));")"
+            SELECT (SELECT COUNT(*) FROM (SELECT id FROM l_nodes EXCEPT SELECT id FROM src.l_nodes))
+                 + (SELECT COUNT(*) FROM (SELECT id FROM src.l_nodes EXCEPT SELECT id FROM l_nodes));")"
         [ "$differ" = 0 ] || die "mini's fresh node ids differ from the committed ones; --mini-resolve keeps upstream nodes only when they match"
     fi
+    # The FTS triggers on l_nodes write a virtual table, which a sqlite3 CLI
+    # built with trusted_schema off refuses; this database is our own.
     sqlite3 "$fresh" "
+        PRAGMA trusted_schema = ON;
         ATTACH DATABASE '$committed' AS src;
         BEGIN;
-        DELETE FROM files; DELETE FROM nodes; DELETE FROM project_metadata;
-        INSERT INTO nodes            SELECT * FROM src.nodes;$relations
-        INSERT INTO project_metadata SELECT * FROM src.project_metadata;
-        INSERT INTO files (path, content_hash, language, size, modified_at, indexed_at, node_count, errors)
-          SELECT path, content_hash, language, size, modified_at, indexed_at, node_count, errors FROM src.files;
+        DELETE FROM l_files; DELETE FROM file_stats; DELETE FROM l_nodes; DELETE FROM l_project_metadata;
+        INSERT INTO l_nodes            SELECT * FROM src.l_nodes;$relations
+        INSERT INTO l_project_metadata SELECT * FROM src.l_project_metadata;
+        INSERT INTO l_files (path, content_hash, language, indexed_at, node_count, errors)
+          SELECT path, content_hash, language, indexed_at, node_count, errors FROM src.l_files;
+        INSERT INTO file_stats         SELECT * FROM src.file_stats;
         COMMIT;
         DETACH src;"
     cp "$fresh" "$committed"

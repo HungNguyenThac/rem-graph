@@ -555,7 +555,7 @@ fn assert_upgraded_like_a_fresh_init(project: &Path, label: &str) {
     assert_eq!(schema, CURRENT_SCHEMA_VERSION, "schema must be current");
     let stamp: String = conn
         .query_row(
-            "SELECT value FROM project_metadata WHERE key = 'indexed_with_extraction_version'",
+            "SELECT value FROM l_project_metadata WHERE key = 'indexed_with_extraction_version'",
             [],
             |row| row.get(0),
         )

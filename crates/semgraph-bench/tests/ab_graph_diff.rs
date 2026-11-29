@@ -87,15 +87,15 @@ fn tampered_copy(golden: &str, destination: &Path) {
     let conn = rusqlite::Connection::open(destination).expect("open copy");
     let removed = conn
         .execute(
-            "DELETE FROM edges WHERE rowid = (SELECT MIN(rowid) FROM edges WHERE kind = 'calls')",
+            "DELETE FROM l_edges WHERE rid = (SELECT MIN(rid) FROM l_edges WHERE kind = 'calls')",
             [],
         )
         .expect("delete an edge");
     assert_eq!(removed, 1, "the {golden} golden must have a calls edge");
     let renamed = conn
         .execute(
-            "UPDATE nodes SET name = name || '_tampered' \
-             WHERE id = (SELECT MIN(id) FROM nodes WHERE kind = 'function')",
+            "UPDATE l_nodes SET name = name || '_tampered' \
+             WHERE id = (SELECT MIN(id) FROM l_nodes WHERE kind = 'function')",
             [],
         )
         .expect("rename a function");
@@ -217,15 +217,15 @@ fn graph_diff_refuses_a_corrupted_database_without_printing_a_report() {
     assert!(stderr(&graph_diff(&golden_dir("go"), &truncated)).contains("malformed"));
 }
 
-/// Overwrite the page-type byte of one index's root page. Table scans never
-/// read index pages, so only an integrity check notices.
+/// Overwrite the page-type byte of one index's root page: an index that
+/// neither a table scan nor the store's lens reads, so only an integrity check
+/// notices.
 fn corrupt_an_index_page(db: &Path) {
     let (root_page, page_size): (i64, i64) = {
         let conn = rusqlite::Connection::open(db).expect("open copy");
         let root_page = conn
             .query_row(
-                "SELECT rootpage FROM sqlite_master WHERE type = 'index' AND rootpage > 1 \
-                 ORDER BY name LIMIT 1",
+                "SELECT rootpage FROM sqlite_master WHERE type = 'index' AND name = 'idx_nodes_kind'",
                 [],
                 |row| row.get(0),
             )
@@ -253,7 +253,7 @@ fn graph_diff_refuses_a_database_whose_index_pages_are_corrupted() {
     let readable = dir.path().join("readable.db");
     fs::copy(&db, &readable).unwrap();
     semgraph_bench::oracle::canonicalize_db(&readable)
-        .expect("table scans do not touch index pages");
+        .expect("neither table scans nor the lens touch this index");
 
     let output = graph_diff(&golden_dir("typescript"), &db);
     assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));

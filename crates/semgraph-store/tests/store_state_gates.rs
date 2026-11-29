@@ -399,7 +399,7 @@ fn observe_database_without_touching_namespace(paths: &IndexPaths) -> DatabaseOb
         .expect("collect schema-version observation");
     let project_metadata = conn
         .prepare(
-            "SELECT key, value, updated_at FROM project_metadata \
+            "SELECT key, value, updated_at FROM l_project_metadata \
              ORDER BY key, value, updated_at",
         )
         .expect("prepare project-metadata observation")
@@ -476,7 +476,7 @@ fn read_and_status_open_are_sqlite_read_only_and_never_migrate() {
     )
     .expect("stage migration-version canary");
     conn.execute(
-        "INSERT INTO project_metadata (key, value, updated_at) VALUES (?1, ?2, ?3)",
+        "INSERT INTO l_project_metadata (key, value, updated_at) VALUES (?1, ?2, ?3)",
         rusqlite::params!["acceptance_canary", "must-remain-byte-exact", -11_i64],
     )
     .expect("stage metadata-repair canary");
@@ -1300,7 +1300,7 @@ fn current_with_committed_wal_fails_closed_without_ignoring_or_mutating_sidecars
         .expect("open live WAL-aware proof connection");
     assert_eq!(
         live.query_row(
-            "SELECT value FROM project_metadata WHERE key = 'wal_only_probe'",
+            "SELECT value FROM l_project_metadata WHERE key = 'wal_only_probe'",
             [],
             |row| row.get::<_, String>(0),
         )
@@ -1321,7 +1321,7 @@ fn current_with_committed_wal_fails_closed_without_ignoring_or_mutating_sidecars
         .expect("open main-only proof image");
     let main_value = main_conn
         .query_row(
-            "SELECT value FROM project_metadata WHERE key = 'wal_only_probe'",
+            "SELECT value FROM l_project_metadata WHERE key = 'wal_only_probe'",
             [],
             |row| row.get::<_, String>(0),
         )

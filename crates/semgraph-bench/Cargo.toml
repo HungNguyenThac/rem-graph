@@ -26,6 +26,7 @@ rusqlite = { workspace = true }
 sha2 = { workspace = true }
 semgraph-core = { path = "../semgraph-core" }
 semgraph-extract = { path = "../semgraph-extract" }
+semgraph-store = { path = "../semgraph-store" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

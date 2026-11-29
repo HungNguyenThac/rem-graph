@@ -1,25 +1,73 @@
+// The layered store. Every fact table is a physical `l_*` table whose rows
+// carry `rid` (the physical key, never reused), `layer` (the layer that owns
+// the row) and `born`/`died` (that layer's epochs). No query names these
+// tables: each connection puts a TEMP view with the plain name (`nodes`,
+// `edges`, ...) over every one, and a writer gets INSTEAD OF triggers on the
+// views (`lens.rs`). The view is what gives `nodes.id`, `files.path` and the
+// other logical keys their uniqueness; the partial unique indexes here hold
+// it within one layer.
+//
+// A parent row may belong to another layer, so no table declares a foreign
+// key: the triggers check parents on insert and cascade deletes.
+//
+// The chunk tables are part of this schema rather than created by the first
+// semantic pass: a connection's views exist from the moment it opens.
 pub const BASE_SCHEMA: &str = r#"
--- Semgraph SQLite Schema
--- Version 1
-
--- Schema version tracking
 CREATE TABLE IF NOT EXISTS schema_versions (
     version INTEGER PRIMARY KEY,
     applied_at INTEGER NOT NULL,
     description TEXT
 );
 
--- Insert initial version
 INSERT INTO schema_versions (version, applied_at, description)
 VALUES (1, strftime('%s', 'now') * 1000, 'Initial schema');
 
--- =============================================================================
--- Core Tables
--- =============================================================================
+-- Layers --------------------------------------------------------------------
+-- One row per worktree that reads this store. Layer 1 is the root and owns
+-- the base rows. `layer_lens` is a layer's resolved ancestor chain with the
+-- epoch it sees each ancestor at; `hidden` records an ancestor's row a layer
+-- replaced or deleted for itself; `file_stats` is each layer's own view of
+-- the working tree (size and mtime are facts about a checkout, not content).
+CREATE TABLE IF NOT EXISTS layers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_identity TEXT NOT NULL UNIQUE,
+    parent_id INTEGER REFERENCES layers(id),
+    epoch INTEGER NOT NULL,
+    working_epoch INTEGER,
+    status TEXT NOT NULL
+);
+INSERT INTO layers (id, project_identity, parent_id, epoch, status)
+VALUES (1, 'root', NULL, 1, 'active');
 
--- Nodes: Code symbols (functions, classes, variables, etc.)
-CREATE TABLE IF NOT EXISTS nodes (
-    id TEXT PRIMARY KEY,
+CREATE TABLE IF NOT EXISTS layer_lens (
+    layer INTEGER NOT NULL REFERENCES layers(id),
+    ancestor INTEGER NOT NULL REFERENCES layers(id),
+    pin INTEGER NOT NULL,
+    depth INTEGER NOT NULL,
+    PRIMARY KEY (layer, ancestor)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS hidden (
+    tbl INTEGER NOT NULL,
+    rid INTEGER NOT NULL,
+    layer INTEGER NOT NULL,
+    born INTEGER NOT NULL,
+    died INTEGER,
+    PRIMARY KEY (tbl, rid, layer, born)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS file_stats (
+    layer INTEGER NOT NULL,
+    path TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    modified_at INTEGER NOT NULL,
+    PRIMARY KEY (layer, path)
+) WITHOUT ROWID;
+
+-- nodes (code 1) ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS l_nodes (
+    rid INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL,
     kind TEXT NOT NULL,
     name TEXT NOT NULL,
     qualified_name TEXT NOT NULL,
@@ -39,12 +87,50 @@ CREATE TABLE IF NOT EXISTS nodes (
     decorators TEXT, -- JSON array
     type_parameters TEXT, -- JSON array
     return_type TEXT, -- normalized return/result type name (e.g. C++ method return, for receiver-type inference)
-    updated_at INTEGER NOT NULL
+    updated_at INTEGER NOT NULL,
+    layer INTEGER NOT NULL DEFAULT 1,
+    born INTEGER NOT NULL DEFAULT 1,
+    died INTEGER
 );
+CREATE UNIQUE INDEX IF NOT EXISTS u_l_nodes ON l_nodes(layer, id) WHERE died IS NULL;
+CREATE INDEX IF NOT EXISTS idx_l_nodes_id ON l_nodes(id);
+CREATE INDEX IF NOT EXISTS idx_nodes_kind ON l_nodes(kind);
+CREATE INDEX IF NOT EXISTS idx_nodes_name ON l_nodes(name);
+CREATE INDEX IF NOT EXISTS idx_nodes_qualified_name ON l_nodes(qualified_name);
+CREATE INDEX IF NOT EXISTS idx_nodes_file_path ON l_nodes(file_path);
+CREATE INDEX IF NOT EXISTS idx_nodes_language ON l_nodes(language);
+CREATE INDEX IF NOT EXISTS idx_nodes_file_line ON l_nodes(file_path, start_line);
+CREATE INDEX IF NOT EXISTS idx_nodes_lower_name ON l_nodes(lower(name));
+CREATE INDEX IF NOT EXISTS idx_nodes_nonbase ON l_nodes(layer, born, died) WHERE layer <> 1 OR died IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_nodes_root_born ON l_nodes(born) WHERE layer = 1 AND born > 1;
 
--- Edges: Relationships between nodes
-CREATE TABLE IF NOT EXISTS edges (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+CREATE VIRTUAL TABLE IF NOT EXISTS nodes_fts USING fts5(
+    id,
+    name,
+    qualified_name,
+    docstring,
+    signature,
+    content='l_nodes',
+    content_rowid='rid'
+);
+CREATE TRIGGER IF NOT EXISTS nodes_ai AFTER INSERT ON l_nodes BEGIN
+    INSERT INTO nodes_fts(rowid, id, name, qualified_name, docstring, signature)
+    VALUES (NEW.rid, NEW.id, NEW.name, NEW.qualified_name, NEW.docstring, NEW.signature);
+END;
+CREATE TRIGGER IF NOT EXISTS nodes_ad AFTER DELETE ON l_nodes BEGIN
+    INSERT INTO nodes_fts(nodes_fts, rowid, id, name, qualified_name, docstring, signature)
+    VALUES ('delete', OLD.rid, OLD.id, OLD.name, OLD.qualified_name, OLD.docstring, OLD.signature);
+END;
+CREATE TRIGGER IF NOT EXISTS nodes_au AFTER UPDATE ON l_nodes BEGIN
+    INSERT INTO nodes_fts(nodes_fts, rowid, id, name, qualified_name, docstring, signature)
+    VALUES ('delete', OLD.rid, OLD.id, OLD.name, OLD.qualified_name, OLD.docstring, OLD.signature);
+    INSERT INTO nodes_fts(rowid, id, name, qualified_name, docstring, signature)
+    VALUES (NEW.rid, NEW.id, NEW.name, NEW.qualified_name, NEW.docstring, NEW.signature);
+END;
+
+-- edges (code 2); the logical id of an edge is its rid ------------------------
+CREATE TABLE IF NOT EXISTS l_edges (
+    rid INTEGER PRIMARY KEY AUTOINCREMENT,
     source TEXT NOT NULL,
     target TEXT NOT NULL,
     kind TEXT NOT NULL,
@@ -52,26 +138,59 @@ CREATE TABLE IF NOT EXISTS edges (
     line INTEGER,
     col INTEGER,
     provenance TEXT DEFAULT NULL,
-    FOREIGN KEY (source) REFERENCES nodes(id) ON DELETE CASCADE,
-    FOREIGN KEY (target) REFERENCES nodes(id) ON DELETE CASCADE
+    layer INTEGER NOT NULL DEFAULT 1,
+    born INTEGER NOT NULL DEFAULT 1,
+    died INTEGER
 );
+-- idx_edges_source / idx_edges_target are intentionally omitted: the
+-- (source, kind, target) and (target, kind) composites cover the source-only
+-- and target-only lookups by left prefix.
+CREATE INDEX IF NOT EXISTS idx_edges_kind ON l_edges(kind);
+-- `target` after (source, kind): a lens checks an edge identity across layers
+-- through its view, which the per-layer partial unique index cannot serve.
+-- With it the check reads the edges between two nodes, not every edge of one.
+CREATE INDEX IF NOT EXISTS idx_edges_source_kind_target ON l_edges(source, kind, target);
+CREATE INDEX IF NOT EXISTS idx_edges_target_kind ON l_edges(target, kind);
+-- Edge identity (#1034): an edge IS (source, target, kind, line, col), and
+-- IFNULL folds the nullable coordinates so coordinate-less edges dedup too.
+-- Unique within a layer; across layers the insert trigger keeps one visible.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_edges_identity
+  ON l_edges(layer, source, target, kind, IFNULL(line, -1), IFNULL(col, -1)) WHERE died IS NULL;
+CREATE INDEX IF NOT EXISTS idx_edges_provenance ON l_edges(provenance);
+-- Synthesized-edge registration sites, so a sync finds the synthesized edges
+-- a changed file wired without scanning every edge. The CASE guards skip
+-- malformed metadata; synthesis queries must use the same expressions for
+-- SQLite to pick the partial index.
+CREATE INDEX IF NOT EXISTS idx_edges_synthesis_site ON l_edges(CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.registeredAt') END)
+    WHERE CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.synthesizedBy') END IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_edges_nonbase ON l_edges(layer, born, died) WHERE layer <> 1 OR died IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_edges_root_born ON l_edges(born) WHERE layer = 1 AND born > 1;
 
--- Files: Tracked source files
-CREATE TABLE IF NOT EXISTS files (
-    path TEXT PRIMARY KEY,
+-- files (code 3); size and modified_at live in file_stats ---------------------
+CREATE TABLE IF NOT EXISTS l_files (
+    rid INTEGER PRIMARY KEY AUTOINCREMENT,
+    path TEXT NOT NULL,
     content_hash TEXT NOT NULL,
     language TEXT NOT NULL,
-    size INTEGER NOT NULL,
-    modified_at INTEGER NOT NULL,
     indexed_at INTEGER NOT NULL,
     node_count INTEGER DEFAULT 0,
     errors TEXT, -- JSON array
-    generated INTEGER NOT NULL DEFAULT 0
+    generated INTEGER NOT NULL DEFAULT 0,
+    layer INTEGER NOT NULL DEFAULT 1,
+    born INTEGER NOT NULL DEFAULT 1,
+    died INTEGER
 );
+CREATE UNIQUE INDEX IF NOT EXISTS u_l_files ON l_files(layer, path) WHERE died IS NULL;
+CREATE INDEX IF NOT EXISTS idx_l_files_path ON l_files(path);
+CREATE INDEX IF NOT EXISTS idx_files_language ON l_files(language);
+-- Partial: the generated set is a small minority of any repo.
+CREATE INDEX IF NOT EXISTS idx_files_generated ON l_files(path) WHERE generated = 1;
+CREATE INDEX IF NOT EXISTS idx_files_nonbase ON l_files(layer, born, died) WHERE layer <> 1 OR died IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_files_root_born ON l_files(born) WHERE layer = 1 AND born > 1;
 
--- Unresolved References: References that need resolution after full indexing
-CREATE TABLE IF NOT EXISTS unresolved_refs (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+-- unresolved_refs (code 4); the logical id is the rid -----------------------
+CREATE TABLE IF NOT EXISTS l_unresolved_refs (
+    rid INTEGER PRIMARY KEY AUTOINCREMENT,
     from_node_id TEXT NOT NULL,
     reference_name TEXT NOT NULL,
     reference_kind TEXT NOT NULL,
@@ -81,123 +200,116 @@ CREATE TABLE IF NOT EXISTS unresolved_refs (
     file_path TEXT NOT NULL DEFAULT '',
     language TEXT NOT NULL DEFAULT 'unknown',
     reference_subkind TEXT,
-    FOREIGN KEY (from_node_id) REFERENCES nodes(id) ON DELETE CASCADE
+    layer INTEGER NOT NULL DEFAULT 1,
+    born INTEGER NOT NULL DEFAULT 1,
+    died INTEGER
 );
+CREATE INDEX IF NOT EXISTS idx_unresolved_from_node ON l_unresolved_refs(from_node_id);
+CREATE INDEX IF NOT EXISTS idx_unresolved_name ON l_unresolved_refs(reference_name);
+CREATE INDEX IF NOT EXISTS idx_unresolved_file_path ON l_unresolved_refs(file_path);
+CREATE INDEX IF NOT EXISTS idx_unresolved_from_name ON l_unresolved_refs(from_node_id, reference_name);
+CREATE INDEX IF NOT EXISTS idx_unresolved_nonbase ON l_unresolved_refs(layer, born, died) WHERE layer <> 1 OR died IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_unresolved_root_born ON l_unresolved_refs(born) WHERE layer = 1 AND born > 1;
 
--- =============================================================================
--- Indexes for Query Performance
--- =============================================================================
-
--- Node indexes
-CREATE INDEX IF NOT EXISTS idx_nodes_kind ON nodes(kind);
-CREATE INDEX IF NOT EXISTS idx_nodes_name ON nodes(name);
-CREATE INDEX IF NOT EXISTS idx_nodes_qualified_name ON nodes(qualified_name);
-CREATE INDEX IF NOT EXISTS idx_nodes_file_path ON nodes(file_path);
-CREATE INDEX IF NOT EXISTS idx_nodes_language ON nodes(language);
-CREATE INDEX IF NOT EXISTS idx_nodes_file_line ON nodes(file_path, start_line);
-CREATE INDEX IF NOT EXISTS idx_nodes_lower_name ON nodes(lower(name));
-
--- Full-text search index on node names, docstrings, and signatures
-CREATE VIRTUAL TABLE IF NOT EXISTS nodes_fts USING fts5(
-    id,
-    name,
-    qualified_name,
-    docstring,
-    signature,
-    content='nodes',
-    content_rowid='rowid'
+-- resolved_refs (code 5): `id` is the id the row had in unresolved_refs ------
+-- The references a resolution pass took out of unresolved_refs, each whole
+-- row. With the rows still unresolved they are every reference of a file's
+-- last extraction, so a sync re-resolves an unchanged dependent's sites from
+-- them instead of re-extracting the file.
+CREATE TABLE IF NOT EXISTS l_resolved_refs (
+    rid INTEGER PRIMARY KEY AUTOINCREMENT,
+    id INTEGER NOT NULL,
+    from_node_id TEXT NOT NULL,
+    reference_name TEXT NOT NULL,
+    reference_kind TEXT NOT NULL,
+    line INTEGER NOT NULL,
+    col INTEGER NOT NULL,
+    candidates TEXT, -- JSON array
+    file_path TEXT NOT NULL DEFAULT '',
+    language TEXT NOT NULL DEFAULT 'unknown',
+    reference_subkind TEXT,
+    layer INTEGER NOT NULL DEFAULT 1,
+    born INTEGER NOT NULL DEFAULT 1,
+    died INTEGER
 );
+CREATE UNIQUE INDEX IF NOT EXISTS u_l_resolved_refs ON l_resolved_refs(layer, id) WHERE died IS NULL;
+CREATE INDEX IF NOT EXISTS idx_l_resolved_refs_id ON l_resolved_refs(id);
+CREATE INDEX IF NOT EXISTS idx_resolved_refs_site ON l_resolved_refs(from_node_id, line, col);
+CREATE INDEX IF NOT EXISTS idx_resolved_refs_file_path ON l_resolved_refs(file_path);
+CREATE INDEX IF NOT EXISTS idx_resolved_nonbase ON l_resolved_refs(layer, born, died) WHERE layer <> 1 OR died IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_resolved_root_born ON l_resolved_refs(born) WHERE layer = 1 AND born > 1;
 
--- Triggers to keep FTS index in sync
-CREATE TRIGGER IF NOT EXISTS nodes_ai AFTER INSERT ON nodes BEGIN
-    INSERT INTO nodes_fts(rowid, id, name, qualified_name, docstring, signature)
-    VALUES (NEW.rowid, NEW.id, NEW.name, NEW.qualified_name, NEW.docstring, NEW.signature);
-END;
-
-CREATE TRIGGER IF NOT EXISTS nodes_ad AFTER DELETE ON nodes BEGIN
-    INSERT INTO nodes_fts(nodes_fts, rowid, id, name, qualified_name, docstring, signature)
-    VALUES ('delete', OLD.rowid, OLD.id, OLD.name, OLD.qualified_name, OLD.docstring, OLD.signature);
-END;
-
-CREATE TRIGGER IF NOT EXISTS nodes_au AFTER UPDATE ON nodes BEGIN
-    INSERT INTO nodes_fts(nodes_fts, rowid, id, name, qualified_name, docstring, signature)
-    VALUES ('delete', OLD.rowid, OLD.id, OLD.name, OLD.qualified_name, OLD.docstring, OLD.signature);
-    INSERT INTO nodes_fts(rowid, id, name, qualified_name, docstring, signature)
-    VALUES (NEW.rowid, NEW.id, NEW.name, NEW.qualified_name, NEW.docstring, NEW.signature);
-END;
-
--- Edge indexes.
--- idx_edges_source / idx_edges_target are intentionally omitted —
--- the (source, kind) and (target, kind) composites below cover the
--- corresponding source-only / target-only lookups via SQLite's
--- left-prefix scan, so the narrow indexes are dead weight on writes.
--- Migration v4 drops them on existing databases.
-CREATE INDEX IF NOT EXISTS idx_edges_kind ON edges(kind);
-CREATE INDEX IF NOT EXISTS idx_edges_source_kind ON edges(source, kind);
-CREATE INDEX IF NOT EXISTS idx_edges_target_kind ON edges(target, kind);
-
--- Edge identity uniqueness (#1034). An edge IS uniquely
--- (source, target, kind, line, col); insert_edges uses `INSERT OR IGNORE`, but
--- without something UNIQUE to conflict on it behaved like a plain INSERT, so two
--- passes emitting the same edge produced byte-identical duplicate rows that
--- inflated counts and flowed into callers/impact. IFNULL folds the nullable
--- line/col so coordinate-less edges (synthesized / file-level) dedup too —
--- SQLite treats each NULL as distinct otherwise. Migration v7 dedups existing
--- rows and adds this on older databases.
-CREATE UNIQUE INDEX IF NOT EXISTS idx_edges_identity
-  ON edges(source, target, kind, IFNULL(line, -1), IFNULL(col, -1));
-
--- File indexes
-CREATE INDEX IF NOT EXISTS idx_files_language ON files(language);
-CREATE INDEX IF NOT EXISTS idx_files_modified_at ON files(modified_at);
--- Partial: the generated set is a small minority of any repo, so the index is
--- proportional to the generated files rather than to the whole file table.
-CREATE INDEX IF NOT EXISTS idx_files_generated ON files(path) WHERE generated = 1;
-
--- Unresolved refs indexes
-CREATE INDEX IF NOT EXISTS idx_unresolved_from_node ON unresolved_refs(from_node_id);
-CREATE INDEX IF NOT EXISTS idx_unresolved_name ON unresolved_refs(reference_name);
-CREATE INDEX IF NOT EXISTS idx_unresolved_file_path ON unresolved_refs(file_path);
-CREATE INDEX IF NOT EXISTS idx_unresolved_from_name ON unresolved_refs(from_node_id, reference_name);
-CREATE INDEX IF NOT EXISTS idx_edges_provenance ON edges(provenance);
-
--- Synthesized-edge registration sites, so a sync can find the synthesized
--- edges a changed file wired without scanning every edge. The CASE guards
--- skip malformed metadata; synthesis queries must use the same expressions
--- for SQLite to pick the partial index.
-CREATE INDEX IF NOT EXISTS idx_edges_synthesis_site ON edges(CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.registeredAt') END)
-    WHERE CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.synthesizedBy') END IS NOT NULL;
-
+-- synthesis_inputs (code 6) ---------------------------------------------------
 -- Files that fed the synthesis passes, kept so a later sync that deletes or
 -- edits one knows the synthesized edges must be recomputed.
-CREATE TABLE IF NOT EXISTS synthesis_inputs (
-    file_path TEXT PRIMARY KEY REFERENCES files(path) ON DELETE CASCADE
+CREATE TABLE IF NOT EXISTS l_synthesis_inputs (
+    rid INTEGER PRIMARY KEY AUTOINCREMENT,
+    file_path TEXT NOT NULL,
+    layer INTEGER NOT NULL DEFAULT 1,
+    born INTEGER NOT NULL DEFAULT 1,
+    died INTEGER
 );
+CREATE UNIQUE INDEX IF NOT EXISTS u_l_synthesis_inputs ON l_synthesis_inputs(layer, file_path) WHERE died IS NULL;
+CREATE INDEX IF NOT EXISTS idx_l_synthesis_inputs_path ON l_synthesis_inputs(file_path);
+CREATE INDEX IF NOT EXISTS idx_synthesis_nonbase ON l_synthesis_inputs(layer, born, died) WHERE layer <> 1 OR died IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_synthesis_root_born ON l_synthesis_inputs(born) WHERE layer = 1 AND born > 1;
 
--- The references a resolution pass took out of unresolved_refs, each whole
--- row with the id it had there (schema 10). With the rows still unresolved
--- they are every reference of a file's last extraction, so a sync re-resolves
--- an unchanged dependent's sites from them instead of re-extracting the file.
-CREATE TABLE IF NOT EXISTS resolved_refs (
-    id INTEGER PRIMARY KEY,
-    from_node_id TEXT NOT NULL,
-    reference_name TEXT NOT NULL,
-    reference_kind TEXT NOT NULL,
-    line INTEGER NOT NULL,
-    col INTEGER NOT NULL,
-    candidates TEXT, -- JSON array
-    file_path TEXT NOT NULL DEFAULT '',
-    language TEXT NOT NULL DEFAULT 'unknown',
-    reference_subkind TEXT,
-    FOREIGN KEY (from_node_id) REFERENCES nodes(id) ON DELETE CASCADE
-);
-CREATE INDEX IF NOT EXISTS idx_resolved_refs_site ON resolved_refs(from_node_id, line, col);
-CREATE INDEX IF NOT EXISTS idx_resolved_refs_file_path ON resolved_refs(file_path);
-
--- Project metadata for version/provenance tracking
-CREATE TABLE IF NOT EXISTS project_metadata (
-    key TEXT PRIMARY KEY,
+-- project_metadata (code 7) ---------------------------------------------------
+CREATE TABLE IF NOT EXISTS l_project_metadata (
+    rid INTEGER PRIMARY KEY AUTOINCREMENT,
+    key TEXT NOT NULL,
     value TEXT NOT NULL,
-    updated_at INTEGER NOT NULL
+    updated_at INTEGER NOT NULL,
+    layer INTEGER NOT NULL DEFAULT 1,
+    born INTEGER NOT NULL DEFAULT 1,
+    died INTEGER
 );
+CREATE UNIQUE INDEX IF NOT EXISTS u_l_project_metadata ON l_project_metadata(layer, key) WHERE died IS NULL;
+CREATE INDEX IF NOT EXISTS idx_l_project_metadata_key ON l_project_metadata(key);
+CREATE INDEX IF NOT EXISTS idx_metadata_nonbase ON l_project_metadata(layer, born, died) WHERE layer <> 1 OR died IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_metadata_root_born ON l_project_metadata(born) WHERE layer = 1 AND born > 1;
+
+-- chunk_files (code 8), chunks (code 9), chunk_terms (no versioning) ----------
+-- chunk_terms follows its chunk: visible exactly when the chunk is.
+-- ponytail: f32 vectors and one text row per (chunk, term) cost +47% DB on
+-- semgraph's own source (135 -> 198 MB); f16 vectors and interned term ids
+-- are the upgrade if size matters. idx_chunk_terms_term (covering, so a query
+-- reads one term's postings without touching the table) roughly doubles the
+-- postings' share again (VS Code: ~400 MB on a 4.2 GB index).
+-- idx_chunks_file_vec carries each chunk's embedding width beside its path:
+-- the question every sync asks (files_needing_chunks) is answered from it.
+CREATE TABLE IF NOT EXISTS l_chunk_files (
+    rid INTEGER PRIMARY KEY AUTOINCREMENT,
+    path TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    layer INTEGER NOT NULL DEFAULT 1,
+    born INTEGER NOT NULL DEFAULT 1,
+    died INTEGER
+);
+CREATE UNIQUE INDEX IF NOT EXISTS u_l_chunk_files ON l_chunk_files(layer, path) WHERE died IS NULL;
+CREATE INDEX IF NOT EXISTS idx_l_chunk_files_path ON l_chunk_files(path);
+CREATE INDEX IF NOT EXISTS idx_chunk_files_nonbase ON l_chunk_files(layer, born, died) WHERE layer <> 1 OR died IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_chunk_files_root_born ON l_chunk_files(born) WHERE layer = 1 AND born > 1;
+
+CREATE TABLE IF NOT EXISTS l_chunks (
+    rid INTEGER PRIMARY KEY AUTOINCREMENT,
+    file_path TEXT NOT NULL,
+    start_line INTEGER NOT NULL,
+    end_line INTEGER NOT NULL,
+    token_count INTEGER NOT NULL,
+    vec BLOB NOT NULL,
+    layer INTEGER NOT NULL DEFAULT 1,
+    born INTEGER NOT NULL DEFAULT 1,
+    died INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_chunks_file_vec ON l_chunks(file_path, length(vec));
+CREATE INDEX IF NOT EXISTS idx_chunks_nonbase ON l_chunks(layer, born, died) WHERE layer <> 1 OR died IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_chunks_root_born ON l_chunks(born) WHERE layer = 1 AND born > 1;
+CREATE TABLE IF NOT EXISTS chunk_terms (
+    chunk_id INTEGER NOT NULL,
+    term TEXT NOT NULL,
+    tf INTEGER NOT NULL,
+    PRIMARY KEY (chunk_id, term)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_chunk_terms_term ON chunk_terms(term, chunk_id, tf);
 "#;

@@ -341,6 +341,17 @@ pub trait ResolutionContext {
             .map(Arc::new)
             .collect()
     }
+    /// The nodes of a file, borrowed when the context holds them. A caller
+    /// that only reads the list uses this: [`Self::get_nodes_in_file_shared`]
+    /// copies it, one reference count per node, on every call.
+    fn nodes_in_file(&self, file_path: &str) -> std::borrow::Cow<'_, [Arc<Node>]> {
+        std::borrow::Cow::Owned(self.get_nodes_in_file_shared(file_path))
+    }
+    /// The nodes of a name, borrowed when the context holds them; see
+    /// [`Self::nodes_in_file`].
+    fn nodes_by_name(&self, name: &str) -> std::borrow::Cow<'_, [Arc<Node>]> {
+        std::borrow::Cow::Owned(self.get_nodes_by_name_shared(name))
+    }
     /// Get all nodes by name (`getNodesByName`).
     fn get_nodes_by_name(&self, name: &str) -> Vec<Node>;
     /// Shared-node variant of [`Self::get_nodes_by_name`].

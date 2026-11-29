@@ -2,11 +2,9 @@
 //! of each chunk's enriched text, and its embedding when a model cut it (an
 //! empty `vec` otherwise: BM25 alone searches it).
 //!
-//! These tables are not part of the graph schema. They are created on the
-//! first write, so a database no semantic pass has touched has exactly the
-//! graph schema (and the `reference/golden` artifacts never see them).
-//! Every row hangs off `files(path)` with `ON DELETE CASCADE`, so deleting a
-//! file record drops its chunks. A changed file keeps its old chunks until the
+//! The tables are part of the base schema and stay empty until a semantic
+//! pass writes them. Every row hangs off `files.path`, and the delete triggers
+//! (`lens.rs`) drop a file record's chunks with it. A changed file keeps its old chunks until the
 //! next pass sees `chunk_files.content_hash` differ from `files.content_hash`
 //! and replaces them; readers must treat such a file's chunks as stale.
 
@@ -17,39 +15,6 @@ use semgraph_core::types::FileRecord;
 
 use crate::connection::Store;
 use crate::queries::row_to_file;
-
-// ponytail: f32 vectors and one text row per (chunk, term) cost +47% DB on
-// semgraph's own source (135 -> 198 MB); f16 vectors and interned term ids
-// are the upgrade if size matters. `idx_chunk_terms_term` (covering, so a
-// query reads one term's postings without touching the table) roughly doubles
-// the postings' share again (VS Code: ~400 MB on a 4.2 GB index).
-// `idx_chunks_file_vec` carries each chunk's embedding width beside its path:
-// the question every sync asks ([`Store::files_needing_chunks`]) is answered
-// from it, without reading the chunk rows. It replaces `idx_chunks_file_path`,
-// whose lookups its first column serves.
-const CHUNK_TABLES: &str = r#"
-CREATE TABLE IF NOT EXISTS chunk_files (
-    path TEXT PRIMARY KEY REFERENCES files(path) ON DELETE CASCADE,
-    content_hash TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS chunks (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    file_path TEXT NOT NULL REFERENCES chunk_files(path) ON DELETE CASCADE,
-    start_line INTEGER NOT NULL,
-    end_line INTEGER NOT NULL,
-    token_count INTEGER NOT NULL,
-    vec BLOB NOT NULL
-);
-DROP INDEX IF EXISTS idx_chunks_file_path;
-CREATE INDEX IF NOT EXISTS idx_chunks_file_vec ON chunks(file_path, length(vec));
-CREATE TABLE IF NOT EXISTS chunk_terms (
-    chunk_id INTEGER NOT NULL REFERENCES chunks(id) ON DELETE CASCADE,
-    term TEXT NOT NULL,
-    tf INTEGER NOT NULL,
-    PRIMARY KEY (chunk_id, term)
-) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS idx_chunk_terms_term ON chunk_terms(term, chunk_id, tf);
-"#;
 
 /// Each width test is a range on `idx_chunks_file_vec`, so a file whose chunks
 /// are all `?1` wide costs two index seeks: written as `!=`, the test read
@@ -75,15 +40,13 @@ pub struct ChunkRow {
 }
 
 impl Store {
-    fn has_chunk_tables(&self) -> rusqlite::Result<bool> {
+    /// Whether any file has chunks. The chunk tables are part of the base
+    /// schema, so "before any chunk was written" is a question about rows.
+    fn has_chunks(&self) -> rusqlite::Result<bool> {
         self.conn
-            .query_row(
-                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'chunk_files'",
-                [],
-                |_| Ok(()),
-            )
-            .optional()
-            .map(|row| row.is_some())
+            .query_row("SELECT EXISTS (SELECT 1 FROM chunk_files)", [], |row| {
+                row.get(0)
+            })
     }
 
     /// Replace `path`'s chunks with `chunks`, cut from content hashing to
@@ -96,7 +59,6 @@ impl Store {
         chunks: &[ChunkRow],
     ) -> rusqlite::Result<()> {
         let tx = self.conn.transaction()?;
-        tx.execute_batch(CHUNK_TABLES)?;
         tx.execute("DELETE FROM chunk_files WHERE path = ?", [path])?;
         tx.execute(
             "INSERT INTO chunk_files (path, content_hash) VALUES (?, ?)",
@@ -109,15 +71,22 @@ impl Store {
             )?;
             let mut term =
                 tx.prepare("INSERT INTO chunk_terms (chunk_id, term, tf) VALUES (?, ?, ?)")?;
+            // The rid of the chunk just inserted: `rid` is AUTOINCREMENT, so it
+            // is the largest, and this transaction is the store's only writer
+            // (exclusive lease).
+            let mut last_chunk = tx.prepare("SELECT MAX(rid) FROM l_chunks")?;
             for c in chunks {
                 let vec: Vec<u8> = c.vec.iter().flat_map(|x| x.to_le_bytes()).collect();
-                let id = chunk.insert(params![
+                // Not `Statement::insert`: it needs `changes() == 1` and a visible
+                // `last_insert_rowid()`, and neither survives an INSTEAD OF trigger.
+                chunk.execute(params![
                     path,
                     c.start_line as i64,
                     c.end_line as i64,
                     c.token_count as i64,
                     vec
                 ])?;
+                let id: i64 = last_chunk.query_row([], |row| row.get(0))?;
                 for (t, tf) in &c.terms {
                     term.execute(params![id, t, tf])?;
                 }
@@ -126,21 +95,11 @@ impl Store {
         tx.commit()
     }
 
-    /// Bring an existing database's chunk tables up to the current layout
-    /// (indexes added since they were created). A no-op before any chunk was
-    /// written.
-    pub fn ensure_chunk_schema(&mut self) -> rusqlite::Result<()> {
-        if self.has_chunk_tables()? {
-            self.conn.execute_batch(CHUNK_TABLES)?;
-        }
-        Ok(())
-    }
-
     /// The searchable chunks, read on demand: those cut from their file's
     /// current content whose embedding is `dim` wide or absent (cut without a
     /// model). `None` before any chunk was written.
     pub fn chunk_view(&self, dim: usize) -> rusqlite::Result<Option<ChunkView<'_>>> {
-        if !self.has_chunk_tables()? {
+        if !self.has_chunks()? {
             return Ok(None);
         }
         let mut stmt = self.conn.prepare(
@@ -165,10 +124,6 @@ impl Store {
         &self,
         embed_dim: Option<usize>,
     ) -> rusqlite::Result<Vec<FileRecord>> {
-        if !self.has_chunk_tables()? {
-            let mut stmt = self.conn.prepare("SELECT * FROM files ORDER BY path")?;
-            return stmt.query_map([], row_to_file)?.collect();
-        }
         let mut stmt = self.conn.prepare(FILES_NEEDING_CHUNKS_SQL)?;
         let vec_bytes = embed_dim.map_or(-1, |dim| (dim * 4) as i64);
         stmt.query_map([vec_bytes], row_to_file)?.collect()
@@ -177,9 +132,6 @@ impl Store {
     /// How many files have chunks cut from their current content: the part of
     /// the index semantic search covers.
     pub fn chunked_file_count(&self) -> rusqlite::Result<i64> {
-        if !self.has_chunk_tables()? {
-            return Ok(0);
-        }
         self.conn.query_row(
             "SELECT COUNT(*) FROM chunk_files c JOIN files f
              ON f.path = c.path AND f.content_hash = c.content_hash",
@@ -286,7 +238,7 @@ impl ChunkView<'_> {
         let conn = &self.store.conn;
         let sequence = conn
             .query_row(
-                "SELECT seq FROM sqlite_sequence WHERE name = 'chunks'",
+                "SELECT seq FROM sqlite_sequence WHERE name = 'l_chunks'",
                 [],
                 |row| row.get(0),
             )
@@ -519,11 +471,11 @@ mod tests {
     }
 
     #[test]
-    fn untouched_index_has_no_chunk_tables_and_needs_every_file() {
+    fn untouched_index_has_no_chunks_and_needs_every_file() {
         let store = store("untouched");
         store.upsert_file(&file("b.rs", "h2")).unwrap();
         store.upsert_file(&file("a.rs", "h1")).unwrap();
-        assert!(!store.has_chunk_tables().unwrap());
+        assert!(store.chunk_view(2).unwrap().is_none());
         assert_eq!(needing(&store), ["a.rs", "b.rs"]);
         assert_eq!(store.chunked_file_count().unwrap(), 0);
     }
@@ -649,8 +601,7 @@ mod tests {
     }
 
     /// The width test of the files-needing-chunks query seeks the path and
-    /// width index and never visits a chunk row; tables that predate the index
-    /// get it, and lose the one it replaces, on the next write pass.
+    /// width index and never visits a chunk row.
     #[test]
     fn the_width_test_seeks_the_path_and_width_index() {
         let mut store = store("width-index");
@@ -658,28 +609,6 @@ mod tests {
         store
             .replace_file_chunks("a.rs", "h1", &[chunk(1)])
             .unwrap();
-        let indexes = |store: &Store| -> Vec<String> {
-            let mut stmt = store
-                .connection()
-                .prepare(
-                    "SELECT name FROM sqlite_master
-                     WHERE type = 'index' AND name LIKE 'idx_chunks_%' ORDER BY name",
-                )
-                .unwrap();
-            let names = stmt.query_map([], |row| row.get(0)).unwrap();
-            names.map(Result::unwrap).collect()
-        };
-        assert_eq!(indexes(&store), ["idx_chunks_file_vec"]);
-        store
-            .connection()
-            .execute_batch(
-                "DROP INDEX idx_chunks_file_vec;
-                 CREATE INDEX idx_chunks_file_path ON chunks(file_path);",
-            )
-            .unwrap();
-        store.ensure_chunk_schema().unwrap();
-        assert_eq!(indexes(&store), ["idx_chunks_file_vec"]);
-
         let mut stmt = store
             .connection()
             .prepare(&format!("EXPLAIN QUERY PLAN {FILES_NEEDING_CHUNKS_SQL}"))
@@ -689,7 +618,10 @@ mod tests {
             .unwrap()
             .map(Result::unwrap)
             .collect();
-        let seeks: Vec<&String> = plan.iter().filter(|step| step.contains(" k ")).collect();
+        let seeks: Vec<&String> = plan
+            .iter()
+            .filter(|step| step.contains(" chunks "))
+            .collect();
         assert_eq!(seeks.len(), 2, "{plan:?}");
         for (seek, bound) in seeks.iter().zip(["<expr><?", "<expr>>?"]) {
             assert!(
@@ -702,41 +634,6 @@ mod tests {
         // model asks for the file again, the same width does not.
         let needing = |dim| store.files_needing_chunks(dim).unwrap().len();
         assert_eq!([None, Some(2), Some(1), Some(3)].map(needing), [0, 0, 1, 1]);
-    }
-
-    /// A database whose chunk tables predate the term index gets it on the
-    /// next write pass.
-    #[test]
-    fn ensure_chunk_schema_adds_the_term_index_to_older_tables() {
-        let mut store = store("upgrade");
-        store.ensure_chunk_schema().unwrap();
-        assert!(
-            !store.has_chunk_tables().unwrap(),
-            "no tables before a chunk"
-        );
-        store.upsert_file(&file("a.rs", "h1")).unwrap();
-        store
-            .replace_file_chunks("a.rs", "h1", &[chunk(1)])
-            .unwrap();
-        let has_index = |store: &Store| -> bool {
-            store
-                .connection()
-                .query_row(
-                    "SELECT 1 FROM sqlite_master WHERE name = 'idx_chunk_terms_term'",
-                    [],
-                    |_| Ok(()),
-                )
-                .optional()
-                .unwrap()
-                .is_some()
-        };
-        store
-            .connection()
-            .execute_batch("DROP INDEX idx_chunk_terms_term")
-            .unwrap();
-        assert!(!has_index(&store));
-        store.ensure_chunk_schema().unwrap();
-        assert!(has_index(&store));
     }
 
     #[test]
@@ -760,6 +657,8 @@ mod tests {
                 .replace_file_chunks("gone.rs", "h", &[chunk(1)])
                 .is_err()
         );
-        assert!(!store.has_chunk_tables().unwrap());
+        for table in ["chunk_files", "chunks", "chunk_terms"] {
+            assert_eq!(count(&store, table), 0, "{table}");
+        }
     }
 }
