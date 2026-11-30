@@ -498,6 +498,11 @@ fn invariants(root: &Path) {
         .unwrap();
 }
 
+/// `semgraph status --json` of `worktree`.
+fn status(worktree: &Path) -> serde_json::Value {
+    serde_json::from_str(&ok(&["status", s(worktree), "--json"]).stdout).unwrap()
+}
+
 /// `(epoch, working_epoch)` of layer `layer` of the store in `root`.
 fn epoch(root: &Path, layer: i64) -> (i64, Option<i64>) {
     let conn = rusqlite::Connection::open_with_flags(
@@ -584,6 +589,16 @@ fn a_root_syncs_while_a_child_pins_it() {
     ok(&["sync", s(&master)]);
     assert_eq!(epoch(&master, 1), (4, None));
 
+    let ticket_status = status(&ticket);
+    assert_eq!(
+        ticket_status["pins"],
+        serde_json::json!([{"branch": null, "pin": 1, "epoch": 4}])
+    );
+    assert_eq!(ticket_status["layerDirty"], false);
+    let root_status = status(&master);
+    assert_eq!(root_status["layerEpoch"], 4);
+    assert!(root_status.get("rootNotClean").is_none(), "{root_status}");
+
     let late = repo.worktree("late");
     init_parent(&late, &master);
     assert_same(
@@ -605,6 +620,8 @@ fn a_dirty_root_with_children_does_not_sync() {
     ok(&["init", s(&master)]);
     write(&master, "src/draft.ts", "export const draft = 1;\n");
     ok(&["sync", s(&master)]);
+    // A single-layer index reports no layer fields.
+    assert!(status(&master).get("layerEpoch").is_none());
     assert!(finds(&master, "draft"));
     fs::remove_file(master.join("src/draft.ts")).unwrap();
     let (before, _) = epoch(&master, 1);
@@ -626,6 +643,13 @@ fn a_dirty_root_with_children_does_not_sync() {
     let error = refused(&["sync", s(&master)]);
     assert!(error.contains("src/draft.ts"), "{error}");
     assert_eq!(changed(&before, &snapshot(&store)), Vec::<PathBuf>::new());
+    let dirty = status(&master);
+    assert!(
+        dirty["rootNotClean"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("src/draft.ts")),
+        "{dirty}"
+    );
 
     commit(&master, "draft");
     ok(&["sync", s(&master)]);

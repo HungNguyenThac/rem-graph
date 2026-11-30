@@ -315,6 +315,17 @@ pub struct Store {
     epoch: Option<EpochRun>,
 }
 
+/// What `Store::layer_epochs` reports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayerEpochs {
+    pub epoch: i64,
+    /// A sync of the layer began and did not finish.
+    pub mid_sync: bool,
+    pub children: i64,
+    /// `(branch, pin, epoch)` of each ancestor, nearest first.
+    pub pins: Vec<(Option<String>, i64, i64)>,
+}
+
 /// One sync's working epoch, and what tells whether it changed the layer's
 /// content: every row SQLite changed on this connection since the lens was
 /// built (`total_changes`, triggers included), less the writes that are not
@@ -1189,6 +1200,43 @@ impl Store {
         crate::lens::branch_layer(&self.conn, branch).map_err(|source| StoreError::Configure {
             path: self.path.clone(),
             source,
+        })
+    }
+
+    /// This Store's layer: its epoch, whether a sync of it is unfinished, how
+    /// many active children it has, and each ancestor it reads as
+    /// `(branch, pin, epoch)` (the branch `None` for the root), nearest first.
+    pub fn layer_epochs(&self) -> Result<LayerEpochs> {
+        let sql = |source| StoreError::Configure {
+            path: self.path.clone(),
+            source,
+        };
+        let (epoch, working, children) = self
+            .conn
+            .query_row(
+                "SELECT epoch, working_epoch, (SELECT count(*) FROM main.layers c \
+                   WHERE c.parent_id = l.id AND c.status = 'active') \
+                 FROM main.layers l WHERE id = ?1",
+                [self.layer],
+                |r| Ok((r.get(0)?, r.get::<_, Option<i64>>(1)?, r.get(2)?)),
+            )
+            .map_err(sql)?;
+        let pins = self
+            .conn
+            .prepare(
+                "SELECT a.branch, v.pin, a.epoch FROM main.layer_lens v \
+                 JOIN main.layers a ON a.id = v.ancestor WHERE v.layer = ?1 ORDER BY v.depth",
+            )
+            .and_then(|mut stmt| {
+                stmt.query_map([self.layer], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .map_err(sql)?;
+        Ok(LayerEpochs {
+            epoch,
+            mid_sync: working.is_some(),
+            children,
+            pins,
         })
     }
 

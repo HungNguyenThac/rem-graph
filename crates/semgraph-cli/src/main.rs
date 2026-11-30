@@ -2583,6 +2583,14 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
     let semantic_on = semgraph_watch::chunks::semantic_enabled();
     let model = semgraph_watch::chunks::semantic_model_dir();
     let declared = declaration_health(&project, &resolved, &store);
+    // A layered store's epochs; a single-layer index reports none, so its
+    // status is what it was before layers.
+    let layers = store.layer_epochs()?;
+    let layered = layers.children > 0 || !layers.pins.is_empty() || layers.mid_sync;
+    let root_not_clean = (store.layer() == semgraph_core::index_paths::ROOT_LAYER
+        && layers.children > 0)
+        .then(|| semgraph_watch::root_not_clean(&project))
+        .flatten();
 
     if json_output {
         let mut index_obj = json!({
@@ -2644,12 +2652,47 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
             status["walSizeBytes"] = json!(wal_size);
         }
         declared.add_to(&mut status);
+        if layered {
+            status["layerEpoch"] = json!(layers.epoch);
+            status["layerDirty"] = json!(layers.mid_sync);
+            if !layers.pins.is_empty() {
+                status["pins"] = json!(
+                    layers
+                        .pins
+                        .iter()
+                        .map(|(branch, pin, epoch)| json!({
+                            "branch": branch.as_deref().map(short_branch),
+                            "pin": pin,
+                            "epoch": epoch,
+                        }))
+                        .collect::<Vec<_>>()
+                );
+            }
+            if let Some(reason) = &root_not_clean {
+                status["rootNotClean"] = json!(reason);
+            }
+        }
         print_json(&status)?;
         return Ok(());
     }
 
     println!("\nSemgraph Status\n");
     println!("Project: {}\n", project.display());
+    if layers.mid_sync {
+        println!("Layer:   its last sync did not finish; run `semgraph sync` to finish it\n");
+    }
+    for (branch, pin, epoch) in layers.pins.iter().filter(|(_, pin, epoch)| pin < epoch) {
+        println!(
+            "Layer:   reads {} at epoch {pin}; it has moved {} epoch(s) since\n",
+            branch.as_deref().map_or("the main branch", short_branch),
+            epoch - pin
+        );
+    }
+    if let Some(reason) = &root_not_clean {
+        println!(
+            "Root:    the worktree {reason}; the index stays at its last clean sync while child layers build on it\n"
+        );
+    }
     println!("Index Statistics:");
     println!("  Files:     {}", format_number(counts.file_count));
     println!("  Nodes:     {}", format_number(counts.node_count));
