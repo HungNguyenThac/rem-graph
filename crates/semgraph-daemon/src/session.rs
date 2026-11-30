@@ -395,6 +395,7 @@ pub struct DaemonHello<'a> {
 /// async transport handed to the standard rmcp serve. On non-unix the recv fd is
 /// not recorded (no `SHUT_RDWR`), so the half-dead-peer force-close reap is
 /// unix-only; ordinary disconnects still reap via async EOF everywhere.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn serve_session_async(
     stream: AsyncStream,
     project_root: PathBuf,
@@ -403,7 +404,6 @@ pub(crate) async fn serve_session_async(
     run_mcp: bool,
     project_services: Option<semgraph_mcp::ProjectServiceBroker>,
     control: Option<ControlHandle>,
-    gate: Option<semgraph_mcp::RequestGate>,
     worktrees: Option<Arc<crate::worktrees::Worktrees>>,
 ) -> Result<()> {
     let guard = registry.start_session();
@@ -480,6 +480,7 @@ pub(crate) async fn serve_session_async(
         .unwrap_or(project_root);
     // Its worktree stays live (watched, synced) while the session lasts.
     // Starting a watcher touches the disk, so not on the executor.
+    let gate = worktrees.as_ref().map(|worktrees| worktrees.request_gate());
     let _live = match worktrees {
         Some(worktrees) => {
             let worktree = project_root.clone();

@@ -10,6 +10,10 @@
 //! channel ties every chunk, so the answer depends on the exact order and
 //! corpus the segment path reads.
 //!
+//! Since region daemons (S5) the root worktree is served by the root
+//! region's daemon and the buffer and its ticket by the buffer's: two
+//! processes map the segment.
+//!
 //! A daemon's answer must equal, byte for byte, the in-process answer of the
 //! same layer, which reads the chunks through the layer's lens. Against the
 //! independent index, the located part (the source blocks the seeds pick)
@@ -205,6 +209,13 @@ fn stop(pid: u32) {
 struct Daemons(Vec<u32>);
 
 impl Daemons {
+    /// Hand over `pid` (a region's daemon may already be held).
+    fn push(&mut self, pid: u32) {
+        if !self.0.contains(&pid) {
+            self.0.push(pid);
+        }
+    }
+
     fn stop_all(&mut self) {
         for pid in self.0.drain(..) {
             stop(pid);
@@ -248,24 +259,37 @@ fn start_daemon(repo: &Repo, tree: &Path) -> u32 {
 
 /// `explore` answered by the daemon of `tree`, started for it.
 fn explore_by_daemon(repo: &Repo, tree: &Path, daemons: &mut Daemons) -> String {
-    daemons.0.push(start_daemon(repo, tree));
+    let pid = start_daemon(repo, tree);
+    daemons.push(pid);
     repo.explore(tree, false)
+}
+
+/// The logs of the daemons serving `trees`, each once: trees of one region
+/// share their daemon's.
+fn region_logs(trees: &[&Path]) -> std::collections::BTreeSet<PathBuf> {
+    trees
+        .iter()
+        .map(|tree| semgraph_daemon::daemon_log_path(tree).unwrap())
+        .collect()
 }
 
 /// How many segments the daemons of `trees` have built, per their logs.
 fn builds(trees: &[&Path]) -> usize {
-    trees
+    region_logs(trees)
         .iter()
-        .map(|tree| log_count(tree, "built the shared vector segment"))
+        .map(|log| {
+            fs::read_to_string(log)
+                .unwrap_or_default()
+                .matches("built the shared vector segment")
+                .count()
+        })
         .sum()
 }
 
 fn logs(trees: &[&Path]) -> String {
-    trees
+    region_logs(trees)
         .iter()
-        .map(|tree| {
-            fs::read_to_string(semgraph_daemon::daemon_log_path(tree).unwrap()).unwrap_or_default()
-        })
+        .map(|log| fs::read_to_string(log).unwrap_or_default())
         .collect::<Vec<_>>()
         .join("\n----\n")
 }
@@ -286,8 +310,8 @@ fn status(repo: &Repo, tree: &Path) -> serde_json::Value {
 fn every_layer_explores_through_the_shared_segment_as_an_independent_index() {
     let repo = Repo::new("chain");
     let master = repo.path("master");
-    let buffer = repo.worktree("buffer");
-    let ticket = repo.worktree("ticket");
+    let buffer = repo.worktree("buffer/v");
+    let ticket = repo.worktree("ticket/v/1");
     repo.run(&["init", s(&master)], true);
     repo.run(&["init", "--parent", s(&master), s(&buffer)], true);
     buffer_change(&buffer);
@@ -378,12 +402,13 @@ fn every_layer_explores_through_the_shared_segment_as_an_independent_index() {
         assert_eq!(fs::read(&built[0]).unwrap(), original, "segment {broken}");
     }
 
-    // Two daemons that need a missing segment at once build it once.
+    // Two daemons (the root region's, the buffer region's) that need a
+    // missing segment at once build it once.
     daemons.stop_all();
     fs::remove_file(&built[0]).unwrap();
-    let before = builds(&[&buffer, &ticket]);
+    let before = builds(&[&master, &ticket]);
     let answers: Vec<(String, u32)> = std::thread::scope(|scope| {
-        let handles: Vec<_> = [&buffer, &ticket]
+        let handles: Vec<_> = [&master, &ticket]
             .map(|tree| {
                 let repo = &repo;
                 scope.spawn(move || {
@@ -395,10 +420,11 @@ fn every_layer_explores_through_the_shared_segment_as_an_independent_index() {
             .collect();
         handles.into_iter().map(|h| h.join().unwrap()).collect()
     });
-    daemons.0.extend(answers.iter().map(|(_, pid)| *pid));
-    assert_eq!(answers[0].0, expected[1]);
+    answers.iter().for_each(|(_, pid)| daemons.push(*pid));
+    assert_ne!(answers[0].1, answers[1].1, "two region daemons");
+    assert_eq!(answers[0].0, expected[0]);
     assert_eq!(answers[1].0, expected[2]);
-    assert_eq!(builds(&[&buffer, &ticket]), before + 1, "built once");
+    assert_eq!(builds(&[&master, &ticket]), before + 1, "built once");
     assert_eq!(repo.segments(), built);
     daemons.stop_all();
 }

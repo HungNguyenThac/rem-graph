@@ -66,7 +66,7 @@ pub use spawn::{
     SEMGRAPH_HTTP_DETACH_INTERNAL, SEMGRAPH_SKIP_STARTUP_CATCHUP, spawn_detached_daemon,
     spawn_detached_daemon_for_project_service, spawn_detached_http,
 };
-pub use tool_client::{call_tool, session_tool_forwarder};
+pub use tool_client::{WrongRegion, call_tool, session_tool_forwarder};
 use tracing::{debug, info, warn};
 pub use writer_lock::{
     WriterAcquireResult, WriterLockGuard, WriterLockInfo, clear_stale_writer_lock,
@@ -601,12 +601,12 @@ async fn run_accept_loop_async(
     writer_guard: WriterLockGuard,
     region_gate: region::RegionGate,
 ) -> Result<()> {
+    use interprocess::local_socket::traits::tokio::Listener as _;
+
     info!(
         region = region_gate.region().unwrap_or("root"),
         "daemon region"
     );
-    let gate = region_gate.clone().into_request_gate();
-    use interprocess::local_socket::traits::tokio::Listener as _;
 
     let original_ppid = options.parent_pid.unwrap_or_else(current_ppid);
     let socket_display = socket_path.to_string_lossy().to_string();
@@ -713,7 +713,6 @@ async fn run_accept_loop_async(
                         project_service_broker(!options.watch)
                     });
                     let session_control = control.clone();
-                    let session_gate = Some(gate.clone());
                     let session_worktrees = Arc::clone(&worktrees);
                     tokio::spawn(async move {
                         if let Err(err) = serve_session_async(
@@ -724,7 +723,6 @@ async fn run_accept_loop_async(
                             run_mcp,
                             project_services,
                             Some(session_control),
-                            session_gate,
                             Some(session_worktrees),
                         )
                         .await

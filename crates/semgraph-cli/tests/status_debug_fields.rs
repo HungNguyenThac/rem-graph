@@ -155,6 +155,8 @@ fn status_json_exposes_debug_fields_initialized() {
         .collect::<BTreeSet<_>>();
     let expected_keys = [
         "backend",
+        "daemonLayers",
+        "daemonRegion",
         "daemonLogPath",
         "daemonPidPath",
         "daemonRunning",
@@ -178,6 +180,7 @@ fn status_json_exposes_debug_fields_initialized() {
         "nodesByKind",
         "pendingChanges",
         "projectPath",
+        "syncQueue",
         "version",
         "worktreeMismatch",
     ]

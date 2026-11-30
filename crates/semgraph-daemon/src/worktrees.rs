@@ -43,6 +43,8 @@ struct Service {
 pub(crate) struct Worktrees {
     live: Mutex<HashMap<PathBuf, Live>>,
     gate: RegionGate,
+    /// `gate` as every session's request gate.
+    request_gate: semgraph_mcp::RequestGate,
     options: DaemonOptions,
     lease_loops: SyncCancellation,
 }
@@ -74,6 +76,7 @@ impl Worktrees {
     ) -> Self {
         Self {
             live: Mutex::new(HashMap::new()),
+            request_gate: gate.clone().into_request_gate(),
             gate,
             options,
             lease_loops,
@@ -208,6 +211,11 @@ impl Worktrees {
                 .and_then(|service| service.catch_up_done.as_ref())
                 .is_none_or(|done| done.load(Ordering::SeqCst))
         })
+    }
+
+    /// The gate every call of a session checks its worktree with.
+    pub(crate) fn request_gate(&self) -> semgraph_mcp::RequestGate {
+        Arc::clone(&self.request_gate)
     }
 
     /// The branch heading the region served; `None` for the root region.

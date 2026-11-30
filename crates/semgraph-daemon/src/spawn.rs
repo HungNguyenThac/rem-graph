@@ -5,7 +5,6 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result};
 
 use crate::SEMGRAPH_DAEMON_INTERNAL;
-use crate::paths::daemon_log_path;
 
 /// Env var the detached HTTP child reads to know it IS the background server and
 /// must run the foreground serve path (NOT re-detach). Set on the spawned child
@@ -64,7 +63,14 @@ fn spawn_detached_daemon_inner(
 ) -> Result<()> {
     // Resolved once, fail-closed: the log target must be the project's own v2
     // rendezvous log, never a reconstructed path.
-    let log_path = daemon_log_path(root)?;
+    let home = crate::paths::DaemonHome::resolve(root)?;
+    // A buffer region's log lives in the store's `daemons/`, which its first
+    // daemon would only create after this redirect: make it now, inside an
+    // index root that already exists.
+    if home.region().is_some() && home.index_paths().current_root().is_dir() {
+        let _ = std::fs::create_dir_all(home.dir());
+    }
+    let log_path = home.log();
     // console-window-guard: `detach` starts it with no console (DETACHED_PROCESS).
     let mut command = Command::new(exe);
     command
