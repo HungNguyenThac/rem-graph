@@ -446,3 +446,79 @@ fn a_worktree_reaches_and_moves_between_region_daemons() {
     wait_for_writer(&ticket, pay_pid);
     assert!(search(&ticket, "payOne").contains("src/payOne.ts"));
 }
+
+/// The branches whose worktrees have a client at some daemon of the store.
+fn client_branches(tree: &Path) -> std::collections::BTreeSet<String> {
+    semgraph_daemon::store_client_branches(tree).expect("every daemon answers")
+}
+
+/// A layer a session uses is not removed under it (ARCHITECT 4.4): `layers
+/// rm` refuses it and `layers prune` keeps it, until the session ends.
+#[cfg(unix)]
+#[test]
+fn a_layer_with_a_session_is_not_removed() {
+    use std::io::{BufRead, BufReader, Write};
+    let repo = Repo::new("inuse");
+    let master = repo.path("master");
+    repo.run(&["init", s(&master)], true);
+    let qr = repo.worktree("buffer/qr", "main");
+    repo.run(&["init", "--parent", s(&master), s(&qr)], true);
+    let ticket = repo.worktree("ticket/qr/1", "buffer/qr");
+    repo.run(&["init", "--parent", s(&qr), s(&ticket)], true);
+    let mut daemons = Daemons::default();
+    daemon_of(&repo, &ticket, &mut daemons);
+
+    // A session naming the ticket, held open.
+    let socket = semgraph_daemon::recorded_socket_path(&ticket).unwrap();
+    let session = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+    BufReader::new(&session)
+        .read_line(&mut String::new())
+        .unwrap();
+    (&session)
+        .write_all(
+            format!(
+                "{}\n",
+                json!({ "hostPid": std::process::id(), "worktree": ticket })
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+    let branch = "refs/heads/ticket/qr/1".to_string();
+    let deadline = Instant::now() + WAIT;
+    while !client_branches(&ticket).contains(&branch) {
+        assert!(
+            Instant::now() < deadline,
+            "the daemon reports the session's branch"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    let refused = repo
+        .command(&["layers", "rm", "ticket/qr/1", "-p", s(&master)], true)
+        .output()
+        .unwrap();
+    assert!(!refused.status.success(), "rm refuses a layer in use");
+    let why = String::from_utf8_lossy(&refused.stderr);
+    assert!(why.contains("a session is using"), "{why}");
+    // Its branch deleted, the ticket's layer is a prune candidate; it stays.
+    // (git refuses `branch -D` of a checked-out branch; drop the ref itself.)
+    git(&master, &["update-ref", "-d", "refs/heads/ticket/qr/1"]);
+    let kept = repo.run(&["layers", "prune", "-p", s(&master)], true);
+    assert!(kept.contains("Kept the layer of ticket/qr/1"), "{kept}");
+    assert!(
+        repo.run(&["layers", s(&master)], true)
+            .contains("ticket/qr/1")
+    );
+
+    drop(session);
+    let deadline = Instant::now() + WAIT;
+    while client_branches(&ticket).contains(&branch) {
+        assert!(Instant::now() < deadline, "the ended session leaves");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let pruned = repo.run(&["layers", "prune", "-p", s(&master)], true);
+    assert!(
+        pruned.contains("Removed the layer of ticket/qr/1"),
+        "{pruned}"
+    );
+}

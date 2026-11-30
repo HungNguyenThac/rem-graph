@@ -36,7 +36,7 @@ use anyhow::{Context, Result, bail};
 pub use control::{
     CONTROL_PROTOCOL, ControlAck, ControlFrame, ShutdownOutcome, parse_control_frame,
     query_daemon_status, request_daemon_shutdown, request_daemon_shutdown_of,
-    request_store_daemons_shutdown,
+    request_store_daemons_shutdown, store_client_branches,
 };
 pub use install::{InstallIdentity, SEMGRAPH_DAEMON_INSTALL_CHECK_MS, install_check_interval};
 pub use lease_keeper::{
@@ -662,6 +662,7 @@ async fn run_accept_loop_async(
                     "worktrees": live,
                     "sessions": registry.active_count(),
                     "watchers": watchers,
+                    "clientBranches": worktrees.client_branches(),
                 },
                 "syncQueue": {
                     "waiting": waiting,

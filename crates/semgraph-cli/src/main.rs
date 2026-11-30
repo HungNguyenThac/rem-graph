@@ -1849,6 +1849,13 @@ fn cmd_layers_rm(path: Option<PathBuf>, branch: &str) -> Result<()> {
     } else {
         format!("refs/heads/{branch}")
     };
+    if semgraph_daemon::store_client_branches(&root)?.contains(&branch) {
+        bail!(
+            "a session is using the layer of {} through its worktree; end it (or `git switch` \
+             that worktree away) and retry",
+            short_branch(&branch)
+        );
+    }
     let store = open_store_writer(&index_paths(&root)?)?;
     let removed = store.remove_layer(&branch);
     store.finish_current_mutation()?;
@@ -1873,6 +1880,7 @@ fn cmd_layers_prune(path: Option<PathBuf>, merged: bool, dry_run: bool) -> Resul
         );
     };
     let checked_out = checked_out_branches(&root)?;
+    let in_use = semgraph_daemon::store_client_branches(&root)?;
     let main = main_branch(&root)?;
     // The leaf layers to remove now, given the layers there are.
     let doomed = |layers: &[semgraph_store::LayerInfo]| -> Vec<(String, &'static str)> {
@@ -1916,6 +1924,23 @@ fn cmd_layers_prune(path: Option<PathBuf>, merged: bool, dry_run: bool) -> Resul
         }
         doomed
     };
+    // A layer a session uses through its worktree stays (ARCHITECT 4.4).
+    let mut kept = std::collections::BTreeSet::new();
+    let mut spare = |doomed: Vec<(String, &'static str)>, verb: &str| {
+        doomed
+            .into_iter()
+            .filter(|(branch, why)| {
+                let used = in_use.contains(branch);
+                if used && kept.insert(branch.clone()) {
+                    println!(
+                        "{verb} the layer of {} although {why}: a session is using it",
+                        short_branch(branch)
+                    );
+                }
+                !used
+            })
+            .collect::<Vec<_>>()
+    };
     if dry_run {
         let store = Store::open_for_read(
             &root_paths,
@@ -1923,7 +1948,7 @@ fn cmd_layers_prune(path: Option<PathBuf>, merged: bool, dry_run: bool) -> Resul
             || false,
         )?;
         let layers = store.layers()?;
-        let doomed = doomed(&layers);
+        let doomed = spare(doomed(&layers), "Would keep");
         if doomed.is_empty() {
             println!("Nothing to remove");
         }
@@ -1940,7 +1965,7 @@ fn cmd_layers_prune(path: Option<PathBuf>, merged: bool, dry_run: bool) -> Resul
     let store = open_store_writer(&root_paths)?;
     let pruned = (|| -> Result<()> {
         loop {
-            let doomed = doomed(&store.layers()?);
+            let doomed = spare(doomed(&store.layers()?), "Kept");
             if doomed.is_empty() {
                 break;
             }

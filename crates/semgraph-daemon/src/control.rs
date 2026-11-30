@@ -16,12 +16,13 @@
 //!   pid/socket. No PID is ever signalled: an unresponsive daemon returns
 //!   [`ShutdownOutcome::Unresponsive`] and the caller fails closed.
 
+use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::transport::{Rendezvous, connect};
@@ -242,28 +243,87 @@ pub fn request_store_daemons_shutdown(project_root: &Path) -> Result<Vec<Shutdow
 /// when no daemon runs, or it does not answer a status frame (an older build).
 pub fn query_daemon_status(project_root: &Path) -> Result<Option<serde_json::Value>> {
     let home = crate::paths::DaemonHome::resolve(project_root)?;
-    let Some(info) = std::fs::read_to_string(home.pid())
+    Ok(live_status(&home.pid(), home.socket(), home.identity()).flatten())
+}
+
+/// The status of the live daemon `pid_path` records, at its recorded socket
+/// (`default_socket` when the record has none): `None` when none lives,
+/// `Some(None)` when it lives but gives no status (an older build, or no
+/// answer in time).
+fn live_status(
+    pid_path: &Path,
+    default_socket: PathBuf,
+    identity: String,
+) -> Option<Option<serde_json::Value>> {
+    let info = std::fs::read_to_string(pid_path)
         .ok()
         .and_then(|raw| crate::lock::decode_lock_info(&raw))
-        .filter(|info| info.pid > 0 && crate::process::is_process_alive(info.pid))
-    else {
-        return Ok(None);
-    };
+        .filter(|info| info.pid > 0 && crate::process::is_process_alive(info.pid))?;
     let socket_path = if info.socket_path.as_os_str().is_empty() {
-        home.socket()
+        default_socket
     } else {
         info.socket_path
     };
-    let identity = home.identity();
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(exchange_status(&socket_path, &identity));
     });
-    Ok(rx
-        .recv_timeout(STATUS_TIMEOUT)
-        .ok()
-        .and_then(Result::ok)
-        .filter(|reply| reply.get("region").is_some()))
+    Some(
+        rx.recv_timeout(STATUS_TIMEOUT)
+            .ok()
+            .and_then(Result::ok)
+            .filter(|reply| reply.get("region").is_some()),
+    )
+}
+
+/// The branches (`refs/heads/...`) whose worktrees have a client at some
+/// daemon of the store `project_root` belongs to: the layers that must not be
+/// removed now (ARCHITECT 4.4). Fails closed: a live daemon that gives no
+/// status is an error, since what it serves is unknown.
+pub fn store_client_branches(project_root: &Path) -> Result<BTreeSet<String>> {
+    let paths = crate::paths::index_paths(project_root)?;
+    let dir = paths.daemons_dir();
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(BTreeSet::new());
+        }
+        Err(error) => return Err(error).with_context(|| format!("reading {}", dir.display())),
+    };
+    let mut branches = BTreeSet::new();
+    for entry in entries {
+        let pid_path = entry?.path();
+        if pid_path
+            .extension()
+            .is_none_or(|extension| extension != "pid")
+        {
+            continue;
+        }
+        let Some(info) = std::fs::read_to_string(&pid_path)
+            .ok()
+            .and_then(|raw| crate::lock::decode_lock_info(&raw))
+        else {
+            continue;
+        };
+        let identity =
+            crate::paths::region_identity(paths.project_identity(), info.region.as_deref());
+        match live_status(&pid_path, info.socket_path, identity) {
+            None => {}
+            Some(None) => bail!(
+                "the daemon recorded in {} is running but gave no status, so the worktrees it \
+                 serves are unknown; retry, or stop it with `semgraph uninit` in its worktree",
+                pid_path.display()
+            ),
+            Some(Some(status)) => branches.extend(
+                status["layers"]["clientBranches"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|branch| branch.as_str().map(str::to_string)),
+            ),
+        }
+    }
+    Ok(branches)
 }
 
 fn exchange_status(socket_path: &Path, identity: &str) -> Result<serde_json::Value> {

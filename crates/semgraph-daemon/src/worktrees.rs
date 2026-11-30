@@ -316,6 +316,25 @@ impl Worktrees {
         (live.len(), watchers)
     }
 
+    /// The branches (`refs/heads/...`) of the live worktrees that have a
+    /// client now: the layers `semgraph layers rm` must not remove under them.
+    /// Read from git's files on each call, so a `git switch` shows at once.
+    pub(crate) fn client_branches(&self) -> Vec<String> {
+        let worktrees: Vec<PathBuf> = self
+            .lock()
+            .iter()
+            .filter(|(_, entry)| entry.clients > 0)
+            .map(|(key, _)| key.clone())
+            .collect();
+        let mut branches: Vec<String> = worktrees
+            .iter()
+            .filter_map(|key| semgraph_core::index_paths::worktree_branch(key).ok())
+            .collect();
+        branches.sort();
+        branches.dedup();
+        branches
+    }
+
     /// Signal every watcher to stop, without joining.
     pub(crate) fn begin_shutdown(&self) {
         for entry in self.lock().values() {

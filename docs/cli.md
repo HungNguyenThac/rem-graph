@@ -452,7 +452,10 @@ other layer keeps what it sees. Moving a layer onto another parent is
 `uninit --force` and `init --parent <new parent>`. `semgraph layers rm
 <branch> [-p <worktree>]` removes a layer from any worktree of the
 repository, for a branch whose worktree is gone. Both refuse a layer other
-layers build on, naming them. A removal that stops part way leaves the layer
+layers build on, naming them. `layers rm` also refuses a layer whose worktree
+a session is using at one of the store's region daemons (each daemon is asked;
+one that runs but does not answer fails the command, since what it serves is
+unknown), and `layers prune` keeps such a layer with a line naming it. A removal that stops part way leaves the layer
 `removing`: every command in its worktree is refused until `semgraph layers
 prune` (or the same removal again) finishes it.
 
@@ -1299,8 +1302,8 @@ another process's, shows as `not-built` and is in the daemon's log.
 Every index adds the [region daemon](#region-daemons) of the worktree:
 `daemonRegion` is `root` or the buffer branch heading its region
 (`buffer/<f>`); while that daemon runs, `daemonLayers` is `{worktrees,
-sessions, watchers}` (the worktrees it keeps live, its open sessions, its
-watchers) and `syncQueue` is `{waiting, oldestMs}` (the syncs waiting for
+sessions, watchers, clientBranches}` (the worktrees it keeps live, its open
+sessions, its watchers, the branches of the worktrees a session uses now) and `syncQueue` is `{waiting, oldestMs}` (the syncs waiting for
 their turn and the age of the oldest), both asked of the daemon itself; `null`
 when none runs or it does not answer.
 
