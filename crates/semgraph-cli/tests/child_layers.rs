@@ -769,6 +769,69 @@ fn a_failed_parent_sync_leaves_its_children_alone() {
     invariants(&master);
 }
 
+/// Design S4, G4: a buffer re-anchors on `main` while a ticket pins it. The
+/// ticket's graph does not move; the buffer matches an independent index of
+/// its rebased tree; the ticket, rebased on the buffer and re-anchored, sees
+/// the new buffer and holds only its own files.
+#[test]
+fn a_buffer_reanchors_under_its_ticket() {
+    let repo = Repo::new("buffer-reanchor");
+    let master = repo.path("master");
+    let buffer = repo.worktree("buffer");
+    ok(&["init", s(&master)]);
+    init_parent(&buffer, &master);
+    buffer_change(&buffer);
+    commit(&buffer, "buffer");
+    ok(&["sync", s(&buffer)]);
+    let ticket = repo.worktree_on("ticket", "ticket", "buffer");
+    init_parent(&ticket, &buffer);
+    ticket_change(&ticket);
+    commit(&ticket, "ticket");
+    ok(&["sync", s(&ticket)]);
+    let (buffer_layer, ticket_layer) = (layer_of(&master, &buffer), layer_of(&master, &ticket));
+    let pinned = view(&master, ticket_layer);
+
+    write(&master, "src/late.ts", LATE);
+    commit(&master, "main moves");
+    ok(&["sync", s(&master)]);
+    git(&buffer, &["rebase", "-q", "main"]);
+    ok(&["sync", "--reanchor", s(&buffer)]);
+    invariants(&master);
+    assert_same(
+        &pinned,
+        &view(&master, ticket_layer),
+        "the ticket under the buffer",
+    );
+    let buffer_control = repo.worktree_on("buffer-control", "buffer-control", "buffer");
+    assert_same(
+        &independent(&buffer_control),
+        &view(&master, buffer_layer),
+        "the buffer",
+    );
+    assert_eq!(own_files(&master, buffer_layer), ["src/util.ts"]);
+    assert_eq!(layers_json(&ticket, "ticket")["reanchorDue"], false);
+
+    git(&ticket, &["rebase", "-q", "buffer"]);
+    assert_eq!(layers_json(&ticket, "ticket")["reanchorDue"], true);
+    ok(&["sync", "--reanchor", s(&ticket)]);
+    invariants(&master);
+    let ticket_control = repo.worktree_on("ticket-control", "ticket-control", "ticket");
+    assert_same(
+        &independent(&ticket_control),
+        &view(&master, ticket_layer),
+        "the ticket",
+    );
+    assert_eq!(
+        own_files(&master, ticket_layer),
+        ["src/extra.ts", "src/math.ts", "src/util.ts"]
+    );
+    assert_eq!(
+        dead_rows(&master, buffer_layer),
+        0,
+        "no pin sees the buffer's old rows"
+    );
+}
+
 /// Design S4, 3.2: with `[layers] reanchor = "auto"`, a child's sync
 /// re-anchors exactly when the signal is on. Ten commits in the ticket while
 /// `main` moved do not; after a rebase onto `main`, the next sync does, a
