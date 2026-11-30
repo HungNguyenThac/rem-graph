@@ -932,7 +932,11 @@ pub(crate) fn counted<T>(
 /// later. The `*_nonbase` indexes leave out live root rows, so these come
 /// from `idx_*_root_born`; the literal `born > 1` lets SQLite use it.
 fn pinned_root_rows(phys: &str, pin: i64) -> String {
-    format!("SELECT rid FROM main.{phys} WHERE layer = {ROOT} AND born > 1 AND born > {pin}")
+    // `born > 1` keeps the partial `idx_*_root_born` usable (SQLite cannot
+    // prove `born > pin` implies it); written after `born > {pin}`, so the
+    // planner bounds its range by the pin. The other order bounded it by 1
+    // and walked every root row a sync ever wrote, measured 7 ms a table.
+    format!("SELECT rid FROM main.{phys} WHERE layer = {ROOT} AND born > {pin} AND born > 1")
 }
 
 /// The trigger context of a writing `mode`, `None` for [`LensMode::Read`].
@@ -2102,6 +2106,29 @@ mod tests {
             assert_eq!(count(&child, fts), 1);
         }
         invariants(&path);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A child's lens finds the root rows born after its pin by that pin, not
+    /// by walking every root row a sync wrote since epoch 1 (S8, measure 11:
+    /// 7 ms a table on anhduong-academy, every connection). Counted in VM
+    /// steps of the bundled SQLite, so the planner's choice is what is tested.
+    #[test]
+    fn rows_born_after_a_pin_are_found_by_the_pin() {
+        let (dir, root) = layered("bornpin");
+        root.execute_batch(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000) \
+             INSERT INTO l_edges(source, target, kind, line, col, layer, born) \
+             SELECT 'a', 'b', 'calls', i, 0, 1, 2 FROM n;",
+        )
+        .unwrap();
+        let mut stmt = root.prepare(&pinned_root_rows("l_edges", 5)).unwrap();
+        assert_eq!(stmt.query_map([], |_| Ok(())).unwrap().count(), 0);
+        let steps = stmt.get_status(rusqlite::StatementStatus::VmStep);
+        assert!(
+            steps < 50,
+            "{steps} VM steps: the search walked rows born before the pin"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
