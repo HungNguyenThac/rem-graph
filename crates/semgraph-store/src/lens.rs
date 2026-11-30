@@ -718,32 +718,32 @@ fn pinned_root_rows(phys: &str, pin: i64) -> String {
     format!("SELECT rid FROM main.{phys} WHERE layer = {ROOT} AND born > 1 AND born > {pin}")
 }
 
+/// The id of the layer of `branch` (`refs/heads/...`), `None` when the store
+/// has no layer for it (it was never created, or the store was rebuilt).
+pub(crate) fn branch_layer(conn: &Connection, branch: &str) -> rusqlite::Result<Option<i64>> {
+    conn.query_row(
+        "SELECT id FROM main.layers WHERE branch = ?1",
+        [branch],
+        |r| r.get(0),
+    )
+    .optional()
+}
+
 /// Build the lens of `layer` on `conn`. `writable` also installs the triggers.
 ///
-/// Fails closed unless the store has `layer` as an active layer and, when the
-/// caller is a worktree (`owner` is its physical identity), as THAT worktree's
-/// layer. A `layer.json` that outlived a rebuild of the store, or was copied
-/// to another worktree, names a layer that is gone or someone else's.
-pub fn install(
-    conn: &Connection,
-    layer: i64,
-    owner: Option<&str>,
-    writable: bool,
-) -> Result<(), LensError> {
-    let row: Option<(String, String)> = conn
+/// Fails closed unless the store has `layer` as an active layer.
+pub fn install(conn: &Connection, layer: i64, writable: bool) -> Result<(), LensError> {
+    let status: Option<String> = conn
         .query_row(
-            "SELECT status, project_identity FROM main.layers WHERE id = ?1",
+            "SELECT status FROM main.layers WHERE id = ?1",
             [layer],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| r.get(0),
         )
         .optional()?;
-    match row {
+    match status {
         None => return refused(layer, "the store has no such layer"),
-        Some((status, _)) if status != "active" => {
+        Some(status) if status != "active" => {
             return refused(layer, format!("the layer is {status}"));
-        }
-        Some((_, identity)) if owner.is_some_and(|owner| owner != identity) => {
-            return refused(layer, "the layer belongs to another worktree");
         }
         Some(_) => {}
     }
@@ -825,15 +825,15 @@ pub fn install(
     Ok(())
 }
 
-/// Add a layer of `parent` for the worktree `identity` at `worktree` (design
-/// G1 step 2): its lens is the parent's, plus the parent pinned at its current
+/// Add a layer of `parent` for `branch`, checked out at `worktree` (design G1
+/// step 2): its lens is the parent's, plus the parent pinned at its current
 /// epoch.
 /// The caller holds the store's exclusive lease, so the check that no layer
 /// of the chain is mid-sync and the pin are one step no sync can enter.
 ///
-/// A worktree asking again (its link was lost, damaged or refused) gets its
-/// layer back, under its path of now. A worktree that is a layer of another
-/// parent is refused:
+/// A branch asking again (its link was lost, damaged or refused, or its
+/// worktree was made again) gets its layer back, under the worktree path of
+/// now. A branch that is a layer of another parent is refused:
 /// moving a layer is `uninit` and `init --parent` again.
 ///
 /// ponytail: no epochs yet. Every write is `born = 1` and no epoch ever moves,
@@ -841,7 +841,7 @@ pub fn install(
 /// see none of its parent's rows.
 pub(crate) fn create_child_layer(
     conn: &Connection,
-    identity: &str,
+    branch: &str,
     worktree: &Path,
     parent: i64,
 ) -> Result<i64, LensError> {
@@ -887,8 +887,8 @@ pub(crate) fn create_child_layer(
     }
     let existing: Option<(i64, Option<i64>, String)> = tx
         .query_row(
-            "SELECT id, parent_id, status FROM main.layers WHERE project_identity = ?1",
-            [identity],
+            "SELECT id, parent_id, status FROM main.layers WHERE branch = ?1",
+            [branch],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?;
@@ -904,16 +904,16 @@ pub(crate) fn create_child_layer(
         Some((id, _, _)) => {
             return refused(
                 id,
-                "this worktree is already a layer with another parent; run `semgraph uninit` \
+                "this branch is already a layer with another parent; run `semgraph uninit` \
                  there before choosing a new parent",
             );
         }
         None => {}
     }
     tx.execute(
-        "INSERT INTO main.layers(project_identity, parent_id, epoch, status, worktree) \
+        "INSERT INTO main.layers(branch, parent_id, epoch, status, worktree) \
          VALUES (?1, ?2, 1, 'active', ?3)",
-        rusqlite::params![identity, parent, worktree],
+        rusqlite::params![branch, parent, worktree],
     )?;
     let id = tx.last_insert_rowid();
     tx.execute(
@@ -936,7 +936,7 @@ mod tests {
 
     fn open(path: &std::path::Path, layer: i64) -> Connection {
         let conn = Connection::open(path).unwrap();
-        install(&conn, layer, None, true).unwrap();
+        install(&conn, layer, true).unwrap();
         conn
     }
 
@@ -973,7 +973,7 @@ mod tests {
         node(&root, "b", "beta");
         root.execute(EDGE, []).unwrap();
         root.execute(
-            "INSERT INTO layers(id, project_identity, parent_id, epoch, status) VALUES (2, 't', 1, 0, 'active')",
+            "INSERT INTO layers(id, branch, parent_id, epoch, status) VALUES (2, 't', 1, 0, 'active')",
             [],
         )
         .unwrap();
@@ -1116,7 +1116,7 @@ mod tests {
         .unwrap();
         for layer in [2, 3] {
             root.execute(
-                "INSERT INTO layers(id, project_identity, parent_id, epoch, status) VALUES (?1, ?2, 1, 0, 'active')",
+                "INSERT INTO layers(id, branch, parent_id, epoch, status) VALUES (?1, ?2, 1, 0, 'active')",
                 rusqlite::params![layer, format!("t{layer}")],
             )
             .unwrap();
@@ -1697,27 +1697,24 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A layer id the store does not vouch for is refused, not served: the
-    /// store was rebuilt, the layer is being removed, or `layer.json` came
-    /// from another worktree.
+    /// A layer the store does not vouch for is refused, not served: the store
+    /// was rebuilt, or the layer is being removed. A branch finds its layer.
     #[test]
     fn a_layer_the_store_does_not_vouch_for_is_refused() {
         let (dir, root) = layered("vouch");
         let path = dir.join("db.sqlite");
         let raw = || Connection::open(&path).unwrap();
-        let reason = |layer: i64, owner: Option<&str>| match install(&raw(), layer, owner, true) {
+        let reason = |layer: i64| match install(&raw(), layer, true) {
             Err(LensError::Layer { reason, .. }) => reason,
             other => panic!("expected a refusal, got {other:?}"),
         };
-        assert_eq!(reason(99, None), "the store has no such layer");
-        assert_eq!(
-            reason(2, Some("t3")),
-            "the layer belongs to another worktree"
-        );
-        install(&raw(), 2, Some("t2"), true).unwrap();
+        assert_eq!(reason(99), "the store has no such layer");
+        assert_eq!(branch_layer(&raw(), "t3").unwrap(), Some(3));
+        assert_eq!(branch_layer(&raw(), "gone").unwrap(), None);
+        install(&raw(), 2, true).unwrap();
         root.execute("UPDATE layers SET status = 'removing' WHERE id = 3", [])
             .unwrap();
-        assert_eq!(reason(3, Some("t3")), "the layer is removing");
+        assert_eq!(reason(3), "the layer is removing");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1867,7 +1864,7 @@ mod tests {
 
         // A read-only lens of the child shows the same rows and has no triggers.
         let reader = Connection::open(&path).unwrap();
-        install(&reader, id, None, false).unwrap();
+        install(&reader, id, false).unwrap();
         assert_eq!(count(&reader, "SELECT count(*) FROM nodes"), 1);
         assert_eq!(text(&reader, meta_row), "v2");
         assert!(reader.execute("DELETE FROM nodes", []).is_err());

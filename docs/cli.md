@@ -348,32 +348,47 @@ semgraph init /path/to/proj -t auto  # index that project + wire detected editor
 
 ### `semgraph init --parent` — child layers of one index
 
-`init --parent <worktree> [path]` makes the git worktree `[path]` a child layer
-of the index `<worktree>` reads, instead of giving it an index of its own. Both
-must be worktrees of one repository. The new layer starts with everything its
-parent sees and stores only what its own tree changes; its first sync runs
-right away. `<worktree>` may itself be a child layer, so a chain such as
-master, buffer, ticket works. `semgraph sync`, the daemon and every read
-command in `[path]` then work on the layer
+`init [path] --parent [<parent>]` makes the branch the git worktree `[path]`
+has checked out a child layer of another layer of its repository's index,
+instead of giving it an index of its own. A layer is a branch: the worktree
+only checks it out. The index lives in the worktree that has the main branch
+(`main`, or else `master`) checked out, and that branch is the root layer.
+`<parent>` is a worktree (the layer of the branch it has checked out) or a
+branch name. Left out, a branch named `ticket/<feature>/<id>` stands on
+`buffer/<feature>`, which must already be a layer and must be in the ticket's
+history, and any other branch stands on the main branch; so a chain such as
+main, buffer, ticket works. The new layer starts with everything its parent
+sees and stores only what its own tree changes; its first sync runs right
+away. `semgraph sync`, the daemon and every read command in `[path]` then work
+on the layer of the branch it has checked out
 ([data model](data-model.md#layered-storage)).
 
-It refuses, changing nothing, when `[path]` already has its own index (run
-`semgraph uninit --force` there first) or already is a layer, when the
-parent has no current index, and when a layer of the parent's chain has an
-unfinished sync. Running it again in a worktree whose link the index no longer
-accepts relinks it, and the worktree gets its own layer back.
+It refuses, changing nothing, when `[path]` is not on a branch (a detached
+HEAD; create one with `git switch -c <branch>`), already has its own index
+(run `semgraph uninit --force` there first) or already is a layer, when the
+root worktree has uncommitted changes (the root layer holds only what the main
+branch has committed), when the parent has no layer or the index is not
+current, and when a layer of the parent's chain has an unfinished sync.
+Running it again gives the branch its layer back: in a worktree whose link the
+index no longer accepts, or in a worktree made again on the branch.
+
+`git switch` in a child worktree switches the layer it reads; a branch without
+a layer stops with a pointer to `init --parent`. While git is in the middle of
+a merge or a rebase in a child worktree, its sync stops without writing, and
+runs once git finishes.
 
 A parent stands still while it has child layers: its sync is refused at the
 first change of content. In the root worktree, `index`, a rebuilding `init`,
-and `uninit` refuse while child layers exist; `init --drop-layers` rebuilds
-anyway, and each child then runs `init --parent` again. In a child worktree,
-`index` and `uninit` are refused, and `init` without `--parent` points at
-`sync`.
+and `uninit` refuse while child layers exist, naming each child's branch and
+worktree; `init --drop-layers` rebuilds anyway, and each child then runs
+`init --parent` again. In a child worktree, `index` and `uninit` are refused,
+and `init` without `--parent` points at `sync`.
 
 ```bash
-semgraph init ~/src/app                              # the root worktree's index
-semgraph init --parent ~/src/app ~/src/app-ticket-1  # a layer of it
-semgraph init --drop-layers ~/src/app                # rebuild the root, dropping its layers
+semgraph init ~/src/app                                  # the index, in the worktree on main
+semgraph init ~/src/app-ticket-1 --parent ~/src/app      # the ticket's branch, a layer of main
+semgraph init ~/src/app-t2 --parent                      # ticket/<f>/<id> on buffer/<f>, else on main
+semgraph init --drop-layers ~/src/app                    # rebuild the root, dropping its layers
 ```
 
 ---

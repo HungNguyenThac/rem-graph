@@ -291,6 +291,16 @@ fn sync_project_once_with_scope(
     cancel: Option<&SyncCancellation>,
     mut on_progress: impl FnMut(usize, usize),
 ) -> Result<SyncOutcome> {
+    // A layer is what its branch holds: while git rebases or merges it, its
+    // files may hold conflict markers, so the sync waits and writes nothing.
+    if paths.is_child_layer()
+        && let Some(operation) = semgraph_core::index_paths::git_operation_in_progress(project_root)
+    {
+        anyhow::bail!(
+            "git is in the middle of {operation} in {}; the layer syncs once it finishes",
+            project_root.display()
+        );
+    }
     let options = &scope.options;
     let include = options.include.clone();
     let exclude = options.exclude.clone();

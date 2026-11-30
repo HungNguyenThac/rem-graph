@@ -20,8 +20,8 @@ complete base schema. The base DDL inserts schema row `1`; initialization also
 records the current version with description `Initial schema includes all
 migrations`. A full rebuild starts a new database at the current schema, and a
 read-only open never changes one. The one in-place step is schema 11 to 12, run
-by a write-capable open: it adds the nullable `layers.worktree` column and keeps
-every row.
+by a write-capable open: it rebuilds `layers` keyed by branch around the root
+row (a schema 11 store has no child) and keeps every other table.
 
 Schema 11 is the layered store (below) and has no in-place path from an earlier
 schema: the tables changed name and shape. It moved the extraction version with
@@ -42,7 +42,7 @@ meets a schema below 11 stops with an error naming `semgraph index`.
 |       9 | `synthesis_inputs` plus the partial synthesized-edge site index              |
 |      10 | `resolved_refs`, the references resolution took out of `unresolved_refs`     |
 |      11 | Layered store: physical `l_*` tables, layer tables, chunk tables in the base |
-|      12 | `layers.worktree`, the path each child layer was linked from                 |
+|      12 | `layers` keyed by `branch`, with the `worktree` that has it checked out      |
 
 The table records what each schema version changed. Schema version and extraction
 version are independent. A DDL change needs a new schema version; a change in graph meaning may need an extraction-version move
@@ -101,29 +101,33 @@ rows, and across layers by the triggers.
 
 Four tables describe the layers themselves:
 
-| Table        | Columns                                                                               | Contract                                                                                                                                               |
-| ------------ | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `layers`     | `id`, `project_identity`, `parent_id`, `epoch`, `working_epoch`, `status`, `worktree` | one row per layer; the base schema inserts the root layer, `id = 1`; `worktree` is the absolute path a child was last linked from, `NULL` for the root |
-| `layer_lens` | `layer`, `ancestor`, `pin`, `depth`                                                   | a layer's ancestors and the epoch it sees each one at                                                                                                  |
-| `hidden`     | `tbl`, `rid`, `layer`, `born`, `died`                                                 | an ancestor's row that a layer replaced or deleted for itself                                                                                          |
-| `file_stats` | `layer`, `path`, `size`, `modified_at`                                                | each layer's observation of its working tree; written with the `files` row, and by a sync whose content hash matched                                   |
+| Table        | Columns                                                                     | Contract                                                                                                                                                                                                                        |
+| ------------ | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `layers`     | `id`, `branch`, `parent_id`, `epoch`, `working_epoch`, `status`, `worktree` | one row per layer; the base schema inserts the root layer, `id = 1`; a child is keyed by `branch` (`refs/heads/...`, unique) and `worktree` is the path of the worktree last seen with it checked out; both `NULL` for the root |
+| `layer_lens` | `layer`, `ancestor`, `pin`, `depth`                                         | a layer's ancestors and the epoch it sees each one at                                                                                                                                                                           |
+| `hidden`     | `tbl`, `rid`, `layer`, `born`, `died`                                       | an ancestor's row that a layer replaced or deleted for itself                                                                                                                                                                   |
+| `file_stats` | `layer`, `path`, `size`, `modified_at`                                      | each layer's observation of its working tree; written with the `files` row, and by a sync whose content hash matched                                                                                                            |
 
-An index is the root layer of its worktree. `semgraph init --parent <worktree>`
+An index is the root layer of its worktree; once it has child layers, its
+worktree is the one on the main branch, and it is indexed clean.
+`semgraph init --parent`
 ([CLI](cli.md#semgraph-init---parent--child-layers-of-one-index)) adds a child
-layer for another git worktree of the same repository: a `layers` row whose
-`project_identity` is that worktree's physical identity and whose `worktree` is
-its path (messages name a child by it), and `layer_lens` rows
-for its parent and every ancestor of the parent. The child worktree keeps only
-`<index root>/layer.json` (`{"root_project", "layer"}`) and a `.gitignore`; the
+layer for another branch of the same repository: a `layers` row keyed by the
+branch, whose `worktree` is the path of the worktree that has it checked out
+(messages name a child by both), and `layer_lens` rows for its parent and
+every ancestor of the parent. The child worktree keeps only
+`<index root>/layer.json` (`{"root_project"}`) and a `.gitignore`; the
 database, locks, state slots and `config.toml` are the root worktree's, while
 its daemon pid, log, socket and watcher writer lock stay in its own index
 root. A child layer stores only the rows its tree changes, and the bookkeeping
 records `hidden` for the parent rows it replaced or deleted.
 
-Each open of a child layer checks that `layers` lists the id of `layer.json`
-as `active` and as this worktree's; otherwise the command stops and asks for
-`init --parent` again (the link outlived a rebuild, or was copied to another
-worktree). Epochs do not move yet: every row is `born = 1` and `died` is never
+Each open of a child worktree reads the branch it has checked out (the branch
+being rebased, during a rebase; a detached HEAD has none) and opens the layer
+of that branch, which `layers` must list as `active`; otherwise the command
+stops and asks for `init --parent` (the branch has no layer, or the store was
+rebuilt). A write-capable open records the worktree in `layers.worktree`.
+Epochs do not move yet: every row is `born = 1` and `died` is never
 set, so a layer with active children is frozen and its triggers refuse every
 write except its own layer-local metadata.
 

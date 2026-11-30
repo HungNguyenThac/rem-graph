@@ -11,8 +11,9 @@ pub const FRESH_SCHEMA_DESCRIPTION: &str = "Initial schema includes all migratio
 /// it `Outdated` and the next sync or `semgraph index` rebuilds it.
 const LAYERED_SCHEMA_VERSION: i64 = 11;
 
-/// Schema 12 records each child layer's worktree path (`layers.worktree`).
-const LAYER_WORKTREE_SCHEMA_VERSION: i64 = 12;
+/// Schema 12 keys a child layer by its branch and records the worktree path
+/// last seen with it (`layers.branch`, `layers.worktree`).
+const LAYER_BRANCH_SCHEMA_VERSION: i64 = 12;
 
 pub fn ensure_schema_and_migrations(conn: &mut Connection) -> rusqlite::Result<()> {
     if get_current_version(conn)? == 0 {
@@ -20,8 +21,8 @@ pub fn ensure_schema_and_migrations(conn: &mut Connection) -> rusqlite::Result<(
     }
 
     require_layered_schema(conn)?;
-    if get_current_version(conn)? < LAYER_WORKTREE_SCHEMA_VERSION {
-        add_layer_worktree(conn)?;
+    if get_current_version(conn)? < LAYER_BRANCH_SCHEMA_VERSION {
+        key_layers_by_branch(conn)?;
     }
 
     // The upstream golden `.schema` includes sqlite_stat1 from maintenance/ANALYZE;
@@ -107,24 +108,32 @@ fn initialize_fresh_schema(conn: &mut Connection) -> rusqlite::Result<()> {
     tx.commit()
 }
 
-/// Schema 11 to 12: a nullable column, so the store keeps its rows. A schema 11
-/// store has no child layers (nothing could create one), so no path is lost.
-fn add_layer_worktree(conn: &mut Connection) -> rusqlite::Result<()> {
+/// Schema 11 to 12: `layers` keyed by branch instead of worktree identity. A
+/// schema 11 store has only its root layer (nothing could create a child), so
+/// the table is rebuilt around that one row and every other table is kept.
+fn key_layers_by_branch(conn: &mut Connection) -> rusqlite::Result<()> {
     let tx = conn.transaction()?;
-    let has_column: bool = tx.query_row(
-        "SELECT COUNT(*) > 0 FROM pragma_table_info('layers') WHERE name = 'worktree'",
-        [],
-        |row| row.get(0),
+    tx.execute_batch(
+        "CREATE TABLE layers_v12 (
+             id INTEGER PRIMARY KEY AUTOINCREMENT,
+             branch TEXT UNIQUE,
+             parent_id INTEGER REFERENCES layers(id),
+             epoch INTEGER NOT NULL,
+             working_epoch INTEGER,
+             status TEXT NOT NULL,
+             worktree TEXT
+         );
+         INSERT INTO layers_v12 (id, branch, parent_id, epoch, working_epoch, status)
+             SELECT id, NULL, parent_id, epoch, working_epoch, status FROM layers WHERE id = 1;
+         DROP TABLE layers;
+         ALTER TABLE layers_v12 RENAME TO layers;",
     )?;
-    if !has_column {
-        tx.execute_batch("ALTER TABLE layers ADD COLUMN worktree TEXT")?;
-    }
     tx.execute(
         "INSERT OR IGNORE INTO schema_versions (version, applied_at, description) VALUES (?, ?, ?)",
         params![
-            LAYER_WORKTREE_SCHEMA_VERSION,
+            LAYER_BRANCH_SCHEMA_VERSION,
             now_millis(),
-            "Record each child layer's worktree path"
+            "Key child layers by branch"
         ],
     )?;
     tx.commit()
@@ -219,13 +228,24 @@ mod tests {
         assert_eq!(get_current_version(&conn).unwrap(), 10);
     }
 
-    /// A schema 11 store gains `layers.worktree` in place and keeps its rows.
+    /// A schema 11 store gets `layers` keyed by branch in place and keeps the
+    /// rows of every other table.
     #[test]
-    fn a_schema_11_store_gains_the_layer_worktree_column() {
+    fn a_schema_11_store_keys_its_layers_by_branch() {
         let mut conn = Connection::open_in_memory().unwrap();
         ensure_schema_and_migrations(&mut conn).unwrap();
         conn.execute_batch(
-            "ALTER TABLE layers DROP COLUMN worktree;
+            "DROP TABLE layers;
+             CREATE TABLE layers (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 project_identity TEXT NOT NULL UNIQUE,
+                 parent_id INTEGER REFERENCES layers(id),
+                 epoch INTEGER NOT NULL,
+                 working_epoch INTEGER,
+                 status TEXT NOT NULL
+             );
+             INSERT INTO layers (id, project_identity, parent_id, epoch, status)
+                 VALUES (1, 'root', NULL, 1, 'active');
              UPDATE schema_versions SET version = 11 WHERE version = 12;
              INSERT INTO l_project_metadata (key, value, updated_at) VALUES ('kept', 'yes', 0);",
         )
@@ -240,9 +260,13 @@ mod tests {
             )
             .unwrap();
         assert_eq!(kept, "yes");
-        conn.execute("UPDATE layers SET worktree = 'w' WHERE id = 1", [])
+        let root: (Option<String>, String) = conn
+            .query_row("SELECT branch, status FROM layers WHERE id = 1", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
             .unwrap();
-        // Applied once: a second open adds no column and no version row.
+        assert_eq!(root, (None, "active".to_string()));
+        // Applied once: a second open changes nothing.
         ensure_schema_and_migrations(&mut conn).unwrap();
         let rows: i64 = conn
             .query_row(
@@ -258,7 +282,7 @@ mod tests {
     fn fresh_schema_dedups_duplicate_edge_identities() {
         let mut conn = Connection::open_in_memory().unwrap();
         ensure_schema_and_migrations(&mut conn).unwrap();
-        crate::lens::install(&conn, crate::lens::ROOT, None, true).unwrap();
+        crate::lens::install(&conn, crate::lens::ROOT, true).unwrap();
         conn.execute_batch(
             "INSERT INTO nodes (id, kind, name, qualified_name, file_path, language, start_line, end_line, start_column, end_column, updated_at)
              VALUES ('function:a','function','a','a','a.rs','rust',1,1,0,0,0),
@@ -283,7 +307,7 @@ mod tests {
     fn fresh_schema_dedups_null_coordinate_edge_identities() {
         let mut conn = Connection::open_in_memory().unwrap();
         ensure_schema_and_migrations(&mut conn).unwrap();
-        crate::lens::install(&conn, crate::lens::ROOT, None, true).unwrap();
+        crate::lens::install(&conn, crate::lens::ROOT, true).unwrap();
         conn.execute_batch(
             "INSERT INTO nodes (id, kind, name, qualified_name, file_path, language, start_line, end_line, start_column, end_column, updated_at)
              VALUES ('file:a.rs','file','a.rs','a.rs','a.rs','rust',1,1,0,0,0),

@@ -289,10 +289,18 @@ enum Command {
         /// confirmation prompt today, so this is intentionally behavior-neutral.
         #[arg(short = 'y', long)]
         yes: bool,
-        /// Make this worktree a child layer of the index of the worktree
-        /// `<PARENT>` (same git repository): it stores only what differs.
-        #[arg(long, value_name = "PARENT", conflicts_with = "drop_layers")]
-        parent: Option<PathBuf>,
+        /// Make the branch this worktree has checked out a child layer of the
+        /// layer of `<PARENT>` (a worktree or a branch of the same
+        /// repository): it stores only what differs. Without a value,
+        /// `ticket/<f>/<id>` stands on `buffer/<f>`, any other branch on the
+        /// main branch.
+        #[arg(
+            long,
+            value_name = "PARENT",
+            num_args = 0..=1,
+            conflicts_with = "drop_layers"
+        )]
+        parent: Option<Option<String>>,
         /// Rebuild the index even when other worktrees are child layers of
         /// it. Their data is dropped; each runs `init --parent` again.
         #[arg(long)]
@@ -1469,9 +1477,9 @@ fn cmd_init(
         && paths.is_child_layer()
     {
         bail!(
-            "{} is layer {} of the index of {}; run `semgraph sync` to update it, or `semgraph init --parent <worktree>` to link it again",
+            "{} is the layer of {} in the index of {}; run `semgraph sync` to update it, or `semgraph init --parent` to link it again",
             project.display(),
-            paths.layer(),
+            paths.branch().unwrap_or_default(),
             paths.store_project().display()
         );
     }
@@ -1513,21 +1521,23 @@ fn cmd_init(
     installer::run_install_local_targets(project, target)
 }
 
-/// `semgraph init --parent <PARENT>` (design G1): make `path` a child layer of
-/// the index `<PARENT>` reads, in the store of their root worktree.
+/// `semgraph init --parent [<PARENT>]` (design G1): make the branch `path`
+/// has checked out a child layer of another layer of its repository's index.
+/// `<PARENT>` is a worktree (the layer of its branch) or a branch name; left
+/// out, `ticket/<f>/<id>` stands on `buffer/<f>` and any other branch on the
+/// main branch. The store is the one whose root is the main branch.
 ///
 /// Running it again repairs a link the store refuses (a store rebuilt with
-/// `--drop-layers`, a damaged or copied `layer.json`) and finishes a run that
-/// stopped between the layer row and the link: the worktree's layer is found
-/// again by its identity.
+/// `--drop-layers`, a damaged `layer.json`) and gives the branch its layer
+/// back (its worktree was removed and made again, or a run stopped between
+/// the layer row and the link).
 fn cmd_init_child(
     path: Option<PathBuf>,
-    parent: PathBuf,
+    parent: Option<String>,
     diagnostics: DiagnosticArgs,
 ) -> Result<()> {
-    use semgraph_core::index_paths::IndexPathsError;
+    use semgraph_core::index_paths::{IndexPathsError, worktree_branch};
     let project = absolute_path(path.unwrap_or_else(|| PathBuf::from(".")));
-    let parent = absolute_path(parent);
     // A link the store vouches for is a layer already; any other link is
     // stale, and the new link replaces it below.
     match index_paths(&project) {
@@ -1538,12 +1548,15 @@ fn cmd_init_child(
                 || false,
             ) {
                 Ok(_) => bail!(
-                    "{} is already layer {} of the index of {}; run `semgraph sync` to update it",
+                    "{} is already the layer of {} in the index of {}; run `semgraph sync` to update it",
                     project.display(),
-                    paths.layer(),
+                    paths.branch().unwrap_or_default(),
                     paths.store_project().display()
                 ),
-                Err(semgraph_store::StoreError::LayerRejected { .. }) => {}
+                Err(
+                    semgraph_store::StoreError::LayerRejected { .. }
+                    | semgraph_store::StoreError::NoLayerForBranch { .. },
+                ) => {}
                 Err(error) => return Err(error.into()),
             }
         }
@@ -1552,9 +1565,8 @@ fn cmd_init_child(
                 || paths.current_db().exists()
             {
                 bail!(
-                    "{} already has its own index; run `semgraph uninit --force` there first to make it a layer of {}",
+                    "{} already has its own index; run `semgraph uninit --force` there first to make it a layer",
                     project.display(),
-                    parent.display()
                 );
             }
         }
@@ -1567,48 +1579,100 @@ fn cmd_init_child(
             }
         }
     }
-    let parent_paths = index_paths(&parent)?;
-    // This worktree as a root, link or not: its own index root and identity.
+    let branch = worktree_branch(&project).map_err(|reason| anyhow!(reason))?;
+    let main_branch = main_branch(&project)?;
+    if branch == main_branch {
+        bail!(
+            "{} is on the main branch {}, which is the root of the index, not a layer; run `semgraph init` in the worktree that has it checked out",
+            project.display(),
+            short_branch(&main_branch)
+        );
+    }
+    // The parent: a worktree names its branch; a name is a branch; nothing
+    // means the naming convention, whose buffer must be in this branch's past.
+    let parent_branch = match parent.as_deref() {
+        Some(parent) if Path::new(parent).is_dir() => {
+            let parent = absolute_path(PathBuf::from(parent));
+            if git_common_dir(&project)? != git_common_dir(&parent)? {
+                bail!(
+                    "{} and {} are not worktrees of the same git repository",
+                    project.display(),
+                    parent.display()
+                );
+            }
+            worktree_branch(&parent).map_err(|reason| anyhow!(reason))?
+        }
+        Some(parent) if parent.starts_with("refs/heads/") => parent.to_string(),
+        Some(parent) => format!("refs/heads/{parent}"),
+        None => match conventional_buffer(&branch) {
+            Some(buffer) => {
+                if !git_is_ancestor(&project, &buffer)? {
+                    bail!(
+                        "{} names {} as its parent, but it does not branch from {}; rebase onto it, or choose the parent with `semgraph init --parent <worktree or branch>`",
+                        short_branch(&branch),
+                        short_branch(&buffer),
+                        short_branch(&buffer)
+                    );
+                }
+                buffer
+            }
+            None => main_branch.clone(),
+        },
+    };
+    if parent_branch == branch {
+        bail!("{} cannot be a layer of itself", project.display());
+    }
+    let store_project = main_worktree(&project, &main_branch)?;
+    let root_paths = index_paths(&store_project)?;
+    // The root is the main branch at a commit: agents read it as the
+    // repository's knowledge base, so it never holds uncommitted work.
+    if !git_is_clean(&store_project)? {
+        bail!(
+            "the root worktree {} has uncommitted changes; the root layer holds only what {} has committed, so commit or stash them (work in a branch's own worktree), then run this again",
+            store_project.display(),
+            short_branch(&main_branch)
+        );
+    }
     let own = semgraph_core::IndexPaths::resolve_unlinked(
         &project,
         std::env::var(semgraph_core::brand::ENV_DIR).ok().as_deref(),
     )?;
-    let (own_root, own_identity) = (own.own_root(), own.own_identity());
-    if own_identity == parent_paths.own_identity() {
-        bail!("{} cannot be a layer of itself", project.display());
-    }
-    if git_common_dir(&project)? != git_common_dir(&parent)? {
-        bail!(
-            "{} and {} are not worktrees of the same git repository",
-            project.display(),
-            parent.display()
-        );
-    }
+    let own_root = own.own_root();
 
     let lease = IndexLease::acquire_exclusive_existing(
-        &parent_paths,
+        &root_paths,
         std::time::Instant::now() + REBUILD_LEASE_TIMEOUT,
         || false,
     )
     .with_context(|| {
         format!(
             "{} has no index; run `semgraph init` there first",
-            parent.display()
+            store_project.display()
         )
     })?;
     let store = match Store::open_for_write(
-        &parent_paths,
+        &root_paths,
         lease,
         semgraph_store::StoreWritePurpose::CurrentMutation,
     )? {
         semgraph_store::StoreWriteOpen::Current(store) => store,
         _ => bail!(
-            "the index of {} is not current; run `semgraph init` in {} first",
-            parent.display(),
-            parent_paths.store_project().display()
+            "the index of {} is not current; run `semgraph init` there first",
+            store_project.display()
         ),
     };
-    let layer = store.create_child_layer(own_identity, &project, parent_paths.layer())?;
+    let parent_layer = if parent_branch == main_branch {
+        semgraph_core::index_paths::ROOT_LAYER
+    } else {
+        store.branch_layer(&parent_branch)?.ok_or_else(|| {
+            anyhow!(
+                "{} has no layer in the index of {}; run `semgraph init --parent` in its worktree first",
+                short_branch(&parent_branch),
+                store_project.display()
+            )
+        })?
+    };
+    let layer = store.create_child_layer(&branch, &project, parent_layer)?;
     store.finish_current_mutation()?;
 
     fs::create_dir_all(own_root).with_context(|| format!("creating {}", own_root.display()))?;
@@ -1618,8 +1682,7 @@ fn cmd_init_child(
     }
     let link = own_root.join(semgraph_core::index_paths::LAYER_LINK_FILE);
     let body = serde_json::to_vec_pretty(&semgraph_core::index_paths::LayerLink {
-        root_project: parent_paths.store_project().to_path_buf(),
-        layer,
+        root_project: root_paths.store_project().to_path_buf(),
     })?;
     // Written whole and renamed into place: a half-written link would read as
     // damaged.
@@ -1630,9 +1693,10 @@ fn cmd_init_child(
     fs::write(&partial, body).with_context(|| format!("writing {}", partial.display()))?;
     fs::rename(&partial, &link).with_context(|| format!("writing {}", link.display()))?;
     println!(
-        "Layer {layer} of {} created for {}",
-        parent.display(),
-        project.display()
+        "Layer {layer} for {} on {} in the index of {}",
+        short_branch(&branch),
+        short_branch(&parent_branch),
+        store_project.display()
     );
     cmd_sync(Some(project.clone()), false, diagnostics).with_context(|| {
         format!(
@@ -1640,6 +1704,86 @@ fn cmd_init_child(
             project.display()
         )
     })
+}
+
+/// `refs/heads/x` as `x`, for messages.
+fn short_branch(branch: &str) -> &str {
+    branch.strip_prefix("refs/heads/").unwrap_or(branch)
+}
+
+/// The parent the naming convention gives `branch`: `refs/heads/buffer/<f>`
+/// for `refs/heads/ticket/<f>/<id>`, none for any other branch.
+fn conventional_buffer(branch: &str) -> Option<String> {
+    let (feature, id) = short_branch(branch)
+        .strip_prefix("ticket/")?
+        .split_once('/')?;
+    (!feature.is_empty() && !id.is_empty()).then(|| format!("refs/heads/buffer/{feature}"))
+}
+
+/// Run git in `dir` and return its stdout, or `None` when it exits non-zero.
+fn git_output(dir: &Path, args: &[&str]) -> Result<Option<String>> {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .with_context(|| format!("running git in {}", dir.display()))?;
+    Ok(output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).into_owned()))
+}
+
+/// The repository's main branch: `main`, or else `master`.
+/// ponytail: fixed names; a `config.toml` key when a repository needs another.
+fn main_branch(dir: &Path) -> Result<String> {
+    for name in ["refs/heads/main", "refs/heads/master"] {
+        if git_output(dir, &["rev-parse", "--verify", "--quiet", name])?.is_some() {
+            return Ok(name.to_string());
+        }
+    }
+    bail!(
+        "{} has neither a main nor a master branch; a layered index has the main branch as its root",
+        dir.display()
+    )
+}
+
+/// The worktree of `dir`'s repository that has `main_branch` checked out: the
+/// one whose index is the store of every layer.
+fn main_worktree(dir: &Path, main_branch: &str) -> Result<PathBuf> {
+    let list = git_output(dir, &["worktree", "list", "--porcelain"])?
+        .ok_or_else(|| anyhow!("{} is not in a git repository", dir.display()))?;
+    let mut worktree = None;
+    for line in list.lines() {
+        if let Some(path) = line.strip_prefix("worktree ") {
+            worktree = Some(PathBuf::from(path));
+        } else if line.strip_prefix("branch ") == Some(main_branch)
+            && let Some(path) = worktree.take()
+        {
+            return Ok(path);
+        }
+    }
+    bail!(
+        "no worktree has {} checked out; the index of a layered repository lives in that worktree, so check it out somewhere and run `semgraph init` there",
+        short_branch(main_branch)
+    )
+}
+
+/// Whether `ancestor` (a ref) is in the history of `dir`'s HEAD.
+fn git_is_ancestor(dir: &Path, ancestor: &str) -> Result<bool> {
+    if git_output(dir, &["rev-parse", "--verify", "--quiet", ancestor])?.is_none() {
+        bail!("there is no branch {}", short_branch(ancestor));
+    }
+    Ok(git_output(dir, &["merge-base", "--is-ancestor", ancestor, "HEAD"])?.is_some())
+}
+
+/// Whether `dir`'s worktree has no change git would commit (ignored files
+/// aside).
+fn git_is_clean(dir: &Path) -> Result<bool> {
+    Ok(git_output(dir, &["status", "--porcelain"])?
+        .ok_or_else(|| anyhow!("git status failed in {}", dir.display()))?
+        .trim()
+        .is_empty())
 }
 
 /// The absolute, physical git common directory of the worktree `dir`.
@@ -7723,9 +7867,9 @@ fn refuse_unusable_parent_store(paths: &semgraph_core::IndexPaths) -> Result<()>
         other => format!("not usable ({other})"),
     };
     bail!(
-        "{} is layer {} of the index of {}, and that index is {state}. Run `semgraph status {}` there and follow its advice; a rebuilt index has none of its layers, so then run `semgraph init --parent <worktree>` here again",
+        "{} is the layer of {} in the index of {}, and that index is {state}. Run `semgraph status {}` there and follow its advice; a rebuilt index has none of its layers, so then run `semgraph init --parent` here again",
         paths.project().display(),
-        paths.layer(),
+        paths.branch().unwrap_or_default(),
         paths.store_project().display(),
         paths.store_project().display(),
     )

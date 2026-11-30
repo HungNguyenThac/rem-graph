@@ -23,24 +23,25 @@ INSERT INTO schema_versions (version, applied_at, description)
 VALUES (1, strftime('%s', 'now') * 1000, 'Initial schema');
 
 -- Layers --------------------------------------------------------------------
--- One row per worktree that reads this store. Layer 1 is the root and owns
--- the base rows. `layer_lens` is a layer's resolved ancestor chain with the
--- epoch it sees each ancestor at; `hidden` records an ancestor's row a layer
--- replaced or deleted for itself; `file_stats` is each layer's own view of
--- the working tree (size and mtime are facts about a checkout, not content).
--- `worktree` is the absolute path a child layer was linked from (NULL for the
--- root): what messages name, and how a missing worktree is told apart.
+-- One row per branch that reads this store. Layer 1 is the root (the main
+-- branch) and owns the base rows; a child layer is keyed by its `branch`
+-- (`refs/heads/...`), and `worktree` is the path of the worktree last seen
+-- with it checked out (NULL for the root), which messages name. `layer_lens`
+-- is a layer's resolved ancestor chain with the epoch it sees each ancestor
+-- at; `hidden` records an ancestor's row a layer replaced or deleted for
+-- itself; `file_stats` is each layer's own view of its working tree (size and
+-- mtime are facts about a checkout, not content).
 CREATE TABLE IF NOT EXISTS layers (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    project_identity TEXT NOT NULL UNIQUE,
+    branch TEXT UNIQUE,
     parent_id INTEGER REFERENCES layers(id),
     epoch INTEGER NOT NULL,
     working_epoch INTEGER,
     status TEXT NOT NULL,
     worktree TEXT
 );
-INSERT INTO layers (id, project_identity, parent_id, epoch, status)
-VALUES (1, 'root', NULL, 1, 'active');
+INSERT INTO layers (id, branch, parent_id, epoch, status)
+VALUES (1, NULL, NULL, 1, 'active');
 
 CREATE TABLE IF NOT EXISTS layer_lens (
     layer INTEGER NOT NULL REFERENCES layers(id),

@@ -100,7 +100,7 @@ impl Repo {
         ] {
             write(&master, path, body);
         }
-        git(&master, &["init", "-q"]);
+        git(&master, &["init", "-q", "-b", "main"]);
         git(&master, &["add", "."]);
         git(
             &master,
@@ -121,12 +121,25 @@ impl Repo {
         self.base.join(name)
     }
 
-    /// A new worktree of the repository at the base commit.
+    /// A new worktree on a new branch `name` at the base commit.
     fn worktree(&self, name: &str) -> PathBuf {
-        let path = self.path(name);
+        self.worktree_on(name, name, "main")
+    }
+
+    /// A new worktree `dir` on a new branch `branch` made at `from`.
+    fn worktree_on(&self, dir: &str, branch: &str, from: &str) -> PathBuf {
+        let path = self.path(dir);
         git(
             &self.path("master"),
-            &["worktree", "add", "-q", "--detach", path.to_str().unwrap()],
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                branch,
+                path.to_str().unwrap(),
+                from,
+            ],
         );
         path.canonicalize().unwrap()
     }
@@ -208,10 +221,51 @@ fn init_parent(child: &Path, parent: &Path) -> Run {
     ok(&["init", "--parent", s(parent), s(child)])
 }
 
-fn layer_of(worktree: &Path) -> i64 {
-    let link: serde_json::Value =
-        serde_json::from_slice(&fs::read(worktree.join(".semgraph/layer.json")).unwrap()).unwrap();
-    link["layer"].as_i64().unwrap()
+/// Commit everything in `dir`.
+fn commit(dir: &Path, message: &str) {
+    git(dir, &["add", "-A"]);
+    git(
+        dir,
+        &[
+            "-c",
+            "user.email=t@example.com",
+            "-c",
+            "user.name=t",
+            "commit",
+            "-qm",
+            message,
+        ],
+    );
+}
+
+/// The store row of the layer of the branch `worktree` has checked out, as
+/// `(id, parent_id)`, read without touching the store in `root`.
+fn layer_row(root: &Path, worktree: &Path) -> (i64, i64) {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(worktree)
+        .args(["symbolic-ref", "HEAD"])
+        .output()
+        .unwrap();
+    let branch = String::from_utf8(output.stdout).unwrap().trim().to_string();
+    let conn = rusqlite::Connection::open_with_flags(
+        format!(
+            "file:{}?immutable=1",
+            root.join(".semgraph/semgraph.db").display()
+        ),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+    )
+    .unwrap();
+    conn.query_row(
+        "SELECT id, parent_id FROM layers WHERE branch = ?1",
+        [&branch],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .unwrap_or_else(|error| panic!("no layer for {branch}: {error}"))
+}
+
+fn layer_of(root: &Path, worktree: &Path) -> i64 {
+    layer_row(root, worktree).0
 }
 
 /// What `layer` of the store in `root` sees, read from a copy of the store
@@ -299,7 +353,7 @@ fn a_ticket_layer_matches_an_independent_index_of_its_tree() {
         "an unchanged tree inherits every file: {}",
         created.stdout
     );
-    let layer = layer_of(&ticket);
+    let layer = layer_of(&master, &ticket);
     assert_same(&master_before, &view(&master, layer), "a fresh layer");
 
     ticket_change(&ticket);
@@ -371,17 +425,17 @@ fn a_three_layer_chain_isolates_each_layer() {
     assert_same(&independent(&control_master), &view(&master, 1), "master");
     assert_same(
         &independent(&control_buffer),
-        &view(&master, layer_of(&buffer)),
+        &view(&master, layer_of(&master, &buffer)),
         "buffer",
     );
     assert_same(
         &independent(&control_ticket),
-        &view(&master, layer_of(&ticket)),
+        &view(&master, layer_of(&master, &ticket)),
         "ticket of the buffer",
     );
     assert_same(
         &independent(&control_other),
-        &view(&master, layer_of(&other)),
+        &view(&master, layer_of(&master, &other)),
         "other ticket of the buffer",
     );
 
@@ -404,7 +458,12 @@ fn a_three_layer_chain_isolates_each_layer() {
         "src/late.ts",
         "export function late(): number {\n  return 2;\n}\n",
     );
-    let layers = [1, layer_of(&buffer), layer_of(&ticket), layer_of(&other)];
+    let layers = [
+        1,
+        layer_of(&master, &buffer),
+        layer_of(&master, &ticket),
+        layer_of(&master, &other),
+    ];
     let before: Vec<_> = layers.iter().map(|layer| view(&master, *layer)).collect();
     for _ in 0..2 {
         let error = refused(&["sync", s(&buffer)]);
@@ -433,7 +492,8 @@ fn a_child_layer_opens_only_a_store_that_vouches_for_it() {
     ticket_change(&ticket);
     ok(&["sync", s(&ticket)]);
 
-    // A link copied into another worktree names someone else's layer.
+    // A link copied into another worktree reaches the store, but the branch
+    // that worktree has checked out has no layer.
     fs::create_dir_all(copy.join(".semgraph")).unwrap();
     fs::copy(
         ticket.join(".semgraph/layer.json"),
@@ -445,7 +505,7 @@ fn a_child_layer_opens_only_a_store_that_vouches_for_it() {
         vec!["sync", s(&copy)],
     ] {
         let error = refused(&args);
-        assert!(error.contains("another worktree"), "{error}");
+        assert!(error.contains("no layer for branch"), "{error}");
         assert!(error.contains("init --parent"), "{error}");
     }
 
@@ -471,7 +531,7 @@ fn a_child_layer_opens_only_a_store_that_vouches_for_it() {
         vec!["sync", s(&ticket)],
     ] {
         let error = refused(&args);
-        assert!(error.contains("no such layer"), "{error}");
+        assert!(error.contains("no layer for branch"), "{error}");
         assert!(error.contains("init --parent"), "{error}");
     }
     // Linking again is the way back, and the layer sees its tree.
@@ -479,7 +539,7 @@ fn a_child_layer_opens_only_a_store_that_vouches_for_it() {
     assert!(finds(&ticket, "quad"));
     // So is it for the copy, which gets a layer of its own.
     init_parent(&copy, &master);
-    assert_ne!(layer_of(&copy), layer_of(&ticket));
+    assert_ne!(layer_of(&master, &copy), layer_of(&master, &ticket));
     assert!(!finds(&copy, "quad"));
 
     // A store that is gone stops the child.
@@ -557,7 +617,7 @@ fn init_parent_refuses_what_it_cannot_link() {
     assert!(!error.is_empty());
 
     init_parent(&ticket, &master);
-    let layer = layer_of(&ticket);
+    let layer = layer_of(&master, &ticket);
 
     // `init` without `--parent` in a child layer, and `init --parent` of a
     // worktree that already is a layer.
@@ -618,7 +678,7 @@ fn init_parent_refuses_what_it_cannot_link() {
     fs::write(ticket.join(".semgraph/layer.json"), "{").unwrap();
     assert!(refused(&["sync", s(&ticket)]).contains("init --parent"));
     init_parent(&ticket, &master);
-    assert_eq!(layer_of(&ticket), layer);
+    assert_eq!(layer_of(&master, &ticket), layer);
     init_parent(&other, &master);
 }
 
@@ -647,9 +707,9 @@ fn a_failed_first_sync_keeps_the_layer() {
     assert!(error.contains("first sync did not finish"), "{error}");
     assert!(error.contains("semgraph sync"), "{error}");
 
-    let layer = layer_of(&ticket);
+    let layer = layer_of(&master, &ticket);
     ok(&["sync", s(&ticket)]);
-    assert_eq!(layer_of(&ticket), layer);
+    assert_eq!(layer_of(&master, &ticket), layer);
     let control = repo.worktree("control");
     ticket_change(&control);
     assert_same(&independent(&control), &view(&master, layer), "ticket");
@@ -658,4 +718,96 @@ fn a_failed_first_sync_keeps_the_layer() {
         &view(&master, 1),
         "master",
     );
+}
+
+/// A layer is its branch (design "Sửa đổi sau S2"): the worktree only
+/// checks it out. Switching branch switches layer, a worktree made again on
+/// the branch finds the layer again, and the parent follows the naming
+/// convention unless named.
+#[test]
+fn a_layer_is_its_branch() {
+    let repo = Repo::new("branch");
+    let master = repo.path("master");
+    ok(&["init", s(&master)]);
+
+    // The root is the main branch at a commit: a dirty root takes no child.
+    let ticket = repo.worktree_on("ticket", "hotfix", "main");
+    write(&master, "src/draft.ts", "export const draft = 1;\n");
+    let error = refused(&["init", "--parent", s(&master), s(&ticket)]);
+    assert!(error.contains("uncommitted"), "{error}");
+    fs::remove_file(master.join("src/draft.ts")).unwrap();
+
+    // A detached HEAD is no branch, so no layer.
+    let detached = repo.path("detached");
+    git(
+        &master,
+        &["worktree", "add", "-q", "--detach", s(&detached)],
+    );
+    let error = refused(&["init", "--parent", s(&master), s(&detached)]);
+    assert!(error.contains("detached"), "{error}");
+
+    // The ticket's layer follows its branch through `git switch`.
+    init_parent(&ticket, &master);
+    let layer = layer_of(&master, &ticket);
+    ticket_change(&ticket);
+    commit(&ticket, "hotfix");
+    ok(&["sync", s(&ticket)]);
+    assert!(finds(&ticket, "quad"));
+    git(&ticket, &["switch", "-q", "-c", "elsewhere"]);
+    let error = refused(&["search", "quad", "-p", s(&ticket)]);
+    assert!(error.contains("no layer for branch"), "{error}");
+    git(&ticket, &["switch", "-q", "hotfix"]);
+    assert!(finds(&ticket, "quad"));
+
+    // While git merges or rebases the branch, its sync waits and writes
+    // nothing.
+    let git_dir = master.join(".git/worktrees/ticket");
+    fs::write(
+        git_dir.join("MERGE_HEAD"),
+        "0000000000000000000000000000000000000000\n",
+    )
+    .unwrap();
+    write(
+        &ticket,
+        "src/late.ts",
+        "export function late(): number {\n  return 2;\n}\n",
+    );
+    let before = view(&master, layer);
+    let error = refused(&["sync", s(&ticket)]);
+    assert!(error.contains("middle of a merge"), "{error}");
+    assert_same(&before, &view(&master, layer), "the layer during a merge");
+    fs::remove_file(git_dir.join("MERGE_HEAD")).unwrap();
+    fs::remove_file(ticket.join("src/late.ts")).unwrap();
+
+    // The worktree removed and made again on its branch finds its layer.
+    git(&master, &["worktree", "remove", "--force", s(&ticket)]);
+    git(&master, &["worktree", "add", "-q", s(&ticket), "hotfix"]);
+    init_parent(&ticket, &master);
+    assert_eq!(layer_of(&master, &ticket), layer);
+    let control = repo.worktree("control");
+    ticket_change(&control);
+    assert_same(
+        &independent(&control),
+        &view(&master, layer),
+        "the layer of a worktree made again",
+    );
+
+    // The naming convention: `ticket/<f>/<id>` stands on `buffer/<f>`, which
+    // must be in its past; any other branch stands on the main branch.
+    let buffer = repo.worktree_on("buffer", "buffer/feat", "main");
+    write(&buffer, "src/shared.ts", "export const shared = 1;\n");
+    commit(&buffer, "buffer");
+    ok(&["init", s(&buffer), "--parent"]);
+    assert_eq!(layer_row(&master, &buffer).1, 1);
+    let stray = repo.worktree_on("stray", "ticket/feat/stray", "main");
+    let error = refused(&["init", s(&stray), "--parent"]);
+    assert!(
+        error.contains("does not branch from buffer/feat"),
+        "{error}"
+    );
+    let one = repo.worktree_on("one", "ticket/feat/1", "buffer/feat");
+    ok(&["init", s(&one), "--parent"]);
+    assert_eq!(layer_row(&master, &one).1, layer_of(&master, &buffer));
+    assert!(finds(&one, "shared"));
+    assert!(!finds(&master, "shared"));
 }

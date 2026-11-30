@@ -5,7 +5,7 @@ CREATE TABLE schema_versions (
 );
 CREATE TABLE layers (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    project_identity TEXT NOT NULL UNIQUE,
+    branch TEXT UNIQUE,
     parent_id INTEGER REFERENCES layers(id),
     epoch INTEGER NOT NULL,
     working_epoch INTEGER,

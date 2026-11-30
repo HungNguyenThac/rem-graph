@@ -166,12 +166,16 @@ pub enum StoreError {
     )]
     LayerRejected { layer: i64, reason: String },
     #[error(
-        "{project} is layer {layer} of the shared index in {store}; `{operation}` would replace or remove every layer's data, so it runs only in the root worktree"
+        "the index in {store} has no layer for branch {branch}; run `semgraph init --parent` in this worktree"
+    )]
+    NoLayerForBranch { store: PathBuf, branch: String },
+    #[error(
+        "{project} is the layer of {branch} in the shared index in {store}; `{operation}` would replace or remove every layer's data, so it runs only in the root worktree"
     )]
     ChildLayerRejected {
         project: PathBuf,
         store: PathBuf,
-        layer: i64,
+        branch: String,
         operation: &'static str,
     },
     #[error("cannot create a child layer: layer {layer}: {reason}")]
@@ -304,6 +308,9 @@ pub struct Store {
     guarded_paths: Option<IndexPaths>,
     lease: Option<IndexLease>,
     isolation: Option<SyncIsolation>,
+    /// The layer this Store reads and writes (1 = root): a child worktree's
+    /// is the layer of its branch, found when the lens is built.
+    layer: i64,
 }
 
 /// One incremental sync whose writes stay in the write-ahead log until it
@@ -361,7 +368,7 @@ impl Store {
                 source,
             }
         })?;
-        open_lens(&conn, None, true, db_path)?;
+        let layer = open_lens(&conn, None, true, db_path)?;
 
         Ok(Self {
             conn,
@@ -371,6 +378,7 @@ impl Store {
             guarded_paths: None,
             lease: None,
             isolation: None,
+            layer,
         })
     }
 
@@ -590,7 +598,7 @@ impl Store {
                         source,
                     }
                 })?;
-                open_lens(&conn, Some(paths), true, &db_path)?;
+                let layer = open_lens(&conn, Some(paths), true, &db_path)?;
                 Ok(StoreWriteOpen::Current(Box::new(Self {
                     conn,
                     _source_conn: None,
@@ -599,6 +607,7 @@ impl Store {
                     guarded_paths: Some(paths.clone()),
                     lease: Some(lease),
                     isolation: None,
+                    layer,
                 })))
             }
             // Frozen plan lines 557-565: an incremental sync classifies BEFORE
@@ -712,7 +721,7 @@ impl Store {
             }
         })?;
         // A rebuild always builds the root layer (`refuse_in_child_layer`).
-        open_lens(&conn, None, true, &db_path)?;
+        let layer = open_lens(&conn, None, true, &db_path)?;
         Ok(Self {
             conn,
             _source_conn: None,
@@ -721,6 +730,7 @@ impl Store {
             guarded_paths: Some(paths.clone()),
             lease: Some(lease.clone()),
             isolation: None,
+            layer,
         })
     }
 
@@ -1015,6 +1025,7 @@ impl Store {
             guarded_paths: _,
             lease,
             isolation: _,
+            layer: _,
         } = self;
         drop(_source_conn);
         conn.close().map_err(|(_conn, source)| StoreError::Close {
@@ -1084,7 +1095,7 @@ impl Store {
         Err(StoreError::ChildLayerRejected {
             project: paths.project().to_path_buf(),
             store: paths.current_root().to_path_buf(),
-            layer: paths.layer(),
+            branch: paths.branch().unwrap_or_default().to_string(),
             operation,
         })
     }
@@ -1108,9 +1119,12 @@ impl Store {
             store: paths.current_root().to_path_buf(),
             layers: layers
                 .iter()
-                .map(|(id, worktree)| match worktree {
-                    Some(worktree) => format!("{id} ({worktree})"),
-                    None => id.to_string(),
+                .map(|(branch, worktree)| {
+                    let branch = branch.strip_prefix("refs/heads/").unwrap_or(branch);
+                    match worktree {
+                        Some(worktree) => format!("{branch} ({worktree})"),
+                        None => branch.to_string(),
+                    }
                 })
                 .collect::<Vec<_>>()
                 .join(", "),
@@ -1119,14 +1133,13 @@ impl Store {
         })
     }
 
-    /// Add a child layer of `parent` for the worktree at `worktree` whose
-    /// physical identity is `identity`, or return the one it already has
-    /// (design G1). This
+    /// Add a child layer of `parent` for `branch` (`refs/heads/...`), checked
+    /// out at `worktree`, or return the one it already has (design G1). This
     /// Store must be a state-gated writer of a Current store: it holds the
     /// exclusive lease, so no sync of the chain runs while the layer is pinned.
-    pub fn create_child_layer(&self, identity: &str, worktree: &Path, parent: i64) -> Result<i64> {
+    pub fn create_child_layer(&self, branch: &str, worktree: &Path, parent: i64) -> Result<i64> {
         self.validate_state_write_authority()?;
-        crate::lens::create_child_layer(&self.conn, identity, worktree, parent).map_err(|error| {
+        crate::lens::create_child_layer(&self.conn, branch, worktree, parent).map_err(|error| {
             match error {
                 crate::lens::LensError::Sql(source) => StoreError::Configure {
                     path: self.path.clone(),
@@ -1139,12 +1152,18 @@ impl Store {
         })
     }
 
+    /// The layer of `branch` (`refs/heads/...`) in this store, if it has one.
+    pub fn branch_layer(&self, branch: &str) -> Result<Option<i64>> {
+        crate::lens::branch_layer(&self.conn, branch).map_err(|source| StoreError::Configure {
+            path: self.path.clone(),
+            source,
+        })
+    }
+
     /// Layer this Store works as in the shared store (1 = root).
     #[must_use]
     pub fn layer(&self) -> i64 {
-        self.guarded_paths
-            .as_ref()
-            .map_or(crate::lens::ROOT, IndexPaths::layer)
+        self.layer
     }
 
     pub fn schema_version(&self) -> rusqlite::Result<i64> {
@@ -1152,15 +1171,15 @@ impl Store {
     }
 }
 
-/// Ids and worktree paths of the active child layers in the store at `db`;
+/// Branches and worktree paths of the active child layers in the store at `db`;
 /// empty when there is no readable layered store there (a schema 11 store,
-/// which lacks the path column, never had a child).
+/// which lacks the branch column, never had a child).
 ///
 /// Read through `immutable=1` (`open_read_only_without_sidecars`): a plain
 /// read-only open of a WAL database leaves `-wal`/`-shm` behind, which every
 /// later reader refuses. The caller's exclusive lease keeps the file still,
 /// and `layers` only changes in a mutation that folds its log.
-fn active_child_layers(db: &Path) -> Vec<(i64, Option<String>)> {
+fn active_child_layers(db: &Path) -> Vec<(String, Option<String>)> {
     if !db.is_file() {
         return Vec::new();
     }
@@ -1168,7 +1187,9 @@ fn active_child_layers(db: &Path) -> Vec<(i64, Option<String>)> {
         return Vec::new();
     };
     let ids = conn
-        .prepare("SELECT id, worktree FROM layers WHERE id <> ?1 AND status = 'active' ORDER BY id")
+        .prepare(
+            "SELECT branch, worktree FROM layers WHERE id <> ?1 AND status = 'active' ORDER BY id",
+        )
         .and_then(|mut stmt| {
             stmt.query_map([crate::lens::ROOT], |row| Ok((row.get(0)?, row.get(1)?)))?
                 .collect::<rusqlite::Result<Vec<_>>>()
@@ -1176,34 +1197,53 @@ fn active_child_layers(db: &Path) -> Vec<(i64, Option<String>)> {
     ids.unwrap_or_default()
 }
 
-/// Put the lens of the layer `paths` names (the root layer without `paths`)
-/// on `conn`: every table name the queries use is a TEMP view of this
-/// connection (see `lens.rs`). A child layer must be this very worktree's.
+/// Put the lens of the layer `paths` works as (the root layer without
+/// `paths`, or for a root worktree; a child worktree's is the layer of the
+/// branch it has checked out) on `conn`, and return that layer: every table
+/// name the queries use is a TEMP view of this connection (see `lens.rs`). A
+/// writable open of a child records the worktree as the one its layer is
+/// checked out in.
 fn open_lens(
     conn: &Connection,
     paths: Option<&IndexPaths>,
     writable: bool,
     db_path: &Path,
-) -> Result<()> {
-    let layer = paths.map_or(crate::lens::ROOT, IndexPaths::layer);
-    let owner = paths
-        .filter(|paths| paths.is_child_layer())
-        .map(IndexPaths::own_identity);
-    crate::lens::install(conn, layer, owner, writable).map_err(|error| match error {
-        crate::lens::LensError::Sql(source) => StoreError::Configure {
-            path: db_path.to_path_buf(),
-            source,
-        },
+) -> Result<i64> {
+    let sql = |source| StoreError::Configure {
+        path: db_path.to_path_buf(),
+        source,
+    };
+    let child = paths.and_then(|paths| paths.branch().map(|branch| (paths, branch)));
+    let layer = match child {
+        None => crate::lens::ROOT,
+        Some((paths, branch)) => crate::lens::branch_layer(conn, branch)
+            .map_err(sql)?
+            .ok_or_else(|| StoreError::NoLayerForBranch {
+                store: paths.current_root().to_path_buf(),
+                branch: branch.to_string(),
+            })?,
+    };
+    crate::lens::install(conn, layer, writable).map_err(|error| match error {
+        crate::lens::LensError::Sql(source) => sql(source),
         crate::lens::LensError::Layer { layer, reason } => {
             StoreError::LayerRejected { layer, reason }
         }
-    })
+    })?;
+    if writable && let Some((paths, _)) = child {
+        conn.execute(
+            "UPDATE main.layers SET worktree = ?2 WHERE id = ?1 AND worktree IS NOT ?2",
+            rusqlite::params![layer, paths.project().to_string_lossy()],
+        )
+        .map_err(sql)?;
+    }
+    Ok(layer)
 }
 
 fn open_current_read_only(paths: &IndexPaths, lease: IndexLease) -> Result<Store> {
     let (conn, source_conn) = corroborate_current_database(paths)?;
-    open_lens(&conn, Some(paths), false, &paths.current_db())?;
+    let layer = open_lens(&conn, Some(paths), false, &paths.current_db())?;
     Ok(Store {
+        layer,
         conn,
         _source_conn: Some(source_conn),
         path: paths.current_db(),

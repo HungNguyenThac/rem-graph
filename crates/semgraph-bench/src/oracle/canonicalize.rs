@@ -36,7 +36,7 @@ pub fn canonicalize_db_at(db_path: &Path, layer: i64) -> Result<CanonicalDb> {
         |row| row.get(0),
     )?;
     if layered {
-        semgraph_store::install_lens(&conn, layer, None, false).with_context(|| {
+        semgraph_store::install_lens(&conn, layer, false).with_context(|| {
             format!(
                 "building the lens of layer {layer} of {}",
                 db_path.display()

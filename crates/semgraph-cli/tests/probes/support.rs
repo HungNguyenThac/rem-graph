@@ -844,7 +844,7 @@ fn open_immutable(db: &Path) -> Connection {
     )
     .unwrap_or_else(|err| panic!("open {uri}: {err}"));
     // The tables are the store's per-connection views (`lens.rs`).
-    semgraph_store::install_lens(&conn, 1, None, false)
+    semgraph_store::install_lens(&conn, 1, false)
         .unwrap_or_else(|err| panic!("lens of {uri}: {err}"));
     conn
 }

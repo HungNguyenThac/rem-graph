@@ -108,8 +108,9 @@ pub struct IndexPaths {
     project: PathBuf,
     project_identity: String,
     current_root: PathBuf,
-    /// Layer this worktree reads and writes in the shared store (1 = root).
-    layer: i64,
+    /// The branch (`refs/heads/...`) a child layer is: the store keys its
+    /// layer by it. `None` for a root worktree.
+    branch: Option<String>,
     /// This worktree's own index root and identity. They own its processes
     /// (daemon, watcher writer lock) and its `layer.json`; `current_root` and
     /// `project_identity` own the store. The same pair for a root worktree; a
@@ -194,12 +195,13 @@ impl IndexPaths {
                     root.project.display()
                 )));
             }
+            let branch = worktree_branch(&project).map_err(invalid)?;
             return Ok(Self {
                 project,
                 store_project: root.project,
                 project_identity: root.project_identity,
                 current_root: root.current_root,
-                layer: link.layer,
+                branch: Some(branch),
                 own_root: current_root,
                 own_identity: project_identity,
             });
@@ -212,19 +214,19 @@ impl IndexPaths {
             own_identity: project_identity.clone(),
             project_identity,
             current_root,
-            layer: ROOT_LAYER,
+            branch: None,
         })
     }
 
-    /// Layer id of this worktree in the shared store ([`ROOT_LAYER`] for a
-    /// worktree without a layer link).
-    pub fn layer(&self) -> i64 {
-        self.layer
+    /// The branch whose layer this child worktree reads and writes; `None`
+    /// for a root worktree (layer [`ROOT_LAYER`]).
+    pub fn branch(&self) -> Option<&str> {
+        self.branch.as_deref()
     }
 
     /// Whether this worktree is a child layer of another worktree's store.
     pub fn is_child_layer(&self) -> bool {
-        self.layer != ROOT_LAYER
+        self.branch.is_some()
     }
 
     /// This worktree's own index root: its process artifacts (daemon pid, log,
@@ -384,13 +386,74 @@ pub const ROOT_LAYER: i64 = 1;
 /// File name of a child layer's link inside its own index root.
 pub const LAYER_LINK_FILE: &str = "layer.json";
 
+/// The git directory of the worktree whose top is `worktree`: `.git` itself,
+/// or the directory a `.git` file names.
+fn worktree_git_dir(worktree: &Path) -> Result<PathBuf, String> {
+    let dot_git = worktree.join(".git");
+    if dot_git.is_dir() {
+        return Ok(dot_git);
+    }
+    let text = std::fs::read_to_string(&dot_git).map_err(|error| {
+        format!(
+            "{} is not the top of a git worktree ({error})",
+            worktree.display()
+        )
+    })?;
+    let named = text
+        .strip_prefix("gitdir:")
+        .map(str::trim)
+        .ok_or_else(|| format!("{} does not name a git directory", dot_git.display()))?;
+    Ok(worktree.join(named))
+}
+
+/// The git operation that has `worktree`'s files half-changed (a rebase or a
+/// merge, whose files may hold conflict markers), if any.
+pub fn git_operation_in_progress(worktree: &Path) -> Option<&'static str> {
+    let git_dir = worktree_git_dir(worktree).ok()?;
+    [
+        ("rebase-merge", "a rebase"),
+        ("rebase-apply", "a rebase"),
+        ("MERGE_HEAD", "a merge"),
+    ]
+    .into_iter()
+    .find(|(name, _)| git_dir.join(name).exists())
+    .map(|(_, operation)| operation)
+}
+
 /// What `layer.json` records: the root worktree whose store this worktree is a
-/// layer of, and the layer id. Everything else (the store path, the identity
-/// the store owner gate checks) is derived from the root worktree.
+/// layer of. Which layer is the branch the worktree has checked out; the store
+/// path and owner identity derive from the root worktree.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LayerLink {
     pub root_project: PathBuf,
-    pub layer: i64,
+}
+
+/// The branch `worktree` has checked out, as a full ref (`refs/heads/...`).
+/// While git rebases it, HEAD is detached and the branch is the one the
+/// rebase will move (`rebase-merge/head-name` or `rebase-apply/head-name`).
+/// Any other detached HEAD is no branch, so no layer.
+///
+/// Reads git's files directly: `worktree` must be the top of a git worktree
+/// (its `.git` a directory, or a file naming the worktree's git directory).
+pub fn worktree_branch(worktree: &Path) -> Result<String, String> {
+    let git_dir = worktree_git_dir(worktree)?;
+    let read = |name: &str| std::fs::read_to_string(git_dir.join(name)).ok();
+    let head = read("HEAD").ok_or_else(|| format!("{} has no HEAD", git_dir.display()))?;
+    if let Some(reference) = head.trim().strip_prefix("ref:") {
+        return Ok(reference.trim().to_string());
+    }
+    for rebase in ["rebase-merge/head-name", "rebase-apply/head-name"] {
+        if let Some(name) = read(rebase).map(|name| name.trim().to_string())
+            && name.starts_with("refs/heads/")
+        {
+            return Ok(name);
+        }
+    }
+    Err(format!(
+        "{} is not on a branch (detached HEAD), and a layer is a branch; create one with \
+         `git switch -c <branch>`",
+        worktree.display()
+    ))
 }
 
 /// The layer link in `index_root`, `None` when there is none.
@@ -407,9 +470,6 @@ fn read_layer_link(index_root: &Path) -> Result<Option<LayerLink>, IndexPathsErr
     };
     let link: LayerLink =
         serde_json::from_slice(&bytes).map_err(|error| invalid(error.to_string()))?;
-    if link.layer <= ROOT_LAYER {
-        return Err(invalid(format!("{} is not a child layer id", link.layer)));
-    }
     if !link.root_project.is_absolute() {
         return Err(invalid(
             "`root_project` is not an absolute path".to_string(),
@@ -857,13 +917,17 @@ mod tests {
         let root = IndexPaths::resolve(&root_project, None).expect("resolve root");
         let link_dir = child_project.join(".semgraph");
         std::fs::create_dir_all(&link_dir).unwrap();
+        std::fs::create_dir_all(child_project.join(".git")).unwrap();
+        let head = |text: &str| std::fs::write(child_project.join(".git/HEAD"), text).unwrap();
+        head("ref: refs/heads/ticket/x\n");
         let write_link =
             |body: String| std::fs::write(link_dir.join(LAYER_LINK_FILE), body).unwrap();
-        write_link(serde_json::json!({ "root_project": root.project(), "layer": 2 }).to_string());
+        write_link(serde_json::json!({ "root_project": root.project() }).to_string());
         let child = IndexPaths::resolve(&child_project, None).expect("resolve child");
         let own = child_project.canonicalize().unwrap().join(".semgraph");
 
-        assert_eq!(child.layer(), 2);
+        assert_eq!(child.branch(), Some("refs/heads/ticket/x"));
+        assert_eq!(root.branch(), None);
         assert_eq!(child.store_project(), root.project());
         assert_eq!(root.store_project(), root.project());
         assert!(child.is_child_layer() && !root.is_child_layer());
@@ -892,25 +956,36 @@ mod tests {
         };
         assert!(refused("{".to_string()));
         assert!(refused(
-            serde_json::json!({ "root_project": root.project(), "layer": 1 }).to_string()
+            serde_json::json!({ "root_project": "relative" }).to_string()
         ));
         assert!(refused(
-            serde_json::json!({ "root_project": "relative", "layer": 2 }).to_string()
+            serde_json::json!({ "root_project": root.project().join("gone") }).to_string()
         ));
         assert!(refused(
-            serde_json::json!({ "root_project": root.project().join("gone"), "layer": 2 })
-                .to_string()
+            serde_json::json!({ "root_project": child.project() }).to_string()
         ));
-        assert!(refused(
-            serde_json::json!({ "root_project": child.project(), "layer": 2 }).to_string()
-        ));
+        // A layer is a branch: a detached HEAD has none, unless a rebase is
+        // moving one.
+        let link = serde_json::json!({ "root_project": root.project() }).to_string();
+        head("0123456789abcdef0123456789abcdef01234567\n");
+        assert!(refused(link.clone()));
+        std::fs::create_dir_all(child_project.join(".git/rebase-merge")).unwrap();
+        std::fs::write(
+            child_project.join(".git/rebase-merge/head-name"),
+            "refs/heads/ticket/x\n",
+        )
+        .unwrap();
+        write_link(link.clone());
+        assert_eq!(
+            IndexPaths::resolve(&child_project, None).unwrap().branch(),
+            Some("refs/heads/ticket/x")
+        );
+        head("ref: refs/heads/ticket/x\n");
         // The root of a link must be a root: chains go through the store's
         // `layer_lens`, never through links.
         std::fs::create_dir_all(root.current_root()).unwrap();
         std::fs::write(root.current_root().join(LAYER_LINK_FILE), "{}").unwrap();
-        assert!(refused(
-            serde_json::json!({ "root_project": root.project(), "layer": 2 }).to_string()
-        ));
+        assert!(refused(link));
 
         let _ = std::fs::remove_dir_all(&root_project);
         let _ = std::fs::remove_dir_all(&child_project);
