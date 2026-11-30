@@ -391,6 +391,7 @@ mod tests {
             (paths.daemon_log(), b"log residue".as_slice()),
             (paths.daemon_socket(), b"socket residue".as_slice()),
         ] {
+            std::fs::create_dir_all(path.parent().unwrap()).expect("create residue directory");
             std::fs::write(path, bytes).expect("write uninit residue fixture");
         }
         std::fs::create_dir_all(paths.vectors_dir()).expect("create vectors residue");

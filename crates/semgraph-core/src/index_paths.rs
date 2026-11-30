@@ -368,37 +368,30 @@ impl IndexPaths {
         self.current_root.join("semgraph.json")
     }
 
-    /// `<current_root>/daemon.pid`: the record of the store's root-region
-    /// daemon (ARCHITECT 4.2). It serves the root worktree and every layer not
-    /// under a `buffer/<f>` branch; a buffer region's daemon lives in
-    /// [`daemons_dir`](Self::daemons_dir).
-    pub fn daemon_pid(&self) -> PathBuf {
-        self.current_root.join("daemon.pid")
-    }
-
-    /// `<current_root>/daemon.log`, the root-region daemon's log.
-    pub fn daemon_log(&self) -> PathBuf {
-        self.current_root.join("daemon.log")
-    }
-
-    /// `<current_root>/daemon.sock` — the root-region daemon's in-root socket
-    /// identity. (The POSIX tmp-socket fallback and Windows namespaced-pipe
-    /// forms are owned by the daemon lifecycle layer.)
-    pub fn daemon_socket(&self) -> PathBuf {
-        self.current_root.join("daemon.sock")
-    }
-
-    /// `<current_root>/daemons/`: the pid, socket and log of each buffer
-    /// region's daemon, named by its region key.
+    /// `<current_root>/daemons/`: the pid record, socket and log of each of
+    /// the store's daemons, one per region (ARCHITECT 4.2): `root.*` for the
+    /// root region, `<k>.*` for a `buffer/<f>` region.
     pub fn daemons_dir(&self) -> PathBuf {
         self.current_root.join(DAEMONS_DIR)
     }
 
-    /// `<own_root>/daemon.pid`: where a release before region daemons ran a
-    /// child layer's own daemon. Equal to [`daemon_pid`](Self::daemon_pid)
-    /// for a root worktree.
-    pub fn legacy_daemon_pid(&self) -> PathBuf {
-        self.own_root.join("daemon.pid")
+    /// `<current_root>/daemons/root.pid`: the record of the root region's
+    /// daemon, which serves the root worktree and every layer not under a
+    /// `buffer/<f>` branch.
+    pub fn daemon_pid(&self) -> PathBuf {
+        self.daemons_dir().join("root.pid")
+    }
+
+    /// `<current_root>/daemons/root.log`, the root region daemon's log.
+    pub fn daemon_log(&self) -> PathBuf {
+        self.daemons_dir().join("root.log")
+    }
+
+    /// `<current_root>/daemons/root.sock` — the root region daemon's in-root
+    /// socket identity. (The POSIX tmp-socket fallback and Windows
+    /// namespaced-pipe forms are owned by the daemon lifecycle layer.)
+    pub fn daemon_socket(&self) -> PathBuf {
+        self.daemons_dir().join("root.sock")
     }
 }
 
@@ -942,18 +935,19 @@ mod tests {
         assert_eq!(paths.tombstone(), root.join("uninitialized"));
         assert_eq!(paths.config_toml(), root.join("config.toml"));
         assert_eq!(paths.extension_config(), root.join("semgraph.json"));
-        assert_eq!(paths.daemon_pid(), root.join("daemon.pid"));
-        assert_eq!(paths.daemon_log(), root.join("daemon.log"));
-        assert_eq!(paths.daemon_socket(), root.join("daemon.sock"));
+        assert_eq!(paths.daemon_pid(), root.join("daemons/root.pid"));
+        assert_eq!(paths.daemon_log(), root.join("daemons/root.log"));
+        assert_eq!(paths.daemon_socket(), root.join("daemons/root.sock"));
 
         let _ = std::fs::remove_dir_all(&project);
     }
 
-    /// A child layer reads and writes its root worktree's store, but its
-    /// daemon and link are its own: sharing the root's socket would answer the
-    /// child's requests from the root layer.
+    /// A child layer reads and writes its root worktree's store, and its
+    /// link is its own. Its daemon is its region's, under the store (which
+    /// region needs the store's `layers`, so `IndexPaths` names the root
+    /// region's files only).
     #[test]
-    fn a_child_layer_shares_the_store_but_not_the_daemon() {
+    fn a_child_layer_shares_the_store_but_keeps_its_link() {
         let root_project = temp_dir("layer-root");
         let child_project = temp_dir("layer-child");
         let root = IndexPaths::resolve(&root_project, None).expect("resolve root");
@@ -979,8 +973,7 @@ mod tests {
         assert_eq!(child.project_identity(), root.project_identity());
         assert_eq!(child.own_root(), own);
         assert_eq!(child.layer_link(), own.join(LAYER_LINK_FILE));
-        assert_eq!(child.daemon_socket(), own.join("daemon.sock"));
-        assert_eq!(child.daemon_pid(), own.join("daemon.pid"));
+        assert_eq!(child.daemons_dir(), root.daemons_dir());
         assert_ne!(child.own_identity(), root.own_identity());
         assert_eq!(root.own_identity(), root.project_identity());
         assert!(

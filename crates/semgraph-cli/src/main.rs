@@ -1776,15 +1776,13 @@ fn uninit_child_layer(project: &Path, paths: &semgraph_core::IndexPaths) -> Resu
     let branch = paths.branch().unwrap_or_default().to_string();
     // The worktree is served by its region's daemon, which serves the other
     // layers of the region too: it drains, and the next request of any of
-    // them starts it again. A daemon an older release ran for this worktree
-    // goes as well.
+    // them starts it again.
     let left_as_it_was = |detail: String| {
         anyhow!(
             "{detail}; the layer of {} is left as it was",
             short_branch(&branch)
         )
     };
-    drain_outcome(semgraph_daemon::retire_legacy_daemon(project)).map_err(left_as_it_was)?;
     let identity = semgraph_daemon::daemon_identity(project)?;
     drain_project_daemon(project, &identity).map_err(left_as_it_was)?;
     let root_paths = index_paths(paths.store_project())?;
@@ -2255,7 +2253,6 @@ fn cmd_uninit(path: Option<PathBuf>, force: bool) -> Result<()> {
     // command holds the namespace exclusively — and waits for the daemon's
     // post-drain ACK. No pid is ever signalled: an unresponsive daemon makes uninit
     // fail closed with the namespace left recoverable `Uninitialized`.
-    let identity = paths.project_identity().to_string();
     let outcome = semgraph_store::uninit_index_with_drain(
         &paths,
         std::time::Instant::now() + REBUILD_LEASE_TIMEOUT,
@@ -2263,9 +2260,8 @@ fn cmd_uninit(path: Option<PathBuf>, force: bool) -> Result<()> {
         || {
             // Every region's daemon: a buffer region's may outlive its layers
             // until it idles out, and its records go with the store.
-            drain_project_daemon(&project, &identity)?;
-            semgraph_daemon::request_region_daemons_shutdown(&project)
-                .map_err(|error| format!("could not read the region daemons: {error:#}"))?
+            semgraph_daemon::request_store_daemons_shutdown(&project)
+                .map_err(|error| format!("could not read the store's daemons: {error:#}"))?
                 .into_iter()
                 .try_for_each(|outcome| drain_outcome(Ok(outcome)))
         },
@@ -5002,16 +4998,6 @@ fn serve_spawn_or_proxy(
         rendezvous = %describe_rendezvous(project_root),
         "serve_spawn_or_proxy: begin"
     );
-    // A child worktree is served by its region's daemon; one an older release
-    // ran in the worktree's own index root steps aside (ARCHITECT 4.6).
-    match semgraph_daemon::retire_legacy_daemon(project_root) {
-        Ok(semgraph_daemon::ShutdownOutcome::Drained { pid }) => {
-            tracing::info!(pid, "stopped this worktree's daemon of an older release");
-        }
-        Ok(semgraph_daemon::ShutdownOutcome::NoDaemon) => {}
-        Ok(other) => tracing::warn!(?other, "this worktree's older daemon kept running"),
-        Err(error) => tracing::debug!(%error, "no older daemon to retire"),
-    }
     if !daemon_already_running(project_root) {
         return serve_cold_start(project, project_root, no_watch, explicit_path);
     }

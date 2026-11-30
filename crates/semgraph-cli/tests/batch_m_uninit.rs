@@ -383,6 +383,7 @@ fn interrupted_uninit_state_slot_is_recoverable_not_corrupt() {
         (paths.daemon_log(), b"log residue".as_slice()),
         (paths.daemon_socket(), b"socket residue".as_slice()),
     ] {
+        std::fs::create_dir_all(path.parent().unwrap()).expect("stage residue directory");
         std::fs::write(path, bytes).expect("stage removable v2 residue");
     }
 
@@ -1078,6 +1079,7 @@ fn lockless_root_recovery_init_preserves_sentinel_and_builds_current() {
     copy_tree(&mini_fixture(), &project);
     let paths = IndexPaths::resolve(&project, None).expect("resolve lockless paths");
     std::fs::create_dir(paths.current_root()).expect("create existing index root");
+    std::fs::create_dir(paths.daemons_dir()).expect("create existing daemons directory");
     let sentinel = b"sentinel daemon diagnostic\n";
     std::fs::write(paths.daemon_log(), sentinel).expect("write sentinel daemon log");
 
@@ -1114,6 +1116,7 @@ fn lockless_root_recovery_missing_query_and_status_are_actionable() {
     std::fs::create_dir(&project).expect("create project");
     let paths = IndexPaths::resolve(&project, None).expect("resolve lockless paths");
     std::fs::create_dir(paths.current_root()).expect("create existing index root");
+    std::fs::create_dir(paths.daemons_dir()).expect("create existing daemons directory");
     std::fs::write(paths.daemon_log(), b"sentinel\n").expect("write sentinel daemon log");
     let detail = lockless_missing_detail(&project, &paths);
     let project_arg = project.to_str().expect("UTF-8 project path");
@@ -1228,6 +1231,7 @@ fn lockless_root_recovery_race_refuses_state_published_before_kernel_lock() {
     copy_tree(&mini_fixture(), &project);
     let paths = IndexPaths::resolve(&project, None).expect("resolve race paths");
     std::fs::create_dir(paths.current_root()).expect("create existing index root");
+    std::fs::create_dir(paths.daemons_dir()).expect("create existing daemons directory");
     let sentinel = b"sentinel daemon diagnostic\n";
     std::fs::write(paths.daemon_log(), sentinel).expect("write sentinel daemon log");
     std::fs::write(paths.config_toml(), b"[app]\nname = \"semgraph\"\n")

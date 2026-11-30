@@ -64,10 +64,10 @@ fn spawn_detached_daemon_inner(
     // Resolved once, fail-closed: the log target must be the project's own v2
     // rendezvous log, never a reconstructed path.
     let home = crate::paths::DaemonHome::resolve(root)?;
-    // A buffer region's log lives in the store's `daemons/`, which its first
-    // daemon would only create after this redirect: make it now, inside an
-    // index root that already exists.
-    if home.region().is_some() && home.index_paths().current_root().is_dir() {
+    // The log lives in the store's `daemons/`, which the first daemon would
+    // only create after this redirect: make it now, inside an index root that
+    // already exists.
+    if home.index_paths().current_root().is_dir() {
         let _ = std::fs::create_dir_all(home.dir());
     }
     let log_path = home.log();
@@ -297,7 +297,10 @@ mod tests {
         let exe = true_bin();
         let project = temp_root("lockless-existing-root");
         let log = crate::paths::daemon_log_path(&project).expect("resolve daemon log");
-        let index_root = log.parent().expect("daemon log has an index root");
+        let index_root = log
+            .parent()
+            .and_then(Path::parent)
+            .expect("daemon log is in the index root's daemons/");
         fs::create_dir(index_root).expect("create existing index root");
 
         spawn_detached_daemon(exe, &project, false).expect("spawn short-lived daemon command");

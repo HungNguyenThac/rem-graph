@@ -28,10 +28,10 @@ pub(crate) fn index_paths(project_root: &Path) -> Result<IndexPaths> {
 }
 
 /// Where the daemon serving a worktree lives (ARCHITECT 4.2): one daemon for
-/// each region of a store. The root region (the root worktree and every layer
-/// not under a `buffer/<f>` branch) keeps the store's `daemon.{pid,sock,log}`;
-/// a buffer region's are `daemons/<k>.*`, `k` the first 16 hex characters of
-/// `sha256(branch)`.
+/// each region of a store, all in the store's `daemons/`. The root region (the
+/// root worktree and every layer not under a `buffer/<f>` branch) is
+/// `root.{pid,sock,log}`; a buffer region's is `<k>.*`, `k` the first 16 hex
+/// characters of `sha256(branch)`.
 #[derive(Debug, Clone)]
 pub struct DaemonHome {
     paths: IndexPaths,
@@ -74,26 +74,18 @@ impl DaemonHome {
         }
     }
 
-    /// The directory holding this region's pid, socket and log.
+    /// The directory holding every daemon's pid, socket and log.
     #[must_use]
     pub fn dir(&self) -> PathBuf {
-        match &self.region {
-            None => self.paths.current_root().to_path_buf(),
-            Some(_) => self.paths.daemons_dir(),
-        }
+        self.paths.daemons_dir()
     }
 
     fn file(&self, extension: &str) -> PathBuf {
-        match &self.region {
-            None => self
-                .paths
-                .current_root()
-                .join(format!("daemon.{extension}")),
-            Some(branch) => self
-                .paths
-                .daemons_dir()
-                .join(format!("{}.{extension}", region_key(branch))),
-        }
+        let name = self
+            .region
+            .as_deref()
+            .map_or_else(|| "root".to_string(), region_key);
+        self.dir().join(format!("{name}.{extension}"))
     }
 
     #[must_use]
@@ -254,7 +246,8 @@ mod tests {
         let paths = index_paths(&project).unwrap();
         assert_eq!(daemon_pid_path(&project).unwrap(), paths.daemon_pid());
         assert_eq!(daemon_log_path(&project).unwrap(), paths.daemon_log());
-        assert_eq!(rendezvous_dir(&project).unwrap(), paths.current_root());
+        assert_eq!(rendezvous_dir(&project).unwrap(), paths.daemons_dir());
+        assert_eq!(paths.daemons_dir(), paths.current_root().join("daemons"));
         assert!(
             paths.current_root().starts_with(project.join(".semgraph")),
             "the default rendezvous dir is the v2 current root: {}",

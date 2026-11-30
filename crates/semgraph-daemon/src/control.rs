@@ -202,11 +202,10 @@ pub fn request_daemon_shutdown_of(
     ))
 }
 
-/// Ask every buffer-region daemon of the store `project_root` belongs to
-/// (`daemons/*.pid`) to shut down, each bound to its own region identity, and
-/// return the outcome of each that was recorded. The root region's daemon is
-/// [`request_daemon_shutdown`]'s.
-pub fn request_region_daemons_shutdown(project_root: &Path) -> Result<Vec<ShutdownOutcome>> {
+/// Ask every daemon of the store `project_root` belongs to (`daemons/*.pid`,
+/// one per region) to shut down, each bound to its own region's identity, and
+/// return the outcome of each that was recorded.
+pub fn request_store_daemons_shutdown(project_root: &Path) -> Result<Vec<ShutdownOutcome>> {
     let paths = crate::paths::index_paths(project_root)?;
     let dir = paths.daemons_dir();
     let entries = match std::fs::read_dir(&dir) {
@@ -229,16 +228,10 @@ pub fn request_region_daemons_shutdown(project_root: &Path) -> Result<Vec<Shutdo
         else {
             continue;
         };
-        let Some(region) = info.region else {
-            if info.pid > 0 && crate::process::is_process_alive(info.pid) {
-                outcomes.push(ShutdownOutcome::Declined {
-                    pid: info.pid,
-                    detail: format!("{} names no region", pid_path.display()),
-                });
-            }
-            continue;
+        let identity = match &info.region {
+            None => paths.project_identity().to_string(),
+            Some(region) => format!("{}#{region}", paths.project_identity()),
         };
-        let identity = format!("{}#{region}", paths.project_identity());
         outcomes.push(shutdown_recorded(
             &pid_path,
             info.socket_path,
@@ -293,24 +286,6 @@ fn exchange_status(socket_path: &Path, identity: &str) -> Result<serde_json::Val
     let mut reply = String::new();
     reader.read_line(&mut reply)?;
     Ok(serde_json::from_str(reply.trim())?)
-}
-
-/// Stop the daemon a release before region daemons ran for a child worktree
-/// in the worktree's own index root (ARCHITECT 4.6), so the worktree is served
-/// and watched by its region's daemon only. `NoDaemon` for a root worktree,
-/// whose daemon was always the root region's.
-pub fn retire_legacy_daemon(project_root: &Path) -> Result<ShutdownOutcome> {
-    let paths = crate::paths::index_paths(project_root)?;
-    let legacy = paths.legacy_daemon_pid();
-    if legacy == paths.daemon_pid() {
-        return Ok(ShutdownOutcome::NoDaemon);
-    }
-    Ok(shutdown_recorded(
-        &legacy,
-        paths.own_root().join("daemon.sock"),
-        paths.own_identity(),
-        |_| true,
-    ))
 }
 
 /// Shut down the live daemon `pid_path` records, at its recorded socket
@@ -565,6 +540,7 @@ mod tests {
             started_at: 1,
             region: None,
         };
+        std::fs::create_dir_all(paths.daemons_dir()).unwrap();
         std::fs::write(
             paths.daemon_pid(),
             crate::lock::encode_lock_info(&info).unwrap(),

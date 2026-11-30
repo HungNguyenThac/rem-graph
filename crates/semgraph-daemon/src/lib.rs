@@ -36,7 +36,7 @@ use anyhow::{Context, Result, bail};
 pub use control::{
     CONTROL_PROTOCOL, ControlAck, ControlFrame, ShutdownOutcome, parse_control_frame,
     query_daemon_status, request_daemon_shutdown, request_daemon_shutdown_of,
-    request_region_daemons_shutdown, retire_legacy_daemon,
+    request_store_daemons_shutdown,
 };
 pub use install::{InstallIdentity, SEMGRAPH_DAEMON_INSTALL_CHECK_MS, install_check_interval};
 pub use lease_keeper::{

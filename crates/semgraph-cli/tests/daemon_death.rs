@@ -74,7 +74,7 @@ impl Project {
         loop {
             let up = semgraph_daemon::recorded_socket_path(&self.root)
                 .is_ok_and(|socket| semgraph_daemon::rendezvous_accepts(&socket));
-            let pid = std::fs::read(self.root.join(".semgraph/daemon.pid"))
+            let pid = std::fs::read(self.root.join(".semgraph/daemons/root.pid"))
                 .ok()
                 .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
                 .and_then(|record| record.get("pid")?.as_u64());
@@ -237,7 +237,7 @@ fn a_daemon_over_its_memory_limit_is_replaced() {
         std::thread::sleep(Duration::from_millis(100));
     }
     session.assert_search_answers();
-    let log = std::fs::read_to_string(project.root.join(".semgraph/daemon.log")).unwrap();
+    let log = std::fs::read_to_string(project.root.join(".semgraph/daemons/root.log")).unwrap();
     assert!(log.contains("over [daemon] memory_limit_mb"), "{log}");
 }
 

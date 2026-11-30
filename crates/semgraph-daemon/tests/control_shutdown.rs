@@ -250,8 +250,8 @@ fn an_exhausted_drain_budget_replies_incomplete_instead_of_success() {
 fn an_incomplete_drain_reply_is_unresponsive_and_never_signals_the_owner() {
     let project = temp_project("incomplete-drain");
     let paths = paths_of(&project);
-    std::fs::create_dir_all(paths.current_root()).expect("create the v2 rendezvous dir");
-    let socket = paths.current_root().join("daemon.sock");
+    std::fs::create_dir_all(paths.daemons_dir()).expect("create the v2 rendezvous dir");
+    let socket = paths.daemon_socket();
 
     // A stub rendezvous that answers every control frame with an INCOMPLETE drain,
     // recorded as owned by THIS live process.

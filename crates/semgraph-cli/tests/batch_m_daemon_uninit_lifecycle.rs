@@ -312,6 +312,7 @@ fn write_owner_record(paths: &IndexPaths, pid: u32) {
         started_at: 1,
         region: None,
     };
+    fs::create_dir_all(paths.daemons_dir()).expect("create the daemons directory");
     fs::write(
         paths.daemon_pid(),
         encode_lock_info(&info).expect("encode owner record"),

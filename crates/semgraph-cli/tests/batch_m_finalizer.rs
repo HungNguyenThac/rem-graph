@@ -398,6 +398,7 @@ fn building_state_recovery_unlock_clears_only_stale_locks_and_keeps_reads_blocke
     let paths = IndexPaths::resolve(&project, None).expect("resolve default index paths");
     stage_interrupted_building(&paths, false);
     let states_before = slot_bytes(&paths);
+    std::fs::create_dir_all(paths.daemons_dir()).expect("create the daemons directory");
     std::fs::write(paths.daemon_pid(), b"stale pid record").expect("write stale daemon pid");
     let transient_lock = paths.current_root().join("semgraph.lock");
     std::fs::write(&transient_lock, b"stale lock").expect("write stale transient lock");

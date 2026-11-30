@@ -1393,8 +1393,10 @@ The launcher selects a mode in this exact order:
 
 When the daemon starts, it detaches from the parent process group (Unix:
 `process_group(0)`; Windows: `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP`).
-Its stdout and stderr are appended to `.semgraph/daemon.log`. The Unix socket
-is at `.semgraph/daemon.sock`; the pid/lock file lives alongside it.
+Its stdout and stderr are appended to `.semgraph/daemons/root.log`. The Unix
+socket is at `.semgraph/daemons/root.sock`; the pid/lock file lives alongside
+it. (A [buffer region's](#region-daemons) daemon uses `<k>.*` in the same
+directory.)
 
 The daemon also takes an OS kernel exclusive lock on `.semgraph/writer.pid`
 before it publishes the rendezvous. That stable file is never unlink/recreated as
@@ -1427,7 +1429,7 @@ A daemon serves only a current index. Before it publishes its socket it upgrades
 a complete index an older extraction version built, as
 [Extraction-version upgrades](#extraction-version-upgrades) describes. It
 refuses to start when that upgrade fails or the index is otherwise not current,
-logging the reason to `.semgraph/daemon.log`.
+logging the reason to `.semgraph/daemons/root.log`.
 
 A daemon keeps running the code it started with, so after an upgrade the
 project's daemon can be an older build than the session that finds it. A
@@ -1450,9 +1452,9 @@ serving reads, and asks on stderr to be restarted.
 On filesystems that reject binding an `AF_UNIX` socket inside the project
 directory (ExFAT/FAT, some network mounts, WSL DrvFs), the daemon falls back
 through a deterministic candidate chain — first the project-dir
-`.semgraph/daemon.sock`, then a hashed socket under the system temp dir — and
+`.semgraph/daemons/root.sock`, then a hashed socket under the system temp dir — and
 records the socket it actually bound in the lock file. The pid/lock file always
-stays at `.semgraph/daemon.pid`, and clients read the recorded socket from the
+stays at `.semgraph/daemons/root.pid`, and clients read the recorded socket from the
 lock, so they attach to whichever candidate the daemon chose.
 
 #### Region daemons
@@ -1461,9 +1463,9 @@ An index with child layers runs one daemon per region, not per worktree: the
 root region is the main branch and every layer under no `buffer/<f>` branch
 (a hotfix branched from the main branch is in it), and each `buffer/<f>` is
 the head of a region holding the buffer and the layers under it
-(`ticket/<f>/*`). The root region's daemon keeps the store's
-`daemon.{pid,sock,log}`; a buffer region's lives in the store's `daemons/`
-([data model](data-model.md#layered-storage)), so it keeps running when the
+(`ticket/<f>/*`). Every daemon lives in the store's `daemons/`
+([data model](data-model.md#layered-storage)): `root.{pid,sock,log}` for the
+root region, `<k>.*` for a buffer region, so it keeps running when the
 buffer's worktree is removed. A worktree's session reaches its region's
 daemon; after `git switch` to a branch of another region its next call is
 refused with `wrongRegion` and asked again of the right daemon. The daemon
@@ -1473,12 +1475,9 @@ idle timeout without one. A daemon of another region whose branch shares the
 
 `semgraph uninit` in a child worktree stops its region's daemon (the next
 call of any of the region's worktrees starts it again), and `uninit` of the
-root stops every region's. A daemon an older release ran in a child
-worktree's own index root is stopped when a session of that worktree starts.
-Before going back to an older release, stop the region daemons
-(`semgraph uninit` is not needed: ending the sessions and waiting for the idle
-exit is enough); an older daemon cannot take a worktree whose writer lock a
-region daemon holds.
+root stops every region's. A release before region daemons kept its daemon
+elsewhere and is not upgraded in place: uninstall it, then install and
+`semgraph init` again.
 
 #### Daemon settings (`[daemon]`)
 
