@@ -101,12 +101,12 @@ rows, and across layers by the triggers.
 
 Four tables describe the layers themselves:
 
-| Table        | Columns                                                                     | Contract                                                                                                                                                                                                                        |
-| ------------ | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `layers`     | `id`, `branch`, `parent_id`, `epoch`, `working_epoch`, `status`, `worktree` | one row per layer; the base schema inserts the root layer, `id = 1`; a child is keyed by `branch` (`refs/heads/...`, unique) and `worktree` is the path of the worktree last seen with it checked out; both `NULL` for the root |
-| `layer_lens` | `layer`, `ancestor`, `pin`, `depth`                                         | a layer's ancestors and the epoch it sees each one at                                                                                                                                                                           |
-| `hidden`     | `tbl`, `rid`, `layer`, `born`, `died`                                       | an ancestor's row that a layer replaced or deleted for itself                                                                                                                                                                   |
-| `file_stats` | `layer`, `path`, `size`, `modified_at`                                      | each layer's observation of its working tree; written with the `files` row, and by a sync whose content hash matched                                                                                                            |
+| Table        | Columns                                                                             | Contract                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ------------ | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `layers`     | `id`, `branch`, `parent_id`, `epoch`, `working_epoch`, `status`, `worktree`, `head` | one row per layer; the base schema inserts the root layer, `id = 1`; a child is keyed by `branch` (`refs/heads/...`, unique) and `worktree` is the path of the worktree last seen with it checked out; both `NULL` for the root. `status` is `active`, or `removing` while the layer is removed. `head` is the commit the last finished sync of a layer that others pin indexed from a clean worktree, `NULL` otherwise |
+| `layer_lens` | `layer`, `ancestor`, `pin`, `depth`                                                 | a layer's ancestors and the epoch it sees each one at                                                                                                                                                                                                                                                                                                                                                                   |
+| `hidden`     | `tbl`, `rid`, `layer`, `born`, `died`                                               | an ancestor's row that a layer replaced or deleted for itself                                                                                                                                                                                                                                                                                                                                                           |
+| `file_stats` | `layer`, `path`, `size`, `modified_at`                                              | each layer's observation of its working tree; written with the `files` row, and by a sync whose content hash matched                                                                                                                                                                                                                                                                                                    |
 
 An index is the root layer of its worktree; once it has child layers, its
 worktree is the one on the main branch, and it is indexed clean.
@@ -147,6 +147,22 @@ is a row written by the same sync. A `hidden` record ends the same way, and a
 layer holds at most one live record per row. Layer-local metadata is never
 versioned. Writes outside a sync (a rebuild, `init --parent`) are born at the
 layer's epoch and refused on a layer with active children.
+
+Re-anchoring (`semgraph sync --reanchor`) is one sync of a child that first,
+in one transaction on the sync's isolated connection, ends every live row and
+`hidden` record of the layer as a sync would end them (dying where a
+descendant's pin sees them), deletes its `file_stats` and pins it on its
+parent's current epoch exactly as `init --parent` pins a new layer; the full
+sync that follows writes only what the branch changes against that parent.
+
+A dead row is kept while some pin on its layer sees it (`born <= pin < died`).
+After a re-anchor, a removal and in `semgraph layers prune`, the dead rows and
+dead `hidden` records no pin sees are deleted in batches, with the
+`chunk_terms` of a deleted chunk and every `hidden` record on a deleted row;
+no layer's view changes, so no epoch moves. Removing a layer marks it
+`removing` (no lens opens it from then on), deletes its rows, `hidden`
+records, `file_stats` and `layer_lens` rows in batches, and its `layers` row
+last; a layer another layer pins is never removed.
 
 `project_metadata` keys fall in three kinds for layers. Store-wide keys
 (`indexed_with_extraction_version`, `indexed_with_version`) are the root's:
@@ -650,7 +666,9 @@ The base schema creates:
   `idx_*_nonbase` on `(layer, born, died)` over rows that are not live root
   rows, and `idx_*_root_born` on `born` over root rows written after epoch 1.
   The last two are what a lens reads to find the rows it must hide, and both
-  are empty in a single-layer index.
+  are empty in a single-layer index;
+- `idx_hidden_layer` on `hidden(layer, died)`: a layer's own hide records,
+  which removing a layer and dropping dead records walk.
 
 The former `idx_edges_source` and `idx_edges_target` are intentionally absent:
 the composite indexes cover their left-prefix lookups.

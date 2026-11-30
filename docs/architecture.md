@@ -134,6 +134,17 @@ lease/state gates are configured by the store rather than by callers.
 See [`data-model.md`](data-model.md) for the current schema version, tables,
 indexes, and migration history.
 
+Worktrees of one repository can share one database as layers: the worktree on
+the main branch holds the root layer, and each other branch is a child layer
+that stores only what it changes against its parent, which it reads at a
+pinned epoch ([data model](data-model.md#layered-storage)). A layer's life:
+`init --parent` creates it pinned on its parent; its syncs version their
+writes by epoch, so a parent syncs while children pin it; `sync --reanchor`
+moves its pin to the parent's current state once its branch holds it;
+`uninit`, `layers rm`, and the root's sync for a deleted branch remove it; and
+the dead rows no pin sees are dropped after each of those
+([CLI](cli.md#semgraph-init---parent--child-layers-of-one-index)).
+
 ### Resolution
 
 `ReferenceResolver` reads the complete extracted snapshot (or the bounded

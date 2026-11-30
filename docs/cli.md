@@ -25,9 +25,10 @@
 | `skill uninstall` | Remove the skill from agent skill directories                                                                                            | `-t/--target`, `--global`, `--local`, `-y/--yes`                                                                                           |
 | `skill status`    | Report install state per agent (up to date / locally modified / outdated / not installed)                                                | `-t/--target`, `--global`, `--local`                                                                                                       |
 | `init`            | Initialize `.semgraph/` and run the first full index                                                                                     | `[path]`, `-t/--target` (also write project-level MCP config; default `none`), `-y/--yes`, `--parent <worktree>`, `--drop-layers`          |
-| `uninit`          | Delete the project's `.semgraph/` index                                                                                                  | `[path]`, `-f/--force`                                                                                                                     |
+| `uninit`          | Delete the project's `.semgraph/` index; in a child layer's worktree, remove only its layer                                              | `[path]`, `-f/--force`                                                                                                                     |
+| `layers`          | List the layers of the repository's shared index; `rm` removes one, `prune` removes what no branch needs                                 | `[path]`, `-j/--json`; `rm <branch>`, `prune` (`--merged`, `--dry-run`), `-p/--path`                                                       |
 | `index`           | (Re-)index in full                                                                                                                       | `[path]`, `-f/--force`, `-q/--quiet`, `-v/--verbose`                                                                                       |
-| `sync`            | Incremental sync: re-index only changed files, drop deleted ones, re-resolve                                                             | `[path]`, `-q/--quiet`                                                                                                                     |
+| `sync`            | Incremental sync: re-index only changed files, drop deleted ones, re-resolve                                                             | `[path]`, `-q/--quiet`, `--reanchor`                                                                                                       |
 | `status`          | Print index stats (files/nodes/edges/DB size/journal)                                                                                    | `[path]`, `-j/--json`                                                                                                                      |
 | `search`          | FTS5 + multi-signal scored symbol search                                                                                                 | `<search>`, `-p`, `-l/--limit`, `-k/--kind`, `-j/--json`, `--strict`                                                                       |
 | `files`           | List indexed files (tree/flat/grouped)                                                                                                   | `-p`, `--filter <DIR>`, `--language <LANG>`, `--pattern`, `--format`, `--max-depth`, `-j`                                                  |
@@ -394,14 +395,83 @@ sync that fails leaves its layer mid-sync: `init --parent` on it is refused
 until `semgraph sync` finishes it, and its children are unaffected. In the root worktree, `index`, a rebuilding `init`,
 and `uninit` refuse while child layers exist, naming each child's branch and
 worktree; `init --drop-layers` rebuilds anyway, and each child then runs
-`init --parent` again. In a child worktree, `index` and `uninit` are refused,
-and `init` without `--parent` points at `sync`.
+`init --parent` again. In a child worktree, `index` is refused, `uninit`
+removes only that layer ([below](#removing-layers)), and `init` without
+`--parent` points at `sync`.
 
 ```bash
 semgraph init ~/src/app                                  # the index, in the worktree on main
 semgraph init ~/src/app-ticket-1 --parent ~/src/app      # the ticket's branch, a layer of main
 semgraph init ~/src/app-t2 --parent                      # ticket/<f>/<id> on buffer/<f>, else on main
 semgraph init --drop-layers ~/src/app                    # rebuild the root, dropping its layers
+```
+
+#### Re-anchoring a layer
+
+A child reads its parent as the parent was when the child was made. After its
+branch is rebased onto, or merges, the parent as it now is, the files the
+parent changed since then show up as the child's own changes: a plain sync
+keeps the child correct, but the child holds a copy of them.
+`semgraph sync --reanchor [path]`, in the child's worktree, pins the child on
+its parent's current state and syncs the whole tree once, so the layer holds
+only what its branch changes against that parent; the rows of the parent that
+no layer sees any more are dropped. It is one sync: a reader sees the layer
+before or after it, never in between. A layer others build on keeps exactly
+what its children see. It is refused, changing nothing, in the root worktree
+and while the parent, or a layer the parent reads, has an unfinished sync. A
+re-anchoring sync that fails leaves the layer mid-sync (`status` says so);
+the next `semgraph sync` hashes the whole tree and finishes it.
+
+Re-anchoring is due when the parent has synced past the child's pin and the
+child's branch already holds the commit the parent last indexed from a clean
+worktree (recorded for every layer another layer builds on). `status`
+reports it (`reanchorDue`), as does `semgraph layers`, and a tool answer
+from that worktree ends with a line saying so. With
+
+```toml
+[layers]
+reanchor = "auto"   # default "manual"
+```
+
+in the shared index's `config.toml`, a child's sync, a watcher's included,
+re-anchors whenever it is due; a commit in the child alone never makes it
+due. A `[layers]` value that cannot be read leaves `manual` in force, with a
+warning.
+
+#### Removing layers
+
+`semgraph uninit --force` in a child worktree stops that worktree's daemon,
+removes its layer from the shared index and removes its `layer.json`; every
+other layer keeps what it sees. Moving a layer onto another parent is
+`uninit --force` and `init --parent <new parent>`. `semgraph layers rm
+<branch> [-p <worktree>]` removes a layer from any worktree of the
+repository, for a branch whose worktree is gone. Both refuse a layer other
+layers build on, naming them. A removal that stops part way leaves the layer
+`removing`: every command in its worktree is refused until `semgraph layers
+prune` (or the same removal again) finishes it.
+
+The layer of a deleted branch that no layer builds on is removed when the
+root syncs and when `init --parent` runs, each with a log line naming the
+branch; a renamed branch is a deleted one, and its worktree runs `init
+--parent` again. If git cannot list the branches, or lists no main branch,
+nothing is removed. `semgraph layers prune [--merged] [--dry-run] [-p
+<worktree>]` does the same on request, finishes stopped removals, with
+`--merged` also removes the leaf layers whose branch is merged into its
+parent's and checked out in no worktree, and drops every dead row no layer
+sees; `--dry-run` prints what it would remove.
+
+`semgraph layers [path] [--json]` lists every layer of the shared index:
+branch, parent, worktree (and whether it still exists), whether the branch is
+present, merged into its parent's, or deleted, epoch, unfinished sync or
+`removing`, how many files the layer holds itself, its pin on each ancestor
+with how many of the ancestor's dead rows that pin keeps, and whether
+re-anchoring is due. It reads under a shared lease.
+
+```bash
+semgraph sync --reanchor ~/src/app-ticket-1     # after rebasing the ticket onto main
+semgraph layers ~/src/app                        # what each layer holds and keeps
+semgraph uninit --force ~/src/app-ticket-1       # remove one layer
+semgraph layers prune --merged -p ~/src/app      # remove merged and deleted branches' layers
 ```
 
 ---
@@ -1201,7 +1271,8 @@ not finish, `status --json` adds `layerEpoch` (the layer's epoch),
 `{branch, pin, epoch}` per ancestor, nearest first, `branch` `null` for the
 root; `epoch - pin` is how far the ancestor moved since), and for a root with
 child layers whose worktree is not clean `rootNotClean` (why, with the
-uncommitted paths). A single-layer index omits them all. Human output prints
+uncommitted paths), and for a child `reanchorDue` (whether
+[re-anchoring](#re-anchoring-a-layer) is due). A single-layer index omits them all. Human output prints
 one line for each that is not the normal state.
 
 While an incremental sync runs, its writes are in the WAL and the index stays
