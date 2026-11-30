@@ -1694,6 +1694,32 @@ impl Store {
     }
 }
 
+/// The daemon region of the layer `paths` works as (ARCHITECT 4.1): the
+/// branch of the nearest layer at or above it named `buffer/<f>`, or `None`
+/// for the root region (the root worktree, and every layer not under a
+/// buffer). By name, not by shape: whether a branch has children changes over
+/// time, its name does not.
+///
+/// Read like [`active_child_layers`], without a lease: `layers` only changes
+/// in a mutation that folds its log, and a reader that raced one is told
+/// `WrongRegion` by the daemon and asks again.
+pub fn daemon_region(paths: &IndexPaths) -> Result<Option<String>> {
+    let Some(branch) = paths.branch() else {
+        return Ok(None);
+    };
+    let db = paths.current_db();
+    let (conn, _source) = open_read_only_without_sidecars(&db)?;
+    crate::lens::region_head(&conn, branch)
+        .map_err(|source| StoreError::Configure {
+            path: db.clone(),
+            source,
+        })?
+        .ok_or_else(|| StoreError::NoLayerForBranch {
+            store: paths.current_root().to_path_buf(),
+            branch: branch.to_string(),
+        })
+}
+
 /// Branches and worktree paths of the active child layers in the store at `db`;
 /// empty when there is no readable layered store there (a schema 11 store,
 /// which lacks the branch column, never had a child).

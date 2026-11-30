@@ -925,6 +925,43 @@ pub(crate) fn branch_layer(conn: &Connection, branch: &str) -> rusqlite::Result<
     .optional()
 }
 
+/// The branch prefix that heads a daemon region: `refs/heads/buffer/<f>`.
+pub const REGION_BRANCH_PREFIX: &str = "refs/heads/buffer/";
+
+/// Whether `branch` (`refs/heads/...`) heads a daemon region.
+pub fn is_region_head(branch: &str) -> bool {
+    branch
+        .strip_prefix(REGION_BRANCH_PREFIX)
+        .is_some_and(|feature| !feature.is_empty())
+}
+
+/// The head of the daemon region of `branch`'s layer: the branch of the
+/// nearest layer at or above it that [`is_region_head`], `Some(None)` for the
+/// root region, `None` when the store has no layer for `branch`.
+pub(crate) fn region_head(
+    conn: &Connection,
+    branch: &str,
+) -> rusqlite::Result<Option<Option<String>>> {
+    // Every layer from `branch` up to the root, nearest first.
+    let chain: Vec<Option<String>> = conn
+        .prepare(
+            "WITH RECURSIVE up(id, branch, parent_id, depth) AS ( \
+               SELECT id, branch, parent_id, 0 FROM main.layers WHERE branch = ?1 \
+               UNION ALL \
+               SELECT l.id, l.branch, l.parent_id, up.depth + 1 \
+                 FROM main.layers l JOIN up ON l.id = up.parent_id) \
+             SELECT branch FROM up ORDER BY depth",
+        )?
+        .query_map([branch], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok((!chain.is_empty()).then(|| {
+        chain
+            .into_iter()
+            .flatten()
+            .find(|branch| is_region_head(branch))
+    }))
+}
+
 /// Build the lens of `layer` on `conn`; a writing `mode` also installs the
 /// triggers. [`LensMode::Sync`] marks the layer mid-sync (`working_epoch`) and
 /// returns the working epoch its rows are born at; the sync ends it with
@@ -2264,6 +2301,37 @@ mod tests {
     /// sibling sees none of the buffer's.
     /// Design G1: a layer is pinned only on a chain whose every layer finished
     /// its last sync; a worktree gets its own layer back, never a second one.
+    /// ARCHITECT 4.1: a layer's region is headed by the nearest `buffer/<f>`
+    /// at or above it, by name; a layer under no buffer is in the root region.
+    #[test]
+    fn a_layers_region_is_its_nearest_buffer() {
+        let dir = std::env::temp_dir().join(format!("lens-region-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let raw = Connection::open(dir.join("db.sqlite")).unwrap();
+        raw.execute_batch(BASE_SCHEMA).unwrap();
+        let buffer = "refs/heads/buffer/qr";
+        let b = create_child_layer(&raw, buffer, Path::new("b"), 1).unwrap();
+        create_child_layer(&raw, "refs/heads/ticket/qr/1", Path::new("t"), b).unwrap();
+        let fix = create_child_layer(&raw, "refs/heads/fix", Path::new("f"), 1).unwrap();
+        create_child_layer(&raw, "refs/heads/buffer/", Path::new("e"), fix).unwrap();
+        let head = |branch: &str| region_head(&raw, branch).unwrap();
+        assert_eq!(head(buffer), Some(Some(buffer.to_string())));
+        assert_eq!(
+            head("refs/heads/ticket/qr/1"),
+            Some(Some(buffer.to_string()))
+        );
+        assert_eq!(head("refs/heads/fix"), Some(None));
+        assert_eq!(
+            head("refs/heads/buffer/"),
+            Some(None),
+            "a buffer has a name"
+        );
+        assert_eq!(head("refs/heads/gone"), None);
+        assert!(!is_region_head("refs/heads/Buffer/qr"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn creating_a_child_layer_checks_the_chain_and_the_worktree() {
         let dir = std::env::temp_dir().join(format!("lens-create-{}", std::process::id()));
