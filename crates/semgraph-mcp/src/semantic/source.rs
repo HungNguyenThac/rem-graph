@@ -48,6 +48,19 @@ pub fn share_embeddings_in_memory() {
     SHARE_EMBEDDINGS.store(true, Ordering::Relaxed);
 }
 
+/// Drop the vectors this process holds in its own memory, the heap copy of
+/// a store and every layer view, so a daemon over its memory limit gives them
+/// back before it would restart (ARCHITECT 4.4). Mapped segments stay: their
+/// pages are shared, not the process's own. The next query of each layer
+/// builds what it needs again; one running now keeps what it holds until it
+/// ends.
+pub fn release_held_vectors() {
+    *HELD_EMBEDDINGS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    vectors().views.clear();
+}
+
 /// Chunk rows held in memory, in ascending id, with the embeddings decoded
 /// and their norms taken once.
 #[derive(Clone, Default)]
