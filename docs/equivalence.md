@@ -132,6 +132,26 @@ For the current mini fixture:
 cargo test -p semgraph-bench --test equivalence -- --nocapture
 ```
 
+### Layers of a shared index
+
+A child layer of a shared index (`semgraph init --parent`,
+[`cli.md`](cli.md#semgraph-init---parent--child-layers-of-one-index)) must read as the same graph as an
+independent index of the same tree: the layer only changes where rows are
+stored, never what they are. Check it by indexing a copy of the worktree on
+its own and comparing the two with
+[`bench --graph-diff`](benchmark.md#graph-diff), reading the shared database
+as that layer sees it (`<db>@<layer>`, the layer id that `semgraph layers
+--json` lists):
+
+```bash
+target/release/bench --graph-diff /tmp/ticket-copy/.semgraph/semgraph.db \
+  ~/src/app/.semgraph/semgraph.db@3
+```
+
+Exit status 0 is the pass. Layered storage leaves the extraction goldens as
+they are; a change that moves them is a graph change and follows the recipe
+below.
+
 ### Regenerating goldens
 
 Canonical fixture files are committed under `reference/golden/<corpus>/`:

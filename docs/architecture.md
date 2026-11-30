@@ -148,7 +148,10 @@ The root's chunk vectors, the largest data of such a store, are also kept in
 one immutable segment file every daemon of the store maps read-only
 ([data model](data-model.md#shared-vector-segment)); each daemon holds per
 layer only a mask over it and the chunks of the layer's chain, and scores
-every chunk exactly as a read of the layer's lens does.
+every chunk exactly as a read of the layer's lens does. A layer whose chain is mid-sync
+is searched through its lens instead, and when no segment can be built a
+daemon holds that layer's own chunks, never served to another layer
+([MCP](mcp.md#semantic-seeds)).
 
 ### Resolution
 

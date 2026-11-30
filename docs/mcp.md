@@ -581,7 +581,7 @@ the project searched last. When the stored chunks change, the first query
 after it drops the chunks of the files a sync cut again or removed and reads
 the chunks written since; it reads all of them again only after a rebuild or
 when most chunks changed.
-In a shared index with child layers, the daemons of its worktrees do not each
+In a shared index with child layers, the daemons of its regions do not each
 hold the root's chunks: the first query that needs them writes the root
 layer's chunk rows, dead rows still kept for a pin included, to one immutable
 segment file in the index root's `vectors/`
@@ -726,6 +726,21 @@ Ranking-only `deprioritize` rules are loaded separately from watcher scope.
 Each request-scoped engine loads the addressed project's JSON rules followed by
 its authoritative TOML rules, so a long-lived stdio or HTTP process observes
 edits on its next search/explore request without changing the graph.
+
+In an index with child layers ([`cli.md`](cli.md#region-daemons)) the daemon
+is the one of the worktree's region, not of the worktree: a session's call goes
+to the daemon of the region its worktree's branch is in, and that daemon
+answers it from the worktree's own layer. The daemon checks every call's
+worktree (and `projectPath`) against its store and region and refuses one it
+does not serve with JSON-RPC error `-32010`, `data.semgraph` `wrongRegion`
+(the worktree's branch is in another region; `data` names the branch and the
+region) or `notServed`, so no answer comes from another layer. After `git
+switch` to a branch of another region mid-session, the session's next call
+is refused with `wrongRegion`, looked up again and sent to the right daemon,
+up to three times before the session answers the call itself from the
+worktree's layer. An answer from a child layer whose last sync found that
+re-anchoring would shrink it ends with a note to run `semgraph sync
+--reanchor` in that worktree; the answer is right either way.
 
 A tool call does not wait for an incremental sync, the watcher's or a
 `semgraph sync` beside it. It answers from the index as it was before that

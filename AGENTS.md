@@ -82,6 +82,11 @@ exclude = ["crates/semgraph-ui/viewer/"]
    root. Filesystem fallbacks must prove lexical containment before probing or
    reading a path. Do not broaden project authority through ancestor discovery,
    symlink guessing, environment-global state, or another project's configuration.
+   Two exceptions, both explicit: a child-layer worktree (`semgraph init
+   --parent`) reads and writes the shared index of its repository's root
+   worktree, which its own `layer.json` names and which must belong to the same
+   repository; and a daemon socket whose path is too long for the platform
+   binds in the temporary directory, recorded in its pid record.
 6. **Fail closed.** Ambiguous resolution stays unresolved. Unsafe stale source is
    served whole or omitted, never sliced using stale line ranges. Lock, checksum,
    migration, and release validation failures must stop rather than silently skip.
