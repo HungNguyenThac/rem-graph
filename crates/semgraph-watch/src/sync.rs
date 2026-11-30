@@ -331,6 +331,17 @@ impl std::fmt::Display for RootNotClean {
 
 impl std::error::Error for RootNotClean {}
 
+/// Whether `err` is a sync that wrote nothing because its worktree is not
+/// what its layer holds yet ([`GitOperationInProgress`], [`RootNotClean`]).
+/// The index stays at its last consistent state and is read as it is; the
+/// sync is owed, not failed: a watcher retries a full reconcile until one
+/// commits.
+#[must_use]
+pub fn is_sync_paused(err: &anyhow::Error) -> bool {
+    err.chain()
+        .any(|cause| cause.is::<GitOperationInProgress>() || cause.is::<RootNotClean>())
+}
+
 /// Every sync entry point runs this before it opens a writer. A layer is what
 /// its branch holds: while git rebases or merges it, its files may hold
 /// conflict markers, so the sync writes nothing. The root of a store with

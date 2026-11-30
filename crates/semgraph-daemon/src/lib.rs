@@ -602,7 +602,10 @@ async fn run_accept_loop_async(
     let watcher = start_project_watcher(&project_root, &options, &lease_loops);
 
     let catch_up_done = if std::env::var(SEMGRAPH_SKIP_STARTUP_CATCHUP).as_deref() != Ok("1") {
-        Some(spawn_catch_up(&project_root, &lease_loops))
+        let reconcile = watcher
+            .as_ref()
+            .map(semgraph_watch::ProjectWatcher::reconcile_request);
+        Some(spawn_catch_up(&project_root, &lease_loops, reconcile))
     } else {
         thread::spawn(warm_semantic);
         None
@@ -1012,9 +1015,15 @@ fn changed_paths_tail(paths: &[String]) -> String {
 /// daemon was down (#905). Returns an `Arc<AtomicBool>` flipped `true` on
 /// completion. Runs on a detached `std::thread`; the accept loop is never
 /// blocked on it, so the first client's first tool call does not wait.
+///
+/// A catch-up paused because the worktree is not what its layer holds yet (a
+/// dirty root with children, a branch mid-rebase) hands the watcher a full
+/// reconcile, which retries until the worktree is clean: committing or
+/// stashing changes no watched file, so no event would.
 fn spawn_catch_up(
     project_root: &Path,
     lease_loops: &semgraph_watch::SyncCancellation,
+    reconcile: Option<semgraph_watch::ReconcileRequest>,
 ) -> Arc<AtomicBool> {
     let done = Arc::new(AtomicBool::new(false));
     let thread_done = Arc::clone(&done);
@@ -1029,6 +1038,12 @@ fn spawn_catch_up(
                         changed,
                         "caught up {changed} file(s) changed since last run"
                     );
+                }
+            }
+            Err(err) if semgraph_watch::is_sync_paused(&err) => {
+                warn!(error = %err, "daemon catch-up paused; the watcher retries it");
+                if let Some(reconcile) = &reconcile {
+                    reconcile.send();
                 }
             }
             Err(err) => warn!(error = %err, "daemon catch-up sync failed"),

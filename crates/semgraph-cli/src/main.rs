@@ -2679,7 +2679,9 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
     println!("\nSemgraph Status\n");
     println!("Project: {}\n", project.display());
     if layers.mid_sync {
-        println!("Layer:   its last sync did not finish; run `semgraph sync` to finish it\n");
+        println!(
+            "Layer:   a sync is running, or the last one did not finish (`semgraph sync` finishes it)\n"
+        );
     }
     for (branch, pin, epoch) in layers.pins.iter().filter(|(_, pin, epoch)| pin < epoch) {
         println!(

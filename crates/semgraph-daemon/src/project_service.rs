@@ -96,12 +96,24 @@ pub fn retain_project_daemon(project_root: &Path, no_watch: bool) -> Result<Proj
     }
 
     let lease = connect_project_daemon_bounded(project_root.clone())?;
-    semgraph_watch::sync_project_once(&project_root).with_context(|| {
-        format!(
-            "catching up explicit projectPath {} before its first result",
-            project_root.display()
-        )
-    })?;
+    match semgraph_watch::sync_project_once(&project_root) {
+        Ok(_) => {}
+        // The worktree is not what its layer holds yet (a dirty root with
+        // children, a branch mid-rebase): the index stays at its last
+        // consistent state and answers from it, as it does behind a lagging
+        // daemon; the daemon's watcher owes the sync and reports it.
+        Err(err) if semgraph_watch::is_sync_paused(&err) => {
+            tracing::warn!(error = %err, "projectPath catch-up paused; answering from the index as it is");
+        }
+        Err(err) => {
+            return Err(err).with_context(|| {
+                format!(
+                    "catching up explicit projectPath {} before its first result",
+                    project_root.display()
+                )
+            });
+        }
+    }
     Ok(lease)
 }
 

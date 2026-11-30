@@ -136,7 +136,15 @@ pub fn root_not_clean(root: &Path) -> Option<String> {
     }
     let Some(out) = git(
         root,
-        &["status", "--porcelain=v1", "-z", "--ignore-submodules=none"],
+        // Explicit, so a `status.showUntrackedFiles=no` config does not hide
+        // an untracked file the sync's scan would index.
+        &[
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=normal",
+            "--ignore-submodules=none",
+        ],
     ) else {
         return Some("could not be read by `git status`".to_string());
     };

@@ -639,6 +639,9 @@ fn a_dirty_root_with_children_does_not_sync() {
         "{error}"
     );
     git(&master, &["checkout", "--", "src/math.ts"]);
+    // A config that hides untracked files from `git status` does not hide
+    // them from the check: the sync's scan would index them.
+    git(&master, &["config", "status.showUntrackedFiles", "no"]);
     write(&master, "src/draft.ts", "export const draft = 1;\n");
     let error = refused(&["sync", s(&master)]);
     assert!(error.contains("src/draft.ts"), "{error}");

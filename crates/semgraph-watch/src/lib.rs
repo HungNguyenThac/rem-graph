@@ -49,13 +49,14 @@ pub use policy::{
 };
 pub use sync::{
     GitOperationInProgress, OutdatedUpgrade, PendingChanges, RootNotClean, SyncCancellation,
-    SyncOutcome, pending_full_inventory, pending_project_changes, pending_project_changes_detailed,
-    sync_changed_paths, sync_project_once, sync_project_once_cancellable,
-    sync_project_once_with_progress, upgrade_outdated_index_once,
+    SyncOutcome, is_sync_paused, pending_full_inventory, pending_project_changes,
+    pending_project_changes_detailed, sync_changed_paths, sync_project_once,
+    sync_project_once_cancellable, sync_project_once_with_progress, upgrade_outdated_index_once,
 };
 pub use watcher::{
-    LOCK_RECOVERY_INTERVAL, PendingFile, ProjectWatcher, SEMGRAPH_WATCH_SENTINEL_MS, WatchHealth,
-    WatchOptions, start_serve_watcher, watch_health, watch_options_for_project,
+    LOCK_RECOVERY_INTERVAL, PendingFile, ProjectWatcher, ReconcileRequest,
+    SEMGRAPH_WATCH_SENTINEL_MS, WatchHealth, WatchOptions, start_serve_watcher, watch_health,
+    watch_options_for_project,
 };
 #[cfg(feature = "test-hooks")]
 pub use watcher::{WatchHealthGuard, register_watch_health_for_tests};

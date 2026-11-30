@@ -1394,6 +1394,15 @@ impl ProjectWatcher {
         self.degraded.health()
     }
 
+    /// A handle another thread uses to hand this watcher a full reconcile it
+    /// could not run itself (the daemon's startup catch-up, paused because
+    /// the worktree is not what its layer holds yet: a commit or stash
+    /// changes no watched file, so no event would ever bring it back).
+    #[must_use]
+    pub fn reconcile_request(&self) -> ReconcileRequest {
+        ReconcileRequest(self.tx.clone())
+    }
+
     pub fn ingest_event_for_tests(&self, relative: impl Into<PathBuf>) {
         let _ = self.tx.send(LoopMessage::Event(WatchEventBatch::paths(vec![
             relative.into(),
@@ -1460,10 +1469,25 @@ impl Drop for ProjectWatcher {
     }
 }
 
+/// See [`ProjectWatcher::reconcile_request`].
+#[derive(Clone)]
+pub struct ReconcileRequest(Sender<LoopMessage>);
+
+impl ReconcileRequest {
+    /// Have the watcher run a full reconcile now; while it stays paused, the
+    /// watcher reports [`WatchHealth::Recovering`] and retries on its slow
+    /// cadence. A no-op once the watcher has stopped.
+    pub fn send(&self) {
+        let _ = self.0.send(LoopMessage::Reconcile);
+    }
+}
+
 enum LoopMessage {
     Event(WatchEventBatch),
     WatchError(notify::Error),
     Snapshot(Sender<Vec<PendingFile>>),
+    /// A sync outside the loop owes a full reconcile ([`ReconcileRequest`]).
+    Reconcile,
     #[cfg(test)]
     Flush(Sender<()>),
     Stop,
@@ -1930,6 +1954,14 @@ fn event_loop(ctx: EventLoopCtx) {
             Some(LoopMessage::Snapshot(reply)) => {
                 let _ = reply.send(snapshot(&pending));
             }
+            // A recovery already owes a full reconcile on its own cadence, and
+            // a disabled scope syncs nothing.
+            Some(LoopMessage::Reconcile) => {
+                if !degraded.is_recovering() && runtime_scope.enabled {
+                    full_sync_pending = true;
+                    deadline = Some(Instant::now());
+                }
+            }
             #[cfg(test)]
             Some(LoopMessage::Flush(reply)) => {
                 if !pending.is_empty() || full_sync_pending {
@@ -2260,10 +2292,7 @@ fn run_with_backoff(
                 // failure: like contention, the watcher keeps the batch and
                 // retries a full reconcile until git finishes and one commits.
                 // So is a root with child layers whose worktree is not clean.
-                if err.chain().any(|cause| {
-                    cause.is::<crate::sync::GitOperationInProgress>()
-                        || cause.is::<crate::sync::RootNotClean>()
-                }) {
+                if crate::sync::is_sync_paused(&err) {
                     return SyncAttempt::Degraded(err.to_string());
                 }
                 if !is_lock_contention(&err) {
@@ -3916,6 +3945,70 @@ mod tests {
             None,
             "a stopped watcher is unregistered"
         );
+    }
+
+    /// A daemon's startup catch-up that found the root dirty hands the watcher
+    /// a full reconcile with no file event: the watcher pauses as recovering
+    /// and retries until the worktree is clean (a commit changes no watched
+    /// file), then reports healthy.
+    #[test]
+    fn a_reconcile_request_retries_a_paused_sync_until_it_commits() {
+        let _env = crate::test_env::env_guard();
+        let dir = crate::sync::tests::TestDir::new("watch-reconcile-request");
+        let dirty = Arc::new(AtomicBool::new(true));
+        let full_dirty = Arc::clone(&dirty);
+        let full_sync_fn: FullSyncFn = Arc::new(move || {
+            if full_dirty.load(AtomicOrdering::SeqCst) {
+                return Err(crate::sync::RootNotClean {
+                    worktree: PathBuf::from("/w"),
+                    reason: "has 1 uncommitted path(s): a.ts".to_string(),
+                }
+                .into());
+            }
+            Ok(SyncOutcome {
+                files_reindexed: 1,
+                ..Default::default()
+            })
+        });
+        let (outcome_tx, outcome_rx) = mpsc::channel();
+        let watcher = ProjectWatcher::start(
+            dir.path(),
+            WatchOptions {
+                debounce: Duration::from_millis(20),
+                inert_for_tests: true,
+                sync_fn: Some(Arc::new(|_| panic!("no file event was sent"))),
+                full_sync_fn: Some(full_sync_fn),
+                lock_recovery_interval: Duration::from_millis(50),
+                on_sync_complete: Some(Arc::new(move |outcome| {
+                    outcome_tx.send(outcome).unwrap();
+                })),
+                ..WatchOptions::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+        watcher.reconcile_request().send();
+        let mut recovering = false;
+        for _ in 0..80 {
+            if let WatchHealth::Recovering { reason } = watcher.health() {
+                assert!(reason.contains("uncommitted"), "{reason}");
+                recovering = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert!(
+            recovering,
+            "a paused catch-up must leave the watcher recovering"
+        );
+
+        dirty.store(false, AtomicOrdering::SeqCst);
+        let outcome = outcome_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the retried full reconcile commits once the root is clean");
+        assert_eq!(outcome.files_reindexed, 1);
+        assert_eq!(watcher.health(), WatchHealth::Healthy);
+        watcher.stop();
     }
 
     /// A long foreground `index` holds the permanent index lock past a sync's

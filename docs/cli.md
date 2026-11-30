@@ -386,7 +386,10 @@ root worktree is on the main branch and `git status` reports nothing,
 untracked files included: otherwise `semgraph sync` exits non-zero naming up
 to ten uncommitted paths, nothing is written, and a running watcher keeps the
 changes and retries a full reconcile every 30 seconds until the worktree is
-clean. Without child layers the root syncs dirty or clean, as any index. A
+clean (a daemon whose startup catch-up finds it dirty hands its watcher the
+same retry). Reads are not blocked: queries of the root, MCP calls with a
+`projectPath` included, answer from the last clean sync, while the watcher
+reports the sync as recovering. Without child layers the root syncs dirty or clean, as any index. A
 sync that fails leaves its layer mid-sync: `init --parent` on it is refused
 until `semgraph sync` finishes it, and its children are unaffected. In the root worktree, `index`, a rebuilding `init`,
 and `uninit` refuse while child layers exist, naming each child's branch and
@@ -1194,7 +1197,7 @@ top-level integer `walSizeBytes` in raw bytes. A healthy sidecar-free index omit
 
 For an index with child layers, a child layer, or a layer whose last sync did
 not finish, `status --json` adds `layerEpoch` (the layer's epoch),
-`layerDirty` (its last sync did not finish), for a child `pins` (one
+`layerDirty` (a sync of it is running, or the last one did not finish), for a child `pins` (one
 `{branch, pin, epoch}` per ancestor, nearest first, `branch` `null` for the
 root; `epoch - pin` is how far the ancestor moved since), and for a root with
 child layers whose worktree is not clean `rootNotClean` (why, with the
