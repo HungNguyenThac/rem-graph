@@ -1296,6 +1296,14 @@ segment of the root's chunks), `heap` (held in the daemon) or `none`
 daemon: a build that failed for another reason, or waited too long for
 another process's, shows as `not-built` and is in the daemon's log.
 
+Every index adds the [region daemon](#region-daemons) of the worktree:
+`daemonRegion` is `root` or the buffer branch heading its region
+(`buffer/<f>`); while that daemon runs, `daemonLayers` is `{worktrees,
+sessions, watchers}` (the worktrees it keeps live, its open sessions, its
+watchers) and `syncQueue` is `{waiting, oldestMs}` (the syncs waiting for
+their turn and the age of the oldest), both asked of the daemon itself; `null`
+when none runs or it does not answer.
+
 While an incremental sync runs, its writes are in the WAL and the index stays
 `current` and readable: `status` reports the size as above and nothing is
 blocked. A leftover WAL, one beside which no sync holds `.semgraph/sync.lock`,
@@ -1446,6 +1454,31 @@ through a deterministic candidate chain — first the project-dir
 records the socket it actually bound in the lock file. The pid/lock file always
 stays at `.semgraph/daemon.pid`, and clients read the recorded socket from the
 lock, so they attach to whichever candidate the daemon chose.
+
+#### Region daemons
+
+An index with child layers runs one daemon per region, not per worktree: the
+root region is the main branch and every layer under no `buffer/<f>` branch
+(a hotfix branched from the main branch is in it), and each `buffer/<f>` is
+the head of a region holding the buffer and the layers under it
+(`ticket/<f>/*`). The root region's daemon keeps the store's
+`daemon.{pid,sock,log}`; a buffer region's lives in the store's `daemons/`
+([data model](data-model.md#layered-storage)), so it keeps running when the
+buffer's worktree is removed. A worktree's session reaches its region's
+daemon; after `git switch` to a branch of another region its next call is
+refused with `wrongRegion` and asked again of the right daemon. The daemon
+watches the worktrees that have a session and gives each one up after the
+idle timeout without one. A daemon of another region whose branch shares the
+16-character key refuses to start, naming both branches.
+
+`semgraph uninit` in a child worktree stops its region's daemon (the next
+call of any of the region's worktrees starts it again), and `uninit` of the
+root stops every region's. A daemon an older release ran in a child
+worktree's own index root is stopped when a session of that worktree starts.
+Before going back to an older release, stop the region daemons
+(`semgraph uninit` is not needed: ending the sessions and waiting for the idle
+exit is enough); an older daemon cannot take a worktree whose writer lock a
+region daemon holds.
 
 #### Daemon settings (`[daemon]`)
 

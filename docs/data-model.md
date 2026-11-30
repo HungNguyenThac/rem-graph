@@ -118,8 +118,12 @@ branch, whose `worktree` is the path of the worktree that has it checked out
 every ancestor of the parent. The child worktree keeps only
 `<index root>/layer.json` (`{"root_project"}`) and a `.gitignore`; the
 database, locks, state slots and `config.toml` are the root worktree's, while
-its daemon pid, log, socket and watcher writer lock stay in its own index
-root. A child layer stores only the rows its tree changes, and the bookkeeping
+its watcher writer lock stays in its own index root. A child is served by its
+region's daemon ([CLI](cli.md#region-daemons)): the root region's records
+are the store's `daemon.{pid,sock,log}`, and a `buffer/<f>` region's are
+`daemons/<k>.{pid,sock,log}` in the store's index root, `k` the first 16 hex
+characters of `sha256` of the full branch, which the pid record names
+(`region`). A child layer stores only the rows its tree changes, and the bookkeeping
 records `hidden` for the parent rows it replaced or deleted.
 
 Each open of a child worktree reads the branch it has checked out (the branch

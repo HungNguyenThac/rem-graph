@@ -309,7 +309,21 @@ and HTTP headers are specified in [`mcp.md`](mcp.md).
 
 `serve --mcp` chooses direct mode or the per-project shared daemon. A daemon owns
 one project rendezvous, accepts multiple client sessions, starts the watcher, and
-exits after its last client has been idle for the configured period. IPC uses Unix
+exits after its last client has been idle for the configured period.
+
+In a layered index the daemon serves a region, not a worktree: the root region
+(the main branch and every layer under no `buffer/<f>` branch) and each
+`buffer/<f>` region (the buffer and the layers under it) have one daemon, so
+the processes number one plus the buffers, not the tickets. A session's client
+hello names its worktree, and every tool call re-reads that worktree's branch
+and region before it runs: a worktree of another repository, of another store
+or of another region is refused, the last with `wrongRegion`, which the
+session's forwarder follows to that region's daemon (at most three times, then
+it answers in-process). The daemon keeps each worktree with a session live
+(its writer lock, watcher and a catch-up sync) and stops it after the idle
+timeout without one; the syncs of one daemon take turns in arrival order. Over
+its memory limit a daemon first drops the vectors it holds, and restarts only
+if that is not enough. IPC uses Unix
 local sockets or Windows named pipes. Project lock/state files stay under the
 selected index root; long Unix socket paths may use a deterministic temporary
 socket location recorded in the rendezvous metadata.
