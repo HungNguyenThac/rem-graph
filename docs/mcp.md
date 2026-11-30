@@ -590,11 +590,15 @@ read-only, so the operating system keeps one copy for all of them. Each layer
 holds only a bitset of the root rows it does not see and the chunks the
 layers of its chain wrote; a sync of one layer leaves the segment and the
 other layers' views alone, and the root's sync makes the next query build a
-segment of its new epoch and remove the old one. A layer whose sync, or
+segment of its new epoch and remove the old one; each layer's next query
+moves its view onto the new segment (its chunks are kept, only the bitset is
+taken again), so no daemon keeps mapping a removed segment. A layer whose sync, or
 whose chain's, is under way is searched through its lens for that query. A
 segment that fails a check is built again; when it cannot be built (a
 directory that cannot be written, a full disk, another process building for
-more than 30 seconds) the daemon holds the chunks as above and logs why.
+more than 30 seconds) a layer that already has a view keeps it, and a layer
+without one has the daemon hold its own chunks as above and log why; chunks
+held that way belong to one layer and are never served to another.
 `status --json` reports which (`vectorSource`).
 Every session of the project then searches the one copy. The scores and the
 order are the same as a read of the index gives; postings and locations are
