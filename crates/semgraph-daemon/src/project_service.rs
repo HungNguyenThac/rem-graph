@@ -238,7 +238,8 @@ fn connect_project_daemon_until(
                         hello
                     );
                 }
-                let client_hello = json!({ "hostPid": std::process::id() }).to_string();
+                let client_hello =
+                    json!({ "hostPid": std::process::id(), "worktree": project_root }).to_string();
                 writeln!(&mut stream, "{client_hello}")
                     .context("sending retained project-service client hello")?;
                 stream

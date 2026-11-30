@@ -40,6 +40,11 @@ pub const MAX_HELLO_LINE_BYTES: usize = 4096;
 #[serde(rename_all = "camelCase")]
 pub struct DaemonClientHello {
     pub host_pid: u32,
+    /// The worktree the session asks for (protocol 2): every call of the
+    /// session reads that worktree's layer, as the region gate allows. Absent:
+    /// the worktree the daemon was started for.
+    #[serde(default)]
+    pub worktree: Option<PathBuf>,
 }
 
 /// Try to parse one already-read line as a [`DaemonClientHello`], returning the
@@ -47,13 +52,16 @@ pub struct DaemonClientHello {
 /// is NOT a hello (`None`) — the caller must then treat the line as the first
 /// JSON-RPC frame and never drop it.
 pub fn parse_client_hello_line(line: &str) -> Option<u32> {
+    parse_client_hello(line).map(|hello| hello.host_pid)
+}
+
+/// [`parse_client_hello_line`], keeping the whole hello.
+pub fn parse_client_hello(line: &str) -> Option<DaemonClientHello> {
     let trimmed = line.trim();
     if trimmed.is_empty() || trimmed.len() > MAX_HELLO_LINE_BYTES {
         return None;
     }
-    serde_json::from_str::<DaemonClientHello>(trimmed)
-        .ok()
-        .map(|hello| hello.host_pid)
+    serde_json::from_str::<DaemonClientHello>(trimmed).ok()
 }
 
 /// A session's force-close handle. Dropping the [`SessionGuard`] removes the
@@ -383,6 +391,7 @@ pub(crate) async fn serve_session_async(
     run_mcp: bool,
     project_services: Option<semgraph_mcp::ProjectServiceBroker>,
     control: Option<ControlHandle>,
+    gate: Option<semgraph_mcp::RequestGate>,
 ) -> Result<()> {
     let guard = registry.start_session();
     let session_id = guard.session_id();
@@ -447,25 +456,31 @@ pub(crate) async fn serve_session_async(
     if !run_mcp {
         return Ok(());
     }
-    let pid = parse_client_hello_line(&line);
-    if let Some(pid) = pid {
-        registry.set_pid(session_id, pid);
+    let hello = parse_client_hello(&line);
+    if let Some(hello) = &hello {
+        registry.set_pid(session_id, hello.host_pid);
     }
+    // The session reads the worktree it named; the gate checks every call.
+    let project_root = hello
+        .as_ref()
+        .and_then(|hello| hello.worktree.clone())
+        .unwrap_or(project_root);
 
     // Re-chain: when the first line was a hello it is fully consumed (empty
     // put-back); otherwise the first frame's bytes are prepended intact so no
     // byte is lost or duplicated at the seam.
-    let put_back: Vec<u8> = if pid.is_some() { Vec::new() } else { first };
+    let put_back: Vec<u8> = if hello.is_some() { Vec::new() } else { first };
     let chained = AsyncReadExt::chain(Cursor::new(put_back), recv);
     let transport = tokio::io::join(chained, send);
     // Race the session against the registry's closing signal so a shutdown
     // control frame ACTIVELY ends this session (dropping the transport closes the
     // socket) instead of waiting for the client to disconnect.
     tokio::select! {
-        served = semgraph_mcp::rmcp_session::serve_session_rmcp_async_with_project_services(
+        served = semgraph_mcp::rmcp_session::serve_session_rmcp_async_gated(
             transport,
             project_root,
             project_services,
+            gate,
         ) => {
             served?;
         }

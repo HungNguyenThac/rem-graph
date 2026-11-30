@@ -434,6 +434,20 @@ fn worktree_git_dir(worktree: &Path) -> Result<PathBuf, String> {
     Ok(worktree.join(named))
 }
 
+/// The common git directory of the worktree whose top is `worktree`: the one
+/// every worktree of its repository shares (its `commondir`, or its own git
+/// directory for the main worktree), canonicalized.
+pub fn git_common_dir(worktree: &Path) -> Result<PathBuf, String> {
+    let git_dir = worktree_git_dir(worktree)?;
+    let common = match std::fs::read_to_string(git_dir.join("commondir")) {
+        Ok(named) => git_dir.join(named.trim()),
+        Err(_) => git_dir,
+    };
+    common
+        .canonicalize()
+        .map_err(|error| format!("{}: {error}", common.display()))
+}
+
 /// The git operation that has `worktree`'s files half-changed (a rebase or a
 /// merge, whose files may hold conflict markers), if any.
 pub fn git_operation_in_progress(worktree: &Path) -> Option<&'static str> {

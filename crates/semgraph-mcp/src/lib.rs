@@ -32,9 +32,9 @@ pub use project_services::{
     ProjectServiceStarter,
 };
 pub use rmcp_handler::{
-    SEMANTIC_OFF_META, TOOL_TIMEOUT_ENV, ToolForwarder, parse_tool_timeout, serve_http,
-    serve_http_with_project_services, serve_stdio_rmcp, serve_stdio_rmcp_forwarding,
-    serve_stdio_rmcp_with_project_services,
+    REQUEST_REFUSED_CODE, RequestGate, RequestRefusal, SEMANTIC_OFF_META, TOOL_TIMEOUT_ENV,
+    ToolForwarder, parse_tool_timeout, serve_http, serve_http_with_project_services,
+    serve_stdio_rmcp, serve_stdio_rmcp_forwarding, serve_stdio_rmcp_with_project_services,
 };
 pub use roots::{ServerRootResolution, resolve_server_root};
 pub use semantic::{VectorStatus, share_embeddings_in_memory, vector_status};

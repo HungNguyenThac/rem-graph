@@ -787,8 +787,10 @@ fn reader_lease_spans_stamp_check_through_last_row() {
         // so the kill below leaves no write-ahead log behind.
         let arguments = serde_json::json!({"query": "add", "projectPath": project.path()});
         let (done_tx, done_rx) = mpsc::channel();
+        let worktree = project.path().to_path_buf();
         std::thread::spawn(move || {
-            let result = semgraph_daemon::call_tool(&socket, "semgraph_search", arguments, WAIT);
+            let result =
+                semgraph_daemon::call_tool(&socket, &worktree, "semgraph_search", arguments, WAIT);
             let _ = done_tx.send(result);
         });
 

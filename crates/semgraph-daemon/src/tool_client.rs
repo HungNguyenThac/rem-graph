@@ -26,12 +26,47 @@ use crate::transport::{Rendezvous, Stream, connect};
 
 const CALL_ID: u64 = 2;
 
+/// How many times one forwarded call follows a worktree to another region's
+/// daemon before the session answers it itself (ARCHITECT 4.3).
+const MAX_REGION_MOVES: usize = 3;
+
+/// The client hello naming this process and the worktree its calls read.
+fn client_hello(worktree: &Path) -> Value {
+    json!({ "hostPid": std::process::id(), "worktree": worktree })
+}
+
+/// A daemon refused a call because another region's daemon serves the
+/// worktree: look the daemon up again and ask that one.
+#[derive(Debug)]
+pub struct WrongRegion(pub String);
+
+impl std::fmt::Display for WrongRegion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl std::error::Error for WrongRegion {}
+
+/// A JSON-RPC `error` as an error, typed [`WrongRegion`] when it is one.
+fn reply_error(error: &Value) -> anyhow::Error {
+    if error.pointer("/data/semgraph").and_then(Value::as_str) == Some("wrongRegion") {
+        let message = error
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        return WrongRegion(message.to_string()).into();
+    }
+    anyhow::anyhow!("daemon answered with an error: {error}")
+}
+
 /// Call `tool` with `arguments` on the daemon at `socket_path` and return the
 /// JSON-RPC `result` object. Fails when the daemon is another build, does not
 /// answer within `timeout` (Unix; elsewhere the call waits), or answers with
 /// a JSON-RPC error.
 pub fn call_tool(
     socket_path: &Path,
+    worktree: &Path,
     tool: &str,
     arguments: Value,
     timeout: Duration,
@@ -43,6 +78,7 @@ pub fn call_tool(
         bail!("daemon is another build: {hello}");
     }
     let frames = [
+        client_hello(worktree),
         json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
                "params": {"protocolVersion": "2024-11-05", "capabilities": {},
                           "clientInfo": {"name": "semgraph-cli", "version": env!("CARGO_PKG_VERSION")}}}),
@@ -78,7 +114,7 @@ pub fn call_tool(
             continue;
         }
         if let Some(error) = reply.get("error") {
-            bail!("daemon answered with an error: {error}");
+            return Err(reply_error(error));
         }
         return reply
             .get("result")
@@ -109,7 +145,7 @@ struct DaemonSession {
 
 impl DaemonSession {
     /// Connect, check the hello is this build's, and complete the handshake.
-    fn open(socket_path: &Path) -> Result<Self> {
+    fn open(socket_path: &Path, worktree: &Path) -> Result<Self> {
         let stream = connect(&Rendezvous::from_socket_path(socket_path))
             .with_context(|| format!("connecting to daemon socket {}", socket_path.display()))?;
         #[cfg(unix)]
@@ -126,7 +162,7 @@ impl DaemonSession {
         }
         // The client hello names this process: the daemon reaps the session
         // when it is gone.
-        session.send(&json!({ "hostPid": std::process::id() }))?;
+        session.send(&client_hello(worktree))?;
         session.request(
             "initialize",
             json!({"protocolVersion": "2024-11-05", "capabilities": {},
@@ -173,7 +209,7 @@ impl DaemonSession {
                 continue;
             }
             if let Some(error) = reply.get("error") {
-                bail!("daemon answered with an error: {error}");
+                return Err(reply_error(error));
             }
             return reply
                 .get_mut("result")
@@ -266,21 +302,38 @@ fn forwarder_to(
         if semantic_off || env_semantic_off {
             params["_meta"] = json!({ semgraph_mcp::SEMANTIC_OFF_META: true });
         }
-        let call = |mut session: DaemonSession| {
-            session
-                .request("tools/call", params.clone())
-                .map_err(|error| {
-                    tracing::debug!(error = %format!("{error:#}"), "daemon tool call failed");
-                })
-                .ok()
-                .map(|reply| (session, reply))
-        };
-        let kept = with_state(&projects, project, |state| state.idle.take());
         // A kept session may belong to a daemon replaced since its last call,
-        // so its failure earns one fresh attach.
-        let (session, reply) = kept
-            .and_then(call)
-            .or_else(|| attach(&projects, project, &socket_path).and_then(call))?;
+        // so its failure earns one fresh attach. A daemon that says another
+        // region serves the worktree (a `git switch`, a new parent) is left
+        // for that region's daemon, looked up again, up to MAX_REGION_MOVES.
+        let mut session = with_state(&projects, project, |state| state.idle.take());
+        let mut fresh = false;
+        let mut moves = 0;
+        let (session, reply) = loop {
+            let mut current = match session.take() {
+                Some(current) => current,
+                None if fresh => return None,
+                None => {
+                    fresh = true;
+                    attach(&projects, project, &socket_path)?
+                }
+            };
+            match current.request("tools/call", params.clone()) {
+                Ok(reply) => break (current, reply),
+                Err(error) if error.is::<WrongRegion>() && moves < MAX_REGION_MOVES => {
+                    moves += 1;
+                    fresh = false;
+                    tracing::debug!(error = %error, moves, "the worktree moved region; asking its daemon");
+                }
+                Err(error) => {
+                    tracing::debug!(error = %format!("{error:#}"), "daemon tool call failed");
+                    if error.is::<WrongRegion>() {
+                        tracing::warn!(error = %error, moves, "the worktree kept moving region; answering in-process");
+                        return None;
+                    }
+                }
+            }
+        };
         let result = tool_result_from_reply(&reply)?;
         with_state(&projects, project, |state| {
             state.idle.get_or_insert(session);
@@ -300,7 +353,7 @@ fn attach(
     if retry_at.is_some_and(|at| Instant::now() < at) {
         return None;
     }
-    match socket_path(project).and_then(|socket| DaemonSession::open(&socket)) {
+    match socket_path(project).and_then(|socket| DaemonSession::open(&socket, project)) {
         Ok(session) => Some(session),
         Err(error) => {
             tracing::debug!(error = %format!("{error:#}"), "no daemon session; answering in-process");
@@ -333,6 +386,11 @@ mod tests {
 
     impl FakeDaemon {
         fn start(tag: &str, version: &str, calls: usize) -> Self {
+            Self::start_refusing(tag, version, calls, false)
+        }
+
+        /// A stand-in that refuses every tool call as another region's.
+        fn start_refusing(tag: &str, version: &str, calls: usize, wrong_region: bool) -> Self {
             let dir = std::env::temp_dir().join(format!(
                 "sg-fwd-{tag}-{}-{}",
                 std::process::id(),
@@ -375,8 +433,14 @@ mod tests {
                         answered += 1;
                     }
                     let text = frame["params"].to_string();
-                    let reply = json!({"jsonrpc": "2.0", "id": id,
-                        "result": {"content": [{"type": "text", "text": text}]}});
+                    let reply = if wrong_region && frame["method"] == "tools/call" {
+                        json!({"jsonrpc": "2.0", "id": id, "error": {
+                            "code": semgraph_mcp::REQUEST_REFUSED_CODE, "message": "moved",
+                            "data": {"semgraph": "wrongRegion", "branch": "b", "region": null}}})
+                    } else {
+                        json!({"jsonrpc": "2.0", "id": id,
+                            "result": {"content": [{"type": "text", "text": text}]}})
+                    };
                     let _ = (&stream).write_all(format!("{reply}\n").as_bytes());
                 }
             });
@@ -447,6 +511,42 @@ mod tests {
         // The old daemon hangs up on this one; the new daemon answers it.
         assert!(forward(&old.dir, "semgraph_search", &json!({}), false).is_some());
         assert!(new.frames.load(Ordering::SeqCst) > 0);
+    }
+
+    /// ARCHITECT 4.3: a daemon that says another region serves the worktree
+    /// is left for the daemon looked up again; one that keeps saying it gets
+    /// at most MAX_REGION_MOVES more attempts, then the session answers.
+    #[test]
+    fn a_call_follows_its_worktree_to_another_regions_daemon() {
+        let old = FakeDaemon::start_refusing("region-old", env!("CARGO_PKG_VERSION"), 1, true);
+        let new = FakeDaemon::start("region-new", env!("CARGO_PKG_VERSION"), 1);
+        let sockets = [old.socket.clone(), new.socket.clone()];
+        let attaches = AtomicUsize::new(0);
+        let forward = forwarder_to(move |_| {
+            Ok(sockets[attaches.fetch_add(1, Ordering::SeqCst).min(1)].clone())
+        });
+        assert!(forward(&old.dir, "semgraph_search", &json!({}), false).is_some());
+        assert!(new.frames.load(Ordering::SeqCst) > 0);
+
+        let refusing: Vec<_> = (0..=MAX_REGION_MOVES)
+            .map(|n| {
+                FakeDaemon::start_refusing(
+                    &format!("region-loop-{n}"),
+                    env!("CARGO_PKG_VERSION"),
+                    1,
+                    true,
+                )
+            })
+            .collect();
+        let sockets: Vec<_> = refusing.iter().map(|d| d.socket.clone()).collect();
+        let attaches = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&attaches);
+        let forward = forwarder_to(move |_| {
+            let n = counted.fetch_add(1, Ordering::SeqCst);
+            sockets.get(n).cloned().context("no more daemons")
+        });
+        assert!(forward(&refusing[0].dir, "semgraph_search", &json!({}), false).is_none());
+        assert_eq!(attaches.load(Ordering::SeqCst), MAX_REGION_MOVES + 1);
     }
 
     #[test]

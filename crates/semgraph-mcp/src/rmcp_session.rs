@@ -63,8 +63,23 @@ pub async fn serve_session_rmcp_async_with_project_services<T>(
 where
     T: AsyncRead + AsyncWrite + Send + Unpin + 'static,
 {
+    serve_session_rmcp_async_gated(transport, project_root, project_services, None).await
+}
+
+/// [`serve_session_rmcp_async_with_project_services`] with every tool call's
+/// project checked by `gate` first (a region daemon's session).
+pub async fn serve_session_rmcp_async_gated<T>(
+    transport: T,
+    project_root: PathBuf,
+    project_services: Option<ProjectServiceBroker>,
+    gate: Option<crate::RequestGate>,
+) -> anyhow::Result<()>
+where
+    T: AsyncRead + AsyncWrite + Send + Unpin + 'static,
+{
     serve_handler_async(
-        SemgraphHandler::new_with_project_services(Some(project_root), project_services),
+        SemgraphHandler::new_with_project_services(Some(project_root), project_services)
+            .with_request_gate(gate),
         transport,
     )
     .await

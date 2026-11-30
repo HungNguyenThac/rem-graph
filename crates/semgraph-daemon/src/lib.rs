@@ -17,6 +17,7 @@ mod paths;
 pub mod peer;
 mod process;
 mod project_service;
+mod region;
 mod session;
 pub mod spawn;
 mod tool_client;
@@ -478,6 +479,7 @@ fn start_with_lock(
         }
     };
     let project_identity = paths::daemon_identity(&project_root)?;
+    let gate = region::RegionGate::for_daemon(&project_root)?;
 
     // The async interprocess Listener must be created inside a tokio runtime
     // context, so build the runtime here and bind within it. The runtime is
@@ -516,6 +518,7 @@ fn start_with_lock(
             thread_shutdown,
             options,
             writer_guard,
+            gate,
         ))
     });
 
@@ -595,7 +598,10 @@ async fn run_accept_loop_async(
     shutdown: Arc<AtomicBool>,
     options: DaemonOptions,
     _writer_guard: WriterLockGuard,
+    gate: region::RegionGate,
 ) -> Result<()> {
+    info!(region = gate.region().unwrap_or("root"), "daemon region");
+    let gate = gate.into_request_gate();
     use interprocess::local_socket::traits::tokio::Listener as _;
 
     let original_ppid = options.parent_pid.unwrap_or_else(current_ppid);
@@ -683,6 +689,7 @@ async fn run_accept_loop_async(
                         project_service_broker(!options.watch)
                     });
                     let session_control = control.clone();
+                    let session_gate = Some(gate.clone());
                     tokio::spawn(async move {
                         if let Err(err) = serve_session_async(
                             stream,
@@ -692,6 +699,7 @@ async fn run_accept_loop_async(
                             run_mcp,
                             project_services,
                             Some(session_control),
+                            session_gate,
                         )
                         .await
                         {

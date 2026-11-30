@@ -116,6 +116,42 @@ type RootDiscovery = Arc<Mutex<ServerRootDiscovery>>;
 /// daemon; it is injected to keep this crate free of the daemon.
 pub type ToolForwarder = Arc<dyn Fn(&Path, &str, &Value, bool) -> Option<ToolResult> + Send + Sync>;
 
+/// Decides, before a tool call runs, whether this process may answer it for
+/// the project it addresses. A region daemon's gate (ARCHITECT 4.3) refuses a
+/// worktree of another store, and one whose layer is in another region; the
+/// refusal is a JSON-RPC error, so no answer is ever made from the wrong layer.
+pub type RequestGate = Arc<dyn Fn(&Path) -> Result<(), RequestRefusal> + Send + Sync>;
+
+/// The JSON-RPC error code of a [`RequestRefusal`].
+pub const REQUEST_REFUSED_CODE: i32 = -32_010;
+
+/// Why a [`RequestGate`] refused a call. Its `data.semgraph` is
+/// `"wrongRegion"` when another region's daemon serves the worktree (the
+/// caller looks it up again and asks that one), `"notServed"` otherwise.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RequestRefusal {
+    pub message: String,
+    /// `(branch, region)`: the worktree's branch and the branch heading the
+    /// region that serves it (`None` for the root region).
+    pub wrong_region: Option<(String, Option<String>)>,
+}
+
+impl RequestRefusal {
+    fn into_error(self) -> ErrorData {
+        let data = match self.wrong_region {
+            Some((branch, region)) => {
+                json!({"semgraph": "wrongRegion", "branch": branch, "region": region})
+            }
+            None => json!({"semgraph": "notServed"}),
+        };
+        ErrorData::new(
+            rmcp::model::ErrorCode(REQUEST_REFUSED_CODE),
+            self.message,
+            Some(data),
+        )
+    }
+}
+
 /// rmcp handler state: the default project / cwd used to resolve a per-call
 /// `projectPath`. `no_roots` mirrors the
 /// [`crate::McpServer::http`] pin — when set, roots adoption is OFF (HTTP /
@@ -127,9 +163,17 @@ pub struct SemgraphHandler {
     root_discovery: Option<RootDiscovery>,
     project_services: Option<ProjectServiceBroker>,
     tool_forwarder: Option<ToolForwarder>,
+    request_gate: Option<RequestGate>,
 }
 
 impl SemgraphHandler {
+    /// Check every tool call's project with `gate` before answering it.
+    #[must_use]
+    pub fn with_request_gate(mut self, gate: Option<RequestGate>) -> Self {
+        self.request_gate = gate;
+        self
+    }
+
     /// Offer every default-project tool call to `forwarder` before answering
     /// it in this process.
     #[must_use]
@@ -156,6 +200,7 @@ impl SemgraphHandler {
             root_discovery: None,
             project_services,
             tool_forwarder: None,
+            request_gate: None,
         }
     }
 
@@ -217,6 +262,7 @@ impl SemgraphHandler {
             root_discovery: Some(Arc::new(Mutex::new(discovery))),
             project_services,
             tool_forwarder: None,
+            request_gate: None,
         }
     }
 
@@ -265,6 +311,7 @@ impl SemgraphHandler {
             root_discovery: Some(Arc::new(Mutex::new(discovery))),
             project_services,
             tool_forwarder: None,
+            request_gate: None,
         }
     }
 
@@ -665,32 +712,42 @@ impl ServerHandler for SemgraphHandler {
         let semantic_root = default_project && !semantic_off;
         let project_services = self.project_services.clone();
         let tool_forwarder = self.tool_forwarder.clone();
-        let join_future = tokio::task::spawn_blocking(move || {
-            // Default-project reads keep the established startup lifecycle. An
-            // explicit path is unambiguous and may lazily attach its EXISTING
-            // index to a shared watcher owner. Keep the catch-up in this blocking
-            // closure: first access waits for it, the tokio executor stays free,
-            // and the existing per-tool timeout bounds the client's wait.
-            if explicit_project
-                && let Some(project_services) = &project_services
-                && let Err(error) = project_services.ensure(&project_path)
-            {
-                return ToolResult::error(format!(
-                    "Failed to prepare live synchronization for {}: {error:#}",
-                    project_path.display()
-                ));
-            }
-            // A session hands each call to the shared daemon of the project it
-            // addresses, and answers here whenever that daemon cannot. The
-            // daemon sees every project as its own, so the session says when
-            // this one gets no semantic seeding.
-            if let Some(forward) = &tool_forwarder
-                && let Some(result) = forward(&project_path, &tool_name, &args, !semantic_root)
-            {
-                return result;
-            }
-            execute_owned(&project_path, &tool_name, &args, semantic_root)
-        });
+        let request_gate = self.request_gate.clone();
+        let join_future =
+            tokio::task::spawn_blocking(move || -> Result<ToolResult, RequestRefusal> {
+                if let Some(gate) = &request_gate {
+                    gate(&project_path)?;
+                }
+                // Default-project reads keep the established startup lifecycle. An
+                // explicit path is unambiguous and may lazily attach its EXISTING
+                // index to a shared watcher owner. Keep the catch-up in this blocking
+                // closure: first access waits for it, the tokio executor stays free,
+                // and the existing per-tool timeout bounds the client's wait.
+                if explicit_project
+                    && let Some(project_services) = &project_services
+                    && let Err(error) = project_services.ensure(&project_path)
+                {
+                    return Ok(ToolResult::error(format!(
+                        "Failed to prepare live synchronization for {}: {error:#}",
+                        project_path.display()
+                    )));
+                }
+                // A session hands each call to the shared daemon of the project it
+                // addresses, and answers here whenever that daemon cannot. The
+                // daemon sees every project as its own, so the session says when
+                // this one gets no semantic seeding.
+                if let Some(forward) = &tool_forwarder
+                    && let Some(result) = forward(&project_path, &tool_name, &args, !semantic_root)
+                {
+                    return Ok(result);
+                }
+                Ok(execute_owned(
+                    &project_path,
+                    &tool_name,
+                    &args,
+                    semantic_root,
+                ))
+            });
 
         let timed_out;
         let join = match tool_timeout() {
@@ -701,10 +758,10 @@ impl ServerHandler for SemgraphHandler {
                 }
                 Err(_elapsed) => {
                     timed_out = true;
-                    Ok(ToolResult::error(format!(
+                    Ok(Ok(ToolResult::error(format!(
                         "tool call timed out after {}s (raise {TOOL_TIMEOUT_ENV} or narrow the query)",
                         dur.as_secs()
-                    )))
+                    ))))
                 }
             },
             None => {
@@ -716,7 +773,11 @@ impl ServerHandler for SemgraphHandler {
         // A panic inside the closure surfaces as a
         // JoinError; map it to an isError result so the process survives.
         let result = match join {
-            Ok(result) => result,
+            Ok(Ok(result)) => result,
+            Ok(Err(refusal)) => {
+                tracing::debug!(tool = %outcome_tool, refusal = %refusal.message, "tool call refused");
+                return Err(refusal.into_error());
+            }
             Err(join_err) if join_err.is_panic() => ToolResult::error("tool handler panicked"),
             Err(join_err) => {
                 return Err(ErrorData::internal_error(

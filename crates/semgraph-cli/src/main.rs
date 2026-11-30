@@ -5913,7 +5913,7 @@ fn call_via_daemon(
         return None;
     }
     let socket = semgraph_daemon::recorded_socket_path(project).ok()?;
-    let reply = semgraph_daemon::call_tool(&socket, tool, args.clone(), timeout)
+    let reply = semgraph_daemon::call_tool(&socket, project, tool, args.clone(), timeout)
         .map_err(|error| tracing::debug!(%error, "daemon tool call failed; answering in-process"))
         .ok()?;
     let text = reply["content"]
