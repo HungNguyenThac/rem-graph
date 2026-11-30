@@ -180,6 +180,36 @@ own row directly, leaving the identity guards to the per-layer unique indexes
 (`INSERT OR IGNORE`). Its cost over the plain tables is the trigger dispatch
 and the parent check.
 
+### Shared vector segment
+
+An index with child layers keeps one more file per root epoch in
+`<index root>/vectors/`: `root-<epoch>-<rev>.seg`, every physical `l_chunks`
+row of the root layer whose embedding has the model's width or none, dead rows
+still in the store included, with the epochs each was born and died at.
+`<rev>` is the first 16 hex digits of the SHA-256 of the format version, the
+width, the rebuild stamp (`indexed_with_extraction_version`'s `updated_at`)
+and the epoch, so a reader knows the file it needs before it exists. One
+segment of epoch `E` serves every layer pinned on the root at or below `E`
+and at or above the lowest pin when it was built: a layer masks the rows born
+after its pin, the rows dead at it, and the root rows its lens excludes.
+
+The file is little-endian, every array 64-byte aligned: a 256-byte header
+(magic `SGVSEG01`, format version, width, row and embedding counts, epoch,
+lowest pin, rebuild stamp, path count, each array's offset and length, and a
+SHA-256 over the header and the SHA-256 of the body), then the embeddings
+(`f32`), their norms (`f64`), and per row the id (`i64`, ascending), born,
+died (0 while live), token count, path index and embedding row (`u32`, none
+`u32::MAX`), then the paths. A sharing server builds it on demand under the
+exclusive `flock` of `vectors/build.lock`, streaming the rows into
+`.<name>.<pid>.tmp`, syncing it, renaming it into place and syncing the
+directory; after a build it deletes every other segment and temporary file.
+A segment is never changed in place: one truncated while a daemon maps it
+faults that daemon, so `vectors/` must not be edited by hand while a daemon
+runs. A server opening a segment checks magic, version, width, epoch, rebuild
+stamp, sizes, alignment and digest, and builds it again on any failure. A
+store without child layers has no segment (a server removes any left), and
+`uninit` removes `vectors/` after every other file.
+
 ## Application tables
 
 ### `schema_versions`

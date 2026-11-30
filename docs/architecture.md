@@ -144,6 +144,11 @@ moves its pin to the parent's current state once its branch holds it;
 `uninit`, `layers rm`, and the root's sync for a deleted branch remove it; and
 the dead rows no pin sees are dropped after each of those
 ([CLI](cli.md#semgraph-init---parent--child-layers-of-one-index)).
+The root's chunk vectors, the largest data of such a store, are also kept in
+one immutable segment file every daemon of the store maps read-only
+([data model](data-model.md#shared-vector-segment)); each daemon holds per
+layer only a mask over it and the chunks of the layer's chain, and scores
+every chunk exactly as a read of the layer's lens does.
 
 ### Resolution
 

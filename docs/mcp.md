@@ -581,6 +581,21 @@ the project searched last. When the stored chunks change, the first query
 after it drops the chunks of the files a sync cut again or removed and reads
 the chunks written since; it reads all of them again only after a rebuild or
 when most chunks changed.
+In a shared index with child layers, the daemons of its worktrees do not each
+hold the root's chunks: the first query that needs them writes the root
+layer's chunk rows, dead rows still kept for a pin included, to one immutable
+segment file in the index root's `vectors/`
+([data model](data-model.md#shared-vector-segment)), which every daemon maps
+read-only, so the operating system keeps one copy for all of them. Each layer
+holds only a bitset of the root rows it does not see and the chunks the
+layers of its chain wrote; a sync of one layer leaves the segment and the
+other layers' views alone, and the root's sync makes the next query build a
+segment of its new epoch and remove the old one. A layer whose sync, or
+whose chain's, is under way is searched through its lens for that query. A
+segment that fails a check is built again; when it cannot be built (a
+directory that cannot be written, a full disk, another process building for
+more than 30 seconds) the daemon holds the chunks as above and logs why.
+`status --json` reports which (`vectorSource`).
 Every session of the project then searches the one copy. The scores and the
 order are the same as a read of the index gives; postings and locations are
 still read per query. A session that answers in-process (`SEMGRAPH_NO_DAEMON=1`,

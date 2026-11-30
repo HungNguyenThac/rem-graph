@@ -130,7 +130,9 @@ a daemon whose own environment has `SEMGRAPH_SEMANTIC=0` or no model skips
 this. Loading the model opens no project and takes no lease. The daemon also
 keeps the project's embeddings in memory between queries, one copy for every
 session and call it answers, read on its first semantic query and brought up to
-date, from the chunks written since, when the stored chunks change; a call that
+date, from the chunks written since, when the stored chunks change (in an
+index with child layers it maps the root's chunks from one segment every
+daemon shares instead); a call that
 answers in-process reads them from the index each time and holds nothing (see [`mcp.md`](mcp.md#semantic-seeds)). It always answers in-process with `SEMGRAPH_NO_DAEMON=1`,
 with `SEMGRAPH_SEMANTIC=0` or no installed model (the daemon reads its own
 environment, and there is nothing to keep loaded), for a root too broad for a
@@ -1281,6 +1283,18 @@ child layers whose worktree is not clean `rootNotClean` (why, with the
 uncommitted paths), and for a child `reanchorDue` (whether
 [re-anchoring](#re-anchoring-a-layer) is due). A single-layer index omits them all. Human output prints
 one line for each that is not the normal state.
+
+The same indexes add how a daemon of the worktree reads the chunk vectors
+([MCP](mcp.md#semantic-seeds)): `vectorSource` is `segment` (the shared
+segment of the root's chunks), `heap` (held in the daemon) or `none`
+(semantic search is off); `vectorFallbackReason` says why it is `heap`:
+`no-child-layers`, `root-mid-sync` (the root's last sync did not finish),
+`no-build-stamp`, `not-built` (no daemon has needed it yet),
+`build-failed` (`vectors/` cannot be written) or `invalid:<check>`; and
+`vectorSegment` is `{file, epoch, bytes}` of the segment in use, else `null`.
+`status` reads them from the index and the segment's header, not from a
+daemon: a build that failed for another reason, or waited too long for
+another process's, shows as `not-built` and is in the daemon's log.
 
 While an incremental sync runs, its writes are in the WAL and the index stays
 `current` and readable: `status` reports the size as above and nothing is
