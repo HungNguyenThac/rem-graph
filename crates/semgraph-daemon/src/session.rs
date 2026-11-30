@@ -320,6 +320,8 @@ pub(crate) struct ShutdownRequest {
 pub(crate) struct ControlHandle {
     identity: Arc<str>,
     tx: tokio::sync::mpsc::UnboundedSender<ShutdownRequest>,
+    /// The daemon's live status, for a status frame.
+    status: Option<Arc<dyn Fn() -> serde_json::Value + Send + Sync>>,
 }
 
 impl ControlHandle {
@@ -330,7 +332,17 @@ impl ControlHandle {
         Self {
             identity: Arc::from(identity),
             tx,
+            status: None,
         }
+    }
+
+    /// Answer status frames with `status`.
+    pub(crate) fn with_status(
+        mut self,
+        status: Arc<dyn Fn() -> serde_json::Value + Send + Sync>,
+    ) -> Self {
+        self.status = Some(status);
+        self
     }
 
     fn authorizes(&self, frame: &ControlFrame) -> bool {
@@ -514,6 +526,16 @@ async fn serve_control_frame(
     frame: &ControlFrame,
     control: Option<&ControlHandle>,
 ) -> Result<()> {
+    // A status frame changes nothing and answers at once.
+    if let Some(status) = control
+        .filter(|control| frame.asks_status_of(&control.identity))
+        .and_then(|control| control.status.as_ref())
+    {
+        send.write_all(encode_control_line(&status()).as_bytes())
+            .await?;
+        send.flush().await?;
+        return Ok(());
+    }
     let Some(control) = control.filter(|control| control.authorizes(frame)) else {
         send.write_all(refusal_line(frame).as_bytes()).await?;
         send.flush().await?;

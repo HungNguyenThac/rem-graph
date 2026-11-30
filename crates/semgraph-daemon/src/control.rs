@@ -32,6 +32,10 @@ pub const CONTROL_PROTOCOL: u8 = 1;
 
 /// The only control action this version defines.
 const SHUTDOWN_ACTION: &str = "shutdown";
+const STATUS_ACTION: &str = "status";
+
+/// How long [`query_daemon_status`] waits for the daemon's answer.
+const STATUS_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Bounded wall-clock budget for the whole send-and-ACK exchange.
 const SHUTDOWN_ACK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -60,6 +64,25 @@ impl ControlFrame {
             action: SHUTDOWN_ACTION.to_string(),
             project_identity: project_identity.to_string(),
         }
+    }
+
+    /// A request for the daemon's live status (`semgraph status --json`).
+    #[must_use]
+    pub fn status(project_identity: &str) -> Self {
+        Self {
+            semgraph_control: CONTROL_PROTOCOL,
+            action: STATUS_ACTION.to_string(),
+            project_identity: project_identity.to_string(),
+        }
+    }
+
+    /// Whether this frame asks for the status of the daemon bound to
+    /// `project_identity`.
+    #[must_use]
+    pub fn asks_status_of(&self, project_identity: &str) -> bool {
+        self.semgraph_control == CONTROL_PROTOCOL
+            && self.action == STATUS_ACTION
+            && self.project_identity == project_identity
     }
 
     /// Whether this frame is a shutdown request this build understands, bound to
@@ -224,6 +247,52 @@ pub fn request_region_daemons_shutdown(project_root: &Path) -> Result<Vec<Shutdo
         ));
     }
     Ok(outcomes)
+}
+
+/// The live status of the daemon serving `project_root`'s region: what it
+/// keeps live and how many syncs wait for their turn (ARCHITECT 5). `None`
+/// when no daemon runs, or it does not answer a status frame (an older build).
+pub fn query_daemon_status(project_root: &Path) -> Result<Option<serde_json::Value>> {
+    let identity = crate::paths::daemon_identity(project_root)?;
+    let pid_path = crate::paths::daemon_pid_path(project_root)?;
+    let Some(info) = std::fs::read_to_string(&pid_path)
+        .ok()
+        .and_then(|raw| crate::lock::decode_lock_info(&raw))
+        .filter(|info| info.pid > 0 && crate::process::is_process_alive(info.pid))
+    else {
+        return Ok(None);
+    };
+    let socket_path = if info.socket_path.as_os_str().is_empty() {
+        crate::paths::daemon_socket_path(project_root)?
+    } else {
+        info.socket_path
+    };
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(exchange_status(&socket_path, &identity));
+    });
+    Ok(rx
+        .recv_timeout(STATUS_TIMEOUT)
+        .ok()
+        .and_then(Result::ok)
+        .filter(|reply| reply.get("region").is_some()))
+}
+
+fn exchange_status(socket_path: &Path, identity: &str) -> Result<serde_json::Value> {
+    let stream = connect(&Rendezvous::from_socket_path(socket_path))
+        .with_context(|| format!("connecting to daemon socket {}", socket_path.display()))?;
+    #[cfg(unix)]
+    {
+        use interprocess::local_socket::traits::Stream as _;
+        stream.set_recv_timeout(Some(STATUS_TIMEOUT))?;
+    }
+    let mut reader = BufReader::new(&stream);
+    let mut hello = String::new();
+    reader.read_line(&mut hello)?;
+    (&stream).write_all(encode_control_line(&ControlFrame::status(identity)).as_bytes())?;
+    let mut reply = String::new();
+    reader.read_line(&mut reply)?;
+    Ok(serde_json::from_str(reply.trim())?)
 }
 
 /// Stop the daemon a release before region daemons ran for a child worktree

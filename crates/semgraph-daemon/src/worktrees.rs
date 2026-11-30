@@ -210,6 +210,11 @@ impl Worktrees {
         })
     }
 
+    /// The branch heading the region served; `None` for the root region.
+    pub(crate) fn region(&self) -> Option<&str> {
+        self.gate.region()
+    }
+
     /// `(live worktrees, watchers)`.
     pub(crate) fn counts(&self) -> (usize, usize) {
         let live = self.lock();

@@ -3128,6 +3128,24 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
             status["walSizeBytes"] = json!(wal_size);
         }
         declared.add_to(&mut status);
+        // The region whose daemon serves this worktree, and what that daemon
+        // keeps live when it runs (ARCHITECT 5).
+        if let Ok(home) = semgraph_daemon::DaemonHome::resolve(&project) {
+            status["daemonRegion"] = json!(home.region().map_or("root", short_branch));
+        }
+        let live = daemon_running
+            .then(|| {
+                semgraph_daemon::query_daemon_status(&project)
+                    .ok()
+                    .flatten()
+            })
+            .flatten();
+        status["daemonLayers"] = live
+            .as_ref()
+            .map_or(json!(null), |live| live["layers"].clone());
+        status["syncQueue"] = live
+            .as_ref()
+            .map_or(json!(null), |live| live["syncQueue"].clone());
         if layered {
             status["layerEpoch"] = json!(layers.epoch);
             status["layerDirty"] = json!(layers.mid_sync);

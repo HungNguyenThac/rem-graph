@@ -35,8 +35,8 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 pub use control::{
     CONTROL_PROTOCOL, ControlAck, ControlFrame, ShutdownOutcome, parse_control_frame,
-    request_daemon_shutdown, request_daemon_shutdown_of, request_region_daemons_shutdown,
-    retire_legacy_daemon,
+    query_daemon_status, request_daemon_shutdown, request_daemon_shutdown_of,
+    request_region_daemons_shutdown, retire_legacy_daemon,
 };
 pub use install::{InstallIdentity, SEMGRAPH_DAEMON_INSTALL_CHECK_MS, install_check_interval};
 pub use lease_keeper::{
@@ -646,7 +646,29 @@ async fn run_accept_loop_async(
     // session that reads a control frame never builds an engine and never takes a
     // data-request shared lease.
     let (control_tx, mut control_rx) = tokio::sync::mpsc::unbounded_channel::<ShutdownRequest>();
-    let control = ControlHandle::new(&project_identity, control_tx);
+    let status = {
+        let worktrees = Arc::clone(&worktrees);
+        let registry = registry.clone();
+        let lease_loops = lease_loops.clone();
+        let region = worktrees.region().map(str::to_string);
+        Arc::new(move || {
+            let (live, watchers) = worktrees.counts();
+            let (waiting, oldest) = lease_loops.queued();
+            serde_json::json!({
+                "region": region.as_deref().unwrap_or("root"),
+                "layers": {
+                    "worktrees": live,
+                    "sessions": registry.active_count(),
+                    "watchers": watchers,
+                },
+                "syncQueue": {
+                    "waiting": waiting,
+                    "oldestMs": oldest.map(|age| age.as_millis() as u64),
+                },
+            })
+        }) as Arc<dyn Fn() -> serde_json::Value + Send + Sync>
+    };
+    let control = ControlHandle::new(&project_identity, control_tx).with_status(status);
     let mut pending_shutdown: Option<ShutdownRequest> = None;
 
     // Tick cadence for lifecycle checks: the client-sweep interval clamped to a
@@ -760,6 +782,13 @@ async fn run_accept_loop_async(
                     let settled = worktrees.caught_up()
                         && lease_loops.active_syncs() == 0
                         && accept_loop_started.elapsed().as_millis() >= memory_min_uptime_ms;
+                    if settled
+                        && over_memory_limit(&project_root).is_some()
+                    {
+                        // Give back what can be rebuilt first: the held
+                        // vectors. Restart only if that is not enough.
+                        semgraph_mcp::release_held_vectors();
+                    }
                     if settled
                         && let Some((used, limit)) = over_memory_limit(&project_root)
                     {
