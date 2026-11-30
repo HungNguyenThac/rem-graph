@@ -2480,6 +2480,81 @@ mod tests {
         drop(l.open(1, Read));
     }
 
+    /// Design S6 gate "FTS": of two tickets on one root, what one writes (a
+    /// node's name, a chunk's term) is found by FTS, the FTS existence check
+    /// and BM25 postings in that ticket only, through the lens, the segment
+    /// and the held embeddings alike; the root finds none of it.
+    #[test]
+    fn a_layer_never_finds_what_a_sibling_wrote() {
+        use semgraph_store::LensMode::{Read, Write};
+        let l = layered("siblings");
+        {
+            let mut root = l.open(1, Write);
+            put(&mut root, "a.rs", "h1", &[(1, 1)]);
+        }
+        let one = l.child("refs/heads/ticket/x/1", 1);
+        let two = l.child("refs/heads/ticket/x/2", 1);
+        l.sync(one, |s| {
+            s.upsert_file(&record("z.rs", "h1")).unwrap();
+            s.replace_file_chunks(
+                "z.rs",
+                "h1",
+                &[ChunkRow {
+                    start_line: 1,
+                    end_line: 3,
+                    vec: vec_of(5),
+                    token_count: 2,
+                    terms: vec![("zebra".into(), 1), ("word".into(), 1)],
+                }],
+            )
+            .unwrap();
+            s.upsert_nodes(&[node("zebraOnly", "z.rs", 1, 3, NodeKind::Function)])
+                .unwrap();
+        });
+        l.sync(two, |s| put(s, "b.rs", "h1", &[(2, 2)]));
+        for layer in [1, one, two] {
+            let sees = layer == one;
+            let store = l.open(layer, Read);
+            assert_eq!(
+                store.fts_any_column_has_prefix("zebra").unwrap(),
+                sees,
+                "layer {layer}"
+            );
+            assert_eq!(
+                !store
+                    .fts_name_prefix_names(&["zebra".into()], 10)
+                    .unwrap()
+                    .is_empty(),
+                sees,
+                "layer {layer}"
+            );
+            assert_eq!(
+                !store
+                    .search_nodes_fts("zebraOnly", 10, 0)
+                    .unwrap()
+                    .is_empty(),
+                sees,
+                "layer {layer}"
+            );
+            let view = || store.chunk_view(semgraph_embed::DIM).unwrap().unwrap();
+            let sources = [
+                Held::None,
+                Held::Layer(layer_view(&store, &view()).unwrap().unwrap()),
+                Held::Heap(Arc::new(Embeddings::read(&l.db, &view()).unwrap())),
+            ];
+            for held in sources {
+                let source = StoreSource { view: view(), held };
+                assert_eq!(!source.postings("zebra").is_empty(), sees, "layer {layer}");
+                let mut word: Vec<i64> = source.postings("word").iter().map(|p| p.0).collect();
+                word.sort_unstable();
+                let mut want: Vec<i64> = Vec::new();
+                view().scan(|id, _, _| want.push(id)).unwrap();
+                want.sort_unstable();
+                assert_eq!(word, want, "layer {layer}: only its own chunks");
+            }
+        }
+    }
+
     /// Design 3.7: a segment missing, cut short, of another digest or of
     /// another width is never used as is; it is built again and the layer
     /// reads exactly as its lens. A directory that cannot be written leaves
