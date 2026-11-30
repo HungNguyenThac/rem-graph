@@ -15,7 +15,10 @@ pub mod uninit;
 pub mod viewer;
 pub mod wsl_shared_index;
 
-pub use chunks::{ChunkLocation, ChunkRevision, ChunkRow, ChunkSnapshot, ChunkView};
+pub use chunks::{
+    ChunkLocation, ChunkRevision, ChunkRow, ChunkSnapshot, ChunkView, RootChunk, RootVectors,
+    VectorViewKey,
+};
 pub use connection::{
     ExtractionStampIssue, LayerEpochs, LayerInfo, LayerPin, Store, StoreError, StoreStatusOpen,
     StoreWriteAuthorization, StoreWriteOpen, StoreWritePurpose,

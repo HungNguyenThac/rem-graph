@@ -450,6 +450,53 @@ impl Store {
         })
     }
 
+    /// Open the database at `db_path` as `layer` with the lens `mode`,
+    /// outside the state protocol: for tests that drive several layers of
+    /// one store. A [`crate::LensMode::Sync`] Store ends its epoch with
+    /// [`Self::finish_epoch`].
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn open_layer(db_path: &Path, layer: i64, mode: crate::lens::LensMode) -> Result<Self> {
+        let sql = |source| StoreError::Configure {
+            path: db_path.to_path_buf(),
+            source,
+        };
+        let conn = Connection::open(db_path).map_err(|source| StoreError::Open {
+            path: db_path.to_path_buf(),
+            source,
+        })?;
+        configure_connection(&conn).map_err(sql)?;
+        let resumed: bool = conn
+            .query_row(
+                "SELECT working_epoch IS NOT NULL FROM main.layers WHERE id = ?1",
+                [layer],
+                |r| r.get(0),
+            )
+            .map_err(sql)?;
+        let working = crate::lens::install(&conn, layer, mode).map_err(|error| match error {
+            crate::lens::LensError::Sql(source) => sql(source),
+            crate::lens::LensError::Layer { layer, reason } => {
+                StoreError::LayerRejected { layer, reason }
+            }
+        })?;
+        let epoch = working.map(|working| EpochRun {
+            working,
+            resumed,
+            baseline: conn.total_changes(),
+            private: 0.into(),
+        });
+        Ok(Self {
+            conn,
+            _source_conn: None,
+            path: db_path.to_path_buf(),
+            access: StoreAccess::Legacy,
+            guarded_paths: None,
+            lease: None,
+            isolation: None,
+            layer,
+            epoch,
+        })
+    }
+
     /// Classify only the two fixed state slots. This never opens SQLite and
     /// never creates or mutates a filesystem entry.
     #[must_use]

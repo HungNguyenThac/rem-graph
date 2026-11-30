@@ -129,6 +129,80 @@ impl Store {
         stmt.query_map([vec_bytes], row_to_file)?.collect()
     }
 
+    /// What names and checks the shared vector segment of the root layer's
+    /// chunks (design AD-2), and whether a segment is worth having.
+    pub fn root_vectors(&self) -> rusqlite::Result<RootVectors> {
+        let (epoch, mid_sync, oldest_pin, children) = self.conn.query_row(
+            "SELECT epoch, working_epoch IS NOT NULL,
+                    (SELECT IFNULL(MIN(pin), l.epoch) FROM main.layer_lens WHERE ancestor = l.id),
+                    EXISTS (SELECT 1 FROM main.layers c WHERE c.id <> l.id AND c.status = 'active')
+             FROM main.layers l WHERE l.id = ?1",
+            [crate::lens::ROOT],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?;
+        let built = self
+            .conn
+            .query_row(
+                "SELECT updated_at FROM main.l_project_metadata
+                 WHERE layer = ?1 AND key = ?2 AND died IS NULL",
+                params![crate::lens::ROOT, crate::EXTRACTION_VERSION_KEY],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(RootVectors {
+            built,
+            epoch,
+            mid_sync,
+            oldest_pin,
+            children,
+        })
+    }
+
+    /// What a layer's vector view depends on besides the root segment: this
+    /// Store's layer, its epoch, and the epoch it reads each ancestor at.
+    /// Equal keys mean equal visible chunk rows, since only a sync changes a
+    /// layer with children or a pinned ancestor, and a sync moves the epoch.
+    pub fn vector_view_key(&self) -> rusqlite::Result<VectorViewKey> {
+        let (epoch, mid_sync) = self.conn.query_row(
+            "SELECT epoch, working_epoch IS NOT NULL FROM main.layers WHERE id = ?1",
+            [self.layer()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT v.ancestor, v.pin, a.working_epoch IS NOT NULL FROM main.layer_lens v
+             JOIN main.layers a ON a.id = v.ancestor WHERE v.layer = ?1 ORDER BY v.depth",
+        )?;
+        let mut pins = Vec::new();
+        let mut chain_mid_sync = mid_sync;
+        for row in stmt.query_map([self.layer()], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, bool>(2)?,
+            ))
+        })? {
+            let (ancestor, pin, ancestor_mid_sync) = row?;
+            // The root's own rows past a pin are masked by epoch, so only a
+            // layer between this one and the root writing mid-sync matters.
+            chain_mid_sync |= ancestor_mid_sync && ancestor != crate::lens::ROOT;
+            pins.push((ancestor, pin));
+        }
+        let root_pin = if self.layer() == crate::lens::ROOT {
+            epoch
+        } else {
+            pins.iter()
+                .find(|(ancestor, _)| *ancestor == crate::lens::ROOT)
+                .map_or(0, |(_, pin)| *pin)
+        };
+        Ok(VectorViewKey {
+            layer: self.layer(),
+            epoch,
+            pins,
+            root_pin,
+            mid_sync: chain_mid_sync,
+        })
+    }
+
     /// How many files have chunks cut from their current content: the part of
     /// the index semantic search covers.
     pub fn chunked_file_count(&self) -> rusqlite::Result<i64> {
@@ -155,6 +229,55 @@ pub struct ChunkRevision {
     /// database no rebuild finished. Within one build a chunk id is never
     /// used twice, which is what [`ChunkView::snapshot_since`] relies on.
     built: Option<i64>,
+}
+
+/// The root layer's state a shared vector segment depends on (see
+/// [`Store::root_vectors`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RootVectors {
+    /// When the rebuild that made this database stamped it; `None` before
+    /// any rebuild finished.
+    pub built: Option<i64>,
+    /// The root's epoch: a segment of the root's rows is made at one.
+    pub epoch: i64,
+    /// A sync of the root began and did not finish: its rows are moving.
+    pub mid_sync: bool,
+    /// The lowest epoch a layer pins the root at, the root's epoch when none
+    /// does: dead rows no pin at or above it sees may be gone from the store.
+    pub oldest_pin: i64,
+    /// The store has an active layer besides the root.
+    pub children: bool,
+}
+
+/// What a layer's view of the chunk rows depends on (see
+/// [`Store::vector_view_key`]).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct VectorViewKey {
+    pub layer: i64,
+    pub epoch: i64,
+    /// `(ancestor, pin)`, nearest first.
+    pub pins: Vec<(i64, i64)>,
+    /// The epoch this layer reads the root's rows at: its own epoch for the
+    /// root.
+    pub root_pin: i64,
+    /// The layer, or a layer between it and the root, is mid-sync: its rows
+    /// are moving, so no view of them is kept.
+    pub mid_sync: bool,
+}
+
+/// One physical chunk row of the root layer, as [`ChunkView::root_rows`]
+/// visits it.
+#[derive(Debug, Clone, Copy)]
+pub struct RootChunk<'r> {
+    pub id: i64,
+    pub path: &'r str,
+    pub token_count: u32,
+    /// The embedding's little-endian bytes; empty for a chunk cut without a
+    /// model.
+    pub vec: &'r [u8],
+    pub born: i64,
+    /// `None` while the row is live.
+    pub died: Option<i64>,
 }
 
 /// What [`ChunkView::snapshot`] and [`ChunkView::snapshot_since`] read
@@ -333,6 +456,62 @@ impl ChunkView<'_> {
         }
         read.finish()?;
         Ok(Some(snapshot))
+    }
+
+    /// Visit every physical chunk row of the root layer whose embedding is of
+    /// the asked width or absent, dead rows still in the store included, in
+    /// ascending id: what a shared vector segment holds. Which of them a
+    /// layer sees is [`Self::root_exclusions`] and each row's epochs.
+    pub fn root_rows(&self, mut visit: impl FnMut(RootChunk<'_>)) -> rusqlite::Result<()> {
+        let mut stmt = self.store.conn.prepare(
+            "SELECT rid, file_path, token_count, vec, born, died FROM main.l_chunks
+             WHERE layer = ?1 AND +length(vec) IN (0, ?2) ORDER BY rid",
+        )?;
+        let mut rows = stmt.query(params![crate::lens::ROOT, self.vec_bytes])?;
+        while let Some(row) = rows.next()? {
+            visit(RootChunk {
+                id: row.get(0)?,
+                path: row.get_ref(1)?.as_str()?,
+                token_count: row.get(2)?,
+                vec: row.get_ref(3)?.as_blob()?,
+                born: row.get(4)?,
+                died: row.get(5)?,
+            });
+        }
+        Ok(())
+    }
+
+    /// The ids of the root layer's rows this connection's lens leaves out
+    /// (its exclusion set), ascending: rows the layer replaced or deleted,
+    /// rows born after its pin and rows dead at it.
+    pub fn root_exclusions(&self) -> rusqlite::Result<Vec<i64>> {
+        let mut stmt = self.store.conn.prepare(
+            "SELECT x.rid FROM temp.x_chunks x JOIN main.l_chunks p ON p.rid = x.rid
+             WHERE p.layer = ?1 ORDER BY x.rid",
+        )?;
+        stmt.query_map([crate::lens::ROOT], |r| r.get(0))?.collect()
+    }
+
+    /// Visit the rows of [`Self::rows`] that layers other than the root
+    /// wrote, stale files' included, in ascending id: what a layer's view
+    /// holds besides the root segment.
+    pub fn layer_rows(&self, mut visit: impl FnMut(i64, &str, u32, &[u8])) -> rusqlite::Result<()> {
+        let mut stmt = self.store.conn.prepare(
+            "SELECT p.rid, p.file_path, p.token_count, p.vec FROM main.l_chunks p
+             WHERE p.layer <> ?1 AND +length(p.vec) IN (0, ?2)
+               AND NOT EXISTS (SELECT 1 FROM temp.x_chunks x WHERE x.rid = p.rid)
+             ORDER BY p.rid",
+        )?;
+        let mut rows = stmt.query(params![crate::lens::ROOT, self.vec_bytes])?;
+        while let Some(row) = rows.next()? {
+            visit(
+                row.get(0)?,
+                row.get_ref(1)?.as_str()?,
+                row.get(2)?,
+                row.get_ref(3)?.as_blob()?,
+            );
+        }
+        Ok(())
     }
 
     /// The searchable chunks holding `term`: `(id, tf, token count)`.
@@ -660,5 +839,154 @@ mod tests {
         for table in ["chunk_files", "chunks", "chunk_terms"] {
             assert_eq!(count(&store, table), 0, "{table}");
         }
+    }
+
+    /// What one layer's lens scans: `(id, token count, embedding bytes)`.
+    fn lens_scan(view: &ChunkView<'_>) -> Vec<(i64, u32, usize)> {
+        let mut out = Vec::new();
+        view.scan(|id, len, vec| out.push((id, len, vec.len())))
+            .unwrap();
+        out
+    }
+
+    /// The same rows composed as a vector view composes them: the root's
+    /// physical rows less the lens's exclusions and the rows outside the
+    /// layer's pin on the root, then the rows its chain wrote, by id.
+    fn composed(store: &Store, view: &ChunkView<'_>) -> Vec<(i64, u32, usize)> {
+        let key = store.vector_view_key().unwrap();
+        let excluded = view.root_exclusions().unwrap();
+        assert!(excluded.is_sorted(), "{excluded:?}");
+        let mut out = Vec::new();
+        view.root_rows(|row| {
+            let seen = excluded.binary_search(&row.id).is_err()
+                && row.born <= key.root_pin
+                && row.died.is_none_or(|died| died > key.root_pin);
+            if seen && !view.is_stale(row.path) {
+                out.push((row.id, row.token_count, row.vec.len()));
+            }
+        })
+        .unwrap();
+        view.layer_rows(|id, path, len, vec| {
+            if !view.is_stale(path) {
+                out.push((id, len, vec.len()));
+            }
+        })
+        .unwrap();
+        out.sort_unstable();
+        out
+    }
+
+    fn assert_composes(path: &std::path::Path, layer: i64, context: &str) {
+        let store = Store::open_layer(path, layer, crate::LensMode::Read).unwrap();
+        let view = store.chunk_view(2).unwrap().unwrap();
+        let lens = lens_scan(&view);
+        assert!(lens.is_sorted(), "the lens scans by id: {context}");
+        assert_eq!(composed(&store, &view), lens, "layer {layer}: {context}");
+    }
+
+    fn sync_layer(path: &std::path::Path, layer: i64, write: impl FnOnce(&mut Store)) {
+        let mut store = Store::open_layer(path, layer, crate::LensMode::Sync).unwrap();
+        write(&mut store);
+        assert!(
+            store.finish_epoch(None).unwrap(),
+            "the sync changed layer {layer}"
+        );
+    }
+
+    /// Design AD-2, 3.5: a layer's chunks are the root's physical rows less
+    /// a mask (the lens's exclusions, rows born after its pin on the root and
+    /// rows dead at it) plus the rows of the other layers of its chain, in
+    /// id order. Checked on a root, a buffer and a ticket, before and after
+    /// the root moves on twice under their pins.
+    #[test]
+    fn a_layer_sees_the_root_rows_less_its_mask_plus_its_chain_rows() {
+        let mut root_store = store("compose");
+        let path = root_store.path().to_path_buf();
+        let mut bare = chunk(7);
+        bare.vec = Vec::new();
+        let mut wide = chunk(9);
+        wide.vec = vec![1.0, 2.0, 3.0];
+        for (name, rows) in [
+            ("a.rs", vec![chunk(1), chunk(3)]),
+            ("b.rs", vec![chunk(1), bare.clone()]),
+            ("c.rs", vec![chunk(2), wide]),
+        ] {
+            root_store.upsert_file(&file(name, "h1")).unwrap();
+            root_store.replace_file_chunks(name, "h1", &rows).unwrap();
+        }
+        let child = |branch: &str, parent: i64| {
+            crate::lens::create_child_layer(
+                root_store.connection(),
+                branch,
+                std::path::Path::new(branch),
+                parent,
+            )
+            .unwrap()
+        };
+        let buffer = child("refs/heads/buffer/x", 1);
+        assert_eq!(
+            root_store.root_vectors().unwrap(),
+            RootVectors {
+                built: None,
+                epoch: 1,
+                mid_sync: false,
+                oldest_pin: 1,
+                children: true,
+            }
+        );
+        // The buffer cuts a.rs again and deletes c.rs.
+        sync_layer(&path, buffer, |s| {
+            s.upsert_file(&file("a.rs", "h2")).unwrap();
+            s.replace_file_chunks("a.rs", "h2", &[chunk(4)]).unwrap();
+            s.delete_file_record("c.rs").unwrap();
+        });
+        let ticket = child("refs/heads/ticket/x/1", buffer);
+        // The ticket adds d.rs, and changes b.rs without cutting it again.
+        sync_layer(&path, ticket, |s| {
+            s.upsert_file(&file("d.rs", "h1")).unwrap();
+            s.replace_file_chunks("d.rs", "h1", &[chunk(1), bare])
+                .unwrap();
+            s.upsert_file(&file("b.rs", "h9")).unwrap();
+        });
+        for layer in [1, buffer, ticket] {
+            assert_composes(&path, layer, "as written");
+        }
+        let ticket_key = Store::open_layer(&path, ticket, crate::LensMode::Read)
+            .unwrap()
+            .vector_view_key()
+            .unwrap();
+        assert_eq!(ticket_key.root_pin, 1);
+        assert_eq!(ticket_key.pins, [(buffer, 2), (1, 1)]);
+        assert!(!ticket_key.mid_sync);
+
+        // The root moves on twice: its pinned rows die, new ones are born.
+        sync_layer(&path, 1, |s| {
+            s.upsert_file(&file("b.rs", "h2")).unwrap();
+            s.replace_file_chunks("b.rs", "h2", &[chunk(5)]).unwrap();
+        });
+        sync_layer(&path, 1, |s| {
+            s.upsert_file(&file("e.rs", "h1")).unwrap();
+            s.replace_file_chunks("e.rs", "h1", &[chunk(1)]).unwrap();
+            s.delete_file_record("a.rs").unwrap();
+        });
+        let root = root_store.root_vectors().unwrap();
+        assert_eq!((root.epoch, root.oldest_pin), (3, 1));
+        for layer in [1, buffer, ticket] {
+            assert_composes(&path, layer, "after the root moved on");
+        }
+        // The ticket's key did not move with the root.
+        let again = Store::open_layer(&path, ticket, crate::LensMode::Read)
+            .unwrap()
+            .vector_view_key()
+            .unwrap();
+        assert_eq!(again, ticket_key);
+
+        // A ticket sync left unfinished marks its view as moving.
+        drop(Store::open_layer(&path, ticket, crate::LensMode::Sync).unwrap());
+        let moving = Store::open_layer(&path, ticket, crate::LensMode::Read)
+            .unwrap()
+            .vector_view_key()
+            .unwrap();
+        assert!(moving.mid_sync);
     }
 }
