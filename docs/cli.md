@@ -446,7 +446,7 @@ warning.
 
 #### Removing layers
 
-`semgraph uninit --force` in a child worktree stops that worktree's daemon,
+`semgraph uninit --force` in a child worktree stops its region's daemon,
 removes its layer from the shared index and removes its `layer.json`; every
 other layer keeps what it sees. Moving a layer onto another parent is
 `uninit --force` and `init --parent <new parent>`. `semgraph layers rm
@@ -1486,7 +1486,10 @@ worktree replaces its region's daemon of an older release the same way.
 call of any of the region's worktrees starts it again), and `uninit` of the
 root stops every region's. A release before region daemons kept its daemon
 elsewhere and is not upgraded in place: uninstall it, then install and
-`semgraph init` again.
+`semgraph init` again. Going back to such a release is the same in reverse:
+remove every child layer (`semgraph layers rm`), then `semgraph uninit
+--force` of the root, which stops every region's daemon and removes the
+shared index, before installing it; then `semgraph init` again.
 
 #### Daemon settings (`[daemon]`)
 
