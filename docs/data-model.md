@@ -2,7 +2,7 @@
 
 This is the AS-BUILT storage contract owned by `semgraph-store`.
 
-- Current schema version: **11**
+- Current schema version: **12**
 - Base DDL: `crates/semgraph-store/src/schema.rs`
 - Per-connection views and write triggers: `crates/semgraph-store/src/lens.rs`
 - Schema setup and version check: `crates/semgraph-store/src/migrations.rs`
@@ -18,8 +18,10 @@ so version prose cannot silently drift.
 A new database is configured before its first page is written, then receives the
 complete base schema. The base DDL inserts schema row `1`; initialization also
 records the current version with description `Initial schema includes all
-migrations`. No in-place migration exists: a full rebuild starts a new database
-at the current schema, and a read-only open never changes one.
+migrations`. A full rebuild starts a new database at the current schema, and a
+read-only open never changes one. The one in-place step is schema 11 to 12, run
+by a write-capable open: it adds the nullable `layers.worktree` column and keeps
+every row.
 
 Schema 11 is the layered store (below) and has no in-place path from an earlier
 schema: the tables changed name and shape. It moved the extraction version with
@@ -40,6 +42,7 @@ meets a schema below 11 stops with an error naming `semgraph index`.
 |       9 | `synthesis_inputs` plus the partial synthesized-edge site index              |
 |      10 | `resolved_refs`, the references resolution took out of `unresolved_refs`     |
 |      11 | Layered store: physical `l_*` tables, layer tables, chunk tables in the base |
+|      12 | `layers.worktree`, the path each child layer was linked from                 |
 
 The table records what each schema version changed. Schema version and extraction
 version are independent. A DDL change needs a new schema version; a change in graph meaning may need an extraction-version move
@@ -98,17 +101,18 @@ rows, and across layers by the triggers.
 
 Four tables describe the layers themselves:
 
-| Table        | Columns                                                                   | Contract                                                                                                             |
-| ------------ | ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `layers`     | `id`, `project_identity`, `parent_id`, `epoch`, `working_epoch`, `status` | one row per layer; the base schema inserts the root layer, `id = 1`                                                  |
-| `layer_lens` | `layer`, `ancestor`, `pin`, `depth`                                       | a layer's ancestors and the epoch it sees each one at                                                                |
-| `hidden`     | `tbl`, `rid`, `layer`, `born`, `died`                                     | an ancestor's row that a layer replaced or deleted for itself                                                        |
-| `file_stats` | `layer`, `path`, `size`, `modified_at`                                    | each layer's observation of its working tree; written with the `files` row, and by a sync whose content hash matched |
+| Table        | Columns                                                                               | Contract                                                                                                                                               |
+| ------------ | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `layers`     | `id`, `project_identity`, `parent_id`, `epoch`, `working_epoch`, `status`, `worktree` | one row per layer; the base schema inserts the root layer, `id = 1`; `worktree` is the absolute path a child was last linked from, `NULL` for the root |
+| `layer_lens` | `layer`, `ancestor`, `pin`, `depth`                                                   | a layer's ancestors and the epoch it sees each one at                                                                                                  |
+| `hidden`     | `tbl`, `rid`, `layer`, `born`, `died`                                                 | an ancestor's row that a layer replaced or deleted for itself                                                                                          |
+| `file_stats` | `layer`, `path`, `size`, `modified_at`                                                | each layer's observation of its working tree; written with the `files` row, and by a sync whose content hash matched                                   |
 
 An index is the root layer of its worktree. `semgraph init --parent <worktree>`
 ([CLI](cli.md#semgraph-init---parent--child-layers-of-one-index)) adds a child
 layer for another git worktree of the same repository: a `layers` row whose
-`project_identity` is that worktree's physical identity, and `layer_lens` rows
+`project_identity` is that worktree's physical identity and whose `worktree` is
+its path (messages name a child by it), and `layer_lens` rows
 for its parent and every ancestor of the parent. The child worktree keeps only
 `<index root>/layer.json` (`{"root_project", "layer"}`) and a `.gitignore`; the
 database, locks, state slots and `config.toml` are the root worktree's, while
@@ -173,14 +177,14 @@ documented compatibility ID are the exception, not a second general formula.
 
 ### `edges`
 
-| Column             | Type                              | Contract                                       |
-| ------------------ | --------------------------------- | ---------------------------------------------- |
-| `id`               | INTEGER primary key autoincrement | row identity; not semantic                     |
-| `source`, `target` | TEXT not null                     | reference `nodes.id`; deleted with the node    |
-| `kind`             | TEXT not null                     | serialized `EdgeKind`                          |
-| `metadata`         | TEXT nullable                     | JSON object                                    |
-| `line`, `col`      | INTEGER nullable                  | source location when known                     |
-| `provenance`       | TEXT nullable default NULL        | resolution/synthesis provenance                |
+| Column             | Type                              | Contract                                    |
+| ------------------ | --------------------------------- | ------------------------------------------- |
+| `id`               | INTEGER primary key autoincrement | row identity; not semantic                  |
+| `source`, `target` | TEXT not null                     | reference `nodes.id`; deleted with the node |
+| `kind`             | TEXT not null                     | serialized `EdgeKind`                       |
+| `metadata`         | TEXT nullable                     | JSON object                                 |
+| `line`, `col`      | INTEGER nullable                  | source location when known                  |
+| `provenance`       | TEXT nullable default NULL        | resolution/synthesis provenance             |
 
 A synthesized edge, one the resolver infers rather than reads from a call site
 (dynamic dispatch, callbacks, cross-tier channels), carries
@@ -228,16 +232,16 @@ path classification where required.
 
 ### `unresolved_refs`
 
-| Column                             | Type                              | Contract                                      |
-| ---------------------------------- | --------------------------------- | --------------------------------------------- |
-| `id`                               | INTEGER primary key autoincrement | row identity                                  |
-| `from_node_id`                     | TEXT not null                     | source node; deleted with it                  |
-| `reference_name`, `reference_kind` | TEXT not null                     | unresolved target evidence                    |
-| `line`, `col`                      | INTEGER not null                  | reference location                            |
-| `candidates`                       | TEXT nullable                     | JSON array                                    |
-| `file_path`                        | TEXT not null default `''`        | source file context (migration 2)             |
-| `language`                         | TEXT not null default `unknown`   | source language (migration 2)                 |
-| `reference_subkind`                | TEXT nullable                     | structural/framework label (migration 6)      |
+| Column                             | Type                              | Contract                                 |
+| ---------------------------------- | --------------------------------- | ---------------------------------------- |
+| `id`                               | INTEGER primary key autoincrement | row identity                             |
+| `from_node_id`                     | TEXT not null                     | source node; deleted with it             |
+| `reference_name`, `reference_kind` | TEXT not null                     | unresolved target evidence               |
+| `line`, `col`                      | INTEGER not null                  | reference location                       |
+| `candidates`                       | TEXT nullable                     | JSON array                               |
+| `file_path`                        | TEXT not null default `''`        | source file context (migration 2)        |
+| `language`                         | TEXT not null default `unknown`   | source language (migration 2)            |
+| `reference_subkind`                | TEXT nullable                     | structural/framework label (migration 6) |
 
 ### `resolved_refs`
 

@@ -1108,7 +1108,10 @@ impl Store {
             store: paths.current_root().to_path_buf(),
             layers: layers
                 .iter()
-                .map(i64::to_string)
+                .map(|(id, worktree)| match worktree {
+                    Some(worktree) => format!("{id} ({worktree})"),
+                    None => id.to_string(),
+                })
                 .collect::<Vec<_>>()
                 .join(", "),
             operation,
@@ -1116,19 +1119,22 @@ impl Store {
         })
     }
 
-    /// Add a child layer of `parent` for the worktree whose physical identity
-    /// is `identity`, or return the one it already has (design G1). This
+    /// Add a child layer of `parent` for the worktree at `worktree` whose
+    /// physical identity is `identity`, or return the one it already has
+    /// (design G1). This
     /// Store must be a state-gated writer of a Current store: it holds the
     /// exclusive lease, so no sync of the chain runs while the layer is pinned.
-    pub fn create_child_layer(&self, identity: &str, parent: i64) -> Result<i64> {
+    pub fn create_child_layer(&self, identity: &str, worktree: &Path, parent: i64) -> Result<i64> {
         self.validate_state_write_authority()?;
-        crate::lens::create_child_layer(&self.conn, identity, parent).map_err(|error| match error {
-            crate::lens::LensError::Sql(source) => StoreError::Configure {
-                path: self.path.clone(),
-                source,
-            },
-            crate::lens::LensError::Layer { layer, reason } => {
-                StoreError::ParentLayerRejected { layer, reason }
+        crate::lens::create_child_layer(&self.conn, identity, worktree, parent).map_err(|error| {
+            match error {
+                crate::lens::LensError::Sql(source) => StoreError::Configure {
+                    path: self.path.clone(),
+                    source,
+                },
+                crate::lens::LensError::Layer { layer, reason } => {
+                    StoreError::ParentLayerRejected { layer, reason }
+                }
             }
         })
     }
@@ -1146,16 +1152,15 @@ impl Store {
     }
 }
 
-/// Ids of the active child layers in the store at `db`; empty when there is no
-/// readable layered store there.
-/// ponytail: `layers` records identities, not worktree paths, so only ids can
-/// be named; the path column belongs with `semgraph layers` (S4).
+/// Ids and worktree paths of the active child layers in the store at `db`;
+/// empty when there is no readable layered store there (a schema 11 store,
+/// which lacks the path column, never had a child).
 ///
 /// Read through `immutable=1` (`open_read_only_without_sidecars`): a plain
 /// read-only open of a WAL database leaves `-wal`/`-shm` behind, which every
 /// later reader refuses. The caller's exclusive lease keeps the file still,
 /// and `layers` only changes in a mutation that folds its log.
-fn active_child_layers(db: &Path) -> Vec<i64> {
+fn active_child_layers(db: &Path) -> Vec<(i64, Option<String>)> {
     if !db.is_file() {
         return Vec::new();
     }
@@ -1163,10 +1168,10 @@ fn active_child_layers(db: &Path) -> Vec<i64> {
         return Vec::new();
     };
     let ids = conn
-        .prepare("SELECT id FROM layers WHERE id <> ?1 AND status = 'active' ORDER BY id")
+        .prepare("SELECT id, worktree FROM layers WHERE id <> ?1 AND status = 'active' ORDER BY id")
         .and_then(|mut stmt| {
-            stmt.query_map([crate::lens::ROOT], |row| row.get(0))?
-                .collect::<rusqlite::Result<Vec<i64>>>()
+            stmt.query_map([crate::lens::ROOT], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()
         });
     ids.unwrap_or_default()
 }

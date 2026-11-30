@@ -9,7 +9,8 @@ CREATE TABLE layers (
     parent_id INTEGER REFERENCES layers(id),
     epoch INTEGER NOT NULL,
     working_epoch INTEGER,
-    status TEXT NOT NULL
+    status TEXT NOT NULL,
+    worktree TEXT
 );
 CREATE TABLE sqlite_sequence(name,seq);
 CREATE TABLE layer_lens (

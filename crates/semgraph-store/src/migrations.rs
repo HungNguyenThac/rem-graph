@@ -2,7 +2,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::schema::BASE_SCHEMA;
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 11;
+pub const CURRENT_SCHEMA_VERSION: i64 = 12;
 pub const FRESH_SCHEMA_DESCRIPTION: &str = "Initial schema includes all migrations";
 
 /// The schema of the layered store (`lens.rs`): physical `l_*` tables read
@@ -11,12 +11,18 @@ pub const FRESH_SCHEMA_DESCRIPTION: &str = "Initial schema includes all migratio
 /// it `Outdated` and the next sync or `semgraph index` rebuilds it.
 const LAYERED_SCHEMA_VERSION: i64 = 11;
 
+/// Schema 12 records each child layer's worktree path (`layers.worktree`).
+const LAYER_WORKTREE_SCHEMA_VERSION: i64 = 12;
+
 pub fn ensure_schema_and_migrations(conn: &mut Connection) -> rusqlite::Result<()> {
     if get_current_version(conn)? == 0 {
         initialize_fresh_schema(conn)?;
     }
 
     require_layered_schema(conn)?;
+    if get_current_version(conn)? < LAYER_WORKTREE_SCHEMA_VERSION {
+        add_layer_worktree(conn)?;
+    }
 
     // The upstream golden `.schema` includes sqlite_stat1 from maintenance/ANALYZE;
     // rusqlite's bundled SQLite may also emit sqlite_stat4, which the upstream lacks.
@@ -96,6 +102,29 @@ fn initialize_fresh_schema(conn: &mut Connection) -> rusqlite::Result<()> {
             CURRENT_SCHEMA_VERSION,
             now_millis(),
             FRESH_SCHEMA_DESCRIPTION
+        ],
+    )?;
+    tx.commit()
+}
+
+/// Schema 11 to 12: a nullable column, so the store keeps its rows. A schema 11
+/// store has no child layers (nothing could create one), so no path is lost.
+fn add_layer_worktree(conn: &mut Connection) -> rusqlite::Result<()> {
+    let tx = conn.transaction()?;
+    let has_column: bool = tx.query_row(
+        "SELECT COUNT(*) > 0 FROM pragma_table_info('layers') WHERE name = 'worktree'",
+        [],
+        |row| row.get(0),
+    )?;
+    if !has_column {
+        tx.execute_batch("ALTER TABLE layers ADD COLUMN worktree TEXT")?;
+    }
+    tx.execute(
+        "INSERT OR IGNORE INTO schema_versions (version, applied_at, description) VALUES (?, ?, ?)",
+        params![
+            LAYER_WORKTREE_SCHEMA_VERSION,
+            now_millis(),
+            "Record each child layer's worktree path"
         ],
     )?;
     tx.commit()
@@ -188,6 +217,41 @@ mod tests {
             .to_string();
         assert!(error.contains("predates the layered store"), "{error}");
         assert_eq!(get_current_version(&conn).unwrap(), 10);
+    }
+
+    /// A schema 11 store gains `layers.worktree` in place and keeps its rows.
+    #[test]
+    fn a_schema_11_store_gains_the_layer_worktree_column() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        ensure_schema_and_migrations(&mut conn).unwrap();
+        conn.execute_batch(
+            "ALTER TABLE layers DROP COLUMN worktree;
+             UPDATE schema_versions SET version = 11 WHERE version = 12;
+             INSERT INTO l_project_metadata (key, value, updated_at) VALUES ('kept', 'yes', 0);",
+        )
+        .unwrap();
+        ensure_schema_and_migrations(&mut conn).unwrap();
+        assert_eq!(get_current_version(&conn).unwrap(), CURRENT_SCHEMA_VERSION);
+        let kept: String = conn
+            .query_row(
+                "SELECT value FROM l_project_metadata WHERE key = 'kept'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(kept, "yes");
+        conn.execute("UPDATE layers SET worktree = 'w' WHERE id = 1", [])
+            .unwrap();
+        // Applied once: a second open adds no column and no version row.
+        ensure_schema_and_migrations(&mut conn).unwrap();
+        let rows: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM schema_versions WHERE version = 12",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(rows, 1);
     }
 
     #[test]

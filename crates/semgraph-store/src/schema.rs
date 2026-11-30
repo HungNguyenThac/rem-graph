@@ -28,13 +28,16 @@ VALUES (1, strftime('%s', 'now') * 1000, 'Initial schema');
 -- epoch it sees each ancestor at; `hidden` records an ancestor's row a layer
 -- replaced or deleted for itself; `file_stats` is each layer's own view of
 -- the working tree (size and mtime are facts about a checkout, not content).
+-- `worktree` is the absolute path a child layer was linked from (NULL for the
+-- root): what messages name, and how a missing worktree is told apart.
 CREATE TABLE IF NOT EXISTS layers (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     project_identity TEXT NOT NULL UNIQUE,
     parent_id INTEGER REFERENCES layers(id),
     epoch INTEGER NOT NULL,
     working_epoch INTEGER,
-    status TEXT NOT NULL
+    status TEXT NOT NULL,
+    worktree TEXT
 );
 INSERT INTO layers (id, project_identity, parent_id, epoch, status)
 VALUES (1, 'root', NULL, 1, 'active');

@@ -456,6 +456,10 @@ fn a_child_layer_opens_only_a_store_that_vouches_for_it() {
     ] {
         let error = refused(&args);
         assert!(error.contains("child layer"), "{error}");
+        assert!(
+            error.contains(s(&ticket)),
+            "names the layer's worktree: {error}"
+        );
         assert!(error.contains("--drop-layers"), "{error}");
     }
     assert!(finds(&ticket, "quad"));
@@ -575,19 +579,39 @@ fn init_parent_refuses_what_it_cannot_link() {
     }
 
     // An ancestor whose last sync did not finish cannot be pinned.
-    let mark = |epoch: Option<i64>| {
+    let mark = |id: i64, epoch: Option<i64>| {
         let conn = rusqlite::Connection::open(master.join(".semgraph/semgraph.db")).unwrap();
-        conn.execute("UPDATE layers SET working_epoch = ?1 WHERE id = 1", [epoch])
-            .unwrap();
+        conn.execute(
+            "UPDATE layers SET working_epoch = ?2 WHERE id = ?1",
+            rusqlite::params![id, epoch],
+        )
+        .unwrap();
     };
-    mark(Some(2));
+    mark(1, Some(2));
     let other = repo.worktree("other");
     let error = unchanged(
         &|| refused(&["init", "--parent", s(&master), s(&other)]),
         &[&master, &other],
     );
     assert!(error.contains("semgraph sync"), "{error}");
-    mark(None);
+    mark(1, None);
+
+    // An unfinished ancestor whose worktree is gone cannot be synced, so the
+    // way out is another parent.
+    let sub = repo.worktree("sub");
+    init_parent(&sub, &ticket);
+    mark(layer, Some(2));
+    let away = repo.path("ticket-away");
+    fs::rename(&ticket, &away).unwrap();
+    let orphan = repo.worktree("orphan");
+    let error = unchanged(
+        &|| refused(&["init", "--parent", s(&sub), s(&orphan)]),
+        &[&master, &orphan],
+    );
+    assert!(error.contains("is gone"), "{error}");
+    assert!(error.contains("init --parent"), "{error}");
+    fs::rename(&away, &ticket).unwrap();
+    mark(layer, None);
 
     // A damaged link is repaired by linking again: the worktree gets its own
     // layer back.
@@ -596,4 +620,42 @@ fn init_parent_refuses_what_it_cannot_link() {
     init_parent(&ticket, &master);
     assert_eq!(layer_of(&ticket), layer);
     init_parent(&other, &master);
+}
+
+/// Design G1: a first sync that fails after the layer and its link are written
+/// exits non-zero and keeps the layer; `semgraph sync` then finishes it.
+#[cfg(unix)]
+#[test]
+fn a_failed_first_sync_keeps_the_layer() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let repo = Repo::new("first-sync");
+    let master = repo.path("master");
+    let ticket = repo.worktree("ticket");
+    ok(&["init", s(&master)]);
+    ticket_change(&ticket);
+    // An unreadable directory stops the scan of the ticket's tree.
+    let src = ticket.join("src");
+    fs::set_permissions(&src, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read_dir(&src).is_ok() {
+        // Running as root: permissions do not stop the scan.
+        fs::set_permissions(&src, fs::Permissions::from_mode(0o755)).unwrap();
+        return;
+    }
+    let error = refused(&["init", "--parent", s(&master), s(&ticket)]);
+    fs::set_permissions(&src, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(error.contains("first sync did not finish"), "{error}");
+    assert!(error.contains("semgraph sync"), "{error}");
+
+    let layer = layer_of(&ticket);
+    ok(&["sync", s(&ticket)]);
+    assert_eq!(layer_of(&ticket), layer);
+    let control = repo.worktree("control");
+    ticket_change(&control);
+    assert_same(&independent(&control), &view(&master, layer), "ticket");
+    assert_same(
+        &independent(&repo.worktree("control-master")),
+        &view(&master, 1),
+        "master",
+    );
 }

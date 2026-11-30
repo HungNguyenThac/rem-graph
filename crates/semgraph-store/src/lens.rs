@@ -16,6 +16,8 @@
 //! is pinned at its current epoch, and a layer with children refuses writes
 //! (`freeze_guard`). Real working epochs lift the freeze.
 
+use std::path::Path;
+
 use rusqlite::{Connection, OptionalExtension};
 
 /// Why a lens could not be built.
@@ -823,13 +825,15 @@ pub fn install(
     Ok(())
 }
 
-/// Add a layer of `parent` for the worktree `identity` (design G1 step 2):
-/// its lens is the parent's, plus the parent pinned at its current epoch.
+/// Add a layer of `parent` for the worktree `identity` at `worktree` (design
+/// G1 step 2): its lens is the parent's, plus the parent pinned at its current
+/// epoch.
 /// The caller holds the store's exclusive lease, so the check that no layer
 /// of the chain is mid-sync and the pin are one step no sync can enter.
 ///
 /// A worktree asking again (its link was lost, damaged or refused) gets its
-/// layer back. A worktree that is a layer of another parent is refused:
+/// layer back, under its path of now. A worktree that is a layer of another
+/// parent is refused:
 /// moving a layer is `uninit` and `init --parent` again.
 ///
 /// ponytail: no epochs yet. Every write is `born = 1` and no epoch ever moves,
@@ -838,8 +842,10 @@ pub fn install(
 pub(crate) fn create_child_layer(
     conn: &Connection,
     identity: &str,
+    worktree: &Path,
     parent: i64,
 ) -> Result<i64, LensError> {
+    let worktree = worktree.to_string_lossy();
     let tx = conn.unchecked_transaction()?;
     let parent_epoch: Option<i64> = tx
         .query_row(
@@ -851,20 +857,32 @@ pub(crate) fn create_child_layer(
     let Some(parent_epoch) = parent_epoch else {
         return refused(parent, "the store has no such active layer to be a parent");
     };
-    let dirty: Option<i64> = tx
+    let dirty: Option<(i64, Option<String>)> = tx
         .query_row(
-            "SELECT id FROM main.layers WHERE working_epoch IS NOT NULL AND (id = ?1 \
+            "SELECT id, worktree FROM main.layers WHERE working_epoch IS NOT NULL AND (id = ?1 \
              OR id IN (SELECT ancestor FROM main.layer_lens WHERE layer = ?1)) \
              ORDER BY id LIMIT 1",
             [parent],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
-    if let Some(dirty) = dirty {
+    if let Some((dirty, path)) = dirty {
+        // The root's worktree holds the store, so only a child's can be gone.
         return refused(
             dirty,
-            "its last sync did not finish, so it cannot be pinned; run `semgraph sync` in its \
-             worktree first, or choose another parent",
+            match path {
+                Some(path) if !Path::new(&path).is_dir() => format!(
+                    "its last sync did not finish and its worktree {path} is gone, so it \
+                     cannot be pinned; choose another parent with `semgraph init --parent`"
+                ),
+                Some(path) => format!(
+                    "its last sync did not finish, so it cannot be pinned; run `semgraph sync \
+                     {path}` first"
+                ),
+                None => "its last sync did not finish, so it cannot be pinned; run `semgraph \
+                         sync` in the root worktree first"
+                    .to_string(),
+            },
         );
     }
     let existing: Option<(i64, Option<i64>, String)> = tx
@@ -875,7 +893,14 @@ pub(crate) fn create_child_layer(
         )
         .optional()?;
     match existing {
-        Some((id, Some(p), status)) if p == parent && status == "active" => return Ok(id),
+        Some((id, Some(p), status)) if p == parent && status == "active" => {
+            tx.execute(
+                "UPDATE main.layers SET worktree = ?2 WHERE id = ?1",
+                rusqlite::params![id, worktree],
+            )?;
+            tx.commit()?;
+            return Ok(id);
+        }
         Some((id, _, _)) => {
             return refused(
                 id,
@@ -886,8 +911,9 @@ pub(crate) fn create_child_layer(
         None => {}
     }
     tx.execute(
-        "INSERT INTO main.layers(project_identity, parent_id, epoch, status) VALUES (?1, ?2, 1, 'active')",
-        rusqlite::params![identity, parent],
+        "INSERT INTO main.layers(project_identity, parent_id, epoch, status, worktree) \
+         VALUES (?1, ?2, 1, 'active', ?3)",
+        rusqlite::params![identity, parent, worktree],
     )?;
     let id = tx.last_insert_rowid();
     tx.execute(
@@ -1317,8 +1343,8 @@ mod tests {
             other => panic!("expected a refusal, got {other:?}"),
         };
 
-        let buffer = create_child_layer(&raw, "buffer", 1).unwrap();
-        let ticket = create_child_layer(&raw, "ticket", buffer).unwrap();
+        let buffer = create_child_layer(&raw, "buffer", Path::new("buffer"), 1).unwrap();
+        let ticket = create_child_layer(&raw, "ticket", Path::new("ticket"), buffer).unwrap();
         assert_eq!(
             count(
                 &raw,
@@ -1327,15 +1353,39 @@ mod tests {
             2,
             "a ticket of a buffer sees the buffer and the root"
         );
-        assert_eq!(create_child_layer(&raw, "ticket", buffer).unwrap(), ticket);
-        assert_eq!(refused_layer(create_child_layer(&raw, "ticket", 1)), ticket);
-        assert_eq!(refused_layer(create_child_layer(&raw, "x", 99)), 99);
+        assert_eq!(
+            create_child_layer(&raw, "ticket", Path::new("moved"), buffer).unwrap(),
+            ticket,
+            "a worktree linking again gets its layer back, under its new path"
+        );
+        let recorded: String = raw
+            .query_row("SELECT worktree FROM layers WHERE id = ?1", [ticket], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(recorded, "moved");
+        assert_eq!(
+            refused_layer(create_child_layer(&raw, "ticket", Path::new("ticket"), 1)),
+            ticket
+        );
+        assert_eq!(
+            refused_layer(create_child_layer(&raw, "x", Path::new("x"), 99)),
+            99
+        );
 
         // An unfinished sync anywhere in the chain refuses, and writes nothing.
         let layers = count(&raw, "SELECT count(*) FROM layers");
         raw.execute("UPDATE layers SET working_epoch = 2 WHERE id = 1", [])
             .unwrap();
-        assert_eq!(refused_layer(create_child_layer(&raw, "second", buffer)), 1);
+        assert_eq!(
+            refused_layer(create_child_layer(
+                &raw,
+                "second",
+                Path::new("second"),
+                buffer
+            )),
+            1
+        );
         raw.execute("UPDATE layers SET working_epoch = NULL WHERE id = 1", [])
             .unwrap();
         raw.execute(
@@ -1344,9 +1394,44 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            refused_layer(create_child_layer(&raw, "second", buffer)),
+            refused_layer(create_child_layer(
+                &raw,
+                "second",
+                Path::new("second"),
+                buffer
+            )),
             buffer
         );
+        assert_eq!(count(&raw, "SELECT count(*) FROM layers"), layers);
+
+        // Its worktree still there: sync it. Gone: choose another parent.
+        let reason = |result: Result<i64, LensError>| match result {
+            Err(LensError::Layer { reason, .. }) => reason,
+            other => panic!("expected a refusal, got {other:?}"),
+        };
+        let worktree = dir.join("buffer");
+        std::fs::create_dir_all(&worktree).unwrap();
+        raw.execute(
+            "UPDATE layers SET worktree = ?2 WHERE id = ?1",
+            rusqlite::params![buffer, worktree.to_str().unwrap()],
+        )
+        .unwrap();
+        let there = reason(create_child_layer(
+            &raw,
+            "second",
+            Path::new("second"),
+            buffer,
+        ));
+        assert!(there.contains("semgraph sync"), "{there}");
+        std::fs::remove_dir_all(&worktree).unwrap();
+        let gone = reason(create_child_layer(
+            &raw,
+            "second",
+            Path::new("second"),
+            buffer,
+        ));
+        assert!(gone.contains("is gone"), "{gone}");
+        assert!(gone.contains("init --parent"), "{gone}");
         assert_eq!(count(&raw, "SELECT count(*) FROM layers"), layers);
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -1380,7 +1465,10 @@ mod tests {
             set(&root, key, value, 1).unwrap();
         }
         drop(root);
-        let child = open(&path, create_child_layer(&raw, "child", 1).unwrap());
+        let child = open(
+            &path,
+            create_child_layer(&raw, "child", Path::new("child"), 1).unwrap(),
+        );
         let own_rows = |conn: &Connection| {
             count(
                 conn,
@@ -1454,9 +1542,12 @@ mod tests {
         node(&root, "b", "beta");
         root.execute(EDGE, []).unwrap();
         let raw = Connection::open(&path).unwrap();
-        let buffer = create_child_layer(&raw, "buffer", 1).unwrap();
-        assert_eq!(create_child_layer(&raw, "buffer", 1).unwrap(), buffer);
-        let sibling = create_child_layer(&raw, "sibling", 1).unwrap();
+        let buffer = create_child_layer(&raw, "buffer", Path::new("buffer"), 1).unwrap();
+        assert_eq!(
+            create_child_layer(&raw, "buffer", Path::new("buffer"), 1).unwrap(),
+            buffer
+        );
+        let sibling = create_child_layer(&raw, "sibling", Path::new("sibling"), 1).unwrap();
 
         // The buffer renames `b` to `b2`, the way a sync does it.
         let buf = open(&path, buffer);
@@ -1467,7 +1558,7 @@ mod tests {
             [],
         )
         .unwrap();
-        let ticket = create_child_layer(&raw, "ticket", buffer).unwrap();
+        let ticket = create_child_layer(&raw, "ticket", Path::new("ticket"), buffer).unwrap();
 
         let names = |conn: &Connection| -> Vec<String> {
             let mut stmt = conn.prepare("SELECT id FROM nodes ORDER BY id").unwrap();
@@ -1729,7 +1820,13 @@ mod tests {
             [],
         )
         .unwrap();
-        let id = create_child_layer(&Connection::open(&path).unwrap(), "child", 1).unwrap();
+        let id = create_child_layer(
+            &Connection::open(&path).unwrap(),
+            "child",
+            Path::new("child"),
+            1,
+        )
+        .unwrap();
         let child = open(&path, id);
         let text = |conn: &Connection, sql: &str| -> String {
             conn.query_row(sql, [], |row| row.get(0)).unwrap()

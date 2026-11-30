@@ -1608,7 +1608,7 @@ fn cmd_init_child(
             parent_paths.store_project().display()
         ),
     };
-    let layer = store.create_child_layer(own_identity, parent_paths.layer())?;
+    let layer = store.create_child_layer(own_identity, &project, parent_paths.layer())?;
     store.finish_current_mutation()?;
 
     fs::create_dir_all(own_root).with_context(|| format!("creating {}", own_root.display()))?;
