@@ -319,9 +319,12 @@ hello names its worktree, and every tool call re-reads that worktree's branch
 and region before it runs: a worktree of another repository, of another store
 or of another region is refused, the last with `wrongRegion`, which the
 session's forwarder follows to that region's daemon (at most three times, then
-it answers in-process). The daemon keeps each worktree with a session live
-(its writer lock, watcher and a catch-up sync) and stops it after the idle
-timeout without one; the syncs of one daemon take turns in arrival order. Over
+it answers in-process). A session that names no worktree is refused. The
+daemon keeps each worktree with a session live (its writer lock, watcher and a
+catch-up sync) once the worktree's writer lock is free, gives it up within a
+second of its branch moving it to another region, and stops it after the idle
+timeout without a session; starting a daemon takes no worktree's writer lock.
+The syncs of one daemon take turns in arrival order. Over
 its memory limit a daemon first drops the vectors it holds, and restarts only
 if that is not enough. IPC uses Unix
 local sockets or Windows named pipes. Project lock/state files stay under the

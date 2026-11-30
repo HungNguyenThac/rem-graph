@@ -1399,7 +1399,9 @@ it. (A [buffer region's](#region-daemons) daemon uses `<k>.*` in the same
 directory.)
 
 The daemon also takes an OS kernel exclusive lock on `.semgraph/writer.pid`
-before it publishes the rendezvous. That stable file is never unlink/recreated as
+of each worktree it syncs, once that slot is free; starting the daemon never
+waits for it, since the daemon is its region's, not that worktree's. That
+stable file is never unlink/recreated as
 part of ordinary ownership: the lock follows the open handle and is released by
 the OS on exit; the JSON payload is only diagnostic. The permanent `index.lock`
 still guards each individual read/write operation. Keeping these capabilities
@@ -1468,10 +1470,14 @@ the head of a region holding the buffer and the layers under it
 root region, `<k>.*` for a buffer region, so it keeps running when the
 buffer's worktree is removed. A worktree's session reaches its region's
 daemon; after `git switch` to a branch of another region its next call is
-refused with `wrongRegion` and asked again of the right daemon. The daemon
-watches the worktrees that have a session and gives each one up after the
-idle timeout without one. A daemon of another region whose branch shares the
-16-character key refuses to start, naming both branches.
+refused with `wrongRegion` and asked again of the right daemon, and within a
+second the daemon it left gives up the worktree's `writer.pid` and watcher, so
+the new region's daemon syncs it. The daemon watches the worktrees that have a
+session and gives each one up after the idle timeout without one. A daemon
+session opens with a client hello naming its worktree; one that names none is
+refused (`notServed`). A daemon of another region whose branch shares the
+16-character key refuses to start, naming both branches. A session in any
+worktree replaces its region's daemon of an older release the same way.
 
 `semgraph uninit` in a child worktree stops its region's daemon (the next
 call of any of the region's worktrees starts it again), and `uninit` of the
@@ -1481,7 +1487,9 @@ elsewhere and is not upgraded in place: uninstall it, then install and
 
 #### Daemon settings (`[daemon]`)
 
-One daemon serves each index: the kernel lock on `writer.pid` refuses a second.
+One daemon serves each index (each region of a layered one): its pid record
+refuses a second, and the kernel lock on `writer.pid` lets only one process
+sync a worktree.
 The project's `config.toml` (in its index directory) sets how it behaves. The
 values shown are the defaults:
 
