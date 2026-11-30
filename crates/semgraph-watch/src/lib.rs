@@ -14,6 +14,7 @@ pub mod git_pending;
 pub mod go_heads;
 pub mod java_heads;
 pub mod kotlin_surfaces;
+pub mod layers;
 mod link_state;
 pub mod lua_modules;
 pub mod member_surfaces;

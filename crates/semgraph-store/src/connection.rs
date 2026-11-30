@@ -180,6 +180,9 @@ pub enum StoreError {
     },
     #[error("cannot create a child layer: layer {layer}: {reason}")]
     ParentLayerRejected { layer: i64, reason: String },
+    /// A layer that cannot be removed: the root, or a layer others pin.
+    #[error("cannot remove the layer of {branch}: {reason}")]
+    LayerRemovalRefused { branch: String, reason: String },
     /// `semgraph sync --reanchor` refused before writing anything.
     #[error("cannot re-anchor: layer {layer}: {reason}")]
     ReanchorRefused { layer: i64, reason: String },
@@ -327,6 +330,40 @@ pub struct LayerEpochs {
     pub children: i64,
     /// `(branch, pin, epoch)` of each ancestor, nearest first.
     pub pins: Vec<(Option<String>, i64, i64)>,
+}
+
+/// One layer of the store, as [`Store::layers`] reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayerInfo {
+    pub id: i64,
+    /// `refs/heads/...`; `None` for the root.
+    pub branch: Option<String>,
+    pub parent: Option<i64>,
+    /// The worktree last seen with the branch checked out (`None` for the
+    /// root, whose worktree holds the store).
+    pub worktree: Option<String>,
+    pub epoch: i64,
+    pub mid_sync: bool,
+    /// `active`, or `removing` while a stopped removal is unfinished.
+    pub status: String,
+    /// The commit its last sync indexed clean, recorded while it is pinned.
+    pub head: Option<String>,
+    /// Another layer pins it.
+    pub pinned: bool,
+    /// Files it holds itself (live rows of its own).
+    pub own_files: i64,
+    /// Its pin on each ancestor, nearest first.
+    pub pins: Vec<LayerPin>,
+}
+
+/// A layer's pin on one ancestor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayerPin {
+    pub ancestor: i64,
+    pub pin: i64,
+    /// Dead rows of the ancestor this pin sees: what re-anchoring would let
+    /// go, unless another pin sees them too.
+    pub kept_dead: i64,
 }
 
 /// One sync's working epoch, and what tells whether it changed the layer's
@@ -1200,6 +1237,154 @@ impl Store {
                 }
             }
         })
+    }
+
+    /// Remove the layer of `branch` (`refs/heads/...`) from this store (design
+    /// S4, G6), and collect the dead rows of its ancestors that only it kept.
+    /// Returns the removed layer's id. This Store must be a state-gated
+    /// writer: removing a layer holds the exclusive lease, so no reader opens
+    /// a layer half removed, and a layer left `removing` by a stopped run is
+    /// refused by every lens until [`Self::finish_removals`] ends it.
+    ///
+    /// Refused for the root and for a layer another layer pins.
+    pub fn remove_layer(&self, branch: &str) -> Result<i64> {
+        // An isolated sync holds the sync lock instead: no other writer runs,
+        // and readers see none of this until the sync folds.
+        if self.isolation.is_none() {
+            self.validate_state_write_authority()?;
+        }
+        let sql = |source| StoreError::Configure {
+            path: self.path.clone(),
+            source,
+        };
+        let layer = crate::lens::branch_layer(&self.conn, branch)
+            .map_err(sql)?
+            .ok_or_else(|| StoreError::NoLayerForBranch {
+                store: self
+                    .path
+                    .parent()
+                    .map(Path::to_path_buf)
+                    .unwrap_or_default(),
+                branch: branch.to_string(),
+            })?;
+        // Not content of the layer this Store writes: no epoch moves.
+        self.private_write(|| {
+            let ancestors = crate::lens::remove_layer(&self.conn, layer)?;
+            for ancestor in ancestors {
+                crate::lens::gc_dead_rows(&self.conn, ancestor)?;
+            }
+            Ok(())
+        })
+        .map_err(|error| match error {
+            crate::lens::LensError::Sql(source) => sql(source),
+            crate::lens::LensError::Layer { reason, .. } => StoreError::LayerRemovalRefused {
+                branch: branch
+                    .strip_prefix("refs/heads/")
+                    .unwrap_or(branch)
+                    .to_string(),
+                reason,
+            },
+        })?;
+        Ok(layer)
+    }
+
+    /// Every layer of the store, root first, as `semgraph layers` and the
+    /// removal of lost branches read them.
+    pub fn layers(&self) -> Result<Vec<LayerInfo>> {
+        let sql = |source| StoreError::Configure {
+            path: self.path.clone(),
+            source,
+        };
+        let mut layers: Vec<LayerInfo> = self
+            .conn
+            .prepare(
+                "SELECT l.id, l.branch, l.parent_id, l.worktree, l.epoch, \
+                   l.working_epoch IS NOT NULL, l.status, l.head, \
+                   EXISTS (SELECT 1 FROM main.layer_lens v WHERE v.ancestor = l.id), \
+                   (SELECT count(*) FROM main.l_files f \
+                     WHERE (f.layer <> 1 OR f.died IS NOT NULL) AND f.layer = l.id \
+                     AND f.died IS NULL) \
+                 FROM main.layers l ORDER BY l.id",
+            )
+            .and_then(|mut stmt| {
+                stmt.query_map([], |r| {
+                    Ok(LayerInfo {
+                        id: r.get(0)?,
+                        branch: r.get(1)?,
+                        parent: r.get(2)?,
+                        worktree: r.get(3)?,
+                        epoch: r.get(4)?,
+                        mid_sync: r.get(5)?,
+                        status: r.get(6)?,
+                        head: r.get(7)?,
+                        pinned: r.get(8)?,
+                        own_files: r.get(9)?,
+                        pins: Vec::new(),
+                    })
+                })?
+                .collect::<rusqlite::Result<_>>()
+            })
+            .map_err(sql)?;
+        let tables = crate::lens::physical_tables();
+        for layer in &mut layers {
+            layer.pins = self
+                .conn
+                .prepare(
+                    "SELECT v.ancestor, v.pin FROM main.layer_lens v \
+                     WHERE v.layer = ?1 ORDER BY v.depth",
+                )
+                .and_then(|mut stmt| {
+                    stmt.query_map([layer.id], |r| Ok((r.get(0)?, r.get(1)?)))?
+                        .collect::<rusqlite::Result<Vec<(i64, i64)>>>()
+                })
+                .map_err(sql)?
+                .into_iter()
+                .map(|(ancestor, pin)| {
+                    // Dead rows of the ancestor that this pin alone may need.
+                    let kept = tables
+                        .iter()
+                        .map(|phys| {
+                            self.conn.query_row(
+                                &format!(
+                                    "SELECT count(*) FROM main.{phys} \
+                                     WHERE (layer <> 1 OR died IS NOT NULL) AND layer = ?1 \
+                                     AND died IS NOT NULL AND born <= ?2 AND died > ?2"
+                                ),
+                                [ancestor, pin],
+                                |r| r.get::<_, i64>(0),
+                            )
+                        })
+                        .sum::<rusqlite::Result<i64>>()?;
+                    Ok(LayerPin {
+                        ancestor,
+                        pin,
+                        kept_dead: kept,
+                    })
+                })
+                .collect::<rusqlite::Result<_>>()
+                .map_err(sql)?;
+        }
+        Ok(layers)
+    }
+
+    /// Finish removing every layer a stopped run left `removing`; returns
+    /// their branches. Needs the same exclusive lease as [`Self::remove_layer`].
+    pub fn finish_removals(&self) -> Result<Vec<String>> {
+        let branches: Vec<String> = self
+            .conn
+            .prepare("SELECT branch FROM main.layers WHERE status = 'removing' ORDER BY id")
+            .and_then(|mut stmt| {
+                stmt.query_map([], |r| r.get(0))?
+                    .collect::<rusqlite::Result<_>>()
+            })
+            .map_err(|source| StoreError::Configure {
+                path: self.path.clone(),
+                source,
+            })?;
+        for branch in &branches {
+            self.remove_layer(branch)?;
+        }
+        Ok(branches)
     }
 
     /// The layer of `branch` (`refs/heads/...`) in this store, if it has one.

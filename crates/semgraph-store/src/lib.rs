@@ -17,8 +17,8 @@ pub mod wsl_shared_index;
 
 pub use chunks::{ChunkLocation, ChunkRevision, ChunkRow, ChunkSnapshot, ChunkView};
 pub use connection::{
-    ExtractionStampIssue, LayerEpochs, Store, StoreError, StoreStatusOpen, StoreWriteAuthorization,
-    StoreWriteOpen, StoreWritePurpose,
+    ExtractionStampIssue, LayerEpochs, LayerInfo, LayerPin, Store, StoreError, StoreStatusOpen,
+    StoreWriteAuthorization, StoreWriteOpen, StoreWritePurpose,
 };
 pub use file_identity::{PathIdentity, path_still_names_file};
 pub use index_lease::{IndexLease, IndexLeaseError, IndexLeaseValidationError};

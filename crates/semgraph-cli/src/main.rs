@@ -273,6 +273,34 @@ enum TermsAction {
 }
 
 #[derive(Debug, Subcommand)]
+enum LayersAction {
+    /// Remove the layer of `<BRANCH>` from the index, from any worktree of
+    /// the repository (its own worktree may be gone). Refused while other
+    /// layers build on it.
+    Rm {
+        branch: String,
+        /// A worktree of the repository (default: the current directory).
+        #[arg(short, long)]
+        path: Option<PathBuf>,
+    },
+    /// Finish removals a stopped run left, remove the layers of deleted
+    /// branches that no layer builds on, and drop the dead rows no layer
+    /// sees any more.
+    Prune {
+        /// Also remove the leaf layers whose branch is merged into its
+        /// parent's and checked out in no worktree.
+        #[arg(long)]
+        merged: bool,
+        /// Print what would be removed; change nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// A worktree of the repository (default: the current directory).
+        #[arg(short, long)]
+        path: Option<PathBuf>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 enum Command {
     // Upstream flags/output: upstream bin/codegraph.ts:420-424, 431-470.
     Init {
@@ -315,6 +343,17 @@ enum Command {
         path: Option<PathBuf>,
         #[arg(short, long)]
         force: bool,
+    },
+    /// The layers of the repository's shared index: each branch, its parent,
+    /// its worktree, what it holds, its pins and whether re-anchoring is due.
+    #[command(args_conflicts_with_subcommands = true)]
+    Layers {
+        #[command(subcommand)]
+        action: Option<LayersAction>,
+        /// A worktree of the repository (default: the current directory).
+        path: Option<PathBuf>,
+        #[arg(short = 'j', long = "json")]
+        json: bool,
     },
     // Upstream flags/output: upstream bin/codegraph.ts:536-540, 545-596.
     Index {
@@ -829,6 +868,15 @@ fn run(cli: Cli) -> Result<()> {
             None => cmd_init(path, &target, yes, drop_layers, diagnostics),
         },
         Command::Uninit { path, force } => cmd_uninit(path, force),
+        Command::Layers { action, path, json } => match action {
+            None => cmd_layers(path, json),
+            Some(LayersAction::Rm { branch, path }) => cmd_layers_rm(path, &branch),
+            Some(LayersAction::Prune {
+                merged,
+                dry_run,
+                path,
+            }) => cmd_layers_prune(path, merged, dry_run),
+        },
         Command::Index {
             path,
             force,
@@ -1679,6 +1727,11 @@ fn cmd_init_child(
             )
         })?
     };
+    // Where a writer holds the store anyway: finish stopped removals and
+    // remove the leaf layers of deleted branches (design S4, 3.5), which also
+    // frees a name a deleted and recreated branch asks for again.
+    store.finish_removals()?;
+    semgraph_watch::layers::remove_lost_branch_leaves(&store, &store_project)?;
     let layer = store.create_child_layer(&branch, &project, parent_layer)?;
     store.finish_current_mutation()?;
 
@@ -1711,6 +1764,359 @@ fn cmd_init_child(
             project.display()
         )
     })
+}
+
+/// `semgraph uninit` in a child layer's worktree (design S4, G6): stop its
+/// daemon, remove its layer from the shared index, and remove its link. The
+/// root and the other layers keep everything; a layer others build on is
+/// refused. Moving a layer onto another parent is this and `init --parent`.
+fn uninit_child_layer(project: &Path, paths: &semgraph_core::IndexPaths) -> Result<()> {
+    let branch = paths.branch().unwrap_or_default().to_string();
+    drain_project_daemon(project, paths.own_identity()).map_err(|detail| {
+        anyhow!(
+            "{detail}; the layer of {} is left as it was",
+            short_branch(&branch)
+        )
+    })?;
+    let root_paths = index_paths(paths.store_project())?;
+    let store = open_store_writer(&root_paths)?;
+    match store.remove_layer(&branch) {
+        Ok(_) | Err(semgraph_store::StoreError::NoLayerForBranch { .. }) => {}
+        Err(error) => return Err(error.into()),
+    }
+    store.finish_current_mutation()?;
+    let link = paths.layer_link();
+    match fs::remove_file(&link) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(error).with_context(|| format!("removing {}", link.display()));
+        }
+    }
+    println!(
+        "Removed the layer of {} from the index of {}",
+        short_branch(&branch),
+        paths.store_project().display()
+    );
+    Ok(())
+}
+
+/// The root worktree of the repository `dir` belongs to: the worktree on its
+/// main branch, which holds the shared index.
+fn store_worktree(dir: &Path) -> Result<PathBuf> {
+    main_worktree(dir, &main_branch(dir)?)
+}
+
+/// A writer of the shared index at `root_paths`, under its exclusive lease:
+/// what removing layers needs.
+fn open_store_writer(root_paths: &semgraph_core::IndexPaths) -> Result<Box<Store>> {
+    let lease = IndexLease::acquire_exclusive_existing(
+        root_paths,
+        std::time::Instant::now() + REBUILD_LEASE_TIMEOUT,
+        || false,
+    )
+    .with_context(|| {
+        format!(
+            "{} has no index; run `semgraph init` there first",
+            root_paths.project().display()
+        )
+    })?;
+    match Store::open_for_write(
+        root_paths,
+        lease,
+        semgraph_store::StoreWritePurpose::CurrentMutation,
+    )? {
+        semgraph_store::StoreWriteOpen::Current(store) => Ok(store),
+        _ => bail!(
+            "the index of {} is not current; run `semgraph sync` there first",
+            root_paths.project().display()
+        ),
+    }
+}
+
+/// `semgraph layers rm <BRANCH>`.
+fn cmd_layers_rm(path: Option<PathBuf>, branch: &str) -> Result<()> {
+    let dir = absolute_path(path.unwrap_or_else(|| PathBuf::from(".")));
+    let root = store_worktree(&dir)?;
+    let branch = if branch.starts_with("refs/heads/") {
+        branch.to_string()
+    } else {
+        format!("refs/heads/{branch}")
+    };
+    let store = open_store_writer(&index_paths(&root)?)?;
+    let removed = store.remove_layer(&branch);
+    store.finish_current_mutation()?;
+    removed?;
+    println!(
+        "Removed the layer of {} from the index of {}",
+        short_branch(&branch),
+        root.display()
+    );
+    Ok(())
+}
+
+/// `semgraph layers prune` (design S4, 3.5).
+fn cmd_layers_prune(path: Option<PathBuf>, merged: bool, dry_run: bool) -> Result<()> {
+    let dir = absolute_path(path.unwrap_or_else(|| PathBuf::from(".")));
+    let root = store_worktree(&dir)?;
+    let root_paths = index_paths(&root)?;
+    let Some(branches) = semgraph_watch::layers::local_branches(&root) else {
+        bail!(
+            "cannot list the branches of the repository of {}; nothing was pruned",
+            root.display()
+        );
+    };
+    let checked_out = checked_out_branches(&root)?;
+    let main = main_branch(&root)?;
+    // The leaf layers to remove now, given the layers there are.
+    let doomed = |layers: &[semgraph_store::LayerInfo]| -> Vec<(String, &'static str)> {
+        let mut doomed: Vec<(String, &'static str)> = layers
+            .iter()
+            .filter(|layer| layer.status == "removing")
+            .filter_map(|layer| layer.branch.clone())
+            .map(|branch| (branch, "its removal had stopped"))
+            .collect();
+        doomed.extend(
+            semgraph_watch::layers::lost_branch_leaves(layers, &branches)
+                .into_iter()
+                .map(|branch| (branch, "its branch is deleted")),
+        );
+        if merged {
+            for layer in layers {
+                let Some(branch) = &layer.branch else {
+                    continue;
+                };
+                if layer.status != "active"
+                    || layer.pinned
+                    || layer.mid_sync
+                    || !branches.contains(branch)
+                    || checked_out.contains(branch)
+                {
+                    continue;
+                }
+                let parent = layers
+                    .iter()
+                    .find(|p| Some(p.id) == layer.parent)
+                    .map(|p| p.branch.clone().unwrap_or_else(|| main.clone()));
+                if let Some(parent) = parent
+                    && git_output(&root, &["merge-base", "--is-ancestor", branch, &parent])
+                        .ok()
+                        .flatten()
+                        .is_some()
+                {
+                    doomed.push((branch.clone(), "its branch is merged into its parent's"));
+                }
+            }
+        }
+        doomed
+    };
+    if dry_run {
+        let store = Store::open_for_read(
+            &root_paths,
+            std::time::Instant::now() + READ_LEASE_TIMEOUT,
+            || false,
+        )?;
+        let layers = store.layers()?;
+        let doomed = doomed(&layers);
+        if doomed.is_empty() {
+            println!("Nothing to remove");
+        }
+        for (branch, why) in doomed {
+            println!("Would remove the layer of {}: {why}", short_branch(&branch));
+        }
+        let dead: i64 = layers
+            .iter()
+            .map(|layer| layer.pins.iter().map(|pin| pin.kept_dead).sum::<i64>())
+            .sum();
+        println!("Pins keep {dead} dead row(s); prune drops any no pin sees");
+        return Ok(());
+    }
+    let store = open_store_writer(&root_paths)?;
+    let pruned = (|| -> Result<()> {
+        loop {
+            let doomed = doomed(&store.layers()?);
+            if doomed.is_empty() {
+                break;
+            }
+            for (branch, why) in doomed {
+                store.remove_layer(&branch)?;
+                println!("Removed the layer of {}: {why}", short_branch(&branch));
+            }
+        }
+        let mut collected = 0;
+        for layer in store.layers()? {
+            collected += store.collect_dead_rows(layer.id)?;
+        }
+        println!("Dropped {collected} dead row(s) no layer sees");
+        Ok(())
+    })();
+    store.finish_current_mutation()?;
+    pruned
+}
+
+/// The branches some worktree of the repository of `dir` has checked out.
+fn checked_out_branches(dir: &Path) -> Result<std::collections::BTreeSet<String>> {
+    let list = git_output(dir, &["worktree", "list", "--porcelain"])?
+        .ok_or_else(|| anyhow!("{} is not in a git repository", dir.display()))?;
+    Ok(list
+        .lines()
+        .filter_map(|line| line.strip_prefix("branch "))
+        .map(str::to_string)
+        .collect())
+}
+
+/// `semgraph layers [path] [--json]` (design S4, 3.6): read under a shared
+/// lease, so it shows the index as readers see it.
+fn cmd_layers(path: Option<PathBuf>, json_output: bool) -> Result<()> {
+    let dir = absolute_path(path.unwrap_or_else(|| PathBuf::from(".")));
+    let root = store_worktree(&dir)?;
+    let main = main_branch(&root)?;
+    let store = Store::open_for_read(
+        &index_paths(&root)?,
+        std::time::Instant::now() + READ_LEASE_TIMEOUT,
+        || false,
+    )?;
+    let layers = store.layers()?;
+    drop(store);
+    let branches = semgraph_watch::layers::local_branches(&root);
+    let name = |id: i64| -> String {
+        layers.iter().find(|layer| layer.id == id).map_or_else(
+            || format!("layer {id}"),
+            |layer| short_branch(layer.branch.as_deref().unwrap_or(&main)).to_string(),
+        )
+    };
+    let mut rows = Vec::new();
+    for layer in &layers {
+        let branch = layer.branch.clone().unwrap_or_else(|| main.clone());
+        let worktree = layer
+            .worktree
+            .clone()
+            .unwrap_or_else(|| root.display().to_string());
+        let worktree_exists = Path::new(&worktree).is_dir();
+        let branch_state = match &branches {
+            None => serde_json::Value::Null,
+            Some(set) if !set.contains(&branch) => json!("deleted"),
+            Some(_) => match layer.parent.map(|parent| {
+                let parent_branch = layers
+                    .iter()
+                    .find(|p| p.id == parent)
+                    .and_then(|p| p.branch.clone())
+                    .unwrap_or_else(|| main.clone());
+                git_output(
+                    &root,
+                    &["merge-base", "--is-ancestor", &branch, &parent_branch],
+                )
+                .ok()
+                .flatten()
+                .is_some()
+            }) {
+                Some(true) => json!("merged"),
+                _ => json!("present"),
+            },
+        };
+        let reanchor = reanchor_due(
+            &layers,
+            layer,
+            worktree_exists.then_some(Path::new(&worktree)),
+        );
+        rows.push(json!({
+            "id": layer.id,
+            "branch": short_branch(&branch),
+            "parent": layer.parent.map(name),
+            "worktree": worktree,
+            "worktreeExists": worktree_exists,
+            "branchState": branch_state,
+            "epoch": layer.epoch,
+            "midSync": layer.mid_sync,
+            "status": layer.status,
+            "head": layer.head,
+            "children": layers.iter().filter(|c| c.parent == Some(layer.id)).count(),
+            "ownFiles": layer.own_files,
+            "pins": layer.pins.iter().map(|pin| json!({
+                "branch": name(pin.ancestor),
+                "pin": pin.pin,
+                "epoch": layers.iter().find(|a| a.id == pin.ancestor).map(|a| a.epoch),
+                "keptDeadRows": pin.kept_dead,
+            })).collect::<Vec<_>>(),
+            "reanchorDue": reanchor,
+        }));
+    }
+    if json_output {
+        println!("{}", serde_json::to_string_pretty(&rows)?);
+        return Ok(());
+    }
+    for row in &rows {
+        let mut line = format!(
+            "{}  epoch {}",
+            row["branch"].as_str().unwrap_or(""),
+            row["epoch"]
+        );
+        match row["parent"].as_str() {
+            Some(parent) => line += &format!("  on {parent}  {} own file(s)", row["ownFiles"]),
+            None => line += "  (root)",
+        }
+        if row["status"] != "active" {
+            line += &format!("  [{}]", row["status"].as_str().unwrap_or(""));
+        }
+        if row["midSync"] == true {
+            line += "  [sync unfinished]";
+        }
+        if row["branchState"] != "present" && !row["branchState"].is_null() {
+            line += &format!("  [branch {}]", row["branchState"].as_str().unwrap_or(""));
+        }
+        println!("{line}");
+        if row["parent"].is_string() {
+            let gone = if row["worktreeExists"] == true {
+                ""
+            } else {
+                " (gone)"
+            };
+            println!(
+                "  worktree {}{gone}",
+                row["worktree"].as_str().unwrap_or("")
+            );
+        }
+        for pin in row["pins"].as_array().into_iter().flatten() {
+            println!(
+                "  pins {} at {} of {}, keeping {} dead row(s)",
+                pin["branch"].as_str().unwrap_or(""),
+                pin["pin"],
+                pin["epoch"],
+                pin["keptDeadRows"]
+            );
+        }
+        if row["reanchorDue"] == true {
+            println!(
+                "  re-anchor due: run `semgraph sync --reanchor {}`",
+                row["worktree"].as_str().unwrap_or("")
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Whether re-anchoring `layer` would shrink it (design S4, 3.2): its parent
+/// moved past its pin, and its branch already holds the commit the parent
+/// last indexed clean. Never guessed: no `head` or no worktree is `false`.
+fn reanchor_due(
+    layers: &[semgraph_store::LayerInfo],
+    layer: &semgraph_store::LayerInfo,
+    worktree: Option<&Path>,
+) -> bool {
+    let (Some(parent), Some(worktree)) = (layer.parent, worktree) else {
+        return false;
+    };
+    let Some(parent) = layers.iter().find(|p| p.id == parent) else {
+        return false;
+    };
+    let Some(pin) = layer.pins.iter().find(|pin| pin.ancestor == parent.id) else {
+        return false;
+    };
+    parent.epoch > pin.pin
+        && parent
+            .head
+            .as_deref()
+            .is_some_and(|head| semgraph_watch::layers::holds_commit(worktree, head))
 }
 
 /// `refs/heads/x` as `x`, for messages.
@@ -1811,6 +2217,9 @@ fn cmd_uninit(path: Option<PathBuf>, force: bool) -> Result<()> {
         bail!("refusing to delete .semgraph without --force");
     }
     let paths = index_paths(&project)?;
+    if paths.is_child_layer() {
+        return uninit_child_layer(&project, &paths);
+    }
     // The drain runs INSIDE uninit's retained exclusive lease, after both durable
     // markers publish and before any runtime child is removed. It sends the
     // versioned, project-identity-bound shutdown control frame — which bypasses

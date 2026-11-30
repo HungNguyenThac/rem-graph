@@ -1021,6 +1021,11 @@ pub fn install(conn: &Connection, layer: i64, mode: LensMode) -> Result<Option<i
         .flatten())
 }
 
+/// The physical fact tables, every one a layer's rows live in.
+pub(crate) fn physical_tables() -> Vec<&'static str> {
+    TABLES.iter().map(|t| t.phys).collect()
+}
+
 /// Rows collected per transaction by [`gc_dead_rows`].
 /// ponytail: a fixed batch; derive it from the measured longest hold
 /// (design S4, the G5 gate on 30,000 dead chunks) when that runs.
@@ -1047,7 +1052,6 @@ pub(crate) fn gc_dead_rows(conn: &Connection, layer: i64) -> rusqlite::Result<us
             .map(|p| format!(" AND NOT ({alias}.born <= {p} AND {alias}.died > {p})"))
             .collect::<String>()
     };
-    conn.execute_batch("CREATE TEMP TABLE IF NOT EXISTS gc_rids(rid INTEGER PRIMARY KEY);")?;
     let mut gone = 0;
     for t in TABLES {
         let terms = if t.view == "chunks" {
@@ -1069,19 +1073,7 @@ pub(crate) fn gc_dead_rows(conn: &Connection, layer: i64) -> rusqlite::Result<us
             code = t.code,
             unseen = unseen("p"),
         );
-        loop {
-            let tx = conn.unchecked_transaction()?;
-            tx.execute_batch(&batch)?;
-            let n = tx.query_row("SELECT count(*) FROM temp.gc_rids", [], |r| {
-                r.get::<_, i64>(0)
-            })? as usize;
-            tx.execute_batch("DELETE FROM temp.gc_rids;")?;
-            tx.commit()?;
-            gone += n;
-            if n < GC_BATCH {
-                break;
-            }
-        }
+        gone += in_batches(conn, &batch)?;
     }
     gone += conn.execute(
         &format!(
@@ -1091,6 +1083,102 @@ pub(crate) fn gc_dead_rows(conn: &Connection, layer: i64) -> rusqlite::Result<us
         [layer],
     )?;
     Ok(gone)
+}
+
+/// The child layers that pin `layer` (its descendants), as branch names.
+pub(crate) fn descendants(conn: &Connection, layer: i64) -> rusqlite::Result<Vec<String>> {
+    conn.prepare(
+        "SELECT IFNULL(l.branch, '') FROM main.layer_lens v JOIN main.layers l ON l.id = v.layer \
+         WHERE v.ancestor = ?1 ORDER BY l.id",
+    )?
+    .query_map([layer], |r| r.get(0))?
+    .collect()
+}
+
+/// Remove `layer` from the store (design S4, G6) and return the ancestors it
+/// pinned, whose dead rows only it may have kept: [`gc_dead_rows`] them next.
+///
+/// The layer is marked `removing` first, so from then on no lens opens it;
+/// its rows, hide records, stats and pins then go in batches through the
+/// `*_nonbase` indexes, and its `layers` row last. Every step deletes by
+/// condition, so a run stopped anywhere is finished by running it again.
+/// Refused for the root, and for a layer another layer pins.
+pub(crate) fn remove_layer(conn: &Connection, layer: i64) -> Result<Vec<i64>, LensError> {
+    if layer == ROOT {
+        return refused(
+            layer,
+            "the root is the store; `semgraph uninit` in its worktree removes it",
+        );
+    }
+    let children = descendants(conn, layer)?;
+    if !children.is_empty() {
+        let children = children
+            .iter()
+            .map(|b| b.strip_prefix("refs/heads/").unwrap_or(b))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return refused(
+            layer,
+            format!(
+                "child layer(s) {children} build on it; remove them first, or move each onto \
+                 another parent with `semgraph uninit --force` and `semgraph init --parent` in \
+                 its worktree"
+            ),
+        );
+    }
+    conn.execute(
+        "UPDATE main.layers SET status = 'removing' WHERE id = ?1",
+        [layer],
+    )?;
+    let ancestors: Vec<i64> = conn
+        .prepare("SELECT ancestor FROM main.layer_lens WHERE layer = ?1 ORDER BY depth")?
+        .query_map([layer], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for t in TABLES {
+        let terms = if t.view == "chunks" {
+            "DELETE FROM main.chunk_terms WHERE chunk_id IN (SELECT rid FROM temp.gc_rids);\n"
+        } else {
+            ""
+        };
+        let batch = format!(
+            "INSERT INTO temp.gc_rids SELECT rid FROM main.{phys} \
+               WHERE (layer <> {ROOT} OR died IS NOT NULL) AND layer = {layer} LIMIT {GC_BATCH};\n\
+             {terms}\
+             DELETE FROM main.{phys} WHERE rid IN (SELECT rid FROM temp.gc_rids);",
+            phys = t.phys,
+        );
+        in_batches(conn, &batch)?;
+    }
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(&format!(
+        "DELETE FROM main.hidden WHERE layer = {layer};\n\
+         DELETE FROM main.file_stats WHERE layer = {layer};\n\
+         DELETE FROM main.layer_lens WHERE layer = {layer};\n\
+         DELETE FROM main.layers WHERE id = {layer};"
+    ))?;
+    tx.commit()?;
+    Ok(ancestors)
+}
+
+/// Run `batch`, which fills `temp.gc_rids` with at most [`GC_BATCH`] rids
+/// and deletes what they name, one transaction at a time until a batch comes
+/// up short. Returns how many rids it took.
+fn in_batches(conn: &Connection, batch: &str) -> rusqlite::Result<usize> {
+    conn.execute_batch("CREATE TEMP TABLE IF NOT EXISTS gc_rids(rid INTEGER PRIMARY KEY);")?;
+    let mut gone = 0;
+    loop {
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(batch)?;
+        let n = tx.query_row("SELECT count(*) FROM temp.gc_rids", [], |r| {
+            r.get::<_, i64>(0)
+        })? as usize;
+        tx.execute_batch("DELETE FROM temp.gc_rids;")?;
+        tx.commit()?;
+        gone += n;
+        if n < GC_BATCH {
+            return Ok(gone);
+        }
+    }
 }
 
 /// Add a layer of `parent` for `branch`, checked out at `worktree` (design G1
@@ -1132,6 +1220,13 @@ pub(crate) fn create_child_layer(
         )
         .optional()?;
     match existing {
+        Some((id, _, status)) if status == "removing" => {
+            return refused(
+                id,
+                "this branch's old layer is still being removed; run `semgraph layers prune` \
+                 in a worktree of the repository first",
+            );
+        }
         Some((id, Some(p), status)) if p == parent && status == "active" => {
             tx.execute(
                 "UPDATE main.layers SET worktree = ?2 WHERE id = ?1",
@@ -1573,14 +1668,9 @@ mod tests {
             .execute("DELETE FROM nodes WHERE id = 'b'", [])
             .unwrap();
         finish(&buffer, 2, w);
-        let ticket_before = open(&path, 3);
-        let (ticket_names, ticket_refs) = (
-            names(&ticket_before),
-            count(&ticket_before, "SELECT count(*) FROM unresolved_refs"),
-        );
         assert_eq!(names(&open(&path, 2)), ["alpha2"]);
         // The ticket pinned the buffer at 1: it still sees the root's rows.
-        assert_eq!(ticket_names, ["alpha", "beta"]);
+        assert_eq!(names(&open(&path, 3)), ["alpha", "beta"]);
         root.execute(
             "UPDATE layer_lens SET pin = 2 WHERE layer = 3 AND ancestor = 2",
             [],

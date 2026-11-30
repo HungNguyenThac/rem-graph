@@ -664,6 +664,11 @@ fn fold_sync(
             .map(drop),
         Err(_) => Ok(()),
     };
+    // After the epoch ends, so the root's epoch does not move for it; still
+    // in this sync's fold. A failure here does not fail the sync.
+    if body.is_ok() && finished.is_ok() {
+        remove_lost_layers(&store, project_root);
+    }
     #[cfg(test)]
     tests::run_before_sync_fold_hook();
     let folded = store.finish_current_mutation();
@@ -671,6 +676,29 @@ fn fold_sync(
     finished?;
     folded?;
     Ok(outcome)
+}
+
+/// At the end of a root's sync, when `main` was just pulled and merged
+/// branches are usually deleted: remove the leaf layers of branches git no
+/// longer has (design S4, 3.5). Only a root that has children pays the git
+/// call.
+fn remove_lost_layers(store: &Store, project_root: &Path) {
+    if store.layer() != semgraph_core::index_paths::ROOT_LAYER {
+        return;
+    }
+    let removed = store
+        .is_pinned()
+        .map_err(anyhow::Error::from)
+        .and_then(|pinned| {
+            if pinned {
+                crate::layers::remove_lost_branch_leaves(store, project_root)
+            } else {
+                Ok(Vec::new())
+            }
+        });
+    if let Err(error) = removed {
+        tracing::warn!(%error, "sync: could not remove the layers of deleted branches");
+    }
 }
 
 /// The commit a finished sync indexed (`layers.head`), found only for a layer

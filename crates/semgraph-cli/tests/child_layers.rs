@@ -769,6 +769,171 @@ fn a_failed_parent_sync_leaves_its_children_alone() {
     invariants(&master);
 }
 
+/// The entry of `branch` in `semgraph layers --json`, run in `dir`.
+fn layers_json(dir: &Path, branch: &str) -> serde_json::Value {
+    let all: serde_json::Value =
+        serde_json::from_str(&ok(&["layers", s(dir), "--json"]).stdout).unwrap();
+    all.as_array()
+        .unwrap()
+        .iter()
+        .find(|layer| layer["branch"] == branch)
+        .cloned()
+        .unwrap_or(serde_json::Value::Null)
+}
+
+/// How many rows, hide records, stats and pins of `layer` the store in
+/// `root` still has.
+fn rows_of(root: &Path, layer: i64) -> i64 {
+    let conn = rusqlite::Connection::open_with_flags(
+        format!(
+            "file:{}?immutable=1",
+            root.join(".semgraph/semgraph.db").display()
+        ),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+    )
+    .unwrap();
+    let tables: Vec<String> = conn
+        .prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'l\\_%' ESCAPE '\\'",
+        )
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    tables
+        .iter()
+        .map(String::as_str)
+        .chain(["hidden", "file_stats", "layer_lens", "layers"])
+        .map(|table| {
+            let column = if table == "layers" { "id" } else { "layer" };
+            conn.query_row(
+                &format!("SELECT count(*) FROM {table} WHERE {column} = ?1"),
+                [layer],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap()
+        })
+        .sum()
+}
+
+/// Design S4, G6 and 3.5: a layer is removed from its worktree (`uninit`) or
+/// from anywhere (`layers rm`), refused while others build on it; leaves of
+/// deleted or renamed branches go at the root's next sync; a removal that
+/// stopped is refused by every reader and finished by `layers prune`, which
+/// with `--merged` also removes merged leaves no worktree has checked out.
+/// No other layer's graph moves.
+#[test]
+fn layers_are_removed_without_touching_the_others() {
+    let repo = Repo::new("remove");
+    let master = repo.path("master");
+    let buffer = repo.worktree("buffer");
+    let ticket = repo.worktree("ticket");
+    let sibling = repo.worktree("sibling");
+    ok(&["init", s(&master)]);
+    init_parent(&buffer, &master);
+    init_parent(&ticket, &buffer);
+    init_parent(&sibling, &master);
+    buffer_change(&buffer);
+    ok(&["sync", s(&buffer)]);
+    ticket_change(&ticket);
+    ok(&["sync", s(&ticket)]);
+    other_change(&sibling);
+    ok(&["sync", s(&sibling)]);
+    let (buffer_layer, ticket_layer, sibling_layer) = (
+        layer_of(&master, &buffer),
+        layer_of(&master, &ticket),
+        layer_of(&master, &sibling),
+    );
+    let graphs = |layers: &[i64]| layers.iter().map(|l| view(&master, *l)).collect::<Vec<_>>();
+    let before = graphs(&[1, buffer_layer, sibling_layer]);
+    let same = |what: &str| {
+        for (expected, actual) in before.iter().zip(graphs(&[1, buffer_layer, sibling_layer])) {
+            assert_same(expected, &actual, what);
+        }
+    };
+
+    let error = refused(&["uninit", "--force", s(&buffer)]);
+    assert!(error.contains("ticket"), "{error}");
+    let error = refused(&["layers", "rm", "buffer", "-p", s(&master)]);
+    assert!(error.contains("ticket"), "{error}");
+    let error = refused(&["uninit", "--force", s(&master)]);
+    assert!(error.contains("child layer"), "{error}");
+
+    ok(&["uninit", "--force", s(&ticket)]);
+    assert_eq!(rows_of(&master, ticket_layer), 0);
+    assert!(!ticket.join(".semgraph/layer.json").exists());
+    invariants(&master);
+    same("after the ticket's uninit");
+    // Moving the ticket onto main is uninit and `init --parent` again.
+    init_parent(&ticket, &master);
+    let control = repo.worktree("control");
+    ticket_change(&control);
+    assert_same(
+        &independent(&control),
+        &view(&master, layer_of(&master, &ticket)),
+        "the ticket on main",
+    );
+
+    ok(&["layers", "rm", "buffer", "-p", s(&sibling)]);
+    assert_eq!(rows_of(&master, buffer_layer), 0);
+    let error = refused(&["status", s(&buffer)]);
+    assert!(error.contains("init --parent"), "{error}");
+    invariants(&master);
+
+    // A deleted branch and a renamed one: their leaves go when the root syncs.
+    git(&master, &["worktree", "remove", "--force", s(&sibling)]);
+    git(&master, &["branch", "-D", "sibling"]);
+    let renamed = layer_of(&master, &ticket);
+    git(&ticket, &["branch", "-m", "ticket-renamed"]);
+    write(&master, "src/late.ts", LATE);
+    commit(&master, "late");
+    ok(&["sync", s(&master)]);
+    assert_eq!(rows_of(&master, sibling_layer), 0);
+    assert_eq!(rows_of(&master, renamed), 0);
+    assert!(layers_json(&master, "ticket").is_null());
+    init_parent(&ticket, &master);
+    invariants(&master);
+
+    // A removal that stopped: no reader opens the layer; prune finishes it.
+    let stopped = layer_of(&master, &ticket);
+    rusqlite::Connection::open(master.join(".semgraph/semgraph.db"))
+        .unwrap()
+        .execute(
+            "UPDATE layers SET status = 'removing' WHERE id = ?1",
+            [stopped],
+        )
+        .unwrap();
+    let error = refused(&["status", s(&ticket)]);
+    assert!(error.contains("removing"), "{error}");
+    let dry = ok(&["layers", "prune", "--dry-run", "-p", s(&master)]).stdout;
+    assert!(dry.contains("ticket-renamed"), "{dry}");
+    assert!(rows_of(&master, stopped) > 0, "a dry run changes nothing");
+    ok(&["layers", "prune", "-p", s(&master)]);
+    assert_eq!(rows_of(&master, stopped), 0);
+    init_parent(&ticket, &master);
+    invariants(&master);
+
+    // A merged leaf no worktree has checked out goes with --merged only.
+    let merged = repo.worktree("merged");
+    init_parent(&merged, &master);
+    write(&merged, "src/merged.ts", LATE);
+    commit(&merged, "merged");
+    ok(&["sync", s(&merged)]);
+    let merged_layer = layer_of(&master, &merged);
+    git(&master, &["worktree", "remove", "--force", s(&merged)]);
+    git(&master, &["merge", "-q", "--ff-only", "merged"]);
+    ok(&["layers", "prune", "-p", s(&master)]);
+    assert!(rows_of(&master, merged_layer) > 0);
+    ok(&["layers", "prune", "--merged", "-p", s(&master)]);
+    assert_eq!(rows_of(&master, merged_layer), 0);
+    assert!(
+        !layers_json(&master, "ticket-renamed").is_null(),
+        "a checked-out leaf stays"
+    );
+    invariants(&master);
+}
+
 /// The files layer `layer` of the store in `root` holds itself (live rows).
 fn own_files(root: &Path, layer: i64) -> Vec<String> {
     let conn = rusqlite::Connection::open_with_flags(
@@ -846,7 +1011,10 @@ fn a_rebased_ticket_reanchors_on_its_parent() {
         "the ticket's pin keeps main's old rows"
     );
 
+    // `main` moved, but the ticket does not hold it yet: nothing to gain.
+    assert_eq!(layers_json(&ticket, "ticket")["reanchorDue"], false);
     git(&ticket, &["rebase", "-q", "main"]);
+    assert_eq!(layers_json(&ticket, "ticket")["reanchorDue"], true);
     let control = repo.worktree_on("control", "control", "ticket");
     let expected = independent(&control);
     ok(&["sync", s(&ticket)]);
@@ -878,6 +1046,7 @@ fn a_rebased_ticket_reanchors_on_its_parent() {
         serde_json::json!([{"branch": null, "pin": 2, "epoch": 2}])
     );
     assert_eq!(dead_rows(&master, 1), 0, "no pin sees main's old rows");
+    assert_eq!(layers_json(&ticket, "ticket")["reanchorDue"], false);
     assert_eq!(dead_rows(&master, layer), 0);
     assert_same(
         &independent(&repo.worktree("control-main")),
@@ -1076,14 +1245,10 @@ fn init_parent_refuses_what_it_cannot_link() {
         assert!(error.contains("semgraph sync"), "{error}");
     }
 
-    // A child layer never rebuilds or removes the shared store.
-    for args in [
-        vec!["index", s(&ticket)],
-        vec!["uninit", "--force", s(&ticket)],
-    ] {
-        let error = unchanged(&|| refused(&args), &[&master, &ticket]);
-        assert!(error.contains("root worktree"), "{error}");
-    }
+    // A child layer never rebuilds the shared store (its `uninit` removes
+    // only its own layer: `layers_are_removed_without_touching_the_others`).
+    let error = unchanged(&|| refused(&["index", s(&ticket)]), &[&master, &ticket]);
+    assert!(error.contains("root worktree"), "{error}");
 
     // An ancestor whose last sync did not finish cannot be pinned.
     let mark = |id: i64, epoch: Option<i64>| {

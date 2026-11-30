@@ -191,7 +191,7 @@ pub fn clean_head(root: &Path, known_clean: bool) -> Option<String> {
 /// Run `git --no-optional-locks <args>` in `root`, with the ambient
 /// repository-selection environment stripped. `None` on any failure, a
 /// timeout, or output over the cap.
-fn git(root: &Path, args: &[&str]) -> Option<Vec<u8>> {
+pub(crate) fn git(root: &Path, args: &[&str]) -> Option<Vec<u8>> {
     let mut command = std::process::Command::new(test_hooks::git_program());
     command.current_dir(root);
     for var in crate::git::GIT_REPO_SELECTION_ENV {
