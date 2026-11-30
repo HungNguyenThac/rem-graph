@@ -770,7 +770,11 @@ impl SemgraphEngine {
                     }
                     _ => tr,
                 };
-                with_health_banner(self.with_staleness_banner(tr), health.as_ref())
+                let tr = with_health_banner(self.with_staleness_banner(tr), health.as_ref());
+                with_reanchor_note(
+                    tr,
+                    semgraph_watch::layers::reanchor_noted(&self.project_root),
+                )
             }
             Err(e) => ToolResult::error(format!("Tool execution failed: {e}")),
         }
@@ -5116,6 +5120,22 @@ fn with_health_banner(
     };
     if let Some(first) = result.content.first_mut() {
         first.text = format!("{banner}\n\n{}", first.text);
+    }
+    result
+}
+
+/// One line after an answer from a child layer whose last sync found that
+/// re-anchoring would shrink it (design S4, 3.2). The answer is right either
+/// way; re-anchoring only stops the layer from holding its parent's changes.
+fn with_reanchor_note(mut result: ToolResult, due: bool) -> ToolResult {
+    if !due || result.is_error == Some(true) {
+        return result;
+    }
+    if let Some(last) = result.content.last_mut() {
+        last.text.push_str(
+            "\n\nNote: this branch already holds what its parent layer last indexed; run \
+             `semgraph sync --reanchor` in this worktree so its layer keeps only its own changes.",
+        );
     }
     result
 }

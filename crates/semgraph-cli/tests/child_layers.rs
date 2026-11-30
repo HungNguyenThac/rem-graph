@@ -769,6 +769,65 @@ fn a_failed_parent_sync_leaves_its_children_alone() {
     invariants(&master);
 }
 
+/// Design S4, 3.2: with `[layers] reanchor = "auto"`, a child's sync
+/// re-anchors exactly when the signal is on. Ten commits in the ticket while
+/// `main` moved do not; after a rebase onto `main`, the next sync does, a
+/// watcher's path sync included (it escalates to a full one).
+#[test]
+fn auto_reanchoring_follows_the_signal_only() {
+    let repo = Repo::new("auto");
+    let master = repo.path("master");
+    let ticket = repo.worktree("ticket");
+    ok(&["init", s(&master)]);
+    fs::write(
+        master.join(".semgraph/config.toml"),
+        "[layers]\nreanchor = \"auto\"\n",
+    )
+    .unwrap();
+    init_parent(&ticket, &master);
+    let layer = layer_of(&master, &ticket);
+    ticket_change(&ticket);
+    commit(&ticket, "ticket");
+    ok(&["sync", s(&ticket)]);
+    other_change(&master);
+    write(&master, "src/late.ts", LATE);
+    commit(&master, "main moves");
+    ok(&["sync", s(&master)]);
+
+    let pin = || status(&ticket)["pins"][0]["pin"].as_i64().unwrap();
+    for step in 0..10 {
+        write(
+            &ticket,
+            "src/extra.ts",
+            &format!("export function step{step}(): number {{\n  return {step};\n}}\n"),
+        );
+        commit(&ticket, &format!("step {step}"));
+        ok(&["sync", s(&ticket)]);
+        assert_eq!(pin(), 1, "commit {step} re-anchored");
+    }
+
+    git(&ticket, &["rebase", "-q", "main"]);
+    let control = repo.worktree_on("control", "control", "ticket");
+    let expected = independent(&control);
+    semgraph_watch::sync_changed_paths(
+        &ticket,
+        master.join(".semgraph/semgraph.db"),
+        ["src/app.ts"],
+    )
+    .unwrap();
+    assert_eq!(pin(), 2);
+    assert_eq!(
+        own_files(&master, layer),
+        ["src/extra.ts", "src/math.ts", "src/util.ts"]
+    );
+    assert_same(
+        &expected,
+        &view(&master, layer),
+        "the ticket re-anchored by its watcher",
+    );
+    invariants(&master);
+}
+
 /// The entry of `branch` in `semgraph layers --json`, run in `dir`.
 fn layers_json(dir: &Path, branch: &str) -> serde_json::Value {
     let all: serde_json::Value =
@@ -1013,8 +1072,10 @@ fn a_rebased_ticket_reanchors_on_its_parent() {
 
     // `main` moved, but the ticket does not hold it yet: nothing to gain.
     assert_eq!(layers_json(&ticket, "ticket")["reanchorDue"], false);
+    assert_eq!(status(&ticket)["reanchorDue"], false);
     git(&ticket, &["rebase", "-q", "main"]);
     assert_eq!(layers_json(&ticket, "ticket")["reanchorDue"], true);
+    assert_eq!(status(&ticket)["reanchorDue"], true);
     let control = repo.worktree_on("control", "control", "ticket");
     let expected = independent(&control);
     ok(&["sync", s(&ticket)]);
@@ -1047,6 +1108,7 @@ fn a_rebased_ticket_reanchors_on_its_parent() {
     );
     assert_eq!(dead_rows(&master, 1), 0, "no pin sees main's old rows");
     assert_eq!(layers_json(&ticket, "ticket")["reanchorDue"], false);
+    assert_eq!(status(&ticket)["reanchorDue"], false);
     assert_eq!(dead_rows(&master, layer), 0);
     assert_same(
         &independent(&repo.worktree("control-main")),

@@ -31,12 +31,67 @@ pub fn local_branches(worktree: &Path) -> Option<BTreeSet<String>> {
         .then_some(branches)
 }
 
-/// Whether the history of the worktree's HEAD holds `commit`: a child whose
-/// branch holds what its parent last indexed gains from re-anchoring (design
-/// S4, 3.2). `false` when git fails.
+/// Whether re-anchoring a child layer checked out at `worktree` would shrink
+/// it (design S4, 3.2): its parent moved past the layer's `pin`, and the
+/// branch already holds `parent_head`, the commit the parent last indexed
+/// from a clean worktree, so after re-anchoring the layer holds only what the
+/// branch itself changes. Never guessed: no `parent_head`, or a git that
+/// fails, is `false`; git runs only once the parent has moved.
 #[must_use]
-pub fn holds_commit(worktree: &Path, commit: &str) -> bool {
-    crate::git_pending::git(worktree, &["merge-base", "--is-ancestor", commit, "HEAD"]).is_some()
+pub fn reanchor_due(
+    worktree: &Path,
+    pin: i64,
+    parent_epoch: i64,
+    parent_head: Option<&str>,
+) -> bool {
+    parent_epoch > pin
+        && parent_head.is_some_and(|head| {
+            crate::git_pending::git(worktree, &["merge-base", "--is-ancestor", head, "HEAD"])
+                .is_some()
+        })
+}
+
+/// [`reanchor_due`] for the child layer `paths` works as, checked out at
+/// `worktree`; `false` for the root.
+#[must_use]
+pub fn reanchor_due_for(worktree: &Path, paths: &semgraph_core::IndexPaths) -> bool {
+    Store::reanchor_inputs(paths)
+        .is_some_and(|(pin, epoch, head)| reanchor_due(worktree, pin, epoch, head.as_deref()))
+}
+
+/// Projects whose last sync found re-anchoring due and did not re-anchor, so
+/// a tool answer can say so without asking git on every call.
+fn due_registry() -> &'static std::sync::Mutex<BTreeSet<std::path::PathBuf>> {
+    static DUE: std::sync::OnceLock<std::sync::Mutex<BTreeSet<std::path::PathBuf>>> =
+        std::sync::OnceLock::new();
+    DUE.get_or_init(Default::default)
+}
+
+fn registry_key(project_root: &Path) -> std::path::PathBuf {
+    project_root
+        .canonicalize()
+        .unwrap_or_else(|_| project_root.to_path_buf())
+}
+
+/// Record what the sync of `project_root` that just finished found.
+pub(crate) fn note_reanchor_due(project_root: &Path, due: bool) {
+    if let Ok(mut registry) = due_registry().lock() {
+        let key = registry_key(project_root);
+        if due {
+            registry.insert(key);
+        } else {
+            registry.remove(&key);
+        }
+    }
+}
+
+/// Whether the last sync of `project_root` in this process found
+/// re-anchoring due (and did not re-anchor).
+#[must_use]
+pub fn reanchor_noted(project_root: &Path) -> bool {
+    due_registry()
+        .lock()
+        .is_ok_and(|registry| registry.contains(&registry_key(project_root)))
 }
 
 /// The branches of the active leaf layers whose branch is not in
@@ -154,6 +209,16 @@ mod tests {
                     .collect()
             )
         );
+    }
+
+    #[test]
+    fn a_noted_signal_lasts_until_the_next_sync_clears_it() {
+        let project = std::env::temp_dir().join(format!("semgraph-noted-{}", std::process::id()));
+        assert!(!reanchor_noted(&project));
+        note_reanchor_due(&project, true);
+        assert!(reanchor_noted(&project));
+        note_reanchor_due(&project, false);
+        assert!(!reanchor_noted(&project));
     }
 
     #[test]

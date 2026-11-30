@@ -2112,11 +2112,7 @@ fn reanchor_due(
     let Some(pin) = layer.pins.iter().find(|pin| pin.ancestor == parent.id) else {
         return false;
     };
-    parent.epoch > pin.pin
-        && parent
-            .head
-            .as_deref()
-            .is_some_and(|head| semgraph_watch::layers::holds_commit(worktree, head))
+    semgraph_watch::layers::reanchor_due(worktree, pin.pin, parent.epoch, parent.head.as_deref())
 }
 
 /// `refs/heads/x` as `x`, for messages.
@@ -3017,6 +3013,8 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
         && layers.children > 0)
         .then(|| semgraph_watch::root_not_clean(&project))
         .flatten();
+    let reanchor_due =
+        !layers.pins.is_empty() && semgraph_watch::layers::reanchor_due_for(&project, &resolved);
 
     if json_output {
         let mut index_obj = json!({
@@ -3097,6 +3095,9 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
             if let Some(reason) = &root_not_clean {
                 status["rootNotClean"] = json!(reason);
             }
+            if !layers.pins.is_empty() {
+                status["reanchorDue"] = json!(reanchor_due);
+            }
         }
         print_json(&status)?;
         return Ok(());
@@ -3114,6 +3115,11 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
             "Layer:   reads {} at epoch {pin}; it has moved {} epoch(s) since\n",
             branch.as_deref().map_or("the main branch", short_branch),
             epoch - pin
+        );
+    }
+    if reanchor_due {
+        println!(
+            "Layer:   this branch holds what its parent last indexed; run `semgraph sync --reanchor` to keep only its own changes\n"
         );
     }
     if let Some(reason) = &root_not_clean {

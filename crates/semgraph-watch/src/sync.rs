@@ -404,6 +404,35 @@ fn sync_project_once_with_scope(
     mut on_progress: impl FnMut(usize, usize),
 ) -> Result<SyncOutcome> {
     sync_precheck(project_root, paths)?;
+    // A child layer's sync re-anchors when asked, or under `reanchor = "auto"`
+    // when the signal says the parent moved and the branch holds it.
+    let due =
+        paths.is_child_layer() && !reanchor && crate::layers::reanchor_due_for(project_root, paths);
+    let reanchor = reanchor || (due && scope.reanchor_auto);
+    let outcome = sync_project_once_unchecked(
+        project_root,
+        paths,
+        scope,
+        cancel,
+        reanchor,
+        &mut on_progress,
+    );
+    if outcome.is_ok() && paths.is_child_layer() {
+        crate::layers::note_reanchor_due(project_root, due && !reanchor);
+    }
+    outcome
+}
+
+/// [`sync_project_once_with_scope`] past its checks and its decision to
+/// re-anchor.
+fn sync_project_once_unchecked(
+    project_root: &Path,
+    paths: &IndexPaths,
+    scope: &ProjectScope,
+    cancel: Option<&SyncCancellation>,
+    reanchor: bool,
+    mut on_progress: impl FnMut(usize, usize),
+) -> Result<SyncOutcome> {
     let options = &scope.options;
     let include = options.include.clone();
     let exclude = options.exclude.clone();
@@ -589,11 +618,17 @@ fn not_a_complete_outdated_index(paths: &IndexPaths) -> Result<Option<String>> {
 pub(crate) struct ProjectScope {
     pub(crate) options: ExtractOptions,
     pub(crate) framework: FrameworkExtractionContext,
+    /// `[layers] reanchor = "auto"`.
+    pub(crate) reanchor_auto: bool,
 }
 
 impl ProjectScope {
     pub(crate) fn load(project_root: &Path, paths: &IndexPaths) -> Result<Self> {
         let config = Config::load_for_paths(None, paths)?;
+        let (layers, warnings) = config.layers_settings();
+        for warning in warnings {
+            tracing::warn!("{warning}");
+        }
         let extensions = ExtensionOverrides::load_for_paths(paths);
         let framework = FrameworkExtractionContext::new(
             project_root.to_string_lossy().into_owned(),
@@ -602,6 +637,7 @@ impl ProjectScope {
         Ok(Self {
             options: ExtractOptions::for_project(&config, extensions),
             framework,
+            reanchor_auto: layers.reanchor == semgraph_core::config::Reanchor::Auto,
         })
     }
 }
@@ -794,6 +830,39 @@ fn sync_changed_paths_current_scope(
     // Reloading it for every incremental operation prevents a queued event from
     // re-admitting a file that a newer scope has excluded.
     let scope = ProjectScope::load(project_root, &paths)?;
+    if paths.is_child_layer() {
+        let due = crate::layers::reanchor_due_for(project_root, &paths);
+        if due && scope.reanchor_auto {
+            // Re-anchoring hashes the whole tree, which a path sync does not.
+            return sync_project_once_unchecked(
+                project_root,
+                &paths,
+                &scope,
+                cancel,
+                true,
+                |_, _| {},
+            )
+            .inspect(|_| crate::layers::note_reanchor_due(project_root, false));
+        }
+        let outcome =
+            sync_changed_paths_in_scope(project_root, &paths, &scope, changed, cancel, started);
+        if outcome.is_ok() {
+            crate::layers::note_reanchor_due(project_root, due);
+        }
+        return outcome;
+    }
+    sync_changed_paths_in_scope(project_root, &paths, &scope, changed, cancel, started)
+}
+
+/// [`sync_changed_paths_current_scope`] past its checks.
+fn sync_changed_paths_in_scope(
+    project_root: &Path,
+    paths: &IndexPaths,
+    scope: &ProjectScope,
+    changed: impl IntoIterator<Item = impl AsRef<Path>>,
+    cancel: Option<&SyncCancellation>,
+    started: Instant,
+) -> Result<SyncOutcome> {
     let include = scope.options.include.clone();
     let exclude = scope.options.exclude.clone();
 
@@ -801,7 +870,7 @@ fn sync_changed_paths_current_scope(
     // stays incremental, while Missing/Outdated/recoverable Building escalate to a
     // forced migration under the SAME retained exclusive lease.
     let _active = cancel.map(SyncCancellation::enter);
-    match open_sync_writer(&paths, cancel)? {
+    match open_sync_writer(paths, cancel)? {
         SyncWriter::Incremental(mut store) => {
             let body = (|| {
                 // Rows change only for these paths, so the git record stays
@@ -828,7 +897,7 @@ fn sync_changed_paths_current_scope(
                     changed,
                     None,
                     &RehashUnder::default(),
-                    &scope,
+                    scope,
                     &include,
                     &exclude,
                     started,
@@ -839,9 +908,9 @@ fn sync_changed_paths_current_scope(
         }
         SyncWriter::MigrationRequired(authorization) => crate::migrate::migrate_project(
             project_root,
-            &paths,
+            paths,
             authorization,
-            &scope,
+            scope,
             started,
             |_, _| {},
         ),

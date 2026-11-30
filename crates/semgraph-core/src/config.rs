@@ -48,6 +48,32 @@ pub struct Config {
     /// value there does not fail the whole file and stop indexing.
     #[serde(default)]
     pub daemon: Option<toml::Value>,
+    /// `[layers]` as written, read by [`Config::layers_settings`].
+    #[serde(default)]
+    pub layers: Option<toml::Value>,
+}
+
+/// `[layers]`: how a child layer of a shared index behaves.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct LayersConfig {
+    /// When a child layer re-anchors on its parent.
+    pub reanchor: Reanchor,
+    /// Keys not read here, kept so they can be warned about.
+    #[serde(flatten)]
+    pub unknown: BTreeMap<String, toml::Value>,
+}
+
+/// `[layers] reanchor`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Reanchor {
+    /// Only `semgraph sync --reanchor` re-anchors.
+    #[default]
+    Manual,
+    /// A sync re-anchors when the parent moved past the layer's pin and the
+    /// branch already holds the commit the parent indexed.
+    Auto,
 }
 
 /// `[daemon]`: how the project's shared daemon behaves.
@@ -416,6 +442,28 @@ impl Config {
             Err(error) => (
                 DaemonConfig::default(),
                 vec![format!("[daemon] ignored, using the defaults: {error}")],
+            ),
+        }
+    }
+
+    /// The `[layers]` settings, and what to warn about; a section that cannot
+    /// be read leaves the defaults (re-anchor only on request).
+    pub fn layers_settings(&self) -> (LayersConfig, Vec<String>) {
+        let Some(written) = &self.layers else {
+            return (LayersConfig::default(), Vec::new());
+        };
+        match written.clone().try_into::<LayersConfig>() {
+            Ok(settings) => {
+                let warnings = settings
+                    .unknown
+                    .keys()
+                    .map(|key| format!("unknown [layers] key `{key}` ignored"))
+                    .collect();
+                (settings, warnings)
+            }
+            Err(error) => (
+                LayersConfig::default(),
+                vec![format!("[layers] ignored, using the defaults: {error}")],
             ),
         }
     }
@@ -806,6 +854,25 @@ max_file_size = 2097152
         assert!(config.indexing.exclude.is_empty());
 
         let _ = std::fs::remove_dir_all(project);
+    }
+
+    #[test]
+    fn layers_settings_default_to_manual_and_survive_a_wrong_value() {
+        let settings = |text: &str| toml::from_str::<Config>(text).unwrap().layers_settings();
+        assert_eq!(settings("").0.reanchor, Reanchor::Manual);
+        assert_eq!(
+            settings("[layers]\nreanchor = \"auto\"\n"),
+            (
+                LayersConfig {
+                    reanchor: Reanchor::Auto,
+                    unknown: BTreeMap::new()
+                },
+                Vec::new()
+            )
+        );
+        let (wrong, warnings) = settings("[layers]\nreanchor = \"always\"\n");
+        assert_eq!(wrong.reanchor, Reanchor::Manual);
+        assert_eq!(warnings.len(), 1);
     }
 
     #[test]

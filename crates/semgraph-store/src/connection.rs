@@ -1432,6 +1432,31 @@ impl Store {
         })
     }
 
+    /// For the child layer `paths` works as: its pin on its parent, the
+    /// parent's epoch, and the commit the parent last indexed clean
+    /// (`layers.head`), which tell whether re-anchoring is due. `None` for a
+    /// root, a layer the store does not have, or a store that cannot be read.
+    /// Read without a lease, like [`Self::has_child_layers`]: a hint, never
+    /// what a write relies on.
+    #[must_use]
+    pub fn reanchor_inputs(paths: &IndexPaths) -> Option<(i64, i64, Option<String>)> {
+        let branch = paths.branch()?;
+        let db = paths.current_db();
+        if !db.is_file() {
+            return None;
+        }
+        let (conn, _source) = open_read_only_without_sidecars(&db).ok()?;
+        conn.query_row(
+            "SELECT v.pin, p.epoch, p.head FROM layers l \
+             JOIN layer_lens v ON v.layer = l.id AND v.ancestor = l.parent_id \
+             JOIN layers p ON p.id = l.parent_id \
+             WHERE l.branch = ?1 AND l.status = 'active'",
+            [branch],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .ok()
+    }
+
     /// Whether the store `paths` names has an active child layer. Read
     /// without a lease: `layers` changes only in a mutation that folds its log.
     #[must_use]
