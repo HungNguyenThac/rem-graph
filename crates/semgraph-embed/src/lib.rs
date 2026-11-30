@@ -16,6 +16,7 @@ pub mod bm25;
 pub mod chunk;
 mod mapped;
 pub mod search;
+pub mod segment;
 mod tokenizer;
 mod unicode_tables;
 
