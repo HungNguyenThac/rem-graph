@@ -109,7 +109,7 @@ fn real_client_tools_call_through_daemon_session_returns_result() {
     let mut stream = connect(&socket_path);
 
     // Proxy byte sequence: client-hello, then initialize.
-    let client_hello = r#"{"hostPid":424242}"#;
+    let client_hello = serde_json::json!({ "hostPid": 424242, "worktree": project });
     writeln!(stream, "{client_hello}").unwrap();
     let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"regress","version":"0"}}}"#;
     writeln!(stream, "{init}").unwrap();

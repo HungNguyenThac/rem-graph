@@ -48,9 +48,7 @@ pub use lock::{
     decode_lock_info, encode_lock_info, recorded_socket_path, try_acquire_daemon_lock,
     unlock_project,
 };
-pub use paths::{
-    DaemonHome, daemon_identity, daemon_log_path, daemon_pid_path, daemon_socket_path,
-};
+pub use paths::{DaemonHome, daemon_log_path, daemon_pid_path, daemon_socket_path};
 pub use peer::{DaemonPeer, classify_daemon_hello};
 pub use process::{
     SupervisionState, current_ppid, exit_when_orphaned, is_process_alive, is_session_leader,
@@ -354,10 +352,25 @@ pub fn start_or_attach_gated(
         Some(gate) => Some(gate(&project_root)?),
         None => None,
     };
-    match try_acquire_daemon_lock(&project_root)? {
+    // Which region's daemon this is, resolved ONCE: the record, socket,
+    // identity and gate of the daemon are then one snapshot, never a mix of
+    // two reads of a branch a `git switch` changed in between.
+    let home = paths::DaemonHome::resolve(&project_root)?;
+    start_or_attach_home(project_root, home, options, gate, authorization)
+}
+
+fn start_or_attach_home(
+    project_root: PathBuf,
+    home: paths::DaemonHome,
+    options: DaemonOptions,
+    gate: Option<StartupGate<'_>>,
+    authorization: Option<StartupAuthorization>,
+) -> Result<StartOrAttach> {
+    match lock::try_acquire_daemon_lock_at(&home)? {
         AcquireResult::Acquired { pid_path, info } => {
             let handle = start_with_lock(
                 project_root,
+                home,
                 pid_path,
                 info.socket_path,
                 options,
@@ -370,7 +383,7 @@ pub fn start_or_attach_gated(
             // capability before any recursion re-acquires it.
             drop(authorization);
             if let Some(info) = existing {
-                refuse_another_region(&project_root, &info)?;
+                refuse_another_region(&home, &info)?;
                 if let Ok(client) = attach_to_daemon(&info.socket_path) {
                     return Ok(StartOrAttach::Attached(client));
                 }
@@ -393,8 +406,7 @@ pub fn start_or_attach_gated(
 /// Two buffer branches whose region keys collide name the same files: the
 /// record carries the full branch, so the second daemon refuses to start, or
 /// to attach to a daemon serving the other region.
-fn refuse_another_region(project_root: &Path, recorded: &DaemonLockInfo) -> Result<()> {
-    let ours = paths::DaemonHome::resolve(project_root)?;
+fn refuse_another_region(ours: &paths::DaemonHome, recorded: &DaemonLockInfo) -> Result<()> {
     if recorded.pid > 0
         && is_process_alive(recorded.pid)
         && recorded.region.as_deref() != ours.region()
@@ -456,31 +468,26 @@ pub fn attach_to_daemon(socket_path: &Path) -> Result<DaemonClient> {
     })
 }
 
+/// Start the daemon of `home`'s region. It is the region's, not the
+/// worktree's that started it: no worktree's writer slot is taken here. Each
+/// worktree, this one included, is synced once [`worktrees::Worktrees`] gets
+/// its writer slot, so a worktree still held by another process (another
+/// region's daemon it just left, a direct session) never keeps the region's
+/// daemon from starting.
 fn start_with_lock(
     project_root: PathBuf,
+    home: paths::DaemonHome,
     pid_path: PathBuf,
     socket_path: PathBuf,
     options: DaemonOptions,
     authorization: Option<StartupAuthorization>,
 ) -> Result<DaemonHandle> {
-    let rendezvous_dir = paths::rendezvous_dir(&project_root)?;
+    let rendezvous_dir = home.dir();
     fs::create_dir_all(&rendezvous_dir)
         .with_context(|| format!("creating {}", rendezvous_dir.display()))?;
-    let writer_guard = match try_acquire_writer_lock(&project_root, "daemon")? {
-        WriterAcquireResult::Acquired(guard) => guard,
-        WriterAcquireResult::Taken {
-            pid_path: writer_path,
-            existing,
-        } => {
-            cleanup_owned_rendezvous(&pid_path, &socket_path, std::process::id());
-            bail!(
-                "{}",
-                writer_lock_held_message(existing.as_ref(), &writer_path)
-            );
-        }
-    };
-    let project_identity = paths::daemon_identity(&project_root)?;
-    let gate = region::RegionGate::for_daemon(&project_root)?;
+    let project_identity = home.identity();
+    let candidates = socket_candidate_chain(&home, socket_path);
+    let gate = region::RegionGate::of(&home);
 
     // The async interprocess Listener must be created inside a tokio runtime
     // context, so build the runtime here and bind within it. The runtime is
@@ -489,8 +496,7 @@ fn start_with_lock(
         .enable_all()
         .build()
         .context("building daemon tokio runtime")?;
-    let (listener, socket_path) =
-        runtime.block_on(async { bind_with_fallback(&project_root, socket_path) })?;
+    let (listener, socket_path) = runtime.block_on(async { bind_with_fallback(candidates) })?;
     // The bind-fallback may have selected a candidate other than the one
     // recorded at acquire time; persist the CHOSEN socket so a client reading
     // the lock attaches to the socket actually bound (f83a1ec / D-Daemon).
@@ -518,7 +524,6 @@ fn start_with_lock(
             thread_registry,
             thread_shutdown,
             options,
-            writer_guard,
             gate,
         ))
     });
@@ -535,30 +540,28 @@ fn start_with_lock(
 /// remaining unix fallback candidates (`f83a1ec`). On non-unix there is a single
 /// namespaced pipe name, so the chain is just `[preferred]`.
 #[cfg(unix)]
-fn socket_candidate_chain(project_root: &Path, preferred: PathBuf) -> Result<Vec<PathBuf>> {
+fn socket_candidate_chain(home: &paths::DaemonHome, preferred: PathBuf) -> Vec<PathBuf> {
     let mut candidates = vec![preferred];
-    for candidate in paths::daemon_socket_candidates(project_root)? {
+    for candidate in home.socket_candidates() {
         if !candidates.contains(&candidate) {
             candidates.push(candidate);
         }
     }
-    Ok(candidates)
+    candidates
 }
 
 #[cfg(not(unix))]
-fn socket_candidate_chain(_project_root: &Path, preferred: PathBuf) -> Result<Vec<PathBuf>> {
-    Ok(vec![preferred])
+fn socket_candidate_chain(_home: &paths::DaemonHome, preferred: PathBuf) -> Vec<PathBuf> {
+    vec![preferred]
 }
 
 /// Bind the daemon listener, falling through the deterministic socket-candidate
-/// chain on bind failure (`f83a1ec`). `preferred` is the socket the lock
-/// recorded; it is tried first, then any remaining
-/// [`daemon_socket_candidates`] in order. Returns the async listener plus the
+/// chain on bind failure (`f83a1ec`). `candidates` is the socket the lock
+/// recorded, then any remaining [`paths::DaemonHome::socket_candidates`] in
+/// order. Returns the async listener plus the
 /// socket that actually bound. Errors only when EVERY candidate fails. Must be
 /// called inside a tokio runtime context (the async listener requires it).
-fn bind_with_fallback(project_root: &Path, preferred: PathBuf) -> Result<(AsyncListener, PathBuf)> {
-    let candidates = socket_candidate_chain(project_root, preferred)?;
-
+fn bind_with_fallback(candidates: Vec<PathBuf>) -> Result<(AsyncListener, PathBuf)> {
     let mut last_err = None;
     for socket_path in candidates {
         let rendezvous = Rendezvous::from_socket_path(&socket_path);
@@ -598,7 +601,6 @@ async fn run_accept_loop_async(
     registry: SessionRegistry,
     shutdown: Arc<AtomicBool>,
     options: DaemonOptions,
-    writer_guard: WriterLockGuard,
     region_gate: region::RegionGate,
 ) -> Result<()> {
     use interprocess::local_socket::traits::tokio::Listener as _;
@@ -637,7 +639,7 @@ async fn run_accept_loop_async(
         options.clone(),
         lease_loops.clone(),
     ));
-    worktrees.adopt(&project_root, writer_guard);
+    worktrees.adopt(&project_root);
     if std::env::var(SEMGRAPH_SKIP_STARTUP_CATCHUP).as_deref() == Ok("1") {
         thread::spawn(warm_semantic);
     }
@@ -705,7 +707,6 @@ async fn run_accept_loop_async(
             accepted = listener.accept() => match accepted {
                 Ok(stream) => {
                     first_connection_seen = true;
-                    let session_project = project_root.clone();
                     let session_socket = socket_display.clone();
                     let session_registry = registry.clone();
                     let run_mcp = options.run_mcp;
@@ -717,13 +718,12 @@ async fn run_accept_loop_async(
                     tokio::spawn(async move {
                         if let Err(err) = serve_session_async(
                             stream,
-                            session_project,
                             session_socket,
                             session_registry,
                             run_mcp,
                             project_services,
                             Some(session_control),
-                            Some(session_worktrees),
+                            session_worktrees,
                         )
                         .await
                         {
@@ -817,7 +817,9 @@ async fn run_accept_loop_async(
                         break None;
                     }
                 }
-                worktrees.tick(Duration::from_millis(idle_timeout_ms as u64));
+                // Off the accept loop: taking a worktree over starts its
+                // watcher, which walks the tree.
+                worktrees.tick_in_background(Duration::from_millis(idle_timeout_ms as u64));
                 let idle_ms = registry.millis_since_active();
                 if idle_ms > max_idle_ms {
                     sweep_dead_clients(&registry);
@@ -1351,7 +1353,10 @@ mod tests {
     fn socket_candidate_chain_puts_preferred_first_and_dedups() {
         let root = temp_root("candidate-chain");
         let preferred = socket_path_of(&root);
-        let chain = socket_candidate_chain(&root, preferred.clone()).expect("resolve candidates");
+        let chain = socket_candidate_chain(
+            &paths::DaemonHome::resolve(&root).unwrap(),
+            preferred.clone(),
+        );
         assert_eq!(chain[0], preferred);
         let mut deduped = chain.clone();
         deduped.sort();
@@ -1382,7 +1387,12 @@ mod tests {
     }
 
     fn create_rendezvous_dir(root: &Path) {
-        fs::create_dir_all(paths::rendezvous_dir(root).expect("resolve rendezvous dir")).unwrap();
+        fs::create_dir_all(
+            paths::DaemonHome::resolve(root)
+                .expect("resolve rendezvous dir")
+                .dir(),
+        )
+        .unwrap();
     }
 
     fn quiet_options() -> DaemonOptions {
@@ -1546,8 +1556,11 @@ mod tests {
         let root = temp_root("bind-fallback");
         create_rendezvous_dir(&root);
         let preferred = socket_path_of(&root);
-        let (_listener, bound) =
-            bind_with_fallback(&root, preferred.clone()).expect("preferred socket must bind");
+        let (_listener, bound) = bind_with_fallback(socket_candidate_chain(
+            &paths::DaemonHome::resolve(&root).unwrap(),
+            preferred.clone(),
+        ))
+        .expect("preferred socket must bind");
         assert_eq!(bound, preferred, "the preferred candidate binds first");
         #[cfg(unix)]
         if let Some(stale) = Rendezvous::from_socket_path(&bound).cleanup_path() {
@@ -1569,7 +1582,7 @@ mod tests {
         let root = temp_root("accepts-bound");
         create_rendezvous_dir(&root);
         let (_listener, bound) =
-            bind_with_fallback(&root, socket_path_of(&root)).expect("the preferred socket binds");
+            bind_with_fallback(vec![socket_path_of(&root)]).expect("the preferred socket binds");
         assert!(
             rendezvous_accepts(&bound),
             "a bound rendezvous is found, by file on Unix and by connecting on Windows"

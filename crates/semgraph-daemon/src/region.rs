@@ -8,7 +8,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::Result;
 use semgraph_mcp::{RequestGate, RequestRefusal};
 
 use crate::paths::DaemonHome;
@@ -22,16 +21,15 @@ pub(crate) struct RegionGate {
 }
 
 impl RegionGate {
-    /// The gate of the daemon started for `project_root`: its store, and the
-    /// region `project_root`'s layer was in at start. The daemon keeps that
-    /// region for its whole life, whatever the worktree switches to later.
-    pub(crate) fn for_daemon(project_root: &Path) -> Result<Self> {
-        let home = DaemonHome::resolve(project_root)?;
-        Ok(Self {
+    /// The gate of the daemon living at `home`: its store, and the region it
+    /// was started for. The daemon keeps that region for its whole life,
+    /// whatever the worktree that started it switches to later.
+    pub(crate) fn of(home: &DaemonHome) -> Self {
+        Self {
             store_identity: home.index_paths().project_identity().to_string(),
             store_project: home.index_paths().store_project().to_path_buf(),
             region: home.region().map(str::to_string),
-        })
+        }
     }
 
     /// The branch heading the region served; `None` for the root region.

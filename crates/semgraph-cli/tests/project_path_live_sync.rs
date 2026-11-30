@@ -236,8 +236,7 @@ fn wait_for_watched_symbol(client: &mut McpClient, project: &Path, symbol: &str)
 }
 
 fn shutdown_daemon(project: &Path) {
-    let paths = semgraph_core::IndexPaths::resolve(project, None).unwrap();
-    match semgraph_daemon::request_daemon_shutdown(project, paths.project_identity()) {
+    match semgraph_daemon::request_daemon_shutdown(project) {
         Ok(semgraph_daemon::ShutdownOutcome::NoDaemon)
         | Ok(semgraph_daemon::ShutdownOutcome::Drained { .. }) => {}
         other => panic!("failed to stop daemon for {}: {other:?}", project.display()),

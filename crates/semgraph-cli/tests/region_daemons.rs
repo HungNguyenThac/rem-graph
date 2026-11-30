@@ -386,3 +386,63 @@ fn a_store_runs_one_daemon_per_region_and_answers_each_worktree_from_its_layer()
         serde_json::from_str(&repo.run(&["status", s(&hotfix), "--json"], true)).unwrap();
     assert_eq!(status["daemonRegion"], "root", "{status}");
 }
+
+/// The process holding `tree`'s writer slot, once it is `pid`.
+fn wait_for_writer(tree: &Path, pid: u32) {
+    let deadline = Instant::now() + WAIT;
+    while semgraph_daemon::read_writer_lock(tree).map(|info| info.pid) != Some(pid) {
+        assert!(
+            Instant::now() < deadline,
+            "{} is synced by {:?}, not by daemon {pid}",
+            tree.display(),
+            semgraph_daemon::read_writer_lock(tree).map(|info| info.pid)
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// A worktree's region daemon is reached from the worktree itself: a ticket
+/// stops its buffer region's daemon (the frame carries the region's
+/// identity, not the ticket's). And a `git switch` into a region with no
+/// daemon yet starts that region's daemon at once: the daemon it left gives
+/// the worktree's writer slot up as soon as it sees the branch moved, and
+/// starting a region's daemon never needs that slot.
+#[test]
+fn a_worktree_reaches_and_moves_between_region_daemons() {
+    let repo = Repo::new("move");
+    let master = repo.path("master");
+    repo.run(&["init", s(&master)], true);
+    let layer = |name: &str, from: &str, parent: &Path| {
+        let tree = repo.worktree(name, from);
+        repo.run(&["init", "--parent", s(parent), s(&tree)], true);
+        tree
+    };
+    let qr = layer("buffer/qr", "main", &master);
+    let ticket = layer("ticket/qr/1", "buffer/qr", &qr);
+    let pay = layer("buffer/pay", "main", &master);
+    let target = layer("ticket/pay/1", "buffer/pay", &pay);
+    repo.own_function(&target, "payOne");
+    git(&master, &["worktree", "remove", "--force", s(&target)]);
+
+    let mut daemons = Daemons::default();
+    let qr_pid = daemon_of(&repo, &ticket, &mut daemons);
+    wait_for_writer(&ticket, qr_pid);
+    match semgraph_daemon::request_daemon_shutdown(&ticket).expect("ask the region's daemon") {
+        semgraph_daemon::ShutdownOutcome::Drained { pid } => assert_eq!(pid, qr_pid),
+        other => panic!("the ticket's region daemon drains: {other:?}"),
+    }
+    let deadline = Instant::now() + WAIT;
+    while semgraph_daemon::is_process_alive(qr_pid) {
+        assert!(Instant::now() < deadline, "the drained daemon exits");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    let qr_pid = daemon_of(&repo, &ticket, &mut daemons);
+    wait_for_writer(&ticket, qr_pid);
+    git(&ticket, &["switch", "-q", "ticket/pay/1"]);
+    let pay_pid = daemon_of(&repo, &ticket, &mut daemons);
+    assert_ne!(pay_pid, qr_pid, "the pay region gets its own daemon");
+    assert!(semgraph_daemon::is_process_alive(qr_pid));
+    wait_for_writer(&ticket, pay_pid);
+    assert!(search(&ticket, "payOne").contains("src/payOne.ts"));
+}

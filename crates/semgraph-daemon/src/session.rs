@@ -398,13 +398,12 @@ pub struct DaemonHello<'a> {
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn serve_session_async(
     stream: AsyncStream,
-    project_root: PathBuf,
     socket_path: String,
     registry: SessionRegistry,
     run_mcp: bool,
     project_services: Option<semgraph_mcp::ProjectServiceBroker>,
     control: Option<ControlHandle>,
-    worktrees: Option<Arc<crate::worktrees::Worktrees>>,
+    worktrees: Arc<crate::worktrees::Worktrees>,
 ) -> Result<()> {
     let guard = registry.start_session();
     let session_id = guard.session_id();
@@ -469,34 +468,35 @@ pub(crate) async fn serve_session_async(
     if !run_mcp {
         return Ok(());
     }
-    let hello = parse_client_hello(&line);
-    if let Some(hello) = &hello {
-        registry.set_pid(session_id, hello.host_pid);
-    }
-    // The session reads the worktree it named; the gate checks every call.
-    let project_root = hello
-        .as_ref()
-        .and_then(|hello| hello.worktree.clone())
-        .unwrap_or(project_root);
-    // Its worktree stays live (watched, synced) while the session lasts.
-    // Starting a watcher touches the disk, so not on the executor.
-    let gate = worktrees.as_ref().map(|worktrees| worktrees.request_gate());
-    let _live = match worktrees {
-        Some(worktrees) => {
-            let worktree = project_root.clone();
-            tokio::task::spawn_blocking(move || worktrees.attach(&worktree))
-                .await
-                .ok()
-        }
-        None => None,
+    // Protocol 2: a data session opens with a client hello naming the
+    // worktree it reads. Without one there is no layer to answer from (the
+    // worktree that started a region's daemon is any of the region's), so the
+    // session is refused, never guessed.
+    let Some(DaemonClientHello {
+        host_pid,
+        worktree: Some(project_root),
+    }) = parse_client_hello(&line)
+    else {
+        tracing::warn!(
+            "daemon session refused: its first line is not a client hello naming a worktree"
+        );
+        send.write_all(unnamed_worktree_refusal().as_bytes())
+            .await?;
+        send.flush().await?;
+        return Ok(());
     };
-
-    // Re-chain: when the first line was a hello it is fully consumed (empty
-    // put-back); otherwise the first frame's bytes are prepended intact so no
-    // byte is lost or duplicated at the seam.
-    let put_back: Vec<u8> = if hello.is_some() { Vec::new() } else { first };
-    let chained = AsyncReadExt::chain(Cursor::new(put_back), recv);
-    let transport = tokio::io::join(chained, send);
+    registry.set_pid(session_id, host_pid);
+    // The worktree stays live (watched, synced) while the session lasts; the
+    // gate checks every call. Starting a watcher touches the disk, so not on
+    // the executor.
+    let gate = worktrees.request_gate();
+    let _live = {
+        let worktree = project_root.clone();
+        tokio::task::spawn_blocking(move || worktrees.attach(&worktree))
+            .await
+            .ok()
+    };
+    let transport = tokio::io::join(recv, send);
     // Race the session against the registry's closing signal so a shutdown
     // control frame ACTIVELY ends this session (dropping the transport closes the
     // socket) instead of waiting for the client to disconnect.
@@ -505,7 +505,7 @@ pub(crate) async fn serve_session_async(
             transport,
             project_root,
             project_services,
-            gate,
+            Some(gate),
         ) => {
             served?;
         }
@@ -514,6 +514,21 @@ pub(crate) async fn serve_session_async(
         }
     }
     Ok(())
+}
+
+/// The JSON-RPC error a data session gets when its first line names no
+/// worktree (`notServed`, as a region gate's refusal).
+fn unnamed_worktree_refusal() -> String {
+    let error = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": null,
+        "error": {
+            "code": semgraph_mcp::REQUEST_REFUSED_CODE,
+            "message": "a daemon session must open with a client hello naming its worktree: {\"hostPid\": <pid>, \"worktree\": <path>}",
+            "data": {"semgraph": "notServed"},
+        },
+    });
+    format!("{error}\n")
 }
 
 /// Answer one control frame on its own connection.

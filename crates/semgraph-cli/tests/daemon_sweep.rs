@@ -128,15 +128,17 @@ fn open_stream(socket: &Path) -> Option<Stream> {
     Stream::connect(name).ok()
 }
 
-/// Connect, read the daemon hello, then SEND a client-hello carrying `host_pid`.
+/// Connect, read the daemon hello, then SEND a client-hello carrying `host_pid`
+/// and the worktree the session reads.
 /// Returns the live stream so the connection stays open.
-fn connect_with_hello(socket: &Path, host_pid: u32) -> Option<Stream> {
+fn connect_with_hello(socket: &Path, host_pid: u32, worktree: &Path) -> Option<Stream> {
     let stream = open_stream(socket)?;
     let mut reader = BufReader::new(&stream);
     let mut line = String::new();
     reader.read_line(&mut line).ok()?;
     let mut w = &stream;
-    writeln!(w, "{{\"hostPid\":{host_pid}}}").ok()?;
+    let hello = serde_json::json!({ "hostPid": host_pid, "worktree": worktree });
+    writeln!(w, "{hello}").ok()?;
     w.flush().ok()?;
     Some(stream)
 }
@@ -231,7 +233,8 @@ fn dead_client_is_swept_and_daemon_idle_exits() {
 
     // Connect a client that announces the (still-live) child's pid, then kill
     // the child so the sweep sees a dead peer and reaps the session.
-    let client = connect_with_hello(&socket, child_pid).expect("client connects + sends hello");
+    let client =
+        connect_with_hello(&socket, child_pid, &project).expect("client connects + sends hello");
     std::thread::sleep(Duration::from_millis(100));
     kill_pid(child_pid);
     let _ = child.wait();

@@ -68,10 +68,7 @@ impl DaemonHome {
     /// another and the root region keeps the store's identity.
     #[must_use]
     pub fn identity(&self) -> String {
-        match &self.region {
-            None => self.paths.project_identity().to_string(),
-            Some(branch) => format!("{}#{branch}", self.paths.project_identity()),
-        }
+        region_identity(self.paths.project_identity(), self.region())
     }
 
     /// The directory holding every daemon's pid, socket and log.
@@ -103,6 +100,15 @@ impl DaemonHome {
     }
 }
 
+/// The identity of the daemon of `region` (`None`: the root region) of the
+/// store whose identity is `store`; see [`DaemonHome::identity`].
+pub(crate) fn region_identity(store: &str, region: Option<&str>) -> String {
+    match region {
+        None => store.to_string(),
+        Some(branch) => format!("{store}#{branch}"),
+    }
+}
+
 /// The 16-hex-character name of a buffer region's files: a name only, the
 /// lock record carries the full branch.
 fn region_key(branch: &str) -> String {
@@ -112,12 +118,6 @@ fn region_key(branch: &str) -> String {
         .take(8)
         .map(|byte| format!("{byte:02x}"))
         .collect()
-}
-
-/// The rendezvous directory: where the region daemon serving `project_root`
-/// keeps its pid, socket and log.
-pub(crate) fn rendezvous_dir(project_root: &Path) -> Result<PathBuf> {
-    Ok(DaemonHome::resolve(project_root)?.dir())
 }
 
 pub fn daemon_pid_path(project_root: &Path) -> Result<PathBuf> {
@@ -130,65 +130,59 @@ pub fn daemon_log_path(project_root: &Path) -> Result<PathBuf> {
     Ok(DaemonHome::resolve(project_root)?.log())
 }
 
-/// The identity the region daemon serving `project_root` binds; see
-/// [`DaemonHome::identity`].
-pub fn daemon_identity(project_root: &Path) -> Result<String> {
-    Ok(DaemonHome::resolve(project_root)?.identity())
-}
-
-#[cfg(unix)]
 pub fn daemon_socket_path(project_root: &Path) -> Result<PathBuf> {
-    Ok(socket_identity(&DaemonHome::resolve(project_root)?))
+    Ok(DaemonHome::resolve(project_root)?.socket())
 }
 
-#[cfg(unix)]
-fn socket_identity(home: &DaemonHome) -> PathBuf {
-    let in_root = home.in_root_socket();
-    if in_root.as_os_str().len() <= POSIX_SOCKET_PATH_LIMIT {
-        return in_root;
+impl DaemonHome {
+    /// The socket identity a daemon of this region records: the in-root
+    /// socket when its path fits the POSIX limit, the hashed tmpdir socket
+    /// otherwise.
+    #[cfg(unix)]
+    #[must_use]
+    pub fn socket(&self) -> PathBuf {
+        let in_root = self.in_root_socket();
+        if in_root.as_os_str().len() <= POSIX_SOCKET_PATH_LIMIT {
+            return in_root;
+        }
+        self.tmp_socket()
     }
-    tmp_socket(home)
-}
 
-#[cfg(unix)]
-fn tmp_socket(home: &DaemonHome) -> PathBuf {
-    std::env::temp_dir().join(format!(
-        "{V2_RENDEZVOUS_PREFIX}{}.sock",
-        rendezvous_name(home)
-    ))
-}
+    // Windows has no filesystem socket: the rendezvous is a BARE namespaced
+    // name. interprocess `GenericNamespaced` prepends `\\.\pipe\` itself, so
+    // storing the prefix here would double it (Locked decision #8/#9).
+    #[cfg(windows)]
+    #[must_use]
+    pub fn socket(&self) -> PathBuf {
+        PathBuf::from(format!("{V2_RENDEZVOUS_PREFIX}{}", rendezvous_name(self)))
+    }
 
-/// Ordered, deterministic socket-bind candidates for `project_root`
-/// (`f83a1ec`). Candidate #1 is the in-root socket (when its path fits the POSIX
-/// limit); candidate #2 is the hashed-tmpdir socket. On filesystems that reject
-/// `bind()` for an AF_UNIX socket (ExFAT/FAT, some network mounts, WSL DrvFs),
-/// the daemon falls through to the next candidate. The list is deduplicated and
-/// never empty: when the in-root path is too long for #1, the tmpdir socket IS
-/// candidate #1 (matching [`daemon_socket_path`]).
-#[cfg(unix)]
-pub fn daemon_socket_candidates(project_root: &Path) -> Result<Vec<PathBuf>> {
-    let home = DaemonHome::resolve(project_root)?;
-    let in_root = home.in_root_socket();
-    let tmp = tmp_socket(&home);
-    Ok(
+    #[cfg(unix)]
+    fn tmp_socket(&self) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "{V2_RENDEZVOUS_PREFIX}{}.sock",
+            rendezvous_name(self)
+        ))
+    }
+
+    /// Ordered, deterministic socket-bind candidates (`f83a1ec`). Candidate #1
+    /// is the in-root socket (when its path fits the POSIX limit); candidate #2
+    /// is the hashed-tmpdir socket. On filesystems that reject `bind()` for an
+    /// AF_UNIX socket (ExFAT/FAT, some network mounts, WSL DrvFs), the daemon
+    /// falls through to the next candidate. The list is deduplicated and never
+    /// empty: when the in-root path is too long for #1, the tmpdir socket IS
+    /// candidate #1 (matching [`DaemonHome::socket`]).
+    #[cfg(unix)]
+    #[must_use]
+    pub fn socket_candidates(&self) -> Vec<PathBuf> {
+        let in_root = self.in_root_socket();
+        let tmp = self.tmp_socket();
         if in_root.as_os_str().len() <= POSIX_SOCKET_PATH_LIMIT && in_root != tmp {
             vec![in_root, tmp]
         } else {
             vec![tmp]
-        },
-    )
-}
-
-// Windows has no filesystem socket: the rendezvous is a BARE namespaced name.
-// interprocess `GenericNamespaced` prepends `\\.\pipe\` itself, so storing the
-// prefix here would double it (Locked decision #8/#9).
-#[cfg(windows)]
-pub fn daemon_socket_path(project_root: &Path) -> Result<PathBuf> {
-    let home = DaemonHome::resolve(project_root)?;
-    Ok(PathBuf::from(format!(
-        "{V2_RENDEZVOUS_PREFIX}{}",
-        rendezvous_name(&home)
-    )))
+        }
+    }
 }
 
 /// The 16-hex-character discriminated name used by the OUT-OF-ROOT rendezvous
@@ -246,7 +240,10 @@ mod tests {
         let paths = index_paths(&project).unwrap();
         assert_eq!(daemon_pid_path(&project).unwrap(), paths.daemon_pid());
         assert_eq!(daemon_log_path(&project).unwrap(), paths.daemon_log());
-        assert_eq!(rendezvous_dir(&project).unwrap(), paths.daemons_dir());
+        assert_eq!(
+            DaemonHome::resolve(&project).unwrap().dir(),
+            paths.daemons_dir()
+        );
         assert_eq!(paths.daemons_dir(), paths.current_root().join("daemons"));
         assert!(
             paths.current_root().starts_with(project.join(".semgraph")),
@@ -275,9 +272,7 @@ mod tests {
         assert!(daemon_pid_path(&missing).is_err());
         assert!(daemon_log_path(&missing).is_err());
         assert!(daemon_socket_path(&missing).is_err());
-        assert!(rendezvous_dir(&missing).is_err());
-        #[cfg(unix)]
-        assert!(daemon_socket_candidates(&missing).is_err());
+        assert!(DaemonHome::resolve(&missing).is_err());
     }
 
     #[cfg(unix)]
@@ -294,7 +289,7 @@ mod tests {
     fn candidate_chain_starts_with_the_in_root_socket_then_tmpdir() {
         let project = temp_project("chain");
         let paths = index_paths(&project).unwrap();
-        let candidates = daemon_socket_candidates(&project).unwrap();
+        let candidates = DaemonHome::resolve(&project).unwrap().socket_candidates();
         assert_eq!(candidates.len(), 2);
         assert_eq!(candidates[0], paths.daemon_socket());
         assert!(candidates[1].starts_with(std::env::temp_dir()));
@@ -318,7 +313,7 @@ mod tests {
         let base = temp_project("long");
         let project = base.join("x".repeat(120));
         std::fs::create_dir_all(&project).unwrap();
-        let candidates = daemon_socket_candidates(&project).unwrap();
+        let candidates = DaemonHome::resolve(&project).unwrap().socket_candidates();
         assert_eq!(candidates.len(), 1);
         assert!(candidates[0].starts_with(std::env::temp_dir()));
         assert_eq!(daemon_socket_path(&project).unwrap(), candidates[0]);
@@ -347,7 +342,7 @@ mod tests {
 
         let ours = rendezvous_name(&DaemonHome::resolve(&project).unwrap());
         assert_ne!(ours, upstream_hash, "the hash salt must differ");
-        let socket = tmp_socket(&DaemonHome::resolve(&project).unwrap());
+        let socket = DaemonHome::resolve(&project).unwrap().tmp_socket();
         let file = socket.file_name().unwrap().to_str().unwrap();
         assert!(file.starts_with("semgraph-v2-"), "{file}");
         assert_ne!(file, format!("{UPSTREAM_PREFIX}{upstream_hash}.sock"));

@@ -21,6 +21,12 @@ use interprocess::local_socket::traits::Stream as _;
 use interprocess::local_socket::{GenericFilePath, Stream, ToFsName};
 use semgraph_daemon::{DaemonHandle, DaemonOptions, StartOrAttach, start_or_attach};
 
+/// The client hello a protocol-2 session opens with: this process, and the
+/// worktree it reads.
+fn client_hello(project: &Path) -> serde_json::Value {
+    serde_json::json!({ "hostPid": std::process::id(), "worktree": project })
+}
+
 fn connect(socket_path: &Path) -> Stream {
     let name = socket_path
         .as_os_str()
@@ -125,9 +131,10 @@ fn concurrent_clients_all_get_tools_call_results() {
     let workers: Vec<_> = (0..8)
         .map(|i| {
             let socket_path = socket_path.clone();
+            let project = project.clone();
             thread::spawn(move || {
                 let mut stream = connect(&socket_path);
-                writeln!(stream, "{{\"hostPid\":{}}}", std::process::id()).unwrap();
+                writeln!(stream, "{}", client_hello(&project)).unwrap();
                 handshake(&mut stream, 1);
 
                 let list = r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#;
@@ -167,7 +174,7 @@ fn abrupt_disconnect_reaps_to_zero() {
     let socket_path = handle.socket_path().to_path_buf();
 
     let mut stream = connect(&socket_path);
-    writeln!(stream, "{{\"hostPid\":{}}}", std::process::id()).unwrap();
+    writeln!(stream, "{}", client_hello(&project)).unwrap();
     handshake(&mut stream, 1);
     assert_eq!(handle.active_sessions(), 1, "connected session is active");
 
@@ -189,25 +196,25 @@ fn abrupt_disconnect_reaps_to_zero() {
     let _ = fs::remove_dir_all(&project);
 }
 
-/// Plan §6b (byte integrity): a LARGE (>64 KiB, multi-chunk) FIRST JSON-RPC
-/// frame with NO client-hello must be delivered intact — the non-hello first
-/// line is only partially consumed into `first` (bounded at MAX_HELLO_LINE_BYTES),
-/// so the put-back chain (`Cursor(first).chain(recv)`) must stitch the consumed
-/// prefix and the ~96 KiB remainder back together with no byte lost/duplicated
-/// at the seam. A correct `initialize` reply proves the whole frame parsed as
+/// Plan §6b (byte integrity): a LARGE (>64 KiB, multi-chunk) first JSON-RPC
+/// frame right after the client hello must be delivered intact: the hello
+/// line is read with a bound (MAX_HELLO_LINE_BYTES), and whatever of the next
+/// frame arrived with it must reach the session with no byte lost or
+/// duplicated. A correct `initialize` reply proves the whole frame parsed as
 /// one JSON line.
 #[test]
-fn large_first_frame_without_hello_is_delivered_intact() {
+fn large_first_frame_after_the_hello_is_delivered_intact() {
     unsafe { std::env::set_var("SEMGRAPH_NO_WATCH", "1") };
     let project = temp_indexed_project("async-bigframe");
     let handle = start_daemon(&project);
     let socket_path = handle.socket_path().to_path_buf();
 
     let mut stream = connect(&socket_path);
-    // NO hello: the >64 KiB initialize frame is the FIRST line, so its bytes
-    // flow through the put-back chain (consumed prefix + recv remainder). The
-    // long clientInfo.name pad forces the single JSON line to span the hello
-    // bound AND multiple socket reads / the duplex buffer boundary.
+    // The hello and the >64 KiB initialize frame go in one write, so the
+    // frame's first bytes arrive with the hello line. The long clientInfo.name
+    // pad forces the single JSON line past the hello bound AND across multiple
+    // socket reads / the duplex buffer boundary.
+    writeln!(stream, "{}", client_hello(&project)).unwrap();
     let pad = "x".repeat(100 * 1024);
     let big_init = format!(
         r#"{{"jsonrpc":"2.0","id":7,"method":"initialize","params":{{"protocolVersion":"2024-11-05","capabilities":{{}},"clientInfo":{{"name":"{pad}","version":"0"}}}}}}"#
@@ -220,7 +227,7 @@ fn large_first_frame_without_hello_is_delivered_intact() {
     stream.flush().unwrap();
 
     let reply = read_reply_for(&mut stream, 7, Instant::now() + Duration::from_secs(15))
-        .expect("a >64 KiB non-hello first frame must be delivered intact and answered");
+        .expect("a >64 KiB first frame after the hello must be delivered intact and answered");
     assert_eq!(
         reply["result"]["serverInfo"]["name"],
         serde_json::json!("semgraph")
@@ -246,7 +253,7 @@ fn second_session_stays_responsive_during_first_session_work() {
 
     // Session A: begin a tools/call and keep the socket open.
     let mut a = connect(&socket_path);
-    writeln!(a, "{{\"hostPid\":{}}}", std::process::id()).unwrap();
+    writeln!(a, "{}", client_hello(&project)).unwrap();
     handshake(&mut a, 1);
     let call_a = r#"{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"semgraph_explore","arguments":{"query":"add"}}}"#;
     writeln!(a, "{call_a}").unwrap();
@@ -256,7 +263,7 @@ fn second_session_stays_responsive_during_first_session_work() {
     // promptly (well within the bound a starved single-task loop would miss).
     let started = Instant::now();
     let mut b = connect(&socket_path);
-    writeln!(b, "{{\"hostPid\":{}}}", std::process::id()).unwrap();
+    writeln!(b, "{}", client_hello(&project)).unwrap();
     handshake(&mut b, 1);
     let list_b = r#"{"jsonrpc":"2.0","id":11,"method":"tools/list"}"#;
     writeln!(b, "{list_b}").unwrap();
@@ -326,7 +333,7 @@ fn graceful_shutdown_exits_accept_loop_and_joins() {
     let socket_path = handle.socket_path().to_path_buf();
 
     let mut stream = connect(&socket_path);
-    writeln!(stream, "{{\"hostPid\":{}}}", std::process::id()).unwrap();
+    writeln!(stream, "{}", client_hello(&project)).unwrap();
     handshake(&mut stream, 1);
     assert_eq!(handle.active_sessions(), 1);
 
@@ -376,4 +383,41 @@ fn temp_indexed_project(name: &str) -> PathBuf {
         fs::copy(fixtures.join(rel), &dst).expect("copy fixture source");
     }
     path
+}
+
+/// Protocol 2: a data session that does not open with a client hello naming
+/// its worktree is refused (`notServed`) and closed, never answered from the
+/// layer of the worktree that happened to start the region's daemon.
+#[test]
+fn a_session_naming_no_worktree_is_refused() {
+    unsafe { std::env::set_var("SEMGRAPH_NO_WATCH", "1") };
+    let project = temp_indexed_project("async-unnamed");
+    let handle = start_daemon(&project);
+    let socket_path = handle.socket_path().to_path_buf();
+
+    for first_line in [
+        format!("{{\"hostPid\":{}}}", std::process::id()),
+        initialize_frame(1),
+    ] {
+        let mut stream = connect(&socket_path);
+        writeln!(stream, "{first_line}").unwrap();
+        stream.flush().unwrap();
+        let mut text = String::new();
+        let _ = stream.set_recv_timeout(Some(Duration::from_secs(10)));
+        let _ = stream.read_to_string(&mut text);
+        let refusal = text
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .find(|value| value.get("error").is_some())
+            .unwrap_or_else(|| panic!("{first_line}: no refusal in {text:?}"));
+        assert_eq!(
+            refusal["error"]["data"]["semgraph"], "notServed",
+            "{refusal}"
+        );
+        assert!(
+            !text.contains("serverInfo"),
+            "{first_line}: the session must not be served: {text}"
+        );
+    }
+    handle.stop().unwrap();
 }

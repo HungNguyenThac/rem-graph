@@ -327,8 +327,7 @@ fn wait_for_new_daemon(project: &Path, old: u32) -> u32 {
 }
 
 fn shutdown_daemon(project: &Path) {
-    let paths = semgraph_core::IndexPaths::resolve(project, None).unwrap();
-    match semgraph_daemon::request_daemon_shutdown(project, paths.project_identity()) {
+    match semgraph_daemon::request_daemon_shutdown(project) {
         Ok(semgraph_daemon::ShutdownOutcome::NoDaemon)
         | Ok(semgraph_daemon::ShutdownOutcome::Drained { .. }) => {}
         other => panic!("failed to stop the daemon: {other:?}"),
@@ -415,12 +414,9 @@ fn a_shutdown_bound_to_an_older_peer_never_drains_a_newer_daemon() {
     let dir = TestDir::new("race");
     let project = indexed_project(&dir);
     let mut newer = StandInDaemon::start(&project, dir.path(), "999.0.0", false);
-    let paths = semgraph_core::IndexPaths::resolve(&project, None).unwrap();
 
     let outcome =
-        semgraph_daemon::request_daemon_shutdown_of(&project, paths.project_identity(), |hello| {
-            hello["semgraph"] == "0.0.1"
-        });
+        semgraph_daemon::request_daemon_shutdown_of(&project, |hello| hello["semgraph"] == "0.0.1");
     assert!(
         matches!(
             outcome,

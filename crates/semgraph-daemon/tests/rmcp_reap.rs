@@ -88,6 +88,8 @@ fn shutdown_reaps_rmcp_backed_session_on_socket_close() {
     // Connect and drive a full initialize through the rmcp-backed session. A
     // non-empty initialize reply proves the rmcp handler is serving this socket.
     let mut stream = connect(&socket_path);
+    let hello = serde_json::json!({ "hostPid": std::process::id(), "worktree": project });
+    writeln!(stream, "{hello}").expect("write client hello");
     let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"reap-test","version":"0"}}}"#;
     writeln!(stream, "{init}").expect("write initialize");
     stream.flush().expect("flush initialize");

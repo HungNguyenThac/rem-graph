@@ -293,8 +293,8 @@ fn an_incomplete_drain_reply_is_unresponsive_and_never_signals_the_owner() {
     )
     .expect("write the owner record");
 
-    let outcome = request_daemon_shutdown(&project, paths.project_identity())
-        .expect("an incomplete drain is data, not an error");
+    let outcome =
+        request_daemon_shutdown(&project).expect("an incomplete drain is data, not an error");
     match outcome {
         ShutdownOutcome::Unresponsive { pid, detail } => {
             assert_eq!(pid, std::process::id());

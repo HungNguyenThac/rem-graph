@@ -1783,8 +1783,7 @@ fn uninit_child_layer(project: &Path, paths: &semgraph_core::IndexPaths) -> Resu
             short_branch(&branch)
         )
     };
-    let identity = semgraph_daemon::daemon_identity(project)?;
-    drain_project_daemon(project, &identity).map_err(left_as_it_was)?;
+    drain_project_daemon(project).map_err(left_as_it_was)?;
     let root_paths = index_paths(paths.store_project())?;
     let store = open_store_writer(&root_paths)?;
     match store.remove_layer(&branch) {
@@ -2454,11 +2453,8 @@ fn upgrade_outdated_index_for_daemon(project_root: &Path) -> Result<()> {
 /// Ask this project's daemon (if any) to stop accepting, cancel its watcher lease
 /// loops, drain, remove its own pid/socket, and ACK. `Err(detail)` is the
 /// fail-closed signal; the pid is only ever reported, never signalled.
-fn drain_project_daemon(project: &Path, project_identity: &str) -> Result<(), String> {
-    drain_outcome(semgraph_daemon::request_daemon_shutdown(
-        project,
-        project_identity,
-    ))
+fn drain_project_daemon(project: &Path) -> Result<(), String> {
+    drain_outcome(semgraph_daemon::request_daemon_shutdown(project))
 }
 
 /// A drain that ended with no daemon left running, or why it did not.
@@ -5123,14 +5119,6 @@ fn replace_older_daemon(project_root: &Path) -> DaemonReplacement {
             );
         }
     };
-    let identity = match index_paths(project_root) {
-        Ok(paths) => paths.own_identity().to_string(),
-        Err(error) => {
-            return DaemonReplacement::Kept(format!(
-                "the semgraph {version} daemon was left running: {error:#}"
-            ));
-        }
-    };
     // The frame goes only to a daemon whose hello, on the shutdown connection
     // itself, is the older release classified above: a daemon that took the
     // project in between is never asked.
@@ -5141,7 +5129,9 @@ fn replace_older_daemon(project_root: &Path) -> DaemonReplacement {
             DaemonPeer::OlderRelease { version } if version == classified
         )
     };
-    match semgraph_daemon::request_daemon_shutdown_of(project_root, &identity, is_classified) {
+    // Bound to the region daemon's own identity (resolved inside), so a child
+    // worktree replaces its region's older daemon like the root worktree does.
+    match semgraph_daemon::request_daemon_shutdown_of(project_root, is_classified) {
         Ok(ShutdownOutcome::Drained { pid }) => {
             tracing::info!(
                 pid,

@@ -170,16 +170,15 @@ pub enum ShutdownOutcome {
     Declined { pid: u32, detail: String },
 }
 
-/// Ask the daemon recorded for `project_root` to shut down, and wait a bounded
-/// time for its post-drain ACK.
+/// Ask the daemon serving `project_root`'s region to shut down, and wait a
+/// bounded time for its post-drain ACK.
 ///
-/// `project_identity` is the full physical identity from `IndexPaths`, so the
-/// frame authorizes draining ONLY the daemon serving this exact namespace.
-pub fn request_daemon_shutdown(
-    project_root: &Path,
-    project_identity: &str,
-) -> Result<ShutdownOutcome> {
-    request_daemon_shutdown_of(project_root, project_identity, |_| true)
+/// The frame carries that region daemon's own identity
+/// ([`crate::DaemonHome::identity`]: the store's, plus the region branch for a
+/// buffer region), derived here from the one resolution that also names the
+/// record and socket, so the frame authorizes draining ONLY that daemon.
+pub fn request_daemon_shutdown(project_root: &Path) -> Result<ShutdownOutcome> {
+    request_daemon_shutdown_of(project_root, |_| true)
 }
 
 /// [`request_daemon_shutdown`] of one particular daemon: the frame is sent
@@ -189,15 +188,13 @@ pub fn request_daemon_shutdown(
 /// never asked; that ends in [`ShutdownOutcome::Declined`].
 pub fn request_daemon_shutdown_of(
     project_root: &Path,
-    project_identity: &str,
     is_target: impl Fn(&serde_json::Value) -> bool + Send + 'static,
 ) -> Result<ShutdownOutcome> {
-    let pid_path = crate::paths::daemon_pid_path(project_root)?;
-    let default_socket = crate::paths::daemon_socket_path(project_root)?;
+    let home = crate::paths::DaemonHome::resolve(project_root)?;
     Ok(shutdown_recorded(
-        &pid_path,
-        default_socket,
-        project_identity,
+        &home.pid(),
+        home.socket(),
+        &home.identity(),
         is_target,
     ))
 }
@@ -228,10 +225,8 @@ pub fn request_store_daemons_shutdown(project_root: &Path) -> Result<Vec<Shutdow
         else {
             continue;
         };
-        let identity = match &info.region {
-            None => paths.project_identity().to_string(),
-            Some(region) => format!("{}#{region}", paths.project_identity()),
-        };
+        let identity =
+            crate::paths::region_identity(paths.project_identity(), info.region.as_deref());
         outcomes.push(shutdown_recorded(
             &pid_path,
             info.socket_path,
@@ -246,9 +241,8 @@ pub fn request_store_daemons_shutdown(project_root: &Path) -> Result<Vec<Shutdow
 /// keeps live and how many syncs wait for their turn (ARCHITECT 5). `None`
 /// when no daemon runs, or it does not answer a status frame (an older build).
 pub fn query_daemon_status(project_root: &Path) -> Result<Option<serde_json::Value>> {
-    let identity = crate::paths::daemon_identity(project_root)?;
-    let pid_path = crate::paths::daemon_pid_path(project_root)?;
-    let Some(info) = std::fs::read_to_string(&pid_path)
+    let home = crate::paths::DaemonHome::resolve(project_root)?;
+    let Some(info) = std::fs::read_to_string(home.pid())
         .ok()
         .and_then(|raw| crate::lock::decode_lock_info(&raw))
         .filter(|info| info.pid > 0 && crate::process::is_process_alive(info.pid))
@@ -256,10 +250,11 @@ pub fn query_daemon_status(project_root: &Path) -> Result<Option<serde_json::Val
         return Ok(None);
     };
     let socket_path = if info.socket_path.as_os_str().is_empty() {
-        crate::paths::daemon_socket_path(project_root)?
+        home.socket()
     } else {
         info.socket_path
     };
+    let identity = home.identity();
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(exchange_status(&socket_path, &identity));
@@ -512,7 +507,7 @@ mod tests {
                 .as_nanos()
         ));
         std::fs::create_dir_all(&project).unwrap();
-        let outcome = request_daemon_shutdown(&project, IDENTITY).expect("probe an idle project");
+        let outcome = request_daemon_shutdown(&project).expect("probe an idle project");
         assert_eq!(outcome, ShutdownOutcome::NoDaemon);
         let _ = std::fs::remove_dir_all(&project);
     }
@@ -547,8 +542,7 @@ mod tests {
         )
         .unwrap();
 
-        let outcome =
-            request_daemon_shutdown(&project, IDENTITY).expect("an unreachable socket is data");
+        let outcome = request_daemon_shutdown(&project).expect("an unreachable socket is data");
         match outcome {
             ShutdownOutcome::Unresponsive { pid, .. } => assert_eq!(pid, std::process::id()),
             other => panic!("expected an unresponsive outcome, got {other:?}"),

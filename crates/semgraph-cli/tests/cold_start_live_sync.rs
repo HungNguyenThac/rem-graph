@@ -292,8 +292,7 @@ fn kill_pid(pid: u32) {
 }
 
 fn shutdown_daemon(project: &Path) {
-    let paths = semgraph_core::IndexPaths::resolve(project, None).unwrap();
-    match semgraph_daemon::request_daemon_shutdown(project, paths.project_identity()) {
+    match semgraph_daemon::request_daemon_shutdown(project) {
         Ok(semgraph_daemon::ShutdownOutcome::NoDaemon)
         | Ok(semgraph_daemon::ShutdownOutcome::Drained { .. }) => {}
         other => panic!("failed to stop the daemon: {other:?}"),

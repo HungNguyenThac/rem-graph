@@ -20,14 +20,19 @@ use crate::region::RegionGate;
 use crate::writer_lock::{WriterAcquireResult, WriterLockGuard, try_acquire_writer_lock};
 use crate::{DaemonOptions, spawn_catch_up, start_project_watcher};
 
+/// How often the live worktrees' branches are read for a `git switch` that
+/// moved one to another region.
+const BRANCH_CHECK_INTERVAL: Duration = Duration::from_secs(1);
+
 /// One worktree the daemon keeps live.
 struct Live {
     clients: usize,
     /// When the last client left; `None` while one is connected.
     idle_since: Option<Instant>,
-    /// Absent while another process (a daemon of an older release, a direct
-    /// session) holds the worktree's writer slot: it syncs the worktree, and
-    /// this daemon takes over once the slot is free.
+    /// Absent while another process (another region's daemon the worktree
+    /// just left, a direct session) holds the worktree's writer slot, which
+    /// then syncs it, and while the worktree's branch is in another region;
+    /// this daemon takes over once neither holds.
     service: Option<Service>,
 }
 
@@ -36,12 +41,19 @@ struct Live {
 struct Service {
     watcher: Option<ProjectWatcher>,
     catch_up_done: Option<Arc<AtomicBool>>,
+    /// The branch the worktree had when this service passed the gate: a
+    /// different one later (`git switch`) is checked against the gate again.
+    branch: Option<String>,
     _writer: WriterLockGuard,
 }
 
 /// The live worktrees of a daemon, keyed by canonical path.
 pub(crate) struct Worktrees {
     live: Mutex<HashMap<PathBuf, Live>>,
+    /// A tick is running on a blocking thread; the next one waits its turn.
+    ticking: AtomicBool,
+    /// When the live worktrees' branches were last looked at.
+    last_branch_check: Mutex<Instant>,
     gate: RegionGate,
     /// `gate` as every session's request gate.
     request_gate: semgraph_mcp::RequestGate,
@@ -76,6 +88,8 @@ impl Worktrees {
     ) -> Self {
         Self {
             live: Mutex::new(HashMap::new()),
+            ticking: AtomicBool::new(false),
+            last_branch_check: Mutex::new(Instant::now()),
             request_gate: gate.clone().into_request_gate(),
             gate,
             options,
@@ -87,20 +101,21 @@ impl Worktrees {
         self.live.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Keep the worktree the daemon was started for live with the writer slot
-    /// the start already took, as if a client had just left it: the daemon's
-    /// own idle exit and this worktree's idle stop fall together.
-    pub(crate) fn adopt(&self, worktree: &Path, writer: WriterLockGuard) {
+    /// Keep the worktree the daemon was started for live as if a client had
+    /// just left it, so the daemon's own idle exit and this worktree's idle
+    /// stop fall together. It is synced like any other worktree: once its
+    /// writer slot is free.
+    pub(crate) fn adopt(&self, worktree: &Path) {
         let key = canonical(worktree);
-        let service = self.start(&key, writer);
         self.lock().insert(
-            key,
+            key.clone(),
             Live {
                 clients: 0,
                 idle_since: Some(Instant::now()),
-                service: Some(service),
+                service: None,
             },
         );
+        self.take_over(&key);
     }
 
     /// A session of `worktree` begins: keep it live while the returned hold
@@ -156,6 +171,7 @@ impl Worktrees {
     }
 
     fn start(&self, worktree: &Path, writer: WriterLockGuard) -> Service {
+        let branch = semgraph_core::index_paths::worktree_branch(worktree).ok();
         let cancel = self.lease_loops.child();
         let watcher = start_project_watcher(worktree, &self.options, &cancel);
         let catch_up_done = (std::env::var(crate::SEMGRAPH_SKIP_STARTUP_CATCHUP).as_deref()
@@ -168,15 +184,46 @@ impl Worktrees {
         Service {
             watcher,
             catch_up_done,
+            branch,
             _writer: writer,
         }
     }
 
-    /// Stop the worktrees with no client for `idle`, and take over the ones
-    /// with a client whose writer slot was taken and may be free now.
+    /// [`tick`](Self::tick) on a blocking thread, unless one still runs:
+    /// taking a worktree over starts its watcher, which walks the tree, and
+    /// must not hold up the accept loop.
+    pub(crate) fn tick_in_background(self: &Arc<Self>, idle: Duration) {
+        if self.ticking.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let worktrees = Arc::clone(self);
+        tokio::task::spawn_blocking(move || {
+            worktrees.tick(idle);
+            worktrees.ticking.store(false, Ordering::Release);
+        });
+    }
+
+    /// Stop the worktrees with no client for `idle`; give up the ones whose
+    /// branch moved them to another region (another region's daemon needs
+    /// their writer slot now, not after `idle`); take over the ones without a
+    /// service whose writer slot may be free now.
     pub(crate) fn tick(&self, idle: Duration) {
-        let mut retry = Vec::new();
+        let check_branches = {
+            let mut last = self
+                .last_branch_check
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let due = last.elapsed() >= BRANCH_CHECK_INTERVAL;
+            if due {
+                *last = Instant::now();
+            }
+            due
+        };
         let mut stopped = Vec::new();
+        // `(worktree, branch its service passed the gate on)`; `None` for one
+        // with no service yet (its writer slot was taken, or it left the
+        // region and may come back), retried once a second until it idles out.
+        let mut look = Vec::new();
         {
             let mut live = self.lock();
             live.retain(|key, entry| {
@@ -190,15 +237,46 @@ impl Worktrees {
                     }
                     return false;
                 }
-                if entry.clients > 0 && entry.service.is_none() {
-                    retry.push(key.clone());
+                if check_branches {
+                    let served_on = entry.service.as_ref().map(|service| service.branch.clone());
+                    look.push((key.clone(), served_on));
                 }
                 true
             });
         }
         stopped.into_iter().for_each(stop_in_background);
-        for key in retry {
-            self.take_over(&key);
+        for (key, served_on) in look {
+            match served_on {
+                // A branch read is two small files; the gate (a store read)
+                // runs only when the branch changed.
+                Some(branch)
+                    if semgraph_core::index_paths::worktree_branch(&key).ok() == branch => {}
+                Some(_) => self.recheck(&key),
+                None if self.gate.check(&key).is_ok() => self.take_over(&key),
+                None => {}
+            }
+        }
+    }
+
+    /// The branch of `key` changed: keep serving it if the gate still
+    /// passes, give its writer slot and watcher up at once otherwise.
+    fn recheck(&self, key: &Path) {
+        let refusal = self.gate.check(key).err();
+        let mut live = self.lock();
+        let Some(entry) = live.get_mut(key) else {
+            return;
+        };
+        let Some(service) = entry.service.as_mut() else {
+            return;
+        };
+        match refusal {
+            None => service.branch = semgraph_core::index_paths::worktree_branch(key).ok(),
+            Some(refusal) => {
+                info!(worktree = %key.display(), reason = %refusal.message, "worktree left this region: giving it up");
+                if let Some(service) = entry.service.take() {
+                    stop_in_background(service);
+                }
+            }
         }
     }
 

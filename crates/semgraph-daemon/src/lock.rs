@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use tracing::debug;
 
-use crate::paths::{daemon_pid_path, daemon_socket_path};
+use crate::paths::daemon_pid_path;
 use crate::process::is_process_alive;
 
 const EMPTY_RETRY_DELAY: Duration = Duration::from_millis(20);
@@ -74,7 +74,12 @@ pub fn decode_lock_info(raw: &str) -> Option<DaemonLockInfo> {
 }
 
 pub fn try_acquire_daemon_lock(project_root: &Path) -> Result<AcquireResult> {
-    let home = crate::paths::DaemonHome::resolve(project_root)?;
+    try_acquire_daemon_lock_at(&crate::paths::DaemonHome::resolve(project_root)?)
+}
+
+/// [`try_acquire_daemon_lock`] for a region daemon home resolved once by the
+/// caller, so the record, socket and region it claims are one snapshot.
+pub(crate) fn try_acquire_daemon_lock_at(home: &crate::paths::DaemonHome) -> Result<AcquireResult> {
     let pid_path = home.pid();
     let dir = home.dir();
     fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
@@ -82,7 +87,7 @@ pub fn try_acquire_daemon_lock(project_root: &Path) -> Result<AcquireResult> {
     let info = DaemonLockInfo {
         pid: process::id(),
         version: env!("CARGO_PKG_VERSION").to_string(),
-        socket_path: daemon_socket_path(project_root)?,
+        socket_path: home.socket(),
         started_at: now_millis(),
         region: home.region().map(str::to_string),
     };
@@ -399,14 +404,11 @@ fn read_lock_info_tolerant(pid_path: &Path) -> Option<DaemonLockInfo> {
 /// recomputing — is what lets a client attach to a daemon that bound a fallback
 /// candidate (e.g. the tmpdir socket on an ExFAT project dir).
 pub fn recorded_socket_path(project_root: &Path) -> Result<PathBuf> {
-    let pid_path = daemon_pid_path(project_root)?;
-    match read_lock_info_tolerant(&pid_path)
+    let home = crate::paths::DaemonHome::resolve(project_root)?;
+    Ok(read_lock_info_tolerant(&home.pid())
         .map(|info| info.socket_path)
         .filter(|socket| !socket.as_os_str().is_empty())
-    {
-        Some(recorded) => Ok(recorded),
-        None => daemon_socket_path(project_root),
-    }
+        .unwrap_or_else(|| home.socket()))
 }
 
 /// The two mutation boundaries of [`cleanup_owned_rendezvous`], exposed only so a
@@ -653,11 +655,13 @@ mod tests {
     }
 
     fn socket_path_of(base: &Path) -> PathBuf {
-        daemon_socket_path(base).expect("resolve the v2 rendezvous socket identity")
+        crate::paths::daemon_socket_path(base).expect("resolve the v2 rendezvous socket identity")
     }
 
     fn create_rendezvous_dir(base: &Path) {
-        let dir = crate::paths::rendezvous_dir(base).expect("resolve the v2 rendezvous dir");
+        let dir = crate::paths::DaemonHome::resolve(base)
+            .expect("resolve the v2 rendezvous dir")
+            .dir();
         fs::create_dir_all(dir).unwrap();
     }
 
