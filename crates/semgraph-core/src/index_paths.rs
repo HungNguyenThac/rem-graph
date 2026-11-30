@@ -368,21 +368,37 @@ impl IndexPaths {
         self.current_root.join("semgraph.json")
     }
 
-    /// `<own_root>/daemon.pid`.
+    /// `<current_root>/daemon.pid`: the record of the store's root-region
+    /// daemon (ARCHITECT 4.2). It serves the root worktree and every layer not
+    /// under a `buffer/<f>` branch; a buffer region's daemon lives in
+    /// [`daemons_dir`](Self::daemons_dir).
     pub fn daemon_pid(&self) -> PathBuf {
-        self.own_root.join("daemon.pid")
+        self.current_root.join("daemon.pid")
     }
 
-    /// `<own_root>/daemon.log`.
+    /// `<current_root>/daemon.log`, the root-region daemon's log.
     pub fn daemon_log(&self) -> PathBuf {
-        self.own_root.join("daemon.log")
+        self.current_root.join("daemon.log")
     }
 
-    /// `<own_root>/daemon.sock` — the in-root daemon socket identity. (The
-    /// POSIX tmp-socket fallback and Windows namespaced-pipe forms are owned by
-    /// the daemon lifecycle layer.)
+    /// `<current_root>/daemon.sock` — the root-region daemon's in-root socket
+    /// identity. (The POSIX tmp-socket fallback and Windows namespaced-pipe
+    /// forms are owned by the daemon lifecycle layer.)
     pub fn daemon_socket(&self) -> PathBuf {
-        self.own_root.join("daemon.sock")
+        self.current_root.join("daemon.sock")
+    }
+
+    /// `<current_root>/daemons/`: the pid, socket and log of each buffer
+    /// region's daemon, named by its region key.
+    pub fn daemons_dir(&self) -> PathBuf {
+        self.current_root.join(DAEMONS_DIR)
+    }
+
+    /// `<own_root>/daemon.pid`: where a release before region daemons ran a
+    /// child layer's own daemon. Equal to [`daemon_pid`](Self::daemon_pid)
+    /// for a root worktree.
+    pub fn legacy_daemon_pid(&self) -> PathBuf {
+        self.own_root.join("daemon.pid")
     }
 }
 
@@ -394,6 +410,9 @@ pub const LAYER_LINK_FILE: &str = "layer.json";
 
 /// The directory of a store's shared vector segments, under its index root.
 pub const VECTORS_DIR: &str = "vectors";
+
+/// The directory of a store's buffer-region daemons, under its index root.
+pub const DAEMONS_DIR: &str = "daemons";
 
 /// The git directory of the worktree whose top is `worktree`: `.git` itself,
 /// or the directory a `.git` file names.

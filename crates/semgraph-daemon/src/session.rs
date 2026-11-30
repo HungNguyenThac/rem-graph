@@ -404,7 +404,7 @@ pub(crate) async fn serve_session_async(
         semgraph: &version,
         pid: std::process::id(),
         socket_path,
-        protocol: 1,
+        protocol: crate::peer::EXPECTED_PROTOCOL as u8,
     };
     let hello_line = format!("{}\n", serde_json::to_string(&hello)?);
     send.write_all(hello_line.as_bytes()).await?;

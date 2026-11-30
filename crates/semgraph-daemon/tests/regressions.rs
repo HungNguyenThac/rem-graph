@@ -293,6 +293,7 @@ fn write_lock(pid_path: &Path, pid: u32) {
         version: "test".to_string(),
         socket_path: pid_path.with_file_name("daemon.sock"),
         started_at: 1,
+        region: None,
     };
     fs::write(pid_path, encode_lock_info(&info).expect("serialize lock")).expect("write lock");
 }

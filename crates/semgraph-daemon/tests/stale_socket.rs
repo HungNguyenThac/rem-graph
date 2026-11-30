@@ -211,6 +211,7 @@ fn write_lock(pid_path: &Path, pid: u32, socket_path: &Path) {
         version: "test".to_string(),
         socket_path: socket_path.to_path_buf(),
         started_at: 1,
+        region: None,
     };
     fs::create_dir_all(pid_path.parent().expect("pid parent")).expect("create the rendezvous dir");
     fs::write(pid_path, encode_lock_info(&info).expect("serialize lock")).expect("write lock");

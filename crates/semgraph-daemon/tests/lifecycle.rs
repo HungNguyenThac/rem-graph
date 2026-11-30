@@ -26,7 +26,7 @@ fn second_daemon_attaches_to_existing_project_daemon() {
     let second = start_or_attach(&project, options).expect("second daemon attaches");
     match second {
         StartOrAttach::Attached(client) => {
-            assert_eq!(client.hello["protocol"], 1);
+            assert_eq!(client.hello["protocol"], 2);
             assert_eq!(client.hello["pid"], std::process::id());
         }
         StartOrAttach::Started(_) => panic!("second start created a daemon"),
@@ -88,6 +88,7 @@ fn unlock_project_removes_stale_daemon_lock() {
         socket_path: semgraph_daemon::daemon_socket_path(&project)
             .expect("resolve the v2 rendezvous socket identity"),
         started_at: 1,
+        region: None,
     };
     fs::write(&pid_path, encode_lock_info(&info).expect("serialize lock")).expect("write lock");
 

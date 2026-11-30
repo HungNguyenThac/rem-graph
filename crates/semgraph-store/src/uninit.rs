@@ -229,7 +229,8 @@ fn uninit_index_with(
         remove_child(paths, &lease, &path)?;
         checkpoint(fault, boundary)?;
     }
-    remove_vectors(paths, &lease)?;
+    remove_flat_dir(paths, &lease, paths.vectors_dir())?;
+    remove_flat_dir(paths, &lease, paths.daemons_dir())?;
 
     drop(authorization);
     drop(lease);
@@ -301,11 +302,16 @@ fn remove_child(paths: &IndexPaths, lease: &IndexLease, path: &Path) -> Result<(
     }
 }
 
-/// Remove the store's shared vector segments: every file of `vectors/`, then
-/// the directory. A subdirectory there was not made by semgraph and stops
-/// the removal, as any unexpected child does.
-fn remove_vectors(paths: &IndexPaths, lease: &IndexLease) -> Result<(), UninitError> {
-    let dir = paths.vectors_dir();
+/// Remove a directory of files the store made, `vectors/` (the shared vector
+/// segments) or `daemons/` (the buffer-region daemons' records and logs, whose
+/// daemons the drain stopped): every file, then the directory. A
+/// subdirectory there was not made by semgraph and stops the removal, as any
+/// unexpected child does.
+fn remove_flat_dir(
+    paths: &IndexPaths,
+    lease: &IndexLease,
+    dir: PathBuf,
+) -> Result<(), UninitError> {
     let entries = match std::fs::symlink_metadata(&dir) {
         Ok(metadata) if metadata.file_type().is_dir() => {
             std::fs::read_dir(&dir).map_err(|source| UninitError::RemoveChild {
@@ -391,6 +397,11 @@ mod tests {
         for name in ["root-2-0123456789abcdef.seg", "build.lock"] {
             std::fs::write(paths.vectors_dir().join(name), b"vectors residue")
                 .expect("write vectors residue fixture");
+        }
+        std::fs::create_dir_all(paths.daemons_dir()).expect("create daemons residue");
+        for name in ["0123456789abcdef.pid", "0123456789abcdef.log"] {
+            std::fs::write(paths.daemons_dir().join(name), b"daemons residue")
+                .expect("write daemons residue fixture");
         }
         drop(lease);
     }
@@ -679,6 +690,10 @@ mod tests {
 
         uninit_index(&paths, deadline(), || false).expect("first uninit pass");
         assert!(!paths.vectors_dir().exists(), "the vector segments go too");
+        assert!(
+            !paths.daemons_dir().exists(),
+            "the region daemons' files go too"
+        );
         let first = classify(&paths);
         let first_authority = first
             .authoritative()

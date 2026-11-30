@@ -33,7 +33,8 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 pub use control::{
     CONTROL_PROTOCOL, ControlAck, ControlFrame, ShutdownOutcome, parse_control_frame,
-    request_daemon_shutdown, request_daemon_shutdown_of,
+    request_daemon_shutdown, request_daemon_shutdown_of, request_region_daemons_shutdown,
+    retire_legacy_daemon,
 };
 pub use install::{InstallIdentity, SEMGRAPH_DAEMON_INSTALL_CHECK_MS, install_check_interval};
 pub use lease_keeper::{
@@ -45,7 +46,9 @@ pub use lock::{
     decode_lock_info, encode_lock_info, recorded_socket_path, try_acquire_daemon_lock,
     unlock_project,
 };
-pub use paths::{daemon_log_path, daemon_pid_path, daemon_socket_path};
+pub use paths::{
+    DaemonHome, daemon_identity, daemon_log_path, daemon_pid_path, daemon_socket_path,
+};
 pub use peer::{DaemonPeer, classify_daemon_hello};
 pub use process::{
     SupervisionState, current_ppid, exit_when_orphaned, is_process_alive, is_session_leader,
@@ -365,6 +368,7 @@ pub fn start_or_attach_gated(
             // capability before any recursion re-acquires it.
             drop(authorization);
             if let Some(info) = existing {
+                refuse_another_region(&project_root, &info)?;
                 if let Ok(client) = attach_to_daemon(&info.socket_path) {
                     return Ok(StartOrAttach::Attached(client));
                 }
@@ -382,6 +386,27 @@ pub fn start_or_attach_gated(
             start_or_attach_gated(project_root, options, gate)
         }
     }
+}
+
+/// Two buffer branches whose region keys collide name the same files: the
+/// record carries the full branch, so the second daemon refuses to start, or
+/// to attach to a daemon serving the other region.
+fn refuse_another_region(project_root: &Path, recorded: &DaemonLockInfo) -> Result<()> {
+    let ours = paths::DaemonHome::resolve(project_root)?;
+    if recorded.pid > 0
+        && is_process_alive(recorded.pid)
+        && recorded.region.as_deref() != ours.region()
+    {
+        let name = |region: Option<&str>| region.unwrap_or("the root region").to_string();
+        bail!(
+            "the daemon record {} belongs to {} (pid {}), not to {}: two region branches share one region key; rename one of them",
+            ours.pid().display(),
+            name(recorded.region.as_deref()),
+            recorded.pid,
+            name(ours.region()),
+        );
+    }
+    Ok(())
 }
 
 pub fn run_foreground(project_root: impl AsRef<Path>, options: DaemonOptions) -> Result<()> {
@@ -452,9 +477,7 @@ fn start_with_lock(
             );
         }
     };
-    let project_identity = paths::index_paths(&project_root)?
-        .own_identity()
-        .to_string();
+    let project_identity = paths::daemon_identity(&project_root)?;
 
     // The async interprocess Listener must be created inside a tokio runtime
     // context, so build the runtime here and bind within it. The runtime is
@@ -1417,6 +1440,31 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    /// ARCHITECT 4.2: a record naming another region (two region branches
+    /// sharing a key) is never attached to or taken over while its daemon
+    /// lives; the error names both regions.
+    #[test]
+    fn a_live_daemon_of_another_region_is_refused() {
+        let root = temp_root("other-region");
+        create_rendezvous_dir(&root);
+        let other = DaemonLockInfo {
+            pid: std::process::id(),
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            socket_path: socket_path_of(&root),
+            started_at: 1,
+            region: Some("refs/heads/buffer/qr".to_string()),
+        };
+        fs::write(pid_path_of(&root), encode_lock_info(&other).unwrap()).unwrap();
+        let error = start_or_attach(&root, quiet_options())
+            .expect_err("another region's live daemon must be refused");
+        let message = format!("{error:#}");
+        assert!(
+            message.contains("refs/heads/buffer/qr") && message.contains("the root region"),
+            "{message}"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn start_or_attach_clears_a_stale_lock_with_a_dead_pid_and_restarts() {
         let root = temp_root("stale-dead");
@@ -1431,6 +1479,7 @@ mod tests {
             version: env!("CARGO_PKG_VERSION").to_string(),
             socket_path: socket_path_of(&root),
             started_at: 1,
+            region: None,
         };
         fs::write(&pid_path, encode_lock_info(&stale).unwrap()).unwrap();
 

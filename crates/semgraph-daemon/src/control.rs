@@ -170,32 +170,114 @@ pub fn request_daemon_shutdown_of(
     is_target: impl Fn(&serde_json::Value) -> bool + Send + 'static,
 ) -> Result<ShutdownOutcome> {
     let pid_path = crate::paths::daemon_pid_path(project_root)?;
-    let Some(info) = std::fs::read_to_string(&pid_path)
+    let default_socket = crate::paths::daemon_socket_path(project_root)?;
+    Ok(shutdown_recorded(
+        &pid_path,
+        default_socket,
+        project_identity,
+        is_target,
+    ))
+}
+
+/// Ask every buffer-region daemon of the store `project_root` belongs to
+/// (`daemons/*.pid`) to shut down, each bound to its own region identity, and
+/// return the outcome of each that was recorded. The root region's daemon is
+/// [`request_daemon_shutdown`]'s.
+pub fn request_region_daemons_shutdown(project_root: &Path) -> Result<Vec<ShutdownOutcome>> {
+    let paths = crate::paths::index_paths(project_root)?;
+    let dir = paths.daemons_dir();
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error).with_context(|| format!("reading {}", dir.display())),
+    };
+    let mut outcomes = Vec::new();
+    for entry in entries {
+        let pid_path = entry?.path();
+        if pid_path
+            .extension()
+            .is_none_or(|extension| extension != "pid")
+        {
+            continue;
+        }
+        let Some(info) = std::fs::read_to_string(&pid_path)
+            .ok()
+            .and_then(|raw| crate::lock::decode_lock_info(&raw))
+        else {
+            continue;
+        };
+        let Some(region) = info.region else {
+            if info.pid > 0 && crate::process::is_process_alive(info.pid) {
+                outcomes.push(ShutdownOutcome::Declined {
+                    pid: info.pid,
+                    detail: format!("{} names no region", pid_path.display()),
+                });
+            }
+            continue;
+        };
+        let identity = format!("{}#{region}", paths.project_identity());
+        outcomes.push(shutdown_recorded(
+            &pid_path,
+            info.socket_path,
+            &identity,
+            |_| true,
+        ));
+    }
+    Ok(outcomes)
+}
+
+/// Stop the daemon a release before region daemons ran for a child worktree
+/// in the worktree's own index root (ARCHITECT 4.6), so the worktree is served
+/// and watched by its region's daemon only. `NoDaemon` for a root worktree,
+/// whose daemon was always the root region's.
+pub fn retire_legacy_daemon(project_root: &Path) -> Result<ShutdownOutcome> {
+    let paths = crate::paths::index_paths(project_root)?;
+    let legacy = paths.legacy_daemon_pid();
+    if legacy == paths.daemon_pid() {
+        return Ok(ShutdownOutcome::NoDaemon);
+    }
+    Ok(shutdown_recorded(
+        &legacy,
+        paths.own_root().join("daemon.sock"),
+        paths.own_identity(),
+        |_| true,
+    ))
+}
+
+/// Shut down the live daemon `pid_path` records, at its recorded socket
+/// (`default_socket` when the record has none).
+fn shutdown_recorded(
+    pid_path: &Path,
+    default_socket: PathBuf,
+    project_identity: &str,
+    is_target: impl Fn(&serde_json::Value) -> bool + Send + 'static,
+) -> ShutdownOutcome {
+    let Some(info) = std::fs::read_to_string(pid_path)
         .ok()
         .and_then(|raw| crate::lock::decode_lock_info(&raw))
         .filter(|info| info.pid > 0)
     else {
-        return Ok(ShutdownOutcome::NoDaemon);
+        return ShutdownOutcome::NoDaemon;
     };
     if !crate::process::is_process_alive(info.pid) {
-        return Ok(ShutdownOutcome::NoDaemon);
+        return ShutdownOutcome::NoDaemon;
     }
     let socket_path = if info.socket_path.as_os_str().is_empty() {
-        crate::paths::daemon_socket_path(project_root)?
+        default_socket
     } else {
         info.socket_path.clone()
     };
 
     match bounded_exchange_shutdown(socket_path, project_identity.to_string(), is_target) {
-        Ok(Exchange::Drained) => Ok(ShutdownOutcome::Drained { pid: info.pid }),
-        Ok(Exchange::Declined(detail)) => Ok(ShutdownOutcome::Declined {
+        Ok(Exchange::Drained) => ShutdownOutcome::Drained { pid: info.pid },
+        Ok(Exchange::Declined(detail)) => ShutdownOutcome::Declined {
             pid: info.pid,
             detail,
-        }),
-        Err(detail) => Ok(ShutdownOutcome::Unresponsive {
+        },
+        Err(detail) => ShutdownOutcome::Unresponsive {
             pid: info.pid,
             detail,
-        }),
+        },
     }
 }
 
@@ -412,6 +494,7 @@ mod tests {
             version: env!("CARGO_PKG_VERSION").to_string(),
             socket_path: paths.daemon_socket(),
             started_at: 1,
+            region: None,
         };
         std::fs::write(
             paths.daemon_pid(),

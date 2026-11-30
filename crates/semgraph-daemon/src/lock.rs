@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use tracing::debug;
 
-use crate::paths::{daemon_pid_path, daemon_socket_path, rendezvous_dir};
+use crate::paths::{daemon_pid_path, daemon_socket_path};
 use crate::process::is_process_alive;
 
 const EMPTY_RETRY_DELAY: Duration = Duration::from_millis(20);
@@ -28,6 +28,12 @@ pub struct DaemonLockInfo {
     pub version: String,
     pub socket_path: PathBuf,
     pub started_at: u128,
+    /// The full branch heading the region this daemon serves
+    /// (`refs/heads/buffer/<f>`); absent for the root region. Region files are
+    /// named by a 16-hex-character key, so this is what tells two regions that
+    /// share a key apart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<String>,
 }
 
 #[derive(Debug)]
@@ -63,12 +69,14 @@ pub fn decode_lock_info(raw: &str) -> Option<DaemonLockInfo> {
             version: "unknown".to_string(),
             socket_path: PathBuf::new(),
             started_at: 0,
+            region: None,
         })
 }
 
 pub fn try_acquire_daemon_lock(project_root: &Path) -> Result<AcquireResult> {
-    let pid_path = daemon_pid_path(project_root)?;
-    let dir = rendezvous_dir(project_root)?;
+    let home = crate::paths::DaemonHome::resolve(project_root)?;
+    let pid_path = home.pid();
+    let dir = home.dir();
     fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
 
     let info = DaemonLockInfo {
@@ -76,6 +84,7 @@ pub fn try_acquire_daemon_lock(project_root: &Path) -> Result<AcquireResult> {
         version: env!("CARGO_PKG_VERSION").to_string(),
         socket_path: daemon_socket_path(project_root)?,
         started_at: now_millis(),
+        region: home.region().map(str::to_string),
     };
 
     // Port of upstream mcp/daemon.ts:393-412: write a complete private temp
@@ -648,7 +657,7 @@ mod tests {
     }
 
     fn create_rendezvous_dir(base: &Path) {
-        let dir = rendezvous_dir(base).expect("resolve the v2 rendezvous dir");
+        let dir = crate::paths::rendezvous_dir(base).expect("resolve the v2 rendezvous dir");
         fs::create_dir_all(dir).unwrap();
     }
 
@@ -697,6 +706,7 @@ mod tests {
             version: "9.9.9".to_string(),
             socket_path: PathBuf::from("/tmp/x.sock"),
             started_at: 1_700_000_000_000,
+            region: None,
         };
         let encoded = encode_lock_info(&info).unwrap();
         assert!(encoded.ends_with('\n'));
@@ -736,6 +746,7 @@ mod tests {
             version: "1.0.0".to_string(),
             socket_path: PathBuf::from("/tmp/dead.sock"),
             started_at: 0,
+            region: None,
         };
         fs::write(&pid_path, encode_lock_info(&dead).unwrap()).unwrap();
         assert!(clear_stale_daemon_lock(&pid_path, None));
@@ -753,6 +764,7 @@ mod tests {
             version: "1.0.0".to_string(),
             socket_path: PathBuf::new(),
             started_at: 0,
+            region: None,
         };
         fs::write(&pid_path, encode_lock_info(&dead).unwrap()).unwrap();
         assert!(
@@ -772,6 +784,7 @@ mod tests {
             version: "1.0.0".to_string(),
             socket_path: PathBuf::new(),
             started_at: 0,
+            region: None,
         };
         fs::write(&pid_path, encode_lock_info(&dead).unwrap()).unwrap();
         assert!(unlock_project(&base));
@@ -834,6 +847,7 @@ mod tests {
             version: env!("CARGO_PKG_VERSION").to_string(),
             socket_path: socket.clone(),
             started_at: 2,
+            region: None,
         };
         fs::write(&pid_path, encode_lock_info(&replacement).unwrap()).unwrap();
         fs::write(&socket, b"").unwrap();
@@ -893,6 +907,7 @@ mod tests {
             version: env!("CARGO_PKG_VERSION").to_string(),
             socket_path: socket.clone(),
             started_at: 1,
+            region: None,
         };
         fs::write(&pid_path, encode_lock_info(&old).unwrap()).unwrap();
         publish_socket_file(&socket, b"old");
@@ -963,6 +978,7 @@ mod tests {
             version: env!("CARGO_PKG_VERSION").to_string(),
             socket_path: socket.clone(),
             started_at: 1,
+            region: None,
         };
         fs::write(&pid_path, encode_lock_info(&old).unwrap()).unwrap();
         publish_socket_file(&socket, b"old");
@@ -1003,6 +1019,7 @@ mod tests {
             version: env!("CARGO_PKG_VERSION").to_string(),
             socket_path: socket.to_path_buf(),
             started_at: 1,
+            region: None,
         };
         fs::write(pid_path, encode_lock_info(&info).unwrap()).unwrap();
     }
@@ -1190,6 +1207,7 @@ mod tests {
             version: "1.0.0".to_string(),
             socket_path: socket.clone(),
             started_at: 0,
+            region: None,
         };
         fs::write(&pid_path, encode_lock_info(&dead).unwrap()).unwrap();
         let _ = fs::write(&socket, b"");

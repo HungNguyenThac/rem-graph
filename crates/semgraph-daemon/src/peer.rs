@@ -4,7 +4,10 @@ use serde_json::Value;
 
 /// The wire protocol version the daemon advertises in its hello
 /// (`session.rs` `DaemonHello.protocol`). A session and its daemon must agree.
-const EXPECTED_PROTOCOL: u64 = 1;
+/// Protocol 2: a daemon serves a region of a store, and a session names the
+/// worktree it asks for in its client hello; a protocol-1 daemon would answer
+/// every worktree with its own layer.
+pub(crate) const EXPECTED_PROTOCOL: u64 = 2;
 
 /// How a running daemon's build compares with this one, read from its hello.
 #[derive(Debug, Clone, PartialEq, Eq)]

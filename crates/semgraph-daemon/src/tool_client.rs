@@ -346,7 +346,8 @@ mod tests {
             let listener = bind(&Rendezvous::from_socket_path(&socket)).expect("bind");
             let frames = Arc::new(AtomicUsize::new(0));
             let seen = Arc::clone(&frames);
-            let hello = json!({"semgraph": version, "protocol": 1}).to_string();
+            let hello = json!({"semgraph": version, "protocol": crate::peer::EXPECTED_PROTOCOL})
+                .to_string();
             thread::spawn(move || {
                 let deadline = Instant::now() + Duration::from_secs(10);
                 let stream = loop {

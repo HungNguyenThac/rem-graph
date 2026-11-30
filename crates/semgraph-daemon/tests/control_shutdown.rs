@@ -105,7 +105,7 @@ fn connect_silent_data_client(socket_path: &Path) -> Stream {
     let mut hello = String::new();
     reader.read_line(&mut hello).expect("read the daemon hello");
     assert!(
-        hello.contains("\"protocol\":1"),
+        hello.contains("\"protocol\":2"),
         "the daemon hello must arrive first: {hello}"
     );
     stream
@@ -271,7 +271,7 @@ fn an_incomplete_drain_reply_is_unresponsive_and_never_signals_the_owner() {
         let _ = stream.set_send_timeout(Some(WAIT));
         let _ = stream.set_recv_timeout(Some(WAIT));
         let mut reader = BufReader::new(&stream);
-        let _ = (&stream).write_all(b"{\"semgraph\":\"stub\",\"protocol\":1}\n");
+        let _ = (&stream).write_all(b"{\"semgraph\":\"stub\",\"protocol\":2}\n");
         let _ = (&stream).flush();
         let mut frame = String::new();
         let _ = reader.read_line(&mut frame);
@@ -285,6 +285,7 @@ fn an_incomplete_drain_reply_is_unresponsive_and_never_signals_the_owner() {
         version: env!("CARGO_PKG_VERSION").to_string(),
         socket_path: socket.clone(),
         started_at: 1,
+        region: None,
     };
     std::fs::write(
         paths.daemon_pid(),

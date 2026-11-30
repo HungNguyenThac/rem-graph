@@ -310,6 +310,7 @@ fn write_owner_record(paths: &IndexPaths, pid: u32) {
         version: env!("CARGO_PKG_VERSION").to_string(),
         socket_path: paths.daemon_socket(),
         started_at: 1,
+        region: None,
     };
     fs::write(
         paths.daemon_pid(),
