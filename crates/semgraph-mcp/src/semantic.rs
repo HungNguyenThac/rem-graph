@@ -18,7 +18,7 @@
 //! chunks, no seed is produced and explore answers exactly as the graph-only
 //! build did.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -787,6 +787,21 @@ pub(crate) fn line_span(text: &str, start: usize, end: usize) -> String {
         .join("\n")
 }
 
+/// The query's BM25 terms (deduplicated, in query order) that the chunk's
+/// sparse text holds, as the index tokenized it: the content plus its path.
+/// Empty means the hit came from the embedding and the ranking boosts alone.
+pub(crate) fn matched_terms(query_terms: &[String], content: &str, file_path: &str) -> Vec<String> {
+    use semgraph_embed::bm25::{enrich_for_bm25, tokenize};
+    let held: HashSet<String> = tokenize(&enrich_for_bm25(content, file_path))
+        .into_iter()
+        .collect();
+    query_terms
+        .iter()
+        .filter(|t| held.contains(*t))
+        .cloned()
+        .collect()
+}
+
 /// Append one routing record to `<index dir>/routing.jsonl`, never sent
 /// anywhere. The query is cut to [`ROUTING_LOG_QUERY_CHARS`] characters, so a
 /// record stays small. The file rotates to `routing.jsonl.1` past 1 MiB. Failures are
@@ -823,6 +838,24 @@ mod tests {
 
     fn classify_with(query: &str, defined: &[&str]) -> Classified {
         classify(query, &|name| defined.contains(&name))
+    }
+
+    #[test]
+    fn matched_terms_are_the_query_terms_the_chunk_holds() {
+        let query: Vec<String> = semgraph_embed::bm25::tokenize("MAP-REG-01 registry duplicate")
+            .into_iter()
+            .collect();
+        let content = "it('MAP-REG-01 rejects duplicate keys', () => {});";
+        assert_eq!(
+            matched_terms(
+                &query,
+                content,
+                "apps/x/__tests__/lesson-renderer-registry.spec.ts"
+            ),
+            ["map", "reg", "registry", "duplicate", "map-reg-01"],
+            "content terms, the path's `registry`, and the whole code"
+        );
+        assert!(matched_terms(&query, "const unrelated = 1;", "a/b.ts").is_empty());
     }
 
     #[test]

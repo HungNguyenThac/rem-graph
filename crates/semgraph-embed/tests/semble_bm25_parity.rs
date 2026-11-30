@@ -1,8 +1,10 @@
-//! Parity with Semble's sparse channel (design D16): identical tokens and
-//! enrichment, BM25 scores within float32 accumulation error (Semble sums into
-//! a float32 array). Fixture: `tools/gen_semble_bm25_parity.py`.
+//! Parity with Semble's sparse channel (design D16): identical identifier
+//! tokens and enrichment, BM25 scores within float32 accumulation error (Semble
+//! sums into a float32 array). Fixture: `tools/gen_semble_bm25_parity.py`.
+//! `tokenize` adds hyphenated code terms Semble lacks (`code_tokens`), so the
+//! parity is pinned on `identifier_tokens`.
 
-use semgraph_embed::bm25::{Bm25, enrich_for_bm25, tokenize};
+use semgraph_embed::bm25::{Bm25, enrich_for_bm25, identifier_tokens as tokenize};
 use serde_json::Value;
 
 fn fixture() -> Value {

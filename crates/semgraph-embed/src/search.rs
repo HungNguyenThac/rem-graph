@@ -516,7 +516,11 @@ pub fn rank(
 ) -> Vec<(usize, f64)> {
     // No embeddings (no model, or chunks cut without one): Semble's BM25 mode,
     // `alpha=0.0` with the ranking stack (`ablations.py` "semble-bm25").
-    let alpha = if semantic.is_empty() {
+    // A query of codes only (`MAP-REG-01`) is lexical too: the embedding knows
+    // nothing of a code, and its half of the mix outranks the one chunk that
+    // holds it.
+    let codes_only = is_code_query(query);
+    let alpha = if semantic.is_empty() || codes_only {
         0.0
     } else {
         resolve_alpha(query)
@@ -542,7 +546,19 @@ pub fn rank(
         cache: HashMap::new(),
     };
     apply_query_boost(&mut combined, query, chunks, &mut texts);
-    rerank_topk(&combined, chunks, top_k, alpha < 1.0)
+    // Test IDs live in tests: the test-path penalty would bury the exact hit.
+    rerank_topk(&combined, chunks, top_k, alpha < 1.0 && !codes_only)
+}
+
+/// Whether every word of the query is a hyphenated code (`MAP-REG-01`,
+/// `TX-12 TX-13`), as [`crate::bm25::code_tokens`] reads one.
+pub fn is_code_query(query: &str) -> bool {
+    let words: Vec<&str> = query.split_whitespace().collect();
+    !words.is_empty()
+        && words.iter().all(|w| {
+            crate::bm25::code_tokens(w).count() == 1
+                && !w.contains(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        })
 }
 
 /// `resolve_alpha` with no explicit alpha.
@@ -915,6 +931,22 @@ mod tests {
         assert_eq!(file_path_penalty("tests/test_a.py"), 0.3);
         assert!((file_path_penalty("legacy/tests/__init__.py") - 0.3 * 0.5 * 0.3).abs() < 1e-12);
         assert_eq!(file_path_penalty("types/index.d.ts"), 0.7);
+    }
+
+    #[test]
+    fn code_queries() {
+        for q in ["MAP-REG-01", " TX-12 TX-13 ", "err-auth-2"] {
+            assert!(is_code_query(q), "{q}");
+        }
+        for q in [
+            "",
+            "MAP-REG-01 registry",
+            "lesson-renderer",
+            "FOO_BAR",
+            "MAP-REG-01,",
+        ] {
+            assert!(!is_code_query(q), "{q}");
+        }
     }
 
     #[test]

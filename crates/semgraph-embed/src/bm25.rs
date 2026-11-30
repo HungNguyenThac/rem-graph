@@ -8,9 +8,17 @@ use std::collections::HashMap;
 const K1: f64 = 1.5;
 const B: f64 = 0.75;
 
-/// `re.findall(r"[a-zA-Z_][a-zA-Z0-9_]*", text)`, each expanded by
-/// [`split_identifier`].
+/// The BM25 terms of `text`: Semble's [`identifier_tokens`] followed by the
+/// [`code_tokens`] Semble does not have.
 pub fn tokenize(text: &str) -> Vec<String> {
+    let mut out = identifier_tokens(text);
+    out.extend(code_tokens(text));
+    out
+}
+
+/// Semble's tokenizer: `re.findall(r"[a-zA-Z_][a-zA-Z0-9_]*", text)`, each
+/// expanded by [`split_identifier`].
+pub fn identifier_tokens(text: &str) -> Vec<String> {
     let b = text.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
@@ -26,6 +34,24 @@ pub fn tokenize(text: &str) -> Vec<String> {
         }
     }
     out
+}
+
+/// Hyphenated codes such as test IDs and error codes (`MAP-REG-01`, `H-2`),
+/// lowercased whole. The identifier scan splits them into common words and
+/// drops digit-only parts, so without this a code query matches every chunk
+/// that says `map`. A code is a run of `[A-Za-z0-9-]` with at least two parts,
+/// a letter, and either a digit or no lower-case letter; kebab-case names
+/// (`lesson-renderer`) and dates are not codes.
+pub fn code_tokens(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .map(|run| run.trim_matches('-'))
+        .filter(|run| {
+            let b = run.as_bytes();
+            run.split('-').filter(|p| !p.is_empty()).count() >= 2
+                && b.iter().any(u8::is_ascii_alphabetic)
+                && (b.iter().any(u8::is_ascii_digit) || !b.iter().any(u8::is_ascii_lowercase))
+        })
+        .map(str::to_ascii_lowercase)
 }
 
 /// The lowercased identifier, followed by its snake_case or camelCase parts
@@ -244,6 +270,22 @@ mod tests {
         assert_eq!(
             split_identifier("XMLParser"),
             ["xmlparser", "xml", "parser"]
+        );
+    }
+
+    #[test]
+    fn hyphenated_codes_are_whole_tokens() {
+        let codes = |t: &str| code_tokens(t).collect::<Vec<_>>();
+        assert_eq!(codes("it('MAP-REG-01 keeps', () => {"), ["map-reg-01"]);
+        assert_eq!(
+            codes("H-2, ERR-AUTH and UTF-8"),
+            ["h-2", "err-auth", "utf-8"]
+        );
+        assert!(codes("lesson-renderer-registry --max-lines vi-VN 2026-11-30 - a-").is_empty());
+        assert_eq!(
+            tokenize("MAP-REG-01"),
+            ["map", "reg", "map-reg-01"],
+            "identifier parts first, then the code"
         );
     }
 

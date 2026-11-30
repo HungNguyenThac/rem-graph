@@ -433,9 +433,17 @@ definitions (any edge but `contains`, either direction) that no returned chunk
 already holds, as `{"file_path", "start_line", "end_line", "symbol", "of"}`
 with `of` the spelled name. They are ordered by the number of edges to the
 named symbol, then its own file, then position. The chunk ranking itself is
-unchanged, and a query that names nothing has no `related` field. A result whose file may have changed since
-its last sync keeps its location and omits `content`, since its stored lines
-may be stale. Without a model it ranks by BM25 and Semble's ranking alone. With
+unchanged, and a query that names nothing has no `related` field. Each result
+also carries `matched`: the query's BM25 terms (deduplicated, in query order)
+that the chunk's text and path hold. `score` is a relative rank, so `matched` is
+the per-result evidence: an empty list means the chunk ranked on the embedding
+and the boosts alone, with no query word in it. BM25 terms are Semble's
+identifier tokens plus semgraph's whole hyphenated codes (`MAP-REG-01` is also
+the term `map-reg-01`), so a query that spells a test ID or error code matches
+it exactly. A query made only of such codes ranks by BM25 alone, without the
+embedding or the test-path penalty, since test IDs live in tests. A result whose file may have changed since
+its last sync keeps its location and omits `content` and `matched`, since its
+stored lines may be stale. Without a model it ranks by BM25 and Semble's ranking alone. With
 semantic search off (`SEMGRAPH_SEMANTIC=0`) or no
 chunks, the call is an error that points to `semgraph_explore`. The CLI
 equivalent is `semgraph semantic "<query>" -p .`.

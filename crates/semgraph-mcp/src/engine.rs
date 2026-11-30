@@ -375,7 +375,8 @@ impl SemgraphEngine {
         };
         let (terms, _) = self.expand_terms(query.trim());
         let flows = self.load_flows();
-        let Some(ranked) = self.top_chunks(&terms.apply(query.trim()), top_k) else {
+        let searched = terms.apply(query.trim());
+        let Some(ranked) = self.top_chunks(&searched, top_k) else {
             let mut message = "Semantic search is unavailable: it is off (SEMGRAPH_SEMANTIC=0), \
                                or this index has no chunks yet (run `semgraph sync`). Use \
                                semgraph_explore or semgraph_search instead."
@@ -403,6 +404,13 @@ impl SemgraphEngine {
         let mut by_file: HashMap<String, Vec<Node>> = HashMap::new();
         // The symbols of the answer, best result first.
         let mut held: Vec<Node> = Vec::new();
+        let query_terms: Vec<String> = {
+            let mut seen = HashSet::new();
+            semgraph_embed::bm25::tokenize(&searched)
+                .into_iter()
+                .filter(|t| seen.insert(t.clone()))
+                .collect()
+        };
         let results: Vec<Value> = ranked
             .iter()
             .map(|(c, score)| {
@@ -422,11 +430,18 @@ impl SemgraphEngine {
                     "symbols": symbols,
                 });
                 let source = self.project_source(&c.file_path);
-                let content = (snippet_lines != Some(0) && !source.is_possibly_drifted())
+                let content = (!source.is_possibly_drifted())
                     .then_some(source.content)
                     .flatten()
                     .map(|text| crate::semantic::line_span(&text, c.start_line, c.end_line));
-                if let Some(content) = content {
+                if let Some(content) = &content {
+                    entry["matched"] = serde_json::json!(crate::semantic::matched_terms(
+                        &query_terms,
+                        content,
+                        &c.file_path
+                    ));
+                }
+                if let Some(content) = content.filter(|_| snippet_lines != Some(0)) {
                     entry["content"] = Value::from(match snippet_lines {
                         Some(n) => content.lines().take(n).collect::<Vec<_>>().join("\n"),
                         None => content,
