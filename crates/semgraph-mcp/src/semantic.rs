@@ -25,12 +25,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use semgraph_core::file_class::is_test_file;
+use semgraph_core::index_paths::VECTORS_DIR;
 use semgraph_core::types::{EdgeKind, Node, NodeKind};
 use semgraph_embed::bm25::Posting;
 use semgraph_embed::search::{
     ChunkMeta, ChunkSource, Corpus, Retrieval, SourceChunk, cosine, cosine_with_norm, norm,
 };
-use semgraph_store::{ChunkLocation, ChunkRevision, ChunkView, Store};
+use semgraph_embed::segment::{self, Segment, SegmentMeta, SegmentWriter};
+use semgraph_store::{ChunkLocation, ChunkRevision, ChunkView, Store, VectorViewKey};
 
 /// Stopwords dropped before classification (Semble `boosting.py`).
 const STOPWORDS: [&str; 33] = [
@@ -142,7 +144,9 @@ pub(crate) fn classify(query: &str, defines: &dyn Fn(&str) -> bool) -> Classifie
 /// Whether this process keeps a project's embeddings between queries.
 static SHARE_EMBEDDINGS: AtomicBool = AtomicBool::new(false);
 
-/// The embeddings this process holds: those of the project searched last.
+/// The embeddings this process holds for a store without child layers, or
+/// when a layered store's segment cannot be used: those of the project
+/// searched last.
 // ponytail: one project per process, read whole again when another project
 // is searched. Hold more projects if a server searches several.
 static HELD_EMBEDDINGS: Mutex<Option<Arc<Embeddings>>> = Mutex::new(None);
@@ -152,23 +156,23 @@ static HELD_EMBEDDINGS: Mutex<Option<Arc<Embeddings>>> = Mutex::new(None);
 /// an HTTP server): there one copy serves every session. A process that serves
 /// a single session never calls this and reads the store for every query, so
 /// several of them do not each hold a copy.
+///
+/// In a store with child layers the root's chunks are not held but mapped
+/// from a shared segment (design AD-2), which every such process maps once
+/// for all: see [`LayerView`].
 pub fn share_embeddings_in_memory() {
     SHARE_EMBEDDINGS.store(true, Ordering::Relaxed);
 }
 
-/// Every chunk row of one database at one revision, in scan order, with the
-/// embeddings decoded and their norms taken once.
-#[derive(Clone)]
-struct Embeddings {
-    db: PathBuf,
-    revision: ChunkRevision,
+/// Chunk rows held in memory, in ascending id, with the embeddings decoded
+/// and their norms taken once.
+#[derive(Clone, Default)]
+struct Rows {
     ids: Vec<i64>,
     token_counts: Vec<u32>,
     /// Each chunk's file, an index into `paths`.
     files: Vec<u32>,
     paths: Vec<String>,
-    /// The content hash each chunked file's chunks were cut from, by path.
-    hashes: HashMap<String, String>,
     /// Each chunk's row in `vecs` and `norms`; `None` for one cut without a
     /// model.
     embedded: Vec<Option<u32>>,
@@ -176,150 +180,42 @@ struct Embeddings {
     norms: Vec<f64>,
 }
 
-impl Embeddings {
-    fn read(db: &Path, view: &ChunkView<'_>) -> anyhow::Result<Self> {
+impl Rows {
+    /// Append one chunk row as [`ChunkView::scan`] reads it; `file_of`
+    /// finds the index of a path already pushed.
+    fn push(
+        &mut self,
+        file_of: &mut HashMap<String, u32>,
+        id: i64,
+        path: &str,
+        token_count: u32,
+        bytes: &[u8],
+    ) {
         let dim = semgraph_embed::DIM;
-        let (mut ids, mut token_counts, mut files) = (Vec::new(), Vec::new(), Vec::new());
-        let (mut paths, mut embedded) = (Vec::<String>::new(), Vec::new());
-        let (mut vecs, mut norms) = (Vec::new(), Vec::new());
-        let mut file_of: HashMap<String, u32> = HashMap::new();
-        let snapshot = view.snapshot(|id, path, token_count, bytes| {
-            let file = match file_of.get(path) {
-                Some(file) => *file,
-                None => {
-                    paths.push(path.to_string());
-                    let file = (paths.len() - 1) as u32;
-                    file_of.insert(path.to_string(), file);
-                    file
-                }
-            };
-            ids.push(id);
-            token_counts.push(token_count);
-            files.push(file);
-            embedded.push((bytes.len() == dim * 4).then(|| {
-                let row = norms.len();
-                vecs.extend(
-                    bytes
-                        .as_chunks::<4>()
-                        .0
-                        .iter()
-                        .map(|b| f32::from_le_bytes(*b)),
-                );
-                norms.push(norm(&vecs[row * dim..]));
-                row as u32
-            }));
-        })?;
-        Ok(Self {
-            db: db.to_path_buf(),
-            revision: snapshot.revision,
-            ids,
-            token_counts,
-            files,
-            paths,
-            hashes: snapshot.files,
-            embedded,
-            vecs,
-            norms,
-        })
-    }
-
-    /// These rows brought to the store's current revision, reading only the
-    /// chunks written since: element for element what [`Self::read`] gives
-    /// now. `None` when the store is another build of the index (see
-    /// [`ChunkView::snapshot_since`]), or when most rows left: the caller
-    /// reads everything.
-    ///
-    /// A file's chunks leave together and its new ones come after every row
-    /// held, so the rows kept close up in place, in their order, and the new
-    /// ones follow: no second copy of the embeddings is made.
-    fn advanced(mut self, view: &ChunkView<'_>) -> anyhow::Result<Option<Self>> {
-        let dim = semgraph_embed::DIM;
-        let started = std::time::Instant::now();
-        let mut new: Vec<(i64, String, u32, Vec<f32>)> = Vec::new();
-        let changes = view.snapshot_since(&self.revision, |id, path, token_count, bytes| {
-            let vec = if bytes.len() == dim * 4 {
-                let floats = bytes.as_chunks::<4>().0;
-                floats.iter().map(|b| f32::from_le_bytes(*b)).collect()
-            } else {
-                Vec::new()
-            };
-            new.push((id, path.to_string(), token_count, vec));
-        })?;
-        let Some(changes) = changes else {
-            return Ok(None);
-        };
-        tracing::debug!(
-            read_ms = started.elapsed().as_millis() as u64,
-            written = new.len(),
-            "semantic search: chunks written since the held embeddings read"
-        );
-        // The files whose held chunks are gone: cut again, or chunked no more.
-        let rewritten: std::collections::HashSet<&str> =
-            new.iter().map(|(_, path, ..)| path.as_str()).collect();
-        let mut remap: Vec<Option<u32>> = Vec::with_capacity(self.paths.len());
-        let mut paths = Vec::with_capacity(self.paths.len());
-        for path in std::mem::take(&mut self.paths) {
-            if rewritten.contains(path.as_str())
-                || changes.files.get(&path) != self.hashes.get(&path)
-            {
-                remap.push(None);
-            } else {
-                remap.push(Some(paths.len() as u32));
-                paths.push(path);
+        let file = match file_of.get(path) {
+            Some(file) => *file,
+            None => {
+                self.paths.push(path.to_string());
+                let file = (self.paths.len() - 1) as u32;
+                file_of.insert(path.to_string(), file);
+                file
             }
-        }
-        drop(rewritten);
-        let (mut kept, mut rows) = (0, 0);
-        for chunk in 0..self.ids.len() {
-            let Some(file) = remap[self.files[chunk] as usize] else {
-                continue;
-            };
-            self.ids[kept] = self.ids[chunk];
-            self.token_counts[kept] = self.token_counts[chunk];
-            self.files[kept] = file;
-            self.embedded[kept] = self.embedded[chunk].map(|row| {
-                let row = row as usize;
-                self.vecs
-                    .copy_within(row * dim..(row + 1) * dim, rows * dim);
-                self.norms[rows] = self.norms[row];
-                rows += 1;
-                (rows - 1) as u32
-            });
-            kept += 1;
-        }
-        if kept < self.ids.len() / 2 {
-            return Ok(None);
-        }
-        self.ids.truncate(kept);
-        self.token_counts.truncate(kept);
-        self.files.truncate(kept);
-        self.embedded.truncate(kept);
-        self.vecs.truncate(rows * dim);
-        self.norms.truncate(rows);
-        let mut file_of: HashMap<String, u32> = HashMap::new();
-        for (id, path, token_count, vec) in new {
-            let file = match file_of.get(&path) {
-                Some(file) => *file,
-                None => {
-                    paths.push(path.clone());
-                    let file = (paths.len() - 1) as u32;
-                    file_of.insert(path, file);
-                    file
-                }
-            };
-            self.ids.push(id);
-            self.token_counts.push(token_count);
-            self.files.push(file);
-            self.embedded.push((!vec.is_empty()).then(|| {
-                self.norms.push(norm(&vec));
-                self.vecs.extend(vec);
-                (self.norms.len() - 1) as u32
-            }));
-        }
-        self.paths = paths;
-        self.hashes = changes.files;
-        self.revision = changes.revision;
-        Ok(Some(self))
+        };
+        self.ids.push(id);
+        self.token_counts.push(token_count);
+        self.files.push(file);
+        self.embedded.push((bytes.len() == dim * 4).then(|| {
+            let row = self.norms.len();
+            self.vecs.extend(
+                bytes
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|b| f32::from_le_bytes(*b)),
+            );
+            self.norms.push(norm(&self.vecs[row * dim..]));
+            row as u32
+        }));
     }
 
     /// What [`ChunkView::scan`] and the store source's arithmetic give for
@@ -343,8 +239,7 @@ impl Embeddings {
         }
         let qn = norm(query_vec);
         let mut dense = vec![(0, 0.0); scored.len()];
-        let workers = std::thread::available_parallelism().map_or(1, usize::from);
-        let share = scored.len().div_ceil(workers).max(1);
+        let share = scored.len().div_ceil(workers()).max(1);
         // One chunk's score never reads another's, so splitting the chunks
         // across threads changes no value and no order.
         std::thread::scope(|scope| {
@@ -359,21 +254,136 @@ impl Embeddings {
         });
         (dense, corpus)
     }
-}
 
-impl Embeddings {
+    /// The posting of chunk `id` with term frequency `tf`, when it is one of
+    /// these rows and its file is fresh: `(id, tf, token count)`.
+    fn posting(&self, view: &ChunkView<'_>, id: i64, tf: u32) -> Option<Posting> {
+        let chunk = self.ids.binary_search(&id).ok()?;
+        let path = &self.paths[self.files[chunk] as usize];
+        (!view.is_stale(path)).then(|| (id, tf, self.token_counts[chunk]))
+    }
+
     /// What [`ChunkView::postings`] gives for the same term: of `rows` (a
     /// term's `(id, tf)`), the held chunks of fresh files, each with its
     /// token count. `ids` must be ascending, as a walk of the table reads
     /// them.
     fn postings(&self, view: &ChunkView<'_>, rows: Vec<(i64, u32)>) -> Vec<Posting> {
-        let fresh: Vec<bool> = self.paths.iter().map(|path| !view.is_stale(path)).collect();
         rows.into_iter()
-            .filter_map(|(id, tf)| {
-                let chunk = self.ids.binary_search(&id).ok()?;
-                fresh[self.files[chunk] as usize].then(|| (id, tf, self.token_counts[chunk]))
-            })
+            .filter_map(|(id, tf)| self.posting(view, id, tf))
             .collect()
+    }
+}
+
+fn workers() -> usize {
+    std::thread::available_parallelism().map_or(1, usize::from)
+}
+
+/// Every chunk row of one database at one revision, in scan order.
+#[derive(Clone)]
+struct Embeddings {
+    db: PathBuf,
+    revision: ChunkRevision,
+    /// The content hash each chunked file's chunks were cut from, by path.
+    hashes: HashMap<String, String>,
+    rows: Rows,
+}
+
+impl Embeddings {
+    fn read(db: &Path, view: &ChunkView<'_>) -> anyhow::Result<Self> {
+        let mut rows = Rows::default();
+        let mut file_of: HashMap<String, u32> = HashMap::new();
+        let snapshot = view.snapshot(|id, path, token_count, bytes| {
+            rows.push(&mut file_of, id, path, token_count, bytes);
+        })?;
+        Ok(Self {
+            db: db.to_path_buf(),
+            revision: snapshot.revision,
+            hashes: snapshot.files,
+            rows,
+        })
+    }
+
+    /// These rows brought to the store's current revision, reading only the
+    /// chunks written since: element for element what [`Self::read`] gives
+    /// now. `None` when the store is another build of the index (see
+    /// [`ChunkView::snapshot_since`]), or when most rows left: the caller
+    /// reads everything.
+    ///
+    /// A file's chunks leave together and its new ones come after every row
+    /// held, so the rows kept close up in place, in their order, and the new
+    /// ones follow: no second copy of the embeddings is made.
+    fn advanced(mut self, view: &ChunkView<'_>) -> anyhow::Result<Option<Self>> {
+        let dim = semgraph_embed::DIM;
+        let started = std::time::Instant::now();
+        let mut new: Vec<(i64, String, u32, Vec<u8>)> = Vec::new();
+        let changes = view.snapshot_since(&self.revision, |id, path, token_count, bytes| {
+            new.push((id, path.to_string(), token_count, bytes.to_vec()));
+        })?;
+        let Some(changes) = changes else {
+            return Ok(None);
+        };
+        tracing::debug!(
+            read_ms = started.elapsed().as_millis() as u64,
+            written = new.len(),
+            "semantic search: chunks written since the held embeddings read"
+        );
+        let held = &mut self.rows;
+        // The files whose held chunks are gone: cut again, or chunked no more.
+        let rewritten: std::collections::HashSet<&str> =
+            new.iter().map(|(_, path, ..)| path.as_str()).collect();
+        let mut remap: Vec<Option<u32>> = Vec::with_capacity(held.paths.len());
+        let mut paths = Vec::with_capacity(held.paths.len());
+        for path in std::mem::take(&mut held.paths) {
+            if rewritten.contains(path.as_str())
+                || changes.files.get(&path) != self.hashes.get(&path)
+            {
+                remap.push(None);
+            } else {
+                remap.push(Some(paths.len() as u32));
+                paths.push(path);
+            }
+        }
+        drop(rewritten);
+        let (mut kept, mut rows) = (0, 0);
+        for chunk in 0..held.ids.len() {
+            let Some(file) = remap[held.files[chunk] as usize] else {
+                continue;
+            };
+            held.ids[kept] = held.ids[chunk];
+            held.token_counts[kept] = held.token_counts[chunk];
+            held.files[kept] = file;
+            held.embedded[kept] = held.embedded[chunk].map(|row| {
+                let row = row as usize;
+                held.vecs
+                    .copy_within(row * dim..(row + 1) * dim, rows * dim);
+                held.norms[rows] = held.norms[row];
+                rows += 1;
+                (rows - 1) as u32
+            });
+            kept += 1;
+        }
+        if kept < held.ids.len() / 2 {
+            return Ok(None);
+        }
+        held.ids.truncate(kept);
+        held.token_counts.truncate(kept);
+        held.files.truncate(kept);
+        held.embedded.truncate(kept);
+        held.vecs.truncate(rows * dim);
+        held.norms.truncate(rows);
+        held.paths = paths;
+        let mut file_of: HashMap<String, u32> = held
+            .paths
+            .iter()
+            .enumerate()
+            .map(|(file, path)| (path.clone(), file as u32))
+            .collect();
+        for (id, path, token_count, bytes) in new {
+            held.push(&mut file_of, id, &path, token_count, &bytes);
+        }
+        self.hashes = changes.files;
+        self.revision = changes.revision;
+        Ok(Some(self))
     }
 }
 
@@ -429,12 +439,461 @@ fn hold_embeddings(
     tracing::debug!(
         brought_forward,
         copied,
-        chunks = current.ids.len(),
+        chunks = current.rows.ids.len(),
         ms = started.elapsed().as_millis() as u64,
         "semantic search: held embeddings follow the stored chunks"
     );
     *held = Some(Arc::clone(&current));
     Ok(current)
+}
+
+/// One layer's chunks over the root's shared segment (design AD-2, 3.5): the
+/// segment's rows less a mask, plus the rows the other layers of its chain
+/// wrote. Valid while its [`VectorViewKey`] is the layer's; never used for
+/// another layer.
+struct LayerView {
+    key: VectorViewKey,
+    segment: Arc<Segment>,
+    /// Bit `i` set: the layer does not see segment row `i`.
+    mask: Vec<u64>,
+    /// The rows of the layers of its chain other than the root.
+    delta: Rows,
+}
+
+impl LayerView {
+    /// The view of the layer `key` names over `segment`, which must be of an
+    /// epoch at or above the layer's pin on the root and built under pins no
+    /// higher than it. The mask is the lens's own exclusions among the root's
+    /// rows, plus the rows outside the pin: born after it or dead at it,
+    /// which covers rows collected from the store since the segment was made.
+    fn build(
+        key: VectorViewKey,
+        segment: Arc<Segment>,
+        view: &ChunkView<'_>,
+    ) -> anyhow::Result<Self> {
+        let ids = segment.ids();
+        let mut mask = vec![0u64; ids.len().div_ceil(64)];
+        let mut hide = |i: usize| mask[i / 64] |= 1 << (i % 64);
+        for rid in view.root_exclusions()? {
+            if let Ok(i) = ids.binary_search(&rid) {
+                hide(i);
+            }
+        }
+        let pin = key.root_pin;
+        for (i, (born, died)) in segment.born().iter().zip(segment.died()).enumerate() {
+            if i64::from(*born) > pin || (*died != 0 && i64::from(*died) <= pin) {
+                hide(i);
+            }
+        }
+        let mut delta = Rows::default();
+        let mut file_of = HashMap::new();
+        view.layer_rows(|id, path, token_count, bytes| {
+            delta.push(&mut file_of, id, path, token_count, bytes);
+        })?;
+        Ok(Self {
+            key,
+            segment,
+            mask,
+            delta,
+        })
+    }
+
+    fn hidden(&self, i: usize) -> bool {
+        self.mask[i / 64] & (1 << (i % 64)) != 0
+    }
+
+    /// What [`ChunkView::scan`] gives for the layer, to the bit and in its
+    /// order (ascending id): the segment's rows the layer sees, then its
+    /// chain's rows, merged by id.
+    fn scan(&self, view: &ChunkView<'_>, query_vec: &[f32]) -> (Vec<(i64, f64)>, Corpus) {
+        let seg = &*self.segment;
+        let fresh: Vec<bool> = seg
+            .paths()
+            .iter()
+            .map(|path| !view.is_stale(path))
+            .collect();
+        let width_ok = query_vec.len() == semgraph_embed::DIM;
+        let qn = norm(query_vec);
+        let (ids, files, tokens) = (seg.ids(), seg.files(), seg.tokens());
+        let share = ids.len().div_ceil(workers()).max(1);
+        // Contiguous bands of rows, one per thread, joined in band order: the
+        // same values in the same order as one pass.
+        let bands: Vec<(Vec<(i64, f64)>, Corpus)> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..ids.len())
+                .step_by(share)
+                .map(|from| {
+                    let fresh = &fresh;
+                    scope.spawn(move || {
+                        let mut dense = Vec::new();
+                        let mut corpus = Corpus::default();
+                        for i in from..(from + share).min(ids.len()) {
+                            if self.hidden(i) || !fresh[files[i] as usize] {
+                                continue;
+                            }
+                            corpus.docs += 1;
+                            corpus.total_len += u64::from(tokens[i]);
+                            if width_ok && let Some((vec, vn)) = seg.embedding(i) {
+                                dense.push((ids[i], cosine_with_norm(query_vec, qn, vec, vn)));
+                            }
+                        }
+                        (dense, corpus)
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().expect("a scan band panicked"))
+                .collect()
+        });
+        let (delta, delta_corpus) = self.delta.scan(view, query_vec);
+        let mut corpus = delta_corpus;
+        let mut root = Vec::with_capacity(bands.iter().map(|b| b.0.len()).sum());
+        for (dense, part) in bands {
+            root.extend(dense);
+            corpus.docs += part.docs;
+            corpus.total_len += part.total_len;
+        }
+        (merge_by_id(root, delta), corpus)
+    }
+
+    /// What [`ChunkView::postings`] gives for the layer: of a term's
+    /// `(id, tf)`, the chunks the layer sees in fresh files. An id of
+    /// neither the segment's visible rows nor the chain's is another
+    /// layer's chunk.
+    fn postings(&self, view: &ChunkView<'_>, rows: Vec<(i64, u32)>) -> Vec<Posting> {
+        let seg = &*self.segment;
+        rows.into_iter()
+            .filter_map(|(id, tf)| match seg.ids().binary_search(&id) {
+                Ok(i) => {
+                    let path = &seg.paths()[seg.files()[i] as usize];
+                    (!self.hidden(i) && !view.is_stale(path)).then(|| (id, tf, seg.tokens()[i]))
+                }
+                Err(_) => self.delta.posting(view, id, tf),
+            })
+            .collect()
+    }
+}
+
+/// Two lists ascending by distinct ids, as one ascending list.
+fn merge_by_id(a: Vec<(i64, f64)>, b: Vec<(i64, f64)>) -> Vec<(i64, f64)> {
+    if b.is_empty() {
+        return a;
+    }
+    let mut out = Vec::with_capacity(a.len() + b.len());
+    let (mut a, mut b) = (a.into_iter().peekable(), b.into_iter().peekable());
+    loop {
+        let next = match (a.peek(), b.peek()) {
+            (Some(x), Some(y)) if x.0 <= y.0 => a.next(),
+            (Some(_), Some(_)) | (None, Some(_)) => b.next(),
+            (Some(_), None) => a.next(),
+            (None, None) => break,
+        };
+        out.extend(next);
+    }
+    out
+}
+
+/// Layer views a process keeps at most; one evicted is built again by its
+/// layer's next query.
+const HELD_VIEWS: usize = 64;
+/// How long a process waits for another one building the segment it needs.
+const BUILD_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// What this process keeps of layered stores' vectors: the segment it maps
+/// for each store, the layer views over them, and the segments it could not
+/// build or use, not tried again by this process.
+#[derive(Default)]
+struct Vectors {
+    /// By vectors directory.
+    segments: HashMap<PathBuf, Arc<Segment>>,
+    /// By `(database, layer)`, least recently used first.
+    views: Vec<((PathBuf, i64), Arc<LayerView>)>,
+    /// Segment path → why it is not used.
+    refused: HashMap<PathBuf, String>,
+    /// `(store, reason)` pairs already logged, so a fallback warns once.
+    warned: std::collections::HashSet<(PathBuf, String)>,
+}
+
+static VECTORS: std::sync::LazyLock<Mutex<Vectors>> = std::sync::LazyLock::new(Mutex::default);
+
+fn vectors() -> std::sync::MutexGuard<'static, Vectors> {
+    VECTORS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Where a layered store keeps its vector segments: `vectors/` next to the
+/// database, under the store's index root (invariant 5).
+pub fn vectors_dir(store: &Store) -> PathBuf {
+    store
+        .path()
+        .parent()
+        .unwrap_or(Path::new("."))
+        .join(VECTORS_DIR)
+}
+
+/// How a query of a sharing process reads the chunk vectors.
+enum Held {
+    /// Read the store for this query, as a single-session process does.
+    None,
+    /// The whole store held in memory (no child layers, or a fallback).
+    Heap(Arc<Embeddings>),
+    /// The layer's view over the shared segment.
+    Layer(Arc<LayerView>),
+}
+
+/// Why a layered store's query does not use the shared segment: the
+/// reasons `status --json` reports as `vectorFallbackReason`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fallback {
+    NoChildLayers,
+    /// The root's last sync did not finish; its rows may be moving.
+    RootMidSync,
+    /// No rebuild ever finished on the store: chunk ids are not tied to one
+    /// build.
+    NoBuildStamp,
+    /// The segment could not be built: the directory is not writable, the
+    /// disk is full, or reading the rows failed.
+    BuildFailed,
+    /// Another process held the build lock past [`BUILD_WAIT`].
+    BuildTimeout,
+    /// The segment failed a check; the step that failed.
+    Invalid(&'static str),
+}
+
+impl std::fmt::Display for Fallback {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Fallback::NoChildLayers => f.write_str("no-child-layers"),
+            Fallback::RootMidSync => f.write_str("root-mid-sync"),
+            Fallback::NoBuildStamp => f.write_str("no-build-stamp"),
+            Fallback::BuildFailed => f.write_str("build-failed"),
+            Fallback::BuildTimeout => f.write_str("build-timeout"),
+            Fallback::Invalid(step) => write!(f, "invalid:{step}"),
+        }
+    }
+}
+
+/// How this process's query of `store` reads the vectors. Not sharing:
+/// [`Held::None`]. A layer mid-sync is read through its lens. A store with
+/// child layers uses the layer's view over the shared segment, built on
+/// demand ([`layer_view`]); otherwise, or when that fails, the whole store
+/// is held, and the reason is logged once.
+fn held_for(store: &Store, view: &ChunkView<'_>) -> Held {
+    if !SHARE_EMBEDDINGS.load(Ordering::Relaxed) {
+        return Held::None;
+    }
+    match layer_view(store, view) {
+        Ok(Some(layer)) => return Held::Layer(layer),
+        Ok(None) => return Held::None,
+        Err(fallback) => {
+            if fallback == Fallback::NoChildLayers {
+                drop_leftover_segments(store);
+            } else if vectors()
+                .warned
+                .insert((store.path().to_path_buf(), fallback.to_string()))
+            {
+                tracing::warn!(
+                    reason = %fallback,
+                    "semantic search: the shared vector segment is not used; holding the \
+                     embeddings in this process instead"
+                );
+            }
+        }
+    }
+    held_embeddings(store, view).map_or(Held::None, Held::Heap)
+}
+
+/// The view of `store`'s layer over the root's shared segment, from this
+/// process's views when its key still holds, else built now (the segment
+/// too, when missing). `Ok(None)` when the layer or a layer of its chain is
+/// mid-sync: the query reads the lens.
+fn layer_view(store: &Store, view: &ChunkView<'_>) -> Result<Option<Arc<LayerView>>, Fallback> {
+    let failed = |error: &dyn std::fmt::Display| {
+        tracing::warn!(%error, "semantic search: cannot read the layer's vector state");
+        Fallback::BuildFailed
+    };
+    let root = store.root_vectors().map_err(|e| failed(&e))?;
+    if !root.children {
+        return Err(Fallback::NoChildLayers);
+    }
+    let key = store.vector_view_key().map_err(|e| failed(&e))?;
+    if key.mid_sync {
+        return Ok(None);
+    }
+    let at = (store.path().to_path_buf(), key.layer);
+    {
+        let mut held = vectors();
+        if let Some(found) = held.views.iter().position(|(k, _)| *k == at) {
+            let (k, layer) = held.views.remove(found);
+            if layer.key == key {
+                held.views.push((k, Arc::clone(&layer)));
+                return Ok(Some(layer));
+            }
+        }
+    }
+    if root.mid_sync {
+        return Err(Fallback::RootMidSync);
+    }
+    let built = root.built.ok_or(Fallback::NoBuildStamp)?;
+    let meta = SegmentMeta {
+        dim: semgraph_embed::DIM as u32,
+        epoch: root.epoch,
+        oldest_pin: root.oldest_pin,
+        built,
+    };
+    let segment = root_segment(store, view, meta)?;
+    let made = segment.meta();
+    if made.oldest_pin > key.root_pin || made.epoch < key.root_pin {
+        return Err(Fallback::Invalid("pin"));
+    }
+    let started = std::time::Instant::now();
+    let layer = Arc::new(LayerView::build(key, segment, view).map_err(|e| failed(&e))?);
+    tracing::debug!(
+        layer = at.1,
+        delta = layer.delta.ids.len(),
+        ms = started.elapsed().as_millis() as u64,
+        "semantic search: built a layer's view over the shared vector segment"
+    );
+    let mut held = vectors();
+    held.views.retain(|(k, _)| *k != at);
+    if held.views.len() >= HELD_VIEWS {
+        held.views.remove(0);
+    }
+    held.views.push((at, Arc::clone(&layer)));
+    Ok(Some(layer))
+}
+
+/// The root's segment for `meta`: the one this process maps, the file
+/// another process built, or one built now under the build lock (design
+/// 3.3). After a build, every other segment and leftover temporary file
+/// goes (3.4).
+fn root_segment(
+    store: &Store,
+    view: &ChunkView<'_>,
+    meta: SegmentMeta,
+) -> Result<Arc<Segment>, Fallback> {
+    let dir = vectors_dir(store);
+    let path = dir.join(meta.file_name());
+    {
+        let held = vectors();
+        if let Some(segment) = held.segments.get(&dir).filter(|s| s.path() == path) {
+            return Ok(Arc::clone(segment));
+        }
+        if let Some(reason) = held.refused.get(&path) {
+            return Err(refused_reason(reason));
+        }
+    }
+    let open = || Segment::open(&path, meta.dim, meta.epoch, meta.built);
+    let segment = match open() {
+        Ok(segment) => segment,
+        Err(_) => build_segment(&dir, view, meta, &open)?,
+    };
+    let segment = Arc::new(segment);
+    vectors().segments.insert(dir, Arc::clone(&segment));
+    Ok(segment)
+}
+
+fn refused_reason(reason: &str) -> Fallback {
+    match reason.strip_prefix("invalid:") {
+        Some(step) => Fallback::Invalid(invalid_step(step)),
+        None => Fallback::BuildFailed,
+    }
+}
+
+/// The static name of a check's step, for [`Fallback::Invalid`].
+fn invalid_step(step: &str) -> &'static str {
+    [
+        "io", "magic", "version", "dim", "identity", "size", "layout", "digest", "pin",
+    ]
+    .into_iter()
+    .find(|known| *known == step)
+    .unwrap_or("unknown")
+}
+
+fn refuse(dir: &Path, meta: &SegmentMeta, reason: &Fallback) {
+    vectors()
+        .refused
+        .insert(dir.join(meta.file_name()), reason.to_string());
+}
+
+/// Build the segment `meta` names under the build lock, unless another
+/// process built it while this one waited, and clean the directory after.
+fn build_segment(
+    dir: &Path,
+    view: &ChunkView<'_>,
+    meta: SegmentMeta,
+    open: &dyn Fn() -> Result<Segment, semgraph_embed::segment::Invalid>,
+) -> Result<Segment, Fallback> {
+    let build_failed = |error: &dyn std::fmt::Display| {
+        tracing::warn!(%error, dir = %dir.display(), "semantic search: cannot build the shared vector segment");
+        refuse(dir, &meta, &Fallback::BuildFailed);
+        Fallback::BuildFailed
+    };
+    std::fs::create_dir_all(dir).map_err(|e| build_failed(&e))?;
+    let Some(_lock) = segment::lock_build(dir, BUILD_WAIT).map_err(|e| build_failed(&e))? else {
+        return Err(Fallback::BuildTimeout);
+    };
+    if let Ok(segment) = open() {
+        return Ok(segment);
+    }
+    let started = std::time::Instant::now();
+    let mut writer = SegmentWriter::create(dir, meta).map_err(|e| build_failed(&e))?;
+    let mut write = Ok(());
+    view.root_rows(|row| {
+        if write.is_ok() {
+            write = writer.push(
+                row.id,
+                row.path,
+                row.token_count,
+                row.born,
+                row.died,
+                row.vec,
+            );
+        }
+    })
+    .map_err(|e| build_failed(&e))?;
+    write.map_err(|e| build_failed(&e))?;
+    let read_ms = started.elapsed().as_millis() as u64;
+    let path = writer.finish().map_err(|e| build_failed(&e))?;
+    let segment = open().map_err(|invalid| {
+        let reason = Fallback::Invalid(invalid.step());
+        refuse(dir, &meta, &reason);
+        reason
+    })?;
+    tracing::info!(
+        segment = %path.display(),
+        bytes = segment.len_bytes(),
+        rows = segment.ids().len(),
+        read_ms,
+        total_ms = started.elapsed().as_millis() as u64,
+        "semantic search: built the shared vector segment"
+    );
+    if let Err(error) = segment::remove_others(dir, Some(&path)) {
+        tracing::warn!(%error, "semantic search: cannot remove older vector segments");
+    }
+    Ok(segment)
+}
+
+/// A store whose child layers are gone keeps no segment: the first query of
+/// a sharing process that finds one removes them, unless another process is
+/// building (it holds the lock; the next query tries again).
+fn drop_leftover_segments(store: &Store) {
+    let dir = vectors_dir(store);
+    if !dir.is_dir() {
+        return;
+    }
+    if let Ok(Some(_lock)) = segment::lock_build(&dir, std::time::Duration::ZERO) {
+        match segment::remove_others(&dir, None) {
+            Ok(0) => {}
+            Ok(removed) => {
+                tracing::info!(
+                    removed,
+                    "semantic search: removed the vector segments of a store without child layers"
+                );
+            }
+            Err(error) => tracing::warn!(%error, "semantic search: cannot remove vector segments"),
+        }
+    }
+    vectors().segments.remove(&dir);
 }
 
 /// The store's searchable chunks as a [`ChunkSource`], read on demand: a
@@ -444,14 +903,14 @@ fn hold_embeddings(
 /// instead ([`share_embeddings_in_memory`]), with the same result.
 pub(crate) struct StoreSource<'a> {
     view: ChunkView<'a>,
-    held: Option<Arc<Embeddings>>,
+    held: Held,
 }
 
 /// `None` before any chunk was written, or when the chunks cannot be read.
 pub(crate) fn chunk_source(store: &Store) -> Option<StoreSource<'_>> {
     match store.chunk_view(semgraph_embed::DIM) {
         Ok(view) => view.map(|view| StoreSource {
-            held: held_embeddings(store, &view),
+            held: held_for(store, &view),
             view,
         }),
         Err(error) => {
@@ -485,8 +944,10 @@ fn source_chunks(locations: Vec<ChunkLocation>) -> Vec<SourceChunk> {
 
 impl ChunkSource for StoreSource<'_> {
     fn scan(&self, query_vec: &[f32]) -> (Vec<(i64, f64)>, Corpus) {
-        if let Some(held) = &self.held {
-            return held.scan(&self.view, query_vec);
+        match &self.held {
+            Held::Heap(held) => return held.rows.scan(&self.view, query_vec),
+            Held::Layer(layer) => return layer.scan(&self.view, query_vec),
+            Held::None => {}
         }
         let qn = norm(query_vec);
         let width_ok = query_vec.len() == semgraph_embed::DIM;
@@ -517,8 +978,16 @@ impl ChunkSource for StoreSource<'_> {
         // The held rows already know each chunk's length and file, so the
         // term index alone answers: the store's own read looks every chunk's
         // row up, which costs most of a query on a large index.
-        if let Some(held) = self.held.as_ref().filter(|held| held.ids.is_sorted()) {
-            return held.postings(&self.view, or_empty(self.view.term_rows(term), "postings"));
+        match &self.held {
+            Held::Heap(held) if held.rows.ids.is_sorted() => {
+                return held
+                    .rows
+                    .postings(&self.view, or_empty(self.view.term_rows(term), "postings"));
+            }
+            Held::Layer(layer) => {
+                return layer.postings(&self.view, or_empty(self.view.term_rows(term), "postings"));
+            }
+            Held::Heap(_) | Held::None => {}
         }
         or_empty(self.view.postings(term), "postings")
     }
@@ -1519,12 +1988,12 @@ mod tests {
             let view = || db.store.chunk_view(semgraph_embed::DIM).unwrap().unwrap();
             let from_store = StoreSource {
                 view: view(),
-                held: None,
+                held: Held::None,
             };
             let kept = hold_embeddings(&held, &db.store, &view()).unwrap();
             let from_memory = StoreSource {
                 view: view(),
-                held: Some(Arc::clone(&kept)),
+                held: Held::Heap(Arc::clone(&kept)),
             };
             let query = vec_of(9);
             let want = from_store.scan(&query);
@@ -1606,16 +2075,16 @@ mod tests {
         fn same(got: &Embeddings, want: &Embeddings, context: &str) {
             assert_eq!(got.db, want.db, "{context}");
             assert_eq!(got.revision, want.revision, "{context}");
-            assert_eq!(got.ids, want.ids, "{context}");
-            assert_eq!(got.token_counts, want.token_counts, "{context}");
-            assert_eq!(got.files, want.files, "{context}");
-            assert_eq!(got.paths, want.paths, "{context}");
+            assert_eq!(got.rows.ids, want.rows.ids, "{context}");
+            assert_eq!(got.rows.token_counts, want.rows.token_counts, "{context}");
+            assert_eq!(got.rows.files, want.rows.files, "{context}");
+            assert_eq!(got.rows.paths, want.rows.paths, "{context}");
             assert_eq!(got.hashes, want.hashes, "{context}");
-            assert_eq!(got.embedded, want.embedded, "{context}");
+            assert_eq!(got.rows.embedded, want.rows.embedded, "{context}");
             let bits = |vecs: &[f32]| vecs.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
-            assert_eq!(bits(&got.vecs), bits(&want.vecs), "{context}");
+            assert_eq!(bits(&got.rows.vecs), bits(&want.rows.vecs), "{context}");
             let bits = |norms: &[f64]| norms.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
-            assert_eq!(bits(&got.norms), bits(&want.norms), "{context}");
+            assert_eq!(bits(&got.rows.norms), bits(&want.rows.norms), "{context}");
         }
 
         // Written out of path order, some chunks cut without a model.
@@ -1633,7 +2102,7 @@ mod tests {
             );
         }
         let mut held = read(&db);
-        assert_eq!(held.ids.len(), 16);
+        assert_eq!(held.rows.ids.len(), 16);
         let step = |db: &Db, held: &mut Embeddings, context: &str| {
             let forward = advance(db, held.clone()).unwrap_or_else(|| panic!("{context}"));
             same(&forward, &read(db), context);
@@ -1704,6 +2173,331 @@ mod tests {
             advance(&db, read(&db)).is_none(),
             "an index no rebuild finished"
         );
+    }
+
+    /// A layered store in its own directory (segments live next to the
+    /// database), stamped as a finished rebuild stamps it.
+    struct Layered {
+        dir: PathBuf,
+        db: PathBuf,
+    }
+
+    impl Drop for Layered {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn layered(tag: &str) -> Layered {
+        let dir = std::env::temp_dir().join(format!(
+            "semgraph-vectors-{tag}-{}-{:?}",
+            std::process::id(),
+            std::time::SystemTime::now()
+        ));
+        let db = dir.join(".semgraph").join("semgraph.db");
+        let store = Store::open(&db).unwrap();
+        store
+            .set_project_metadata(semgraph_store::EXTRACTION_VERSION_KEY, "1")
+            .unwrap();
+        Layered { dir, db }
+    }
+
+    impl Layered {
+        fn open(&self, layer: i64, mode: semgraph_store::LensMode) -> Store {
+            Store::open_layer(&self.db, layer, mode).unwrap()
+        }
+
+        /// One sync of `layer` that changes it.
+        fn sync(&self, layer: i64, write: impl FnOnce(&mut Store)) {
+            let mut store = self.open(layer, semgraph_store::LensMode::Sync);
+            write(&mut store);
+            assert!(store.finish_epoch(None).unwrap(), "layer {layer} changed");
+        }
+
+        fn child(&self, branch: &str, parent: i64) -> i64 {
+            let store = self.open(1, semgraph_store::LensMode::Read);
+            semgraph_store::test_support::add_child_layer(&store, branch, parent).unwrap()
+        }
+
+        fn segments(&self) -> Vec<String> {
+            let dir = self.db.parent().unwrap().join(VECTORS_DIR);
+            let mut names: Vec<String> = std::fs::read_dir(dir)
+                .map(|entries| {
+                    entries
+                        .map(|e| e.unwrap().file_name().into_string().unwrap())
+                        .filter(|n| n != segment::BUILD_LOCK)
+                        .collect()
+                })
+                .unwrap_or_default();
+            names.sort();
+            names
+        }
+
+        /// Forget what this process holds of the store: the next query maps
+        /// or builds the segment again, and builds its layer's view again.
+        fn forget(&self) {
+            let mut held = vectors();
+            let dir = self.db.parent().unwrap().join(VECTORS_DIR);
+            held.segments.remove(&dir);
+            held.views.retain(|((db, _), _)| *db != self.db);
+            held.refused.retain(|path, _| !path.starts_with(&dir));
+        }
+    }
+
+    fn vec_of(seed: usize) -> Vec<f32> {
+        (0..semgraph_embed::DIM)
+            .map(|i| ((i * 37 + seed * 11) % 29) as f32 / 8.0 - 1.75)
+            .collect()
+    }
+
+    /// `(start line, embedding seed, 0 for none)`; every chunk holds `word`,
+    /// odd lines `odd` too.
+    fn put(store: &mut Store, path: &str, hash: &str, chunks: &[(usize, usize)]) {
+        let rows: Vec<ChunkRow> = chunks
+            .iter()
+            .map(|&(start, seed)| ChunkRow {
+                start_line: start,
+                end_line: start + 2,
+                vec: if seed == 0 { Vec::new() } else { vec_of(seed) },
+                token_count: start + seed + 1,
+                terms: if start % 2 == 1 {
+                    vec![("word".into(), 2), ("odd".into(), 1)]
+                } else {
+                    vec![("word".into(), 1)]
+                },
+            })
+            .collect();
+        store.upsert_file(&record(path, hash)).unwrap();
+        store.replace_file_chunks(path, hash, &rows).unwrap();
+    }
+
+    type Scan = (Vec<(i64, u64)>, Corpus);
+
+    fn bits((dense, corpus): (Vec<(i64, f64)>, Corpus)) -> Scan {
+        (
+            dense.into_iter().map(|(id, s)| (id, s.to_bits())).collect(),
+            corpus,
+        )
+    }
+
+    /// The layer's scan and postings over its view of the segment are, to
+    /// the bit and in order, what its lens gives. Returns the view.
+    fn assert_layer_matches_lens(l: &Layered, layer: i64, context: &str) -> Arc<LayerView> {
+        let store = l.open(layer, semgraph_store::LensMode::Read);
+        let view = || store.chunk_view(semgraph_embed::DIM).unwrap().unwrap();
+        let lens = StoreSource {
+            view: view(),
+            held: Held::None,
+        };
+        let held = layer_view(&store, &view()).unwrap().unwrap();
+        let mapped = StoreSource {
+            view: view(),
+            held: Held::Layer(Arc::clone(&held)),
+        };
+        for query in [vec_of(1), vec_of(4), vec_of(9), vec![1.0]] {
+            let want = bits(lens.scan(&query));
+            assert!(want.0.is_sorted_by_key(|s| s.0), "{context}");
+            assert_eq!(bits(mapped.scan(&query)), want, "layer {layer}, {context}");
+        }
+        for term in ["word", "odd", "absent"] {
+            let sorted = |source: &StoreSource<'_>| {
+                let mut postings = source.postings(term);
+                postings.sort_unstable();
+                postings
+            };
+            assert_eq!(
+                sorted(&mapped),
+                sorted(&lens),
+                "layer {layer}, {term}, {context}"
+            );
+        }
+        held
+    }
+
+    /// Design S6 gate "giống từng phần tử": on a root, a buffer and a ticket,
+    /// the view over the shared segment scans and posts exactly as each
+    /// layer's lens, with a score tied between a root and a delta chunk,
+    /// chunks without an embedding on both sides and a stale file; and
+    /// still after the root moves on twice under their pins, served by a
+    /// segment of the new epoch holding rows born after and dead at the
+    /// ticket's pin. One segment is left; a ticket's sync renames nothing.
+    #[test]
+    fn a_layer_view_over_the_segment_reads_exactly_as_its_lens() {
+        use semgraph_store::LensMode::{Read, Write};
+        let l = layered("chain");
+        {
+            let mut root = l.open(1, Write);
+            put(&mut root, "a.rs", "h1", &[(1, 1), (5, 2)]);
+            put(&mut root, "b.rs", "h1", &[(1, 3), (4, 0)]);
+            put(&mut root, "c.rs", "h1", &[(1, 7)]);
+        }
+        let buffer = l.child("refs/heads/buffer/x", 1);
+        // The buffer cuts a.rs again; d.rs ties c.rs's score exactly.
+        l.sync(buffer, |s| {
+            put(s, "a.rs", "h2", &[(2, 4)]);
+            put(s, "d.rs", "h1", &[(1, 7), (3, 0)]);
+        });
+        let ticket = l.child("refs/heads/ticket/x/1", buffer);
+        // The ticket adds e.rs, deletes c.rs, and changes b.rs without
+        // cutting it again: b.rs is stale for it.
+        l.sync(ticket, |s| {
+            put(s, "e.rs", "h1", &[(1, 9), (2, 0)]);
+            s.delete_file_record("c.rs").unwrap();
+            s.upsert_file(&record("b.rs", "h9")).unwrap();
+        });
+        for layer in [1, buffer, ticket] {
+            assert_layer_matches_lens(&l, layer, "as written");
+        }
+        let first = l.segments();
+        assert_eq!(first.len(), 1, "{first:?}");
+        assert!(first[0].starts_with("root-1-"), "{first:?}");
+
+        // The root moves on twice while both children pin epoch 1.
+        l.sync(1, |s| put(s, "b.rs", "h2", &[(1, 5)]));
+        l.sync(1, |s| {
+            s.delete_file_record("a.rs").unwrap();
+            put(s, "f.rs", "h1", &[(1, 6)]);
+        });
+        let cached = assert_layer_matches_lens(&l, ticket, "root moved, view kept");
+        assert!(
+            cached.segment.meta().epoch == 1,
+            "the ticket's view did not move"
+        );
+        for layer in [1, buffer] {
+            assert_layer_matches_lens(&l, layer, "root moved");
+        }
+        assert_eq!(l.segments().len(), 1, "{:?}", l.segments());
+        assert!(l.segments()[0].starts_with("root-3-"), "{:?}", l.segments());
+        // Built afresh, the ticket's view reads the epoch-3 segment, which
+        // holds rows born after its pin and rows dead at it.
+        l.forget();
+        let fresh = assert_layer_matches_lens(&l, ticket, "root moved, view rebuilt");
+        let seg = &fresh.segment;
+        assert_eq!(seg.meta().epoch, 3);
+        assert_eq!(seg.meta().oldest_pin, 1);
+        assert!(seg.born().iter().any(|b| *b > 1), "rows born after the pin");
+        assert!(
+            seg.died().iter().any(|d| *d != 0),
+            "rows dead since the pin"
+        );
+
+        // A ticket's sync moves neither the segment nor another view's key.
+        let names = l.segments();
+        let buffer_view = assert_layer_matches_lens(&l, buffer, "before the ticket syncs");
+        l.sync(ticket, |s| put(s, "g.rs", "h1", &[(1, 2)]));
+        assert_layer_matches_lens(&l, ticket, "the ticket synced");
+        let again = assert_layer_matches_lens(&l, buffer, "the ticket synced");
+        assert!(
+            Arc::ptr_eq(&buffer_view, &again),
+            "the buffer's view is kept"
+        );
+        assert_layer_matches_lens(&l, 1, "the ticket synced");
+        assert_eq!(l.segments(), names);
+        drop(l.open(1, Read));
+    }
+
+    /// Design 3.7: a segment missing, cut short, of another digest or of
+    /// another width is never used as is; it is built again and the layer
+    /// reads exactly as its lens. A directory that cannot be written leaves
+    /// the query on the held embeddings, with the same result.
+    #[test]
+    fn a_broken_or_missing_segment_is_built_again_and_an_unwritable_one_falls_back() {
+        use semgraph_store::LensMode::Write;
+        let l = layered("broken");
+        {
+            let mut root = l.open(1, Write);
+            put(&mut root, "a.rs", "h1", &[(1, 1), (2, 0)]);
+            put(&mut root, "b.rs", "h1", &[(1, 3)]);
+        }
+        let ticket = l.child("refs/heads/ticket/x/1", 1);
+        l.sync(ticket, |s| put(s, "a.rs", "h2", &[(1, 4)]));
+        assert_layer_matches_lens(&l, ticket, "built");
+        let dir = l.db.parent().unwrap().join(VECTORS_DIR);
+        let path = dir.join(&l.segments()[0]);
+        let original = std::fs::read(&path).unwrap();
+        type Break<'a> = (&'a str, &'a dyn Fn(&mut Vec<u8>));
+        let breaks: [Break<'_>; 4] = [
+            ("missing", &|_| {}),
+            ("cut short", &|b| b.truncate(b.len() - 9)),
+            ("another digest", &|b| *b.last_mut().unwrap() ^= 1),
+            ("another width", &|b| b[12] ^= 1),
+        ];
+        for (context, edit) in breaks {
+            l.forget();
+            if context == "missing" {
+                std::fs::remove_file(&path).unwrap();
+            } else {
+                let mut bytes = original.clone();
+                edit(&mut bytes);
+                std::fs::write(&path, bytes).unwrap();
+            }
+            assert_layer_matches_lens(&l, ticket, context);
+            assert_eq!(
+                std::fs::read(&path).unwrap(),
+                original,
+                "{context}: rebuilt whole"
+            );
+        }
+
+        // The directory cannot be written: the build fails, once.
+        l.forget();
+        std::fs::remove_file(&path).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+            let store = l.open(ticket, semgraph_store::LensMode::Read);
+            let view = store.chunk_view(semgraph_embed::DIM).unwrap().unwrap();
+            assert_eq!(layer_view(&store, &view).err(), Some(Fallback::BuildFailed));
+            assert_eq!(
+                layer_view(&store, &view).err(),
+                Some(Fallback::BuildFailed),
+                "not tried again"
+            );
+            // What the fallback holds reads as the lens does.
+            let lens = StoreSource {
+                view: store.chunk_view(semgraph_embed::DIM).unwrap().unwrap(),
+                held: Held::None,
+            };
+            let heap = StoreSource {
+                view: store.chunk_view(semgraph_embed::DIM).unwrap().unwrap(),
+                held: Held::Heap(Arc::new(Embeddings::read(&l.db, &view).unwrap())),
+            };
+            assert_eq!(bits(heap.scan(&vec_of(4))), bits(lens.scan(&vec_of(4))));
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(l.segments().is_empty(), "{:?}", l.segments());
+        }
+    }
+
+    /// A store without child layers keeps no segment: none is built, and one
+    /// left from when it had children is removed. A root without chunks of
+    /// its own maps an empty segment.
+    #[test]
+    fn segments_exist_only_while_the_store_has_child_layers() {
+        use semgraph_store::LensMode::{Read, Write};
+        let l = layered("children");
+        {
+            let mut root = l.open(1, Write);
+            put(&mut root, "a.rs", "h1", &[(1, 1)]);
+        }
+        let store = l.open(1, Read);
+        let view = store.chunk_view(semgraph_embed::DIM).unwrap().unwrap();
+        assert_eq!(
+            layer_view(&store, &view).err(),
+            Some(Fallback::NoChildLayers)
+        );
+        assert!(l.segments().is_empty());
+        let dir = l.db.parent().unwrap().join(VECTORS_DIR);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("root-1-0000000000000000.seg"), b"left").unwrap();
+        drop_leftover_segments(&store);
+        assert!(l.segments().is_empty(), "{:?}", l.segments());
+
+        let empty = layered("empty-root");
+        let ticket = empty.child("refs/heads/ticket/x/1", 1);
+        empty.sync(ticket, |s| put(s, "a.rs", "h1", &[(1, 1), (2, 0)]));
+        let view = assert_layer_matches_lens(&empty, ticket, "an empty root");
+        assert!(view.segment.ids().is_empty());
     }
 
     #[test]

@@ -320,6 +320,12 @@ impl IndexPaths {
         self.current_root.join("semgraph.db")
     }
 
+    /// `<current_root>/vectors/`: the shared vector segments of a store with
+    /// child layers, and their build lock.
+    pub fn vectors_dir(&self) -> PathBuf {
+        self.current_root.join(VECTORS_DIR)
+    }
+
     /// `<current_root>/.gitignore`.
     pub fn gitignore(&self) -> PathBuf {
         self.current_root.join(".gitignore")
@@ -385,6 +391,9 @@ pub const ROOT_LAYER: i64 = 1;
 
 /// File name of a child layer's link inside its own index root.
 pub const LAYER_LINK_FILE: &str = "layer.json";
+
+/// The directory of a store's shared vector segments, under its index root.
+pub const VECTORS_DIR: &str = "vectors";
 
 /// The git directory of the worktree whose top is `worktree`: `.git` itself,
 /// or the directory a `.git` file names.

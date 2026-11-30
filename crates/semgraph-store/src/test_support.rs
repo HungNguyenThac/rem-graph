@@ -157,3 +157,16 @@ pub fn check_layer_invariants(db: &std::path::Path) -> Result<()> {
     }
     Ok(())
 }
+
+/// Add a child layer of `parent` for `branch` to the store `store` reads, as
+/// `semgraph init --parent` does before its first sync, without the state
+/// protocol: for tests that drive several layers of one store
+/// ([`Store::open_layer`]).
+pub fn add_child_layer(store: &Store, branch: &str, parent: i64) -> Result<i64> {
+    Ok(crate::lens::create_child_layer(
+        store.connection(),
+        branch,
+        std::path::Path::new(branch),
+        parent,
+    )?)
+}

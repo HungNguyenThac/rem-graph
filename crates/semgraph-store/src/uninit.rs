@@ -229,6 +229,7 @@ fn uninit_index_with(
         remove_child(paths, &lease, &path)?;
         checkpoint(fault, boundary)?;
     }
+    remove_vectors(paths, &lease)?;
 
     drop(authorization);
     drop(lease);
@@ -300,6 +301,33 @@ fn remove_child(paths: &IndexPaths, lease: &IndexLease, path: &Path) -> Result<(
     }
 }
 
+/// Remove the store's shared vector segments: every file of `vectors/`, then
+/// the directory. A subdirectory there was not made by semgraph and stops
+/// the removal, as any unexpected child does.
+fn remove_vectors(paths: &IndexPaths, lease: &IndexLease) -> Result<(), UninitError> {
+    let dir = paths.vectors_dir();
+    let entries = match std::fs::symlink_metadata(&dir) {
+        Ok(metadata) if metadata.file_type().is_dir() => {
+            std::fs::read_dir(&dir).map_err(|source| UninitError::RemoveChild {
+                path: dir.clone(),
+                source,
+            })?
+        }
+        Ok(_) => return remove_child(paths, lease, &dir),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(source) => return Err(UninitError::RemoveChild { path: dir, source }),
+    };
+    for entry in entries {
+        let entry = entry.map_err(|source| UninitError::RemoveChild {
+            path: dir.clone(),
+            source,
+        })?;
+        remove_child(paths, lease, &entry.path())?;
+    }
+    lease.validate_exclusive(paths)?;
+    std::fs::remove_dir(&dir).map_err(|source| UninitError::RemoveChild { path: dir, source })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -358,6 +386,11 @@ mod tests {
             (paths.daemon_socket(), b"socket residue".as_slice()),
         ] {
             std::fs::write(path, bytes).expect("write uninit residue fixture");
+        }
+        std::fs::create_dir_all(paths.vectors_dir()).expect("create vectors residue");
+        for name in ["root-2-0123456789abcdef.seg", "build.lock"] {
+            std::fs::write(paths.vectors_dir().join(name), b"vectors residue")
+                .expect("write vectors residue fixture");
         }
         drop(lease);
     }
@@ -545,6 +578,10 @@ mod tests {
                     artifact.display()
                 );
             }
+            assert!(
+                paths.vectors_dir().is_dir(),
+                "the vector segments go after the last boundary: {boundary:?}"
+            );
             assert_unchanged(&unrelated_before, &snapshot(&unrelated));
         }
     }
@@ -641,6 +678,7 @@ mod tests {
         stage_building_with_all_residue(&paths);
 
         uninit_index(&paths, deadline(), || false).expect("first uninit pass");
+        assert!(!paths.vectors_dir().exists(), "the vector segments go too");
         let first = classify(&paths);
         let first_authority = first
             .authoritative()
