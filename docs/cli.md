@@ -378,8 +378,17 @@ a merge or a rebase in a child worktree, every sync of its layer stops without
 writing: `semgraph sync` reports it, and a running watcher keeps the changes
 and retries a full reconcile every 30 seconds until git finishes.
 
-A parent stands still while it has child layers: its sync is refused at the
-first change of content. In the root worktree, `index`, a rebuilding `init`,
+A parent syncs while it has child layers: each child keeps reading the
+parent as it was when the child was made, until the child is made again. The
+root of an index with child layers holds only what the main branch has
+committed, so its sync, by `semgraph sync` or the watcher, runs only when the
+root worktree is on the main branch and `git status` reports nothing,
+untracked files included: otherwise `semgraph sync` exits non-zero naming up
+to ten uncommitted paths, nothing is written, and a running watcher keeps the
+changes and retries a full reconcile every 30 seconds until the worktree is
+clean. Without child layers the root syncs dirty or clean, as any index. A
+sync that fails leaves its layer mid-sync: `init --parent` on it is refused
+until `semgraph sync` finishes it, and its children are unaffected. In the root worktree, `index`, a rebuilding `init`,
 and `uninit` refuse while child layers exist, naming each child's branch and
 worktree; `init --drop-layers` rebuilds anyway, and each child then runs
 `init --parent` again. In a child worktree, `index` and `uninit` are refused,
@@ -1180,6 +1189,17 @@ longer resolves, an ambiguous step included; the daemon's syncs print nothing.
 exists. Human output adds `WAL Size` immediately after `DB Size`; JSON adds the
 top-level integer `walSizeBytes` in raw bytes. A healthy sidecar-free index omits
 `walSizeBytes`, preserving the existing JSON key set.
+
+## `semgraph status` — layers
+
+For an index with child layers, a child layer, or a layer whose last sync did
+not finish, `status --json` adds `layerEpoch` (the layer's epoch),
+`layerDirty` (its last sync did not finish), for a child `pins` (one
+`{branch, pin, epoch}` per ancestor, nearest first, `branch` `null` for the
+root; `epoch - pin` is how far the ancestor moved since), and for a root with
+child layers whose worktree is not clean `rootNotClean` (why, with the
+uncommitted paths). A single-layer index omits them all. Human output prints
+one line for each that is not the normal state.
 
 While an incremental sync runs, its writes are in the WAL and the index stays
 `current` and readable: `status` reports the size as above and nothing is

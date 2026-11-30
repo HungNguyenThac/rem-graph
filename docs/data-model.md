@@ -127,9 +127,26 @@ being rebased, during a rebase; a detached HEAD has none) and opens the layer
 of that branch, which `layers` must list as `active`; otherwise the command
 stops and asks for `init --parent` (the branch has no layer, or the store was
 rebuilt). A write-capable open records the worktree in `layers.worktree`.
-Epochs do not move yet: every row is `born = 1` and `died` is never
-set, so a layer with active children is frozen and its triggers refuse every
-write except its own layer-local metadata.
+A layer moves by epoch. A sync of a layer first sets its `working_epoch` to
+`epoch + 1` (or keeps the one an unfinished sync left), writes every row and
+`hidden` record born at that working epoch, and at its end, only if it
+succeeded, clears `working_epoch` and moves `epoch` to it when it changed
+content (a layer's worktree state and file stats are not content). A layer
+with a `working_epoch` is mid-sync: no layer is pinned on it until a sync
+finishes it. A child pins each ancestor at that ancestor's `epoch` when it is
+created, and sees an ancestor row born at or before the pin that had not died
+by it.
+
+While a descendant pins a layer, the layer's sync does not delete a row the
+highest pin sees (born at or before it): it sets `died` to the working epoch,
+and the row leaves the layer's own view while every pin still reads it. Its
+`chunk_terms` and `nodes_fts` entries stay with it. An update of such a row is
+a new row born at the working epoch beside the dead one, so a dead and a live
+row may share an `id`. A row nobody pins is deleted and updated in place, as
+is a row written by the same sync. A `hidden` record ends the same way, and a
+layer holds at most one live record per row. Layer-local metadata is never
+versioned. Writes outside a sync (a rebuild, `init --parent`) are born at the
+layer's epoch and refused on a layer with active children.
 
 `project_metadata` keys fall in three kinds for layers. Store-wide keys
 (`indexed_with_extraction_version`, `indexed_with_version`) are the root's:
