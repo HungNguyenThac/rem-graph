@@ -1021,6 +1021,78 @@ pub fn install(conn: &Connection, layer: i64, mode: LensMode) -> Result<Option<i
         .flatten())
 }
 
+/// Rows collected per transaction by [`gc_dead_rows`].
+/// ponytail: a fixed batch; derive it from the measured longest hold
+/// (design S4, the G5 gate on 30,000 dead chunks) when that runs.
+const GC_BATCH: usize = 10_000;
+
+/// Delete the dead rows and dead hide records of `layer` that no pin on it
+/// sees any more (design S4, G5), and what goes with them: the terms of a
+/// dead chunk, and the hide records descendants hold on a deleted row. Returns
+/// how many rows and records went.
+///
+/// A dead row `(born, died)` is still needed while some pin `p` on the layer
+/// has `born <= p < died`; the layer itself never reads its dead rows. The
+/// pins are the distinct `layer_lens.pin` of the layer, usually a handful, so
+/// the test is a few integer comparisons on each candidate, which the
+/// `*_nonbase` index yields without reading live rows. One transaction per
+/// batch: an interrupted run leaves only harmless garbage the next one takes.
+pub(crate) fn gc_dead_rows(conn: &Connection, layer: i64) -> rusqlite::Result<usize> {
+    let pins: Vec<i64> = conn
+        .prepare("SELECT DISTINCT pin FROM main.layer_lens WHERE ancestor = ?1 ORDER BY pin")?
+        .query_map([layer], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let unseen = |alias: &str| {
+        pins.iter()
+            .map(|p| format!(" AND NOT ({alias}.born <= {p} AND {alias}.died > {p})"))
+            .collect::<String>()
+    };
+    conn.execute_batch("CREATE TEMP TABLE IF NOT EXISTS gc_rids(rid INTEGER PRIMARY KEY);")?;
+    let mut gone = 0;
+    for t in TABLES {
+        let terms = if t.view == "chunks" {
+            "DELETE FROM main.chunk_terms WHERE chunk_id IN (SELECT rid FROM temp.gc_rids);
+"
+        } else {
+            ""
+        };
+        // The `(layer <> 1 OR died IS NOT NULL)` term is the `*_nonbase`
+        // index's own condition, which lets SQLite use it for the root too.
+        let batch = format!(
+            "INSERT INTO temp.gc_rids SELECT p.rid FROM main.{phys} p \
+               WHERE (p.layer <> {ROOT} OR p.died IS NOT NULL) AND p.layer = {layer} \
+               AND p.died IS NOT NULL{unseen} LIMIT {GC_BATCH};\n\
+             {terms}\
+             DELETE FROM main.hidden WHERE tbl = {code} AND rid IN (SELECT rid FROM temp.gc_rids);\n\
+             DELETE FROM main.{phys} WHERE rid IN (SELECT rid FROM temp.gc_rids);",
+            phys = t.phys,
+            code = t.code,
+            unseen = unseen("p"),
+        );
+        loop {
+            let tx = conn.unchecked_transaction()?;
+            tx.execute_batch(&batch)?;
+            let n = tx.query_row("SELECT count(*) FROM temp.gc_rids", [], |r| {
+                r.get::<_, i64>(0)
+            })? as usize;
+            tx.execute_batch("DELETE FROM temp.gc_rids;")?;
+            tx.commit()?;
+            gone += n;
+            if n < GC_BATCH {
+                break;
+            }
+        }
+    }
+    gone += conn.execute(
+        &format!(
+            "DELETE FROM main.hidden WHERE hidden.layer = ?1 AND hidden.died IS NOT NULL{}",
+            unseen("hidden")
+        ),
+        [layer],
+    )?;
+    Ok(gone)
+}
+
 /// Add a layer of `parent` for `branch`, checked out at `worktree` (design G1
 /// step 2): its lens is the parent's, plus the parent pinned at its current
 /// epoch.
@@ -1051,34 +1123,7 @@ pub(crate) fn create_child_layer(
     let Some(parent_epoch) = parent_epoch else {
         return refused(parent, "the store has no such active layer to be a parent");
     };
-    let dirty: Option<(i64, Option<String>)> = tx
-        .query_row(
-            "SELECT id, worktree FROM main.layers WHERE working_epoch IS NOT NULL AND (id = ?1 \
-             OR id IN (SELECT ancestor FROM main.layer_lens WHERE layer = ?1)) \
-             ORDER BY id LIMIT 1",
-            [parent],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
-    if let Some((dirty, path)) = dirty {
-        // The root's worktree holds the store, so only a child's can be gone.
-        return refused(
-            dirty,
-            match path {
-                Some(path) if !Path::new(&path).is_dir() => format!(
-                    "its last sync did not finish and its worktree {path} is gone, so it \
-                     cannot be pinned; choose another parent with `semgraph init --parent`"
-                ),
-                Some(path) => format!(
-                    "its last sync did not finish, so it cannot be pinned; run `semgraph sync \
-                     {path}` first"
-                ),
-                None => "its last sync did not finish, so it cannot be pinned; run `semgraph \
-                         sync` in the root worktree first"
-                    .to_string(),
-            },
-        );
-    }
+    refuse_unfinished_chain(&tx, parent)?;
     let existing: Option<(i64, Option<i64>, String)> = tx
         .query_row(
             "SELECT id, parent_id, status FROM main.layers WHERE branch = ?1",
@@ -1110,17 +1155,142 @@ pub(crate) fn create_child_layer(
         rusqlite::params![branch, parent, worktree],
     )?;
     let id = tx.last_insert_rowid();
-    tx.execute(
-        "INSERT INTO main.layer_lens(layer, ancestor, pin, depth) \
-         SELECT ?1, ancestor, pin, depth + 1 FROM main.layer_lens WHERE layer = ?2",
-        [id, parent],
-    )?;
-    tx.execute(
-        "INSERT INTO main.layer_lens(layer, ancestor, pin, depth) VALUES (?1, ?2, ?3, 1)",
-        [id, parent, parent_epoch],
-    )?;
+    pin_chain(&tx, id, parent, parent_epoch)?;
     tx.commit()?;
     Ok(id)
+}
+
+/// Refuse to pin `parent` while it, or a layer it reads, is mid-sync: a pin
+/// must name a finished epoch.
+fn refuse_unfinished_chain(conn: &Connection, parent: i64) -> Result<(), LensError> {
+    let dirty: Option<(i64, Option<String>)> = conn
+        .query_row(
+            "SELECT id, worktree FROM main.layers WHERE working_epoch IS NOT NULL AND (id = ?1 \
+             OR id IN (SELECT ancestor FROM main.layer_lens WHERE layer = ?1)) \
+             ORDER BY id LIMIT 1",
+            [parent],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((dirty, path)) = dirty else {
+        return Ok(());
+    };
+    // The root's worktree holds the store, so only a child's can be gone.
+    refused(
+        dirty,
+        match path {
+            Some(path) if !Path::new(&path).is_dir() => format!(
+                "its last sync did not finish and its worktree {path} is gone, so it \
+                 cannot be pinned; choose another parent with `semgraph init --parent`"
+            ),
+            Some(path) => format!(
+                "its last sync did not finish, so it cannot be pinned; run `semgraph sync \
+                 {path}` first"
+            ),
+            None => "its last sync did not finish, so it cannot be pinned; run `semgraph \
+                     sync` in the root worktree first"
+                .to_string(),
+        },
+    )
+}
+
+/// Give `layer` the lens of `parent` plus `parent` pinned at `parent_epoch`.
+fn pin_chain(
+    conn: &Connection,
+    layer: i64,
+    parent: i64,
+    parent_epoch: i64,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO main.layer_lens(layer, ancestor, pin, depth) \
+         SELECT ?1, ancestor, pin, depth + 1 FROM main.layer_lens WHERE layer = ?2",
+        [layer, parent],
+    )?;
+    conn.execute(
+        "INSERT INTO main.layer_lens(layer, ancestor, pin, depth) VALUES (?1, ?2, ?3, 1)",
+        [layer, parent, parent_epoch],
+    )?;
+    Ok(())
+}
+
+/// Drop what [`install`] put on `conn`: the views (their triggers go with
+/// them), the exclusion tables and the writer's scratch tables. `install`
+/// may then build the lens again, as for a connection just opened.
+pub(crate) fn uninstall(conn: &Connection) -> rusqlite::Result<()> {
+    let mut sql = String::new();
+    for t in TABLES {
+        sql += &format!(
+            "DROP VIEW IF EXISTS temp.{view};\nDROP TABLE IF EXISTS temp.x_{view};\n",
+            view = t.view
+        );
+    }
+    sql += "DROP TABLE IF EXISTS temp.lens_reuse;\n\
+            DROP TABLE IF EXISTS temp.lens_killed;\n\
+            DROP TABLE IF EXISTS temp.lens_changes;\n";
+    conn.execute_batch(&sql)
+}
+
+/// Re-anchor `layer` (design S4, G4, step T1): make it what a layer just
+/// created on its parent is, keeping its id, so the full sync that follows
+/// writes exactly what the branch changes against the parent as it now is.
+///
+/// In one transaction: the parent's chain must have no unfinished sync (a
+/// pin names a finished epoch); the layer's stats go, so the sync hashes the
+/// whole tree; every live row and hide record of the layer ends at the
+/// working epoch `born` (it dies where a pin of a descendant sees it, born at
+/// or before `maxpin`, and goes otherwise, as a sync would end it); and the
+/// chain is pinned again like [`create_child_layer`] pins it.
+///
+/// The caller is the layer's sync, under the sync lock, with its lens of the
+/// old chain still installed (its `lens_killed` scratch table is used); it
+/// [`uninstall`]s and installs the lens again afterwards.
+pub(crate) fn reset_for_reanchor(
+    conn: &Connection,
+    layer: i64,
+    born: i64,
+) -> Result<(), LensError> {
+    let parent: Option<i64> = conn.query_row(
+        "SELECT parent_id FROM main.layers WHERE id = ?1",
+        [layer],
+        |r| r.get(0),
+    )?;
+    let Some(parent) = parent else {
+        return refused(layer, "the root has no parent to re-anchor on");
+    };
+    let tx = conn.unchecked_transaction()?;
+    refuse_unfinished_chain(&tx, parent)?;
+    let parent_epoch: i64 = tx.query_row(
+        "SELECT epoch FROM main.layers WHERE id = ?1",
+        [parent],
+        |r| r.get(0),
+    )?;
+    let maxpin: i64 = tx.query_row(
+        "SELECT IFNULL(MAX(pin), 0) FROM main.layer_lens WHERE ancestor = ?1",
+        [layer],
+        |r| r.get(0),
+    )?;
+    let c = Ctx {
+        layer,
+        born,
+        maxpin,
+        children: 0,
+    };
+    let mut sql = format!("DELETE FROM main.file_stats WHERE layer = {layer};\n");
+    for t in TABLES {
+        sql += &end_own(t, &format!("p.layer = {layer} AND p.died IS NULL"), c);
+    }
+    if maxpin > 0 {
+        sql += &format!(
+            "UPDATE main.hidden SET died = {born} \
+             WHERE layer = {layer} AND died IS NULL AND born <= {maxpin};\n"
+        );
+    }
+    sql += &format!("DELETE FROM main.hidden WHERE layer = {layer} AND died IS NULL;\n");
+    sql += &format!("DELETE FROM main.layer_lens WHERE layer = {layer};\n");
+    tx.execute_batch(&sql)?;
+    pin_chain(&tx, layer, parent, parent_epoch)?;
+    tx.commit()?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1365,6 +1535,176 @@ mod tests {
             .unwrap()
             .collect::<rusqlite::Result<_>>()
             .unwrap()
+    }
+
+    /// The TEMP objects of `conn`'s lens, by type and name.
+    fn temp_objects(conn: &Connection) -> Vec<(String, String)> {
+        conn.prepare("SELECT type, name FROM sqlite_temp_master ORDER BY type, name")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    /// Design S4, G4 (T1): a buffer with a ticket re-anchors on a root that
+    /// moved. The buffer then sees the root's new state and none of its own
+    /// rows; the ticket sees exactly what it pinned. The lens built again on
+    /// the same connection has exactly the objects of a fresh one.
+    #[test]
+    fn reanchoring_a_buffer_leaves_its_ticket_alone() {
+        let (dir, _root) = layered("reanchor");
+        let path = dir.join("db.sqlite");
+        // Layer 3 becomes a ticket of buffer 2.
+        let root = open(&path, 1);
+        root.execute_batch(
+            "UPDATE layers SET parent_id = 2, epoch = 1 WHERE id = 3;
+             UPDATE layers SET epoch = 1 WHERE id = 2;
+             INSERT INTO layer_lens VALUES (3, 2, 1, 1);
+             UPDATE layer_lens SET depth = 2 WHERE layer = 3 AND ancestor = 1;",
+        )
+        .unwrap();
+        // The buffer renames `a` and deletes `b` (a hide record) at epoch 2.
+        let (buffer, w) = sync(&path, 2);
+        buffer
+            .execute("UPDATE nodes SET name = 'alpha2' WHERE id = 'a'", [])
+            .unwrap();
+        buffer
+            .execute("DELETE FROM nodes WHERE id = 'b'", [])
+            .unwrap();
+        finish(&buffer, 2, w);
+        let ticket_before = open(&path, 3);
+        let (ticket_names, ticket_refs) = (
+            names(&ticket_before),
+            count(&ticket_before, "SELECT count(*) FROM unresolved_refs"),
+        );
+        assert_eq!(names(&open(&path, 2)), ["alpha2"]);
+        // The ticket pinned the buffer at 1: it still sees the root's rows.
+        assert_eq!(ticket_names, ["alpha", "beta"]);
+        root.execute(
+            "UPDATE layer_lens SET pin = 2 WHERE layer = 3 AND ancestor = 2",
+            [],
+        )
+        .unwrap();
+        let ticket_before = open(&path, 3);
+        let (ticket_names, ticket_refs) = (
+            names(&ticket_before),
+            count(&ticket_before, "SELECT count(*) FROM unresolved_refs"),
+        );
+        assert_eq!(ticket_names, ["alpha2"]);
+
+        // The root moves on: `c` is new.
+        let (root_sync, w) = sync(&path, 1);
+        node(&root_sync, "c", "gamma");
+        finish(&root_sync, 1, w);
+
+        let (buffer, w) = sync(&path, 2);
+        let fresh = temp_objects(&buffer);
+        reset_for_reanchor(&buffer, 2, w).unwrap();
+        uninstall(&buffer).unwrap();
+        assert!(temp_objects(&buffer).is_empty());
+        install(&buffer, 2, LensMode::Sync).unwrap();
+        assert_eq!(temp_objects(&buffer), fresh);
+        assert_eq!(names(&buffer), ["alpha", "beta", "gamma"]);
+        assert_eq!(
+            count(
+                &buffer,
+                "SELECT pin FROM layer_lens WHERE layer = 2 AND ancestor = 1"
+            ),
+            2
+        );
+        finish(&buffer, 2, w);
+
+        let ticket = open(&path, 3);
+        assert_eq!(names(&ticket), ticket_names);
+        assert_eq!(
+            count(&ticket, "SELECT count(*) FROM unresolved_refs"),
+            ticket_refs
+        );
+        invariants(&path);
+
+        // The buffer's rows the ticket pins stay through a collection.
+        gc_dead_rows(&root, 2).unwrap();
+        gc_dead_rows(&root, 1).unwrap();
+        assert_eq!(names(&open(&path, 3)), ticket_names);
+
+        // The root cannot re-anchor; a refused reset writes nothing.
+        assert!(matches!(
+            reset_for_reanchor(&root, 1, 9),
+            Err(LensError::Layer { .. })
+        ));
+        invariants(&path);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Design S4, G5: a dead row goes once no pin on its layer sees it, with
+    /// the hide records on it and the FTS entry; until then it stays.
+    #[test]
+    fn collecting_dead_rows_keeps_what_a_pin_sees() {
+        let (dir, _root) = layered("gc");
+        let path = dir.join("db.sqlite");
+        // Layer 2 hides the root's `b` at its pin.
+        open(&path, 2)
+            .execute("DELETE FROM nodes WHERE id = 'b'", [])
+            .unwrap();
+        let b = count(&open(&path, 1), "SELECT rowid FROM nodes WHERE id = 'b'");
+        let (root, w) = sync(&path, 1);
+        root.execute("DELETE FROM nodes WHERE id = 'a'", [])
+            .unwrap();
+        root.execute("UPDATE nodes SET name = 'beta2' WHERE id = 'b'", [])
+            .unwrap();
+        finish(&root, 1, w);
+        let dead = |conn: &Connection| {
+            count(
+                conn,
+                "SELECT count(*) FROM l_nodes WHERE layer = 1 AND died IS NOT NULL",
+            )
+        };
+        assert_eq!(dead(&root), 2);
+        let refs_before = count(&root, "SELECT count(*) FROM l_unresolved_refs");
+
+        // Layer 3 moves to the new epoch; layer 2 still pins 1.
+        root.execute("UPDATE layer_lens SET pin = 2 WHERE layer = 3", [])
+            .unwrap();
+        assert_eq!(gc_dead_rows(&root, 1).unwrap(), 0);
+        assert_eq!(names(&open(&path, 2)), ["alpha"]);
+        assert_eq!(names(&open(&path, 3)), ["beta2"]);
+        assert_eq!(
+            count(&root, "SELECT count(*) FROM l_unresolved_refs"),
+            refs_before
+        );
+
+        // Nobody pins 1 any more: every dead row goes, its FTS entry and the
+        // hide record layer 2 held on `b` with it.
+        root.execute("UPDATE layer_lens SET pin = 2 WHERE layer = 2", [])
+            .unwrap();
+        assert!(gc_dead_rows(&root, 1).unwrap() >= 3);
+        assert_eq!(dead(&root), 0);
+        assert_eq!(
+            count(
+                &root,
+                "SELECT count(*) FROM l_unresolved_refs WHERE died IS NOT NULL"
+            ),
+            0
+        );
+        assert_eq!(
+            count(
+                &root,
+                &format!("SELECT count(*) FROM hidden WHERE rid = {b}")
+            ),
+            0
+        );
+        assert_eq!(
+            count(
+                &root,
+                "SELECT count(*) FROM nodes_fts WHERE nodes_fts MATCH 'name:alpha'"
+            ),
+            0
+        );
+        assert_eq!(names(&open(&path, 3)), ["beta2"]);
+        assert_eq!(gc_dead_rows(&root, 1).unwrap(), 0);
+        invariants(&path);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Design S3: the root syncs while children pin it. Rows a pin sees die

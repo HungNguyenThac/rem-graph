@@ -11,8 +11,9 @@ pub const FRESH_SCHEMA_DESCRIPTION: &str = "Initial schema includes all migratio
 /// it `Outdated` and the next sync or `semgraph index` rebuilds it.
 const LAYERED_SCHEMA_VERSION: i64 = 11;
 
-/// Schema 12 keys a child layer by its branch and records the worktree path
-/// last seen with it (`layers.branch`, `layers.worktree`).
+/// Schema 12 keys a child layer by its branch, records the worktree path last
+/// seen with it, and the commit a pinned layer last indexed clean
+/// (`layers.branch`, `layers.worktree`, `layers.head`).
 const LAYER_BRANCH_SCHEMA_VERSION: i64 = 12;
 
 pub fn ensure_schema_and_migrations(conn: &mut Connection) -> rusqlite::Result<()> {
@@ -121,7 +122,8 @@ fn key_layers_by_branch(conn: &mut Connection) -> rusqlite::Result<()> {
              epoch INTEGER NOT NULL,
              working_epoch INTEGER,
              status TEXT NOT NULL,
-             worktree TEXT
+             worktree TEXT,
+             head TEXT
          );
          INSERT INTO layers_v12 (id, branch, parent_id, epoch, working_epoch, status)
              SELECT id, NULL, parent_id, epoch, working_epoch, status FROM layers WHERE id = 1;

@@ -73,7 +73,11 @@ pub fn finalize_current_test_fixture(paths: &IndexPaths) -> Result<()> {
 ///   except at its working epoch while it is mid-sync;
 /// - a row or hide record that died, died after it was born;
 /// - a rid has at most one live hide record per layer;
-/// - layer-local metadata is never versioned: no such row died or is hidden.
+/// - layer-local metadata is never versioned: no such row died or is hidden;
+/// - (S4) a pin names an existing, active ancestor at or before its epoch, so
+///   a layer being removed is pinned by nobody;
+/// - (S4) no row, hide record, stat or pin belongs to a layer the store no
+///   longer has.
 pub fn check_layer_invariants(db: &std::path::Path) -> Result<()> {
     let conn = rusqlite::Connection::open_with_flags(
         format!("file:{}?immutable=1", db.display()),
@@ -132,5 +136,24 @@ pub fn check_layer_invariants(db: &std::path::Path) -> Result<()> {
         versioned == 0,
         "{versioned} layer-local metadata row(s) died or hidden"
     );
+    let bad_pins = count(
+        "SELECT count(*) FROM layer_lens v LEFT JOIN layers a ON a.id = v.ancestor \
+         WHERE a.id IS NULL OR a.status <> 'active' OR v.pin > a.epoch \
+         OR NOT EXISTS (SELECT 1 FROM layers l WHERE l.id = v.layer)",
+    )?;
+    ensure!(
+        bad_pins == 0,
+        "{bad_pins} pin(s) on a missing or inactive ancestor, past its epoch, or of a missing layer"
+    );
+    tables.push("file_stats".to_string());
+    for table in &tables {
+        let orphans = count(&format!(
+            "SELECT count(*) FROM {table} t WHERE NOT EXISTS (SELECT 1 FROM layers l WHERE l.id = t.layer)"
+        ))?;
+        ensure!(
+            orphans == 0,
+            "{table}: {orphans} row(s) of a layer the store no longer has"
+        );
+    }
     Ok(())
 }

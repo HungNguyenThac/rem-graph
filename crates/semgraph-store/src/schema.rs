@@ -26,7 +26,11 @@ VALUES (1, strftime('%s', 'now') * 1000, 'Initial schema');
 -- One row per branch that reads this store. Layer 1 is the root (the main
 -- branch) and owns the base rows; a child layer is keyed by its `branch`
 -- (`refs/heads/...`), and `worktree` is the path of the worktree last seen
--- with it checked out (NULL for the root), which messages name. `layer_lens`
+-- with it checked out (NULL for the root), which messages name. `head` is the
+-- commit a pinned layer's last finished sync indexed from a clean worktree
+-- (NULL otherwise): it tells a child whether its branch already holds what
+-- the parent indexed, so re-anchoring would shrink the child. `status` is
+-- `active`, or `removing` while a layer's rows are dropped. `layer_lens`
 -- is a layer's resolved ancestor chain with the epoch it sees each ancestor
 -- at; `hidden` records an ancestor's row a layer replaced or deleted for
 -- itself; `file_stats` is each layer's own view of its working tree (size and
@@ -38,7 +42,8 @@ CREATE TABLE IF NOT EXISTS layers (
     epoch INTEGER NOT NULL,
     working_epoch INTEGER,
     status TEXT NOT NULL,
-    worktree TEXT
+    worktree TEXT,
+    head TEXT
 );
 INSERT INTO layers (id, branch, parent_id, epoch, status)
 VALUES (1, NULL, NULL, 1, 'active');
@@ -59,6 +64,9 @@ CREATE TABLE IF NOT EXISTS hidden (
     died INTEGER,
     PRIMARY KEY (tbl, rid, layer, born)
 ) WITHOUT ROWID;
+-- A layer's own hide records: what removing a layer or collecting its dead
+-- records walks, instead of every layer's.
+CREATE INDEX IF NOT EXISTS idx_hidden_layer ON hidden(layer, died);
 
 CREATE TABLE IF NOT EXISTS file_stats (
     layer INTEGER NOT NULL,

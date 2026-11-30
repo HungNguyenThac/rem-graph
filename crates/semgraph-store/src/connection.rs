@@ -180,6 +180,9 @@ pub enum StoreError {
     },
     #[error("cannot create a child layer: layer {layer}: {reason}")]
     ParentLayerRejected { layer: i64, reason: String },
+    /// `semgraph sync --reanchor` refused before writing anything.
+    #[error("cannot re-anchor: layer {layer}: {reason}")]
+    ReanchorRefused { layer: i64, reason: String },
     #[error(
         "the index in {store} has child layer(s) {layers} of other worktrees; `{operation}` would remove their data. {remedy}"
     )]
@@ -336,6 +339,9 @@ pub struct LayerEpochs {
 #[derive(Debug)]
 struct EpochRun {
     working: i64,
+    /// The layer was already mid-sync when this sync began (an earlier one
+    /// did not finish), so its mark is not this sync's to take back.
+    resumed: bool,
     baseline: u64,
     private: std::sync::atomic::AtomicU64,
 }
@@ -395,7 +401,7 @@ impl Store {
                 source,
             }
         })?;
-        let (layer, _) = open_lens(&conn, None, crate::lens::LensMode::Write, db_path)?;
+        let (layer, ..) = open_lens(&conn, None, crate::lens::LensMode::Write, db_path)?;
 
         Ok(Self {
             conn,
@@ -633,9 +639,10 @@ impl Store {
                 } else {
                     crate::lens::LensMode::Write
                 };
-                let (layer, working) = open_lens(&conn, Some(paths), mode, &db_path)?;
+                let (layer, working, resumed) = open_lens(&conn, Some(paths), mode, &db_path)?;
                 let epoch = working.map(|working| EpochRun {
                     working,
+                    resumed,
                     baseline: conn.total_changes(),
                     private: 0.into(),
                 });
@@ -762,7 +769,7 @@ impl Store {
             }
         })?;
         // A rebuild always builds the root layer (`refuse_in_child_layer`).
-        let (layer, _) = open_lens(&conn, None, crate::lens::LensMode::Write, &db_path)?;
+        let (layer, ..) = open_lens(&conn, None, crate::lens::LensMode::Write, &db_path)?;
         Ok(Self {
             conn,
             _source_conn: None,
@@ -1253,6 +1260,105 @@ impl Store {
         self.layer
     }
 
+    /// Whether a layer of the store pins this Store's layer: only then is
+    /// the commit a sync indexed (`layers.head`) worth finding out.
+    pub fn is_pinned(&self) -> Result<bool> {
+        self.conn
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM main.layer_lens WHERE ancestor = ?1)",
+                [self.layer],
+                |r| r.get(0),
+            )
+            .map_err(|source| StoreError::Configure {
+                path: self.path.clone(),
+                source,
+            })
+    }
+
+    /// Re-anchor this sync's layer on its parent as it now is (design S4,
+    /// G4): the layer becomes what `init --parent` would make, under its own
+    /// id, and the full sync that follows writes only what the branch changes
+    /// against the parent's current epoch. Call it first in the sync's body,
+    /// after [`Self::begin_isolated_sync`]: then a reader sees the layer go
+    /// from its old anchor to the new one in the sync's one fold.
+    ///
+    /// Refused, writing nothing, for the root, and while the parent or a layer
+    /// it reads is mid-sync; the refusal also takes back the mid-sync mark
+    /// this sync put on the layer, so the layer stays as it was.
+    pub fn reanchor(&mut self) -> Result<()> {
+        let sql = |path: &Path| {
+            let path = path.to_path_buf();
+            move |source| StoreError::Configure { path, source }
+        };
+        let Some(run) = &self.epoch else {
+            return Err(StoreError::LayerRejected {
+                layer: self.layer,
+                reason: "only a sync re-anchors a layer".to_string(),
+            });
+        };
+        if let Err(error) = crate::lens::reset_for_reanchor(&self.conn, self.layer, run.working) {
+            if !run.resumed && self.conn.total_changes() == run.baseline {
+                self.epoch = None;
+                self.conn
+                    .execute(
+                        "UPDATE main.layers SET working_epoch = NULL WHERE id = ?1",
+                        [self.layer],
+                    )
+                    .map_err(sql(&self.path))?;
+            }
+            return Err(match error {
+                crate::lens::LensError::Sql(source) => sql(&self.path)(source),
+                crate::lens::LensError::Layer { layer, reason } => {
+                    StoreError::ReanchorRefused { layer, reason }
+                }
+            });
+        }
+        crate::lens::uninstall(&self.conn).map_err(sql(&self.path))?;
+        crate::lens::install(&self.conn, self.layer, crate::lens::LensMode::Sync).map_err(
+            |error| match error {
+                crate::lens::LensError::Sql(source) => sql(&self.path)(source),
+                crate::lens::LensError::Layer { layer, reason } => {
+                    StoreError::LayerRejected { layer, reason }
+                }
+            },
+        )?;
+        Ok(())
+    }
+
+    /// This Store's layer and its ancestors, nearest first: the layers whose
+    /// dead rows re-anchoring it may leave unseen, as its pins on them move.
+    /// [`Self::collect_dead_rows`] each after the re-anchoring sync.
+    pub fn lineage(&self) -> Result<Vec<i64>> {
+        let mut layers = vec![self.layer];
+        let mut stmt = self
+            .conn
+            .prepare("SELECT ancestor FROM main.layer_lens WHERE layer = ?1 ORDER BY depth")
+            .map_err(|source| StoreError::Configure {
+                path: self.path.clone(),
+                source,
+            })?;
+        let ancestors = stmt
+            .query_map([self.layer], |r| r.get(0))
+            .and_then(|rows| rows.collect::<rusqlite::Result<Vec<i64>>>())
+            .map_err(|source| StoreError::Configure {
+                path: self.path.clone(),
+                source,
+            })?;
+        layers.extend(ancestors);
+        Ok(layers)
+    }
+
+    /// Delete the dead rows of `layer` no pin on it sees any more (design S4,
+    /// G5); returns how many went. Not a change of any layer's content: what
+    /// every layer sees stays the same, so no epoch moves.
+    pub fn collect_dead_rows(&self, layer: i64) -> Result<usize> {
+        self.private_write(|| crate::lens::gc_dead_rows(&self.conn, layer))
+            .map_err(|source| StoreError::Configure {
+                path: self.path.clone(),
+                source,
+            })
+    }
+
     /// Run `write`, a write that is not content of the layer (its worktree
     /// state, a file's stat), so that it does not move the layer's epoch.
     pub(crate) fn private_write<R>(&self, write: impl FnOnce() -> R) -> R {
@@ -1274,7 +1380,12 @@ impl Store {
     /// succeeded (the chunk pass included); a sync that failed leaves the
     /// layer mid-sync, and the next sync writes at the same working epoch.
     /// A no-op for a Store that is not a sync's.
-    pub fn finish_epoch(&mut self) -> Result<bool> {
+    ///
+    /// `head` is the commit the sync indexed when its worktree was clean
+    /// (`None` otherwise, or when nobody asks: see [`Self::is_pinned`]); it
+    /// is recorded as `layers.head`, which a child compares with its own
+    /// history to tell whether re-anchoring is due.
+    pub fn finish_epoch(&mut self, head: Option<&str>) -> Result<bool> {
         let Some(run) = self.epoch.take() else {
             return Ok(false);
         };
@@ -1282,9 +1393,9 @@ impl Store {
         let moved = self.conn.total_changes() - run.baseline > private;
         self.conn
             .execute(
-                "UPDATE main.layers SET working_epoch = NULL, \
+                "UPDATE main.layers SET working_epoch = NULL, head = ?4, \
                  epoch = CASE WHEN ?2 THEN ?3 ELSE epoch END WHERE id = ?1",
-                rusqlite::params![self.layer, moved, run.working],
+                rusqlite::params![self.layer, moved, run.working, head],
             )
             .map_err(|source| StoreError::Configure {
                 path: self.path.clone(),
@@ -1335,7 +1446,7 @@ fn open_lens(
     paths: Option<&IndexPaths>,
     mode: crate::lens::LensMode,
     db_path: &Path,
-) -> Result<(i64, Option<i64>)> {
+) -> Result<(i64, Option<i64>, bool)> {
     let writable = mode != crate::lens::LensMode::Read;
     let sql = |source| StoreError::Configure {
         path: db_path.to_path_buf(),
@@ -1351,6 +1462,15 @@ fn open_lens(
                 branch: branch.to_string(),
             })?,
     };
+    let resumed: bool = conn
+        .query_row(
+            "SELECT working_epoch IS NOT NULL FROM main.layers WHERE id = ?1",
+            [layer],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(sql)?
+        .unwrap_or(false);
     let working = crate::lens::install(conn, layer, mode).map_err(|error| match error {
         crate::lens::LensError::Sql(source) => sql(source),
         crate::lens::LensError::Layer { layer, reason } => {
@@ -1364,12 +1484,12 @@ fn open_lens(
         )
         .map_err(sql)?;
     }
-    Ok((layer, working))
+    Ok((layer, working, resumed))
 }
 
 fn open_current_read_only(paths: &IndexPaths, lease: IndexLease) -> Result<Store> {
     let (conn, source_conn) = corroborate_current_database(paths)?;
-    let (layer, _) = open_lens(
+    let (layer, ..) = open_lens(
         &conn,
         Some(paths),
         crate::lens::LensMode::Read,

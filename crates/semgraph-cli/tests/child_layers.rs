@@ -521,6 +521,33 @@ fn epoch(root: &Path, layer: i64) -> (i64, Option<i64>) {
     .unwrap()
 }
 
+/// `layers.head` of layer `layer` of the store in `root`.
+fn head(root: &Path, layer: i64) -> Option<String> {
+    let conn = rusqlite::Connection::open_with_flags(
+        format!(
+            "file:{}?immutable=1",
+            root.join(".semgraph/semgraph.db").display()
+        ),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+    )
+    .unwrap();
+    conn.query_row("SELECT head FROM layers WHERE id = ?1", [layer], |r| {
+        r.get(0)
+    })
+    .unwrap()
+}
+
+/// The commit HEAD of `dir` names.
+fn rev(dir: &Path) -> String {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .unwrap();
+    String::from_utf8(output.stdout).unwrap().trim().to_string()
+}
+
 /// Step `step` of the main branch's history in [`a_root_syncs_while_a_child_pins_it`].
 fn master_change(tree: &Path, step: u32) {
     match step {
@@ -567,6 +594,9 @@ fn a_root_syncs_while_a_child_pins_it() {
         ok(&["sync", s(&master)]);
         invariants(&master);
         assert_eq!(epoch(&master, 1), (1 + i64::from(step), None));
+        // A pinned layer records the commit it indexed; a leaf does not.
+        assert_eq!(head(&master, 1), Some(rev(&master)));
+        assert_eq!(head(&master, layer), None);
         assert_same(
             &ticket_graph,
             &view(&master, layer),
@@ -702,6 +732,13 @@ fn a_failed_parent_sync_leaves_its_children_alone() {
     let error = refused(&["init", "--parent", s(&buffer), s(&second)]);
     assert!(error.contains("last sync did not finish"), "{error}");
     assert!(error.contains("semgraph sync"), "{error}");
+    // Design S4: nor does a child re-anchor on it, and the refusal leaves the
+    // child as it was, not mid-sync.
+    let before = epoch(&master, ticket_layer);
+    let error = refused(&["sync", "--reanchor", s(&ticket)]);
+    assert!(error.contains("last sync did not finish"), "{error}");
+    assert_eq!(epoch(&master, ticket_layer), before);
+    assert_same(&pinned, &view(&master, ticket_layer), "the ticket");
 
     ok(&["sync", s(&buffer)]);
     assert_eq!(epoch(&master, buffer_layer).1, None);
@@ -719,7 +756,173 @@ fn a_failed_parent_sync_leaves_its_children_alone() {
         &view(&master, layer_of(&master, &second)),
         "a ticket made after the buffer finished",
     );
+    // The ticket has no change of its own: re-anchored, it is the buffer.
+    commit(&buffer, "buffer");
+    git(&ticket, &["merge", "-q", "--ff-only", "buffer"]);
+    ok(&["sync", "--reanchor", s(&ticket)]);
+    let root_view = view(&master, buffer_layer);
+    assert_same(
+        &root_view,
+        &view(&master, ticket_layer),
+        "the re-anchored ticket",
+    );
     invariants(&master);
+}
+
+/// The files layer `layer` of the store in `root` holds itself (live rows).
+fn own_files(root: &Path, layer: i64) -> Vec<String> {
+    let conn = rusqlite::Connection::open_with_flags(
+        format!(
+            "file:{}?immutable=1",
+            root.join(".semgraph/semgraph.db").display()
+        ),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+    )
+    .unwrap();
+    conn.prepare("SELECT path FROM l_files WHERE layer = ?1 AND died IS NULL ORDER BY path")
+        .unwrap()
+        .query_map([layer], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}
+
+/// How many dead rows layer `layer` of the store in `root` keeps.
+fn dead_rows(root: &Path, layer: i64) -> i64 {
+    let conn = rusqlite::Connection::open_with_flags(
+        format!(
+            "file:{}?immutable=1",
+            root.join(".semgraph/semgraph.db").display()
+        ),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+    )
+    .unwrap();
+    [
+        "l_nodes",
+        "l_edges",
+        "l_files",
+        "l_unresolved_refs",
+        "l_resolved_refs",
+    ]
+    .iter()
+    .map(|table| {
+        conn.query_row(
+            &format!("SELECT count(*) FROM {table} WHERE layer = ?1 AND died IS NOT NULL"),
+            [layer],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap()
+    })
+    .sum()
+}
+
+/// Design S4, G4: `main` moves on and the ticket rebases onto it. A plain
+/// sync keeps the ticket right but makes it hold `main`'s changes too; a
+/// re-anchoring sync brings it back to exactly the files it changes against
+/// `main` as it now is, its graph the same at every step, and drops the dead
+/// rows of `main` nobody sees any more. Re-anchoring the root is refused.
+#[test]
+fn a_rebased_ticket_reanchors_on_its_parent() {
+    let repo = Repo::new("reanchor");
+    let master = repo.path("master");
+    let ticket = repo.worktree("ticket");
+    ok(&["init", s(&master)]);
+    init_parent(&ticket, &master);
+    let layer = layer_of(&master, &ticket);
+    ticket_change(&ticket);
+    commit(&ticket, "ticket");
+    ok(&["sync", s(&ticket)]);
+    let mine = vec!["src/extra.ts", "src/math.ts", "src/util.ts"];
+    assert_eq!(own_files(&master, layer), mine);
+
+    // `main` moves on, apart from what the ticket touches.
+    other_change(&master);
+    write(&master, "src/late.ts", LATE);
+    commit(&master, "main moves");
+    ok(&["sync", s(&master)]);
+    assert_eq!(head(&master, 1), Some(rev(&master)));
+    assert!(
+        dead_rows(&master, 1) > 0,
+        "the ticket's pin keeps main's old rows"
+    );
+
+    git(&ticket, &["rebase", "-q", "main"]);
+    let control = repo.worktree_on("control", "control", "ticket");
+    let expected = independent(&control);
+    ok(&["sync", s(&ticket)]);
+    invariants(&master);
+    assert_same(&expected, &view(&master, layer), "the rebased ticket");
+    assert_eq!(
+        own_files(&master, layer),
+        [
+            "src/app.ts",
+            "src/extra.ts",
+            "src/late.ts",
+            "src/math.ts",
+            "src/util.ts"
+        ],
+        "a plain sync holds main's changes as the ticket's"
+    );
+
+    let refused_root = refused(&["sync", "--reanchor", s(&master)]);
+    assert!(refused_root.contains("no parent"), "{refused_root}");
+
+    let (before, _) = epoch(&master, layer);
+    ok(&["sync", "--reanchor", s(&ticket)]);
+    invariants(&master);
+    assert_same(&expected, &view(&master, layer), "the re-anchored ticket");
+    assert_eq!(own_files(&master, layer), mine);
+    assert_eq!(epoch(&master, layer), (before + 1, None));
+    assert_eq!(
+        status(&ticket)["pins"],
+        serde_json::json!([{"branch": null, "pin": 2, "epoch": 2}])
+    );
+    assert_eq!(dead_rows(&master, 1), 0, "no pin sees main's old rows");
+    assert_eq!(dead_rows(&master, layer), 0);
+    assert_same(
+        &independent(&repo.worktree("control-main")),
+        &view(&master, 1),
+        "main",
+    );
+
+    // Again, with nothing new: the same graph, the same files.
+    ok(&["sync", "--reanchor", s(&ticket)]);
+    assert_same(
+        &expected,
+        &view(&master, layer),
+        "the ticket re-anchored twice",
+    );
+    assert_eq!(own_files(&master, layer), mine);
+    invariants(&master);
+
+    // A re-anchoring sync that fails after the reset publishes what it wrote
+    // and leaves the layer mid-sync; the next plain sync hashes the whole
+    // tree and puts the ticket back.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let tools = ticket.join("tools");
+        fs::set_permissions(&tools, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::read_dir(&tools).is_err() {
+            refused(&["sync", "--reanchor", s(&ticket)]);
+            fs::set_permissions(&tools, fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(epoch(&master, layer).1.is_some(), "the ticket is mid-sync");
+            assert_eq!(status(&ticket)["layerDirty"], true);
+            invariants(&master);
+            ok(&["sync", s(&ticket)]);
+            assert_eq!(epoch(&master, layer).1, None);
+            assert_same(
+                &expected,
+                &view(&master, layer),
+                "the ticket after the failed re-anchor",
+            );
+            assert_eq!(own_files(&master, layer), mine);
+            invariants(&master);
+        } else {
+            // Running as root: permissions do not stop the scan.
+            fs::set_permissions(&tools, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
 }
 
 /// The three checks a child layer makes when it opens the store: a link the

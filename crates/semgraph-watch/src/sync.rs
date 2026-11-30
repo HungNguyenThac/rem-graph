@@ -267,7 +267,7 @@ pub fn sync_project_once_cancellable(
     let project_root = project_root.as_ref();
     let paths = index_paths(project_root)?;
     let scope = ProjectScope::load(project_root, &paths)?;
-    sync_project_once_with_scope(project_root, &paths, &scope, Some(cancel), |_, _| {})
+    sync_project_once_with_scope(project_root, &paths, &scope, Some(cancel), false, |_, _| {})
 }
 
 /// Like [`sync_project_once`] but invokes `on_progress(done, total)` after each
@@ -281,7 +281,29 @@ pub fn sync_project_once_with_progress(
     let project_root = project_root.as_ref();
     let paths = index_paths(project_root)?;
     let scope = ProjectScope::load(project_root, &paths)?;
-    sync_project_once_with_scope(project_root, &paths, &scope, None, on_progress)
+    sync_project_once_with_scope(project_root, &paths, &scope, None, false, on_progress)
+}
+
+/// [`sync_project_once_with_progress`] that first re-anchors the child layer
+/// at `project_root` on its parent as the parent now is (design S4, G4,
+/// `semgraph sync --reanchor`): the layer then holds only what its branch
+/// changes against that parent. One sync, folded once, so a reader sees the
+/// layer at its old anchor or at the new one, never in between. Then the dead
+/// rows no pin sees any more are collected from the layer's lineage.
+pub fn sync_project_reanchor_with_progress(
+    project_root: impl AsRef<Path>,
+    on_progress: impl FnMut(usize, usize),
+) -> Result<SyncOutcome> {
+    let project_root = project_root.as_ref();
+    let paths = index_paths(project_root)?;
+    if !paths.is_child_layer() {
+        bail!(
+            "{} is the root of its index, which has no parent to re-anchor on; `semgraph sync --reanchor` runs in a child layer's worktree",
+            project_root.display()
+        );
+    }
+    let scope = ProjectScope::load(project_root, &paths)?;
+    sync_project_once_with_scope(project_root, &paths, &scope, None, true, on_progress)
 }
 
 /// A sync of a child layer refused because git is merging or rebasing its
@@ -378,6 +400,7 @@ fn sync_project_once_with_scope(
     paths: &IndexPaths,
     scope: &ProjectScope,
     cancel: Option<&SyncCancellation>,
+    reanchor: bool,
     mut on_progress: impl FnMut(usize, usize),
 ) -> Result<SyncOutcome> {
     sync_precheck(project_root, paths)?;
@@ -395,6 +418,11 @@ fn sync_project_once_with_scope(
     match open_sync_writer(paths, cancel)? {
         SyncWriter::Incremental(mut store) => {
             let body = (|| {
+                // On the isolated connection, so the reset is published with
+                // the rest of this sync, in its one fold.
+                if reanchor {
+                    store.reanchor()?;
+                }
                 // Forget the git record before any row moves, and capture git
                 // before the scan, so the record this sync writes is race-safe.
                 crate::git_pending::forget(&store)?;
@@ -440,6 +468,11 @@ fn sync_project_once_with_scope(
                 record_followed_links(&store, &scan.links)?;
                 if let Some(capture) = git_capture {
                     capture.record(&store, project_root, options, !scan.links.is_empty())?;
+                }
+                if reanchor {
+                    for layer in store.lineage()? {
+                        store.collect_dead_rows(layer)?;
+                    }
                 }
                 Ok(outcome)
             })();
@@ -626,7 +659,9 @@ fn fold_sync(
     // The layer's epoch ends after the chunk pass, its last write, and only
     // for a body that succeeded: a failed one leaves the layer mid-sync.
     let finished = match &body {
-        Ok(_) => store.finish_epoch().map(drop),
+        Ok(_) => indexed_head(&store, project_root)
+            .and_then(|head| Ok(store.finish_epoch(head.as_deref())?))
+            .map(drop),
         Err(_) => Ok(()),
     };
     #[cfg(test)]
@@ -636,6 +671,18 @@ fn fold_sync(
     finished?;
     folded?;
     Ok(outcome)
+}
+
+/// The commit a finished sync indexed (`layers.head`), found only for a layer
+/// another layer pins: a child compares it with its own history to tell
+/// whether re-anchoring is due. A pinned root synced only because its
+/// worktree was clean (`sync_precheck`), so it needs no second `git status`.
+fn indexed_head(store: &Store, project_root: &Path) -> Result<Option<String>> {
+    if !store.is_pinned()? {
+        return Ok(None);
+    }
+    let root = store.layer() == semgraph_core::index_paths::ROOT_LAYER;
+    Ok(crate::git_pending::clean_head(project_root, root))
 }
 
 /// Acquire the ONE outer exclusive lease and classify under it. The retained

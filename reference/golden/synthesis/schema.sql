@@ -10,7 +10,8 @@ parent_id INTEGER REFERENCES layers(id),
 epoch INTEGER NOT NULL,
 working_epoch INTEGER,
 status TEXT NOT NULL,
-worktree TEXT
+worktree TEXT,
+head TEXT
 );
 CREATE TABLE sqlite_sequence(name,seq);
 CREATE TABLE layer_lens (
@@ -28,6 +29,7 @@ born INTEGER NOT NULL,
 died INTEGER,
 PRIMARY KEY (tbl, rid, layer, born)
 ) WITHOUT ROWID;
+CREATE INDEX idx_hidden_layer ON hidden(layer, died);
 CREATE TABLE file_stats (
 layer INTEGER NOT NULL,
 path TEXT NOT NULL,

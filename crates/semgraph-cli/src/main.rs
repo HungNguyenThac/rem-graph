@@ -337,6 +337,12 @@ enum Command {
         path: Option<PathBuf>,
         #[arg(short, long)]
         quiet: bool,
+        /// In a child layer's worktree: anchor the layer on its parent as the
+        /// parent now is, so it holds only what this branch changes against
+        /// it (after a rebase or merge of the parent), and drop what no layer
+        /// sees any more.
+        #[arg(long)]
+        reanchor: bool,
         #[command(flatten)]
         diagnostics: DiagnosticArgs,
     },
@@ -833,8 +839,9 @@ fn run(cli: Cli) -> Result<()> {
         Command::Sync {
             path,
             quiet,
+            reanchor,
             diagnostics,
-        } => cmd_sync(path, quiet, diagnostics),
+        } => cmd_sync(path, quiet, reanchor, diagnostics),
         Command::Status { path, json } => cmd_status(path, json),
         Command::Search {
             search,
@@ -1698,7 +1705,7 @@ fn cmd_init_child(
         short_branch(&parent_branch),
         store_project.display()
     );
-    cmd_sync(Some(project.clone()), false, diagnostics).with_context(|| {
+    cmd_sync(Some(project.clone()), false, false, diagnostics).with_context(|| {
         format!(
             "layer {layer} was created but its first sync did not finish; run `semgraph sync {}`",
             project.display()
@@ -2067,7 +2074,12 @@ fn cmd_index(
     Ok(())
 }
 
-fn cmd_sync(path: Option<PathBuf>, quiet: bool, diagnostics: DiagnosticArgs) -> Result<()> {
+fn cmd_sync(
+    path: Option<PathBuf>,
+    quiet: bool,
+    reanchor: bool,
+    diagnostics: DiagnosticArgs,
+) -> Result<()> {
     // Sync must discover authenticated Outdated/Building state so its Store gate
     // can migrate it under one retained exclusive lease. Uninitialized remains
     // discoverable only to reach the typed under-lease rejection; it is never
@@ -2119,7 +2131,7 @@ fn cmd_sync(path: Option<PathBuf>, quiet: bool, diagnostics: DiagnosticArgs) -> 
         "{spinner:.green} Syncing {pos}/{len} files ({elapsed})",
     );
     let mut bar_len_set = false;
-    let outcome = semgraph_watch::sync_project_once_with_progress(&project, |done, total| {
+    let progress = |done: usize, total: usize| {
         if !bar_len_set {
             bar.set_length(total as u64);
             bar_len_set = true;
@@ -2138,7 +2150,12 @@ fn cmd_sync(path: Option<PathBuf>, quiet: bool, diagnostics: DiagnosticArgs) -> 
                 }),
             );
         }
-    })?;
+    };
+    let outcome = if reanchor {
+        semgraph_watch::sync_project_reanchor_with_progress(&project, progress)
+    } else {
+        semgraph_watch::sync_project_once_with_progress(&project, progress)
+    }?;
     finish_phase(&bar, "Synced files");
     diagnostic_run.relocate_to_index_root(paths.current_root());
     let emit_file_complete =

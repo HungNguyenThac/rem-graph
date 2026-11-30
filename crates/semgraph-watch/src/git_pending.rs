@@ -134,23 +134,9 @@ pub fn root_not_clean(root: &Path) -> Option<String> {
             )
         });
     }
-    let Some(out) = git(
-        root,
-        // Explicit, so a `status.showUntrackedFiles=no` config does not hide
-        // an untracked file the sync's scan would index.
-        &[
-            "status",
-            "--porcelain=v1",
-            "-z",
-            "--untracked-files=normal",
-            "--ignore-submodules=none",
-        ],
-    ) else {
+    let Some(dirty) = uncommitted_paths(root) else {
         return Some("could not be read by `git status`".to_string());
     };
-    let dirty: Vec<String> = nul_fields(&out)
-        .filter_map(|entry| entry.get(3..).map(str::to_string))
-        .collect();
     if dirty.is_empty() {
         return None;
     }
@@ -165,6 +151,41 @@ pub fn root_not_clean(root: &Path) -> Option<String> {
         listed += &format!(", and {} more", dirty.len() - SHOWN);
     }
     Some(format!("has {} uncommitted path(s): {listed}", dirty.len()))
+}
+
+/// What `git status` reports in the worktree at `root`, untracked files
+/// included; `None` when git fails or does not answer in time.
+fn uncommitted_paths(root: &Path) -> Option<Vec<String>> {
+    let out = git(
+        root,
+        // Explicit, so a `status.showUntrackedFiles=no` config does not hide
+        // an untracked file the sync's scan would index.
+        &[
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=normal",
+            "--ignore-submodules=none",
+        ],
+    )?;
+    Some(
+        nul_fields(&out)
+            .filter_map(|entry| entry.get(3..).map(str::to_string))
+            .collect(),
+    )
+}
+
+/// The commit HEAD of the worktree at `root` names, when the worktree holds
+/// exactly it: `known_clean` (the caller has just checked), or nothing that
+/// `git status` reports. `None` for a dirty worktree, or when git fails: the
+/// commit a sync indexed (`layers.head`) is then unknown, never guessed.
+pub fn clean_head(root: &Path, known_clean: bool) -> Option<String> {
+    if !known_clean && !uncommitted_paths(root)?.is_empty() {
+        return None;
+    }
+    let out = git(root, &["rev-parse", "--verify", "--quiet", "HEAD"])?;
+    let head = String::from_utf8_lossy(&out).trim().to_string();
+    (!head.is_empty()).then_some(head)
 }
 
 /// Run `git --no-optional-locks <args>` in `root`, with the ambient
