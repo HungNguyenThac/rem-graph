@@ -287,8 +287,10 @@ enum LayersAction {
     /// branches that no layer builds on, and drop the dead rows no layer
     /// sees any more.
     Prune {
-        /// Also remove the leaf layers whose branch is merged into its
-        /// parent's and checked out in no worktree.
+        /// Also remove the leaf layers whose branch is contained in its
+        /// parent's (merged, or without commits of its own: git cannot tell
+        /// the two apart) and checked out in no worktree. Such a layer holds
+        /// nothing its parent lacks, and `init --parent` makes it again.
         #[arg(long)]
         merged: bool,
         /// Print what would be removed; change nothing.
@@ -1904,7 +1906,7 @@ fn cmd_layers_prune(path: Option<PathBuf>, merged: bool, dry_run: bool) -> Resul
                         .flatten()
                         .is_some()
                 {
-                    doomed.push((branch.clone(), "its branch is merged into its parent's"));
+                    doomed.push((branch.clone(), "its branch is contained in its parent's (merged, or no commits of its own)"));
                 }
             }
         }
@@ -1924,10 +1926,10 @@ fn cmd_layers_prune(path: Option<PathBuf>, merged: bool, dry_run: bool) -> Resul
         for (branch, why) in doomed {
             println!("Would remove the layer of {}: {why}", short_branch(&branch));
         }
-        let dead: i64 = layers
-            .iter()
-            .map(|layer| layer.pins.iter().map(|pin| pin.kept_dead).sum::<i64>())
-            .sum();
+        let mut dead = 0;
+        for pin in layers.iter().flat_map(|layer| &layer.pins) {
+            dead += store.kept_dead_rows(pin.ancestor, pin.pin)?;
+        }
         println!("Pins keep {dead} dead row(s); prune drops any no pin sees");
         return Ok(());
     }
@@ -1977,6 +1979,14 @@ fn cmd_layers(path: Option<PathBuf>, json_output: bool) -> Result<()> {
         || false,
     )?;
     let layers = store.layers()?;
+    let mut kept_dead = std::collections::HashMap::new();
+    for pin in layers.iter().flat_map(|layer| &layer.pins) {
+        if let std::collections::hash_map::Entry::Vacant(entry) =
+            kept_dead.entry((pin.ancestor, pin.pin))
+        {
+            entry.insert(store.kept_dead_rows(pin.ancestor, pin.pin)?);
+        }
+    }
     drop(store);
     let branches = semgraph_watch::layers::local_branches(&root);
     let name = |id: i64| -> String {
@@ -2010,7 +2020,8 @@ fn cmd_layers(path: Option<PathBuf>, json_output: bool) -> Result<()> {
                 .flatten()
                 .is_some()
             }) {
-                Some(true) => json!("merged"),
+                // Merged, or no commits of its own: git cannot tell them apart.
+                Some(true) => json!("contained"),
                 _ => json!("present"),
             },
         };
@@ -2036,7 +2047,7 @@ fn cmd_layers(path: Option<PathBuf>, json_output: bool) -> Result<()> {
                 "branch": name(pin.ancestor),
                 "pin": pin.pin,
                 "epoch": layers.iter().find(|a| a.id == pin.ancestor).map(|a| a.epoch),
-                "keptDeadRows": pin.kept_dead,
+                "keptDeadRows": kept_dead.get(&(pin.ancestor, pin.pin)).copied().unwrap_or(0),
             })).collect::<Vec<_>>(),
             "reanchorDue": reanchor,
         }));
@@ -2112,7 +2123,21 @@ fn reanchor_due(
     let Some(pin) = layer.pins.iter().find(|pin| pin.ancestor == parent.id) else {
         return false;
     };
-    semgraph_watch::layers::reanchor_due(worktree, pin.pin, parent.epoch, parent.head.as_deref())
+    // Re-anchoring is refused while the parent or a layer it reads is
+    // mid-sync (a pin names a finished epoch), so it is not due then. The
+    // layer's pins are its parent and every layer the parent reads.
+    let unfinished = layer.pins.iter().any(|pin| {
+        layers
+            .iter()
+            .any(|ancestor| ancestor.id == pin.ancestor && ancestor.mid_sync)
+    });
+    !unfinished
+        && semgraph_watch::layers::reanchor_due(
+            worktree,
+            pin.pin,
+            parent.epoch,
+            parent.head.as_deref(),
+        )
 }
 
 /// `refs/heads/x` as `x`, for messages.

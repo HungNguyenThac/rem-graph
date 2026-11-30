@@ -157,7 +157,9 @@ sync that follows writes only what the branch changes against that parent.
 
 A dead row is kept while some pin on its layer sees it (`born <= pin < died`).
 After a re-anchor, a removal and in `semgraph layers prune`, the dead rows and
-dead `hidden` records no pin sees are deleted in batches, with the
+dead `hidden` records no pin sees are deleted in batches walked forward by
+`born` over the `*_nonbase` index (each kept row is read once, not once per
+batch), with the
 `chunk_terms` of a deleted chunk and every `hidden` record on a deleted row;
 no layer's view changes, so no epoch moves. Removing a layer marks it
 `removing` (no lens opens it from then on), deletes its rows, `hidden`

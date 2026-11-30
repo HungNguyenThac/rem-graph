@@ -872,12 +872,33 @@ fn auto_reanchoring_follows_the_signal_only() {
     git(&ticket, &["rebase", "-q", "main"]);
     let control = repo.worktree_on("control", "control", "ticket");
     let expected = independent(&control);
-    semgraph_watch::sync_changed_paths(
-        &ticket,
-        master.join(".semgraph/semgraph.db"),
-        ["src/app.ts"],
-    )
-    .unwrap();
+    let path_sync = || {
+        semgraph_watch::sync_changed_paths(
+            &ticket,
+            master.join(".semgraph/semgraph.db"),
+            ["src/app.ts"],
+        )
+        .unwrap()
+    };
+    // While `main` has an unfinished sync, re-anchoring would be refused, so
+    // it is not due: the ticket syncs as usual instead of failing.
+    let mark_root = |working: Option<i64>| {
+        rusqlite::Connection::open(master.join(".semgraph/semgraph.db"))
+            .unwrap()
+            .execute(
+                "UPDATE layers SET working_epoch = ?1 WHERE id = 1",
+                [working],
+            )
+            .unwrap();
+    };
+    mark_root(Some(3));
+    assert_eq!(status(&ticket)["reanchorDue"], false);
+    assert_eq!(layers_json(&ticket, "ticket")["reanchorDue"], false);
+    path_sync();
+    ok(&["sync", s(&ticket)]);
+    assert_eq!(pin(), 1);
+    mark_root(None);
+    path_sync();
     assert_eq!(pin(), 2);
     assert_eq!(
         own_files(&master, layer),
@@ -1006,6 +1027,15 @@ fn layers_are_removed_without_touching_the_others() {
     // A deleted branch and a renamed one: their leaves go when the root syncs.
     git(&master, &["worktree", "remove", "--force", s(&sibling)]);
     git(&master, &["branch", "-D", "sibling"]);
+    // Its last sync died: with the branch gone no sync can finish it, so the
+    // mark does not keep the layer.
+    rusqlite::Connection::open(master.join(".semgraph/semgraph.db"))
+        .unwrap()
+        .execute(
+            "UPDATE layers SET working_epoch = epoch + 1 WHERE id = ?1",
+            [sibling_layer],
+        )
+        .unwrap();
     let renamed = layer_of(&master, &ticket);
     git(&ticket, &["branch", "-m", "ticket-renamed"]);
     write(&master, "src/late.ts", LATE);
@@ -1045,6 +1075,7 @@ fn layers_are_removed_without_touching_the_others() {
     let merged_layer = layer_of(&master, &merged);
     git(&master, &["worktree", "remove", "--force", s(&merged)]);
     git(&master, &["merge", "-q", "--ff-only", "merged"]);
+    assert_eq!(layers_json(&master, "merged")["branchState"], "contained");
     ok(&["layers", "prune", "-p", s(&master)]);
     assert!(rows_of(&master, merged_layer) > 0);
     ok(&["layers", "prune", "--merged", "-p", s(&master)]);
@@ -1190,8 +1221,8 @@ fn a_rebased_ticket_reanchors_on_its_parent() {
     invariants(&master);
 
     // A re-anchoring sync that fails after the reset publishes what it wrote
-    // and leaves the layer mid-sync; the next plain sync hashes the whole
-    // tree and puts the ticket back.
+    // and leaves the layer mid-sync; the next sync, even a watcher's sync of
+    // one unrelated path, hashes the whole tree and puts the ticket back.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -1203,7 +1234,12 @@ fn a_rebased_ticket_reanchors_on_its_parent() {
             assert!(epoch(&master, layer).1.is_some(), "the ticket is mid-sync");
             assert_eq!(status(&ticket)["layerDirty"], true);
             invariants(&master);
-            ok(&["sync", s(&ticket)]);
+            semgraph_watch::sync_changed_paths(
+                &ticket,
+                master.join(".semgraph/semgraph.db"),
+                ["src/app.ts"],
+            )
+            .unwrap();
             assert_eq!(epoch(&master, layer).1, None);
             assert_same(
                 &expected,

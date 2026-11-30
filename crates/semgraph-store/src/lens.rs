@@ -1029,7 +1029,9 @@ pub(crate) fn physical_tables() -> Vec<&'static str> {
 /// Rows collected per transaction by [`gc_dead_rows`].
 /// ponytail: a fixed batch; derive it from the measured longest hold
 /// (design S4, the G5 gate on 30,000 dead chunks) when that runs.
-const GC_BATCH: usize = 10_000;
+/// The crate's own tests use a tiny batch, so every collection and removal
+/// they run crosses batch boundaries, a shared `born` included.
+const GC_BATCH: usize = if cfg!(test) { 2 } else { 10_000 };
 
 /// Delete the dead rows and dead hide records of `layer` that no pin on it
 /// sees any more (design S4, G5), and what goes with them: the terms of a
@@ -1062,18 +1064,21 @@ pub(crate) fn gc_dead_rows(conn: &Connection, layer: i64) -> rusqlite::Result<us
         };
         // The `(layer <> 1 OR died IS NOT NULL)` term is the `*_nonbase`
         // index's own condition, which lets SQLite use it for the root too.
-        let batch = format!(
-            "INSERT INTO temp.gc_rids SELECT p.rid FROM main.{phys} p \
-               WHERE (p.layer <> {ROOT} OR p.died IS NOT NULL) AND p.layer = {layer} \
-               AND p.died IS NOT NULL{unseen} LIMIT {GC_BATCH};\n\
-             {terms}\
-             DELETE FROM main.hidden WHERE tbl = {code} AND rid IN (SELECT rid FROM temp.gc_rids);\n\
-             DELETE FROM main.{phys} WHERE rid IN (SELECT rid FROM temp.gc_rids);",
-            phys = t.phys,
-            code = t.code,
-            unseen = unseen("p"),
-        );
-        gone += in_batches(conn, &batch)?;
+        let unseen = unseen("p");
+        gone += in_batches(conn, |from| {
+            format!(
+                "INSERT INTO temp.gc_rids SELECT p.rid, p.born FROM main.{phys} p \
+                   WHERE (p.layer <> {ROOT} OR p.died IS NOT NULL) AND p.layer = {layer} \
+                   AND p.born >= {from} AND p.died IS NOT NULL{unseen} \
+                   ORDER BY p.born LIMIT {GC_BATCH};\n\
+                 {terms}\
+                 DELETE FROM main.hidden WHERE tbl = {code} \
+                   AND rid IN (SELECT rid FROM temp.gc_rids);\n\
+                 DELETE FROM main.{phys} WHERE rid IN (SELECT rid FROM temp.gc_rids);",
+                phys = t.phys,
+                code = t.code,
+            )
+        })?;
     }
     gone += conn.execute(
         &format!(
@@ -1140,14 +1145,16 @@ pub(crate) fn remove_layer(conn: &Connection, layer: i64) -> Result<Vec<i64>, Le
         } else {
             ""
         };
-        let batch = format!(
-            "INSERT INTO temp.gc_rids SELECT rid FROM main.{phys} \
-               WHERE (layer <> {ROOT} OR died IS NOT NULL) AND layer = {layer} LIMIT {GC_BATCH};\n\
-             {terms}\
-             DELETE FROM main.{phys} WHERE rid IN (SELECT rid FROM temp.gc_rids);",
-            phys = t.phys,
-        );
-        in_batches(conn, &batch)?;
+        in_batches(conn, |from| {
+            format!(
+                "INSERT INTO temp.gc_rids SELECT rid, born FROM main.{phys} \
+                   WHERE (layer <> {ROOT} OR died IS NOT NULL) AND layer = {layer} \
+                   AND born >= {from} ORDER BY born LIMIT {GC_BATCH};\n\
+                 {terms}\
+                 DELETE FROM main.{phys} WHERE rid IN (SELECT rid FROM temp.gc_rids);",
+                phys = t.phys,
+            )
+        })?;
     }
     let tx = conn.unchecked_transaction()?;
     tx.execute_batch(&format!(
@@ -1160,23 +1167,37 @@ pub(crate) fn remove_layer(conn: &Connection, layer: i64) -> Result<Vec<i64>, Le
     Ok(ancestors)
 }
 
-/// Run `batch`, which fills `temp.gc_rids` with at most [`GC_BATCH`] rids
-/// and deletes what they name, one transaction at a time until a batch comes
-/// up short. Returns how many rids it took.
-fn in_batches(conn: &Connection, batch: &str) -> rusqlite::Result<usize> {
-    conn.execute_batch("CREATE TEMP TABLE IF NOT EXISTS gc_rids(rid INTEGER PRIMARY KEY);")?;
+/// Run the batch `batch(from)` builds, which fills `temp.gc_rids` with at
+/// most [`GC_BATCH`] `(rid, born)` of rows born at or after `from`, in `born`
+/// order, and deletes what they name: one transaction at a time until a
+/// batch comes up short. Returns how many rids it took.
+///
+/// Each batch starts where the last one ended (the highest `born` it took)
+/// instead of at the layer's first row, so the rows a batch keeps (live, or
+/// dead and still pinned) are walked once in all, not once per batch: the
+/// `*_nonbase` index is `(layer, born, died)`, so the walk is a range seek.
+/// Rows sharing the boundary `born` are seen again, at most one group.
+fn in_batches(conn: &Connection, batch: impl Fn(i64) -> String) -> rusqlite::Result<usize> {
+    conn.execute_batch(
+        "CREATE TEMP TABLE IF NOT EXISTS gc_rids(rid INTEGER PRIMARY KEY, born INTEGER NOT NULL);",
+    )?;
     let mut gone = 0;
+    // Not `i64::MIN`: SQLite reads that literal as a REAL.
+    let mut from = i64::MIN + 1;
     loop {
         let tx = conn.unchecked_transaction()?;
-        tx.execute_batch(batch)?;
-        let n = tx.query_row("SELECT count(*) FROM temp.gc_rids", [], |r| {
-            r.get::<_, i64>(0)
-        })? as usize;
+        tx.execute_batch(&batch(from))?;
+        let (n, last): (i64, Option<i64>) =
+            tx.query_row("SELECT count(*), max(born) FROM temp.gc_rids", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?;
         tx.execute_batch("DELETE FROM temp.gc_rids;")?;
         tx.commit()?;
+        let n = n as usize;
         gone += n;
-        if n < GC_BATCH {
-            return Ok(gone);
+        match last {
+            Some(last) if n == GC_BATCH => from = last,
+            _ => return Ok(gone),
         }
     }
 }
@@ -1723,6 +1744,48 @@ mod tests {
             reset_for_reanchor(&root, 1, 9),
             Err(LensError::Layer { .. })
         ));
+        invariants(&path);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Design S4, G5, batched: more dead rows than a batch takes, all born at
+    /// the same epoch and behind a dead row a pin still sees, all go, each
+    /// batch picking up where the last ended (the tests' batch is 2).
+    #[test]
+    fn collecting_crosses_batches_of_one_epoch() {
+        let (dir, _root) = layered("gc-batches");
+        let path = dir.join("db.sqlite");
+        let ids = ["c1", "c2", "c3", "c4", "c5"];
+        let (root, w) = sync(&path, 1);
+        for id in ids {
+            node(&root, id, id);
+        }
+        root.execute("DELETE FROM nodes WHERE id = 'a'", [])
+            .unwrap();
+        finish(&root, 1, w);
+        // Layer 3 sees the new rows; layer 2 still sees `a`, dead since 2.
+        root.execute("UPDATE layer_lens SET pin = 2 WHERE layer = 3", [])
+            .unwrap();
+        let (root, w) = sync(&path, 1);
+        for id in ids {
+            root.execute("DELETE FROM nodes WHERE id = ?1", [id])
+                .unwrap();
+        }
+        finish(&root, 1, w);
+        root.execute("UPDATE layer_lens SET pin = 3 WHERE layer = 3", [])
+            .unwrap();
+        let dead = |sql: &str| count(&root, sql);
+        assert_eq!(
+            dead("SELECT count(*) FROM l_nodes WHERE layer = 1 AND died = 3"),
+            5
+        );
+        gc_dead_rows(&root, 1).unwrap();
+        assert_eq!(
+            dead("SELECT count(*) FROM l_nodes WHERE layer = 1 AND died IS NOT NULL AND born = 2"),
+            0
+        );
+        assert_eq!(names(&open(&path, 2)), ["alpha", "beta"]);
+        assert_eq!(names(&open(&path, 3)), ["beta"]);
         invariants(&path);
         std::fs::remove_dir_all(&dir).unwrap();
     }

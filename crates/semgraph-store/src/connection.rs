@@ -361,9 +361,6 @@ pub struct LayerInfo {
 pub struct LayerPin {
     pub ancestor: i64,
     pub pin: i64,
-    /// Dead rows of the ancestor this pin sees: what re-anchoring would let
-    /// go, unless another pin sees them too.
-    pub kept_dead: i64,
 }
 
 /// One sync's working epoch, and what tells whether it changed the layer's
@@ -1325,46 +1322,47 @@ impl Store {
                 .collect::<rusqlite::Result<_>>()
             })
             .map_err(sql)?;
-        let tables = crate::lens::physical_tables();
-        for layer in &mut layers {
-            layer.pins = self
-                .conn
-                .prepare(
-                    "SELECT v.ancestor, v.pin FROM main.layer_lens v \
-                     WHERE v.layer = ?1 ORDER BY v.depth",
-                )
-                .and_then(|mut stmt| {
-                    stmt.query_map([layer.id], |r| Ok((r.get(0)?, r.get(1)?)))?
-                        .collect::<rusqlite::Result<Vec<(i64, i64)>>>()
-                })
-                .map_err(sql)?
-                .into_iter()
-                .map(|(ancestor, pin)| {
-                    // Dead rows of the ancestor that this pin alone may need.
-                    let kept = tables
-                        .iter()
-                        .map(|phys| {
-                            self.conn.query_row(
-                                &format!(
-                                    "SELECT count(*) FROM main.{phys} \
-                                     WHERE (layer <> 1 OR died IS NOT NULL) AND layer = ?1 \
-                                     AND died IS NOT NULL AND born <= ?2 AND died > ?2"
-                                ),
-                                [ancestor, pin],
-                                |r| r.get::<_, i64>(0),
-                            )
-                        })
-                        .sum::<rusqlite::Result<i64>>()?;
-                    Ok(LayerPin {
-                        ancestor,
-                        pin,
-                        kept_dead: kept,
-                    })
-                })
-                .collect::<rusqlite::Result<_>>()
-                .map_err(sql)?;
+        let mut pins = self
+            .conn
+            .prepare("SELECT layer, ancestor, pin FROM main.layer_lens ORDER BY layer, depth")
+            .map_err(sql)?;
+        let rows = pins
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get(1)?, r.get(2)?)))
+            .map_err(sql)?;
+        for row in rows {
+            let (id, ancestor, pin) = row.map_err(sql)?;
+            // `layers` is ordered by id, so the layer is found by binary search.
+            if let Ok(at) = layers.binary_search_by_key(&id, |layer| layer.id) {
+                layers[at].pins.push(LayerPin { ancestor, pin });
+            }
         }
         Ok(layers)
+    }
+
+    /// The dead rows of `ancestor` that a pin at `pin` sees: what
+    /// re-anchoring the pinning layer would let go, unless another pin sees
+    /// them too. One range count per fact table over its `*_nonbase` index,
+    /// so only `semgraph layers` asks for it; [`Self::layers`] stays cheap
+    /// enough for the root's sync and `init --parent`.
+    pub fn kept_dead_rows(&self, ancestor: i64, pin: i64) -> Result<i64> {
+        crate::lens::physical_tables()
+            .iter()
+            .map(|phys| {
+                self.conn.query_row(
+                    &format!(
+                        "SELECT count(*) FROM main.{phys} \
+                         WHERE (layer <> 1 OR died IS NOT NULL) AND layer = ?1 \
+                         AND died IS NOT NULL AND born <= ?2 AND died > ?2"
+                    ),
+                    [ancestor, pin],
+                    |r| r.get::<_, i64>(0),
+                )
+            })
+            .sum::<rusqlite::Result<i64>>()
+            .map_err(|source| StoreError::Configure {
+                path: self.path.clone(),
+                source,
+            })
     }
 
     /// Finish removing every layer a stopped run left `removing`; returns
@@ -1435,7 +1433,10 @@ impl Store {
     /// For the child layer `paths` works as: its pin on its parent, the
     /// parent's epoch, and the commit the parent last indexed clean
     /// (`layers.head`), which tell whether re-anchoring is due. `None` for a
-    /// root, a layer the store does not have, or a store that cannot be read.
+    /// root, a layer the store does not have, a store that cannot be read,
+    /// and while the parent or a layer it reads is mid-sync: re-anchoring
+    /// would be refused then (a pin names a finished epoch), so it is not due,
+    /// and `reanchor = "auto"` syncs the layer as usual instead of failing.
     /// Read without a lease, like [`Self::has_child_layers`]: a hint, never
     /// what a write relies on.
     #[must_use]
@@ -1450,11 +1451,38 @@ impl Store {
             "SELECT v.pin, p.epoch, p.head FROM layers l \
              JOIN layer_lens v ON v.layer = l.id AND v.ancestor = l.parent_id \
              JOIN layers p ON p.id = l.parent_id \
-             WHERE l.branch = ?1 AND l.status = 'active'",
+             WHERE l.branch = ?1 AND l.status = 'active' \
+             AND NOT EXISTS (SELECT 1 FROM layers a WHERE a.working_epoch IS NOT NULL \
+               AND (a.id = l.parent_id OR a.id IN \
+                 (SELECT ancestor FROM layer_lens WHERE layer = l.parent_id)))",
             [branch],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .ok()
+    }
+
+    /// Whether the layer `paths` works as is mid-sync: its last sync did not
+    /// finish. Its rows may then not match its worktree outside the paths
+    /// that sync touched (a stopped `sync --reanchor` ended every row of the
+    /// layer), so only a full sync, which hashes the whole tree, reconciles
+    /// it. Read without a lease, like [`Self::has_child_layers`]: a hint that
+    /// picks the kind of sync, never what a write relies on.
+    #[must_use]
+    pub fn layer_mid_sync(paths: &IndexPaths) -> bool {
+        let db = paths.current_db();
+        if !db.is_file() {
+            return false;
+        }
+        let Ok((conn, _source)) = open_read_only_without_sidecars(&db) else {
+            return false;
+        };
+        conn.query_row(
+            "SELECT working_epoch IS NOT NULL FROM layers \
+             WHERE CASE WHEN ?1 IS NULL THEN id = 1 ELSE branch = ?1 END",
+            [paths.branch()],
+            |r| r.get(0),
+        )
+        .unwrap_or(false)
     }
 
     /// Whether the store `paths` names has an active child layer. Read

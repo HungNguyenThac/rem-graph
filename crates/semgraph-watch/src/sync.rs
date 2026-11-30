@@ -406,9 +406,10 @@ fn sync_project_once_with_scope(
     sync_precheck(project_root, paths)?;
     // A child layer's sync re-anchors when asked, or under `reanchor = "auto"`
     // when the signal says the parent moved and the branch holds it.
-    let due =
-        paths.is_child_layer() && !reanchor && crate::layers::reanchor_due_for(project_root, paths);
-    let reanchor = reanchor || (due && scope.reanchor_auto);
+    let due = (paths.is_child_layer() && !reanchor)
+        .then(|| crate::layers::check_reanchor_due(project_root, paths))
+        .flatten();
+    let reanchor = reanchor || (due.is_some() && scope.reanchor_auto);
     let outcome = sync_project_once_unchecked(
         project_root,
         paths,
@@ -418,7 +419,7 @@ fn sync_project_once_with_scope(
         &mut on_progress,
     );
     if outcome.is_ok() && paths.is_child_layer() {
-        crate::layers::note_reanchor_due(project_root, due && !reanchor);
+        crate::layers::note_reanchor_due(project_root, due.filter(|_| !reanchor));
     }
     outcome
 }
@@ -830,9 +831,15 @@ fn sync_changed_paths_current_scope(
     // Reloading it for every incremental operation prevents a queued event from
     // re-admitting a file that a newer scope has excluded.
     let scope = ProjectScope::load(project_root, &paths)?;
+    // A layer whose last sync did not finish is reconciled by a full sync:
+    // a path sync would only redo its own paths, and a stopped re-anchoring
+    // ended every row of the layer. Once it finishes, path syncs resume.
+    if Store::layer_mid_sync(&paths) {
+        return sync_project_once_unchecked(project_root, &paths, &scope, cancel, false, |_, _| {});
+    }
     if paths.is_child_layer() {
-        let due = crate::layers::reanchor_due_for(project_root, &paths);
-        if due && scope.reanchor_auto {
+        let due = crate::layers::check_reanchor_due(project_root, &paths);
+        if due.is_some() && scope.reanchor_auto {
             // Re-anchoring hashes the whole tree, which a path sync does not.
             return sync_project_once_unchecked(
                 project_root,
@@ -842,7 +849,7 @@ fn sync_changed_paths_current_scope(
                 true,
                 |_, _| {},
             )
-            .inspect(|_| crate::layers::note_reanchor_due(project_root, false));
+            .inspect(|_| crate::layers::note_reanchor_due(project_root, None));
         }
         let outcome =
             sync_changed_paths_in_scope(project_root, &paths, &scope, changed, cancel, started);

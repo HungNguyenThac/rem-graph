@@ -420,13 +420,17 @@ before or after it, never in between. A layer others build on keeps exactly
 what its children see. It is refused, changing nothing, in the root worktree
 and while the parent, or a layer the parent reads, has an unfinished sync. A
 re-anchoring sync that fails leaves the layer mid-sync (`status` says so);
-the next `semgraph sync` hashes the whole tree and finishes it.
+the next sync of the layer, a watcher's path sync included, hashes the whole
+tree and finishes it. Any sync of a layer that is mid-sync is such a full
+sync.
 
 Re-anchoring is due when the parent has synced past the child's pin and the
 child's branch already holds the commit the parent last indexed from a clean
 worktree (recorded for every layer another layer builds on). `status`
 reports it (`reanchorDue`), as does `semgraph layers`, and a tool answer
-from that worktree ends with a line saying so. With
+from that worktree ends with a line saying so until the layer is re-anchored,
+from any process. It is not due while the parent, or a layer the parent reads,
+has an unfinished sync. With
 
 ```toml
 [layers]
@@ -434,8 +438,8 @@ reanchor = "auto"   # default "manual"
 ```
 
 in the shared index's `config.toml`, a child's sync, a watcher's included,
-re-anchors whenever it is due; a commit in the child alone never makes it
-due. A `[layers]` value that cannot be read leaves `manual` in force, with a
+re-anchors whenever it is due, and syncs as usual otherwise; a commit in the
+child alone never makes it due. A `[layers]` value that cannot be read leaves `manual` in force, with a
 warning.
 
 #### Removing layers
@@ -452,17 +456,20 @@ prune` (or the same removal again) finishes it.
 
 The layer of a deleted branch that no layer builds on is removed when the
 root syncs and when `init --parent` runs, each with a log line naming the
-branch; a renamed branch is a deleted one, and its worktree runs `init
+branch, including one whose last sync did not finish (with its branch gone,
+no sync can); a renamed branch is a deleted one, and its worktree runs `init
 --parent` again. If git cannot list the branches, or lists no main branch,
 nothing is removed. `semgraph layers prune [--merged] [--dry-run] [-p
 <worktree>]` does the same on request, finishes stopped removals, with
-`--merged` also removes the leaf layers whose branch is merged into its
-parent's and checked out in no worktree, and drops every dead row no layer
+`--merged` also removes the leaf layers whose branch is contained in its
+parent's (merged, or without commits of its own: git cannot tell the two
+apart) and checked out in no worktree, and drops every dead row no layer
 sees; `--dry-run` prints what it would remove.
 
 `semgraph layers [path] [--json]` lists every layer of the shared index:
 branch, parent, worktree (and whether it still exists), whether the branch is
-present, merged into its parent's, or deleted, epoch, unfinished sync or
+present, contained in its parent's (merged, or without commits of its own), or
+deleted, epoch, unfinished sync or
 `removing`, how many files the layer holds itself, its pin on each ancestor
 with how many of the ancestor's dead rows that pin keeps, and whether
 re-anchoring is due. It reads under a shared lease.
@@ -471,7 +478,7 @@ re-anchoring is due. It reads under a shared lease.
 semgraph sync --reanchor ~/src/app-ticket-1     # after rebasing the ticket onto main
 semgraph layers ~/src/app                        # what each layer holds and keeps
 semgraph uninit --force ~/src/app-ticket-1       # remove one layer
-semgraph layers prune --merged -p ~/src/app      # remove merged and deleted branches' layers
+semgraph layers prune --merged -p ~/src/app      # remove contained and deleted branches' layers
 ```
 
 ---

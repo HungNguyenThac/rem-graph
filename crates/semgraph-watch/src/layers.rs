@@ -8,8 +8,8 @@
 //! one, which `init --parent` gives a layer again in seconds: the store holds
 //! derived data, so nothing is lost.
 
-use std::collections::BTreeSet;
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use semgraph_store::{LayerInfo, Store};
@@ -55,52 +55,92 @@ pub fn reanchor_due(
 /// `worktree`; `false` for the root.
 #[must_use]
 pub fn reanchor_due_for(worktree: &Path, paths: &semgraph_core::IndexPaths) -> bool {
-    Store::reanchor_inputs(paths)
-        .is_some_and(|(pin, epoch, head)| reanchor_due(worktree, pin, epoch, head.as_deref()))
+    check_reanchor_due(worktree, paths).is_some()
 }
 
-/// Projects whose last sync found re-anchoring due and did not re-anchor, so
-/// a tool answer can say so without asking git on every call.
-fn due_registry() -> &'static std::sync::Mutex<BTreeSet<std::path::PathBuf>> {
-    static DUE: std::sync::OnceLock<std::sync::Mutex<BTreeSet<std::path::PathBuf>>> =
+/// The pin on its parent of the child layer `paths` works as, when
+/// re-anchoring it is due; `None` otherwise. Git runs only once the parent
+/// moved past the pin.
+pub(crate) fn check_reanchor_due(
+    worktree: &Path,
+    paths: &semgraph_core::IndexPaths,
+) -> Option<i64> {
+    Store::reanchor_inputs(paths)
+        .filter(|(pin, epoch, head)| reanchor_due(worktree, *pin, *epoch, head.as_deref()))
+        .map(|(pin, ..)| pin)
+}
+
+/// Projects whose last sync in this process found re-anchoring due and did
+/// not re-anchor, with the layer's pin on its parent then, so a tool answer
+/// can say so without asking git on every call.
+fn due_registry() -> &'static std::sync::Mutex<BTreeMap<PathBuf, i64>> {
+    static DUE: std::sync::OnceLock<std::sync::Mutex<BTreeMap<PathBuf, i64>>> =
         std::sync::OnceLock::new();
     DUE.get_or_init(Default::default)
 }
 
-fn registry_key(project_root: &Path) -> std::path::PathBuf {
+fn registry_key(project_root: &Path) -> PathBuf {
     project_root
         .canonicalize()
         .unwrap_or_else(|_| project_root.to_path_buf())
 }
 
-/// Record what the sync of `project_root` that just finished found.
-pub(crate) fn note_reanchor_due(project_root: &Path, due: bool) {
+/// Record what the sync of `project_root` that just finished found: the
+/// pin re-anchoring is due at, or `None`.
+pub(crate) fn note_reanchor_due(project_root: &Path, due: Option<i64>) {
     if let Ok(mut registry) = due_registry().lock() {
         let key = registry_key(project_root);
-        if due {
-            registry.insert(key);
-        } else {
-            registry.remove(&key);
-        }
+        match due {
+            Some(pin) => registry.insert(key, pin),
+            None => registry.remove(&key),
+        };
     }
 }
 
 /// Whether the last sync of `project_root` in this process found
-/// re-anchoring due (and did not re-anchor).
+/// re-anchoring due, and the layer has not been re-anchored since.
+///
+/// The layer may be re-anchored by another process (`semgraph sync
+/// --reanchor` from a terminal) without this process syncing again, since a
+/// re-anchoring changes no file. So a noted signal is checked against the
+/// store, without git: it holds while the layer still pins its parent where
+/// it did and the parent is past that pin. Only a noted project pays the
+/// read; every other answer is a map lookup.
 #[must_use]
 pub fn reanchor_noted(project_root: &Path) -> bool {
-    due_registry()
+    let key = registry_key(project_root);
+    let Some(noted) = due_registry()
         .lock()
-        .is_ok_and(|registry| registry.contains(&registry_key(project_root)))
+        .ok()
+        .and_then(|registry| registry.get(&key).copied())
+    else {
+        return false;
+    };
+    let holds = crate::sync::index_paths(project_root)
+        .ok()
+        .and_then(|paths| Store::reanchor_inputs(&paths))
+        .is_some_and(|(pin, epoch, _)| pin == noted && epoch > pin);
+    if !holds && let Ok(mut registry) = due_registry().lock() {
+        // Only the entry read above: a sync may have noted a new one since.
+        if registry.get(&key) == Some(&noted) {
+            registry.remove(&key);
+        }
+    }
+    holds
 }
 
 /// The branches of the active leaf layers whose branch is not in
-/// `branches`: no layer pins them, and no sync of theirs is unfinished.
+/// `branches`: no layer pins them.
+///
+/// A layer left mid-sync is lost too. Its caller holds the store (the sync
+/// lock or the exclusive lease, both store-wide), so no sync of it runs: the
+/// mark is a sync that died, and with its branch gone no sync can finish it.
+/// Keeping it would pin its ancestors' dead rows for good.
 #[must_use]
 pub fn lost_branch_leaves(layers: &[LayerInfo], branches: &BTreeSet<String>) -> Vec<String> {
     layers
         .iter()
-        .filter(|layer| layer.status == "active" && !layer.pinned && !layer.mid_sync)
+        .filter(|layer| layer.status == "active" && !layer.pinned)
         .filter_map(|layer| layer.branch.clone())
         .filter(|branch| !branches.contains(branch))
         .collect()
@@ -212,17 +252,32 @@ mod tests {
     }
 
     #[test]
-    fn a_noted_signal_lasts_until_the_next_sync_clears_it() {
+    fn a_noted_signal_lasts_while_the_store_bears_it_out() {
         let project = std::env::temp_dir().join(format!("semgraph-noted-{}", std::process::id()));
         assert!(!reanchor_noted(&project));
-        note_reanchor_due(&project, true);
-        assert!(reanchor_noted(&project));
-        note_reanchor_due(&project, false);
+        note_reanchor_due(&project, Some(1));
+        assert!(
+            due_registry()
+                .lock()
+                .unwrap()
+                .contains_key(&registry_key(&project))
+        );
+        note_reanchor_due(&project, None);
         assert!(!reanchor_noted(&project));
+        // A note the store no longer bears out (no index here at all, as after
+        // a re-anchoring elsewhere moved the pin) is dropped when read.
+        note_reanchor_due(&project, Some(1));
+        assert!(!reanchor_noted(&project));
+        assert!(
+            !due_registry()
+                .lock()
+                .unwrap()
+                .contains_key(&registry_key(&project))
+        );
     }
 
     #[test]
-    fn only_unpinned_finished_layers_of_missing_branches_are_lost() {
+    fn only_unpinned_layers_of_missing_branches_are_lost() {
         let branches: BTreeSet<String> = ["refs/heads/main", "refs/heads/kept"]
             .into_iter()
             .map(str::to_string)
@@ -243,6 +298,11 @@ mod tests {
             mid,
             removing,
         ];
-        assert_eq!(lost_branch_leaves(&layers, &branches), ["refs/heads/gone"]);
+        // A dead sync does not keep a lost layer; a stopped removal is
+        // finished by `finish_removals`, not counted again here.
+        assert_eq!(
+            lost_branch_leaves(&layers, &branches),
+            ["refs/heads/gone", "refs/heads/mid"]
+        );
     }
 }
