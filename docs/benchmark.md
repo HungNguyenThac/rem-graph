@@ -248,6 +248,9 @@ target/release/bench --graph-diff reference/golden/typescript \
   /tmp/cg-fixture-typescript/.semgraph/semgraph.db
 ```
 
+A database side written `<db>@<layer>` is read as that layer of a layered store
+sees it (`semgraph.db@2`); a plain database is read as its root layer.
+
 A database is copied, together with its `-wal` when one exists, into a temporary
 directory and read only there, so the input never gains SQLite sidecars. The
 copy must pass `PRAGMA quick_check`.

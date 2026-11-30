@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::oracle::{CanonicalDb, CanonicalRow, canonicalize_db, load_golden};
+use crate::oracle::{CanonicalDb, CanonicalRow, canonicalize_db_at, load_golden};
 
 /// Placeholder for a group column a surface does not have.
 const NONE: &str = "-";
@@ -91,7 +91,10 @@ impl GraphSource {
 }
 
 /// Load a canonical graph from a golden directory or a SQLite database file.
+/// `<db>@<layer>` reads the database as that layer sees it (default: the root).
 pub fn load_graph(path: &Path) -> Result<(GraphSource, CanonicalDb)> {
+    let (path, layer) = split_layer(path);
+    let path = path.as_path();
     let metadata = fs::metadata(path).with_context(|| format!("cannot read {}", path.display()))?;
     if metadata.is_dir() {
         let graph = load_golden(path)
@@ -114,9 +117,21 @@ pub fn load_graph(path: &Path) -> Result<(GraphSource, CanonicalDb)> {
         fs::copy(&wal, &wal_copy)
             .with_context(|| format!("copying {} to {}", wal.display(), wal_copy.display()))?;
     }
-    let graph = canonicalize_checked(&copy)
+    let graph = canonicalize_checked_at(&copy, layer)
         .with_context(|| format!("cannot canonicalize the database {}", path.display()))?;
     Ok((GraphSource::Database, graph))
+}
+
+/// `db@3` is layer 3 of `db`, unless a file of that very name exists.
+fn split_layer(path: &Path) -> (std::path::PathBuf, i64) {
+    let text = path.to_string_lossy();
+    if !path.exists()
+        && let Some((db, layer)) = text.rsplit_once('@')
+        && let Ok(layer) = layer.parse::<i64>()
+    {
+        return (db.into(), layer);
+    }
+    (path.to_path_buf(), 1)
 }
 
 /// Canonicalize the database at `db` after it passes `PRAGMA quick_check`.
@@ -124,6 +139,11 @@ pub fn load_graph(path: &Path) -> Result<(GraphSource, CanonicalDb)> {
 /// SQLite may write `-wal`/`-shm` sidecars next to `db`, so callers pass a file
 /// they own: a scratch copy, or the index of a scratch project.
 pub fn canonicalize_checked(db: &Path) -> Result<CanonicalDb> {
+    canonicalize_checked_at(db, 1)
+}
+
+/// [`canonicalize_checked`] as the layer `layer` of `db` sees it.
+pub fn canonicalize_checked_at(db: &Path, layer: i64) -> Result<CanonicalDb> {
     if !db.is_file() {
         bail!("{} is not a database file", db.display());
     }
@@ -144,7 +164,7 @@ pub fn canonicalize_checked(db: &Path) -> Result<CanonicalDb> {
             );
         }
     }
-    canonicalize_db(db)
+    canonicalize_db_at(db, layer)
 }
 
 /// Rows per surface of a canonical graph.
@@ -644,6 +664,26 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_trailing_at_layer_selects_the_layer_unless_the_file_exists() {
+        assert_eq!(
+            split_layer(Path::new("/no/such/x.db@3")),
+            ("/no/such/x.db".into(), 3)
+        );
+        assert_eq!(
+            split_layer(Path::new("/no/such/x.db")),
+            ("/no/such/x.db".into(), 1)
+        );
+        assert_eq!(
+            split_layer(Path::new("/no/such/x@y")),
+            ("/no/such/x@y".into(), 1)
+        );
+        let dir = ScratchDir::new("split-layer").unwrap();
+        let odd = dir.path().join("a.db@2");
+        fs::write(&odd, "").unwrap();
+        assert_eq!(split_layer(&odd), (odd.clone(), 1));
+    }
 
     fn row(value: Value) -> CanonicalRow {
         serde_json::from_value(value).expect("object row")
