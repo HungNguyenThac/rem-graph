@@ -9,7 +9,7 @@ pub mod migrations;
 pub mod queries;
 pub mod rebuild;
 pub mod schema;
-#[cfg(feature = "test-hooks")]
+#[cfg(any(test, feature = "test-hooks"))]
 pub mod test_support;
 pub mod uninit;
 pub mod viewer;

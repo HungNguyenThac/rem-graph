@@ -282,7 +282,7 @@ mod tests {
     fn fresh_schema_dedups_duplicate_edge_identities() {
         let mut conn = Connection::open_in_memory().unwrap();
         ensure_schema_and_migrations(&mut conn).unwrap();
-        crate::lens::install(&conn, crate::lens::ROOT, true).unwrap();
+        crate::lens::install(&conn, crate::lens::ROOT, crate::lens::LensMode::Write).unwrap();
         conn.execute_batch(
             "INSERT INTO nodes (id, kind, name, qualified_name, file_path, language, start_line, end_line, start_column, end_column, updated_at)
              VALUES ('function:a','function','a','a','a.rs','rust',1,1,0,0,0),
@@ -307,7 +307,7 @@ mod tests {
     fn fresh_schema_dedups_null_coordinate_edge_identities() {
         let mut conn = Connection::open_in_memory().unwrap();
         ensure_schema_and_migrations(&mut conn).unwrap();
-        crate::lens::install(&conn, crate::lens::ROOT, true).unwrap();
+        crate::lens::install(&conn, crate::lens::ROOT, crate::lens::LensMode::Write).unwrap();
         conn.execute_batch(
             "INSERT INTO nodes (id, kind, name, qualified_name, file_path, language, start_line, end_line, start_column, end_column, updated_at)
              VALUES ('file:a.rs','file','a.rs','a.rs','a.rs','rust',1,1,0,0,0),

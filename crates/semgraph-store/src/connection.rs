@@ -311,6 +311,22 @@ pub struct Store {
     /// The layer this Store reads and writes (1 = root): a child worktree's
     /// is the layer of its branch, found when the lens is built.
     layer: i64,
+    /// The working epoch of the sync this Store writes, if it is one.
+    epoch: Option<EpochRun>,
+}
+
+/// One sync's working epoch, and what tells whether it changed the layer's
+/// content: every row SQLite changed on this connection since the lens was
+/// built (`total_changes`, triggers included), less the writes that are not
+/// content, which the Store functions making them count in `private`.
+/// Forgetting to count a new kind of private write only moves the epoch when
+/// it need not (a needless rebuild of what depends on it), never leaves it
+/// still after the content changed.
+#[derive(Debug)]
+struct EpochRun {
+    working: i64,
+    baseline: u64,
+    private: std::sync::atomic::AtomicU64,
 }
 
 /// One incremental sync whose writes stay in the write-ahead log until it
@@ -368,7 +384,7 @@ impl Store {
                 source,
             }
         })?;
-        let layer = open_lens(&conn, None, true, db_path)?;
+        let (layer, _) = open_lens(&conn, None, crate::lens::LensMode::Write, db_path)?;
 
         Ok(Self {
             conn,
@@ -379,6 +395,7 @@ impl Store {
             lease: None,
             isolation: None,
             layer,
+            epoch: None,
         })
     }
 
@@ -598,7 +615,19 @@ impl Store {
                         source,
                     }
                 })?;
-                let layer = open_lens(&conn, Some(paths), true, &db_path)?;
+                // Only a sync versions its writes: it is the one writer that
+                // ends its epoch (`finish_epoch`).
+                let mode = if purpose == StoreWritePurpose::IncrementalSync {
+                    crate::lens::LensMode::Sync
+                } else {
+                    crate::lens::LensMode::Write
+                };
+                let (layer, working) = open_lens(&conn, Some(paths), mode, &db_path)?;
+                let epoch = working.map(|working| EpochRun {
+                    working,
+                    baseline: conn.total_changes(),
+                    private: 0.into(),
+                });
                 Ok(StoreWriteOpen::Current(Box::new(Self {
                     conn,
                     _source_conn: None,
@@ -608,6 +637,7 @@ impl Store {
                     lease: Some(lease),
                     isolation: None,
                     layer,
+                    epoch,
                 })))
             }
             // Frozen plan lines 557-565: an incremental sync classifies BEFORE
@@ -721,7 +751,7 @@ impl Store {
             }
         })?;
         // A rebuild always builds the root layer (`refuse_in_child_layer`).
-        let layer = open_lens(&conn, None, true, &db_path)?;
+        let (layer, _) = open_lens(&conn, None, crate::lens::LensMode::Write, &db_path)?;
         Ok(Self {
             conn,
             _source_conn: None,
@@ -731,6 +761,7 @@ impl Store {
             lease: Some(lease.clone()),
             isolation: None,
             layer,
+            epoch: None,
         })
     }
 
@@ -1026,6 +1057,7 @@ impl Store {
             lease,
             isolation: _,
             layer: _,
+            epoch: _,
         } = self;
         drop(_source_conn);
         conn.close().map_err(|(_conn, source)| StoreError::Close {
@@ -1166,6 +1198,46 @@ impl Store {
         self.layer
     }
 
+    /// Run `write`, a write that is not content of the layer (its worktree
+    /// state, a file's stat), so that it does not move the layer's epoch.
+    pub(crate) fn private_write<R>(&self, write: impl FnOnce() -> R) -> R {
+        let Some(run) = &self.epoch else {
+            return write();
+        };
+        let before = self.conn.total_changes();
+        let result = write();
+        run.private.fetch_add(
+            self.conn.total_changes() - before,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        result
+    }
+
+    /// End this sync's working epoch: the layer is no longer mid-sync, and
+    /// moves to the working epoch if the sync changed its content. Returns
+    /// whether it moved. Call it only after every write of a sync that
+    /// succeeded (the chunk pass included); a sync that failed leaves the
+    /// layer mid-sync, and the next sync writes at the same working epoch.
+    /// A no-op for a Store that is not a sync's.
+    pub fn finish_epoch(&mut self) -> Result<bool> {
+        let Some(run) = self.epoch.take() else {
+            return Ok(false);
+        };
+        let private = run.private.load(std::sync::atomic::Ordering::Relaxed);
+        let moved = self.conn.total_changes() - run.baseline > private;
+        self.conn
+            .execute(
+                "UPDATE main.layers SET working_epoch = NULL, \
+                 epoch = CASE WHEN ?2 THEN ?3 ELSE epoch END WHERE id = ?1",
+                rusqlite::params![self.layer, moved, run.working],
+            )
+            .map_err(|source| StoreError::Configure {
+                path: self.path.clone(),
+                source,
+            })?;
+        Ok(moved)
+    }
+
     pub fn schema_version(&self) -> rusqlite::Result<i64> {
         migrations::get_current_version(&self.conn)
     }
@@ -1206,9 +1278,10 @@ fn active_child_layers(db: &Path) -> Vec<(String, Option<String>)> {
 fn open_lens(
     conn: &Connection,
     paths: Option<&IndexPaths>,
-    writable: bool,
+    mode: crate::lens::LensMode,
     db_path: &Path,
-) -> Result<i64> {
+) -> Result<(i64, Option<i64>)> {
+    let writable = mode != crate::lens::LensMode::Read;
     let sql = |source| StoreError::Configure {
         path: db_path.to_path_buf(),
         source,
@@ -1223,7 +1296,7 @@ fn open_lens(
                 branch: branch.to_string(),
             })?,
     };
-    crate::lens::install(conn, layer, writable).map_err(|error| match error {
+    let working = crate::lens::install(conn, layer, mode).map_err(|error| match error {
         crate::lens::LensError::Sql(source) => sql(source),
         crate::lens::LensError::Layer { layer, reason } => {
             StoreError::LayerRejected { layer, reason }
@@ -1236,12 +1309,17 @@ fn open_lens(
         )
         .map_err(sql)?;
     }
-    Ok(layer)
+    Ok((layer, working))
 }
 
 fn open_current_read_only(paths: &IndexPaths, lease: IndexLease) -> Result<Store> {
     let (conn, source_conn) = corroborate_current_database(paths)?;
-    let layer = open_lens(&conn, Some(paths), false, &paths.current_db())?;
+    let (layer, _) = open_lens(
+        &conn,
+        Some(paths),
+        crate::lens::LensMode::Read,
+        &paths.current_db(),
+    )?;
     Ok(Store {
         layer,
         conn,
@@ -1251,6 +1329,7 @@ fn open_current_read_only(paths: &IndexPaths, lease: IndexLease) -> Result<Store
         guarded_paths: Some(paths.clone()),
         lease: Some(lease),
         isolation: None,
+        epoch: None,
     })
 }
 

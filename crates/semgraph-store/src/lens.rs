@@ -12,9 +12,14 @@
 //! A worktree opens the layer its `IndexPaths` names: the root, or the
 //! child layer `semgraph init --parent` created (`create_child_layer`).
 //!
-//! ponytail: no epochs yet. `born` is always 1, `died` is never set, a parent
-//! is pinned at its current epoch, and a layer with children refuses writes
-//! (`freeze_guard`). Real working epochs lift the freeze.
+//! Rows are versioned by epoch. A sync writes as [`LensMode::Sync`]: every row
+//! it writes is born at the layer's working epoch `W`, and a row some pin of a
+//! descendant still sees (`born <= maxpin`) is not deleted but dies at `W`, so
+//! a child keeps the state it pinned while its parent moves on. A hide record
+//! is versioned the same way. Rows nobody pins are deleted as before. Any other
+//! writer ([`LensMode::Write`]: a rebuild, `init --parent`) writes at the
+//! layer's epoch and does not end it, so it refuses changes to a layer with
+//! children (`freeze_guard`).
 
 use std::path::Path;
 
@@ -43,8 +48,40 @@ pub(crate) const ROOT: i64 = 1;
 /// `project_metadata` keys that describe a worktree, not its content
 /// (`semgraph-watch`: `GIT_PENDING_KEY`, `FOLLOWED_LINKS_KEY`). A layer never
 /// sees an ancestor's, so they are also the only rows a frozen layer may write:
-/// every sync rewrites them, changed files or not.
+/// every sync rewrites them, changed files or not. They are not versioned:
+/// always written and deleted in place, and not a change of the layer's
+/// content (`Store::finish_epoch`).
+pub(crate) const LAYER_LOCAL: [&str; 2] = ["git_pending_state", "followed_links"];
 const LAYER_LOCAL_KEYS: &str = "'git_pending_state', 'followed_links'";
+
+/// How a connection uses its lens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LensMode {
+    /// Views only.
+    Read,
+    /// Writes outside a sync (a rebuild, `init --parent`, tests): born at the
+    /// layer's epoch, which they do not end, so refused on a layer with
+    /// children.
+    Write,
+    /// One sync: marks the layer mid-sync and writes at its working epoch;
+    /// `Store::finish_epoch` ends it.
+    Sync,
+}
+
+/// What the triggers of one writing connection are generated for.
+#[derive(Clone, Copy)]
+struct Ctx {
+    layer: i64,
+    /// Epoch every row and hide record this connection writes is born at.
+    born: i64,
+    /// Highest pin any descendant holds on this layer (0: none). Constant for
+    /// the connection: pinning takes the store's exclusive lease, which the
+    /// writer holds.
+    maxpin: i64,
+    /// Active children of a [`LensMode::Write`] connection's layer (0 for a
+    /// sync, which versions its writes instead of refusing them).
+    children: i64,
+}
 
 /// `project_metadata` keys that describe the whole store: the build every
 /// layer's rows come from (`EXTRACTION_VERSION_KEY`, and the binary version
@@ -69,7 +106,8 @@ fn store_wide_guard(t: &T, layer: i64, row: &str) -> String {
 
 /// The statement that opens every trigger of a layer with `children`: abort,
 /// except for a layer-local metadata row.
-fn freeze_guard(t: &T, layer: i64, children: i64, op: &str, row: &str) -> String {
+fn freeze_guard(t: &T, c: Ctx, op: &str, row: &str) -> String {
+    let (layer, children) = (c.layer, c.children);
     if children == 0 {
         return String::new();
     }
@@ -80,7 +118,7 @@ fn freeze_guard(t: &T, layer: i64, children: i64, op: &str, row: &str) -> String
     };
     format!(
         "SELECT RAISE(ABORT, 'layer {layer} has {children} child layer(s) pinned on it and \
-         cannot change while they exist ({op} on {view})'){local};\n",
+         cannot change outside a sync ({op} on {view})'){local};\n",
         view = t.view
     )
 }
@@ -372,29 +410,121 @@ fn sel(t: &T, row: &str) -> String {
     }
 }
 
-/// Hide the designated ancestor row, delete the designated own row, and keep
-/// the ancestor row out of this connection's view.
-fn hide_or_delete(t: &T, row: &str, layer: i64) -> String {
+/// Hide the designated ancestor rows (a hide record born at the working
+/// epoch, unless this layer already holds a live one), end the designated own
+/// rows, and keep the ancestor rows out of this connection's view.
+fn hide_or_delete(t: &T, row: &str, c: Ctx) -> String {
+    let layer = c.layer;
     let sel = sel(t, row);
-    let mut sql = format!(
-        "INSERT OR IGNORE INTO hidden(tbl, rid, layer, born) \
-         SELECT {code}, p.rid, {layer}, 1 FROM {phys} p WHERE {sel} AND p.layer <> {layer};\n",
-        code = t.code,
-        phys = t.phys
-    );
-    if t.view == "chunks" {
+    let mut sql = hide_record(t, &sel, c);
+    if c.maxpin > 0 {
+        sql += &end_own(t, &format!("{sel} AND p.layer = {layer}"), c);
+    } else {
+        if t.view == "chunks" {
+            sql += &format!(
+                "DELETE FROM chunk_terms WHERE chunk_id IN \
+                 (SELECT p.rid FROM l_chunks p WHERE {sel} AND p.layer = {layer});\n"
+            );
+        }
         sql += &format!(
-            "DELETE FROM chunk_terms WHERE chunk_id IN \
-             (SELECT p.rid FROM l_chunks p WHERE {sel} AND p.layer = {layer});\n"
+            "DELETE FROM {phys} WHERE rid IN (SELECT p.rid FROM {phys} p WHERE {sel} AND p.layer = {layer});\n",
+            phys = t.phys
         );
     }
     sql += &format!(
-        "DELETE FROM {phys} WHERE rid IN (SELECT p.rid FROM {phys} p WHERE {sel} AND p.layer = {layer});\n\
-         INSERT OR IGNORE INTO x_{view} SELECT p.rid FROM {phys} p WHERE {sel} AND p.layer <> {layer};\n",
+        "INSERT OR IGNORE INTO x_{view} SELECT p.rid FROM {phys} p WHERE {sel} AND p.layer <> {layer};\n",
         phys = t.phys,
         view = t.view
     );
     sql
+}
+
+/// Record that this layer hides the ancestor rows `sel` designates, born at
+/// the working epoch. A row already hidden by a live record is left alone, so
+/// a rid has at most one live hide record per layer.
+fn hide_record(t: &T, sel: &str, c: Ctx) -> String {
+    format!(
+        "INSERT INTO hidden(tbl, rid, layer, born) \
+         SELECT {code}, p.rid, {layer}, {born} FROM {phys} p WHERE {sel} AND p.layer <> {layer} \
+         AND NOT EXISTS (SELECT 1 FROM hidden h WHERE h.tbl = {code} AND h.rid = p.rid \
+           AND h.layer = {layer} AND h.died IS NULL);\n",
+        code = t.code,
+        phys = t.phys,
+        layer = c.layer,
+        born = c.born,
+    )
+}
+
+/// The own rows (`p`) a pin of a descendant still sees, so they must die
+/// rather than go: born at or before the highest pin. Layer-local metadata is
+/// never versioned. `None` when nothing pins this layer.
+fn kept(t: &T, c: Ctx) -> Option<String> {
+    if c.maxpin == 0 {
+        return None;
+    }
+    let local = if t.view == "project_metadata" {
+        format!(" AND p.key NOT IN ({LAYER_LOCAL_KEYS})")
+    } else {
+        String::new()
+    };
+    Some(format!("p.born <= {}{local}", c.maxpin))
+}
+
+/// End the own rows `cond` designates (over `p`), on a pinned layer: a row a
+/// pin sees dies at the working epoch and leaves this connection's view (its
+/// chunk terms and FTS entry stay, as the pin still reads them); any other row
+/// is deleted.
+fn end_own(t: &T, cond: &str, c: Ctx) -> String {
+    let (phys, view) = (t.phys, t.view);
+    let mut sql = match kept(t, c) {
+        Some(kept) => format!(
+            "INSERT INTO lens_killed SELECT p.rid FROM {phys} p WHERE {cond} AND {kept};\n\
+             UPDATE {phys} SET died = {born} WHERE rid IN (SELECT rid FROM lens_killed);\n\
+             INSERT OR IGNORE INTO x_{view} SELECT rid FROM lens_killed;\n\
+             DELETE FROM lens_killed;\n",
+            born = c.born
+        ),
+        None => String::new(),
+    };
+    let gone = format!("SELECT p.rid FROM {phys} p WHERE {cond} AND p.died IS NULL");
+    if view == "chunks" {
+        sql += &format!("DELETE FROM chunk_terms WHERE chunk_id IN ({gone});\n");
+    }
+    sql += &format!("DELETE FROM {phys} WHERE rid IN ({gone});\n");
+    sql
+}
+
+/// Update the own rows `cond` designates (over `p`): in place, except on a
+/// pinned layer a row a pin sees, which dies at the working epoch and is
+/// replaced by its new version born then.
+fn update_own(t: &T, cond: &str, c: Ctx) -> String {
+    let phys = t.phys;
+    let set = t
+        .phys_cols
+        .iter()
+        .map(|col| format!("{col} = NEW.{col}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let Some(kept) = kept(t, c) else {
+        return format!(
+            "UPDATE {phys} SET {set} WHERE rid IN (SELECT p.rid FROM {phys} p WHERE {cond});\n"
+        );
+    };
+    format!(
+        "UPDATE {phys} SET {set} WHERE rid IN \
+           (SELECT p.rid FROM {phys} p WHERE {cond} AND NOT ({kept}));\n\
+         INSERT INTO lens_killed SELECT p.rid FROM {phys} p WHERE {cond} AND {kept};\n\
+         UPDATE {phys} SET died = {born} WHERE rid IN (SELECT rid FROM lens_killed);\n\
+         INSERT INTO {phys}({cols}, layer, born) SELECT {new_cols}, {layer}, {born} \
+           WHERE EXISTS (SELECT 1 FROM lens_killed);\n\
+         INSERT OR IGNORE INTO x_{view} SELECT rid FROM lens_killed;\n\
+         DELETE FROM lens_killed;\n",
+        cols = t.phys_cols.join(", "),
+        new_cols = prefixed("NEW.", t.phys_cols),
+        layer = c.layer,
+        born = c.born,
+        view = t.view,
+    )
 }
 
 /// What goes with a deleted row: the rows that reference it, and for a file the
@@ -494,30 +624,46 @@ fn reuse_key(view: &str) -> Option<(&'static str, Vec<&'static str>)> {
 /// every compared column, and un-hide it (`temp.lens_reuse` holds its rid
 /// until the trigger ends). One row per insert keeps multiplicity.
 ///
-/// ponytail: no epochs yet (`born` always 1). With epochs, only a record
-/// hidden in the current working epoch may be removed, or a pinned reader of
-/// an earlier epoch would lose the hide.
+/// The live hide record ends like a row: it dies at the working epoch when a
+/// pin of a descendant sees it (born at or before the highest pin), and is
+/// deleted otherwise.
 ///
 /// `guard` is the identity guard of a [`Insert::Guarded`] table. It applies
 /// here too: when a visible row already has NEW's identity, the insert is a
 /// no-op, and un-hiding a second row with that identity would show two.
-fn reuse_sql(t: &T, layer: i64, guard: Option<&str>) -> Option<String> {
+fn reuse_sql(t: &T, c: Ctx, guard: Option<&str>) -> Option<String> {
     let (lookup, cols) = reuse_key(t.view)?;
+    let layer = c.layer;
     let eq = cols
         .iter()
         .map(|c| format!("p.{c} IS NEW.{c}"))
         .collect::<Vec<_>>()
         .join(" AND ");
     let guard = guard.map_or(String::new(), |g| format!(" AND {g}"));
+    let live = format!(
+        "tbl = {code} AND layer = {layer} AND died IS NULL AND rid IN (SELECT rid FROM lens_reuse)",
+        code = t.code
+    );
+    let end = if c.maxpin > 0 {
+        format!(
+            "UPDATE hidden SET died = {born} WHERE {live} AND born <= {maxpin};\n\
+             DELETE FROM hidden WHERE {live};\n",
+            born = c.born,
+            maxpin = c.maxpin
+        )
+    } else {
+        format!("DELETE FROM hidden WHERE {live};\n")
+    };
     Some(format!(
         // The hide is a correlated probe of `hidden`'s key, so the search is
         // driven by `lookup` (an index of `phys`). Written as a join, SQLite
         // walked every hide record of the table for each inserted row.
         "INSERT INTO lens_reuse(rid) SELECT p.rid FROM {phys} p \
            WHERE {lookup} AND {eq} AND p.layer <> {layer} \
-           AND EXISTS (SELECT 1 FROM hidden h WHERE h.tbl = {code} AND h.rid = p.rid AND h.layer = {layer})\
+           AND EXISTS (SELECT 1 FROM hidden h WHERE h.tbl = {code} AND h.rid = p.rid \
+             AND h.layer = {layer} AND h.died IS NULL)\
            {guard} ORDER BY p.rid LIMIT 1;\n\
-         DELETE FROM hidden WHERE tbl = {code} AND layer = {layer} AND rid IN (SELECT rid FROM lens_reuse);\n\
+         {end}\
          DELETE FROM x_{view} WHERE rid IN (SELECT rid FROM lens_reuse);\n",
         phys = t.phys,
         code = t.code,
@@ -529,43 +675,47 @@ fn reuse_sql(t: &T, layer: i64, guard: Option<&str>) -> Option<String> {
 /// rows, so nothing is hidden or un-hidden, and the layer's unique indexes are
 /// the identity guards: a guarded insert is `INSERT OR IGNORE`. This is the
 /// path every single-layer index takes, kept close to what the plain tables
-/// cost; [`triggers`] is the general form.
-fn root_triggers(t: &T, layer: i64, children: i64) -> String {
-    let view = t.view;
-    let phys = t.phys;
+/// cost; [`triggers`] is the general form. A root nobody pins runs the same
+/// statements as an unversioned table, at its working epoch.
+fn root_triggers(t: &T, c: Ctx) -> String {
+    let (view, phys, layer) = (t.view, t.phys, c.layer);
     let tick = format!("UPDATE lens_changes SET n = n + 1 WHERE view = '{view}';\n");
-    let own = |row: &str| match t.rid_col {
-        Some(c) => format!("rid = {row}.{c}"),
+    let own = |alias: &str, row: &str| match t.rid_col {
+        Some(col) => format!("{alias}rid = {row}.{col}"),
         None => {
             let key = t
                 .key
                 .iter()
-                .map(|k| format!("{k} = {row}.{k}"))
+                .map(|k| format!("{alias}{k} = {row}.{k}"))
                 .collect::<Vec<_>>()
                 .join(" AND ");
-            format!("{key} AND layer = {layer} AND died IS NULL")
+            format!("{key} AND {alias}layer = {layer} AND {alias}died IS NULL")
         }
     };
-    let terms = if view == "chunks" {
-        "DELETE FROM chunk_terms WHERE chunk_id = OLD.id;\n"
-    } else {
-        ""
+    let end = |row: &str| {
+        if c.maxpin > 0 {
+            end_own(t, &own("p.", row), c)
+        } else {
+            let terms = if view == "chunks" {
+                format!("DELETE FROM chunk_terms WHERE chunk_id = {row}.id;\n")
+            } else {
+                String::new()
+            };
+            format!("{terms}DELETE FROM {phys} WHERE {};\n", own("", row))
+        }
     };
     let cols = t.phys_cols.join(", ");
     let new_cols = prefixed("NEW.", t.phys_cols);
     let insert = |or_ignore: &str| {
         format!(
-            "INSERT{or_ignore} INTO {phys}({cols}, layer, born) VALUES ({new_cols}, {layer}, 1);\n"
+            "INSERT{or_ignore} INTO {phys}({cols}, layer, born) VALUES ({new_cols}, {layer}, {born});\n",
+            born = c.born
         )
     };
     let body = match t.insert {
         Insert::Plain => insert(""),
         Insert::Guarded(_) => insert(" OR IGNORE"),
-        Insert::Replace => format!(
-            "DELETE FROM {phys} WHERE {};\n{}{tick}",
-            own("NEW"),
-            insert("")
-        ),
+        Insert::Replace => format!("{}{}{tick}", end("NEW"), insert("")),
     };
     let extra = if view == "files" {
         format!(
@@ -575,49 +725,55 @@ fn root_triggers(t: &T, layer: i64, children: i64) -> String {
     } else {
         String::new()
     };
-    let set = t
-        .phys_cols
-        .iter()
-        .map(|c| format!("{c} = NEW.{c}"))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let update = if c.maxpin > 0 {
+        update_own(t, &own("p.", "OLD"), c)
+    } else {
+        let set = t
+            .phys_cols
+            .iter()
+            .map(|col| format!("{col} = NEW.{col}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("UPDATE {phys} SET {set} WHERE {};\n", own("", "OLD"))
+    };
     format!(
         "CREATE TEMP TRIGGER {view}_lens_del INSTEAD OF DELETE ON {view} BEGIN\n\
-         {del_guard}{cascade}{terms}DELETE FROM {phys} WHERE {old};\n{tick}END;\n\
+         {del_guard}{cascade}{del}{tick}END;\n\
          CREATE TEMP TRIGGER {view}_lens_ins INSTEAD OF INSERT ON {view} BEGIN\n\
          {ins_guard}{parents}{body}{extra}END;\n\
          CREATE TEMP TRIGGER {view}_lens_upd INSTEAD OF UPDATE ON {view} BEGIN\n\
-         {upd_guard}{parents}UPDATE {phys} SET {set} WHERE {old};\n{extra}{tick}END;\n",
-        del_guard = freeze_guard(t, layer, children, "DELETE", "OLD"),
-        ins_guard = freeze_guard(t, layer, children, "INSERT", "NEW"),
-        upd_guard = freeze_guard(t, layer, children, "UPDATE", "OLD"),
+         {upd_guard}{parents}{update}{extra}{tick}END;\n",
+        del_guard = freeze_guard(t, c, "DELETE", "OLD"),
+        ins_guard = freeze_guard(t, c, "INSERT", "NEW"),
+        upd_guard = freeze_guard(t, c, "UPDATE", "OLD"),
         cascade = cascade(t, layer),
         parents = parent_guard(t, layer),
-        old = own("OLD"),
+        del = end("OLD"),
     )
 }
 
-fn triggers(t: &T, layer: i64, children: i64) -> String {
-    let view = t.view;
+fn triggers(t: &T, c: Ctx) -> String {
+    let (view, layer) = (t.view, c.layer);
     // `changes()` is 0 behind an INSTEAD OF trigger; see [`counted`].
     let tick = format!("UPDATE lens_changes SET n = n + 1 WHERE view = '{view}';\n");
     let mut sql = format!(
         "CREATE TEMP TRIGGER {view}_lens_del INSTEAD OF DELETE ON {view} BEGIN\n{}{}{}{}{tick}END;\n",
-        freeze_guard(t, layer, children, "DELETE", "OLD"),
+        freeze_guard(t, c, "DELETE", "OLD"),
         store_wide_guard(t, layer, "OLD"),
         cascade(t, layer),
-        hide_or_delete(t, "OLD", layer)
+        hide_or_delete(t, "OLD", c)
     );
 
     let cols = t.phys_cols.join(", ");
     let new_cols = prefixed("NEW.", t.phys_cols);
+    let born = c.born;
     let write = |guard: Option<&str>| match guard {
         None => format!(
-            "INSERT INTO {phys}({cols}, layer, born) VALUES ({new_cols}, {layer}, 1);\n",
+            "INSERT INTO {phys}({cols}, layer, born) VALUES ({new_cols}, {layer}, {born});\n",
             phys = t.phys
         ),
         Some(g) => format!(
-            "INSERT INTO {phys}({cols}, layer, born) SELECT {new_cols}, {layer}, 1 WHERE {g};\n",
+            "INSERT INTO {phys}({cols}, layer, born) SELECT {new_cols}, {layer}, {born} WHERE {g};\n",
             phys = t.phys
         ),
     };
@@ -626,7 +782,7 @@ fn triggers(t: &T, layer: i64, children: i64) -> String {
         Insert::Guarded(g) => Some(*g),
         _ => None,
     };
-    let body = match (&t.insert, reuse_sql(t, layer, guard)) {
+    let body = match (&t.insert, reuse_sql(t, c, guard)) {
         (Insert::Plain, None) => write(None),
         (Insert::Plain, Some(reuse)) => {
             format!("{reuse}{}DELETE FROM lens_reuse;\n", write(Some(fresh)))
@@ -637,13 +793,13 @@ fn triggers(t: &T, layer: i64, children: i64) -> String {
             write(Some(&format!("{fresh} AND {g}")))
         ),
         (Insert::Replace, None) => {
-            format!("{}{}{tick}", hide_or_delete(t, "NEW", layer), write(None))
+            format!("{}{}{tick}", hide_or_delete(t, "NEW", c), write(None))
         }
         // Hide the visible row first, so an ancestor row that equals NEW is
         // hidden by this layer and the reuse finds it.
         (Insert::Replace, Some(reuse)) => format!(
             "{}{reuse}{}DELETE FROM lens_reuse;\n{tick}",
-            hide_or_delete(t, "NEW", layer),
+            hide_or_delete(t, "NEW", c),
             write(Some(fresh))
         ),
     };
@@ -657,35 +813,28 @@ fn triggers(t: &T, layer: i64, children: i64) -> String {
     };
     sql += &format!(
         "CREATE TEMP TRIGGER {view}_lens_ins INSTEAD OF INSERT ON {view} BEGIN\n{}{}{}{body}{extra}END;\n",
-        freeze_guard(t, layer, children, "INSERT", "NEW"),
+        freeze_guard(t, c, "INSERT", "NEW"),
         store_wide_guard(t, layer, "NEW"),
         parent_guard(t, layer)
     );
 
-    // UPDATE: an own row changes in place; an ancestor's row is hidden and its
-    // new version written in this layer. No cascade: a key that other rows
-    // reference does not change (sync deletes and re-inserts instead).
+    // UPDATE: an own row changes (`update_own`); an ancestor's row is hidden
+    // and its new version written in this layer. No cascade: a key that other
+    // rows reference does not change (sync deletes and re-inserts instead).
     let old = sel(t, "OLD");
-    let set = t
-        .phys_cols
-        .iter()
-        .map(|c| format!("{c} = NEW.{c}"))
-        .collect::<Vec<_>>()
-        .join(", ");
     sql += &format!(
         "CREATE TEMP TRIGGER {view}_lens_upd INSTEAD OF UPDATE ON {view} BEGIN\n{guard}{wide}{parents}\
-         UPDATE {phys} SET {set} WHERE rid IN (SELECT p.rid FROM {phys} p WHERE {old} AND p.layer = {layer});\n\
-         INSERT OR IGNORE INTO hidden(tbl, rid, layer, born) \
-           SELECT {code}, p.rid, {layer}, 1 FROM {phys} p WHERE {old} AND p.layer <> {layer};\n\
+         {own}{hide}\
          INSERT INTO {phys}({cols}, layer, born) \
-           SELECT {new_cols}, {layer}, 1 FROM {phys} p WHERE {old} AND p.layer <> {layer};\n\
+           SELECT {new_cols}, {layer}, {born} FROM {phys} p WHERE {old} AND p.layer <> {layer};\n\
          INSERT OR IGNORE INTO x_{view} SELECT p.rid FROM {phys} p WHERE {old} AND p.layer <> {layer};\n\
          {extra}{tick}END;\n",
-        guard = freeze_guard(t, layer, children, "UPDATE", "OLD"),
+        guard = freeze_guard(t, c, "UPDATE", "OLD"),
         wide = store_wide_guard(t, layer, "OLD"),
         parents = parent_guard(t, layer),
+        own = update_own(t, &format!("{old} AND p.layer = {layer}"), c),
+        hide = hide_record(t, &old, c),
         phys = t.phys,
-        code = t.code,
     );
     sql
 }
@@ -718,6 +867,53 @@ fn pinned_root_rows(phys: &str, pin: i64) -> String {
     format!("SELECT rid FROM main.{phys} WHERE layer = {ROOT} AND born > 1 AND born > {pin}")
 }
 
+/// The trigger context of a writing `mode`, `None` for [`LensMode::Read`].
+/// A sync marks the layer mid-sync here, before any write, so no path of the
+/// sync can write ahead of the mark.
+///
+/// Decided once per connection: pinning this layer (`create_child_layer`)
+/// takes the store's exclusive lease, which a writer of it holds.
+fn writer_ctx(conn: &Connection, layer: i64, mode: LensMode) -> rusqlite::Result<Option<Ctx>> {
+    let (epoch, working): (i64, Option<i64>) = conn.query_row(
+        "SELECT epoch, working_epoch FROM main.layers WHERE id = ?1",
+        [layer],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    Ok(match mode {
+        LensMode::Read => None,
+        LensMode::Write => Some(Ctx {
+            layer,
+            born: epoch,
+            maxpin: 0,
+            children: conn.query_row(
+                "SELECT count(*) FROM main.layers WHERE parent_id = ?1 AND status = 'active'",
+                [layer],
+                |r| r.get(0),
+            )?,
+        }),
+        LensMode::Sync => {
+            // A sync that did not finish left its working epoch: rows it wrote
+            // are born there, and this sync reconciles them at the same one.
+            let born = working.unwrap_or(epoch + 1);
+            conn.execute(
+                "UPDATE main.layers SET working_epoch = ?2 WHERE id = ?1",
+                [layer, born],
+            )?;
+            let maxpin = conn.query_row(
+                "SELECT IFNULL(MAX(pin), 0) FROM main.layer_lens WHERE ancestor = ?1",
+                [layer],
+                |r| r.get(0),
+            )?;
+            Some(Ctx {
+                layer,
+                born,
+                maxpin,
+                children: 0,
+            })
+        }
+    })
+}
+
 /// The id of the layer of `branch` (`refs/heads/...`), `None` when the store
 /// has no layer for it (it was never created, or the store was rebuilt).
 pub(crate) fn branch_layer(conn: &Connection, branch: &str) -> rusqlite::Result<Option<i64>> {
@@ -729,10 +925,14 @@ pub(crate) fn branch_layer(conn: &Connection, branch: &str) -> rusqlite::Result<
     .optional()
 }
 
-/// Build the lens of `layer` on `conn`. `writable` also installs the triggers.
+/// Build the lens of `layer` on `conn`; a writing `mode` also installs the
+/// triggers. [`LensMode::Sync`] marks the layer mid-sync (`working_epoch`) and
+/// returns the working epoch its rows are born at; the sync ends it with
+/// `Store::finish_epoch`, and a sync that never does leaves the layer marked,
+/// so no child pins it until a later sync, at the same working epoch, ends it.
 ///
 /// Fails closed unless the store has `layer` as an active layer.
-pub fn install(conn: &Connection, layer: i64, writable: bool) -> Result<(), LensError> {
+pub fn install(conn: &Connection, layer: i64, mode: LensMode) -> Result<Option<i64>, LensError> {
     let status: Option<String> = conn
         .query_row(
             "SELECT status FROM main.layers WHERE id = ?1",
@@ -756,6 +956,7 @@ pub fn install(conn: &Connection, layer: i64, writable: bool) -> Result<(), Lens
     };
     let vis_p = vis("p", layer, &ancestors);
     let vis_h = vis("h", layer, &ancestors);
+    let ctx = writer_ctx(conn, layer, mode)?;
 
     for t in TABLES {
         conn.execute_batch(&format!(
@@ -786,7 +987,10 @@ pub fn install(conn: &Connection, layer: i64, writable: bool) -> Result<(), Lens
                  WHERE key IN ({LAYER_LOCAL_KEYS}) AND layer <> {layer};"
             ))?;
         }
+        // A pinned layer's writer ends rows by marking them dead, which only
+        // the exclusion table takes out of its view.
         let filtered = !ancestors.is_empty()
+            || ctx.is_some_and(|c| c.maxpin > 0)
             || conn.query_row(
                 &format!("SELECT EXISTS (SELECT 1 FROM x_{})", t.view),
                 [],
@@ -794,20 +998,10 @@ pub fn install(conn: &Connection, layer: i64, writable: bool) -> Result<(), Lens
             )?;
         conn.execute_batch(&view_select(t, layer, filtered))?;
     }
-    if writable {
-        // Every write is born at epoch 1 and a delete of an own row is
-        // physical, so a write here would change what a child pinned on this
-        // layer sees. Until rows carry real epochs, a layer with children
-        // is frozen (`freeze_guard`). Decided once per connection: creating a
-        // child takes the store's exclusive lease, which a writer of this
-        // layer would hold.
-        let children: i64 = conn.query_row(
-            "SELECT count(*) FROM main.layers WHERE parent_id = ?1 AND status = 'active'",
-            [layer],
-            |r| r.get(0),
-        )?;
+    if let Some(c) = ctx {
         conn.execute_batch(
             "CREATE TEMP TABLE lens_reuse(rid INTEGER PRIMARY KEY);
+             CREATE TEMP TABLE lens_killed(rid INTEGER PRIMARY KEY);
              CREATE TEMP TABLE lens_changes(view TEXT PRIMARY KEY, n INTEGER NOT NULL) WITHOUT ROWID;",
         )?;
         for t in TABLES {
@@ -815,14 +1009,16 @@ pub fn install(conn: &Connection, layer: i64, writable: bool) -> Result<(), Lens
         }
         for t in TABLES {
             let sql = if ancestors.is_empty() {
-                root_triggers(t, layer, children)
+                root_triggers(t, c)
             } else {
-                triggers(t, layer, children)
+                triggers(t, c)
             };
             conn.execute_batch(&sql)?;
         }
     }
-    Ok(())
+    Ok((mode == LensMode::Sync)
+        .then(|| ctx.map(|c| c.born))
+        .flatten())
 }
 
 /// Add a layer of `parent` for `branch`, checked out at `worktree` (design G1
@@ -836,9 +1032,7 @@ pub fn install(conn: &Connection, layer: i64, writable: bool) -> Result<(), Lens
 /// now. A branch that is a layer of another parent is refused:
 /// moving a layer is `uninit` and `init --parent` again.
 ///
-/// ponytail: no epochs yet. Every write is `born = 1` and no epoch ever moves,
-/// so a new layer starts at epoch 1 like the root: a child pinned at 0 would
-/// see none of its parent's rows.
+/// A new layer starts at epoch 1 like the root; its first sync writes at 2.
 pub(crate) fn create_child_layer(
     conn: &Connection,
     branch: &str,
@@ -936,7 +1130,7 @@ mod tests {
 
     fn open(path: &std::path::Path, layer: i64) -> Connection {
         let conn = Connection::open(path).unwrap();
-        install(&conn, layer, true).unwrap();
+        install(&conn, layer, LensMode::Write).unwrap();
         conn
     }
 
@@ -1142,6 +1336,253 @@ mod tests {
         node(&root, "b", "beta");
         root.execute(REF, []).unwrap();
         (dir, root)
+    }
+
+    /// A sync's connection to `layer`, and the working epoch it writes at.
+    fn sync(path: &std::path::Path, layer: i64) -> (Connection, i64) {
+        let conn = Connection::open(path).unwrap();
+        let w = install(&conn, layer, LensMode::Sync).unwrap().unwrap();
+        (conn, w)
+    }
+
+    /// What `Store::finish_epoch` does for a sync that changed content.
+    fn finish(conn: &Connection, layer: i64, w: i64) {
+        conn.execute(
+            "UPDATE layers SET epoch = ?2, working_epoch = NULL WHERE id = ?1",
+            [layer, w],
+        )
+        .unwrap();
+    }
+
+    fn invariants(path: &std::path::Path) {
+        crate::test_support::check_layer_invariants(path).unwrap();
+    }
+
+    fn names(conn: &Connection) -> Vec<String> {
+        conn.prepare("SELECT name FROM nodes ORDER BY name")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    /// Design S3: the root syncs while children pin it. Rows a pin sees die
+    /// instead of going, so the child keeps exactly what it pinned; the root
+    /// sees its new state, FTS included; a row nobody pins goes for good.
+    #[test]
+    fn a_pinned_root_syncs_and_its_children_keep_their_pin() {
+        let (dir, _root) = layered("epoch");
+        let path = dir.join("db.sqlite");
+        let (root, w) = sync(&path, 1);
+        assert_eq!(w, 2);
+        assert_eq!(
+            count(&root, "SELECT working_epoch FROM layers WHERE id = 1"),
+            2
+        );
+        root.execute("DELETE FROM nodes WHERE id = 'a'", [])
+            .unwrap();
+        root.execute("UPDATE nodes SET name = 'beta2' WHERE id = 'b'", [])
+            .unwrap();
+        node(&root, "c", "gamma");
+        assert_eq!(names(&root), ["beta2", "gamma"]);
+        finish(&root, 1, w);
+
+        let fts = |conn: &Connection, term: &str| {
+            count(
+                conn,
+                &format!(
+                    "SELECT count(*) FROM nodes_fts JOIN nodes ON nodes.rowid = nodes_fts.rowid \
+                     WHERE nodes_fts MATCH 'name:{term}'"
+                ),
+            )
+        };
+        let root = open(&path, 1);
+        assert_eq!(names(&root), ["beta2", "gamma"]);
+        assert_eq!((fts(&root, "alpha"), fts(&root, "beta2")), (0, 1));
+        assert_eq!(count(&root, "SELECT count(*) FROM unresolved_refs"), 0);
+        assert_eq!(count(&root, "SELECT count(*) FROM resolved_refs"), 0);
+        for layer in [2, 3] {
+            let child = open(&path, layer);
+            assert_eq!(names(&child), ["alpha", "beta"], "layer {layer}");
+            assert_eq!((fts(&child, "alpha"), fts(&child, "gamma")), (1, 0));
+            assert_eq!(count(&child, "SELECT count(*) FROM unresolved_refs"), 2);
+            assert_eq!(count(&child, "SELECT count(*) FROM resolved_refs"), 1);
+        }
+        assert_eq!(
+            count(&root, "SELECT count(*) FROM l_nodes WHERE died = 2"),
+            2,
+            "a and the old b died at 2"
+        );
+        invariants(&path);
+
+        // A row born after every pin is deleted, and updated in place.
+        let (root, w) = sync(&path, 1);
+        assert_eq!(w, 3);
+        root.execute("DELETE FROM nodes WHERE id = 'c'", [])
+            .unwrap();
+        root.execute("UPDATE nodes SET name = 'beta3' WHERE id = 'b'", [])
+            .unwrap();
+        finish(&root, 1, w);
+        assert_eq!(
+            count(&root, "SELECT count(*) FROM l_nodes WHERE id = 'c'"),
+            0
+        );
+        assert_eq!(
+            count(&root, "SELECT count(*) FROM l_nodes WHERE id = 'b'"),
+            2
+        );
+        assert_eq!(names(&open(&path, 1)), ["beta3"]);
+        assert_eq!(names(&open(&path, 2)), ["alpha", "beta"]);
+        invariants(&path);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// R3-5 of the design review: the parent re-resolves a reference while a
+    /// child pins the old epoch. The dead row and the live one share the id;
+    /// each layer sees exactly one.
+    #[test]
+    fn parent_reresolves_ref_while_child_pins_old_epoch() {
+        let (dir, _root) = layered("reresolve");
+        let path = dir.join("db.sqlite");
+        let (root, w) = sync(&path, 1);
+        root.execute("DELETE FROM resolved_refs WHERE id = 7", [])
+            .unwrap();
+        root.execute(
+            "INSERT INTO resolved_refs(id, from_node_id, reference_name, reference_kind, line, col, \
+             file_path, language) VALUES (7, 'a', 'gamma', 'calls', 9, 9, 'f.ts', 'typescript')",
+            [],
+        )
+        .unwrap();
+        finish(&root, 1, w);
+        assert_eq!(
+            count(&root, "SELECT count(*) FROM l_resolved_refs WHERE id = 7"),
+            2
+        );
+        let line = "SELECT line FROM resolved_refs WHERE id = 7";
+        assert_eq!(count(&open(&path, 1), line), 9);
+        assert_eq!(count(&open(&path, 2), line), 5);
+        invariants(&path);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Contract the vector segment relies on (ARCHITECT 3.1): a root chunk
+    /// that dies while a child pins it stays, with its terms; the child still
+    /// finds it by term, the root does not.
+    #[test]
+    fn a_dead_root_chunk_keeps_its_terms_for_the_pin() {
+        let (dir, root) = layered("chunk");
+        let path = dir.join("db.sqlite");
+        root.execute(FILE, []).unwrap();
+        root.execute("INSERT INTO chunk_files VALUES ('f.ts', 'h')", [])
+            .unwrap();
+        root.execute(
+            "INSERT INTO chunks(file_path, start_line, end_line, token_count, vec) \
+             VALUES ('f.ts', 1, 2, 3, x'')",
+            [],
+        )
+        .unwrap();
+        let id = count(&root, "SELECT id FROM chunks");
+        root.execute("INSERT INTO chunk_terms VALUES (?1, 'needle', 1)", [id])
+            .unwrap();
+
+        let (root, w) = sync(&path, 1);
+        root.execute("DELETE FROM chunk_files WHERE path = 'f.ts'", [])
+            .unwrap();
+        finish(&root, 1, w);
+        let found = "SELECT count(*) FROM chunk_terms t JOIN chunks c ON c.id = t.chunk_id \
+                     WHERE t.term = 'needle'";
+        assert_eq!(count(&open(&path, 1), found), 0);
+        assert_eq!(count(&open(&path, 2), found), 1);
+        assert_eq!(
+            count(&root, "SELECT count(*) FROM l_chunks WHERE died = 2"),
+            1
+        );
+        invariants(&path);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Versioned hides: a buffer hides a root row after a ticket pinned it,
+    /// and the ticket still sees the row; un-hiding and hiding again leaves
+    /// one live hide record per rid.
+    #[test]
+    fn a_buffer_hide_after_the_pin_leaves_the_ticket_alone() {
+        let (dir, root) = layered("hide");
+        let path = dir.join("db.sqlite");
+        // Layer 2 is the buffer, at epoch 1; layer 3 a ticket on it.
+        root.execute_batch(
+            "UPDATE layers SET epoch = 1 WHERE id = 2;
+             UPDATE layers SET parent_id = 2 WHERE id = 3;
+             DELETE FROM layer_lens WHERE layer = 3;
+             INSERT INTO layer_lens VALUES (3, 2, 1, 1), (3, 1, 1, 2);",
+        )
+        .unwrap();
+        let seen = "SELECT count(*) FROM resolved_refs WHERE id = 7";
+        let (buffer, w) = sync(&path, 2);
+        assert_eq!(w, 2);
+        buffer
+            .execute("DELETE FROM resolved_refs WHERE id = 7", [])
+            .unwrap();
+        finish(&buffer, 2, w);
+        assert_eq!(count(&open(&path, 2), seen), 0);
+        assert_eq!(count(&open(&path, 3), seen), 1);
+
+        // A second ticket pins the buffer at 2, where the row is hidden.
+        root.execute_batch(
+            "INSERT INTO layers(id, branch, parent_id, epoch, status) VALUES (4, 't4', 2, 1, 'active');
+             INSERT INTO layer_lens VALUES (4, 2, 2, 1), (4, 1, 1, 2);",
+        )
+        .unwrap();
+        let (buffer, w) = sync(&path, 2);
+        assert_eq!(w, 3);
+        // The identical row comes back (un-hide), then goes again.
+        buffer
+            .execute(
+                "INSERT INTO resolved_refs(id, from_node_id, reference_name, reference_kind, line, \
+                 col, file_path, language) VALUES (7, 'a', 'gamma', 'calls', 5, 6, 'f.ts', 'typescript')",
+                [],
+            )
+            .unwrap();
+        assert_eq!(count(&buffer, seen), 1);
+        assert_eq!(
+            count(
+                &buffer,
+                "SELECT count(*) FROM l_resolved_refs WHERE layer = 2"
+            ),
+            0
+        );
+        buffer
+            .execute("DELETE FROM resolved_refs WHERE id = 7", [])
+            .unwrap();
+        finish(&buffer, 2, w);
+        assert_eq!(
+            count(
+                &buffer,
+                "SELECT count(*) FROM hidden WHERE layer = 2 AND died IS NULL"
+            ),
+            1
+        );
+        assert_eq!(count(&open(&path, 2), seen), 0);
+        assert_eq!(count(&open(&path, 3), seen), 1);
+        assert_eq!(count(&open(&path, 4), seen), 0);
+        invariants(&path);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A sync that did not end its epoch left the layer mid-sync; the next
+    /// one writes at the same working epoch.
+    #[test]
+    fn an_unfinished_sync_is_resumed_at_its_working_epoch() {
+        let (dir, _root) = unlayered("resume");
+        let path = dir.join("db.sqlite");
+        let (first, w) = sync(&path, 1);
+        node(&first, "c", "gamma");
+        drop(first);
+        let (second, again) = sync(&path, 1);
+        assert_eq!((w, again), (2, 2));
+        finish(&second, 1, again);
+        invariants(&path);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     const FILE: &str = "INSERT INTO files (path, content_hash, language, size, modified_at, \
@@ -1704,14 +2145,14 @@ mod tests {
         let (dir, root) = layered("vouch");
         let path = dir.join("db.sqlite");
         let raw = || Connection::open(&path).unwrap();
-        let reason = |layer: i64| match install(&raw(), layer, true) {
+        let reason = |layer: i64| match install(&raw(), layer, LensMode::Write) {
             Err(LensError::Layer { reason, .. }) => reason,
             other => panic!("expected a refusal, got {other:?}"),
         };
         assert_eq!(reason(99), "the store has no such layer");
         assert_eq!(branch_layer(&raw(), "t3").unwrap(), Some(3));
         assert_eq!(branch_layer(&raw(), "gone").unwrap(), None);
-        install(&raw(), 2, true).unwrap();
+        install(&raw(), 2, LensMode::Write).unwrap();
         root.execute("UPDATE layers SET status = 'removing' WHERE id = 3", [])
             .unwrap();
         assert_eq!(reason(3), "the layer is removing");
@@ -1864,7 +2305,7 @@ mod tests {
 
         // A read-only lens of the child shows the same rows and has no triggers.
         let reader = Connection::open(&path).unwrap();
-        install(&reader, id, false).unwrap();
+        install(&reader, id, LensMode::Read).unwrap();
         assert_eq!(count(&reader, "SELECT count(*) FROM nodes"), 1);
         assert_eq!(text(&reader, meta_row), "v2");
         assert!(reader.execute("DELETE FROM nodes", []).is_err());

@@ -675,7 +675,10 @@ impl Store {
     /// `getExploreMissDiagnostics` (#1904). `word` must be letters/digits only.
     pub fn fts_any_column_has_prefix(&self, word: &str) -> rusqlite::Result<bool> {
         self.conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM nodes_fts WHERE nodes_fts MATCH ?1)",
+            // Joined to the lens: the FTS index also holds other layers' rows
+            // and rows that died after a child's pin.
+            "SELECT EXISTS (SELECT 1 FROM nodes_fts JOIN nodes ON nodes.rowid = nodes_fts.rowid \
+             WHERE nodes_fts MATCH ?1)",
             params![format!(
                 "{{name qualified_name signature docstring}} : \"{word}\"*"
             )],
@@ -899,11 +902,13 @@ impl Store {
         size: i64,
         modified_at: i64,
     ) -> rusqlite::Result<usize> {
-        self.conn.execute(
-            "INSERT OR REPLACE INTO main.file_stats(layer, path, size, modified_at) \
-             VALUES (?1, ?2, ?3, ?4)",
-            params![self.layer(), path, size, modified_at],
-        )
+        self.private_write(|| {
+            self.conn.execute(
+                "INSERT OR REPLACE INTO main.file_stats(layer, path, size, modified_at) \
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![self.layer(), path, size, modified_at],
+            )
+        })
     }
 
     /// Ports `upsertFile` from `upstream db/queries.ts:1426-1455`.
@@ -2046,21 +2051,34 @@ impl Store {
 
     /// Ports `setMetadata` from `upstream db/queries.ts:1806-1813`.
     pub fn set_project_metadata(&self, key: &str, value: &str) -> rusqlite::Result<usize> {
-        counted(&self.conn, "project_metadata", || {
-            self.conn.execute(
-                "INSERT INTO project_metadata (key, value, updated_at) VALUES (?, ?, ?)",
-                params![key, value, now_millis()],
-            )
+        self.metadata_write(key, || {
+            counted(&self.conn, "project_metadata", || {
+                self.conn.execute(
+                    "INSERT INTO project_metadata (key, value, updated_at) VALUES (?, ?, ?)",
+                    params![key, value, now_millis()],
+                )
+            })
         })
+    }
+
+    /// A write of `key`: a layer-local key is the worktree's state, not content.
+    fn metadata_write<R>(&self, key: &str, write: impl FnOnce() -> R) -> R {
+        if crate::lens::LAYER_LOCAL.contains(&key) {
+            self.private_write(write)
+        } else {
+            write()
+        }
     }
 
     /// Delete a `project_metadata` row. Missing key is a no-op (returns 0).
     /// Complements [`Self::set_project_metadata`] for flags whose ABSENCE is the
     /// healthy state (see [`Self::clear_resolution_incomplete`]).
     pub fn delete_project_metadata(&self, key: &str) -> rusqlite::Result<usize> {
-        counted(&self.conn, "project_metadata", || {
-            self.conn
-                .execute("DELETE FROM project_metadata WHERE key = ?", [key])
+        self.metadata_write(key, || {
+            counted(&self.conn, "project_metadata", || {
+                self.conn
+                    .execute("DELETE FROM project_metadata WHERE key = ?", [key])
+            })
         })
     }
 

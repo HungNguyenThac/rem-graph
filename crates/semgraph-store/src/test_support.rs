@@ -65,3 +65,65 @@ pub fn finalize_current_test_fixture(paths: &IndexPaths) -> Result<()> {
         .context("publish test fixture Current state")?;
     Ok(())
 }
+
+/// Check the epoch invariants of the layered store at `db` (design S3), over
+/// its physical tables:
+///
+/// - no row or hide record of a layer is born or died after the layer's epoch,
+///   except at its working epoch while it is mid-sync;
+/// - a row or hide record that died, died after it was born;
+/// - a rid has at most one live hide record per layer;
+/// - layer-local metadata is never versioned: no such row died or is hidden.
+pub fn check_layer_invariants(db: &std::path::Path) -> Result<()> {
+    let conn = rusqlite::Connection::open_with_flags(
+        format!("file:{}?immutable=1", db.display()),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+    )?;
+    let count = |sql: &str| -> Result<i64> { Ok(conn.query_row(sql, [], |r| r.get(0))?) };
+    let after_epoch = |col: &str| {
+        format!(
+            "{col} IS NOT NULL AND {col} > (SELECT epoch FROM layers l WHERE l.id = t.layer) \
+             AND {col} IS NOT (SELECT working_epoch FROM layers l WHERE l.id = t.layer)"
+        )
+    };
+    let mut tables: Vec<String> = conn
+        .prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'l\\_%' ESCAPE '\\'",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    tables.push("hidden".to_string());
+    for table in &tables {
+        let bad = count(&format!(
+            "SELECT count(*) FROM {table} t WHERE ({}) OR ({}) OR died <= born",
+            after_epoch("born"),
+            after_epoch("died")
+        ))?;
+        ensure!(
+            bad == 0,
+            "{table}: {bad} row(s) born or died past their layer's epoch, or died before born"
+        );
+    }
+    let twins = count(
+        "SELECT count(*) FROM (SELECT 1 FROM hidden WHERE died IS NULL \
+         GROUP BY tbl, rid, layer HAVING count(*) > 1)",
+    )?;
+    ensure!(
+        twins == 0,
+        "{twins} rid(s) with two live hide records in one layer"
+    );
+    let local = crate::lens::LAYER_LOCAL
+        .iter()
+        .map(|k| format!("'{k}'"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let versioned = count(&format!(
+        "SELECT count(*) FROM l_project_metadata p WHERE key IN ({local}) AND (died IS NOT NULL \
+         OR EXISTS (SELECT 1 FROM hidden h WHERE h.tbl = 7 AND h.rid = p.rid))"
+    ))?;
+    ensure!(
+        versioned == 0,
+        "{versioned} layer-local metadata row(s) died or hidden"
+    );
+    Ok(())
+}
