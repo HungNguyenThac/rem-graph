@@ -40,14 +40,16 @@ pub use git::{
 };
 #[cfg(feature = "test-hooks")]
 pub use git_pending::test_hooks as git_pending_hooks;
-pub use git_pending::{GIT_PENDING_KEY, GitIndexCapture, PendingSource, scope_fingerprint};
+pub use git_pending::{
+    GIT_PENDING_KEY, GitIndexCapture, PendingSource, root_not_clean, scope_fingerprint,
+};
 pub use link_state::{FOLLOWED_LINKS_KEY, record_followed_links};
 pub use policy::{
     SEMGRAPH_NO_WATCH, TooBroadRoot, WatchPolicy, too_broad_root_reason, watch_disabled_reason,
 };
 pub use sync::{
-    GitOperationInProgress, OutdatedUpgrade, PendingChanges, SyncCancellation, SyncOutcome,
-    pending_full_inventory, pending_project_changes, pending_project_changes_detailed,
+    GitOperationInProgress, OutdatedUpgrade, PendingChanges, RootNotClean, SyncCancellation,
+    SyncOutcome, pending_full_inventory, pending_project_changes, pending_project_changes_detailed,
     sync_changed_paths, sync_project_once, sync_project_once_cancellable,
     sync_project_once_with_progress, upgrade_outdated_index_once,
 };

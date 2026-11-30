@@ -306,16 +306,56 @@ impl std::fmt::Display for GitOperationInProgress {
 
 impl std::error::Error for GitOperationInProgress {}
 
+/// A sync of the root refused because child layers build on it and its
+/// worktree is not the main branch as committed (design D4: the root holds
+/// only committed code). Not a failure of the sync: the index stays at the
+/// last clean sync, and the watcher retries once the worktree is clean.
+#[derive(Debug)]
+pub struct RootNotClean {
+    pub worktree: std::path::PathBuf,
+    /// Why, in words: the branch checked out, or what `git status` reports.
+    pub reason: String,
+}
+
+impl std::fmt::Display for RootNotClean {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the root worktree {} {}; child layers build on it, so it syncs only the main \
+             branch as committed: commit or stash, then sync",
+            self.worktree.display(),
+            self.reason
+        )
+    }
+}
+
+impl std::error::Error for RootNotClean {}
+
 /// Every sync entry point runs this before it opens a writer. A layer is what
 /// its branch holds: while git rebases or merges it, its files may hold
-/// conflict markers, so the sync writes nothing.
+/// conflict markers, so the sync writes nothing. The root of a store with
+/// child layers is what the main branch holds as committed, so it syncs only
+/// from a clean worktree on that branch.
+///
+/// ponytail: the check reads the worktree before the sync scans it, so a file
+/// changed in between is indexed. The root worktree is only pulled; reading
+/// the root from git objects closes the gap (design D4, option 2b).
 fn sync_precheck(project_root: &Path, paths: &IndexPaths) -> Result<()> {
-    if paths.is_child_layer()
-        && let Some(operation) = semgraph_core::index_paths::git_operation_in_progress(project_root)
+    if paths.is_child_layer() {
+        if let Some(operation) = semgraph_core::index_paths::git_operation_in_progress(project_root)
+        {
+            return Err(GitOperationInProgress {
+                operation,
+                worktree: project_root.to_path_buf(),
+            }
+            .into());
+        }
+    } else if Store::has_child_layers(paths)
+        && let Some(reason) = crate::git_pending::root_not_clean(project_root)
     {
-        return Err(GitOperationInProgress {
-            operation,
+        return Err(RootNotClean {
             worktree: project_root.to_path_buf(),
+            reason,
         }
         .into());
     }
@@ -572,10 +612,17 @@ fn fold_sync(
             Some(wal_valve_bytes),
         );
     });
+    // The layer's epoch ends after the chunk pass, its last write, and only
+    // for a body that succeeded: a failed one leaves the layer mid-sync.
+    let finished = match &body {
+        Ok(_) => store.finish_epoch().map(drop),
+        Err(_) => Ok(()),
+    };
     #[cfg(test)]
     tests::run_before_sync_fold_hook();
     let folded = store.finish_current_mutation();
     let outcome = body?;
+    finished?;
     folded?;
     Ok(outcome)
 }

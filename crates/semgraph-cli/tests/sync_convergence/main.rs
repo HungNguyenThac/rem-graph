@@ -1460,7 +1460,7 @@ fn surface_bootstrap_reconciles_an_index_built_before_the_rows() {
             .unwrap()
             .as_millis() as i64;
         let conn = rusqlite::Connection::open(&db).unwrap();
-        semgraph_store::install_lens(&conn, 1, true).unwrap();
+        semgraph_store::install_lens(&conn, 1, semgraph_store::LensMode::Write).unwrap();
         // `files` is a view with INSTEAD OF triggers, so `execute` reports no
         // row count: read the row back instead.
         conn.execute(

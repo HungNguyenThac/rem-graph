@@ -1,5 +1,5 @@
 //! Child layers of a shared index (design `layered-index-store.md`, S2: a
-//! child layer on a parent that stands still).
+//! child layer on a parent; S3: a parent that syncs while children pin it).
 //!
 //! Every worktree here is a git worktree of one repository. A child layer is
 //! checked against an independent index of a worktree with the same tree:
@@ -397,8 +397,7 @@ fn a_three_layer_chain_isolates_each_layer() {
     let other = repo.worktree("other");
     ok(&["init", s(&master)]);
 
-    // The buffer changes before its tickets pin it: a parent stands still
-    // while it has children (S3 lifts this).
+    // The buffer changes before its tickets pin it.
     init_parent(&buffer, &master);
     buffer_change(&buffer);
     ok(&["sync", s(&buffer)]);
@@ -450,32 +449,250 @@ fn a_three_layer_chain_isolates_each_layer() {
     assert!(!finds(&ticket, "thrice"));
     assert!(!finds(&master, "thrice"));
 
-    // A buffer with children is frozen: its sync is refused at the first
-    // write of content, and no layer's graph changes. (It may drop its own
-    // `git_pending_state`, which only makes its next sync scan everything.)
-    write(
-        &buffer,
-        "src/late.ts",
-        "export function late(): number {\n  return 2;\n}\n",
-    );
-    let layers = [
-        1,
-        layer_of(&master, &buffer),
-        layer_of(&master, &ticket),
-        layer_of(&master, &other),
-    ];
-    let before: Vec<_> = layers.iter().map(|layer| view(&master, *layer)).collect();
-    for _ in 0..2 {
-        let error = refused(&["sync", s(&buffer)]);
-        assert!(error.contains("child layer"), "{error}");
-    }
-    for (layer, graph) in layers.iter().zip(&before) {
+    // S3: a buffer with children syncs; its tickets keep the buffer they
+    // pinned, and a ticket made afterwards pins the new one.
+    write(&buffer, "src/late.ts", LATE);
+    let tickets = [layer_of(&master, &ticket), layer_of(&master, &other)];
+    let before: Vec<_> = tickets.iter().map(|layer| view(&master, *layer)).collect();
+    let master_before = view(&master, 1);
+    ok(&["sync", s(&buffer)]);
+    invariants(&master);
+    for (layer, graph) in tickets.iter().zip(&before) {
         assert_same(
             graph,
             &view(&master, *layer),
-            &format!("layer {layer} after a refused sync"),
+            &format!("ticket {layer} after its buffer synced"),
         );
     }
+    assert_same(
+        &master_before,
+        &view(&master, 1),
+        "master after the buffer synced",
+    );
+    write(&control_buffer, "src/late.ts", LATE);
+    ok(&["sync", s(&control_buffer)]);
+    assert_same(
+        &view(&control_buffer, 1),
+        &view(&master, layer_of(&master, &buffer)),
+        "the buffer after its sync",
+    );
+    let third = repo.worktree("third");
+    buffer_change(&third);
+    write(&third, "src/late.ts", LATE);
+    init_parent(&third, &buffer);
+    assert_same(
+        &view(&control_buffer, 1),
+        &view(&master, layer_of(&master, &third)),
+        "a ticket made after the buffer synced",
+    );
+    assert!(finds(&third, "late"));
+    assert!(!finds(&ticket, "late"));
+}
+
+const LATE: &str = "export function late(): number {\n  return 2;\n}\n";
+
+/// Check the epoch invariants of the store in `root`.
+#[track_caller]
+fn invariants(root: &Path) {
+    semgraph_store::test_support::check_layer_invariants(&root.join(".semgraph/semgraph.db"))
+        .unwrap();
+}
+
+/// `(epoch, working_epoch)` of layer `layer` of the store in `root`.
+fn epoch(root: &Path, layer: i64) -> (i64, Option<i64>) {
+    let conn = rusqlite::Connection::open_with_flags(
+        format!(
+            "file:{}?immutable=1",
+            root.join(".semgraph/semgraph.db").display()
+        ),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+    )
+    .unwrap();
+    conn.query_row(
+        "SELECT epoch, working_epoch FROM layers WHERE id = ?1",
+        [layer],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .unwrap()
+}
+
+/// Step `step` of the main branch's history in [`a_root_syncs_while_a_child_pins_it`].
+fn master_change(tree: &Path, step: u32) {
+    match step {
+        1 => {
+            write(tree, "src/math.ts", &format!("// moved\n{MATH}"));
+            write(
+                tree,
+                "src/fresh.ts",
+                "import { add } from './math';\n\nexport function brandNew(): number {\n  return add(1, 2);\n}\n",
+            );
+        }
+        2 => fs::remove_file(tree.join("tools/greeter.py")).unwrap(),
+        _ => write(
+            tree,
+            "src/fresh.ts",
+            "import { add } from './math';\n\nexport function brandNewer(): number {\n  return add(2, 3);\n}\n",
+        ),
+    }
+}
+
+/// Design S3, criteria 1c and 6: the root syncs three times (change, add,
+/// delete, change again) while a ticket pins it. The ticket's graph does not
+/// move and matches an independent index of its tree; the root's matches an
+/// independent index of its own, through search too; a ticket made afterwards
+/// pins the new root. A sync that changes no content does not move the epoch.
+#[test]
+fn a_root_syncs_while_a_child_pins_it() {
+    let repo = Repo::new("root-sync");
+    let master = repo.path("master");
+    let ticket = repo.worktree("ticket");
+    let control_ticket = repo.worktree("control-ticket");
+    ok(&["init", s(&master)]);
+    init_parent(&ticket, &master);
+    let layer = layer_of(&master, &ticket);
+    ticket_change(&ticket);
+    ok(&["sync", s(&ticket)]);
+    ticket_change(&control_ticket);
+    let ticket_graph = independent(&control_ticket);
+    assert_same(&ticket_graph, &view(&master, layer), "the ticket");
+
+    for step in 1..=3 {
+        master_change(&master, step);
+        commit(&master, &format!("step {step}"));
+        ok(&["sync", s(&master)]);
+        invariants(&master);
+        assert_eq!(epoch(&master, 1), (1 + i64::from(step), None));
+        assert_same(
+            &ticket_graph,
+            &view(&master, layer),
+            &format!("the ticket after the root's sync {step}"),
+        );
+    }
+    // Made from `main` as it now is.
+    let control_master = repo.worktree("control-master");
+    assert_same(&independent(&control_master), &view(&master, 1), "the root");
+    assert!(finds(&master, "brandNewer"));
+    assert!(!finds(&master, "brandNew"));
+    assert!(!finds(&master, "greet"));
+    assert!(finds(&ticket, "greet"));
+    assert!(!finds(&ticket, "brandNewer"));
+
+    // Nothing to do, or only a file's stat: the epoch stays.
+    ok(&["sync", s(&master)]);
+    let math = master.join("src/math.ts");
+    fs::write(&math, fs::read(&math).unwrap()).unwrap();
+    ok(&["sync", s(&master)]);
+    assert_eq!(epoch(&master, 1), (4, None));
+
+    let late = repo.worktree("late");
+    init_parent(&late, &master);
+    assert_same(
+        &view(&control_master, 1),
+        &view(&master, layer_of(&master, &late)),
+        "a ticket made after the root synced",
+    );
+    invariants(&master);
+}
+
+/// Design S3 (D4): the root of a store with children holds only what the
+/// main branch committed. A dirty root worktree, tracked change or untracked
+/// file, syncs nothing; without children it syncs as before.
+#[test]
+fn a_dirty_root_with_children_does_not_sync() {
+    let repo = Repo::new("dirty-root");
+    let master = repo.path("master");
+    let ticket = repo.worktree("ticket");
+    ok(&["init", s(&master)]);
+    write(&master, "src/draft.ts", "export const draft = 1;\n");
+    ok(&["sync", s(&master)]);
+    assert!(finds(&master, "draft"));
+    fs::remove_file(master.join("src/draft.ts")).unwrap();
+    let (before, _) = epoch(&master, 1);
+    ok(&["sync", s(&master)]);
+    // Deleting rows nobody pins leaves no row at the new epoch, yet it moves.
+    assert_eq!(epoch(&master, 1), (before + 1, None));
+    init_parent(&ticket, &master);
+
+    let store = master.join(".semgraph");
+    let before = snapshot(&store);
+    write(&master, "src/math.ts", &format!("// dirty\n{MATH}"));
+    let error = refused(&["sync", s(&master)]);
+    assert!(
+        error.contains("uncommitted path(s): src/math.ts"),
+        "{error}"
+    );
+    git(&master, &["checkout", "--", "src/math.ts"]);
+    write(&master, "src/draft.ts", "export const draft = 1;\n");
+    let error = refused(&["sync", s(&master)]);
+    assert!(error.contains("src/draft.ts"), "{error}");
+    assert_eq!(changed(&before, &snapshot(&store)), Vec::<PathBuf>::new());
+
+    commit(&master, "draft");
+    ok(&["sync", s(&master)]);
+    assert!(finds(&master, "draft"));
+    assert!(!finds(&ticket, "draft"));
+    invariants(&master);
+}
+
+/// Design S3: a parent's sync that fails after it began leaves the parent
+/// mid-sync. Its children see what they pinned; no layer is pinned on it
+/// until a sync finishes, which then gives a new child the parent's tree.
+#[cfg(unix)]
+#[test]
+fn a_failed_parent_sync_leaves_its_children_alone() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let repo = Repo::new("parent-fails");
+    let master = repo.path("master");
+    let buffer = repo.worktree("buffer");
+    let ticket = repo.worktree("ticket");
+    ok(&["init", s(&master)]);
+    init_parent(&buffer, &master);
+    init_parent(&ticket, &buffer);
+    let buffer_layer = layer_of(&master, &buffer);
+    let ticket_layer = layer_of(&master, &ticket);
+    let pinned = view(&master, ticket_layer);
+
+    buffer_change(&buffer);
+    write(&buffer, "tools/late.py", "def late():\n    return 2\n");
+    let tools = buffer.join("tools");
+    fs::set_permissions(&tools, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read_dir(&tools).is_ok() {
+        // Running as root: permissions do not stop the scan.
+        fs::set_permissions(&tools, fs::Permissions::from_mode(0o755)).unwrap();
+        return;
+    }
+    refused(&["sync", s(&buffer)]);
+    fs::set_permissions(&tools, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(
+        epoch(&master, buffer_layer).1.is_some(),
+        "the buffer is mid-sync"
+    );
+    invariants(&master);
+    assert_same(&pinned, &view(&master, ticket_layer), "the ticket");
+
+    let second = repo.worktree("second");
+    let error = refused(&["init", "--parent", s(&buffer), s(&second)]);
+    assert!(error.contains("last sync did not finish"), "{error}");
+    assert!(error.contains("semgraph sync"), "{error}");
+
+    ok(&["sync", s(&buffer)]);
+    assert_eq!(epoch(&master, buffer_layer).1, None);
+    assert_same(&pinned, &view(&master, ticket_layer), "the ticket");
+    let control = repo.worktree("control");
+    buffer_change(&control);
+    write(&control, "tools/late.py", "def late():\n    return 2\n");
+    let expected = independent(&control);
+    assert_same(&expected, &view(&master, buffer_layer), "the buffer");
+    buffer_change(&second);
+    write(&second, "tools/late.py", "def late():\n    return 2\n");
+    init_parent(&second, &buffer);
+    assert_same(
+        &expected,
+        &view(&master, layer_of(&master, &second)),
+        "a ticket made after the buffer finished",
+    );
+    invariants(&master);
 }
 
 /// The three checks a child layer makes when it opens the store: a link the

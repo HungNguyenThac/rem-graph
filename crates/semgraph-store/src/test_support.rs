@@ -86,6 +86,11 @@ pub fn check_layer_invariants(db: &std::path::Path) -> Result<()> {
              AND {col} IS NOT (SELECT working_epoch FROM layers l WHERE l.id = t.layer)"
         )
     };
+    let local = crate::lens::LAYER_LOCAL
+        .iter()
+        .map(|k| format!("'{k}'"))
+        .collect::<Vec<_>>()
+        .join(", ");
     let mut tables: Vec<String> = conn
         .prepare(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'l\\_%' ESCAPE '\\'",
@@ -94,8 +99,15 @@ pub fn check_layer_invariants(db: &std::path::Path) -> Result<()> {
         .collect::<rusqlite::Result<_>>()?;
     tables.push("hidden".to_string());
     for table in &tables {
+        // Layer-local metadata is written at the working epoch of a sync that
+        // may change no content, and no other layer ever reads it.
+        let versioned = if table == "l_project_metadata" {
+            format!(" AND key NOT IN ({local})")
+        } else {
+            String::new()
+        };
         let bad = count(&format!(
-            "SELECT count(*) FROM {table} t WHERE ({}) OR ({}) OR died <= born",
+            "SELECT count(*) FROM {table} t WHERE (({}) OR ({}) OR died <= born){versioned}",
             after_epoch("born"),
             after_epoch("died")
         ))?;
@@ -112,11 +124,6 @@ pub fn check_layer_invariants(db: &std::path::Path) -> Result<()> {
         twins == 0,
         "{twins} rid(s) with two live hide records in one layer"
     );
-    let local = crate::lens::LAYER_LOCAL
-        .iter()
-        .map(|k| format!("'{k}'"))
-        .collect::<Vec<_>>()
-        .join(", ");
     let versioned = count(&format!(
         "SELECT count(*) FROM l_project_metadata p WHERE key IN ({local}) AND (died IS NOT NULL \
          OR EXISTS (SELECT 1 FROM hidden h WHERE h.tbl = 7 AND h.rid = p.rid))"

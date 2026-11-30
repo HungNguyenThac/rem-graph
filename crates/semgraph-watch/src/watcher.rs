@@ -2259,10 +2259,11 @@ fn run_with_backoff(
                 // Git merging or rebasing a layer's branch is a pause, not a
                 // failure: like contention, the watcher keeps the batch and
                 // retries a full reconcile until git finishes and one commits.
-                if err
-                    .chain()
-                    .any(|cause| cause.is::<crate::sync::GitOperationInProgress>())
-                {
+                // So is a root with child layers whose worktree is not clean.
+                if err.chain().any(|cause| {
+                    cause.is::<crate::sync::GitOperationInProgress>()
+                        || cause.is::<crate::sync::RootNotClean>()
+                }) {
                     return SyncAttempt::Degraded(err.to_string());
                 }
                 if !is_lock_contention(&err) {
@@ -3347,6 +3348,30 @@ mod tests {
         }
         assert!(attempts.load(AtomicOrdering::SeqCst) >= 2);
         assert!(slept.lock().unwrap().iter().all(|d| *d <= MAX_BACKOFF));
+    }
+
+    /// A root with child layers and a dirty worktree pauses like a git
+    /// operation: a commit or stash changes no watched file, so the slow full
+    /// reconcile is what notices the worktree is clean again.
+    #[test]
+    fn a_dirty_root_pauses_without_retrying_in_place() {
+        let sync_fn: SyncFn = Arc::new(|_paths: Vec<String>| {
+            Err(crate::sync::RootNotClean {
+                worktree: PathBuf::from("/w"),
+                reason: "has 1 uncommitted path(s): a.ts".to_string(),
+            }
+            .into())
+        });
+        match run_sync_with_backoff_inner(
+            &sync_fn,
+            vec!["a.ts".to_string()],
+            Duration::from_secs(30),
+            |_| panic!("a dirty root is not retried in place"),
+        ) {
+            SyncAttempt::Degraded(reason) => assert!(reason.contains("uncommitted"), "{reason}"),
+            SyncAttempt::Done(_) => panic!("expected Degraded, got Done"),
+            SyncAttempt::Error(reason) => panic!("expected Degraded, got Error: {reason}"),
+        }
     }
 
     #[test]

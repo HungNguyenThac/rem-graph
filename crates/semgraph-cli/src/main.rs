@@ -1626,9 +1626,9 @@ fn cmd_init_child(
     let root_paths = index_paths(&store_project)?;
     // The root is the main branch at a commit: agents read it as the
     // repository's knowledge base, so it never holds uncommitted work.
-    if !git_is_clean(&store_project)? {
+    if let Some(reason) = semgraph_watch::root_not_clean(&store_project) {
         bail!(
-            "the root worktree {} has uncommitted changes; the root layer holds only what {} has committed, so commit or stash them (work in a branch's own worktree), then run this again",
+            "the root worktree {} {reason}; the root layer holds only what {} has committed, so commit or stash them (work in a branch's own worktree), then run this again",
             store_project.display(),
             short_branch(&main_branch)
         );
@@ -1775,15 +1775,6 @@ fn git_is_ancestor(dir: &Path, ancestor: &str) -> Result<bool> {
         bail!("there is no branch {}", short_branch(ancestor));
     }
     Ok(git_output(dir, &["merge-base", "--is-ancestor", ancestor, "HEAD"])?.is_some())
-}
-
-/// Whether `dir`'s worktree has no change git would commit (ignored files
-/// aside).
-fn git_is_clean(dir: &Path) -> Result<bool> {
-    Ok(git_output(dir, &["status", "--porcelain"])?
-        .ok_or_else(|| anyhow!("git status failed in {}", dir.display()))?
-        .trim()
-        .is_empty())
 }
 
 /// The absolute, physical git common directory of the worktree `dir`.

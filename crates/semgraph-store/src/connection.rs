@@ -1192,6 +1192,13 @@ impl Store {
         })
     }
 
+    /// Whether the store `paths` names has an active child layer. Read
+    /// without a lease: `layers` changes only in a mutation that folds its log.
+    #[must_use]
+    pub fn has_child_layers(paths: &IndexPaths) -> bool {
+        !active_child_layers(&paths.current_db()).is_empty()
+    }
+
     /// Layer this Store works as in the shared store (1 = root).
     #[must_use]
     pub fn layer(&self) -> i64 {

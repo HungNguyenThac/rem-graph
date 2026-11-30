@@ -30,7 +30,7 @@ pub use index_state::{
 pub use index_state_publisher::{
     ParentSyncStatus, PublishedState, StatePublishError, publish_index_state,
 };
-pub use lens::{LensError, install as install_lens};
+pub use lens::{LensError, LensMode, install as install_lens};
 pub use queries::{
     DEFAULT_WAL_VALVE_MB, SEMGRAPH_NO_WAL_DEFER, SEMGRAPH_WAL_VALVE_MB, import_path_keys,
     reference_name_tail, wal_valve_threshold_bytes,

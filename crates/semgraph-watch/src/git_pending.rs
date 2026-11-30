@@ -113,6 +113,52 @@ pub fn scope_fingerprint(root: &Path, options: &ExtractOptions) -> String {
     hash_content(&identity.to_string())
 }
 
+/// Why the worktree at `root` is not its main branch as committed, `None`
+/// when it is: HEAD on `main` (or `master` where there is no `main`), and
+/// nothing `git status` reports, untracked files included. A git that fails
+/// or does not answer in time counts as not clean.
+pub fn root_not_clean(root: &Path) -> Option<String> {
+    let text =
+        |args: &[&str]| git(root, args).map(|out| String::from_utf8_lossy(&out).into_owned());
+    let head = text(&["symbolic-ref", "--quiet", "HEAD"]).unwrap_or_default();
+    let head = head.trim();
+    let main = text(&["rev-parse", "--verify", "--quiet", "refs/heads/main"]).is_some();
+    let on_main = head == "refs/heads/main" || (head == "refs/heads/master" && !main);
+    if !on_main {
+        return Some(if head.is_empty() {
+            "is not on a branch".to_string()
+        } else {
+            format!(
+                "has {} checked out, not the main branch",
+                head.trim_start_matches("refs/heads/")
+            )
+        });
+    }
+    let Some(out) = git(
+        root,
+        &["status", "--porcelain=v1", "-z", "--ignore-submodules=none"],
+    ) else {
+        return Some("could not be read by `git status`".to_string());
+    };
+    let dirty: Vec<String> = nul_fields(&out)
+        .filter_map(|entry| entry.get(3..).map(str::to_string))
+        .collect();
+    if dirty.is_empty() {
+        return None;
+    }
+    const SHOWN: usize = 10;
+    let mut listed = dirty
+        .iter()
+        .take(SHOWN)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    if dirty.len() > SHOWN {
+        listed += &format!(", and {} more", dirty.len() - SHOWN);
+    }
+    Some(format!("has {} uncommitted path(s): {listed}", dirty.len()))
+}
+
 /// Run `git --no-optional-locks <args>` in `root`, with the ambient
 /// repository-selection environment stripped. `None` on any failure, a
 /// timeout, or output over the cap.
