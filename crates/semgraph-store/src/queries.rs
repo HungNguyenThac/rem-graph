@@ -1919,6 +1919,20 @@ impl Store {
         )
     }
 
+    /// How many files the index holds: what a query sizes its answer by. Not
+    /// [`Self::counts`]: through a layered lens a `COUNT(*)` of `nodes` or
+    /// `edges` reads every row of the store, so a query never asks for them.
+    pub fn file_count(&self) -> rusqlite::Result<i64> {
+        self.conn
+            .query_row("SELECT COUNT(*) FROM files", [], |row| row.get(0))
+    }
+
+    /// Whether the index holds any node (stops at the first one).
+    pub fn has_nodes(&self) -> rusqlite::Result<bool> {
+        self.conn
+            .query_row("SELECT EXISTS (SELECT 1 FROM nodes)", [], |row| row.get(0))
+    }
+
     /// Reclaim on-disk space after a full index by folding the WAL back into the
     /// main database file and truncating the `-wal` sidecar (`wal_checkpoint(TRUNCATE)`).
     /// This is a pure space-reclaim no-op on content: nodes, edges, FTS rows, and the
@@ -5962,6 +5976,7 @@ mod tests {
     #[test]
     fn counts_reflects_nodes_edges_files() {
         let mut store = store("counts");
+        assert!(!store.has_nodes().unwrap());
         store.upsert_file(&file("a.rs")).unwrap();
         store
             .upsert_nodes(&[
@@ -5976,6 +5991,8 @@ mod tests {
         assert_eq!(counts.node_count, 2);
         assert_eq!(counts.edge_count, 1);
         assert_eq!(counts.file_count, 1);
+        assert_eq!(store.file_count().unwrap(), 1);
+        assert!(store.has_nodes().unwrap());
     }
 
     #[test]

@@ -1741,10 +1741,8 @@ impl SemgraphEngine {
         // Resolve the adaptive output budget from the project's indexed file
         // count (`tools.ts:2024-2029`), falling back to the largest tier if
         // stats are unavailable.
-        let budget = match self.store.counts() {
-            Ok(c) => get_explore_output_budget(c.file_count),
-            Err(_) => get_explore_output_budget(i64::MAX),
-        };
+        let indexed_file_count = self.store.file_count().ok();
+        let budget = get_explore_output_budget(indexed_file_count.unwrap_or(i64::MAX));
         // `clamp((args.maxFiles) || budget.defaultMaxFiles, 1, 20)`
         // (`tools.ts:2030`).
         let asked_max_files = args
@@ -1986,7 +1984,6 @@ impl SemgraphEngine {
         let mut named_clipped: Vec<(usize, &String, Vec<usize>, Vec<BodyFocus>)> = Vec::new();
         let precise_tokens = precise_query_tokens(&match_query);
         let question_ids = subgraph.question_ids(&precise_tokens);
-        let indexed_file_count = self.store.counts().ok().map(|c| c.file_count);
         let effective_budget = budget
             .max_output_chars
             .saturating_sub(fixed_epilogue_reserve(
@@ -2270,11 +2267,7 @@ impl SemgraphEngine {
     /// substitute for upstream's `name_segment_vocab`).
     fn explore_miss_explanation(&self, match_query: &str) -> String {
         let mut explanation = "\n\nExplore matches symbol/file names and indexed code words lexically, not by meaning.".to_string();
-        if self
-            .store
-            .counts()
-            .is_ok_and(|counts| counts.node_count == 0)
-        {
+        if self.store.has_nodes().is_ok_and(|any| !any) {
             explanation.push_str("\nThis project has nothing indexed.");
             return explanation;
         }
