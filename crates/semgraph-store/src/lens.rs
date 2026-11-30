@@ -620,6 +620,47 @@ fn reuse_key(view: &str) -> Option<(&'static str, Vec<&'static str>)> {
     }
 }
 
+/// Statements that bring back ONE own row this sync ended (it died at the
+/// working epoch, kept for a pin) and that equals NEW in every compared column,
+/// instead of a new copy of it (`temp.lens_reuse` holds its rid until the
+/// trigger ends). A sync deletes and re-inserts every row it re-derives and
+/// most come back unchanged; without this each one leaves a dead twin that
+/// every pin keeps and every child's lens excludes (measured on
+/// anhduong-academy: a root sync of 2,000 files left 1.02 million dead rows,
+/// 93 to 100% of them twins of a row born the same epoch).
+///
+/// Only a row that died at this working epoch: one that died earlier is what
+/// the pins between its death and now see as gone. One row per insert keeps
+/// multiplicity, and `guard` (the identity guard of a [`Insert::Guarded`]
+/// table) keeps a visible row's identity from being brought back twice.
+///
+/// `+p.layer` and `+p.died` keep the search on `lookup`'s index: given the
+/// plain terms, SQLite picked the partial `idx_*_nonbase (layer, born, died)`
+/// and walked every dead row of the layer for each insert.
+fn revive_sql(t: &T, c: Ctx, guard: Option<&str>) -> Option<String> {
+    if c.maxpin == 0 {
+        return None;
+    }
+    let (lookup, cols) = reuse_key(t.view)?;
+    let eq = cols
+        .iter()
+        .map(|c| format!("p.{c} IS NEW.{c}"))
+        .collect::<Vec<_>>()
+        .join(" AND ");
+    let guard = guard.map_or(String::new(), |g| format!(" AND {g}"));
+    Some(format!(
+        "INSERT INTO lens_reuse(rid) SELECT p.rid FROM {phys} p \
+           WHERE {lookup} AND {eq} AND +p.layer = {layer} AND +p.died = {born}{guard} \
+           ORDER BY p.rid LIMIT 1;\n\
+         UPDATE {phys} SET died = NULL WHERE rid IN (SELECT rid FROM lens_reuse);\n\
+         DELETE FROM x_{view} WHERE rid IN (SELECT rid FROM lens_reuse);\n",
+        phys = t.phys,
+        view = t.view,
+        layer = c.layer,
+        born = c.born,
+    ))
+}
+
 /// Statements that pick ONE ancestor row this layer hid and that equals NEW in
 /// every compared column, and un-hide it (`temp.lens_reuse` holds its rid
 /// until the trigger ends). One row per insert keeps multiplicity.
@@ -662,7 +703,7 @@ fn reuse_sql(t: &T, c: Ctx, guard: Option<&str>) -> Option<String> {
            WHERE {lookup} AND {eq} AND p.layer <> {layer} \
            AND EXISTS (SELECT 1 FROM hidden h WHERE h.tbl = {code} AND h.rid = p.rid \
              AND h.layer = {layer} AND h.died IS NULL)\
-           {guard} ORDER BY p.rid LIMIT 1;\n\
+           {guard} AND NOT EXISTS (SELECT 1 FROM lens_reuse) ORDER BY p.rid LIMIT 1;\n\
          {end}\
          DELETE FROM x_{view} WHERE rid IN (SELECT rid FROM lens_reuse);\n",
         phys = t.phys,
@@ -712,10 +753,33 @@ fn root_triggers(t: &T, c: Ctx) -> String {
             born = c.born
         )
     };
-    let body = match t.insert {
-        Insert::Plain => insert(""),
-        Insert::Guarded(_) => insert(" OR IGNORE"),
-        Insert::Replace => format!("{}{}{tick}", end("NEW"), insert("")),
+    // A pinned root brings back an own row this sync ended rather than copy
+    // it ([`revive_sql`]); the insert then runs only when none came back.
+    let guard = match t.insert {
+        Insert::Guarded(g) => Some(g),
+        _ => None,
+    };
+    let body = match (&t.insert, revive_sql(t, c, guard)) {
+        (Insert::Plain, None) => insert(""),
+        (Insert::Guarded(_), None) => insert(" OR IGNORE"),
+        (Insert::Replace, None) => format!("{}{}{tick}", end("NEW"), insert("")),
+        (insert_mode, Some(revive)) => {
+            let or_ignore = if matches!(insert_mode, Insert::Guarded(_)) {
+                " OR IGNORE"
+            } else {
+                ""
+            };
+            let write = format!(
+                "INSERT{or_ignore} INTO {phys}({cols}, layer, born) SELECT {new_cols}, {layer}, {born} \
+                 WHERE NOT EXISTS (SELECT 1 FROM lens_reuse);\n\
+                 DELETE FROM lens_reuse;\n",
+                born = c.born
+            );
+            match insert_mode {
+                Insert::Replace => format!("{}{revive}{write}{tick}", end("NEW")),
+                _ => format!("{revive}{write}"),
+            }
+        }
     };
     let extra = if view == "files" {
         format!(
@@ -782,7 +846,11 @@ fn triggers(t: &T, c: Ctx) -> String {
         Insert::Guarded(g) => Some(*g),
         _ => None,
     };
-    let body = match (&t.insert, reuse_sql(t, c, guard)) {
+    let reuse = match (revive_sql(t, c, guard), reuse_sql(t, c, guard)) {
+        (Some(revive), Some(reuse)) => Some(format!("{revive}{reuse}")),
+        (revive, reuse) => revive.or(reuse),
+    };
+    let body = match (&t.insert, reuse) {
         (Insert::Plain, None) => write(None),
         (Insert::Plain, Some(reuse)) => {
             format!("{reuse}{}DELETE FROM lens_reuse;\n", write(Some(fresh)))
@@ -1964,6 +2032,75 @@ mod tests {
         );
         assert_eq!(names(&open(&path, 1)), ["beta3"]);
         assert_eq!(names(&open(&path, 2)), ["alpha", "beta"]);
+        invariants(&path);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A pinned root's sync re-derives rows and most come back unchanged:
+    /// the root brings its own row back instead of leaving a dead twin for
+    /// every pin to keep (S8, measure 6). One row per insert keeps
+    /// multiplicity; a changed row still dies, and the children see what they
+    /// pinned throughout.
+    #[test]
+    fn a_pinned_root_brings_back_the_rows_its_sync_rewrites_unchanged() {
+        let (dir, _root) = layered("revive");
+        let path = dir.join("db.sqlite");
+        let rid_a = "SELECT rid FROM l_nodes WHERE id = 'a'";
+        let before = count(&open(&path, 1), rid_a);
+        let (root, w) = sync(&path, 1);
+        // `a` goes (with its two refs, by cascade) and comes back unchanged,
+        // with three refs; `7` comes back unchanged; `b` comes back renamed.
+        root.execute("DELETE FROM nodes WHERE id IN ('a', 'b')", [])
+            .unwrap();
+        root.execute("DELETE FROM resolved_refs WHERE id = 7", [])
+            .unwrap();
+        node(&root, "a", "alpha");
+        node(&root, "b", "beta2");
+        for _ in 0..3 {
+            root.execute(REF, []).unwrap();
+        }
+        root.execute(
+            "INSERT INTO resolved_refs(id, from_node_id, reference_name, reference_kind, line, col, \
+             file_path, language) VALUES (7, 'a', 'gamma', 'calls', 5, 6, 'f.ts', 'typescript')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(names(&root), ["alpha", "beta2"]);
+        assert_eq!(count(&root, "SELECT count(*) FROM unresolved_refs"), 3);
+        assert_eq!(count(&root, "SELECT count(*) FROM resolved_refs"), 1);
+        finish(&root, 1, w);
+
+        let dead = |table: &str| {
+            count(
+                &root,
+                &format!("SELECT count(*) FROM {table} WHERE died IS NOT NULL"),
+            )
+        };
+        assert_eq!(dead("l_nodes"), 1, "only the old b died");
+        assert_eq!(dead("l_unresolved_refs"), 0);
+        assert_eq!(dead("l_resolved_refs"), 0);
+        assert_eq!(count(&root, rid_a), before, "a is the same row");
+        assert_eq!(
+            count(
+                &root,
+                "SELECT count(*) FROM l_unresolved_refs WHERE layer = 1"
+            ),
+            3,
+            "two brought back, one new"
+        );
+        let root = open(&path, 1);
+        assert_eq!(names(&root), ["alpha", "beta2"]);
+        assert_eq!(count(&root, "SELECT count(*) FROM unresolved_refs"), 3);
+        let fts = "SELECT count(*) FROM nodes_fts JOIN nodes ON nodes.rowid = nodes_fts.rowid \
+                   WHERE nodes_fts MATCH 'name:alpha'";
+        assert_eq!(count(&root, fts), 1);
+        for layer in [2, 3] {
+            let child = open(&path, layer);
+            assert_eq!(names(&child), ["alpha", "beta"], "layer {layer}");
+            assert_eq!(count(&child, "SELECT count(*) FROM unresolved_refs"), 2);
+            assert_eq!(count(&child, "SELECT count(*) FROM resolved_refs"), 1);
+            assert_eq!(count(&child, fts), 1);
+        }
         invariants(&path);
         std::fs::remove_dir_all(&dir).unwrap();
     }
