@@ -37,5 +37,5 @@ pub use rmcp_handler::{
     serve_stdio_rmcp_with_project_services,
 };
 pub use roots::{ServerRootResolution, resolve_server_root};
-pub use semantic::share_embeddings_in_memory;
+pub use semantic::{VectorStatus, share_embeddings_in_memory, vector_status};
 pub use server::{McpServer, RunUntilAdoption, initialize_result};

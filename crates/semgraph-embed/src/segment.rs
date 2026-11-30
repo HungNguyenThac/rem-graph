@@ -513,6 +513,42 @@ impl Segment {
         Ok(segment)
     }
 
+    /// The cheap checks of [`Self::open`] without mapping the file or
+    /// reading past its header: magic, version, width, identity, and that
+    /// the file is as long as its header says. Returns the oldest pin it was
+    /// built under and its size. For a report (`status`), not for a read.
+    pub fn peek(path: &Path, dim: u32, epoch: i64, built: i64) -> Result<(i64, u64), Invalid> {
+        let mut file = File::open(path)?;
+        let len = file.metadata()?.len();
+        let mut b = [0u8; HEADER_LEN];
+        io::Read::read_exact(&mut file, &mut b).map_err(|_| Invalid::Magic)?;
+        if &b[..8] != MAGIC {
+            return Err(Invalid::Magic);
+        }
+        let version = u32_at(&b, 8);
+        if version != FORMAT_VERSION {
+            return Err(Invalid::Version(version));
+        }
+        let got = u32_at(&b, 12);
+        if got != dim {
+            return Err(Invalid::Dim { got, want: dim });
+        }
+        for (what, got, want) in [
+            ("epoch", u64_at(&b, 32) as i64, epoch),
+            ("build", u64_at(&b, 48) as i64, built),
+        ] {
+            if got != want {
+                return Err(Invalid::Identity { what, got, want });
+            }
+        }
+        let paths = REGIONS_AT + R::Paths as usize * 16;
+        let end = u64_at(&b, paths).checked_add(u64_at(&b, paths + 8));
+        if end != Some(len) {
+            return Err(Invalid::Size("file length"));
+        }
+        Ok((u64_at(&b, 40) as i64, len))
+    }
+
     /// Every index a scan follows stays in bounds and ids ascend, so a read
     /// never panics and a lookup by id is a binary search.
     fn check_rows(&self) -> Result<(), Invalid> {
@@ -786,6 +822,16 @@ mod tests {
         assert_eq!(step(&version, DIM, 7, 1234), "version");
         let empty = variant("empty.seg", &|b| b.clear());
         assert_eq!(step(&empty, DIM, 7, 1234), "magic");
+        // The header-only check agrees on what it reads, and misses a
+        // flipped body bit only the digest finds.
+        let peek = |p: &Path, dim| Segment::peek(p, dim, 7, 1234).map_err(|e| e.step());
+        let size = original.len() as u64;
+        assert_eq!(peek(&path, DIM), Ok((3, size)));
+        assert_eq!(peek(&path, 8), Err("dim"));
+        assert_eq!(peek(&cut, DIM), Err("size"));
+        assert_eq!(peek(&magic, DIM), Err("magic"));
+        assert_eq!(peek(&empty, DIM), Err("magic"));
+        assert_eq!(peek(&flipped, DIM), Ok((3, size)));
     }
 
     #[test]

@@ -3040,6 +3040,10 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
         .flatten();
     let reanchor_due =
         !layers.pins.is_empty() && semgraph_watch::layers::reanchor_due_for(&project, &resolved);
+    // How a daemon reads this layered store's vectors (design AD-2).
+    let vectors = layered
+        .then(|| semgraph_mcp::vector_status(&store, semantic_on))
+        .transpose()?;
 
     if json_output {
         let mut index_obj = json!({
@@ -3122,6 +3126,13 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
             }
             if !layers.pins.is_empty() {
                 status["reanchorDue"] = json!(reanchor_due);
+            }
+            if let Some(vectors) = &vectors {
+                status["vectorSource"] = json!(vectors.source);
+                status["vectorFallbackReason"] = json!(vectors.reason);
+                status["vectorSegment"] = json!(vectors.segment.as_ref().map(
+                    |(file, epoch, bytes)| json!({"file": file, "epoch": epoch, "bytes": bytes})
+                ));
             }
         }
         print_json(&status)?;

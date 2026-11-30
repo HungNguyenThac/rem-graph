@@ -622,7 +622,7 @@ fn vectors() -> std::sync::MutexGuard<'static, Vectors> {
 
 /// Where a layered store keeps its vector segments: `vectors/` next to the
 /// database, under the store's index root (invariant 5).
-pub fn vectors_dir(store: &Store) -> PathBuf {
+pub(crate) fn vectors_dir(store: &Store) -> PathBuf {
     store
         .path()
         .parent()
@@ -643,7 +643,7 @@ enum Held {
 /// Why a layered store's query does not use the shared segment: the
 /// reasons `status --json` reports as `vectorFallbackReason`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Fallback {
+pub(crate) enum Fallback {
     NoChildLayers,
     /// The root's last sync did not finish; its rows may be moving.
     RootMidSync,
@@ -717,6 +717,10 @@ fn layer_view(store: &Store, view: &ChunkView<'_>) -> Result<Option<Arc<LayerVie
     }
     let key = store.vector_view_key().map_err(|e| failed(&e))?;
     if key.mid_sync {
+        tracing::debug!(
+            layer = key.layer,
+            "semantic search: the layer or a layer of its chain is mid-sync; reading its lens"
+        );
         return Ok(None);
     }
     let at = (store.path().to_path_buf(), key.layer);
@@ -894,6 +898,86 @@ fn drop_leftover_segments(store: &Store) {
         }
     }
     vectors().segments.remove(&dir);
+}
+
+/// What `status --json` reports of how a server sharing embeddings reads
+/// a layered store's chunk vectors (design 5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VectorStatus {
+    /// `segment`, `heap`, or `none` (semantic search is off).
+    pub source: &'static str,
+    /// Why not `segment`, when the source is `heap`: a [`Fallback`], or
+    /// `not-built` before the first query of a sharing process builds it.
+    pub reason: Option<String>,
+    /// The segment in use: its file name, the root epoch it holds, its size.
+    pub segment: Option<(String, i64, u64)>,
+}
+
+/// [`VectorStatus`] of `store`, read from the store and the segment files on
+/// disk by the rules a sharing process follows ([`held_for`]), with the
+/// header checks only (no digest): a separate process cannot see another's
+/// memory. A build that failed for a reason other than a directory it
+/// cannot write, or timed out, shows as `not-built` here and in the
+/// server's log.
+pub fn vector_status(store: &Store, semantic_on: bool) -> anyhow::Result<VectorStatus> {
+    let heap = |reason: String| VectorStatus {
+        source: "heap",
+        reason: Some(reason),
+        segment: None,
+    };
+    if !semantic_on {
+        return Ok(VectorStatus {
+            source: "none",
+            reason: None,
+            segment: None,
+        });
+    }
+    let root = store.root_vectors()?;
+    if !root.children {
+        return Ok(heap(Fallback::NoChildLayers.to_string()));
+    }
+    if root.mid_sync {
+        return Ok(heap(Fallback::RootMidSync.to_string()));
+    }
+    let Some(built) = root.built else {
+        return Ok(heap(Fallback::NoBuildStamp.to_string()));
+    };
+    let meta = SegmentMeta {
+        dim: semgraph_embed::DIM as u32,
+        epoch: root.epoch,
+        oldest_pin: root.oldest_pin,
+        built,
+    };
+    let dir = vectors_dir(store);
+    let name = meta.file_name();
+    let path = dir.join(&name);
+    if !path.exists() {
+        // The nearest directory a build would write in.
+        let writable = [dir.as_path(), dir.parent().unwrap_or(Path::new("."))]
+            .into_iter()
+            .find(|d| d.is_dir())
+            .and_then(|d| std::fs::metadata(d).ok())
+            .is_some_and(|m| !m.permissions().readonly());
+        return Ok(heap(if writable {
+            "not-built".to_string()
+        } else {
+            Fallback::BuildFailed.to_string()
+        }));
+    }
+    match Segment::peek(&path, meta.dim, meta.epoch, built) {
+        Ok((oldest_pin, bytes)) => {
+            let pin = store.vector_view_key()?.root_pin;
+            if oldest_pin > pin {
+                return Ok(heap(Fallback::Invalid("pin").to_string()));
+            }
+            Ok(VectorStatus {
+                source: "segment",
+                reason: None,
+                segment: Some((name, root.epoch, bytes)),
+            })
+        }
+        Err(invalid) => Ok(heap(Fallback::Invalid(invalid.step()).to_string())),
+    }
 }
 
 /// The store's searchable chunks as a [`ChunkSource`], read on demand: a
@@ -2492,6 +2576,23 @@ mod tests {
         std::fs::write(dir.join("root-1-0000000000000000.seg"), b"left").unwrap();
         drop_leftover_segments(&store);
         assert!(l.segments().is_empty(), "{:?}", l.segments());
+
+        let status = |s: &Store| vector_status(s, true).unwrap();
+        assert_eq!(status(&store).reason.as_deref(), Some("no-child-layers"));
+        assert_eq!(vector_status(&store, false).unwrap().source, "none");
+        let ticket = l.child("refs/heads/ticket/x/1", 1);
+        let child = l.open(ticket, Read);
+        assert_eq!(status(&child).reason.as_deref(), Some("not-built"));
+        assert_layer_matches_lens(&l, ticket, "status");
+        let seen = status(&child);
+        assert_eq!(seen.source, "segment", "{seen:?}");
+        let (name, epoch, bytes) = seen.segment.unwrap();
+        assert_eq!((name.as_str(), epoch), (l.segments()[0].as_str(), 1));
+        assert_eq!(bytes, std::fs::metadata(dir.join(&name)).unwrap().len());
+        let mut cut = std::fs::read(dir.join(&name)).unwrap();
+        cut.pop();
+        std::fs::write(dir.join(&name), cut).unwrap();
+        assert_eq!(status(&child).reason.as_deref(), Some("invalid:size"));
 
         let empty = layered("empty-root");
         let ticket = empty.child("refs/heads/ticket/x/1", 1);
