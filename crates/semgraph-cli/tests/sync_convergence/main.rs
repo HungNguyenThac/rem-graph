@@ -1589,24 +1589,25 @@ fn surface_format_upgrade_reconciles_a_stale_imported_value_call() {
     };
     let stale = |label: &str| {
         let mut project = index(label, &FILES);
+        // A raw connection has no lens: it writes the root's physical tables.
         let conn = rusqlite::Connection::open(project.db()).unwrap();
         let moved = conn
             .execute(
-                "UPDATE edges SET target = (SELECT id FROM nodes WHERE qualified_name = 'ApiClient::query') \
-                 WHERE target = (SELECT id FROM nodes WHERE qualified_name = 'OtherClient::query') \
+                "UPDATE l_edges SET target = (SELECT id FROM l_nodes WHERE qualified_name = 'ApiClient::query') \
+                 WHERE target = (SELECT id FROM l_nodes WHERE qualified_name = 'OtherClient::query') \
                  AND kind = 'calls'",
                 [],
             )
             .unwrap();
         assert_eq!(moved, 1);
         conn.execute(
-            "DELETE FROM project_metadata WHERE substr(key, 1, 18) = 'js_module_surface:'",
+            "DELETE FROM l_project_metadata WHERE substr(key, 1, 18) = 'js_module_surface:'",
             [],
         )
         .unwrap();
         let marked = conn
             .execute(
-                "UPDATE project_metadata SET value = '2' WHERE key = 'js_module_surface_version'",
+                "UPDATE l_project_metadata SET value = '2' WHERE key = 'js_module_surface_version'",
                 [],
             )
             .unwrap();
