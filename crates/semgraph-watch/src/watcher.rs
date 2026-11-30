@@ -2256,6 +2256,15 @@ fn run_with_backoff(
         match run() {
             Ok(outcome) => return SyncAttempt::Done(outcome),
             Err(err) => {
+                // Git merging or rebasing a layer's branch is a pause, not a
+                // failure: like contention, the watcher keeps the batch and
+                // retries a full reconcile until git finishes and one commits.
+                if err
+                    .chain()
+                    .any(|cause| cause.is::<crate::sync::GitOperationInProgress>())
+                {
+                    return SyncAttempt::Degraded(err.to_string());
+                }
                 if !is_lock_contention(&err) {
                     return SyncAttempt::Error(format!("sync failed: {err}"));
                 }
@@ -3338,6 +3347,32 @@ mod tests {
         }
         assert!(attempts.load(AtomicOrdering::SeqCst) >= 2);
         assert!(slept.lock().unwrap().iter().all(|d| *d <= MAX_BACKOFF));
+    }
+
+    #[test]
+    fn a_git_operation_pauses_without_retrying_in_place() {
+        let calls = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let counted = Arc::clone(&calls);
+        let sync_fn: SyncFn = Arc::new(move |_paths: Vec<String>| {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err(crate::sync::GitOperationInProgress {
+                operation: "a rebase",
+                worktree: PathBuf::from("/w"),
+            }
+            .into())
+        });
+        let outcome = run_sync_with_backoff_inner(
+            &sync_fn,
+            vec!["src/app.ts".to_string()],
+            Duration::from_secs(30),
+            |_| panic!("a git operation is not retried in place"),
+        );
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        match outcome {
+            SyncAttempt::Degraded(reason) => assert!(reason.contains("middle of a rebase")),
+            SyncAttempt::Done(_) => panic!("expected Degraded, got Done"),
+            SyncAttempt::Error(reason) => panic!("expected Degraded, got Error: {reason}"),
+        }
     }
 
     #[test]

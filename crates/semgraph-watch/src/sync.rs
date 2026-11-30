@@ -284,6 +284,44 @@ pub fn sync_project_once_with_progress(
     sync_project_once_with_scope(project_root, &paths, &scope, None, on_progress)
 }
 
+/// A sync of a child layer refused because git is merging or rebasing its
+/// branch. Not a failure of the sync: the watcher keeps the batch and retries
+/// once git finishes.
+#[derive(Debug)]
+pub struct GitOperationInProgress {
+    pub operation: &'static str,
+    pub worktree: std::path::PathBuf,
+}
+
+impl std::fmt::Display for GitOperationInProgress {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "git is in the middle of {} in {}; the layer syncs once it finishes",
+            self.operation,
+            self.worktree.display()
+        )
+    }
+}
+
+impl std::error::Error for GitOperationInProgress {}
+
+/// Every sync entry point runs this before it opens a writer. A layer is what
+/// its branch holds: while git rebases or merges it, its files may hold
+/// conflict markers, so the sync writes nothing.
+fn sync_precheck(project_root: &Path, paths: &IndexPaths) -> Result<()> {
+    if paths.is_child_layer()
+        && let Some(operation) = semgraph_core::index_paths::git_operation_in_progress(project_root)
+    {
+        return Err(GitOperationInProgress {
+            operation,
+            worktree: project_root.to_path_buf(),
+        }
+        .into());
+    }
+    Ok(())
+}
+
 fn sync_project_once_with_scope(
     project_root: &Path,
     paths: &IndexPaths,
@@ -291,16 +329,7 @@ fn sync_project_once_with_scope(
     cancel: Option<&SyncCancellation>,
     mut on_progress: impl FnMut(usize, usize),
 ) -> Result<SyncOutcome> {
-    // A layer is what its branch holds: while git rebases or merges it, its
-    // files may hold conflict markers, so the sync waits and writes nothing.
-    if paths.is_child_layer()
-        && let Some(operation) = semgraph_core::index_paths::git_operation_in_progress(project_root)
-    {
-        anyhow::bail!(
-            "git is in the middle of {operation} in {}; the layer syncs once it finishes",
-            project_root.display()
-        );
-    }
+    sync_precheck(project_root, paths)?;
     let options = &scope.options;
     let include = options.include.clone();
     let exclude = options.exclude.clone();
@@ -616,6 +645,7 @@ fn sync_changed_paths_current_scope(
     let project_root = project_root.as_ref();
     let db_path = db_path.as_ref();
     let paths = index_paths(project_root)?;
+    sync_precheck(project_root, &paths)?;
     // The caller-supplied database must BE this project's resolved database.
     // Accepting any other path would let a watcher mutate a namespace the state
     // gate never classified, so a mismatch fails closed.

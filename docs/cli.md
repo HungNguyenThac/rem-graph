@@ -374,8 +374,9 @@ index no longer accepts, or in a worktree made again on the branch.
 
 `git switch` in a child worktree switches the layer it reads; a branch without
 a layer stops with a pointer to `init --parent`. While git is in the middle of
-a merge or a rebase in a child worktree, its sync stops without writing, and
-runs once git finishes.
+a merge or a rebase in a child worktree, every sync of its layer stops without
+writing: `semgraph sync` reports it, and a running watcher keeps the changes
+and retries a full reconcile every 30 seconds until git finishes.
 
 A parent stands still while it has child layers: its sync is refused at the
 first change of content. In the root worktree, `index`, a rebuilding `init`,
