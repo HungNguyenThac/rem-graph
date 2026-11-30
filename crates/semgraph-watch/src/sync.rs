@@ -44,11 +44,35 @@ const SYNC_LEASE_TIMEOUT: Duration = Duration::from_secs(30);
 /// could finish draining. Cancellation is observed by `IndexLease`'s bounded
 /// acquisition loop, so a cancelled sync returns a typed error and mutates
 /// nothing.
+///
+/// It is also the turn order of the syncs that share it (ARCHITECT 4.5): a
+/// region daemon gives one to every watcher and catch-up it runs, so their
+/// syncs take turns, first come first served, instead of each waiting out the
+/// store's exclusive lease against the others and retrying. A watcher issues
+/// one sync at a time and its later events join its next one, so the queue is
+/// never longer than the number of worktrees syncing, and one that just synced
+/// queues behind those already waiting (round robin).
 #[derive(Clone, Debug, Default)]
 pub struct SyncCancellation {
     cancelled: Arc<std::sync::atomic::AtomicBool>,
+    /// The cancellation this one is a [`child`](SyncCancellation::child) of:
+    /// cancelling it cancels this one too.
+    parent: Option<Arc<std::sync::atomic::AtomicBool>>,
     running: Arc<std::sync::atomic::AtomicUsize>,
+    turns: Arc<SyncTurns>,
 }
+
+/// The syncs of one [`SyncCancellation`] in arrival order: the first holds
+/// the turn, the rest wait for it.
+#[derive(Debug, Default)]
+struct SyncTurns {
+    queue: std::sync::Mutex<std::collections::VecDeque<(u64, Instant)>>,
+    next: std::sync::atomic::AtomicU64,
+    turn: std::sync::Condvar,
+}
+
+/// How long a waiting sync sleeps between looks at cancellation.
+const TURN_POLL: Duration = Duration::from_millis(50);
 
 impl SyncCancellation {
     #[must_use]
@@ -60,31 +84,90 @@ impl SyncCancellation {
     pub fn cancel(&self) {
         self.cancelled
             .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.turns.turn.notify_all();
     }
 
     #[must_use]
     pub fn is_cancelled(&self) -> bool {
-        self.cancelled.load(std::sync::atomic::Ordering::SeqCst)
+        let set =
+            |flag: &std::sync::atomic::AtomicBool| flag.load(std::sync::atomic::Ordering::SeqCst);
+        set(&self.cancelled) || self.parent.as_deref().is_some_and(set)
     }
 
-    /// How many cancellation-aware lease loops are currently inside a sync.
-    /// A drain waits for this to reach zero after [`cancel`](Self::cancel).
+    /// A cancellation of its own that shares this one's turns and count of
+    /// running syncs: cancelling the child (one worktree's watcher stopping)
+    /// leaves this one and its other children running; cancelling this one
+    /// cancels every child.
+    #[must_use]
+    pub fn child(&self) -> Self {
+        Self {
+            cancelled: Arc::default(),
+            parent: Some(Arc::clone(&self.cancelled)),
+            running: Arc::clone(&self.running),
+            turns: Arc::clone(&self.turns),
+        }
+    }
+
+    /// How many cancellation-aware lease loops are currently inside a sync,
+    /// waiting for their turn included. A drain waits for this to reach zero
+    /// after [`cancel`](Self::cancel).
     #[must_use]
     pub fn active_syncs(&self) -> usize {
         self.running.load(std::sync::atomic::Ordering::SeqCst)
     }
 
+    /// The syncs waiting for their turn, and how long the oldest of them has
+    /// waited.
+    #[must_use]
+    pub fn queued(&self) -> (usize, Option<Duration>) {
+        let queue = self.turns.lock();
+        let waiting = queue.iter().skip(1);
+        (
+            waiting.len(),
+            waiting.map(|(_, since)| since.elapsed()).max(),
+        )
+    }
+
+    /// Count this sync in, and wait for its turn; a cancellation ends the
+    /// wait at once (the sync then stops before taking any lease).
     fn enter(&self) -> SyncCancellationGuard<'_> {
         self.running
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        SyncCancellationGuard(self)
+        let ticket = self
+            .turns
+            .next
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let mut queue = self.turns.lock();
+        queue.push_back((ticket, Instant::now()));
+        while queue.front().map(|(front, _)| *front) != Some(ticket) && !self.is_cancelled() {
+            queue = self
+                .turns
+                .turn
+                .wait_timeout(queue, TURN_POLL)
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
+        }
+        SyncCancellationGuard(self, ticket)
     }
 }
 
-struct SyncCancellationGuard<'a>(&'a SyncCancellation);
+impl SyncTurns {
+    fn lock(&self) -> std::sync::MutexGuard<'_, std::collections::VecDeque<(u64, Instant)>> {
+        self.queue
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+struct SyncCancellationGuard<'a>(&'a SyncCancellation, u64);
 
 impl Drop for SyncCancellationGuard<'_> {
     fn drop(&mut self) {
+        let ticket = self.1;
+        // Leave the queue wherever this sync is in it: the turn passes on when
+        // it held it, and a cancelled waiter simply drops out.
+        self.0.turns.lock().retain(|(queued, _)| *queued != ticket);
+        self.0.turns.turn.notify_all();
         self.0
             .running
             .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
@@ -3362,6 +3445,56 @@ pub(crate) mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+    /// ARCHITECT 4.5: syncs sharing one cancellation take turns in arrival
+    /// order, the queue reports who waits, and a cancellation releases every
+    /// waiter at once.
+    #[test]
+    fn syncs_sharing_a_cancellation_take_turns_in_arrival_order() {
+        let cancel = SyncCancellation::new();
+        let order = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let first = cancel.enter();
+        let mut threads = Vec::new();
+        for n in 1..=3 {
+            let shared = cancel.clone();
+            let order = Arc::clone(&order);
+            threads.push(std::thread::spawn(move || {
+                let _turn = shared.enter();
+                order.lock().unwrap().push(n);
+            }));
+            // Each waits in the queue before the next arrives.
+            while cancel.queued().0 < n {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        assert_eq!(cancel.active_syncs(), 4);
+        assert!(cancel.queued().1.is_some());
+        drop(first);
+        for thread in threads {
+            thread.join().unwrap();
+        }
+        assert_eq!(*order.lock().unwrap(), vec![1, 2, 3]);
+        assert_eq!(cancel.queued(), (0, None));
+
+        let held = cancel.enter();
+        let waiter = {
+            let shared = cancel.clone();
+            std::thread::spawn(move || drop(shared.enter()))
+        };
+        while cancel.queued().0 < 1 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        // A child's own cancellation leaves its parent running.
+        let child = cancel.child();
+        child.cancel();
+        assert!(child.is_cancelled() && !cancel.is_cancelled());
+        let sibling = cancel.child();
+        cancel.cancel();
+        assert!(sibling.is_cancelled());
+        waiter.join().unwrap();
+        drop(held);
+        assert_eq!(cancel.active_syncs(), 0);
+    }
 
     thread_local! {
         /// Fail the next sync after its mutations, before resolution.

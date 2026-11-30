@@ -22,6 +22,7 @@ mod session;
 pub mod spawn;
 mod tool_client;
 mod transport;
+mod worktrees;
 mod writer_lock;
 
 use std::fs;
@@ -597,11 +598,14 @@ async fn run_accept_loop_async(
     registry: SessionRegistry,
     shutdown: Arc<AtomicBool>,
     options: DaemonOptions,
-    _writer_guard: WriterLockGuard,
-    gate: region::RegionGate,
+    writer_guard: WriterLockGuard,
+    region_gate: region::RegionGate,
 ) -> Result<()> {
-    info!(region = gate.region().unwrap_or("root"), "daemon region");
-    let gate = gate.into_request_gate();
+    info!(
+        region = region_gate.region().unwrap_or("root"),
+        "daemon region"
+    );
+    let gate = region_gate.clone().into_request_gate();
     use interprocess::local_socket::traits::tokio::Listener as _;
 
     let original_ppid = options.parent_pid.unwrap_or_else(current_ppid);
@@ -625,20 +629,18 @@ async fn run_accept_loop_async(
     // interrupt a running one instead of waiting out its lease budget.
     let lease_loops = semgraph_watch::SyncCancellation::new();
 
-    // ONE shared watcher per daemon process. Bound to a local so
-    // its `Drop` stops the watch thread on shutdown. NEVER move this into
-    // the session task: per-connection would spawn N watchers.
-    let watcher = start_project_watcher(&project_root, &options, &lease_loops);
-
-    let catch_up_done = if std::env::var(SEMGRAPH_SKIP_STARTUP_CATCHUP).as_deref() != Ok("1") {
-        let reconcile = watcher
-            .as_ref()
-            .map(semgraph_watch::ProjectWatcher::reconcile_request);
-        Some(spawn_catch_up(&project_root, &lease_loops, reconcile))
-    } else {
+    // The worktrees this daemon keeps live: the one it was started for now,
+    // each other one of its region when a session names it. NEVER per
+    // connection: sessions of one worktree share its one watcher.
+    let worktrees = Arc::new(worktrees::Worktrees::new(
+        region_gate,
+        options.clone(),
+        lease_loops.clone(),
+    ));
+    worktrees.adopt(&project_root, writer_guard);
+    if std::env::var(SEMGRAPH_SKIP_STARTUP_CATCHUP).as_deref() == Ok("1") {
         thread::spawn(warm_semantic);
-        None
-    };
+    }
 
     // The control channel is separate from the request path by construction: a
     // session that reads a control frame never builds an engine and never takes a
@@ -690,6 +692,7 @@ async fn run_accept_loop_async(
                     });
                     let session_control = control.clone();
                     let session_gate = Some(gate.clone());
+                    let session_worktrees = Arc::clone(&worktrees);
                     tokio::spawn(async move {
                         if let Err(err) = serve_session_async(
                             stream,
@@ -700,6 +703,7 @@ async fn run_accept_loop_async(
                             project_services,
                             Some(session_control),
                             session_gate,
+                            Some(session_worktrees),
                         )
                         .await
                         {
@@ -753,9 +757,7 @@ async fn run_accept_loop_async(
                 // into one would only repeat it.
                 if last_memory_check.elapsed().as_millis() >= memory_check_ms {
                     last_memory_check = std::time::Instant::now();
-                    let settled = catch_up_done
-                        .as_ref()
-                        .is_none_or(|done| done.load(Ordering::SeqCst))
+                    let settled = worktrees.caught_up()
                         && lease_loops.active_syncs() == 0
                         && accept_loop_started.elapsed().as_millis() >= memory_min_uptime_ms;
                     if settled
@@ -788,6 +790,7 @@ async fn run_accept_loop_async(
                         break None;
                     }
                 }
+                worktrees.tick(Duration::from_millis(idle_timeout_ms as u64));
                 let idle_ms = registry.millis_since_active();
                 if idle_ms > max_idle_ms {
                     sweep_dead_clients(&registry);
@@ -814,23 +817,17 @@ async fn run_accept_loop_async(
     // event-loop thread for a whole extraction pass, so joining here would block
     // past the budget and make the "incomplete drain" answer unreachable.
     lease_loops.cancel();
-    if let Some(watcher) = &watcher {
-        watcher.begin_shutdown();
-    }
+    worktrees.begin_shutdown();
     let watcher_done = {
-        let watcher = watcher.as_ref();
-        move || watcher.is_none_or(semgraph_watch::ProjectWatcher::is_finished)
+        let worktrees = Arc::clone(&worktrees);
+        move || worktrees.watchers_finished()
     };
     let drained =
         close_sessions_and_drain(watcher_done, &lease_loops, &registry, options.drain_budget).await;
-    // Past the deadline the watcher thread is already cancelled and exits on its
-    // own; detach it so no destructor re-introduces an unbounded join AFTER the
-    // incomplete result was computed.
-    match watcher {
-        Some(watcher) if drained => watcher.stop(),
-        Some(watcher) => watcher.detach(),
-        None => {}
-    }
+    // Past the deadline the watcher threads are already cancelled and exit on
+    // their own; detach them so no destructor re-introduces an unbounded join
+    // AFTER the incomplete result was computed.
+    worktrees.finish(drained);
     cleanup_owned_rendezvous(&pid_path, &socket_path, std::process::id());
     if let Some(request) = pending_shutdown {
         if !drained {

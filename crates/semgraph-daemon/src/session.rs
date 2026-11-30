@@ -392,6 +392,7 @@ pub(crate) async fn serve_session_async(
     project_services: Option<semgraph_mcp::ProjectServiceBroker>,
     control: Option<ControlHandle>,
     gate: Option<semgraph_mcp::RequestGate>,
+    worktrees: Option<Arc<crate::worktrees::Worktrees>>,
 ) -> Result<()> {
     let guard = registry.start_session();
     let session_id = guard.session_id();
@@ -465,6 +466,17 @@ pub(crate) async fn serve_session_async(
         .as_ref()
         .and_then(|hello| hello.worktree.clone())
         .unwrap_or(project_root);
+    // Its worktree stays live (watched, synced) while the session lasts.
+    // Starting a watcher touches the disk, so not on the executor.
+    let _live = match worktrees {
+        Some(worktrees) => {
+            let worktree = project_root.clone();
+            tokio::task::spawn_blocking(move || worktrees.attach(&worktree))
+                .await
+                .ok()
+        }
+        None => None,
+    };
 
     // Re-chain: when the first line was a hello it is fully consumed (empty
     // put-back); otherwise the first frame's bytes are prepended intact so no
