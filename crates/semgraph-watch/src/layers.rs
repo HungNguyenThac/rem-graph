@@ -131,11 +131,6 @@ pub fn reanchor_noted(project_root: &Path) -> bool {
 
 /// The branches of the active leaf layers whose branch is not in
 /// `branches`: no layer pins them.
-///
-/// A layer left mid-sync is lost too. Its caller holds the store (the sync
-/// lock or the exclusive lease, both store-wide), so no sync of it runs: the
-/// mark is a sync that died, and with its branch gone no sync can finish it.
-/// Keeping it would pin its ancestors' dead rows for good.
 #[must_use]
 pub fn lost_branch_leaves(layers: &[LayerInfo], branches: &BTreeSet<String>) -> Vec<String> {
     layers

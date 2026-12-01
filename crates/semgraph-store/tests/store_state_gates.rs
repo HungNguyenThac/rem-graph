@@ -1360,6 +1360,12 @@ fn shared_sync_writer(paths: &IndexPaths) -> Box<Store> {
     store
 }
 
+/// End a sync as `fold_sync` does: its epoch, then its transaction.
+fn end_sync(mut store: Box<Store>) -> Result<(), StoreError> {
+    store.finish_epoch(None)?;
+    store.finish_current_mutation()
+}
+
 /// What a reader that may wait `SHORT_DEADLINE` sees of the probe row.
 fn read_sync_probe(paths: &IndexPaths) -> Result<Option<String>, StoreError> {
     let store = Store::open_for_read(paths, deadline_after(SHORT_DEADLINE), || false)?;
@@ -1399,7 +1405,7 @@ fn a_sync_is_unseen_by_readers_until_it_commits_and_never_makes_them_wait() {
         "a writer that needs the index to itself waits for the sync"
     );
 
-    store.finish_current_mutation().expect("commit the sync");
+    end_sync(store).expect("commit the sync");
     assert_eq!(
         read_sync_probe(&paths).expect("read after the sync"),
         Some("written".to_string())
@@ -1463,6 +1469,25 @@ fn a_sync_whose_transaction_sqlite_rolled_back_publishes_nothing() {
     assert_eq!(written, 0, "no write after the loss was published");
 }
 
+/// A sync publishes its layer at a finished epoch: one that asks to commit
+/// with its epoch still open is refused and publishes nothing, where a
+/// commit would leave the layer mid-sync for good.
+#[test]
+fn a_sync_that_did_not_end_its_epoch_publishes_nothing() {
+    let project = TempProject::new("open-epoch");
+    let paths = stage_current(&project, Some(&CURRENT_EXTRACTION_VERSION.to_string()));
+    let store = shared_sync_writer(&paths);
+    store
+        .set_project_metadata(SYNC_PROBE, "written")
+        .expect("write through the sync");
+    assert!(matches!(
+        store.finish_current_mutation(),
+        Err(StoreError::SyncEpochOpen { .. })
+    ));
+    assert_eq!(read_sync_probe(&paths).expect("read"), None);
+    end_sync(shared_sync_writer(&paths)).expect("the next sync opens and commits");
+}
+
 /// The point of a shared sync: a reader that never leaves holds no sync back.
 /// The sync commits and ends at once; the reader keeps the snapshot it opened
 /// at, a reader that opens after the sync sees it, and the next sync does the
@@ -1479,7 +1504,7 @@ fn a_reader_that_never_leaves_holds_no_sync_back() {
         store
             .set_project_metadata(SYNC_PROBE, value)
             .expect("write through the sync");
-        store.finish_current_mutation().expect("commit the sync");
+        end_sync(store).expect("commit the sync");
         assert_eq!(
             read_sync_probe(&paths).expect("a new reader"),
             Some(value.to_string()),
@@ -1510,7 +1535,7 @@ fn a_reader_without_write_access_reads_the_index() {
     store
         .set_project_metadata(SYNC_PROBE, "written")
         .expect("write through the sync");
-    store.finish_current_mutation().expect("commit the sync");
+    end_sync(store).expect("commit the sync");
 
     let root = paths.current_root().to_path_buf();
     let sidecars = [
@@ -1570,9 +1595,8 @@ fn a_second_sync_waits_for_the_first() {
             semgraph_store::IndexLeaseError::TimedOut { .. }
         ))
     ));
-    first.finish_current_mutation().expect("end the first sync");
-    shared_sync_writer(&paths)
-        .finish_current_mutation()
+    end_sync(first).expect("end the first sync");
+    end_sync(shared_sync_writer(&paths))
         .expect("the second sync opens and ends");
 }
 

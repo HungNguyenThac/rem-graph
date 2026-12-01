@@ -149,12 +149,14 @@ of that branch, which `layers` must list as `active`; otherwise the command
 stops and asks for `init --parent` (the branch has no layer, or the store was
 rebuilt). A write-capable open records the worktree in `layers.worktree`.
 A layer moves by epoch. A sync of a layer first sets its `working_epoch` to
-`epoch + 1` (or keeps the one an unfinished sync left), writes every row and
-`hidden` record born at that working epoch, and at its end, only if it
-succeeded, clears `working_epoch` and moves `epoch` to it when it changed
-content (a layer's worktree state and file stats are not content). A layer
-with a `working_epoch` is mid-sync: no layer is pinned on it until a sync
-finishes it. A child pins each ancestor at that ancestor's `epoch` when it is
+`epoch + 1`, writes every row and `hidden` record born at that working epoch,
+and at its end clears `working_epoch` and moves `epoch` to it when it changed
+content (a layer's worktree state and file stats are not content). All of it
+is the sync's one transaction, so no other connection ever sees a
+`working_epoch`, and every pin names a finished epoch. A sync refuses a layer
+whose `working_epoch` another connection committed (left by a version that
+committed file by file); migrating such a schema 11 store is refused too, and
+the index is rebuilt with `semgraph index`. A child pins each ancestor at that ancestor's `epoch` when it is
 created, and sees an ancestor row born at or before the pin that had not died
 by it.
 

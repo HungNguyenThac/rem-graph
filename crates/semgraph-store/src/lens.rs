@@ -45,20 +45,13 @@ fn refused<T>(layer: i64, reason: impl Into<String>) -> Result<T, LensError> {
 /// Layer 1 owns the base rows; the partial `*_nonbase` indexes cover the rest.
 pub(crate) const ROOT: i64 = 1;
 
-/// `project_metadata` keys that describe a worktree or a layer's sync, not
-/// its content (`semgraph-watch`: `GIT_PENDING_KEY`, `FOLLOWED_LINKS_KEY`;
-/// [`SYNC_WROTE_KEY`]). A layer never sees an ancestor's, so they are also the
+/// `project_metadata` keys that describe a worktree, not its content
+/// (`semgraph-watch`: `GIT_PENDING_KEY`, `FOLLOWED_LINKS_KEY`). A layer never sees an ancestor's, so they are also the
 /// only rows a frozen layer may write: every sync rewrites them, changed files
 /// or not. They are not versioned: always written and deleted in place, and
 /// not a change of the layer's content (`Store::finish_epoch`).
-pub(crate) const LAYER_LOCAL: [&str; 3] = ["git_pending_state", "followed_links", SYNC_WROTE_KEY];
-const LAYER_LOCAL_KEYS: &str = "'git_pending_state', 'followed_links', 'sync_wrote'";
-
-/// Set by a sync before its first change of the layer's rows
-/// (`Store::note_sync_writes`), deleted when its epoch ends: a layer that is
-/// mid-sync with it present lost what the sync that wrote it knew of the rows
-/// it replaced (see `Store::unfinished_sync_wrote`).
-pub(crate) const SYNC_WROTE_KEY: &str = "sync_wrote";
+pub(crate) const LAYER_LOCAL: [&str; 2] = ["git_pending_state", "followed_links"];
+const LAYER_LOCAL_KEYS: &str = "'git_pending_state', 'followed_links'";
 
 /// How a connection uses its lens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,8 +62,9 @@ pub enum LensMode {
     /// layer's epoch, which they do not end, so refused on a layer with
     /// children.
     Write,
-    /// One sync: marks the layer mid-sync and writes at its working epoch;
-    /// `Store::finish_epoch` ends it.
+    /// One sync, inside its one transaction: marks the layer mid-sync and
+    /// writes at its working epoch; `Store::finish_epoch` ends it before the
+    /// transaction commits, so no other connection ever sees the mark.
     Sync,
 }
 
@@ -984,6 +978,7 @@ fn writer_ctx<'a>(
     layer: i64,
     ancestors: &'a str,
     mode: LensMode,
+    own_working: Option<i64>,
 ) -> rusqlite::Result<Option<Ctx<'a>>> {
     let (epoch, working): (i64, Option<i64>) = conn.query_row(
         "SELECT epoch, working_epoch FROM main.layers WHERE id = ?1",
@@ -1004,13 +999,30 @@ fn writer_ctx<'a>(
             )?,
         }),
         LensMode::Sync => {
-            // A sync that did not finish left its working epoch: rows it wrote
-            // are born there, and this sync reconciles them at the same one.
-            let born = working.unwrap_or(epoch + 1);
-            conn.execute(
-                "UPDATE main.layers SET working_epoch = ?2 WHERE id = ?1",
-                [layer, born],
-            )?;
+            // A sync marks and ends its epoch in its one transaction, so a
+            // committed mark is the residue of a version that committed file
+            // by file, which nothing reconciles (the schema 12 migration
+            // refuses it too).
+            let born = match (working, own_working) {
+                (None, None) => {
+                    conn.execute(
+                        "UPDATE main.layers SET working_epoch = ?2 WHERE id = ?1",
+                        [layer, epoch + 1],
+                    )?;
+                    epoch + 1
+                }
+                // This sync's own mark: its lens built again ([`reinstall_sync`]).
+                (Some(working), Some(own)) if working == own => working,
+                _ => {
+                    return Err(rusqlite::Error::SqliteFailure(
+                        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT),
+                        Some(format!(
+                            "layer {layer} holds the writes of a sync that did not finish; \
+                             rebuild the index with `semgraph index`"
+                        )),
+                    ));
+                }
+            };
             let maxpin = conn.query_row(
                 "SELECT IFNULL(MAX(pin), 0) FROM main.layer_lens WHERE ancestor = ?1",
                 [layer],
@@ -1078,11 +1090,28 @@ pub(crate) fn region_head(
 /// Build the lens of `layer` on `conn`; a writing `mode` also installs the
 /// triggers. [`LensMode::Sync`] marks the layer mid-sync (`working_epoch`) and
 /// returns the working epoch its rows are born at; the sync ends it with
-/// `Store::finish_epoch`, and a sync that never does leaves the layer marked,
-/// so no child pins it until a later sync, at the same working epoch, ends it.
+/// `Store::finish_epoch` in the same transaction. A layer already marked is
+/// refused: no sync leaves a mark behind, so one is the residue of a version
+/// that committed file by file.
 ///
 /// Fails closed unless the store has `layer` as an active layer.
 pub fn install(conn: &Connection, layer: i64, mode: LensMode) -> Result<Option<i64>, LensError> {
+    install_with(conn, layer, mode, None)
+}
+
+/// Build the lens of the sync writing `layer` at `working` again, after
+/// [`reset_layer`] changed the chain it reads: the layer keeps the mark this
+/// sync put on it.
+pub(crate) fn reinstall_sync(conn: &Connection, layer: i64, working: i64) -> Result<(), LensError> {
+    install_with(conn, layer, LensMode::Sync, Some(working)).map(drop)
+}
+
+fn install_with(
+    conn: &Connection,
+    layer: i64,
+    mode: LensMode,
+    own_working: Option<i64>,
+) -> Result<Option<i64>, LensError> {
     let status: Option<String> = conn
         .query_row(
             "SELECT status FROM main.layers WHERE id = ?1",
@@ -1111,7 +1140,7 @@ pub fn install(conn: &Connection, layer: i64, mode: LensMode) -> Result<Option<i
         .map(|(a, _)| a.to_string())
         .collect::<Vec<_>>()
         .join(", ");
-    let ctx = writer_ctx(conn, layer, &ancestor_list, mode)?;
+    let ctx = writer_ctx(conn, layer, &ancestor_list, mode, own_working)?;
     // The exclusion tables are built once, here. A reader opens the main
     // database `immutable` and a writer outside a sync holds the store's
     // exclusive lease, so what they read cannot change afterwards. A sync
@@ -1382,8 +1411,8 @@ fn in_batches(conn: &Connection, batch: impl Fn(i64) -> String) -> rusqlite::Res
 /// Add a layer of `parent` for `branch`, checked out at `worktree` (design G1
 /// step 2): its lens is the parent's, plus the parent pinned at its current
 /// epoch.
-/// The caller holds the store's exclusive lease, so the check that no layer
-/// of the chain is mid-sync and the pin are one step no sync can enter.
+/// The caller holds the store's exclusive lease, so no sync runs: every
+/// layer of the chain is at a finished epoch.
 ///
 /// A branch asking again (its link was lost, damaged or refused, or its
 /// worktree was made again) gets its layer back, under the worktree path of
@@ -1409,7 +1438,6 @@ pub(crate) fn create_child_layer(
     let Some(parent_epoch) = parent_epoch else {
         return refused(parent, "the store has no such active layer to be a parent");
     };
-    refuse_unfinished_chain(&tx, parent)?;
     let existing: Option<(i64, Option<i64>, String)> = tx
         .query_row(
             "SELECT id, parent_id, status FROM main.layers WHERE branch = ?1",
@@ -1453,40 +1481,6 @@ pub(crate) fn create_child_layer(
     Ok(id)
 }
 
-/// Refuse to pin `parent` while it, or a layer it reads, is mid-sync: a pin
-/// must name a finished epoch.
-fn refuse_unfinished_chain(conn: &Connection, parent: i64) -> Result<(), LensError> {
-    let dirty: Option<(i64, Option<String>)> = conn
-        .query_row(
-            "SELECT id, worktree FROM main.layers WHERE working_epoch IS NOT NULL AND (id = ?1 \
-             OR id IN (SELECT ancestor FROM main.layer_lens WHERE layer = ?1)) \
-             ORDER BY id LIMIT 1",
-            [parent],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
-    let Some((dirty, path)) = dirty else {
-        return Ok(());
-    };
-    // The root's worktree holds the store, so only a child's can be gone.
-    refused(
-        dirty,
-        match path {
-            Some(path) if !Path::new(&path).is_dir() => format!(
-                "its last sync did not finish and its worktree {path} is gone, so it \
-                 cannot be pinned; choose another parent with `semgraph init --parent`"
-            ),
-            Some(path) => format!(
-                "its last sync did not finish, so it cannot be pinned; run `semgraph sync \
-                 {path}` first"
-            ),
-            None => "its last sync did not finish, so it cannot be pinned; run `semgraph \
-                     sync` in the root worktree first"
-                .to_string(),
-        },
-    )
-}
-
 /// Give `layer` the lens of `parent` plus `parent` pinned at `parent_epoch`.
 fn pin_chain(
     conn: &Connection,
@@ -1523,29 +1517,22 @@ pub(crate) fn uninstall(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(&sql)
 }
 
-/// Reset `layer` to what a layer just created on its parent is, keeping its
-/// id: on its parent as it now is when `repin` (re-anchoring, design S4, G4,
-/// step T1), on its current pins otherwise (redoing a sync that did not
-/// finish, S9.1b). The full sync that follows then writes exactly what the
-/// branch changes against what the layer is pinned on.
+/// Re-anchor `layer` (design S4, G4, step T1): reset it to what a layer just
+/// created on its parent is, on its parent as it now is, keeping its id. The
+/// full sync that follows then writes exactly what the branch changes
+/// against the parent.
 ///
-/// In one transaction: when `repin`, the parent's chain must have no
-/// unfinished sync (a pin names a finished epoch); the layer's stats go, so
-/// the sync hashes the whole tree; every live row and hide record of the
-/// layer ends at the working epoch `born` (it dies where a pin of a
-/// descendant sees it, born at or before `maxpin`, and goes otherwise, as a
-/// sync would end it); and, when `repin`, the chain is pinned again like
-/// [`create_child_layer`] pins it.
+/// In one savepoint of the sync's transaction: the layer's stats go, so the
+/// sync hashes the whole tree; every live row and hide record of the layer
+/// ends at the working epoch `born` (it dies where a pin of a descendant sees
+/// it, born at or before `maxpin`, and goes otherwise, as a sync would end
+/// it); and the chain is pinned again like [`create_child_layer`] pins it.
+/// Every layer of the chain is at a finished epoch: one sync runs at a time.
 ///
 /// The caller is the layer's sync, under the sync lock, with its lens of the
 /// old chain still installed (its `lens_killed` scratch table is used); it
 /// [`uninstall`]s and installs the lens again afterwards.
-pub(crate) fn reset_layer(
-    conn: &Connection,
-    layer: i64,
-    born: i64,
-    repin: bool,
-) -> Result<(), LensError> {
+pub(crate) fn reset_layer(conn: &Connection, layer: i64, born: i64) -> Result<(), LensError> {
     let parent: Option<i64> = conn.query_row(
         "SELECT parent_id FROM main.layers WHERE id = ?1",
         [layer],
@@ -1555,9 +1542,6 @@ pub(crate) fn reset_layer(
         return refused(layer, "the root has no parent to be reset on");
     };
     let tx = crate::connection::TxScope::write(conn)?;
-    if repin {
-        refuse_unfinished_chain(&tx, parent)?;
-    }
     let maxpin: i64 = tx.query_row(
         "SELECT IFNULL(MAX(pin), 0) FROM main.layer_lens WHERE ancestor = ?1",
         [layer],
@@ -1581,18 +1565,14 @@ pub(crate) fn reset_layer(
         );
     }
     sql += &format!("DELETE FROM main.hidden WHERE layer = {layer} AND died IS NULL;\n");
-    if repin {
-        sql += &format!("DELETE FROM main.layer_lens WHERE layer = {layer};\n");
-    }
+    sql += &format!("DELETE FROM main.layer_lens WHERE layer = {layer};\n");
     tx.execute_batch(&sql)?;
-    if repin {
-        let parent_epoch: i64 = tx.query_row(
-            "SELECT epoch FROM main.layers WHERE id = ?1",
-            [parent],
-            |r| r.get(0),
-        )?;
-        pin_chain(&tx, layer, parent, parent_epoch)?;
-    }
+    let parent_epoch: i64 = tx.query_row(
+        "SELECT epoch FROM main.layers WHERE id = ?1",
+        [parent],
+        |r| r.get(0),
+    )?;
+    pin_chain(&tx, layer, parent, parent_epoch)?;
     tx.commit()?;
     Ok(())
 }
@@ -1851,47 +1831,6 @@ mod tests {
             .unwrap()
     }
 
-    /// S9.1b: redoing a child's sync resets it on the pins it has, not on its
-    /// parent as it now is: the layer sees its pinned parent state again and
-    /// none of its own rows, while a root that moved since stays out of view.
-    #[test]
-    fn resetting_a_child_to_its_pins_keeps_its_pins() {
-        let (dir, _root) = layered("reset-pins");
-        let path = dir.join("db.sqlite");
-        let (child, w) = sync(&path, 2);
-        node(&child, "c", "gamma");
-        child
-            .execute("DELETE FROM nodes WHERE id = 'b'", [])
-            .unwrap();
-        finish(&child, 2, w);
-        drop(child);
-        let (root, w) = sync(&path, 1);
-        node(&root, "d", "delta");
-        finish(&root, 1, w);
-        drop(root);
-
-        let (child, w) = sync(&path, 2);
-        assert_eq!(names(&child), ["alpha", "gamma"]);
-        reset_layer(&child, 2, w, false).unwrap();
-        uninstall(&child).unwrap();
-        install(&child, 2, LensMode::Sync).unwrap();
-        assert_eq!(
-            names(&child),
-            ["alpha", "beta"],
-            "its pin, not the root's new rows"
-        );
-        assert_eq!(
-            count(
-                &child,
-                "SELECT pin FROM layer_lens WHERE layer = 2 AND ancestor = 1"
-            ),
-            1
-        );
-        finish(&child, 2, w);
-        invariants(&path);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
     /// Design S4, G4 (T1): a buffer with a ticket re-anchors on a root that
     /// moved. The buffer then sees the root's new state and none of its own
     /// rows; the ticket sees exactly what it pinned. The lens built again on
@@ -1940,10 +1879,10 @@ mod tests {
 
         let (buffer, w) = sync(&path, 2);
         let fresh = temp_objects(&buffer);
-        reset_layer(&buffer, 2, w, true).unwrap();
+        reset_layer(&buffer, 2, w).unwrap();
         uninstall(&buffer).unwrap();
         assert!(temp_objects(&buffer).is_empty());
-        install(&buffer, 2, LensMode::Sync).unwrap();
+        reinstall_sync(&buffer, 2, w).unwrap();
         assert_eq!(temp_objects(&buffer), fresh);
         assert_eq!(names(&buffer), ["alpha", "beta", "gamma"]);
         assert_eq!(
@@ -1970,7 +1909,7 @@ mod tests {
 
         // The root cannot re-anchor; a refused reset writes nothing.
         assert!(matches!(
-            reset_layer(&root, 1, 9, true),
+            reset_layer(&root, 1, 9),
             Err(LensError::Layer { .. })
         ));
         invariants(&path);
@@ -2434,19 +2373,28 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A sync that did not end its epoch left the layer mid-sync; the next
-    /// one writes at the same working epoch.
+    /// A sync marks and ends its epoch in one transaction, so a mark another
+    /// connection committed is residue nothing reconciles: a sync refuses
+    /// the layer, while the sync's own lens built again keeps its mark.
     #[test]
-    fn an_unfinished_sync_is_resumed_at_its_working_epoch() {
-        let (dir, _root) = unlayered("resume");
+    fn a_committed_mid_sync_mark_is_refused() {
+        let (dir, _root) = unlayered("residue");
         let path = dir.join("db.sqlite");
+        // Outside a transaction, as a version that committed file by file.
         let (first, w) = sync(&path, 1);
         node(&first, "c", "gamma");
+        uninstall(&first).unwrap();
+        assert!(matches!(
+            reinstall_sync(&first, 1, w + 1),
+            Err(LensError::Sql(_))
+        ));
+        reinstall_sync(&first, 1, w).unwrap();
         drop(first);
-        let (second, again) = sync(&path, 1);
-        assert_eq!((w, again), (2, 2));
-        finish(&second, 1, again);
-        invariants(&path);
+        let second = Connection::open(&path).unwrap();
+        assert!(matches!(
+            install(&second, 1, LensMode::Sync),
+            Err(LensError::Sql(_))
+        ));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -2721,7 +2669,7 @@ mod tests {
     }
 
     #[test]
-    fn creating_a_child_layer_checks_the_chain_and_the_worktree() {
+    fn creating_a_child_layer_checks_its_parent() {
         let dir = std::env::temp_dir().join(format!("lens-create-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -2763,66 +2711,6 @@ mod tests {
             99
         );
 
-        // An unfinished sync anywhere in the chain refuses, and writes nothing.
-        let layers = count(&raw, "SELECT count(*) FROM layers");
-        raw.execute("UPDATE layers SET working_epoch = 2 WHERE id = 1", [])
-            .unwrap();
-        assert_eq!(
-            refused_layer(create_child_layer(
-                &raw,
-                "second",
-                Path::new("second"),
-                buffer
-            )),
-            1
-        );
-        raw.execute("UPDATE layers SET working_epoch = NULL WHERE id = 1", [])
-            .unwrap();
-        raw.execute(
-            "UPDATE layers SET working_epoch = 2 WHERE id = ?1",
-            [buffer],
-        )
-        .unwrap();
-        assert_eq!(
-            refused_layer(create_child_layer(
-                &raw,
-                "second",
-                Path::new("second"),
-                buffer
-            )),
-            buffer
-        );
-        assert_eq!(count(&raw, "SELECT count(*) FROM layers"), layers);
-
-        // Its worktree still there: sync it. Gone: choose another parent.
-        let reason = |result: Result<i64, LensError>| match result {
-            Err(LensError::Layer { reason, .. }) => reason,
-            other => panic!("expected a refusal, got {other:?}"),
-        };
-        let worktree = dir.join("buffer");
-        std::fs::create_dir_all(&worktree).unwrap();
-        raw.execute(
-            "UPDATE layers SET worktree = ?2 WHERE id = ?1",
-            rusqlite::params![buffer, worktree.to_str().unwrap()],
-        )
-        .unwrap();
-        let there = reason(create_child_layer(
-            &raw,
-            "second",
-            Path::new("second"),
-            buffer,
-        ));
-        assert!(there.contains("semgraph sync"), "{there}");
-        std::fs::remove_dir_all(&worktree).unwrap();
-        let gone = reason(create_child_layer(
-            &raw,
-            "second",
-            Path::new("second"),
-            buffer,
-        ));
-        assert!(gone.contains("is gone"), "{gone}");
-        assert!(gone.contains("init --parent"), "{gone}");
-        assert_eq!(count(&raw, "SELECT count(*) FROM layers"), layers);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

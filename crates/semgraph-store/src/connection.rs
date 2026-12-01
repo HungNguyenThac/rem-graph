@@ -282,6 +282,12 @@ pub enum StoreError {
         "the sync transaction on SQLite database {path} was rolled back by SQLite after an earlier error; nothing of the sync was published"
     )]
     SyncTransactionLost { path: PathBuf },
+    /// A sync asked to commit before it ended its epoch
+    /// ([`Store::finish_epoch`]); nothing of it was published.
+    #[error(
+        "the sync on SQLite database {path} did not end its epoch before it committed; nothing of the sync was published"
+    )]
+    SyncEpochOpen { path: PathBuf },
     #[error("write-ahead log {path} still holds {remaining} bytes after a truncating checkpoint")]
     WalNotFolded { path: PathBuf, remaining: u64 },
     #[error("failed to remove the checkpointed SQLite sidecar {path}: {source}")]
@@ -375,9 +381,6 @@ pub struct LayerPin {
 #[derive(Debug)]
 struct EpochRun {
     working: i64,
-    /// The layer was already mid-sync when this sync began (an earlier one
-    /// did not finish), so its mark is not this sync's to take back.
-    resumed: bool,
     baseline: u64,
     private: std::sync::atomic::AtomicU64,
 }
@@ -451,13 +454,6 @@ impl Store {
             source,
         })?;
         configure_connection(&mut conn).map_err(sql)?;
-        let resumed: bool = conn
-            .query_row(
-                "SELECT working_epoch IS NOT NULL FROM main.layers WHERE id = ?1",
-                [layer],
-                |r| r.get(0),
-            )
-            .map_err(sql)?;
         let working = crate::lens::install(&conn, layer, mode).map_err(|error| match error {
             crate::lens::LensError::Sql(source) => sql(source),
             crate::lens::LensError::Layer { layer, reason } => {
@@ -466,7 +462,6 @@ impl Store {
         })?;
         let epoch = working.map(|working| EpochRun {
             working,
-            resumed,
             baseline: conn.total_changes(),
             private: 0.into(),
         });
@@ -629,11 +624,10 @@ impl Store {
             return Ok(None);
         }
         let sync_tx = SyncTx::begin(&conn, &db_path)?;
-        let (layer, working, resumed) =
+        let (layer, working) =
             open_lens(&conn, Some(paths), crate::lens::LensMode::Sync, &db_path)?;
         let epoch = working.map(|working| EpochRun {
             working,
-            resumed,
             baseline: conn.total_changes(),
             private: 0.into(),
         });
@@ -763,10 +757,9 @@ impl Store {
                 } else {
                     crate::lens::LensMode::Write
                 };
-                let (layer, working, resumed) = open_lens(&conn, Some(paths), mode, &db_path)?;
+                let (layer, working) = open_lens(&conn, Some(paths), mode, &db_path)?;
                 let epoch = working.map(|working| EpochRun {
                     working,
-                    resumed,
                     baseline: conn.total_changes(),
                     private: 0.into(),
                 });
@@ -910,7 +903,7 @@ impl Store {
     /// than as an error. Any genuine failure propagates.
     pub fn finish_current_mutation(self) -> Result<()> {
         if let Some(sync_tx) = &self.sync_tx {
-            sync_tx.commit(&self.conn, &self.path)?;
+            sync_tx.commit(&self.conn, &self.path, self.epoch.is_some())?;
         }
         if self.sync_lock.is_some() {
             return self.finish_shared_sync();
@@ -960,10 +953,9 @@ impl Store {
     /// failure of one file's write stops at once instead.
     #[must_use]
     pub fn sync_transaction_lost(&self) -> bool {
-        self.sync_tx.as_ref().is_some_and(|sync_tx| {
-            !sync_tx.rolled_back.load(std::sync::atomic::Ordering::Acquire)
-                && self.conn.is_autocommit()
-        })
+        self.sync_tx
+            .as_ref()
+            .is_some_and(|sync_tx| !sync_tx.rolled_back() && self.conn.is_autocommit())
     }
 
     /// Undo every write of the sync transaction, which then publishes
@@ -1342,11 +1334,8 @@ impl Store {
     /// For the child layer `paths` works as: its pin on its parent, the
     /// parent's epoch, and the commit the parent last indexed clean
     /// (`layers.head`), which tell whether re-anchoring is due. `None` for a
-    /// root, a layer the store does not have, a store that cannot be read,
-    /// and while the parent or a layer it reads is mid-sync: re-anchoring
-    /// would be refused then (a pin names a finished epoch), so it is not due,
-    /// and `reanchor = "auto"` syncs the layer as usual instead of failing.
-    /// Read without a lease, like [`Self::has_child_layers`]: a hint, never
+    /// root, a layer the store does not have, and a store that cannot be
+    /// read. Read without a lease, like [`Self::has_child_layers`]: a hint, never
     /// what a write relies on.
     #[must_use]
     pub fn reanchor_inputs(paths: &IndexPaths) -> Option<(i64, i64, Option<String>)> {
@@ -1360,38 +1349,11 @@ impl Store {
             "SELECT v.pin, p.epoch, p.head FROM layers l \
              JOIN layer_lens v ON v.layer = l.id AND v.ancestor = l.parent_id \
              JOIN layers p ON p.id = l.parent_id \
-             WHERE l.branch = ?1 AND l.status = 'active' \
-             AND NOT EXISTS (SELECT 1 FROM layers a WHERE a.working_epoch IS NOT NULL \
-               AND (a.id = l.parent_id OR a.id IN \
-                 (SELECT ancestor FROM layer_lens WHERE layer = l.parent_id)))",
+             WHERE l.branch = ?1 AND l.status = 'active'",
             [branch],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .ok()
-    }
-
-    /// Whether the layer `paths` works as is mid-sync: its last sync did not
-    /// finish. Its rows may then not match its worktree outside the paths
-    /// that sync touched (a stopped `sync --reanchor` ended every row of the
-    /// layer), so only a full sync, which hashes the whole tree, reconciles
-    /// it. Read without a lease, like [`Self::has_child_layers`]: a hint that
-    /// picks the kind of sync, never what a write relies on.
-    #[must_use]
-    pub fn layer_mid_sync(paths: &IndexPaths) -> bool {
-        let db = paths.current_db();
-        if !db.is_file() {
-            return false;
-        }
-        let Ok(conn) = open_hint_snapshot(&db) else {
-            return false;
-        };
-        conn.query_row(
-            "SELECT working_epoch IS NOT NULL FROM layers \
-             WHERE CASE WHEN ?1 IS NULL THEN id = 1 ELSE branch = ?1 END",
-            [paths.branch()],
-            |r| r.get(0),
-        )
-        .unwrap_or(false)
     }
 
     /// Whether the store `paths` names has an active child layer. Read
@@ -1429,25 +1391,9 @@ impl Store {
     /// a reader then sees the layer go from its old anchor to the new one when
     /// the sync's one transaction commits.
     ///
-    /// Refused, writing nothing, for the root, and while the parent or a layer
-    /// it reads is mid-sync; the refusal also takes back the mid-sync mark
-    /// this sync put on the layer, so the layer stays as it was.
+    /// Refused for the root; the refusal fails the sync, which then writes
+    /// nothing.
     pub fn reanchor(&mut self) -> Result<()> {
-        self.reset(true)
-    }
-
-    /// Redo, from the start, the sync of this child layer that did not finish
-    /// after it wrote ([`Self::unfinished_sync_wrote`]): end every row the
-    /// layer has, keeping its pins, so the full sync that follows writes what
-    /// the branch changes against them with every row it replaces still in
-    /// view. Call it first in the sync's body, like [`Self::reanchor`]; a
-    /// reader sees the layer go from its last finished epoch to the new one
-    /// in the sync's one fold. Refused, writing nothing, for the root.
-    pub fn reset_to_pins(&mut self) -> Result<()> {
-        self.reset(false)
-    }
-
-    fn reset(&mut self, repin: bool) -> Result<()> {
         let sql = |path: &Path| {
             let path = path.to_path_buf();
             move |source| StoreError::Configure { path, source }
@@ -1458,16 +1404,8 @@ impl Store {
                 reason: "only a sync resets a layer".to_string(),
             });
         };
-        if let Err(error) = crate::lens::reset_layer(&self.conn, self.layer, run.working, repin) {
-            if !run.resumed && self.conn.total_changes() == run.baseline {
-                self.epoch = None;
-                self.conn
-                    .execute(
-                        "UPDATE main.layers SET working_epoch = NULL WHERE id = ?1",
-                        [self.layer],
-                    )
-                    .map_err(sql(&self.path))?;
-            }
+        // A refusal fails the sync, whose rollback takes its mark back.
+        if let Err(error) = crate::lens::reset_layer(&self.conn, self.layer, run.working) {
             return Err(match error {
                 crate::lens::LensError::Sql(source) => sql(&self.path)(source),
                 crate::lens::LensError::Layer { layer, reason } => {
@@ -1476,7 +1414,7 @@ impl Store {
             });
         }
         crate::lens::uninstall(&self.conn).map_err(sql(&self.path))?;
-        crate::lens::install(&self.conn, self.layer, crate::lens::LensMode::Sync).map_err(
+        crate::lens::reinstall_sync(&self.conn, self.layer, run.working).map_err(
             |error| match error {
                 crate::lens::LensError::Sql(source) => sql(&self.path)(source),
                 crate::lens::LensError::Layer { layer, reason } => {
@@ -1539,9 +1477,9 @@ impl Store {
     /// End this sync's working epoch: the layer is no longer mid-sync, and
     /// moves to the working epoch if the sync changed its content. Returns
     /// whether it moved. Call it only after every write of a sync that
-    /// succeeded (the chunk pass included); a sync that failed leaves the
-    /// layer mid-sync, and the next sync writes at the same working epoch.
-    /// A no-op for a Store that is not a sync's.
+    /// succeeded (the chunk pass included), in its transaction; a sync that
+    /// failed rolls its mark back with the rest of its writes. A no-op for a
+    /// Store that is not a sync's.
     ///
     /// `head` is the commit the sync indexed when its worktree was clean
     /// (`None` otherwise, or when nobody asks: see [`Self::is_pinned`]); it
@@ -1553,68 +1491,18 @@ impl Store {
         };
         let private = run.private.load(std::sync::atomic::Ordering::Relaxed);
         let moved = self.conn.total_changes() - run.baseline > private;
-        // One transaction: the mark and the mid-sync state end together.
-        (|| {
-            let tx = TxScope::write(&self.conn)?;
-            tx.execute(
-                "DELETE FROM main.l_project_metadata WHERE layer = ?1 AND key = ?2",
-                rusqlite::params![self.layer, crate::lens::SYNC_WROTE_KEY],
-            )?;
-            tx.execute(
+        self.conn
+            .execute(
                 "UPDATE main.layers SET working_epoch = NULL, head = ?4, \
                  epoch = CASE WHEN ?2 THEN ?3 ELSE epoch END WHERE id = ?1",
                 rusqlite::params![self.layer, moved, run.working, head],
-            )?;
-            tx.commit()
-        })()
-        .map_err(|source| StoreError::Configure {
+            )
+            .map(drop)
+            .map_err(|source| StoreError::Configure {
             path: self.path.clone(),
             source,
         })?;
         Ok(moved)
-    }
-
-    /// Mark this sync's layer as written by it, before its first change of
-    /// the layer's rows: a sync keeps what it knows of the rows it replaces
-    /// (the files that read them, the names they had) only in memory, so a
-    /// sync that stops after this leaves the next one unable to tell what it
-    /// changed ([`Self::unfinished_sync_wrote`]). Idempotent; a no-op for a
-    /// Store that is not a sync's. Durable before it returns: the caller's
-    /// next write is a separate transaction.
-    pub fn note_sync_writes(&self) -> Result<()> {
-        let Some(run) = &self.epoch else {
-            return Ok(());
-        };
-        self.set_project_metadata(crate::lens::SYNC_WROTE_KEY, &run.working.to_string())
-            .map(drop)
-            .map_err(|source| StoreError::Configure {
-                path: self.path.clone(),
-                source,
-            })
-    }
-
-    /// Whether this sync resumes one that did not finish after it changed the
-    /// layer's rows. That sync replaced a file's rows and then stopped before
-    /// it re-read the files depending on them, or before it wrote the file's
-    /// framework rows; what told it which (the edges into the old rows, their
-    /// names) went with them, and the file's new hash makes it look unchanged.
-    /// Only a sync that rebuilds what it reads from a base it did not change
-    /// reconciles the layer: the caller redoes the sync from the layer's pins
-    /// ([`Self::reset_to_pins`]), or, for the root, re-extracts every file.
-    /// Read it before this sync writes: its own mark reads the same.
-    pub fn unfinished_sync_wrote(&self) -> Result<bool> {
-        let Some(run) = &self.epoch else {
-            return Ok(false);
-        };
-        if !run.resumed {
-            return Ok(false);
-        }
-        self.get_project_metadata(crate::lens::SYNC_WROTE_KEY)
-            .map(|mark| mark.is_some())
-            .map_err(|source| StoreError::Configure {
-                path: self.path.clone(),
-                source,
-            })
     }
 
     pub fn schema_version(&self) -> rusqlite::Result<i64> {
@@ -1682,7 +1570,7 @@ fn open_lens(
     paths: Option<&IndexPaths>,
     mode: crate::lens::LensMode,
     db_path: &Path,
-) -> Result<(i64, Option<i64>, bool)> {
+) -> Result<(i64, Option<i64>)> {
     let writable = mode != crate::lens::LensMode::Read;
     let sql = |source| StoreError::Configure {
         path: db_path.to_path_buf(),
@@ -1698,15 +1586,6 @@ fn open_lens(
                 branch: branch.to_string(),
             })?,
     };
-    let resumed: bool = conn
-        .query_row(
-            "SELECT working_epoch IS NOT NULL FROM main.layers WHERE id = ?1",
-            [layer],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(sql)?
-        .unwrap_or(false);
     let working = crate::lens::install(conn, layer, mode).map_err(|error| match error {
         crate::lens::LensError::Sql(source) => sql(source),
         crate::lens::LensError::Layer { layer, reason } => {
@@ -1720,7 +1599,7 @@ fn open_lens(
         )
         .map_err(sql)?;
     }
-    Ok((layer, working, resumed))
+    Ok((layer, working))
 }
 
 fn open_current_read_only(paths: &IndexPaths, lease: IndexLease) -> Result<Store> {
@@ -1826,14 +1705,25 @@ impl SyncTx {
         })
     }
 
+    fn rolled_back(&self) -> bool {
+        self.rolled_back.load(std::sync::atomic::Ordering::Acquire)
+    }
+
     /// Publish every write of the sync at once. Refused when the transaction
-    /// is gone without the sync having rolled it back.
-    fn commit(&self, conn: &Connection, path: &Path) -> Result<()> {
-        if self.rolled_back.load(std::sync::atomic::Ordering::Acquire) {
+    /// is gone without the sync having rolled it back, and while the sync's
+    /// epoch is open: committed with its mark, the layer would stay mid-sync
+    /// for good.
+    fn commit(&self, conn: &Connection, path: &Path, epoch_open: bool) -> Result<()> {
+        if self.rolled_back() {
             return Ok(());
         }
         if conn.is_autocommit() {
             return Err(StoreError::SyncTransactionLost {
+                path: path.to_path_buf(),
+            });
+        }
+        if epoch_open {
+            return Err(StoreError::SyncEpochOpen {
                 path: path.to_path_buf(),
             });
         }
@@ -2354,29 +2244,6 @@ mod tests {
         let mut out = std::collections::BTreeMap::new();
         walk(root, root, &mut out);
         out
-    }
-
-    /// S9.1b: only a sync resuming one that wrote and stopped reads the mark;
-    /// the epoch's end takes it away with the mid-sync state.
-    #[test]
-    fn a_resumed_sync_knows_whether_the_one_it_resumes_wrote() {
-        let db_path = temp_db_path("sync-wrote");
-        drop(Store::open(&db_path).unwrap());
-        let sync = || Store::open_layer(&db_path, 1, crate::LensMode::Sync).unwrap();
-
-        // Stopped before it wrote: the next sync resumes, with nothing to redo.
-        drop(sync());
-        let store = sync();
-        assert!(!store.unfinished_sync_wrote().unwrap());
-        store.note_sync_writes().unwrap();
-        drop(store);
-
-        let mut store = sync();
-        assert!(store.unfinished_sync_wrote().unwrap());
-        store.finish_epoch(None).unwrap();
-        drop(store);
-        assert!(!sync().unfinished_sync_wrote().unwrap());
-        let _ = std::fs::remove_file(&db_path);
     }
 
     fn temp_db_path(label: &str) -> PathBuf {

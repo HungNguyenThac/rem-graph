@@ -393,8 +393,7 @@ clean (a daemon whose startup catch-up finds it dirty hands its watcher the
 same retry). Reads are not blocked: queries of the root, MCP calls with a
 `projectPath` included, answer from the last clean sync, while the watcher
 reports the sync as recovering. Without child layers the root syncs dirty or clean, as any index. A
-sync that fails leaves its layer mid-sync: `init --parent` on it is refused
-until `semgraph sync` finishes it, and its children are unaffected. In the root worktree, `index`, a rebuilding `init`,
+sync that fails changes nothing, and its children are unaffected. In the root worktree, `index`, a rebuilding `init`,
 and `uninit` refuse while child layers exist, naming each child's branch and
 worktree; `init --drop-layers` rebuilds anyway, and each child then runs
 `init --parent` again. In a child worktree, `index` is refused, `uninit`
@@ -419,12 +418,9 @@ its parent's current state and syncs the whole tree once, so the layer holds
 only what its branch changes against that parent; the rows of the parent that
 no layer sees any more are dropped. It is one sync: a reader sees the layer
 before or after it, never in between. A layer others build on keeps exactly
-what its children see. It is refused, changing nothing, in the root worktree
-and while the parent, or a layer the parent reads, has an unfinished sync. A
-re-anchoring sync that fails leaves the layer mid-sync (`status` says so);
-the next sync of the layer, a watcher's path sync included, hashes the whole
-tree and finishes it. Any sync of a layer that is mid-sync is such a full
-sync.
+what its children see. It is refused, changing nothing, in the root
+worktree. A re-anchoring sync that fails changes nothing either: the layer
+stays on its old anchor until a later sync re-anchors it.
 
 Re-anchoring is due when the parent has synced past the child's pin and the
 child's branch already holds the commit the parent last indexed from a clean
@@ -466,8 +462,7 @@ prune` (or the same removal again) finishes it.
 
 The layer of a deleted branch that no layer builds on is removed when the
 root syncs and when `init --parent` runs, each with a log line naming the
-branch, including one whose last sync did not finish (with its branch gone,
-no sync can); a renamed branch is a deleted one, and its worktree runs `init
+branch; a renamed branch is a deleted one, and its worktree runs `init
 --parent` again. If git cannot list the branches, or lists no main branch,
 nothing is removed. `semgraph layers prune [--merged] [--dry-run] [-p
 <worktree>]` does the same on request, finishes stopped removals, with

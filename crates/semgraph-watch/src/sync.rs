@@ -531,20 +531,11 @@ fn sync_project_once_unchecked(
     match open_sync_writer(paths, cancel)? {
         SyncWriter::Incremental(mut store) => {
             let body = (|| {
-                // On the isolated connection, so the reset is published with
-                // the rest of this sync, in its one fold.
+                // In the sync's transaction, so the reset is published with
+                // the rest of this sync, when it commits.
                 if reanchor {
                     store.reanchor()?;
                 }
-                // S9.1b: the sync this one resumes stopped after it replaced
-                // rows, and what it knew of them went with it. Redo it from a
-                // base it did not change: a child from its pins, the root
-                // (whose base is empty) by re-extracting every file.
-                let redo = !reanchor && store.unfinished_sync_wrote()?;
-                if redo && paths.is_child_layer() {
-                    store.reset_to_pins()?;
-                }
-                let reextract_all = redo && !paths.is_child_layer();
                 // Forget the git record before any row moves, and capture git
                 // before the scan, so the record this sync writes is race-safe.
                 crate::git_pending::forget(&store)?;
@@ -581,7 +572,6 @@ fn sync_project_once_unchecked(
                     candidates,
                     Some(&on_disk),
                     &rehash,
-                    reextract_all,
                     scope,
                     &include,
                     &exclude,
@@ -915,12 +905,6 @@ fn sync_changed_paths_current_scope(
     // Reloading it for every incremental operation prevents a queued event from
     // re-admitting a file that a newer scope has excluded.
     let scope = ProjectScope::load(project_root, &paths)?;
-    // A layer whose last sync did not finish is reconciled by a full sync:
-    // a path sync would only redo its own paths, and a stopped re-anchoring
-    // ended every row of the layer. Once it finishes, path syncs resume.
-    if Store::layer_mid_sync(&paths) {
-        return sync_project_once_unchecked(project_root, &paths, &scope, cancel, false, |_, _| {});
-    }
     if paths.is_child_layer() {
         let due = crate::layers::check_reanchor_due(project_root, &paths);
         if due.is_some() && scope.reanchor_auto {
@@ -988,7 +972,6 @@ fn sync_changed_paths_in_scope(
                     changed,
                     None,
                     &RehashUnder::default(),
-                    false,
                     scope,
                     &include,
                     &exclude,
@@ -1016,7 +999,6 @@ fn sync_paths_with_store(
     paths: impl IntoIterator<Item = impl AsRef<Path>>,
     scanned: Option<&HashSet<String>>,
     rehash: &RehashUnder,
-    reextract_all: bool,
     scope: &ProjectScope,
     include: &[String],
     exclude: &[String],
@@ -1170,7 +1152,7 @@ fn sync_paths_with_store(
             &mut dependent_fallbacks,
             &mut changed_names,
             !in_scope,
-            reextract_all,
+            false,
         )? {
             changed = true;
             reindexed.insert(relative);
@@ -3195,7 +3177,6 @@ impl ChangedNames {
     /// next sync reconciles every JavaScript-family file (W4a-F3).
     fn begin_mutation(&mut self, store: &Store) -> Result<()> {
         if !self.surface_dirty {
-            store.note_sync_writes()?;
             store.delete_project_metadata(semgraph_resolve::module_surface::VERSION_KEY)?;
             crate::cpp_dependents::withdraw_marker(store)?;
             crate::java_heads::withdraw_marker(store)?;

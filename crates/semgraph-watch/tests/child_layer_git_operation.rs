@@ -242,13 +242,13 @@ fn ticket_names(paths: &IndexPaths, path: &str) -> Vec<String> {
     names
 }
 
-/// S9.1b: a sync of a child layer stopped after it removed the rows of a file
-/// its branch did not change, before it wrote them again: the file's row
-/// still matches the worktree, so only a sync redone from the layer's pins
-/// brings them back. The redo keeps the pins.
+/// A sync of a child layer that stops after it removed the rows of a file
+/// its branch did not change leaves nothing behind: its writes are one
+/// transaction, so the layer keeps its rows and pins, and the next sync runs
+/// as any other.
 #[test]
-fn a_sync_that_stopped_after_it_wrote_is_redone_from_the_pins() {
-    let fx = fixture("layer-redo");
+fn a_sync_that_stops_after_it_wrote_leaves_nothing() {
+    let fx = fixture("layer-stopped");
     let paths = IndexPaths::resolve(&fx.ticket, None).unwrap();
     let db = paths.current_db();
     assert_eq!(ticket_names(&paths, "src/app.ts"), ["app"]);
@@ -262,8 +262,7 @@ fn a_sync_that_stopped_after_it_wrote_is_redone_from_the_pins() {
     };
     let pinned = pins();
 
-    // What a sync that stopped midway leaves: its mark, the file's nodes
-    // gone, and the layer mid-sync.
+    // A sync that removes the file's nodes and stops before it commits.
     let lease = IndexLease::acquire_exclusive_existing(
         &paths,
         Instant::now() + Duration::from_secs(30),
@@ -275,16 +274,15 @@ fn a_sync_that_stopped_after_it_wrote_is_redone_from_the_pins() {
     else {
         panic!("the ticket's index is not current");
     };
-    store.note_sync_writes().unwrap();
     store
         .connection()
         .execute("DELETE FROM nodes WHERE file_path = 'src/app.ts'", [])
         .unwrap();
-    store.finish_current_mutation().unwrap();
-    assert!(ticket_names(&paths, "src/app.ts").is_empty());
+    drop(store);
+    assert_eq!(ticket_names(&paths, "src/app.ts"), ["app"]);
+    assert_eq!(pins(), pinned);
 
     sync_project_once(&fx.ticket).unwrap();
     assert_eq!(ticket_names(&paths, "src/app.ts"), ["app"]);
     assert_eq!(pins(), pinned);
-    assert!(!Store::layer_mid_sync(&paths));
 }

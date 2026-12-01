@@ -1399,40 +1399,7 @@ fn init_parent_refuses_what_it_cannot_link() {
     let error = unchanged(&|| refused(&["index", s(&ticket)]), &[&master, &ticket]);
     assert!(error.contains("root worktree"), "{error}");
 
-    // An ancestor whose last sync did not finish cannot be pinned.
-    let mark = |id: i64, epoch: Option<i64>| {
-        let conn = rusqlite::Connection::open(master.join(".semgraph/semgraph.db")).unwrap();
-        conn.execute(
-            "UPDATE layers SET working_epoch = ?2 WHERE id = ?1",
-            rusqlite::params![id, epoch],
-        )
-        .unwrap();
-    };
-    mark(1, Some(2));
     let other = repo.worktree("other");
-    let error = unchanged(
-        &|| refused(&["init", "--parent", s(&master), s(&other)]),
-        &[&master, &other],
-    );
-    assert!(error.contains("semgraph sync"), "{error}");
-    mark(1, None);
-
-    // An unfinished ancestor whose worktree is gone cannot be synced, so the
-    // way out is another parent.
-    let sub = repo.worktree("sub");
-    init_parent(&sub, &ticket);
-    mark(layer, Some(2));
-    let away = repo.path("ticket-away");
-    fs::rename(&ticket, &away).unwrap();
-    let orphan = repo.worktree("orphan");
-    let error = unchanged(
-        &|| refused(&["init", "--parent", s(&sub), s(&orphan)]),
-        &[&master, &orphan],
-    );
-    assert!(error.contains("is gone"), "{error}");
-    assert!(error.contains("init --parent"), "{error}");
-    fs::rename(&away, &ticket).unwrap();
-    mark(layer, None);
 
     // A damaged link is repaired by linking again: the worktree gets its own
     // layer back.
