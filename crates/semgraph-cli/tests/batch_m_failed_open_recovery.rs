@@ -434,6 +434,8 @@ struct LongLivedMcp {
     child: Child,
     stdin: Option<ChildStdin>,
     lines: mpsc::Receiver<String>,
+    /// The child's stderr, line by line: its log.
+    log: mpsc::Receiver<String>,
 }
 
 impl LongLivedMcp {
@@ -445,9 +447,19 @@ impl LongLivedMcp {
             .arg(project)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .expect("spawn long-lived serve --mcp");
+        let stderr = child.stderr.take().expect("child stderr");
+        let (log_tx, log) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines() {
+                let Ok(line) = line else { return };
+                if log_tx.send(line).is_err() {
+                    return;
+                }
+            }
+        });
         let stdout = child.stdout.take().expect("child stdout");
         let (tx, lines) = mpsc::channel();
         std::thread::spawn(move || {
@@ -463,6 +475,24 @@ impl LongLivedMcp {
             child,
             stdin: Some(stdin),
             lines,
+            log,
+        }
+    }
+
+    /// Block until the child logs a line containing `needle`.
+    fn await_log(&self, needle: &str) {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let remaining = deadline
+                .checked_duration_since(Instant::now())
+                .unwrap_or_default();
+            let line = self
+                .log
+                .recv_timeout(remaining)
+                .unwrap_or_else(|error| panic!("no log line {needle:?} before deadline: {error}"));
+            if line.contains(needle) {
+                return;
+            }
         }
     }
 
@@ -638,6 +668,12 @@ fn failed_engine_open_is_not_cached_and_next_request_recovers() {
         !failure.contains("No indexed project"),
         "request 1 must not be a project-resolution miss: {failure}"
     );
+
+    // The startup catch-up runs on its own thread. Ended on the staged state,
+    // it fails like request 1; one still to come would sync the repaired
+    // database (dropping the frozen sources, which no scan sees) instead of
+    // leaving request 2 to read it as it was repaired.
+    server.await_log("catch-up sync failed");
 
     // ... the namespace is repaired IN PLACE, with no restart: the exclusive
     // lease proves no reader lease survived the failed open, the rename proves no
