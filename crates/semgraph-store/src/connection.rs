@@ -5,7 +5,7 @@ use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use semgraph_core::IndexPaths;
 
-use crate::index_lease::IsolatedSyncLock;
+use crate::index_lease::SyncLock;
 use crate::migrations;
 use crate::{
     CURRENT_EXTRACTION_VERSION, EXTRACTION_VERSION_KEY, ExtractionStatus, IndexLease,
@@ -318,7 +318,7 @@ pub struct Store {
     lease: Option<IndexLease>,
     /// An incremental sync's Store opened by [`Store::open_for_sync`]: the
     /// sync lock it holds beside its shared lease, released after both.
-    sync_lock: Option<IsolatedSyncLock>,
+    sync_lock: Option<SyncLock>,
     /// The layer this Store reads and writes (1 = root): a child worktree's
     /// is the layer of its branch, found when the lens is built.
     layer: i64,
@@ -600,7 +600,7 @@ impl Store {
         {
             return Ok(None);
         }
-        let sync_lock = IsolatedSyncLock::acquire_waiting(paths, deadline, &mut cancelled)?;
+        let sync_lock = SyncLock::acquire_waiting(paths, deadline, &mut cancelled)?;
         let lease = IndexLease::acquire_shared_existing(paths, deadline, cancelled)?;
         if Self::extraction_status(paths) != ExtractionStatus::Current {
             return Ok(None);
@@ -889,15 +889,15 @@ impl Store {
     }
 
     /// Explicit fallible completion of ONE state-gated incremental mutation of a
-    /// `Current` namespace: fold the write-ahead log back into the main database
-    /// file, then close the final SQLite connection (which releases this Store's
-    /// lease clone last). The namespace stays `Current` throughout — an
-    /// incremental sync republishes no state — so this attempts to restore the
-    /// checkpointed, sidecar-free artifact shape a new reader corroborates.
+    /// `Current` namespace: commit a sync's transaction (see `SyncTx`), fold
+    /// the write-ahead log back into the main database file, then close the
+    /// final SQLite connection (which releases this Store's lease clone last).
+    /// The namespace stays `Current` throughout: an incremental sync
+    /// republishes no state.
     ///
-    /// The checkpoint is best-effort by SQLite's own contract: a concurrent
-    /// reader can leave the log un-truncated, which is reported as busy rather
-    /// than as an error. Any genuine failure propagates.
+    /// The checkpoint is best-effort by SQLite's own contract: a reader's
+    /// snapshot can leave the log un-truncated, which is reported as busy
+    /// rather than as an error. Any genuine failure propagates.
     pub fn finish_current_mutation(self) -> Result<()> {
         if let Some(sync_tx) = &self.sync_tx {
             sync_tx.commit(&self.conn, &self.path, self.epoch.is_some())?;
@@ -971,8 +971,9 @@ impl Store {
     }
 
     /// Fold the write-ahead log back into the main database file and truncate the
-    /// `-wal` sidecar. Used by the rebuild finalizer to make the extraction stamp
-    /// durable in the main file that `Current` corroboration deserializes.
+    /// `-wal` sidecar. Used by the rebuild finalizer, so a published namespace
+    /// starts with every commit, the extraction stamp included, in its main
+    /// file.
     pub(crate) fn checkpoint_wal_truncate(&self) -> Result<()> {
         self.validate_state_write_authority()?;
         self.conn
@@ -1897,10 +1898,10 @@ pub(crate) fn first_existing_database_artifact(paths: &IndexPaths) -> Result<Opt
 ///
 /// Every sidecar path in this module MUST come from here. `Path::display()`
 /// replaces each byte that is not valid UTF-8 with U+FFFD, so a sidecar name
-/// built from that rendering points at a DIFFERENT file: the detection gates
-/// would see a sidecar-free namespace while a committed `-wal` sat undetected
-/// beside the database, and the strict `Current` read would then serve an index
-/// missing every row that lives only in that log.
+/// built from that rendering points at a DIFFERENT file: a hint would read the
+/// database alone while a committed `-wal` sat beside it, missing every row
+/// that lives only in that log, and a rebuild would leave the old log beside
+/// the new database.
 pub(crate) fn database_sidecar_path(db: &Path, suffix: &str) -> PathBuf {
     let mut native = db.as_os_str().to_os_string();
     native.push(suffix);

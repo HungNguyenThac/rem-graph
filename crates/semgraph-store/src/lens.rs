@@ -1141,13 +1141,12 @@ fn install_with(
         .collect::<Vec<_>>()
         .join(", ");
     let ctx = writer_ctx(conn, layer, &ancestor_list, mode, own_working)?;
-    // The exclusion tables are built once, here. A reader opens the main
-    // database `immutable` and a writer outside a sync holds the store's
-    // exclusive lease, so what they read cannot change afterwards. A sync
-    // writes beside other layers' syncs and reads the WAL: their rows arrive
-    // after this point, so its views and triggers also keep the rows written
-    // since to its own chain by layer (an ancestor does not write during it:
-    // layer locks).
+    // The exclusion tables are built once, here. A reader reads one snapshot
+    // and a writer outside a sync holds the store's exclusive lease, so what
+    // they read cannot change afterwards. A sync's own rows arrive after this
+    // point, so its views and triggers also keep the rows written since to
+    // its chain by layer (one sync runs at a time, so only its own layer
+    // writes during it).
     let chain = (mode == LensMode::Sync && !ancestors.is_empty())
         .then(|| format!("{layer}, {ancestor_list}"));
 

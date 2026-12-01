@@ -68,7 +68,7 @@ struct PendingAcquisition {
     /// namespace, which no reader can be waiting on, and for status.
     gate: Option<PathBuf>,
     /// The sync lock an exclusive acquisition must find free, see
-    /// [`IsolatedSyncLock`].
+    /// [`SyncLock`].
     sync_lock: PathBuf,
     mode: LeaseMode,
     db_parent: PathBuf,
@@ -631,11 +631,11 @@ impl IndexLease {
 ///
 /// The file is created by the first such sync and never deleted.
 #[derive(Debug)]
-pub(crate) struct IsolatedSyncLock {
+pub(crate) struct SyncLock {
     file: File,
 }
 
-impl IsolatedSyncLock {
+impl SyncLock {
     /// Take the lock, waiting for a running sync to release it until
     /// `deadline`, or until `cancelled` says so.
     pub(crate) fn acquire_waiting(
@@ -690,7 +690,7 @@ impl IsolatedSyncLock {
     }
 }
 
-impl Drop for IsolatedSyncLock {
+impl Drop for SyncLock {
     fn drop(&mut self) {
         let _ = self.file.unlock();
     }
@@ -1713,7 +1713,7 @@ mod tests {
         let lease = IndexLease::create_exclusive(&paths, deadline(), || false)
             .expect("create the namespace");
         assert!(!sync_lock_is_held(&paths.sync_lock()).unwrap());
-        let sync_lock = IsolatedSyncLock::acquire(&paths).expect("take the sync lock");
+        let sync_lock = SyncLock::acquire(&paths).expect("take the sync lock");
         drop(lease);
 
         assert!(sync_lock_is_held(&paths.sync_lock()).unwrap());
@@ -1727,7 +1727,7 @@ mod tests {
         );
         assert!(
             matches!(
-                IsolatedSyncLock::acquire_waiting(&paths, short(), || false),
+                SyncLock::acquire_waiting(&paths, short(), || false),
                 Err(IndexLeaseError::TimedOut { .. })
             ),
             "a second sync waits for the first"
@@ -1755,7 +1755,7 @@ mod tests {
 
         for error in [
             sync_lock_is_held(&paths.sync_lock()).expect_err("probe an alias"),
-            IsolatedSyncLock::acquire(&paths).expect_err("take an alias"),
+            SyncLock::acquire(&paths).expect_err("take an alias"),
             IndexLease::acquire_exclusive_existing(&paths, deadline(), || false)
                 .expect_err("an exclusive lease probes the sync lock"),
         ] {
