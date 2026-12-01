@@ -73,6 +73,15 @@ view, `edges.id`, `unresolved_refs.id` and `chunks.id` are the row's `rid`, and
 file without the store (the `sqlite3` shell, for one) sees only the physical
 tables.
 
+The exclusion tables are built once, when the connection opens. A reader opens
+the main database file `immutable`, and a writer outside a sync holds the
+store's exclusive lease, so the rows they read cannot change afterwards. A sync
+of a child layer reads the WAL, where another layer's sync may commit rows
+after its lens was built. Its views therefore also keep every row with a `rid`
+above the table's highest `rid` at that moment (`rid` is never reused) to the
+layer and its ancestors, and the triggers that pick rows by key keep to the
+same layers. Rows up to that mark never read their `layer` column.
+
 A write-capable connection also gets `INSTEAD OF` triggers on the views. They
 write rows of the connection's layer, replace the row with the same key on an
 insert into `files`, `project_metadata` and `chunk_files`, keep one visible row

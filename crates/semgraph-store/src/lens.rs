@@ -70,8 +70,13 @@ pub enum LensMode {
 
 /// What the triggers of one writing connection are generated for.
 #[derive(Clone, Copy)]
-struct Ctx {
+struct Ctx<'a> {
     layer: i64,
+    /// The layer's ancestors, as an SQL list (empty for the root). A trigger
+    /// that picks rows by key keeps to the layer and these
+    /// ([`sel`]): another layer's sync may write rows with the same key
+    /// while this connection is open, after its exclusion table was built.
+    ancestors: &'a str,
     /// Epoch every row and hide record this connection writes is born at.
     born: i64,
     /// Highest pin any descendant holds on this layer (0: none). Constant for
@@ -357,10 +362,17 @@ fn prefixed(prefix: &str, cols: &[&str]) -> String {
 /// `filtered` is false for a layer that has nothing to exclude (a root with no
 /// other layer's rows in the table): its view is the table itself.
 ///
+/// `chain` is set for a connection that may see other layers' writes after
+/// its exclusion table was built (see [`install`]): the layer and its
+/// ancestors as an SQL list, and the table's highest `rid` before that
+/// table was built. `rid` is AUTOINCREMENT, never reused, so a row past that
+/// mark is one written since; only those are kept to the chain by layer,
+/// and the rows the exclusion table already answers never read `layer`.
+///
 /// A view must never be a join: SQLite cannot flatten a join on the right of a
 /// LEFT JOIN, and builds the whole view for each such statement. `files` reads
 /// its stats with subqueries for that reason.
-fn view_select(t: &T, layer: i64, filtered: bool) -> String {
+fn view_select(t: &T, layer: i64, filtered: bool, chain: Option<(&str, i64)>) -> String {
     let view = t.view;
     let cols = |cols: &[&str]| prefixed(&format!("{view}."), cols);
     let stat = |col: &str| {
@@ -385,6 +397,12 @@ fn view_select(t: &T, layer: i64, filtered: bool) -> String {
     } else {
         String::new()
     };
+    let filter = match chain {
+        Some((chain, mark)) => {
+            format!("{filter} AND ({view}.rid <= {mark} OR {view}.layer IN ({chain}))")
+        }
+        None => filter,
+    };
     format!(
         "CREATE TEMP VIEW {view} AS SELECT {list} FROM main.{phys} AS {view}{filter}",
         phys = t.phys
@@ -392,7 +410,7 @@ fn view_select(t: &T, layer: i64, filtered: bool) -> String {
 }
 
 /// `p` rows of `phys` that `row` (OLD or NEW) designates.
-fn sel(t: &T, row: &str) -> String {
+fn sel(t: &T, row: &str, c: Ctx) -> String {
     match t.rid_col {
         Some(c) => format!("p.rid = {row}.{c}"),
         None => {
@@ -402,9 +420,13 @@ fn sel(t: &T, row: &str) -> String {
                 .map(|k| format!("p.{k} = {row}.{k}"))
                 .collect::<Vec<_>>()
                 .join(" AND ");
+            // `+` keeps the search on the key's index.
             format!(
-                "{key} AND NOT EXISTS (SELECT 1 FROM x_{} q WHERE q.rid = p.rid)",
-                t.view
+                "{key} AND +p.layer IN ({layer}, {ancestors}) \
+                 AND NOT EXISTS (SELECT 1 FROM x_{view} q WHERE q.rid = p.rid)",
+                view = t.view,
+                layer = c.layer,
+                ancestors = c.ancestors,
             )
         }
     }
@@ -415,7 +437,7 @@ fn sel(t: &T, row: &str) -> String {
 /// rows, and keep the ancestor rows out of this connection's view.
 fn hide_or_delete(t: &T, row: &str, c: Ctx) -> String {
     let layer = c.layer;
-    let sel = sel(t, row);
+    let sel = sel(t, row, c);
     let mut sql = hide_record(t, &sel, c);
     if c.maxpin > 0 {
         sql += &end_own(t, &format!("{sel} AND p.layer = {layer}"), c);
@@ -700,7 +722,7 @@ fn reuse_sql(t: &T, c: Ctx, guard: Option<&str>) -> Option<String> {
         // driven by `lookup` (an index of `phys`). Written as a join, SQLite
         // walked every hide record of the table for each inserted row.
         "INSERT INTO lens_reuse(rid) SELECT p.rid FROM {phys} p \
-           WHERE {lookup} AND {eq} AND p.layer <> {layer} \
+           WHERE {lookup} AND {eq} AND +p.layer IN ({ancestors}) \
            AND EXISTS (SELECT 1 FROM hidden h WHERE h.tbl = {code} AND h.rid = p.rid \
              AND h.layer = {layer} AND h.died IS NULL)\
            {guard} AND NOT EXISTS (SELECT 1 FROM lens_reuse) ORDER BY p.rid LIMIT 1;\n\
@@ -708,7 +730,8 @@ fn reuse_sql(t: &T, c: Ctx, guard: Option<&str>) -> Option<String> {
          DELETE FROM x_{view} WHERE rid IN (SELECT rid FROM lens_reuse);\n",
         phys = t.phys,
         code = t.code,
-        view = t.view
+        view = t.view,
+        ancestors = c.ancestors,
     ))
 }
 
@@ -889,7 +912,7 @@ fn triggers(t: &T, c: Ctx) -> String {
     // UPDATE: an own row changes (`update_own`); an ancestor's row is hidden
     // and its new version written in this layer. No cascade: a key that other
     // rows reference does not change (sync deletes and re-inserts instead).
-    let old = sel(t, "OLD");
+    let old = sel(t, "OLD", c);
     sql += &format!(
         "CREATE TEMP TRIGGER {view}_lens_upd INSTEAD OF UPDATE ON {view} BEGIN\n{guard}{wide}{parents}\
          {own}{hide}\
@@ -945,7 +968,12 @@ fn pinned_root_rows(phys: &str, pin: i64) -> String {
 ///
 /// Decided once per connection: pinning this layer (`create_child_layer`)
 /// takes the store's exclusive lease, which a writer of it holds.
-fn writer_ctx(conn: &Connection, layer: i64, mode: LensMode) -> rusqlite::Result<Option<Ctx>> {
+fn writer_ctx<'a>(
+    conn: &Connection,
+    layer: i64,
+    ancestors: &'a str,
+    mode: LensMode,
+) -> rusqlite::Result<Option<Ctx<'a>>> {
     let (epoch, working): (i64, Option<i64>) = conn.query_row(
         "SELECT epoch, working_epoch FROM main.layers WHERE id = ?1",
         [layer],
@@ -955,6 +983,7 @@ fn writer_ctx(conn: &Connection, layer: i64, mode: LensMode) -> rusqlite::Result
         LensMode::Read => None,
         LensMode::Write => Some(Ctx {
             layer,
+            ancestors,
             born: epoch,
             maxpin: 0,
             children: conn.query_row(
@@ -978,6 +1007,7 @@ fn writer_ctx(conn: &Connection, layer: i64, mode: LensMode) -> rusqlite::Result
             )?;
             Some(Ctx {
                 layer,
+                ancestors,
                 born,
                 maxpin,
                 children: 0,
@@ -1065,9 +1095,36 @@ pub fn install(conn: &Connection, layer: i64, mode: LensMode) -> Result<Option<i
     };
     let vis_p = vis("p", layer, &ancestors);
     let vis_h = vis("h", layer, &ancestors);
-    let ctx = writer_ctx(conn, layer, mode)?;
+    let ancestor_list = ancestors
+        .iter()
+        .map(|(a, _)| a.to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let ctx = writer_ctx(conn, layer, &ancestor_list, mode)?;
+    // The exclusion tables are built once, here. A reader opens the main
+    // database `immutable` and a writer outside a sync holds the store's
+    // exclusive lease, so what they read cannot change afterwards. A sync
+    // writes beside other layers' syncs and reads the WAL: their rows arrive
+    // after this point, so its views and triggers also keep the rows written
+    // since to its own chain by layer (an ancestor does not write during it:
+    // layer locks).
+    let chain = (mode == LensMode::Sync && !ancestors.is_empty())
+        .then(|| format!("{layer}, {ancestor_list}"));
 
     for t in TABLES {
+        // Read before the exclusion table is built, so every row up to it is
+        // one that build saw.
+        let mark = match &chain {
+            Some(chain) => Some((
+                chain.as_str(),
+                conn.query_row(
+                    &format!("SELECT IFNULL(MAX(rid), 0) FROM main.{}", t.phys),
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )?,
+            )),
+            None => None,
+        };
         conn.execute_batch(&format!(
             "CREATE TEMP TABLE x_{view}(rid INTEGER PRIMARY KEY);\n\
              INSERT OR IGNORE INTO x_{view} SELECT p.rid FROM main.{phys} p \
@@ -1105,7 +1162,7 @@ pub fn install(conn: &Connection, layer: i64, mode: LensMode) -> Result<Option<i
                 [],
                 |r| r.get(0),
             )?;
-        conn.execute_batch(&view_select(t, layer, filtered))?;
+        conn.execute_batch(&view_select(t, layer, filtered, mark))?;
     }
     if let Some(c) = ctx {
         conn.execute_batch(
@@ -1496,6 +1553,7 @@ pub(crate) fn reset_for_reanchor(
     )?;
     let c = Ctx {
         layer,
+        ancestors: "",
         born,
         maxpin,
         children: 0,
@@ -2350,7 +2408,10 @@ mod tests {
         let (lone_dir, lone) = unlayered("plans");
         let (dir, _root) = layered("join-plans");
         let child = open(&dir.join("db.sqlite"), 2);
-        for conn in [&lone, &child] {
+        // A sync's views keep to its chain by layer: same plans as a reader's.
+        let (syncing, _) = sync(&dir.join("db.sqlite"), 3);
+        let mut plans = Vec::new();
+        for conn in [&lone, &child, &syncing] {
             for t in TABLES {
                 let key = match t.view {
                     "nodes" => "id",
@@ -2377,8 +2438,20 @@ mod tests {
                     "{}: {plan}",
                     t.view
                 );
+                plans.push(plan);
             }
         }
+        // The same searches. An index stops being covering: the filter names
+        // `layer`, though a row up to the mark never reads it (the `OR`
+        // stops at `rid`, and SQLite defers the seek of the table row).
+        let n = TABLES.len();
+        let searches = |plans: &[String]| -> Vec<String> {
+            plans
+                .iter()
+                .map(|p| p.replace("COVERING INDEX", "INDEX"))
+                .collect()
+        };
+        assert_eq!(searches(&plans[n..2 * n]), searches(&plans[2 * n..]));
         // The stats read as the file's: NULL for no file, -1 for no stat.
         let size = |path: &str| -> Option<i64> {
             lone.query_row(
@@ -3168,6 +3241,110 @@ mod tests {
                 && reuse.contains("USING PRIMARY KEY (tbl=? AND rid=? AND layer=?)"),
             "{reuse}"
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// What `layer` reads, row ids aside, through a fresh reader's lens.
+    fn contents(path: &std::path::Path, layer: i64) -> Vec<String> {
+        let conn = Connection::open(path).unwrap();
+        install(&conn, layer, LensMode::Read).unwrap();
+        [
+            "SELECT id || ' ' || name FROM nodes",
+            "SELECT source || ' ' || target || ' ' || kind || ' ' || line FROM edges",
+            "SELECT path || ' ' || content_hash FROM files",
+            "SELECT key || ' ' || value FROM project_metadata",
+            "SELECT file_path FROM synthesis_inputs",
+            "SELECT path || ' ' || content_hash FROM chunk_files",
+            "SELECT reference_name || ' ' || line FROM unresolved_refs",
+            "SELECT id || ' ' || reference_name FROM resolved_refs",
+        ]
+        .iter()
+        .flat_map(|sql| {
+            let mut rows: Vec<String> = conn
+                .prepare(sql)
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            rows.sort();
+            std::iter::once(sql.to_string()).chain(rows)
+        })
+        .collect()
+    }
+
+    /// Two sibling layers sync at the same time, interleaving their writes on
+    /// two open connections, and write the same keys: the same file path,
+    /// metadata key, synthesis input, chunk file, node id and edge. Each must
+    /// end as if it had synced alone. A lens that keeps a sibling's rows out
+    /// only by the exclusion table built when it opened sees the rows the
+    /// other sync writes afterwards: its guarded inserts are skipped, and its
+    /// deletes and updates by key reach the sibling's rows.
+    #[test]
+    fn interleaved_sibling_syncs_never_see_each_other() {
+        let step = |conn: &Connection, layer: i64, step: usize| {
+            let v = format!("v{layer}");
+            let sql = match step {
+                0 => format!(
+                    "INSERT INTO files (path, content_hash, language, size, modified_at, \
+                     indexed_at, node_count, generated) VALUES ('x.ts', '{v}', 'typescript', 1, 1, 0, 0, 0);
+                     INSERT INTO nodes (id, kind, name, qualified_name, file_path, language, \
+                     start_line, end_line, start_column, end_column, updated_at) \
+                     VALUES ('n', 'function', 'shared', 'shared', 'x.ts', 'typescript', 1, 1, 0, 0, 0);"
+                ),
+                1 => format!(
+                    "INSERT INTO project_metadata(key, value, updated_at) VALUES ('surface:x.ts', '{v}', 0);
+                     INSERT INTO synthesis_inputs(file_path) VALUES ('x.ts');
+                     INSERT INTO chunk_files(path, content_hash) VALUES ('x.ts', '{v}');"
+                ),
+                2 => format!(
+                    "INSERT OR IGNORE INTO edges(source, target, kind, line, col) \
+                     VALUES ('a', 'n', 'calls', 1, 1);
+                     DELETE FROM nodes WHERE id = 'b';
+                     UPDATE project_metadata SET value = '{v}+' WHERE key = 'surface:x.ts';"
+                ),
+                // Only layer 3 takes this step.
+                _ => "DELETE FROM synthesis_inputs WHERE file_path = 'x.ts';
+                      DELETE FROM files WHERE path = 'x.ts';"
+                    .to_string(),
+            };
+            conn.execute_batch(&sql).unwrap();
+        };
+        let steps = |layer: i64| if layer == 3 { 4 } else { 3 };
+
+        // Each layer alone, on a store of its own.
+        let alone: Vec<Vec<String>> = [2, 3]
+            .iter()
+            .map(|&layer| {
+                let (dir, _root) = layered(&format!("alone{layer}"));
+                let path = dir.join("db.sqlite");
+                let (conn, w) = sync(&path, layer);
+                for i in 0..steps(layer) {
+                    step(&conn, layer, i);
+                }
+                finish(&conn, layer, w);
+                let seen = contents(&path, layer);
+                std::fs::remove_dir_all(&dir).unwrap();
+                seen
+            })
+            .collect();
+
+        let (dir, _root) = layered("interleaved");
+        let path = dir.join("db.sqlite");
+        let (two, w2) = sync(&path, 2);
+        let (three, w3) = sync(&path, 3);
+        for i in 0..4 {
+            for (conn, layer) in [(&two, 2), (&three, 3)] {
+                if i < steps(layer) {
+                    step(conn, layer, i);
+                }
+            }
+        }
+        finish(&two, 2, w2);
+        finish(&three, 3, w3);
+        assert_eq!(contents(&path, 2), alone[0]);
+        assert_eq!(contents(&path, 3), alone[1]);
+        invariants(&path);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
