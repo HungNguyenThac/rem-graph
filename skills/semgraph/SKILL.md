@@ -90,6 +90,11 @@ keywords is neither form.
 When the question names a source path, include that path: matching files are
 pinned ahead of fuzzy results, and an unresolved path is reported.
 
+An answer that opens with `Flows this question names` is telling you the project
+already declares that behavior. Read what those steps do before writing code,
+and extend them rather than adding a parallel implementation. If the question is
+about something else, ignore the block.
+
 Output is capped (about 24k characters on a large project), so a large file is
 never shown whole and narrowing the query does not change that. Read a large
 file with `semgraph_node` (`file` + `offset`/`limit`) and a few functions with

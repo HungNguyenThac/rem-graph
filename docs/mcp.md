@@ -518,14 +518,24 @@ reach an agent through the tools it already calls, with no extra call:
 - `semgraph_explore` and `semgraph_semantic` also name a flow whose `phrases`
   the query uses as whole, adjacent words, even when nothing else is found.
   `[terms] ignore_diacritics` applies to these phrases too;
+- when such a phrase has two or more words, `semgraph_explore` (and `explore`)
+  instead **opens** with a `### Flows this question names` block, ahead of any
+  source: for at most two flows (longest phrase first, then by id), the title,
+  description and every step in run order with its role, symbol, `path:line`,
+  `via` and `note`. It says to check those steps and extend them before writing
+  something new. The block takes at most about a fifth of the answer's size
+  budget, shared by the flows; a flow over its share loses `via` and `note`
+  first, then its last steps, and says how many are left. A step in a file that
+  changed since its sync is named without a line number. A flow shown there is
+  not repeated at the end. The search itself is unchanged;
 - `semgraph_flow` reads them directly: without `id` the list, each flow with the
   state of its steps; with `id` the skeleton, as `semgraph flows show` prints it;
 - `semgraph_semantic` carries them in an added `flows` field,
   `[{"id", "title", "steps": [{"step", "of", "role", "symbol"}], "phrase"}]`,
   with `moreFlows` when some are left out.
 
-An answer names at most three flows: those the question names, then those of
-the symbols it leads with. A `missing` or `ambiguous` step labels nothing. The
+The closing section names at most three flows: those the question names, then
+those of the symbols the answer leads with. A `missing` or `ambiguous` step labels nothing. The
 files are read on every call, so an edit needs no `sync`; a declaration that
 cannot be read is warned about on stderr and never fails a query. A project
 without flows answers exactly as before.

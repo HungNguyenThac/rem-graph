@@ -39,8 +39,10 @@ One JSON file per flow, `<id>.json`:
   calls and branches between them. A flow too long to review should be split.
 - List what the graph cannot connect (events, queues, injected interfaces, UI,
   config, tests) and say how it is reached in `via`.
-- Write `note` where someone adding a feature would go wrong. `note` and `via`
-  are read in `flows show` and `semgraph_flow`, not in the labels.
+- Write `note` where someone adding a feature would go wrong, and keep it short.
+  `note` and `via` are read in `flows show`, `semgraph_flow` and the block that
+  opens an `explore` answer, not in the one-line labels. A long flow loses them
+  from that block first.
 - A few core flows beat many shallow ones.
 
 ## Choosing steps
@@ -58,8 +60,13 @@ One JSON file per flow, `<id>.json`:
 - Use what people actually type for this behavior, in every language the team
   asks in. A phrase matches whole, adjacent words.
 - A phrase too general suggests the flow everywhere.
-- A phrase only names the flow; it does not change what is searched. For words
-  the code does not use, add a term too (`semgraph terms guide`).
+- Two or more words: an `explore` question that uses the phrase opens with the
+  flow's steps and where each is (at most two flows, longest phrase first), so
+  the reader reuses them. Pick wording that is about this behavior and nothing
+  else.
+- One word ("login", "refund") only names the flow at the end of an answer.
+- A phrase never changes what is searched. For words the code does not use, add
+  a term too (`semgraph terms guide`).
 
 ## Check what you declared
 
@@ -67,7 +74,8 @@ One JSON file per flow, `<id>.json`:
 2. `semgraph flows show <id>`: every step is the place you meant, in run order.
    `ok` only says one definition fits, not that it is the right one.
 3. `semgraph node <the entry symbol>` ends with the flow.
-4. `semgraph explore "<a phrase>"` names it.
+4. `semgraph explore "<a phrase>"` opens with its steps (a phrase of two or more
+   words), or names it at the end (one word).
 
 ## When to update
 

@@ -174,6 +174,12 @@ pub struct SemgraphEngine {
     answer_symbols: RefCell<Vec<Node>>,
     /// Request-local words the user asked, for the flows they name.
     answer_question: RefCell<Option<String>>,
+    /// Request-local declared flows, once a request has read them (`Some(None)`:
+    /// it has none), so one request reads them once.
+    answer_flows: RefCell<Option<Option<Flows>>>,
+    /// Request-local ids of the flows the answer opens with, not to be named
+    /// again at its end.
+    headed_flows: RefCell<Vec<String>>,
     /// The index directory (`.semgraph/` by default), for the routing log.
     index_dir: PathBuf,
     /// Whether explore may seed from semantic search: only for the project a
@@ -209,6 +215,8 @@ impl SemgraphEngine {
             answer_files: RefCell::new(BTreeSet::new()),
             answer_symbols: RefCell::new(Vec::new()),
             answer_question: RefCell::new(None),
+            answer_flows: RefCell::new(None),
+            headed_flows: RefCell::new(Vec::new()),
             index_dir: paths.current_root().to_path_buf(),
             semantic_root: true,
         })
@@ -408,7 +416,7 @@ impl SemgraphEngine {
             // The question alone may still name a flow.
             if let Some(flows) = &flows {
                 self.flow_mentions(flows, &[], Some(query.trim()), |mentions| {
-                    if let Some(section) = crate::flows::section(mentions) {
+                    if let Some(section) = crate::flows::section(&mentions) {
                         message = format!("{message}\n\n{section}");
                     }
                 });
@@ -525,7 +533,7 @@ impl SemgraphEngine {
     /// The `flows` field of a JSON answer, with `moreFlows` past the third.
     fn add_flows(&self, answer: &mut Value, flows: &Flows, symbols: &[&Node], question: &str) {
         self.flow_mentions(flows, symbols, Some(question), |mentions| {
-            let (named, more) = crate::flows::shown(mentions);
+            let (named, more) = crate::flows::shown(&mentions);
             if !named.is_empty() {
                 answer["flows"] = named.iter().map(crate::flows::mention_json).collect();
             }
@@ -745,6 +753,8 @@ impl SemgraphEngine {
         self.answer_files.borrow_mut().clear();
         self.answer_symbols.borrow_mut().clear();
         self.answer_question.borrow_mut().take();
+        self.answer_flows.borrow_mut().take();
+        self.headed_flows.borrow_mut().clear();
         let health = semgraph_watch::watch_health(&self.project_root);
         let result = match tool_name {
             "semgraph_search" => self.handle_search(args),
@@ -843,12 +853,15 @@ impl SemgraphEngine {
         if result.is_error == Some(true) || (symbols.is_empty() && question.is_none()) {
             return result;
         }
-        let Some(flows) = self.load_flows() else {
+        let loaded = self.answer_flows.borrow_mut().take();
+        let Some(flows) = loaded.unwrap_or_else(|| self.load_flows()) else {
             return result;
         };
         let symbols: Vec<&Node> = symbols.iter().collect();
-        self.flow_mentions(&flows, &symbols, question.as_deref(), |mentions| {
-            if let Some(section) = crate::flows::section(mentions)
+        let headed = std::mem::take(&mut *self.headed_flows.borrow_mut());
+        self.flow_mentions(&flows, &symbols, question.as_deref(), |mut mentions| {
+            mentions.retain(|mention| !headed.contains(&mention.flow.id));
+            if let Some(section) = crate::flows::section(&mentions)
                 && let Some(content) = result.content.first_mut()
             {
                 content.text = format!("{}\n\n{section}", content.text);
@@ -864,14 +877,41 @@ impl SemgraphEngine {
         flows: &Flows,
         symbols: &[&Node],
         question: Option<&str>,
-        then: impl FnOnce(&[crate::flows::Mention<'_>]),
+        then: impl FnOnce(Vec<crate::flows::Mention<'_>>),
     ) {
         let bare = semgraph_core::terms::ignore_diacritics(self.config.terms.as_ref());
         let asked = question.map_or_else(Vec::new, |q| flows.asked_about(q, bare));
         match crate::flows::mentions(&self.store, &self.project_root, flows, symbols, &asked) {
-            Ok(mentions) => then(&mentions),
+            Ok(mentions) => then(mentions),
             Err(error) => tracing::warn!("flows ignored: {error:#}"),
         }
+    }
+
+    /// The block `explore` opens with when `question` names a flow (see
+    /// [`crate::flows::head_block`]). Extra, like a label: a failure is warned
+    /// about and never costs the answer.
+    fn flow_block(&self, question: &str, room: usize) -> Option<String> {
+        let flows = self.load_flows();
+        let block = flows.as_ref().and_then(|flows| {
+            let bare = semgraph_core::terms::ignore_diacritics(self.config.terms.as_ref());
+            let asked = flows.asked_about(question, bare);
+            let mut named = Vec::new();
+            for asked in crate::flows::headed(&asked) {
+                match crate::flows::resolve_flow(&self.store, &self.project_root, asked.flow) {
+                    Ok(resolutions) => named.push((*asked, resolutions)),
+                    Err(error) => tracing::warn!("flow {} not shown: {error:#}", asked.flow.id),
+                }
+            }
+            self.headed_flows
+                .borrow_mut()
+                .extend(named.iter().map(|(asked, _)| asked.flow.id.clone()));
+            crate::flows::head_block(&named, room, &|file| {
+                let source = self.project_source(file);
+                source.content.is_none() || source.is_possibly_drifted()
+            })
+        });
+        self.answer_flows.replace(Some(flows));
+        block
     }
 
     /// The project's declared flows, `None` when it has none that can be read.
@@ -1789,6 +1829,8 @@ impl SemgraphEngine {
         self.answer_question.replace(Some(asked.to_string()));
         let (terms, explore_note) = self.expand_terms(asked);
         let match_query = terms.apply(asked).into_owned();
+        // A fifth of the answer at most, so that source still dominates it.
+        let flow_block = self.flow_block(asked, budget.max_output_chars / 5);
         let exact = self.exact_targets(asked, &terms.added, &path_extraction.line_anchors);
         let semantic = self.semantic_seeds(asked, &terms);
         // A long bag of names and descriptive words is seeded by meaning, not
@@ -1853,8 +1895,11 @@ impl SemgraphEngine {
                 .chain(stale_term_lines)
                 .map(|l| format!("\n{l}"))
                 .collect();
+            let flows = flow_block
+                .map(|block| format!("\n\n{block}"))
+                .unwrap_or_default();
             return Ok(ToolResult::text(format!(
-                "No relevant code found for \"{query}\"{miss_note}{explanation}{applied}"
+                "No relevant code found for \"{query}\"{miss_note}{explanation}{applied}{flows}"
             )));
         }
 
@@ -1918,6 +1963,12 @@ impl SemgraphEngine {
             .join(" ");
         if !set_aside_note.is_empty() {
             lines.push(set_aside_note);
+        }
+        // Before any source: what the question names is read first, and its
+        // size comes out of the source budget below.
+        if let Some(block) = flow_block {
+            lines.push(String::new());
+            lines.push(block);
         }
         lines.push(String::new());
 
@@ -6521,6 +6572,8 @@ mod tests {
             answer_files: RefCell::new(BTreeSet::new()),
             answer_symbols: RefCell::new(Vec::new()),
             answer_question: RefCell::new(None),
+            answer_flows: RefCell::new(None),
+            headed_flows: RefCell::new(Vec::new()),
             semantic_root: false,
         }
     }

@@ -61,6 +61,15 @@ pub struct Step {
     pub note: Option<String>,
 }
 
+/// A flow a question names, by the longest of its phrases the question holds.
+#[derive(Debug, Clone, Copy)]
+pub struct Asked<'a> {
+    pub flow: &'a Flow,
+    pub phrase: &'a str,
+    /// How many words the phrase has.
+    pub words: usize,
+}
+
 /// A declaration left out because it cannot be used.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Problem {
@@ -144,9 +153,9 @@ impl Flows {
     /// The flows whose phrases `question` contains as whole, adjacent words,
     /// each with the longest such phrase; longest first, then by id. Unlike
     /// terms, one flow's phrase never hides another's.
-    pub fn asked_about(&self, question: &str, ignore_diacritics: bool) -> Vec<(&Flow, &str)> {
+    pub fn asked_about(&self, question: &str, ignore_diacritics: bool) -> Vec<Asked<'_>> {
         let asked = words(question, ignore_diacritics);
-        let mut found: Vec<(usize, &Flow, &str)> = self
+        let mut found: Vec<Asked<'_>> = self
             .flows
             .iter()
             .filter_map(|flow| {
@@ -156,16 +165,17 @@ impl Flows {
                         let wanted = words(phrase, ignore_diacritics);
                         let said = !wanted.is_empty()
                             && asked.windows(wanted.len()).any(|window| window == wanted);
-                        said.then_some((wanted.len(), flow, phrase.as_str()))
+                        said.then_some(Asked {
+                            flow,
+                            phrase,
+                            words: wanted.len(),
+                        })
                     })
-                    .max_by_key(|(length, _, _)| *length)
+                    .max_by_key(|asked| asked.words)
             })
             .collect();
-        found.sort_by_key(|(length, flow, _)| (std::cmp::Reverse(*length), &flow.id));
+        found.sort_by_key(|asked| (std::cmp::Reverse(asked.words), &asked.flow.id));
         found
-            .into_iter()
-            .map(|(_, flow, phrase)| (flow, phrase))
-            .collect()
     }
 
     fn warn(&mut self) {
@@ -326,7 +336,7 @@ mod tests {
             flows
                 .asked_about(question, bare)
                 .into_iter()
-                .map(|(flow, phrase)| (flow.id.as_str(), phrase))
+                .map(|asked| (asked.flow.id.as_str(), asked.phrase))
                 .collect()
         };
         // A longer phrase of one flow does not hide the others.
@@ -335,6 +345,12 @@ mod tests {
             [("b", "đăng ký học"), ("a", "đăng ký"), ("c", "đăng ký")]
         );
         assert_eq!(found("dang ky", true), [("a", "đăng ký"), ("c", "đăng ký")]);
+        let words: Vec<usize> = flows
+            .asked_about("Đăng ký học, enroll", false)
+            .iter()
+            .map(|asked| asked.words)
+            .collect();
+        assert_eq!(words, [3, 2, 2], "the longest phrase of each flow");
         assert!(found("dang ky", false).is_empty());
         // Not inside an identifier.
         assert!(found("call enroll_student", false).is_empty());

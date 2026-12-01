@@ -193,10 +193,12 @@ fn explore_and_semantic_suggest_the_flow_a_question_names() {
         ok && text.contains("- `enrollment` Student enrollment — step 1/2 [logic]"),
         "{text}"
     );
-    // The wording alone does, when nothing else is found.
+    // The wording alone opens the flow, when nothing else is found.
     let (ok, text) = project.run(&["explore", "ghi danh khoá mới"]);
     assert!(
-        ok && text.contains("No relevant code found") && text.contains("matches \"ghi danh\""),
+        ok && text.contains("No relevant code found")
+            && text.contains("`enrollment` Student enrollment (matched \"ghi danh\")")
+            && text.contains("2. [storage] save — src/repo.ts:1"),
         "{text}"
     );
     // Semantic search is off in this run: the flow is still suggested.
@@ -515,4 +517,54 @@ fn semantic_names_the_applied_terms_the_index_lost() {
         "{stale}"
     );
     assert_eq!(stale[0]["phrase"], "ghi danh", "{stale}");
+}
+
+#[test]
+fn a_question_that_names_a_flow_reads_its_steps_before_any_source() {
+    let project = Project::new();
+    project.write(".semgraph/flows/enrollment.json", FLOW);
+    let explore = |query: &str| {
+        let (ok, text) = project.run(&["explore", query]);
+        assert!(ok, "{text}");
+        text
+    };
+
+    let text = explore("ghi danh EnrollmentService");
+    let at = |needle: &str| {
+        text.find(needle)
+            .unwrap_or_else(|| panic!("{needle}: {text}"))
+    };
+    assert!(
+        at("### Flows this question names") < at("### Source Code"),
+        "{text}"
+    );
+    assert!(
+        text.contains("1. [logic] EnrollmentService.enroll — src/service.ts:4; note: Extend here."),
+        "{text}"
+    );
+    // Not named a second time at the end.
+    assert!(!text.contains("### Business flows"), "{text}");
+    assert_eq!(text, explore("ghi danh EnrollmentService"), "deterministic");
+
+    // A file edited since its sync loses its line, not its place in the flow.
+    project.write("src/repo.ts", &format!("// moved down\n{REPO}"));
+    let text = explore("ghi danh EnrollmentService");
+    assert!(
+        text.contains("2. [storage] save — src/repo.ts (edited since the last sync)"),
+        "{text}"
+    );
+
+    // A flow the answer only touches stays a line at the end.
+    let text = explore("EnrollmentService.enroll");
+    assert!(!text.contains("### Flows this question names"), "{text}");
+    assert!(text.contains("### Business flows"), "{text}");
+
+    // One word is too often said about something else to open an answer.
+    project.write(
+        ".semgraph/flows/enrollment.json",
+        &FLOW.replace("ghi danh", "enrollment"),
+    );
+    let text = explore("enrollment");
+    assert!(!text.contains("### Flows this question names"), "{text}");
+    assert!(text.contains("matches \"enrollment\""), "{text}");
 }

@@ -8,7 +8,8 @@ holds the phrase is then also searched for those names, in `explore` and
 ## A term or a flow?
 
 - A term says "these words mean that code". It changes what is searched.
-- A flow says "these parts make up one behavior". It labels answers, and its
+- A flow says "these parts make up one behavior". It is shown in answers, steps
+  first when a question uses one of its phrases of two or more words; its
   `phrases` do not change the search (`semgraph flows guide`).
 
 A behavior people ask for in words the code does not use may need both.

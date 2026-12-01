@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use semgraph_core::file_class::is_test_file;
-use semgraph_core::flows::{Flow, Flows, Step};
+use semgraph_core::flows::{Asked, Flow, Flows, Step};
 use semgraph_core::types::{Node, NodeKind};
 use semgraph_store::Store;
 use serde::Serialize;
@@ -19,6 +19,11 @@ use crate::engine::{is_ambient_bookkeeping_kind, project_regular_file_exists};
 const SHOWN_CANDIDATES: usize = 5;
 /// Flows one answer names, so that they never crowd it (design D5).
 const SHOWN_FLOWS: usize = 3;
+/// Flows an answer opens with, step by step.
+const HEADED_FLOWS: usize = 2;
+/// Words a phrase needs for its flow to open an answer: a single word ("login",
+/// "refund") is too often said about something else.
+const HEADED_MIN_WORDS: usize = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -259,7 +264,7 @@ pub fn mentions<'a>(
     project_root: &Path,
     flows: &'a Flows,
     nodes: &[&Node],
-    asked: &[(&'a Flow, &'a str)],
+    asked: &[Asked<'a>],
 ) -> anyhow::Result<Vec<Mention<'a>>> {
     // Rank: the question's flows in their order, then by the first node held.
     let mut found: Vec<((bool, usize), Mention<'a>)> = Vec::new();
@@ -285,7 +290,7 @@ pub fn mentions<'a>(
             }
         }
         held.sort_unstable();
-        let named = asked.iter().position(|(named, _)| named.id == flow.id);
+        let named = asked.iter().position(|named| named.flow.id == flow.id);
         let rank = match (named, held.first()) {
             (Some(order), _) => (false, order),
             (None, Some(&(first, _))) => (true, first),
@@ -294,7 +299,7 @@ pub fn mentions<'a>(
         let mention = Mention {
             flow,
             steps: held.into_iter().map(|(_, number)| number).collect(),
-            phrase: named.map(|order| asked[order].1),
+            phrase: named.map(|order| asked[order].phrase),
         };
         found.push((rank, mention));
     }
@@ -346,6 +351,119 @@ pub fn section(mentions: &[Mention<'_>]) -> Option<String> {
         "Whole flow: `semgraph_flow` with `id` (CLI: `semgraph flows show <id>`).".to_string(),
     );
     Some(lines.join("\n"))
+}
+
+/// Which of the flows a question names are worth opening the answer with.
+pub fn headed<'q, 'a>(asked: &'q [Asked<'a>]) -> impl Iterator<Item = &'q Asked<'a>> {
+    asked
+        .iter()
+        .filter(|asked| asked.words >= HEADED_MIN_WORDS)
+        .take(HEADED_FLOWS)
+}
+
+/// The block an answer opens with when its question names a flow: what is
+/// already there, step by step, so that it is reused rather than written again.
+/// It takes about `room` characters, the flows sharing them; a flow over its
+/// share loses its `via` and `note` first, then its last steps. A `stale` file
+/// is named without the line it may no longer be on.
+pub fn head_block(
+    named: &[(Asked<'_>, Vec<Resolution>)],
+    room: usize,
+    stale: &dyn Fn(&str) -> bool,
+) -> Option<String> {
+    if named.is_empty() {
+        return None;
+    }
+    let mut lines = vec![
+        "### Flows this question names".to_string(),
+        "Declared as part of this project. Check what their steps already do and extend them \
+         before writing something new."
+            .to_string(),
+    ];
+    let foot = "Signatures: `semgraph_flow` with `id` (CLI: `semgraph flows show <id>`).";
+    let mut left = room.saturating_sub(cost(&lines) + foot.len());
+    for (left_to_show, (asked, resolutions)) in (1..=named.len()).rev().zip(named) {
+        let block = flow_lines(asked, resolutions, left / left_to_show, stale);
+        left = left.saturating_sub(cost(&block));
+        lines.extend(block);
+    }
+    lines.push(foot.to_string());
+    Some(lines.join("\n"))
+}
+
+/// What lines add to a joined answer.
+fn cost(lines: &[String]) -> usize {
+    lines.iter().map(|line| line.len() + 1).sum()
+}
+
+/// A declared text on one line.
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn flow_lines(
+    asked: &Asked<'_>,
+    resolutions: &[Resolution],
+    share: usize,
+    stale: &dyn Fn(&str) -> bool,
+) -> Vec<String> {
+    let flow = asked.flow;
+    let head = [
+        String::new(),
+        format!(
+            "`{}` {} (matched \"{}\")",
+            flow.id,
+            one_line(&flow.title),
+            asked.phrase
+        ),
+        one_line(&flow.description),
+    ];
+    let steps = |detail: bool| -> Vec<String> {
+        (1..)
+            .zip(flow.steps.iter().zip(resolutions))
+            .map(|(number, (step, resolution))| {
+                let place = match (resolution.status, resolution.nodes.first()) {
+                    // No line numbers: more than one could be stale.
+                    (Status::Ambiguous, _) => {
+                        format!("ambiguous, {} definitions", resolution.nodes.len())
+                    }
+                    (_, Some(node)) if stale(&node.file_path) => {
+                        format!("{} (edited since the last sync)", node.file_path)
+                    }
+                    _ => whereabouts(step, resolution),
+                };
+                let mut line = format!("{number}. [{}] {} — {place}", step.role, step_name(step));
+                if detail {
+                    for (label, text) in [("via", &step.via), ("note", &step.note)] {
+                        if let Some(text) = text {
+                            line.push_str(&format!("; {label}: {}", one_line(text)));
+                        }
+                    }
+                }
+                line
+            })
+            .collect()
+    };
+    let room = share.saturating_sub(cost(&head));
+    let mut shown = steps(true);
+    if cost(&shown) > room {
+        shown = steps(false);
+    }
+    if cost(&shown) > room {
+        let tail = |more: usize| format!("… {more} more steps: `semgraph_flow` with `{}`", flow.id);
+        let mut used = tail(shown.len()).len() + 1;
+        let kept = shown
+            .iter()
+            .take_while(|line| {
+                used += line.len() + 1;
+                used <= room
+            })
+            .count();
+        let more = shown.len() - kept;
+        shown.truncate(kept);
+        shown.push(tail(more));
+    }
+    head.into_iter().chain(shown).collect()
 }
 
 /// A [`Mention`] as data, for answers that are JSON.
@@ -658,7 +776,11 @@ mod tests {
         assert!(section(&mentions(&store, &root, &flows, &[&draft], &[]).unwrap()).is_none());
 
         // A flow the question names leads, and needs no symbol at all.
-        let asked = [(&flows.flows[0], "lưu")];
+        let asked = [Asked {
+            flow: &flows.flows[0],
+            phrase: "lưu",
+            words: 1,
+        }];
         let named = mentions(&store, &root, &flows, &[&send], &asked).unwrap();
         assert_eq!(named[0].flow.id, "a");
         let text = section(&named).unwrap();
@@ -667,5 +789,92 @@ mod tests {
             "{text}"
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_named_flow_opens_the_answer_within_its_room() {
+        let flow = |id: &str, steps: usize| Flow {
+            id: id.to_string(),
+            title: id.to_uppercase(),
+            description: "Does\n  a thing.".to_string(),
+            phrases: Vec::new(),
+            related: Vec::new(),
+            steps: (1..=steps)
+                .map(|n| {
+                    let mut step = step("logic", Some(&format!("run{n}")), None);
+                    step.note = Some("Extend here.".to_string());
+                    step
+                })
+                .collect(),
+        };
+        let found = |n: usize, file: &str| Resolution {
+            status: Status::Ok,
+            nodes: vec![node(&format!("run{n}"), file, 7, NodeKind::Function)],
+        };
+        let (a, b, c) = (flow("a", 2), flow("b", 40), flow("c", 1));
+        let asked = |flow, words| Asked {
+            flow,
+            phrase: "two words",
+            words,
+        };
+
+        // One word never opens an answer, and at most two flows do.
+        let all = [asked(&a, 2), asked(&b, 2), asked(&c, 2), asked(&c, 1)];
+        let ids: Vec<&str> = headed(&all).map(|a| a.flow.id.as_str()).collect();
+        assert_eq!(ids, ["a", "b"]);
+        assert_eq!(headed(&[asked(&c, 1)]).count(), 0);
+        assert!(head_block(&[], 4000, &|_| false).is_none());
+
+        let resolved = vec![
+            found(1, "src/a.ts"),
+            Resolution {
+                status: Status::Missing,
+                nodes: Vec::new(),
+            },
+        ];
+        let text = head_block(&[(asked(&a, 2), resolved.clone())], 4000, &|_| false).unwrap();
+        assert!(
+            text.contains("`a` A (matched \"two words\")\nDoes a thing.\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("1. [logic] run1 — src/a.ts:7; note: Extend here."),
+            "{text}"
+        );
+        assert!(text.contains("2. [logic] run2 — missing"), "{text}");
+        // A file edited since its sync keeps its name and loses its line.
+        let text = head_block(&[(asked(&a, 2), resolved)], 4000, &|f| f == "src/a.ts").unwrap();
+        assert!(
+            text.contains("run1 — src/a.ts (edited since the last sync)"),
+            "{text}"
+        );
+        assert!(!text.contains("src/a.ts:7"), "{text}");
+
+        // Over its room a flow drops notes, then its last steps, and says so.
+        let long: Vec<Resolution> = (1..=40).map(|n| found(n, "src/b.ts")).collect();
+        let text = head_block(&[(asked(&b, 2), long.clone())], 2100, &|_| false).unwrap();
+        assert!(
+            !text.contains("note:") && text.contains("40. [logic]"),
+            "{text}"
+        );
+        let text = head_block(&[(asked(&b, 2), long.clone())], 800, &|_| false).unwrap();
+        assert!(text.len() <= 800, "{} {text}", text.len());
+        assert!(
+            text.contains("1. [logic] run1 —")
+                && text.contains("more steps: `semgraph_flow` with `b`"),
+            "{text}"
+        );
+        // A short flow leaves what it does not use to the next.
+        let two = [
+            (
+                asked(&a, 2),
+                vec![found(1, "src/a.ts"), found(2, "src/a.ts")],
+            ),
+            (asked(&b, 2), long),
+        ];
+        let text = head_block(&two, 3000, &|_| false).unwrap();
+        assert!(text.len() <= 3000, "{}", text.len());
+        assert!(text.contains("run1 — src/a.ts:7; note:"), "{text}");
+        assert!(text.contains("40. [logic] run40"), "{text}");
     }
 }
