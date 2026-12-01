@@ -1600,6 +1600,33 @@ struct PendingInfo {
     last_seen_ms: u128,
 }
 
+/// The paths queued for the watcher's next sync, and how many times one was
+/// queued or seen again: an event batch that leaves the count where it was
+/// queued nothing, and does not restart the debounce.
+#[derive(Debug, Default)]
+struct PendingPaths {
+    paths: BTreeMap<String, PendingInfo>,
+    touches: u64,
+}
+
+impl PendingPaths {
+    /// Queue `path` as seen at `now`, or note it seen again.
+    fn touch(&mut self, path: String, now: u128) {
+        self.paths
+            .entry(path)
+            .and_modify(|info| info.last_seen_ms = now)
+            .or_insert(PendingInfo {
+                first_seen_ms: now,
+                last_seen_ms: now,
+            });
+        self.touches += 1;
+    }
+
+    fn is_empty(&self) -> bool {
+        self.paths.is_empty()
+    }
+}
+
 struct EventLoopCtx {
     rx: mpsc::Receiver<LoopMessage>,
     project_root: PathBuf,
@@ -1649,7 +1676,7 @@ fn event_loop(ctx: EventLoopCtx) {
         drift_check_fn,
         mut control_paths,
     } = ctx;
-    let mut pending = BTreeMap::<String, PendingInfo>::new();
+    let mut pending = PendingPaths::default();
     let mut deadline = None::<Instant>;
     let mut consecutive_sync_errors = 0u32;
     // Set by a removed-directory event in the current burst. It DOMINATES the
@@ -1677,7 +1704,7 @@ fn event_loop(ctx: EventLoopCtx) {
 
         match message {
             Some(LoopMessage::Event(batch)) => {
-                let pending_before = pending_stamp(&pending);
+                let touches_before = pending.touches;
                 let WatchEventBatch {
                     paths,
                     removal,
@@ -1734,13 +1761,7 @@ fn event_loop(ctx: EventLoopCtx) {
                         let now = epoch_millis();
                         for (_, relative, is_control) in &normalized {
                             if *is_control {
-                                pending
-                                    .entry(relative.clone())
-                                    .and_modify(|info| info.last_seen_ms = now)
-                                    .or_insert(PendingInfo {
-                                        first_seen_ms: now,
-                                        last_seen_ms: now,
-                                    });
+                                pending.touch(relative.clone(), now);
                             }
                         }
                     }
@@ -1760,26 +1781,14 @@ fn event_loop(ctx: EventLoopCtx) {
                     if link_state.is_topology_event(&path, &relative) {
                         link_topology_changed = true;
                         let now = epoch_millis();
-                        pending
-                            .entry(relative.clone())
-                            .and_modify(|info| info.last_seen_ms = now)
-                            .or_insert(PendingInfo {
-                                first_seen_ms: now,
-                                last_seen_ms: now,
-                            });
+                        pending.touch(relative.clone(), now);
                     }
                     let removal = effective_removal(removal, &relative, &known_dirs, path.is_dir());
                     if classify_removed_directory(removal, &relative, &mut known_dirs) {
                         if runtime_scope.policy.should_watch_dir(&relative) {
                             full_sync_pending = true;
                             let now = epoch_millis();
-                            pending
-                                .entry(relative)
-                                .and_modify(|info| info.last_seen_ms = now)
-                                .or_insert(PendingInfo {
-                                    first_seen_ms: now,
-                                    last_seen_ms: now,
-                                });
+                            pending.touch(relative, now);
                         } else if runtime_scope.policy.watches_for_theme_markers(&relative) {
                             // An ignored `config/` or `layout/` removed or moved
                             // away takes its theme marker with it, though no
@@ -1790,13 +1799,7 @@ fn event_loop(ctx: EventLoopCtx) {
                                     &relative,
                                 )
                             {
-                                pending
-                                    .entry(marker)
-                                    .and_modify(|info| info.last_seen_ms = now)
-                                    .or_insert(PendingInfo {
-                                        first_seen_ms: now,
-                                        last_seen_ms: now,
-                                    });
+                                pending.touch(marker, now);
                             }
                         }
                         continue;
@@ -1824,13 +1827,7 @@ fn event_loop(ctx: EventLoopCtx) {
                             };
                             let marker = format!("{relative}/{name}");
                             if runtime_scope.policy.may_mark_a_theme(&marker) {
-                                pending
-                                    .entry(marker)
-                                    .and_modify(|info| info.last_seen_ms = now)
-                                    .or_insert(PendingInfo {
-                                        first_seen_ms: now,
-                                        last_seen_ms: now,
-                                    });
+                                pending.touch(marker, now);
                             }
                         }
                     }
@@ -1853,13 +1850,7 @@ fn event_loop(ctx: EventLoopCtx) {
                                 // full sync it owes must still run on the deadline.
                                 link_topology_changed = true;
                                 let now = epoch_millis();
-                                pending
-                                    .entry(relative.clone())
-                                    .and_modify(|info| info.last_seen_ms = now)
-                                    .or_insert(PendingInfo {
-                                        first_seen_ms: now,
-                                        last_seen_ms: now,
-                                    });
+                                pending.touch(relative.clone(), now);
                             }
                         }
                     }
@@ -1888,13 +1879,7 @@ fn event_loop(ctx: EventLoopCtx) {
                             .cloned()
                             .collect::<Vec<_>>();
                         for path in std::iter::once(relative).chain(aliases) {
-                            pending
-                                .entry(path)
-                                .and_modify(|info| info.last_seen_ms = now)
-                                .or_insert(PendingInfo {
-                                    first_seen_ms: now,
-                                    last_seen_ms: now,
-                                });
+                            pending.touch(path, now);
                         }
                     }
                 }
@@ -1948,7 +1933,7 @@ fn event_loop(ctx: EventLoopCtx) {
                 // reading must not hold a queued change back forever.
                 if !pending.is_empty()
                     && !degraded.is_recovering()
-                    && pending_stamp(&pending) != pending_before
+                    && pending.touches != touches_before
                 {
                     deadline = Some(Instant::now() + runtime_scope.debounce);
                 }
@@ -1960,7 +1945,7 @@ fn event_loop(ctx: EventLoopCtx) {
                 }
             }
             Some(LoopMessage::Snapshot(reply)) => {
-                let _ = reply.send(snapshot(&pending));
+                let _ = reply.send(snapshot(&pending.paths));
             }
             // A recovery already owes a full reconcile on its own cadence, and
             // a disabled scope syncs nothing.
@@ -2010,7 +1995,7 @@ fn event_loop(ctx: EventLoopCtx) {
             }
             None => {
                 // Taken for the attempt; a failed or paused sync puts it back.
-                let mut batch = Some(std::mem::take(&mut pending));
+                let mut batch = Some(std::mem::take(&mut pending.paths));
                 let paths = batch
                     .as_ref()
                     .map(|batch| batch.keys().cloned().collect::<Vec<_>>())
@@ -2062,7 +2047,7 @@ fn event_loop(ctx: EventLoopCtx) {
                         // and any full reconcile it owed (a directory removal
                         // adds no pending file), and retry after a backoff
                         // rather than drop them (upstream #1964).
-                        pending = batch.take().unwrap_or_default();
+                        pending.paths = batch.take().unwrap_or_default();
                         full_sync_pending |= full_sync;
                         deadline = Some(
                             Instant::now()
@@ -2085,7 +2070,7 @@ fn event_loop(ctx: EventLoopCtx) {
                         ));
                     }
                     degraded.mark_recovering(reason);
-                    pending = batch.take().unwrap_or_default();
+                    pending.paths = batch.take().unwrap_or_default();
                     full_sync_pending = true;
                     deadline = Some(Instant::now() + lock_recovery_interval);
                     continue;
@@ -2103,15 +2088,6 @@ fn event_loop(ctx: EventLoopCtx) {
             }
         }
     }
-}
-
-/// What changes when a batch queues a path or touches a queued one: how many
-/// are queued, and the latest time one was seen.
-fn pending_stamp(pending: &BTreeMap<String, PendingInfo>) -> (usize, Option<u128>) {
-    (
-        pending.len(),
-        pending.values().map(|info| info.last_seen_ms).max(),
-    )
 }
 
 fn with_trigger_paths(mut outcome: SyncOutcome, trigger_paths: Vec<String>) -> SyncOutcome {
