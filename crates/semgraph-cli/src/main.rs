@@ -1849,15 +1849,19 @@ fn cmd_layers_rm(path: Option<PathBuf>, branch: &str) -> Result<()> {
     } else {
         format!("refs/heads/{branch}")
     };
-    if semgraph_daemon::store_client_branches(&root)?.contains(&branch) {
-        bail!(
-            "a session is using the layer of {} through its worktree; end it (or `git switch` \
-             that worktree away) and retry",
-            short_branch(&branch)
-        );
-    }
     let store = open_store_writer(&index_paths(&root)?)?;
-    let removed = store.remove_layer(&branch);
+    // Asked under the exclusive lease: a session that comes after finds its
+    // layer gone and is refused, never served from half of one.
+    let removed = semgraph_daemon::store_client_branches(&root).and_then(|in_use| {
+        if in_use.contains(&branch) {
+            bail!(
+                "a session is using the layer of {} through its worktree; end it (or `git \
+                 switch` that worktree away) and retry",
+                short_branch(&branch)
+            );
+        }
+        Ok(store.remove_layer(&branch)?)
+    });
     store.finish_current_mutation()?;
     removed?;
     println!(
@@ -1880,7 +1884,6 @@ fn cmd_layers_prune(path: Option<PathBuf>, merged: bool, dry_run: bool) -> Resul
         );
     };
     let checked_out = checked_out_branches(&root)?;
-    let in_use = semgraph_daemon::store_client_branches(&root)?;
     let main = main_branch(&root)?;
     // The leaf layers to remove now, given the layers there are.
     let doomed = |layers: &[semgraph_store::LayerInfo]| -> Vec<(String, &'static str)> {
@@ -1926,7 +1929,9 @@ fn cmd_layers_prune(path: Option<PathBuf>, merged: bool, dry_run: bool) -> Resul
     };
     // A layer a session uses through its worktree stays (ARCHITECT 4.4).
     let mut kept = std::collections::BTreeSet::new();
-    let mut spare = |doomed: Vec<(String, &'static str)>, verb: &str| {
+    let mut spare = |doomed: Vec<(String, &'static str)>,
+                     in_use: &std::collections::BTreeSet<String>,
+                     verb: &str| {
         doomed
             .into_iter()
             .filter(|(branch, why)| {
@@ -1948,7 +1953,8 @@ fn cmd_layers_prune(path: Option<PathBuf>, merged: bool, dry_run: bool) -> Resul
             || false,
         )?;
         let layers = store.layers()?;
-        let doomed = spare(doomed(&layers), "Would keep");
+        let in_use = semgraph_daemon::store_client_branches(&root)?;
+        let doomed = spare(doomed(&layers), &in_use, "Would keep");
         if doomed.is_empty() {
             println!("Nothing to remove");
         }
@@ -1964,8 +1970,11 @@ fn cmd_layers_prune(path: Option<PathBuf>, merged: bool, dry_run: bool) -> Resul
     }
     let store = open_store_writer(&root_paths)?;
     let pruned = (|| -> Result<()> {
+        // Asked under the exclusive lease: a session that comes after finds
+        // its layer gone and is refused, never served from half of one.
+        let in_use = semgraph_daemon::store_client_branches(&root)?;
         loop {
-            let doomed = spare(doomed(&store.layers()?), "Kept");
+            let doomed = spare(doomed(&store.layers()?), &in_use, "Kept");
             if doomed.is_empty() {
                 break;
             }

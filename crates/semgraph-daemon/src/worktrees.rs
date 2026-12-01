@@ -318,17 +318,30 @@ impl Worktrees {
 
     /// The branches (`refs/heads/...`) of the live worktrees that have a
     /// client now: the layers `semgraph layers rm` must not remove under them.
-    /// Read from git's files on each call, so a `git switch` shows at once.
+    /// Each worktree gives the branch it is on now, read from git's files, so
+    /// a `git switch` shows at once, and the branch its service is still
+    /// serving until the next tick moves it: both layers are in use, and a
+    /// branch git cannot tell now (a worktree moved or mid-checkout) still
+    /// leaves the one being served.
     pub(crate) fn client_branches(&self) -> Vec<String> {
-        let worktrees: Vec<PathBuf> = self
+        let worktrees: Vec<(PathBuf, Option<String>)> = self
             .lock()
             .iter()
             .filter(|(_, entry)| entry.clients > 0)
-            .map(|(key, _)| key.clone())
+            .map(|(key, entry)| {
+                let served = entry.service.as_ref().and_then(|s| s.branch.clone());
+                (key.clone(), served)
+            })
             .collect();
         let mut branches: Vec<String> = worktrees
-            .iter()
-            .filter_map(|key| semgraph_core::index_paths::worktree_branch(key).ok())
+            .into_iter()
+            .flat_map(|(key, served)| {
+                [
+                    semgraph_core::index_paths::worktree_branch(&key).ok(),
+                    served,
+                ]
+            })
+            .flatten()
             .collect();
         branches.sort();
         branches.dedup();

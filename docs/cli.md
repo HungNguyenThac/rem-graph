@@ -453,9 +453,14 @@ other layer keeps what it sees. Moving a layer onto another parent is
 <branch> [-p <worktree>]` removes a layer from any worktree of the
 repository, for a branch whose worktree is gone. Both refuse a layer other
 layers build on, naming them. `layers rm` also refuses a layer whose worktree
-a session is using at one of the store's region daemons (each daemon is asked;
-one that runs but does not answer fails the command, since what it serves is
-unknown), and `layers prune` keeps such a layer with a line naming it. A removal that stops part way leaves the layer
+a session is using at one of the store's region daemons, and `layers prune`
+keeps such a layer with a line naming it. Each daemon is asked while the
+command holds the index exclusively, so a session that starts later finds the
+layer gone and is refused. A layer counts as used both for the branch its
+worktree is on and for the one its daemon still serves until it notices a
+`git switch`. A daemon that runs but does not answer, or answers without
+the branches of its sessions, fails the command and nothing is removed:
+what it serves is unknown. A removal that stops part way leaves the layer
 `removing`: every command in its worktree is refused until `semgraph layers
 prune` (or the same removal again) finishes it.
 
@@ -1303,7 +1308,8 @@ Every index adds the [region daemon](#region-daemons) of the worktree:
 `daemonRegion` is `root` or the buffer branch heading its region
 (`buffer/<f>`); while that daemon runs, `daemonLayers` is `{worktrees,
 sessions, watchers, clientBranches}` (the worktrees it keeps live, its open
-sessions, its watchers, the branches of the worktrees a session uses now) and `syncQueue` is `{waiting, oldestMs}` (the syncs waiting for
+sessions, its watchers, the branches of the worktrees a session uses now, and the branch each one
+is still served on) and `syncQueue` is `{waiting, oldestMs}` (the syncs waiting for
 their turn and the age of the oldest), both asked of the daemon itself; `null`
 when none runs or it does not answer.
 

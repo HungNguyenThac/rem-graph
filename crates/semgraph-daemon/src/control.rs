@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::transport::{Rendezvous, connect};
@@ -305,25 +305,41 @@ pub fn store_client_branches(project_root: &Path) -> Result<BTreeSet<String>> {
         else {
             continue;
         };
+        let pid = info.pid;
+        let unknown = |why: &str| {
+            anyhow::anyhow!(
+                "the daemon {pid} recorded in {} is running but {why}, so the worktrees it \
+                 serves are unknown and no layer was removed; retry once it answers (a daemon \
+                 with no session stops after its idle timeout), or stop process {pid} yourself",
+                pid_path.display()
+            )
+        };
         let identity =
             crate::paths::region_identity(paths.project_identity(), info.region.as_deref());
         match live_status(&pid_path, info.socket_path, identity) {
             None => {}
-            Some(None) => bail!(
-                "the daemon recorded in {} is running but gave no status, so the worktrees it \
-                 serves are unknown; retry, or stop it with `semgraph uninit` in its worktree",
-                pid_path.display()
-            ),
-            Some(Some(status)) => branches.extend(
-                status["layers"]["clientBranches"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|branch| branch.as_str().map(str::to_string)),
-            ),
+            Some(None) => return Err(unknown("gave no status in time")),
+            Some(Some(status)) => branches.extend(session_branches(&status).map_err(unknown)?),
         }
     }
     Ok(branches)
+}
+
+/// The branches a daemon's status frame says its sessions use. A frame
+/// without the list (a build that does not report it) is no proof that no
+/// session uses a layer, so it is an error, not an empty list.
+fn session_branches(status: &serde_json::Value) -> Result<Vec<String>, &'static str> {
+    status["layers"]["clientBranches"]
+        .as_array()
+        .ok_or("does not report the branches of its sessions")?
+        .iter()
+        .map(|branch| {
+            branch
+                .as_str()
+                .map(str::to_string)
+                .ok_or("reported a branch that is not a string")
+        })
+        .collect()
 }
 
 fn exchange_status(socket_path: &Path, identity: &str) -> Result<serde_json::Value> {
@@ -478,6 +494,26 @@ mod tests {
     use super::*;
 
     const IDENTITY: &str = "a1b2c3";
+
+    /// What keeps a layer from removal is read from the daemon's status; a
+    /// frame without the list fails closed rather than reading as "no session".
+    #[test]
+    fn session_branches_fail_closed_on_a_frame_without_them() {
+        let listed = serde_json::json!({
+            "region": "root",
+            "layers": { "clientBranches": ["refs/heads/a", "refs/heads/b"] },
+        });
+        assert_eq!(
+            session_branches(&listed).unwrap(),
+            ["refs/heads/a", "refs/heads/b"]
+        );
+        let none = serde_json::json!({ "region": "root", "layers": { "clientBranches": [] } });
+        assert!(session_branches(&none).unwrap().is_empty());
+        let older = serde_json::json!({ "region": "root", "layers": { "worktrees": 1 } });
+        assert!(session_branches(&older).is_err());
+        let garbled = serde_json::json!({ "layers": { "clientBranches": [7] } });
+        assert!(session_branches(&garbled).is_err());
+    }
 
     #[test]
     fn shutdown_frame_round_trips_and_binds_the_project_identity() {
