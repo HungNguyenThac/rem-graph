@@ -1806,15 +1806,18 @@ fn open_read_snapshot(db_path: &Path) -> Result<Connection> {
 }
 
 /// Open `db_path` read-only for a read without a lease (a hint, never what a
-/// write relies on) that touches no file: a read the namespace's state has
-/// not been checked for leaves nothing behind, not even a snapshot mark.
+/// write relies on) that creates no file: a read the namespace's state has
+/// not been checked for leaves no sidecar behind.
 ///
-/// With commits still in the log (a non-empty `-wal`), read at one snapshot
-/// through it ([`open_read_snapshot`]). With an empty or no log, the database
-/// file holds every commit: read the file alone (`immutable`), as a writer
-/// that starts meanwhile only writes the log until it checkpoints.
+/// With a `-wal` beside the database, which every writer leaves behind
+/// (`keep_sidecars_on_close`), read at one snapshot through it
+/// ([`open_read_snapshot`]): SQLite's locks keep a checkpoint from rewriting
+/// a page the snapshot reads. An empty log is no exception, since a sync may
+/// commit and fold its log into the file while the hint reads; only a lock
+/// keeps that read whole. Without a `-wal`, no writer has opened the database
+/// since it was built: read the file alone (`immutable`).
 fn open_hint_snapshot(db_path: &Path) -> Result<Connection> {
-    if artifact_len(&database_sidecar_path(db_path, "-wal"))?.is_some_and(|len| len > 0) {
+    if artifact_exists(&database_sidecar_path(db_path, "-wal"))? {
         return open_read_snapshot(db_path);
     }
     let open = |source| StoreError::Open {
