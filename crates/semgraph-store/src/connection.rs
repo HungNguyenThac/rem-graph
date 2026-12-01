@@ -333,8 +333,6 @@ pub struct Store {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LayerEpochs {
     pub epoch: i64,
-    /// A sync of the layer began and did not finish.
-    pub mid_sync: bool,
     pub children: i64,
     /// `(branch, pin, epoch)` of each ancestor, nearest first.
     pub pins: Vec<(Option<String>, i64, i64)>,
@@ -351,7 +349,6 @@ pub struct LayerInfo {
     /// root, whose worktree holds the store).
     pub worktree: Option<String>,
     pub epoch: i64,
-    pub mid_sync: bool,
     /// `active`, or `removing` while a stopped removal is unfinished.
     pub status: String,
     /// The commit its last sync indexed clean, recorded while it is pinned.
@@ -1197,7 +1194,7 @@ impl Store {
             .conn
             .prepare(
                 "SELECT l.id, l.branch, l.parent_id, l.worktree, l.epoch, \
-                   l.working_epoch IS NOT NULL, l.status, l.head, \
+                   l.status, l.head, \
                    EXISTS (SELECT 1 FROM main.layer_lens v WHERE v.ancestor = l.id), \
                    (SELECT count(*) FROM main.l_files f \
                      WHERE (f.layer <> 1 OR f.died IS NOT NULL) AND f.layer = l.id \
@@ -1212,11 +1209,10 @@ impl Store {
                         parent: r.get(2)?,
                         worktree: r.get(3)?,
                         epoch: r.get(4)?,
-                        mid_sync: r.get(5)?,
-                        status: r.get(6)?,
-                        head: r.get(7)?,
-                        pinned: r.get(8)?,
-                        own_files: r.get(9)?,
+                        status: r.get(5)?,
+                        head: r.get(6)?,
+                        pinned: r.get(7)?,
+                        own_files: r.get(8)?,
                         pins: Vec::new(),
                     })
                 })?
@@ -1302,14 +1298,14 @@ impl Store {
             path: self.path.clone(),
             source,
         };
-        let (epoch, working, children) = self
+        let (epoch, children) = self
             .conn
             .query_row(
-                "SELECT epoch, working_epoch, (SELECT count(*) FROM main.layers c \
+                "SELECT epoch, (SELECT count(*) FROM main.layers c \
                    WHERE c.parent_id = l.id AND c.status = 'active') \
                  FROM main.layers l WHERE id = ?1",
                 [self.layer],
-                |r| Ok((r.get(0)?, r.get::<_, Option<i64>>(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .map_err(sql)?;
         let pins = self
@@ -1325,7 +1321,6 @@ impl Store {
             .map_err(sql)?;
         Ok(LayerEpochs {
             epoch,
-            mid_sync: working.is_some(),
             children,
             pins,
         })

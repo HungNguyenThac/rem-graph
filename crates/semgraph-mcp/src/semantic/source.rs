@@ -564,8 +564,6 @@ enum Held {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Fallback {
     NoChildLayers,
-    /// The root's last sync did not finish; its rows may be moving.
-    RootMidSync,
     /// No rebuild ever finished on the store: chunk ids are not tied to one
     /// build.
     NoBuildStamp,
@@ -582,7 +580,6 @@ impl std::fmt::Display for Fallback {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Fallback::NoChildLayers => f.write_str("no-child-layers"),
-            Fallback::RootMidSync => f.write_str("root-mid-sync"),
             Fallback::NoBuildStamp => f.write_str("no-build-stamp"),
             Fallback::BuildFailed => f.write_str("build-failed"),
             Fallback::BuildTimeout => f.write_str("build-timeout"),
@@ -592,7 +589,7 @@ impl std::fmt::Display for Fallback {
 }
 
 /// How this process's query of `store` reads the vectors. Not sharing:
-/// [`Held::None`]. A layer mid-sync is read through its lens. A store with
+/// [`Held::None`]. A store with
 /// child layers uses the layer's view over the shared segment, built on
 /// demand ([`layer_view`]); otherwise, or when that fails, the whole store
 /// is held, and the reason is logged once.
@@ -601,8 +598,7 @@ fn held_for(store: &Store, view: &ChunkView<'_>) -> Held {
         return Held::None;
     }
     match layer_view(store, view) {
-        Ok(Some(layer)) => return Held::Layer(layer),
-        Ok(None) => return Held::None,
+        Ok(layer) => return Held::Layer(layer),
         Err(fallback) => {
             if fallback == Fallback::NoChildLayers {
                 drop_leftover_segments(store);
@@ -623,9 +619,8 @@ fn held_for(store: &Store, view: &ChunkView<'_>) -> Held {
 
 /// The view of `store`'s layer over the root's shared segment, from this
 /// process's views when its key still holds, else built now (the segment
-/// too, when missing). `Ok(None)` when the layer or a layer of its chain is
-/// mid-sync: the query reads the lens.
-fn layer_view(store: &Store, view: &ChunkView<'_>) -> Result<Option<Arc<LayerView>>, Fallback> {
+/// too, when missing).
+fn layer_view(store: &Store, view: &ChunkView<'_>) -> Result<Arc<LayerView>, Fallback> {
     let failed = |error: &dyn std::fmt::Display| {
         tracing::warn!(%error, "semantic search: cannot read the layer's vector state");
         Fallback::BuildFailed
@@ -635,13 +630,6 @@ fn layer_view(store: &Store, view: &ChunkView<'_>) -> Result<Option<Arc<LayerVie
         return Err(Fallback::NoChildLayers);
     }
     let key = store.vector_view_key().map_err(|e| failed(&e))?;
-    if key.mid_sync {
-        tracing::debug!(
-            layer = key.layer,
-            "semantic search: the layer or a layer of its chain is mid-sync; reading its lens"
-        );
-        return Ok(None);
-    }
     let at = (store.path().to_path_buf(), key.layer);
     // A view whose key still holds sees the right rows over any segment of
     // an epoch at or above its pin. It stays on the segment it was built
@@ -656,10 +644,10 @@ fn layer_view(store: &Store, view: &ChunkView<'_>) -> Result<Option<Arc<LayerVie
             .find(|(k, layer)| *k == at && layer.key == key)
             .map(|(_, layer)| Arc::clone(layer))
     };
-    let current = |layer: &LayerView| root.mid_sync || layer.segment.meta().epoch == root.epoch;
+    let current = |layer: &LayerView| layer.segment.meta().epoch == root.epoch;
     if let Some(layer) = cached.as_ref().filter(|layer| current(layer)) {
         touch_view(&at, layer);
-        return Ok(Some(Arc::clone(layer)));
+        return Ok(Arc::clone(layer));
     }
     // Past here the view is missing, stale, or on an older segment. A
     // cached one that cannot move (the current segment is not available)
@@ -667,13 +655,10 @@ fn layer_view(store: &Store, view: &ChunkView<'_>) -> Result<Option<Arc<LayerVie
     let keep_cached = |fallback: Fallback| match &cached {
         Some(layer) => {
             touch_view(&at, layer);
-            Ok(Some(Arc::clone(layer)))
+            Ok(Arc::clone(layer))
         }
         None => Err(fallback),
     };
-    if root.mid_sync {
-        return keep_cached(Fallback::RootMidSync);
-    }
     let Some(built) = root.built else {
         return keep_cached(Fallback::NoBuildStamp);
     };
@@ -708,7 +693,7 @@ fn layer_view(store: &Store, view: &ChunkView<'_>) -> Result<Option<Arc<LayerVie
         held.views.remove(0);
     }
     held.views.push((at, Arc::clone(&layer)));
-    Ok(Some(layer))
+    Ok(layer)
 }
 
 /// Mark `layer`'s view the most recently used, unless another thread
@@ -904,9 +889,6 @@ pub fn vector_status(store: &Store, semantic_on: bool) -> anyhow::Result<VectorS
     let root = store.root_vectors()?;
     if !root.children {
         return Ok(heap(Fallback::NoChildLayers.to_string()));
-    }
-    if root.mid_sync {
-        return Ok(heap(Fallback::RootMidSync.to_string()));
     }
     let Some(built) = root.built else {
         return Ok(heap(Fallback::NoBuildStamp.to_string()));
@@ -1538,7 +1520,7 @@ mod tests {
             view: view(),
             held: Held::None,
         };
-        let held = layer_view(&store, &view()).unwrap().unwrap();
+        let held = layer_view(&store, &view()).unwrap();
         let mapped = StoreSource {
             view: view(),
             held: Held::Layer(Arc::clone(&held)),
@@ -1740,7 +1722,7 @@ mod tests {
             let view = || store.chunk_view(semgraph_embed::DIM).unwrap().unwrap();
             let sources = [
                 Held::None,
-                Held::Layer(layer_view(&store, &view()).unwrap().unwrap()),
+                Held::Layer(layer_view(&store, &view()).unwrap()),
                 Held::Heap(Arc::new(Embeddings::read(&store, &view()).unwrap())),
             ];
             for held in sources {

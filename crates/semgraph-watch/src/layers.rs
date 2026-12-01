@@ -178,7 +178,6 @@ mod tests {
             parent: Some(1),
             worktree: None,
             epoch: 1,
-            mid_sync: false,
             status: "active".to_string(),
             head: None,
             pinned,
@@ -277,8 +276,6 @@ mod tests {
             .into_iter()
             .map(str::to_string)
             .collect();
-        let mut mid = layer(5, "mid", false);
-        mid.mid_sync = true;
         let mut removing = layer(6, "removing", false);
         removing.status = "removing".to_string();
         let layers = [
@@ -290,14 +287,10 @@ mod tests {
             layer(2, "kept", false),
             layer(3, "gone", false),
             layer(4, "buffer", true),
-            mid,
             removing,
         ];
-        // A dead sync does not keep a lost layer; a stopped removal is
-        // finished by `finish_removals`, not counted again here.
-        assert_eq!(
-            lost_branch_leaves(&layers, &branches),
-            ["refs/heads/gone", "refs/heads/mid"]
-        );
+        // A stopped removal is finished by `finish_removals`, not counted
+        // again here.
+        assert_eq!(lost_branch_leaves(&layers, &branches), ["refs/heads/gone"]);
     }
 }

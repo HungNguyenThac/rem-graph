@@ -628,7 +628,6 @@ fn a_root_syncs_while_a_child_pins_it() {
         ticket_status["pins"],
         serde_json::json!([{"branch": null, "pin": 1, "epoch": 4}])
     );
-    assert_eq!(ticket_status["layerDirty"], false);
     let root_status = status(&master);
     assert_eq!(root_status["layerEpoch"], 4);
     assert!(root_status.get("rootNotClean").is_none(), "{root_status}");
@@ -877,24 +876,6 @@ fn auto_reanchoring_follows_the_signal_only() {
         )
         .unwrap()
     };
-    // While `main` has an unfinished sync, re-anchoring would be refused, so
-    // it is not due: the ticket syncs as usual instead of failing.
-    let mark_root = |working: Option<i64>| {
-        rusqlite::Connection::open(master.join(".semgraph/semgraph.db"))
-            .unwrap()
-            .execute(
-                "UPDATE layers SET working_epoch = ?1 WHERE id = 1",
-                [working],
-            )
-            .unwrap();
-    };
-    mark_root(Some(3));
-    assert_eq!(status(&ticket)["reanchorDue"], false);
-    assert_eq!(layers_json(&ticket, "ticket")["reanchorDue"], false);
-    path_sync();
-    ok(&["sync", s(&ticket)]);
-    assert_eq!(pin(), 1);
-    mark_root(None);
     path_sync();
     assert_eq!(pin(), 2);
     assert_eq!(

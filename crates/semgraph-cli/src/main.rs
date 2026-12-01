@@ -1905,7 +1905,6 @@ fn cmd_layers_prune(path: Option<PathBuf>, merged: bool, dry_run: bool) -> Resul
                 };
                 if layer.status != "active"
                     || layer.pinned
-                    || layer.mid_sync
                     || !branches.contains(branch)
                     || checked_out.contains(branch)
                 {
@@ -2076,7 +2075,6 @@ fn cmd_layers(path: Option<PathBuf>, json_output: bool) -> Result<()> {
             "worktreeExists": worktree_exists,
             "branchState": branch_state,
             "epoch": layer.epoch,
-            "midSync": layer.mid_sync,
             "status": layer.status,
             "head": layer.head,
             "children": layers.iter().filter(|c| c.parent == Some(layer.id)).count(),
@@ -2106,9 +2104,6 @@ fn cmd_layers(path: Option<PathBuf>, json_output: bool) -> Result<()> {
         }
         if row["status"] != "active" {
             line += &format!("  [{}]", row["status"].as_str().unwrap_or(""));
-        }
-        if row["midSync"] == true {
-            line += "  [sync unfinished]";
         }
         if row["branchState"] != "present" && !row["branchState"].is_null() {
             line += &format!("  [branch {}]", row["branchState"].as_str().unwrap_or(""));
@@ -2161,16 +2156,7 @@ fn reanchor_due(
     let Some(pin) = layer.pins.iter().find(|pin| pin.ancestor == parent.id) else {
         return false;
     };
-    // Re-anchoring is refused while the parent or a layer it reads is
-    // mid-sync (a pin names a finished epoch), so it is not due then. The
-    // layer's pins are its parent and every layer the parent reads.
-    let unfinished = layer.pins.iter().any(|pin| {
-        layers
-            .iter()
-            .any(|ancestor| ancestor.id == pin.ancestor && ancestor.mid_sync)
-    });
-    !unfinished
-        && semgraph_watch::layers::reanchor_due(
+    semgraph_watch::layers::reanchor_due(
             worktree,
             pin.pin,
             parent.epoch,
@@ -2968,7 +2954,7 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
     // A layered store's epochs; a single-layer index reports none, so its
     // status is what it was before layers.
     let layers = store.layer_epochs()?;
-    let layered = layers.children > 0 || !layers.pins.is_empty() || layers.mid_sync;
+    let layered = layers.children > 0 || !layers.pins.is_empty();
     let root_not_clean = (store.layer() == semgraph_core::index_paths::ROOT_LAYER
         && layers.children > 0)
         .then(|| semgraph_watch::root_not_clean(&project))
@@ -3060,7 +3046,6 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
             .map_or(json!(null), |live| live["syncQueue"].clone());
         if layered {
             status["layerEpoch"] = json!(layers.epoch);
-            status["layerDirty"] = json!(layers.mid_sync);
             if !layers.pins.is_empty() {
                 status["pins"] = json!(
                     layers
@@ -3094,11 +3079,6 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
 
     println!("\nSemgraph Status\n");
     println!("Project: {}\n", project.display());
-    if layers.mid_sync {
-        println!(
-            "Layer:   a sync is running, or the last one did not finish (`semgraph sync` finishes it)\n"
-        );
-    }
     for (branch, pin, epoch) in layers.pins.iter().filter(|(_, pin, epoch)| pin < epoch) {
         println!(
             "Layer:   reads {} at epoch {pin}; it has moved {} epoch(s) since\n",

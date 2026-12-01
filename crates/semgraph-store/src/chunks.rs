@@ -137,13 +137,13 @@ impl Store {
     /// What names and checks the shared vector segment of the root layer's
     /// chunks (design AD-2), and whether a segment is worth having.
     pub fn root_vectors(&self) -> rusqlite::Result<RootVectors> {
-        let (epoch, mid_sync, oldest_pin, children) = self.conn.query_row(
-            "SELECT epoch, working_epoch IS NOT NULL,
+        let (epoch, oldest_pin, children) = self.conn.query_row(
+            "SELECT epoch,
                     (SELECT IFNULL(MIN(pin), l.epoch) FROM main.layer_lens WHERE ancestor = l.id),
                     EXISTS (SELECT 1 FROM main.layers c WHERE c.id <> l.id AND c.status = 'active')
              FROM main.layers l WHERE l.id = ?1",
             [crate::lens::ROOT],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
         let built = self
             .conn
@@ -157,7 +157,6 @@ impl Store {
         Ok(RootVectors {
             built,
             epoch,
-            mid_sync,
             oldest_pin,
             children,
         })
@@ -168,30 +167,18 @@ impl Store {
     /// Equal keys mean equal visible chunk rows, since only a sync changes a
     /// layer with children or a pinned ancestor, and a sync moves the epoch.
     pub fn vector_view_key(&self) -> rusqlite::Result<VectorViewKey> {
-        let (epoch, mid_sync) = self.conn.query_row(
-            "SELECT epoch, working_epoch IS NOT NULL FROM main.layers WHERE id = ?1",
+        let epoch: i64 = self.conn.query_row(
+            "SELECT epoch FROM main.layers WHERE id = ?1",
             [self.layer()],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| r.get(0),
         )?;
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT v.ancestor, v.pin, a.working_epoch IS NOT NULL FROM main.layer_lens v
-             JOIN main.layers a ON a.id = v.ancestor WHERE v.layer = ?1 ORDER BY v.depth",
-        )?;
-        let mut pins = Vec::new();
-        let mut chain_mid_sync = mid_sync;
-        for row in stmt.query_map([self.layer()], |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, i64>(1)?,
-                r.get::<_, bool>(2)?,
-            ))
-        })? {
-            let (ancestor, pin, ancestor_mid_sync) = row?;
-            // The root's own rows past a pin are masked by epoch, so only a
-            // layer between this one and the root writing mid-sync matters.
-            chain_mid_sync |= ancestor_mid_sync && ancestor != crate::lens::ROOT;
-            pins.push((ancestor, pin));
-        }
+        let pins = self
+            .conn
+            .prepare_cached(
+                "SELECT ancestor, pin FROM main.layer_lens WHERE layer = ?1 ORDER BY depth",
+            )?
+            .query_map([self.layer()], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<Vec<(i64, i64)>>>()?;
         let root_pin = if self.layer() == crate::lens::ROOT {
             epoch
         } else {
@@ -204,7 +191,6 @@ impl Store {
             epoch,
             pins,
             root_pin,
-            mid_sync: chain_mid_sync,
         })
     }
 
@@ -245,8 +231,6 @@ pub struct RootVectors {
     pub built: Option<i64>,
     /// The root's epoch: a segment of the root's rows is made at one.
     pub epoch: i64,
-    /// A sync of the root began and did not finish: its rows are moving.
-    pub mid_sync: bool,
     /// The lowest epoch a layer pins the root at, the root's epoch when none
     /// does: dead rows no pin at or above it sees may be gone from the store.
     pub oldest_pin: i64,
@@ -265,9 +249,6 @@ pub struct VectorViewKey {
     /// The epoch this layer reads the root's rows at: its own epoch for the
     /// root.
     pub root_pin: i64,
-    /// The layer, or a layer between it and the root, is mid-sync: its rows
-    /// are moving, so no view of them is kept.
-    pub mid_sync: bool,
 }
 
 /// One physical chunk row of the root layer, as [`ChunkView::root_rows`]
@@ -992,7 +973,6 @@ mod tests {
             RootVectors {
                 built: None,
                 epoch: 1,
-                mid_sync: false,
                 oldest_pin: 1,
                 children: true,
             }
@@ -1020,7 +1000,6 @@ mod tests {
             .unwrap();
         assert_eq!(ticket_key.root_pin, 1);
         assert_eq!(ticket_key.pins, [(buffer, 2), (1, 1)]);
-        assert!(!ticket_key.mid_sync);
 
         // The root moves on twice: its pinned rows die, new ones are born.
         sync_layer(&path, 1, |s| {
@@ -1043,13 +1022,5 @@ mod tests {
             .vector_view_key()
             .unwrap();
         assert_eq!(again, ticket_key);
-
-        // A ticket sync left unfinished marks its view as moving.
-        drop(Store::open_layer(&path, ticket, crate::LensMode::Sync).unwrap());
-        let moving = Store::open_layer(&path, ticket, crate::LensMode::Read)
-            .unwrap()
-            .vector_view_key()
-            .unwrap();
-        assert!(moving.mid_sync);
     }
 }

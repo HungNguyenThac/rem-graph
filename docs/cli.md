@@ -1277,9 +1277,8 @@ absent omits `walSizeBytes`, preserving the existing JSON key set.
 
 ## `semgraph status` — layers
 
-For an index with child layers, a child layer, or a layer whose last sync did
-not finish, `status --json` adds `layerEpoch` (the layer's epoch),
-`layerDirty` (a sync of it is running, or the last one did not finish), for a child `pins` (one
+For an index with child layers, or a child layer, `status --json` adds
+`layerEpoch` (the layer's epoch), for a child `pins` (one
 `{branch, pin, epoch}` per ancestor, nearest first, `branch` `null` for the
 root; `epoch - pin` is how far the ancestor moved since), and for a root with
 child layers whose worktree is not clean `rootNotClean` (why, with the
@@ -1291,8 +1290,7 @@ The same indexes add how a daemon of the worktree reads the chunk vectors
 ([MCP](mcp.md#semantic-seeds)): `vectorSource` is `segment` (the shared
 segment of the root's chunks), `heap` (held in the daemon) or `none`
 (semantic search is off); `vectorFallbackReason` says why it is `heap`:
-`no-child-layers`, `root-mid-sync` (the root's last sync did not finish),
-`no-build-stamp`, `not-built` (no daemon has needed it yet),
+`no-child-layers`, `no-build-stamp`, `not-built` (no daemon has needed it yet),
 `build-failed` (`vectors/` cannot be written) or `invalid:<check>`; and
 `vectorSegment` is `{file, epoch, bytes}` of the segment in use, else `null`.
 `status` reads them from the index and the segment's header, not from a
