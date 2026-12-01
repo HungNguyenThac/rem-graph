@@ -380,6 +380,12 @@ pub trait ResolutionContext {
             .collect()
     }
 
+    /// Whether some node is named `name`: what the known-name set answers,
+    /// asked of one name. Store contexts override it with one index seek.
+    fn has_node_named(&self, name: &str) -> bool {
+        self.known_node_names().iter().any(|known| known == name)
+    }
+
     /// All node names for the `warmCaches` known-name set (`index.ts:298-308`).
     /// Default loops every kind (old behavior); store contexts override to pull
     /// only the `name` column. Both feed a `BTreeSet`, so the set is identical.

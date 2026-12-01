@@ -342,6 +342,11 @@ impl ResolutionContext for StoreResolutionContext<'_> {
         self.store.all_node_names().unwrap_or_default()
     }
 
+    fn has_node_named(&self, name: &str) -> bool {
+        // An error is an unknown answer: let the name through, as no set does.
+        self.store.has_node_named(name).unwrap_or(true)
+    }
+
     fn file_exists(&self, file_path: &str) -> bool {
         if let Some(&exists) = self.caches.borrow().file_exists.get(file_path) {
             return exists;

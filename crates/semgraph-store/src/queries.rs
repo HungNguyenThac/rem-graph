@@ -719,6 +719,13 @@ impl Store {
 
     /// Ports `getAllNodeNames` from `upstream db/queries.ts:1655-1661`.
     /// `SELECT DISTINCT name FROM nodes` — the candidate name set for fuzzy fallback.
+    /// Whether some node is named `name`: one seek of `idx_nodes_name`.
+    pub fn has_node_named(&self, name: &str) -> rusqlite::Result<bool> {
+        self.conn
+            .prepare_cached("SELECT EXISTS (SELECT 1 FROM nodes WHERE name = ?1)")?
+            .query_row([name], |row| row.get(0))
+    }
+
     pub fn all_node_names(&self) -> rusqlite::Result<Vec<String>> {
         let mut stmt = self.conn.prepare("SELECT DISTINCT name FROM nodes")?;
         let rows = stmt.query_map([], |row| row.get::<_, String>("name"))?;

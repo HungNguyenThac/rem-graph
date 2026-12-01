@@ -365,6 +365,86 @@ const RESOLVE_STREAMING_NODE_THRESHOLD: usize = 1_000_000;
 /// went) is far above it, and resolved for minutes on one core without this.
 const INCREMENTAL_PARALLEL_REFS: usize = 50_000;
 
+/// How many names a resolution of few references asks the store about one
+/// at a time before it reads every name instead ([`KnownNames`]). A probe is
+/// one seek of `idx_nodes_name`; the bound keeps the most probing can cost a
+/// small, fixed amount over reading every name.
+// ponytail: fixed budget; scale it by the graph's name count if a small graph ever pays for it.
+const NAME_PROBE_BUDGET: usize = 4_096;
+
+/// The graph's distinct symbol names, as the pre-filter asks of them: read
+/// whole at once ([`Self::loaded`], a full index's or a large sync's
+/// resolution), or asked of the store per name and remembered until
+/// [`NAME_PROBE_BUDGET`] names have been asked, then read whole
+/// ([`Self::probing`], a small sync's). Either way every answer is the one the
+/// whole set gives (the same view, the same equality), so the choice moves
+/// cost, never a result; probing first costs at most the budget more than
+/// the cheaper of the two (ski rental).
+#[derive(Debug, Default)]
+struct KnownNames {
+    probing: bool,
+    loaded: std::sync::OnceLock<std::collections::HashSet<String>>,
+    /// `loaded` lowercased, read the first time a language whose names
+    /// ignore case asks (upstream #2141 `knownLowerNames`): Unicode lower
+    /// case, which no index folds, so it always reads the whole set.
+    lower: std::sync::OnceLock<std::collections::HashSet<String>>,
+    probed: std::sync::Mutex<std::collections::HashMap<String, bool>>,
+}
+
+impl KnownNames {
+    fn loaded(names: impl IntoIterator<Item = String>) -> Self {
+        let known = Self::default();
+        let _ = known.loaded.set(names.into_iter().collect());
+        known
+    }
+
+    fn probing() -> Self {
+        Self {
+            probing: true,
+            ..Self::default()
+        }
+    }
+
+    /// Whether some node is named `name`.
+    fn contains(&self, name: &str, context: &dyn ResolutionContext) -> bool {
+        if let Some(names) = self.loaded.get() {
+            return names.contains(name);
+        }
+        if self.probing {
+            let mut probed = self
+                .probed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(&known) = probed.get(name) {
+                return known;
+            }
+            if probed.len() < NAME_PROBE_BUDGET {
+                let known = context.has_node_named(name);
+                probed.insert(name.to_string(), known);
+                return known;
+            }
+        }
+        self.all(context).contains(name)
+    }
+
+    /// Whether some node's name, in Unicode lower case, is `lower`.
+    fn contains_lower(&self, lower: &str, context: &dyn ResolutionContext) -> bool {
+        self.lower
+            .get_or_init(|| {
+                self.all(context)
+                    .iter()
+                    .map(|name| name.to_lowercase())
+                    .collect()
+            })
+            .contains(lower)
+    }
+
+    fn all(&self, context: &dyn ResolutionContext) -> &std::collections::HashSet<String> {
+        self.loaded
+            .get_or_init(|| context.known_node_names().into_iter().collect())
+    }
+}
+
 fn resolve_streaming_threshold() -> usize {
     match std::env::var("SEMGRAPH_RESOLVE_STREAMING_THRESHOLD") {
         Ok(raw) if !raw.is_empty() => raw
@@ -1404,11 +1484,9 @@ pub struct ReferenceResolver {
     /// `index.ts:264`). Empty until [`Self::initialize`] detects react/vue/nestjs.
     framework_resolver_extensions: Vec<Box<dyn FrameworkResolver>>,
     /// Distinct symbol names known to the graph, for the fast pre-filter
-    /// (`knownNames`, `index.ts:224`). Populated by `warm_caches`.
-    known_names: Option<BTreeSet<String>>,
-    /// `known_names` lowercased, built the first time a language whose names
-    /// ignore case asks (upstream #2141 `knownLowerNames`).
-    known_lower_names: std::sync::OnceLock<BTreeSet<String>>,
+    /// (`knownNames`, `index.ts:224`). Set by `warm_caches` or
+    /// `probe_known_names`; `None` lets every name through.
+    known_names: Option<KnownNames>,
     /// Per-file directive summaries and per-root macro timelines for C/C++
     /// translation-unit macro visibility (#1838), filled on demand by the
     /// parallel resolver and cleared with the other resolution caches. Every
@@ -1449,7 +1527,6 @@ impl ReferenceResolver {
             recorded_heads_stale: None,
             framework_resolver_extensions: Vec::new(),
             known_names: None,
-            known_lower_names: std::sync::OnceLock::new(),
             macro_visibility: std::sync::Mutex::default(),
             cpp_includers: std::sync::Mutex::default(),
             overload_sets: std::sync::Mutex::default(),
@@ -1660,9 +1737,19 @@ impl ReferenceResolver {
     /// (`warmCaches`, `index.ts:298-308`). Reads only the distinct name column
     /// via `known_node_names`, avoiding full-node materialization.
     pub fn warm_caches(&mut self, context: &dyn ResolutionContext) {
-        let names: BTreeSet<String> = context.known_node_names().into_iter().collect();
-        self.known_names = Some(names);
-        self.known_lower_names = std::sync::OnceLock::new();
+        self.known_names = Some(KnownNames::loaded(context.known_node_names()));
+        self.reset_caches();
+    }
+
+    /// [`Self::warm_caches`] for a resolution of few references: the known
+    /// names are asked of the store per name, remembered, and read whole only
+    /// past [`NAME_PROBE_BUDGET`] probes ([`KnownNames`]).
+    fn probe_known_names(&mut self) {
+        self.known_names = Some(KnownNames::probing());
+        self.reset_caches();
+    }
+
+    fn reset_caches(&mut self) {
         *self
             .macro_visibility
             .get_mut()
@@ -2255,7 +2342,8 @@ impl ReferenceResolver {
         if let Some(asserted) = crate::go_packages::match_go_asserted_call(reference, context) {
             return (asserted, None);
         }
-        if self.is_built_in_or_external(reference) && !imports_its_own_built_in(reference, context)
+        if self.is_built_in_or_external(reference, context)
+            && !imports_its_own_built_in(reference, context)
         {
             return (None, None);
         }
@@ -2300,12 +2388,12 @@ impl ReferenceResolver {
         // A JS/TS module path names a file, not a symbol (#2263); a CommonJS
         // `require('./x')` has no node of that name to pass the check.
         if !is_js_path_import_ref(reference)
-            && !self.has_any_possible_match_for(existence_name, reference.language)
+            && !self.has_any_possible_match_for(existence_name, reference.language, context)
             // PHP, Pascal and CFML names ignore case: `formatprice()` calls
             // `FormatPrice`, which the exact-name set never lists (upstream
             // #2141).
             && !(crate::name_matcher::is_case_insensitive_language(reference.language)
-                && self.has_any_possible_match_ignoring_case(existence_name))
+                && self.has_any_possible_match_ignoring_case(existence_name, context))
             && !self.matches_any_import(reference, context)
             && !self
                 .framework_resolver_extensions
@@ -3443,6 +3531,9 @@ impl ReferenceResolver {
                 let context = base.with_edge_adjacency(build_edge_adjacency(store)?);
                 self.resolve_chunk_parallel(&phase, &context)
             } else {
+                if self.known_names.is_none() {
+                    self.probe_known_names();
+                }
                 let context = self.store_context(store);
                 self.resolve_all(&phase, &context)
             };
@@ -3467,7 +3558,11 @@ impl ReferenceResolver {
 
     /// Check if a reference is to a built-in / external symbol
     /// (`isBuiltInOrExternal`, `index.ts:982-1081`).
-    fn is_built_in_or_external(&self, reference: &RefView) -> bool {
+    fn is_built_in_or_external(
+        &self,
+        reference: &RefView,
+        context: &dyn ResolutionContext,
+    ) -> bool {
         let name = &reference.reference_name;
         let is_js_ts = has_js_built_ins(reference.language);
 
@@ -3502,7 +3597,7 @@ impl ReferenceResolver {
                         if !self
                             .known_names
                             .as_ref()
-                            .is_some_and(|k| k.contains(&capitalized))
+                            .is_some_and(|k| k.contains(&capitalized, context))
                         {
                             return true;
                         }
@@ -3510,7 +3605,10 @@ impl ReferenceResolver {
                 }
             }
             if python_built_in_methods().contains(name.as_str())
-                && !self.known_names.as_ref().is_some_and(|k| k.contains(name))
+                && !self
+                    .known_names
+                    .as_ref()
+                    .is_some_and(|k| k.contains(name, context))
             {
                 return true;
             }
@@ -3547,7 +3645,7 @@ impl ReferenceResolver {
                 return true;
             }
             if c_built_ins().contains(scoped) || cpp_built_ins().contains(scoped) {
-                return !self.has_any_possible_match(scoped);
+                return !self.has_any_possible_match(scoped, context);
             }
         }
 
@@ -3555,11 +3653,11 @@ impl ReferenceResolver {
     }
 
     /// Fast pre-filter (`hasAnyPossibleMatch`, `index.ts:579-628`).
-    fn has_any_possible_match(&self, name: &str) -> bool {
+    fn has_any_possible_match(&self, name: &str, context: &dyn ResolutionContext) -> bool {
         let Some(known) = &self.known_names else {
             return true;
         };
-        if known.contains(name) {
+        if known.contains(name, context) {
             return true;
         }
 
@@ -3567,17 +3665,17 @@ impl ReferenceResolver {
             if dot > 0 {
                 let receiver = &name[..dot];
                 let member = &name[dot + 1..];
-                if known.contains(receiver) || known.contains(member) {
+                if known.contains(receiver, context) || known.contains(member, context) {
                     return true;
                 }
                 let capitalized = capitalize(receiver);
-                if known.contains(&capitalized) {
+                if known.contains(&capitalized, context) {
                     return true;
                 }
                 if let Some(last_dot) = name.rfind('.') {
                     if last_dot > dot {
                         let tail = &name[last_dot + 1..];
-                        if !tail.is_empty() && known.contains(tail) {
+                        if !tail.is_empty() && known.contains(tail, context) {
                             return true;
                         }
                     }
@@ -3589,13 +3687,13 @@ impl ReferenceResolver {
             if colon > 0 {
                 let receiver = &name[..colon];
                 let member = &name[colon + 2..];
-                if known.contains(receiver) || known.contains(member) {
+                if known.contains(receiver, context) || known.contains(member, context) {
                     return true;
                 }
                 if let Some(last_colon) = name.rfind("::") {
                     if last_colon > colon {
                         let tail = &name[last_colon + 2..];
-                        if !tail.is_empty() && known.contains(tail) {
+                        if !tail.is_empty() && known.contains(tail, context) {
                             return true;
                         }
                     }
@@ -3606,7 +3704,7 @@ impl ReferenceResolver {
         if let Some(slash) = name.rfind('/') {
             if slash > 0 {
                 let file_name = &name[slash + 1..];
-                if known.contains(file_name) {
+                if known.contains(file_name, context) {
                     return true;
                 }
             }
@@ -3624,24 +3722,30 @@ impl ReferenceResolver {
     /// (upstream #2141 `hasAnyPossibleMatchIgnoringCase`): the name, or any
     /// `.` / `::` / `->` part of it, lowercased, among the known names
     /// lowercased once.
-    fn has_any_possible_match_ignoring_case(&self, name: &str) -> bool {
+    fn has_any_possible_match_ignoring_case(
+        &self,
+        name: &str,
+        context: &dyn ResolutionContext,
+    ) -> bool {
         let Some(known) = &self.known_names else {
             return true;
         };
-        let lower_known = self
-            .known_lower_names
-            .get_or_init(|| known.iter().map(|name| name.to_lowercase()).collect());
         let lower = name.to_lowercase();
-        lower_known.contains(&lower)
+        known.contains_lower(&lower, context)
             || lower
                 .split("::")
                 .flat_map(|part| part.split("->"))
                 .flat_map(|part| part.split('.'))
-                .any(|part| !part.is_empty() && lower_known.contains(part))
+                .any(|part| !part.is_empty() && known.contains_lower(part, context))
     }
 
-    fn has_any_possible_match_for(&self, name: &str, language: Language) -> bool {
-        if self.has_any_possible_match(name) {
+    fn has_any_possible_match_for(
+        &self,
+        name: &str,
+        language: Language,
+        context: &dyn ResolutionContext,
+    ) -> bool {
+        if self.has_any_possible_match(name, context) {
             return true;
         }
         let Some(known) = &self.known_names else {
@@ -3664,7 +3768,7 @@ impl ReferenceResolver {
             return false;
         }
 
-        known.contains(receiver) || known.contains(member)
+        known.contains(receiver, context) || known.contains(member, context)
     }
 
     /// Does `reference.reference_name` match an import in its file?
@@ -4196,34 +4300,47 @@ mod tests {
     #[test]
     fn is_built_in_or_external_js_family() {
         let r = ReferenceResolver::new("/root");
-        assert!(r.is_built_in_or_external(&mk_ref(
-            "console",
-            EdgeKind::Calls,
-            Language::TypeScript
-        )));
-        assert!(r.is_built_in_or_external(&mk_ref(
-            "console.log",
-            EdgeKind::Calls,
-            Language::TypeScript
-        )));
-        assert!(r.is_built_in_or_external(&mk_ref(
-            "Math.max",
-            EdgeKind::Calls,
-            Language::JavaScript
-        )));
-        assert!(r.is_built_in_or_external(&mk_ref("useState", EdgeKind::Calls, Language::Tsx)));
-        assert!(!r.is_built_in_or_external(&mk_ref(
-            "myFunc",
-            EdgeKind::Calls,
-            Language::TypeScript
-        )));
+        assert!(r.is_built_in_or_external(
+            &mk_ref("console", EdgeKind::Calls, Language::TypeScript),
+            &no_context()
+        ));
+        assert!(r.is_built_in_or_external(
+            &mk_ref("console.log", EdgeKind::Calls, Language::TypeScript),
+            &no_context()
+        ));
+        assert!(r.is_built_in_or_external(
+            &mk_ref("Math.max", EdgeKind::Calls, Language::JavaScript),
+            &no_context()
+        ));
+        assert!(r.is_built_in_or_external(
+            &mk_ref("useState", EdgeKind::Calls, Language::Tsx),
+            &no_context()
+        ));
+        assert!(!r.is_built_in_or_external(
+            &mk_ref("myFunc", EdgeKind::Calls, Language::TypeScript),
+            &no_context()
+        ));
         // Vue, Svelte and Astro components and ArkTS see the same built-ins
         // (upstream #2128).
-        assert!(r.is_built_in_or_external(&mk_ref("fetch", EdgeKind::Calls, Language::Svelte)));
-        assert!(r.is_built_in_or_external(&mk_ref("console.log", EdgeKind::Calls, Language::Vue)));
-        assert!(r.is_built_in_or_external(&mk_ref("Map", EdgeKind::Calls, Language::Astro)));
-        assert!(r.is_built_in_or_external(&mk_ref("JSON.parse", EdgeKind::Calls, Language::ArkTs)));
-        assert!(!r.is_built_in_or_external(&mk_ref("t", EdgeKind::Calls, Language::Vue)));
+        assert!(r.is_built_in_or_external(
+            &mk_ref("fetch", EdgeKind::Calls, Language::Svelte),
+            &no_context()
+        ));
+        assert!(r.is_built_in_or_external(
+            &mk_ref("console.log", EdgeKind::Calls, Language::Vue),
+            &no_context()
+        ));
+        assert!(r.is_built_in_or_external(
+            &mk_ref("Map", EdgeKind::Calls, Language::Astro),
+            &no_context()
+        ));
+        assert!(r.is_built_in_or_external(
+            &mk_ref("JSON.parse", EdgeKind::Calls, Language::ArkTs),
+            &no_context()
+        ));
+        assert!(
+            !r.is_built_in_or_external(&mk_ref("t", EdgeKind::Calls, Language::Vue), &no_context())
+        );
     }
 
     #[test]
@@ -4278,13 +4395,25 @@ mod tests {
     fn is_built_in_or_external_python_receiver_and_method() {
         let r = ReferenceResolver::new("/root");
         // built-in type receiver dict.get.
-        assert!(r.is_built_in_or_external(&mk_ref("dict.get", EdgeKind::Calls, Language::Python)));
+        assert!(r.is_built_in_or_external(
+            &mk_ref("dict.get", EdgeKind::Calls, Language::Python),
+            &no_context()
+        ));
         // built-in method with unknown capitalized receiver -> external.
-        assert!(r.is_built_in_or_external(&mk_ref("x.append", EdgeKind::Calls, Language::Python)));
+        assert!(r.is_built_in_or_external(
+            &mk_ref("x.append", EdgeKind::Calls, Language::Python),
+            &no_context()
+        ));
         // bare built-in.
-        assert!(r.is_built_in_or_external(&mk_ref("print", EdgeKind::Calls, Language::Python)));
+        assert!(r.is_built_in_or_external(
+            &mk_ref("print", EdgeKind::Calls, Language::Python),
+            &no_context()
+        ));
         // bare built-in method with no known name -> external.
-        assert!(r.is_built_in_or_external(&mk_ref("append", EdgeKind::Calls, Language::Python)));
+        assert!(r.is_built_in_or_external(
+            &mk_ref("append", EdgeKind::Calls, Language::Python),
+            &no_context()
+        ));
     }
 
     #[test]
@@ -4293,33 +4422,50 @@ mod tests {
         // If the capitalized receiver IS a known name, x.append is NOT external.
         let mut known = BTreeSet::new();
         known.insert("X".to_string());
-        r.known_names = Some(known);
-        assert!(!r.is_built_in_or_external(&mk_ref("x.append", EdgeKind::Calls, Language::Python)));
+        r.known_names = Some(KnownNames::loaded(known));
+        assert!(!r.is_built_in_or_external(
+            &mk_ref("x.append", EdgeKind::Calls, Language::Python),
+            &no_context()
+        ));
     }
 
     #[test]
     fn is_built_in_or_external_go_pascal_c_cpp() {
         let mut r = ReferenceResolver::new("/root");
-        assert!(r.is_built_in_or_external(&mk_ref("fmt.Println", EdgeKind::Calls, Language::Go)));
-        assert!(r.is_built_in_or_external(&mk_ref("make", EdgeKind::Calls, Language::Go)));
-        assert!(r.is_built_in_or_external(&mk_ref(
-            "System.SysUtils",
-            EdgeKind::Imports,
-            Language::Pascal
-        )));
-        assert!(r.is_built_in_or_external(&mk_ref("WriteLn", EdgeKind::Calls, Language::Pascal)));
-        assert!(r.is_built_in_or_external(&mk_ref("std::vector", EdgeKind::Calls, Language::Cpp)));
+        assert!(r.is_built_in_or_external(
+            &mk_ref("fmt.Println", EdgeKind::Calls, Language::Go),
+            &no_context()
+        ));
+        assert!(r.is_built_in_or_external(
+            &mk_ref("make", EdgeKind::Calls, Language::Go),
+            &no_context()
+        ));
+        assert!(r.is_built_in_or_external(
+            &mk_ref("System.SysUtils", EdgeKind::Imports, Language::Pascal),
+            &no_context()
+        ));
+        assert!(r.is_built_in_or_external(
+            &mk_ref("WriteLn", EdgeKind::Calls, Language::Pascal),
+            &no_context()
+        ));
+        assert!(r.is_built_in_or_external(
+            &mk_ref("std::vector", EdgeKind::Calls, Language::Cpp),
+            &no_context()
+        ));
         // A C built-in is external only when it has NO possible match; a warmed
         // (empty) known-set makes has_any_possible_match false, so printf is external.
-        r.known_names = Some(BTreeSet::new());
-        assert!(r.is_built_in_or_external(&mk_ref("printf", EdgeKind::Calls, Language::C)));
+        r.known_names = Some(KnownNames::loaded(BTreeSet::new()));
+        assert!(r.is_built_in_or_external(
+            &mk_ref("printf", EdgeKind::Calls, Language::C),
+            &no_context()
+        ));
     }
 
     #[test]
     fn has_any_possible_match_none_known_returns_true() {
         // Without warmed caches, everything is a possible match.
         let r = ReferenceResolver::new("/root");
-        assert!(r.has_any_possible_match("anything"));
+        assert!(r.has_any_possible_match("anything", &no_context()));
     }
 
     #[test]
@@ -4330,22 +4476,22 @@ mod tests {
         known.insert("bar".to_string());
         known.insert("Widget".to_string());
         known.insert("helper".to_string());
-        r.known_names = Some(known);
+        r.known_names = Some(KnownNames::loaded(known));
         // direct.
-        assert!(r.has_any_possible_match("Foo"));
+        assert!(r.has_any_possible_match("Foo", &no_context()));
         // dotted receiver known.
-        assert!(r.has_any_possible_match("Foo.method"));
+        assert!(r.has_any_possible_match("Foo.method", &no_context()));
         // dotted member known.
-        assert!(r.has_any_possible_match("obj.bar"));
+        assert!(r.has_any_possible_match("obj.bar", &no_context()));
         // capitalized receiver known (foo -> Foo).
-        assert!(r.has_any_possible_match("foo.thing"));
+        assert!(r.has_any_possible_match("foo.thing", &no_context()));
         // scoped receiver/member.
-        assert!(r.has_any_possible_match("Widget::render"));
-        assert!(r.has_any_possible_match("thing::helper"));
+        assert!(r.has_any_possible_match("Widget::render", &no_context()));
+        assert!(r.has_any_possible_match("thing::helper", &no_context()));
         // slash tail known.
-        assert!(r.has_any_possible_match("path/to/Foo"));
+        assert!(r.has_any_possible_match("path/to/Foo", &no_context()));
         // nothing known.
-        assert!(!r.has_any_possible_match("unrelated.symbol"));
+        assert!(!r.has_any_possible_match("unrelated.symbol", &no_context()));
     }
 
     #[test]
@@ -4353,34 +4499,37 @@ mod tests {
         // Upstream #2141 (a): a name, or any `.` / `::` / `->` part of it, in
         // any case.
         let mut r = ReferenceResolver::new("/root");
-        r.known_names = Some(BTreeSet::from([
+        r.known_names = Some(KnownNames::loaded(BTreeSet::from([
             "FormatPrice".to_string(),
             "Money".to_string(),
-        ]));
-        assert!(r.has_any_possible_match_ignoring_case("formatprice"));
-        assert!(r.has_any_possible_match_ignoring_case("x.FORMATPRICE"));
-        assert!(r.has_any_possible_match_ignoring_case("money::make"));
-        assert!(r.has_any_possible_match_ignoring_case("$a->formatPrice"));
-        assert!(!r.has_any_possible_match_ignoring_case("price"));
+        ])));
+        assert!(r.has_any_possible_match_ignoring_case("formatprice", &no_context()));
+        assert!(r.has_any_possible_match_ignoring_case("x.FORMATPRICE", &no_context()));
+        assert!(r.has_any_possible_match_ignoring_case("money::make", &no_context()));
+        assert!(r.has_any_possible_match_ignoring_case("$a->formatPrice", &no_context()));
+        assert!(!r.has_any_possible_match_ignoring_case("price", &no_context()));
         // The case-sensitive set alone still drops it.
-        assert!(!r.has_any_possible_match("formatprice"));
+        assert!(!r.has_any_possible_match("formatprice", &no_context()));
         // Without warmed caches, everything is a possible match.
-        assert!(ReferenceResolver::new("/root").has_any_possible_match_ignoring_case("x"));
+        assert!(
+            ReferenceResolver::new("/root")
+                .has_any_possible_match_ignoring_case("x", &no_context())
+        );
     }
 
     #[test]
     fn has_any_possible_match_language_separators() {
         let mut r = ReferenceResolver::new("/root");
-        r.known_names = Some(BTreeSet::from([
+        r.known_names = Some(KnownNames::loaded(BTreeSet::from([
             "assignedFn".to_string(),
             "log".to_string(),
-        ]));
+        ])));
 
-        assert!(r.has_any_possible_match_for("M:assignedFn", Language::Lua));
-        assert!(r.has_any_possible_match_for("M:assignedFn", Language::Luau));
-        assert!(r.has_any_possible_match_for("logger$log", Language::R));
-        assert!(!r.has_any_possible_match_for("M:assignedFn", Language::TypeScript));
-        assert!(!r.has_any_possible_match_for("M:a:b", Language::Lua));
+        assert!(r.has_any_possible_match_for("M:assignedFn", Language::Lua, &no_context()));
+        assert!(r.has_any_possible_match_for("M:assignedFn", Language::Luau, &no_context()));
+        assert!(r.has_any_possible_match_for("logger$log", Language::R, &no_context()));
+        assert!(!r.has_any_possible_match_for("M:assignedFn", Language::TypeScript, &no_context()));
+        assert!(!r.has_any_possible_match_for("M:a:b", Language::Lua, &no_context()));
     }
 
     // ---------------------------------------------------------------------
@@ -5600,14 +5749,14 @@ mod tests {
         let mut known = BTreeSet::new();
         known.insert("leaf".to_string());
         known.insert("Scoped".to_string());
-        r.known_names = Some(known);
+        r.known_names = Some(KnownNames::loaded(known));
         // Dotted chain a.b.leaf: none of head/cap match, but the last-dot tail does.
-        assert!(r.has_any_possible_match("a.b.leaf"));
+        assert!(r.has_any_possible_match("a.b.leaf", &no_context()));
         // Scoped chain a::b::Scoped: last-colon tail matches.
-        assert!(r.has_any_possible_match("a::b::Scoped"));
+        assert!(r.has_any_possible_match("a::b::Scoped", &no_context()));
         // Neither head nor any tail known.
-        assert!(!r.has_any_possible_match("a.b.c"));
-        assert!(!r.has_any_possible_match("a::b::c"));
+        assert!(!r.has_any_possible_match("a.b.c", &no_context()));
+        assert!(!r.has_any_possible_match("a::b::c", &no_context()));
     }
 
     #[test]
@@ -5957,6 +6106,13 @@ mod tests {
         }
     }
 
+    /// A context the known-name set never asks: the tests set it loaded.
+    fn no_context() -> MinimalCtx {
+        MinimalCtx {
+            files: HashMap::new(),
+        }
+    }
+
     struct MinimalCtx {
         files: HashMap<String, String>,
     }
@@ -5994,6 +6150,127 @@ mod tests {
         fn get_import_mappings(&self, _f: &str, _l: Language) -> Vec<ImportMapping> {
             Vec::new()
         }
+    }
+
+    /// A graph of `names`, counting what the known-name set reads of it.
+    struct NamesCtx {
+        names: Vec<String>,
+        loads: std::cell::Cell<usize>,
+        probes: std::cell::Cell<usize>,
+    }
+    impl NamesCtx {
+        fn new(names: &[&str]) -> Self {
+            Self {
+                names: names.iter().map(|name| (*name).to_string()).collect(),
+                loads: 0.into(),
+                probes: 0.into(),
+            }
+        }
+    }
+    impl ResolutionContext for NamesCtx {
+        fn get_nodes_in_file(&self, _f: &str) -> Vec<Node> {
+            Vec::new()
+        }
+        fn get_nodes_by_name(&self, _n: &str) -> Vec<Node> {
+            Vec::new()
+        }
+        fn get_nodes_by_qualified_name(&self, _q: &str) -> Vec<Node> {
+            Vec::new()
+        }
+        fn get_nodes_by_kind(&self, _k: NodeKind) -> Vec<Node> {
+            Vec::new()
+        }
+        fn file_exists(&self, _f: &str) -> bool {
+            false
+        }
+        fn read_file(&self, _f: &str) -> Option<String> {
+            None
+        }
+        fn get_project_root(&self) -> &str {
+            "/root"
+        }
+        fn get_all_files(&self) -> Vec<String> {
+            Vec::new()
+        }
+        fn get_nodes_by_lower_name(&self, _n: &str) -> Vec<Node> {
+            Vec::new()
+        }
+        fn get_node_by_id(&self, _id: &str) -> Option<Node> {
+            None
+        }
+        fn get_import_mappings(&self, _f: &str, _l: Language) -> Vec<ImportMapping> {
+            Vec::new()
+        }
+        fn known_node_names(&self) -> Vec<String> {
+            self.loads.set(self.loads.get() + 1);
+            self.names.clone()
+        }
+        fn has_node_named(&self, name: &str) -> bool {
+            self.probes.set(self.probes.get() + 1);
+            self.names.iter().any(|known| known == name)
+        }
+    }
+
+    /// Probing answers every name as the loaded set does, asks each name
+    /// once, and never reads the whole set below the budget.
+    #[test]
+    fn probed_known_names_answer_as_the_loaded_set_without_reading_it() {
+        let names = ["User", "create", "Ünïcode", "a.b"];
+        let asked = [
+            "User",
+            "user",
+            "create",
+            "Create",
+            "Ünïcode",
+            "a.b",
+            "a",
+            "",
+            "User",
+        ];
+        let context = NamesCtx::new(&names);
+        let loaded = KnownNames::loaded(context.known_node_names());
+        let probing = KnownNames::probing();
+        let context = NamesCtx::new(&names);
+        for name in asked {
+            assert_eq!(
+                probing.contains(name, &context),
+                loaded.contains(name, &context),
+                "{name:?}"
+            );
+            assert_eq!(
+                probing.contains_lower(&name.to_lowercase(), &context),
+                loaded.contains_lower(&name.to_lowercase(), &context),
+                "{name:?} in any case"
+            );
+        }
+        // Only `contains_lower` read the set: Unicode case folds no index.
+        assert_eq!(context.loads.get(), 1);
+        let probing = KnownNames::probing();
+        let context = NamesCtx::new(&names);
+        for name in asked {
+            probing.contains(name, &context);
+        }
+        assert_eq!(context.loads.get(), 0, "below the budget, no full read");
+        assert_eq!(
+            context.probes.get(),
+            asked.len() - 1,
+            "each name asked once"
+        );
+    }
+
+    /// Past the budget, probing reads the whole set once and answers from it.
+    #[test]
+    fn probing_reads_the_whole_set_past_its_budget() {
+        let context = NamesCtx::new(&["known"]);
+        let probing = KnownNames::probing();
+        for i in 0..NAME_PROBE_BUDGET {
+            assert!(!probing.contains(&format!("n{i}"), &context));
+        }
+        assert_eq!(context.loads.get(), 0);
+        assert!(probing.contains("known", &context));
+        assert!(!probing.contains("other", &context));
+        assert_eq!(context.loads.get(), 1);
+        assert_eq!(context.probes.get(), NAME_PROBE_BUDGET);
     }
 
     fn mk_ref(name: &str, kind: EdgeKind, lang: Language) -> RefView {
