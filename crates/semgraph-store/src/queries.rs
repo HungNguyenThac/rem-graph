@@ -1927,6 +1927,18 @@ impl Store {
             .query_row("SELECT COUNT(*) FROM files", [], |row| row.get(0))
     }
 
+    /// Whether the index holds at least `n` nodes. Reads at most `n` rows,
+    /// where [`Self::counts`] reads every node and edge (through a layered
+    /// lens, every row of the store).
+    pub fn has_at_least_nodes(&self, n: usize) -> rusqlite::Result<bool> {
+        let n = i64::try_from(n).unwrap_or(i64::MAX);
+        self.conn.query_row(
+            "SELECT COUNT(*) >= ?1 FROM (SELECT 1 FROM nodes LIMIT ?1)",
+            [n],
+            |row| row.get(0),
+        )
+    }
+
     /// Whether the index holds any node (stops at the first one).
     pub fn has_nodes(&self) -> rusqlite::Result<bool> {
         self.conn
@@ -5993,6 +6005,9 @@ mod tests {
         assert_eq!(counts.file_count, 1);
         assert_eq!(store.file_count().unwrap(), 1);
         assert!(store.has_nodes().unwrap());
+        assert!(store.has_at_least_nodes(0).unwrap());
+        assert!(store.has_at_least_nodes(2).unwrap());
+        assert!(!store.has_at_least_nodes(3).unwrap());
     }
 
     #[test]

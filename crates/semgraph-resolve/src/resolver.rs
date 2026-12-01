@@ -3420,7 +3420,7 @@ impl ReferenceResolver {
         let scoped = union_persisted_refs([by_files, by_sites, by_names, by_retry])?;
 
         let parallel = scoped.len() >= parallel_refs
-            && (store.counts()?.node_count as usize) < resolve_streaming_threshold();
+            && !store.has_at_least_nodes(resolve_streaming_threshold())?;
         let mut snapshot: Option<SnapshotResolutionContext> = None;
 
         // The wiring references first, persisted, then the rest against
