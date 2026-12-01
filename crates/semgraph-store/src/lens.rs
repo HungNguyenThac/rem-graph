@@ -1333,7 +1333,7 @@ pub(crate) fn remove_layer(conn: &Connection, layer: i64) -> Result<Vec<i64>, Le
             )
         })?;
     }
-    let tx = conn.unchecked_transaction()?;
+    let tx = crate::connection::TxScope::write(conn)?;
     tx.execute_batch(&format!(
         "DELETE FROM main.hidden WHERE layer = {layer};\n\
          DELETE FROM main.file_stats WHERE layer = {layer};\n\
@@ -1362,7 +1362,7 @@ fn in_batches(conn: &Connection, batch: impl Fn(i64) -> String) -> rusqlite::Res
     // Not `i64::MIN`: SQLite reads that literal as a REAL.
     let mut from = i64::MIN + 1;
     loop {
-        let tx = conn.unchecked_transaction()?;
+        let tx = crate::connection::TxScope::write(conn)?;
         tx.execute_batch(&batch(from))?;
         let (n, last): (i64, Option<i64>) =
             tx.query_row("SELECT count(*), max(born) FROM temp.gc_rids", [], |r| {
@@ -1398,7 +1398,7 @@ pub(crate) fn create_child_layer(
     parent: i64,
 ) -> Result<i64, LensError> {
     let worktree = worktree.to_string_lossy();
-    let tx = conn.unchecked_transaction()?;
+    let tx = crate::connection::TxScope::write(conn)?;
     let parent_epoch: Option<i64> = tx
         .query_row(
             "SELECT epoch FROM main.layers WHERE id = ?1 AND status = 'active'",
@@ -1554,7 +1554,7 @@ pub(crate) fn reset_layer(
     let Some(parent) = parent else {
         return refused(layer, "the root has no parent to be reset on");
     };
-    let tx = conn.unchecked_transaction()?;
+    let tx = crate::connection::TxScope::write(conn)?;
     if repin {
         refuse_unfinished_chain(&tx, parent)?;
     }

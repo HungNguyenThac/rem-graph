@@ -691,9 +691,10 @@ fn a_dirty_root_with_children_does_not_sync() {
     invariants(&master);
 }
 
-/// Design S3: a parent's sync that fails after it began leaves the parent
-/// mid-sync. Its children see what they pinned; no layer is pinned on it
-/// until a sync finishes, which then gives a new child the parent's tree.
+/// Design S3: a parent's sync that fails after it began is rolled back
+/// whole: the parent stays as it was, not mid-sync, and its children see
+/// what they pinned. A later sync that finishes gives a new child the
+/// parent's tree.
 #[cfg(unix)]
 #[test]
 fn a_failed_parent_sync_leaves_its_children_alone() {
@@ -709,6 +710,7 @@ fn a_failed_parent_sync_leaves_its_children_alone() {
     let buffer_layer = layer_of(&master, &buffer);
     let ticket_layer = layer_of(&master, &ticket);
     let pinned = view(&master, ticket_layer);
+    let buffer_before = (epoch(&master, buffer_layer), view(&master, buffer_layer));
 
     buffer_change(&buffer);
     write(&buffer, "tools/late.py", "def late():\n    return 2\n");
@@ -721,25 +723,16 @@ fn a_failed_parent_sync_leaves_its_children_alone() {
     }
     refused(&["sync", s(&buffer)]);
     fs::set_permissions(&tools, fs::Permissions::from_mode(0o755)).unwrap();
-    assert!(
-        epoch(&master, buffer_layer).1.is_some(),
-        "the buffer is mid-sync"
+    assert_eq!(
+        epoch(&master, buffer_layer),
+        buffer_before.0,
+        "the buffer is not mid-sync"
     );
+    assert_same(&buffer_before.1, &view(&master, buffer_layer), "the buffer");
     invariants(&master);
     assert_same(&pinned, &view(&master, ticket_layer), "the ticket");
 
     let second = repo.worktree("second");
-    let error = refused(&["init", "--parent", s(&buffer), s(&second)]);
-    assert!(error.contains("last sync did not finish"), "{error}");
-    assert!(error.contains("semgraph sync"), "{error}");
-    // Design S4: nor does a child re-anchor on it, and the refusal leaves the
-    // child as it was, not mid-sync.
-    let before = epoch(&master, ticket_layer);
-    let error = refused(&["sync", "--reanchor", s(&ticket)]);
-    assert!(error.contains("last sync did not finish"), "{error}");
-    assert_eq!(epoch(&master, ticket_layer), before);
-    assert_same(&pinned, &view(&master, ticket_layer), "the ticket");
-
     ok(&["sync", s(&buffer)]);
     assert_eq!(epoch(&master, buffer_layer).1, None);
     assert_same(&pinned, &view(&master, ticket_layer), "the ticket");
@@ -1220,27 +1213,18 @@ fn a_rebased_ticket_reanchors_on_its_parent() {
     assert_eq!(own_files(&master, layer), mine);
     invariants(&master);
 
-    // A re-anchoring sync that fails after the reset publishes what it wrote
-    // and leaves the layer mid-sync; the next sync, even a watcher's sync of
-    // one unrelated path, hashes the whole tree and puts the ticket back.
+    // A re-anchoring sync that fails after the reset is rolled back whole:
+    // the ticket stays as it was, and is not left mid-sync.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let tools = ticket.join("tools");
         fs::set_permissions(&tools, fs::Permissions::from_mode(0o000)).unwrap();
         if fs::read_dir(&tools).is_err() {
+            let before = epoch(&master, layer);
             refused(&["sync", "--reanchor", s(&ticket)]);
             fs::set_permissions(&tools, fs::Permissions::from_mode(0o755)).unwrap();
-            assert!(epoch(&master, layer).1.is_some(), "the ticket is mid-sync");
-            assert_eq!(status(&ticket)["layerDirty"], true);
-            invariants(&master);
-            semgraph_watch::sync_changed_paths(
-                &ticket,
-                master.join(".semgraph/semgraph.db"),
-                ["src/app.ts"],
-            )
-            .unwrap();
-            assert_eq!(epoch(&master, layer).1, None);
+            assert_eq!(epoch(&master, layer), before, "the ticket is not mid-sync");
             assert_same(
                 &expected,
                 &view(&master, layer),

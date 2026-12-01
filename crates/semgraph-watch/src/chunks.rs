@@ -82,10 +82,10 @@ pub type Embed<'a> = (usize, &'a (dyn Fn(&str) -> Vec<f32> + Sync));
 /// Run the pass, embedding with the installed model if there is one. Nothing
 /// with `SEMGRAPH_SEMANTIC=0`.
 ///
-/// `wal_valve_bytes` is for a connection that does not checkpoint on its own:
-/// the pass then folds the log back whenever it passes that size. That is a
-/// bulk index, and an incremental sync, whose writes stay in the log so
-/// readers need not wait for it; a fold there ends that and waits for them.
+/// `wal_valve_bytes` is for a bulk index, whose connection does not
+/// checkpoint on its own: the pass then folds the log back whenever it passes
+/// that size. An incremental sync passes `None`: its writes are one
+/// transaction, which cannot be checkpointed before it commits.
 pub fn run_chunk_pass(
     store: &mut Store,
     project_root: &Path,
@@ -143,7 +143,7 @@ pub fn backfill_chunks(
             // over and over: with autocheckpoint deferred the log outgrows
             // the database many times over unless it is folded back here.
             if let Some(threshold) = wal_valve_bytes
-                && let Err(error) = store.fold_wal_if_over(threshold)
+                && let Err(error) = store.checkpoint_wal_if_over(threshold)
             {
                 tracing::warn!(%error, "semantic pass: cannot fold the write-ahead log");
             }

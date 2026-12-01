@@ -787,26 +787,25 @@ partial database.
 
 An incremental sync writes to the log only, so readers do not wait for it. It
 opens under the exclusive `index.lock` lease, as every writer does, and there
-folds any earlier log into the database file, turns its connection's
-checkpoints off (the automatic one, and the one a closing connection runs),
-takes a kernel lock on `sync.lock`, and gives the exclusive lease up for a
-shared one. From then until it ends, the database file is the index as it was
-before the sync and does not change. A reader, which opens that file
-`immutable` under its own shared lease, answers at once and sees none of the
-sync's writes, graph or chunks.
+folds any earlier log into the database file and begins one SQLite transaction
+(`BEGIN IMMEDIATE`) that holds every write of the sync, from the mark its lens
+leaves on the layer to its end; the store's own transactions become savepoints
+of it. It then turns its connection's checkpoints off (the automatic one, and
+the one a closing connection runs), takes a kernel lock on `sync.lock`, and
+gives the exclusive lease up for a shared one. From then until it ends, the
+database file is the index as it was before the sync and does not change. A
+reader, which opens that file `immutable` under its own shared lease, answers at
+once and sees none of the sync's writes, graph or chunks.
 
-The sync ends by taking the exclusive lease back (it waits at most 30 seconds
-for readers to leave), releasing `sync.lock`, folding the log in with one
-truncating checkpoint, and closing. That fold is the only part of an
-incremental sync a reader waits for, and it is when the sync's writes become
-visible, all of them at once. A sync that fails after its first write is folded
-the same way: no transaction surrounds a sync, and the next one reconciles
-what it left. The log of such a sync is bounded: once it passes both
-`SEMGRAPH_WAL_VALVE_MB` and the size of the database file, checked after each
-file's rows are written and after each file of the chunk pass, the sync takes
-the exclusive lease back at that point, folds, and keeps the lease to its end,
-so readers wait for the rest of that sync as they wait for a rebuild. Until
-then the index can take up to twice its size on disk.
+The sync ends by committing its transaction, taking the exclusive lease back (it
+waits at most 30 seconds for readers to leave), releasing `sync.lock`, folding
+the log in with one truncating checkpoint, and closing. That fold is the only
+part of an incremental sync a reader waits for, and it is when the sync's writes
+become visible, all of them at once. A sync that fails, or whose process dies,
+before it commits leaves none of its writes: the index stays as it was before
+it, and the watcher keeps the failed batch of paths to sync again. An open
+transaction cannot be checkpointed, so the log is not folded during a sync; it
+holds each page the sync changes once, however often the sync changes it.
 
 Readers and writers are state-gated. The permanent lock file is a capability tied
 to the resolved database parent; a path string or stale PID alone is not write

@@ -280,6 +280,13 @@ pub enum StoreError {
         #[source]
         source: rusqlite::Error,
     },
+    #[error("failed to {step} the sync transaction on SQLite database {path}: {source}")]
+    SyncTransaction {
+        path: PathBuf,
+        step: &'static str,
+        #[source]
+        source: rusqlite::Error,
+    },
     #[error("write-ahead log {path} still holds {remaining} bytes after a truncating checkpoint")]
     WalNotFolded { path: PathBuf, remaining: u64 },
     #[error("failed to remove the checkpointed SQLite sidecar {path}: {source}")]
@@ -314,6 +321,9 @@ pub struct Store {
     guarded_paths: Option<IndexPaths>,
     lease: Option<IndexLease>,
     isolation: Option<SyncIsolation>,
+    /// An incremental sync's Store: whether every earlier commit was folded
+    /// into the database file when it opened, before its transaction began.
+    log_folded_at_open: bool,
     /// The layer this Store reads and writes (1 = root): a child worktree's
     /// is the layer of its branch, found when the lens is built.
     layer: i64,
@@ -390,10 +400,6 @@ struct SyncIsolation {
     /// The database file the sync opened; the fold is refused for another.
     database: PathIdentity,
     lease_timeout: Duration,
-    /// A fold for size could not take the exclusive lease back. The sync's
-    /// end tries once more; the size valve does not, or every later check
-    /// would wait out `lease_timeout` again.
-    valve_refused: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -445,6 +451,7 @@ impl Store {
             guarded_paths: None,
             lease: None,
             isolation: None,
+            log_folded_at_open: false,
             layer,
             epoch: None,
         })
@@ -492,6 +499,7 @@ impl Store {
             guarded_paths: None,
             lease: None,
             isolation: None,
+            log_folded_at_open: false,
             layer,
             epoch,
         })
@@ -715,6 +723,21 @@ impl Store {
                         source,
                     }
                 })?;
+                // A sync is one transaction, from its lens (which marks the
+                // layer mid-sync) to `finish_current_mutation`. Earlier commits
+                // are folded in first: an open transaction cannot be
+                // checkpointed, and the sync keeps its own writes in the log.
+                let log_folded_at_open = purpose == StoreWritePurpose::IncrementalSync && {
+                    let folded = fold_log(&conn, &db_path)?;
+                    conn.execute_batch("BEGIN IMMEDIATE").map_err(|source| {
+                        StoreError::SyncTransaction {
+                            path: db_path.clone(),
+                            step: "begin",
+                            source,
+                        }
+                    })?;
+                    folded
+                };
                 // Only a sync versions its writes: it is the one writer that
                 // ends its epoch (`finish_epoch`).
                 let mode = if purpose == StoreWritePurpose::IncrementalSync {
@@ -737,6 +760,7 @@ impl Store {
                     guarded_paths: Some(paths.clone()),
                     lease: Some(lease),
                     isolation: None,
+                    log_folded_at_open,
                     layer,
                     epoch,
                 })))
@@ -861,6 +885,7 @@ impl Store {
             guarded_paths: Some(paths.clone()),
             lease: Some(lease.clone()),
             isolation: None,
+            log_folded_at_open: false,
             layer,
             epoch: None,
         })
@@ -941,6 +966,7 @@ impl Store {
     /// reader can leave the log un-truncated, which is reported as busy rather
     /// than as an error. Any genuine failure propagates.
     pub fn finish_current_mutation(mut self) -> Result<()> {
+        self.sync_transaction_step("commit", "COMMIT")?;
         self.end_isolated_sync()?;
         self.validate_state_write_authority()?;
         self.checkpoint_wal_truncate()?;
@@ -959,9 +985,9 @@ impl Store {
     /// because the sync lock is held. Nothing that needs the index to itself
     /// can start: it finds the sync lock held.
     ///
-    /// [`Self::finish_current_mutation`] takes the exclusive lease back (waiting
-    /// at most `lease_timeout` for readers to leave) and folds the log in, as
-    /// does [`Self::fold_wal_if_over`] when the log grows too large.
+    /// [`Self::finish_current_mutation`] commits the sync's transaction, takes
+    /// the exclusive lease back (waiting at most `lease_timeout` for readers to
+    /// leave) and folds the log in.
     ///
     /// A Store dropped while isolated (a panic, or a lease that could not be
     /// taken back) leaves its log behind and releases the sync lock: readers
@@ -972,12 +998,12 @@ impl Store {
             .guarded_paths
             .clone()
             .expect("state-gated write Store always retains its IndexPaths");
-        self.set_checkpointing(false)?;
-        if !self.wal_is_folded()? {
-            // Something else has this database open: stay an ordinary
+        if !self.log_folded_at_open {
+            // Something else had this database open: stay an ordinary
             // exclusive writer rather than isolate over an unfolded log.
-            return self.set_checkpointing(true);
+            return Ok(());
         }
+        self.set_checkpointing(false)?;
         let isolated = (|| {
             let database =
                 PathIdentity::of(&self.path).map_err(|source| StoreError::InspectArtifact {
@@ -993,7 +1019,6 @@ impl Store {
                 sync_lock,
                 database,
                 lease_timeout,
-                valve_refused: false,
             })
         })();
         match isolated {
@@ -1009,41 +1034,28 @@ impl Store {
         }
     }
 
+    /// Undo every write of the open sync transaction; a no-op without one.
+    pub fn roll_back_sync_transaction(&self) -> Result<()> {
+        self.sync_transaction_step("roll back", "ROLLBACK")
+    }
+
+    fn sync_transaction_step(&self, step: &'static str, sql: &str) -> Result<()> {
+        if self.conn.is_autocommit() {
+            return Ok(());
+        }
+        self.conn
+            .execute_batch(sql)
+            .map_err(|source| StoreError::SyncTransaction {
+                path: self.path.clone(),
+                step,
+                source,
+            })
+    }
+
     /// Whether this Store's writes are staying in the write-ahead log.
     #[must_use]
     pub fn is_isolated_sync(&self) -> bool {
         self.isolation.is_some()
-    }
-
-    /// Fold the write-ahead log in when it has grown past `threshold_bytes`,
-    /// reporting whether it did.
-    ///
-    /// An isolated sync's log is allowed more: up to the size of the database
-    /// file, when that is larger, so the index at most doubles on disk before
-    /// readers are made to wait. Past that the isolation ends: the sync takes
-    /// the exclusive lease back, folds, and keeps the lease, so readers wait
-    /// for the rest of it, as they wait for a full index.
-    ///
-    /// When readers do not leave in time the fold fails, and the sync goes on
-    /// isolated with its log growing: later calls report `false` without
-    /// waiting again, and the sync's end makes the one further attempt.
-    pub fn fold_wal_if_over(&mut self, threshold_bytes: u64) -> Result<bool> {
-        if let Some(isolation) = &self.isolation {
-            let wal = self.wal_size_bytes()?;
-            if isolation.valve_refused
-                || wal <= threshold_bytes
-                || wal <= artifact_len(&self.path)?.unwrap_or(0)
-            {
-                return Ok(false);
-            }
-            if let Err(error) = self.end_isolated_sync() {
-                if let Some(isolation) = &mut self.isolation {
-                    isolation.valve_refused = true;
-                }
-                return Err(error);
-            }
-        }
-        self.checkpoint_wal_if_over(threshold_bytes)
     }
 
     /// Take the exclusive lease back from an isolated sync and let this
@@ -1093,31 +1105,7 @@ impl Store {
     /// Turn this connection's own checkpoints (every 1000 pages, and when it
     /// closes) off or back on.
     fn set_checkpointing(&self, enabled: bool) -> Result<()> {
-        self.conn
-            .pragma_update(None, "wal_autocheckpoint", if enabled { 1000 } else { 0 })
-            .and_then(|()| {
-                self.conn
-                    .set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, !enabled)
-            })
-            .map(|_| ())
-            .map_err(|source| StoreError::Configure {
-                path: self.path.clone(),
-                source,
-            })
-    }
-
-    /// Fold the write-ahead log into the database file and report whether all
-    /// of it went in, leaving the log empty.
-    fn wal_is_folded(&self) -> Result<bool> {
-        self.validate_state_write_authority()?;
-        let busy: i64 = self
-            .conn
-            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
-            .map_err(|source| StoreError::CheckpointWal {
-                path: self.path.clone(),
-                source,
-            })?;
-        Ok(busy == 0 && self.wal_size_bytes()? == 0)
+        set_connection_checkpointing(&self.conn, &self.path, enabled)
     }
 
     /// Fold the write-ahead log back into the main database file and truncate the
@@ -1157,6 +1145,7 @@ impl Store {
             guarded_paths: _,
             lease,
             isolation: _,
+            log_folded_at_open: _,
             layer: _,
             epoch: _,
         } = self;
@@ -1695,7 +1684,7 @@ impl Store {
         let moved = self.conn.total_changes() - run.baseline > private;
         // One transaction: the mark and the mid-sync state end together.
         (|| {
-            let tx = self.conn.unchecked_transaction()?;
+            let tx = TxScope::write(&self.conn)?;
             tx.execute(
                 "DELETE FROM main.l_project_metadata WHERE layer = ?1 AND key = ?2",
                 rusqlite::params![self.layer, crate::lens::SYNC_WROTE_KEY],
@@ -1883,6 +1872,7 @@ fn open_current_read_only(paths: &IndexPaths, lease: IndexLease) -> Result<Store
         guarded_paths: Some(paths.clone()),
         lease: Some(lease),
         isolation: None,
+        log_folded_at_open: false,
         epoch: None,
     })
 }
@@ -1950,6 +1940,31 @@ fn corroborate_current_database_options(
         })?;
     validate_extraction_stamp(&db_path, stamp)?;
     Ok((conn, source_conn))
+}
+
+/// Turn `conn`'s own checkpoints (every 1000 pages, and when it closes) off
+/// or back on.
+fn set_connection_checkpointing(conn: &Connection, path: &Path, enabled: bool) -> Result<()> {
+    conn.pragma_update(None, "wal_autocheckpoint", if enabled { 1000 } else { 0 })
+        .and_then(|()| conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, !enabled))
+        .map(|_| ())
+        .map_err(|source| StoreError::Configure {
+            path: path.to_path_buf(),
+            source,
+        })
+}
+
+/// Fold the write-ahead log of `path` into the database file through `conn`,
+/// outside any transaction, and report whether all of it went in, leaving
+/// the log empty.
+fn fold_log(conn: &Connection, path: &Path) -> Result<bool> {
+    let busy: i64 = conn
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
+        .map_err(|source| StoreError::CheckpointWal {
+            path: path.to_path_buf(),
+            source,
+        })?;
+    Ok(busy == 0 && Store::wal_size_bytes_for_path(path)? == 0)
 }
 
 fn open_read_only_without_sidecars(db_path: &Path) -> Result<(Connection, Connection)> {
@@ -2183,6 +2198,79 @@ fn artifact_exists(path: &Path) -> Result<bool> {
 /// (`ChunkView::snapshot`).
 fn write_transactions_begin_immediate(conn: &mut Connection) {
     conn.set_transaction_behavior(rusqlite::TransactionBehavior::Immediate);
+}
+
+/// One unit of work on a connection that commits or rolls back as a whole.
+///
+/// Outside a transaction it is one: `BEGIN IMMEDIATE` for writes (see
+/// [`write_transactions_begin_immediate`]), `BEGIN DEFERRED` for a read
+/// snapshot. Inside one, which is where an incremental sync runs every write
+/// (see `StoreWritePurpose::IncrementalSync`), it is a savepoint of it: committing
+/// it keeps its work in the enclosing transaction, and dropping it uncommitted
+/// undoes only its own work. Every explicit transaction of the store goes
+/// through here, so a store method behaves the same whether a sync encloses it
+/// or not.
+pub(crate) struct TxScope<'c> {
+    conn: &'c Connection,
+    nested: bool,
+    done: bool,
+}
+
+impl<'c> TxScope<'c> {
+    /// A scope that writes.
+    pub(crate) fn write(conn: &'c Connection) -> rusqlite::Result<Self> {
+        Self::begin(conn, "BEGIN IMMEDIATE")
+    }
+
+    /// A scope that only reads: one snapshot for its statements, and no write
+    /// lock taken.
+    pub(crate) fn read(conn: &'c Connection) -> rusqlite::Result<Self> {
+        Self::begin(conn, "BEGIN DEFERRED")
+    }
+
+    fn begin(conn: &'c Connection, outermost: &str) -> rusqlite::Result<Self> {
+        let nested = !conn.is_autocommit();
+        conn.execute_batch(if nested {
+            "SAVEPOINT tx_scope"
+        } else {
+            outermost
+        })?;
+        Ok(Self {
+            conn,
+            nested,
+            done: false,
+        })
+    }
+
+    pub(crate) fn commit(mut self) -> rusqlite::Result<()> {
+        self.conn.execute_batch(if self.nested {
+            "RELEASE tx_scope"
+        } else {
+            "COMMIT"
+        })?;
+        self.done = true;
+        Ok(())
+    }
+}
+
+impl std::ops::Deref for TxScope<'_> {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        self.conn
+    }
+}
+
+impl Drop for TxScope<'_> {
+    fn drop(&mut self) {
+        if !self.done {
+            let _ = self.conn.execute_batch(if self.nested {
+                "ROLLBACK TO tx_scope; RELEASE tx_scope"
+            } else {
+                "ROLLBACK"
+            });
+        }
+    }
 }
 
 /// Statements a writer keeps prepared (`prepare_cached`). A sync runs a few
@@ -2444,6 +2532,51 @@ mod tests {
     /// `BEGIN`: the other writer waits for it, where a `DEFERRED` transaction
     /// that read first would fail its write once the other committed. A
     /// transaction that only reads (`read_transaction`) takes no write lock.
+    /// A scope is a transaction of its own outside one, and a savepoint
+    /// inside one (an incremental sync's): committed, it keeps its writes in
+    /// the enclosing transaction; dropped, it undoes only its own; and the
+    /// enclosing transaction's rollback undoes every write of every scope.
+    #[test]
+    fn a_scope_inside_a_transaction_is_a_savepoint_of_it() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE t(x INTEGER)").unwrap();
+        let rows = || -> Vec<i64> {
+            conn.prepare("SELECT x FROM t ORDER BY x")
+                .unwrap()
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
+        let insert = |x: i64, commit: bool| {
+            let scope = TxScope::write(&conn).unwrap();
+            scope.execute("INSERT INTO t VALUES (?1)", [x]).unwrap();
+            if commit {
+                scope.commit().unwrap();
+            }
+        };
+
+        insert(1, true);
+        insert(2, false);
+        assert_eq!(rows(), [1], "outside a transaction a scope is one");
+        assert!(conn.is_autocommit());
+
+        conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+        insert(3, true);
+        insert(4, false);
+        assert_eq!(rows(), [1, 3], "a dropped scope undoes only its own write");
+        assert!(
+            !conn.is_autocommit(),
+            "a scope never ends the enclosing one"
+        );
+        conn.execute_batch("ROLLBACK").unwrap();
+        assert_eq!(
+            rows(),
+            [1],
+            "the enclosing rollback undoes committed scopes"
+        );
+    }
+
     #[test]
     fn write_transactions_hold_the_write_lock_from_begin() {
         let dir = std::env::temp_dir().join(format!(

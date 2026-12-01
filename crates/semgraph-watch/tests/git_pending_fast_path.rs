@@ -857,8 +857,11 @@ fn a_file_missing_from_the_scan_and_then_restored_stays_dirty() {
 
 /// A full sync forgets the record before any row moves, so an interrupted
 /// one can never leave a stale record behind.
+/// A sync is one transaction: until it commits, another connection reads
+/// the record as it was, beside the rows it describes, and the sync's end
+/// writes the new one with the new rows.
 #[test]
-fn a_full_sync_forgets_the_record_before_it_scans() {
+fn a_full_sync_replaces_the_record_together_with_its_rows() {
     let _hooks = hooks_guard();
     let Some(repo) = indexed("forget") else {
         return;
@@ -867,8 +870,9 @@ fn a_full_sync_forgets_the_record_before_it_scans() {
     let db = IndexPaths::resolve(&repo.root, semgraph_dir().as_deref())
         .unwrap()
         .current_db();
-    let absent = Arc::new(AtomicBool::new(false));
-    let seen = Arc::clone(&absent);
+    let before = repo.record();
+    let kept = Arc::new(AtomicBool::new(false));
+    let seen = Arc::clone(&kept);
     git_pending_hooks::set_after_git_begin(Some(Box::new(move |_| {
         let conn =
             rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
@@ -880,15 +884,18 @@ fn a_full_sync_forgets_the_record_before_it_scans() {
                 |row| row.get(0),
             )
             .ok();
-        seen.store(present.is_none(), Ordering::SeqCst);
+        let present: Option<serde_json::Value> =
+            present.map(|value| serde_json::from_str(&value).unwrap());
+        seen.store(present.is_some(), Ordering::SeqCst);
     })));
     repo.sync();
     git_pending_hooks::set_after_git_begin(None);
     assert!(
-        absent.load(Ordering::SeqCst),
-        "the record was gone during the sync"
+        kept.load(Ordering::SeqCst),
+        "the record stays readable during the sync"
     );
-    assert!(repo.record().is_some(), "and written again at its end");
+    assert!(before.is_some());
+    assert!(repo.record().is_some(), "and is written again at its end");
 }
 
 /// `SEMGRAPH_DIR` names a single project-local index root. The watcher's
@@ -948,14 +955,16 @@ fn a_submodule_below_a_subdirectory_project_declines() {
 }
 
 /// A full sync that dies after forgetting the record and before writing the
-/// new one leaves no record, never a stale one.
+/// new one is rolled back whole: the record stays as it was, beside the rows
+/// it describes, never a stale one.
 #[test]
-fn an_interrupted_full_sync_leaves_no_record() {
+fn an_interrupted_full_sync_leaves_the_record_as_it_was() {
     let _hooks = hooks_guard();
     let Some(repo) = indexed("interrupted-full") else {
         return;
     };
-    assert!(raw_record(&repo.root).is_some());
+    let before = raw_record(&repo.root);
+    assert!(before.is_some());
     repo.write("src/a.ts", "export const a = 8;\n");
     git_pending_hooks::set_before_git_record(Some(Box::new(|_| {
         panic!("injected failure before the record is written")
@@ -968,17 +977,19 @@ fn an_interrupted_full_sync_leaves_no_record() {
         outcome.is_err(),
         "the injected failure interrupted the sync"
     );
-    assert!(raw_record(&repo.root).is_none(), "no stale record survives");
+    assert_eq!(raw_record(&repo.root), before, "rolled back with its rows");
 }
 
-/// An incremental sync records its paths before any row moves, so one that
-/// dies right after still leaves them in `dirty`.
+/// An incremental sync that dies after recording its paths is rolled back
+/// whole: the record stays as it was, beside the rows it describes, and git
+/// still reports the path as changed.
 #[test]
-fn an_interrupted_incremental_sync_keeps_its_paths_recorded() {
+fn an_interrupted_incremental_sync_leaves_the_record_as_it_was() {
     let _hooks = hooks_guard();
     let Some(repo) = indexed("interrupted-incremental") else {
         return;
     };
+    let before = raw_record(&repo.root);
     repo.write("src/a.ts", "export const a = 9;\n");
     git_pending_hooks::set_after_incremental_extend(Some(Box::new(|_| {
         panic!("injected failure before any row moves")
@@ -991,15 +1002,7 @@ fn an_interrupted_incremental_sync_keeps_its_paths_recorded() {
         outcome.is_err(),
         "the injected failure interrupted the sync"
     );
-    let record = raw_record(&repo.root).expect("the record survives");
-    assert!(
-        record["dirty"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|path| path == "src/a.ts"),
-        "{record}"
-    );
+    assert_eq!(raw_record(&repo.root), before, "rolled back with its rows");
 }
 
 /// Git compares content after line-ending conversion, so a revert can rewrite

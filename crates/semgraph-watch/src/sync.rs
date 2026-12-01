@@ -754,37 +754,22 @@ pub(crate) fn index_paths(project_root: &Path) -> Result<IndexPaths> {
     )?)
 }
 
-/// Keep an incremental sync's write-ahead log bounded: checked after each
-/// file's rows are written, and before and throughout the chunk pass. Past the
-/// bound ([`Store::fold_wal_if_over`]) the sync folds the log in and holds the
-/// exclusive lease from there on, so readers wait for the rest of it. A fold
-/// readers do not leave in time for is logged, and the sync goes on.
-fn relieve_wal(store: &mut Store, wal_valve_bytes: u64) {
-    if let Err(error) = store.fold_wal_if_over(wal_valve_bytes) {
-        tracing::warn!(%error, "sync: cannot fold the write-ahead log yet; it grows until the sync ends");
-    }
-}
-
-/// End one incremental sync: fold its writes into the database file, which is
-/// when readers see them, and close. A sync whose `body` failed is folded too,
-/// as a sync has no transaction around it: what it wrote before failing is
-/// published, and the next sync reconciles it. The body's error is the one
-/// reported.
+/// End one incremental sync. Its writes are one transaction, begun when its
+/// store opened: a sync whose body and epoch end
+/// succeeded commits them, which is when they all become visible together; a
+/// failed one rolls every one of them back, so the index stays as it was
+/// before the sync and the next sync starts from there. Either way the log is
+/// then folded and the store closed. The body's error is the one reported.
 fn fold_sync(
     mut store: Box<Store>,
     project_root: &Path,
     max_file_size: u64,
     body: Result<SyncOutcome>,
 ) -> Result<SyncOutcome> {
-    let wal_valve_bytes = semgraph_store::wal_valve_threshold_bytes();
+    // No log valve: an open transaction cannot be checkpointed, and its log
+    // holds each page it changes once however often it changes it.
     let body = body.inspect(|_| {
-        relieve_wal(&mut store, wal_valve_bytes);
-        crate::chunks::run_chunk_pass(
-            &mut store,
-            project_root,
-            max_file_size,
-            Some(wal_valve_bytes),
-        );
+        crate::chunks::run_chunk_pass(&mut store, project_root, max_file_size, None);
     });
     // The layer's epoch ends after the chunk pass, its last write, and only
     // for a body that succeeded: a failed one leaves the layer mid-sync.
@@ -801,7 +786,12 @@ fn fold_sync(
     }
     #[cfg(test)]
     tests::run_before_sync_fold_hook();
-    let folded = store.finish_current_mutation();
+    let rolled_back = if body.is_err() || finished.is_err() {
+        store.roll_back_sync_transaction()
+    } else {
+        Ok(())
+    };
+    let folded = rolled_back.and_then(|()| store.finish_current_mutation());
     let outcome = body?;
     finished?;
     folded?;
@@ -1143,7 +1133,6 @@ fn sync_paths_with_store(
         bail!("injected sync failure after the theme lane's refresh");
     }
     let total = paths.len();
-    let wal_valve_bytes = semgraph_store::wal_valve_threshold_bytes();
     for (done, path) in paths.into_iter().enumerate() {
         let Some(relative) = policy.normalize_relative(path.as_path()) else {
             outcome.files_ignored += 1;
@@ -1185,7 +1174,6 @@ fn sync_paths_with_store(
             changed = true;
             reindexed.insert(relative);
         }
-        relieve_wal(store, wal_valve_bytes);
         on_progress(done + 1, total);
     }
 
@@ -1286,7 +1274,6 @@ fn sync_paths_with_store(
             )? {
                 reindexed.insert(file.path);
             }
-            relieve_wal(store, wal_valve_bytes);
         }
     }
 
@@ -3645,6 +3632,43 @@ pub(crate) mod tests {
             .unwrap()
     }
 
+    /// Every row the store keeps, table by table, in a stable order: what a
+    /// failed sync, one transaction, must leave as it was.
+    fn stored_rows(db: &Path) -> Vec<String> {
+        let store = Store::open(db).unwrap();
+        let conn = store.connection();
+        let tables: Vec<String> = conn
+            .prepare(
+                "SELECT name FROM main.sqlite_schema WHERE type = 'table' \
+                 AND name NOT LIKE 'sqlite_%' ORDER BY name",
+            )
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let mut rows = Vec::new();
+        for table in tables {
+            let mut stmt = conn
+                .prepare(&format!("SELECT * FROM main.\"{table}\""))
+                .unwrap();
+            let columns = stmt.column_count();
+            let mut table_rows: Vec<String> = stmt
+                .query_map([], |row| {
+                    (0..columns)
+                        .map(|i| row.get_ref(i).map(|value| format!("{value:?}")))
+                        .collect::<rusqlite::Result<Vec<_>>>()
+                        .map(|values| format!("{table}: {}", values.join(" | ")))
+                })
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            table_rows.sort();
+            rows.extend(table_rows);
+        }
+        rows
+    }
+
     fn surface_marker(db: &Path) -> Option<String> {
         Store::open(db)
             .unwrap()
@@ -3669,12 +3693,11 @@ pub(crate) mod tests {
         edge_projection(&db)
     }
 
-    /// A sync with no transaction around it can fail after its mutations
-    /// (W4a-F3): the module-surface marker its first mutation withdrew stays
-    /// away, so the next sync, with nothing changed or with an unrelated
-    /// change, reconciles every JavaScript-family file and restores it.
+    /// W4a-F3: a sync failing after its mutations is rolled back whole, leaving the index as it
+    /// was, and its retry (the watcher keeps a failed batch), alone or beside an unrelated change,
+    /// ends where a fresh index does: the module-surface marker stays current.
     #[test]
-    fn a_sync_failing_after_its_mutations_leaves_the_next_one_to_reconcile() {
+    fn a_sync_failing_after_its_mutations_is_undone_and_its_retry_converges() {
         const A: (&str, &str) = (
             "src/a.ts",
             "export function safeParse(value: unknown) {\n  return value;\n}\n",
@@ -3701,14 +3724,15 @@ pub(crate) mod tests {
         assert_eq!(surface_marker(&db), version);
 
         let fail_once = |paths: &[&str]| {
+            let before_failure = stored_rows(&db);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(true));
             let failed = sync_changed_paths(dir.path(), &db, paths.iter().copied());
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(false));
             assert!(failed.is_err(), "the injected failure must stop the sync");
             assert_eq!(
-                surface_marker(&db),
-                None,
-                "a failed sync leaves the marker away"
+                stored_rows(&db),
+                before_failure,
+                "a failed sync leaves the index as it was"
             );
         };
 
@@ -3716,7 +3740,7 @@ pub(crate) mod tests {
         // sync with nothing changed reconciles.
         write_files(dir.path(), &[TO_B]);
         fail_once(&["src/external.ts"]);
-        sync_changed_paths(dir.path(), &db, Vec::<&str>::new()).unwrap();
+        sync_changed_paths(dir.path(), &db, ["src/external.ts"]).unwrap();
         assert_eq!(surface_marker(&db), version);
         assert_eq!(
             edge_projection(&db),
@@ -3727,7 +3751,7 @@ pub(crate) mod tests {
         write_files(dir.path(), &[TO_A]);
         fail_once(&["src/external.ts"]);
         write_files(dir.path(), &[OTHER_EDITED]);
-        sync_changed_paths(dir.path(), &db, ["src/other.ts"]).unwrap();
+        sync_changed_paths(dir.path(), &db, ["src/external.ts", "src/other.ts"]).unwrap();
         assert_eq!(surface_marker(&db), version);
         assert_eq!(
             edge_projection(&db),
@@ -3874,12 +3898,11 @@ pub(crate) mod tests {
     const CPP_OTHER: (&str, &str) = ("db/other.cc", "int other() { return 1; }\n");
     const CPP_OTHER_EDITED: (&str, &str) = ("db/other.cc", "int other() { return 2; }\n");
 
-    /// W4-CPP-04: a sync failing after its mutations leaves the C/C++ marker
-    /// away, so the next sync, with nothing changed or with an unrelated
-    /// change, re-resolves every C/C++ file and restores it: `use.cc`, which
-    /// the retargeted alias moves, ends where a fresh index puts it.
+    /// W4-CPP-04: a sync failing after its mutations is rolled back whole, leaving the index as it
+    /// was, and its retry (the watcher keeps a failed batch), alone or beside an unrelated change,
+    /// puts `use.cc`, which the retargeted alias moves, where a fresh index puts it.
     #[test]
-    fn a_cpp_sync_failing_after_its_mutations_leaves_the_next_one_to_reconcile() {
+    fn a_cpp_sync_failing_after_its_mutations_is_undone_and_its_retry_converges() {
         let version = Some(crate::cpp_dependents::VERSION.to_string());
         let dir = TestDir::new("cpp-surface-fail");
         let db = default_db_path(dir.path()).unwrap();
@@ -3889,20 +3912,21 @@ pub(crate) mod tests {
         assert_eq!(cpp_marker(&db), version);
 
         let fail_once = |paths: &[&str]| {
+            let before_failure = stored_rows(&db);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(true));
             let failed = sync_changed_paths(dir.path(), &db, paths.iter().copied());
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(false));
             assert!(failed.is_err(), "the injected failure must stop the sync");
             assert_eq!(
-                cpp_marker(&db),
-                None,
-                "a failed sync leaves the marker away"
+                stored_rows(&db),
+                before_failure,
+                "a failed sync leaves the index as it was"
             );
         };
 
         write_files(dir.path(), &[CPP_TO_OTHER]);
         fail_once(&["db/aliases.hpp"]);
-        sync_changed_paths(dir.path(), &db, Vec::<&str>::new()).unwrap();
+        sync_changed_paths(dir.path(), &db, ["db/aliases.hpp"]).unwrap();
         assert_eq!(cpp_marker(&db), version);
         assert_eq!(
             edge_projection(&db),
@@ -3915,7 +3939,7 @@ pub(crate) mod tests {
         write_files(dir.path(), &[CPP_TO_SKIP]);
         fail_once(&["db/aliases.hpp"]);
         write_files(dir.path(), &[CPP_OTHER_EDITED]);
-        sync_changed_paths(dir.path(), &db, ["db/other.cc"]).unwrap();
+        sync_changed_paths(dir.path(), &db, ["db/aliases.hpp", "db/other.cc"]).unwrap();
         assert_eq!(cpp_marker(&db), version);
         assert_eq!(
             edge_projection(&db),
@@ -3969,13 +3993,11 @@ pub(crate) mod tests {
         "package app;\n\npublic class Spare {\n    int count;\n}\n",
     );
 
-    /// W4-JVM-01: a sync failing after its mutations leaves the Java marker
-    /// away, so the next sync, with nothing changed or with an unrelated
-    /// change, re-resolves every Java file and rebuilds the head rows:
-    /// `Child`'s bare call, which the changed base moves, ends where a fresh
-    /// index puts it.
+    /// W4-JVM-01: a sync failing after its mutations is rolled back whole, leaving the index as it
+    /// was, and its retry (the watcher keeps a failed batch), alone or beside an unrelated change,
+    /// puts `Child`'s bare call, which the changed base moves, where a fresh index puts it.
     #[test]
-    fn a_java_sync_failing_after_its_mutations_leaves_the_next_one_to_reconcile() {
+    fn a_java_sync_failing_after_its_mutations_is_undone_and_its_retry_converges() {
         let version = Some(crate::java_heads::VERSION.to_string());
         let dir = TestDir::new("java-heads-fail");
         let db = default_db_path(dir.path()).unwrap();
@@ -3991,20 +4013,21 @@ pub(crate) mod tests {
         assert_eq!(java_marker(&db), version);
 
         let fail_once = |paths: &[&str]| {
+            let before_failure = stored_rows(&db);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(true));
             let failed = sync_changed_paths(dir.path(), &db, paths.iter().copied());
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(false));
             assert!(failed.is_err(), "the injected failure must stop the sync");
             assert_eq!(
-                java_marker(&db),
-                None,
-                "a failed sync leaves the marker away"
+                stored_rows(&db),
+                before_failure,
+                "a failed sync leaves the index as it was"
             );
         };
 
         write_files(dir.path(), &[JAVA_BASE_OTHER]);
         fail_once(&["src/app/Base.java"]);
-        sync_changed_paths(dir.path(), &db, Vec::<&str>::new()).unwrap();
+        sync_changed_paths(dir.path(), &db, ["src/app/Base.java"]).unwrap();
         assert_eq!(java_marker(&db), version);
         let fresh = [
             JAVA_ROOT,
@@ -4028,7 +4051,7 @@ pub(crate) mod tests {
         write_files(dir.path(), &[JAVA_BASE_ROOT]);
         fail_once(&["src/app/Base.java"]);
         write_files(dir.path(), &[JAVA_SPARE_EDITED]);
-        sync_changed_paths(dir.path(), &db, ["src/app/Spare.java"]).unwrap();
+        sync_changed_paths(dir.path(), &db, ["src/app/Base.java", "src/app/Spare.java"]).unwrap();
         assert_eq!(java_marker(&db), version);
         let fresh = [
             JAVA_ROOT,
@@ -4140,13 +4163,11 @@ pub(crate) mod tests {
         "package app\n\nclass Spare {\n    val count = 1\n}\n",
     );
 
-    /// W4-JVM-03: a sync failing after its mutations leaves the Kotlin
-    /// marker away, so the next sync, with nothing changed or with an
-    /// unrelated change, re-resolves every Kotlin file and rebuilds the
-    /// surface rows: `Child`'s bare call, which the changed base moves, ends
-    /// where a fresh index puts it.
+    /// W4-JVM-03: a sync failing after its mutations is rolled back whole, leaving the index as it
+    /// was, and its retry (the watcher keeps a failed batch), alone or beside an unrelated change,
+    /// puts `Child`'s bare call, which the changed base moves, where a fresh index puts it.
     #[test]
-    fn a_kotlin_sync_failing_after_its_mutations_leaves_the_next_one_to_reconcile() {
+    fn a_kotlin_sync_failing_after_its_mutations_is_undone_and_its_retry_converges() {
         let version = Some(crate::kotlin_surfaces::VERSION.to_string());
         let dir = TestDir::new("kotlin-surface-fail");
         let db = default_db_path(dir.path()).unwrap();
@@ -4162,20 +4183,21 @@ pub(crate) mod tests {
         assert_eq!(kotlin_marker(&db), version);
 
         let fail_once = |paths: &[&str]| {
+            let before_failure = stored_rows(&db);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(true));
             let failed = sync_changed_paths(dir.path(), &db, paths.iter().copied());
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(false));
             assert!(failed.is_err(), "the injected failure must stop the sync");
             assert_eq!(
-                kotlin_marker(&db),
-                None,
-                "a failed sync leaves the marker away"
+                stored_rows(&db),
+                before_failure,
+                "a failed sync leaves the index as it was"
             );
         };
 
         write_files(dir.path(), &[KOTLIN_BASE_OTHER]);
         fail_once(&["src/app/Base.kt"]);
-        sync_changed_paths(dir.path(), &db, Vec::<&str>::new()).unwrap();
+        sync_changed_paths(dir.path(), &db, ["src/app/Base.kt"]).unwrap();
         assert_eq!(kotlin_marker(&db), version);
         let fresh = [
             KOTLIN_ROOT,
@@ -4199,7 +4221,7 @@ pub(crate) mod tests {
         write_files(dir.path(), &[KOTLIN_BASE_ROOT]);
         fail_once(&["src/app/Base.kt"]);
         write_files(dir.path(), &[KOTLIN_SPARE_EDITED]);
-        sync_changed_paths(dir.path(), &db, ["src/app/Spare.kt"]).unwrap();
+        sync_changed_paths(dir.path(), &db, ["src/app/Base.kt", "src/app/Spare.kt"]).unwrap();
         assert_eq!(kotlin_marker(&db), version);
         let fresh = [
             KOTLIN_ROOT,
@@ -4314,13 +4336,11 @@ pub(crate) mod tests {
         "package app\n\nclass Spare {\n  val count = 1\n}\n",
     );
 
-    /// W4-SC-01: a sync failing after its mutations leaves the Scala marker
-    /// away, so the next sync, with nothing changed or with an unrelated
-    /// change, re-resolves every Scala file and rebuilds the surface rows:
-    /// `Child`'s bare call, which the changed base moves, ends where a fresh
-    /// index puts it.
+    /// W4-SC-01: a sync failing after its mutations is rolled back whole, leaving the index as it
+    /// was, and its retry (the watcher keeps a failed batch), alone or beside an unrelated change,
+    /// puts `Child`'s bare call, which the changed base moves, where a fresh index puts it.
     #[test]
-    fn a_scala_sync_failing_after_its_mutations_leaves_the_next_one_to_reconcile() {
+    fn a_scala_sync_failing_after_its_mutations_is_undone_and_its_retry_converges() {
         let version = Some(crate::scala_surfaces::VERSION.to_string());
         let dir = TestDir::new("scala-surface-fail");
         let db = default_db_path(dir.path()).unwrap();
@@ -4336,20 +4356,21 @@ pub(crate) mod tests {
         assert_eq!(scala_marker(&db), version);
 
         let fail_once = |paths: &[&str]| {
+            let before_failure = stored_rows(&db);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(true));
             let failed = sync_changed_paths(dir.path(), &db, paths.iter().copied());
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(false));
             assert!(failed.is_err(), "the injected failure must stop the sync");
             assert_eq!(
-                scala_marker(&db),
-                None,
-                "a failed sync leaves the marker away"
+                stored_rows(&db),
+                before_failure,
+                "a failed sync leaves the index as it was"
             );
         };
 
         write_files(dir.path(), &[SCALA_BASE_OTHER]);
         fail_once(&["src/app/Base.scala"]);
-        sync_changed_paths(dir.path(), &db, Vec::<&str>::new()).unwrap();
+        sync_changed_paths(dir.path(), &db, ["src/app/Base.scala"]).unwrap();
         assert_eq!(scala_marker(&db), version);
         let fresh = [
             SCALA_ROOT,
@@ -4373,7 +4394,12 @@ pub(crate) mod tests {
         write_files(dir.path(), &[SCALA_BASE_ROOT]);
         fail_once(&["src/app/Base.scala"]);
         write_files(dir.path(), &[SCALA_SPARE_EDITED]);
-        sync_changed_paths(dir.path(), &db, ["src/app/Spare.scala"]).unwrap();
+        sync_changed_paths(
+            dir.path(),
+            &db,
+            ["src/app/Base.scala", "src/app/Spare.scala"],
+        )
+        .unwrap();
         assert_eq!(scala_marker(&db), version);
         let fresh = [
             SCALA_ROOT,
@@ -4493,13 +4519,12 @@ pub(crate) mod tests {
             .any(|edge| edge.contains("Leaf::Peek -[references]-> src/Lib/Base.cs"))
     }
 
-    /// W4-CS-01: a sync failing after its mutations leaves the C# marker
-    /// away, so the next sync, with nothing changed or with an unrelated
-    /// change, re-resolves every C# file and rebuilds the surface rows:
-    /// `Leaf`'s reference to the nested `State`, which the changed middle
-    /// type moves, ends where a fresh index puts it.
+    /// W4-CS-01: a sync failing after its mutations is rolled back whole, leaving the index as it
+    /// was, and its retry (the watcher keeps a failed batch), alone or beside an unrelated change,
+    /// puts `Leaf`'s reference to the nested `State`, which the changed middle type moves, where a
+    /// fresh index puts it.
     #[test]
-    fn a_csharp_sync_failing_after_its_mutations_leaves_the_next_one_to_reconcile() {
+    fn a_csharp_sync_failing_after_its_mutations_is_undone_and_its_retry_converges() {
         let version = Some(crate::csharp_surfaces::VERSION.to_string());
         let dir = TestDir::new("csharp-surface-fail");
         let db = default_db_path(dir.path()).unwrap();
@@ -4510,20 +4535,21 @@ pub(crate) mod tests {
         assert!(leaf_reaches_state(&db), "{:#?}", edge_projection(&db));
 
         let fail_once = |paths: &[&str]| {
+            let before_failure = stored_rows(&db);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(true));
             let failed = sync_changed_paths(dir.path(), &db, paths.iter().copied());
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(false));
             assert!(failed.is_err(), "the injected failure must stop the sync");
             assert_eq!(
-                csharp_marker(&db),
-                None,
-                "a failed sync leaves the marker away"
+                stored_rows(&db),
+                before_failure,
+                "a failed sync leaves the index as it was"
             );
         };
 
         write_files(dir.path(), &[CSHARP_MIDDLE_ALONE]);
         fail_once(&["src/Lib/Middle.cs"]);
-        sync_changed_paths(dir.path(), &db, Vec::<&str>::new()).unwrap();
+        sync_changed_paths(dir.path(), &db, ["src/Lib/Middle.cs"]).unwrap();
         assert_eq!(csharp_marker(&db), version);
         let fresh = [CSHARP_BASE, CSHARP_MIDDLE_ALONE, CSHARP_LEAF, CSHARP_SPARE];
         assert_eq!(
@@ -4535,7 +4561,7 @@ pub(crate) mod tests {
         write_files(dir.path(), &[CSHARP_MIDDLE_READER]);
         fail_once(&["src/Lib/Middle.cs"]);
         write_files(dir.path(), &[CSHARP_SPARE_EDITED]);
-        sync_changed_paths(dir.path(), &db, ["src/Lib/Spare.cs"]).unwrap();
+        sync_changed_paths(dir.path(), &db, ["src/Lib/Middle.cs", "src/Lib/Spare.cs"]).unwrap();
         assert_eq!(csharp_marker(&db), version);
         let fresh = [
             CSHARP_BASE,
@@ -4648,13 +4674,11 @@ pub(crate) mod tests {
             .any(|edge| edge.contains(&format!("TraceWriter::Trace -[calls]-> {file}")))
     }
 
-    /// W4-CS-03: a sync failing after its mutations leaves the member marker
-    /// away, so the next sync, with nothing changed or with an unrelated
-    /// change, re-resolves every member-typed file and rebuilds the rows:
-    /// `TraceWriter`'s call through the member its base declares ends where
-    /// a fresh index puts it.
+    /// W4-CS-03: a sync failing after its mutations is rolled back whole, leaving the index as it
+    /// was, and its retry (the watcher keeps a failed batch), alone or beside an unrelated change,
+    /// puts `TraceWriter`'s call through the member its base declares where a fresh index puts it.
     #[test]
-    fn a_member_sync_failing_after_its_mutations_leaves_the_next_one_to_reconcile() {
+    fn a_member_sync_failing_after_its_mutations_is_undone_and_its_retry_converges() {
         let version = Some(crate::member_surfaces::VERSION.to_string());
         let dir = TestDir::new("member-surface-fail");
         let db = default_db_path(dir.path()).unwrap();
@@ -4675,20 +4699,21 @@ pub(crate) mod tests {
         );
 
         let fail_once = |paths: &[&str]| {
+            let before_failure = stored_rows(&db);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(true));
             let failed = sync_changed_paths(dir.path(), &db, paths.iter().copied());
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(false));
             assert!(failed.is_err(), "the injected failure must stop the sync");
             assert_eq!(
-                member_marker(&db),
-                None,
-                "a failed sync leaves the marker away"
+                stored_rows(&db),
+                before_failure,
+                "a failed sync leaves the index as it was"
             );
         };
 
         write_files(dir.path(), &[MEMBER_BASE_OTHER]);
         fail_once(&["src/Json/WriterBase.cs"]);
-        sync_changed_paths(dir.path(), &db, Vec::<&str>::new()).unwrap();
+        sync_changed_paths(dir.path(), &db, ["src/Json/WriterBase.cs"]).unwrap();
         assert_eq!(member_marker(&db), version);
         let fresh = [
             MEMBER_JSON,
@@ -4710,7 +4735,12 @@ pub(crate) mod tests {
         write_files(dir.path(), &[MEMBER_BASE_JSON]);
         fail_once(&["src/Json/WriterBase.cs"]);
         write_files(dir.path(), &[MEMBER_SPARE_EDITED]);
-        sync_changed_paths(dir.path(), &db, ["src/Json/Spare.cs"]).unwrap();
+        sync_changed_paths(
+            dir.path(),
+            &db,
+            ["src/Json/WriterBase.cs", "src/Json/Spare.cs"],
+        )
+        .unwrap();
         assert_eq!(member_marker(&db), version);
         let fresh = [
             MEMBER_JSON,
@@ -4900,13 +4930,12 @@ pub(crate) mod tests {
             .any(|edge| edge.contains(&format!("Foo::run -[calls]-> {file}")))
     }
 
-    /// W4-RB-01: a sync failing after its mutations leaves the Ruby marker
-    /// away, so the next sync, with nothing changed or with an unrelated
-    /// change, re-resolves every Ruby file and rebuilds the rows: `Foo`'s
-    /// bare call through the module its superclass mixes in ends where a
-    /// fresh index puts it.
+    /// W4-RB-01: a sync failing after its mutations is rolled back whole, leaving the index as it
+    /// was, and its retry (the watcher keeps a failed batch), alone or beside an unrelated change,
+    /// puts `Foo`'s bare call through the module its superclass mixes in where a fresh index puts
+    /// it.
     #[test]
-    fn a_ruby_sync_failing_after_its_mutations_leaves_the_next_one_to_reconcile() {
+    fn a_ruby_sync_failing_after_its_mutations_is_undone_and_its_retry_converges() {
         let version = Some(crate::ruby_heads::VERSION.to_string());
         let dir = TestDir::new("ruby-heads-fail");
         let db = default_db_path(dir.path()).unwrap();
@@ -4927,20 +4956,21 @@ pub(crate) mod tests {
         );
 
         let fail_once = |paths: &[&str]| {
+            let before_failure = stored_rows(&db);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(true));
             let failed = sync_changed_paths(dir.path(), &db, paths.iter().copied());
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(false));
             assert!(failed.is_err(), "the injected failure must stop the sync");
             assert_eq!(
-                ruby_marker(&db),
-                None,
-                "a failed sync leaves the marker away"
+                stored_rows(&db),
+                before_failure,
+                "a failed sync leaves the index as it was"
             );
         };
 
         write_files(dir.path(), &[RUBY_BASE_OTHER]);
         fail_once(&["lib/base.rb"]);
-        sync_changed_paths(dir.path(), &db, Vec::<&str>::new()).unwrap();
+        sync_changed_paths(dir.path(), &db, ["lib/base.rb"]).unwrap();
         assert_eq!(ruby_marker(&db), version);
         let fresh = [
             RUBY_HELPERS,
@@ -4962,7 +4992,7 @@ pub(crate) mod tests {
         write_files(dir.path(), &[RUBY_BASE_HELPERS]);
         fail_once(&["lib/base.rb"]);
         write_files(dir.path(), &[RUBY_SPARE_EDITED]);
-        sync_changed_paths(dir.path(), &db, ["lib/spare.rb"]).unwrap();
+        sync_changed_paths(dir.path(), &db, ["lib/base.rb", "lib/spare.rb"]).unwrap();
         assert_eq!(ruby_marker(&db), version);
         let fresh = [
             RUBY_HELPERS,
@@ -5083,13 +5113,12 @@ pub(crate) mod tests {
             .any(|edge| edge.contains(&format!("Handler::index -[calls]-> {file}")))
     }
 
-    /// W4-CF-01: a sync failing after its mutations leaves the CFML marker
-    /// away, so the next sync, with nothing changed or with an unrelated
-    /// change, re-resolves every `.cfc` file and rebuilds the rows: the
-    /// handler's bare call through the chain its middle component extends
-    /// ends where a fresh index puts it.
+    /// W4-CF-01: a sync failing after its mutations is rolled back whole, leaving the index as it
+    /// was, and its retry (the watcher keeps a failed batch), alone or beside an unrelated change,
+    /// puts the handler's bare call through the chain its middle component extends where a fresh
+    /// index puts it.
     #[test]
-    fn a_cfml_sync_failing_after_its_mutations_leaves_the_next_one_to_reconcile() {
+    fn a_cfml_sync_failing_after_its_mutations_is_undone_and_its_retry_converges() {
         let version = Some(crate::cfml_heads::VERSION.to_string());
         let dir = TestDir::new("cfml-heads-fail");
         let db = default_db_path(dir.path()).unwrap();
@@ -5110,20 +5139,21 @@ pub(crate) mod tests {
         );
 
         let fail_once = |paths: &[&str]| {
+            let before_failure = stored_rows(&db);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(true));
             let failed = sync_changed_paths(dir.path(), &db, paths.iter().copied());
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(false));
             assert!(failed.is_err(), "the injected failure must stop the sync");
             assert_eq!(
-                cfml_marker(&db),
-                None,
-                "a failed sync leaves the marker away"
+                stored_rows(&db),
+                before_failure,
+                "a failed sync leaves the index as it was"
             );
         };
 
         write_files(dir.path(), &[CFML_MIDDLE_SECOND]);
         fail_once(&["system/Middle.cfc"]);
-        sync_changed_paths(dir.path(), &db, Vec::<&str>::new()).unwrap();
+        sync_changed_paths(dir.path(), &db, ["system/Middle.cfc"]).unwrap();
         assert_eq!(cfml_marker(&db), version);
         let fresh = [
             CFML_FIRST,
@@ -5145,7 +5175,7 @@ pub(crate) mod tests {
         write_files(dir.path(), &[CFML_MIDDLE_FIRST]);
         fail_once(&["system/Middle.cfc"]);
         write_files(dir.path(), &[CFML_SPARE_EDITED]);
-        sync_changed_paths(dir.path(), &db, ["system/Spare.cfc"]).unwrap();
+        sync_changed_paths(dir.path(), &db, ["system/Middle.cfc", "system/Spare.cfc"]).unwrap();
         assert_eq!(cfml_marker(&db), version);
         let fresh = [
             CFML_FIRST,
@@ -5180,13 +5210,12 @@ pub(crate) mod tests {
     const CFML_TYPED_SCRIPT: (&str, &str) =
         ("views/run.cfs", "svc = new UserService();\nsvc.save(2);\n");
 
-    /// W4-CF-02: a sync that removes one of two same-named components and
-    /// fails before resolving leaves the typed calls of a template and a
-    /// script parked; the next sync, with nothing changed or an unrelated
-    /// change, re-resolves every CFML file, so they reach the remaining
-    /// component as a fresh index has them.
+    /// W4-CF-02: a sync that removes one of two same-named components and fails before resolving is
+    /// rolled back whole, leaving the index as it was; its retry, beside an unrelated change,
+    /// brings the typed calls of a template and a script to the remaining component as a fresh
+    /// index has them.
     #[test]
-    fn a_cfml_typed_call_parked_by_a_failed_sync_reaches_the_remaining_namesake() {
+    fn a_cfml_typed_call_reaches_the_remaining_namesake_once_a_failed_removal_is_retried() {
         let reaches = |db: &Path| {
             edge_projection(db)
                 .iter()
@@ -5212,22 +5241,23 @@ pub(crate) mod tests {
             assert_eq!(reaches(&db), 0, "{:#?}", edge_projection(&db));
 
             std::fs::remove_file(dir.path().join(CFML_USER_B.0)).unwrap();
+            let before_failure = stored_rows(&db);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(true));
             let failed = sync_changed_paths(dir.path(), &db, [CFML_USER_B.0]);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(false));
             assert!(failed.is_err(), "the injected failure must stop the sync");
             assert_eq!(
-                cfml_marker(&db),
-                None,
-                "a failed sync leaves the marker away"
+                stored_rows(&db),
+                before_failure,
+                "a failed sync leaves the index as it was"
             );
 
             let spare = if unrelated {
                 write_files(dir.path(), &[CFML_SPARE_EDITED]);
-                sync_changed_paths(dir.path(), &db, [CFML_SPARE.0]).unwrap();
+                sync_changed_paths(dir.path(), &db, [CFML_USER_B.0, CFML_SPARE.0]).unwrap();
                 CFML_SPARE_EDITED
             } else {
-                sync_changed_paths(dir.path(), &db, Vec::<&str>::new()).unwrap();
+                sync_changed_paths(dir.path(), &db, [CFML_USER_B.0]).unwrap();
                 CFML_SPARE
             };
             assert_eq!(
@@ -5274,13 +5304,12 @@ pub(crate) mod tests {
         "struct Spare {\n    let count = 1\n}\n",
     );
 
-    /// W4-SW-01: a sync failing after its mutations leaves the Swift marker
-    /// away, so the next sync, with nothing changed or with an unrelated
-    /// change, re-resolves every Swift file and rebuilds the rows: the
-    /// subclass's bare nested type, out of scope once the middle class names
-    /// another superclass, ends where a fresh index puts it.
+    /// W4-SW-01: a sync failing after its mutations is rolled back whole, leaving the index as it
+    /// was, and its retry (the watcher keeps a failed batch), alone or beside an unrelated change,
+    /// puts the subclass's bare nested type, out of scope once the middle class names another
+    /// superclass, where a fresh index puts it.
     #[test]
-    fn a_swift_sync_failing_after_its_mutations_leaves_the_next_one_to_reconcile() {
+    fn a_swift_sync_failing_after_its_mutations_is_undone_and_its_retry_converges() {
         let in_scope = |db: &Path| {
             edge_projection(db)
                 .iter()
@@ -5303,22 +5332,23 @@ pub(crate) mod tests {
             assert!(in_scope(&db), "{:#?}", edge_projection(&db));
 
             write_files(dir.path(), &[SWIFT_MIDDLE_OTHER]);
+            let before_failure = stored_rows(&db);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(true));
             let failed = sync_changed_paths(dir.path(), &db, [SWIFT_MIDDLE_OTHER.0]);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(false));
             assert!(failed.is_err(), "the injected failure must stop the sync");
             assert_eq!(
-                swift_marker(&db),
-                None,
-                "a failed sync leaves the marker away"
+                stored_rows(&db),
+                before_failure,
+                "a failed sync leaves the index as it was"
             );
 
             let spare = if unrelated {
                 write_files(dir.path(), &[SWIFT_SPARE_EDITED]);
-                sync_changed_paths(dir.path(), &db, [SWIFT_SPARE.0]).unwrap();
+                sync_changed_paths(dir.path(), &db, [SWIFT_MIDDLE_OTHER.0, SWIFT_SPARE.0]).unwrap();
                 SWIFT_SPARE_EDITED
             } else {
-                sync_changed_paths(dir.path(), &db, Vec::<&str>::new()).unwrap();
+                sync_changed_paths(dir.path(), &db, [SWIFT_MIDDLE_OTHER.0]).unwrap();
                 SWIFT_SPARE
             };
             assert_eq!(
@@ -5365,13 +5395,12 @@ pub(crate) mod tests {
         "@interface SDSpare : NSObject\n@property (nonatomic) NSURL *url;\n@end\n",
     );
 
-    /// W4-SW-04: a sync failing after its mutations leaves the Objective-C
-    /// marker away, so the next sync, with nothing changed or with an
-    /// unrelated change, re-resolves every Objective-C file and rebuilds the
-    /// rows: the subclass's `[self prepare]`, whose hierarchy now passes the
-    /// other base, ends where a fresh index puts it.
+    /// W4-SW-04: a sync failing after its mutations is rolled back whole, leaving the index as it
+    /// was, and its retry (the watcher keeps a failed batch), alone or beside an unrelated change,
+    /// puts the subclass's `[self prepare]`, whose hierarchy now passes the other base, where a
+    /// fresh index puts it.
     #[test]
-    fn an_objc_sync_failing_after_its_mutations_leaves_the_next_one_to_reconcile() {
+    fn an_objc_sync_failing_after_its_mutations_is_undone_and_its_retry_converges() {
         let to_other = |db: &Path| {
             edge_projection(db).iter().any(|edge| {
                 edge.contains("SDCache::run -[calls]-> Core/SDOther.m:SDOther::prepare")
@@ -5400,22 +5429,23 @@ pub(crate) mod tests {
             assert!(!to_other(&db), "{:#?}", edge_projection(&db));
 
             write_files(dir.path(), &[OBJC_MIDDLE_OTHER]);
+            let before_failure = stored_rows(&db);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(true));
             let failed = sync_changed_paths(dir.path(), &db, [OBJC_MIDDLE_OTHER.0]);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(false));
             assert!(failed.is_err(), "the injected failure must stop the sync");
             assert_eq!(
-                objc_marker(&db),
-                None,
-                "a failed sync leaves the marker away"
+                stored_rows(&db),
+                before_failure,
+                "a failed sync leaves the index as it was"
             );
 
             let spare = if unrelated {
                 write_files(dir.path(), &[OBJC_SPARE_EDITED]);
-                sync_changed_paths(dir.path(), &db, [OBJC_SPARE.0]).unwrap();
+                sync_changed_paths(dir.path(), &db, [OBJC_MIDDLE_OTHER.0, OBJC_SPARE.0]).unwrap();
                 OBJC_SPARE_EDITED
             } else {
-                sync_changed_paths(dir.path(), &db, Vec::<&str>::new()).unwrap();
+                sync_changed_paths(dir.path(), &db, [OBJC_MIDDLE_OTHER.0]).unwrap();
                 OBJC_SPARE
             };
             assert_eq!(
@@ -5535,13 +5565,12 @@ pub(crate) mod tests {
         "<?php\nnamespace App;\n\nclass Spare\n{\n    public function idle() {}\n}\n",
     );
 
-    /// W4-PHP-01: a sync failing after its mutations leaves the PHP marker
-    /// away, so the next sync, with nothing changed or with an unrelated
-    /// change, re-resolves every PHP file and rebuilds the rows: the
-    /// subclass's `$this->prepare()`, whose ancestry now passes the other
-    /// base, ends where a fresh index puts it.
+    /// W4-PHP-01: a sync failing after its mutations is rolled back whole, leaving the index as it
+    /// was, and its retry (the watcher keeps a failed batch), alone or beside an unrelated change,
+    /// puts the subclass's `$this->prepare()`, whose ancestry now passes the other base, where a
+    /// fresh index puts it.
     #[test]
-    fn a_php_sync_failing_after_its_mutations_leaves_the_next_one_to_reconcile() {
+    fn a_php_sync_failing_after_its_mutations_is_undone_and_its_retry_converges() {
         let to_other = |db: &Path| {
             edge_projection(db).iter().any(|edge| {
                 edge.contains("App::Child::run -[calls]-> src/Other.php:App::Other::prepare")
@@ -5561,22 +5590,23 @@ pub(crate) mod tests {
             assert!(!to_other(&db), "{:#?}", edge_projection(&db));
 
             write_files(dir.path(), &[PHP_MIDDLE_OTHER]);
+            let before_failure = stored_rows(&db);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(true));
             let failed = sync_changed_paths(dir.path(), &db, [PHP_MIDDLE_OTHER.0]);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(false));
             assert!(failed.is_err(), "the injected failure must stop the sync");
             assert_eq!(
-                php_marker(&db),
-                None,
-                "a failed sync leaves the marker away"
+                stored_rows(&db),
+                before_failure,
+                "a failed sync leaves the index as it was"
             );
 
             let spare = if unrelated {
                 write_files(dir.path(), &[PHP_SPARE_EDITED]);
-                sync_changed_paths(dir.path(), &db, [PHP_SPARE.0]).unwrap();
+                sync_changed_paths(dir.path(), &db, [PHP_MIDDLE_OTHER.0, PHP_SPARE.0]).unwrap();
                 PHP_SPARE_EDITED
             } else {
-                sync_changed_paths(dir.path(), &db, Vec::<&str>::new()).unwrap();
+                sync_changed_paths(dir.path(), &db, [PHP_MIDDLE_OTHER.0]).unwrap();
                 PHP_SPARE
             };
             assert_eq!(php_marker(&db), Some(crate::php_heads::VERSION.to_string()));
@@ -5688,13 +5718,11 @@ pub(crate) mod tests {
     const PY_SPARE: (&str, &str) = ("pkg/spare.py", "def idle():\n    return 0\n");
     const PY_SPARE_EDITED: (&str, &str) = ("pkg/spare.py", "def idle():\n    return 1\n");
 
-    /// W5-07: a sync failing after its mutations leaves the class-head marker
-    /// away, so the next sync, with nothing changed or with an unrelated
-    /// change, re-resolves every file a walk from a class name reads and
-    /// rebuilds the rows: `User.create()`, whose class now extends the other
-    /// base, ends where a fresh index puts it.
+    /// W5-07: a sync failing after its mutations is rolled back whole, leaving the index as it was,
+    /// and its retry (the watcher keeps a failed batch), alone or beside an unrelated change, puts
+    /// `User.create()`, whose class now extends the other base, where a fresh index puts it.
     #[test]
-    fn a_class_head_sync_failing_after_its_mutations_leaves_the_next_one_to_reconcile() {
+    fn a_class_head_sync_failing_after_its_mutations_is_undone_and_its_retry_converges() {
         let to_other = |db: &Path| {
             edge_projection(db)
                 .iter()
@@ -5717,22 +5745,23 @@ pub(crate) mod tests {
             assert!(!to_other(&db), "{:#?}", edge_projection(&db));
 
             write_files(dir.path(), &[PY_USER_OTHER]);
+            let before_failure = stored_rows(&db);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(true));
             let failed = sync_changed_paths(dir.path(), &db, [PY_USER_OTHER.0]);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(false));
             assert!(failed.is_err(), "the injected failure must stop the sync");
             assert_eq!(
-                class_heads_marker(&db),
-                None,
-                "a failed sync leaves the marker away"
+                stored_rows(&db),
+                before_failure,
+                "a failed sync leaves the index as it was"
             );
 
             let spare = if unrelated {
                 write_files(dir.path(), &[PY_SPARE_EDITED]);
-                sync_changed_paths(dir.path(), &db, [PY_SPARE.0]).unwrap();
+                sync_changed_paths(dir.path(), &db, [PY_USER_OTHER.0, PY_SPARE.0]).unwrap();
                 PY_SPARE_EDITED
             } else {
-                sync_changed_paths(dir.path(), &db, Vec::<&str>::new()).unwrap();
+                sync_changed_paths(dir.path(), &db, [PY_USER_OTHER.0]).unwrap();
                 PY_SPARE
             };
             assert_eq!(
@@ -5830,12 +5859,11 @@ pub(crate) mod tests {
             .any(|edge| edge.contains("src/main.ts -[imports]-> src/lib/math.ts:double"))
     }
 
-    /// W5-06: a sync failing after a control file's change left the control
-    /// marker away, so the next sync, with nothing changed or with an
-    /// unrelated change, re-resolves every JS-family file and rewrites the
-    /// rows: the alias import ends where a fresh index puts it.
+    /// W5-06: a sync failing after a control file's change is rolled back whole, leaving the index
+    /// as it was, and its retry (the watcher keeps a failed batch), alone or beside an unrelated
+    /// change, puts the alias import where a fresh index puts it.
     #[test]
-    fn a_control_input_sync_failing_after_its_mutations_leaves_the_next_one_to_reconcile() {
+    fn a_control_input_sync_failing_after_its_mutations_is_undone_and_its_retry_converges() {
         for unrelated in [false, true] {
             let dir = TestDir::new(if unrelated {
                 "control-inputs-fail-unrelated"
@@ -5853,22 +5881,23 @@ pub(crate) mod tests {
             assert!(!imports_double(&db), "{:#?}", edge_projection(&db));
 
             write_files(dir.path(), &[TS_CONFIG_PATHS]);
+            let before_failure = stored_rows(&db);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(true));
             let failed = sync_changed_paths(dir.path(), &db, [TS_CONFIG_PATHS.0]);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(false));
             assert!(failed.is_err(), "the injected failure must stop the sync");
             assert_eq!(
-                metadata(&db, crate::control_inputs::VERSION_KEY),
-                None,
-                "a failed sync leaves the marker away"
+                stored_rows(&db),
+                before_failure,
+                "a failed sync leaves the index as it was"
             );
 
             let spare = if unrelated {
                 write_files(dir.path(), &[TS_SPARE_EDITED]);
-                sync_changed_paths(dir.path(), &db, [TS_SPARE.0]).unwrap();
+                sync_changed_paths(dir.path(), &db, [TS_CONFIG_PATHS.0, TS_SPARE.0]).unwrap();
                 TS_SPARE_EDITED
             } else {
-                sync_changed_paths(dir.path(), &db, Vec::<&str>::new()).unwrap();
+                sync_changed_paths(dir.path(), &db, [TS_CONFIG_PATHS.0]).unwrap();
                 TS_SPARE
             };
             assert_eq!(
@@ -6222,13 +6251,11 @@ pub(crate) mod tests {
         "unit Spare;\ninterface\nimplementation\nprocedure Idle;\nbegin\nend;\nend.\n",
     );
 
-    /// W4-PHP-03: a sync failing after its mutations leaves the case-folded
-    /// marker away, so the next sync, with nothing changed or with an
-    /// unrelated change, re-resolves every PHP, Pascal and CFML file: the
-    /// Pascal `formatprice(10)` reaches the `FormatPrice` the failed sync
-    /// indexed, as a fresh index has it.
+    /// W4-PHP-03: a sync failing after its mutations is rolled back whole, leaving the index as it
+    /// was, and its retry (the watcher keeps a failed batch), alone or beside an unrelated change,
+    /// brings the Pascal `formatprice(10)` to the new `FormatPrice`, as a fresh index has it.
     #[test]
-    fn a_case_folded_sync_failing_after_its_mutations_leaves_the_next_one_to_reconcile() {
+    fn a_case_folded_sync_failing_after_its_mutations_is_undone_and_its_retry_converges() {
         let to_price = |db: &Path| {
             edge_projection(db)
                 .iter()
@@ -6251,22 +6278,23 @@ pub(crate) mod tests {
             assert!(!to_price(&db), "{:#?}", edge_projection(&db));
 
             write_files(dir.path(), &[PAS_PRICES]);
+            let before_failure = stored_rows(&db);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(true));
             let failed = sync_changed_paths(dir.path(), &db, [PAS_PRICES.0]);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(false));
             assert!(failed.is_err(), "the injected failure must stop the sync");
             assert_eq!(
-                case_folded_marker(&db),
-                None,
-                "a failed sync leaves the marker away"
+                stored_rows(&db),
+                before_failure,
+                "a failed sync leaves the index as it was"
             );
 
             let spare = if unrelated {
                 write_files(dir.path(), &[PAS_SPARE_EDITED]);
-                sync_changed_paths(dir.path(), &db, [PAS_SPARE.0]).unwrap();
+                sync_changed_paths(dir.path(), &db, [PAS_PRICES.0, PAS_SPARE.0]).unwrap();
                 PAS_SPARE_EDITED
             } else {
-                sync_changed_paths(dir.path(), &db, Vec::<&str>::new()).unwrap();
+                sync_changed_paths(dir.path(), &db, [PAS_PRICES.0]).unwrap();
                 PAS_SPARE
             };
             assert_eq!(
@@ -6359,13 +6387,12 @@ pub(crate) mod tests {
     const LUA_SPARE: (&str, &str) = ("kong/spare.lua", "return {}\n");
     const LUA_SPARE_EDITED: (&str, &str) = ("kong/spare.lua", "local idle = 1\nreturn {}\n");
 
-    /// W4-LUA-01: a sync failing after its mutations leaves the Lua marker
-    /// away, so the next sync, with nothing changed or with an unrelated
-    /// change, re-resolves every Lua file: the call through `local cp =
-    /// phases.check` reaches what the failed sync's module started handing
-    /// out, as a fresh index has it.
+    /// W4-LUA-01: a sync failing after its mutations is rolled back whole, leaving the index as it
+    /// was, and its retry (the watcher keeps a failed batch), alone or beside an unrelated change,
+    /// brings the call through `local cp = phases.check` to what the module now hands out, as a
+    /// fresh index has it.
     #[test]
-    fn a_lua_sync_failing_after_its_mutations_leaves_the_next_one_to_reconcile() {
+    fn a_lua_sync_failing_after_its_mutations_is_undone_and_its_retry_converges() {
         let to_check = |db: &Path| {
             edge_projection(db)
                 .iter()
@@ -6388,22 +6415,23 @@ pub(crate) mod tests {
             assert!(!to_check(&db), "{:#?}", edge_projection(&db));
 
             write_files(dir.path(), &[LUA_PHASES_EXPORTING]);
+            let before_failure = stored_rows(&db);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(true));
             let failed = sync_changed_paths(dir.path(), &db, [LUA_PHASES.0]);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(false));
             assert!(failed.is_err(), "the injected failure must stop the sync");
             assert_eq!(
-                lua_marker(&db),
-                None,
-                "a failed sync leaves the marker away"
+                stored_rows(&db),
+                before_failure,
+                "a failed sync leaves the index as it was"
             );
 
             let spare = if unrelated {
                 write_files(dir.path(), &[LUA_SPARE_EDITED]);
-                sync_changed_paths(dir.path(), &db, [LUA_SPARE.0]).unwrap();
+                sync_changed_paths(dir.path(), &db, [LUA_PHASES.0, LUA_SPARE.0]).unwrap();
                 LUA_SPARE_EDITED
             } else {
-                sync_changed_paths(dir.path(), &db, Vec::<&str>::new()).unwrap();
+                sync_changed_paths(dir.path(), &db, [LUA_PHASES.0]).unwrap();
                 LUA_SPARE
             };
             assert_eq!(
@@ -6509,13 +6537,11 @@ pub(crate) mod tests {
         assert_eq!(edge_projection(&db), expected);
     }
 
-    /// W4-LUA-01: a rebuild for an unreadable row starts with the Lua marker
-    /// still current and withdraws it before it changes anything, so one
-    /// stopping once the old rows are purged and only one is written back
-    /// leaves the next sync, with nothing changed, to rebuild them all and
-    /// re-resolve every Lua file.
+    /// W4-LUA-01: a rebuild for an unreadable row that stops once the old rows are purged is rolled
+    /// back whole, leaving the unreadable row in place, so the next sync, with nothing changed,
+    /// rebuilds every row and re-resolves every Lua file.
     #[test]
-    fn a_lua_row_rebuild_stopping_partway_leaves_the_next_sync_to_finish_it() {
+    fn a_lua_row_rebuild_stopping_partway_is_undone_and_the_next_sync_redoes_it() {
         let version = Some(crate::lua_modules::VERSION.to_string());
         let dir = TestDir::new("lua-modules-rebuild-partway");
         let db = default_db_path(dir.path()).unwrap();
@@ -6532,6 +6558,7 @@ pub(crate) mod tests {
                 "{not a row",
             )
             .unwrap();
+        let before_failure = stored_rows(&db);
         FAIL_AFTER_LUA_ROW_PURGE.with(|fail| fail.set(true));
         let failed = sync_changed_paths(dir.path(), &db, Vec::<&str>::new());
         FAIL_AFTER_LUA_ROW_PURGE.with(|fail| fail.set(false));
@@ -6540,11 +6567,10 @@ pub(crate) mod tests {
             "the injected failure must stop the rebuild"
         );
         assert_eq!(
-            lua_marker(&db),
-            None,
-            "the rebuild withdrew the marker first"
+            stored_rows(&db),
+            before_failure,
+            "a failed sync leaves the index as it was"
         );
-        assert_eq!(lua_rows(&db).len(), 1, "{:#?}", lua_rows(&db));
         let dropped = Store::open(&db)
             .unwrap()
             .changed_rows("edges", |conn| {
@@ -6575,13 +6601,13 @@ pub(crate) mod tests {
     const R_SPARE: (&str, &str) = ("R/spare.R", "spare <- function() 1\n");
     const R_SPARE_EDITED: (&str, &str) = ("R/spare.R", "spare <- function() 2\n");
 
-    /// W4-R-01: a sync failing after it wrote `c <- list(f = function(x)
-    /// x)`, before resolving, leaves the next sync, with nothing changed or
-    /// with an unrelated change, to bring the call in another file to `c`, as
-    /// a fresh index has it: no node of `c` changed, and its line is what
-    /// the data-binding rule reads (upstream #2239).
+    /// W4-R-01: a sync failing after it wrote `c <- list(f = function(x) x)`, before resolving, is
+    /// rolled back whole, leaving the index as it was, and its retry (the watcher keeps a failed
+    /// batch), alone or beside an unrelated change, brings the call in another file to `c`, as a
+    /// fresh index has it: no node of `c` changed, and its line is what the data-binding rule reads
+    /// (upstream #2239).
     #[test]
-    fn an_r_sync_failing_after_its_mutations_leaves_the_next_one_to_reconcile() {
+    fn an_r_sync_failing_after_its_mutations_is_undone_and_its_retry_converges() {
         let to_c = |db: &Path| {
             edge_projection(db)
                 .iter()
@@ -6601,18 +6627,23 @@ pub(crate) mod tests {
             assert!(!to_c(&db), "{:#?}", edge_projection(&db));
 
             write_files(dir.path(), &[R_DATA_FUNCTION]);
+            let before_failure = stored_rows(&db);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(true));
             let failed = sync_changed_paths(dir.path(), &db, [R_DATA.0]);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(false));
             assert!(failed.is_err(), "the injected failure must stop the sync");
-            assert_eq!(r_marker(&db), None, "a failed sync leaves the marker away");
+            assert_eq!(
+                stored_rows(&db),
+                before_failure,
+                "a failed sync leaves the index as it was"
+            );
 
             let spare = if unrelated {
                 write_files(dir.path(), &[R_SPARE_EDITED]);
-                sync_changed_paths(dir.path(), &db, [R_SPARE.0]).unwrap();
+                sync_changed_paths(dir.path(), &db, [R_DATA.0, R_SPARE.0]).unwrap();
                 R_SPARE_EDITED
             } else {
-                sync_changed_paths(dir.path(), &db, Vec::<&str>::new()).unwrap();
+                sync_changed_paths(dir.path(), &db, [R_DATA.0]).unwrap();
                 R_SPARE
             };
             let fresh = [R_DATA_FUNCTION, R_USE, spare];
@@ -6691,12 +6722,12 @@ pub(crate) mod tests {
     const DART_SPARE: (&str, &str) = ("lib/spare.dart", "class Spare {}\n");
     const DART_SPARE_EDITED: (&str, &str) = ("lib/spare.dart", "class Spare {}\n\nclass Idle {}\n");
 
-    /// W4-DART-01: a sync failing after it wrote `class Cubit extends Base`,
-    /// before resolving, leaves the next sync, with nothing changed or with
-    /// an unrelated change, to bring the bare `emit(1)` in a subclass in
+    /// W4-DART-01: a sync failing after it wrote `class Cubit extends Base`, before resolving, is
+    /// rolled back whole, leaving the index as it was, and its retry (the watcher keeps a failed
+    /// batch), alone or beside an unrelated change, brings the bare `emit(1)` in a subclass in
     /// another file to `Base::emit`, as a fresh index has it.
     #[test]
-    fn a_dart_sync_failing_after_its_mutations_leaves_the_next_one_to_reconcile() {
+    fn a_dart_sync_failing_after_its_mutations_is_undone_and_its_retry_converges() {
         let to_emit = |db: &Path| {
             edge_projection(db)
                 .iter()
@@ -6719,22 +6750,23 @@ pub(crate) mod tests {
             assert!(!to_emit(&db), "{:#?}", edge_projection(&db));
 
             write_files(dir.path(), &[DART_CUBIT_EXTENDING]);
+            let before_failure = stored_rows(&db);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(true));
             let failed = sync_changed_paths(dir.path(), &db, [DART_CUBIT.0]);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(false));
             assert!(failed.is_err(), "the injected failure must stop the sync");
             assert_eq!(
-                dart_marker(&db),
-                None,
-                "a failed sync leaves the marker away"
+                stored_rows(&db),
+                before_failure,
+                "a failed sync leaves the index as it was"
             );
 
             let spare = if unrelated {
                 write_files(dir.path(), &[DART_SPARE_EDITED]);
-                sync_changed_paths(dir.path(), &db, [DART_SPARE.0]).unwrap();
+                sync_changed_paths(dir.path(), &db, [DART_CUBIT.0, DART_SPARE.0]).unwrap();
                 DART_SPARE_EDITED
             } else {
-                sync_changed_paths(dir.path(), &db, Vec::<&str>::new()).unwrap();
+                sync_changed_paths(dir.path(), &db, [DART_CUBIT.0]).unwrap();
                 DART_SPARE
             };
             assert_eq!(
@@ -6800,11 +6832,10 @@ pub(crate) mod tests {
         assert_eq!(edge_projection(&db), expected);
     }
 
-    /// W4-DART-01: a marker still current over a row that cannot be read
-    /// rebuilds the rows and re-resolves every Dart file in a sync with
-    /// nothing changed; a rebuild stopping once the old rows are purged and
-    /// one is written back leaves the marker away, so the next sync finishes
-    /// it.
+    /// W4-DART-01: a marker still current over a row that cannot be read rebuilds the rows and
+    /// re-resolves every Dart file in a sync with nothing changed; a rebuild stopping once the old
+    /// rows are purged is rolled back whole, leaving the unreadable row, so the next sync rebuilds
+    /// them.
     #[test]
     fn a_dart_row_that_cannot_be_read_is_rebuilt_even_after_a_rebuild_stops_partway() {
         let version = Some(crate::dart_heads::VERSION.to_string());
@@ -6822,6 +6853,7 @@ pub(crate) mod tests {
                 "{not a row",
             )
             .unwrap();
+        let before_failure = stored_rows(&db);
         FAIL_AFTER_DART_ROW_PURGE.with(|fail| fail.set(true));
         let failed = sync_changed_paths(dir.path(), &db, Vec::<&str>::new());
         FAIL_AFTER_DART_ROW_PURGE.with(|fail| fail.set(false));
@@ -6830,11 +6862,10 @@ pub(crate) mod tests {
             "the injected failure must stop the rebuild"
         );
         assert_eq!(
-            dart_marker(&db),
-            None,
-            "the rebuild withdrew the marker first"
+            stored_rows(&db),
+            before_failure,
+            "a failed sync leaves the index as it was"
         );
-        assert_eq!(dart_rows(&db).len(), 1, "{:#?}", dart_rows(&db));
         let dropped = Store::open(&db)
             .unwrap()
             .changed_rows("edges", |conn| {
@@ -6884,12 +6915,12 @@ pub(crate) mod tests {
             .any(|edge| edge.contains("-[calls]-> lib/util.dart:helper"))
     }
 
-    /// W4-DART-02: a sync failing after it wrote the library's new import,
-    /// before resolving, leaves the next sync, with nothing changed or with
-    /// an unrelated change, to bring the unchanged part's `helper()` to what
+    /// W4-DART-02: a sync failing after it wrote the library's new import, before resolving, is
+    /// rolled back whole, leaving the index as it was, and its retry (the watcher keeps a failed
+    /// batch), alone or beside an unrelated change, brings the unchanged part's `helper()` to what
     /// the import brings in, as a fresh index has it.
     #[test]
-    fn a_dart_library_sync_failing_after_its_mutations_leaves_the_next_one_to_reconcile() {
+    fn a_dart_library_sync_failing_after_its_mutations_is_undone_and_its_retry_converges() {
         for unrelated in [false, true] {
             let dir = TestDir::new(if unrelated {
                 "dart-libraries-fail-unrelated"
@@ -6908,22 +6939,23 @@ pub(crate) mod tests {
             assert!(!reaches_helper(&db), "{:#?}", edge_projection(&db));
 
             write_files(dir.path(), &[DART_LIB_IMPORTING]);
+            let before_failure = stored_rows(&db);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(true));
             let failed = sync_changed_paths(dir.path(), &db, [DART_LIB.0]);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(false));
             assert!(failed.is_err(), "the injected failure must stop the sync");
             assert_eq!(
-                dart_library_marker(&db),
-                None,
-                "a failed sync leaves the marker away"
+                stored_rows(&db),
+                before_failure,
+                "a failed sync leaves the index as it was"
             );
 
             let spare = if unrelated {
                 write_files(dir.path(), &[DART_SPARE_EDITED]);
-                sync_changed_paths(dir.path(), &db, [DART_SPARE.0]).unwrap();
+                sync_changed_paths(dir.path(), &db, [DART_LIB.0, DART_SPARE.0]).unwrap();
                 DART_SPARE_EDITED
             } else {
-                sync_changed_paths(dir.path(), &db, Vec::<&str>::new()).unwrap();
+                sync_changed_paths(dir.path(), &db, [DART_LIB.0]).unwrap();
                 DART_SPARE
             };
             assert_eq!(
@@ -6968,12 +7000,12 @@ pub(crate) mod tests {
             .any(|edge| edge.contains("lib/main.dart -[imports]-> packages/kit/lib/kit.dart"))
     }
 
-    /// W5-06: a sync failing after a package's pubspec renamed it, before
-    /// resolving, leaves the next sync, with nothing changed or with an
-    /// unrelated change, to strand the import of the old name as a fresh
-    /// index does, and to write the pubspec rows a fresh index writes.
+    /// W5-06: a sync failing after a package's pubspec renamed it, before resolving, is rolled back
+    /// whole, leaving the index as it was, and its retry (the watcher keeps a failed batch), alone
+    /// or beside an unrelated change, strands the import of the old name as a fresh index does, and
+    /// writes the pubspec rows a fresh index writes.
     #[test]
-    fn a_pubspec_sync_failing_after_its_mutations_leaves_the_next_one_to_reconcile() {
+    fn a_pubspec_sync_failing_after_its_mutations_is_undone_and_its_retry_converges() {
         for unrelated in [false, true] {
             let dir = TestDir::new(if unrelated {
                 "dart-pubspec-fail-unrelated"
@@ -6993,22 +7025,23 @@ pub(crate) mod tests {
             );
 
             write_files(dir.path(), &[KIT_PUBSPEC_RENAMED]);
+            let before_failure = stored_rows(&db);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(true));
             let failed = sync_changed_paths(dir.path(), &db, [KIT_PUBSPEC.0]);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(false));
             assert!(failed.is_err(), "the injected failure must stop the sync");
             assert_eq!(
-                dart_library_marker(&db),
-                None,
-                "a failed sync leaves the marker away"
+                stored_rows(&db),
+                before_failure,
+                "a failed sync leaves the index as it was"
             );
 
             let spare = if unrelated {
                 write_files(dir.path(), &[DART_SPARE_EDITED]);
-                sync_changed_paths(dir.path(), &db, [DART_SPARE.0]).unwrap();
+                sync_changed_paths(dir.path(), &db, [KIT_PUBSPEC.0, DART_SPARE.0]).unwrap();
                 DART_SPARE_EDITED
             } else {
-                sync_changed_paths(dir.path(), &db, Vec::<&str>::new()).unwrap();
+                sync_changed_paths(dir.path(), &db, [KIT_PUBSPEC.0]).unwrap();
                 DART_SPARE
             };
             assert_eq!(
@@ -7169,11 +7202,10 @@ pub(crate) mod tests {
         assert_eq!(edge_projection(&db), expected);
     }
 
-    /// W4-DART-02: a marker still current over a row that cannot be read
-    /// rebuilds the rows and re-resolves every Dart file in a sync with
-    /// nothing changed; a rebuild stopping once the old rows are purged and
-    /// one is written back leaves the marker away, so the next sync finishes
-    /// it.
+    /// W4-DART-02: a marker still current over a row that cannot be read rebuilds the rows and
+    /// re-resolves every Dart file in a sync with nothing changed; a rebuild stopping once the old
+    /// rows are purged is rolled back whole, leaving the unreadable row, so the next sync rebuilds
+    /// them.
     #[test]
     fn a_dart_library_row_that_cannot_be_read_is_rebuilt_even_after_a_rebuild_stops_partway() {
         let version = Some(crate::dart_libraries::VERSION.to_string());
@@ -7192,6 +7224,7 @@ pub(crate) mod tests {
                 "{not a row",
             )
             .unwrap();
+        let before_failure = stored_rows(&db);
         FAIL_AFTER_DART_LIBRARY_ROW_PURGE.with(|fail| fail.set(true));
         let failed = sync_changed_paths(dir.path(), &db, Vec::<&str>::new());
         FAIL_AFTER_DART_LIBRARY_ROW_PURGE.with(|fail| fail.set(false));
@@ -7200,15 +7233,9 @@ pub(crate) mod tests {
             "the injected failure must stop the rebuild"
         );
         assert_eq!(
-            dart_library_marker(&db),
-            None,
-            "the rebuild withdrew the marker first"
-        );
-        assert_eq!(
-            dart_library_rows(&db).len(),
-            1,
-            "{:#?}",
-            dart_library_rows(&db)
+            stored_rows(&db),
+            before_failure,
+            "a failed sync leaves the index as it was"
         );
         let dropped = Store::open(&db)
             .unwrap()
@@ -7264,12 +7291,11 @@ pub(crate) mod tests {
         "package h\n\ntype spare struct {\n\tcount int\n}\n",
     );
 
-    /// W4-GO-01: a sync failing after its mutations leaves the Go marker
-    /// away, so the next sync, with nothing changed or with an unrelated
-    /// change, re-resolves every Go file and rebuilds the rows: the call a
-    /// changed embedding moves ends where a fresh index puts it.
+    /// W4-GO-01: a sync failing after its mutations is rolled back whole, leaving the index as it
+    /// was, and its retry (the watcher keeps a failed batch), alone or beside an unrelated change,
+    /// puts the call a changed embedding moves where a fresh index puts it.
     #[test]
-    fn a_go_sync_failing_after_its_mutations_leaves_the_next_one_to_reconcile() {
+    fn a_go_sync_failing_after_its_mutations_is_undone_and_its_retry_converges() {
         let to_other = |db: &Path| {
             edge_projection(db)
                 .iter()
@@ -7289,18 +7315,23 @@ pub(crate) mod tests {
             assert!(!to_other(&db), "{:#?}", edge_projection(&db));
 
             write_files(dir.path(), &[GO_SERVER_OTHER]);
+            let before_failure = stored_rows(&db);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(true));
             let failed = sync_changed_paths(dir.path(), &db, [GO_SERVER_OTHER.0]);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(false));
             assert!(failed.is_err(), "the injected failure must stop the sync");
-            assert_eq!(go_marker(&db), None, "a failed sync leaves the marker away");
+            assert_eq!(
+                stored_rows(&db),
+                before_failure,
+                "a failed sync leaves the index as it was"
+            );
 
             let spare = if unrelated {
                 write_files(dir.path(), &[GO_SPARE_EDITED]);
-                sync_changed_paths(dir.path(), &db, [GO_SPARE.0]).unwrap();
+                sync_changed_paths(dir.path(), &db, [GO_SERVER_OTHER.0, GO_SPARE.0]).unwrap();
                 GO_SPARE_EDITED
             } else {
-                sync_changed_paths(dir.path(), &db, Vec::<&str>::new()).unwrap();
+                sync_changed_paths(dir.path(), &db, [GO_SERVER_OTHER.0]).unwrap();
                 GO_SPARE
             };
             assert_eq!(go_marker(&db), Some(crate::go_heads::VERSION.to_string()));
@@ -7346,12 +7377,12 @@ pub(crate) mod tests {
             .unwrap()
     }
 
-    /// W4-RS-03: a sync that fails after the receiver lane re-parked the
-    /// references written through a type that came leaves the marker away,
-    /// and the next sync — with nothing or something unrelated changed —
-    /// re-resolves every Rust file to what a fresh index holds.
+    /// W4-RS-03: a sync that fails after the receiver lane re-parked the references written through
+    /// a type that came is rolled back whole, leaving the index as it was, and its retry (the
+    /// watcher keeps a failed batch), alone or beside an unrelated change, re-resolves them to what
+    /// a fresh index holds.
     #[test]
-    fn a_rust_sync_failing_after_its_mutations_leaves_the_next_one_to_reconcile() {
+    fn a_rust_sync_failing_after_its_mutations_is_undone_and_its_retry_converges() {
         let to_fresh = |db: &Path| {
             edge_projection(db)
                 .iter()
@@ -7381,22 +7412,23 @@ pub(crate) mod tests {
             assert!(!to_fresh(&db), "{:#?}", edge_projection(&db));
 
             write_files(dir.path(), &[RS_ALIAS]);
+            let before_failure = stored_rows(&db);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(true));
             let failed = sync_changed_paths(dir.path(), &db, [RS_ALIAS.0]);
             FAIL_BEFORE_RESOLUTION.with(|fail| fail.set(false));
             assert!(failed.is_err(), "the injected failure must stop the sync");
             assert_eq!(
-                rust_marker(&db),
-                None,
-                "a failed sync leaves the marker away"
+                stored_rows(&db),
+                before_failure,
+                "a failed sync leaves the index as it was"
             );
 
             let spare = if unrelated {
                 write_files(dir.path(), &[RS_SPARE_EDITED]);
-                sync_changed_paths(dir.path(), &db, [RS_SPARE.0]).unwrap();
+                sync_changed_paths(dir.path(), &db, [RS_ALIAS.0, RS_SPARE.0]).unwrap();
                 RS_SPARE_EDITED
             } else {
-                sync_changed_paths(dir.path(), &db, Vec::<&str>::new()).unwrap();
+                sync_changed_paths(dir.path(), &db, [RS_ALIAS.0]).unwrap();
                 RS_SPARE
             };
             assert_eq!(
@@ -7742,14 +7774,12 @@ pub(crate) mod tests {
         );
     }
 
-    /// W4-LIQ-01: a sync that stops after the theme lane found a theme come
-    /// or go, before the per-path pass stored or dropped any of its JSON,
-    /// leaves the moved roots recorded: the next sync with nothing changed,
-    /// or with an unrelated change, takes them up, though no indexed file
-    /// points at the theme (one of JSON templates only), with the marker in
-    /// place or withdrawn by the stopped sync's first change.
+    /// W4-LIQ-01: a sync that stops after the theme lane found a theme come or go, before the
+    /// per-path pass stored or dropped any of its JSON, is rolled back whole, leaving the index as
+    /// it was; its retry, alone or beside an unrelated change, takes the moved roots up, though no
+    /// indexed file points at the theme (one of JSON templates only).
     #[test]
-    fn a_sync_stopped_before_a_shopify_themes_json_moved_leaves_it_to_the_next() {
+    fn a_sync_stopped_before_a_shopify_themes_json_moved_is_undone_and_its_retry_takes_it_up() {
         const TEMPLATE: (&str, &str) = (
             "shop/templates/index.json",
             "{\"sections\":{\"main\":{\"type\":\"main\"}},\"order\":[\"main\"]}",
@@ -7769,13 +7799,15 @@ pub(crate) mod tests {
         );
         let metadata = |key: &str| Store::open(&db).unwrap().get_project_metadata(key).unwrap();
         let fail_once = |paths: &[&str]| {
+            let before_failure = stored_rows(&db);
             FAIL_AFTER_SHOPIFY_REFRESH.with(|fail| fail.set(true));
             let failed = sync_changed_paths(dir.path(), &db, paths.iter().copied());
             FAIL_AFTER_SHOPIFY_REFRESH.with(|fail| fail.set(false));
             assert!(failed.is_err(), "the injected failure must stop the sync");
             assert_eq!(
-                metadata(crate::shopify_themes::PENDING_KEY).as_deref(),
-                Some("[\"shop\"]")
+                stored_rows(&db),
+                before_failure,
+                "a failed sync leaves the index as it was"
             );
         };
 
@@ -7784,7 +7816,7 @@ pub(crate) mod tests {
         write_files(dir.path(), &[SCHEMA]);
         fail_once(&[SCHEMA.0]);
         assert_eq!(stored_paths(&db), [LIQ_SPARE.0]);
-        sync_changed_paths(dir.path(), &db, Vec::<&str>::new()).unwrap();
+        sync_changed_paths(dir.path(), &db, [SCHEMA.0]).unwrap();
         assert_eq!(stored_paths(&db), [TEMPLATE.0, LIQ_SPARE.0]);
         assert_eq!(metadata(crate::shopify_themes::PENDING_KEY), None);
         assert_eq!(
@@ -7797,7 +7829,7 @@ pub(crate) mod tests {
         fs::remove_file(dir.path().join(SCHEMA.0)).unwrap();
         fail_once(&[SCHEMA.0]);
         write_files(dir.path(), &[SPARE_EDITED]);
-        sync_changed_paths(dir.path(), &db, [LIQ_SPARE.0]).unwrap();
+        sync_changed_paths(dir.path(), &db, [SCHEMA.0, LIQ_SPARE.0]).unwrap();
         assert_eq!(stored_paths(&db), [LIQ_SPARE.0]);
         assert_eq!(metadata(crate::shopify_themes::PENDING_KEY), None);
 
@@ -7809,7 +7841,7 @@ pub(crate) mod tests {
             .unwrap()
             .delete_project_metadata(crate::shopify_themes::VERSION_KEY)
             .unwrap();
-        sync_changed_paths(dir.path(), &db, Vec::<&str>::new()).unwrap();
+        sync_changed_paths(dir.path(), &db, [SCHEMA.0]).unwrap();
         assert_eq!(stored_paths(&db), [TEMPLATE.0, LIQ_SPARE.0]);
         assert_eq!(metadata(crate::shopify_themes::VERSION_KEY), version);
         assert_eq!(metadata(crate::shopify_themes::PENDING_KEY), None);
@@ -8482,14 +8514,11 @@ pub(crate) mod tests {
         assert_eq!(stored_refs_marker(&db), None);
     }
 
-    /// S9.1b: a sync failing once a changed file's rows are replaced, and
-    /// before it re-read the files depending on them, took with it the edges
-    /// into the file's old rows: the file's new hash makes it look unchanged,
-    /// and no edge is left to tell which files read it. The next sync, with
-    /// nothing changed, redoes the failed one and ends where a fresh index
-    /// does.
+    /// S9.1b: a sync failing once a changed file's rows are replaced, and before it re-read the
+    /// files depending on them, is rolled back whole, edges into the file's old rows included, so
+    /// the index stays as it was; its retry ends where a fresh index does.
     #[test]
-    fn a_sync_failing_before_its_dependents_leaves_the_next_to_redo_it() {
+    fn a_sync_failing_before_its_dependents_is_undone_and_its_retry_converges() {
         const A: (&str, &str) = ("src/a.rs", "pub fn foo() -> i32 {\n    1\n}\n");
         const A_EDITED: (&str, &str) = ("src/a.rs", "pub fn foo() -> i32 {\n    2\n}\n");
         const B: (&str, &str) = (
@@ -8509,26 +8538,30 @@ pub(crate) mod tests {
         );
 
         write_files(dir.path(), &[A_EDITED]);
+        let before_failure = stored_rows(&db);
         FAIL_BEFORE_FRAMEWORK_REFS.with(|fail| fail.set(true));
         let failed = sync_changed_paths(dir.path(), &db, [A.0]);
         FAIL_BEFORE_FRAMEWORK_REFS.with(|fail| fail.set(false));
         assert!(failed.is_err(), "the injected failure must stop the sync");
-        assert_ne!(edge_projection(&db), fresh, "the failure lost the call");
+        assert_eq!(
+            stored_rows(&db),
+            before_failure,
+            "a failed sync leaves the index as it was"
+        );
 
-        sync_changed_paths(dir.path(), &db, Vec::<&str>::new()).unwrap();
+        sync_changed_paths(dir.path(), &db, [A.0]).unwrap();
         assert_eq!(edge_projection(&db), fresh);
         let store = Store::open(&db).unwrap();
         assert!(!store.is_resolution_incomplete().unwrap());
     }
 
     /// W5-09e: a sync failing once a changed file's base references are
-    /// written and before its framework references are, with the file's new
-    /// hash already committed, leaves the marker away: later syncs extract
-    /// their dependents until a full index writes it again. S9.1b: the next
-    /// sync redoes the failed one, so the file's framework references come
-    /// back.
+    /// written and before its framework references are rolls all of it back:
+    /// the file keeps its old hash and the marker stays. Its retry (the watcher
+    /// keeps a failed batch) gives the file its framework references, so the
+    /// index matches a full index of the edited tree.
     #[test]
-    fn a_sync_failing_before_framework_references_leaves_the_marker_away() {
+    fn a_sync_failing_before_framework_references_is_undone_and_its_retry_converges() {
         let files = [
             GODOT_PROJECT,
             GODOT_FLOW,
@@ -8539,31 +8572,28 @@ pub(crate) mod tests {
         let (dir, db) = fully_indexed("stored-refs-fail", &files);
 
         write_files(dir.path(), &[GODOT_STAGE_EDITED]);
+        let before_failure = stored_rows(&db);
         FAIL_BEFORE_FRAMEWORK_REFS.with(|fail| fail.set(true));
         let failed = sync_changed_paths(dir.path(), &db, ["stage.gd"]);
         FAIL_BEFORE_FRAMEWORK_REFS.with(|fail| fail.set(false));
         assert!(failed.is_err(), "the injected failure must stop the sync");
-        assert_eq!(stored_refs_marker(&db), None);
-
-        sync_changed_paths(dir.path(), &db, Vec::<&str>::new()).unwrap();
-        assert_eq!(stored_refs_marker(&db), None, "nothing changed");
-        // `stage.gd` has its framework references, and with them its edge
-        // into `game_flow.gd`, back, as `hud.gd` kept both.
-        take_dependent_refreshes();
-        write_files(dir.path(), &[GODOT_FLOW_SHIFTED]);
-        sync_changed_paths(dir.path(), &db, ["game_flow.gd"]).unwrap();
         assert_eq!(
-            take_dependent_refreshes(),
-            [
-                refresh("hud.gd", false, false),
-                refresh("stage.gd", false, false)
-            ]
+            stored_rows(&db),
+            before_failure,
+            "a failed sync leaves the index as it was"
         );
-        assert_eq!(stored_refs_marker(&db), None);
 
-        stage_outdated(&dir);
-        sync_project_once(dir.path()).unwrap();
-        assert!(stored_refs_marker(&db).is_some(), "a full index writes it");
+        sync_changed_paths(dir.path(), &db, ["stage.gd"]).unwrap();
+        assert!(stored_refs_marker(&db).is_some(), "the marker stays");
+        let edited = [
+            GODOT_PROJECT,
+            GODOT_FLOW,
+            GODOT_STAGE_EDITED,
+            GODOT_HUD,
+            GODOT_SCENE,
+        ];
+        let (_fresh_dir, fresh_db) = fully_indexed("stored-refs-fail-fresh", &edited);
+        assert_eq!(edge_projection(&db), edge_projection(&fresh_db));
     }
 
     /// W5-09e: `project.godot`'s extraction maps `uid://` autoloads through

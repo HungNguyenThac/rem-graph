@@ -1,8 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use rusqlite::{
-    Connection, OptionalExtension, Row, ToSql, TransactionBehavior, named_params, params,
-};
+use rusqlite::{Connection, OptionalExtension, Row, ToSql, named_params, params};
 use semgraph_core::types::{
     CASE_INSENSITIVE_LANGUAGES, Edge, EdgeKind, FileRecord, Language, Node, NodeKind,
     ReferenceSubkind, UnresolvedRef,
@@ -119,7 +117,7 @@ impl Store {
     /// Uses one batched transaction and an upsert that fires the FTS update trigger on conflicts.
     pub fn upsert_nodes(&mut self, nodes: &[Node]) -> rusqlite::Result<()> {
         validate_nodes(nodes)?;
-        let tx = self.conn.transaction()?;
+        let tx = crate::connection::TxScope::write(&self.conn)?;
         {
             // `nodes` is a view (see `lens.rs`): an upsert cannot use ON CONFLICT
             // on it, so look the id up, then UPDATE or INSERT.
@@ -810,9 +808,7 @@ impl Store {
         // endpoint between the snapshot and the insert: the edge passed the stale
         // filter but tripped `FOREIGN KEY constraint failed`, aborting the sync.
         // Dropping a genuinely-absent endpoint stays byte-identical to before.
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::connection::TxScope::write(&self.conn)?;
         let existing_node_ids = existing_node_ids(&tx, &endpoint_ids)?;
         {
             let mut stmt = tx.prepare_cached(
@@ -948,7 +944,7 @@ impl Store {
     /// Deletes nodes first, with their edges and refs, then the file row; the delete
     /// triggers (`lens.rs`) cascade both.
     pub fn delete_file_record(&mut self, file_path: &str) -> rusqlite::Result<()> {
-        let tx = self.conn.transaction()?;
+        let tx = crate::connection::TxScope::write(&self.conn)?;
         tx.execute("DELETE FROM nodes WHERE file_path = ?", [file_path])?;
         tx.execute("DELETE FROM files WHERE path = ?", [file_path])?;
         tx.commit()
@@ -1022,9 +1018,7 @@ impl Store {
         // between an out-of-transaction snapshot and the insert would trip
         // `FOREIGN KEY constraint failed` and abort the sync. Dropping a
         // genuinely-absent source stays byte-identical to before.
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::connection::TxScope::write(&self.conn)?;
         insert_unresolved_refs_in_connection(&tx, refs)?;
         tx.commit()
     }
@@ -1147,7 +1141,7 @@ impl Store {
         if row_ids.is_empty() {
             return Ok(());
         }
-        let tx = self.conn.transaction()?;
+        let tx = crate::connection::TxScope::write(&self.conn)?;
         for chunk in row_ids.chunks(SQLITE_PARAM_CHUNK_SIZE) {
             let placeholders = std::iter::repeat_n("?", chunk.len())
                 .collect::<Vec<_>>()
@@ -1297,7 +1291,7 @@ impl Store {
         if unique.is_empty() {
             return Ok(0);
         }
-        let tx = self.conn.transaction()?;
+        let tx = crate::connection::TxScope::write(&self.conn)?;
         let removed = counted(&tx, "unresolved_refs", || {
             let mut stmt = tx.prepare_cached(
                 r#"DELETE FROM unresolved_refs
@@ -2053,9 +2047,12 @@ impl Store {
     ///
     /// Must be called with no active transaction.
     pub fn checkpoint_wal_if_over(&self, threshold_bytes: u64) -> crate::connection::Result<bool> {
-        // An isolated sync's log is folded only once the sync has the
-        // exclusive lease back: `Store::fold_wal_if_over`.
-        if self.is_isolated_sync() || self.wal_size_bytes()? <= threshold_bytes {
+        // A sync's log is folded only when it ends: its transaction cannot be
+        // checkpointed, and readers read the database file it leaves alone.
+        if self.is_isolated_sync()
+            || !self.conn.is_autocommit()
+            || self.wal_size_bytes()? <= threshold_bytes
+        {
             return Ok(false);
         }
         self.conn
@@ -2511,7 +2508,7 @@ impl Store {
         if unique.is_empty() {
             return Ok(0);
         }
-        let tx = self.conn.transaction()?;
+        let tx = crate::connection::TxScope::write(&self.conn)?;
         let removed = counted(&tx, "edges", || {
             let mut stmt = tx.prepare_cached(
                 r#"DELETE FROM edges
@@ -2540,9 +2537,7 @@ impl Store {
         file_path: &str,
         refs: &[UnresolvedRef],
     ) -> rusqlite::Result<usize> {
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::connection::TxScope::write(&self.conn)?;
         let removed = replace_file_resolution_in(&tx, file_path, refs)?;
         tx.commit()?;
         Ok(removed)
@@ -2560,9 +2555,7 @@ impl Store {
         if replacements.is_empty() {
             return Ok(());
         }
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::connection::TxScope::write(&self.conn)?;
         for replacement in replacements {
             match replacement {
                 ResolutionReplacement::File { file_path, refs } => {
@@ -2590,9 +2583,7 @@ impl Store {
         if sites.is_empty() {
             return Ok(0);
         }
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::connection::TxScope::write(&self.conn)?;
         let removed = replace_site_resolution_in(&tx, sites, refs)?;
         tx.commit()?;
         Ok(removed)

@@ -1379,22 +1379,6 @@ fn wal_len(paths: &IndexPaths) -> u64 {
     std::fs::metadata(sqlite_sidecar(&paths.current_db(), "-wal")).map_or(0, |wal| wal.len())
 }
 
-/// Write through `store` until its log is larger than the database file, the
-/// most an isolated sync's log may grow to.
-fn grow_log_past_database(store: &Store, paths: &IndexPaths) {
-    let database = std::fs::metadata(paths.current_db())
-        .expect("stat the database")
-        .len();
-    let filler = "x".repeat(4096);
-    let mut row = 0;
-    while wal_len(paths) <= database {
-        store
-            .set_project_metadata(&format!("filler-{row}"), &filler)
-            .expect("grow the log");
-        row += 1;
-    }
-}
-
 #[test]
 fn an_isolated_sync_is_unseen_by_readers_until_it_folds_and_never_makes_them_wait() {
     let project = TempProject::new("isolated-sync");
@@ -1403,7 +1387,6 @@ fn an_isolated_sync_is_unseen_by_readers_until_it_folds_and_never_makes_them_wai
     store
         .set_project_metadata(ISOLATED_PROBE, "written")
         .expect("write through the isolated sync");
-    assert!(wal_len(&paths) > 0, "the write is in the log");
 
     assert_eq!(
         read_isolated_probe(&paths).expect("a reader does not wait for the sync"),
@@ -1497,88 +1480,6 @@ fn an_isolated_sync_that_cannot_fold_leaves_a_log_readers_refuse_until_the_next_
         "the next sync folded the earlier log in before isolating"
     );
     next.finish_current_mutation().expect("fold the next sync");
-}
-
-#[test]
-fn a_sync_whose_log_grows_too_large_folds_under_the_exclusive_lease_and_keeps_it() {
-    let project = TempProject::new("isolated-sync-valve");
-    let paths = stage_current(&project, Some(&CURRENT_EXTRACTION_VERSION.to_string()));
-    let mut store = isolated_sync_writer(&paths, CHILD_WAIT);
-    store
-        .set_project_metadata(ISOLATED_PROBE, "written")
-        .expect("write through the isolated sync");
-    assert!(
-        !store
-            .fold_wal_if_over(0)
-            .expect("a log smaller than the database")
-    );
-    grow_log_past_database(&store, &paths);
-    assert!(!store.fold_wal_if_over(u64::MAX).expect("under the valve"));
-    assert!(!store.checkpoint_wal_if_over(0).expect("the plain valve"));
-    assert!(store.is_isolated_sync());
-    assert!(wal_len(&paths) > 0, "an isolated sync never checkpoints");
-
-    assert!(store.fold_wal_if_over(0).expect("over the valve"));
-    assert!(!store.is_isolated_sync());
-    assert_eq!(wal_len(&paths), 0);
-    assert!(
-        matches!(
-            read_isolated_probe(&paths),
-            Err(StoreError::Lease(
-                semgraph_store::IndexLeaseError::TimedOut { .. }
-            ))
-        ),
-        "readers wait for the rest of the sync"
-    );
-    let status = Store::open_for_status(&paths, deadline_after(SHORT_DEADLINE), || false)
-        .expect("probe status behind the writer");
-    assert!(status.rebuilding);
-
-    store.finish_current_mutation().expect("finish the sync");
-    assert_eq!(
-        read_isolated_probe(&paths).expect("read after the sync"),
-        Some("written".to_string())
-    );
-}
-
-/// A fold for size that readers do not leave in time for is not tried again
-/// at every later check: the sync stays isolated and folds at its end.
-#[test]
-fn a_size_fold_readers_block_is_tried_once_and_the_sync_still_folds_at_its_end() {
-    let project = TempProject::new("isolated-sync-valve-refused");
-    let paths = stage_current(&project, Some(&CURRENT_EXTRACTION_VERSION.to_string()));
-    let mut store = isolated_sync_writer(&paths, SHORT_DEADLINE);
-    store
-        .set_project_metadata(ISOLATED_PROBE, "written")
-        .expect("write through the isolated sync");
-    grow_log_past_database(&store, &paths);
-    let reader = Store::open_for_read(&paths, deadline(), || false).expect("a reader stays");
-    assert!(matches!(
-        store.fold_wal_if_over(0),
-        Err(StoreError::Lease(
-            semgraph_store::IndexLeaseError::TimedOut { .. }
-        ))
-    ));
-    let asked = Instant::now();
-    assert!(!store.fold_wal_if_over(0).expect("no second wait"));
-    assert!(asked.elapsed() < SHORT_DEADLINE, "the valve waited again");
-    assert!(store.is_isolated_sync());
-    store
-        .set_project_metadata(ISOLATED_PROBE, "written twice")
-        .expect("the sync goes on writing to its log");
-    assert_eq!(
-        reader
-            .get_project_metadata(ISOLATED_PROBE)
-            .expect("the reader that stayed"),
-        None
-    );
-    drop(reader);
-
-    store.finish_current_mutation().expect("fold at the end");
-    assert_eq!(
-        read_isolated_probe(&paths).expect("read after the sync"),
-        Some("written twice".to_string())
-    );
 }
 
 /// A writer that predates the sync lock can take the namespace over while an

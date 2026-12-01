@@ -58,7 +58,7 @@ impl Store {
         content_hash: &str,
         chunks: &[ChunkRow],
     ) -> rusqlite::Result<()> {
-        let tx = self.conn.transaction()?;
+        let tx = crate::connection::TxScope::write(&self.conn)?;
         tx.execute("DELETE FROM chunk_files WHERE path = ?", [path])?;
         // One encoder cut every chunk of a pass, so they share one width.
         let vec_bytes = chunks
@@ -405,7 +405,7 @@ impl ChunkView<'_> {
         let read = read_transaction(&self.store.conn)?;
         let snapshot = self.revision_and_files()?;
         self.rows(visit)?;
-        read.finish()?;
+        read.commit()?;
         Ok(snapshot)
     }
 
@@ -459,7 +459,7 @@ impl ChunkView<'_> {
                 );
             }
         }
-        read.finish()?;
+        read.commit()?;
         Ok(Some(snapshot))
     }
 
@@ -593,10 +593,12 @@ impl ChunkView<'_> {
     }
 }
 
-/// A transaction that only reads: `DEFERRED`, so it never takes the write
-/// lock a write-capable connection's transactions begin with.
-fn read_transaction(conn: &rusqlite::Connection) -> rusqlite::Result<rusqlite::Transaction<'_>> {
-    rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Deferred)
+/// A scope that only reads, so it never takes the write lock a write-capable
+/// connection's transactions begin with.
+fn read_transaction(
+    conn: &rusqlite::Connection,
+) -> rusqlite::Result<crate::connection::TxScope<'_>> {
+    crate::connection::TxScope::read(conn)
 }
 
 fn location(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChunkLocation> {
