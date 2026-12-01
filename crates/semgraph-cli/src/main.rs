@@ -28,6 +28,7 @@ use semgraph_extract::{ExtractOptions, detect_language_of};
 use semgraph_graph::graph::{GodotReach, GraphTraverser, group_definitions};
 use semgraph_graph::query::{SearchOptions, search_nodes};
 use semgraph_graph::{segment_match, segments};
+use semgraph_mcp::declarations::Health;
 use semgraph_mcp::{McpServer, RunUntilAdoption};
 use semgraph_resolve::ReferenceResolver;
 use semgraph_resolve::module_surface::ModuleSurface;
@@ -42,6 +43,7 @@ mod diagnostics;
 mod flows;
 mod installer;
 mod structural_gate;
+mod terms;
 mod viewer_gate;
 
 /// musl's allocator serializes threads, so the static Linux release builds got
@@ -259,6 +261,15 @@ struct Cli {
 enum TermsAction {
     /// When to add a term, its format, and how to declare one that works.
     Guide,
+    /// Look every name up in the index. Fails on a missing name, on a table
+    /// that cannot be read or holds no phrase, and on two phrases that read
+    /// the same.
+    Check {
+        /// Project root. Query commands require `-p/--path`; do not append the
+        /// project as another positional argument.
+        #[arg(short, long)]
+        path: Option<PathBuf>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -868,6 +879,9 @@ fn run(cli: Cli) -> Result<()> {
             print!("{}", include_str!("terms_guide.md"));
             Ok(())
         }
+        Command::Terms {
+            action: TermsAction::Check { path },
+        } => terms::check(path),
         Command::Audit {
             path,
             orphans,
@@ -1910,6 +1924,7 @@ fn cmd_sync(path: Option<PathBuf>, quiet: bool, diagnostics: DiagnosticArgs) -> 
         for warning in &sync_warnings {
             eprintln!("warning: {warning}");
         }
+        report_broken_declarations(&project, &paths);
     }
     diagnostic_run.finish_success(json!({
         "durationMs": outcome.duration_ms,
@@ -2255,6 +2270,7 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
     let chunked_files = store.chunked_file_count()?;
     let semantic_on = semgraph_watch::chunks::semantic_enabled();
     let model = semgraph_watch::chunks::semantic_model_dir();
+    let declared = declaration_health(&project, &resolved, &store);
 
     if json_output {
         let mut index_obj = json!({
@@ -2315,6 +2331,7 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
         if wal_size > 0 {
             status["walSizeBytes"] = json!(wal_size);
         }
+        declared.add_to(&mut status);
         print_json(&status)?;
         return Ok(());
     }
@@ -2341,6 +2358,7 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
     } else {
         println!("  Semantic:  off (disabled by SEMGRAPH_SEMANTIC=0)");
     }
+    print_declaration_health(&declared);
     println!("  Backend:   rusqlite - bundled SQLite");
     println!("  Journal:   {}\n", journal_mode(&store)?);
     println!("  DB Path:   {}", db.display());
@@ -2395,6 +2413,36 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
         println!();
     }
     Ok(())
+}
+
+/// What the project declares, and whether it still names code the index
+/// defines. A summary is extra: it never costs the command that asked.
+fn declaration_health(project: &Path, paths: &semgraph_core::IndexPaths, store: &Store) -> Health {
+    Config::load_for_paths(None, paths)
+        .and_then(|config| Health::read(store, project, &config, paths.current_root()))
+        .unwrap_or_else(|error| {
+            tracing::debug!(%error, "terms and flows not checked");
+            Health::default()
+        })
+}
+
+fn print_declaration_health(health: &Health) {
+    for (label, summary) in health.lines() {
+        println!("  {:10} {summary}", format!("{label}:"));
+    }
+}
+
+/// After a sync, the one moment names are most likely to have just gone. Says
+/// nothing when all is well, or when the index is busy again.
+fn report_broken_declarations(project: &Path, paths: &semgraph_core::IndexPaths) {
+    let deadline = std::time::Instant::now() + STATUS_LEASE_TIMEOUT;
+    let Ok(store) = Store::open_for_read(paths, deadline, || false) else {
+        return;
+    };
+    let health = declaration_health(project, paths, &store);
+    if health.is_broken() {
+        print_declaration_health(&health);
+    }
 }
 
 /// Indexed files whose content is current but whose symbols are missing,

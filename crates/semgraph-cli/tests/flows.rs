@@ -71,7 +71,7 @@ impl Project {
     fn run(&self, args: &[&str]) -> (bool, String) {
         let mut command = Command::new(env!("CARGO_BIN_EXE_semgraph"));
         command.args(args);
-        if ["init", "sync", "index"].contains(&args[0]) {
+        if ["init", "sync", "index", "status"].contains(&args[0]) {
             command.arg(&self.0);
         } else {
             command.arg("-p").arg(&self.0);
@@ -373,4 +373,146 @@ fn the_terms_guide_teaches_a_table_that_loads() {
         ok && answer.contains("Terms applied") && !answer.contains("terms ignored"),
         "{answer}"
     );
+}
+
+impl Project {
+    fn terms(&self, table: &str) {
+        self.write(".semgraph/terms.json", table);
+    }
+
+    /// The JSON line of `status`; warnings follow it, from stderr.
+    fn status_json(&self) -> serde_json::Value {
+        let (ok, text) = self.run(&["status", "--json"]);
+        assert!(ok, "{text}");
+        serde_json::from_str(text.lines().next().unwrap_or_default()).unwrap()
+    }
+}
+
+#[test]
+fn terms_check_looks_every_name_up() {
+    let project = Project::new();
+    // Nothing declared must not read as passing.
+    let (ok, text) = project.run(&["terms", "check"]);
+    assert!(!ok && text.contains("no terms declared"), "{text}");
+
+    project.terms(r#"{"terms": {"ghi danh": ["EnrollmentService.enroll", "save"]}}"#);
+    let (ok, text) = project.run(&["terms", "check"]);
+    assert!(ok, "{text}");
+    assert!(
+        text.contains("ok        \"ghi danh\" EnrollmentService.enroll"),
+        "{text}"
+    );
+
+    // Two definitions of a name are reported, not an error.
+    project.write("src/other.ts", "export function save() {}\n");
+    let (ok, text) = project.run(&["sync"]);
+    assert!(ok, "{text}");
+    let (ok, text) = project.run(&["terms", "check"]);
+    assert!(ok && text.contains("ambiguous \"ghi danh\" save"), "{text}");
+
+    project.terms(r#"{"terms": {"ghi danh": ["save", "Vanished"]}}"#);
+    let (ok, text) = project.run(&["terms", "check"]);
+    assert!(
+        !ok && text.contains("missing   \"ghi danh\" Vanished") && text.contains("1 missing name"),
+        "{text}"
+    );
+
+    project.terms("{");
+    let (ok, text) = project.run(&["terms", "check"]);
+    assert!(!ok && text.contains("terms.json"), "{text}");
+
+    project.terms(r#"{"terms": {"Ghi Danh": "save", "ghi danh": "save"}}"#);
+    let (ok, text) = project.run(&["terms", "check"]);
+    assert!(!ok && text.contains("neither is applied"), "{text}");
+
+    // An unread setting is warned about and costs nothing.
+    project.terms(r#"{"terms": {"ghi danh": "EnrollmentService.enroll"}}"#);
+    project.write(".semgraph/config.toml", "[terms]\nfuzzy = true\n");
+    let (ok, text) = project.run(&["terms", "check"]);
+    assert!(ok && text.contains("[terms] fuzzy is not read"), "{text}");
+}
+
+#[test]
+fn status_and_sync_say_what_no_longer_resolves() {
+    let project = Project::new();
+    // Nothing declared: no field and no line.
+    let status = project.status_json();
+    assert!(
+        status.get("terms").is_none() && status.get("flows").is_none(),
+        "{status}"
+    );
+    let (ok, text) = project.run(&["status"]);
+    assert!(
+        ok && !text.contains("Terms:") && !text.contains("Flows:"),
+        "{text}"
+    );
+
+    project.terms(r#"{"terms": {"ghi danh": "EnrollmentService.enroll"}}"#);
+    project.write(".semgraph/flows/enrollment.json", FLOW);
+    let status = project.status_json();
+    assert_eq!(
+        status["terms"],
+        serde_json::json!({ "phrases": 1, "missing": 0 })
+    );
+    assert_eq!(
+        status["flows"],
+        serde_json::json!({ "count": 1, "broken_steps": 0, "unreadable": 0 })
+    );
+    assert_eq!(status["initialized"], true);
+    let (ok, text) = project.run(&["sync"]);
+    assert!(
+        ok && !text.contains("Terms:") && !text.contains("Flows:"),
+        "{text}"
+    );
+
+    // A renamed method breaks the term and the flow's step.
+    project.write("src/service.ts", &SERVICE.replace("enroll(", "join("));
+    project.write(".semgraph/flows/broken.json", "{");
+    let (ok, text) = project.run(&["sync"]);
+    assert!(ok, "{text}");
+    assert!(
+        text.contains("Terms:     1 phrase, 1 name missing"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Flows:     1, 1 step missing, 1 declaration unreadable"),
+        "{text}"
+    );
+    let status = project.status_json();
+    assert_eq!(status["terms"]["missing"], 1, "{status}");
+    assert_eq!(status["flows"]["broken_steps"], 1, "{status}");
+    assert_eq!(status["flows"]["unreadable"], 1, "{status}");
+    let (ok, text) = project.run(&["status"]);
+    assert!(
+        ok && text.contains("Terms:     1 phrase, 1 name missing"),
+        "{text}"
+    );
+
+    // A table that cannot be read is said, not hidden.
+    project.terms("{");
+    let status = project.status_json();
+    assert_eq!(status["terms"]["unreadable"], true, "{status}");
+}
+
+#[test]
+fn semantic_names_the_applied_terms_the_index_lost() {
+    let project = Project::new();
+    synthetic_model::write_model(&project.0.join(".model"));
+    let (ok, text) = project.run(&["index"]);
+    assert!(ok, "{text}");
+    let terms = |table: &str| -> serde_json::Value {
+        project.terms(table);
+        let (ok, text) = project.run(&["semantic", "ghi danh student"]);
+        assert!(ok, "{text}");
+        serde_json::from_str::<serde_json::Value>(&text).unwrap()["terms"].clone()
+    };
+    let good = terms(r#"{"terms": {"ghi danh": "save"}}"#);
+    assert!(good[0].get("missing").is_none(), "{good}");
+    let stale = terms(r#"{"terms": {"ghi danh": ["save", "Vanished"]}}"#);
+    assert_eq!(
+        stale[0]["missing"],
+        serde_json::json!(["Vanished"]),
+        "{stale}"
+    );
+    assert_eq!(stale[0]["phrase"], "ghi danh", "{stale}");
 }

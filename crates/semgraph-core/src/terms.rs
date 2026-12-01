@@ -74,6 +74,9 @@ pub struct Terms {
     pub explore_note: bool,
     /// What was left out of a table that otherwise applies, one line each.
     pub warnings: Vec<String>,
+    /// How many sets of phrases read the same, so that none of them applies.
+    /// Each is also in [`Terms::warnings`].
+    pub clashes: usize,
 }
 
 /// A phrase the query contains and the names it stands for.
@@ -193,10 +196,18 @@ impl Terms {
         entries.retain(|entry: &Entry| !clashing.contains(&entry.words));
         Ok(Self {
             entries,
+            clashes: clashing.len(),
             ignore_diacritics,
             explore_note: config.explore_note,
             warnings,
         })
+    }
+
+    /// The phrases that apply, with their names, in the table's order.
+    pub fn entries(&self) -> impl Iterator<Item = (&str, &[String])> {
+        self.entries
+            .iter()
+            .map(|entry| (entry.phrase.as_str(), entry.names.as_slice()))
     }
 
     /// The phrases `query` contains as whole, adjacent words. Of matches that

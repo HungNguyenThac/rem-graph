@@ -479,6 +479,14 @@ query as asked.
 `[{"phrase", "names"}]`. The table is read on every call, so an edit needs no
 `sync`; a project without one answers as before.
 
+A name an applied phrase stands for that the index does not define skews the
+query, so both tools say so: `semgraph_explore` with a line
+`Term "<phrase>" names <name>, which the index does not define.`, whatever
+`explore_note` says, and `semgraph_semantic` with a `missing` list in that
+phrase's entry, present only when there is one. Only the applied phrases are
+looked up; [`semgraph terms check`](cli.md#semgraph-terms--query-terms) looks
+up the whole table.
+
 Optional settings in the index directory's `config.toml`:
 
 ```toml
@@ -638,6 +646,10 @@ to understand the blast radius instead of walking callers manually.
 **`semgraph_check`** returns cycles as ordered lists of file paths. It's
 additive: most projects have zero cycles; run it after a large dependency
 restructuring to confirm no new cycles were introduced.
+
+In a project that declares terms or flows, **`semgraph_status`** also gives one
+summary line for each (see
+[`status`](cli.md#semgraph-status--terms-and-flows)).
 
 **`semgraph_status`** appends a `Pending sync` section when the current source
 scope differs from the persisted file inventory. It sees committed-but-unindexed

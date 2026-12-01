@@ -58,19 +58,21 @@ so always check after editing. Two phrases that read the same apply neither.
 
 1. `semgraph search <name> -p .` for every name, and read that the result is that
    symbol. A term is reported as applied even when its name does not exist.
-2. `semgraph semantic "<a real question>" -p .`: the `terms` field lists what
+2. `semgraph sync . && semgraph terms check -p .`: every name resolves, and no
+   two phrases read the same.
+3. `semgraph semantic "<a real question>" -p .`: the `terms` field lists what
    applied. A `terms` warning on stderr (`daemon.log` when a daemon answers) says
    what was left out. Without semantic search, set `[terms] explore_note = true`
    and run `semgraph explore`, which then prints `Terms applied`.
-3. Ask the same question without the term. If the right code already came first,
+4. Ask the same question without the term. If the right code already came first,
    drop the term.
 
 ## When to add or fix one
 
 - A question in the user's words missed, and the code turned out to use other
   names: add it.
-- A symbol was renamed or deleted: no command checks the table, so search it for
-  the old name.
+- A symbol was renamed or deleted: `semgraph terms check` lists the names that
+  are gone. `sync`, `status` and a query that uses the term say so too.
 
 Edits need no `sync`. Tell the developer what you changed. To review the table
 like code, keep it in the repository and name it in `[terms] file`.

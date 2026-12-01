@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
+use crate::declarations::{Health, check_terms};
 use semgraph_core::config::Config;
 use semgraph_core::deprioritize::DeprioritizeMatcher;
 use semgraph_core::file_class::{is_generated_file, is_test_file};
@@ -237,6 +238,29 @@ impl SemgraphEngine {
             Err(error) => {
                 tracing::warn!("terms ignored: {error:#}");
                 Default::default()
+            }
+        }
+    }
+
+    /// `(phrase, name)` for the applied names the index does not define. Only
+    /// the applied phrases are looked up, usually a name or three.
+    fn missing_term_names<'t>(&self, terms: &'t Expansion) -> Vec<(&'t str, &'t str)> {
+        if terms.matched.is_empty() {
+            return Vec::new();
+        }
+        let applied = terms
+            .matched
+            .iter()
+            .map(|m| (m.phrase.as_str(), m.names.as_slice()));
+        match check_terms(&self.store, applied) {
+            Ok(checked) => checked
+                .into_iter()
+                .filter(|term| term.status == crate::flows::Status::Missing)
+                .map(|term| (term.phrase, term.name))
+                .collect(),
+            Err(error) => {
+                tracing::warn!("terms not checked: {error:#}");
+                Vec::new()
             }
         }
     }
@@ -470,7 +494,23 @@ impl SemgraphEngine {
             .collect();
         let mut answer = serde_json::json!({ "query": query, "results": results });
         if !terms.matched.is_empty() {
-            answer["terms"] = serde_json::json!(terms.matched);
+            let missing = self.missing_term_names(&terms);
+            answer["terms"] = terms
+                .matched
+                .iter()
+                .map(|m| {
+                    let mut entry = serde_json::json!(m);
+                    let gone: Vec<&str> = missing
+                        .iter()
+                        .filter(|(phrase, _)| *phrase == m.phrase)
+                        .map(|(_, name)| *name)
+                        .collect();
+                    if !gone.is_empty() {
+                        entry["missing"] = serde_json::json!(gone);
+                    }
+                    entry
+                })
+                .collect();
         }
         if !related.is_empty() {
             answer["related"] = Value::from(related);
@@ -1774,6 +1814,15 @@ impl SemgraphEngine {
                 .collect();
             format!("Terms applied: {}.", applied.join("; "))
         });
+        // A stale name skews the query, so it is said whatever `explore_note`
+        // says: that is how the table gets fixed.
+        let stale_term_lines: Vec<String> = self
+            .missing_term_names(&terms)
+            .into_iter()
+            .map(|(phrase, name)| {
+                format!("Term \"{phrase}\" names {name}, which the index does not define.")
+            })
+            .collect();
         let subgraph = self.find_relevant_context_with_pins(
             &match_query,
             &path_extraction.pinned_files,
@@ -1797,7 +1846,11 @@ impl SemgraphEngine {
             // and a stale one would be reported as their miss.
             let explanation = self.explore_miss_explanation(asked);
             // A stale name in the table is why a user would want this line.
-            let applied = terms_line.map(|l| format!("\n{l}")).unwrap_or_default();
+            let applied: String = terms_line
+                .into_iter()
+                .chain(stale_term_lines)
+                .map(|l| format!("\n{l}"))
+                .collect();
             return Ok(ToolResult::text(format!(
                 "No relevant code found for \"{query}\"{miss_note}{explanation}{applied}"
             )));
@@ -1834,6 +1887,7 @@ impl SemgraphEngine {
             lines.push(format!("No indexed file uniquely matches {spans}."));
         }
         lines.extend(terms_line);
+        lines.extend(stale_term_lines);
         lines.extend(mixed_line);
         // A same-named file a span did not pin is named, so an agent that did
         // mean it sees where it went instead of a silent drop (#2071).
@@ -3339,6 +3393,21 @@ impl SemgraphEngine {
                 lines.push(format!("**Auto-sync:** DISABLED ({reason})"));
             }
             None => {}
+        }
+
+        match Health::read(
+            &self.store,
+            &self.project_root,
+            &self.config,
+            &self.index_dir,
+        ) {
+            Ok(health) => lines.extend(
+                health
+                    .lines()
+                    .into_iter()
+                    .map(|(label, summary)| format!("**{label}:** {summary}")),
+            ),
+            Err(error) => tracing::warn!("terms and flows not checked: {error:#}"),
         }
 
         let by_kind = self.store.node_counts_by_kind()?;
@@ -6686,16 +6755,32 @@ mod tests {
 
         assert!(explore(&engine).contains("No relevant code found"));
 
-        // A stale name the table added is not reported as the user's miss.
+        // A stale name the table added is not reported as the user's miss, but
+        // is named as the table's, with the note off.
+        let stale = "Term \"học viên\" names Vanished, which the index does not define.";
         std::fs::write(&table, r#"{"terms": {"học viên": "Vanished"}}"#).unwrap();
         let text = explore(&engine);
         assert!(text.contains("No relevant code found"), "{text}");
-        assert!(!text.to_lowercase().contains("vanished"), "{text}");
+        assert!(text.contains(stale), "{text}");
+        assert_eq!(text.to_lowercase().matches("vanished").count(), 1, "{text}");
 
         std::fs::write(&table, r#"{"terms": {"học viên": "enrollStudent"}}"#).unwrap();
         let text = explore(&engine);
         assert!(text.contains("function enrollStudent"), "{text}");
         assert!(!text.contains("Terms applied"), "{text}");
+        assert!(!text.contains("does not define"), "{text}");
+
+        // One stale name among good ones is still said, in a full answer.
+        std::fs::write(
+            &table,
+            r#"{"terms": {"học viên": ["enrollStudent", "Vanished"]}}"#,
+        )
+        .unwrap();
+        let text = explore(&engine);
+        assert!(text.contains("function enrollStudent"), "{text}");
+        assert!(text.contains(stale), "{text}");
+        assert!(!text.contains("names enrollStudent"), "{text}");
+        std::fs::write(&table, r#"{"terms": {"học viên": "enrollStudent"}}"#).unwrap();
 
         engine.config = Arc::new(Config {
             terms: serde_json::from_value(serde_json::json!({ "explore_note": true })).unwrap(),

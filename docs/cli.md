@@ -40,6 +40,7 @@
 | `check`           | Detect circular dependencies (each cycle as `a.ts -> b.ts -> a.ts`)                                                                      | `-p/--path`, `-j/--json`                                                                                                                   |
 | `audit`           | Read-only Godot resource audit: orphan resources, dangling references, impact                                                            | `-p`, `--orphans`, `--dangling`, `--impact <path>` (≥1 required), `--verify-plan`, `--include <PREFIX>`, `--exclude <PREFIX>`, `-j/--json` |
 | `flows`           | Declared business flows: list, show, check, draft, import                                                                                | `<action>` (`list`, `show`, `check`, `touched`, `draft`, `import`, `guide`), `-p`, `--dir`                                                 |
+| `terms`           | Query terms: when and how to add one, and whether every name still exists                                                                | `<action>` (`guide`, `check`), `check` takes `-p`                                                                                          |
 | `export`          | Export the whole code graph as NetworkX node-link JSON                                                                                   | `-p/--path`, `-o/--out <file>`, `--no-centrality`                                                                                          |
 | `explore`         | Explore an area with the same deterministic engine/output as `semgraph_explore`                                                          | `<query>`, `-p`, `--max-files <1..20>`, `-j/--json`                                                                                        |
 | `semantic`        | Locate code by meaning with the `semgraph_semantic` engine (Semble's hybrid search; JSON locations, symbol names and snippets, no graph) | `<query>`, `-p`, `--top-k` (default 5), `--max-snippet-lines` (default 10, `0` = locations only)                                           |
@@ -666,6 +667,25 @@ referrers under `affected`; it now reports `edgeCount: 12` with
 how to choose phrases and names, and how to check the result. An agent reads it
 before editing the table.
 
+`terms check` looks every name of every phrase up in the current index and
+prints one line each:
+
+- `ok`: one definition;
+- `ambiguous`: several definitions fit. Only reported, since a term only adds
+  words to a search;
+- `missing`: none does.
+
+A name carries no file or kind, and is looked up as a flow step's `symbol` is
+(below), except that a test's definition counts only when there is no other. It
+exits non-zero on a `missing` name, on a table that cannot be read, on two
+phrases that read the same (neither applies), and when no phrase is declared at
+all. An unknown key in `[terms]` is warned about and does not change the exit
+code. It reads the index as it is, so run `semgraph sync` first:
+
+```bash
+semgraph sync . && semgraph terms check -p .
+```
+
 ---
 
 ## `semgraph flows` — declared business flows
@@ -1089,6 +1109,24 @@ under `index.semantic`:
   lifetime and looks for a missing or broken one again on each sync.
 
 Human output adds one `Semantic:` line after `DB Size`.
+
+## `semgraph status` — terms and flows
+
+In a project that declares [query terms](mcp.md#query-terms) or
+[flows](#semgraph-flows--declared-business-flows), `status` looks their names up
+and adds one line each, for example `Terms:     82 phrases, 2 names missing` and
+`Flows:     55, 1 step missing`. `status --json` adds the fields, each only when
+the project declares it:
+
+- `terms`: `{"phrases", "missing"}`, `missing` counting distinct names; a table
+  that cannot be read adds `"unreadable": true`.
+- `flows`: `{"count", "broken_steps", "unreadable"}`, `broken_steps` counting
+  `missing` and `ambiguous` steps and `unreadable` the declarations that could
+  not be read.
+
+An index that is busy or cannot be opened has neither. `semgraph_status` gives
+the same two lines. `sync` prints them after its summary only when something no
+longer resolves, an ambiguous step included; the daemon's syncs print nothing.
 
 ## `semgraph status` — WAL diagnostics
 

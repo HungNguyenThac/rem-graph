@@ -174,15 +174,16 @@ At the end of a task that changed code, in a project that has them:
 semgraph sync .
 semgraph flows touched -p .   # flows whose files this work changed
 semgraph flows check -p .     # steps that are missing, ambiguous or moved
+semgraph terms check -p .     # term names that no longer exist
 ```
 
-| When                                                           | Do                                                                              |
-| -------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| A step is `missing` or `ambiguous`                             | Fix its `symbol`, or add the class name or `file`                               |
-| A step is `moved`                                              | Point its `file` at the new place                                               |
-| You added a part to a flow (guard, handler, job, screen, test) | Add the step. No command detects this                                           |
-| You built a core behavior no flow covers                       | Propose a flow to the developer (`semgraph flows guide`)                        |
-| You renamed or deleted a symbol                                | Search the terms table for the old name and fix it. No command checks the table |
+| When                                                           | Do                                                       |
+| -------------------------------------------------------------- | -------------------------------------------------------- |
+| A step is `missing` or `ambiguous`                             | Fix its `symbol`, or add the class name or `file`        |
+| A step is `moved`                                              | Point its `file` at the new place                        |
+| You added a part to a flow (guard, handler, job, screen, test) | Add the step. No command detects this                    |
+| You built a core behavior no flow covers                       | Propose a flow to the developer (`semgraph flows guide`) |
+| A term name is `missing`                                       | Point it at the name the code uses now, or drop it       |
 
 During research, in any session: when a query in the user's words missed and
 the code was then found under other names, record the pair (the phrase asked →

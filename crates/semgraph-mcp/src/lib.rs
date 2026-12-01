@@ -10,6 +10,7 @@
 //! sync. Output is byte-aligned to the upstream at Tier-2 structural; the un-ported
 //! explore heuristics are documented in `KNOWN_DIFFS.md`.
 
+pub mod declarations;
 pub mod dynamic_boundaries;
 pub mod engine;
 pub mod explore_budget;
