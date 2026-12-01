@@ -74,21 +74,24 @@ server never guesses between several indexed projects. [MCP reference](../../../
 
 ## What the agent can ask
 
-| Question                     | MCP tool           | Same thing on the command line  |
-| ---------------------------- | ------------------ | ------------------------------- |
-| How does this area work?     | `semgraph_explore` | `semgraph explore "<question>"` |
-| Show me this symbol or file  | `semgraph_node`    | `semgraph node <name>`          |
-| Where is it defined?         | `semgraph_search`  | `semgraph search <name>`        |
-| Who calls it?                | `semgraph_callers` | `semgraph callers <name>`       |
-| What does it call?           | `semgraph_callees` | `semgraph callees <name>`       |
-| What does changing it reach? | `semgraph_impact`  | `semgraph impact <name>`        |
-| Is the index current?        | `semgraph_status`  | `semgraph status`               |
-| Which files are indexed?     | `semgraph_files`   | `semgraph files`                |
-| Are there import cycles?     | `semgraph_check`   | `semgraph check`                |
-| Give me the whole graph      | `semgraph_export`  | `semgraph export`               |
+| Question                     | MCP tool            | Same thing on the command line   |
+| ---------------------------- | ------------------- | -------------------------------- |
+| How does this area work?     | `semgraph_explore`  | `semgraph explore "<question>"`  |
+| Show me this symbol or file  | `semgraph_node`     | `semgraph node <name>`           |
+| Where is it defined?         | `semgraph_search`   | `semgraph search <name>`         |
+| Who calls it?                | `semgraph_callers`  | `semgraph callers <name>`        |
+| What does it call?           | `semgraph_callees`  | `semgraph callees <name>`        |
+| What does changing it reach? | `semgraph_impact`   | `semgraph impact <name>`         |
+| Which code does this?        | `semgraph_semantic` | `semgraph semantic "<question>"` |
+| What makes up this behavior? | `semgraph_flow`     | `semgraph flows show <id>`       |
+| Is the index current?        | `semgraph_status`   | `semgraph status`                |
+| Which files are indexed?     | `semgraph_files`    | `semgraph files`                 |
+| Are there import cycles?     | `semgraph_check`    | `semgraph check`                 |
+| Give me the whole graph      | `semgraph_export`   | `semgraph export`                |
 
-An agent sees the first four tools in its tool list; the others can still be called. Set `SEMGRAPH_MCP_TOOLS` to
-list more, for example `SEMGRAPH_MCP_TOOLS=explore,node,search,callers,impact`. Every tool is read-only and marked as
+An agent sees six tools in its tool list (`explore`, `node`, `search`, `callers`, `semantic` and `flow`); the others
+can still be called. Set `SEMGRAPH_MCP_TOOLS` to choose the list yourself, for example
+`SEMGRAPH_MCP_TOOLS=explore,node,search,callers,semantic,flow,impact`. Every tool is read-only and marked as
 such, so agents that honour MCP's hints do not ask for confirmation.
 
 ## Over HTTP

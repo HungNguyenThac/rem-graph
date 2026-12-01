@@ -241,6 +241,37 @@ fn a_name_bag_keeps_the_graph_path_and_is_logged_as_such() {
     assert_eq!(log[0]["seeds"], 0);
 }
 
+/// Agents send long bags of names and descriptive words expecting the call
+/// path between the names. Such a query is seeded by meaning instead, so the
+/// answer says so; a sentence, a name bag and a sentence about one symbol do not.
+#[test]
+fn a_long_mix_of_names_and_prose_is_told_it_was_seeded_by_meaning() {
+    const NOTE: &str = "Seeded by meaning: this query mixes symbol names (pruneLru, loadUser)";
+    let dir = test_dir();
+    let root = dir.0.join("p");
+    write_project(&root);
+    let root_str = root.to_str().unwrap();
+    cli(&dir, &["init", root_str], true);
+    let explore =
+        |query: &str, semantic: bool| cli(&dir, &["explore", query, "-p", root_str], semantic);
+
+    let mixed = "pruneLru loadUser entries deadline expired cache eviction policy";
+    assert!(
+        explore(mixed, true).contains(NOTE),
+        "{}",
+        explore(mixed, true)
+    );
+    assert!(!explore(mixed, false).contains("Seeded by meaning"));
+    for query in [
+        QUESTION,
+        "pruneLru loadUser",
+        "pruneLru entries deadline expired cache eviction policy",
+    ] {
+        let out = explore(query, true);
+        assert!(!out.contains("Seeded by meaning"), "{query}:\n{out}");
+    }
+}
+
 /// The terms table maps words the code never spells to its names. Those names
 /// are searched for, but the question stays a prose question even when they
 /// outnumber its own words.

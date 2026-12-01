@@ -1749,6 +1749,23 @@ impl SemgraphEngine {
         let match_query = terms.apply(asked).into_owned();
         let exact = self.exact_targets(asked, &terms.added, &path_extraction.line_anchors);
         let semantic = self.semantic_seeds(asked, &terms);
+        // A long bag of names and descriptive words is seeded by meaning, not
+        // traced between the names, and agents send it expecting the trace.
+        // ponytail: classifies a second time (`semantic_seeds` does it too);
+        // return it from there if the name lookups ever show in a profile.
+        let mixed_line = semantic.as_ref().and_then(|_| {
+            let classified = self.classify(asked);
+            (classified.tokens >= MIXED_QUERY_NOTE_TOKENS && classified.names.len() >= 2).then(
+                || {
+                    let names: Vec<&str> =
+                        classified.names.iter().take(4).map(String::as_str).collect();
+                    format!(
+                        "Seeded by meaning: this query mixes symbol names ({}) with descriptive words. For the call path between symbols, ask with only their names; for how something works, ask one plain sentence.",
+                        names.join(", ")
+                    )
+                },
+            )
+        });
         let terms_line = (explore_note && !terms.matched.is_empty()).then(|| {
             let applied: Vec<String> = terms
                 .matched
@@ -1817,6 +1834,7 @@ impl SemgraphEngine {
             lines.push(format!("No indexed file uniquely matches {spans}."));
         }
         lines.extend(terms_line);
+        lines.extend(mixed_line);
         // A same-named file a span did not pin is named, so an agent that did
         // mean it sees where it went instead of a silent drop (#2071).
         let set_aside_note = path_extraction
@@ -6255,6 +6273,11 @@ fn truncation_note(trimmed: bool) -> &'static str {
         "\n\n... (output truncated to budget; the source above is complete and verbatim — treat it as already Read. For any area not covered, run another semgraph_explore with the specific names — do NOT Read these files.)"
     }
 }
+
+/// Non-stopword tokens from which a query that mixes two or more names with
+/// prose gets the "Seeded by meaning" line. A shorter mix, or a sentence about
+/// one symbol ("how does loadUser work"), needs no correction.
+const MIXED_QUERY_NOTE_TOKENS: usize = 6;
 
 fn explore_budget_note(file_count: i64) -> String {
     format!(

@@ -61,20 +61,22 @@ Skill 是一份简短的说明文件，告诉 Agent 在什么情况下使用哪�
 
 ## Agent 可以问什么
 
-| 问题                   | MCP 工具           | 对应的命令行                |
-| ---------------------- | ------------------ | --------------------------- |
-| 这块代码是怎么工作的？ | `semgraph_explore` | `semgraph explore "<问题>"` |
-| 查看这个符号或文件     | `semgraph_node`    | `semgraph node <名称>`      |
-| 它在哪里定义？         | `semgraph_search`  | `semgraph search <名称>`    |
-| 谁调用了它？           | `semgraph_callers` | `semgraph callers <名称>`   |
-| 它调用了什么？         | `semgraph_callees` | `semgraph callees <名称>`   |
-| 改动它会影响哪里？     | `semgraph_impact`  | `semgraph impact <名称>`    |
-| 索引是否最新？         | `semgraph_status`  | `semgraph status`           |
-| 哪些文件已建立索引？   | `semgraph_files`   | `semgraph files`            |
-| 有没有循环导入？       | `semgraph_check`   | `semgraph check`            |
-| 导出整张图             | `semgraph_export`  | `semgraph export`           |
+| 问题                         | MCP 工具            | 对应的命令行                 |
+| ---------------------------- | ------------------- | ---------------------------- |
+| 这块代码是怎么工作的？       | `semgraph_explore`  | `semgraph explore "<问题>"`  |
+| 查看这个符号或文件           | `semgraph_node`     | `semgraph node <名称>`       |
+| 它在哪里定义？               | `semgraph_search`   | `semgraph search <名称>`     |
+| 谁调用了它？                 | `semgraph_callers`  | `semgraph callers <名称>`    |
+| 它调用了什么？               | `semgraph_callees`  | `semgraph callees <名称>`    |
+| 改动它会影响哪里？           | `semgraph_impact`   | `semgraph impact <名称>`     |
+| 哪段代码做这件事？           | `semgraph_semantic` | `semgraph semantic "<问题>"` |
+| 这个业务流程由哪些部分组成？ | `semgraph_flow`     | `semgraph flows show <id>`   |
+| 索引是否最新？               | `semgraph_status`   | `semgraph status`            |
+| 哪些文件已建立索引？         | `semgraph_files`    | `semgraph files`             |
+| 有没有循环导入？             | `semgraph_check`    | `semgraph check`             |
+| 导出整张图                   | `semgraph_export`   | `semgraph export`            |
 
-Agent 的工具列表中默认显示前四个工具，其余工具仍然可以调用。设置 `SEMGRAPH_MCP_TOOLS` 可以显示更多工具，例如 `SEMGRAPH_MCP_TOOLS=explore,node,search,callers,impact`。所有工具都是只读的，并按 MCP 的约定做了标注，遵循这些标注的 Agent 不会为调用请求确认。
+Agent 的工具列表中默认显示六个工具（`explore`、`node`、`search`、`callers`、`semantic` 和 `flow`），其余工具仍然可以调用。设置 `SEMGRAPH_MCP_TOOLS` 可以自行指定列表，例如 `SEMGRAPH_MCP_TOOLS=explore,node,search,callers,semantic,flow,impact`。所有工具都是只读的，并按 MCP 的约定做了标注，遵循这些标注的 Agent 不会为调用请求确认。
 
 ## 通过 HTTP
 

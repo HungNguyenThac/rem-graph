@@ -87,6 +87,7 @@ typically one to a few calls; a grep/read exploration is dozens.
 - **"What calls this?" / "What does this call?" / "What would changing this break?"** → `semgraph_callers` / `semgraph_callees` / `semgraph_impact`
 - **Reading a source FILE (any time you'd use the `Read` tool)** → `semgraph_node` with a `file` path and no `symbol`. It returns the file's **current source with line numbers — the same `<n>\t<line>` shape `Read` gives you, safe to `Edit` from** — narrowable with `offset`/`limit` exactly like `Read`, PLUS a one-line note of which files depend on it. Same bytes as `Read`, faster (served from the index), with the blast radius attached. Use it **instead of `Read`** for indexed source files; fall back to `Read` only for what semgraph doesn't index (configs, docs). Pass `symbolsOnly: true` for just the file's structure.
 - **About to read or edit a symbol you can name (or whose exact node ID you have)** → `semgraph_node` with that `symbol` (SECONDARY — the after-explore depth tool): the verbatim source (`includeCode: true`) PLUS its caller/callee trail, so before changing it you see what calls it and what your edit would break. For an OVERLOADED name it returns EVERY matching definition's body in one call, so you never Read a file to find the right overload
+- **"What takes part in business behavior X?" / about to extend one** → `semgraph_flow`: the project's declared flows, or with an `id` one flow's steps in run order. Answers from the other tools already name the flow a shown symbol belongs to
 - **"What's in directory X?"** → `semgraph_files`
 - **"Is the index ready / what's its size?"** → `semgraph_status`
 
@@ -111,7 +112,7 @@ typically one to a few calls; a grep/read exploration is dozens.
 - If a tool reports the project isn't initialized, `.semgraph/` doesn't exist yet — offer to run `semgraph init .` to build the index.
 - Index lags file writes by ~1 second. A burst of many changes (a branch switch, a mass rename) or a sign that the OS dropped file events makes the watcher re-scan the whole project on its own, and responses can start with "⚠️ Semgraph auto-sync is RECOVERING" until that catch-up commits. Renames never need a rebuild: `semgraph sync` reconciles the whole project when no watcher is running.
 - Cross-file resolution is best-effort name matching; ambiguous calls may return multiple candidates.
-- Explore matches names and indexed code words lexically, not by meaning; an empty result reports word matches and may suggest indexed candidate names to retry with `semgraph_explore`.
+- A natural-language `semgraph_explore` query is seeded by `semgraph_semantic`'s hybrid search when semantic search is on, and matched on names and indexed code words otherwise. Give it either 2-4 symbol names or one plain sentence: a long bag of names mixed with descriptive words is seeded by meaning and returns unrelated files. A miss proves nothing — rephrase, or name the symbols; an empty result reports word matches and may suggest indexed candidate names to retry with.
 - No live correctness validation — that's still the TypeScript compiler / test suite / linter's job. Semgraph supplements those with structural context they don't have.
 "#;
 

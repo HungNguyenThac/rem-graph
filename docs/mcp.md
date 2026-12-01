@@ -554,6 +554,12 @@ fills only the slots the chunks leave, since the hybrid ranking already lifts
 the definition of a spelled name. A file's best seed rank orders it among the other root files.
 If nothing is found, the query keeps the graph path.
 
+A seeded query of six or more tokens that spells two or more names is a bag of
+names mixed with prose, which agents send expecting the call path between the
+names. Its answer says so in one line under the header (`Seeded by meaning: …`,
+naming up to four of them) and how to ask instead: only the names for the path,
+or one plain sentence.
+
 Seeding applies only to the project the server was started for (or the CLI's
 project); a call with another `projectPath` answers from the graph path. The
 chunks are read on demand, never held whole in memory: a query reads the

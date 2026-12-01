@@ -15,147 +15,50 @@ description: >
 
 # Semgraph — Agent Skill
 
-Semgraph is a **deterministic** code knowledge graph built on tree-sitter and
-SQLite/FTS5. It parses a codebase, extracts symbols and their relationships, and
-persists everything to a per-project `.semgraph/` database. There is no AI, no
-LLM, no vector store, and no embeddings anywhere inside the binary — output is
-byte-stable and fully reproducible.
-
-Use it to answer structural questions (call graph, blast radius, symbol location,
-architecture) in one sub-millisecond query rather than dozens of grep + file
-reads. You get more accurate context in far fewer tokens and round-trips.
+Semgraph is a code knowledge graph built on tree-sitter and SQLite/FTS5. It
+parses a codebase, extracts symbols and their relationships, and persists
+everything to a per-project `.semgraph/` database. No LLM runs inside it and the
+graph queries are deterministic. Locating code by meaning is a separate tool,
+`semgraph_semantic` (hybrid BM25 ranking, plus static embeddings when the
+optional model is installed).
 
 ---
 
-## Part A — Onboarding / Initialization
+## Index health
 
-### Check index health first
-
-Do not infer readiness from the presence of `.semgraph/` alone: the directory
-may contain a current index, an interrupted build, or legacy/corrupt state.
-Use `semgraph_status` (MCP) or the CLI before deciding what to run:
+Do not infer readiness from the presence of `.semgraph/` alone. Check first:
 
 ```bash
-semgraph status /path/to/project --json
+semgraph status /path/to/project --json   # MCP: semgraph_status
 ```
 
-The status result is authoritative for initialization, extraction compatibility,
-pending changes, and any explicit recovery command.
-
-### Initialize, sync, or rebuild
-
-```bash
-# semgraph is built from source in this checkout; its installer scripts are not used.
-# Build it with `cargo build --release -p semgraph-rs` and put target/release/semgraph on PATH.
-
-# Choose from status + intent
-semgraph init /path/to/project          # no usable index exists
-semgraph sync /path/to/project          # ordinary added/changed/deleted files
-semgraph index /path/to/project         # intentional full rebuild
-semgraph index --force /path/to/project # only when status/CLI explicitly prescribes it
-```
-
-Use `sync` for routine manual catch-up. Supported extraction-version upgrades may
-also escalate through `sync`; do not jump to a forced rebuild merely because the
-CLI version changed. Follow the exact recovery command printed by `status` or the
-failed command.
-
-Missing index-state slots and an all-`OwnerMismatch` index after a project move
-or copy are supported `init` recovery cases. When `status`, `sync`, or another
-failed command explicitly prints `semgraph init ...`, run that exact command to
-replace the stale index; do not keep retrying `sync`. Do not generalize this to
-mixed or other corruption when the CLI does not prescribe `init`.
-
-Extraction is fail-closed per file at a deterministic logical named-node depth
-of 256. If an adversarial or generated file exceeds that limit, Semgraph records
-one file error, contributes no partial nodes/edges/references for that file, and
-continues indexing the rest of the project. A later `sync` also removes any graph
-previously produced by that file. Do not retry with `index --force`: a full
-rebuild intentionally produces the same file-level result.
-
-### Start the MCP server
-
-```bash
-semgraph serve --mcp            # resolves project from cwd (recommended)
-semgraph serve --mcp -p /path   # pin to a specific project
-```
-
-The server speaks newline-delimited JSON-RPC over stdio. It watches the project
-directory and incrementally syncs file changes after a debounce. When the watcher
-is healthy, do not run a manual sync after every edit. Each project still needs
-one usable index, normally created with `semgraph init`.
-
-A bare stdio launch first walks upward for an index. If that misses and the
-launch directory is a workspace root (manifest or `.git`), Semgraph performs a
-bounded scan (depth 4, at most 64 candidates and 10,000 entries). It adopts exactly one indexed
-child and starts that child's normal daemon/watcher/catch-up path. Zero or
-multiple children are never guessed: the tool response and stderr name the
-sorted candidates, and the caller must pass `projectPath` or restart with
-`--path`. HOME and filesystem roots are never scanned downward. A no-default
-server retries at most once every five seconds, so an index created later can be
-adopted.
-
-The watcher hot-reloads the selected index root's `config.toml` and
-`semgraph.json`, plus the project's `.gitignore` files (the root's and each
-watched directory's own). A control-file change
-atomically replaces the live scope and triggers one full reconcile, so newly
-excluded files are removed and newly included/custom-extension files are added
-without restarting the MCP server. Invalid TOML keeps the last valid scope and
-reports an error; malformed JSON retains Semgraph's tolerant empty-override
-behavior.
-
-To keep vendored or generated source indexed but rank it below first-party code,
-configure ranking-only rules:
-
-```toml
-[indexing]
-deprioritize = ["vendor/**", "generated/**"]
-```
-
-The compatibility form in `.semgraph/semgraph.json` is
-`{"deprioritize":["vendor/**"]}`. JSON rules run first, TOML rules run last,
-and ordered `!pattern` exceptions make matching last-rule-wins. This never
-removes files or changes nodes/edges. Search and explore reload the addressed
-project's policy on each request, so a long-running MCP process needs no restart.
-
-Auto-register into all detected agents (Claude Code, Cursor, Codex, opencode,
-Hermes, Gemini CLI, Antigravity, Kiro, Trae, Qoder, Zed, Zuno, VS Code,
-Copilot CLI, JetBrains):
-
-```bash
-semgraph install --yes
-semgraph install --yes --init                 # wire agents, then init cwd
-semgraph install --target=codex --local --yes # project-local Codex setup
-```
-
-`install --init` is explicit: without it, install never creates an index.
-`--print-config` returns before initialization. `init -y/--yes` is accepted for
-unattended bootstrap compatibility. A local Codex install writes
-`.codex/config.toml`, project-root `AGENTS.md`, and
-`.agents/skills/semgraph`; Codex applies that project layer only after the
-repository is trusted.
+Follow the recovery command `status` (or a failed command) prints, exactly:
+`semgraph init` when no usable index exists, `semgraph sync` for ordinary
+changes, `semgraph index` only for an intentional full rebuild. Do not
+initialize or rebuild an index unless the user asks or `status` requires it.
+The MCP server (`semgraph serve --mcp`) watches the project and syncs edits
+after a debounce, so do not run a manual sync after every edit. Setup,
+configuration and agent registration are in `semgraph --help` and the project's
+`docs/cli.md`.
 
 ---
 
-## Part B — Daily Code Research
+## Code research
 
-### Tool selection workflow
+### Pick the entry point by what you already know
 
-Pick your entry point based on what you're trying to answer:
+| Situation                              | First call                                        | Then                                   |
+| -------------------------------------- | ------------------------------------------------- | -------------------------------------- |
+| Exact symbol name known                | `semgraph_node`, `callers`, `callees` or `impact` | nothing to locate                      |
+| Behavior known, names unknown          | `semgraph_semantic` with `maxSnippetLines: 0`     | pass the returned symbols to the graph |
+| "How does X work", a flow across files | `semgraph_explore`                                | follow up only on what it did not show |
+| "What takes part in business flow X?"  | `semgraph_flow`                                   | `semgraph_node` on a step              |
+| "What files are under path P?"         | `semgraph_files`                                  |                                        |
+| "Is the index up to date?"             | `semgraph_status`                                 |                                        |
 
-| Question                              | First tool         |
-| ------------------------------------- | ------------------ |
-| "How does this feature/area work?"    | `semgraph_explore` |
-| "Where is symbol X defined?"          | `semgraph_search`  |
-| "Show me the source + callers of X"   | `semgraph_node`    |
-| "Who calls X?"                        | `semgraph_callers` |
-| "What does X call?"                   | `semgraph_callees` |
-| "What breaks if I change X?"          | `semgraph_impact`  |
-| "What files are under path P?"        | `semgraph_files`   |
-| "Is the index up to date?"            | `semgraph_status`  |
-| "What takes part in business flow X?" | `semgraph_flow`    |
-
-These are MCP tool names. Shell project-path syntax is intentionally split:
+These are MCP tool names. A server lists `explore`, `node`, `search`, `callers`,
+`semantic` and `flow` by default; the others stay callable, and
+`SEMGRAPH_MCP_TOOLS` lists more. Shell project-path syntax is split:
 
 - Lifecycle commands accept an optional positional path: `semgraph status .`,
   `semgraph init .`, `semgraph sync .`, and `semgraph index .`.
@@ -166,46 +69,54 @@ These are MCP tool names. Shell project-path syntax is intentionally split:
 
 Do not append the project as a second positional argument to a research command.
 If the shell rejects an argument, run `semgraph <command> --help` and correct
-the syntax before falling back to grep/Read. `semgraph query` remains a
-compatibility alias; prefer `semgraph search` in new commands and guidance.
+the syntax: a failed call is not a lookup and supports no claim that something
+is absent.
 
-### `semgraph_explore` — start here
+### `semgraph_explore` — source and relationships for an area
 
-For a whole-project overview ("analyze the project", "explain the architecture",
-"what does this project do"), start with `semgraph_explore` (architecture
-survey) rather than reading files one by one — one call maps the landscape;
-follow up only for specific symbols that need deeper detail.
+One call returns the symbols most relevant to the query, their verbatim source
+grouped by file, and the calls connecting them. Use it for a flow or an area,
+and for a whole-project overview instead of reading files one by one.
 
-Call this first for any open-ended question: architecture, a flow, "how does
-indexing work", "show me the auth layer". One call returns the symbols most
-relevant to your query, their verbatim source grouped by file, and the
-call/impact graph connecting them. It replaces the grep-then-read-then-grep loop
-that would otherwise take 10-20 round-trips.
+Write the query one of two ways, and do not mix them:
 
-When the question names a source path, include that path in the explore query.
-Semgraph normalizes quoted/backticked, `./`, Windows, `:line`, and `#Lline`
-forms, pins matching files ahead of fuzzy results, and removes path fragments
-from normal symbol search. An unresolved explicit path is reported instead of
-being dissolved into noisy query tokens. Path recognition is deliberately
-bounded; ordinary hyphenated prose is left alone.
+- **The call path between known symbols:** only identifiers, 2-4 related names.
+- **A how-does-it-work question:** one plain sentence.
 
-Explore also supplements FTS with camelCase/snake-case identifier segments, so
-prose such as "feed bottom" can seed callable, Variable, and Constant names such
-as `feedAtBottom` without slowing the ordinary `semgraph_search` path.
+Descriptive words mixed into a list of names switch the query to seeding by
+meaning, and unrelated files then take part of the output. A long bag of
+keywords is neither form.
 
-Trust the results — they come from a full AST parse, not text matching. Don't
-re-verify with grep.
+When the question names a source path, include that path: matching files are
+pinned ahead of fuzzy results, and an unresolved path is reported.
+
+Output is capped (about 24k characters on a large project), so a large file is
+never shown whole and narrowing the query does not change that. Read a large
+file with `semgraph_node` (`file` + `offset`/`limit`) and a few functions with
+`semgraph_node` (`symbol` + `includeCode`). When the answer depends on something
+listed under "Not shown above", call again with those names before concluding.
+
+The shown source comes from a full AST parse. Unless a stale or RECOVERING
+banner says otherwise, do not re-verify it with text search.
+
+### `semgraph_semantic` — locate code by meaning
+
+Use it when the words you have are not the identifiers. Set
+`maxSnippetLines: 0` and pass the returned symbols to the graph tools.
+
+- It returns locations only, so it supports no claim about callers or flow.
+- It always returns `topK` results, relevant or not, and its scores are relative
+  ranks, not confidence. Judge each hit by its file and symbols.
+- A miss proves nothing: rephrase, or `semgraph_search` a guessed identifier.
+- The embedding model follows English best. For a question in another language,
+  translate it first, or declare the phrase as a term (below).
+- A literal string (an error message, a test ID) is not a meaning query. Search
+  for it as text in the files you already located.
 
 ### `semgraph_search` — locate a symbol by name
 
-Returns kind, file path, line number, and signature. Use it when you know (or
-suspect) a symbol's name but not where it lives. The results are FTS5-scored
-across multiple signals (name, kind, path). This is the closest thing to
-"semantic" lookup available, but it is **fully deterministic full-text scoring**
-— there are no embeddings, no vector index, no neural model of any kind.
-Case-insensitive exact-name lookups use the dedicated lower-name SQLite index.
-
-CLI equivalent:
+Returns kind, file path, line number and signature. Pass one name, not a
+descriptive phrase: a phrase goes to `semgraph_semantic`.
 
 ```bash
 semgraph search "<symbol>" -p /path/to/project
@@ -213,46 +124,17 @@ semgraph search "<symbol>" -p /path/to/project
 
 ### `semgraph_node` — read source + graph trail
 
-Pass a symbol name, qualified name, exact node ID (for example, the `node.id`
-from CLI `semgraph search --json`), or a file path. A symbol selector returns
-the symbol's verbatim source plus its direct callers and callees. A file path
-returns the file's line-numbered source — use this instead of the Read tool for
-any indexed source file. It's faster, and the output is pre-annotated with
-structural context.
+Pass a symbol name, qualified name, exact node ID, or a file path. A symbol
+returns its verbatim source plus direct callers and callees; a file path returns
+the file's line-numbered source, with `offset` and `limit` for a large file (MCP
+only; the shell command reads the whole file or `--symbols-only`). Keep the
+arity for Erlang functions (`mod:fun/3`).
 
-Erlang functions are arity-qualified internally. Written queries such as
-`cowboy_stream_h:request_process/3` and
-`cowboy_stream_h::request_process/3` both select that exact function; keep the
-arity when different definitions share the same bare name.
+### `semgraph_callers` / `semgraph_callees` / `semgraph_impact`
 
-MCP file mode supports `offset` and `limit` for large files, matching Read's
-pagination interface. The shell `semgraph node` command currently reads the
-whole file (or `--symbols-only`) and does not expose those pagination flags.
-
-### `semgraph_callers` / `semgraph_callees` — directed edges
-
-Use these when you need focused traversal in one direction: all callers of a
-function, or all functions a module calls. For broader "what's connected"
-questions, `semgraph_explore` is usually more efficient than chaining callers
-and callees manually.
-
-### `semgraph_impact` — blast radius before a refactor
-
-Pass a symbol; get back the full transitive set of callers and dependents —
-every symbol that would need to change or be verified if you modify the queried
-one. Run this before any non-trivial refactor instead of walking the call graph
-by hand.
-
-### `semgraph_files` — directory listing
-
-Returns the indexed files under a path as a tree. Useful for orienting yourself
-in an unfamiliar project layout without opening the filesystem directly.
-
-### `semgraph_status` — index health
-
-Returns file count, node count, edge count, DB size, and any pending (stale)
-files. Call it when in doubt about whether the index reflects the current state
-of the codebase.
+Callers and callees traverse one direction from a symbol. `semgraph_impact`
+returns the transitive set of callers and dependents: run it before a
+non-trivial refactor instead of walking the call graph by hand.
 
 ---
 
@@ -267,21 +149,13 @@ When a tool response begins with:
 For accurate content of those specific files, Read them directly. The rest of this response is fresh.
 ```
 
-those specific files may be out of date. Read them directly with the Read tool
-for accurate content. Every file **not** listed in the banner is fresh and can
-be trusted from the index without re-reading.
+Read the listed files directly; every file **not** listed is fresh. If no
+watcher is running, use `semgraph sync`, not a full `semgraph index`.
 
-`semgraph_status` also lists any pending files if you want a proactive check
-before starting a large research session. If the watcher is expected, wait for
-its debounce and re-check status. If no watcher is running, use `semgraph sync`;
-do not default to a full `semgraph index` for ordinary source changes.
-
-A burst of many changes — a branch switch, a mass rename or move — or any sign
-that the operating system dropped file events makes the watcher re-scan the
-whole project on its own. Until that catch-up commits, responses can start with
-`⚠️ Semgraph auto-sync is RECOVERING …`; read the files you rely on directly
-in the meantime. Large renames never need `semgraph index`: `semgraph sync`
-reconciles the whole project against the index.
+After a burst of changes (a branch switch, a mass rename) responses can start
+with `⚠️ Semgraph auto-sync is RECOVERING …` until the catch-up commits. That
+banner names no files, so it covers every file you rely on from that response:
+read them directly, or repeat the call once the index has caught up.
 
 ---
 
@@ -302,14 +176,18 @@ semgraph flows touched -p .   # flows whose files this work changed
 semgraph flows check -p .     # steps that are missing, ambiguous or moved
 ```
 
-| When                                                            | Do                                                                              |
-| --------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| A step is `missing` or `ambiguous`                              | Fix its `symbol`, or add the class name or `file`                               |
-| A step is `moved`                                               | Point its `file` at the new place                                               |
-| You added a part to a flow (guard, handler, job, screen, test)  | Add the step. No command detects this                                           |
-| You built a core behavior no flow covers                        | Propose a flow to the developer (`semgraph flows guide`)                        |
-| You renamed or deleted a symbol                                 | Search the terms table for the old name and fix it. No command checks the table |
-| A query in the user's words missed and the code had other names | Add that phrase with those names                                                |
+| When                                                           | Do                                                                              |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| A step is `missing` or `ambiguous`                             | Fix its `symbol`, or add the class name or `file`                               |
+| A step is `moved`                                              | Point its `file` at the new place                                               |
+| You added a part to a flow (guard, handler, job, screen, test) | Add the step. No command detects this                                           |
+| You built a core behavior no flow covers                       | Propose a flow to the developer (`semgraph flows guide`)                        |
+| You renamed or deleted a symbol                                | Search the terms table for the old name and fix it. No command checks the table |
+
+During research, in any session: when a query in the user's words missed and
+the code was then found under other names, record the pair (the phrase asked →
+the names in the code). A session that may edit files adds it to the terms
+table; a read-only session states the pair in its report.
 
 An edit inside a function body needs no change: steps are looked up on every
 read. Editing either file needs no `sync`.
@@ -321,14 +199,13 @@ developer what you changed.
 
 ---
 
-## Fallback rules — when to use Read/grep instead
+## Outside the graph
 
-Semgraph indexes source code. Fall back to the Read tool or grep for:
+Semgraph indexes source code in the languages it parses. Use Read or text search
+for config, TOML, YAML, JSON, Markdown, lock and data files, for files flagged
+by a stale banner, and for anything outside the indexed tree (build artifacts,
+excluded directories): a semgraph miss proves nothing there.
 
-- Config files, TOML, YAML, JSON, Markdown, lock files, data files
-- Files flagged in the stale-index banner
-- Anything outside the indexed source tree (the `.semgraph/` dir itself,
-  build artifacts, vendored binaries)
-
-For everything else in an indexed project, prefer the semgraph tools. The
-token savings compound quickly across a long session.
+On indexed source, text search is for a literal string in a file already
+located, not for finding a symbol, a field or a module. Repository rules
+override this skill where they are stricter.
