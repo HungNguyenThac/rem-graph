@@ -536,6 +536,15 @@ fn sync_project_once_unchecked(
                 if reanchor {
                     store.reanchor()?;
                 }
+                // S9.1b: the sync this one resumes stopped after it replaced
+                // rows, and what it knew of them went with it. Redo it from a
+                // base it did not change: a child from its pins, the root
+                // (whose base is empty) by re-extracting every file.
+                let redo = !reanchor && store.unfinished_sync_wrote()?;
+                if redo && paths.is_child_layer() {
+                    store.reset_to_pins()?;
+                }
+                let reextract_all = redo && !paths.is_child_layer();
                 // Forget the git record before any row moves, and capture git
                 // before the scan, so the record this sync writes is race-safe.
                 crate::git_pending::forget(&store)?;
@@ -572,6 +581,7 @@ fn sync_project_once_unchecked(
                     candidates,
                     Some(&on_disk),
                     &rehash,
+                    reextract_all,
                     scope,
                     &include,
                     &exclude,
@@ -987,6 +997,7 @@ fn sync_changed_paths_in_scope(
                     changed,
                     None,
                     &RehashUnder::default(),
+                    false,
                     scope,
                     &include,
                     &exclude,
@@ -1014,6 +1025,7 @@ fn sync_paths_with_store(
     paths: impl IntoIterator<Item = impl AsRef<Path>>,
     scanned: Option<&HashSet<String>>,
     rehash: &RehashUnder,
+    reextract_all: bool,
     scope: &ProjectScope,
     include: &[String],
     exclude: &[String],
@@ -1168,7 +1180,7 @@ fn sync_paths_with_store(
             &mut dependent_fallbacks,
             &mut changed_names,
             !in_scope,
-            false,
+            reextract_all,
         )? {
             changed = true;
             reindexed.insert(relative);
@@ -3195,6 +3207,7 @@ impl ChangedNames {
     /// next sync reconciles every JavaScript-family file (W4a-F3).
     fn begin_mutation(&mut self, store: &Store) -> Result<()> {
         if !self.surface_dirty {
+            store.note_sync_writes()?;
             store.delete_project_metadata(semgraph_resolve::module_surface::VERSION_KEY)?;
             crate::cpp_dependents::withdraw_marker(store)?;
             crate::java_heads::withdraw_marker(store)?;
@@ -8469,10 +8482,51 @@ pub(crate) mod tests {
         assert_eq!(stored_refs_marker(&db), None);
     }
 
+    /// S9.1b: a sync failing once a changed file's rows are replaced, and
+    /// before it re-read the files depending on them, took with it the edges
+    /// into the file's old rows: the file's new hash makes it look unchanged,
+    /// and no edge is left to tell which files read it. The next sync, with
+    /// nothing changed, redoes the failed one and ends where a fresh index
+    /// does.
+    #[test]
+    fn a_sync_failing_before_its_dependents_leaves_the_next_to_redo_it() {
+        const A: (&str, &str) = ("src/a.rs", "pub fn foo() -> i32 {\n    1\n}\n");
+        const A_EDITED: (&str, &str) = ("src/a.rs", "pub fn foo() -> i32 {\n    2\n}\n");
+        const B: (&str, &str) = (
+            "src/b.rs",
+            "use crate::a::foo;\n\npub fn bar() -> i32 {\n    foo()\n}\n",
+        );
+        let dir = TestDir::new("redo-dependents");
+        let db = default_db_path(dir.path()).unwrap();
+        write_files(dir.path(), &[A, B]);
+        sync_changed_paths(dir.path(), &db, [A.0, B.0]).unwrap();
+        let fresh = fresh_edges("redo-dependents-fresh", &[A_EDITED, B]);
+        assert!(
+            fresh
+                .iter()
+                .any(|edge| edge.contains("bar -[calls]-> src/a.rs:")),
+            "{fresh:?}"
+        );
+
+        write_files(dir.path(), &[A_EDITED]);
+        FAIL_BEFORE_FRAMEWORK_REFS.with(|fail| fail.set(true));
+        let failed = sync_changed_paths(dir.path(), &db, [A.0]);
+        FAIL_BEFORE_FRAMEWORK_REFS.with(|fail| fail.set(false));
+        assert!(failed.is_err(), "the injected failure must stop the sync");
+        assert_ne!(edge_projection(&db), fresh, "the failure lost the call");
+
+        sync_changed_paths(dir.path(), &db, Vec::<&str>::new()).unwrap();
+        assert_eq!(edge_projection(&db), fresh);
+        let store = Store::open(&db).unwrap();
+        assert!(!store.is_resolution_incomplete().unwrap());
+    }
+
     /// W5-09e: a sync failing once a changed file's base references are
     /// written and before its framework references are, with the file's new
     /// hash already committed, leaves the marker away: later syncs extract
-    /// their dependents until a full index writes it again.
+    /// their dependents until a full index writes it again. S9.1b: the next
+    /// sync redoes the failed one, so the file's framework references come
+    /// back.
     #[test]
     fn a_sync_failing_before_framework_references_leaves_the_marker_away() {
         let files = [
@@ -8493,14 +8547,17 @@ pub(crate) mod tests {
 
         sync_changed_paths(dir.path(), &db, Vec::<&str>::new()).unwrap();
         assert_eq!(stored_refs_marker(&db), None, "nothing changed");
-        // `stage.gd` lost its framework references with the failure, and
-        // with them its edge into `game_flow.gd`; `hud.gd` kept both.
+        // `stage.gd` has its framework references, and with them its edge
+        // into `game_flow.gd`, back, as `hud.gd` kept both.
         take_dependent_refreshes();
         write_files(dir.path(), &[GODOT_FLOW_SHIFTED]);
         sync_changed_paths(dir.path(), &db, ["game_flow.gd"]).unwrap();
         assert_eq!(
             take_dependent_refreshes(),
-            [refresh("hud.gd", false, false)]
+            [
+                refresh("hud.gd", false, false),
+                refresh("stage.gd", false, false)
+            ]
         );
         assert_eq!(stored_refs_marker(&db), None);
 

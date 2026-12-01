@@ -1,7 +1,8 @@
 //! A child layer is what its branch holds: while git merges or rebases that
 //! branch, its files may carry conflict markers, so no sync of the layer may
 //! write. The watcher syncs by path list, not through the whole-project entry
-//! point, so both entry points must refuse.
+//! point, so both entry points must refuse. And a sync of the layer that
+//! stopped after it wrote is redone from the layer's pins (S9.1b).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -224,4 +225,66 @@ fn a_layer_mid_merge_or_rebase_refuses_a_path_sync() {
     let before = footprint(&db);
     sync_changed_paths(&fx.ticket, &db, [conflicted]).unwrap();
     assert_ne!(before, footprint(&db), "the resolved file is indexed");
+}
+
+/// The function names the ticket's layer sees in `path`.
+fn ticket_names(paths: &IndexPaths, path: &str) -> Vec<String> {
+    let store =
+        Store::open_for_read(paths, Instant::now() + Duration::from_secs(30), || false).unwrap();
+    let mut names = store
+        .nodes_by_file_path(path)
+        .unwrap()
+        .into_iter()
+        .filter(|node| node.kind == semgraph_core::types::NodeKind::Function)
+        .map(|node| node.name)
+        .collect::<Vec<_>>();
+    names.sort();
+    names
+}
+
+/// S9.1b: a sync of a child layer stopped after it removed the rows of a file
+/// its branch did not change, before it wrote them again: the file's row
+/// still matches the worktree, so only a sync redone from the layer's pins
+/// brings them back. The redo keeps the pins.
+#[test]
+fn a_sync_that_stopped_after_it_wrote_is_redone_from_the_pins() {
+    let fx = fixture("layer-redo");
+    let paths = IndexPaths::resolve(&fx.ticket, None).unwrap();
+    let db = paths.current_db();
+    assert_eq!(ticket_names(&paths, "src/app.ts"), ["app"]);
+    let pins = || {
+        rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap()
+            .query_row("SELECT group_concat(pin) FROM layer_lens", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .unwrap()
+    };
+    let pinned = pins();
+
+    // What a sync that stopped midway leaves: its mark, the file's nodes
+    // gone, and the layer mid-sync.
+    let lease = IndexLease::acquire_exclusive_existing(
+        &paths,
+        Instant::now() + Duration::from_secs(30),
+        || false,
+    )
+    .unwrap();
+    let StoreWriteOpen::Current(store) =
+        Store::open_for_write(&paths, lease, StoreWritePurpose::IncrementalSync).unwrap()
+    else {
+        panic!("the ticket's index is not current");
+    };
+    store.note_sync_writes().unwrap();
+    store
+        .connection()
+        .execute("DELETE FROM nodes WHERE file_path = 'src/app.ts'", [])
+        .unwrap();
+    store.finish_current_mutation().unwrap();
+    assert!(ticket_names(&paths, "src/app.ts").is_empty());
+
+    sync_project_once(&fx.ticket).unwrap();
+    assert_eq!(ticket_names(&paths, "src/app.ts"), ["app"]);
+    assert_eq!(pins(), pinned);
+    assert!(!Store::layer_mid_sync(&paths));
 }
