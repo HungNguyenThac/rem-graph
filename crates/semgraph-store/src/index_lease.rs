@@ -51,7 +51,16 @@ struct LeaseInner {
     lock_path: PathBuf,
     /// The thread a shared lease was taken on, counted in [`SHARED_HOLDS`].
     holder: Option<ThreadId>,
+    /// When and where (the caller of the public acquisition) it was taken: a
+    /// shared lease held past [`LONG_SHARED_HOLD`] is reported when it goes.
+    taken: Instant,
+    site: &'static std::panic::Location<'static>,
 }
+
+/// How long a shared lease may be held before its release is reported. A
+/// writer waits for every reader at most [`GATE_HOLD_MAX`] before letting new
+/// readers in again; a reader held this long is what makes it give up.
+const LONG_SHARED_HOLD: Duration = Duration::from_secs(1);
 
 struct PendingAcquisition {
     lock_path: PathBuf,
@@ -79,6 +88,16 @@ impl Drop for LeaseInner {
         let _ = self.file.unlock();
         if let Some(thread) = self.holder {
             shared_hold(thread, &self.lock_path, false);
+            let held = self.taken.elapsed();
+            if held >= LONG_SHARED_HOLD {
+                tracing::warn!(
+                    held_ms = held.as_millis() as u64,
+                    site = %self.site,
+                    thread = std::thread::current().name().unwrap_or("unnamed"),
+                    lock = %self.lock_path.display(),
+                    "a shared index lease was held long enough to hold up a writer"
+                );
+            }
         }
     }
 }
@@ -160,6 +179,7 @@ pub enum IndexLeaseValidationError {
 impl IndexLease {
     /// Open and acquire the permanent lock of an existing namespace for shared
     /// reading. This API never creates a directory or file.
+    #[track_caller]
     pub fn acquire_shared_existing(
         paths: &IndexPaths,
         deadline: Instant,
@@ -171,6 +191,7 @@ impl IndexLease {
     /// [`Self::acquire_shared_existing`] without queueing behind a writer that
     /// waits at the turnstile: for `status`, which reads a few rows on a short
     /// deadline and reports a busy index rather than wait for a sync.
+    #[track_caller]
     pub fn acquire_shared_existing_unqueued(
         paths: &IndexPaths,
         deadline: Instant,
@@ -427,6 +448,7 @@ impl IndexLease {
         Ok(())
     }
 
+    #[track_caller]
     fn acquire_existing(
         paths: &IndexPaths,
         mode: LeaseMode,
@@ -436,6 +458,7 @@ impl IndexLease {
         Self::acquire_existing_with(paths, mode, deadline, cancelled, |_| {})
     }
 
+    #[track_caller]
     fn acquire_existing_with(
         paths: &IndexPaths,
         mode: LeaseMode,
@@ -446,6 +469,7 @@ impl IndexLease {
         Self::acquire_existing_as(paths, mode, false, true, deadline, cancelled, checkpoint)
     }
 
+    #[track_caller]
     fn acquire_existing_as(
         paths: &IndexPaths,
         mode: LeaseMode,
@@ -506,12 +530,14 @@ impl IndexLease {
         )
     }
 
+    #[track_caller]
     fn acquire_file(
         file: File,
         pending: PendingAcquisition,
         mut cancelled: impl FnMut() -> bool,
         mut checkpoint: impl FnMut(AcquireCheckpoint),
     ) -> Result<Self, IndexLeaseError> {
+        let site = std::panic::Location::caller();
         let PendingAcquisition {
             lock_path,
             gate,
@@ -581,6 +607,8 @@ impl IndexLease {
                                 db_parent,
                                 lock_path,
                                 holder,
+                                taken: Instant::now(),
+                                site,
                             }),
                         };
                         // The barrier marks an operation arriving at its lease.
@@ -1909,6 +1937,21 @@ mod tests {
     /// A thread that holds a shared lease and asks for another (its work may
     /// wait on the second) is not queued behind a writer that waits for the
     /// first; status does not queue either.
+    /// A shared lease remembers the line that asked for it, through every
+    /// acquisition layer, so a long hold is reported where it was taken.
+    #[test]
+    fn a_shared_lease_remembers_who_took_it() {
+        let project = TempProject::new("lease-site");
+        let paths = project.paths();
+        gated_namespace(&paths);
+        let line = line!() + 1;
+        let lease = IndexLease::acquire_shared_existing(&paths, deadline(), || false).unwrap();
+        assert_eq!(
+            (lease.inner.site.file(), lease.inner.site.line()),
+            (file!(), line)
+        );
+    }
+
     #[test]
     fn a_held_reader_and_status_pass_a_queued_writer() {
         let project = TempProject::new("gate-nested");

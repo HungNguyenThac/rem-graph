@@ -507,6 +507,7 @@ impl Store {
     /// Acquire and retain a bounded shared lease, require Current state, and
     /// corroborate the existing database through a read-only/no-create SQLite
     /// handle and the exact current extraction stamp.
+    #[track_caller]
     pub fn open_for_read(
         paths: &IndexPaths,
         deadline: Instant,
@@ -531,6 +532,7 @@ impl Store {
     /// than an error and never opens SQLite. Non-Current states are reported
     /// without SQLite; Current is corroborated through [`Self::open_for_read`]'s
     /// exact read-only path while retaining the same acquired lease.
+    #[track_caller]
     pub fn open_for_status(
         paths: &IndexPaths,
         deadline: Instant,
