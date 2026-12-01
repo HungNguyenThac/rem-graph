@@ -1596,8 +1596,7 @@ fn a_second_sync_waits_for_the_first() {
         ))
     ));
     end_sync(first).expect("end the first sync");
-    end_sync(shared_sync_writer(&paths))
-        .expect("the second sync opens and ends");
+    end_sync(shared_sync_writer(&paths)).expect("the second sync opens and ends");
 }
 
 /// Build a project whose DIRECTORY NAME carries bytes that are not valid UTF-8.

@@ -368,8 +368,11 @@ mod tests {
              INSERT INTO l_project_metadata (key, value, updated_at) VALUES ('kept', 'yes', 0);",
         )
         .unwrap();
-        conn.execute("UPDATE layers SET working_epoch = ?1 WHERE id = 1", [working])
-            .unwrap();
+        conn.execute(
+            "UPDATE layers SET working_epoch = ?1 WHERE id = 1",
+            [working],
+        )
+        .unwrap();
         conn
     }
 
@@ -381,7 +384,9 @@ mod tests {
         let mut conn = schema_11_store(Some(2));
         let error = ensure_schema_and_migrations(&mut conn).unwrap_err();
         assert!(
-            error.to_string().contains("rebuild it with `semgraph index`"),
+            error
+                .to_string()
+                .contains("rebuild it with `semgraph index`"),
             "{error}"
         );
         assert_eq!(get_current_version(&conn).unwrap(), 11, "nothing migrated");

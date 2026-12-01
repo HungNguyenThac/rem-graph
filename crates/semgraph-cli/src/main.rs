@@ -2156,12 +2156,7 @@ fn reanchor_due(
     let Some(pin) = layer.pins.iter().find(|pin| pin.ancestor == parent.id) else {
         return false;
     };
-    semgraph_watch::layers::reanchor_due(
-            worktree,
-            pin.pin,
-            parent.epoch,
-            parent.head.as_deref(),
-        )
+    semgraph_watch::layers::reanchor_due(worktree, pin.pin, parent.epoch, parent.head.as_deref())
 }
 
 /// `refs/heads/x` as `x`, for messages.
