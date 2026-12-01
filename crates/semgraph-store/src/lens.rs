@@ -2109,6 +2109,54 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Only a row that died at THIS sync's epoch comes back. One that died at
+    /// an earlier sync is gone for every pin since: a later identical insert
+    /// is a new row, born now, which a child pinned in between does not see.
+    #[test]
+    fn a_row_an_earlier_sync_ended_is_not_brought_back() {
+        let (dir, _root) = layered("revive-old");
+        let path = dir.join("db.sqlite");
+        let (root, w) = sync(&path, 1);
+        root.execute("DELETE FROM nodes WHERE id = 'b'", [])
+            .unwrap();
+        finish(&root, 1, w);
+        // Layer 3 moves up to the epoch where `b` is gone; layer 2 stays at 1.
+        root.execute("UPDATE layer_lens SET pin = ?1 WHERE layer = 3", [w])
+            .unwrap();
+        let old_b = "SELECT rid FROM l_nodes WHERE id = 'b'";
+        let old_rid = count(&root, old_b);
+
+        let (root, w2) = sync(&path, 1);
+        node(&root, "b", "beta");
+        finish(&root, 1, w2);
+
+        assert_eq!(
+            count(
+                &root,
+                &format!("SELECT died FROM l_nodes WHERE rid = {old_rid}")
+            ),
+            w,
+            "the row that died earlier stays dead"
+        );
+        assert_eq!(
+            count(
+                &root,
+                "SELECT born FROM l_nodes WHERE id = 'b' AND died IS NULL"
+            ),
+            w2,
+            "the insert is a new row"
+        );
+        assert_eq!(names(&open(&path, 1)), ["alpha", "beta"]);
+        assert_eq!(
+            names(&open(&path, 2)),
+            ["alpha", "beta"],
+            "pinned before b died"
+        );
+        assert_eq!(names(&open(&path, 3)), ["alpha"], "pinned while b was gone");
+        invariants(&path);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// A child's lens finds the root rows born after its pin by that pin, not
     /// by walking every root row a sync wrote since epoch 1 (S8, measure 11:
     /// 7 ms a table on anhduong-academy, every connection). Counted in VM
