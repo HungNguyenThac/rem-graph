@@ -542,7 +542,9 @@ impl IndexLease {
             }
 
             let attempt = match mode {
-                LeaseMode::Shared => gate.enter(|| file.try_lock_shared())?,
+                LeaseMode::Shared => gate
+                    .enter(|| file.try_lock_shared())?
+                    .unwrap_or(Err(TryLockError::WouldBlock)),
                 // A running sync holds a shared lease and does not queue:
                 // leave the turnstile to the readers until it ends.
                 LeaseMode::Exclusive if sync_lock_is_held(&sync_lock)? => {
@@ -638,27 +640,37 @@ pub(crate) struct SyncLock {
 impl SyncLock {
     /// Take the lock, waiting for a running sync to release it until
     /// `deadline`, or until `cancelled` says so.
+    ///
+    /// A sync arrives at the store like a reader: it tries the lock only
+    /// while it holds the turnstile shared ([`Gate::enter`]). A writer that
+    /// needs the index to itself waits for every running sync, so without
+    /// that a sync starting as the last one ended would pass it, and syncs
+    /// back to back would keep it out until its deadline; with it, once the
+    /// writer queues the next sync waits for the writer.
     pub(crate) fn acquire_waiting(
         paths: &IndexPaths,
         deadline: Instant,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<Self, IndexLeaseError> {
+        let path = paths.sync_lock();
+        let mut gate = Gate::open(
+            Some(paths.gate_lock()),
+            LeaseMode::Shared,
+            &paths.permanent_lock(),
+        )?;
         loop {
-            match Self::acquire(paths) {
-                Err(IndexLeaseError::TimedOut { path }) => {
-                    if cancelled() {
-                        return Err(IndexLeaseError::Cancelled { path });
-                    }
-                    let now = Instant::now();
-                    if now >= deadline {
-                        return Err(IndexLeaseError::TimedOut { path });
-                    }
-                    std::thread::park_timeout(
-                        deadline.saturating_duration_since(now).min(SYNC_LOCK_RETRY),
-                    );
-                }
-                taken => return taken,
+            match gate.enter(|| Self::acquire(paths))? {
+                None | Some(Err(IndexLeaseError::TimedOut { .. })) => {}
+                Some(taken) => return taken,
             }
+            if cancelled() {
+                return Err(IndexLeaseError::Cancelled { path });
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return Err(IndexLeaseError::TimedOut { path });
+            }
+            std::thread::park_timeout(deadline.saturating_duration_since(now).min(SYNC_LOCK_RETRY));
         }
     }
 
@@ -846,22 +858,19 @@ impl Gate {
         }
     }
 
-    /// A reader's one attempt, made while it holds the gate shared: none
-    /// while a writer waits.
-    fn enter(
-        &mut self,
-        attempt: impl FnOnce() -> Result<(), TryLockError>,
-    ) -> Result<Result<(), TryLockError>, IndexLeaseError> {
+    /// A reader's one attempt, made while it holds the gate shared: `None`,
+    /// without an attempt, while a writer waits.
+    fn enter<T>(&mut self, attempt: impl FnOnce() -> T) -> Result<Option<T>, IndexLeaseError> {
         let Self::Reader { file, path } = self else {
-            return Ok(attempt());
+            return Ok(Some(attempt()));
         };
         match file.try_lock_shared() {
             Ok(()) => {
                 let result = attempt();
                 let _ = file.unlock();
-                Ok(result)
+                Ok(Some(result))
             }
-            Err(TryLockError::WouldBlock) => Ok(Err(TryLockError::WouldBlock)),
+            Err(TryLockError::WouldBlock) => Ok(None),
             Err(TryLockError::Error(source)) => Err(IndexLeaseError::Lock {
                 path: path.clone(),
                 source,
@@ -1874,6 +1883,48 @@ mod tests {
             waited < HOLD * 10,
             "waited {waited:?}: bounded by the requests running when it queued"
         );
+    }
+
+    /// Syncs back to back do not keep out a writer that needs the index to
+    /// itself: once it queues at the turnstile, the next sync waits for it,
+    /// as a reader does, and the writer waits only for what already runs.
+    #[test]
+    fn a_queued_writer_is_not_passed_by_the_next_sync() {
+        let project = TempProject::new("gate-sync");
+        let paths = project.paths();
+        gated_namespace(&paths);
+        // A request still running, on its own thread (a thread holding a
+        // lease never queues), keeps the queued writer waiting.
+        let (held_tx, held_rx) = std::sync::mpsc::channel();
+        let (end_tx, end_rx) = std::sync::mpsc::channel::<()>();
+        let request_paths = paths.clone();
+        let request = std::thread::spawn(move || {
+            let lease = IndexLease::acquire_shared_existing(&request_paths, deadline(), || false)
+                .expect("a request holds the index");
+            held_tx.send(()).unwrap();
+            let _ = end_rx.recv();
+            drop(lease);
+        });
+        held_rx.recv().unwrap();
+        let writer = queued_writer(&paths, Duration::from_secs(10));
+        assert!(
+            matches!(
+                SyncLock::acquire_waiting(
+                    &paths,
+                    Instant::now() + Duration::from_millis(300),
+                    || false
+                ),
+                Err(IndexLeaseError::TimedOut { .. })
+            ),
+            "the next sync waits for the queued writer"
+        );
+        end_tx.send(()).unwrap();
+        request.join().unwrap();
+        writer
+            .join()
+            .unwrap()
+            .expect("the writer gets the index once the request ends");
+        drop(SyncLock::acquire_waiting(&paths, deadline(), || false).expect("then the sync"));
     }
 
     /// A reader that never lets go holds the writer up, but not the other

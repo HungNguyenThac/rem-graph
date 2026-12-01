@@ -836,9 +836,10 @@ waits, no new reader starts, and the writer waits only for the requests already
 running. A thread that already holds a shared lease takes another without
 queueing (the first may wait on it), and `status` does not queue. A writer that
 has kept the gate for 2 seconds (a reader that does not finish) lets readers in
-for 200 ms and queues again, so no reader stalls for longer. A writer that
-waits while `sync.lock` is held leaves the gate to that sync, which is the next
-writer. The gate orders arrivals and is no lock authority: a version that does
+for 200 ms and queues again, so no reader stalls for longer. A sync takes
+`sync.lock` as a reader takes its lease, holding the gate shared around its
+one attempt, so once a writer queues no new sync starts either; a writer that
+waits while `sync.lock` is held leaves the gate to that running sync. The gate orders arrivals and is no lock authority: a version that does
 not know it is still correct, without the priority. It is created with the
 namespace, or by the first writer that holds `index.lock` in a namespace
 without one, and never deleted.
