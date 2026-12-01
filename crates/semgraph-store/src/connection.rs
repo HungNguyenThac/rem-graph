@@ -923,12 +923,23 @@ impl Store {
             source,
         };
         self.conn.busy_timeout(Duration::ZERO).map_err(checkpoint)?;
+        // `(busy, frames in the log, frames folded)`.
         match self
             .conn
-            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
-        {
-            Ok(()) => {}
-            Err(error) if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy) => {}
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            }) {
+            Ok((busy, log, folded)) if busy != 0 || folded < log => {
+                report_unfolded_log(&path, log - folded);
+            }
+            Ok(_) => {}
+            Err(error) if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy) => {
+                report_unfolded_log(&path, -1);
+            }
             Err(error) => return Err(checkpoint(error)),
         }
         let Self {
@@ -1410,14 +1421,14 @@ impl Store {
             });
         }
         crate::lens::uninstall(&self.conn).map_err(sql(&self.path))?;
-        crate::lens::reinstall_sync(&self.conn, self.layer, run.working).map_err(
-            |error| match error {
+        crate::lens::reinstall_sync(&self.conn, self.layer, run.working).map_err(|error| {
+            match error {
                 crate::lens::LensError::Sql(source) => sql(&self.path)(source),
                 crate::lens::LensError::Layer { layer, reason } => {
                     StoreError::LayerRejected { layer, reason }
                 }
-            },
-        )?;
+            }
+        })?;
         Ok(())
     }
 
@@ -1495,9 +1506,9 @@ impl Store {
             )
             .map(drop)
             .map_err(|source| StoreError::Configure {
-            path: self.path.clone(),
-            source,
-        })?;
+                path: self.path.clone(),
+                source,
+            })?;
         Ok(moved)
     }
 
@@ -1656,6 +1667,27 @@ fn corroborate_current_database_with(
         })?;
     validate_extraction_stamp(&db_path, stamp)?;
     Ok(conn)
+}
+
+/// Report a sync's checkpoint that a reader's snapshot stopped short of
+/// folding `frames` frames (`-1`: not known). It is routine, and the next
+/// sync's checkpoint folds them, so it is a debug line; but readers whose
+/// snapshots overlap without a break keep the log from ever starting over,
+/// so once the log outgrows `journal_size_limit` it is a warning, with the
+/// size, since nothing but readers letting go shrinks it.
+fn report_unfolded_log(db: &Path, frames: i64) {
+    let wal = database_sidecar_path(db, "-wal");
+    let bytes = std::fs::metadata(&wal).map_or(0, |meta| meta.len());
+    if bytes > crate::queries::wal_valve_threshold_bytes() {
+        tracing::warn!(
+            wal = %wal.display(),
+            bytes,
+            frames,
+            "readers' snapshots keep the write-ahead log from folding; it grows until they let go"
+        );
+    } else {
+        tracing::debug!(wal = %wal.display(), bytes, frames, "a reader's snapshot stopped the sync's checkpoint");
+    }
 }
 
 /// The one transaction an incremental sync's writes make (`BEGIN IMMEDIATE`),
