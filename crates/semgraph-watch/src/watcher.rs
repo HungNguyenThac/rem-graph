@@ -1677,6 +1677,7 @@ fn event_loop(ctx: EventLoopCtx) {
 
         match message {
             Some(LoopMessage::Event(batch)) => {
+                let pending_before = pending_stamp(&pending);
                 let WatchEventBatch {
                     paths,
                     removal,
@@ -1939,9 +1940,16 @@ fn event_loop(ctx: EventLoopCtx) {
                 }
                 // While lock contention paused auto-sync, the recovery retry keeps
                 // its own cadence; a burst of edits must not poll the other writer.
-                if !pending.is_empty() && !degraded.is_recovering() {
-                    // Resetting the timer on every event ports the upstream exactly-once
-                    // burst semantics (`upstream sync/watcher.ts:529-540`).
+                // Resetting the timer on every event that queued or touched a
+                // path ports the upstream exactly-once burst semantics
+                // (`upstream sync/watcher.ts:529-540`). A batch the scope
+                // dropped whole (a reader marking its snapshot in the index's
+                // `-shm`, say) leaves the timer alone: readers that keep
+                // reading must not hold a queued change back forever.
+                if !pending.is_empty()
+                    && !degraded.is_recovering()
+                    && pending_stamp(&pending) != pending_before
+                {
                     deadline = Some(Instant::now() + runtime_scope.debounce);
                 }
             }
@@ -2095,6 +2103,15 @@ fn event_loop(ctx: EventLoopCtx) {
             }
         }
     }
+}
+
+/// What changes when a batch queues a path or touches a queued one: how many
+/// are queued, and the latest time one was seen.
+fn pending_stamp(pending: &BTreeMap<String, PendingInfo>) -> (usize, Option<u128>) {
+    (
+        pending.len(),
+        pending.values().map(|info| info.last_seen_ms).max(),
+    )
 }
 
 fn with_trigger_paths(mut outcome: SyncOutcome, trigger_paths: Vec<String>) -> SyncOutcome {
@@ -2467,6 +2484,49 @@ mod tests {
                 &physical.join(".semgraph/config.toml"),
             ),
             ".semgraph/config.toml"
+        );
+    }
+
+    /// Events the scope drops whole, such as a reader marking its snapshot in
+    /// the index's `-shm` again and again, never hold a queued change back:
+    /// only an event that queues or touches a path restarts the debounce.
+    #[test]
+    fn dropped_events_do_not_postpone_a_queued_sync() {
+        let _env = crate::test_env::env_guard();
+        let dir = crate::sync::tests::TestDir::new("watch-dropped-events");
+        fs::create_dir_all(dir.path().join("src")).unwrap();
+        let db = crate::sync::default_db_path(dir.path()).unwrap();
+        let (outcome_tx, outcome_rx) = mpsc::channel();
+        let watcher = ProjectWatcher::start(
+            dir.path(),
+            WatchOptions {
+                debounce: Duration::from_millis(200),
+                inert_for_tests: true,
+                db_path: Some(db),
+                on_sync_complete: Some(Arc::new(move |outcome| {
+                    let _ = outcome_tx.send(outcome);
+                })),
+                ..WatchOptions::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+
+        fs::write(dir.path().join("src/app.ts"), "export const app = 1;\n").unwrap();
+        watcher.ingest_event_for_tests("src/app.ts");
+        let started = Instant::now();
+        let mut synced = None;
+        while synced.is_none() && started.elapsed() < Duration::from_secs(3) {
+            watcher.ingest_event_for_tests(".semgraph/semgraph.db-shm");
+            synced = outcome_rx.recv_timeout(Duration::from_millis(50)).ok();
+        }
+        watcher.stop();
+        let synced = synced.expect("the queued edit syncs while dropped events keep arriving");
+        assert_eq!(synced.files_reindexed, 1);
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "synced after {:?}, the debounce is 200 ms",
+            started.elapsed()
         );
     }
 
