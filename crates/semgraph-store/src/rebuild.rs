@@ -693,6 +693,10 @@ impl ActiveFullRebuild {
         if let Err(error) = compact(&store, &path) {
             log_emergency_cleanup_error("compact the database", &path, &error);
         }
+        // Closing never folds the log (`keep_sidecars_on_close`): fold it here.
+        if let Err(error) = store.checkpoint_wal_truncate() {
+            log_emergency_cleanup_error("fold the write-ahead log", &path, &error);
+        }
         before_close();
         Some(store.close())
     }
@@ -1017,17 +1021,13 @@ mod tests {
             .expect("write a metadata row into the rebuild target");
     }
 
-    fn sidecars(paths: &IndexPaths) -> Vec<PathBuf> {
-        let db = paths.current_db();
-        ["-wal", "-shm"]
-            .into_iter()
-            .map(|suffix| {
-                let mut native = db.as_os_str().to_os_string();
-                native.push(suffix);
-                PathBuf::from(native)
-            })
-            .filter(|path| path.exists())
-            .collect()
+    /// The bytes the write-ahead log still holds: none once every commit is
+    /// folded into the database file. `-wal` and `-shm` outlive the writer
+    /// (`keep_sidecars_on_close`), so their presence says nothing.
+    fn unfolded_log(paths: &IndexPaths) -> u64 {
+        let mut wal = paths.current_db().as_os_str().to_os_string();
+        wal.push("-wal");
+        std::fs::metadata(PathBuf::from(wal)).map_or(0, |wal| wal.len())
     }
 
     /// Fail-closed with NO writer holding the lease: the read gate must refuse on
@@ -1108,10 +1108,10 @@ mod tests {
         rebuild.finish().expect("finish the rebuild");
 
         assert_eq!(Store::extraction_status(&paths), ExtractionStatus::Current);
-        assert!(
-            sidecars(&paths).is_empty(),
-            "the final checkpoint/compaction/close pipeline must satisfy the sidecar-free Current contract: {:?}",
-            sidecars(&paths)
+        assert_eq!(
+            unfolded_log(&paths),
+            0,
+            "the final checkpoint/compaction/close pipeline folds every commit"
         );
         let store = Store::open_for_read(&paths, deadline(), || false)
             .expect("a finalized namespace must be readable through the state gate");
@@ -1334,10 +1334,10 @@ mod tests {
 
         // The database WAS finalized and closed before the publication attempt,
         // yet the namespace must not be reported as a readable Current.
-        assert!(
-            sidecars(&paths).is_empty(),
-            "the final connection must already be closed: {:?}",
-            sidecars(&paths)
+        assert_eq!(
+            unfolded_log(&paths),
+            0,
+            "the final connection folded its log before it closed"
         );
         assert_eq!(
             Store::extraction_status(&paths),
@@ -1507,10 +1507,10 @@ mod tests {
             },
             "Drop is emergency cleanup only and must never publish Current"
         );
-        assert!(
-            sidecars(&paths).is_empty(),
-            "Drop must best-effort checkpoint and close its writer: {:?}",
-            sidecars(&paths)
+        assert_eq!(
+            unfolded_log(&paths),
+            0,
+            "Drop must best-effort checkpoint and close its writer"
         );
         assert_unreadable(&paths, "dropped rebuild");
     }

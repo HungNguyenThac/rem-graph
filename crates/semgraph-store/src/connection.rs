@@ -617,9 +617,6 @@ impl Store {
         if !migrations::is_current_schema(&conn).map_err(configure)? {
             return Ok(None);
         }
-        // The sync folds its log itself when it ends, never on close: a
-        // closing connection that checkpoints would wait for readers.
-        set_connection_checkpointing(&conn, &db_path, false)?;
         begin_sync_transaction(&conn, &db_path)?;
         let (layer, working, resumed) =
             open_lens(&conn, Some(paths), crate::lens::LensMode::Sync, &db_path)?;
@@ -1766,18 +1763,6 @@ fn corroborate_current_database_with(
     Ok(conn)
 }
 
-/// Turn `conn`'s own checkpoints (every 1000 pages, and when it closes) off
-/// or back on.
-fn set_connection_checkpointing(conn: &Connection, path: &Path, enabled: bool) -> Result<()> {
-    conn.pragma_update(None, "wal_autocheckpoint", if enabled { 1000 } else { 0 })
-        .and_then(|()| conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, !enabled))
-        .map(|_| ())
-        .map_err(|source| StoreError::Configure {
-            path: path.to_path_buf(),
-            source,
-        })
-}
-
 /// Begin the one transaction a sync's writes make (`BEGIN IMMEDIATE`).
 fn begin_sync_transaction(conn: &Connection, path: &Path) -> Result<()> {
     conn.execute_batch("BEGIN IMMEDIATE")
@@ -1821,17 +1806,15 @@ fn open_read_snapshot(db_path: &Path) -> Result<Connection> {
 }
 
 /// Open `db_path` read-only for a read without a lease (a hint, never what a
-/// write relies on), creating no sidecar: a read the namespace's state has not
-/// been checked for leaves no file behind.
+/// write relies on) that touches no file: a read the namespace's state has
+/// not been checked for leaves nothing behind, not even a snapshot mark.
 ///
-/// With a `-wal` beside the database, some connection has it open in WAL mode
-/// or a writer died with a log: read at one snapshot through that log
-/// ([`open_read_snapshot`]). Without one, no connection has it open in WAL
-/// mode and the database file holds every commit: read the file alone
-/// (`immutable`), as a writer that starts meanwhile only writes the log until
-/// it checkpoints.
+/// With commits still in the log (a non-empty `-wal`), read at one snapshot
+/// through it ([`open_read_snapshot`]). With an empty or no log, the database
+/// file holds every commit: read the file alone (`immutable`), as a writer
+/// that starts meanwhile only writes the log until it checkpoints.
 fn open_hint_snapshot(db_path: &Path) -> Result<Connection> {
-    if artifact_exists(&database_sidecar_path(db_path, "-wal"))? {
+    if artifact_len(&database_sidecar_path(db_path, "-wal"))?.is_some_and(|len| len > 0) {
         return open_read_snapshot(db_path);
     }
     let open = |source| StoreError::Open {
@@ -2085,9 +2068,21 @@ fn keep_hot_statements(conn: &Connection) {
     conn.set_prepared_statement_cache_capacity(HOT_STATEMENTS);
 }
 
+/// A writer's connection never folds the log when it closes, so closing never
+/// deletes `-wal` and `-shm`: they outlive every writer, and a reader without
+/// write access to the index directory (a read-only sandbox or mount) can
+/// open the database through them. A writer folds the log by an explicit
+/// checkpoint instead ([`Store::finish_current_mutation`], a rebuild's
+/// finalizer). A closing checkpoint would also wait for readers.
+fn keep_sidecars_on_close(conn: &Connection) -> rusqlite::Result<()> {
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
+        .map(drop)
+}
+
 fn configure_connection(conn: &mut Connection) -> rusqlite::Result<()> {
     write_transactions_begin_immediate(conn);
     keep_hot_statements(conn);
+    keep_sidecars_on_close(conn)?;
     // Order mirrors the upstream configureConnection exactly. busy_timeout must be
     // first so later file-touching pragmas wait instead of immediately failing.
     conn.busy_timeout(std::time::Duration::from_millis(5_000))?;
@@ -2121,6 +2116,7 @@ fn configure_connection_for_rebuild(
 
     write_transactions_begin_immediate(conn);
     keep_hot_statements(conn);
+    configure(keep_sidecars_on_close(conn))?;
     lease.validate_exclusive(paths)?;
     configure(conn.busy_timeout(std::time::Duration::from_millis(5_000)))?;
     lease.validate_exclusive(paths)?;

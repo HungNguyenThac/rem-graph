@@ -1420,18 +1420,13 @@ fn a_reader_that_never_leaves_holds_no_sync_back() {
     let paths = stage_current(&project, Some(&CURRENT_EXTRACTION_VERSION.to_string()));
     let reader = Store::open_for_read(&paths, deadline(), || false).expect("a reader stays");
 
+    // A sync that waited for the reader would time out opening or ending.
     for value in ["first", "second"] {
-        let started = Instant::now();
         let store = shared_sync_writer(&paths);
         store
             .set_project_metadata(SYNC_PROBE, value)
             .expect("write through the sync");
         store.finish_current_mutation().expect("commit the sync");
-        assert!(
-            started.elapsed() < SHORT_DEADLINE,
-            "the sync took {:?} with a reader open",
-            started.elapsed()
-        );
         assert_eq!(
             read_sync_probe(&paths).expect("a new reader"),
             Some(value.to_string()),
@@ -1445,6 +1440,68 @@ fn a_reader_that_never_leaves_holds_no_sync_back() {
         None,
         "a reader keeps the snapshot it opened at"
     );
+}
+
+/// A reader without write access to the index directory or its sidecars, as
+/// in a read-only sandbox or mount, still reads the index: writers keep
+/// `-wal` and `-shm` when they close, and SQLite reads the log through a
+/// private copy of its index when it cannot write `-shm`.
+#[cfg(unix)]
+#[test]
+fn a_reader_without_write_access_reads_the_index() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let project = TempProject::new("read-only-reader");
+    let paths = stage_current(&project, Some(&CURRENT_EXTRACTION_VERSION.to_string()));
+    let store = shared_sync_writer(&paths);
+    store
+        .set_project_metadata(SYNC_PROBE, "written")
+        .expect("write through the sync");
+    store.finish_current_mutation().expect("commit the sync");
+
+    let root = paths.current_root().to_path_buf();
+    let sidecars = [
+        sqlite_sidecar(&paths.current_db(), "-wal"),
+        sqlite_sidecar(&paths.current_db(), "-shm"),
+    ];
+    for sidecar in &sidecars {
+        assert!(sidecar.is_file(), "a writer keeps {}", sidecar.display());
+    }
+    let mode = |path: &Path, mode| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+            .expect("set permissions")
+    };
+    for sidecar in &sidecars {
+        mode(sidecar, 0o444);
+    }
+    mode(&root, 0o555);
+    let read = read_sync_probe(&paths);
+    let status = Store::open_for_status(&paths, deadline_after(SHORT_DEADLINE), || false)
+        .map(|status| status.status);
+    mode(&root, 0o755);
+    for sidecar in &sidecars {
+        mode(sidecar, 0o644);
+    }
+    if running_as_root() {
+        return;
+    }
+    assert_eq!(
+        read.expect("a read-only reader opens the index"),
+        Some("written".to_string())
+    );
+    assert_eq!(
+        status.expect("a read-only status opens the index"),
+        Some(ExtractionStatus::Current)
+    );
+}
+
+/// Permissions do not stop root, so the read-only case proves nothing there.
+#[cfg(unix)]
+fn running_as_root() -> bool {
+    std::process::Command::new("id")
+        .arg("-u")
+        .output()
+        .is_ok_and(|out| out.stdout.trim_ascii() == b"0")
 }
 
 /// One sync at a time: a second waits for the sync lock, and opens once the

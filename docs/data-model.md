@@ -813,11 +813,15 @@ write authority. A reader reads SQLite's write-ahead log as any WAL reader does:
 the log of a running sync or of a dead writer is read through, and a checkpoint
 a writer died in is never seen through a snapshot, so no sidecar makes a
 `Current` database unreadable. A reader may create `-wal` and `-shm`, and marks
-in `-shm` the snapshot it reads; without write access to them SQLite reads the
-log through a private copy of its index. Every exclusive `index.lock`
-acquisition waits for `sync.lock` to be free as well as for every shared lease,
-so no rebuild, migration, `uninit` or layer removal starts while a sync runs.
-`sync.lock` is created by the first incremental sync and never deleted.
+in `-shm` the snapshot it reads. A writer's connection never folds or deletes
+the log when it closes (every writer folds it with an explicit checkpoint
+instead), so both sidecars outlive it: a reader without write access to the
+index directory, in a read-only sandbox or mount, opens the database through
+them, and SQLite reads the log through a private copy of its index. Every
+exclusive `index.lock` acquisition waits for `sync.lock` to be free as well as
+for every shared lease, so no rebuild, migration, `uninit` or layer removal
+starts while a sync runs. `sync.lock` is created by the first incremental sync
+and never deleted.
 
 An exclusive acquisition is not starved by readers whose leases overlap
 without a break. A waiting writer holds `gate.lock` exclusively, and a reader

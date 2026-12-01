@@ -419,16 +419,13 @@ fn repair_without_restart(paths: &IndexPaths, repaired_db: &Path) {
         "the repair must preserve the permanent lock at {}",
         paths.permanent_lock().display()
     );
-    for suffix in ["-wal", "-shm"] {
-        let mut sidecar = target.as_os_str().to_os_string();
-        sidecar.push(suffix);
-        let sidecar = PathBuf::from(sidecar);
-        assert!(
-            !sidecar.exists(),
-            "the repaired namespace must stay sidecar-free: {} exists",
-            sidecar.display()
-        );
-    }
+    let mut wal = target.as_os_str().to_os_string();
+    wal.push("-wal");
+    assert_eq!(
+        fs::metadata(PathBuf::from(wal)).map_or(0, |wal| wal.len()),
+        0,
+        "the repair folds every commit into the database file"
+    );
 }
 
 /// One long-lived shipped MCP stdio server plus the reader thread that turns its

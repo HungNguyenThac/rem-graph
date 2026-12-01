@@ -151,8 +151,8 @@ fn deadline() -> Instant {
 
 /// Assert the namespace produced by a finished rebuild is a readable `Current`:
 /// the state slots classify `Current`, the tombstone is absent, the explicit
-/// checkpoint/compaction/close pipeline satisfies the sidecar-free Current
-/// artifact contract, and a state-gated read open serves rows.
+/// checkpoint/compaction/close pipeline folded every commit, and a state-gated
+/// read open serves rows.
 fn assert_readable_current(paths: &IndexPaths, context: &str) {
     let status = Store::extraction_status(paths);
     assert_eq!(
@@ -166,16 +166,13 @@ fn assert_readable_current(paths: &IndexPaths, context: &str) {
         "{context}: a successful explicit init must leave no tombstone at {}",
         paths.tombstone().display()
     );
-    let db = paths.current_db();
-    for suffix in ["-wal", "-shm"] {
-        let sidecar = PathBuf::from(format!("{}{suffix}", db.display()));
-        assert!(
-            !sidecar.exists(),
-            "{context}: final checkpoint/compaction and connection close must satisfy \
-             the sidecar-free Current artifact contract before publication; found {}",
-            sidecar.display()
-        );
-    }
+    let wal = PathBuf::from(format!("{}-wal", paths.current_db().display()));
+    assert_eq!(
+        std::fs::metadata(&wal).map_or(0, |wal| wal.len()),
+        0,
+        "{context}: the final checkpoint folds every commit into the database file \
+         before publication"
+    );
     let store = Store::open_for_read(paths, deadline(), || false).unwrap_or_else(|error| {
         panic!("{context}: a finalized namespace must be readable through the state gate: {error}")
     });
