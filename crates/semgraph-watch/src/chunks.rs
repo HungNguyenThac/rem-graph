@@ -139,6 +139,12 @@ pub fn backfill_chunks(
             .collect();
         for (file, rows) in batch.iter().zip(computed) {
             write_file(store, file, rows, &mut outcome);
+            // A failed write that took the sync's transaction with it: every
+            // later write fails too, and the sync reports it when it ends.
+            if store.sync_transaction_lost() {
+                tracing::warn!("semantic pass stopped: the sync transaction was rolled back");
+                return outcome;
+            }
             // One transaction per file rewrites the postings index's pages
             // over and over: with autocheckpoint deferred the log outgrows
             // the database many times over unless it is folded back here.

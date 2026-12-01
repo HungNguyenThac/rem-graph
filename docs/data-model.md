@@ -803,7 +803,11 @@ and emptied, and an open snapshot stops the checkpoint at the frames it still
 needs, which the log keeps for a later checkpoint while readers read them
 through. A sync that fails, or whose process dies, before it commits leaves none
 of its writes: the index stays as it was before it, and the watcher keeps the
-failed batch of paths to sync again. A store that is not `Current` or whose
+failed batch of paths to sync again. That holds when SQLite itself rolls the
+transaction back after an error (a full disk, an I/O error): while the
+transaction is open a commit hook refuses every commit but the sync's final
+one, so no later write commits on its own, and the sync fails with the lost
+transaction instead of reporting success. A store that is not `Current` or whose
 schema a migration must move is synced under the exclusive lease instead, as
 every other writer writes.
 

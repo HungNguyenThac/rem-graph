@@ -25,7 +25,8 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 anyhow = { workspace = true }
 thiserror = { workspace = true }
-rusqlite = { workspace = true }
+# `hooks`: the commit hook that guards a sync's one transaction.
+rusqlite = { workspace = true, features = ["hooks"] }
 tracing = { workspace = true }
 cap-std = { workspace = true }
 cap-fs-ext = { workspace = true }

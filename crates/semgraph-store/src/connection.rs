@@ -276,6 +276,12 @@ pub enum StoreError {
         #[source]
         source: rusqlite::Error,
     },
+    /// SQLite rolled the sync's transaction back on its own (a full disk, an
+    /// I/O error): none of its writes were published.
+    #[error(
+        "the sync transaction on SQLite database {path} was rolled back by SQLite after an earlier error; nothing of the sync was published"
+    )]
+    SyncTransactionLost { path: PathBuf },
     #[error("write-ahead log {path} still holds {remaining} bytes after a truncating checkpoint")]
     WalNotFolded { path: PathBuf, remaining: u64 },
     #[error("failed to remove the checkpointed SQLite sidecar {path}: {source}")]
@@ -312,6 +318,9 @@ pub struct Store {
     layer: i64,
     /// The working epoch of the sync this Store writes, if it is one.
     epoch: Option<EpochRun>,
+    /// The one transaction of the incremental sync this Store writes, if it
+    /// is one.
+    sync_tx: Option<SyncTx>,
 }
 
 /// What `Store::layer_epochs` reports.
@@ -423,6 +432,7 @@ impl Store {
             sync_lock: None,
             layer,
             epoch: None,
+            sync_tx: None,
         })
     }
 
@@ -469,6 +479,7 @@ impl Store {
             sync_lock: None,
             layer,
             epoch,
+            sync_tx: None,
         })
     }
 
@@ -617,7 +628,7 @@ impl Store {
         if !migrations::is_current_schema(&conn).map_err(configure)? {
             return Ok(None);
         }
-        begin_sync_transaction(&conn, &db_path)?;
+        let sync_tx = SyncTx::begin(&conn, &db_path)?;
         let (layer, working, resumed) =
             open_lens(&conn, Some(paths), crate::lens::LensMode::Sync, &db_path)?;
         let epoch = working.map(|working| EpochRun {
@@ -635,6 +646,7 @@ impl Store {
             sync_lock: Some(sync_lock),
             layer,
             epoch,
+            sync_tx: Some(sync_tx),
         })))
     }
 
@@ -741,9 +753,9 @@ impl Store {
                 })?;
                 // A sync is one transaction, from its lens (which marks the
                 // layer mid-sync) to `finish_current_mutation`.
-                if purpose == StoreWritePurpose::IncrementalSync {
-                    begin_sync_transaction(&conn, &db_path)?;
-                }
+                let sync_tx = (purpose == StoreWritePurpose::IncrementalSync)
+                    .then(|| SyncTx::begin(&conn, &db_path))
+                    .transpose()?;
                 // Only a sync versions its writes: it is the one writer that
                 // ends its epoch (`finish_epoch`).
                 let mode = if purpose == StoreWritePurpose::IncrementalSync {
@@ -767,6 +779,7 @@ impl Store {
                     sync_lock: None,
                     layer,
                     epoch,
+                    sync_tx,
                 })))
             }
             // Frozen plan lines 557-565: an incremental sync classifies BEFORE
@@ -881,6 +894,7 @@ impl Store {
             sync_lock: None,
             layer,
             epoch: None,
+            sync_tx: None,
         })
     }
 
@@ -895,7 +909,9 @@ impl Store {
     /// reader can leave the log un-truncated, which is reported as busy rather
     /// than as an error. Any genuine failure propagates.
     pub fn finish_current_mutation(self) -> Result<()> {
-        self.sync_transaction_step("commit", "COMMIT")?;
+        if let Some(sync_tx) = &self.sync_tx {
+            sync_tx.commit(&self.conn, &self.path)?;
+        }
         if self.sync_lock.is_some() {
             return self.finish_shared_sync();
         }
@@ -938,22 +954,24 @@ impl Store {
         Ok(())
     }
 
-    /// Undo every write of the open sync transaction; a no-op without one.
-    pub fn roll_back_sync_transaction(&self) -> Result<()> {
-        self.sync_transaction_step("roll back", "ROLLBACK")
+    /// Whether SQLite rolled this sync's transaction back on its own: every
+    /// write the sync still makes fails, and its end reports
+    /// [`StoreError::SyncTransactionLost`], so a pass that tolerates the
+    /// failure of one file's write stops at once instead.
+    #[must_use]
+    pub fn sync_transaction_lost(&self) -> bool {
+        self.sync_tx.as_ref().is_some_and(|sync_tx| {
+            !sync_tx.rolled_back.load(std::sync::atomic::Ordering::Acquire)
+                && self.conn.is_autocommit()
+        })
     }
 
-    fn sync_transaction_step(&self, step: &'static str, sql: &str) -> Result<()> {
-        if self.conn.is_autocommit() {
-            return Ok(());
-        }
-        self.conn
-            .execute_batch(sql)
-            .map_err(|source| StoreError::SyncTransaction {
-                path: self.path.clone(),
-                step,
-                source,
-            })
+    /// Undo every write of the sync transaction, which then publishes
+    /// nothing; a no-op for a Store that is not a sync.
+    pub fn roll_back_sync_transaction(&self) -> Result<()> {
+        self.sync_tx
+            .as_ref()
+            .map_or(Ok(()), |sync_tx| sync_tx.roll_back(&self.conn, &self.path))
     }
 
     /// Whether this Store is a sync [`Self::open_for_sync`] opened: it
@@ -1001,6 +1019,7 @@ impl Store {
             sync_lock: _,
             layer: _,
             epoch: _,
+            sync_tx: _,
         } = self;
         conn.close().map_err(|(_conn, source)| StoreError::Close {
             path: path.clone(),
@@ -1721,6 +1740,7 @@ fn open_current_read_only(paths: &IndexPaths, lease: IndexLease) -> Result<Store
         lease: Some(lease),
         sync_lock: None,
         epoch: None,
+        sync_tx: None,
     })
 }
 
@@ -1763,14 +1783,87 @@ fn corroborate_current_database_with(
     Ok(conn)
 }
 
-/// Begin the one transaction a sync's writes make (`BEGIN IMMEDIATE`).
-fn begin_sync_transaction(conn: &Connection, path: &Path) -> Result<()> {
-    conn.execute_batch("BEGIN IMMEDIATE")
-        .map_err(|source| StoreError::SyncTransaction {
+/// The one transaction an incremental sync's writes make (`BEGIN IMMEDIATE`),
+/// from its lens to [`Store::finish_current_mutation`].
+///
+/// A sync publishes once, at its end, or not at all. SQLite may roll a
+/// transaction back on its own after `SQLITE_FULL`, `SQLITE_IOERR` or
+/// `SQLITE_NOMEM` (<https://sqlite.org/lang_transaction.html>); the
+/// connection is then in autocommit, and every write after it would commit
+/// on its own, publishing the rest of the sync piecemeal. So while the
+/// transaction is open a commit hook turns every commit but the final one
+/// into a rollback (the write fails with `SQLITE_CONSTRAINT_COMMITHOOK`), and
+/// the end refuses a transaction that is gone: the sync fails, nothing of it
+/// is visible, and the watcher syncs its paths again.
+#[derive(Debug)]
+struct SyncTx {
+    /// Set only by [`Self::commit`], just before its `COMMIT`.
+    publish: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// The sync chose to undo its writes ([`Self::roll_back`]).
+    rolled_back: std::sync::atomic::AtomicBool,
+}
+
+impl SyncTx {
+    fn begin(conn: &Connection, path: &Path) -> Result<Self> {
+        let step = |step| {
+            move |source| StoreError::SyncTransaction {
+                path: path.to_path_buf(),
+                step,
+                source,
+            }
+        };
+        let publish = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let allowed = std::sync::Arc::clone(&publish);
+        conn.commit_hook(Some(move || {
+            !allowed.load(std::sync::atomic::Ordering::Acquire)
+        }))
+        .map_err(step("guard"))?;
+        conn.execute_batch("BEGIN IMMEDIATE")
+            .map_err(step("begin"))?;
+        Ok(Self {
+            publish,
+            rolled_back: false.into(),
+        })
+    }
+
+    /// Publish every write of the sync at once. Refused when the transaction
+    /// is gone without the sync having rolled it back.
+    fn commit(&self, conn: &Connection, path: &Path) -> Result<()> {
+        if self.rolled_back.load(std::sync::atomic::Ordering::Acquire) {
+            return Ok(());
+        }
+        if conn.is_autocommit() {
+            return Err(StoreError::SyncTransactionLost {
+                path: path.to_path_buf(),
+            });
+        }
+        self.publish
+            .store(true, std::sync::atomic::Ordering::Release);
+        let committed = conn.execute_batch("COMMIT");
+        // The guard has done its job; nothing commits on this connection
+        // after the sync but its checkpoint, which is no commit.
+        let _ = conn.commit_hook(None::<fn() -> bool>);
+        committed.map_err(|source| StoreError::SyncTransaction {
             path: path.to_path_buf(),
-            step: "begin",
+            step: "commit",
             source,
         })
+    }
+
+    fn roll_back(&self, conn: &Connection, path: &Path) -> Result<()> {
+        self.rolled_back
+            .store(true, std::sync::atomic::Ordering::Release);
+        if conn.is_autocommit() {
+            // SQLite already rolled it back.
+            return Ok(());
+        }
+        conn.execute_batch("ROLLBACK")
+            .map_err(|source| StoreError::SyncTransaction {
+                path: path.to_path_buf(),
+                step: "roll back",
+                source,
+            })
+    }
 }
 
 /// Open `db_path` read-only at one snapshot: a read transaction begun and

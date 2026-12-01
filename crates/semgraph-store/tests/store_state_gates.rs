@@ -1410,6 +1410,59 @@ fn a_sync_is_unseen_by_readers_until_it_commits_and_never_makes_them_wait() {
     );
 }
 
+/// SQLite may roll a sync's transaction back on its own (a full disk, an I/O
+/// error), leaving the connection in autocommit. A write after that fails
+/// instead of committing on its own, and the sync's end reports the loss:
+/// nothing of the sync is ever visible.
+#[test]
+fn a_sync_whose_transaction_sqlite_rolled_back_publishes_nothing() {
+    let project = TempProject::new("lost-sync-transaction");
+    let paths = stage_current(&project, Some(&CURRENT_EXTRACTION_VERSION.to_string()));
+    let store = shared_sync_writer(&paths);
+    store
+        .set_project_metadata(SYNC_PROBE, "before the loss")
+        .expect("write through the sync");
+    assert!(!store.sync_transaction_lost());
+
+    // What SQLite does to the transaction after SQLITE_FULL or SQLITE_IOERR.
+    store
+        .connection()
+        .execute_batch("ROLLBACK")
+        .expect("roll the transaction back as SQLite would");
+    assert!(store.sync_transaction_lost());
+    // The lens's TEMP objects went with the transaction, so a write through
+    // it fails anyway; a write past the lens would commit on its own.
+    assert!(
+        store
+            .connection()
+            .execute_batch("CREATE TABLE written_after_the_loss (x)")
+            .is_err(),
+        "a write after the loss must not commit on its own"
+    );
+    assert!(
+        matches!(
+            store.finish_current_mutation(),
+            Err(StoreError::SyncTransactionLost { .. })
+        ),
+        "the end of the sync reports the lost transaction"
+    );
+    assert_eq!(
+        read_sync_probe(&paths).expect("read after the failed sync"),
+        None,
+        "nothing of the sync is visible"
+    );
+    let reader = Connection::open_with_flags(paths.current_db(), OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .expect("open the database read-only");
+    let written: i64 = reader
+        .query_row(
+            "SELECT count(*) FROM sqlite_schema WHERE name = 'written_after_the_loss'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("read the schema");
+    assert_eq!(written, 0, "no write after the loss was published");
+}
+
 /// The point of a shared sync: a reader that never leaves holds no sync back.
 /// The sync commits and ends at once; the reader keeps the snapshot it opened
 /// at, a reader that opens after the sync sees it, and the next sync does the
