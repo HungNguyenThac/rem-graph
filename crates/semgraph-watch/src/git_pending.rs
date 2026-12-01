@@ -795,7 +795,20 @@ pub mod test_hooks {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = timeout;
     }
 
+    #[cfg(test)]
+    thread_local! {
+        /// A unit test's stand-in for `git`, on its own thread only: the
+        /// process-wide [`set_git_program`] would reach every test running
+        /// beside it.
+        pub(super) static THREAD_GIT_PROGRAM: std::cell::RefCell<Option<std::path::PathBuf>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
     pub(super) fn git_program() -> std::ffi::OsString {
+        #[cfg(test)]
+        if let Some(program) = THREAD_GIT_PROGRAM.with(|program| program.borrow().clone()) {
+            return program.into_os_string();
+        }
         #[cfg(feature = "test-hooks")]
         if let Some(program) = GIT_PROGRAM
             .lock()
@@ -908,11 +921,12 @@ mod tests {
             toplevel: dir.to_string_lossy().into_owned(),
             common_dir: dir.join("dot-git"),
         };
-        test_hooks::set_git_program(Some(fake_git(&dir, &system)));
+        test_hooks::THREAD_GIT_PROGRAM
+            .with(|program| *program.borrow_mut() = Some(fake_git(&dir, &system)));
         let without = conversion_risk(&dir, &repo);
         fs::write(&system, "* text=auto\n").unwrap();
         let with = conversion_risk(&dir, &repo);
-        test_hooks::set_git_program(None);
+        test_hooks::THREAD_GIT_PROGRAM.with(|program| *program.borrow_mut() = None);
         fs::remove_dir_all(&dir).ok();
         assert_eq!(without, Some(false), "no attributes anywhere");
         assert_eq!(
