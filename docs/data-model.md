@@ -23,8 +23,9 @@ read-only open never changes one. The in-place steps run by a write-capable
 open, in order: schema 11 to 12 rebuilds `layers` keyed by branch around the
 root row (a schema 11 store has no child) and keeps every other table; schema
 12 to 13 adds the retry keys of `unresolved_refs`, computes them for the rows
-already stored with the function a write uses, and creates their indexes, in
-one transaction. A reader opens the main file `immutable` and never migrates,
+already stored with the function a write uses, and creates their indexes, and
+records each `chunk_files` row's chunk width from the chunks written with it,
+in one transaction. A reader opens the main file `immutable` and never migrates,
 so after an upgrade a store answers readers once its first sync (a daemon's
 catch-up included) has opened it for writing.
 
@@ -48,7 +49,7 @@ meets a schema below 11 stops with an error naming `semgraph index`.
 |      10 | `resolved_refs`, the references resolution took out of `unresolved_refs`     |
 |      11 | Layered store: physical `l_*` tables, layer tables, chunk tables in the base |
 |      12 | `layers` keyed by `branch`, with the `worktree` that has it checked out      |
-|      13 | `unresolved_refs.retry_*`: the keys a sync retries a parked reference by     |
+|      13 | `unresolved_refs.retry_*` retry keys; `chunk_files.vec_bytes` chunk width    |
 
 The table records what each schema version changed. Schema version and extraction
 version are independent. A DDL change needs a new schema version; a change in graph meaning may need an extraction-version move
@@ -385,7 +386,7 @@ layered: a posting is visible exactly when its chunk is.
 
 | Table         | Columns                                                                                          | Contract                                                                                                                                                       |
 | ------------- | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `chunk_files` | `path` TEXT primary key, `content_hash` TEXT                                                     | the file's chunks were cut from content with this hash; cascades with `files(path)`                                                                            |
+| `chunk_files` | `path` TEXT primary key, `content_hash` TEXT, `vec_bytes` INTEGER (schema 13)                    | the file's chunks were cut from content with this hash, with vectors this many bytes wide; cascades with `files(path)`                                         |
 | `chunks`      | `id` INTEGER autoincrement key, `file_path`, `start_line`, `end_line`, `token_count`, `vec` BLOB | one chunk, 1-based inclusive lines; `vec` is the chunk's embedding as Semble computes it (`max_length=None`), little-endian `f32`; cascades with `chunk_files` |
 | `chunk_terms` | `chunk_id`, `term`, `tf`; primary key `(chunk_id, term)`; covering index `(term, chunk_id, tf)`  | BM25 postings of the chunk's text; `token_count` is that text's length; cascades with `chunks`                                                                 |
 
@@ -393,9 +394,13 @@ A file's rows are replaced in one transaction. A file whose `files.content_hash`
 differs from its `chunk_files.content_hash` has stale chunks until the next
 pass replaces them.
 
-`idx_chunks_file_vec` on `chunks(file_path, length(vec))` serves the lookups by
-path and holds each chunk's embedding width, so the pass finds the files whose
-chunks were cut without the installed model from the index alone.
+`chunk_files.vec_bytes` is the byte width of every `vec` written with the file's
+chunks (one pass cuts them with one encoder): NULL for a file with no chunk,
+-1 when its chunks differ in width (only a schema 13 migration can find that).
+With a model installed, the pass also replaces a file whose recorded width is
+not the model's, so it finds the files cut without that model from the two
+file tables alone, reading no chunk. `idx_chunks_file_vec` on
+`chunks(file_path, length(vec))` serves reading one file's chunks of a width.
 
 ### `project_metadata`
 

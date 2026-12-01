@@ -16,15 +16,15 @@ use semgraph_core::types::FileRecord;
 use crate::connection::Store;
 use crate::queries::row_to_file;
 
-/// Each width test is a range on `idx_chunks_file_vec`, so a file whose chunks
-/// are all `?1` wide costs two index seeks: written as `!=`, the test read
-/// every chunk row of the index, the whole table on every sync.
+/// A file needs its chunks cut again when its content moved, or, with a model
+/// (`?1` its vectors' byte width), when its chunks were written another width:
+/// `chunk_files.vec_bytes` records that width with the chunks (NULL for no
+/// chunk, never needing it; -1 for chunks of differing widths, always). The
+/// question reads the two file tables and no chunk row.
 const FILES_NEEDING_CHUNKS_SQL: &str = "SELECT f.* FROM files f
      LEFT JOIN chunk_files c ON c.path = f.path
      WHERE c.content_hash IS NOT f.content_hash
-        OR (?1 >= 0 AND (
-            EXISTS (SELECT 1 FROM chunks k WHERE k.file_path = f.path AND length(k.vec) < ?1)
-            OR EXISTS (SELECT 1 FROM chunks k WHERE k.file_path = f.path AND length(k.vec) > ?1)))
+        OR (?1 >= 0 AND c.vec_bytes <> ?1)
      ORDER BY f.path";
 
 /// One chunk ready to store: its 1-based inclusive lines, its embedding (empty
@@ -60,9 +60,13 @@ impl Store {
     ) -> rusqlite::Result<()> {
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM chunk_files WHERE path = ?", [path])?;
+        // One encoder cut every chunk of a pass, so they share one width.
+        let vec_bytes = chunks
+            .first()
+            .map(|chunk| (chunk.vec.len() * std::mem::size_of::<f32>()) as i64);
         tx.execute(
-            "INSERT INTO chunk_files (path, content_hash) VALUES (?, ?)",
-            params![path, content_hash],
+            "INSERT INTO chunk_files (path, content_hash, vec_bytes) VALUES (?, ?, ?)",
+            params![path, content_hash, vec_bytes],
         )?;
         {
             let mut chunk = tx.prepare(
@@ -786,10 +790,10 @@ mod tests {
         assert_eq!(in_c, [("c.rs".to_string(), 3)]);
     }
 
-    /// The width test of the files-needing-chunks query seeks the path and
-    /// width index and never visits a chunk row.
+    /// The files-needing-chunks query reads the two file tables and never a
+    /// chunk row: the width is the one `chunk_files` recorded.
     #[test]
-    fn the_width_test_seeks_the_path_and_width_index() {
+    fn the_width_test_reads_no_chunk() {
         let mut store = store("width-index");
         store.upsert_file(&file("a.rs", "h1")).unwrap();
         store
@@ -804,22 +808,72 @@ mod tests {
             .unwrap()
             .map(Result::unwrap)
             .collect();
-        let seeks: Vec<&String> = plan
-            .iter()
-            .filter(|step| step.contains(" chunks "))
-            .collect();
-        assert_eq!(seeks.len(), 2, "{plan:?}");
-        for (seek, bound) in seeks.iter().zip(["<expr><?", "<expr>>?"]) {
-            assert!(
-                seek.contains("idx_chunks_file_vec (file_path=? AND") && seek.contains(bound),
-                "{plan:?}"
-            );
-        }
+        assert!(
+            !plan
+                .iter()
+                .any(|step| step.contains("chunks ") && !step.contains("chunk_files")),
+            "{plan:?}"
+        );
 
         // The chunk's two elements are eight bytes: a narrower or a wider
         // model asks for the file again, the same width does not.
         let needing = |dim| store.files_needing_chunks(dim).unwrap().len();
         assert_eq!([None, Some(2), Some(1), Some(3)].map(needing), [0, 0, 1, 1]);
+    }
+
+    /// Schema 12 to 13 records each file's chunk width from the chunks written
+    /// with it: one width, none (never asked again), or several (always).
+    #[test]
+    fn migrating_to_chunk_widths_reads_each_files_chunks() {
+        let mut store = store("width-migration");
+        for (path, chunks) in [
+            ("one.rs", vec![chunk(1), chunk(2)]),
+            ("none.rs", vec![]),
+            ("mixed.rs", vec![chunk(1)]),
+        ] {
+            store.upsert_file(&file(path, "h")).unwrap();
+            store.replace_file_chunks(path, "h", &chunks).unwrap();
+        }
+        let path = store.path().to_path_buf();
+        drop(store);
+        let raw = rusqlite::Connection::open(&path).unwrap();
+        // A second, wider chunk of `mixed.rs`, as no one pass writes.
+        raw.execute_batch(
+            "INSERT INTO l_chunks (file_path, start_line, end_line, token_count, vec, born)
+                 SELECT file_path, 9, 9, 1, zeroblob(12), born FROM l_chunks
+                 WHERE file_path = 'mixed.rs';
+             ALTER TABLE l_chunk_files DROP COLUMN vec_bytes;
+             DROP INDEX idx_unresolved_retry_tail; DROP INDEX idx_unresolved_retry_lower;
+             DROP INDEX idx_unresolved_retry_class; DROP INDEX idx_unresolved_retry_member;
+             ALTER TABLE l_unresolved_refs DROP COLUMN retry_tail;
+             ALTER TABLE l_unresolved_refs DROP COLUMN retry_lower;
+             ALTER TABLE l_unresolved_refs DROP COLUMN retry_class;
+             ALTER TABLE l_unresolved_refs DROP COLUMN retry_member;
+             DELETE FROM schema_versions WHERE version = 13;
+             INSERT OR IGNORE INTO schema_versions (version, applied_at, description)
+                 VALUES (12, 0, 'v12');",
+        )
+        .unwrap();
+        drop(raw);
+        let store = Store::open(&path).unwrap();
+        let widths: Vec<(String, Option<i64>)> = store
+            .connection()
+            .prepare("SELECT path, vec_bytes FROM l_chunk_files ORDER BY path")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(
+            widths,
+            [
+                ("mixed.rs".to_string(), Some(-1)),
+                ("none.rs".to_string(), None),
+                ("one.rs".to_string(), Some(8)),
+            ]
+        );
+        let needing = |dim| store.files_needing_chunks(dim).unwrap().len();
+        assert_eq!([None, Some(2), Some(3)].map(needing), [0, 1, 2]);
     }
 
     #[test]

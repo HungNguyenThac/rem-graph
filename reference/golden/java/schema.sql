@@ -229,7 +229,10 @@ path TEXT NOT NULL,
 content_hash TEXT NOT NULL,
 layer INTEGER NOT NULL DEFAULT 1,
 born INTEGER NOT NULL DEFAULT 1,
-died INTEGER
+died INTEGER,
+-- The byte width of every vec its chunks were written with (schema 13),
+-- NULL for a file with no chunk, -1 when its chunks differ in width.
+vec_bytes INTEGER
 );
 CREATE UNIQUE INDEX u_l_chunk_files ON l_chunk_files(layer, path) WHERE died IS NULL;
 CREATE INDEX idx_l_chunk_files_path ON l_chunk_files(path);

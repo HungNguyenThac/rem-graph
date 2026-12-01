@@ -329,8 +329,8 @@ const TABLES: &[T] = &[
         view: "chunk_files",
         phys: "l_chunk_files",
         code: 8,
-        cols: &["path", "content_hash"],
-        phys_cols: &["path", "content_hash"],
+        cols: &["path", "content_hash", "vec_bytes"],
+        phys_cols: &["path", "content_hash", "vec_bytes"],
         rid_col: None,
         key: &["path"],
         insert: Insert::Replace,
@@ -2336,8 +2336,11 @@ mod tests {
         let (dir, root) = layered("chunk");
         let path = dir.join("db.sqlite");
         root.execute(FILE, []).unwrap();
-        root.execute("INSERT INTO chunk_files VALUES ('f.ts', 'h')", [])
-            .unwrap();
+        root.execute(
+            "INSERT INTO chunk_files (path, content_hash) VALUES ('f.ts', 'h')",
+            [],
+        )
+        .unwrap();
         root.execute(
             "INSERT INTO chunks(file_path, start_line, end_line, token_count, vec) \
              VALUES ('f.ts', 1, 2, 3, x'')",

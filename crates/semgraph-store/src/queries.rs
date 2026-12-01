@@ -5154,6 +5154,7 @@ mod tests {
                  ALTER TABLE l_unresolved_refs DROP COLUMN retry_lower;
                  ALTER TABLE l_unresolved_refs DROP COLUMN retry_class;
                  ALTER TABLE l_unresolved_refs DROP COLUMN retry_member;
+                 ALTER TABLE l_chunk_files DROP COLUMN vec_bytes;
                  DELETE FROM schema_versions WHERE version = 13;
                  INSERT OR IGNORE INTO schema_versions (version, applied_at, description) \
                  VALUES (12, 0, 'v12');",

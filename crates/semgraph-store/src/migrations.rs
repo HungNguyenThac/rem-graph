@@ -17,8 +17,9 @@ const LAYERED_SCHEMA_VERSION: i64 = 11;
 const LAYER_BRANCH_SCHEMA_VERSION: i64 = 12;
 
 /// Schema 13 keys each parked reference by what a sync retries it by when a
-/// name changes (`l_unresolved_refs.retry_*`), so that lookup is an index
-/// seek instead of a scan of every parked reference.
+/// name changes (`l_unresolved_refs.retry_*`), and records the vector width
+/// of each file's chunks (`l_chunk_files.vec_bytes`), so neither question a
+/// sync asks scans every row it might concern.
 const RETRY_KEYS_SCHEMA_VERSION: i64 = 13;
 
 pub fn ensure_schema_and_migrations(conn: &mut Connection) -> rusqlite::Result<()> {
@@ -31,7 +32,7 @@ pub fn ensure_schema_and_migrations(conn: &mut Connection) -> rusqlite::Result<(
         key_layers_by_branch(conn)?;
     }
     if get_current_version(conn)? < RETRY_KEYS_SCHEMA_VERSION {
-        key_parked_references_for_retry(conn)?;
+        migrate_to_retry_keys_and_chunk_widths(conn)?;
     }
 
     // The upstream golden `.schema` includes sqlite_stat1 from maintenance/ANALYZE;
@@ -149,12 +150,23 @@ fn key_layers_by_branch(conn: &mut Connection) -> rusqlite::Result<()> {
     tx.commit()
 }
 
-/// Schema 12 to 13: the retry keys of every parked reference, written as a
-/// sync writes them, and their indexes. In place, in one transaction: the
-/// columns are added empty and only the rows some key applies to are read
-/// (one scan, once).
-fn key_parked_references_for_retry(conn: &mut Connection) -> rusqlite::Result<()> {
+/// Schema 12 to 13, in place, in one transaction: the retry keys of every
+/// parked reference, as a write computes them, and their indexes (only the
+/// rows some key applies to are read, once); and the width of each file's
+/// chunks, from the chunks written with its row (same layer, same `born`: one
+/// transaction writes both), NULL without chunks and -1 when they differ.
+fn migrate_to_retry_keys_and_chunk_widths(conn: &mut Connection) -> rusqlite::Result<()> {
     let tx = conn.transaction()?;
+    tx.execute_batch(
+        "ALTER TABLE l_chunk_files ADD COLUMN vec_bytes INTEGER;
+         UPDATE l_chunk_files SET vec_bytes = (
+             SELECT CASE WHEN count(*) = 0 THEN NULL
+                         WHEN min(length(k.vec)) = max(length(k.vec)) THEN min(length(k.vec))
+                         ELSE -1 END
+             FROM l_chunks k
+             WHERE k.file_path = l_chunk_files.path AND k.layer = l_chunk_files.layer
+               AND k.born = l_chunk_files.born);",
+    )?;
     tx.execute_batch(
         "ALTER TABLE l_unresolved_refs ADD COLUMN retry_tail TEXT;
          ALTER TABLE l_unresolved_refs ADD COLUMN retry_lower TEXT;
@@ -196,7 +208,7 @@ fn key_parked_references_for_retry(conn: &mut Connection) -> rusqlite::Result<()
         params![
             RETRY_KEYS_SCHEMA_VERSION,
             now_millis(),
-            "Key parked references for retry"
+            "Key parked references for retry and record chunk widths"
         ],
     )?;
     tx.commit()
@@ -315,6 +327,7 @@ mod tests {
              ALTER TABLE l_unresolved_refs DROP COLUMN retry_lower;
              ALTER TABLE l_unresolved_refs DROP COLUMN retry_class;
              ALTER TABLE l_unresolved_refs DROP COLUMN retry_member;
+             ALTER TABLE l_chunk_files DROP COLUMN vec_bytes;
              DELETE FROM schema_versions;
              INSERT INTO schema_versions (version, applied_at, description) VALUES (11, 0, 'v11');
              INSERT INTO l_project_metadata (key, value, updated_at) VALUES ('kept', 'yes', 0);",

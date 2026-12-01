@@ -299,15 +299,19 @@ CREATE INDEX IF NOT EXISTS idx_metadata_root_born ON l_project_metadata(born) WH
 -- are the upgrade if size matters. idx_chunk_terms_term (covering, so a query
 -- reads one term's postings without touching the table) roughly doubles the
 -- postings' share again (VS Code: ~400 MB on a 4.2 GB index).
--- idx_chunks_file_vec carries each chunk's embedding width beside its path:
--- the question every sync asks (files_needing_chunks) is answered from it.
+-- idx_chunks_file_vec carries each chunk's embedding width beside its path,
+-- for reading one file's chunks of a width; the width every sync checks is
+-- chunk_files.vec_bytes, written with them.
 CREATE TABLE IF NOT EXISTS l_chunk_files (
     rid INTEGER PRIMARY KEY AUTOINCREMENT,
     path TEXT NOT NULL,
     content_hash TEXT NOT NULL,
     layer INTEGER NOT NULL DEFAULT 1,
     born INTEGER NOT NULL DEFAULT 1,
-    died INTEGER
+    died INTEGER,
+    -- The byte width of every vec its chunks were written with (schema 13),
+    -- NULL for a file with no chunk, -1 when its chunks differ in width.
+    vec_bytes INTEGER
 );
 CREATE UNIQUE INDEX IF NOT EXISTS u_l_chunk_files ON l_chunk_files(layer, path) WHERE died IS NULL;
 CREATE INDEX IF NOT EXISTS idx_l_chunk_files_path ON l_chunk_files(path);
