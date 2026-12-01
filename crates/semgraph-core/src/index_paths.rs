@@ -344,6 +344,14 @@ impl IndexPaths {
         self.current_root.join("sync.lock")
     }
 
+    /// `<current_root>/gate.lock` — the turnstile of the permanent lock: a
+    /// writer waiting for its exclusive lease holds it, so no new reader
+    /// starts before the writer. Created by the first such writer and never
+    /// deleted; a priority, never lock authority.
+    pub fn gate_lock(&self) -> PathBuf {
+        self.current_root.join("gate.lock")
+    }
+
     /// The two fixed state-slot files `index-state.{0,1}.json`, in slot order.
     pub fn state_slots(&self) -> [PathBuf; 2] {
         [

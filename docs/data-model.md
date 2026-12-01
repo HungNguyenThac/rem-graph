@@ -772,6 +772,20 @@ the first incremental sync and never deleted; a version that predates it does
 not wait for it, and a sync that finds the namespace changed when it takes its
 lease back leaves its log unfolded.
 
+An exclusive acquisition is not starved by readers whose leases overlap
+without a break. A waiting writer holds `gate.lock` exclusively, and a reader
+holds it shared only around its one attempt at `index.lock`; so once a writer
+waits, no new reader starts, and the writer waits only for the requests already
+running. A thread that already holds a shared lease takes another without
+queueing (the first may wait on it), and `status` does not queue. A writer that
+has kept the gate for 2 seconds (a reader that does not finish) lets readers in
+for 200 ms and queues again, so no reader stalls for longer. A writer that
+waits while `sync.lock` is held leaves the gate to that sync, which is the next
+writer. The gate orders arrivals and is no lock authority: a version that does
+not know it is still correct, without the priority. It is created with the
+namespace, or by the first writer that holds `index.lock` in a namespace
+without one, and never deleted.
+
 ## Canonical schema proof
 
 Run the store tests and full oracle rather than comparing prose:

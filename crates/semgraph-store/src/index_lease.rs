@@ -5,10 +5,13 @@
 //! drops. Acquisition always uses the nonblocking standard-library `try_lock*`
 //! calls in a bounded loop with a monotonic deadline and cancellation checks.
 
+use std::collections::HashMap;
+use std::fs::TryLockError;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
 #[cfg(feature = "test-hooks")]
@@ -46,10 +49,15 @@ struct LeaseInner {
     mode: LeaseMode,
     db_parent: PathBuf,
     lock_path: PathBuf,
+    /// The thread a shared lease was taken on, counted in [`SHARED_HOLDS`].
+    holder: Option<ThreadId>,
 }
 
 struct PendingAcquisition {
     lock_path: PathBuf,
+    /// The turnstile to pass (`gate.lock`, see [`Gate`]); `None` for a new
+    /// namespace, which no reader can be waiting on, and for status.
+    gate: Option<PathBuf>,
     /// The sync lock an exclusive acquisition must find free, see
     /// [`IsolatedSyncLock`].
     sync_lock: PathBuf,
@@ -69,6 +77,9 @@ impl Drop for LeaseInner {
         // There is no recovery action available from Drop; close also releases
         // the kernel lock if this best-effort explicit unlock reports an error.
         let _ = self.file.unlock();
+        if let Some(thread) = self.holder {
+            shared_hold(thread, &self.lock_path, false);
+        }
     }
 }
 
@@ -157,8 +168,28 @@ impl IndexLease {
         Self::acquire_existing(paths, LeaseMode::Shared, deadline, cancelled)
     }
 
+    /// [`Self::acquire_shared_existing`] without queueing behind a writer that
+    /// waits at the turnstile: for `status`, which reads a few rows on a short
+    /// deadline and reports a busy index rather than wait for a sync.
+    pub fn acquire_shared_existing_unqueued(
+        paths: &IndexPaths,
+        deadline: Instant,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<Self, IndexLeaseError> {
+        Self::acquire_existing_as(
+            paths,
+            LeaseMode::Shared,
+            false,
+            false,
+            deadline,
+            cancelled,
+            |_| {},
+        )
+    }
+
     /// Open and acquire the permanent lock of an existing namespace for
-    /// exclusive writing. This API never creates a directory or file.
+    /// exclusive writing. This API never creates a directory or file, except
+    /// the turnstile `gate.lock` on the first wait (see [`Gate`]).
     pub fn acquire_exclusive_existing(
         paths: &IndexPaths,
         deadline: Instant,
@@ -246,6 +277,7 @@ impl IndexLease {
             file,
             PendingAcquisition {
                 lock_path,
+                gate: None,
                 sync_lock: paths.sync_lock(),
                 isolated_sync: false,
                 mode: LeaseMode::Exclusive,
@@ -339,6 +371,7 @@ impl IndexLease {
             file,
             PendingAcquisition {
                 lock_path,
+                gate: None,
                 sync_lock: paths.sync_lock(),
                 isolated_sync: false,
                 mode: LeaseMode::Exclusive,
@@ -350,6 +383,9 @@ impl IndexLease {
             &mut checkpoint,
         )?;
         ensure_initial_gitignore(paths, &lease, &root, &mut checkpoint);
+        // Under the new namespace's first lease, so its first contended
+        // writer already queues (see [`Gate`]).
+        Gate::Missing(paths.gate_lock()).create_if_missing();
         Ok(lease)
     }
 
@@ -407,13 +443,14 @@ impl IndexLease {
         cancelled: impl FnMut() -> bool,
         checkpoint: impl FnMut(AcquireCheckpoint),
     ) -> Result<Self, IndexLeaseError> {
-        Self::acquire_existing_as(paths, mode, false, deadline, cancelled, checkpoint)
+        Self::acquire_existing_as(paths, mode, false, true, deadline, cancelled, checkpoint)
     }
 
     fn acquire_existing_as(
         paths: &IndexPaths,
         mode: LeaseMode,
         isolated_sync: bool,
+        gated: bool,
         deadline: Instant,
         mut cancelled: impl FnMut() -> bool,
         mut checkpoint: impl FnMut(AcquireCheckpoint),
@@ -456,6 +493,7 @@ impl IndexLease {
             file,
             PendingAcquisition {
                 lock_path,
+                gate: gated.then(|| paths.gate_lock()),
                 sync_lock: paths.sync_lock(),
                 isolated_sync,
                 mode,
@@ -476,6 +514,7 @@ impl IndexLease {
     ) -> Result<Self, IndexLeaseError> {
         let PendingAcquisition {
             lock_path,
+            gate,
             sync_lock,
             isolated_sync,
             mode,
@@ -483,6 +522,7 @@ impl IndexLease {
             deadline,
             opened_identity,
         } = pending;
+        let mut gate = Gate::open(gate, mode, &lock_path)?;
         loop {
             if cancelled() {
                 return Err(IndexLeaseError::Cancelled { path: lock_path });
@@ -492,11 +532,22 @@ impl IndexLease {
             }
 
             let attempt = match mode {
-                LeaseMode::Shared => file.try_lock_shared(),
-                LeaseMode::Exclusive => file.try_lock(),
+                LeaseMode::Shared => gate.enter(|| file.try_lock_shared())?,
+                // An isolated sync between its leases is the next writer and
+                // the only one that can win: leave the turnstile to it.
+                LeaseMode::Exclusive if !isolated_sync && sync_lock_is_held(&sync_lock)? => {
+                    gate.step_aside();
+                    Err(TryLockError::WouldBlock)
+                }
+                LeaseMode::Exclusive => {
+                    gate.queue(Instant::now())?;
+                    file.try_lock()
+                }
             };
             match attempt {
                 Ok(()) => {
+                    // Holding the lock, a writer lets readers queue again.
+                    gate.step_aside();
                     checkpoint(AcquireCheckpoint::KernelLockAcquired);
                     if !final_path_matches(&lock_path, &file, opened_identity) {
                         // The locked handle is dropped here instead of becoming
@@ -517,12 +568,19 @@ impl IndexLease {
                             source,
                         })?;
                     } else {
+                        gate.create_if_missing();
+                        let holder = (mode == LeaseMode::Shared).then(|| {
+                            let thread = std::thread::current().id();
+                            shared_hold(thread, &lock_path, true);
+                            thread
+                        });
                         let lease = Self {
                             inner: Arc::new(LeaseInner {
                                 file,
                                 mode,
                                 db_parent,
                                 lock_path,
+                                holder,
                             }),
                         };
                         // The barrier marks an operation arriving at its lease.
@@ -533,8 +591,8 @@ impl IndexLease {
                         return Ok(lease);
                     }
                 }
-                Err(std::fs::TryLockError::WouldBlock) => {}
-                Err(std::fs::TryLockError::Error(source)) => {
+                Err(TryLockError::WouldBlock) => {}
+                Err(TryLockError::Error(source)) => {
                     return Err(IndexLeaseError::Lock {
                         path: lock_path,
                         source,
@@ -552,7 +610,7 @@ impl IndexLease {
                 return Err(IndexLeaseError::TimedOut { path: lock_path });
             }
             let remaining = deadline.saturating_duration_since(now);
-            std::thread::park_timeout(remaining.min(Duration::from_millis(5)));
+            std::thread::park_timeout(remaining.min(RETRY_PARK));
         }
     }
 }
@@ -584,7 +642,7 @@ impl IsolatedSyncLock {
     /// else can be holding or probing this one.
     pub(crate) fn acquire(paths: &IndexPaths) -> Result<Self, IndexLeaseError> {
         let path = paths.sync_lock();
-        let (file, identity) = match open_existing_sync_lock(&path, true)? {
+        let (file, identity) = match open_existing_lock_file(&path, true)? {
             Some(opened) => opened,
             None => {
                 // `create_new` never follows an alias at the final component.
@@ -624,7 +682,7 @@ impl IsolatedSyncLock {
         } else {
             LeaseMode::Shared
         };
-        IndexLease::acquire_existing_as(paths, mode, true, deadline, || false, |_| {})
+        IndexLease::acquire_existing_as(paths, mode, true, true, deadline, || false, |_| {})
     }
 }
 
@@ -639,7 +697,7 @@ impl Drop for IsolatedSyncLock {
 /// handle, released at once: two probes never see each other, and a reader
 /// needs no write access to the index root.
 pub(crate) fn sync_lock_is_held(path: &Path) -> Result<bool, IndexLeaseError> {
-    let Some((file, _)) = open_existing_sync_lock(path, false)? else {
+    let Some((file, _)) = open_existing_lock_file(path, false)? else {
         return Ok(false);
     };
     match file.try_lock_shared() {
@@ -655,9 +713,9 @@ pub(crate) fn sync_lock_is_held(path: &Path) -> Result<bool, IndexLeaseError> {
     }
 }
 
-/// Open the sync lock if it exists, refusing an alias or a non-regular entry
-/// exactly as the permanent lock is refused.
-fn open_existing_sync_lock(
+/// Open a side lock file (`sync.lock`, `gate.lock`) if it exists, refusing an
+/// alias or a non-regular entry exactly as the permanent lock is refused.
+fn open_existing_lock_file(
     path: &Path,
     write: bool,
 ) -> Result<Option<(File, FileIdentity)>, IndexLeaseError> {
@@ -687,6 +745,225 @@ fn open_existing_sync_lock(
         return Err(changed(path));
     }
     Ok(Some((file, identity)))
+}
+
+/// How long an acquisition parks between two attempts.
+const RETRY_PARK: Duration = Duration::from_millis(5);
+/// The longest a waiting writer keeps new readers out. Past it a reader that
+/// does not finish (a stuck request, or one waiting on another lease of its
+/// own) would hold every other reader up with the writer, so the writer lets
+/// them in for [`GATE_BACKOFF`] and queues again. Several times the longest
+/// request measured (0.4 s), so it bounds the stall and not the common wait.
+const GATE_HOLD_MAX: Duration = Duration::from_secs(2);
+/// How long a writer that hit [`GATE_HOLD_MAX`] lets readers in.
+const GATE_BACKOFF: Duration = Duration::from_millis(200);
+
+/// The writer-priority turnstile in front of the permanent lock.
+///
+/// The permanent lock alone favours readers: an exclusive acquisition only
+/// wins when no reader holds the lock, so overlapping requests keep a writer
+/// out for as long as they keep coming. A writer therefore first takes
+/// `gate.lock` exclusively and keeps it while it waits; a reader takes it
+/// shared around its one attempt at the permanent lock and gives it back at
+/// once. With a writer queued no new reader starts, and the writer waits at
+/// most for the requests already running.
+///
+/// The gate only orders arrivals. The permanent lock stays the one lock
+/// authority, so a process that does not know the gate is still correct (it
+/// just gets no priority), and a kernel lock dies with its process: a crashed
+/// writer leaves no queue behind.
+enum Gate {
+    /// No turnstile: a new namespace, a status reader, a reader whose thread
+    /// already holds a shared lease of this lock (see [`SHARED_HOLDS`]), or a
+    /// reader of a namespace whose writers never had to wait.
+    Off,
+    Reader {
+        file: File,
+        path: PathBuf,
+    },
+    Writer(WriterGate),
+    /// A writer of a namespace without the gate yet. It waits ungated this
+    /// once and creates the gate when it holds the permanent lock: an
+    /// acquisition that fails leaves the namespace as it found it.
+    Missing(PathBuf),
+}
+
+struct WriterGate {
+    file: File,
+    path: PathBuf,
+    /// When this writer took the gate; `None` while it does not hold it.
+    held_since: Option<Instant>,
+    /// When it may take the gate again after [`GATE_HOLD_MAX`].
+    retry_at: Instant,
+}
+
+impl Gate {
+    fn open(
+        gate: Option<PathBuf>,
+        mode: LeaseMode,
+        lock_path: &Path,
+    ) -> Result<Self, IndexLeaseError> {
+        let Some(path) = gate else {
+            return Ok(Self::Off);
+        };
+        match mode {
+            // The thread may hold this lock shared already, and the lease it
+            // asks for now may be what that one waits on: queueing behind a
+            // writer that waits for the first would stall both until
+            // GATE_HOLD_MAX. A thread's next lease joins its first instead.
+            LeaseMode::Shared if holds_shared(lock_path) => Ok(Self::Off),
+            LeaseMode::Shared => Ok(match open_existing_lock_file(&path, false)? {
+                Some((file, _)) => Self::Reader { file, path },
+                None => Self::Off,
+            }),
+            LeaseMode::Exclusive => Ok(match open_existing_lock_file(&path, true)? {
+                Some((file, _)) => Self::Writer(WriterGate {
+                    file,
+                    path,
+                    held_since: None,
+                    retry_at: Instant::now(),
+                }),
+                None => Self::Missing(path),
+            }),
+        }
+    }
+
+    /// A writer holds the permanent lock: create the gate if there was none,
+    /// so the next writer can queue. The gate orders arrivals and is no lock
+    /// authority, so failing to create it costs priority, not correctness.
+    fn create_if_missing(&self) {
+        if let Self::Missing(path) = self
+            && let Err(error) = open_or_create_lock_file(path)
+        {
+            tracing::warn!(gate = %path.display(), %error, "cannot create the index lease turnstile");
+        }
+    }
+
+    /// A reader's one attempt, made while it holds the gate shared: none
+    /// while a writer waits.
+    fn enter(
+        &mut self,
+        attempt: impl FnOnce() -> Result<(), TryLockError>,
+    ) -> Result<Result<(), TryLockError>, IndexLeaseError> {
+        let Self::Reader { file, path } = self else {
+            return Ok(attempt());
+        };
+        match file.try_lock_shared() {
+            Ok(()) => {
+                let result = attempt();
+                let _ = file.unlock();
+                Ok(result)
+            }
+            Err(TryLockError::WouldBlock) => Ok(Err(TryLockError::WouldBlock)),
+            Err(TryLockError::Error(source)) => Err(IndexLeaseError::Lock {
+                path: path.clone(),
+                source,
+            }),
+        }
+    }
+
+    /// A writer about to try the permanent lock: hold the gate, or give it
+    /// up for [`GATE_BACKOFF`] once held for [`GATE_HOLD_MAX`].
+    fn queue(&mut self, now: Instant) -> Result<(), IndexLeaseError> {
+        let Self::Writer(writer) = self else {
+            return Ok(());
+        };
+        match writer.held_since {
+            Some(since) if now.duration_since(since) >= GATE_HOLD_MAX => {
+                writer.release();
+                writer.retry_at = now + GATE_BACKOFF;
+                tracing::warn!(
+                    gate = %writer.path.display(),
+                    held_ms = now.duration_since(since).as_millis() as u64,
+                    "a reader kept the index lease past the writer's turn; letting readers in"
+                );
+            }
+            Some(_) => {}
+            None if now >= writer.retry_at => match writer.file.try_lock() {
+                Ok(()) => writer.held_since = Some(now),
+                Err(TryLockError::WouldBlock) => {}
+                Err(TryLockError::Error(source)) => {
+                    return Err(IndexLeaseError::Lock {
+                        path: writer.path.clone(),
+                        source,
+                    });
+                }
+            },
+            None => {}
+        }
+        Ok(())
+    }
+
+    /// A writer stops queueing: it holds the permanent lock, or another
+    /// writer is next.
+    fn step_aside(&mut self) {
+        if let Self::Writer(writer) = self {
+            writer.release();
+        }
+    }
+}
+
+impl WriterGate {
+    fn release(&mut self) {
+        if self.held_since.take().is_some() {
+            let _ = self.file.unlock();
+        }
+    }
+}
+
+impl Drop for WriterGate {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
+/// Open the side lock file at `path` for writing, creating it if missing.
+fn open_or_create_lock_file(path: &Path) -> Result<File, IndexLeaseError> {
+    loop {
+        if let Some((file, _)) = open_existing_lock_file(path, true)? {
+            return Ok(file);
+        }
+        // `create_new` never follows an alias at the final component.
+        match OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(path)
+        {
+            Ok(file) => return Ok(file),
+            // Another writer created it first: open that one.
+            Err(source) if source.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(source) => return Err(classify_create_error(path, source)),
+        }
+    }
+}
+
+/// The shared leases each thread holds, per permanent lock: how a thread's
+/// second shared lease of a lock is told from a new reader (see [`Gate::open`]).
+/// Counted per thread, because a lease may be dropped on another thread than
+/// the one it was taken on.
+static SHARED_HOLDS: LazyLock<Mutex<HashMap<(ThreadId, PathBuf), usize>>> =
+    LazyLock::new(Mutex::default);
+
+fn shared_hold(thread: ThreadId, lock_path: &Path, taken: bool) {
+    let mut holds = SHARED_HOLDS.lock().unwrap_or_else(PoisonError::into_inner);
+    let key = (thread, lock_path.to_path_buf());
+    if taken {
+        *holds.entry(key).or_default() += 1;
+    } else if let Some(count) = holds.get_mut(&key) {
+        *count -= 1;
+        if *count == 0 {
+            holds.remove(&key);
+        }
+    }
+}
+
+fn holds_shared(lock_path: &Path) -> bool {
+    let thread = std::thread::current().id();
+    SHARED_HOLDS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .contains_key(&(thread, lock_path.to_path_buf()))
 }
 
 /// Deterministic cross-process barriers used only by integration-test builds.
@@ -1492,5 +1769,175 @@ mod tests {
                 path.display()
             )
         );
+    }
+
+    /// A namespace with its turnstile: creating a namespace makes it, and a
+    /// writer of a namespace without one makes it once it holds the lock.
+    fn gated_namespace(paths: &IndexPaths) {
+        drop(IndexLease::create_exclusive(paths, deadline(), || false).unwrap());
+        assert!(paths.gate_lock().is_file(), "creation makes the gate");
+        std::fs::remove_file(paths.gate_lock()).unwrap();
+        drop(IndexLease::acquire_exclusive_existing(paths, deadline(), || false).unwrap());
+        assert!(
+            paths.gate_lock().is_file(),
+            "a writer holding the lock makes it"
+        );
+    }
+
+    /// Whether a writer holds the turnstile now (a shared probe would block).
+    fn gate_is_queued(paths: &IndexPaths) -> bool {
+        let Ok(file) = File::open(paths.gate_lock()) else {
+            return false;
+        };
+        match file.try_lock_shared() {
+            Ok(()) => {
+                let _ = file.unlock();
+                false
+            }
+            Err(_) => true,
+        }
+    }
+
+    /// A namespace to lease, and a writer thread queued at its turnstile
+    /// behind the shared lease `held` (which the caller keeps).
+    fn queued_writer(
+        paths: &IndexPaths,
+        writer_deadline: Duration,
+    ) -> std::thread::JoinHandle<Result<Duration, IndexLeaseError>> {
+        let writer_paths = paths.clone();
+        let writer = std::thread::spawn(move || {
+            let started = Instant::now();
+            IndexLease::acquire_exclusive_existing(
+                &writer_paths,
+                Instant::now() + writer_deadline,
+                || false,
+            )
+            .map(|_| started.elapsed())
+        });
+        let until = Instant::now() + Duration::from_secs(5);
+        while !gate_is_queued(paths) {
+            assert!(Instant::now() < until, "the writer queues at the gate");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        writer
+    }
+
+    /// Readers whose leases overlap without a break kept an exclusive
+    /// acquisition out until its deadline (S8, measure 10: a sync never ran
+    /// while sessions asked every 0.2 s). Queued at the turnstile, the writer
+    /// waits only for the requests already running.
+    #[test]
+    fn a_writer_is_not_starved_by_overlapping_readers() {
+        const HOLD: Duration = Duration::from_millis(40);
+        let project = TempProject::new("gate-starve");
+        let paths = project.paths();
+        gated_namespace(&paths);
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let readers: Vec<_> = (0..8)
+            .map(|i| {
+                let (paths, stop) = (paths.clone(), Arc::clone(&stop));
+                std::thread::spawn(move || {
+                    // Staggered, so some reader always holds the lease.
+                    std::thread::sleep(HOLD / 8 * i);
+                    while !stop.load(Ordering::Relaxed) {
+                        let lease =
+                            IndexLease::acquire_shared_existing(&paths, deadline(), || false)
+                                .expect("a reader gets in after the writer");
+                        std::thread::sleep(HOLD);
+                        drop(lease);
+                    }
+                })
+            })
+            .collect();
+        std::thread::sleep(HOLD * 2);
+        let started = Instant::now();
+        let lease = IndexLease::acquire_exclusive_existing(
+            &paths,
+            Instant::now() + Duration::from_secs(3),
+            || false,
+        )
+        .expect("the writer gets its turn");
+        let waited = started.elapsed();
+        drop(lease);
+        stop.store(true, Ordering::Relaxed);
+        readers.into_iter().for_each(|r| r.join().unwrap());
+        assert!(
+            waited < HOLD * 10,
+            "waited {waited:?}: bounded by the requests running when it queued"
+        );
+    }
+
+    /// A reader that never lets go holds the writer up, but not the other
+    /// readers past GATE_HOLD_MAX: the writer lets them in and queues again.
+    #[test]
+    fn a_stuck_reader_holds_up_the_writer_but_not_every_reader() {
+        let project = TempProject::new("gate-stuck");
+        let paths = project.paths();
+        gated_namespace(&paths);
+        let stuck = IndexLease::acquire_shared_existing(&paths, deadline(), || false).unwrap();
+        let reader_paths = paths.clone();
+        // The stuck lease is this thread's: a reader on it would join it.
+        let writer = std::thread::spawn({
+            let paths = paths.clone();
+            move || {
+                let writer = queued_writer(&paths, GATE_HOLD_MAX + Duration::from_secs(1));
+                let started = Instant::now();
+                let reader = std::thread::spawn(move || {
+                    IndexLease::acquire_shared_existing(&reader_paths, deadline(), || false)
+                        .map(|_| started.elapsed())
+                })
+                .join()
+                .unwrap();
+                (writer.join().unwrap(), reader)
+            }
+        })
+        .join()
+        .unwrap();
+        drop(stuck);
+        let (writer, reader) = writer;
+        assert!(
+            matches!(writer, Err(IndexLeaseError::TimedOut { .. })),
+            "{writer:?}"
+        );
+        let waited = reader.expect("a new reader gets in");
+        assert!(
+            waited <= GATE_HOLD_MAX + GATE_BACKOFF + Duration::from_millis(300),
+            "the reader waited {waited:?}"
+        );
+    }
+
+    /// A thread that holds a shared lease and asks for another (its work may
+    /// wait on the second) is not queued behind a writer that waits for the
+    /// first; status does not queue either.
+    #[test]
+    fn a_held_reader_and_status_pass_a_queued_writer() {
+        let project = TempProject::new("gate-nested");
+        let paths = project.paths();
+        gated_namespace(&paths);
+        let short = || Instant::now() + Duration::from_millis(500);
+        let first = IndexLease::acquire_shared_existing(&paths, deadline(), || false).unwrap();
+        let writer = queued_writer(&paths, Duration::from_secs(5));
+        drop(
+            IndexLease::acquire_shared_existing(&paths, short(), || false)
+                .expect("the holding thread's second lease joins its first"),
+        );
+        let status_paths = paths.clone();
+        std::thread::spawn(move || {
+            drop(
+                IndexLease::acquire_shared_existing_unqueued(&status_paths, short(), || false)
+                    .expect("status does not queue"),
+            );
+            assert!(
+                matches!(
+                    IndexLease::acquire_shared_existing(&status_paths, short(), || false),
+                    Err(IndexLeaseError::TimedOut { .. })
+                ),
+                "a new reader on another thread queues behind the writer"
+            );
+        })
+        .join()
+        .unwrap();
+        drop(first);
+        writer.join().unwrap().expect("the writer gets its turn");
     }
 }

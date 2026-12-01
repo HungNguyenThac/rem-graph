@@ -690,7 +690,9 @@ and shared leases. An incremental sync holds that authority exclusively only
 twice, briefly: to open, and to fold its writes in at its end. In between it
 holds `sync.lock` and a shared lease and writes to the write-ahead log alone,
 so a reader answers at once from the index as it was before the sync
-([connection policy](data-model.md#connection-policy)). A full rebuild, a
+([connection policy](data-model.md#connection-policy)). A writer waiting
+for `index.lock` holds the turnstile `gate.lock`, so readers that keep arriving
+do not keep it out. A full rebuild, a
 migration and `uninit` hold it exclusively throughout. A separate persistent
 `writer.pid` file carries an OS kernel exclusive lock for the lifetime of the
 ONE process allowed to run watcher/catch-up services for that project. Its JSON

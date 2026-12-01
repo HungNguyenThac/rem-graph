@@ -536,7 +536,7 @@ impl Store {
         deadline: Instant,
         cancelled: impl FnMut() -> bool,
     ) -> Result<StoreStatusOpen> {
-        let lease = match IndexLease::acquire_shared_existing(paths, deadline, cancelled) {
+        let lease = match IndexLease::acquire_shared_existing_unqueued(paths, deadline, cancelled) {
             Ok(lease) => lease,
             Err(IndexLeaseError::TimedOut { .. }) => {
                 return Ok(StoreStatusOpen {
