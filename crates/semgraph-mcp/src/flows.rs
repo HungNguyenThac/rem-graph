@@ -3,12 +3,12 @@
 //! A step is matched by exact name, never by search: a step whose symbol is
 //! gone must read as missing, not as whatever looks closest.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use semgraph_core::file_class::is_test_file;
 use semgraph_core::flows::{Flow, Flows, Step};
-use semgraph_core::types::Node;
+use semgraph_core::types::{Node, NodeKind};
 use semgraph_store::Store;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -78,25 +78,49 @@ pub(crate) fn names(symbol: &str, node: &Node) -> bool {
     wanted.len() > 1 && segments(&node.qualified_name).ends_with(&wanted)
 }
 
-fn definitions(store: &Store, step: &Step, symbol: &str) -> anyhow::Result<Vec<Node>> {
-    let mut found = store.nodes_by_name(symbol)?;
-    let last = symbol.rsplit(['.', ':']).find(|part| !part.is_empty());
-    if let Some(last) = last.filter(|last| *last != symbol) {
-        found.extend(
-            store
-                .nodes_by_name(last)?
-                .into_iter()
-                .filter(|node| names(symbol, node)),
-        );
+/// What every declared name may stand for, read from the index in one pass:
+/// declarations repeat the same names, and a common one has hundreds of rows.
+pub struct Names(HashMap<String, Vec<Node>>);
+
+/// The name `symbol` ends in, when it is a qualified one.
+fn last_segment(symbol: &str) -> Option<&str> {
+    symbol
+        .rsplit(['.', ':'])
+        .find(|part| !part.is_empty())
+        .filter(|last| *last != symbol)
+}
+
+impl Names {
+    pub fn read<'a>(
+        store: &Store,
+        symbols: impl IntoIterator<Item = &'a str>,
+    ) -> anyhow::Result<Self> {
+        let wanted = symbols
+            .into_iter()
+            .flat_map(|symbol| std::iter::once(symbol).chain(last_segment(symbol)));
+        Ok(Self(store.nodes_by_names(wanted)?))
     }
-    found.retain(|node| match step.kind {
-        Some(kind) => node.kind == kind,
-        None => !is_ambient_bookkeeping_kind(node.kind),
-    });
-    found.sort_by(|a, b| {
-        (&a.file_path, a.start_line, &a.id).cmp(&(&b.file_path, b.start_line, &b.id))
-    });
-    Ok(found)
+
+    fn definitions(&self, symbol: &str, kind: Option<NodeKind>) -> Vec<Node> {
+        let called = |name: &str| self.0.get(name).into_iter().flatten();
+        let mut found: Vec<Node> = called(symbol)
+            .chain(
+                last_segment(symbol)
+                    .into_iter()
+                    .flat_map(called)
+                    .filter(|node| names(symbol, node)),
+            )
+            .filter(|node| match kind {
+                Some(kind) => node.kind == kind,
+                None => !is_ambient_bookkeeping_kind(node.kind),
+            })
+            .cloned()
+            .collect();
+        found.sort_by(|a, b| {
+            (&a.file_path, a.start_line, &a.id).cmp(&(&b.file_path, b.start_line, &b.id))
+        });
+        found
+    }
 }
 
 /// How many places `nodes` are: overloads share one.
@@ -108,16 +132,18 @@ fn places(nodes: &[Node]) -> usize {
         .len()
 }
 
-pub fn resolve_step(store: &Store, project_root: &Path, step: &Step) -> anyhow::Result<Resolution> {
-    let file = step.file.as_deref().map(index_path);
-    let Some(symbol) = step.symbol.as_deref() else {
-        let there = file.is_some_and(|file| project_regular_file_exists(project_root, &file));
-        return Ok(Resolution {
-            status: if there { Status::Ok } else { Status::Missing },
-            nodes: Vec::new(),
-        });
-    };
-    let mut found = definitions(store, step, symbol)?;
+/// The one rule that says where a declared name is. `file` tells apart
+/// same-named definitions; with `skip_tests` a test's stand-in does not
+/// compete with the code it imitates. `names` must have read `symbol`.
+pub fn resolve_name(
+    names: &Names,
+    symbol: &str,
+    file: Option<&str>,
+    kind: Option<NodeKind>,
+    skip_tests: bool,
+) -> Resolution {
+    let file = file.map(index_path);
+    let mut found = names.definitions(symbol, kind);
     if let Some(file) = &file {
         let here: Vec<Node> = found
             .iter()
@@ -130,14 +156,13 @@ pub fn resolve_step(store: &Store, project_root: &Path, step: &Step) -> anyhow::
             } else {
                 Status::Ambiguous
             };
-            return Ok(Resolution {
+            return Resolution {
                 status,
                 nodes: here,
-            });
+            };
         }
     }
-    // A test's stand-in does not compete with the code it imitates.
-    if step.role != "test" && found.iter().any(|n| !is_test_file(&n.file_path)) {
+    if skip_tests && found.iter().any(|n| !is_test_file(&n.file_path)) {
         found.retain(|n| !is_test_file(&n.file_path));
     }
     let status = match places(&found) {
@@ -146,10 +171,36 @@ pub fn resolve_step(store: &Store, project_root: &Path, step: &Step) -> anyhow::
         1 => Status::Ok,
         _ => Status::Ambiguous,
     };
-    Ok(Resolution {
+    Resolution {
         status,
         nodes: found,
-    })
+    }
+}
+
+/// [`resolve_step`] against names already read.
+pub(crate) fn resolve_read(names: &Names, project_root: &Path, step: &Step) -> Resolution {
+    let Some(symbol) = step.symbol.as_deref() else {
+        let there = step
+            .file
+            .as_deref()
+            .is_some_and(|file| project_regular_file_exists(project_root, &index_path(file)));
+        return Resolution {
+            status: if there { Status::Ok } else { Status::Missing },
+            nodes: Vec::new(),
+        };
+    };
+    resolve_name(
+        names,
+        symbol,
+        step.file.as_deref(),
+        step.kind,
+        step.role != "test",
+    )
+}
+
+pub fn resolve_step(store: &Store, project_root: &Path, step: &Step) -> anyhow::Result<Resolution> {
+    let names = Names::read(store, step.symbol.as_deref())?;
+    Ok(resolve_read(&names, project_root, step))
 }
 
 /// One resolution per step, in order.
@@ -158,10 +209,15 @@ pub fn resolve_flow(
     project_root: &Path,
     flow: &Flow,
 ) -> anyhow::Result<Vec<Resolution>> {
-    flow.steps
+    let names = Names::read(
+        store,
+        flow.steps.iter().filter_map(|step| step.symbol.as_deref()),
+    )?;
+    Ok(flow
+        .steps
         .iter()
-        .map(|step| resolve_step(store, project_root, step))
-        .collect()
+        .map(|step| resolve_read(&names, project_root, step))
+        .collect())
 }
 
 /// A flow an answer holds steps of, or the question named.

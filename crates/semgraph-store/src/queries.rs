@@ -294,6 +294,30 @@ impl Store {
         query_nodes(&self.conn, "SELECT * FROM nodes WHERE name = ?", [name])
     }
 
+    /// [`Self::nodes_by_name`] for many names at once, keyed by name; a name
+    /// nothing is called is simply absent. For callers that would otherwise
+    /// ask hundreds of times and read a common name's rows each time.
+    pub fn nodes_by_names<'a>(
+        &self,
+        names: impl IntoIterator<Item = &'a str>,
+    ) -> rusqlite::Result<HashMap<String, Vec<Node>>> {
+        let mut unique: Vec<&str> = names.into_iter().collect();
+        unique.sort_unstable();
+        unique.dedup();
+        let mut out: HashMap<String, Vec<Node>> = HashMap::new();
+        for chunk in unique.chunks(SQLITE_PARAM_CHUNK_SIZE) {
+            let placeholders = std::iter::repeat_n("?", chunk.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!("SELECT * FROM nodes WHERE name IN ({placeholders})");
+            let params = chunk.iter().map(|n| n as &dyn ToSql).collect::<Vec<_>>();
+            for node in query_nodes(&self.conn, &sql, params.as_slice())? {
+                out.entry(node.name.clone()).or_default().push(node);
+            }
+        }
+        Ok(out)
+    }
+
     /// Ports `getNodesByLowerName` from `upstream db/queries.ts:754-765`.
     /// The SQL expression mirrors `idx_nodes_lower_name`, so SQLite performs an
     /// index seek. `lower(?)` keeps parameter folding on SQLite's ASCII rules
@@ -3360,6 +3384,26 @@ mod tests {
 
     fn store(test_name: &str) -> Store {
         Store::open(&temp_db_path(test_name)).expect("open temp store")
+    }
+
+    #[test]
+    fn many_names_are_read_at_once_across_parameter_chunks() {
+        let mut store = store("by-names");
+        // More names than one statement takes, two of them shared.
+        let mut nodes: Vec<Node> = (0..SQLITE_PARAM_CHUNK_SIZE + 3)
+            .map(|i| node(&format!("n{i}"), &format!("name{i}"), "src/a.ts"))
+            .collect();
+        nodes.push(node("twin", "name0", "src/b.ts"));
+        store.upsert_nodes(&nodes).unwrap();
+        let names: Vec<String> = nodes.iter().map(|n| n.name.clone()).collect();
+        let found = store
+            .nodes_by_names(names.iter().map(String::as_str).chain(["gone"]))
+            .unwrap();
+        assert_eq!(found.len(), SQLITE_PARAM_CHUNK_SIZE + 3);
+        // A name asked twice is read once.
+        assert_eq!(found["name0"].len(), 2);
+        assert!(!found.contains_key("gone"));
+        assert!(store.nodes_by_names([]).unwrap().is_empty());
     }
 
     #[test]
