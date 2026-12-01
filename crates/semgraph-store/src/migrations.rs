@@ -29,6 +29,7 @@ pub fn ensure_schema_and_migrations(conn: &mut Connection) -> rusqlite::Result<(
 
     require_layered_schema(conn)?;
     if get_current_version(conn)? < LAYER_BRANCH_SCHEMA_VERSION {
+        refuse_an_unfinished_sync(conn)?;
         key_layers_by_branch(conn)?;
     }
     if get_current_version(conn)? < RETRY_KEYS_SCHEMA_VERSION {
@@ -236,6 +237,35 @@ fn require_layered_schema(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// Fail closed on the writes of a sync that never finished.
+///
+/// A sync of schema 11 committed file by file and marked its layer mid-sync
+/// (`layers.working_epoch`) until it ended; one that died left the layer
+/// part-written, and the next sync of that version resumed it. A sync now
+/// commits once, so no layer is ever left mid-sync and nothing resumes one:
+/// such a layer cannot be told apart from a whole one by any later write, so
+/// the index is refused before it is migrated, and rebuilt by hand.
+fn refuse_an_unfinished_sync(conn: &Connection) -> rusqlite::Result<()> {
+    let unfinished: Option<i64> = conn
+        .query_row(
+            // Only the root: schema 12 drops every child layer of schema 11.
+            "SELECT id FROM layers WHERE id = 1 AND working_epoch IS NOT NULL",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    match unfinished {
+        None => Ok(()),
+        Some(layer) => Err(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_SCHEMA),
+            Some(format!(
+                "layer {layer} of the index holds the writes of a sync an earlier \
+                 version did not finish; rebuild it with `semgraph index`"
+            )),
+        )),
+    }
+}
+
 fn now_millis() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -310,10 +340,8 @@ mod tests {
         assert_eq!(get_current_version(&conn).unwrap(), 10);
     }
 
-    /// A schema 11 store gets `layers` keyed by branch in place and keeps the
-    /// rows of every other table.
-    #[test]
-    fn a_schema_11_store_keys_its_layers_by_branch() {
+    /// A store at schema 11 whose root layer's `working_epoch` is `working`.
+    fn schema_11_store(working: Option<i64>) -> Connection {
         let mut conn = Connection::open_in_memory().unwrap();
         ensure_schema_and_migrations(&mut conn).unwrap();
         conn.execute_batch(
@@ -340,6 +368,30 @@ mod tests {
              INSERT INTO l_project_metadata (key, value, updated_at) VALUES ('kept', 'yes', 0);",
         )
         .unwrap();
+        conn.execute("UPDATE layers SET working_epoch = ?1 WHERE id = 1", [working])
+            .unwrap();
+        conn
+    }
+
+    /// A schema 11 store whose root a sync left mid-sync is refused before
+    /// anything is migrated: no later sync could tell its rows from whole
+    /// ones.
+    #[test]
+    fn a_schema_11_store_left_mid_sync_is_refused() {
+        let mut conn = schema_11_store(Some(2));
+        let error = ensure_schema_and_migrations(&mut conn).unwrap_err();
+        assert!(
+            error.to_string().contains("rebuild it with `semgraph index`"),
+            "{error}"
+        );
+        assert_eq!(get_current_version(&conn).unwrap(), 11, "nothing migrated");
+    }
+
+    /// A schema 11 store gets `layers` keyed by branch in place and keeps the
+    /// rows of every other table.
+    #[test]
+    fn a_schema_11_store_keys_its_layers_by_branch() {
+        let mut conn = schema_11_store(None);
         ensure_schema_and_migrations(&mut conn).unwrap();
         assert_eq!(get_current_version(&conn).unwrap(), CURRENT_SCHEMA_VERSION);
         let kept: String = conn
