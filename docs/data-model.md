@@ -733,6 +733,14 @@ temp_store = MEMORY
 mmap_size = 268435456
 ```
 
+Every explicit transaction on such a connection begins `IMMEDIATE`, holding
+SQLite's write lock from `BEGIN`, so a second writer waits for it within
+`busy_timeout`. A `DEFERRED` transaction that read before writing would instead
+fail its first write at once (`SQLITE_BUSY`, or `SQLITE_BUSY_SNAPSHOT` after the
+other writer committed), since SQLite does not retry such an upgrade. The
+chunk snapshot reads that only read open `DEFERRED` transactions and take no
+write lock.
+
 A rebuild validates its exclusive `IndexLease` between file-touching PRAGMAs.
 Bulk indexing temporarily uses `synchronous=OFF` and a larger page cache, turns
 memory mapping off (`mmap_size=0`, so database pages are not held twice), and

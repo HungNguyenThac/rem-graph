@@ -424,7 +424,7 @@ impl Store {
             }
         })?;
 
-        configure_connection(&conn).map_err(|source| StoreError::Configure {
+        configure_connection(&mut conn).map_err(|source| StoreError::Configure {
             path: db_path.to_path_buf(),
             source,
         })?;
@@ -460,11 +460,11 @@ impl Store {
             path: db_path.to_path_buf(),
             source,
         };
-        let conn = Connection::open(db_path).map_err(|source| StoreError::Open {
+        let mut conn = Connection::open(db_path).map_err(|source| StoreError::Open {
             path: db_path.to_path_buf(),
             source,
         })?;
-        configure_connection(&conn).map_err(sql)?;
+        configure_connection(&mut conn).map_err(sql)?;
         let resumed: bool = conn
             .query_row(
                 "SELECT working_epoch IS NOT NULL FROM main.layers WHERE id = ?1",
@@ -700,7 +700,7 @@ impl Store {
                             path: db_path.clone(),
                             source,
                         })?;
-                configure_connection(&conn).map_err(|source| StoreError::Configure {
+                configure_connection(&mut conn).map_err(|source| StoreError::Configure {
                     path: db_path.clone(),
                     source,
                 })?;
@@ -841,7 +841,7 @@ impl Store {
                 source,
             }
         })?;
-        configure_connection_for_rebuild(&conn, paths, lease, &db_path)?;
+        configure_connection_for_rebuild(&mut conn, paths, lease, &db_path)?;
         lease.validate_exclusive(paths)?;
         migrations::ensure_schema_and_migrations(&mut conn).map_err(|source| {
             StoreError::Migrate {
@@ -2106,7 +2106,19 @@ fn artifact_exists(path: &Path) -> Result<bool> {
     }
 }
 
-fn configure_connection(conn: &Connection) -> rusqlite::Result<()> {
+/// Every explicit transaction of a write-capable connection begins
+/// `IMMEDIATE`, taking SQLite's write lock at `BEGIN`. A `DEFERRED` one that
+/// reads before it writes cannot wait for another writer: once a writer holds
+/// the lock or has committed past its snapshot, SQLite fails the write at once
+/// (`SQLITE_BUSY`, `SQLITE_BUSY_SNAPSHOT`) without calling the busy handler.
+/// A transaction that only reads asks for `DEFERRED` itself
+/// (`ChunkView::snapshot`).
+fn write_transactions_begin_immediate(conn: &mut Connection) {
+    conn.set_transaction_behavior(rusqlite::TransactionBehavior::Immediate);
+}
+
+fn configure_connection(conn: &mut Connection) -> rusqlite::Result<()> {
+    write_transactions_begin_immediate(conn);
     // Order mirrors the upstream configureConnection exactly. busy_timeout must be
     // first so later file-touching pragmas wait instead of immediately failing.
     conn.busy_timeout(std::time::Duration::from_millis(5_000))?;
@@ -2126,7 +2138,7 @@ fn configure_connection(conn: &Connection) -> rusqlite::Result<()> {
 }
 
 fn configure_connection_for_rebuild(
-    conn: &Connection,
+    conn: &mut Connection,
     paths: &IndexPaths,
     lease: &IndexLease,
     db_path: &Path,
@@ -2138,6 +2150,7 @@ fn configure_connection_for_rebuild(
         })
     };
 
+    write_transactions_begin_immediate(conn);
     lease.validate_exclusive(paths)?;
     configure(conn.busy_timeout(std::time::Duration::from_millis(5_000)))?;
     lease.validate_exclusive(paths)?;
@@ -2294,8 +2307,8 @@ mod tests {
 
     #[test]
     fn pragmas_match_upstream_connection_settings() {
-        let conn = Connection::open_in_memory().unwrap();
-        configure_connection(&conn).unwrap();
+        let mut conn = Connection::open_in_memory().unwrap();
+        configure_connection(&mut conn).unwrap();
 
         assert_eq!(
             conn.query_row("PRAGMA foreign_keys", [], |row| row.get::<_, i64>(0))
@@ -2324,6 +2337,56 @@ mod tests {
         );
     }
 
+    /// Two write-capable connections to one database, as two syncs of
+    /// different layers have. A transaction holds SQLite's write lock from
+    /// `BEGIN`: the other writer waits for it, where a `DEFERRED` transaction
+    /// that read first would fail its write once the other committed. A
+    /// transaction that only reads (`read_transaction`) takes no write lock.
+    #[test]
+    fn write_transactions_hold_the_write_lock_from_begin() {
+        let dir = std::env::temp_dir().join(format!(
+            "semgraph-conn-immediate-{}-{}",
+            std::process::id(),
+            NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("db.sqlite");
+        let open = || {
+            let mut conn = Connection::open(&path).unwrap();
+            configure_connection(&mut conn).unwrap();
+            conn
+        };
+        let (first, second) = (open(), open());
+        first
+            .execute_batch("CREATE TABLE t(x INTEGER); INSERT INTO t VALUES (1);")
+            .unwrap();
+        second.busy_timeout(std::time::Duration::ZERO).unwrap();
+        let write = || second.execute("INSERT INTO t VALUES (2)", []);
+
+        let tx = first.unchecked_transaction().unwrap();
+        tx.query_row("SELECT count(*) FROM t", [], |row| row.get::<_, i64>(0))
+            .unwrap();
+        let busy = write().unwrap_err();
+        assert_eq!(
+            busy.sqlite_error_code(),
+            Some(rusqlite::ErrorCode::DatabaseBusy),
+            "{busy}"
+        );
+        tx.execute("INSERT INTO t VALUES (3)", []).unwrap();
+        tx.commit().unwrap();
+        write().unwrap();
+
+        let read =
+            rusqlite::Transaction::new_unchecked(&first, rusqlite::TransactionBehavior::Deferred)
+                .unwrap();
+        read.query_row("SELECT count(*) FROM t", [], |row| row.get::<_, i64>(0))
+            .unwrap();
+        write().unwrap();
+        read.finish().unwrap();
+        drop((first, second));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn rebuild_connection_sets_journal_size_limit_under_exclusive_authority() {
         let project = std::env::temp_dir().join(format!(
@@ -2340,9 +2403,9 @@ mod tests {
         )
         .unwrap();
         let db_path = paths.current_db();
-        let conn = Connection::open(&db_path).unwrap();
+        let mut conn = Connection::open(&db_path).unwrap();
 
-        configure_connection_for_rebuild(&conn, &paths, &lease, &db_path).unwrap();
+        configure_connection_for_rebuild(&mut conn, &paths, &lease, &db_path).unwrap();
 
         assert_eq!(
             conn.query_row("PRAGMA journal_size_limit", [], |row| row.get::<_, i64>(0))

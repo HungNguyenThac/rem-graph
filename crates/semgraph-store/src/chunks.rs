@@ -72,8 +72,9 @@ impl Store {
             let mut term =
                 tx.prepare("INSERT INTO chunk_terms (chunk_id, term, tf) VALUES (?, ?, ?)")?;
             // The rid of the chunk just inserted: `rid` is AUTOINCREMENT, so it
-            // is the largest, and this transaction is the store's only writer
-            // (exclusive lease).
+            // is the largest, and this transaction holds SQLite's write lock
+            // from its `BEGIN` (`configure_connection`), so no other writer's
+            // row can come between.
             let mut last_chunk = tx.prepare("SELECT MAX(rid) FROM l_chunks")?;
             for c in chunks {
                 let vec: Vec<u8> = c.vec.iter().flat_map(|x| x.to_le_bytes()).collect();
@@ -397,7 +398,7 @@ impl ChunkView<'_> {
         &self,
         visit: impl FnMut(i64, &str, u32, &[u8]),
     ) -> rusqlite::Result<ChunkSnapshot> {
-        let read = self.store.conn.unchecked_transaction()?;
+        let read = read_transaction(&self.store.conn)?;
         let snapshot = self.revision_and_files()?;
         self.rows(visit)?;
         read.finish()?;
@@ -434,7 +435,7 @@ impl ChunkView<'_> {
         mut visit: impl FnMut(i64, &str, u32, &[u8]),
     ) -> rusqlite::Result<Option<ChunkSnapshot>> {
         let conn = &self.store.conn;
-        let read = conn.unchecked_transaction()?;
+        let read = read_transaction(conn)?;
         let snapshot = self.revision_and_files()?;
         if since.built.is_none()
             || snapshot.revision.built != since.built
@@ -586,6 +587,12 @@ impl ChunkView<'_> {
         }
         Ok(out)
     }
+}
+
+/// A transaction that only reads: `DEFERRED`, so it never takes the write
+/// lock a write-capable connection's transactions begin with.
+fn read_transaction(conn: &rusqlite::Connection) -> rusqlite::Result<rusqlite::Transaction<'_>> {
+    rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Deferred)
 }
 
 fn location(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChunkLocation> {
