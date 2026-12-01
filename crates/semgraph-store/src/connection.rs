@@ -2183,8 +2183,18 @@ fn write_transactions_begin_immediate(conn: &mut Connection) {
     conn.set_transaction_behavior(rusqlite::TransactionBehavior::Immediate);
 }
 
+/// Statements a writer keeps prepared (`prepare_cached`). A sync runs a few
+/// dozen distinct statements per file or reference, more than rusqlite's
+/// default of 16, which evicted ones it would run again a moment later.
+const HOT_STATEMENTS: usize = 128;
+
+fn keep_hot_statements(conn: &Connection) {
+    conn.set_prepared_statement_cache_capacity(HOT_STATEMENTS);
+}
+
 fn configure_connection(conn: &mut Connection) -> rusqlite::Result<()> {
     write_transactions_begin_immediate(conn);
+    keep_hot_statements(conn);
     // Order mirrors the upstream configureConnection exactly. busy_timeout must be
     // first so later file-touching pragmas wait instead of immediately failing.
     conn.busy_timeout(std::time::Duration::from_millis(5_000))?;
@@ -2217,6 +2227,7 @@ fn configure_connection_for_rebuild(
     };
 
     write_transactions_begin_immediate(conn);
+    keep_hot_statements(conn);
     lease.validate_exclusive(paths)?;
     configure(conn.busy_timeout(std::time::Duration::from_millis(5_000)))?;
     lease.validate_exclusive(paths)?;

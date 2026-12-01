@@ -408,8 +408,9 @@ struct DecoratorHit {
 /// (`findDecorators`, nestjs.ts:308-326).
 fn find_decorators(safe: &str, names: &[&str]) -> Vec<DecoratorHit> {
     let bytes = safe.as_bytes();
+    // Every file of a pass asks for the same few name lists: compile each once.
     let pattern = format!(r"@({})\s*\(", names.join("|"));
-    let re = Regex::new(&pattern).expect("decorator regex");
+    let re = crate::regex_cache::regex(&pattern).expect("decorator regex");
     let mut hits = Vec::new();
     let mut search_from = 0usize;
     while search_from <= safe.len() {

@@ -221,7 +221,8 @@ impl Store {
     /// Ports `getNodeById` from `upstream db/queries.ts:412-436`.
     pub fn node_by_id(&self, id: &str) -> rusqlite::Result<Option<Node>> {
         self.conn
-            .query_row("SELECT * FROM nodes WHERE id = ?", [id], row_to_node)
+            .prepare_cached("SELECT * FROM nodes WHERE id = ?")?
+            .query_row([id], row_to_node)
             .optional()
     }
 
@@ -955,12 +956,10 @@ impl Store {
 
     /// Ports `getFileByPath` from `upstream db/queries.ts:1470-1479`.
     pub fn file_by_path(&self, file_path: &str) -> rusqlite::Result<Option<FileRecord>> {
+        // Asked once per file of a sync: the statement is prepared once.
         self.conn
-            .query_row(
-                "SELECT * FROM files WHERE path = ?",
-                [file_path],
-                row_to_file,
-            )
+            .prepare_cached("SELECT * FROM files WHERE path = ?")?
+            .query_row([file_path], row_to_file)
             .optional()
     }
 
@@ -2854,7 +2853,7 @@ fn query_edges<P>(conn: &Connection, sql: &str, params: P) -> rusqlite::Result<V
 where
     P: rusqlite::Params,
 {
-    let mut stmt = conn.prepare(sql)?;
+    let mut stmt = conn.prepare_cached(sql)?;
     let rows = stmt.query_map(params, row_to_edge)?;
     rows.collect()
 }
