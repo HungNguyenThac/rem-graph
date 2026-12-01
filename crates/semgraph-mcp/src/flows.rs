@@ -68,14 +68,20 @@ pub(crate) fn names(symbol: &str, node: &Node) -> bool {
     if node.name == symbol {
         return true;
     }
-    let segments = |name: &'_ str| -> Vec<String> {
-        name.split(['.', ':'])
-            .filter(|part| !part.is_empty())
-            .map(str::to_owned)
-            .collect()
-    };
-    let wanted = segments(symbol);
-    wanted.len() > 1 && segments(&node.qualified_name).ends_with(&wanted)
+    // Compared from the end without allocating: this runs on every candidate of
+    // every declared name, and a common one has hundreds.
+    fn from_end(name: &str) -> impl Iterator<Item = &str> {
+        name.rsplit(['.', ':']).filter(|part| !part.is_empty())
+    }
+    let mut held = from_end(&node.qualified_name);
+    let mut wanted = 0;
+    for part in from_end(symbol) {
+        if held.next() != Some(part) {
+            return false;
+        }
+        wanted += 1;
+    }
+    wanted > 1
 }
 
 /// What every declared name may stand for, read from the index in one pass:
