@@ -45,14 +45,20 @@ fn refused<T>(layer: i64, reason: impl Into<String>) -> Result<T, LensError> {
 /// Layer 1 owns the base rows; the partial `*_nonbase` indexes cover the rest.
 pub(crate) const ROOT: i64 = 1;
 
-/// `project_metadata` keys that describe a worktree, not its content
-/// (`semgraph-watch`: `GIT_PENDING_KEY`, `FOLLOWED_LINKS_KEY`). A layer never
-/// sees an ancestor's, so they are also the only rows a frozen layer may write:
-/// every sync rewrites them, changed files or not. They are not versioned:
-/// always written and deleted in place, and not a change of the layer's
-/// content (`Store::finish_epoch`).
-pub(crate) const LAYER_LOCAL: [&str; 2] = ["git_pending_state", "followed_links"];
-const LAYER_LOCAL_KEYS: &str = "'git_pending_state', 'followed_links'";
+/// `project_metadata` keys that describe a worktree or a layer's sync, not
+/// its content (`semgraph-watch`: `GIT_PENDING_KEY`, `FOLLOWED_LINKS_KEY`;
+/// [`SYNC_WROTE_KEY`]). A layer never sees an ancestor's, so they are also the
+/// only rows a frozen layer may write: every sync rewrites them, changed files
+/// or not. They are not versioned: always written and deleted in place, and
+/// not a change of the layer's content (`Store::finish_epoch`).
+pub(crate) const LAYER_LOCAL: [&str; 3] = ["git_pending_state", "followed_links", SYNC_WROTE_KEY];
+const LAYER_LOCAL_KEYS: &str = "'git_pending_state', 'followed_links', 'sync_wrote'";
+
+/// Set by a sync before its first change of the layer's rows
+/// (`Store::note_sync_writes`), deleted when its epoch ends: a layer that is
+/// mid-sync with it present lost what the sync that wrote it knew of the rows
+/// it replaced (see `Store::unfinished_sync_wrote`).
+pub(crate) const SYNC_WROTE_KEY: &str = "sync_wrote";
 
 /// How a connection uses its lens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1512,24 +1518,28 @@ pub(crate) fn uninstall(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(&sql)
 }
 
-/// Re-anchor `layer` (design S4, G4, step T1): make it what a layer just
-/// created on its parent is, keeping its id, so the full sync that follows
-/// writes exactly what the branch changes against the parent as it now is.
+/// Reset `layer` to what a layer just created on its parent is, keeping its
+/// id: on its parent as it now is when `repin` (re-anchoring, design S4, G4,
+/// step T1), on its current pins otherwise (redoing a sync that did not
+/// finish, S9.1b). The full sync that follows then writes exactly what the
+/// branch changes against what the layer is pinned on.
 ///
-/// In one transaction: the parent's chain must have no unfinished sync (a
-/// pin names a finished epoch); the layer's stats go, so the sync hashes the
-/// whole tree; every live row and hide record of the layer ends at the
-/// working epoch `born` (it dies where a pin of a descendant sees it, born at
-/// or before `maxpin`, and goes otherwise, as a sync would end it); and the
-/// chain is pinned again like [`create_child_layer`] pins it.
+/// In one transaction: when `repin`, the parent's chain must have no
+/// unfinished sync (a pin names a finished epoch); the layer's stats go, so
+/// the sync hashes the whole tree; every live row and hide record of the
+/// layer ends at the working epoch `born` (it dies where a pin of a
+/// descendant sees it, born at or before `maxpin`, and goes otherwise, as a
+/// sync would end it); and, when `repin`, the chain is pinned again like
+/// [`create_child_layer`] pins it.
 ///
 /// The caller is the layer's sync, under the sync lock, with its lens of the
 /// old chain still installed (its `lens_killed` scratch table is used); it
 /// [`uninstall`]s and installs the lens again afterwards.
-pub(crate) fn reset_for_reanchor(
+pub(crate) fn reset_layer(
     conn: &Connection,
     layer: i64,
     born: i64,
+    repin: bool,
 ) -> Result<(), LensError> {
     let parent: Option<i64> = conn.query_row(
         "SELECT parent_id FROM main.layers WHERE id = ?1",
@@ -1537,15 +1547,12 @@ pub(crate) fn reset_for_reanchor(
         |r| r.get(0),
     )?;
     let Some(parent) = parent else {
-        return refused(layer, "the root has no parent to re-anchor on");
+        return refused(layer, "the root has no parent to be reset on");
     };
     let tx = conn.unchecked_transaction()?;
-    refuse_unfinished_chain(&tx, parent)?;
-    let parent_epoch: i64 = tx.query_row(
-        "SELECT epoch FROM main.layers WHERE id = ?1",
-        [parent],
-        |r| r.get(0),
-    )?;
+    if repin {
+        refuse_unfinished_chain(&tx, parent)?;
+    }
     let maxpin: i64 = tx.query_row(
         "SELECT IFNULL(MAX(pin), 0) FROM main.layer_lens WHERE ancestor = ?1",
         [layer],
@@ -1569,9 +1576,18 @@ pub(crate) fn reset_for_reanchor(
         );
     }
     sql += &format!("DELETE FROM main.hidden WHERE layer = {layer} AND died IS NULL;\n");
-    sql += &format!("DELETE FROM main.layer_lens WHERE layer = {layer};\n");
+    if repin {
+        sql += &format!("DELETE FROM main.layer_lens WHERE layer = {layer};\n");
+    }
     tx.execute_batch(&sql)?;
-    pin_chain(&tx, layer, parent, parent_epoch)?;
+    if repin {
+        let parent_epoch: i64 = tx.query_row(
+            "SELECT epoch FROM main.layers WHERE id = ?1",
+            [parent],
+            |r| r.get(0),
+        )?;
+        pin_chain(&tx, layer, parent, parent_epoch)?;
+    }
     tx.commit()?;
     Ok(())
 }
@@ -1830,6 +1846,47 @@ mod tests {
             .unwrap()
     }
 
+    /// S9.1b: redoing a child's sync resets it on the pins it has, not on its
+    /// parent as it now is: the layer sees its pinned parent state again and
+    /// none of its own rows, while a root that moved since stays out of view.
+    #[test]
+    fn resetting_a_child_to_its_pins_keeps_its_pins() {
+        let (dir, _root) = layered("reset-pins");
+        let path = dir.join("db.sqlite");
+        let (child, w) = sync(&path, 2);
+        node(&child, "c", "gamma");
+        child
+            .execute("DELETE FROM nodes WHERE id = 'b'", [])
+            .unwrap();
+        finish(&child, 2, w);
+        drop(child);
+        let (root, w) = sync(&path, 1);
+        node(&root, "d", "delta");
+        finish(&root, 1, w);
+        drop(root);
+
+        let (child, w) = sync(&path, 2);
+        assert_eq!(names(&child), ["alpha", "gamma"]);
+        reset_layer(&child, 2, w, false).unwrap();
+        uninstall(&child).unwrap();
+        install(&child, 2, LensMode::Sync).unwrap();
+        assert_eq!(
+            names(&child),
+            ["alpha", "beta"],
+            "its pin, not the root's new rows"
+        );
+        assert_eq!(
+            count(
+                &child,
+                "SELECT pin FROM layer_lens WHERE layer = 2 AND ancestor = 1"
+            ),
+            1
+        );
+        finish(&child, 2, w);
+        invariants(&path);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// Design S4, G4 (T1): a buffer with a ticket re-anchors on a root that
     /// moved. The buffer then sees the root's new state and none of its own
     /// rows; the ticket sees exactly what it pinned. The lens built again on
@@ -1878,7 +1935,7 @@ mod tests {
 
         let (buffer, w) = sync(&path, 2);
         let fresh = temp_objects(&buffer);
-        reset_for_reanchor(&buffer, 2, w).unwrap();
+        reset_layer(&buffer, 2, w, true).unwrap();
         uninstall(&buffer).unwrap();
         assert!(temp_objects(&buffer).is_empty());
         install(&buffer, 2, LensMode::Sync).unwrap();
@@ -1908,7 +1965,7 @@ mod tests {
 
         // The root cannot re-anchor; a refused reset writes nothing.
         assert!(matches!(
-            reset_for_reanchor(&root, 1, 9),
+            reset_layer(&root, 1, 9, true),
             Err(LensError::Layer { .. })
         ));
         invariants(&path);

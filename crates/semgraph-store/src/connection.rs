@@ -1571,6 +1571,21 @@ impl Store {
     /// it reads is mid-sync; the refusal also takes back the mid-sync mark
     /// this sync put on the layer, so the layer stays as it was.
     pub fn reanchor(&mut self) -> Result<()> {
+        self.reset(true)
+    }
+
+    /// Redo, from the start, the sync of this child layer that did not finish
+    /// after it wrote ([`Self::unfinished_sync_wrote`]): end every row the
+    /// layer has, keeping its pins, so the full sync that follows writes what
+    /// the branch changes against them with every row it replaces still in
+    /// view. Call it first in the sync's body, like [`Self::reanchor`]; a
+    /// reader sees the layer go from its last finished epoch to the new one
+    /// in the sync's one fold. Refused, writing nothing, for the root.
+    pub fn reset_to_pins(&mut self) -> Result<()> {
+        self.reset(false)
+    }
+
+    fn reset(&mut self, repin: bool) -> Result<()> {
         let sql = |path: &Path| {
             let path = path.to_path_buf();
             move |source| StoreError::Configure { path, source }
@@ -1578,10 +1593,10 @@ impl Store {
         let Some(run) = &self.epoch else {
             return Err(StoreError::LayerRejected {
                 layer: self.layer,
-                reason: "only a sync re-anchors a layer".to_string(),
+                reason: "only a sync resets a layer".to_string(),
             });
         };
-        if let Err(error) = crate::lens::reset_for_reanchor(&self.conn, self.layer, run.working) {
+        if let Err(error) = crate::lens::reset_layer(&self.conn, self.layer, run.working, repin) {
             if !run.resumed && self.conn.total_changes() == run.baseline {
                 self.epoch = None;
                 self.conn
@@ -1676,17 +1691,68 @@ impl Store {
         };
         let private = run.private.load(std::sync::atomic::Ordering::Relaxed);
         let moved = self.conn.total_changes() - run.baseline > private;
-        self.conn
-            .execute(
+        // One transaction: the mark and the mid-sync state end together.
+        (|| {
+            let tx = self.conn.unchecked_transaction()?;
+            tx.execute(
+                "DELETE FROM main.l_project_metadata WHERE layer = ?1 AND key = ?2",
+                rusqlite::params![self.layer, crate::lens::SYNC_WROTE_KEY],
+            )?;
+            tx.execute(
                 "UPDATE main.layers SET working_epoch = NULL, head = ?4, \
                  epoch = CASE WHEN ?2 THEN ?3 ELSE epoch END WHERE id = ?1",
                 rusqlite::params![self.layer, moved, run.working, head],
-            )
+            )?;
+            tx.commit()
+        })()
+        .map_err(|source| StoreError::Configure {
+            path: self.path.clone(),
+            source,
+        })?;
+        Ok(moved)
+    }
+
+    /// Mark this sync's layer as written by it, before its first change of
+    /// the layer's rows: a sync keeps what it knows of the rows it replaces
+    /// (the files that read them, the names they had) only in memory, so a
+    /// sync that stops after this leaves the next one unable to tell what it
+    /// changed ([`Self::unfinished_sync_wrote`]). Idempotent; a no-op for a
+    /// Store that is not a sync's. Durable before it returns: the caller's
+    /// next write is a separate transaction.
+    pub fn note_sync_writes(&self) -> Result<()> {
+        let Some(run) = &self.epoch else {
+            return Ok(());
+        };
+        self.set_project_metadata(crate::lens::SYNC_WROTE_KEY, &run.working.to_string())
+            .map(drop)
             .map_err(|source| StoreError::Configure {
                 path: self.path.clone(),
                 source,
-            })?;
-        Ok(moved)
+            })
+    }
+
+    /// Whether this sync resumes one that did not finish after it changed the
+    /// layer's rows. That sync replaced a file's rows and then stopped before
+    /// it re-read the files depending on them, or before it wrote the file's
+    /// framework rows; what told it which (the edges into the old rows, their
+    /// names) went with them, and the file's new hash makes it look unchanged.
+    /// Only a sync that rebuilds what it reads from a base it did not change
+    /// reconciles the layer: the caller redoes the sync from the layer's pins
+    /// ([`Self::reset_to_pins`]), or, for the root, re-extracts every file.
+    /// Read it before this sync writes: its own mark reads the same.
+    pub fn unfinished_sync_wrote(&self) -> Result<bool> {
+        let Some(run) = &self.epoch else {
+            return Ok(false);
+        };
+        if !run.resumed {
+            return Ok(false);
+        }
+        self.get_project_metadata(crate::lens::SYNC_WROTE_KEY)
+            .map(|mark| mark.is_some())
+            .map_err(|source| StoreError::Configure {
+                path: self.path.clone(),
+                source,
+            })
     }
 
     pub fn schema_version(&self) -> rusqlite::Result<i64> {
@@ -2292,6 +2358,29 @@ mod tests {
         let mut out = std::collections::BTreeMap::new();
         walk(root, root, &mut out);
         out
+    }
+
+    /// S9.1b: only a sync resuming one that wrote and stopped reads the mark;
+    /// the epoch's end takes it away with the mid-sync state.
+    #[test]
+    fn a_resumed_sync_knows_whether_the_one_it_resumes_wrote() {
+        let db_path = temp_db_path("sync-wrote");
+        drop(Store::open(&db_path).unwrap());
+        let sync = || Store::open_layer(&db_path, 1, crate::LensMode::Sync).unwrap();
+
+        // Stopped before it wrote: the next sync resumes, with nothing to redo.
+        drop(sync());
+        let store = sync();
+        assert!(!store.unfinished_sync_wrote().unwrap());
+        store.note_sync_writes().unwrap();
+        drop(store);
+
+        let mut store = sync();
+        assert!(store.unfinished_sync_wrote().unwrap());
+        store.finish_epoch(None).unwrap();
+        drop(store);
+        assert!(!sync().unfinished_sync_wrote().unwrap());
+        let _ = std::fs::remove_file(&db_path);
     }
 
     fn temp_db_path(label: &str) -> PathBuf {
