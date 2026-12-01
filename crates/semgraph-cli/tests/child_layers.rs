@@ -317,6 +317,9 @@ fn changed(
 
 /// Every file under `dir` with its bytes, to prove a refused command changed
 /// nothing.
+/// Every file under `dir` but SQLite's `-wal` and `-shm`: a reader opens the
+/// database as any WAL reader does, which may create them and marks in
+/// `-shm` the snapshot it reads, without changing the index.
 fn snapshot(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     let mut files = BTreeMap::new();
     let mut stack = vec![dir.to_path_buf()];
@@ -326,9 +329,10 @@ fn snapshot(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
         };
         for entry in entries {
             let path = entry.unwrap().path();
+            let name = path.to_string_lossy();
             if path.is_dir() {
                 stack.push(path);
-            } else {
+            } else if !name.ends_with("-wal") && !name.ends_with("-shm") {
                 files.insert(path.clone(), fs::read(&path).unwrap_or_default());
             }
         }

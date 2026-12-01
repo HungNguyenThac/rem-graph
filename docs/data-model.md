@@ -25,7 +25,7 @@ root row (a schema 11 store has no child) and keeps every other table; schema
 12 to 13 adds the retry keys of `unresolved_refs`, computes them for the rows
 already stored with the function a write uses, and creates their indexes, and
 records each `chunk_files` row's chunk width from the chunks written with it,
-in one transaction. A reader opens the main file `immutable` and never migrates,
+in one transaction. A reader opens the database read-only and never migrates,
 so after an upgrade a store answers readers once its first sync (a daemon's
 catch-up included) has opened it for writing.
 
@@ -80,14 +80,15 @@ view, `edges.id`, `unresolved_refs.id` and `chunks.id` are the row's `rid`, and
 file without the store (the `sqlite3` shell, for one) sees only the physical
 tables.
 
-The exclusion tables are built once, when the connection opens. A reader opens
-the main database file `immutable`, and a writer outside a sync holds the
-store's exclusive lease, so the rows they read cannot change afterwards. A sync
-of a child layer reads the WAL, where another layer's sync may commit rows
-after its lens was built. Its views therefore also keep every row with a `rid`
-above the table's highest `rid` at that moment (`rid` is never reused) to the
-layer and its ancestors, and the triggers that pick rows by key keep to the
-same layers. Rows up to that mark never read their `layer` column.
+The exclusion tables are built once, when the connection opens. A reader reads
+at one snapshot, a read transaction it holds while it is open, and a writer
+outside a sync holds the store's exclusive lease, so the rows they read cannot
+change afterwards. A sync of a child layer reads the WAL, where another layer's
+sync may commit rows after its lens was built. Its views therefore also keep
+every row with a `rid` above the table's highest `rid` at that moment (`rid` is
+never reused) to the layer and its ancestors, and the triggers that pick rows by
+key keep to the same layers. Rows up to that mark never read their `layer`
+column.
 
 A write-capable connection also gets `INSTEAD OF` triggers on the views. They
 write rows of the connection's layer, replace the row with the same key on an
@@ -794,32 +795,33 @@ of it. It then turns its connection's checkpoints off (the automatic one, and
 the one a closing connection runs), takes a kernel lock on `sync.lock`, and
 gives the exclusive lease up for a shared one. From then until it ends, the
 database file is the index as it was before the sync and does not change. A
-reader, which opens that file `immutable` under its own shared lease, answers at
-once and sees none of the sync's writes, graph or chunks.
+reader, which reads the database at one snapshot under its own shared lease,
+answers at once and sees none of the sync's writes, graph or chunks.
 
 The sync ends by committing its transaction, taking the exclusive lease back (it
 waits at most 30 seconds for readers to leave), releasing `sync.lock`, folding
-the log in with one truncating checkpoint, and closing. That fold is the only
-part of an incremental sync a reader waits for, and it is when the sync's writes
-become visible, all of them at once. A sync that fails, or whose process dies,
-before it commits leaves none of its writes: the index stays as it was before
-it, and the watcher keeps the failed batch of paths to sync again. An open
-transaction cannot be checkpointed, so the log is not folded during a sync; it
-holds each page the sync changes once, however often the sync changes it.
+the log in with one truncating checkpoint, and closing. The commit is when the
+sync's writes become visible to a reader that opens after it, all of them at
+once; the fold is the only part of an incremental sync a reader waits for. A
+sync that fails, or whose process dies, before it commits leaves none of its
+writes: the index stays as it was before it, and the watcher keeps the failed
+batch of paths to sync again. An open transaction cannot be checkpointed, so the
+log is not folded during a sync; it holds each page the sync changes once,
+however often the sync changes it.
 
-Readers and writers are state-gated. The permanent lock file is a capability tied
-to the resolved database parent; a path string or stale PID alone is not write
-authority. A reader refuses a `Current` database beside a `-wal` or `-shm`
-sidecar unless `sync.lock` is held. Held, the sidecars are a running sync's and
-the database file is stable. Free, they are a dead writer's (a killed process,
-or a sync that could not take its lease back): the file may be half folded, so
-the namespace stays unreadable until the next writer, or a daemon starting,
-folds the log in. Every exclusive `index.lock` acquisition waits for
-`sync.lock` to be free, so no rebuild, migration, `uninit`, recovery or second
-sync starts while a sync holds no exclusive lease. `sync.lock` is created by
-the first incremental sync and never deleted; a version that predates it does
-not wait for it, and a sync that finds the namespace changed when it takes its
-lease back leaves its log unfolded.
+Readers and writers are state-gated. The permanent lock file is a capability
+tied to the resolved database parent; a path string or stale PID alone is not
+write authority. A reader reads SQLite's write-ahead log as any WAL reader does:
+the log of a running sync or of a dead writer is read through, and a checkpoint
+a writer died in is never seen through a snapshot, so no sidecar makes a
+`Current` database unreadable. A reader may create `-wal` and `-shm`, and marks
+in `-shm` the snapshot it reads; without write access to them SQLite reads the
+log through a private copy of its index. Every exclusive `index.lock`
+acquisition waits for `sync.lock` to be free, so no rebuild, migration,
+`uninit`, recovery or second sync starts while a sync holds no exclusive lease.
+`sync.lock` is created by the first incremental sync and never deleted; a
+version that predates it does not wait for it, and a sync that finds the
+namespace changed when it takes its lease back leaves its log unfolded.
 
 An exclusive acquisition is not starved by readers whose leases overlap
 without a break. A waiting writer holds `gate.lock` exclusively, and a reader

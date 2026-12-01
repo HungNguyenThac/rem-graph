@@ -364,6 +364,19 @@ fn replace_database(project: &Path, replacement_db: &Path) {
         );
 
     let target = paths.current_db();
+    // A reader may have created the old database's `-wal`/`-shm`; a log left
+    // beside another database file would be read into it. Replace the three
+    // together, as a rebuild does.
+    for suffix in ["-wal", "-shm"] {
+        let mut sidecar = target.as_os_str().to_os_string();
+        sidecar.push(suffix);
+        match fs::remove_file(PathBuf::from(sidecar)) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                panic!("remove the old database's {suffix}: {error}")
+            }
+            _ => {}
+        }
+    }
     fs::rename(replacement_db, &target).unwrap_or_else(|error| {
         panic!(
             "atomically replacing {} must succeed while the long-lived MCP process is running \
@@ -372,9 +385,7 @@ fn replace_database(project: &Path, replacement_db: &Path) {
         )
     });
 
-    // The read path refuses a `Current` namespace whose SQLite sidecars
-    // reappeared without a state change. Assert that fail-closed contract holds
-    // for the replaced artifact instead of repairing it.
+    // The replaced namespace starts with no log of the database it replaced.
     for suffix in ["-wal", "-shm"] {
         let mut sidecar = target.as_os_str().to_os_string();
         sidecar.push(suffix);

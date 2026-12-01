@@ -80,7 +80,7 @@ pub fn finalize_current_test_fixture(paths: &IndexPaths) -> Result<()> {
 ///   longer has.
 pub fn check_layer_invariants(db: &std::path::Path) -> Result<()> {
     let conn = rusqlite::Connection::open_with_flags(
-        format!("file:{}?immutable=1", db.display()),
+        format!("file:{}?mode=ro", db.display()),
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
     )?;
     let count = |sql: &str| -> Result<i64> { Ok(conn.query_row(sql, [], |r| r.get(0))?) };

@@ -1277,8 +1277,8 @@ longer resolves, an ambiguous step included; the daemon's syncs print nothing.
 
 `status` reports the SQLite write-ahead log only when a non-empty `-wal` sidecar
 exists. Human output adds `WAL Size` immediately after `DB Size`; JSON adds the
-top-level integer `walSizeBytes` in raw bytes. A healthy sidecar-free index omits
-`walSizeBytes`, preserving the existing JSON key set.
+top-level integer `walSizeBytes` in raw bytes. An index whose log is empty or
+absent omits `walSizeBytes`, preserving the existing JSON key set.
 
 ## `semgraph status` — layers
 
@@ -1313,22 +1313,18 @@ is still served on) and `syncQueue` is `{waiting, oldestMs}` (the syncs waiting 
 their turn and the age of the oldest), both asked of the daemon itself; `null`
 when none runs or it does not answer.
 
-While an incremental sync runs, its writes are in the WAL and the index stays
-`current` and readable: `status` reports the size as above and nothing is
-blocked. A leftover WAL, one beside which no sync holds `.semgraph/sync.lock`,
-is different.
-
-A leftover WAL blocks the strict `Current` read gate, so `status` switches to a
-read-only degraded diagnostic instead of querying uncorroborated database rows. It
-reports `initialized: false`, `extractionStatus: "current"`, the typed refusal in
-`extractionStatusDetail`, and the trustworthy path and DB/WAL size fields; it omits
-file/node/edge counts and `journalMode`. Human output identifies this as
-`current (blocked by SQLite sidecar)`. `status` never checkpoints, deletes, or
-otherwise heals the sidecar.
+The WAL never blocks reads. While an incremental sync runs, its writes are in
+the WAL and the index stays `current` and readable. A WAL a killed process left
+behind is read through as well, its committed rows included: `status` reports
+the index as usual, with the WAL size above, and never checkpoints, deletes, or
+otherwise changes the sidecar.
 
 A `Current` index beside the uninit tombstone, which an `init` that published
-`Current` but could not remove the tombstone leaves, is reported the same way,
-with `recoveryCommand` set to `semgraph init <project>`; human output shows
+`Current` but could not remove the tombstone leaves, is reported as a read-only
+degraded diagnostic: `initialized: false`, `extractionStatus: "current"`, the
+typed refusal in `extractionStatusDetail`, and the path and DB/WAL size fields,
+without file/node/edge counts or `journalMode`; `recoveryCommand` is set to
+`semgraph init <project>`, and human output shows
 `current (blocked by the uninit tombstone)` and that recovery. Reads refuse such
 an index until `init` rebuilds it.
 

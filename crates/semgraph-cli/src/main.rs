@@ -2306,88 +2306,15 @@ fn cmd_uninit(path: Option<PathBuf>, force: bool) -> Result<()> {
     Ok(())
 }
 
-/// Bounded budget for the ONE exclusive acquisition of the stale-sidecar
-/// recovery attempted before the strict startup read gate.
-///
-/// Deliberately much shorter than [`REBUILD_LEASE_TIMEOUT`]: this acquisition is
-/// a best-effort repair on the latency-critical daemon-startup path, and the ONLY
-/// legitimate reason it cannot be taken is that another cooperating holder (a
-/// live reader or writer) owns the namespace — in which case there is nothing to
-/// recover and startup must proceed to its unchanged verdict immediately instead
-/// of stalling behind a long-lived MCP reader's shared lease.
-const STALE_SIDECAR_RECOVERY_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(500);
-
-/// Whether this project's PREVIOUS rendezvous owner may still be running.
-///
-/// Read-only by construction: unlike `clear_stale_daemon_lock`, which removes a
-/// stale record as a side effect, the startup gate must only OBSERVE liveness —
-/// the record is the single-instance exclusion `try_acquire_daemon_lock` claims
-/// moments later, so removing it here would open a double-start window.
-///
-/// Fail-closed: an unreadable or empty pid record is reported as LIVE. An empty
-/// record is an in-flight `create_new` placeholder whose rename has not landed,
-/// exactly as the daemon lock layer already treats it.
-fn previous_daemon_owner_may_be_live(project_root: &Path) -> bool {
-    let Ok(pid_path) = semgraph_daemon::daemon_pid_path(project_root) else {
-        return true;
-    };
-    match std::fs::read_to_string(&pid_path) {
-        Ok(raw) => match semgraph_daemon::decode_lock_info(&raw) {
-            Some(info) => info.pid > 0 && semgraph_daemon::is_process_alive(info.pid),
-            None => true,
-        },
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-        Err(_) => true,
-    }
-}
-
-/// Recover a provably dead previous owner's leftover `-wal`/`-shm` before the
-/// strict gate runs.
-///
-/// A daemon killed with an open SQLite connection leaves an un-checkpointed
-/// write-ahead log behind, and the sidecar-freedom clause of the `Current` read
-/// contract then refuses EVERY later daemon start until `semgraph init` is
-/// re-run. The remedy is recovery, not permission: fold that log back into the
-/// main database under an exclusive lease and delete the checkpointed sidecars,
-/// then let the UNCHANGED gate decide. Nothing is relaxed — the gate below still
-/// demands sidecar-freedom, and a namespace this repair cannot fix is still
-/// refused.
-///
-/// Both guards must hold: the rendezvous owner is provably not alive AND the
-/// exclusive lease is obtainable within a short bound, so a live daemon's or a
-/// live MCP reader's sidecars are never folded underneath them. A failure here is
-/// swallowed to a log line: recovery is opportunistic, and the authoritative
-/// verdict is always the gate's.
-fn recover_dead_owner_sidecars(paths: &semgraph_core::IndexPaths, project_root: &Path) {
-    if previous_daemon_owner_may_be_live(project_root) {
-        return;
-    }
-    match Store::recover_stale_current_sidecars(
-        paths,
-        std::time::Instant::now() + STALE_SIDECAR_RECOVERY_TIMEOUT,
-        || false,
-    ) {
-        Ok(true) => tracing::info!(
-            project = %project_root.display(),
-            "folded a dead daemon's leftover write-ahead log back into the index"
-        ),
-        Ok(false) => {}
-        Err(error) => tracing::warn!(
-            %error,
-            project = %project_root.display(),
-            "could not recover leftover SQLite sidecars; the following state gate decides"
-        ),
-    }
-}
-
 /// Daemon-startup gate (frozen plan lines 590-592, 603-604).
 ///
 /// ONE bounded shared acquisition validates everything: `Store::open_for_read`
 /// acquires the shared `IndexLease` and, under it, corroborates the FULL `Current`
 /// contract — both owner-bound state slots (so `Future`, `Corrupt`, `Building`,
 /// `Uninitialized`, `Outdated`, and an owner mismatch are all refused), tombstone
-/// absence, database presence, sidecar-freedom, and the exact extraction stamp
-/// read from the checkpointed main-file bytes. Slot phase alone would let a
+/// absence, database presence, and the exact extraction stamp read at one
+/// snapshot. A dead owner's leftover log is read through, as SQLite reads any
+/// log, so it never blocks startup. Slot phase alone would let a
 /// `Current` slot with a deleted database or a stale stamp publish a rendezvous.
 ///
 /// The returned `Store` OWNS that same lease, so retaining it across pid/socket
@@ -2397,7 +2324,6 @@ fn recover_dead_owner_sidecars(paths: &semgraph_core::IndexPaths, project_root: 
 /// the detached parent may already have opened the project-local log redirect.
 fn authorize_daemon_startup(project_root: &Path) -> Result<semgraph_daemon::StartupAuthorization> {
     let paths = index_paths(project_root)?;
-    recover_dead_owner_sidecars(&paths, project_root);
     match Store::open_for_read(
         &paths,
         std::time::Instant::now() + REBUILD_LEASE_TIMEOUT,
@@ -2525,8 +2451,8 @@ fn cmd_index(
     let allow_ancestor = path.is_none();
     let project = resolve_required_rebuild_project(path, allow_ancestor)?;
     guard_indexable_root(&project)?;
-    let paths = index_paths(&project)?;
-    recover_dead_owner_sidecars(&paths, &project);
+    // Resolve the index root now, failing closed on an unsafe one.
+    index_paths(&project)?;
     if !quiet {
         warn_if_stdio_mcp_may_hold_index(&project);
     }
@@ -2576,7 +2502,6 @@ fn cmd_sync(
             project.display()
         );
     }
-    recover_dead_owner_sidecars(&paths, &project);
     let mut diagnostic_run = DiagnosticRun::start(
         &project,
         paths.current_root(),
@@ -2817,45 +2742,6 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
                     if daemon_running { "running" } else { "stopped" }
                 );
                 println!("\n{detail}");
-            }
-            return Ok(());
-        }
-        Err(error @ semgraph_store::StoreError::CurrentWithDatabaseSidecar { .. }) => {
-            if json_output {
-                let mut status = json!({
-                    "initialized": false,
-                    "version": VERSION,
-                    "projectPath": project,
-                    "indexPath": index_root,
-                    "lastIndexed": null,
-                    "dbPath": db,
-                    "dbExists": db_exists,
-                    "dbSizeBytes": db_size,
-                    "extractionStatus": "current",
-                    "extractionStatusDetail": error.to_string(),
-                    "legacyIndexPresent": legacy_index_present,
-                    "legacyIndexPaths": legacy_index_paths,
-                    "daemonRunning": daemon_running,
-                    "daemonPidPath": daemon_pid_path,
-                    "daemonSocketPath": daemon_socket_path,
-                    "daemonLogPath": daemon_log_path,
-                });
-                if wal_size > 0 {
-                    status["walSizeBytes"] = json!(wal_size);
-                }
-                print_json(&status)?;
-            } else {
-                println!("\nSemgraph Status\n");
-                println!("Project: {}\n", project.display());
-                println!("State:   current (blocked by SQLite sidecar)");
-                println!("Index Statistics:");
-                println!("  DB Size:   {:.2} MB", db_size as f64 / 1024.0 / 1024.0);
-                print_wal_status(wal_size, db_size);
-                println!("\n  DB Path:   {}", db.display());
-                println!(
-                    "  Daemon:    {}",
-                    if daemon_running { "running" } else { "stopped" }
-                );
             }
             return Ok(());
         }
@@ -8880,11 +8766,8 @@ fn latest_indexed_at(store: &Store) -> Result<Option<i64>> {
 }
 
 fn journal_mode(store: &Store) -> Result<String> {
-    // A state-gated reader executes queries against a private deserialized
-    // in-memory image so it cannot create `-wal`/`-shm` sidecars. Its PRAGMA
-    // therefore reports `memory`, not the authoritative main database's mode.
-    // While the Store retains its shared lease, inspect SQLite's two format
-    // bytes instead: 2/2 is the durable WAL marker. Fall back to PRAGMA for
+    // Inspect SQLite's two format bytes, which hold the database's own
+    // journal mode: 2/2 is the durable WAL marker. Fall back to PRAGMA for
     // legacy/non-WAL stores where the header cannot distinguish every rollback
     // journal variant.
     let mut header = [0_u8; 20];

@@ -5087,6 +5087,13 @@ mod tests {
                 .unwrap()
                 .filter_map(|e| e.ok())
                 .filter(|e| e.path().is_file())
+                // A reader (the watcher reads the control inputs the index
+                // records) may create SQLite's `-wal`/`-shm` and mark its
+                // snapshot there; that writes nothing of the index.
+                .filter(|e| {
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    !name.ends_with("-wal") && !name.ends_with("-shm")
+                })
                 .map(|e| {
                     (
                         e.file_name().to_string_lossy().into_owned(),

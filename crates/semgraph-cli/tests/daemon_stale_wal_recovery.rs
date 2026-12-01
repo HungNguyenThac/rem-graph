@@ -1,22 +1,20 @@
 //! A daemon killed with an open SQLite connection leaves an un-checkpointed
-//! `-wal` behind. The strict `Current` startup gate demands sidecar-freedom, so
-//! before this recovery existed that residue refused EVERY later daemon start
-//! until `semgraph init` was re-run.
+//! `-wal` behind. Readers and writers read that log as any SQLite WAL
+//! connection does, so the residue keeps its committed rows and blocks nothing:
+//! the daemon starts, `status` reports the index current, and `sync` runs.
 //!
 //! These tests plant a REAL un-checkpointed write-ahead log — a child process
 //! writes a row with `wal_autocheckpoint=0` and then dies without closing SQLite
-//! — and drive the PRODUCTION daemon-start path over it. Zero-byte sidecar files
-//! would prove nothing, so the planted log is asserted non-empty and the planted
-//! row is asserted absent from the main database file before startup.
+//! — and drive the production paths over it. Zero-byte sidecar files would
+//! prove nothing, so the planted log is asserted non-empty and the planted row
+//! is asserted absent from the main database file.
 
 #![cfg(unix)]
 
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output, Stdio};
-use std::sync::mpsc;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use interprocess::local_socket::traits::Stream as _;
@@ -30,12 +28,9 @@ use semgraph_store::Store;
 /// log into before dying.
 const PLANT_WAL_DB: &str = "SEMGRAPH_TEST_PLANT_WAL_DB";
 const PLANT_WAL_TARGET_BYTES: &str = "SEMGRAPH_TEST_PLANT_WAL_TARGET_BYTES";
-const BARRIER_ADDR: &str = "SEMGRAPH_TEST_LEASE_BARRIER_ADDR";
-const BARRIER_MODE: &str = "SEMGRAPH_TEST_LEASE_BARRIER_MODE";
-const BARRIER_WAIT: Duration = Duration::from_secs(10);
 
 /// The metadata key the planted row uses. It exists ONLY in the write-ahead log
-/// until something folds that log back into the main database file.
+/// until a checkpoint folds that log into the main database file.
 const WAL_ONLY_KEY: &str = "stale_wal_recovery_probe";
 
 fn bin() -> PathBuf {
@@ -188,163 +183,44 @@ fn metadata_in_main_file_only(db: &Path, label: &str) -> Option<String> {
     value
 }
 
-struct LeaseBarrier {
-    address: SocketAddr,
-    arrived: mpsc::Receiver<(u8, TcpStream)>,
+/// The planted row as a reader reads it, through the log.
+fn metadata_through_the_log(paths: &semgraph_core::IndexPaths) -> Option<String> {
+    Store::open_for_read(paths, Instant::now() + Duration::from_secs(5), || false)
+        .expect("a reader reads a dead writer's log")
+        .get_project_metadata(WAL_ONLY_KEY)
+        .expect("read the probe key")
 }
 
-impl LeaseBarrier {
-    fn new() -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind lease barrier");
-        let address = listener.local_addr().expect("lease barrier address");
-        let (arrived_tx, arrived_rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(mut stream) = stream else {
-                    return;
-                };
-                let _ = stream.set_read_timeout(Some(BARRIER_WAIT));
-                let mut marker = [0_u8; 1];
-                if stream.read_exact(&mut marker).is_err() || marker[0] == b'C' {
-                    return;
-                }
-                if arrived_tx.send((marker[0], stream)).is_err() {
-                    return;
-                }
-            }
-        });
-        Self {
-            address,
-            arrived: arrived_rx,
-        }
-    }
-
-    fn configure(&self, command: &mut Command) {
-        command
-            .env(BARRIER_ADDR, self.address.to_string())
-            .env(BARRIER_MODE, "exclusive");
-    }
-
-    fn wait_for_exclusive(&self) -> TcpStream {
-        match self.arrived.recv_timeout(BARRIER_WAIT) {
-            Ok((marker, stream)) => {
-                assert_eq!(marker, b'X', "exclusive lease must reach the barrier");
-                stream
-            }
-            Err(error) => {
-                if let Ok(mut cancel) = TcpStream::connect(self.address) {
-                    let _ = cancel.write_all(b"C");
-                }
-                panic!("lease barrier was not reached before its finite deadline: {error}");
-            }
-        }
-    }
-}
-
-impl Drop for LeaseBarrier {
-    fn drop(&mut self) {
-        if let Ok(mut cancel) = TcpStream::connect(self.address) {
-            let _ = cancel.write_all(b"C");
-        }
-    }
-}
-
-struct ChildGuard(Option<Child>);
-
-impl ChildGuard {
-    fn finish(mut self) -> Output {
-        self.0
-            .take()
-            .expect("child still owned")
-            .wait_with_output()
-            .expect("collect command output")
-    }
-}
-
-impl Drop for ChildGuard {
-    fn drop(&mut self) {
-        if let Some(child) = self.0.as_mut() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
-}
-
-fn assert_preheal_precedes_writer(project: &Path, subcommand: &str, extra_args: &[&str]) {
-    let paths = index_paths(project);
+/// A dead writer's committed log, however large, is read through: `sync`
+/// keeps its row and runs, and nothing needs healing first.
+#[test]
+fn sync_runs_over_a_dead_writers_log_and_keeps_its_rows() {
+    let (_dir, project) = indexed_project("sync-over-stale-wal");
+    let paths = index_paths(&project);
     let db = paths.current_db();
     let wal = sidecar(&db, "-wal");
     plant_unckeckpointed_wal(&db, 2 * 1024 * 1024);
     assert!(fs::metadata(&wal).expect("planted WAL").len() >= 2 * 1024 * 1024);
-    assert_eq!(metadata_in_main_file_only(&db, "before-command"), None);
+    assert_eq!(metadata_in_main_file_only(&db, "before-sync"), None);
+    assert_eq!(metadata_through_the_log(&paths).as_deref(), Some("1"));
 
-    let barrier = LeaseBarrier::new();
-    let mut command = Command::new(bin());
-    command
-        .arg(subcommand)
-        .args(extra_args)
-        .arg(project)
+    let output = Command::new(bin())
+        .arg("sync")
+        .arg(&project)
         .env("SEMGRAPH_NO_DAEMON", "1")
-        // An empty registry of its own: `index --force` lists every registered
-        // stdio MCP server on stderr, and with the developer's real registry that
-        // list can outgrow the pipe this test drains only after the barriers,
-        // parking the command before its second lease.
-        .env(
-            "SEMGRAPH_MCP_REGISTRY_DIR",
-            project.with_file_name("mcp-registry"),
-        )
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    barrier.configure(&mut command);
-    let child = ChildGuard(Some(command.spawn().expect("spawn mutation command")));
-
-    let mut preheal = barrier.wait_for_exclusive();
-    assert!(
-        wal.exists(),
-        "the first acquisition must pause before pre-heal"
-    );
-    assert_eq!(
-        metadata_in_main_file_only(&db, "at-preheal"),
-        None,
-        "the first acquisition must not have folded the WAL yet"
-    );
-    preheal.write_all(b"R").expect("release pre-heal lease");
-
-    let mut writer = barrier.wait_for_exclusive();
-    assert!(
-        !wal.exists(),
-        "pre-heal must remove the WAL before writer open"
-    );
-    assert_eq!(
-        metadata_in_main_file_only(&db, "at-writer").as_deref(),
-        Some("1"),
-        "the WAL-only row must be in the main file before writer open"
-    );
-    writer.write_all(b"R").expect("release writer lease");
-
-    let output = child.finish();
+        .output()
+        .expect("run sync");
     assert!(
         output.status.success(),
-        "{subcommand} failed: stdout={} stderr={}",
+        "sync failed: stdout={} stderr={}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    assert_eq!(metadata_through_the_log(&paths).as_deref(), Some("1"));
 }
 
 #[test]
-fn sync_preheals_stale_wal_before_ordinary_writer_acquisition() {
-    let (_dir, project) = indexed_project("sync-preheal-order");
-    assert_preheal_precedes_writer(&project, "sync", &[]);
-}
-
-#[test]
-fn index_force_preheals_stale_wal_before_rebuild_writer_acquisition() {
-    let (_dir, project) = indexed_project("index-preheal-order");
-    assert_preheal_precedes_writer(&project, "index", &["--force"]);
-}
-
-#[test]
-fn status_reports_stale_wal_without_querying_or_healing_it() {
+fn status_reports_a_dead_writers_log_and_the_index_it_holds() {
     let (_dir, project) = indexed_project("status-observability");
     let paths = index_paths(&project);
     let db = paths.current_db();
@@ -354,7 +230,6 @@ fn status_reports_stale_wal_without_querying_or_healing_it() {
     plant_unckeckpointed_wal(&db, warning_floor + 4096);
     let wal_size = fs::metadata(&wal).expect("planted WAL").len();
     assert!(wal_size > warning_floor);
-    assert_eq!(metadata_in_main_file_only(&db, "before-status"), None);
 
     let json_output = Command::new(bin())
         .args(["status", "--json"])
@@ -364,31 +239,19 @@ fn status_reports_stale_wal_without_querying_or_healing_it() {
         .expect("run status --json");
     assert!(
         json_output.status.success(),
-        "status --json must degrade successfully: stdout={} stderr={}",
+        "status --json: stdout={} stderr={}",
         String::from_utf8_lossy(&json_output.stdout),
         String::from_utf8_lossy(&json_output.stderr)
     );
     let status: serde_json::Value =
         serde_json::from_slice(&json_output.stdout).expect("status JSON");
-    assert_eq!(status["initialized"], false);
-    assert_eq!(status["walSizeBytes"], wal_size);
-    assert_eq!(status["extractionStatus"], "current");
+    assert_eq!(status["initialized"], true, "{status}");
+    assert_eq!(status["extractionStatus"], "current", "{status}");
+    assert_eq!(status["walSizeBytes"], wal_size, "{status}");
     assert!(
-        status["extractionStatusDetail"]
-            .as_str()
-            .is_some_and(|detail| detail.contains("unexpected SQLite sidecar"))
+        status["nodeCount"].as_u64().is_some_and(|n| n > 0),
+        "{status}"
     );
-    for key in ["fileCount", "nodeCount", "edgeCount", "journalMode"] {
-        assert!(
-            status.get(key).is_none(),
-            "blocked status must omit uncorroborated {key}: {status}"
-        );
-    }
-    assert_eq!(
-        fs::metadata(&wal).expect("WAL survives JSON status").len(),
-        wal_size
-    );
-    assert_eq!(metadata_in_main_file_only(&db, "after-json-status"), None);
 
     let human_output = Command::new(bin())
         .arg("status")
@@ -397,12 +260,7 @@ fn status_reports_stale_wal_without_querying_or_healing_it() {
         .env("SEMGRAPH_WAL_VALVE_MB", "1")
         .output()
         .expect("run human status");
-    assert!(
-        human_output.status.success(),
-        "human status must degrade successfully: stdout={} stderr={}",
-        String::from_utf8_lossy(&human_output.stdout),
-        String::from_utf8_lossy(&human_output.stderr)
-    );
+    assert!(human_output.status.success());
     let human = String::from_utf8_lossy(&human_output.stdout);
     assert!(
         human.contains(&format!(
@@ -411,19 +269,6 @@ fn status_reports_stale_wal_without_querying_or_healing_it() {
         )),
         "human status must print the exact WAL size line: {human}"
     );
-    assert!(
-        human.contains("⚠ WAL is larger than both the configured limit and the database; stop live Semgraph processes, then run `semgraph sync` to recover it safely."),
-        "human status must print the recovery warning: {human}"
-    );
-    assert!(
-        human.contains("State:   current (blocked by SQLite sidecar)"),
-        "human status must identify the blocked current state: {human}"
-    );
-    assert_eq!(
-        fs::metadata(&wal).expect("WAL survives human status").len(),
-        wal_size
-    );
-    assert_eq!(metadata_in_main_file_only(&db, "after-human-status"), None);
 }
 
 fn read_pid_from_hello(socket: &Path) -> Option<u32> {
@@ -478,10 +323,10 @@ fn kill_and_reap(pid: u32) {
 }
 
 /// A dead owner's leftover, genuinely non-empty write-ahead log no longer bricks
-/// the namespace: the daemon starts, and the row that existed ONLY in that log is
-/// folded into the main database file instead of being discarded.
+/// the namespace: the daemon starts, and the row that existed ONLY in that log
+/// is read, not discarded.
 #[test]
-fn a_dead_owners_uncheckpointed_wal_is_recovered_on_daemon_startup() {
+fn a_daemon_starts_over_a_dead_owners_uncheckpointed_wal_and_keeps_its_rows() {
     let (_dir, project) = indexed_project("recover");
     let paths = index_paths(&project);
     let db = paths.current_db();
@@ -498,7 +343,7 @@ fn a_dead_owners_uncheckpointed_wal_is_recovered_on_daemon_startup() {
     assert_eq!(
         metadata_in_main_file_only(&db, "before"),
         None,
-        "the probe row must live ONLY in the write-ahead log before recovery"
+        "the probe row must live ONLY in the write-ahead log"
     );
 
     let socket = daemon_socket_path(&project).expect("resolve the rendezvous socket identity");
@@ -511,13 +356,9 @@ fn a_dead_owners_uncheckpointed_wal_is_recovered_on_daemon_startup() {
     });
 
     assert_eq!(
-        metadata_in_main_file_only(&db, "after").as_deref(),
+        metadata_through_the_log(&paths).as_deref(),
         Some("1"),
-        "recovery must FOLD the log into the main database file, not discard it"
-    );
-    assert!(
-        paths.permanent_lock().exists(),
-        "the permanent index lock must survive recovery"
+        "the log's committed row must survive, not be discarded"
     );
     assert_eq!(
         Store::extraction_status(&paths),

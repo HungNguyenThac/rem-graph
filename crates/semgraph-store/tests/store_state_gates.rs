@@ -332,13 +332,21 @@ fn snapshot_tree(root: &Path) -> BTreeMap<PathBuf, SnapshotKind> {
     out
 }
 
+/// Every file but SQLite's `-wal` and `-shm` sidecars: a reader opens the
+/// database as any WAL reader does, which may create them and marks in
+/// `-shm` which snapshot it reads; the database file itself never changes.
 fn assert_snapshot_unchanged(
     before: &BTreeMap<PathBuf, SnapshotKind>,
     after: &BTreeMap<PathBuf, SnapshotKind>,
 ) {
+    let sidecar = |path: &PathBuf| {
+        let name = path.to_string_lossy();
+        name.ends_with("-wal") || name.ends_with("-shm")
+    };
     let changed = before
         .keys()
         .chain(after.keys())
+        .filter(|path| !sidecar(path))
         .filter(|path| before.get(*path) != after.get(*path))
         .cloned()
         .collect::<BTreeSet<_>>();
@@ -421,19 +429,6 @@ fn assert_read_open_did_not_mutate(
     before_tree: &BTreeMap<PathBuf, SnapshotKind>,
     before_database: &DatabaseObservation,
 ) {
-    for (label, path) in [
-        ("WAL", sqlite_sidecar(&paths.current_db(), "-wal")),
-        ("SHM", sqlite_sidecar(&paths.current_db(), "-shm")),
-    ] {
-        match std::fs::symlink_metadata(&path) {
-            Ok(_) => panic!(
-                "read/status open must not create a {label} sidecar at {}",
-                path.display()
-            ),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => panic!("inspect {label} sidecar {}: {error}", path.display()),
-        }
-    }
     assert_snapshot_unchanged(before_tree, &snapshot_tree(project.path()));
     assert_eq!(
         &observe_database_without_touching_namespace(paths),
@@ -1283,8 +1278,12 @@ fn persisted_state_without_permanent_lock_is_typed_and_byte_nonmutating() {
     }
 }
 
+/// A writer that died with commits still in the log leaves them readable: a
+/// reader reads them through the log, as SQLite does for any reader, and
+/// leaves the database file as it was. Reading the main file alone would
+/// silently miss them.
 #[test]
-fn current_with_committed_wal_fails_closed_without_ignoring_or_mutating_sidecars() {
+fn a_dead_writers_committed_log_is_read_through_and_the_database_file_kept() {
     let project = TempProject::new("current-committed-wal");
     let paths = stage_current(&project, Some(&CURRENT_EXTRACTION_VERSION.to_string()));
     run_crashed_current_writer(project.path());
@@ -1333,18 +1332,20 @@ fn current_with_committed_wal_fails_closed_without_ignoring_or_mutating_sidecars
     );
 
     let before = snapshot_tree(project.path());
-    for error in [
-        Store::open_for_read(&paths, deadline(), || false)
-            .expect_err("Current with committed WAL must fail closed"),
-        Store::open_for_status(&paths, deadline(), || false)
-            .expect_err("Current status with committed WAL must fail closed"),
-    ] {
-        assert!(matches!(
-            error,
-            StoreError::CurrentWithDatabaseSidecar { path } if path == wal_path
-        ));
-        assert_snapshot_unchanged(&before, &snapshot_tree(project.path()));
-    }
+    let store = Store::open_for_read(&paths, deadline(), || false)
+        .expect("a reader reads a dead writer's committed log");
+    assert_eq!(
+        store
+            .get_project_metadata("wal_only_probe")
+            .expect("read the probe through the log"),
+        Some("committed".to_string())
+    );
+    drop(store);
+    let status = Store::open_for_status(&paths, deadline(), || false)
+        .expect("status reads the committed log too");
+    assert_eq!(status.status, Some(ExtractionStatus::Current));
+    drop(status);
+    assert_snapshot_unchanged(&before, &snapshot_tree(project.path()));
 }
 
 const ISOLATED_PROBE: &str = "isolated_sync_probe";
@@ -1416,7 +1417,6 @@ fn an_isolated_sync_is_unseen_by_readers_until_it_folds_and_never_makes_them_wai
         Some("written".to_string())
     );
     assert_eq!(wal_len(&paths), 0);
-    assert!(!sqlite_sidecar(&paths.current_db(), "-wal").exists());
     assert!(
         paths.sync_lock().is_file(),
         "the sync lock is never deleted"
@@ -1424,11 +1424,10 @@ fn an_isolated_sync_is_unseen_by_readers_until_it_folds_and_never_makes_them_wai
 }
 
 /// A sync that cannot take the exclusive lease back, because a reader never
-/// leaves, fails with its log unfolded. With the sync gone its sidecars are no
-/// running sync's: readers refuse them, a queued writer does not change that,
-/// and the next sync folds the log in before it isolates.
+/// leaves, fails with its log unfolded; it had committed first, so readers
+/// read its writes through the log, and the next sync folds the log in.
 #[test]
-fn an_isolated_sync_that_cannot_fold_leaves_a_log_readers_refuse_until_the_next_writer() {
+fn an_isolated_sync_that_cannot_fold_is_read_through_its_log() {
     let project = TempProject::new("isolated-sync-unfolded");
     let paths = stage_current(&project, Some(&CURRENT_EXTRACTION_VERSION.to_string()));
     let store = isolated_sync_writer(&paths, SHORT_DEADLINE);
@@ -1443,42 +1442,22 @@ fn an_isolated_sync_that_cannot_fold_leaves_a_log_readers_refuse_until_the_next_
         ))
     ));
     assert!(wal_len(&paths) > 0, "the unfolded log is kept");
-
-    let refuses_the_sidecar = || {
-        matches!(
-            read_isolated_probe(&paths),
-            Err(StoreError::CurrentWithDatabaseSidecar { .. })
-        )
-    };
-    assert!(refuses_the_sidecar());
-    // The reader that stayed keeps a writer queued for the exclusive lease.
-    std::thread::scope(|scope| {
-        let queued = scope.spawn(|| {
-            IndexLease::acquire_exclusive_existing(
-                &paths,
-                deadline_after(SHORT_DEADLINE * 4),
-                || false,
-            )
-        });
-        while !queued.is_finished() {
-            assert!(
-                refuses_the_sidecar(),
-                "a queued writer makes no dead writer's sidecar readable"
-            );
-        }
-        assert!(matches!(
-            queued.join().expect("join the queued writer"),
-            Err(semgraph_store::IndexLeaseError::TimedOut { .. })
-        ));
-    });
+    assert_eq!(
+        reader
+            .get_project_metadata(ISOLATED_PROBE)
+            .expect("the reader that stayed"),
+        None,
+        "a reader keeps the snapshot it opened at"
+    );
+    assert_eq!(
+        read_isolated_probe(&paths).expect("a new reader"),
+        Some("written".to_string()),
+        "a new reader reads the committed log"
+    );
     drop(reader);
 
     let next = isolated_sync_writer(&paths, CHILD_WAIT);
-    assert_eq!(
-        read_isolated_probe(&paths).expect("a reader of the next sync"),
-        Some("written".to_string()),
-        "the next sync folded the earlier log in before isolating"
-    );
+    assert_eq!(wal_len(&paths), 0, "the next sync folded the log in");
     next.finish_current_mutation().expect("fold the next sync");
 }
 
@@ -1568,15 +1547,13 @@ fn probe_row_is_folded_into_main_file(paths: &IndexPaths) -> bool {
         .any(|(key, _, _)| key == "wal_only_probe")
 }
 
-/// The strict `Current` read gate must refuse a namespace whose committed
-/// write-ahead log sits beside a database under a NON-UTF-8 project path.
-///
-/// Detecting that sidecar through `Path::display()` looks at a path that does
-/// not exist, so the gate would conclude "sidecar-free", admit the namespace,
-/// and serve an index missing every row that lives only in the log.
+/// A reader reads the committed write-ahead log beside a database under a
+/// NON-UTF-8 project path: SQLite finds the log by the database's native
+/// path, so no row that lives only in the log goes missing, and nothing reads
+/// or writes the lookalike a lossy rendering of that path would name.
 #[cfg(unix)]
 #[test]
-fn non_utf8_current_with_committed_wal_fails_closed() {
+fn non_utf8_current_with_committed_wal_is_read_through_its_log() {
     let outer = TempProject::new("non-utf8-wal-gate");
     let Some(project) = non_utf8_project(&outer, "proj") else {
         return;
@@ -1585,9 +1562,9 @@ fn non_utf8_current_with_committed_wal_fails_closed() {
     run_crashed_current_writer(project.path());
 
     let wal_path = sqlite_sidecar(&paths.current_db(), "-wal");
+    let lossy_wal = lossy_sidecar(&paths.current_db(), "-wal");
     assert_ne!(
-        wal_path,
-        lossy_sidecar(&paths.current_db(), "-wal"),
+        wal_path, lossy_wal,
         "fixture must expose a lossy rendering distinct from the native path"
     );
     assert!(
@@ -1602,138 +1579,18 @@ fn non_utf8_current_with_committed_wal_fails_closed() {
         "the probe row must live ONLY in the write-ahead log"
     );
 
-    let before = snapshot_tree(project.path());
-    for error in [
-        Store::open_for_read(&paths, deadline(), || false)
-            .expect_err("non-UTF-8 Current with committed WAL must fail closed"),
-        Store::open_for_status(&paths, deadline(), || false)
-            .expect_err("non-UTF-8 Current status with committed WAL must fail closed"),
-    ] {
-        assert!(
-            matches!(
-                &error,
-                StoreError::CurrentWithDatabaseSidecar { path } if path == &wal_path
-            ),
-            "unexpected non-UTF-8 sidecar refusal: {error:?}"
-        );
-        assert_snapshot_unchanged(&before, &snapshot_tree(project.path()));
-    }
-}
-
-/// The dead-owner recovery path must detect and FOLD a committed write-ahead log
-/// on a non-UTF-8 project path, so the row that existed only in that log becomes
-/// readable instead of being silently skipped by a stale main-file-only read.
-#[cfg(unix)]
-#[test]
-fn non_utf8_dead_owner_wal_is_folded_and_then_readable() {
-    let outer = TempProject::new("non-utf8-wal-recovery");
-    let Some(project) = non_utf8_project(&outer, "proj") else {
-        return;
-    };
-    let paths = stage_current(&project, Some(&CURRENT_EXTRACTION_VERSION.to_string()));
-    run_crashed_current_writer(project.path());
-
-    let wal = sqlite_sidecar(&paths.current_db(), "-wal");
-    let shm = sqlite_sidecar(&paths.current_db(), "-shm");
-    assert!(
-        std::fs::metadata(&wal).expect("planted WAL exists").len() > 0,
-        "a zero-byte sidecar would prove nothing"
-    );
-    assert!(
-        !probe_row_is_folded_into_main_file(&paths),
-        "the probe row must live ONLY in the write-ahead log before recovery"
-    );
-
-    assert!(
-        Store::recover_stale_current_sidecars(&paths, deadline(), || false)
-            .expect("recovery over a dead owner's residue must not error"),
-        "a dead owner's committed WAL must be DETECTED on a non-UTF-8 path"
-    );
-    assert!(!wal.exists(), "checkpointed WAL must be removed");
-    assert!(!shm.exists(), "derived SHM must be removed");
-    assert!(
-        probe_row_is_folded_into_main_file(&paths),
-        "recovery must fold the log into the main database file, not discard it"
-    );
-
     let store = Store::open_for_read(&paths, deadline(), || false)
-        .expect("strict gate admits the recovered non-UTF-8 namespace");
+        .expect("a reader opens the non-UTF-8 namespace");
     assert_eq!(
         store
             .get_project_metadata("wal_only_probe")
-            .expect("read the WAL-only probe row"),
-        Some("committed".to_string()),
-        "the WAL-only row must be visible through the strict read path"
+            .expect("read the probe through the log"),
+        Some("committed".to_string())
     );
     drop(store);
-
-    assert!(
-        paths.permanent_lock().is_file(),
-        "the permanent index lock must survive recovery"
-    );
-    assert!(
-        paths.state_slots().iter().any(|slot| slot.is_file()),
-        "the published state must survive recovery"
-    );
-    assert!(
-        !paths.tombstone().exists(),
-        "recovery must not author a tombstone"
-    );
-    assert_eq!(Store::extraction_status(&paths), ExtractionStatus::Current);
+    assert!(!lossy_wal.exists(), "the lossy lookalike is never created");
 }
 
-/// Recovery must operate on the NATIVE sidecar only. A file whose name matches
-/// the LOSSY `display()` rendering is a different, unrelated file and must be
-/// neither checkpointed nor deleted.
-#[cfg(unix)]
-#[test]
-fn non_utf8_recovery_never_touches_the_lossy_lookalike_sidecars() {
-    let outer = TempProject::new("non-utf8-lookalike");
-    let Some(project) = non_utf8_project(&outer, "proj") else {
-        return;
-    };
-    let paths = stage_current(&project, Some(&CURRENT_EXTRACTION_VERSION.to_string()));
-    run_crashed_current_writer(project.path());
-
-    let native_wal = sqlite_sidecar(&paths.current_db(), "-wal");
-    let lossy_wal = lossy_sidecar(&paths.current_db(), "-wal");
-    let lossy_shm = lossy_sidecar(&paths.current_db(), "-shm");
-    assert_ne!(
-        native_wal, lossy_wal,
-        "fixture must expose a lossy rendering distinct from the native path"
-    );
-    std::fs::create_dir_all(lossy_wal.parent().expect("lossy sidecar parent"))
-        .expect("create lossy-lookalike parent directory");
-    std::fs::write(&lossy_wal, b"lookalike WAL must survive").expect("write lookalike WAL");
-    std::fs::write(&lossy_shm, b"lookalike SHM must survive").expect("write lookalike SHM");
-
-    assert!(
-        Store::recover_stale_current_sidecars(&paths, deadline(), || false)
-            .expect("recovery over a dead owner's residue must not error"),
-        "a dead owner's committed WAL must be DETECTED on a non-UTF-8 path"
-    );
-
-    assert!(!native_wal.exists(), "native WAL must be checkpointed away");
-    assert_eq!(
-        std::fs::read(&lossy_wal).expect("read preserved lookalike WAL"),
-        b"lookalike WAL must survive",
-        "the lossy lookalike WAL must be untouched"
-    );
-    assert_eq!(
-        std::fs::read(&lossy_shm).expect("read preserved lookalike SHM"),
-        b"lookalike SHM must survive",
-        "the lossy lookalike SHM must be untouched"
-    );
-    Store::open_for_read(&paths, deadline(), || false)
-        .expect("strict gate admits the recovered non-UTF-8 namespace")
-        .get_project_metadata("wal_only_probe")
-        .expect("read the WAL-only probe row")
-        .expect("the folded WAL-only row must be readable");
-}
-
-/// The `Missing`-state artifact guard reads the same sidecar names, so it must
-/// also see them losslessly: an unexplained `-wal`/`-shm` beside a stateless
-/// namespace on a non-UTF-8 path is not a fresh writable namespace.
 #[cfg(unix)]
 #[test]
 fn missing_state_with_non_utf8_database_sidecar_fails_closed() {

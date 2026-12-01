@@ -6,7 +6,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use semgraph_core::IndexPaths;
 
 use crate::file_identity::PathIdentity;
-use crate::index_lease::{IsolatedSyncLock, sync_lock_is_held};
+use crate::index_lease::IsolatedSyncLock;
 use crate::migrations;
 use crate::{
     CURRENT_EXTRACTION_VERSION, EXTRACTION_VERSION_KEY, ExtractionStatus, IndexLease,
@@ -63,13 +63,6 @@ pub enum StoreWritePurpose {
     /// continuation. Only `Current`, recoverable `Building`, or
     /// `Uninitialized` may issue this capability.
     UninitContinuation,
-    /// Fold a PREVIOUS owner's un-checkpointed write-ahead log back into the
-    /// main database file of an otherwise fully corroborated `Current`
-    /// namespace, so the sidecar-free artifact shape the read gate requires is
-    /// restored instead of the namespace staying permanently unreadable. Only
-    /// [`Store::recover_stale_current_sidecars`] issues this purpose, and only
-    /// `Current` may authorize it.
-    StaleSidecarRecovery,
 }
 
 impl std::fmt::Display for StoreWritePurpose {
@@ -79,7 +72,6 @@ impl std::fmt::Display for StoreWritePurpose {
             Self::FullRebuild => "full rebuild",
             Self::IncrementalSync => "incremental sync",
             Self::UninitContinuation => "uninit continuation",
-            Self::StaleSidecarRecovery => "stale sidecar recovery",
         })
     }
 }
@@ -245,8 +237,6 @@ pub enum StoreError {
     CurrentTombstoned { path: PathBuf },
     #[error("Current index state has no SQLite database at {path}")]
     CurrentDatabaseMissing { path: PathBuf },
-    #[error("Current index state has an unexpected SQLite sidecar at {path}")]
-    CurrentWithDatabaseSidecar { path: PathBuf },
     #[error("failed to inspect database artifact {path}: {source}")]
     InspectArtifact {
         path: PathBuf,
@@ -315,7 +305,6 @@ pub struct Store {
     // so both SQLite connections close before the final retained lease owner
     // can unlock.
     pub(crate) conn: Connection,
-    _source_conn: Option<Connection>,
     path: PathBuf,
     access: StoreAccess,
     guarded_paths: Option<IndexPaths>,
@@ -445,7 +434,6 @@ impl Store {
 
         Ok(Self {
             conn,
-            _source_conn: None,
             path: db_path.to_path_buf(),
             access: StoreAccess::Legacy,
             guarded_paths: None,
@@ -493,7 +481,6 @@ impl Store {
         });
         Ok(Self {
             conn,
-            _source_conn: None,
             path: db_path.to_path_buf(),
             access: StoreAccess::Legacy,
             guarded_paths: None,
@@ -674,29 +661,12 @@ impl Store {
         }
 
         match purpose {
-            StoreWritePurpose::CurrentMutation
-            | StoreWritePurpose::IncrementalSync
-            | StoreWritePurpose::StaleSidecarRecovery
+            StoreWritePurpose::CurrentMutation | StoreWritePurpose::IncrementalSync
                 if status == ExtractionStatus::Current =>
             {
-                // Corroborate through a separate read-only/no-create handle before
-                // any write-capable setup can alter pragmas or sidecars. An
-                // incremental sync tolerates a live reader's sidecars (see
-                // `corroborate_current_database_options`); the stamp still comes
-                // from the checkpointed main-file bytes. Stale-sidecar recovery
-                // exists precisely BECAUSE sidecars are present, so it tolerates
-                // them for the same reason — and folds them away afterwards.
-                let (corroboration, source_conn) = corroborate_current_database_options(
-                    paths,
-                    false,
-                    matches!(
-                        purpose,
-                        StoreWritePurpose::IncrementalSync
-                            | StoreWritePurpose::StaleSidecarRecovery
-                    ),
-                )?;
-                drop(corroboration);
-                drop(source_conn);
+                // Corroborate through a separate read-only handle before any
+                // write-capable setup can alter pragmas.
+                drop(corroborate_current_database(paths)?);
                 before_write_open();
                 // The fixed lock path may be replaced after classification and
                 // read-only corroboration. Revalidate the exact held handle at
@@ -754,7 +724,6 @@ impl Store {
                 });
                 Ok(StoreWriteOpen::Current(Box::new(Self {
                     conn,
-                    _source_conn: None,
                     path: db_path,
                     access: StoreAccess::StateWrite,
                     guarded_paths: Some(paths.clone()),
@@ -790,10 +759,10 @@ impl Store {
             }
             StoreWritePurpose::FullRebuild => {
                 if status == ExtractionStatus::Current {
-                    let (corroboration, source_conn) =
-                        corroborate_current_database_with(paths, allow_current_tombstone)?;
-                    drop(corroboration);
-                    drop(source_conn);
+                    drop(corroborate_current_database_with(
+                        paths,
+                        allow_current_tombstone,
+                    )?);
                 }
                 Ok(StoreWriteOpen::FullRebuildRequired(
                     StoreWriteAuthorization {
@@ -813,16 +782,7 @@ impl Store {
                 ) =>
             {
                 if status == ExtractionStatus::Current {
-                    // A live reader may legitimately have recreated WAL/SHM on a
-                    // still-Current namespace. Uninit owns the exclusive lease,
-                    // corroborates the checkpointed main-file extraction stamp,
-                    // then publishes Uninitialized before deleting those
-                    // sidecars. Rejecting them here would make that required
-                    // cleanup path unreachable.
-                    let (corroboration, source_conn) =
-                        corroborate_current_database_options(paths, false, true)?;
-                    drop(corroboration);
-                    drop(source_conn);
+                    drop(corroborate_current_database(paths)?);
                 }
                 Ok(StoreWriteOpen::UninitContinuation(
                     StoreWriteAuthorization {
@@ -879,7 +839,6 @@ impl Store {
         let (layer, ..) = open_lens(&conn, None, crate::lens::LensMode::Write, &db_path)?;
         Ok(Self {
             conn,
-            _source_conn: None,
             path: db_path,
             access: StoreAccess::StateWrite,
             guarded_paths: Some(paths.clone()),
@@ -889,70 +848,6 @@ impl Store {
             layer,
             epoch: None,
         })
-    }
-
-    /// Fold a DEAD previous owner's leftover write-ahead log back into the main
-    /// database file of an otherwise fully corroborated `Current` namespace and
-    /// remove the checkpointed `-wal`/`-shm` sidecars, so the sidecar-free
-    /// artifact shape [`Self::open_for_read`] requires is restored.
-    ///
-    /// A daemon SIGKILLed with an open SQLite connection leaves un-checkpointed
-    /// `-wal`/`-shm` behind. The read gate then refuses the namespace forever,
-    /// which is correct as a READ contract but leaves recovery impossible
-    /// without `semgraph init`. This is that recovery, and it never relaxes the
-    /// read gate: the fold happens under the ONE outer exclusive lease, the
-    /// `Current` contract (tombstone absence, database presence, exact
-    /// main-file extraction stamp) is corroborated first, and the caller then
-    /// re-enters the UNCHANGED strict read path.
-    ///
-    /// Reports `Ok(false)` — touching nothing — when there is nothing to
-    /// recover (no sidecar), when the namespace is not a tombstone-free
-    /// `Current`, or when the bounded exclusive acquisition loses to a LIVE
-    /// holder (a running daemon or a long-lived MCP reader legitimately owns
-    /// those sidecars). Callers must additionally prove the previous RENDEZVOUS
-    /// owner is not alive before calling: the lease excludes concurrent
-    /// cooperating writers, not a live daemon that is merely idle.
-    ///
-    /// A leftover rollback `-journal` is deliberately NOT unlinked here: the
-    /// write-capable open below is what lets SQLite itself replay and retire a
-    /// hot journal, and unlinking one by hand would discard committed pages.
-    /// `-shm` carries no durable content (it is a derived shared-memory index),
-    /// so it is removed once the log is proven folded.
-    pub fn recover_stale_current_sidecars(
-        paths: &IndexPaths,
-        deadline: Instant,
-        cancelled: impl FnMut() -> bool,
-    ) -> Result<bool> {
-        if Self::extraction_status(paths) != ExtractionStatus::Current {
-            return Ok(false);
-        }
-        if artifact_exists(&paths.tombstone())? {
-            return Ok(false);
-        }
-        if first_existing_database_sidecar(paths)?.is_none() {
-            return Ok(false);
-        }
-        let lease = match IndexLease::acquire_exclusive_existing(paths, deadline, cancelled) {
-            Ok(lease) => lease,
-            Err(IndexLeaseError::TimedOut { .. } | IndexLeaseError::Cancelled { .. }) => {
-                return Ok(false);
-            }
-            Err(error) => return Err(StoreError::Lease(error)),
-        };
-        let store = match Self::open_for_write(
-            paths,
-            lease.clone(),
-            StoreWritePurpose::StaleSidecarRecovery,
-        )? {
-            StoreWriteOpen::Current(store) => store,
-            other => {
-                unreachable!("stale sidecar recovery returned unexpected Store open: {other:?}")
-            }
-        };
-        store.finish_current_mutation()?;
-        remove_checkpointed_sidecars(paths, &lease)?;
-        drop(lease);
-        Ok(true)
     }
 
     /// Explicit fallible completion of ONE state-gated incremental mutation of a
@@ -1139,7 +1034,6 @@ impl Store {
         self.validate_state_write_authority()?;
         let Self {
             conn,
-            _source_conn,
             path,
             access: _,
             guarded_paths: _,
@@ -1149,7 +1043,6 @@ impl Store {
             layer: _,
             epoch: _,
         } = self;
-        drop(_source_conn);
         conn.close().map_err(|(_conn, source)| StoreError::Close {
             path: path.clone(),
             source,
@@ -1484,7 +1377,7 @@ impl Store {
         if !db.is_file() {
             return None;
         }
-        let (conn, _source) = open_read_only_without_sidecars(&db).ok()?;
+        let conn = open_hint_snapshot(&db).ok()?;
         conn.query_row(
             "SELECT v.pin, p.epoch, p.head FROM layers l \
              JOIN layer_lens v ON v.layer = l.id AND v.ancestor = l.parent_id \
@@ -1511,7 +1404,7 @@ impl Store {
         if !db.is_file() {
             return false;
         }
-        let Ok((conn, _source)) = open_read_only_without_sidecars(&db) else {
+        let Ok(conn) = open_hint_snapshot(&db) else {
             return false;
         };
         conn.query_row(
@@ -1765,7 +1658,7 @@ pub fn daemon_region(paths: &IndexPaths) -> Result<Option<String>> {
         return Ok(None);
     };
     let db = paths.current_db();
-    let (conn, _source) = open_read_only_without_sidecars(&db)?;
+    let conn = open_hint_snapshot(&db)?;
     crate::lens::region_head(&conn, branch)
         .map_err(|source| StoreError::Configure {
             path: db.clone(),
@@ -1781,15 +1674,12 @@ pub fn daemon_region(paths: &IndexPaths) -> Result<Option<String>> {
 /// empty when there is no readable layered store there (a schema 11 store,
 /// which lacks the branch column, never had a child).
 ///
-/// Read through `immutable=1` (`open_read_only_without_sidecars`): a plain
-/// read-only open of a WAL database leaves `-wal`/`-shm` behind, which every
-/// later reader refuses. The caller's exclusive lease keeps the file still,
-/// and `layers` only changes in a mutation that folds its log.
+/// Read without a lease of its own ([`open_hint_snapshot`]).
 fn active_child_layers(db: &Path) -> Vec<(String, Option<String>)> {
     if !db.is_file() {
         return Vec::new();
     }
-    let Ok((conn, _source)) = open_read_only_without_sidecars(db) else {
+    let Ok(conn) = open_hint_snapshot(db) else {
         return Vec::new();
     };
     let ids = conn
@@ -1856,7 +1746,7 @@ fn open_lens(
 }
 
 fn open_current_read_only(paths: &IndexPaths, lease: IndexLease) -> Result<Store> {
-    let (conn, source_conn) = corroborate_current_database(paths)?;
+    let conn = corroborate_current_database(paths)?;
     let (layer, ..) = open_lens(
         &conn,
         Some(paths),
@@ -1866,7 +1756,6 @@ fn open_current_read_only(paths: &IndexPaths, lease: IndexLease) -> Result<Store
     Ok(Store {
         layer,
         conn,
-        _source_conn: Some(source_conn),
         path: paths.current_db(),
         access: StoreAccess::StateRead,
         guarded_paths: Some(paths.clone()),
@@ -1877,34 +1766,20 @@ fn open_current_read_only(paths: &IndexPaths, lease: IndexLease) -> Result<Store
     })
 }
 
-fn corroborate_current_database(paths: &IndexPaths) -> Result<(Connection, Connection)> {
+fn corroborate_current_database(paths: &IndexPaths) -> Result<Connection> {
     corroborate_current_database_with(paths, false)
 }
 
+/// Corroborate a `Current` namespace: its database is there, no tombstone
+/// stands beside it (unless `allow_tombstone`), and the snapshot it opens at
+/// records the current extraction version. Returns the connection, pinned at
+/// that snapshot ([`open_read_snapshot`]). The log's sidecars say nothing
+/// about it: SQLite reads a live or a dead writer's log alike, and a
+/// half-done checkpoint never shows through a snapshot.
 fn corroborate_current_database_with(
     paths: &IndexPaths,
     allow_tombstone: bool,
-) -> Result<(Connection, Connection)> {
-    corroborate_current_database_options(paths, allow_tombstone, false)
-}
-
-/// Corroborate a `Current` namespace from its main-database bytes.
-///
-/// `allow_live_sidecar` relaxes ONLY the sidecar check, and only for a
-/// write-capable open. The sidecar-free rule is an artifact contract for the
-/// PUBLICATION and READ paths: the rebuild finalizer checkpoints the stamp into
-/// the main file and closes its connection before publishing `Current`, and a
-/// reader refuses a namespace whose sidecars reappeared without a state change.
-/// A live in-process reader (the MCP engine holds one for the server's whole
-/// life) legitimately recreates `-wal`/`-shm` on an untouched Current namespace,
-/// so demanding sidecar-freedom from an incremental WRITER would make every
-/// watcher sync inside `serve` fail. The stamp is still read from the
-/// already-checkpointed main-file bytes, so the version gate is unchanged.
-fn corroborate_current_database_options(
-    paths: &IndexPaths,
-    allow_tombstone: bool,
-    allow_live_sidecar: bool,
-) -> Result<(Connection, Connection)> {
+) -> Result<Connection> {
     let db_path = paths.current_db();
     if !allow_tombstone && artifact_exists(&paths.tombstone())? {
         return Err(StoreError::CurrentTombstoned {
@@ -1914,19 +1789,7 @@ fn corroborate_current_database_options(
     if !artifact_exists(&db_path)? {
         return Err(StoreError::CurrentDatabaseMissing { path: db_path });
     }
-    // Sidecars beside a `Current` database are a running incremental sync's
-    // only while that sync holds the sync lock: its writes are in the log and
-    // the database file is the index as it was before the sync, unchanged for
-    // as long as this caller holds its shared lease (see
-    // `Store::begin_isolated_sync`). With the lock free they are a dead
-    // writer's, and the file may be half folded.
-    if !allow_live_sidecar
-        && let Some(path) = first_existing_database_sidecar(paths)?
-        && !sync_lock_is_held(&paths.sync_lock()).unwrap_or(false)
-    {
-        return Err(StoreError::CurrentWithDatabaseSidecar { path });
-    }
-    let (conn, source_conn) = open_read_only_without_sidecars(&db_path)?;
+    let conn = open_read_snapshot(&db_path)?;
     let stamp = conn
         .query_row(
             "SELECT value FROM l_project_metadata WHERE key = ?1 AND layer = 1 AND died IS NULL",
@@ -1939,7 +1802,7 @@ fn corroborate_current_database_options(
             source,
         })?;
     validate_extraction_stamp(&db_path, stamp)?;
-    Ok((conn, source_conn))
+    Ok(conn)
 }
 
 /// Turn `conn`'s own checkpoints (every 1000 pages, and when it closes) off
@@ -1967,47 +1830,71 @@ fn fold_log(conn: &Connection, path: &Path) -> Result<bool> {
     Ok(busy == 0 && Store::wal_size_bytes_for_path(path)? == 0)
 }
 
-fn open_read_only_without_sidecars(db_path: &Path) -> Result<(Connection, Connection)> {
-    // Opening an existing WAL-mode DB read-only is not enough to prevent SQLite
-    // from creating `-wal`/`-shm` on the first query. The query handle opens the
-    // real file through SQLite's `immutable=1` URI instead: SQLite then reads
-    // only the main file's (already checkpointed) pages, takes no locks, never
-    // looks at or authors a WAL/SHM sidecar, and reads pages on demand into its
-    // page cache. The outer shared IndexLease keeps the authoritative DB stable
-    // for the Store's whole life, which is exactly the guarantee `immutable`
-    // asks for. Reading on demand (not copying the file into one buffer) is what
-    // lets an index larger than one SQLite allocation (~2 GiB) open at all, and
-    // keeps a reader's memory to the pages its queries touch (T6, G1: VS Code's
-    // 4.2 GB index failed every query with "out of memory").
-    // The READ_ONLY/no-create source connection validates SQLite's own
-    // file-open contract without executing a query, and is retained unchanged
-    // for the Store's lifetime.
-    let source_conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(|source| StoreError::Open {
-            path: db_path.to_path_buf(),
-            source,
-        })?;
-    let uri = immutable_file_uri(db_path).ok_or_else(|| StoreError::Open {
+/// Open `db_path` read-only at one snapshot: a read transaction begun and
+/// pinned before the caller reads anything, kept until the connection closes.
+///
+/// The reader reads SQLite's write-ahead log like any WAL reader, so a sync
+/// commits, and the log is checkpointed, without waiting for it: a checkpoint
+/// never moves past a page a live snapshot still needs. Everything the caller
+/// reads through the connection (the extraction stamp, the lens, every query)
+/// is that one snapshot. It needs `-wal` and `-shm` to exist, or to be
+/// creatable; without write access to them SQLite reads the log through a
+/// private copy of its index, still at one snapshot.
+fn open_read_snapshot(db_path: &Path) -> Result<Connection> {
+    let open = |source| StoreError::Open {
         path: db_path.to_path_buf(),
-        source: rusqlite::Error::InvalidPath(db_path.to_path_buf()),
-    })?;
+        source,
+    };
+    let uri = read_only_file_uri(db_path)
+        .ok_or_else(|| open(rusqlite::Error::InvalidPath(db_path.to_path_buf())))?;
     let conn = Connection::open_with_flags(
         uri,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
     )
-    .map_err(|source| StoreError::Open {
-        path: db_path.to_path_buf(),
-        source,
-    })?;
-    Ok((conn, source_conn))
+    .map_err(open)?;
+    // A writer recovering the log's index holds it for a moment.
+    conn.busy_timeout(Duration::from_secs(5)).map_err(open)?;
+    conn.execute_batch("BEGIN DEFERRED").map_err(open)?;
+    conn.query_row("SELECT count(*) FROM main.sqlite_schema", [], |row| {
+        row.get::<_, i64>(0)
+    })
+    .map_err(open)?;
+    Ok(conn)
 }
 
-/// `db_path` as a read-only, immutable SQLite URI (<https://sqlite.org/uri.html>):
+/// Open `db_path` read-only for a read without a lease (a hint, never what a
+/// write relies on), creating no sidecar: a read the namespace's state has not
+/// been checked for leaves no file behind.
+///
+/// With a `-wal` beside the database, some connection has it open in WAL mode
+/// or a writer died with a log: read at one snapshot through that log
+/// ([`open_read_snapshot`]). Without one, no connection has it open in WAL
+/// mode and the database file holds every commit: read the file alone
+/// (`immutable`), as a writer that starts meanwhile only writes the log until
+/// it checkpoints.
+fn open_hint_snapshot(db_path: &Path) -> Result<Connection> {
+    if artifact_exists(&database_sidecar_path(db_path, "-wal"))? {
+        return open_read_snapshot(db_path);
+    }
+    let open = |source| StoreError::Open {
+        path: db_path.to_path_buf(),
+        source,
+    };
+    let uri = read_only_file_uri(db_path)
+        .ok_or_else(|| open(rusqlite::Error::InvalidPath(db_path.to_path_buf())))?;
+    Connection::open_with_flags(
+        format!("{uri}&immutable=1"),
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+    )
+    .map_err(open)
+}
+
+/// `db_path` as a read-only SQLite URI (<https://sqlite.org/uri.html>):
 /// every byte outside `A-Za-z0-9-._~/:` is percent-encoded, so `?`, `#`, `%`
 /// and spaces in a path stay part of it. Windows separators become `/` and a
 /// drive gets its leading `/`. `None` for a path a URI cannot name (a Windows
 /// path that is not Unicode, or a UNC share): the open fails closed.
-fn immutable_file_uri(db_path: &Path) -> Option<String> {
+fn read_only_file_uri(db_path: &Path) -> Option<String> {
     #[cfg(unix)]
     let path: Vec<u8> = {
         use std::os::unix::ffi::OsStrExt;
@@ -2031,7 +1918,7 @@ fn immutable_file_uri(db_path: &Path) -> Option<String> {
         }
     }
     let authority = if encoded.starts_with('/') { "//" } else { "" };
-    Some(format!("file:{authority}{encoded}?mode=ro&immutable=1"))
+    Some(format!("file:{authority}{encoded}?mode=ro"))
 }
 
 fn validate_extraction_stamp(db_path: &Path, stamp: Option<String>) -> Result<()> {
@@ -2082,35 +1969,6 @@ pub(crate) fn first_existing_database_artifact(paths: &IndexPaths) -> Result<Opt
     Ok(None)
 }
 
-/// Remove the `-wal`/`-shm` pair AFTER the log is proven folded into the main
-/// file. A closing SQLite connection normally unlinks both itself, so this is
-/// usually a no-op; it exists so the post-recovery artifact shape is guaranteed
-/// rather than dependent on SQLite's cleanup succeeding.
-///
-/// A `-wal` that still carries bytes is refused instead of deleted: deleting an
-/// un-checkpointed log discards committed transactions.
-fn remove_checkpointed_sidecars(paths: &IndexPaths, lease: &IndexLease) -> Result<()> {
-    let db = paths.current_db();
-    let wal = database_sidecar_path(&db, "-wal");
-    if let Some(remaining) = artifact_len(&wal)?
-        && remaining > 0
-    {
-        return Err(StoreError::WalNotFolded {
-            path: wal,
-            remaining,
-        });
-    }
-    for path in [wal, database_sidecar_path(&db, "-shm")] {
-        lease.validate_exclusive(paths)?;
-        match std::fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(source) => return Err(StoreError::RemoveSidecar { path, source }),
-        }
-    }
-    Ok(())
-}
-
 /// Append SQLite's sidecar suffix to the native database pathname without a
 /// Unicode rendering round-trip, so both Unix byte paths and Windows wide paths
 /// stay lossless.
@@ -2136,19 +1994,6 @@ fn artifact_len(path: &Path) -> Result<Option<u64>> {
             source,
         }),
     }
-}
-
-fn first_existing_database_sidecar(paths: &IndexPaths) -> Result<Option<PathBuf>> {
-    let db = paths.current_db();
-    for path in [
-        database_sidecar_path(&db, "-wal"),
-        database_sidecar_path(&db, "-shm"),
-    ] {
-        if artifact_exists(&path)? {
-            return Ok(Some(path));
-        }
-    }
-    Ok(None)
 }
 
 fn reject_missing_database_artifacts(paths: &IndexPaths, status: &ExtractionStatus) -> Result<()> {
@@ -2668,10 +2513,10 @@ mod tests {
     /// file: VS Code's 4.2 GB index could not be opened at all, because one
     /// SQLite allocation cannot exceed ~2 GiB (T6, G1). The file is a real WAL
     /// database stretched to 2.2 GiB with a sparse tail its header excludes, so
-    /// the test costs no disk.
+    /// the test costs no disk; its path needs percent-encoding in a URI.
     #[test]
     #[cfg(target_pointer_width = "64")]
-    fn a_database_larger_than_one_allocation_opens_without_sidecars() {
+    fn a_database_larger_than_one_allocation_opens_read_only() {
         let dir = std::env::temp_dir().join(format!(
             "semgraph conn?big#{}%-{}",
             std::process::id(),
@@ -2697,7 +2542,7 @@ mod tests {
             .set_len(2_300_000_000)
             .unwrap();
 
-        let (conn, _source) = open_read_only_without_sidecars(&db).unwrap();
+        let conn = open_read_snapshot(&db).unwrap();
         let v: String = conn.query_row("SELECT v FROM t", [], |r| r.get(0)).unwrap();
         assert_eq!(v, "kept");
         assert!(
@@ -2705,12 +2550,6 @@ mod tests {
             "read-only"
         );
         drop(conn);
-        for suffix in ["-wal", "-shm"] {
-            assert!(
-                !database_sidecar_path(&db, suffix).exists(),
-                "a read-only open never authors {suffix}"
-            );
-        }
         std::fs::remove_dir_all(&dir).ok();
     }
 
