@@ -833,8 +833,11 @@ fn indexed_head(store: &Store, project_root: &Path) -> Result<Option<String>> {
     Ok(crate::git_pending::clean_head(project_root, root))
 }
 
-/// Acquire the ONE outer exclusive lease and classify under it. The retained
-/// status decides policy; no precheck-then-reclassify happens anywhere.
+/// Open the sync's writer. A `Current` store at the current schema is synced
+/// under a shared lease and the sync lock ([`Store::open_for_sync`]): readers
+/// never wait for it, nor it for them. Anything else takes the ONE outer
+/// exclusive lease and classifies under it, as every other writer does; the
+/// retained status decides policy, with no precheck-then-reclassify.
 fn open_sync_writer(paths: &IndexPaths, cancel: Option<&SyncCancellation>) -> Result<SyncWriter> {
     if let Some(cancel) = cancel
         && cancel.is_cancelled()
@@ -846,14 +849,12 @@ fn open_sync_writer(paths: &IndexPaths, cancel: Option<&SyncCancellation>) -> Re
     }
     let deadline = Instant::now() + SYNC_LEASE_TIMEOUT;
     let cancelled = || cancel.is_some_and(SyncCancellation::is_cancelled);
+    if let Some(store) = Store::open_for_sync(paths, deadline, cancelled)? {
+        return Ok(SyncWriter::Incremental(store));
+    }
     let lease = IndexLease::acquire_or_create_exclusive(paths, deadline, cancelled)?;
     match Store::open_for_write(paths, lease, StoreWritePurpose::IncrementalSync)? {
-        StoreWriteOpen::Current(mut store) => {
-            // Readers do not wait for an incremental sync: its writes stay in
-            // the write-ahead log until `fold_sync` ends it.
-            store.begin_isolated_sync(SYNC_LEASE_TIMEOUT)?;
-            Ok(SyncWriter::Incremental(store))
-        }
+        StoreWriteOpen::Current(store) => Ok(SyncWriter::Incremental(store)),
         StoreWriteOpen::FullRebuildRequired(authorization) => {
             Ok(SyncWriter::MigrationRequired(authorization))
         }

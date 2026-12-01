@@ -208,6 +208,8 @@ fn run_probe(project: &Path, action: &str) -> String {
         .arg("--exact")
         .arg("lease_lifetime_child_process")
         .arg("--nocapture")
+        .env_remove(BARRIER_ADDR)
+        .env_remove(BARRIER_MODE)
         .env(CHILD_ACTION, action)
         .env(CHILD_PROJECT, project)
         .output()
@@ -231,6 +233,25 @@ fn assert_writer_blocked(project: &Path, context: &str) {
         "TIMED_OUT",
         "{context} must retain its shared lease through final result production"
     );
+}
+
+/// Release every shared lease that reaches `barrier`, each only after proving
+/// that a writer needing the index to itself waits while it is held: a
+/// catch-up sync's (a sync holds a shared lease) and then the reader's. At
+/// least one must arrive.
+fn release_shared_arrivals(barrier: &LeaseBarrier, project: &Path, context: &str) {
+    let mut release = barrier.wait(b'S');
+    loop {
+        assert_writer_blocked(project, context);
+        release.write_all(b"R").expect("release the shared lease");
+        match barrier.arrived.recv_timeout(Duration::from_secs(3)) {
+            Ok((marker, stream)) => {
+                assert_eq!(marker, b'S', "{context}: only shared leases arrive");
+                release = stream;
+            }
+            Err(_) => return,
+        }
+    }
 }
 
 fn mcp_frames(project: &Path) -> Vec<u8> {
@@ -352,7 +373,7 @@ struct LeaseHookEnv {
 }
 
 impl LeaseHookEnv {
-    fn exclusive(barrier: &LeaseBarrier) -> Self {
+    fn shared(barrier: &LeaseBarrier) -> Self {
         let guard = Self {
             old_addr: std::env::var_os(BARRIER_ADDR),
             old_mode: std::env::var_os(BARRIER_MODE),
@@ -361,7 +382,7 @@ impl LeaseHookEnv {
         // processes receive explicit env values and no other test mutates them.
         unsafe {
             std::env::set_var(BARRIER_ADDR, barrier.address.to_string());
-            std::env::set_var(BARRIER_MODE, "exclusive");
+            std::env::set_var(BARRIER_MODE, "shared");
         }
         guard
     }
@@ -655,28 +676,6 @@ fn sqlite_snapshot(paths: &IndexPaths) -> Vec<(PathBuf, Option<Vec<u8>>)> {
         .collect()
 }
 
-fn assert_sqlite_snapshot_unchanged(
-    before: &[(PathBuf, Option<Vec<u8>>)],
-    after: &[(PathBuf, Option<Vec<u8>>)],
-    context: &str,
-) {
-    assert_eq!(before.len(), after.len(), "{context}: artifact set changed");
-    for ((before_path, before_bytes), (after_path, after_bytes)) in before.iter().zip(after) {
-        assert_eq!(before_path, after_path, "{context}: artifact path changed");
-        assert_eq!(
-            before_bytes.is_some(),
-            after_bytes.is_some(),
-            "{context}: artifact presence changed at {}",
-            before_path.display()
-        );
-        assert!(
-            before_bytes == after_bytes,
-            "{context}: artifact bytes changed at {}",
-            before_path.display()
-        );
-    }
-}
-
 #[test]
 fn sqlite_snapshot_rejects_non_regular_artifact() {
     let project = TestProject::indexed("snapshot-non-regular");
@@ -735,9 +734,7 @@ fn reader_lease_spans_stamp_check_through_last_row() {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let reader = ChildGuard::new(command.spawn().expect("spawn CLI reader"));
-        let mut release = barrier.wait(b'S');
-        assert_writer_blocked(project.path(), "CLI query");
-        release.write_all(b"R").expect("release CLI reader");
+        release_shared_arrivals(&barrier, project.path(), "CLI query");
         let output = reader.finish();
         assert!(output.status.success(), "CLI reader failed after release");
     }
@@ -746,9 +743,7 @@ fn reader_lease_spans_stamp_check_through_last_row() {
     {
         let barrier = LeaseBarrier::new();
         let reader = spawn_stdio_reader(project.path(), &barrier);
-        let mut release = barrier.wait(b'S');
-        assert_writer_blocked(project.path(), "stdio MCP");
-        release.write_all(b"R").expect("release stdio MCP reader");
+        release_shared_arrivals(&barrier, project.path(), "stdio MCP");
         assert_successful_mcp_output(&reader.finish(), "stdio MCP reader");
     }
 
@@ -794,9 +789,7 @@ fn reader_lease_spans_stamp_check_through_last_row() {
             let _ = done_tx.send(result);
         });
 
-        let mut release = barrier.wait(b'S');
-        assert_writer_blocked(project.path(), "daemon session MCP");
-        release.write_all(b"R").expect("release daemon reader");
+        release_shared_arrivals(&barrier, project.path(), "daemon session MCP");
         done_rx
             .recv_timeout(WAIT)
             .expect("daemon call completed before deadline")
@@ -828,9 +821,7 @@ fn reader_lease_spans_stamp_check_through_last_row() {
         let mut reader = ChildGuard::new(command.spawn().expect("spawn HTTP MCP reader"));
         let mut stream = connect_http(address);
         send_http_tool_call(&mut stream, address, project.path());
-        let mut release = barrier.wait(b'S');
-        assert_writer_blocked(project.path(), "HTTP MCP");
-        release.write_all(b"R").expect("release HTTP MCP reader");
+        release_shared_arrivals(&barrier, project.path(), "HTTP MCP");
         let mut response = String::new();
         stream
             .read_to_string(&mut response)
@@ -857,9 +848,7 @@ fn reader_lease_spans_stamp_check_through_last_row() {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let reader = ChildGuard::new(command.spawn().expect("spawn status reader"));
-        let mut release = barrier.wait(b'S');
-        assert_writer_blocked(project.path(), "status");
-        release.write_all(b"R").expect("release status reader");
+        release_shared_arrivals(&barrier, project.path(), "status");
         let output = reader.finish();
         assert!(output.status.success(), "status failed after release");
         let value: serde_json::Value =
@@ -868,10 +857,13 @@ fn reader_lease_spans_stamp_check_through_last_row() {
     }
 }
 
+/// A sync never blocks a reader: held right after it took its shared lease
+/// and the sync lock, a new reader opens the index at once, `status` reports
+/// it readable, and only a writer that needs the index to itself waits.
 #[test]
-fn writer_blocks_new_reads_without_sqlite_open() {
+fn a_running_sync_never_blocks_new_reads() {
     let _serial = test_serial_guard();
-    let project = TestProject::indexed("writer-watcher");
+    let project = TestProject::indexed("sync-and-readers");
     let paths = project.paths();
     let source = project.path().join("src/math.ts");
     fs::write(
@@ -881,7 +873,7 @@ fn writer_blocks_new_reads_without_sqlite_open() {
     .expect("change watched source");
 
     let barrier = LeaseBarrier::new();
-    let _env = LeaseHookEnv::exclusive(&barrier);
+    let _env = LeaseHookEnv::shared(&barrier);
     let root = project.path().to_path_buf();
     let db = paths.current_db();
     let changed = source.clone();
@@ -891,49 +883,38 @@ fn writer_blocks_new_reads_without_sqlite_open() {
         let _ = done_tx.send(result);
     });
 
-    // The watcher acknowledged exclusive ownership immediately after the kernel
-    // lock and before Store::open_for_write can open SQLite.
-    let mut release = barrier.wait(b'X');
-    let before = sqlite_snapshot(&paths);
+    let mut release = barrier.wait(b'S');
     assert_eq!(
         run_probe(project.path(), "probe-read"),
-        "TIMED_OUT",
-        "a new reader must not pass a held watcher writer"
+        "ACQUIRED",
+        "a new reader passes a running sync"
     );
-    let after_blocked_read = sqlite_snapshot(&paths);
-    assert_sqlite_snapshot_unchanged(
-        &before,
-        &after_blocked_read,
-        "the blocked reader must not open or mutate SQLite artifacts",
-    );
-
-    // Status contention is data, not an SQLite open or an error.
     let output = Command::new(bin())
         .args(["status", "--json"])
         .arg(project.path())
+        .env_remove(BARRIER_ADDR)
+        .env_remove(BARRIER_MODE)
         .output()
-        .expect("run busy status");
-    assert!(output.status.success(), "busy status must succeed");
-    let status: serde_json::Value =
-        serde_json::from_slice(&output.stdout).expect("busy status JSON");
-    assert_eq!(status["rebuilding"], serde_json::Value::Bool(true));
+        .expect("run status during the sync");
+    assert!(output.status.success(), "status during a sync must succeed");
+    let status: serde_json::Value = serde_json::from_slice(&output.stdout).expect("status JSON");
     assert_eq!(
         status["initialized"],
-        serde_json::Value::Bool(false),
-        "busy status cannot corroborate a readable Current index"
+        serde_json::Value::Bool(true),
+        "{status}"
     );
-    let after_busy_status = sqlite_snapshot(&paths);
-    assert_sqlite_snapshot_unchanged(
-        &before,
-        &after_busy_status,
-        "busy status must not open or mutate SQLite artifacts",
+    assert_ne!(
+        status.get("rebuilding"),
+        Some(&serde_json::Value::Bool(true)),
+        "{status}"
     );
+    assert_writer_blocked(project.path(), "a running sync");
 
-    release.write_all(b"R").expect("release watcher writer");
+    release.write_all(b"R").expect("release the sync");
     done_rx
         .recv_timeout(WAIT)
-        .expect("watcher completed before deadline")
-        .expect("watcher sync succeeded after release");
+        .expect("sync completed before deadline")
+        .expect("sync succeeded after release");
 }
 
 #[test]

@@ -70,9 +70,6 @@ struct PendingAcquisition {
     /// The sync lock an exclusive acquisition must find free, see
     /// [`IsolatedSyncLock`].
     sync_lock: PathBuf,
-    /// The acquisition is the holder of that sync lock changing the kind of
-    /// its own index lock, not a new operation arriving.
-    isolated_sync: bool,
     mode: LeaseMode,
     db_parent: PathBuf,
     deadline: Instant,
@@ -197,15 +194,7 @@ impl IndexLease {
         deadline: Instant,
         cancelled: impl FnMut() -> bool,
     ) -> Result<Self, IndexLeaseError> {
-        Self::acquire_existing_as(
-            paths,
-            LeaseMode::Shared,
-            false,
-            false,
-            deadline,
-            cancelled,
-            |_| {},
-        )
+        Self::acquire_existing_as(paths, LeaseMode::Shared, false, deadline, cancelled, |_| {})
     }
 
     /// Open and acquire the permanent lock of an existing namespace for
@@ -300,7 +289,6 @@ impl IndexLease {
                 lock_path,
                 gate: None,
                 sync_lock: paths.sync_lock(),
-                isolated_sync: false,
                 mode: LeaseMode::Exclusive,
                 db_parent: db_parent(paths),
                 deadline,
@@ -394,7 +382,6 @@ impl IndexLease {
                 lock_path,
                 gate: None,
                 sync_lock: paths.sync_lock(),
-                isolated_sync: false,
                 mode: LeaseMode::Exclusive,
                 db_parent: db_parent(paths),
                 deadline,
@@ -466,14 +453,13 @@ impl IndexLease {
         cancelled: impl FnMut() -> bool,
         checkpoint: impl FnMut(AcquireCheckpoint),
     ) -> Result<Self, IndexLeaseError> {
-        Self::acquire_existing_as(paths, mode, false, true, deadline, cancelled, checkpoint)
+        Self::acquire_existing_as(paths, mode, true, deadline, cancelled, checkpoint)
     }
 
     #[track_caller]
     fn acquire_existing_as(
         paths: &IndexPaths,
         mode: LeaseMode,
-        isolated_sync: bool,
         gated: bool,
         deadline: Instant,
         mut cancelled: impl FnMut() -> bool,
@@ -519,7 +505,6 @@ impl IndexLease {
                 lock_path,
                 gate: gated.then(|| paths.gate_lock()),
                 sync_lock: paths.sync_lock(),
-                isolated_sync,
                 mode,
                 db_parent: db_parent(paths),
                 deadline,
@@ -542,7 +527,6 @@ impl IndexLease {
             lock_path,
             gate,
             sync_lock,
-            isolated_sync,
             mode,
             db_parent,
             deadline,
@@ -559,9 +543,9 @@ impl IndexLease {
 
             let attempt = match mode {
                 LeaseMode::Shared => gate.enter(|| file.try_lock_shared())?,
-                // An isolated sync between its leases is the next writer and
-                // the only one that can win: leave the turnstile to it.
-                LeaseMode::Exclusive if !isolated_sync && sync_lock_is_held(&sync_lock)? => {
+                // A running sync holds a shared lease and does not queue:
+                // leave the turnstile to the readers until it ends.
+                LeaseMode::Exclusive if sync_lock_is_held(&sync_lock)? => {
                     gate.step_aside();
                     Err(TryLockError::WouldBlock)
                 }
@@ -581,14 +565,9 @@ impl IndexLease {
                         return Err(changed(&lock_path));
                     }
                     checkpoint(AcquireCheckpoint::FinalPathCorroborated);
-                    if mode == LeaseMode::Exclusive
-                        && !isolated_sync
-                        && sync_lock_is_held(&sync_lock)?
-                    {
-                        // An incremental sync is between its shared and its
-                        // exclusive hold of this lock: its writes are in the
-                        // write-ahead log, not yet in the database file. Give
-                        // the lock back and wait, so that sync can fold them.
+                    if mode == LeaseMode::Exclusive && sync_lock_is_held(&sync_lock)? {
+                        // A sync took the sync lock and is about to take its
+                        // shared lease: give the lock back and wait for it.
                         file.unlock().map_err(|source| IndexLeaseError::Lock {
                             path: lock_path.clone(),
                             source,
@@ -613,9 +592,7 @@ impl IndexLease {
                         };
                         // The barrier marks an operation arriving at its lease.
                         #[cfg(feature = "test-hooks")]
-                        if !isolated_sync {
-                            lease_test_barrier(mode);
-                        }
+                        lease_test_barrier(mode);
                         return Ok(lease);
                     }
                 }
@@ -643,21 +620,14 @@ impl IndexLease {
     }
 }
 
-/// The kernel lock on `sync.lock`, held by the one incremental sync whose
-/// writes are still only in the write-ahead log.
+/// The kernel lock on `sync.lock`, held by the one incremental sync that runs
+/// in the store at a time, from before it takes its shared index lock until
+/// it has closed its connection.
 ///
-/// It is taken under the exclusive index lock, once the database file holds
-/// every earlier commit, and released under the exclusive index lock before
-/// the log is folded in. While it is held the database file therefore does not
-/// change, whichever index lock its holder has at that moment. Two things read
-/// it, both through [`sync_lock_is_held`]:
-///
-/// - a reader under its shared index lock, to tell a running sync's sidecars
-///   (the database file is the index as it was before that sync) from a dead
-///   writer's (the file may be half folded);
-/// - every exclusive acquisition, which waits for it to be free, so nothing
-///   takes the namespace over while the sync holds no index lock at all,
-///   between its shared and its exclusive hold.
+/// A sync writes under a shared index lock, so readers come and go while it
+/// runs; the sync lock keeps a second sync out, and every exclusive
+/// acquisition waits for it to be free (see [`sync_lock_is_held`]), so nothing
+/// that needs the index to itself starts while a sync runs.
 ///
 /// The file is created by the first such sync and never deleted.
 #[derive(Debug)]
@@ -666,8 +636,33 @@ pub(crate) struct IsolatedSyncLock {
 }
 
 impl IsolatedSyncLock {
-    /// Take the lock. The caller holds the exclusive index lock, so nothing
-    /// else can be holding or probing this one.
+    /// Take the lock, waiting for a running sync to release it until
+    /// `deadline`, or until `cancelled` says so.
+    pub(crate) fn acquire_waiting(
+        paths: &IndexPaths,
+        deadline: Instant,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<Self, IndexLeaseError> {
+        loop {
+            match Self::acquire(paths) {
+                Err(IndexLeaseError::TimedOut { path }) => {
+                    if cancelled() {
+                        return Err(IndexLeaseError::Cancelled { path });
+                    }
+                    let now = Instant::now();
+                    if now >= deadline {
+                        return Err(IndexLeaseError::TimedOut { path });
+                    }
+                    std::thread::park_timeout(
+                        deadline.saturating_duration_since(now).min(SYNC_LOCK_RETRY),
+                    );
+                }
+                taken => return taken,
+            }
+        }
+    }
+
+    /// Take the lock if it is free; `TimedOut` if another sync holds it.
     pub(crate) fn acquire(paths: &IndexPaths) -> Result<Self, IndexLeaseError> {
         let path = paths.sync_lock();
         let (file, identity) = match open_existing_lock_file(&path, true)? {
@@ -692,25 +687,6 @@ impl IsolatedSyncLock {
                 Err(IndexLeaseError::Lock { path, source })
             }
         }
-    }
-
-    /// The holder's index lock, shared for the sync's writes or exclusive to
-    /// fold them in. Rust's lock API cannot change a held lock's kind, so the
-    /// caller drops the lease it has and takes this one on a new handle;
-    /// nothing can take the namespace over in between, because every other
-    /// exclusive acquisition waits for this sync lock.
-    pub(crate) fn index_lease(
-        &self,
-        paths: &IndexPaths,
-        exclusive: bool,
-        deadline: Instant,
-    ) -> Result<IndexLease, IndexLeaseError> {
-        let mode = if exclusive {
-            LeaseMode::Exclusive
-        } else {
-            LeaseMode::Shared
-        };
-        IndexLease::acquire_existing_as(paths, mode, true, true, deadline, || false, |_| {})
     }
 }
 
@@ -777,6 +753,9 @@ fn open_existing_lock_file(
 
 /// How long an acquisition parks between two attempts.
 const RETRY_PARK: Duration = Duration::from_millis(5);
+/// How often a sync waiting for another one to finish tries the sync lock: a
+/// sync lasts a second or more, so a coarser poll than a lease's.
+const SYNC_LOCK_RETRY: Duration = Duration::from_millis(20);
 /// The longest a waiting writer keeps new readers out. Past it a reader that
 /// does not finish (a stuck request, or one waiting on another lease of its
 /// own) would hold every other reader up with the writer, so the writer lets
@@ -1746,10 +1725,12 @@ mod tests {
             IndexLease::acquire_shared_existing(&paths, short(), || false)
                 .expect("a reader does not wait for the sync lock"),
         );
-        drop(
-            sync_lock
-                .index_lease(&paths, true, short())
-                .expect("the sync takes its own exclusive lease back"),
+        assert!(
+            matches!(
+                IsolatedSyncLock::acquire_waiting(&paths, short(), || false),
+                Err(IndexLeaseError::TimedOut { .. })
+            ),
+            "a second sync waits for the first"
         );
 
         drop(sync_lock);

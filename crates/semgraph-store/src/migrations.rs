@@ -48,6 +48,13 @@ pub fn ensure_schema_and_migrations(conn: &mut Connection) -> rusqlite::Result<(
     Ok(())
 }
 
+/// Whether `conn`'s database is at the current schema with nothing
+/// [`ensure_schema_and_migrations`] would still do: a writer that may not
+/// change the schema (a sync under a shared lease) can open it as it is.
+pub(crate) fn is_current_schema(conn: &Connection) -> rusqlite::Result<bool> {
+    Ok(get_current_version(conn)? == CURRENT_SCHEMA_VERSION && has_sqlite_stat1(conn)?)
+}
+
 fn has_sqlite_stat1(conn: &Connection) -> rusqlite::Result<bool> {
     Ok(conn
         .query_row(

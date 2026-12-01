@@ -2049,10 +2049,7 @@ impl Store {
     pub fn checkpoint_wal_if_over(&self, threshold_bytes: u64) -> crate::connection::Result<bool> {
         // A sync's log is folded only when it ends: its transaction cannot be
         // checkpointed, and readers read the database file it leaves alone.
-        if self.is_isolated_sync()
-            || !self.conn.is_autocommit()
-            || self.wal_size_bytes()? <= threshold_bytes
-        {
+        if !self.conn.is_autocommit() || self.wal_size_bytes()? <= threshold_bytes {
             return Ok(false);
         }
         self.conn

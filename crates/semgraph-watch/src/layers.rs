@@ -149,7 +149,7 @@ pub fn lost_branch_leaves(layers: &[LayerInfo], branches: &BTreeSet<String>) -> 
 /// Remove the leaf layers of branches the repository of `worktree` no longer
 /// has, a layer at a time, until none is left (a buffer whose last ticket
 /// went becomes a leaf). Returns their branches; each is logged. `store` is
-/// a writer of the store: under its exclusive lease, or an isolated sync.
+/// a writer of the store: under its exclusive lease, or a shared sync.
 pub fn remove_lost_branch_leaves(store: &Store, worktree: &Path) -> Result<Vec<String>> {
     let Some(branches) = local_branches(worktree) else {
         tracing::warn!(

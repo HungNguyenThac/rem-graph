@@ -5,7 +5,6 @@ use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use semgraph_core::IndexPaths;
 
-use crate::file_identity::PathIdentity;
 use crate::index_lease::IsolatedSyncLock;
 use crate::migrations;
 use crate::{
@@ -291,10 +290,6 @@ pub enum StoreError {
         #[source]
         source: rusqlite::Error,
     },
-    #[error(
-        "SQLite database {path} was replaced while a sync was writing to it; the sync's writes were not folded in"
-    )]
-    DatabaseReplacedDuringSync { path: PathBuf },
 }
 
 pub type Result<T> = std::result::Result<T, StoreError>;
@@ -309,10 +304,9 @@ pub struct Store {
     access: StoreAccess,
     guarded_paths: Option<IndexPaths>,
     lease: Option<IndexLease>,
-    isolation: Option<SyncIsolation>,
-    /// An incremental sync's Store: whether every earlier commit was folded
-    /// into the database file when it opened, before its transaction began.
-    log_folded_at_open: bool,
+    /// An incremental sync's Store opened by [`Store::open_for_sync`]: the
+    /// sync lock it holds beside its shared lease, released after both.
+    sync_lock: Option<IsolatedSyncLock>,
     /// The layer this Store reads and writes (1 = root): a child worktree's
     /// is the layer of its branch, found when the lens is built.
     layer: i64,
@@ -379,18 +373,6 @@ struct EpochRun {
     private: std::sync::atomic::AtomicU64,
 }
 
-/// One incremental sync whose writes stay in the write-ahead log until it
-/// ends: see [`Store::begin_isolated_sync`].
-#[derive(Debug)]
-struct SyncIsolation {
-    /// Dropped (and so released) only under the exclusive index lock, before
-    /// the first byte of the log is folded into the database file.
-    sync_lock: IsolatedSyncLock,
-    /// The database file the sync opened; the fold is refused for another.
-    database: PathIdentity,
-    lease_timeout: Duration,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StoreAccess {
     Legacy,
@@ -438,8 +420,7 @@ impl Store {
             access: StoreAccess::Legacy,
             guarded_paths: None,
             lease: None,
-            isolation: None,
-            log_folded_at_open: false,
+            sync_lock: None,
             layer,
             epoch: None,
         })
@@ -485,8 +466,7 @@ impl Store {
             access: StoreAccess::Legacy,
             guarded_paths: None,
             lease: None,
-            isolation: None,
-            log_folded_at_open: false,
+            sync_lock: None,
             layer,
             epoch,
         })
@@ -592,6 +572,75 @@ impl Store {
         Self::open_for_write_with(paths, lease, purpose, || {})
     }
 
+    /// Open an incremental sync of a `Current` store without taking the index
+    /// to itself: under a shared lease, so readers keep reading while it runs
+    /// and it never waits for one, and under the sync lock, so it is the only
+    /// sync. Its writes are one transaction ([`StoreWritePurpose::IncrementalSync`])
+    /// that [`Self::finish_current_mutation`] commits, which is when readers
+    /// that open after it see them, all at once.
+    ///
+    /// `Ok(None)` when this path does not apply, the locks released: no
+    /// namespace yet, a state other than `Current`, or a schema a migration
+    /// must move first. The caller then takes the exclusive lease and asks
+    /// [`Self::open_for_write`], which rebuilds or migrates. A `Current` store
+    /// that a reader would refuse (a tombstone, no database, another
+    /// extraction version) is refused the same way here.
+    pub fn open_for_sync(
+        paths: &IndexPaths,
+        deadline: Instant,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<Option<Box<Self>>> {
+        // Nothing is touched, `sync.lock` not even created, for a namespace
+        // this path does not serve; the state is read again under the lease.
+        if !paths.permanent_lock().is_file()
+            || Self::extraction_status(paths) != ExtractionStatus::Current
+        {
+            return Ok(None);
+        }
+        let sync_lock = IsolatedSyncLock::acquire_waiting(paths, deadline, &mut cancelled)?;
+        let lease = IndexLease::acquire_shared_existing(paths, deadline, cancelled)?;
+        if Self::extraction_status(paths) != ExtractionStatus::Current {
+            return Ok(None);
+        }
+        drop(corroborate_current_database(paths)?);
+        let db_path = paths.current_db();
+        let mut conn = Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .map_err(|source| StoreError::Open {
+                path: db_path.clone(),
+                source,
+            })?;
+        let configure = |source| StoreError::Configure {
+            path: db_path.clone(),
+            source,
+        };
+        configure_connection(&mut conn).map_err(configure)?;
+        if !migrations::is_current_schema(&conn).map_err(configure)? {
+            return Ok(None);
+        }
+        // The sync folds its log itself when it ends, never on close: a
+        // closing connection that checkpoints would wait for readers.
+        set_connection_checkpointing(&conn, &db_path, false)?;
+        begin_sync_transaction(&conn, &db_path)?;
+        let (layer, working, resumed) =
+            open_lens(&conn, Some(paths), crate::lens::LensMode::Sync, &db_path)?;
+        let epoch = working.map(|working| EpochRun {
+            working,
+            resumed,
+            baseline: conn.total_changes(),
+            private: 0.into(),
+        });
+        Ok(Some(Box::new(Self {
+            conn,
+            path: db_path,
+            access: StoreAccess::StateWrite,
+            guarded_paths: Some(paths.clone()),
+            lease: Some(lease),
+            sync_lock: Some(sync_lock),
+            layer,
+            epoch,
+        })))
+    }
+
     /// Authorize the destructive rebuild used only by an explicit `init` retry.
     /// Unlike an ordinary reindex, this narrow recovery surface may accept a
     /// fully corroborated `Current` database whose tombstone remains after the
@@ -694,20 +743,10 @@ impl Store {
                     }
                 })?;
                 // A sync is one transaction, from its lens (which marks the
-                // layer mid-sync) to `finish_current_mutation`. Earlier commits
-                // are folded in first: an open transaction cannot be
-                // checkpointed, and the sync keeps its own writes in the log.
-                let log_folded_at_open = purpose == StoreWritePurpose::IncrementalSync && {
-                    let folded = fold_log(&conn, &db_path)?;
-                    conn.execute_batch("BEGIN IMMEDIATE").map_err(|source| {
-                        StoreError::SyncTransaction {
-                            path: db_path.clone(),
-                            step: "begin",
-                            source,
-                        }
-                    })?;
-                    folded
-                };
+                // layer mid-sync) to `finish_current_mutation`.
+                if purpose == StoreWritePurpose::IncrementalSync {
+                    begin_sync_transaction(&conn, &db_path)?;
+                }
                 // Only a sync versions its writes: it is the one writer that
                 // ends its epoch (`finish_epoch`).
                 let mode = if purpose == StoreWritePurpose::IncrementalSync {
@@ -728,8 +767,7 @@ impl Store {
                     access: StoreAccess::StateWrite,
                     guarded_paths: Some(paths.clone()),
                     lease: Some(lease),
-                    isolation: None,
-                    log_folded_at_open,
+                    sync_lock: None,
                     layer,
                     epoch,
                 })))
@@ -843,8 +881,7 @@ impl Store {
             access: StoreAccess::StateWrite,
             guarded_paths: Some(paths.clone()),
             lease: Some(lease.clone()),
-            isolation: None,
-            log_folded_at_open: false,
+            sync_lock: None,
             layer,
             epoch: None,
         })
@@ -860,73 +897,48 @@ impl Store {
     /// The checkpoint is best-effort by SQLite's own contract: a concurrent
     /// reader can leave the log un-truncated, which is reported as busy rather
     /// than as an error. Any genuine failure propagates.
-    pub fn finish_current_mutation(mut self) -> Result<()> {
+    pub fn finish_current_mutation(self) -> Result<()> {
         self.sync_transaction_step("commit", "COMMIT")?;
-        self.end_isolated_sync()?;
+        if self.sync_lock.is_some() {
+            return self.finish_shared_sync();
+        }
         self.validate_state_write_authority()?;
         self.checkpoint_wal_truncate()?;
         self.close()
     }
 
-    /// Keep the rest of this incremental sync's writes in the write-ahead log,
-    /// so the sync no longer makes a reader wait.
-    ///
-    /// Under the exclusive lease this Store was opened with: fold every earlier
-    /// commit into the database file, stop this connection from checkpointing
-    /// (on its own, or when it closes), take the sync lock, and give the
-    /// exclusive lease up for a shared one. From then on the database file is
-    /// the index as it was before this sync and does not change, which is what
-    /// a reader's `immutable` handle needs; the reader accepts the sidecars
-    /// because the sync lock is held. Nothing that needs the index to itself
-    /// can start: it finds the sync lock held.
-    ///
-    /// [`Self::finish_current_mutation`] commits the sync's transaction, takes
-    /// the exclusive lease back (waiting at most `lease_timeout` for readers to
-    /// leave) and folds the log in.
-    ///
-    /// A Store dropped while isolated (a panic, or a lease that could not be
-    /// taken back) leaves its log behind and releases the sync lock: readers
-    /// then refuse the namespace until the next writer folds the log in.
-    pub fn begin_isolated_sync(&mut self, lease_timeout: Duration) -> Result<()> {
-        self.validate_state_write_authority()?;
-        let paths = self
-            .guarded_paths
-            .clone()
-            .expect("state-gated write Store always retains its IndexPaths");
-        if !self.log_folded_at_open {
-            // Something else had this database open: stay an ordinary
-            // exclusive writer rather than isolate over an unfolded log.
-            return Ok(());
+    /// End a sync [`Self::open_for_sync`] opened, once it has committed (or
+    /// rolled back): fold the log into the database file without waiting for
+    /// any reader, and close. With no reader open the log is folded whole and
+    /// emptied; an open snapshot stops the checkpoint at the frames it still
+    /// needs, the log keeps the rest for a later checkpoint, and readers read
+    /// it through.
+    fn finish_shared_sync(self) -> Result<()> {
+        let path = self.path.clone();
+        let checkpoint = |source| StoreError::CheckpointWal {
+            path: path.clone(),
+            source,
+        };
+        self.conn.busy_timeout(Duration::ZERO).map_err(checkpoint)?;
+        match self
+            .conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+        {
+            Ok(()) => {}
+            Err(error) if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy) => {}
+            Err(error) => return Err(checkpoint(error)),
         }
-        self.set_checkpointing(false)?;
-        let isolated = (|| {
-            let database =
-                PathIdentity::of(&self.path).map_err(|source| StoreError::InspectArtifact {
-                    path: self.path.clone(),
-                    source,
-                })?;
-            self.validate_state_write_authority()?;
-            let sync_lock = IsolatedSyncLock::acquire(&paths)?;
-            drop(self.lease.take());
-            self.lease =
-                Some(sync_lock.index_lease(&paths, false, Instant::now() + lease_timeout)?);
-            Ok(SyncIsolation {
-                sync_lock,
-                database,
-                lease_timeout,
-            })
-        })();
-        match isolated {
-            Ok(isolation) => {
-                self.isolation = Some(isolation);
-                Ok(())
-            }
-            Err(error) => {
-                // The log is empty: let the close remove it.
-                let _ = self.set_checkpointing(true);
-                Err(error)
-            }
-        }
+        let Self {
+            conn,
+            lease,
+            sync_lock,
+            ..
+        } = self;
+        conn.close()
+            .map_err(|(_conn, source)| StoreError::Close { path, source })?;
+        drop(lease);
+        drop(sync_lock);
+        Ok(())
     }
 
     /// Undo every write of the open sync transaction; a no-op without one.
@@ -947,60 +959,11 @@ impl Store {
             })
     }
 
-    /// Whether this Store's writes are staying in the write-ahead log.
+    /// Whether this Store is a sync [`Self::open_for_sync`] opened: it
+    /// writes under a shared lease and the sync lock.
     #[must_use]
-    pub fn is_isolated_sync(&self) -> bool {
-        self.isolation.is_some()
-    }
-
-    /// Take the exclusive lease back from an isolated sync and let this
-    /// connection checkpoint again. A no-op for any other Store.
-    ///
-    /// The namespace is checked again under the lease, because a writer that
-    /// predates the sync lock could have taken it between the two holds: a
-    /// state that is no longer `Current`, a tombstone, or another database
-    /// file fails here, and the log is then left alone rather than folded into
-    /// something this sync did not open.
-    fn end_isolated_sync(&mut self) -> Result<()> {
-        let Some(isolation) = self.isolation.as_ref() else {
-            return Ok(());
-        };
-        let paths = self
-            .guarded_paths
-            .clone()
-            .expect("state-gated write Store always retains its IndexPaths");
-        drop(self.lease.take());
-        self.lease = Some(isolation.sync_lock.index_lease(
-            &paths,
-            true,
-            Instant::now() + isolation.lease_timeout,
-        )?);
-        self.validate_state_write_authority()?;
-        let status = Self::extraction_status(&paths);
-        if status != ExtractionStatus::Current {
-            return Err(StoreError::StateRejected { status });
-        }
-        if artifact_exists(&paths.tombstone())? {
-            return Err(StoreError::CurrentTombstoned {
-                path: paths.tombstone(),
-            });
-        }
-        if PathIdentity::of(&self.path).ok() != Some(isolation.database) {
-            return Err(StoreError::DatabaseReplacedDuringSync {
-                path: self.path.clone(),
-            });
-        }
-        // The database file changes from here on, so the sync lock goes first:
-        // a reader must never take this writer's sidecars for an isolated
-        // sync's while the file is half folded.
-        self.isolation = None;
-        self.set_checkpointing(true)
-    }
-
-    /// Turn this connection's own checkpoints (every 1000 pages, and when it
-    /// closes) off or back on.
-    fn set_checkpointing(&self, enabled: bool) -> Result<()> {
-        set_connection_checkpointing(&self.conn, &self.path, enabled)
+    pub fn is_shared_sync(&self) -> bool {
+        self.sync_lock.is_some()
     }
 
     /// Fold the write-ahead log back into the main database file and truncate the
@@ -1038,8 +1001,7 @@ impl Store {
             access: _,
             guarded_paths: _,
             lease,
-            isolation: _,
-            log_folded_at_open: _,
+            sync_lock: _,
             layer: _,
             epoch: _,
         } = self;
@@ -1176,9 +1138,9 @@ impl Store {
     ///
     /// Refused for the root and for a layer another layer pins.
     pub fn remove_layer(&self, branch: &str) -> Result<i64> {
-        // An isolated sync holds the sync lock instead: no other writer runs,
-        // and readers see none of this until the sync folds.
-        if self.isolation.is_none() {
+        // A shared sync holds the sync lock instead: no other writer runs,
+        // and readers see none of this until the sync commits.
+        if self.sync_lock.is_none() {
             self.validate_state_write_authority()?;
         }
         let sql = |source| StoreError::Configure {
@@ -1447,9 +1409,9 @@ impl Store {
     /// Re-anchor this sync's layer on its parent as it now is (design S4,
     /// G4): the layer becomes what `init --parent` would make, under its own
     /// id, and the full sync that follows writes only what the branch changes
-    /// against the parent's current epoch. Call it first in the sync's body,
-    /// after [`Self::begin_isolated_sync`]: then a reader sees the layer go
-    /// from its old anchor to the new one in the sync's one fold.
+    /// against the parent's current epoch. Call it first in the sync's body:
+    /// a reader then sees the layer go from its old anchor to the new one when
+    /// the sync's one transaction commits.
     ///
     /// Refused, writing nothing, for the root, and while the parent or a layer
     /// it reads is mid-sync; the refusal also takes back the mid-sync mark
@@ -1760,8 +1722,7 @@ fn open_current_read_only(paths: &IndexPaths, lease: IndexLease) -> Result<Store
         access: StoreAccess::StateRead,
         guarded_paths: Some(paths.clone()),
         lease: Some(lease),
-        isolation: None,
-        log_folded_at_open: false,
+        sync_lock: None,
         epoch: None,
     })
 }
@@ -1817,17 +1778,14 @@ fn set_connection_checkpointing(conn: &Connection, path: &Path, enabled: bool) -
         })
 }
 
-/// Fold the write-ahead log of `path` into the database file through `conn`,
-/// outside any transaction, and report whether all of it went in, leaving
-/// the log empty.
-fn fold_log(conn: &Connection, path: &Path) -> Result<bool> {
-    let busy: i64 = conn
-        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
-        .map_err(|source| StoreError::CheckpointWal {
+/// Begin the one transaction a sync's writes make (`BEGIN IMMEDIATE`).
+fn begin_sync_transaction(conn: &Connection, path: &Path) -> Result<()> {
+    conn.execute_batch("BEGIN IMMEDIATE")
+        .map_err(|source| StoreError::SyncTransaction {
             path: path.to_path_buf(),
+            step: "begin",
             source,
-        })?;
-    Ok(busy == 0 && Store::wal_size_bytes_for_path(path)? == 0)
+        })
 }
 
 /// Open `db_path` read-only at one snapshot: a read transaction begun and

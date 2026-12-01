@@ -169,12 +169,12 @@ layer holds at most one live record per row. Layer-local metadata is never
 versioned. Writes outside a sync (a rebuild, `init --parent`) are born at the
 layer's epoch and refused on a layer with active children.
 
-Re-anchoring (`semgraph sync --reanchor`) is one sync of a child that first,
-in one transaction on the sync's isolated connection, ends every live row and
-`hidden` record of the layer as a sync would end them (dying where a
-descendant's pin sees them), deletes its `file_stats` and pins it on its
-parent's current epoch exactly as `init --parent` pins a new layer; the full
-sync that follows writes only what the branch changes against that parent.
+Re-anchoring (`semgraph sync --reanchor`) is one sync of a child that first, in
+the sync's one transaction, ends every live row and `hidden` record of the layer
+as a sync would end them (dying where a descendant's pin sees them), deletes its
+`file_stats` and pins it on its parent's current epoch exactly as `init
+--parent` pins a new layer; the full sync that follows writes only what the
+branch changes against that parent.
 
 A dead row is kept while some pin on its layer sees it (`born <= pin < died`).
 After a re-anchor, a removal and in `semgraph layers prune`, the dead rows and
@@ -786,28 +786,26 @@ finalizer restores defaults, compacts, and publishes the completed namespace.
 Early failure leaves the building namespace unreadable rather than publishing a
 partial database.
 
-An incremental sync writes to the log only, so readers do not wait for it. It
-opens under the exclusive `index.lock` lease, as every writer does, and there
-folds any earlier log into the database file and begins one SQLite transaction
-(`BEGIN IMMEDIATE`) that holds every write of the sync, from the mark its lens
-leaves on the layer to its end; the store's own transactions become savepoints
-of it. It then turns its connection's checkpoints off (the automatic one, and
-the one a closing connection runs), takes a kernel lock on `sync.lock`, and
-gives the exclusive lease up for a shared one. From then until it ends, the
-database file is the index as it was before the sync and does not change. A
-reader, which reads the database at one snapshot under its own shared lease,
-answers at once and sees none of the sync's writes, graph or chunks.
+An incremental sync and readers never wait for each other. A sync of a `Current`
+store at the current schema takes `sync.lock` (one sync at a time, waiting at
+most 30 seconds for a running one) and a shared `index.lock` lease, like a
+reader. It begins one SQLite transaction (`BEGIN IMMEDIATE`) that holds every
+write of the sync, from the mark its lens leaves on the layer to its end; the
+store's own transactions become savepoints of it. A reader reads the database at
+one snapshot under its own shared lease, so it answers at once and sees none of
+the sync's writes, graph or chunks.
 
-The sync ends by committing its transaction, taking the exclusive lease back (it
-waits at most 30 seconds for readers to leave), releasing `sync.lock`, folding
-the log in with one truncating checkpoint, and closing. The commit is when the
-sync's writes become visible to a reader that opens after it, all of them at
-once; the fold is the only part of an incremental sync a reader waits for. A
-sync that fails, or whose process dies, before it commits leaves none of its
-writes: the index stays as it was before it, and the watcher keeps the failed
-batch of paths to sync again. An open transaction cannot be checkpointed, so the
-log is not folded during a sync; it holds each page the sync changes once,
-however often the sync changes it.
+The sync ends by committing its transaction, which is when its writes become
+visible to a reader that opens after it, all of them at once; a reader already
+open keeps its snapshot. It then folds the log into the database file without
+waiting for any reader, and closes: with no reader open the log is folded whole
+and emptied, and an open snapshot stops the checkpoint at the frames it still
+needs, which the log keeps for a later checkpoint while readers read them
+through. A sync that fails, or whose process dies, before it commits leaves none
+of its writes: the index stays as it was before it, and the watcher keeps the
+failed batch of paths to sync again. A store that is not `Current` or whose
+schema a migration must move is synced under the exclusive lease instead, as
+every other writer writes.
 
 Readers and writers are state-gated. The permanent lock file is a capability
 tied to the resolved database parent; a path string or stale PID alone is not
@@ -817,11 +815,9 @@ a writer died in is never seen through a snapshot, so no sidecar makes a
 `Current` database unreadable. A reader may create `-wal` and `-shm`, and marks
 in `-shm` the snapshot it reads; without write access to them SQLite reads the
 log through a private copy of its index. Every exclusive `index.lock`
-acquisition waits for `sync.lock` to be free, so no rebuild, migration,
-`uninit`, recovery or second sync starts while a sync holds no exclusive lease.
-`sync.lock` is created by the first incremental sync and never deleted; a
-version that predates it does not wait for it, and a sync that finds the
-namespace changed when it takes its lease back leaves its log unfolded.
+acquisition waits for `sync.lock` to be free as well as for every shared lease,
+so no rebuild, migration, `uninit` or layer removal starts while a sync runs.
+`sync.lock` is created by the first incremental sync and never deleted.
 
 An exclusive acquisition is not starved by readers whose leases overlap
 without a break. A waiting writer holds `gate.lock` exclusively, and a reader
