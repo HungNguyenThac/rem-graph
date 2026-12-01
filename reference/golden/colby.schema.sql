@@ -158,7 +158,14 @@ CREATE TABLE l_unresolved_refs (
     reference_subkind TEXT,
     layer INTEGER NOT NULL DEFAULT 1,
     born INTEGER NOT NULL DEFAULT 1,
-    died INTEGER
+    died INTEGER,
+    -- Retry keys (schema 13): what a sync looks a parked reference up by when
+    -- a name changes, computed from the name, kind and language on write
+    -- (`retry_keys` in `queries.rs`), NULL where the lookup never applies.
+    retry_tail TEXT,
+    retry_lower TEXT,
+    retry_class TEXT,
+    retry_member TEXT
 );
 CREATE INDEX idx_unresolved_from_node ON l_unresolved_refs(from_node_id);
 CREATE INDEX idx_unresolved_name ON l_unresolved_refs(reference_name);
@@ -166,6 +173,10 @@ CREATE INDEX idx_unresolved_file_path ON l_unresolved_refs(file_path);
 CREATE INDEX idx_unresolved_from_name ON l_unresolved_refs(from_node_id, reference_name);
 CREATE INDEX idx_unresolved_nonbase ON l_unresolved_refs(layer, born, died) WHERE layer <> 1 OR died IS NOT NULL;
 CREATE INDEX idx_unresolved_root_born ON l_unresolved_refs(born) WHERE layer = 1 AND born > 1;
+CREATE INDEX idx_unresolved_retry_tail ON l_unresolved_refs(retry_tail) WHERE retry_tail IS NOT NULL;
+CREATE INDEX idx_unresolved_retry_lower ON l_unresolved_refs(retry_lower) WHERE retry_lower IS NOT NULL;
+CREATE INDEX idx_unresolved_retry_class ON l_unresolved_refs(retry_class) WHERE retry_class IS NOT NULL;
+CREATE INDEX idx_unresolved_retry_member ON l_unresolved_refs(retry_member) WHERE retry_member IS NOT NULL;
 CREATE TABLE l_resolved_refs (
     rid INTEGER PRIMARY KEY AUTOINCREMENT,
     id INTEGER NOT NULL,

@@ -279,6 +279,14 @@ impl fmt::Display for EdgeKind {
     }
 }
 
+/// Languages whose identifiers resolve regardless of case (upstream
+/// `CASE_INSENSITIVE_LANGUAGES`: PHP, Pascal/Delphi, CFML; COBOL is not
+/// extracted, and VB.NET joins with its extractor). The resolver matches
+/// their names in any case, and the store keys their references for that
+/// match (`retry_lower`).
+pub const CASE_INSENSITIVE_LANGUAGES: [Language; 3] =
+    [Language::Php, Language::Pascal, Language::Cfml];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Language {
     #[serde(rename = "typescript")]

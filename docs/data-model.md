@@ -2,7 +2,7 @@
 
 This is the AS-BUILT storage contract owned by `semgraph-store`.
 
-- Current schema version: **12**
+- Current schema version: **13**
 - Base DDL: `crates/semgraph-store/src/schema.rs`
 - Per-connection views and write triggers: `crates/semgraph-store/src/lens.rs`
 - Schema setup and version check: `crates/semgraph-store/src/migrations.rs`
@@ -19,9 +19,14 @@ A new database is configured before its first page is written, then receives the
 complete base schema. The base DDL inserts schema row `1`; initialization also
 records the current version with description `Initial schema includes all
 migrations`. A full rebuild starts a new database at the current schema, and a
-read-only open never changes one. The one in-place step is schema 11 to 12, run
-by a write-capable open: it rebuilds `layers` keyed by branch around the root
-row (a schema 11 store has no child) and keeps every other table.
+read-only open never changes one. The in-place steps run by a write-capable
+open, in order: schema 11 to 12 rebuilds `layers` keyed by branch around the
+root row (a schema 11 store has no child) and keeps every other table; schema
+12 to 13 adds the retry keys of `unresolved_refs`, computes them for the rows
+already stored with the function a write uses, and creates their indexes, in
+one transaction. A reader opens the main file `immutable` and never migrates,
+so after an upgrade a store answers readers once its first sync (a daemon's
+catch-up included) has opened it for writing.
 
 Schema 11 is the layered store (below) and has no in-place path from an earlier
 schema: the tables changed name and shape. It moved the extraction version with
@@ -43,6 +48,7 @@ meets a schema below 11 stops with an error naming `semgraph index`.
 |      10 | `resolved_refs`, the references resolution took out of `unresolved_refs`     |
 |      11 | Layered store: physical `l_*` tables, layer tables, chunk tables in the base |
 |      12 | `layers` keyed by `branch`, with the `worktree` that has it checked out      |
+|      13 | `unresolved_refs.retry_*`: the keys a sync retries a parked reference by     |
 
 The table records what each schema version changed. Schema version and extraction
 version are independent. A DDL change needs a new schema version; a change in graph meaning may need an extraction-version move
@@ -324,10 +330,32 @@ path classification where required.
 | `file_path`                        | TEXT not null default `''`        | source file context (migration 2)        |
 | `language`                         | TEXT not null default `unknown`   | source language (migration 2)            |
 | `reference_subkind`                | TEXT nullable                     | structural/framework label (migration 6) |
+| `retry_tail`                       | TEXT nullable                     | retry key (schema 13), see below         |
+| `retry_lower`                      | TEXT nullable                     | retry key (schema 13), see below         |
+| `retry_class`, `retry_member`      | TEXT nullable                     | retry keys (schema 13), see below        |
+
+When a sync changes the names a file declares, it retries the parked
+references those names may now satisfy that the whole-name lookup never
+matches. Each kind of match has a key, written with the row from its name, kind
+and language (`retry_keys`), and a partial index over the rows that have it, so
+each lookup is an index seek and costs what it matches rather than a scan of
+every parked reference:
+
+- `retry_tail`: a qualified name's tail (`User.create` → `create`), when it is
+  not the name itself. A tail more rows share than the sync's ceiling is
+  skipped.
+- `retry_lower`: the name in ASCII lower case, in a language whose names ignore
+  case (PHP, Pascal, CFML); a PHP `\helper()` is retried by `helper`.
+- `retry_class`, `retry_member`: a PHP call through a class written with a
+  namespace (`F\FirstName.make`): the class's last segment and the member.
+
+The keys are a pure function of the row, so they never disagree with it: no
+write path sets them apart from that function, and `resolved_refs` does not
+carry them.
 
 ### `resolved_refs`
 
-The columns of `unresolved_refs`, with `id` the row's id there (an INTEGER
+The columns of `unresolved_refs` but the retry keys, with `id` the row's id there (an INTEGER
 primary key, not autoincrement), `from_node_id` cascading with its node.
 
 Resolution moves each reference it takes out of `unresolved_refs` (the ones it

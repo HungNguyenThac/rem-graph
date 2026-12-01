@@ -4,7 +4,8 @@ use rusqlite::{
     Connection, OptionalExtension, Row, ToSql, TransactionBehavior, named_params, params,
 };
 use semgraph_core::types::{
-    Edge, EdgeKind, FileRecord, Language, Node, NodeKind, ReferenceSubkind, UnresolvedRef,
+    CASE_INSENSITIVE_LANGUAGES, Edge, EdgeKind, FileRecord, Language, Node, NodeKind,
+    ReferenceSubkind, UnresolvedRef,
 };
 use serde_json::Value;
 
@@ -1503,6 +1504,7 @@ impl Store {
     /// `lower`, as the case-insensitive node lookup folds), in id order: a
     /// sync retries `\HELPER()` once a `helper` comes or goes (W4-PHP-02). No
     /// index folds case, so those languages' rows are scanned.
+    #[cfg(test)]
     pub fn unresolved_refs_by_folded_names(
         &self,
         languages: &[Language],
@@ -1594,6 +1596,7 @@ impl Store {
     /// (`F\FirstName::make()`, recorded `F\FirstName.make`), in id order: a
     /// sync retries those through a class whose name came or went, with no
     /// ceiling (W4-PHP-02).
+    #[cfg(test)]
     pub fn unresolved_php_calls_through_qualified_classes(
         &self,
     ) -> rusqlite::Result<Vec<UnresolvedRef>> {
@@ -1613,6 +1616,18 @@ impl Store {
     /// than `per_key_ceiling` such references share is skipped, as
     /// upstream's per-name ceiling skips names that common.
     pub fn unresolved_refs_by_name_tails(
+        &self,
+        names: &[String],
+        per_key_ceiling: usize,
+    ) -> rusqlite::Result<Vec<UnresolvedRef>> {
+        let ids = self.unresolved_ids_by_name_tails(names, per_key_ceiling)?;
+        self.unresolved_refs_by_ids(ids)
+    }
+
+    /// [`Self::unresolved_refs_by_name_tails`] by a scan of every qualified
+    /// reference: the oracle its retry keys are checked against.
+    #[cfg(test)]
+    pub(crate) fn unresolved_refs_by_name_tails_scanned(
         &self,
         names: &[String],
         per_key_ceiling: usize,
@@ -1661,101 +1676,97 @@ impl Store {
             .collect()
     }
 
+    /// The ids [`Self::unresolved_refs_by_name_tails`] returns, by a seek of
+    /// `idx_unresolved_retry_tail` per name.
+    fn unresolved_ids_by_name_tails(
+        &self,
+        names: &[String],
+        per_key_ceiling: usize,
+    ) -> rusqlite::Result<BTreeSet<i64>> {
+        let mut buckets: HashMap<String, Vec<i64>> = HashMap::new();
+        if !names.is_empty() {
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT id, retry_tail FROM unresolved_refs \
+                 WHERE retry_tail IN (SELECT value FROM json_each(?1))",
+            )?;
+            let mut rows = stmt.query([json_strings(names)?])?;
+            while let Some(row) = rows.next()? {
+                buckets.entry(row.get(1)?).or_default().push(row.get(0)?);
+            }
+        }
+        Ok(buckets
+            .into_values()
+            .filter(|ids| ids.len() <= per_key_ceiling)
+            .flatten()
+            .collect())
+    }
+
+    /// The rows of `ids`, in id order.
+    fn unresolved_refs_by_ids(&self, ids: BTreeSet<i64>) -> rusqlite::Result<Vec<UnresolvedRef>> {
+        let mut by_id = self
+            .conn
+            .prepare_cached("SELECT * FROM unresolved_refs WHERE id = ?1")?;
+        ids.into_iter()
+            .map(|id| by_id.query_row([id], row_to_unresolved_ref))
+            .collect()
+    }
+
     /// The parked references a sync retries by the names its changed files
     /// touched that the whole-name lookup ([`Self::unresolved_refs_by_names`])
-    /// never matches, found in one pass over the table (W5-08), each row once
-    /// in id order: a qualified reference by its tail, a tail more than
-    /// `tail_ceiling` share skipped ([`Self::unresolved_refs_by_name_tails`]);
-    /// a PHP call written `\helper()` by its name, and a name of
-    /// `folded_languages`, in any ASCII case
-    /// ([`Self::unresolved_refs_by_folded_names`]); and a PHP call through a
-    /// class written with a namespace whose class or member is one of the
-    /// names ([`Self::unresolved_php_calls_through_qualified_classes`]).
+    /// never matches, each row once in id order (W5-08): a qualified
+    /// reference by its tail, a tail more than `tail_ceiling` share skipped
+    /// ([`Self::unresolved_refs_by_name_tails`]); a PHP call written
+    /// `\helper()` by its name, and a name of a language whose names ignore
+    /// case ([`CASE_INSENSITIVE_LANGUAGES`]), in any ASCII case; and a PHP
+    /// call through a class written with a namespace whose class or member is
+    /// one of the names. Each lane is a seek of its retry key's index
+    /// (schema 13, [`retry_keys`]), so the cost follows the rows that match,
+    /// not the table.
     pub fn unresolved_refs_retried_by_names(
         &self,
         names: &[String],
         tail_ceiling: usize,
-        folded_languages: &[Language],
     ) -> rusqlite::Result<Vec<UnresolvedRef>> {
         if names.is_empty() {
             return Ok(Vec::new());
         }
-        let exact: HashSet<&str> = names.iter().map(String::as_str).collect();
+        let mut chosen = self.unresolved_ids_by_name_tails(names, tail_ceiling)?;
         // SQLite's `lower` folds ASCII letters only, as `to_ascii_lowercase`.
         let folded: HashSet<String> = names.iter().map(|name| name.to_ascii_lowercase()).collect();
         let rooted: HashSet<String> = names
             .iter()
             .map(|name| format!("\\{name}").to_ascii_lowercase())
             .collect();
-        let php = Language::Php.as_str();
-        let mut languages: Vec<&str> = folded_languages
-            .iter()
-            .map(|language| language.as_str())
-            .chain([php])
-            .collect();
-        languages.sort_unstable();
-        languages.dedup();
-        let folded_languages: HashSet<&str> = folded_languages
-            .iter()
-            .map(|language| language.as_str())
-            .collect();
-        let sql = format!(
-            "SELECT id, reference_name, reference_kind, language FROM unresolved_refs \
-             WHERE instr(reference_name, '.') > 0 OR instr(reference_name, ':') > 0 \
-             OR language IN ({}) ORDER BY id",
-            std::iter::repeat_n("?", languages.len())
-                .collect::<Vec<_>>()
-                .join(",")
-        );
-        let mut tails: HashMap<String, Vec<i64>> = HashMap::new();
-        let mut chosen = BTreeSet::new();
+        let lowered: Vec<&String> = folded.iter().chain(&rooted).collect();
         {
-            let mut stmt = self.conn.prepare_cached(&sql)?;
-            let mut rows = stmt.query(rusqlite::params_from_iter(languages.iter()))?;
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT id, retry_lower, language FROM unresolved_refs \
+                 WHERE retry_lower IN (SELECT value FROM json_each(?1))",
+            )?;
+            let mut rows = stmt.query([json_strings(&lowered)?])?;
             while let Some(row) = rows.next()? {
-                let id: i64 = row.get(0)?;
-                let name = text_column(row, 1)?;
-                let raw_kind = text_column(row, 2)?;
-                if name.contains(['.', ':']) {
-                    let tail = reference_name_tail_of(name, edge_kind_of(raw_kind)?);
-                    if tail != name && exact.contains(tail) {
-                        tails.entry(tail.to_string()).or_default().push(id);
-                    }
-                }
-                let language = text_column(row, 3)?;
-                let is_php = language == php;
-                let in_any_case = (is_php || folded_languages.contains(language)) && {
-                    let lowered = name.to_ascii_lowercase();
-                    (is_php && rooted.contains(&lowered))
-                        || (folded_languages.contains(language) && folded.contains(&lowered))
-                };
-                let through_class = is_php
-                    && raw_kind == "calls"
-                    && name.contains('\\')
-                    && name.rsplit_once('.').is_some_and(|(class, member)| {
-                        exact.contains(member)
-                            || class
-                                .rsplit('\\')
-                                .next()
-                                .is_some_and(|class| exact.contains(class))
-                    });
-                if in_any_case || through_class {
-                    chosen.insert(id);
+                let lower = text_column(row, 1)?;
+                let language = text_column(row, 2)?;
+                if (language == Language::Php.as_str() && rooted.contains(lower))
+                    || (is_case_insensitive(language) && folded.contains(lower))
+                {
+                    chosen.insert(row.get(0)?);
                 }
             }
         }
-        for ids in tails.values() {
-            if ids.len() <= tail_ceiling {
-                chosen.extend(ids.iter().copied());
+        {
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT id FROM unresolved_refs \
+                 WHERE retry_member IN (SELECT value FROM json_each(?1)) \
+                 UNION SELECT id FROM unresolved_refs \
+                 WHERE retry_class IN (SELECT value FROM json_each(?1))",
+            )?;
+            let ids = stmt.query_map([json_strings(names)?], |row| row.get(0))?;
+            for id in ids {
+                chosen.insert(id?);
             }
         }
-        let mut by_id = self
-            .conn
-            .prepare_cached("SELECT * FROM unresolved_refs WHERE id = ?1")?;
-        chosen
-            .into_iter()
-            .map(|id| by_id.query_row([id], row_to_unresolved_ref))
-            .collect()
+        self.unresolved_refs_by_ids(chosen)
     }
 
     /// The unresolved references written through one of `receivers`
@@ -2925,6 +2936,87 @@ pub fn reference_name_tail(reference_name: &str, reference_kind: EdgeKind) -> St
     reference_name_tail_of(reference_name, reference_kind).to_string()
 }
 
+/// What a sync retries a parked reference by when a name changes, derived
+/// from the reference's name, kind and language when it is written (schema
+/// 13, `l_unresolved_refs.retry_*`); `None` where that lookup never applies.
+/// Each is one lane of [`Store::unresolved_refs_retried_by_names`].
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct RetryKeys {
+    /// A qualified name's [`reference_name_tail`], when it is not the name.
+    pub(crate) tail: Option<String>,
+    /// The name in ASCII lower case, in a language whose names ignore case
+    /// (PHP's `\helper` included).
+    pub(crate) lower: Option<String>,
+    /// A PHP call through a class written with a namespace
+    /// (`F\FirstName.make`): the class's last segment and the member.
+    pub(crate) class: Option<String>,
+    pub(crate) member: Option<String>,
+}
+
+impl RetryKeys {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.tail.is_none() && self.lower.is_none() && self.class.is_none() && self.member.is_none()
+    }
+}
+
+/// The [`RetryKeys`] of a reference named `name`, of the stored kind
+/// `raw_kind` (`function_ref` included) and the stored `language`.
+pub(crate) fn retry_keys(
+    name: &str,
+    raw_kind: &str,
+    language: &str,
+) -> rusqlite::Result<RetryKeys> {
+    let tail = if name.contains(['.', ':']) {
+        let tail = reference_name_tail_of(name, edge_kind_of(raw_kind)?);
+        (tail != name).then(|| tail.to_string())
+    } else {
+        None
+    };
+    let php = language == Language::Php.as_str();
+    let lower = (php || is_case_insensitive(language)).then(|| name.to_ascii_lowercase());
+    let (class, member) = match name.rsplit_once('.') {
+        Some((class, member)) if php && raw_kind == "calls" && name.contains('\\') => (
+            class.rsplit('\\').next().map(str::to_string),
+            Some(member.to_string()),
+        ),
+        _ => (None, None),
+    };
+    Ok(RetryKeys {
+        tail,
+        lower,
+        class,
+        member,
+    })
+}
+
+/// Whether the stored `language` is one whose names ignore case.
+fn is_case_insensitive(language: &str) -> bool {
+    CASE_INSENSITIVE_LANGUAGES
+        .iter()
+        .any(|folded| folded.as_str() == language)
+}
+
+/// The languages whose rows [`retry_keys`] gives a `lower` key, as an SQL
+/// list of string literals.
+pub(crate) fn retry_lower_languages_sql() -> String {
+    let mut languages: BTreeSet<&str> = CASE_INSENSITIVE_LANGUAGES
+        .iter()
+        .map(|language| language.as_str())
+        .collect();
+    languages.insert(Language::Php.as_str());
+    languages
+        .into_iter()
+        .map(|language| format!("'{language}'"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// `values` as a JSON array, the one parameter a `json_each` lookup binds.
+fn json_strings(values: &[impl AsRef<str>]) -> rusqlite::Result<String> {
+    let values: Vec<&str> = values.iter().map(AsRef::as_ref).collect();
+    serde_json::to_string(&values).map_err(json_to_sql_error)
+}
+
 /// [`reference_name_tail`] as the part of the name it is.
 fn reference_name_tail_of(reference_name: &str, reference_kind: EdgeKind) -> &str {
     // A reference written as a path, but not an Erlang `fun mod:f/2` value.
@@ -3345,8 +3437,8 @@ fn insert_unresolved_refs_in_connection(
     let existing_node_ids = existing_node_ids(conn, &from_ids)?;
     let mut stmt = conn.prepare_cached(
         r#"
-        INSERT INTO unresolved_refs (from_node_id, reference_name, reference_kind, line, col, candidates, file_path, language, reference_subkind)
-        VALUES (@fromNodeId, @referenceName, @referenceKind, @line, @col, @candidates, @filePath, @language, @referenceSubkind)
+        INSERT INTO unresolved_refs (from_node_id, reference_name, reference_kind, line, col, candidates, file_path, language, reference_subkind, retry_tail, retry_lower, retry_class, retry_member)
+        VALUES (@fromNodeId, @referenceName, @referenceKind, @line, @col, @candidates, @filePath, @language, @referenceSubkind, @retryTail, @retryLower, @retryClass, @retryMember)
         "#,
     )?;
     for unresolved in refs {
@@ -3364,6 +3456,11 @@ fn insert_unresolved_refs_in_connection(
         } else {
             unresolved.reference_kind.as_str()
         };
+        let keys = retry_keys(
+            &unresolved.reference_name,
+            reference_kind,
+            unresolved.language.as_str(),
+        )?;
         stmt.execute(named_params! {
             "@fromNodeId": unresolved.from_node_id,
             "@referenceName": unresolved.reference_name,
@@ -3374,6 +3471,10 @@ fn insert_unresolved_refs_in_connection(
             "@filePath": unresolved.file_path,
             "@language": unresolved.language.as_str(),
             "@referenceSubkind": unresolved.reference_subkind.map(|s| s.as_str()),
+            "@retryTail": keys.tail,
+            "@retryLower": keys.lower,
+            "@retryClass": keys.class,
+            "@retryMember": keys.member,
         })?;
     }
     Ok(())
@@ -4962,9 +5063,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_one_pass_retry_reads_what_the_four_lookups_read() {
-        let mut store = store("one-pass-retry");
+    /// Parked references for every lane of the retry lookup, and the ones no
+    /// lane reads.
+    fn insert_retry_fixture(store: &mut Store) {
         store
             .upsert_nodes(&[
                 node("function:php", "php", "a.php"),
@@ -4998,6 +5099,7 @@ mod tests {
                 php("F\\FirstName.make", EdgeKind::Calls),
                 php("F\\Other.helper", EdgeKind::Calls),
                 php("F\\Other.other", EdgeKind::Calls),
+                php("F\\A.b::c", EdgeKind::Calls),
                 php("F\\FirstName.make", EdgeKind::References),
                 pas("HELPER"),
                 pas("Unit.Helper"),
@@ -5013,6 +5115,52 @@ mod tests {
                 js("helper", EdgeKind::Calls),
             ])
             .unwrap();
+    }
+
+    /// Schema 12 to 13 keys the parked references already stored exactly as
+    /// a write keys them.
+    #[test]
+    fn migrating_to_retry_keys_keys_stored_references_as_a_write_does() {
+        let mut store = store("retry-keys-migration");
+        insert_retry_fixture(&mut store);
+        let path = store.path().to_path_buf();
+        let keys = |conn: &Connection| -> Vec<Vec<Option<String>>> {
+            conn.prepare(
+                "SELECT retry_tail, retry_lower, retry_class, retry_member \
+                 FROM l_unresolved_refs ORDER BY rid",
+            )
+            .unwrap()
+            .query_map([], |r| Ok(vec![r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?]))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+        };
+        let written = keys(store.connection());
+        assert!(written.iter().flatten().any(Option::is_some), "not vacuous");
+        drop(store);
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "DROP INDEX idx_unresolved_retry_tail; DROP INDEX idx_unresolved_retry_lower;
+                 DROP INDEX idx_unresolved_retry_class; DROP INDEX idx_unresolved_retry_member;
+                 ALTER TABLE l_unresolved_refs DROP COLUMN retry_tail;
+                 ALTER TABLE l_unresolved_refs DROP COLUMN retry_lower;
+                 ALTER TABLE l_unresolved_refs DROP COLUMN retry_class;
+                 ALTER TABLE l_unresolved_refs DROP COLUMN retry_member;
+                 DELETE FROM schema_versions WHERE version = 13;
+                 INSERT OR IGNORE INTO schema_versions (version, applied_at, description) \
+                 VALUES (12, 0, 'v12');",
+            )
+            .unwrap();
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), 13);
+        assert_eq!(keys(store.connection()), written);
+    }
+
+    #[test]
+    fn the_one_pass_retry_reads_what_the_four_lookups_read() {
+        let mut store = store("one-pass-retry");
+        insert_retry_fixture(&mut store);
         let folded_languages = [Language::Php, Language::Pascal, Language::Cfml];
         let ids = |refs: Vec<UnresolvedRef>| -> Vec<i64> {
             refs.into_iter()
@@ -5024,7 +5172,7 @@ mod tests {
             let wanted: HashSet<&str> = names.iter().map(String::as_str).collect();
             let mut out = BTreeSet::new();
             out.extend(ids(store
-                .unresolved_refs_by_name_tails(names, ceiling)
+                .unresolved_refs_by_name_tails_scanned(names, ceiling)
                 .unwrap()));
             out.extend(ids(store
                 .unresolved_refs_by_folded_names(&[Language::Php], &rooted)
@@ -5055,7 +5203,7 @@ mod tests {
         };
         let one = |names: &[String], ceiling: usize| -> Vec<String> {
             store
-                .unresolved_refs_retried_by_names(names, ceiling, &folded_languages)
+                .unresolved_refs_retried_by_names(names, ceiling)
                 .unwrap()
                 .into_iter()
                 .map(|reference| reference.reference_name)
@@ -5069,6 +5217,9 @@ mod tests {
             &["make"],
             &["FirstName"],
             &["helper", "make"],
+            &["c"],
+            &["b::c"],
+            &["A"],
             &["Other"],
             &["nothing"],
             &[],
@@ -5076,7 +5227,7 @@ mod tests {
             for ceiling in [1, 3, 500] {
                 let names = names(list);
                 let read = store
-                    .unresolved_refs_retried_by_names(&names, ceiling, &folded_languages)
+                    .unresolved_refs_retried_by_names(&names, ceiling)
                     .unwrap();
                 assert_eq!(ids(read), four(&names, ceiling), "{list:?} at {ceiling}");
             }

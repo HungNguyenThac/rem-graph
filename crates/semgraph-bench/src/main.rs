@@ -123,6 +123,13 @@ struct Args {
 
     #[arg(
         long,
+        value_name = "DB",
+        help = "Open a SQLite database with the current store, so an older schema migrates in place"
+    )]
+    migrate: Option<PathBuf>,
+
+    #[arg(
+        long,
         value_names = ["LEFT", "RIGHT"],
         num_args = 2,
         help = "Compare two canonical graphs, each a SQLite database or a golden directory; \
@@ -214,6 +221,12 @@ fn run(args: &Args) -> Result<()> {
             eprintln!("wrote {}", md_path.display());
         }
         return Ok(());
+    }
+
+    if let Some(db) = &args.migrate {
+        let store = semgraph_store::Store::open(db)
+            .with_context(|| format!("migrating {}", db.display()))?;
+        eprintln!("{}: schema {}", db.display(), store.schema_version()?);
     }
 
     if let Some(paths) = &args.gen_golden {

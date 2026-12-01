@@ -183,7 +183,8 @@ const NODE_COLS: &[&str] = &[
     "return_type",
     "updated_at",
 ];
-const REF_COLS: &[&str] = &[
+/// The columns of `unresolved_refs`, its retry keys (schema 13) last.
+const UNRESOLVED_COLS: &[&str] = &[
     "from_node_id",
     "reference_name",
     "reference_kind",
@@ -193,6 +194,10 @@ const REF_COLS: &[&str] = &[
     "file_path",
     "language",
     "reference_subkind",
+    "retry_tail",
+    "retry_lower",
+    "retry_class",
+    "retry_member",
 ];
 const RESOLVED_COLS: &[&str] = &[
     "id",
@@ -282,8 +287,8 @@ const TABLES: &[T] = &[
         view: "unresolved_refs",
         phys: "l_unresolved_refs",
         code: 4,
-        cols: REF_COLS,
-        phys_cols: REF_COLS,
+        cols: UNRESOLVED_COLS,
+        phys_cols: UNRESOLVED_COLS,
         rid_col: Some("id"),
         key: &[],
         insert: Insert::Plain,
@@ -635,7 +640,7 @@ fn reuse_key(view: &str) -> Option<(&'static str, Vec<&'static str>)> {
         )),
         "unresolved_refs" => Some((
             "p.from_node_id = NEW.from_node_id AND p.reference_name = NEW.reference_name",
-            REF_COLS.to_vec(),
+            UNRESOLVED_COLS.to_vec(),
         )),
         "resolved_refs" => Some((
             "p.from_node_id = NEW.from_node_id AND p.line = NEW.line AND p.col = NEW.col",
@@ -2455,6 +2460,44 @@ mod tests {
             .unwrap();
         assert_eq!(count(&root, "SELECT count(*) FROM file_stats"), 0);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Schema 13: a retry lookup seeks its key's partial index through every
+    /// kind of view (a lone root, a child, a child's sync), never scans the
+    /// parked references.
+    #[test]
+    fn retry_lookups_seek_their_key_index_through_every_view() {
+        let (lone_dir, lone) = unlayered("retry-plans");
+        let (dir, _root) = layered("retry-plans-child");
+        let child = open(&dir.join("db.sqlite"), 2);
+        let (syncing, _) = sync(&dir.join("db.sqlite"), 3);
+        for conn in [&lone, &child, &syncing] {
+            for key in ["retry_tail", "retry_lower", "retry_class", "retry_member"] {
+                let plan: Vec<String> = conn
+                    .prepare(&format!(
+                        "EXPLAIN QUERY PLAN SELECT id FROM unresolved_refs \
+                         WHERE {key} IN (SELECT value FROM json_each('[\"a\"]'))"
+                    ))
+                    .unwrap()
+                    .query_map([], |r| r.get(3))
+                    .unwrap()
+                    .collect::<rusqlite::Result<_>>()
+                    .unwrap();
+                let index = format!("idx_unresolved_{key}");
+                assert!(
+                    plan.iter().any(|step| step.contains(&index)),
+                    "{key}: {plan:?}"
+                );
+                assert!(
+                    !plan
+                        .iter()
+                        .any(|step| step.starts_with("SCAN unresolved_refs")),
+                    "{key}: {plan:?}"
+                );
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&lone_dir).unwrap();
     }
 
     /// A view that is a join cannot be flattened as the right side of a LEFT

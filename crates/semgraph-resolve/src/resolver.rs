@@ -3412,11 +3412,7 @@ impl ReferenceResolver {
         // method's name, however many share the method's tail (W4-PHP-02);
         // and a PHP, Pascal or CFML name in another case (`formatprice()`)
         // for its name in any case (W4-PHP-03).
-        let by_retry = store.unresolved_refs_retried_by_names(
-            &names,
-            NAME_TAIL_RETRY_CEILING,
-            &crate::name_matcher::CASE_INSENSITIVE_LANGUAGES,
-        )?;
+        let by_retry = store.unresolved_refs_retried_by_names(&names, NAME_TAIL_RETRY_CEILING)?;
         let scoped = union_persisted_refs([by_files, by_sites, by_names, by_retry])?;
 
         let parallel = scoped.len() >= parallel_refs

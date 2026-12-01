@@ -2004,11 +2004,7 @@ fn is_unnamed_test_double(
         .is_some_and(|text| text.contains(owner))
 }
 
-/// Languages whose identifiers resolve regardless of case (upstream
-/// `CASE_INSENSITIVE_LANGUAGES`: PHP, Pascal/Delphi, CFML; COBOL is not
-/// extracted, and VB.NET joins with its extractor).
-pub const CASE_INSENSITIVE_LANGUAGES: [Language; 3] =
-    [Language::Php, Language::Pascal, Language::Cfml];
+pub use semgraph_core::types::CASE_INSENSITIVE_LANGUAGES;
 
 /// Whether `language` is one of [`CASE_INSENSITIVE_LANGUAGES`].
 pub(crate) fn is_case_insensitive_language(language: Language) -> bool {

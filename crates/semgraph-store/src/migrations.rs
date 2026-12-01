@@ -2,7 +2,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::schema::BASE_SCHEMA;
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 12;
+pub const CURRENT_SCHEMA_VERSION: i64 = 13;
 pub const FRESH_SCHEMA_DESCRIPTION: &str = "Initial schema includes all migrations";
 
 /// The schema of the layered store (`lens.rs`): physical `l_*` tables read
@@ -16,6 +16,11 @@ const LAYERED_SCHEMA_VERSION: i64 = 11;
 /// (`layers.branch`, `layers.worktree`, `layers.head`).
 const LAYER_BRANCH_SCHEMA_VERSION: i64 = 12;
 
+/// Schema 13 keys each parked reference by what a sync retries it by when a
+/// name changes (`l_unresolved_refs.retry_*`), so that lookup is an index
+/// seek instead of a scan of every parked reference.
+const RETRY_KEYS_SCHEMA_VERSION: i64 = 13;
+
 pub fn ensure_schema_and_migrations(conn: &mut Connection) -> rusqlite::Result<()> {
     if get_current_version(conn)? == 0 {
         initialize_fresh_schema(conn)?;
@@ -24,6 +29,9 @@ pub fn ensure_schema_and_migrations(conn: &mut Connection) -> rusqlite::Result<(
     require_layered_schema(conn)?;
     if get_current_version(conn)? < LAYER_BRANCH_SCHEMA_VERSION {
         key_layers_by_branch(conn)?;
+    }
+    if get_current_version(conn)? < RETRY_KEYS_SCHEMA_VERSION {
+        key_parked_references_for_retry(conn)?;
     }
 
     // The upstream golden `.schema` includes sqlite_stat1 from maintenance/ANALYZE;
@@ -141,6 +149,59 @@ fn key_layers_by_branch(conn: &mut Connection) -> rusqlite::Result<()> {
     tx.commit()
 }
 
+/// Schema 12 to 13: the retry keys of every parked reference, written as a
+/// sync writes them, and their indexes. In place, in one transaction: the
+/// columns are added empty and only the rows some key applies to are read
+/// (one scan, once).
+fn key_parked_references_for_retry(conn: &mut Connection) -> rusqlite::Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute_batch(
+        "ALTER TABLE l_unresolved_refs ADD COLUMN retry_tail TEXT;
+         ALTER TABLE l_unresolved_refs ADD COLUMN retry_lower TEXT;
+         ALTER TABLE l_unresolved_refs ADD COLUMN retry_class TEXT;
+         ALTER TABLE l_unresolved_refs ADD COLUMN retry_member TEXT;",
+    )?;
+    {
+        let mut read = tx.prepare(&format!(
+            "SELECT rid, reference_name, reference_kind, language FROM l_unresolved_refs \
+             WHERE instr(reference_name, '.') > 0 OR instr(reference_name, ':') > 0 \
+             OR language IN ({})",
+            crate::queries::retry_lower_languages_sql()
+        ))?;
+        let mut write = tx.prepare(
+            "UPDATE l_unresolved_refs SET retry_tail = ?2, retry_lower = ?3, \
+             retry_class = ?4, retry_member = ?5 WHERE rid = ?1",
+        )?;
+        let mut rows = read.query([])?;
+        while let Some(row) = rows.next()? {
+            let rid: i64 = row.get(0)?;
+            let keys = crate::queries::retry_keys(
+                &row.get::<_, String>(1)?,
+                &row.get::<_, String>(2)?,
+                &row.get::<_, String>(3)?,
+            )?;
+            if !keys.is_empty() {
+                write.execute(params![rid, keys.tail, keys.lower, keys.class, keys.member])?;
+            }
+        }
+    }
+    tx.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_unresolved_retry_tail ON l_unresolved_refs(retry_tail) WHERE retry_tail IS NOT NULL;
+         CREATE INDEX IF NOT EXISTS idx_unresolved_retry_lower ON l_unresolved_refs(retry_lower) WHERE retry_lower IS NOT NULL;
+         CREATE INDEX IF NOT EXISTS idx_unresolved_retry_class ON l_unresolved_refs(retry_class) WHERE retry_class IS NOT NULL;
+         CREATE INDEX IF NOT EXISTS idx_unresolved_retry_member ON l_unresolved_refs(retry_member) WHERE retry_member IS NOT NULL;",
+    )?;
+    tx.execute(
+        "INSERT OR IGNORE INTO schema_versions (version, applied_at, description) VALUES (?, ?, ?)",
+        params![
+            RETRY_KEYS_SCHEMA_VERSION,
+            now_millis(),
+            "Key parked references for retry"
+        ],
+    )?;
+    tx.commit()
+}
+
 /// Fail closed: there is no in-place path from the pre-layer tables.
 fn require_layered_schema(conn: &Connection) -> rusqlite::Result<()> {
     let current = get_current_version(conn)?;
@@ -248,7 +309,14 @@ mod tests {
              );
              INSERT INTO layers (id, project_identity, parent_id, epoch, status)
                  VALUES (1, 'root', NULL, 1, 'active');
-             UPDATE schema_versions SET version = 11 WHERE version = 12;
+             DROP INDEX idx_unresolved_retry_tail; DROP INDEX idx_unresolved_retry_lower;
+             DROP INDEX idx_unresolved_retry_class; DROP INDEX idx_unresolved_retry_member;
+             ALTER TABLE l_unresolved_refs DROP COLUMN retry_tail;
+             ALTER TABLE l_unresolved_refs DROP COLUMN retry_lower;
+             ALTER TABLE l_unresolved_refs DROP COLUMN retry_class;
+             ALTER TABLE l_unresolved_refs DROP COLUMN retry_member;
+             DELETE FROM schema_versions;
+             INSERT INTO schema_versions (version, applied_at, description) VALUES (11, 0, 'v11');
              INSERT INTO l_project_metadata (key, value, updated_at) VALUES ('kept', 'yes', 0);",
         )
         .unwrap();

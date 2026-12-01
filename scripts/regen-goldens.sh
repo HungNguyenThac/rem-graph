@@ -151,6 +151,14 @@ mini_rebuild() {
     command -v sqlite3 >/dev/null 2>&1 || die "--mini-$keep needs the sqlite3 CLI"
     local committed="$repo/reference/golden/mini/colby.db" fresh work log
     [ -f "$committed" ] || die "missing $committed"
+    # The committed rows on the current schema: the store migrates a copy in
+    # place (adding what a newer schema derives from the rows), so the rows
+    # copied below have every column the fresh database has.
+    new_scratch mini-migrated
+    cp "$committed" "$scratch_dir/colby.db"
+    "$bench_bin" --migrate "$scratch_dir/colby.db" >/dev/null 2>&1 \
+        || die "bench --migrate failed for mini"
+    committed="$scratch_dir/colby.db"
     new_scratch mini
     work="$scratch_dir"
     cp -a "$repo/crates/semgraph-bench/fixtures/mini/." "$work/"
@@ -196,6 +204,7 @@ mini_rebuild() {
         INSERT INTO file_stats         SELECT * FROM src.file_stats;
         COMMIT;
         DETACH src;"
+    committed="$repo/reference/golden/mini/colby.db"
     cp "$fresh" "$committed"
     dump_golden "$committed" "$repo/reference/golden/mini"
     if [ "$keep" = transplant ]; then
