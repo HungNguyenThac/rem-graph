@@ -600,7 +600,10 @@ impl Store {
         {
             return Ok(None);
         }
+        let waiting = Instant::now();
         let sync_lock = SyncLock::acquire_waiting(paths, deadline, &mut cancelled)?;
+        let acquired = Instant::now();
+        tracing::debug!(target: "sync_phase", project = %paths.project().display(), phase = "wait", us = acquired.duration_since(waiting).as_micros() as u64);
         let lease = IndexLease::acquire_shared_existing(paths, deadline, cancelled)?;
         if Self::extraction_status(paths) != ExtractionStatus::Current {
             return Ok(None);
@@ -628,6 +631,7 @@ impl Store {
             baseline: conn.total_changes(),
             private: 0.into(),
         });
+        tracing::debug!(target: "sync_phase", project = %paths.project().display(), phase = "open", us = acquired.elapsed().as_micros() as u64);
         Ok(Some(Box::new(Self {
             conn,
             path: db_path,
@@ -900,7 +904,11 @@ impl Store {
     /// rather than as an error. Any genuine failure propagates.
     pub fn finish_current_mutation(self) -> Result<()> {
         if let Some(sync_tx) = &self.sync_tx {
+            let start = Instant::now();
             sync_tx.commit(&self.conn, &self.path, self.epoch.is_some())?;
+            if let Some(paths) = &self.guarded_paths {
+                tracing::debug!(target: "sync_phase", project = %paths.project().display(), phase = "commit", us = start.elapsed().as_micros() as u64);
+            }
         }
         if self.sync_lock.is_some() {
             return self.finish_shared_sync();
@@ -917,6 +925,7 @@ impl Store {
     /// needs, the log keeps the rest for a later checkpoint, and readers read
     /// it through.
     fn finish_shared_sync(self) -> Result<()> {
+        let start = Instant::now();
         let path = self.path.clone();
         let checkpoint = |source| StoreError::CheckpointWal {
             path: path.clone(),
@@ -942,6 +951,9 @@ impl Store {
             }
             Err(error) => return Err(checkpoint(error)),
         }
+        if let Some(paths) = &self.guarded_paths {
+            tracing::debug!(target: "sync_phase", project = %paths.project().display(), phase = "checkpoint", us = start.elapsed().as_micros() as u64);
+        }
         let Self {
             conn,
             lease,
@@ -952,6 +964,9 @@ impl Store {
             .map_err(|(_conn, source)| StoreError::Close { path, source })?;
         drop(lease);
         drop(sync_lock);
+        if let Some(paths) = &self.guarded_paths {
+            tracing::debug!(target: "sync_phase", project = %paths.project().display(), phase = "release");
+        }
         Ok(())
     }
 

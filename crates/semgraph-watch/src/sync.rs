@@ -759,7 +759,9 @@ fn fold_sync(
     // No log valve: an open transaction cannot be checkpointed, and its log
     // holds each page it changes once however often it changes it.
     let body = body.inspect(|_| {
+        let start = Instant::now();
         crate::chunks::run_chunk_pass(&mut store, project_root, max_file_size, None);
+        tracing::debug!(target: "sync_phase", project = %project_root.display(), phase = "chunk", us = start.elapsed().as_micros() as u64);
     });
     // The layer's epoch ends after the chunk pass, its last write, and only
     // for a body that succeeded: a failed one leaves the layer mid-sync.
@@ -947,6 +949,7 @@ fn sync_changed_paths_in_scope(
     let _active = cancel.map(SyncCancellation::enter);
     match open_sync_writer(paths, cancel)? {
         SyncWriter::Incremental(mut store) => {
+            let body_start = Instant::now();
             let body = (|| {
                 // Rows change only for these paths, so the git record stays
                 // valid once they are in its always-reclassified set (#1878).
@@ -979,6 +982,7 @@ fn sync_changed_paths_in_scope(
                     |_, _| {},
                 )
             })();
+            tracing::debug!(target: "sync_phase", project = %project_root.display(), phase = "body", us = body_start.elapsed().as_micros() as u64, ok = body.is_ok());
             fold_sync(store, project_root, scope.options.max_file_size, body)
         }
         SyncWriter::MigrationRequired(authorization) => crate::migrate::migrate_project(
