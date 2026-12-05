@@ -71,6 +71,57 @@ fn routing_log(root: &Path) -> Vec<Value> {
 }
 
 #[test]
+fn routing_log_rotates_without_persisting_prompts() {
+    let dir = test_dir();
+    let root = dir.0.join("p");
+    write_project(&root);
+    let root_str = root.to_str().unwrap();
+    cli(&dir, &["init", root_str], true);
+
+    let log_path = root.join(".semgraph/routing.jsonl");
+    let old_marker = "legacy-prompt-marker";
+    let new_symbol_marker = "pruneLru";
+    let new_nl_marker = "new-nl-prompt-marker";
+    fs::write(
+        &log_path,
+        format!("{{\"query\":\"{old_marker}\"}}\n").repeat(40_000),
+    )
+    .unwrap();
+
+    for query in [
+        new_symbol_marker,
+        &format!("what expires soon {new_nl_marker}"),
+    ] {
+        let response = cli(&dir, &["semantic", query, "-p", root_str], true);
+        assert_eq!(
+            serde_json::from_str::<Value>(&response).unwrap()["query"],
+            query
+        );
+        cli(&dir, &["explore", query, "-p", root_str], true);
+    }
+
+    let rotated = fs::read_to_string(root.join(".semgraph/routing.jsonl.1")).unwrap();
+    assert!(rotated.contains(old_marker));
+    let current = fs::read_to_string(&log_path).unwrap();
+    assert!(!rotated.contains(new_symbol_marker));
+    assert!(!rotated.contains(new_nl_marker));
+    assert!(!current.contains(new_symbol_marker));
+    assert!(!current.contains(new_nl_marker));
+
+    let mut lines = current.lines();
+    for route in ["symbol", "nl"] {
+        let record: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+        assert_eq!(record["route"], route);
+        assert!(record["ts"].as_u64().is_some(), "{record}");
+        assert!(record["tokens"].as_u64().is_some(), "{record}");
+        assert!(record["seeds"].as_u64().is_some(), "{record}");
+        assert!(record["nameRatio"].as_f64().is_some(), "{record}");
+        assert_eq!(record.as_object().unwrap().len(), 5, "{record}");
+    }
+    assert!(lines.next().is_none());
+}
+
+#[test]
 fn one_explore_call_locates_a_question_and_traces_its_callers() {
     let dir = test_dir();
     let root = dir.0.join("p");
@@ -98,7 +149,7 @@ fn one_explore_call_locates_a_question_and_traces_its_callers() {
     let log = routing_log(&root);
     assert_eq!(log.len(), 1, "{log:?}");
     assert_eq!(log[0]["route"], "nl");
-    assert_eq!(log[0]["query"], QUESTION);
+    assert!(log[0].get("query").is_none());
     assert!(log[0]["seeds"].as_u64().unwrap() >= 1);
 }
 
@@ -315,7 +366,7 @@ fn a_term_locates_what_the_question_does_not_spell() {
     let log = routing_log(&root);
     assert_eq!(log.len(), 1, "{log:?}");
     assert_eq!(log[0]["route"], "nl", "{log:?}");
-    assert_eq!(log[0]["query"], ASKED);
+    assert!(log[0].get("query").is_none());
 }
 
 /// Serve `root` over stdio, ask the question of it and of `other` by

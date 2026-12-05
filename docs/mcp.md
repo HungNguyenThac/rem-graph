@@ -621,10 +621,11 @@ served by a shared daemon sends the switch with each tool call (`_meta` key
 daemon's.
 
 Each classified query appends one line to `<index dir>/routing.jsonl`
-(`ts`, `route`, `tokens`, `nameRatio`, `seeds`, `query`). The prompt hook
-passes the user's prompt as the query, so `query` keeps only its first 200
-characters. The file stays local, is never sent anywhere, and rotates to
-`routing.jsonl.1` past 1 MiB.
+(`ts`, `route`, `tokens`, `nameRatio`, `seeds`). The prompt itself is never
+written to this log. The file stays local, is never sent anywhere, and rotates to
+`routing.jsonl.1` past 1 MiB. Upgrading does not scrub either file: older
+records may still contain up to 200 characters of a prompt. Handle existing
+logs according to your retention policy.
 
 The blast-radius block that `explore` prints reports **measured** test coverage.
 When no test file calls a root directly, semgraph walks UP the caller graph
