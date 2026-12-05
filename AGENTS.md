@@ -1,5 +1,8 @@
 # AGENTS.md — semgraph-rs contributor contract
 
+Read [`CONSTRAINTS.md`](CONSTRAINTS.md) before writing code. Do not weaken it
+to make a change pass.
+
 Semgraph is a deterministic tree-sitter + SQLite/FTS5 code knowledge graph. The
 single `semgraph` binary indexes source, resolves relationships, answers graph
 queries through the CLI and MCP, and can keep an index current through a local
