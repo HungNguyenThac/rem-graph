@@ -1,7 +1,7 @@
 //! `semgraph flows`: the project's declared business flows, looked up in the
 //! index it already has.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -11,8 +11,8 @@ use semgraph_core::config::Config;
 use semgraph_core::flows::{Flow, Flows, ROLES, declaration, directory};
 use semgraph_core::types::Node;
 use semgraph_mcp::flows::{
-    Resolution, Status, index_path, mention_json, mentions, render, report, resolve_flow, section,
-    step_name, summary,
+    Resolution, Status, index_path, mention_json, mentions, render_steps, report, resolve_flow,
+    section, step_name, summary,
 };
 use semgraph_store::Store;
 use serde_json::{Value, json};
@@ -191,6 +191,33 @@ fn list(at: &FlowsAt) -> Result<()> {
     Ok(())
 }
 
+fn observed_calls(store: &Store, resolutions: &[Resolution]) -> Result<Vec<(usize, usize)>> {
+    let mut steps_by_pair = BTreeMap::<_, Vec<usize>>::new();
+    for (i, pair) in resolutions.windows(2).enumerate() {
+        if pair.iter().any(|r| r.status.is_broken()) {
+            continue;
+        }
+        for source in &pair[0].nodes {
+            for target in &pair[1].nodes {
+                steps_by_pair
+                    .entry((source.id.as_str(), target.id.as_str()))
+                    .or_default()
+                    .push(i + 1);
+            }
+        }
+    }
+    let pairs: Vec<_> = steps_by_pair.keys().copied().collect();
+    let mut confirmed = BTreeSet::new();
+    for (src, dst) in store.connected_pairs(semgraph_core::types::EdgeKind::Calls, &pairs)? {
+        confirmed.extend(
+            steps_by_pair[&(src.as_str(), dst.as_str())]
+                .iter()
+                .map(|&step| (step, step + 1)),
+        );
+    }
+    Ok(confirmed.into_iter().collect())
+}
+
 fn show(id: &str, at: &FlowsAt) -> Result<()> {
     let project = Project::open(at)?;
     project.warn();
@@ -207,10 +234,28 @@ fn show(id: &str, at: &FlowsAt) -> Result<()> {
         );
     };
     let resolutions = project.resolve(flow)?;
+    let calls = observed_calls(&project.store, &resolutions)?;
     if at.json {
-        print_json_pretty(&report(flow, &resolutions))?;
+        let mut data = report(flow, &resolutions);
+        data["declaredFields"] = json!(["order", "role", "symbol", "file", "kind", "via", "note"]);
+        data["locationsSource"] = json!("index");
+        for (i, step) in flow.steps.iter().enumerate() {
+            data["steps"][i]["statusSource"] = json!(if step.symbol.is_some() {
+                "index"
+            } else {
+                "filesystem"
+            });
+        }
+        data["observedCalls"] = calls
+            .iter()
+            .map(|(from, to)| json!({"fromStep":from,"toStep":to}))
+            .collect();
+        print_json_pretty(&data)?;
     } else {
-        println!("{}", render(flow, &resolutions));
+        println!("{}", render_steps(flow, &resolutions, true));
+        for (from, to) in calls {
+            println!("Observed calls (index): {from} -> {to}");
+        }
     }
     Ok(())
 }
@@ -218,6 +263,14 @@ fn show(id: &str, at: &FlowsAt) -> Result<()> {
 /// A step is touched when a changed file is the one it declares or one it
 /// resolves to. Reads the index as it is, so sync it to the changed code first.
 fn touched(base: Option<&str>, at: &FlowsAt) -> Result<()> {
+    #[derive(serde::Serialize)]
+    struct UnresolvedStep<'a> {
+        flow: &'a str,
+        step: usize,
+        of: usize,
+        symbol: &'a str,
+        status: Status,
+    }
     let project = Project::open(at)?;
     project.warn();
     let changed: BTreeSet<String> = semgraph_watch::changed_files(&project.root, base)?
@@ -225,24 +278,59 @@ fn touched(base: Option<&str>, at: &FlowsAt) -> Result<()> {
         .collect();
     let mut reports = Vec::new();
     let mut lines = Vec::new();
+    let mut unresolved = Vec::new();
+    let mut possible = Vec::new();
     for flow in &project.flows.flows {
+        if changed.is_empty() {
+            break;
+        }
         let resolutions = project.resolve(flow)?;
         let mut steps = Vec::new();
         let mut text = Vec::new();
         for (number, (step, resolution)) in (1..).zip(flow.steps.iter().zip(&resolutions)) {
-            let files: BTreeSet<String> = step
-                .file
+            let mut files: BTreeSet<_> = resolution
+                .nodes
                 .iter()
-                .map(|file| index_path(file))
-                .chain(resolution.nodes.iter().map(|n| n.file_path.clone()))
-                .filter(|file| changed.contains(file))
+                .map(|n| n.file_path.as_str())
+                .filter(|file| changed.contains(*file))
                 .collect();
+            if resolution.status == Status::Ambiguous && !files.is_empty() {
+                if at.json {
+                    possible.push(json!({"flow":flow.id,"step":number,"symbol":step_name(step),"status":resolution.status,"candidateFiles":files}));
+                } else {
+                    lines.push(format!(
+                        "{} step {number} [{}] {} possibly touched (ambiguous): {}",
+                        flow.id,
+                        step.role,
+                        step_name(step),
+                        files.iter().copied().collect::<Vec<_>>().join(", ")
+                    ));
+                }
+                files.clear();
+            }
+            let declared = step.file.as_deref().map(index_path);
+            if let Some(file) = declared.as_deref().filter(|f| changed.contains(*f)) {
+                files.insert(file);
+            }
             if files.is_empty() {
+                if resolution.status == Status::Missing
+                    && step.file.is_none()
+                    && let Some(symbol) = step.symbol.as_deref()
+                {
+                    unresolved.push(UnresolvedStep {
+                        flow: &flow.id,
+                        step: number,
+                        of: flow.steps.len(),
+                        symbol,
+                        status: resolution.status,
+                    });
+                }
                 continue;
             }
-            let listed: Vec<&str> = files.iter().map(String::as_str).collect();
+            let listed: Vec<&str> = files.iter().copied().collect();
             let state = match resolution.status {
                 Status::Ok => String::new(),
+                Status::Ambiguous => " (declared path)".to_string(),
                 status => format!(" ({})", status.as_str()),
             };
             text.push(format!(
@@ -267,12 +355,32 @@ fn touched(base: Option<&str>, at: &FlowsAt) -> Result<()> {
         }
     }
     if at.json {
-        print_json_pretty(&json!({ "changedFiles": changed, "flows": reports }))?;
+        let mut result = json!({ "changedFiles": changed, "flows": reports });
+        if !possible.is_empty() {
+            result["possibleSteps"] = json!(possible);
+        }
+        if !unresolved.is_empty() {
+            result["unresolvedSteps"] = json!(unresolved);
+        }
+        print_json_pretty(&result)?;
     } else if project.flows.flows.is_empty() {
         println!("No flows declared in {}", project.flows.dir.display());
-    } else if lines.is_empty() {
+    } else if lines.is_empty() && unresolved.is_empty() {
         println!("No flow touched by {} changed file(s)", changed.len());
     } else {
+        if !unresolved.is_empty() {
+            lines.push("Unresolved steps (impact unknown):".to_string());
+            for s in unresolved {
+                lines.push(format!(
+                    "  {} step {}/{}: {} ({})",
+                    s.flow,
+                    s.step,
+                    s.of,
+                    s.symbol,
+                    s.status.as_str()
+                ));
+            }
+        }
         println!("{}", lines.join("\n"));
     }
     Ok(())

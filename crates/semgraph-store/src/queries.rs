@@ -899,6 +899,35 @@ impl Store {
         }
     }
 
+    /// Retain directed endpoint pairs joined by an edge of `kind`, without loading edge rows.
+    pub fn connected_pairs(
+        &self,
+        kind: EdgeKind,
+        pairs: &[(&str, &str)],
+    ) -> rusqlite::Result<Vec<(String, String)>> {
+        let mut found = Vec::new();
+        for chunk in pairs.chunks((SQLITE_PARAM_CHUNK_SIZE - 1) / 2) {
+            let values = std::iter::repeat_n("(?,?)", chunk.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
+                "WITH wanted(src,dst) AS (VALUES {values}) \
+                SELECT src,dst FROM wanted WHERE EXISTS (\
+                    SELECT 1 FROM edges WHERE source=src AND kind=? AND target=dst)"
+            );
+            let args = chunk
+                .iter()
+                .flat_map(|&(src, dst)| [src, dst])
+                .chain([kind.as_str()]);
+            let mut stmt = self.conn.prepare_cached(&sql)?;
+            let mut rows = stmt.query(rusqlite::params_from_iter(args))?;
+            while let Some(row) = rows.next()? {
+                found.push((row.get::<_, String>(0)?, row.get::<_, String>(1)?));
+            }
+        }
+        Ok(found)
+    }
+
     /// Every edge of `kind`, ordered by row id.
     ///
     /// This is the bulk counterpart to [`Self::edges_by_source_kind`]. Callers
