@@ -126,6 +126,7 @@ pub fn call_tool(
 /// How long a forwarded call waits for the daemon's hello and `initialize`
 /// reply. A daemon that is up answers both at once; one still starting is not
 /// waited for, the session answers the call itself.
+#[cfg(unix)]
 const ATTACH_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// How long a session that failed to attach answers by itself before it tries
@@ -135,6 +136,7 @@ const ATTACH_RETRY_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Added to the daemon's own per-call timeout: a daemon that hits it answers
 /// with its timeout result, and that answer must still be read.
+#[cfg(unix)]
 const REPLY_MARGIN: Duration = Duration::from_secs(5);
 
 /// One initialized MCP session on the daemon.

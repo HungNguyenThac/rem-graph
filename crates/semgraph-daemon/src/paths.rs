@@ -95,6 +95,7 @@ impl DaemonHome {
         self.file("log")
     }
 
+    #[cfg(unix)]
     fn in_root_socket(&self) -> PathBuf {
         self.file("sock")
     }
