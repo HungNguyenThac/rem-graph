@@ -11,7 +11,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, OnceLock};
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use crate::declarations::{Health, check_terms};
 use semgraph_core::config::Config;
@@ -585,9 +585,8 @@ impl SemgraphEngine {
     /// already treats an unreadable file.
     ///
     /// Freshness is fail-closed: it is proven only after successfully loading the
-    /// file record and matching either size + millisecond mtime (the sync fast
-    /// path, with no hash) or, after a stat mismatch, the indexed sha256 content
-    /// hash — of the file's text, or of its size stamp for a file over the limit,
+    /// file record and matching the indexed sha256 content hash of the file's
+    /// decoded text, or of its size stamp for a file over the limit,
     /// which is compared without being read, exactly as indexing hashed it. A
     /// missing/unreadable record or a read failure remains possibly drifted. The
     /// full probe is memoized for the current handler.
@@ -597,45 +596,31 @@ impl SemgraphEngine {
         }
 
         let abs = self.project_root.join(file_path);
-        let probe = match fs::metadata(&abs) {
-            Ok(metadata) if metadata.is_file() => {
-                let stored = match self.store.file_by_path(file_path) {
-                    Ok(Some(file)) => Some(file),
-                    Ok(None) | Err(_) => None,
+        let probe = match semgraph_core::source_file::read_source_file(
+            &abs,
+            file_path,
+            self.config.indexing.max_file_size,
+        ) {
+            Ok((_, source)) => {
+                let stored = self.store.file_by_path(file_path).ok().flatten();
+                let freshness = if source.hash_input().is_some_and(|input| {
+                    stored
+                        .as_ref()
+                        .is_some_and(|file| file.content_hash == hash_content(&input))
+                }) {
+                    SourceFreshness::ProvenFresh
+                } else {
+                    SourceFreshness::PossiblyDrifted
                 };
-                let stat_matches = stored.as_ref().is_some_and(|file| {
-                    file.size == metadata.len() as i64
-                        && metadata_modified_millis(&metadata)
-                            .is_some_and(|mtime| file.modified_at == mtime)
-                });
-                match semgraph_core::source_file::read_source_file(
-                    &abs,
-                    file_path,
-                    self.config.indexing.max_file_size,
-                ) {
-                    Ok((_, source)) => {
-                        let freshness = if stat_matches
-                            || source.hash_input().is_some_and(|input| {
-                                stored
-                                    .as_ref()
-                                    .is_some_and(|file| file.content_hash == hash_content(&input))
-                            }) {
-                            SourceFreshness::ProvenFresh
-                        } else {
-                            SourceFreshness::PossiblyDrifted
-                        };
-                        let content = match source {
-                            semgraph_core::source_file::SourceText::Text(text) => {
-                                Some(Arc::<str>::from(text))
-                            }
-                            _ => None,
-                        };
-                        SourceProbe { content, freshness }
+                let content = match source {
+                    semgraph_core::source_file::SourceText::Text(text) => {
+                        Some(Arc::<str>::from(text))
                     }
-                    Err(_) => SourceProbe::default(),
-                }
+                    _ => None,
+                };
+                SourceProbe { content, freshness }
             }
-            _ => SourceProbe::default(),
+            Err(_) => SourceProbe::default(),
         };
         self.source_probes
             .borrow_mut()
@@ -4491,15 +4476,6 @@ impl SourceProbe {
     fn is_possibly_drifted(&self) -> bool {
         self.freshness == SourceFreshness::PossiblyDrifted
     }
-}
-
-fn metadata_modified_millis(metadata: &fs::Metadata) -> Option<i64> {
-    metadata
-        .modified()
-        .ok()?
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .map(|duration| duration.as_millis() as i64)
 }
 
 #[derive(Clone, Copy)]
@@ -8502,11 +8478,11 @@ mod tests {
         );
         put_nodes(&mut engine, std::slice::from_ref(&target));
 
-        let mut current_lines = indexed_lines;
-        current_lines[999] = "fn different_symbol() {".to_string();
-        current_lines[1000] = "    WRONG_BODY_FROM_DIFFERENT_SYMBOL();".to_string();
-        current_lines[1001] = "}".to_string();
-        write_src(&engine, file, &current_lines.join("\n"));
+        write_src(
+            &engine,
+            file,
+            &indexed.replace("indexed_body", "foreign_body"),
+        );
 
         let tr = engine.execute(
             "semgraph_node",
@@ -8514,7 +8490,7 @@ mod tests {
         );
         let txt = text_of(&tr);
         assert!(
-            !txt.contains("WRONG_BODY_FROM_DIFFERENT_SYMBOL"),
+            !txt.contains("foreign_body"),
             "a drifted indexed range must never be sliced from current bytes: {txt}"
         );
         assert!(
@@ -8558,6 +8534,106 @@ mod tests {
             txt.starts_with("⚠️ Some files referenced below were edited since the last index sync"),
             "possibly-drifted bytes served from a missing-record file need a banner: {txt}"
         );
+    }
+
+    #[test]
+    fn project_source_same_size_and_mtime_rewrite_is_possibly_drifted() {
+        let engine = test_engine();
+        let file = "src/same_stat.rs";
+        let indexed = "fn target() { indexed_body(); }\n";
+        put_indexed_source(&engine, file, indexed, Language::Rust, 1);
+        let path = engine.project_root.join(file);
+        let modified = fs::metadata(&path).unwrap().modified().unwrap();
+        let current = indexed.replace("indexed_body", "foreign_body");
+        assert_eq!(current.len(), indexed.len());
+        write_src(&engine, file, &current);
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+
+        let stat = fs::metadata(&path).unwrap();
+        let record = engine.store.file_by_path(file).unwrap().unwrap();
+        assert_eq!(stat.len() as i64, record.size);
+        assert_eq!(
+            stat.modified()
+                .unwrap()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as i64,
+            record.modified_at
+        );
+
+        let probe = engine.project_source(file);
+        assert_eq!(probe.freshness, SourceFreshness::PossiblyDrifted);
+        assert!(
+            probe.content.is_some(),
+            "content remains available for render paths"
+        );
+        write_src(&engine, file, indexed);
+        let handle = fs::File::options().write(true).open(&path).unwrap();
+        handle
+            .set_modified(modified - Duration::from_secs(60))
+            .unwrap();
+        assert_ne!(handle.metadata().unwrap().modified().unwrap(), modified);
+        engine.source_probes.borrow_mut().clear();
+        assert_eq!(
+            engine.project_source(file).freshness,
+            SourceFreshness::ProvenFresh
+        );
+    }
+
+    #[test]
+    #[ignore = "manual T2 source-probe and line-span latency measurement"]
+    fn source_probe_workloads() {
+        for (files, hits) in [(12, 12), (1, 64)] {
+            let engine = test_engine();
+            let line = "fn target() {}\n";
+            let lines = engine.config.indexing.max_file_size as usize / line.len();
+            let text = line.repeat(lines);
+            let paths: Vec<_> = (0..files).map(|i| format!("src/f{i}.rs")).collect();
+            for path in &paths {
+                put_indexed_source(&engine, path, &text, Language::Rust, 1);
+            }
+            for _ in 0..3 {
+                let mut samples = Vec::new();
+                for request in 0..25 {
+                    engine.source_probes.borrow_mut().clear();
+                    let start = Instant::now();
+                    for hit in 0..hits {
+                        let probe = engine.project_source(&paths[hit % files]);
+                        assert!(!probe.is_possibly_drifted());
+                        let at = if files == 1 { lines - hit } else { 1 };
+                        std::hint::black_box(crate::semantic::line_span(
+                            &probe.content.unwrap(),
+                            at,
+                            at,
+                        ));
+                    }
+                    let elapsed = start.elapsed();
+                    let cache = engine.source_probes.borrow();
+                    assert_eq!(cache.len(), files);
+                    assert_eq!(
+                        cache
+                            .values()
+                            .map(|p| p.content.as_ref().unwrap().len())
+                            .sum::<usize>(),
+                        files * text.len()
+                    );
+                    if request >= 5 {
+                        samples.push(elapsed);
+                    }
+                }
+                samples.sort_unstable();
+                eprintln!(
+                    "files={files} hits={hits} file_bytes={} p95={:?}",
+                    text.len(),
+                    samples[18]
+                );
+            }
+        }
     }
 
     #[test]
