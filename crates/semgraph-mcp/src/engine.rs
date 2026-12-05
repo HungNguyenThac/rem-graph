@@ -3252,6 +3252,9 @@ impl SemgraphEngine {
             let mut fseen = HashSet::new();
             for n in &uniq {
                 if fseen.insert(n.file_path.clone()) {
+                    // Blast-radius paths are part of the answer even when the
+                    // source renderer omits their bodies due to maxFiles.
+                    self.answer_files.borrow_mut().insert(n.file_path.clone());
                     caller_files.push(n.file_path.clone());
                 }
             }
