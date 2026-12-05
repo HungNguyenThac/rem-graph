@@ -116,9 +116,21 @@ impl Repo {
         if in_process {
             cmd.env("SEMGRAPH_NO_DAEMON", "1");
         }
-        let output = cmd.output().expect("run semgraph");
-        assert!(output.status.success(), "{args:?}: {output:?}");
-        String::from_utf8(output.stdout).unwrap()
+        // Wait for the CLI, not for EOF on pipes a detached daemon could inherit.
+        let stdout = self.path("cli.stdout");
+        let stderr = self.path("cli.stderr");
+        let status = cmd
+            .stdin(std::process::Stdio::null())
+            .stdout(fs::File::create(&stdout).unwrap())
+            .stderr(fs::File::create(&stderr).unwrap())
+            .status()
+            .expect("run semgraph");
+        assert!(
+            status.success(),
+            "{args:?}: {}",
+            fs::read_to_string(stderr).unwrap()
+        );
+        fs::read_to_string(stdout).unwrap()
     }
 
     /// `explore` of the question in `tree`, its own path written `<root>`.
@@ -201,15 +213,16 @@ fn running_daemon(project: &Path) -> u32 {
         }
         assert!(
             Instant::now() < deadline,
-            "no daemon for {}",
-            project.display()
+            "no daemon for {}: {}",
+            project.display(),
+            logs(&[project])
         );
         std::thread::sleep(Duration::from_millis(50));
     }
 }
 
 fn stop(pid: u32) {
-    let _ = Command::new("kill").arg(pid.to_string()).status();
+    semgraph_daemon::terminate_pid(pid);
     let deadline = Instant::now() + Duration::from_secs(20);
     while semgraph_daemon::is_process_alive(pid) {
         assert!(Instant::now() < deadline, "daemon {pid} stops");
@@ -239,7 +252,7 @@ impl Daemons {
 impl Drop for Daemons {
     fn drop(&mut self) {
         for pid in &self.0 {
-            let _ = Command::new("kill").arg(pid.to_string()).status();
+            semgraph_daemon::terminate_pid(*pid);
         }
     }
 }
