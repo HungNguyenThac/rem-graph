@@ -439,6 +439,10 @@ fn touched_separates_unknown_impact_from_hits() {
     assert_eq!(data["flows"][0]["steps"].as_array().unwrap().len(), 1);
     assert_eq!(data["flows"][0]["steps"][0]["step"], 2);
 
+    project.git(&["commit", "-qam", "missing symbols at base"]);
+    assert!(project.run(&["sync"]).0);
+    clean(&[]);
+
     // A missing file-only step still has a known path to compare.
     let mut flow: serde_json::Value = serde_json::from_str(FLOW).unwrap();
     flow["steps"] = serde_json::json!([{"role":"logic","file":"a.rs"}]);
