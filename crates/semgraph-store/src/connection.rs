@@ -1872,15 +1872,28 @@ fn read_only_file_uri(db_path: &Path) -> Option<String> {
     };
     #[cfg(not(unix))]
     let path: Vec<u8> = {
-        let text = db_path.to_str()?.replace('\\', "/");
+        let raw = db_path.to_str()?;
+        // Keep a canonical local drive's verbatim spelling. Percent-encoding
+        // its backslashes passes the original filename to the Windows VFS
+        // without turning the namespace prefix into a URI authority.
+        #[cfg(windows)]
+        if matches!(db_path.components().next(), Some(std::path::Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::VerbatimDisk(_)))
+        {
+            return Some(encode_read_only_uri(raw.as_bytes()));
+        }
+        let text = raw.replace('\\', "/");
         if text.starts_with("//") {
             return None;
         }
         let drive = text.as_bytes().get(1) == Some(&b':');
         if drive { format!("/{text}") } else { text }.into_bytes()
     };
+    Some(encode_read_only_uri(&path))
+}
+
+fn encode_read_only_uri(path: &[u8]) -> String {
     let mut encoded = String::with_capacity(path.len() + 32);
-    for byte in path {
+    for &byte in path {
         if byte.is_ascii_alphanumeric() || b"-._~/:".contains(&byte) {
             encoded.push(char::from(byte));
         } else {
@@ -1888,7 +1901,23 @@ fn read_only_file_uri(db_path: &Path) -> Option<String> {
         }
     }
     let authority = if encoded.starts_with('/') { "//" } else { "" };
-    Some(format!("file:{authority}{encoded}?mode=ro"))
+    format!("file:{authority}{encoded}?mode=ro")
+}
+
+#[cfg(windows)]
+#[test]
+fn canonical_drive_uri_preserves_namespace_but_shares_are_refused() {
+    assert_eq!(
+        read_only_file_uri(Path::new(r"\\?\C:\index dir\graph.db")).as_deref(),
+        Some("file:%5C%5C%3F%5CC:%5Cindex%20dir%5Cgraph.db?mode=ro")
+    );
+    for path in [
+        r"\\server\share\db",
+        r"\\?\UNC\server\share\db",
+        r"\\.\device",
+    ] {
+        assert!(read_only_file_uri(Path::new(path)).is_none());
+    }
 }
 
 fn validate_extraction_stamp(db_path: &Path, stamp: Option<String>) -> Result<()> {
