@@ -60,3 +60,15 @@ Found 10 symbols across 6 files.
 11	export default defaultTarget;
 ```
 
+#### typescript/extensionless.ts — extensionlessTarget(function)
+
+```typescript
+1	export function extensionlessTarget() {}
+```
+
+#### typescript/js_target.ts — jsTarget(function)
+
+```typescript
+1	export function jsTarget() {}
+```
+

@@ -15,8 +15,6 @@ Found 21 symbols across 11 files.
 #### rust/self_field.rs — run(method), go(method)
 
 ```rust
-1	pub struct Inner {
-2	    pub n: usize,
 3	}
 4	
 5	impl Inner {
@@ -26,9 +24,9 @@ Found 21 symbols across 11 files.
 9	
 10	    pub fn take(&mut self) {}
 11	}
-12	
-13	pub struct Outer {
-14	    pub inner: Inner,
+
+... (gap: Outer (rust/self_field.rs:13)) ...
+
 15	}
 16	
 17	impl Outer {
@@ -38,7 +36,9 @@ Found 21 symbols across 11 files.
 21	}
 22	
 23	pub struct Boxed {
-24	    pub inner: Box<Inner>,
+
+... (gap) ...
+
 25	}
 26	
 27	impl Boxed {
@@ -48,7 +48,9 @@ Found 21 symbols across 11 files.
 31	}
 32	
 33	pub struct Borrowed<'a> {
-34	    pub inner: &'a mut Inner,
+
+... (gap) ...
+
 35	}
 36	
 37	impl<'a> Borrowed<'a> {
@@ -58,45 +60,9 @@ Found 21 symbols across 11 files.
 41	}
 42	
 43	pub struct Optional {
-44	    pub inner: Option<Inner>,
-45	}
-46	
-47	impl Optional {
-48	    pub fn go(&mut self) {
-49	        self.inner.take();
-50	    }
-51	}
-52	
-53	pub struct Scanner {
-54	    pub items: std::vec::IntoIter<u8>,
-55	}
-56	
-57	impl Scanner {
-58	    pub fn next(&mut self) -> Option<u8> {
-59	        self.items.next()
-60	    }
-61	}
-62	
-63	pub struct Other;
-64	
-65	impl Other {
-66	    pub fn next(&mut self) -> Option<u8> {
-67	        None
-68	    }
-69	}
-70	
-71	pub struct Holder<T> {
-72	    pub item: T,
-73	}
-74	
-75	impl<T> Holder<T> {
-76	    pub fn go(&mut self) {
-77	        self.item.run();
-78	    }
-79	}
-80	
-81	pub struct Countdown {
-82	    pub n: usize,
+
+... (gap: go (rust/self_field.rs:48), Scanner (rust/self_field.rs:53), next (rust/self_field.rs:58), Other (rust/self_field.rs:63), Holder (rust/self_field.rs:71), Countdown (rust/self_field.rs:81)) ...
+
 83	}
 84	
 85	impl Countdown {
@@ -109,47 +75,6 @@ Found 21 symbols across 11 files.
 92	}
 93	
 94	pub struct SplitTarget;
-95	
-96	impl SplitTarget {
-97	    pub fn reset(&mut self) {}
-98	}
-99	
-100	pub struct SplitDecoy;
-101	
-102	impl SplitDecoy {
-103	    pub fn reset(&mut self) {}
-104	
-105	    pub fn missing(&mut self) {}
-106	}
-107	
-108	impl SplitTarget {
-109	    pub fn drive(&mut self) {
-110	        self.reset();
-111	        self.missing();
-112	    }
-113	}
-114	
-115	pub trait Drive {
-116	    fn go(&mut self);
-117	}
-118	
-119	pub struct StepDecoy;
-120	
-121	impl StepDecoy {
-122	    pub fn step(&mut self) {}
-123	}
-124	
-125	pub struct Doer;
-126	
-127	impl Doer {
-128	    pub fn step(&mut self) {}
-129	}
-130	
-131	impl Drive for Doer {
-132	    fn go(&mut self) {
-133	        self.step();
-134	    }
-135	}
 ```
 
 #### typescript/namespace.ts — helper(function), run(function), localCaller(function)
@@ -220,4 +145,56 @@ Found 21 symbols across 11 files.
 4	  aliasedTarget();
 5	}
 ```
+
+#### typescript/consumer.ts — runAll(function)
+
+```typescript
+1	import { constAlias as viaConstAlias } from './exports';
+2	import { namedAlias as viaNamedAlias } from './exports';
+3	import defaultExportAlias from './exports';
+4	import { jsTarget as viaJsSpecifier } from './js_target.js';
+5	import { collisionTarget as viaCollision } from './collision.js';
+6	import { extensionlessTarget as viaExtensionless } from './extensionless';
+7	import { missingTarget as viaMissing } from './missing.js';
+8	
+9	export function runAll() {
+10	  viaConstAlias();
+11	  viaNamedAlias();
+12	  defaultExportAlias();
+13	  viaJsSpecifier();
+14	  viaCollision();
+15	  viaExtensionless();
+16	  viaMissing();
+17	}
+```
+
+#### typescript/exports.ts — constTarget(function), namedTarget(function), defaultTarget(function)
+
+```typescript
+1	function constTarget() {}
+2	
+3	export const constAlias = constTarget;
+4	
+5	function namedTarget() {}
+6	
+7	export { namedTarget as namedAlias };
+8	
+9	function defaultTarget() {}
+10	
+11	export default defaultTarget;
+```
+
+#### typescript/collision.ts — collisionTarget(function)
+
+```typescript
+1	export function collisionTarget() {}
+```
+
+#### typescript/extensionless.ts — extensionlessTarget(function)
+
+```typescript
+1	export function extensionlessTarget() {}
+```
+
+> Some file sections were trimmed for size. Gap markers name elided symbols as `name (file:line)` only where room allowed, and the file header prefers them — run another `semgraph_explore` (or `semgraph_node`) for their source.
 
