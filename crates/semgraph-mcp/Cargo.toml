@@ -27,7 +27,7 @@ semgraph-embed = { path = "../semgraph-embed" }
 regex = "1.10"
 # rmcp is now the SOLE MCP transport (Phase E): a regular dependency, no longer
 # feature-gated. The shipped binary links rmcp + tokio + axum unconditionally.
-rmcp = { version = "3.0.1", features = [
+rmcp = { version = "3.9", features = [
     "server",
     "transport-io",
     "transport-streamable-http-server",
@@ -63,7 +63,7 @@ test-hooks = ["semgraph-store/test-hooks", "semgraph-watch/test-hooks"]
 semgraph-mcp = { path = ".", features = ["test-hooks"] }
 semgraph-extract = { path = "../semgraph-extract" }
 # rmcp `client` feature: dev-only, drives the handler over duplex in parity tests.
-rmcp = { version = "3.0.1", features = ["server", "client", "transport-io", "transport-streamable-http-server"] }
+rmcp = { version = "3.9", features = ["server", "client", "transport-io", "transport-streamable-http-server"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "net", "sync", "time"] }
 # reqwest: dev-only HTTP client for the streamable-HTTP integration test.
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
