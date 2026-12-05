@@ -466,7 +466,16 @@ fn sync_precheck(project_root: &Path, paths: &IndexPaths) -> Result<()> {
             }
             .into());
         }
-    } else if Store::has_child_layers(paths)
+    // Leave refused namespaces untouched: even a read of the layer table
+    // through WAL can update the shared-memory sidecar.
+    } else if !paths.tombstone().exists()
+        && matches!(
+            Store::extraction_status(paths),
+            semgraph_store::ExtractionStatus::Current
+                | semgraph_store::ExtractionStatus::Building { .. }
+                | semgraph_store::ExtractionStatus::Outdated { .. }
+        )
+        && Store::has_child_layers(paths)
         && let Some(reason) = crate::git_pending::root_not_clean(project_root)
     {
         return Err(RootNotClean {
