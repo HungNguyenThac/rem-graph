@@ -5185,6 +5185,11 @@ mod tests {
         fs::write(first.0.join("x.ts"), "export const x = 2;\n").unwrap();
         let watched_first = wait_until(|| saw_path(&synced, "lib/x.ts"));
 
+        // FSEvents can deliver the target's write after the corresponding
+        // logical sync callback. Let that burst settle before measuring the
+        // next topology transition, so a delayed first full sync cannot be
+        // mistaken for the retarget's full sync.
+        std::thread::sleep(Duration::from_millis(300));
         let before_retarget = full.load(AtomicOrdering::SeqCst);
         remove_symlink(&link);
         assert!(symlink_at(&second.0, &link, true));
