@@ -218,6 +218,14 @@ fn show(id: &str, at: &FlowsAt) -> Result<()> {
 /// A step is touched when a changed file is the one it declares or one it
 /// resolves to. Reads the index as it is, so sync it to the changed code first.
 fn touched(base: Option<&str>, at: &FlowsAt) -> Result<()> {
+    #[derive(serde::Serialize)]
+    struct UnresolvedStep<'a> {
+        flow: &'a str,
+        step: usize,
+        of: usize,
+        symbol: &'a str,
+        status: Status,
+    }
     let project = Project::open(at)?;
     project.warn();
     let changed: BTreeSet<String> = semgraph_watch::changed_files(&project.root, base)?
@@ -225,7 +233,11 @@ fn touched(base: Option<&str>, at: &FlowsAt) -> Result<()> {
         .collect();
     let mut reports = Vec::new();
     let mut lines = Vec::new();
+    let mut unresolved = Vec::new();
     for flow in &project.flows.flows {
+        if changed.is_empty() {
+            break;
+        }
         let resolutions = project.resolve(flow)?;
         let mut steps = Vec::new();
         let mut text = Vec::new();
@@ -238,6 +250,18 @@ fn touched(base: Option<&str>, at: &FlowsAt) -> Result<()> {
                 .filter(|file| changed.contains(file))
                 .collect();
             if files.is_empty() {
+                if resolution.status == Status::Missing
+                    && step.file.is_none()
+                    && let Some(symbol) = step.symbol.as_deref()
+                {
+                    unresolved.push(UnresolvedStep {
+                        flow: &flow.id,
+                        step: number,
+                        of: flow.steps.len(),
+                        symbol,
+                        status: resolution.status,
+                    });
+                }
                 continue;
             }
             let listed: Vec<&str> = files.iter().map(String::as_str).collect();
@@ -267,12 +291,29 @@ fn touched(base: Option<&str>, at: &FlowsAt) -> Result<()> {
         }
     }
     if at.json {
-        print_json_pretty(&json!({ "changedFiles": changed, "flows": reports }))?;
+        let mut result = json!({ "changedFiles": changed, "flows": reports });
+        if !unresolved.is_empty() {
+            result["unresolvedSteps"] = json!(unresolved);
+        }
+        print_json_pretty(&result)?;
     } else if project.flows.flows.is_empty() {
         println!("No flows declared in {}", project.flows.dir.display());
-    } else if lines.is_empty() {
+    } else if lines.is_empty() && unresolved.is_empty() {
         println!("No flow touched by {} changed file(s)", changed.len());
     } else {
+        if !unresolved.is_empty() {
+            lines.push("Unresolved steps (impact unknown):".to_string());
+            for s in unresolved {
+                lines.push(format!(
+                    "  {} step {}/{}: {} ({})",
+                    s.flow,
+                    s.step,
+                    s.of,
+                    s.symbol,
+                    s.status.as_str()
+                ));
+            }
+        }
         println!("{}", lines.join("\n"));
     }
     Ok(())

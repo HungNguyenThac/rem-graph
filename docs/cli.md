@@ -894,6 +894,12 @@ against `HEAD`; with `--base <ref>`, those since the ref's merge base with
 `HEAD`. Uncommitted and untracked files count in both. It needs a git work tree,
 only reports (exit 0), and like `check` reads the index as it is.
 
+With a nonempty diff, a missing symbol with no declared file has unknown
+impact. `flows touched` lists it separately (`unresolvedSteps` in JSON), not
+as a hit in `flows`: the symbol may already have been missing before the diff.
+A declared path can still be compared even if its file no longer exists.
+When no step has unknown impact, the JSON field is absent.
+
 ```bash
 semgraph sync . && semgraph flows touched -p . --base origin/main
 ```

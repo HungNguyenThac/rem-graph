@@ -223,11 +223,8 @@ fn semantic_results_carry_the_flows_they_hold() {
     assert!(answer["flows"][0].get("phrase").is_none(), "{text}");
 }
 
-#[test]
-fn touched_names_the_steps_the_changes_reach() {
-    let project = Project::new();
-    project.write(".semgraph/flows/enrollment.json", FLOW);
-    let git = |args: &[&str]| {
+impl Project {
+    fn git(&self, args: &[&str]) {
         let output = Command::new("git")
             .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
             .args([
@@ -237,14 +234,21 @@ fn touched_names_the_steps_the_changes_reach() {
                 "core.hooksPath=/dev/null",
             ])
             .args(args)
-            .current_dir(&project.0)
+            .current_dir(&self.0)
             .env_remove("GIT_DIR")
             .env_remove("GIT_WORK_TREE")
             .env_remove("GIT_INDEX_FILE")
             .output()
             .expect("run git");
         assert!(output.status.success(), "{args:?}: {output:?}");
-    };
+    }
+}
+
+#[test]
+fn touched_names_the_steps_the_changes_reach() {
+    let project = Project::new();
+    project.write(".semgraph/flows/enrollment.json", FLOW);
+    let git = |args: &[&str]| project.git(args);
     git(&["init", "-q", "-b", "main"]);
     git(&["add", "src"]);
     git(&["commit", "-q", "-m", "base"]);
@@ -269,6 +273,66 @@ fn touched_names_the_steps_the_changes_reach() {
     assert!(ok && text.contains(step), "{text}");
     let (ok, text) = project.run(&["flows", "touched", "--base", "nowhere"]);
     assert!(!ok && text.contains("git diff"), "{text}");
+}
+
+#[test]
+fn touched_separates_unknown_impact_from_hits() {
+    let project = Project::new();
+    project.write(".semgraph/flows/enrollment.json", FLOW);
+    project.write("b.rs", "");
+    project.git(&["init", "-q"]);
+    project.git(&["add", "src", "b.rs"]);
+    project.git(&["add", "-f", ".semgraph/flows/enrollment.json"]);
+    project.git(&["commit", "-qm", "base"]);
+    let touched = || {
+        let args = ["flows", "touched", "--base", "HEAD"];
+        let (ok, text) = project.run(&args);
+        assert!(ok, "{text}");
+        let (ok, data) = project.run(&[&args[..], &["--json"]].concat());
+        assert!(ok, "{data}");
+        (
+            text,
+            serde_json::from_str::<serde_json::Value>(&data).unwrap(),
+        )
+    };
+    let clean = |files: &[&str]| {
+        let (text, data) = touched();
+        assert!(text.contains("No flow touched"), "{text}");
+        assert_eq!(data, serde_json::json!({"changedFiles":files,"flows":[]}));
+    };
+    clean(&[]);
+    project.write("b.rs", "// unrelated\n");
+    clean(&["b.rs"]);
+    fs::remove_file(project.0.join("src/service.ts")).unwrap();
+    assert!(project.run(&["sync"]).0);
+    let (text, data) = touched();
+    assert!(
+        text.contains("Unresolved steps")
+            && text.contains("enrollment step 1/2: EnrollmentService.enroll (missing)")
+            && !text.contains("No flow touched"),
+        "{text}"
+    );
+    assert_eq!(data["flows"], serde_json::json!([]));
+    let unresolved = serde_json::json!([{"flow":"enrollment","step":1,"of":2,"symbol":"EnrollmentService.enroll","status":"missing"}]);
+    assert_eq!(data["unresolvedSteps"], unresolved);
+    fs::remove_file(project.0.join("src/repo.ts")).unwrap();
+    assert!(project.run(&["sync"]).0);
+    let (text, data) = touched();
+    assert!(
+        text.contains("save (missing): src/repo.ts") && text.contains("Unresolved steps"),
+        "{text}"
+    );
+    assert_eq!(data["unresolvedSteps"], unresolved);
+    assert_eq!(data["flows"][0]["steps"].as_array().unwrap().len(), 1);
+    assert_eq!(data["flows"][0]["steps"][0]["step"], 2);
+
+    // A missing file-only step still has a known path to compare.
+    let mut flow: serde_json::Value = serde_json::from_str(FLOW).unwrap();
+    flow["steps"] = serde_json::json!([{"role":"logic","file":"a.rs"}]);
+    project.write(".semgraph/flows/enrollment.json", &flow.to_string());
+    project.git(&["commit", "-qam", "missing file at base"]);
+    project.write("b.rs", "// changed again\n");
+    clean(&["b.rs"]);
 }
 
 #[test]
