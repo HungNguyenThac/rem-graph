@@ -284,7 +284,7 @@ fn spawn_stdio_reader(project: &Path, barrier: &LeaseBarrier) -> ChildGuard {
     let mut child = command.spawn().expect("spawn stdio MCP reader");
     child
         .stdin
-        .take()
+        .as_mut()
         .expect("stdio MCP stdin")
         .write_all(&mcp_frames(project))
         .expect("write stdio MCP frames");
@@ -429,8 +429,11 @@ fn reader_lease_spans_stamp_check_through_last_row() {
     // Direct stdio MCP.
     {
         let barrier = LeaseBarrier::new();
-        let reader = spawn_stdio_reader(project.path(), &barrier);
+        let mut reader = spawn_stdio_reader(project.path(), &barrier);
         release_shared_arrivals(&barrier, project.path(), "stdio MCP");
+        // EOF shuts down the server, including its background catch-up thread.
+        // Keep it alive until every lease reported by that process was probed.
+        drop(reader.child_mut().stdin.take());
         assert_successful_mcp_output(&reader.finish(), "stdio MCP reader");
     }
 
