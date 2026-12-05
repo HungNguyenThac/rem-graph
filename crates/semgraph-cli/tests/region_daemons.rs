@@ -110,12 +110,22 @@ impl Repo {
     }
 
     fn run(&self, args: &[&str], in_process: bool) -> String {
-        let output = self
+        // Wait for the CLI, not for EOF on pipes inherited by its daemon.
+        let stdout = self.path("cli.stdout");
+        let stderr = self.path("cli.stderr");
+        let status = self
             .command(args, in_process)
-            .output()
+            .stdin(std::process::Stdio::null())
+            .stdout(fs::File::create(&stdout).unwrap())
+            .stderr(fs::File::create(&stderr).unwrap())
+            .status()
             .expect("run semgraph");
-        assert!(output.status.success(), "{args:?}: {output:?}");
-        String::from_utf8(output.stdout).unwrap()
+        assert!(
+            status.success(),
+            "{args:?}: {}",
+            fs::read_to_string(stderr).unwrap()
+        );
+        fs::read_to_string(stdout).unwrap()
     }
 
     /// Add `name()` to a ticket's tree, commit it and sync its layer.
@@ -171,13 +181,13 @@ impl Daemons {
 impl Drop for Daemons {
     fn drop(&mut self) {
         for pid in &self.0 {
-            let _ = Command::new("kill").arg(pid.to_string()).status();
+            semgraph_daemon::terminate_pid(*pid);
         }
     }
 }
 
 fn kill(pid: u32) {
-    let _ = Command::new("kill").arg(pid.to_string()).status();
+    semgraph_daemon::terminate_pid(pid);
     let deadline = Instant::now() + WAIT;
     while semgraph_daemon::is_process_alive(pid) {
         assert!(Instant::now() < deadline, "daemon {pid} stops");
