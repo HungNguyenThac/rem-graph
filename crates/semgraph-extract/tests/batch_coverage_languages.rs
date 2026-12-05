@@ -107,12 +107,9 @@ typedef IntCallback = void Function(int);
         result.nodes
     );
     assert_node(&result.nodes, NodeKind::Enum, "Color");
-    // enum constants
-    assert!(
-        result.nodes.iter().any(|n| n.name == "red"),
-        "enum constant red should extract; nodes={:#?}",
-        result.nodes
-    );
+    for member in ["red", "green", "blue"] {
+        assert_node(&result.nodes, NodeKind::EnumMember, member);
+    }
 }
 
 #[test]

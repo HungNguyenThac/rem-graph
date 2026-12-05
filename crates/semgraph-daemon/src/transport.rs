@@ -26,12 +26,8 @@ pub use interprocess::local_socket::Listener;
 pub use interprocess::local_socket::Stream;
 
 /// Async (tokio) local-socket types for the daemon accept loop. `AsyncListener`
-/// yields `AsyncStream`s whose split halves are `AsyncRead`/`AsyncWrite`, and on
-/// unix expose `AsFd` for the force-close reap handle.
-pub use interprocess::local_socket::tokio::{
-    Listener as AsyncListener, RecvHalf as AsyncRecvHalf, SendHalf as AsyncSendHalf,
-    Stream as AsyncStream,
-};
+/// yields a duplex `AsyncStream` for each session.
+pub use interprocess::local_socket::tokio::{Listener as AsyncListener, Stream as AsyncStream};
 
 /// Resolved rendezvous address for a project daemon. On unix `socket_path` is
 /// the `.sock` filesystem path; on windows it holds the BARE namespaced name
