@@ -313,6 +313,7 @@ pub struct Store {
     // can unlock.
     pub(crate) conn: Connection,
     path: PathBuf,
+    snapshot_generation: u64,
     access: StoreAccess,
     guarded_paths: Option<IndexPaths>,
     lease: Option<IndexLease>,
@@ -390,7 +391,33 @@ enum StoreAccess {
 }
 
 impl Store {
+    /// Process-local ordering for snapshot-backed caches. Readers sample the
+    /// clock before pinning SQLite; each cache retains its own invalidation fence.
+    pub fn snapshot_generation(&self) -> u64 {
+        self.snapshot_generation
+    }
+
+    /// Recheck a destructive segment cleanup against committed state, not
+    /// the potentially older snapshot that triggered it.
+    pub fn has_current_child_layers(&self) -> Result<bool> {
+        let conn = open_read_snapshot(self.path())?;
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM main.layers WHERE id <> ?1 AND status = 'active')",
+            [crate::lens::ROOT],
+            |row| row.get(0),
+        )
+        .map_err(|source| StoreError::Open {
+            path: self.path.clone(),
+            source,
+        })
+    }
+
+    pub fn advance_snapshot_generation() -> u64 {
+        SNAPSHOT_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
+    }
+
     pub fn open(db_path: &Path) -> Result<Self> {
+        let snapshot_generation = snapshot_generation();
         if let Some(parent) = db_path.parent() {
             std::fs::create_dir_all(parent).map_err(|source| StoreError::CreateDir {
                 path: parent.to_path_buf(),
@@ -424,6 +451,7 @@ impl Store {
         let (layer, ..) = open_lens(&conn, None, crate::lens::LensMode::Write, db_path)?;
 
         Ok(Self {
+            snapshot_generation,
             conn,
             path: db_path.to_path_buf(),
             access: StoreAccess::Legacy,
@@ -442,6 +470,7 @@ impl Store {
     /// [`Self::finish_epoch`].
     #[cfg(any(test, feature = "test-hooks"))]
     pub fn open_layer(db_path: &Path, layer: i64, mode: crate::lens::LensMode) -> Result<Self> {
+        let snapshot_generation = snapshot_generation();
         let sql = |source| StoreError::Configure {
             path: db_path.to_path_buf(),
             source,
@@ -463,6 +492,7 @@ impl Store {
             private: 0.into(),
         });
         Ok(Self {
+            snapshot_generation,
             conn,
             path: db_path.to_path_buf(),
             access: StoreAccess::Legacy,
@@ -593,6 +623,7 @@ impl Store {
         deadline: Instant,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<Option<Box<Self>>> {
+        let snapshot_generation = snapshot_generation();
         // Nothing is touched, `sync.lock` not even created, for a namespace
         // this path does not serve; the state is read again under the lease.
         if !paths.permanent_lock().is_file()
@@ -633,6 +664,7 @@ impl Store {
         });
         tracing::debug!(target: "sync_phase", project = %paths.project().display(), phase = "open", us = acquired.elapsed().as_micros() as u64);
         Ok(Some(Box::new(Self {
+            snapshot_generation,
             conn,
             path: db_path,
             access: StoreAccess::StateWrite,
@@ -748,6 +780,7 @@ impl Store {
                 })?;
                 // A sync is one transaction, from its lens (which marks the
                 // layer mid-sync) to `finish_current_mutation`.
+                let snapshot_generation = snapshot_generation();
                 let sync_tx = (purpose == StoreWritePurpose::IncrementalSync)
                     .then(|| SyncTx::begin(&conn, &db_path))
                     .transpose()?;
@@ -765,6 +798,7 @@ impl Store {
                     private: 0.into(),
                 });
                 Ok(StoreWriteOpen::Current(Box::new(Self {
+                    snapshot_generation,
                     conn,
                     path: db_path,
                     access: StoreAccess::StateWrite,
@@ -878,8 +912,10 @@ impl Store {
             }
         })?;
         // A rebuild always builds the root layer (`refuse_in_child_layer`).
+        let snapshot_generation = snapshot_generation();
         let (layer, ..) = open_lens(&conn, None, crate::lens::LensMode::Write, &db_path)?;
         Ok(Self {
+            snapshot_generation,
             conn,
             path: db_path,
             access: StoreAccess::StateWrite,
@@ -1030,6 +1066,7 @@ impl Store {
             conn,
             path,
             access: _,
+            snapshot_generation: _,
             guarded_paths: _,
             lease,
             sync_lock: _,
@@ -1624,7 +1661,14 @@ fn open_lens(
     Ok((layer, working))
 }
 
+static SNAPSHOT_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn snapshot_generation() -> u64 {
+    SNAPSHOT_GENERATION.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 fn open_current_read_only(paths: &IndexPaths, lease: IndexLease) -> Result<Store> {
+    let snapshot_generation = snapshot_generation();
     let conn = corroborate_current_database(paths)?;
     let (layer, ..) = open_lens(
         &conn,
@@ -1633,6 +1677,7 @@ fn open_current_read_only(paths: &IndexPaths, lease: IndexLease) -> Result<Store
         &paths.current_db(),
     )?;
     Ok(Store {
+        snapshot_generation,
         layer,
         conn,
         path: paths.current_db(),
