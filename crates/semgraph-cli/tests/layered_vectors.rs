@@ -356,6 +356,10 @@ fn check_dirty_ticket(tree: &Path) {
             assert!(refused.contains(expected), "{refused}");
         }
         assert!(!refused.contains(PRIVATE_A));
+        assert!(
+            !refused.contains("edited since the last index sync"),
+            "{refused}"
+        );
     }
 }
 

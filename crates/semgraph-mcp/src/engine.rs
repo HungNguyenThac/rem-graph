@@ -763,6 +763,12 @@ impl SemgraphEngine {
                 let tr = self.with_flows(tr);
                 let tr = match &health {
                     Some(health) if *health != semgraph_watch::WatchHealth::Healthy => {
+                        if tool_name == "semgraph_explore" {
+                            // Only source sections retained in the final answer count.
+                            self.answer_files
+                                .borrow_mut()
+                                .extend(self.source_citations.borrow().iter().cloned());
+                        }
                         self.refuse_drifted_answer(tr)
                     }
                     _ => tr,
@@ -937,8 +943,7 @@ impl SemgraphEngine {
     /// While auto-sync is paused or stopped the graph is frozen: a graph answer
     /// that names a file changed (or gone) since its last sync would present
     /// stale edges as current, so the drifted files are named instead of the
-    /// answer (upstream #1959). `semgraph_node` and explore keep their own
-    /// per-file drift gates, which serve or omit current bytes.
+    /// answer (upstream #1959). `semgraph_node` keeps its per-file drift gate.
     fn refuse_drifted_answer(&self, result: ToolResult) -> ToolResult {
         if result.is_error == Some(true) {
             return result;
@@ -951,6 +956,8 @@ impl SemgraphEngine {
         if stale.is_empty() {
             return result;
         }
+        // The replacement answer no longer contains any cited source.
+        self.source_citations.borrow_mut().clear();
         let mut lines = vec![
             "⚠️ Semgraph cannot answer from this index:".to_string(),
             "These files changed or became unavailable after their last sync:".to_string(),
