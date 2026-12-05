@@ -445,8 +445,8 @@ warning.
 `semgraph uninit --force` in a child worktree stops its region's daemon,
 removes its layer from the shared index and removes its `layer.json`; every
 other layer keeps what it sees. Moving a layer onto another parent is
-`uninit --force` and `init --parent <new parent>`. `semgraph layers rm
-<branch> [-p <worktree>]` removes a layer from any worktree of the
+`uninit --force` and `init --parent <new parent>`.
+`semgraph layers rm <branch> [-p <worktree>]` removes a layer from any worktree of the
 repository, for a branch whose worktree is gone. Both refuse a layer other
 layers build on, naming them. `layers rm` also refuses a layer whose worktree
 a session is using at one of the store's region daemons, and `layers prune`
@@ -464,8 +464,8 @@ The layer of a deleted branch that no layer builds on is removed when the
 root syncs and when `init --parent` runs, each with a log line naming the
 branch; a renamed branch is a deleted one, and its worktree runs `init
 --parent` again. If git cannot list the branches, or lists no main branch,
-nothing is removed. `semgraph layers prune [--merged] [--dry-run] [-p
-<worktree>]` does the same on request, finishes stopped removals, with
+nothing is removed. `semgraph layers prune [--merged] [--dry-run] [-p <worktree>]`
+does the same on request, finishes stopped removals, with
 `--merged` also removes the leaf layers whose branch is contained in its
 parent's (merged, or without commits of its own: git cannot tell the two
 apart) and checked out in no worktree, and drops every dead row no layer
