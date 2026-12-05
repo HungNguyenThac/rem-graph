@@ -10337,7 +10337,7 @@ mod formatter_and_env_tests {
 
         env.assert_intact();
         install_completions(Shell::PowerShell).unwrap();
-        let script = dir.join("semgraph/completion.ps1");
+        let script = dir.join("semgraph").join("completion.ps1");
         assert!(script.is_file());
         env.assert_intact();
         install_completions(Shell::PowerShell).unwrap();
