@@ -310,6 +310,55 @@ const CACHE: &str = "src/cache.ts";
 const PRIVATE_A: &str = "private_ticket_a_37f9";
 const CACHE_QUERY: &str = "how does pruneLru discard entries past their deadline";
 
+fn check_dirty_ticket(tree: &Path) {
+    use semgraph_watch::{WatchHealth, register_watch_health_for_tests};
+
+    let engine = semgraph_mcp::SemgraphEngine::open(tree).unwrap();
+    let ask = |tool| {
+        let answer = engine.execute(tool, &serde_json::json!({"query": CACHE_QUERY}));
+        assert_ne!(answer.is_error, Some(true), "{answer:?}");
+        answer.content.into_iter().next().unwrap().text
+    };
+    {
+        let _healthy = register_watch_health_for_tests(tree, WatchHealth::Healthy);
+        let semantic: serde_json::Value = serde_json::from_str(&ask("semgraph_semantic")).unwrap();
+        let hit = semantic["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|hit| hit["file_path"] == CACHE)
+            .unwrap();
+        assert_eq!(hit["start_line"], 1);
+        assert!(
+            hit.get("content").is_none() && hit.get("matched").is_none(),
+            "{hit}"
+        );
+        let graph = ask("semgraph_explore");
+        assert!(
+            graph.contains("edited since the last index sync") && graph.contains(PRIVATE_A),
+            "{graph}"
+        );
+    }
+    let _paused = register_watch_health_for_tests(
+        tree,
+        WatchHealth::Recovering {
+            reason: "writer contention".into(),
+        },
+    );
+    for tool in ["semgraph_semantic", "semgraph_explore"] {
+        let refused = ask(tool);
+        for expected in [
+            "auto-sync is RECOVERING",
+            "cannot answer from this index",
+            "- src/cache.ts",
+            "Retry after a successful semgraph sync",
+        ] {
+            assert!(refused.contains(expected), "{refused}");
+        }
+        assert!(!refused.contains(PRIVATE_A));
+    }
+}
+
 #[test]
 fn sibling_tickets_keep_their_own_cache_source_and_ranking() {
     let repo = Repo::new("siblings");
@@ -351,6 +400,7 @@ fn sibling_tickets_keep_their_own_cache_source_and_ranking() {
     assert!(expected.0.to_string().contains("in ticket B"));
     assert!(expected.1.contains("in ticket B"));
     write(&a, CACHE, &cache.replace("not expired yet", PRIVATE_A));
+    check_dirty_ticket(&a);
     assert_eq!(ask(&b), expected, "while A is dirty");
     repo.run(&["sync", s(&a)], true);
     for tool in ["semantic", "explore"] {

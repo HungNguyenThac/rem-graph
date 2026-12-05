@@ -51,6 +51,7 @@ time = { workspace = true }
 mimalloc = { version = "0.1.52", default-features = false, features = ["v2"] }
 
 [dev-dependencies]
+semgraph-watch = { path = "../semgraph-watch", features = ["test-hooks"] }
 rusqlite = { workspace = true }
 semgraph-bench = { path = "../semgraph-bench" }
 # Feature-unifies the Store's lease barrier into `CARGO_BIN_EXE_semgraph` only
