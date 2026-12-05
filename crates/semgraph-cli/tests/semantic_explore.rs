@@ -402,6 +402,25 @@ fn broken_model(dir: &TestDir) -> PathBuf {
     broken
 }
 
+/// Wait for the CLI itself, not EOF on pipes inherited by a detached daemon.
+fn daemon_cli_stdout(cmd: &mut Command) -> String {
+    let capture = assert_fs::TempDir::new().unwrap();
+    let stdout = capture.path().join("stdout");
+    let stderr = capture.path().join("stderr");
+    let status = cmd
+        .stdin(std::process::Stdio::null())
+        .stdout(fs::File::create(&stdout).unwrap())
+        .stderr(fs::File::create(&stderr).unwrap())
+        .status()
+        .expect("run semgraph binary");
+    assert!(
+        status.success(),
+        "{cmd:?}: {}",
+        fs::read_to_string(stderr).unwrap()
+    );
+    fs::read_to_string(stdout).unwrap()
+}
+
 /// Run the binary with daemons allowed and `model` as its model directory.
 fn cli_daemon(args: &[&str], model: &Path, no_daemon: bool) -> String {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_semgraph"));
@@ -413,9 +432,7 @@ fn cli_daemon(args: &[&str], model: &Path, no_daemon: bool) -> String {
     if no_daemon {
         cmd.env("SEMGRAPH_NO_DAEMON", "1");
     }
-    let output = cmd.output().expect("run semgraph binary");
-    assert!(output.status.success(), "{args:?}: {output:?}");
-    String::from_utf8(output.stdout).expect("utf8 stdout")
+    daemon_cli_stdout(&mut cmd)
 }
 
 /// The live daemon's pid once its socket accepts, waiting up to 20 s.
@@ -442,7 +459,7 @@ struct KillOnDrop(u32);
 
 impl Drop for KillOnDrop {
     fn drop(&mut self) {
-        let _ = Command::new("kill").arg(self.0.to_string()).status();
+        semgraph_daemon::terminate_pid(self.0);
     }
 }
 
@@ -500,7 +517,7 @@ fn explore_and_the_prompt_hook_ask_the_running_daemon() {
         .env("SEMGRAPH_SEMANTIC", "0")
         .env("SEMGRAPH_MODEL_PATH", &good)
         .env_remove("SEMGRAPH_NO_DAEMON");
-    let off = String::from_utf8(off.output().unwrap().stdout).unwrap();
+    let off = daemon_cli_stdout(&mut off);
     assert!(
         !off.contains("#### src/cache.ts"),
         "the switch reaches a caller even while a semantic daemon runs:\n{off}"
@@ -603,16 +620,14 @@ fn a_watcher_sync_is_seen_by_the_next_question_to_the_daemon() {
     let root_str = root.to_str().unwrap();
     cli(&dir, &["init", root_str], true);
     let ask = |question: &str| -> String {
-        let out = Command::new(env!("CARGO_BIN_EXE_semgraph"))
-            .args(["explore", question, "-p", root_str])
-            .env("SEMGRAPH_MODEL_PATH", dir.0.join("model"))
-            .env_remove("SEMGRAPH_NO_WATCH")
-            .env_remove("SEMGRAPH_NO_DAEMON")
-            .env_remove("SEMGRAPH_SEMANTIC")
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{out:?}");
-        String::from_utf8(out.stdout).unwrap()
+        daemon_cli_stdout(
+            Command::new(env!("CARGO_BIN_EXE_semgraph"))
+                .args(["explore", question, "-p", root_str])
+                .env("SEMGRAPH_MODEL_PATH", dir.0.join("model"))
+                .env_remove("SEMGRAPH_NO_WATCH")
+                .env_remove("SEMGRAPH_NO_DAEMON")
+                .env_remove("SEMGRAPH_SEMANTIC"),
+        )
     };
     let question = "where are stale entries swept away";
     assert!(!ask(question).contains("#### src/extra.ts"));
