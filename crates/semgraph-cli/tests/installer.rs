@@ -151,9 +151,11 @@ fn cursor_local_injects_path_arg() {
     assert_eq!(args[0], "serve");
     assert_eq!(args[1], "--mcp");
     assert_eq!(args[2], "--path");
+    let configured = std::path::Path::new(args[3].as_str().expect("project path argument"));
+    assert!(configured.is_absolute());
     assert_eq!(
-        args[3],
-        Value::String(fx.project.to_string_lossy().into_owned())
+        configured.canonicalize().unwrap(),
+        fx.project.canonicalize().unwrap()
     );
 
     fx.run(&["uninstall", "--target=cursor", "--local"]);
