@@ -310,6 +310,69 @@ const CACHE: &str = "src/cache.ts";
 const PRIVATE_A: &str = "private_ticket_a_37f9";
 const CACHE_QUERY: &str = "how does pruneLru discard entries past their deadline";
 
+fn recovering_explore_after_edit(file: &str) -> String {
+    let repo = Repo::new("graph-control");
+    let tree = repo.path("master");
+    repo.run(&["init", s(&tree)], true);
+    let engine = semgraph_mcp::SemgraphEngine::open(&tree).unwrap();
+    let _guard = semgraph_watch::register_watch_health_for_tests(
+        &tree,
+        semgraph_watch::WatchHealth::Recovering {
+            reason: "writer contention".into(),
+        },
+    );
+    let ask = || {
+        let answer = engine.execute(
+            "semgraph_explore",
+            &serde_json::json!({"query":"src/cache.ts pruneLru", "maxFiles":1}),
+        );
+        assert_ne!(answer.is_error, Some(true), "{answer:?}");
+        let text = answer.content.into_iter().next().unwrap().text;
+        assert!(text.contains("auto-sync is RECOVERING"), "{text}");
+        text
+    };
+    let before = ask();
+    assert!(
+        before
+            .lines()
+            .any(|line| line.contains("in `src/tick.ts`") && line.contains("`pruneLru`")),
+        "{before}"
+    );
+    assert!(
+        before.contains("#### src/cache.ts") && !before.contains("#### src/tick.ts"),
+        "{before}"
+    );
+    assert!(!before.contains("src/user.ts"), "{before}");
+    write(&tree, file, "export function replacement() {}\n");
+    ask()
+}
+
+#[test]
+fn recovering_explore_refuses_drifted_caller_without_rendered_source() {
+    let answer = recovering_explore_after_edit("src/tick.ts");
+    for expected in [
+        "cannot answer from this index",
+        "- src/tick.ts",
+        "Retry after a successful semgraph sync",
+    ] {
+        assert!(answer.contains(expected), "{answer}");
+    }
+    assert!(!answer.contains("### Blast radius"), "{answer}");
+}
+
+#[test]
+fn recovering_explore_answers_despite_unrelated_drift() {
+    let answer = recovering_explore_after_edit("src/user.ts");
+    assert!(
+        !answer.contains("cannot answer from this index"),
+        "{answer}"
+    );
+    assert!(
+        answer.contains("in `src/tick.ts`") && answer.contains("#### src/cache.ts"),
+        "{answer}"
+    );
+}
+
 fn check_dirty_ticket(tree: &Path) {
     use semgraph_watch::{WatchHealth, register_watch_health_for_tests};
 
