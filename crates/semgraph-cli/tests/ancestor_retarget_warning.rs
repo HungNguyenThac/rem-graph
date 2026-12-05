@@ -9,8 +9,11 @@
 //! resolution, and asserts on STDERR: a mutating command's stdout is parsed by
 //! scripts, and `stdout_purity.rs` pins that contract.
 
+#[path = "support/diagnostic_path.rs"]
+mod diagnostic_path;
 #[path = "support/temp_root.rs"]
 mod temp_root;
+use diagnostic_path::diagnostic_path;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -72,19 +75,6 @@ fn parent_indexed_child_not(dir: &TestDir) -> (PathBuf, PathBuf) {
     let (out, err, ok) = cli_in(dir.path(), &["init", parent.to_str().unwrap()]);
     assert!(ok, "init parent failed: stdout={out} stderr={err}");
     (parent, child)
-}
-
-// Windows canonicalization adds a verbatim drive prefix to the fixture;
-// the CLI reports the process working directory in its ordinary spelling.
-fn diagnostic_path(path: &Path) -> &str {
-    let text = path.to_str().expect("UTF-8 fixture path");
-    #[cfg(windows)]
-    if let Some(std::path::Component::Prefix(prefix)) = path.components().next()
-        && matches!(prefix.kind(), std::path::Prefix::VerbatimDisk(_))
-    {
-        return text.strip_prefix(r"\\?\").unwrap();
-    }
-    text
 }
 
 /// The parent path is a PREFIX of the child path, and an unrelated warning (the
