@@ -2,29 +2,93 @@
 //! code the index defines. Both are read on every call, so they are checked
 //! when read and nothing is stored in the index.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 
 use semgraph_core::config::Config;
 use semgraph_core::flows::Flows;
 use semgraph_core::terms::Terms;
+use semgraph_core::types::Node;
 use semgraph_store::Store;
 use serde_json::{Value, json};
 
-use crate::flows::{Names, Status, resolve_name, resolve_read};
+use crate::flows::{Names, Resolution, Status, resolve_name, resolve_read, segments_from_end};
 
 /// A name of a phrase, looked up.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TermName<'t> {
     pub phrase: &'t str,
     pub name: &'t str,
     pub status: Status,
+    pub candidates: Arc<[(String, i64)]>,
 }
 
 /// A term's name carries no file, kind or role: the real definition wins over a
 /// test's stand-in.
-fn term_status(names: &Names, name: &str) -> Status {
-    resolve_name(names, name, None, None, true).status
+fn resolve_term(names: &Names, name: &str) -> Resolution {
+    resolve_name(names, name, None, None, true)
+}
+
+/// Resolve each relevant declared name once, then attach its phrases only to
+/// returned node IDs. Other definitions still participate in disambiguation.
+pub(crate) fn node_term_labels(
+    store: &Store,
+    terms: &Terms,
+    nodes: &[Node],
+) -> anyhow::Result<HashMap<String, BTreeSet<String>>> {
+    if terms.entries().next().is_none() {
+        return Ok(HashMap::new());
+    }
+    let short: HashSet<_> = nodes.iter().map(|n| n.name.as_str()).collect();
+    // In reverse segment order, all nodes matching a qualified suffix form one
+    // contiguous prefix range. Store each path once, not every possible suffix.
+    let mut paths: Vec<Vec<_>> = nodes
+        .iter()
+        .map(|n| segments_from_end(&n.qualified_name).collect())
+        .collect();
+    paths.sort_unstable();
+    let relevant = |name: &str| {
+        if short.contains(name) {
+            return true;
+        }
+        if !name.contains(['.', ':']) {
+            return false;
+        }
+        let suffix: Vec<_> = segments_from_end(name).collect();
+        let i = paths.partition_point(|path| path < &suffix);
+        suffix.len() > 1 && paths.get(i).is_some_and(|path| path.starts_with(&suffix))
+    };
+    let mut phrases_by_name = BTreeMap::<&str, Vec<&str>>::new();
+    for (phrase, names) in terms.entries() {
+        for name in names {
+            if relevant(name) {
+                phrases_by_name.entry(name).or_default().push(phrase);
+            }
+        }
+    }
+    let mut labels = HashMap::<_, BTreeSet<_>>::new();
+    if phrases_by_name.is_empty() {
+        return Ok(labels);
+    }
+    let names = Names::read(store, phrases_by_name.keys().copied())?;
+    let wanted: HashSet<_> = nodes.iter().map(|n| n.id.as_str()).collect();
+    for (name, phrases) in phrases_by_name {
+        let found = resolve_term(&names, name);
+        if found.status == Status::Ok {
+            for n in found
+                .nodes
+                .into_iter()
+                .filter(|n| wanted.contains(n.id.as_str()))
+            {
+                labels
+                    .entry(n.id)
+                    .or_default()
+                    .extend(phrases.iter().map(|s| (*s).to_owned()));
+            }
+        }
+    }
+    Ok(labels)
 }
 
 /// Every name of every phrase, in order.
@@ -37,12 +101,29 @@ pub fn check_terms<'t>(
         .flat_map(|(phrase, names)| names.iter().map(move |name| (phrase, name.as_str())))
         .collect();
     let names = Names::read(store, pairs.iter().map(|(_, name)| *name))?;
+    let mut by_name = HashMap::new();
     Ok(pairs
         .into_iter()
-        .map(|(phrase, name)| TermName {
-            phrase,
-            name,
-            status: term_status(&names, name),
+        .map(|(phrase, name)| {
+            let (status, candidates) = by_name.entry(name).or_insert_with(|| {
+                let found = resolve_term(&names, name);
+                let candidates = if found.status == Status::Ambiguous {
+                    found
+                        .nodes
+                        .into_iter()
+                        .map(|n| (n.file_path, n.start_line))
+                        .collect()
+                } else {
+                    Arc::default()
+                };
+                (found.status, candidates)
+            });
+            TermName {
+                phrase,
+                name,
+                status: *status,
+                candidates: Arc::clone(candidates),
+            }
         })
         .collect())
 }
@@ -109,7 +190,7 @@ impl Health {
                 let missing: BTreeSet<&str> = term_names
                     .iter()
                     .copied()
-                    .filter(|name| term_status(&names, name) == Status::Missing)
+                    .filter(|name| resolve_term(&names, name).status == Status::Missing)
                     .collect();
                 (phrases > 0 || terms.clashes > 0).then_some(TermsHealth {
                     phrases,

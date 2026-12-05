@@ -1363,21 +1363,13 @@ impl SemgraphEngine {
                 )));
             }
             self.note_symbols(&pinned);
-            if pinned.len() == 1 {
-                let rendered = self.render_node_section(&pinned[0], include_code)?;
-                return Ok(ToolResult::text(truncate_output(&rendered)));
-            }
             return Ok(ToolResult::text(truncate_output(
-                &self.render_ambiguous_node(symbol, &pinned, include_code)?,
+                &self.render_node_matches(symbol, &pinned, include_code)?,
             )));
         }
         self.note_symbols(&matches);
-        if matches.len() == 1 {
-            let rendered = self.render_node_section(&matches[0], include_code)?;
-            return Ok(ToolResult::text(truncate_output(&rendered)));
-        }
         Ok(ToolResult::text(truncate_output(
-            &self.render_ambiguous_node(symbol, &matches, include_code)?,
+            &self.render_node_matches(symbol, &matches, include_code)?,
         )))
     }
 
@@ -1531,13 +1523,38 @@ impl SemgraphEngine {
         Ok(lines.join("\n"))
     }
 
-    /// Ambiguous-symbol render (`tools.ts:2607-2655`).
-    fn render_ambiguous_node(
+    fn render_node_matches(
         &self,
         symbol: &str,
         matches: &[Node],
         include_code: bool,
     ) -> anyhow::Result<String> {
+        let labels = Terms::load(
+            self.config.terms.as_ref(),
+            &self.project_root,
+            &self.index_dir,
+        )
+        .and_then(|terms| crate::declarations::node_term_labels(&self.store, &terms, matches))
+        .unwrap_or_else(|error| {
+            tracing::warn!("node terms ignored: {error:#}");
+            HashMap::new()
+        });
+        let labeled = |mut text: String, n: &Node| {
+            if let Some(phrases) = labels.get(&n.id) {
+                text.push_str("\n**Declared terms:** ");
+                text.push_str(
+                    &phrases
+                        .iter()
+                        .map(String::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                );
+            }
+            text
+        };
+        if let [node] = matches {
+            return Ok(labeled(self.render_node_section(node, include_code)?, node));
+        }
         let header = format!("**{} definitions named \"{symbol}\"**", matches.len());
         if !include_code {
             let mut out = vec![
@@ -1547,19 +1564,22 @@ impl SemgraphEngine {
                 String::new(),
             ];
             for n in matches {
-                out.push(format!(
-                    "- `{}` ({}) — {}:{}",
-                    n.name,
-                    n.kind.as_str(),
-                    n.file_path,
-                    n.start_line
+                out.push(labeled(
+                    format!(
+                        "- `{}` ({}) — {}:{}",
+                        n.name,
+                        n.kind.as_str(),
+                        n.file_path,
+                        n.start_line
+                    ),
+                    n,
                 ));
             }
             return Ok(out.join("\n"));
         }
         let mut rendered: Vec<String> = Vec::new();
         for n in matches {
-            rendered.push(self.render_node_section(n, true)?);
+            rendered.push(labeled(self.render_node_section(n, true)?, n));
         }
         let mut out = vec![
             header,
@@ -5405,12 +5425,12 @@ fn truncate_output(text: &str) -> String {
     if text.len() <= MAX {
         return text.to_string();
     }
-    let truncated = &text[..MAX];
+    let truncated = &text[..text.floor_char_boundary(MAX)];
     let last_newline = truncated.rfind('\n').unwrap_or(0);
     let cut = if last_newline as f64 > MAX as f64 * 0.8 {
         last_newline
     } else {
-        MAX
+        truncated.len()
     };
     format!("{}\n\n... (output truncated)", &truncated[..cut])
 }
@@ -9921,6 +9941,15 @@ mod tests {
     }
 
     #[test]
+    fn truncate_output_keeps_whole_utf8_characters() {
+        let prefix = "x".repeat(49_999);
+        assert_eq!(
+            truncate_output(&format!("{prefix}ệ")),
+            format!("{prefix}\n\n... (output truncated)")
+        );
+    }
+
+    #[test]
     fn ext_truncate_output_caps_long_text() {
         assert_eq!(truncate_output("hello"), "hello");
         let mut long = "x".repeat(49_000);
@@ -11686,7 +11715,9 @@ mod tests {
                 semgraph_core::types::EdgeKind::Contains,
             )],
         );
-        let out = engine.render_ambiguous_node("Svc", &[class], true).unwrap();
+        let out = engine
+            .render_node_matches("Svc", &[class.clone(), class], true)
+            .unwrap();
         assert!(out.contains("Members"));
     }
 

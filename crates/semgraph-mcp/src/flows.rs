@@ -62,6 +62,10 @@ pub fn index_path(declared: &str) -> String {
     path.strip_prefix("./").unwrap_or(&path).to_string()
 }
 
+pub(crate) fn segments_from_end(name: &str) -> impl Iterator<Item = &str> {
+    name.rsplit(['.', ':']).filter(|part| !part.is_empty())
+}
+
 /// Whether `node` is what `symbol` writes: its name, or a qualified name that
 /// ends the node's own, whole segment by whole segment.
 pub(crate) fn names(symbol: &str, node: &Node) -> bool {
@@ -70,12 +74,9 @@ pub(crate) fn names(symbol: &str, node: &Node) -> bool {
     }
     // Compared from the end without allocating: this runs on every candidate of
     // every declared name, and a common one has hundreds.
-    fn from_end(name: &str) -> impl Iterator<Item = &str> {
-        name.rsplit(['.', ':']).filter(|part| !part.is_empty())
-    }
-    let mut held = from_end(&node.qualified_name);
+    let mut held = segments_from_end(&node.qualified_name);
     let mut wanted = 0;
-    for part in from_end(symbol) {
+    for part in segments_from_end(symbol) {
         if held.next() != Some(part) {
             return false;
         }
@@ -264,14 +265,37 @@ pub fn mentions<'a>(
     // Rank: the question's flows in their order, then by the first node held.
     let mut found: Vec<((bool, usize), Mention<'a>)> = Vec::new();
     let mut existing_files = HashMap::new();
-    for flow in &flows.flows {
+    // Keep the first candidate's position for file-only steps. Symbol steps still
+    // need their own resolution: a shared name does not imply a shared definition.
+    let candidates: Vec<_> = flows
+        .flows
+        .iter()
+        .map(|flow| {
+            let steps: Vec<_> = (1..)
+                .zip(&flow.steps)
+                .filter_map(|(number, step)| {
+                    nodes
+                        .iter()
+                        .position(|node| may_be(step, node))
+                        .map(|first| (number, step, first))
+                })
+                .collect();
+            (flow, steps)
+        })
+        .collect();
+    let names = Names::read(
+        store,
+        candidates.iter().flat_map(|(_, steps)| {
+            steps
+                .iter()
+                .filter_map(|(_, step, _)| step.symbol.as_deref())
+        }),
+    )?;
+    for (flow, steps) in candidates {
         let mut held: Vec<(usize, usize)> = Vec::new();
-        for (number, step) in (1..).zip(&flow.steps) {
-            if !nodes.iter().any(|node| may_be(step, node)) {
-                continue;
-            }
+        for (number, step, first) in steps {
             let at = if step.symbol.is_some() {
-                let resolution = resolve_step(store, project_root, step)?;
+                let resolution = resolve_read(&names, project_root, step);
                 if resolution.status.is_broken() {
                     continue;
                 }
@@ -279,15 +303,11 @@ pub fn mentions<'a>(
                     .iter()
                     .position(|node| resolution.nodes.iter().any(|n| n.id == node.id))
             } else {
-                nodes
-                    .iter()
-                    .position(|node| may_be(step, node))
-                    .filter(|&i| {
-                        let path = nodes[i].file_path.as_str();
-                        *existing_files
-                            .entry(path)
-                            .or_insert_with(|| project_regular_file_exists(project_root, path))
-                    })
+                let path = nodes[first].file_path.as_str();
+                existing_files
+                    .entry(path)
+                    .or_insert_with(|| project_regular_file_exists(project_root, path))
+                    .then_some(first)
             };
             if let Some(at) = at {
                 held.push((at, number));

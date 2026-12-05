@@ -168,6 +168,59 @@ fn show_distinguishes_declarations_from_evidence() {
 }
 
 #[test]
+fn show_requires_a_resolved_caller_before_claiming_a_call() {
+    let p = Project::new();
+    p.write("src/other.ts", "export function enroll() { return false; }");
+    assert!(p.run(&["sync"]).0);
+    for (file, status, calls) in [
+        (None, "ambiguous", false),
+        (Some("src/service.ts"), "ok", true),
+        (Some("src/other.ts"), "ok", false),
+    ] {
+        let mut flow: serde_json::Value = serde_json::from_str(FLOW).unwrap();
+        flow["steps"][0]["symbol"] = "enroll".into();
+        if let Some(file) = file {
+            flow["steps"][0]["file"] = file.into();
+        }
+        p.write(".semgraph/flows/enrollment.json", &flow.to_string());
+        let (ok, text) = p.run(&["flows", "show", "enrollment"]);
+        assert!(ok, "{text}");
+        assert_eq!(
+            text.contains("Observed calls (index): 1 -> 2"),
+            calls,
+            "{text}"
+        );
+        let (ok, text) = p.run(&["flows", "show", "enrollment", "--json"]);
+        assert!(ok, "{text}");
+        let data: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(data["steps"][0]["status"], status);
+        let expected = if calls {
+            serde_json::json!([{"fromStep":1,"toStep":2}])
+        } else {
+            serde_json::json!([])
+        };
+        assert_eq!(data["observedCalls"], expected);
+    }
+}
+
+#[test]
+fn show_preserves_each_repeated_call_in_step_order() {
+    let p = Project::new();
+    let mut flow: serde_json::Value = serde_json::from_str(FLOW).unwrap();
+    let steps = flow["steps"].as_array().unwrap().clone();
+    flow["steps"] = steps.into_iter().cycle().take(100).collect();
+    p.write(".semgraph/flows/enrollment.json", &flow.to_string());
+    let (ok, text) = p.run(&["flows", "show", "enrollment", "--json"]);
+    assert!(ok, "{text}");
+    let data: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let expected: Vec<_> = (1..100)
+        .step_by(2)
+        .map(|i| serde_json::json!({"fromStep":i,"toStep":i+1}))
+        .collect();
+    assert_eq!(data["observedCalls"], serde_json::json!(expected));
+}
+
+#[test]
 fn a_named_directory_serves_a_checkout_without_local_config() {
     let project = Project::new();
     project.write("docs/flows/enrollment.json", FLOW);
@@ -567,6 +620,65 @@ impl Project {
         assert!(ok, "{text}");
         serde_json::from_str(text.lines().next().unwrap_or_default()).unwrap()
     }
+}
+
+#[test]
+fn terms_label_only_the_nodes_their_names_resolve_to() {
+    let p = Project::new();
+    p.write("src/repo.ts", "export class Repo {\n save() {}\n}\n");
+    p.write("src/other.ts", "export class Draft {\n save() {}\n}\n");
+    assert!(p.run(&["sync"]).0);
+    let answers = || {
+        [
+            ("enroll", "src/service.ts"),
+            ("save", "src/repo.ts"),
+            ("save", "src/other.ts"),
+        ]
+        .map(|(symbol, file)| {
+            let (ok, text) = p.run(&["node", symbol, "--file", file]);
+            assert!(ok && text.contains(file), "{text}");
+            text
+        })
+    };
+    let baseline = answers();
+    p.terms(r#"{"terms":{"ghi danh":["EnrollmentService.enroll","save"]}}"#);
+    let ambiguous = answers();
+    assert!(ambiguous[0].contains("ghi danh"));
+    assert_eq!(ambiguous[1..], baseline[1..]);
+    let (ok, text) = p.run(&["terms", "check"]);
+    assert!(
+        ok && text.contains("src/repo.ts:2") && text.contains("src/other.ts:2"),
+        "{text}"
+    );
+    p.terms(r#"{"terms":{"ghi danh":["EnrollmentService.enroll","Repo.save"]}}"#);
+    let qualified = answers();
+    assert_eq!(qualified[0], ambiguous[0]);
+    assert!(qualified[1].contains("ghi danh"));
+    assert_eq!(qualified[2], baseline[2]);
+    p.terms(r#"{"terms":{"first":"save","second":"save","record":"Repo::save"}}"#);
+    let (ok, text) = p.run(&["node", "save"]);
+    assert!(
+        ok && text.matches("**Declared terms:**").count() == 1,
+        "{text}"
+    );
+    assert!(
+        text.split("\n---\n")
+            .any(|section| section.contains("src/repo.ts:2")
+                && section.contains("**Declared terms:** record")),
+        "{text}"
+    );
+    let (ok, text) = p.run(&["terms", "check"]);
+    assert!(ok, "{text}");
+    for phrase in ["first", "second"] {
+        assert!(
+            text.contains(&format!(
+                "ambiguous \"{phrase}\" save\n          src/other.ts:2\n          src/repo.ts:2"
+            )),
+            "{text}"
+        );
+    }
+    fs::remove_file(p.0.join(".semgraph/terms.json")).unwrap();
+    assert_eq!(answers(), baseline);
 }
 
 #[test]

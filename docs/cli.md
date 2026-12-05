@@ -811,9 +811,14 @@ before editing the table.
 prints one line each:
 
 - `ok`: one definition;
-- `ambiguous`: several definitions fit. Only reported, since a term only adds
-  words to a search;
+- `ambiguous`: several definitions fit. Their indexed `file:line` locations
+  follow; ambiguity alone does not fail the check;
 - `missing`: none does.
+
+In symbol mode, `node` shows a declared term on a definition only when one of
+the phrase's names resolves to that definition without ambiguity. A different
+ambiguous name in the same phrase neither adds nor suppresses labels. Search
+expansion is unchanged.
 
 A name carries no file or kind, and is looked up as a flow step's `symbol` is
 (below), except that a test's definition counts only when there is no other. It
