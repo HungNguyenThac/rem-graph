@@ -343,7 +343,11 @@ mod tests {
 
         let ours = rendezvous_name(&DaemonHome::resolve(&project).unwrap());
         assert_ne!(ours, upstream_hash, "the hash salt must differ");
-        let socket = DaemonHome::resolve(&project).unwrap().tmp_socket();
+        let home = DaemonHome::resolve(&project).unwrap();
+        #[cfg(unix)]
+        let socket = home.tmp_socket();
+        #[cfg(windows)]
+        let socket = home.socket();
         let file = socket.file_name().unwrap().to_str().unwrap();
         assert!(file.starts_with("semgraph-v2-"), "{file}");
         assert_ne!(file, format!("{UPSTREAM_PREFIX}{upstream_hash}.sock"));
