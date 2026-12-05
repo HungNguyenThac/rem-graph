@@ -1872,7 +1872,20 @@ fn read_only_file_uri(db_path: &Path) -> Option<String> {
     };
     #[cfg(not(unix))]
     let path: Vec<u8> = {
-        let text = db_path.to_str()?.replace('\\', "/");
+        let text = db_path.to_str()?;
+        // canonicalize() returns a verbatim drive prefix for local files. Do
+        // not strip other namespaces (notably verbatim UNC and device paths).
+        #[cfg(windows)]
+        let text = match db_path.components().next() {
+            Some(std::path::Component::Prefix(p))
+                if matches!(p.kind(), std::path::Prefix::VerbatimDisk(_))
+                    && db_path.is_absolute() =>
+            {
+                text.strip_prefix(r"\\?\")?
+            }
+            _ => text,
+        };
+        let text = text.replace('\\', "/");
         if text.starts_with("//") {
             return None;
         }
@@ -1889,6 +1902,22 @@ fn read_only_file_uri(db_path: &Path) -> Option<String> {
     }
     let authority = if encoded.starts_with('/') { "//" } else { "" };
     Some(format!("file:{authority}{encoded}?mode=ro"))
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn canonical_drive_uri_preserves_read_only_path_and_rejects_network_namespaces() {
+    assert_eq!(
+        read_only_file_uri(Path::new(r"\\?\C:\a b\x#y.db")).as_deref(),
+        Some("file:///C:/a%20b/x%23y.db?mode=ro")
+    );
+    for path in [
+        r"\\server\share\x.db",
+        r"\\?\UNC\server\share\x.db",
+        r"\\.\pipe\x",
+    ] {
+        assert!(read_only_file_uri(Path::new(path)).is_none());
+    }
 }
 
 fn validate_extraction_stamp(db_path: &Path, stamp: Option<String>) -> Result<()> {

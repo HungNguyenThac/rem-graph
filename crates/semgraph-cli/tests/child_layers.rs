@@ -101,19 +101,10 @@ impl Repo {
             write(&master, path, body);
         }
         git(&master, &["init", "-q", "-b", "main"]);
+        git(&master, &["config", "user.name", "t"]);
+        git(&master, &["config", "user.email", "t@example.com"]);
         git(&master, &["add", "."]);
-        git(
-            &master,
-            &[
-                "-c",
-                "user.email=t@example.com",
-                "-c",
-                "user.name=t",
-                "commit",
-                "-qm",
-                "base",
-            ],
-        );
+        git(&master, &["commit", "-qm", "base"]);
         repo
     }
 
@@ -224,18 +215,7 @@ fn init_parent(child: &Path, parent: &Path) -> Run {
 /// Commit everything in `dir`.
 fn commit(dir: &Path, message: &str) {
     git(dir, &["add", "-A"]);
-    git(
-        dir,
-        &[
-            "-c",
-            "user.email=t@example.com",
-            "-c",
-            "user.name=t",
-            "commit",
-            "-qm",
-            message,
-        ],
-    );
+    git(dir, &["commit", "-qm", message]);
 }
 
 /// The store row of the layer of the branch `worktree` has checked out, as

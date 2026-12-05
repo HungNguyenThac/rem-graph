@@ -1420,9 +1420,12 @@ mod tests {
 
     fn layered(tag: &str) -> Layered {
         let dir = std::env::temp_dir().join(format!(
-            "semgraph-vectors-{tag}-{}-{:?}",
+            "semgraph-vectors-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         ));
         let db = dir.join(".semgraph").join("semgraph.db");
         let store = Store::open(&db).unwrap();
