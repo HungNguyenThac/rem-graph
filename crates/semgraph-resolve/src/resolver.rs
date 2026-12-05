@@ -3463,8 +3463,7 @@ impl ReferenceResolver {
             scope_sites,
             changed_names,
             INCREMENTAL_PARALLEL_REFS,
-            false,
-            Vec::new(),
+            None,
         )
     }
 
@@ -3484,8 +3483,7 @@ impl ReferenceResolver {
             sites,
             names,
             INCREMENTAL_PARALLEL_REFS,
-            true,
-            retained,
+            Some(retained),
         )
     }
 
@@ -3502,9 +3500,10 @@ impl ReferenceResolver {
         scope_sites: &BTreeSet<ReferenceSite>,
         changed_names: &std::collections::HashSet<String>,
         parallel_refs: usize,
-        reconcile: bool,
-        retained: Vec<UnresolvedRef>,
+        refreshed: Option<Vec<UnresolvedRef>>,
     ) -> anyhow::Result<ResolutionResult> {
+        let reconcile = refreshed.is_some();
+        let retained = refreshed.unwrap_or_default();
         let files: Vec<String> = scope_files.iter().cloned().collect();
         let sites: Vec<ReferenceSite> = scope_sites.iter().cloned().collect();
         let names: Vec<String> = changed_names.iter().cloned().collect();
@@ -5240,8 +5239,7 @@ mod tests {
                     &BTreeSet::new(),
                     &std::collections::HashSet::new(),
                     parallel_refs,
-                    false,
-                    Vec::new(),
+                    None,
                 )
                 .expect("incremental");
             let mut edges = Vec::new();
