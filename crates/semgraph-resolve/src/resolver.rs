@@ -2890,9 +2890,15 @@ impl ReferenceResolver {
     /// nearest supertype declaring it. Ports `resolveDeferredThisMemberRefs`
     /// (index.ts:1260-1356). Returns the number of newly-created edges.
     pub fn resolve_deferred_this_member_refs(&self, store: &mut Store) -> anyhow::Result<usize> {
+        let edges = self.deferred_member_edges(store)?;
+        store.insert_edges(&edges)?;
+        Ok(edges.len())
+    }
+
+    fn deferred_member_edges(&self, store: &Store) -> anyhow::Result<Vec<Edge>> {
         let deferred = std::mem::take(&mut *self.deferred_this_member_refs.lock().unwrap());
         if deferred.is_empty() {
-            return Ok(0);
+            return Ok(Vec::new());
         }
 
         let mut resolved: Vec<ResolvedRef> = Vec::new();
@@ -2939,15 +2945,7 @@ impl ReferenceResolver {
         }
         drop(context);
 
-        if resolved.is_empty() {
-            return Ok(0);
-        }
-        let edges = self.create_edges(&resolved, store);
-        let count = edges.len();
-        if !edges.is_empty() {
-            store.insert_edges(&edges)?;
-        }
-        Ok(count)
+        Ok(self.create_edges(&resolved, store))
     }
 
     /// Second resolution pass for chained static-factory/fluent calls whose
@@ -2964,9 +2962,15 @@ impl ReferenceResolver {
         &self,
         store: &mut Store,
     ) -> anyhow::Result<usize> {
+        let edges = self.deferred_chain_edges(store)?;
+        store.insert_edges(&edges)?;
+        Ok(edges.len())
+    }
+
+    fn deferred_chain_edges(&self, store: &Store) -> anyhow::Result<Vec<Edge>> {
         let deferred = std::mem::take(&mut *self.deferred_chain_refs.lock().unwrap());
         if deferred.is_empty() {
-            return Ok(0);
+            return Ok(Vec::new());
         }
 
         let resolved: Vec<ResolvedRef> = {
@@ -2992,15 +2996,7 @@ impl ReferenceResolver {
                 .collect()
         };
 
-        if resolved.is_empty() {
-            return Ok(0);
-        }
-        let edges = self.create_edges(&resolved, store);
-        let count = edges.len();
-        if !edges.is_empty() {
-            store.insert_edges(&edges)?;
-        }
-        Ok(count)
+        Ok(self.create_edges(&resolved, store))
     }
 
     /// Create edges from resolved references (`createEdges`, `index.ts:751-790`).
@@ -3467,6 +3463,29 @@ impl ReferenceResolver {
             scope_sites,
             changed_names,
             INCREMENTAL_PARALLEL_REFS,
+            false,
+            Vec::new(),
+        )
+    }
+
+    /// Unlike the name-retry lane, refreshed sites cover every sibling at
+    /// their coordinates, so only these may retire obsolete calls.
+    pub fn resolve_refreshed_sites_and_persist(
+        &mut self,
+        store: &mut Store,
+        files: &std::collections::HashSet<String>,
+        sites: &BTreeSet<ReferenceSite>,
+        names: &std::collections::HashSet<String>,
+        retained: Vec<UnresolvedRef>,
+    ) -> anyhow::Result<ResolutionResult> {
+        self.resolve_incremental_and_persist_inner(
+            store,
+            files,
+            sites,
+            names,
+            INCREMENTAL_PARALLEL_REFS,
+            true,
+            retained,
         )
     }
 
@@ -3483,6 +3502,8 @@ impl ReferenceResolver {
         scope_sites: &BTreeSet<ReferenceSite>,
         changed_names: &std::collections::HashSet<String>,
         parallel_refs: usize,
+        reconcile: bool,
+        retained: Vec<UnresolvedRef>,
     ) -> anyhow::Result<ResolutionResult> {
         let files: Vec<String> = scope_files.iter().cloned().collect();
         let sites: Vec<ReferenceSite> = scope_sites.iter().cloned().collect();
@@ -3501,7 +3522,39 @@ impl ReferenceResolver {
         // and a PHP, Pascal or CFML name in another case (`formatprice()`)
         // for its name in any case (W4-PHP-03).
         let by_retry = store.unresolved_refs_retried_by_names(&names, NAME_TAIL_RETRY_CEILING)?;
-        let scoped = union_persisted_refs([by_files, by_sites, by_names, by_retry])?;
+        let mut scoped = union_persisted_refs([by_files, by_sites, by_names, by_retry])?;
+        // Negative tokens refer only to this pass's in-memory candidates.
+        for (i, original) in retained.iter().enumerate() {
+            let mut r = original.clone();
+            r.id = Some(-1 - i as i64);
+            scoped.push(r);
+        }
+        let mut complete: BTreeMap<_, Vec<Edge>> = BTreeMap::new();
+        if reconcile {
+            complete.extend(scope_sites.iter().cloned().map(|s| (s, Vec::new())));
+        }
+        let mut publish = |store: &mut Store, edges: Vec<Edge>| -> anyhow::Result<()> {
+            let mut immediate = Vec::new();
+            for edge in edges {
+                if let (Some(line), Some(col)) = (edge.line, edge.col) {
+                    let site = ReferenceSite {
+                        from_node_id: edge.source.clone(),
+                        line,
+                        col,
+                    };
+                    if let Some(group) = complete.get_mut(&site) {
+                        if matches!(edge.kind, EdgeKind::Calls | EdgeKind::Instantiates) {
+                            group.push(edge);
+                            continue;
+                        }
+                        group.push(edge.clone());
+                    }
+                }
+                immediate.push(edge);
+            }
+            store.insert_edges(&immediate)?;
+            Ok(())
+        };
 
         let parallel = scoped.len() >= parallel_refs
             && !store.has_at_least_nodes(resolve_streaming_threshold())?;
@@ -3538,9 +3591,7 @@ impl ReferenceResolver {
                 self.resolve_all(&phase, &context)
             };
             let edges = self.create_edges(&phase_result.resolved, store);
-            if !edges.is_empty() {
-                store.insert_edges(&edges)?;
-            }
+            publish(store, edges)?;
             if !phase_result.resolved.is_empty() {
                 delete_resolved_rows(store, &phase_result.resolved)?;
             }
@@ -3550,8 +3601,20 @@ impl ReferenceResolver {
 
         // #750 conformance pass then #808 supertype pass, after implements/extends
         // edges exist (index.ts:508-511).
-        self.resolve_chained_calls_via_conformance(store)?;
-        self.resolve_deferred_this_member_refs(store)?;
+        let chain = self.deferred_chain_edges(store)?;
+        publish(store, chain)?;
+        let member = self.deferred_member_edges(store)?;
+        publish(store, member)?;
+        if !complete.is_empty() {
+            store.reconcile_resolution_edges(&complete)?;
+        }
+        let failed = result
+            .unresolved
+            .iter()
+            .filter_map(|r| r.row_id.filter(|id| *id < 0))
+            .map(|id| retained[(-1 - id) as usize].clone())
+            .collect::<Vec<_>>();
+        store.park_failed_refreshes(&failed)?;
 
         Ok(result)
     }
@@ -4004,7 +4067,10 @@ fn highest_confidence(best: ResolvedRef, curr: ResolvedRef) -> ResolvedRef {
 /// Delete resolved rows from `unresolved_refs`
 /// (`deleteSpecificResolvedReferences`, `index.ts:811-817`).
 fn delete_resolved_rows(store: &mut Store, resolved: &[ResolvedRef]) -> anyhow::Result<()> {
-    let row_ids: Vec<i64> = resolved.iter().filter_map(|r| r.original.row_id).collect();
+    let row_ids: Vec<i64> = resolved
+        .iter()
+        .filter_map(|r| r.original.row_id.filter(|id| *id > 0))
+        .collect();
     store.delete_resolved_unresolved_refs(&row_ids)?;
     Ok(())
 }
@@ -4018,7 +4084,7 @@ fn delete_internal_constructor_rows(
         .filter(|reference| {
             parse_cpp_constructor_reference_name(&reference.reference_name).is_some()
         })
-        .filter_map(|reference| reference.id)
+        .filter_map(|reference| reference.id.filter(|id| *id > 0))
         .collect::<Vec<_>>();
     row_ids.sort_unstable();
     row_ids.dedup();
@@ -5174,6 +5240,8 @@ mod tests {
                     &BTreeSet::new(),
                     &std::collections::HashSet::new(),
                     parallel_refs,
+                    false,
+                    Vec::new(),
                 )
                 .expect("incremental");
             let mut edges = Vec::new();

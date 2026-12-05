@@ -1842,7 +1842,7 @@ fn sync_paths_with_store(
                 &scope.options.extensions,
             )?;
         }
-        let (scope_sites, fallback_files) = refresh_dependent_refs(
+        let (scope_sites, fallback_files, retained) = refresh_dependent_refs(
             project_root,
             store,
             scope,
@@ -1875,11 +1875,12 @@ fn sync_paths_with_store(
         // name too, however many share its tail (W5-05).
         let mut retry_names = changed_names.any.clone();
         retry_names.extend(changed_names.qualified.iter().cloned());
-        resolver.resolve_incremental_and_persist(
+        resolver.resolve_refreshed_sites_and_persist(
             store,
             &scope_files,
             &scope_sites,
             &retry_names,
+            retained,
         )?;
         // Cross-file framework finalization on every sync (upstream index.ts:464).
         resolver.run_post_extract(store)?;
@@ -2004,7 +2005,11 @@ fn refresh_dependent_refs(
     receiver_names: &BTreeMap<String, BTreeSet<String>>,
     already_reindexed: &HashSet<String>,
     stored_refs: bool,
-) -> Result<(BTreeSet<ReferenceSite>, HashSet<String>)> {
+) -> Result<(
+    BTreeSet<ReferenceSite>,
+    HashSet<String>,
+    Vec<semgraph_core::types::UnresolvedRef>,
+)> {
     let dependents = dependent_sites
         .keys()
         .chain(fallback_files)
@@ -2115,8 +2120,8 @@ fn refresh_dependent_refs(
     // more than the writes themselves (W5-09a). Each dependent's references
     // were read before any of them changed, and no replacement touches
     // another file's rows.
-    store.replace_resolution_states(&replacements)?;
-    Ok((refreshed_sites, refreshed_files))
+    let retained = store.prepare_resolution_refresh(&replacements)?;
+    Ok((refreshed_sites, refreshed_files, retained))
 }
 
 fn extract_dependent_refs(
@@ -9002,6 +9007,15 @@ pub(crate) mod tests {
     #[test]
     fn dependent_ref_narrowing_head_edit_retargets_shifted_nodes_only() {
         let (dir, db, hub_source) = dependent_ref_narrowing_fixture("watch-ref-narrow-head");
+        Store::open(&db)
+            .unwrap()
+            .connection()
+            .execute_batch(
+                "CREATE TRIGGER forbid_resolution_queue BEFORE INSERT ON l_unresolved_refs
+             WHEN NEW.file_path = 'src/consumer.ts' AND NEW.reference_name NOT LIKE 'missing_%'
+             BEGIN SELECT RAISE(ABORT, 'resolved caller was queued on disk'); END;",
+            )
+            .unwrap();
         let edges_before = relevant_edge_rows(&db);
         let irrelevant_before = irrelevant_unresolved_rows(&db);
 

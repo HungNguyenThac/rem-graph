@@ -796,11 +796,6 @@ impl Store {
         if edges.is_empty() {
             return Ok(());
         }
-        let endpoint_ids = edges
-            .iter()
-            .flat_map(|edge| [edge.source.as_str(), edge.target.as_str()])
-            .collect::<Vec<_>>();
-
         // Snapshot endpoint existence INSIDE a `BEGIN IMMEDIATE` transaction so the
         // FK filter and the inserts observe one write-locked, delete-free view.
         // Reading it before the transaction let a concurrent writer (daemon
@@ -809,36 +804,77 @@ impl Store {
         // filter but tripped `FOREIGN KEY constraint failed`, aborting the sync.
         // Dropping a genuinely-absent endpoint stays byte-identical to before.
         let tx = crate::connection::TxScope::write(&self.conn)?;
-        let existing_node_ids = existing_node_ids(&tx, &endpoint_ids)?;
-        {
-            let mut stmt = tx.prepare_cached(
-                r#"
-                INSERT OR IGNORE INTO edges (source, target, kind, metadata, line, col, provenance)
-                VALUES (@source, @target, @kind, @metadata, @line, @col, @provenance)
-                "#,
-            )?;
-            for edge in edges {
-                if !existing_node_ids.contains(&edge.source)
-                    || !existing_node_ids.contains(&edge.target)
-                {
-                    continue;
-                }
-                let metadata = edge
-                    .metadata
-                    .as_ref()
-                    .map(serde_json::to_string)
-                    .transpose()
-                    .map_err(json_to_sql_error)?;
-                stmt.execute(named_params! {
-                    "@source": edge.source,
-                    "@target": edge.target,
-                    "@kind": edge.kind.as_str(),
-                    "@metadata": metadata,
-                    "@line": edge.line,
-                    "@col": edge.col,
-                    "@provenance": edge.provenance,
-                })?;
+        insert_edges_in_connection(&tx, edges)?;
+        tx.commit()
+    }
+
+    /// Each entry is the complete desired set of non-containment edges at
+    /// one source coordinate, not the output of a partial resolution phase.
+    pub fn reconcile_resolution_edges(
+        &mut self,
+        by_site: &BTreeMap<ReferenceSite, Vec<Edge>>,
+    ) -> rusqlite::Result<()> {
+        let tx = crate::connection::TxScope::write(&self.conn)?;
+        let mut groups = by_site.iter();
+        loop {
+            let batch: Vec<_> = groups.by_ref().take(SQLITE_PARAM_CHUNK_SIZE / 3).collect();
+            if batch.is_empty() {
+                break;
             }
+            let values = std::iter::repeat_n("(?,?,?)", batch.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let args = batch
+                .iter()
+                .flat_map(|(s, _)| [&s.from_node_id as &dyn ToSql, &s.line, &s.col]);
+            let mut old = query_edges(
+                &tx,
+                &format!(
+                    "SELECT * FROM edges WHERE kind != 'contains' AND (source,line,col) IN (VALUES {values})"
+                ),
+                rusqlite::params_from_iter(args),
+            )?;
+            let mut desired = Vec::new();
+            for (site, edges) in batch {
+                for e in edges {
+                    if e.kind == EdgeKind::Contains
+                        || e.source != site.from_node_id
+                        || e.line != Some(site.line)
+                        || e.col != Some(site.col)
+                    {
+                        return Err(rusqlite::Error::InvalidParameterName(
+                            "edge outside resolution site".into(),
+                        ));
+                    }
+                    desired.push(e);
+                }
+            }
+            // Stable sorting preserves INSERT OR IGNORE's first answer for
+            // repeated edge identities with different metadata.
+            fn identity(e: &Edge) -> (&str, Option<i64>, Option<i64>, &str, &str) {
+                (&e.source, e.line, e.col, &e.target, e.kind.as_str())
+            }
+            old.sort_by(|a, b| identity(a).cmp(&identity(b)));
+            desired.sort_by(|a, b| identity(a).cmp(&identity(b)));
+            desired.dedup_by(|a, b| identity(a) == identity(b));
+            let mut old = old.into_iter().peekable();
+            let mut stale = Vec::new();
+            let mut insert = Vec::new();
+            for e in desired {
+                while let Some(v) = old.next_if(|v| identity(v) < identity(e)) {
+                    stale.push(v.id.unwrap());
+                }
+                if let Some(v) = old.next_if(|v| identity(v) == identity(e)) {
+                    if v.metadata == e.metadata && v.provenance == e.provenance {
+                        continue;
+                    }
+                    stale.push(v.id.unwrap());
+                }
+                insert.push(e.clone());
+            }
+            stale.extend(old.map(|v| v.id.unwrap()));
+            delete_resolution_ids(&tx, "edges", &stale)?;
+            insert_edges_in_connection(&tx, &insert)?;
         }
         tx.commit()
     }
@@ -2535,7 +2571,7 @@ impl Store {
         refs: &[UnresolvedRef],
     ) -> rusqlite::Result<usize> {
         let tx = crate::connection::TxScope::write(&self.conn)?;
-        let removed = replace_file_resolution_in(&tx, file_path, refs)?;
+        let removed = replace_file_resolution_in(&tx, file_path, refs, false)?;
         tx.commit()?;
         Ok(removed)
     }
@@ -2549,6 +2585,79 @@ impl Store {
         &mut self,
         replacements: &[ResolutionReplacement],
     ) -> rusqlite::Result<()> {
+        self.prepare_replacements(replacements, false)
+    }
+
+    /// The sync resolver will supply the complete edge set at each precise
+    /// site. Keep calls until then; remove dependency wiring before resolving.
+    pub fn prepare_resolution_refresh(
+        &mut self,
+        replacements: &[ResolutionReplacement],
+    ) -> rusqlite::Result<Vec<UnresolvedRef>> {
+        let tx = crate::connection::TxScope::write(&self.conn)?;
+        let mut work = Vec::new();
+        for replacement in replacements {
+            let mut prior = Vec::new();
+            let desired = match replacement {
+                ResolutionReplacement::File { file_path, refs } => {
+                    prior = tx
+                        .prepare_cached(
+                            "SELECT * FROM resolved_refs WHERE file_path=? ORDER BY id",
+                        )?
+                        .query_map([file_path], row_to_unresolved_ref)?
+                        .collect::<rusqlite::Result<_>>()?;
+                    refs
+                }
+                ResolutionReplacement::Sites { sites, refs } => {
+                    for batch in sites.chunks(SQLITE_PARAM_CHUNK_SIZE / 3) {
+                        let values = std::iter::repeat_n("(?,?,?)", batch.len())
+                            .collect::<Vec<_>>()
+                            .join(",");
+                        let args = batch
+                            .iter()
+                            .flat_map(|s| [&s.from_node_id as &dyn ToSql, &s.line, &s.col]);
+                        prior.extend(tx.prepare_cached(&format!("SELECT * FROM resolved_refs WHERE (from_node_id,line,col) IN (VALUES {values}) ORDER BY id"))?.query_map(rusqlite::params_from_iter(args),row_to_unresolved_ref)?.collect::<rusqlite::Result<Vec<_>>>()?);
+                    }
+                    refs
+                }
+            };
+            let (stale, missing, retained) = match_references(prior, desired);
+            delete_resolution_ids(&tx, "resolved_refs", &stale)?;
+            work.extend(retained);
+            match replacement {
+                ResolutionReplacement::File { file_path, .. } => {
+                    replace_file_resolution_in(&tx, file_path, &missing, true)?;
+                }
+                ResolutionReplacement::Sites { sites, .. } => {
+                    replace_site_resolution_in(&tx, sites, &missing, true)?;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(work)
+    }
+
+    /// Previously resolved rows that no longer resolve become parked only
+    /// after the resolver has returned its answer.
+    pub fn park_failed_refreshes(&mut self, refs: &[UnresolvedRef]) -> rusqlite::Result<()> {
+        if refs.is_empty() {
+            return Ok(());
+        }
+        let tx = crate::connection::TxScope::write(&self.conn)?;
+        let ids = refs
+            .iter()
+            .map(|r| r.id.expect("resolved row read from store"))
+            .collect::<Vec<_>>();
+        delete_resolution_ids(&tx, "resolved_refs", &ids)?;
+        insert_unresolved_refs_in_connection(&tx, refs)?;
+        tx.commit()
+    }
+
+    fn prepare_replacements(
+        &mut self,
+        replacements: &[ResolutionReplacement],
+        keep_calls: bool,
+    ) -> rusqlite::Result<()> {
         if replacements.is_empty() {
             return Ok(());
         }
@@ -2556,10 +2665,10 @@ impl Store {
         for replacement in replacements {
             match replacement {
                 ResolutionReplacement::File { file_path, refs } => {
-                    replace_file_resolution_in(&tx, file_path, refs)?;
+                    replace_file_resolution_in(&tx, file_path, refs, false)?;
                 }
                 ResolutionReplacement::Sites { sites, refs } => {
-                    replace_site_resolution_in(&tx, sites, refs)?;
+                    replace_site_resolution_in(&tx, sites, refs, keep_calls)?;
                 }
             }
         }
@@ -2581,7 +2690,7 @@ impl Store {
             return Ok(0);
         }
         let tx = crate::connection::TxScope::write(&self.conn)?;
-        let removed = replace_site_resolution_in(&tx, sites, refs)?;
+        let removed = replace_site_resolution_in(&tx, sites, refs, false)?;
         tx.commit()?;
         Ok(removed)
     }
@@ -2720,6 +2829,37 @@ impl Store {
         }
         Ok(out.into_iter().collect())
     }
+}
+
+fn insert_edges_in_connection(conn: &Connection, edges: &[Edge]) -> rusqlite::Result<()> {
+    if edges.is_empty() {
+        return Ok(());
+    }
+    let endpoint_ids = edges
+        .iter()
+        .flat_map(|edge| [edge.source.as_str(), edge.target.as_str()])
+        .collect::<Vec<_>>();
+    let existing = existing_node_ids(conn, &endpoint_ids)?;
+    let mut stmt = conn.prepare_cached(
+        r#"INSERT OR IGNORE INTO edges
+           (source, target, kind, metadata, line, col, provenance)
+           VALUES (@source, @target, @kind, @metadata, @line, @col, @provenance)"#,
+    )?;
+    for edge in edges {
+        if !existing.contains(&edge.source) || !existing.contains(&edge.target) {
+            continue;
+        }
+        stmt.execute(named_params! {
+            "@source": edge.source,
+            "@target": edge.target,
+            "@kind": edge.kind.as_str(),
+            "@metadata": edge.metadata.as_ref().map(serde_json::to_string).transpose().map_err(json_to_sql_error)?,
+            "@line": edge.line,
+            "@col": edge.col,
+            "@provenance": edge.provenance,
+        })?;
+    }
+    Ok(())
 }
 
 /// SQL predicate over edge alias `e`: an edge reference resolution produced.
@@ -3350,6 +3490,7 @@ fn replace_file_resolution_in(
     tx: &Connection,
     file_path: &str,
     refs: &[UnresolvedRef],
+    retain_resolved: bool,
 ) -> rusqlite::Result<usize> {
     let removed = counted(tx, "edges", || {
         tx.execute(
@@ -3370,10 +3511,12 @@ fn replace_file_resolution_in(
         .prepare_cached("SELECT * FROM unresolved_refs WHERE file_path = ?1 ORDER BY id")?
         .query_map([file_path], row_to_unresolved_ref)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    tx.execute(
-        "DELETE FROM resolved_refs WHERE file_path = ?1",
-        [file_path],
-    )?;
+    if !retain_resolved {
+        tx.execute(
+            "DELETE FROM resolved_refs WHERE file_path = ?1",
+            [file_path],
+        )?;
+    }
     reconcile_parked_refs(tx, old, refs)?;
     Ok(removed)
 }
@@ -3383,6 +3526,7 @@ fn replace_site_resolution_in(
     tx: &Connection,
     sites: &[ReferenceSite],
     refs: &[UnresolvedRef],
+    keep_calls: bool,
 ) -> rusqlite::Result<usize> {
     let unique = sites.iter().cloned().collect::<BTreeSet<_>>();
     if unique.is_empty() {
@@ -3396,9 +3540,20 @@ fn replace_site_resolution_in(
             .collect::<Vec<_>>()
             .join(",");
         for (table, source, predicate) in [
-            ("edges", "source", "AND kind != 'contains'"),
+            (
+                "edges",
+                "source",
+                if keep_calls {
+                    "AND kind NOT IN ('contains','calls','instantiates')"
+                } else {
+                    "AND kind != 'contains'"
+                },
+            ),
             ("resolved_refs", "from_node_id", ""),
         ] {
+            if table == "resolved_refs" && keep_calls {
+                continue;
+            }
             let sql = format!(
                 "SELECT id FROM {table} WHERE ({source},line,col) IN (VALUES {values}) {predicate}"
             );
@@ -3430,9 +3585,18 @@ fn replace_site_resolution_in(
 /// Matching parked rows retain their ids and remain in the resolver's scope.
 fn reconcile_parked_refs(
     tx: &Connection,
-    mut old: Vec<UnresolvedRef>,
+    old: Vec<UnresolvedRef>,
     desired: &[UnresolvedRef],
 ) -> rusqlite::Result<()> {
+    let (remove, added, _) = match_references(old, desired);
+    delete_resolution_ids(tx, "unresolved_refs", &remove)?;
+    insert_unresolved_refs_in_connection(tx, &added)
+}
+
+fn match_references(
+    mut old: Vec<UnresolvedRef>,
+    desired: &[UnresolvedRef],
+) -> (Vec<i64>, Vec<UnresolvedRef>, Vec<UnresolvedRef>) {
     let key = |r: &UnresolvedRef, s: &UnresolvedRef| {
         macro_rules! fields {
             ($x:ident) => {
@@ -3458,23 +3622,30 @@ fn reconcile_parked_refs(
     let mut it = old.into_iter().peekable();
     let mut remove = Vec::new();
     let mut missing = Vec::new();
+    let mut retained = Vec::new();
     for index in want {
         let r = &desired[index];
         while let Some(v) = it.next_if(|v| key(v, r).is_lt()) {
             remove.push(v.id.expect("persisted reference id"));
         }
-        if it.next_if(|v| key(v, r).is_eq()).is_none() {
+        if let Some(v) = it.next_if(|v| key(v, r).is_eq()) {
+            retained.push((index, v));
+        } else {
             missing.push(index);
         }
     }
     remove.extend(it.map(|v| v.id.expect("persisted reference id")));
-    delete_resolution_ids(tx, "unresolved_refs", &remove)?;
     missing.sort_unstable();
     let added = missing
         .into_iter()
         .map(|i| desired[i].clone())
         .collect::<Vec<_>>();
-    insert_unresolved_refs_in_connection(tx, &added)
+    retained.sort_by_key(|(i, _)| *i);
+    (
+        remove,
+        added,
+        retained.into_iter().map(|(_, v)| v).collect(),
+    )
 }
 
 fn delete_resolution_ids(tx: &Connection, table: &str, ids: &[i64]) -> rusqlite::Result<()> {
@@ -4966,6 +5137,37 @@ mod tests {
     /// transaction leave what applying them one by one does, each of them
     /// replacing what it covers: the stored references (resolved ones too)
     /// and resolution edges at a site, and of a whole file.
+    #[test]
+    fn reconcile_complete_site_preserves_other_sites_and_refreshes_metadata() {
+        let (mut store, site, _) = requeue_fixture("edge-delta");
+        let edge = store.all_edges().unwrap().pop().unwrap();
+        let mut other = edge.clone();
+        other.id = None;
+        other.line = Some(11);
+        store.insert_edges(&[other]).unwrap();
+        let before = store.all_edges().unwrap();
+        let desired = BTreeMap::from([(site.clone(), vec![edge.clone(), edge.clone()])]);
+        let writes = store.connection().total_changes();
+        store.reconcile_resolution_edges(&desired).unwrap();
+        assert_eq!(writes, store.connection().total_changes());
+        assert_eq!(before, store.all_edges().unwrap());
+        let mut changed = edge;
+        changed.metadata = Some(serde_json::json!({"confidence":0.5}));
+        store
+            .reconcile_resolution_edges(&BTreeMap::from([(site.clone(), vec![changed.clone()])]))
+            .unwrap();
+        let rows = store.all_edges().unwrap();
+        assert!(rows.contains(&before[1]));
+        assert!(
+            rows.iter()
+                .any(|e| e.line == changed.line && e.metadata == changed.metadata)
+        );
+        store
+            .reconcile_resolution_edges(&BTreeMap::from([(site, vec![])]))
+            .unwrap();
+        assert_eq!(store.all_edges().unwrap(), vec![before[1].clone()]);
+    }
+
     #[test]
     fn refresh_keeps_matching_parked_siblings() {
         let (mut store, site, _) = requeue_fixture("keep-parked-siblings");
