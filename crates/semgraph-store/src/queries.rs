@@ -3366,15 +3366,15 @@ fn replace_file_resolution_in(
             [file_path],
         )
     })?;
-    tx.execute(
-        "DELETE FROM unresolved_refs WHERE file_path = ?1",
-        [file_path],
-    )?;
+    let old = tx
+        .prepare_cached("SELECT * FROM unresolved_refs WHERE file_path = ?1 ORDER BY id")?
+        .query_map([file_path], row_to_unresolved_ref)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     tx.execute(
         "DELETE FROM resolved_refs WHERE file_path = ?1",
         [file_path],
     )?;
-    insert_unresolved_refs_in_connection(tx, refs)?;
+    reconcile_parked_refs(tx, old, refs)?;
     Ok(removed)
 }
 
@@ -3388,29 +3388,104 @@ fn replace_site_resolution_in(
     if unique.is_empty() {
         return Ok(0);
     }
-    let removed = counted(tx, "edges", || {
-        let mut delete_edges = tx.prepare_cached(
-            r#"DELETE FROM edges
-                WHERE source = ?1 AND line = ?2 AND col = ?3
-                  AND kind != 'contains'"#,
-        )?;
-        let mut delete_refs = tx.prepare_cached(
-            r#"DELETE FROM unresolved_refs
-                WHERE from_node_id = ?1 AND line = ?2 AND col = ?3"#,
-        )?;
-        let mut delete_resolved = tx.prepare_cached(
-            r#"DELETE FROM resolved_refs
-                WHERE from_node_id = ?1 AND line = ?2 AND col = ?3"#,
-        )?;
-        for site in unique {
-            delete_edges.execute(params![site.from_node_id.as_str(), site.line, site.col])?;
-            delete_refs.execute(params![site.from_node_id.as_str(), site.line, site.col])?;
-            delete_resolved.execute(params![site.from_node_id.as_str(), site.line, site.col])?;
+    let mut removed = 0;
+    let mut old = Vec::new();
+    let sorted: Vec<_> = unique.into_iter().collect();
+    for batch in sorted.chunks(SQLITE_PARAM_CHUNK_SIZE / 3) {
+        let values = std::iter::repeat_n("(?,?,?)", batch.len())
+            .collect::<Vec<_>>()
+            .join(",");
+        for (table, source, predicate) in [
+            ("edges", "source", "AND kind != 'contains'"),
+            ("resolved_refs", "from_node_id", ""),
+        ] {
+            let sql = format!(
+                "SELECT id FROM {table} WHERE ({source},line,col) IN (VALUES {values}) {predicate}"
+            );
+            let args = batch
+                .iter()
+                .flat_map(|s| [&s.from_node_id as &dyn ToSql, &s.line, &s.col]);
+            let ids = tx
+                .prepare_cached(&sql)?
+                .query_map(rusqlite::params_from_iter(args), |row| row.get::<_, i64>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            delete_resolution_ids(tx, table, &ids)?;
+            if table == "edges" {
+                removed += ids.len();
+            }
         }
-        Ok(())
-    })?;
-    insert_unresolved_refs_in_connection(tx, refs)?;
+        let mut stmt = tx.prepare_cached(&format!("SELECT * FROM unresolved_refs WHERE (from_node_id,line,col) IN (VALUES {values}) ORDER BY id"))?;
+        let args = batch
+            .iter()
+            .flat_map(|s| [&s.from_node_id as &dyn ToSql, &s.line, &s.col]);
+        old.extend(
+            stmt.query_map(rusqlite::params_from_iter(args), row_to_unresolved_ref)?
+                .collect::<rusqlite::Result<Vec<_>>>()?,
+        );
+    }
+    reconcile_parked_refs(tx, old, refs)?;
     Ok(removed)
+}
+
+/// Matching parked rows retain their ids and remain in the resolver's scope.
+fn reconcile_parked_refs(
+    tx: &Connection,
+    mut old: Vec<UnresolvedRef>,
+    desired: &[UnresolvedRef],
+) -> rusqlite::Result<()> {
+    let key = |r: &UnresolvedRef, s: &UnresolvedRef| {
+        macro_rules! fields {
+            ($x:ident) => {
+                (
+                    &$x.from_node_id,
+                    $x.line,
+                    $x.col,
+                    &$x.file_path,
+                    &$x.reference_name,
+                    $x.reference_kind.as_str(),
+                    $x.language.as_str(),
+                    $x.is_function_ref,
+                    $x.reference_subkind.map(|s| s.as_str()),
+                    &$x.candidates,
+                )
+            };
+        }
+        fields!(r).cmp(&fields!(s))
+    };
+    old.sort_by(key);
+    let mut want: Vec<_> = (0..desired.len()).collect();
+    want.sort_by(|&a, &b| key(&desired[a], &desired[b]));
+    let mut it = old.into_iter().peekable();
+    let mut remove = Vec::new();
+    let mut missing = Vec::new();
+    for index in want {
+        let r = &desired[index];
+        while let Some(v) = it.next_if(|v| key(v, r).is_lt()) {
+            remove.push(v.id.expect("persisted reference id"));
+        }
+        if it.next_if(|v| key(v, r).is_eq()).is_none() {
+            missing.push(index);
+        }
+    }
+    remove.extend(it.map(|v| v.id.expect("persisted reference id")));
+    delete_resolution_ids(tx, "unresolved_refs", &remove)?;
+    missing.sort_unstable();
+    let added = missing
+        .into_iter()
+        .map(|i| desired[i].clone())
+        .collect::<Vec<_>>();
+    insert_unresolved_refs_in_connection(tx, &added)
+}
+
+fn delete_resolution_ids(tx: &Connection, table: &str, ids: &[i64]) -> rusqlite::Result<()> {
+    for batch in ids.chunks(SQLITE_PARAM_CHUNK_SIZE) {
+        let vals = std::iter::repeat_n("?", batch.len())
+            .collect::<Vec<_>>()
+            .join(",");
+        tx.prepare_cached(&format!("DELETE FROM {table} WHERE id IN ({vals})"))?
+            .execute(rusqlite::params_from_iter(batch))?;
+    }
+    Ok(())
 }
 
 /// Insert unresolved references through `conn`, which may be either the Store's
@@ -4891,6 +4966,37 @@ mod tests {
     /// transaction leave what applying them one by one does, each of them
     /// replacing what it covers: the stored references (resolved ones too)
     /// and resolution edges at a site, and of a whole file.
+    #[test]
+    fn refresh_keeps_matching_parked_siblings() {
+        let (mut store, site, _) = requeue_fixture("keep-parked-siblings");
+        let mut old = store
+            .unresolved_refs_by_sites(std::slice::from_ref(&site))
+            .unwrap()
+            .pop()
+            .unwrap();
+        let original_id = old.id.take();
+        store
+            .replace_resolution_states(&[ResolutionReplacement::Sites {
+                sites: vec![site.clone()],
+                refs: vec![old.clone(), old.clone()],
+            }])
+            .unwrap();
+        let rows = store
+            .unresolved_refs_by_sites(std::slice::from_ref(&site))
+            .unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].id, original_id);
+        assert!(store.all_edges().unwrap().is_empty());
+        let before = store.connection().total_changes();
+        store
+            .replace_resolution_states(&[ResolutionReplacement::Sites {
+                sites: vec![site],
+                refs: vec![old.clone(), old],
+            }])
+            .unwrap();
+        assert_eq!(store.connection().total_changes(), before);
+    }
+
     #[test]
     fn batched_resolution_replacements_match_one_by_one() {
         let mk = |from: &str, name: &str, line: i64, file: &str| UnresolvedRef {
