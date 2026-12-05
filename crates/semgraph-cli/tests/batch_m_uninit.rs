@@ -6,8 +6,11 @@
 //! another `uninit --force` continuation authorized. The store-owned fault
 //! matrix for every private mutation boundary lives in `semgraph-store`.
 
+#[path = "support/diagnostic_path.rs"]
+mod diagnostic_path;
 #[path = "support/temp_root.rs"]
 mod temp_root;
+use diagnostic_path::diagnostic_path;
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -1302,7 +1305,7 @@ fn nested_status_discovers_authenticated_non_current_parent_states() {
         );
         let value: serde_json::Value =
             serde_json::from_str(status.stdout.trim()).expect("parse status JSON");
-        assert_eq!(value["projectPath"], project.to_string_lossy().as_ref());
+        assert_eq!(value["projectPath"], diagnostic_path(&project));
         assert_eq!(value["extractionStatus"], expected);
         assert_eq!(value["initialized"], false);
     }
@@ -1338,7 +1341,7 @@ fn nested_status_discovers_interrupted_uninit_with_relative_configured_root() {
     );
     let value: serde_json::Value =
         serde_json::from_str(status.stdout.trim()).expect("parse status JSON");
-    assert_eq!(value["projectPath"], project.to_string_lossy().as_ref());
+    assert_eq!(value["projectPath"], diagnostic_path(&project));
     assert_eq!(value["extractionStatus"], "uninitialized");
     assert_eq!(value["initialized"], false);
 }
@@ -1362,6 +1365,6 @@ fn lock_only_parent_is_not_a_status_discovery_marker() {
     assert!(status.ok, "lock-only status failed: {}", status.stderr);
     let value: serde_json::Value =
         serde_json::from_str(status.stdout.trim()).expect("parse status JSON");
-    assert_eq!(value["projectPath"], nested.to_string_lossy().as_ref());
+    assert_eq!(value["projectPath"], diagnostic_path(&nested));
     assert_eq!(value["extractionStatus"], "missing");
 }

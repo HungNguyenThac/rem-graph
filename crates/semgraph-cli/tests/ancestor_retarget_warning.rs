@@ -9,8 +9,11 @@
 //! resolution, and asserts on STDERR: a mutating command's stdout is parsed by
 //! scripts, and `stdout_purity.rs` pins that contract.
 
+#[path = "support/diagnostic_path.rs"]
+mod diagnostic_path;
 #[path = "support/temp_root.rs"]
 mod temp_root;
+use diagnostic_path::diagnostic_path;
 
 use std::fs;
 use std::path::{Path, PathBuf};
