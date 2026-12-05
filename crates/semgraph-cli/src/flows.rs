@@ -1,7 +1,7 @@
 //! `semgraph flows`: the project's declared business flows, looked up in the
 //! index it already has.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -191,6 +191,33 @@ fn list(at: &FlowsAt) -> Result<()> {
     Ok(())
 }
 
+fn observed_calls(store: &Store, resolutions: &[Resolution]) -> Result<Vec<(usize, usize)>> {
+    let mut steps_by_pair = BTreeMap::<_, Vec<usize>>::new();
+    for (i, pair) in resolutions.windows(2).enumerate() {
+        if pair.iter().any(|r| r.status.is_broken()) {
+            continue;
+        }
+        for source in &pair[0].nodes {
+            for target in &pair[1].nodes {
+                steps_by_pair
+                    .entry((source.id.as_str(), target.id.as_str()))
+                    .or_default()
+                    .push(i + 1);
+            }
+        }
+    }
+    let pairs: Vec<_> = steps_by_pair.keys().copied().collect();
+    let mut confirmed = BTreeSet::new();
+    for (src, dst) in store.connected_pairs(semgraph_core::types::EdgeKind::Calls, &pairs)? {
+        confirmed.extend(
+            steps_by_pair[&(src.as_str(), dst.as_str())]
+                .iter()
+                .map(|&step| (step, step + 1)),
+        );
+    }
+    Ok(confirmed.into_iter().collect())
+}
+
 fn show(id: &str, at: &FlowsAt) -> Result<()> {
     let project = Project::open(at)?;
     project.warn();
@@ -207,25 +234,7 @@ fn show(id: &str, at: &FlowsAt) -> Result<()> {
         );
     };
     let resolutions = project.resolve(flow)?;
-    let mut calls = Vec::new();
-    for (i, pair) in resolutions.windows(2).enumerate() {
-        if pair
-            .iter()
-            .any(|r| r.status.is_broken() || r.nodes.is_empty())
-        {
-            continue;
-        }
-        let targets: BTreeSet<_> = pair[1].nodes.iter().map(|n| n.id.as_str()).collect();
-        for source in &pair[0].nodes {
-            let edges = project
-                .store
-                .edges_by_source_kind(&source.id, Some(semgraph_core::types::EdgeKind::Calls))?;
-            if edges.iter().any(|e| targets.contains(e.target.as_str())) {
-                calls.push((i + 1, i + 2));
-                break;
-            }
-        }
-    }
+    let calls = observed_calls(&project.store, &resolutions)?;
     if at.json {
         let mut data = report(flow, &resolutions);
         data["declaredFields"] = json!(["order", "role", "symbol", "file", "kind", "via", "note"]);
