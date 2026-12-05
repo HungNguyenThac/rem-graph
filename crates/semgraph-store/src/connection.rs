@@ -2552,7 +2552,8 @@ mod tests {
     #[cfg(target_pointer_width = "64")]
     fn a_database_larger_than_one_allocation_opens_read_only() {
         let dir = std::env::temp_dir().join(format!(
-            "semgraph conn?big#{}%-{}",
+            "semgraph conn{}big#{}%-{}",
+            if cfg!(windows) { " " } else { "?" },
             std::process::id(),
             NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
         ));

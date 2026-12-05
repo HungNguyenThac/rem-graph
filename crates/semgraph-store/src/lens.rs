@@ -1587,6 +1587,27 @@ mod tests {
     use super::*;
     use crate::schema::BASE_SCHEMA;
 
+    // Bind the directory before its connections so it is dropped after them.
+    struct LensDir(std::path::PathBuf);
+
+    impl std::ops::Deref for LensDir {
+        type Target = Path;
+
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for LensDir {
+        fn drop(&mut self) {
+            if let Err(error) = std::fs::remove_dir_all(&self.0)
+                && !std::thread::panicking()
+            {
+                panic!("remove {}: {error}", self.0.display());
+            }
+        }
+    }
+
     fn open(path: &std::path::Path, layer: i64) -> Connection {
         let conn = Connection::open(path).unwrap();
         install(&conn, layer, LensMode::Write).unwrap();
@@ -1616,6 +1637,7 @@ mod tests {
     fn child_edge_with_the_identity_of_a_parent_edge_is_one_row() {
         let dir = std::env::temp_dir().join(format!("lens-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
+        let dir = LensDir(dir);
         let path = dir.join("db.sqlite");
         {
             let setup = Connection::open(&path).unwrap();
@@ -1739,7 +1761,6 @@ mod tests {
             (fts(&root_fresh, "gamma"), fts(&root_fresh, "alpha")),
             (0, 1)
         );
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     const REF: &str = "INSERT INTO unresolved_refs(from_node_id, reference_name, reference_kind, line, col, \
@@ -1747,10 +1768,11 @@ mod tests {
 
     /// A root with nodes `a`, `b`, two identical unresolved refs and one
     /// resolved ref; layers 2 and 3 are its children.
-    fn layered(tag: &str) -> (std::path::PathBuf, Connection) {
+    fn layered(tag: &str) -> (LensDir, Connection) {
         let dir = std::env::temp_dir().join(format!("lens-reuse-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        let dir = LensDir(dir);
         let path = dir.join("db.sqlite");
         Connection::open(&path)
             .unwrap()
@@ -1793,7 +1815,6 @@ mod tests {
         assert_eq!(count(&reader, "PRAGMA temp_store"), 1); // FILE
         assert_eq!(count(&reader, "PRAGMA temp.cache_size"), -256);
         drop((reader, writer));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -1830,15 +1851,15 @@ mod tests {
             }
         }
         drop(readers);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A root with no child layers (so not frozen), nodes `a`, `b` and one
     /// unresolved ref: the lens every index is opened with.
-    fn unlayered(tag: &str) -> (std::path::PathBuf, Connection) {
+    fn unlayered(tag: &str) -> (LensDir, Connection) {
         let dir = std::env::temp_dir().join(format!("lens-root-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        let dir = LensDir(dir);
         let path = dir.join("db.sqlite");
         Connection::open(&path)
             .unwrap()
@@ -1972,7 +1993,6 @@ mod tests {
             Err(LensError::Layer { .. })
         ));
         invariants(&path);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Design S4, G5, batched: more dead rows than a batch takes, all born at
@@ -2014,7 +2034,6 @@ mod tests {
         assert_eq!(names(&open(&path, 2)), ["alpha", "beta"]);
         assert_eq!(names(&open(&path, 3)), ["beta"]);
         invariants(&path);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Design S4, G5: a dead row goes once no pin on its layer sees it, with
@@ -2084,7 +2103,6 @@ mod tests {
         assert_eq!(names(&open(&path, 3)), ["beta2"]);
         assert_eq!(gc_dead_rows(&root, 1).unwrap(), 0);
         invariants(&path);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Design S3: the root syncs while children pin it. Rows a pin sees die
@@ -2155,7 +2173,6 @@ mod tests {
         assert_eq!(names(&open(&path, 1)), ["beta3"]);
         assert_eq!(names(&open(&path, 2)), ["alpha", "beta"]);
         invariants(&path);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A pinned root's sync re-derives rows and most come back unchanged:
@@ -2224,7 +2241,6 @@ mod tests {
             assert_eq!(count(&child, fts), 1);
         }
         invariants(&path);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Only a row that died at THIS sync's epoch comes back. One that died at
@@ -2272,7 +2288,6 @@ mod tests {
         );
         assert_eq!(names(&open(&path, 3)), ["alpha"], "pinned while b was gone");
         invariants(&path);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A child's lens finds the root rows born after its pin by that pin, not
@@ -2281,7 +2296,7 @@ mod tests {
     /// steps of the bundled SQLite, so the planner's choice is what is tested.
     #[test]
     fn rows_born_after_a_pin_are_found_by_the_pin() {
-        let (dir, root) = layered("bornpin");
+        let (_dir, root) = layered("bornpin");
         root.execute_batch(
             "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000) \
              INSERT INTO l_edges(source, target, kind, line, col, layer, born) \
@@ -2295,7 +2310,6 @@ mod tests {
             steps < 50,
             "{steps} VM steps: the search walked rows born before the pin"
         );
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// R3-5 of the design review: the parent re-resolves a reference while a
@@ -2323,7 +2337,6 @@ mod tests {
         assert_eq!(count(&open(&path, 1), line), 9);
         assert_eq!(count(&open(&path, 2), line), 5);
         invariants(&path);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Contract the vector segment relies on (ARCHITECT 3.1): a root chunk
@@ -2362,7 +2375,6 @@ mod tests {
             1
         );
         invariants(&path);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Versioned hides: a buffer hides a root row after a ticket pinned it,
@@ -2429,7 +2441,6 @@ mod tests {
         assert_eq!(count(&open(&path, 3), seen), 1);
         assert_eq!(count(&open(&path, 4), seen), 0);
         invariants(&path);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A sync marks and ends its epoch in one transaction, so a mark another
@@ -2454,7 +2465,6 @@ mod tests {
             install(&second, 1, LensMode::Sync),
             Err(LensError::Sql(_))
         ));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     const FILE: &str = "INSERT INTO files (path, content_hash, language, size, modified_at, \
@@ -2463,13 +2473,12 @@ mod tests {
 
     #[test]
     fn deleting_a_file_drops_its_stats() {
-        let (dir, root) = unlayered("stats");
+        let (_dir, root) = unlayered("stats");
         root.execute(FILE, []).unwrap();
         assert_eq!(count(&root, "SELECT count(*) FROM file_stats"), 1);
         root.execute("DELETE FROM files WHERE path = 'f.ts'", [])
             .unwrap();
         assert_eq!(count(&root, "SELECT count(*) FROM file_stats"), 0);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Schema 13: a retry lookup seeks its key's partial index through every
@@ -2477,7 +2486,7 @@ mod tests {
     /// parked references.
     #[test]
     fn retry_lookups_seek_their_key_index_through_every_view() {
-        let (lone_dir, lone) = unlayered("retry-plans");
+        let (_lone_dir, lone) = unlayered("retry-plans");
         let (dir, _root) = layered("retry-plans-child");
         let child = open(&dir.join("db.sqlite"), 2);
         let (syncing, _) = sync(&dir.join("db.sqlite"), 3);
@@ -2506,8 +2515,6 @@ mod tests {
                 );
             }
         }
-        std::fs::remove_dir_all(&dir).unwrap();
-        std::fs::remove_dir_all(&lone_dir).unwrap();
     }
 
     /// A view that is a join cannot be flattened as the right side of a LEFT
@@ -2515,7 +2522,7 @@ mod tests {
     /// every view, unfiltered (a lone root) and filtered (a child).
     #[test]
     fn no_view_is_materialized_on_the_right_of_a_left_join() {
-        let (lone_dir, lone) = unlayered("plans");
+        let (_lone_dir, lone) = unlayered("plans");
         let (dir, _root) = layered("join-plans");
         let child = open(&dir.join("db.sqlite"), 2);
         // A sync's views keep to its chain by layer: same plans as a reader's.
@@ -2575,8 +2582,6 @@ mod tests {
         assert_eq!((size("f.ts"), size("gone.ts")), (Some(10), None));
         lone.execute("DELETE FROM file_stats", []).unwrap();
         assert_eq!(size("f.ts"), Some(-1));
-        std::fs::remove_dir_all(&dir).unwrap();
-        std::fs::remove_dir_all(&lone_dir).unwrap();
     }
 
     /// Multiplicity: each identical re-insert un-hides at most one hidden row;
@@ -2611,7 +2616,6 @@ mod tests {
         // A new connection builds the same view from `hidden`.
         let again = open(&path, 2);
         assert_eq!(count(&again, "SELECT count(*) FROM unresolved_refs"), 3);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A re-resolved ref carries its new unresolved id: same content, other
@@ -2659,7 +2663,6 @@ mod tests {
             ),
             1
         );
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Design G3 / criterion 6: a root row written after a child's pin (here
@@ -2687,7 +2690,6 @@ mod tests {
             )
             .unwrap();
         assert!(plan.contains("idx_nodes_root_born"), "{plan}");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Design criteria 1b and 5: master → buffer → ticket. The ticket sees the
@@ -2703,6 +2705,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lens-region-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        let dir = LensDir(dir);
         let raw = Connection::open(dir.join("db.sqlite")).unwrap();
         raw.execute_batch(BASE_SCHEMA).unwrap();
         let buffer = "refs/heads/buffer/qr";
@@ -2724,7 +2727,6 @@ mod tests {
         );
         assert_eq!(head("refs/heads/gone"), None);
         assert!(!is_region_head("refs/heads/Buffer/qr"));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -2732,6 +2734,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lens-create-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        let dir = LensDir(dir);
         let path = dir.join("db.sqlite");
         let raw = Connection::open(&path).unwrap();
         raw.execute_batch(BASE_SCHEMA).unwrap();
@@ -2770,7 +2773,6 @@ mod tests {
             99
         );
 
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// `project_metadata` has three kinds of key (design "Cấu trúc dữ liệu"
@@ -2783,6 +2785,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lens-metadata-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        let dir = LensDir(dir);
         let path = dir.join("db.sqlite");
         let raw = Connection::open(&path).unwrap();
         raw.execute_batch(BASE_SCHEMA).unwrap();
@@ -2860,7 +2863,6 @@ mod tests {
         );
         assert_eq!(own_rows(&child), 0);
 
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2868,6 +2870,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lens-chain-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        let dir = LensDir(dir);
         let path = dir.join("db.sqlite");
         Connection::open(&path)
             .unwrap()
@@ -2929,7 +2932,6 @@ mod tests {
         assert_eq!(targets(&open(&path, sibling)), ["b"]);
         assert_eq!(names(&open(&path, 1)), ["a", "b"]);
         assert_eq!(targets(&open(&path, 1)), ["b"]);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Only a hide of this layer is undone: a sibling's hide stays, and a node
@@ -2997,7 +2999,6 @@ mod tests {
             ),
             1
         );
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Two emissions of one edge identity in a sync, the first with new
@@ -3030,7 +3031,6 @@ mod tests {
             );
             assert_eq!(count(conn, "SELECT count(*) FROM edges"), 1);
         }
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A layer the store does not vouch for is refused, not served: the store
@@ -3051,7 +3051,6 @@ mod tests {
         root.execute("UPDATE layers SET status = 'removing' WHERE id = 3", [])
             .unwrap();
         assert_eq!(reason(3), "the layer is removing");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A write to a layer would change what a child pinned on it sees (no
@@ -3100,7 +3099,6 @@ mod tests {
             .unwrap();
         assert_eq!(count(&child, "SELECT count(*) FROM nodes"), 1);
         assert_eq!(count(&open(&path, 3), "SELECT count(*) FROM nodes"), 2);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The tables sync writes besides nodes, edges and refs: a child replaces
@@ -3111,6 +3109,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lens-tables-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        let dir = LensDir(dir);
         let path = dir.join("db.sqlite");
         Connection::open(&path)
             .unwrap()
@@ -3212,7 +3211,6 @@ mod tests {
         assert_eq!(count(&parent, "SELECT count(*) FROM resolved_refs"), 1);
         assert_eq!(count(&parent, "SELECT count(*) FROM chunks"), 1);
         assert_eq!(count(&parent, "SELECT count(*) FROM nodes"), 2);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The foreign keys of the unversioned tables still hold: a row whose
@@ -3221,7 +3219,7 @@ mod tests {
     fn an_insert_without_its_parent_row_is_refused() {
         let (dir, _root) = layered("parents");
         let child = open(&dir.join("db.sqlite"), 2);
-        let (lone_dir, lone) = unlayered("parents-root");
+        let (_lone_dir, lone) = unlayered("parents-root");
         for conn in [&child, &lone] {
             conn.execute(EDGE, []).unwrap();
             for sql in [
@@ -3236,7 +3234,6 @@ mod tests {
                 );
             }
         }
-        std::fs::remove_dir_all(&lone_dir).unwrap();
         for sql in [
             "INSERT OR IGNORE INTO edges(source, target, kind) VALUES ('a', 'gone', 'calls')",
             "INSERT OR IGNORE INTO edges(source, target, kind) VALUES ('gone', 'a', 'calls')",
@@ -3257,7 +3254,6 @@ mod tests {
             .execute("DELETE FROM nodes WHERE id = 'b'", [])
             .unwrap();
         assert!(child.execute(EDGE, []).is_err());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// What a child's edge insert costs: the identity guard and the un-hide
@@ -3290,7 +3286,6 @@ mod tests {
                 && reuse.contains("USING PRIMARY KEY (tbl=? AND rid=? AND layer=?)"),
             "{reuse}"
         );
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// What `layer` reads, row ids aside, through a fresh reader's lens.
@@ -3373,7 +3368,6 @@ mod tests {
                 }
                 finish(&conn, layer, w);
                 let seen = contents(&path, layer);
-                std::fs::remove_dir_all(&dir).unwrap();
                 seen
             })
             .collect();
@@ -3394,6 +3388,5 @@ mod tests {
         assert_eq!(contents(&path, 2), alone[0]);
         assert_eq!(contents(&path, 3), alone[1]);
         invariants(&path);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
