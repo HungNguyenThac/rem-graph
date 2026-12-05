@@ -183,6 +183,25 @@ fn node_and_impact_name_the_flows_they_touch() {
 }
 
 #[test]
+fn file_mentions_follow_the_filesystem_without_sync() {
+    let p = Project::new();
+    let mut flow: serde_json::Value = serde_json::from_str(FLOW).unwrap();
+    flow["steps"] = serde_json::json!([{"role":"storage","file":"src/repo.ts"}]);
+    p.write(".semgraph/flows/enrollment.json", &flow.to_string());
+    fs::remove_file(p.0.join("src/repo.ts")).unwrap();
+    let (ok, text) = p.run(&["flows", "show", "enrollment"]);
+    assert!(ok && text.contains("missing"), "{text}");
+    for exists in [false, true] {
+        if exists {
+            p.write("src/repo.ts", REPO);
+        }
+        let (ok, text) = p.run(&["node", "save"]);
+        assert!(ok && text.contains("save"), "{text}");
+        assert_eq!(text.contains("`enrollment`"), exists, "{text}");
+    }
+}
+
+#[test]
 fn explore_and_semantic_suggest_the_flow_a_question_names() {
     let project = Project::new();
     project.write(".semgraph/flows/enrollment.json", FLOW);

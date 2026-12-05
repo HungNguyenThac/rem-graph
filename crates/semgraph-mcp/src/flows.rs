@@ -263,6 +263,7 @@ pub fn mentions<'a>(
 ) -> anyhow::Result<Vec<Mention<'a>>> {
     // Rank: the question's flows in their order, then by the first node held.
     let mut found: Vec<((bool, usize), Mention<'a>)> = Vec::new();
+    let mut existing_files = HashMap::new();
     for flow in &flows.flows {
         let mut held: Vec<(usize, usize)> = Vec::new();
         for (number, step) in (1..).zip(&flow.steps) {
@@ -278,7 +279,15 @@ pub fn mentions<'a>(
                     .iter()
                     .position(|node| resolution.nodes.iter().any(|n| n.id == node.id))
             } else {
-                nodes.iter().position(|node| may_be(step, node))
+                nodes
+                    .iter()
+                    .position(|node| may_be(step, node))
+                    .filter(|&i| {
+                        let path = nodes[i].file_path.as_str();
+                        *existing_files
+                            .entry(path)
+                            .or_insert_with(|| project_regular_file_exists(project_root, path))
+                    })
             };
             if let Some(at) = at {
                 held.push((at, number));
