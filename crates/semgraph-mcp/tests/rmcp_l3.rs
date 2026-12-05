@@ -391,7 +391,8 @@ fn slow_tool_times_out_and_runtime_survives() {
         assert_ne!(
             ok.is_error,
             Some(true),
-            "post-timeout search must not error"
+            "post-timeout search must not error: {:?}",
+            ok.content
         );
 
         let _ = client.cancel().await;
