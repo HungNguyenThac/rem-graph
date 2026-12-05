@@ -253,9 +253,12 @@ mod tests {
     impl Project {
         fn new(name: &str) -> Self {
             let root = std::env::temp_dir().join(format!(
-                "semgraph-chunk-pass-{name}-{}-{:?}",
+                "semgraph-chunk-pass-{name}-{}-{}",
                 std::process::id(),
                 std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
             ));
             fs::create_dir_all(&root).unwrap();
             let store = Store::open(&root.join("index.db")).unwrap();
