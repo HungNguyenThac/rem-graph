@@ -899,6 +899,9 @@ impact. `flows touched` lists it separately (`unresolvedSteps` in JSON), not
 as a hit in `flows`: the symbol may already have been missing before the diff.
 A declared path can still be compared even if its file no longer exists.
 When no step has unknown impact, the JSON field is absent.
+Changed candidate files of an ambiguous symbol are only possible matches
+(`possibleSteps[].candidateFiles`). A changed declared path still counts in
+`flows[].steps[].files`, independently of those candidates.
 
 ```bash
 semgraph sync . && semgraph flows touched -p . --base origin/main

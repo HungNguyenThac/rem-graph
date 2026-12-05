@@ -276,6 +276,68 @@ fn touched_names_the_steps_the_changes_reach() {
 }
 
 #[test]
+fn touched_distinguishes_changed_candidates_from_declared_paths() {
+    let p = Project::new();
+    p.write("src/other.ts", REPO);
+    p.write("a.rs", "");
+    p.write("b.rs", "");
+    assert!(p.run(&["sync"]).0);
+    p.git(&["init", "-q"]);
+    p.git(&["add", "src", "a.rs", "b.rs"]);
+    p.git(&["commit", "-qm", "base"]);
+    for (declared, candidate, path) in [
+        (false, true, false),
+        (true, true, false),
+        (true, false, true),
+        (true, true, true),
+        (true, false, false),
+    ] {
+        let mut flow: serde_json::Value = serde_json::from_str(FLOW).unwrap();
+        flow["steps"] = serde_json::json!([{"role":"storage","symbol":"save"}]);
+        if declared {
+            flow["steps"][0]["file"] = "a.rs".into();
+        }
+        p.write(".semgraph/flows/enrollment.json", &flow.to_string());
+        p.write(
+            "src/repo.ts",
+            &format!("{REPO}{}", if candidate { "// edit" } else { "" }),
+        );
+        p.write("a.rs", if path { "// edit" } else { "" });
+        p.write("b.rs", "// unrelated");
+        let (ok, text) = p.run(&["flows", "touched"]);
+        assert!(ok, "{text}");
+        let (ok, data) = p.run(&["flows", "touched", "--json"]);
+        assert!(ok, "{data}");
+        let data: serde_json::Value = serde_json::from_str(&data).unwrap();
+        assert_eq!(data.get("possibleSteps").is_some(), candidate, "{data}");
+        assert_eq!(
+            text.contains("possibly touched (ambiguous): src/repo.ts"),
+            candidate,
+            "{text}"
+        );
+        if candidate {
+            assert_eq!(
+                data["possibleSteps"][0]["candidateFiles"],
+                serde_json::json!(["src/repo.ts"])
+            );
+        }
+        assert_eq!(data["flows"].as_array().unwrap().len(), usize::from(path));
+        if path {
+            assert_eq!(
+                data["flows"][0]["steps"][0]["files"],
+                serde_json::json!(["a.rs"])
+            );
+        }
+        assert_eq!(text.contains("(declared path): a.rs"), path, "{text}");
+        assert_eq!(
+            text.contains("No flow touched"),
+            !candidate && !path,
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn touched_separates_unknown_impact_from_hits() {
     let project = Project::new();
     project.write(".semgraph/flows/enrollment.json", FLOW);

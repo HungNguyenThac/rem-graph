@@ -234,6 +234,7 @@ fn touched(base: Option<&str>, at: &FlowsAt) -> Result<()> {
     let mut reports = Vec::new();
     let mut lines = Vec::new();
     let mut unresolved = Vec::new();
+    let mut possible = Vec::new();
     for flow in &project.flows.flows {
         if changed.is_empty() {
             break;
@@ -242,13 +243,30 @@ fn touched(base: Option<&str>, at: &FlowsAt) -> Result<()> {
         let mut steps = Vec::new();
         let mut text = Vec::new();
         for (number, (step, resolution)) in (1..).zip(flow.steps.iter().zip(&resolutions)) {
-            let files: BTreeSet<String> = step
-                .file
+            let mut files: BTreeSet<_> = resolution
+                .nodes
                 .iter()
-                .map(|file| index_path(file))
-                .chain(resolution.nodes.iter().map(|n| n.file_path.clone()))
-                .filter(|file| changed.contains(file))
+                .map(|n| n.file_path.as_str())
+                .filter(|file| changed.contains(*file))
                 .collect();
+            if resolution.status == Status::Ambiguous && !files.is_empty() {
+                if at.json {
+                    possible.push(json!({"flow":flow.id,"step":number,"symbol":step_name(step),"status":resolution.status,"candidateFiles":files}));
+                } else {
+                    lines.push(format!(
+                        "{} step {number} [{}] {} possibly touched (ambiguous): {}",
+                        flow.id,
+                        step.role,
+                        step_name(step),
+                        files.iter().copied().collect::<Vec<_>>().join(", ")
+                    ));
+                }
+                files.clear();
+            }
+            let declared = step.file.as_deref().map(index_path);
+            if let Some(file) = declared.as_deref().filter(|f| changed.contains(*f)) {
+                files.insert(file);
+            }
             if files.is_empty() {
                 if resolution.status == Status::Missing
                     && step.file.is_none()
@@ -264,9 +282,10 @@ fn touched(base: Option<&str>, at: &FlowsAt) -> Result<()> {
                 }
                 continue;
             }
-            let listed: Vec<&str> = files.iter().map(String::as_str).collect();
+            let listed: Vec<&str> = files.iter().copied().collect();
             let state = match resolution.status {
                 Status::Ok => String::new(),
+                Status::Ambiguous => " (declared path)".to_string(),
                 status => format!(" ({})", status.as_str()),
             };
             text.push(format!(
@@ -292,6 +311,9 @@ fn touched(base: Option<&str>, at: &FlowsAt) -> Result<()> {
     }
     if at.json {
         let mut result = json!({ "changedFiles": changed, "flows": reports });
+        if !possible.is_empty() {
+            result["possibleSteps"] = json!(possible);
+        }
         if !unresolved.is_empty() {
             result["unresolvedSteps"] = json!(unresolved);
         }
