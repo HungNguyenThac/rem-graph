@@ -13,7 +13,7 @@ use serde_json::{Map, Value, json};
 
 use super::super::shared::{
     self, ConfigRead, REM_GRAPH_SECTION_END, REM_GRAPH_SECTION_START, mcp_server_config,
-    read_config_file, read_json_file, remove_rem_graph_from_mcp_servers, rem_graph_permissions,
+    read_config_file, read_json_file, rem_graph_permissions, remove_rem_graph_from_mcp_servers,
     to_upstream_json, upsert_instructions_entry, upsert_nested_key_jsonc, write_json_file,
 };
 use super::super::types::{
@@ -284,7 +284,10 @@ fn remove_permissions_entry(ctx: &InstallContext, loc: Location) -> FileWrite {
         let permissions = settings.get_mut("permissions")?.as_object_mut()?;
         let allow = permissions.get_mut("allow")?.as_array_mut()?;
         let before = allow.len();
-        allow.retain(|p| p.as_str().is_none_or(|s| !s.starts_with("mcp__rem-graph__")));
+        allow.retain(|p| {
+            p.as_str()
+                .is_none_or(|s| !s.starts_with("mcp__rem-graph__"))
+        });
         if allow.len() == before {
             return Some(false);
         }
@@ -315,7 +318,8 @@ fn remove_permissions_entry(ctx: &InstallContext, loc: Location) -> FileWrite {
 // Ports removeInstructionsEntry (claude.ts:371).
 fn remove_instructions_entry(ctx: &InstallContext, loc: Location) -> FileWrite {
     let file = instructions_path(ctx, loc);
-    let action = shared::remove_marked_section(&file, REM_GRAPH_SECTION_START, REM_GRAPH_SECTION_END);
+    let action =
+        shared::remove_marked_section(&file, REM_GRAPH_SECTION_START, REM_GRAPH_SECTION_END);
     FileWrite { path: file, action }
 }
 

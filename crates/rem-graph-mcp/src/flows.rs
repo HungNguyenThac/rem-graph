@@ -450,7 +450,8 @@ fn flow_lines(
         shown = steps(false);
     }
     if cost(&shown) > room {
-        let tail = |more: usize| format!("… {more} more steps: `rem_graph_flow` with `{}`", flow.id);
+        let tail =
+            |more: usize| format!("… {more} more steps: `rem_graph_flow` with `{}`", flow.id);
         let mut used = tail(shown.len()).len() + 1;
         let kept = shown
             .iter()

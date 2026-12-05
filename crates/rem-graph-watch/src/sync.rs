@@ -458,7 +458,8 @@ pub fn is_sync_paused(err: &anyhow::Error) -> bool {
 /// the root from git objects closes the gap (design D4, option 2b).
 fn sync_precheck(project_root: &Path, paths: &IndexPaths) -> Result<()> {
     if paths.is_child_layer() {
-        if let Some(operation) = rem_graph_core::index_paths::git_operation_in_progress(project_root)
+        if let Some(operation) =
+            rem_graph_core::index_paths::git_operation_in_progress(project_root)
         {
             return Err(GitOperationInProgress {
                 operation,
@@ -749,7 +750,9 @@ enum SyncWriter {
 pub(crate) fn index_paths(project_root: &Path) -> Result<IndexPaths> {
     Ok(IndexPaths::resolve(
         project_root,
-        std::env::var(rem_graph_core::brand::ENV_DIR).ok().as_deref(),
+        std::env::var(rem_graph_core::brand::ENV_DIR)
+            .ok()
+            .as_deref(),
     )?)
 }
 
@@ -2222,7 +2225,9 @@ const ORPHAN_SWEEP_BATCH_ROWS: usize = 5_000;
 pub(crate) fn default_db_path(project_root: &Path) -> Result<PathBuf> {
     Ok(rem_graph_core::IndexPaths::resolve(
         project_root,
-        std::env::var(rem_graph_core::brand::ENV_DIR).ok().as_deref(),
+        std::env::var(rem_graph_core::brand::ENV_DIR)
+            .ok()
+            .as_deref(),
     )?
     .current_db())
 }

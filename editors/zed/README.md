@@ -48,8 +48,8 @@ This path is **relative to the extension's working directory** that Zed manages 
 `<zed-data-dir>/extensions/work/rem-graph-mcp/`, keyed on the extension
 ID. The full on-disk location is:
 
-| Platform | Full path                                                                                    |
-| -------- | -------------------------------------------------------------------------------------------- |
+| Platform | Full path                                                                                       |
+| -------- | ----------------------------------------------------------------------------------------------- |
 | Linux    | `~/.local/share/zed/extensions/work/rem-graph-mcp/rem-graph-<version>/rem-graph`                |
 | macOS    | `~/Library/Application Support/Zed/extensions/work/rem-graph-mcp/rem-graph-<version>/rem-graph` |
 | Windows  | `%LOCALAPPDATA%\Zed\extensions\work\rem-graph-mcp\rem-graph-<version>\rem-graph.exe`            |

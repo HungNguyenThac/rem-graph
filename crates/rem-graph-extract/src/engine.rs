@@ -696,7 +696,9 @@ pub fn scan_membership(
     let include = IncludeSet::new(&options.include, &options.exclude);
     let reserved_roots = rem_graph_core::IndexPaths::reserved_index_roots(
         root,
-        std::env::var(rem_graph_core::brand::ENV_DIR).ok().as_deref(),
+        std::env::var(rem_graph_core::brand::ENV_DIR)
+            .ok()
+            .as_deref(),
     );
     let rules = ScanRules {
         root,
@@ -769,7 +771,9 @@ pub fn scan_project_with_stats(root: &Path, options: &ExtractOptions) -> Result<
     // unrelated same-basename directory is never mis-excluded.
     let reserved_roots = rem_graph_core::IndexPaths::reserved_index_roots(
         root,
-        std::env::var(rem_graph_core::brand::ENV_DIR).ok().as_deref(),
+        std::env::var(rem_graph_core::brand::ENV_DIR)
+            .ok()
+            .as_deref(),
     );
     // No symlink may lead into the project's `.git` or a reserved index root.
     let blocked = std::iter::once(root.join(".git")).chain(reserved_roots.iter().cloned());
@@ -1532,7 +1536,11 @@ mod tests {
     #[test]
     fn scan_keeps_user_rem_graph_prefixed_dir_but_excludes_reserved_roots() {
         let project = unique_project("reserved_roots");
-        touch(&project, ".rem-graph-sources/kept.ts", "export const a = 1;");
+        touch(
+            &project,
+            ".rem-graph-sources/kept.ts",
+            "export const a = 1;",
+        );
         touch(&project, ".rem-graph/rem-graph.db", "reserved");
         touch(
             &project,

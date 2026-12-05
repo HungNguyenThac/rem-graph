@@ -78,7 +78,9 @@ impl Drop for WriterLockGuard {
 pub fn writer_pid_path(project_root: &Path) -> Result<PathBuf> {
     let paths = IndexPaths::resolve(
         project_root,
-        std::env::var(rem_graph_core::brand::ENV_DIR).ok().as_deref(),
+        std::env::var(rem_graph_core::brand::ENV_DIR)
+            .ok()
+            .as_deref(),
     )?;
     Ok(paths.own_root().join("writer.pid"))
 }

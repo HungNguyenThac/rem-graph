@@ -8,13 +8,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use rem_graph_core::IndexPaths;
 use rem_graph_store::{
     CURRENT_EXTRACTION_VERSION, CURRENT_STORAGE_PROTOCOL, EXTRACTION_VERSION_KEY,
     ExtractionStampIssue, ExtractionStatus, IndexLease, IndexLeaseValidationError, Store,
     StoreError, StoreWriteOpen, StoreWritePurpose, checksum_hex,
 };
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::json;
 
 const CHILD_ACTION: &str = "REM_GRAPH_STORE_GATE_CHILD_ACTION";

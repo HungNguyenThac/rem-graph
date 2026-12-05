@@ -29,7 +29,9 @@ pub const READ_LEASE_TIMEOUT: Duration = Duration::from_secs(30);
 pub fn resolve_paths(project_root: &Path) -> anyhow::Result<IndexPaths> {
     Ok(IndexPaths::resolve(
         project_root,
-        std::env::var(rem_graph_core::brand::ENV_DIR).ok().as_deref(),
+        std::env::var(rem_graph_core::brand::ENV_DIR)
+            .ok()
+            .as_deref(),
     )?)
 }
 

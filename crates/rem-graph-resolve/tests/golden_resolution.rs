@@ -798,7 +798,8 @@ fn mybatis_qualified_refid_resolves_across_namespaces_and_rejects_the_decoy() {
     .expect("write OrderMapper.xml");
 
     let user = rem_graph_extract::extract_file(&dir, "src/UserMapper.xml").expect("extract user");
-    let order = rem_graph_extract::extract_file(&dir, "src/OrderMapper.xml").expect("extract order");
+    let order =
+        rem_graph_extract::extract_file(&dir, "src/OrderMapper.xml").expect("extract order");
     let resolved = resolve_fixture(
         "mybatis-qualified-refid",
         &dir,
@@ -978,10 +979,10 @@ class Controller {
 
     let services =
         rem_graph_extract::extract_file(&dir, "src/Services.php").expect("extract PHP services");
-    let repository =
-        rem_graph_extract::extract_file(&dir, "src/Repository.php").expect("extract PHP repository");
-    let controller =
-        rem_graph_extract::extract_file(&dir, "src/Controller.php").expect("extract PHP controller");
+    let repository = rem_graph_extract::extract_file(&dir, "src/Repository.php")
+        .expect("extract PHP repository");
+    let controller = rem_graph_extract::extract_file(&dir, "src/Controller.php")
+        .expect("extract PHP controller");
     let id = |result: &rem_graph_core::types::ExtractionResult, kind: NodeKind, qualified: &str| {
         result
             .nodes

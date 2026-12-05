@@ -65,8 +65,8 @@ graph TD
     bench --> extract
 ```
 
-| Crate              | Responsibility                                                        |
-| ------------------ | --------------------------------------------------------------------- |
+| Crate               | Responsibility                                                        |
+| ------------------- | --------------------------------------------------------------------- |
 | `rem-graph-core`    | shared types, node IDs, configuration, classification, logging        |
 | `rem-graph-extract` | source discovery, language/custom extraction, unresolved references   |
 | `rem-graph-store`   | SQLite/FTS5 schema, migrations, persistence, queries, leases          |

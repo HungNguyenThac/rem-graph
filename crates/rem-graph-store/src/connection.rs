@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use rem_graph_core::IndexPaths;
 use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
-use rem_graph_core::IndexPaths;
 
 use crate::index_lease::SyncLock;
 use crate::migrations;

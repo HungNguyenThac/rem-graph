@@ -40,7 +40,10 @@ impl Project {
         )
         .unwrap();
         git(&root, &["init"]);
-        git(&root, &["config", "user.email", "rem-graph@example.invalid"]);
+        git(
+            &root,
+            &["config", "user.email", "rem-graph@example.invalid"],
+        );
         git(&root, &["config", "user.name", "RemGraph Test"]);
         git(&root, &["add", "-A"]);
         git(&root, &["commit", "-m", "initial"]);

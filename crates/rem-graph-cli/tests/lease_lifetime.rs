@@ -474,8 +474,13 @@ fn reader_lease_spans_stamp_check_through_last_row() {
         let (done_tx, done_rx) = mpsc::channel();
         let worktree = project.path().to_path_buf();
         std::thread::spawn(move || {
-            let result =
-                rem_graph_daemon::call_tool(&socket, &worktree, "rem_graph_search", arguments, WAIT);
+            let result = rem_graph_daemon::call_tool(
+                &socket,
+                &worktree,
+                "rem_graph_search",
+                arguments,
+                WAIT,
+            );
             let _ = done_tx.send(result);
         });
 

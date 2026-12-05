@@ -199,7 +199,9 @@ impl RemGraphEngine {
     pub fn open(project_root: &Path) -> anyhow::Result<Self> {
         let paths = rem_graph_core::IndexPaths::resolve(
             project_root,
-            std::env::var(rem_graph_core::brand::ENV_DIR).ok().as_deref(),
+            std::env::var(rem_graph_core::brand::ENV_DIR)
+                .ok()
+                .as_deref(),
         )?;
         let config = Config::load_for_paths(None, &paths)?;
         let deprioritize = Arc::new(DeprioritizeMatcher::load_for_paths(&paths, &config));
@@ -6929,8 +6931,9 @@ mod tests {
     #[test]
     fn the_flow_tool_lists_flows_and_prints_one() {
         let mut engine = test_engine();
-        let call =
-            |engine: &RemGraphEngine, args: Value| text_of(&engine.execute("rem_graph_flow", &args));
+        let call = |engine: &RemGraphEngine, args: Value| {
+            text_of(&engine.execute("rem_graph_flow", &args))
+        };
         let none = call(&engine, serde_json::json!({}));
         assert_eq!(none, "No business flows are declared in this project.");
 
@@ -8172,13 +8175,19 @@ mod tests {
             Language::Rust,
         );
         put_nodes(&mut engine, &[lonely]);
-        let cr = engine.execute("rem_graph_callers", &serde_json::json!({"symbol": "lonely"}));
+        let cr = engine.execute(
+            "rem_graph_callers",
+            &serde_json::json!({"symbol": "lonely"}),
+        );
         assert!(
             text_of(&cr).contains("No callers found for"),
             "got: {}",
             text_of(&cr)
         );
-        let ce = engine.execute("rem_graph_callees", &serde_json::json!({"symbol": "lonely"}));
+        let ce = engine.execute(
+            "rem_graph_callees",
+            &serde_json::json!({"symbol": "lonely"}),
+        );
         assert!(
             text_of(&ce).contains("No callees found for"),
             "got: {}",
@@ -10571,8 +10580,10 @@ mod tests {
         );
 
         // ... and so does finalize, through the explore surface.
-        let text =
-            text_of(&engine.execute("rem_graph_explore", &serde_json::json!({"query": "Marshal"})));
+        let text = text_of(&engine.execute(
+            "rem_graph_explore",
+            &serde_json::json!({"query": "Marshal"}),
+        ));
         let order: Vec<&str> = text
             .lines()
             .filter(|l| l.starts_with("#### "))
@@ -11961,13 +11972,21 @@ mod tests {
         put_edges(
             &mut engine,
             &[
-                mk_edge(&hop_one.id, &root.id, rem_graph_core::types::EdgeKind::Calls),
+                mk_edge(
+                    &hop_one.id,
+                    &root.id,
+                    rem_graph_core::types::EdgeKind::Calls,
+                ),
                 mk_edge(
                     &hop_two.id,
                     &hop_one.id,
                     rem_graph_core::types::EdgeKind::Calls,
                 ),
-                mk_edge(&test.id, &hop_two.id, rem_graph_core::types::EdgeKind::Calls),
+                mk_edge(
+                    &test.id,
+                    &hop_two.id,
+                    rem_graph_core::types::EdgeKind::Calls,
+                ),
             ],
         );
 

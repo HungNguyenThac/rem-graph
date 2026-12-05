@@ -6031,7 +6031,8 @@ pub fn match_method_call(
     // Production code never calls into a test suite (upstream #2171): its
     // methods were never in the running, so ruling them out may leave one.
     if !rem_graph_core::file_class::is_test_path(&reference.file_path) {
-        target_methods.retain(|method| !rem_graph_core::file_class::is_test_path(&method.file_path));
+        target_methods
+            .retain(|method| !rem_graph_core::file_class::is_test_path(&method.file_path));
     }
     if is_js_family(reference.language) {
         let before = target_methods.len();

@@ -6,8 +6,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use rusqlite::{ToSql, params};
 use rem_graph_core::types::{Edge, EdgeKind, Node, NodeKind, UnresolvedRef};
+use rusqlite::{ToSql, params};
 
 use crate::connection::Store;
 use crate::queries::{SQLITE_PARAM_CHUNK_SIZE, row_to_edge, row_to_node, row_to_unresolved_ref};

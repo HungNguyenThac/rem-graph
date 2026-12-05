@@ -475,7 +475,8 @@ fn rmcp_tool_call_search(project: &Path) -> Value {
         .expect("tokio runtime");
     rt.block_on(async move {
         let (client_io, server_io) = tokio::io::duplex(1024 * 1024);
-        let handler = rem_graph_mcp::rmcp_handler::RemGraphHandler::new(Some(project.to_path_buf()));
+        let handler =
+            rem_graph_mcp::rmcp_handler::RemGraphHandler::new(Some(project.to_path_buf()));
         let server = tokio::spawn(async move {
             if let Ok(running) = handler.serve(server_io).await {
                 let _ = running.waiting().await;

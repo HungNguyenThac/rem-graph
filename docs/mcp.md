@@ -318,8 +318,8 @@ REM_GRAPH_MCP_TOOLS=explore,node,search,callers,impact,check rem-graph serve --m
 
 ## All 12 Tools
 
-| Tool                | Purpose                                                                                                                                 |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Tool                 | Purpose                                                                                                                                 |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | `rem_graph_explore`  | PRIMARY tool: blast radius + relationship map + dynamic-dispatch boundaries + source blocks (output is size-adaptive to project scale). |
 | `rem_graph_search`   | FTS5 + multi-signal scored symbol search.                                                                                               |
 | `rem_graph_node`     | Node detail (symbol view) or file view (line-numbered source). A smarter `Read`.                                                        |

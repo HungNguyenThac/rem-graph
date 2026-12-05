@@ -30,9 +30,9 @@ parsed structure instead.
 
 ## One index, three ways in
 
-| Way in         | For                       | Starts with                                                              |
-| -------------- | ------------------------- | ------------------------------------------------------------------------ |
-| Command line   | you, scripts and CI       | `rem-graph explore`, `rem-graph search`, `rem-graph impact`                 |
+| Way in         | For                       | Starts with                                                                |
+| -------------- | ------------------------- | -------------------------------------------------------------------------- |
+| Command line   | you, scripts and CI       | `rem-graph explore`, `rem-graph search`, `rem-graph impact`                |
 | MCP server     | coding agents and editors | `rem-graph serve --mcp`, written into agent configs by `rem-graph install` |
 | Browser viewer | reading unfamiliar code   | `REM_GRAPH_UI=1 rem-graph ui` (preview)                                    |
 

@@ -1364,7 +1364,11 @@ mod tests {
             .expect("install replacement must not create a duplicate TOML table");
         assert_eq!(action, TomlUpsert::Replaced);
         assert_eq!(updated.matches("[mcp_servers.rem-graph]").count(), 1);
-        assert!(updated.lines().any(|line| line == "[mcp_servers.rem-graph]"));
+        assert!(
+            updated
+                .lines()
+                .any(|line| line == "[mcp_servers.rem-graph]")
+        );
         assert!(
             !updated
                 .lines()
@@ -1400,7 +1404,11 @@ mod tests {
 
         assert_eq!(action, TomlUpsert::Replaced);
         assert_eq!(updated.matches("[mcp_servers.rem-graph]").count(), 1);
-        assert!(updated.lines().any(|line| line == "[mcp_servers.rem-graph]"));
+        assert!(
+            updated
+                .lines()
+                .any(|line| line == "[mcp_servers.rem-graph]")
+        );
         toml::from_str::<toml::Value>(&updated).expect("updated TOML must stay valid");
     }
 
@@ -1502,7 +1510,8 @@ mod tests {
     #[test]
     fn toml_remove_preserves_crlf_array_of_tables_byte_for_byte() {
         let trailing = "[[mcp_servers.other.env]]\r\nname = \"KEEP_ME\"\r\n";
-        let content = format!("[mcp_servers.rem-graph]\r\ncommand = \"rem-graph\"\r\n\r\n{trailing}");
+        let content =
+            format!("[mcp_servers.rem-graph]\r\ncommand = \"rem-graph\"\r\n\r\n{trailing}");
 
         let (removed, did_remove) = remove_toml_table(&content, "mcp_servers.rem-graph");
 

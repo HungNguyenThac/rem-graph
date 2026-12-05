@@ -47,12 +47,12 @@ configuration and agent registration are in `rem-graph --help` and the project's
 
 ### Pick the entry point by what you already know
 
-| Situation                              | First call                                        | Then                                   |
-| -------------------------------------- | ------------------------------------------------- | -------------------------------------- |
+| Situation                              | First call                                         | Then                                   |
+| -------------------------------------- | -------------------------------------------------- | -------------------------------------- |
 | Exact symbol name known                | `rem_graph_node`, `callers`, `callees` or `impact` | nothing to locate                      |
 | Behavior known, names unknown          | `rem_graph_semantic` with `maxSnippetLines: 0`     | pass the returned symbols to the graph |
 | "How does X work", a flow across files | `rem_graph_explore`                                | follow up only on what it did not show |
-| "What takes part in business flow X?"  | `rem_graph_flow`                                   | `rem_graph_node` on a step              |
+| "What takes part in business flow X?"  | `rem_graph_flow`                                   | `rem_graph_node` on a step             |
 | "What files are under path P?"         | `rem_graph_files`                                  |                                        |
 | "Is the index up to date?"             | `rem_graph_status`                                 |                                        |
 
@@ -182,13 +182,13 @@ rem-graph flows check -p .     # steps that are missing, ambiguous or moved
 rem-graph terms check -p .     # term names that no longer exist
 ```
 
-| When                                                           | Do                                                       |
-| -------------------------------------------------------------- | -------------------------------------------------------- |
-| A step is `missing` or `ambiguous`                             | Fix its `symbol`, or add the class name or `file`        |
-| A step is `moved`                                              | Point its `file` at the new place                        |
-| You added a part to a flow (guard, handler, job, screen, test) | Add the step. No command detects this                    |
+| When                                                           | Do                                                        |
+| -------------------------------------------------------------- | --------------------------------------------------------- |
+| A step is `missing` or `ambiguous`                             | Fix its `symbol`, or add the class name or `file`         |
+| A step is `moved`                                              | Point its `file` at the new place                         |
+| You added a part to a flow (guard, handler, job, screen, test) | Add the step. No command detects this                     |
 | You built a core behavior no flow covers                       | Propose a flow to the developer (`rem-graph flows guide`) |
-| A term name is `missing`                                       | Point it at the name the code uses now, or drop it       |
+| A term name is `missing`                                       | Point it at the name the code uses now, or drop it        |
 
 During research, in any session: when a query in the user's words missed and
 the code was then found under other names, record the pair (the phrase asked →

@@ -25,6 +25,7 @@ mod parity;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use rem_graph_mcp::rmcp_handler::RemGraphHandler;
 use rmcp::ServiceExt;
 use rmcp::handler::client::ClientHandler;
 #[allow(deprecated)]
@@ -34,7 +35,6 @@ use rmcp::model::{
     ProtocolVersion, Root,
 };
 use rmcp::service::{RequestContext, RoleClient};
-use rem_graph_mcp::rmcp_handler::RemGraphHandler;
 use serde_json::json;
 
 use parity::{TestProject, setup_mini_project};

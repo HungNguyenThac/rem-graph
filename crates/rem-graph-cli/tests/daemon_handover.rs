@@ -415,8 +415,9 @@ fn a_shutdown_bound_to_an_older_peer_never_drains_a_newer_daemon() {
     let project = indexed_project(&dir);
     let mut newer = StandInDaemon::start(&project, dir.path(), "999.0.0", false);
 
-    let outcome =
-        rem_graph_daemon::request_daemon_shutdown_of(&project, |hello| hello["rem-graph"] == "0.0.1");
+    let outcome = rem_graph_daemon::request_daemon_shutdown_of(&project, |hello| {
+        hello["rem-graph"] == "0.0.1"
+    });
     assert!(
         matches!(
             outcome,

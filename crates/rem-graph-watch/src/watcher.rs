@@ -1103,7 +1103,9 @@ pub fn start_serve_watcher(
 pub fn watch_options_for_project(project_root: impl AsRef<Path>) -> Result<WatchOptions> {
     let paths = IndexPaths::resolve(
         project_root.as_ref(),
-        std::env::var(rem_graph_core::brand::ENV_DIR).ok().as_deref(),
+        std::env::var(rem_graph_core::brand::ENV_DIR)
+            .ok()
+            .as_deref(),
     )?;
     let config = Config::load_for_paths(None, &paths)?;
     let extensions = ExtensionOverrides::load_for_paths(&paths);
@@ -1118,7 +1120,9 @@ impl ProjectWatcher {
         }
         let index_paths = Arc::new(IndexPaths::resolve(
             &requested_root,
-            std::env::var(rem_graph_core::brand::ENV_DIR).ok().as_deref(),
+            std::env::var(rem_graph_core::brand::ENV_DIR)
+                .ok()
+                .as_deref(),
         )?);
         // Keep every watcher path in the same physical namespace as IndexPaths.
         // This matters on Windows, where canonical paths carry a `\\?\` prefix:

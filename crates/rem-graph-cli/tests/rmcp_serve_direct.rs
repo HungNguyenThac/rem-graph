@@ -253,7 +253,10 @@ fn serve_mcp_direct_registers_its_pid_and_unregisters_on_stdin_eof() {
     writeln!(stdin, "{init}").unwrap();
     stdin.flush().unwrap();
     let init_resp = read_json_line_with_id(&mut stdout, 1, deadline).expect("initialize result");
-    assert_eq!(init_resp["result"]["serverInfo"]["name"], json!("rem-graph"));
+    assert_eq!(
+        init_resp["result"]["serverInfo"]["name"],
+        json!("rem-graph")
+    );
 
     // THEN a registry entry keyed by the live process's own pid describes it.
     let raw = std::fs::read_to_string(&entry_path).unwrap_or_else(|error| {

@@ -14,8 +14,8 @@ rem-graph install --yes
 
 支持的 Agent 和编辑器：Claude Code、Cursor、Codex CLI、opencode、Hermes Agent、Gemini CLI、Antigravity IDE、Kiro、Trae、Qoder、Zed、Zuno、VS Code（GitHub Copilot）、GitHub Copilot CLI 和 JetBrains IDE（GitHub Copilot）。
 
-| 需要                               | 运行                                            |
-| ---------------------------------- | ----------------------------------------------- |
+| 需要                               | 运行                                             |
+| ---------------------------------- | ------------------------------------------------ |
 | 指定 Agent                         | `rem-graph install --target=claude,cursor --yes` |
 | 写入项目自己的配置，而不是全局配置 | `rem-graph install --target=auto --local`        |
 | 只查看要写入的条目，不实际写入     | `rem-graph install --print-config cursor`        |
@@ -61,8 +61,8 @@ Skill 是一份简短的说明文件，告诉 Agent 在什么情况下使用哪�
 
 ## Agent 可以问什么
 
-| 问题                         | MCP 工具            | 对应的命令行                 |
-| ---------------------------- | ------------------- | ---------------------------- |
+| 问题                         | MCP 工具             | 对应的命令行                  |
+| ---------------------------- | -------------------- | ----------------------------- |
 | 这块代码是怎么工作的？       | `rem_graph_explore`  | `rem-graph explore "<问题>"`  |
 | 查看这个符号或文件           | `rem_graph_node`     | `rem-graph node <名称>`       |
 | 它在哪里定义？               | `rem_graph_search`   | `rem-graph search <名称>`     |

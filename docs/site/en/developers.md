@@ -26,8 +26,8 @@ Node.
 
 The workspace is a set of crates with one direction of dependency, from shared types up to the command line:
 
-| Crate              | Owns                                                        |
-| ------------------ | ----------------------------------------------------------- |
+| Crate               | Owns                                                        |
+| ------------------- | ----------------------------------------------------------- |
 | `rem-graph-core`    | shared types, configuration, node ids, logging              |
 | `rem-graph-extract` | language detection and extraction with tree-sitter          |
 | `rem-graph-store`   | the SQLite schema, migrations, full-text search and queries |
@@ -37,7 +37,7 @@ The workspace is a set of crates with one direction of dependency, from shared t
 | `rem-graph-watch`   | incremental sync and file watching                          |
 | `rem-graph-daemon`  | the background process, its locks and registries            |
 | `rem-graph-ui`      | the browser viewer's server and its embedded frontend       |
-| `rem-graph-cli`     | the `rem-graph` command, the agent installer                 |
+| `rem-graph-cli`     | the `rem-graph` command, the agent installer                |
 | `rem-graph-bench`   | the equivalence oracle and benchmarks; not shipped          |
 
 The [architecture](../../architecture.md) and [data model](../../data-model.md) pages describe the flow from a file to an

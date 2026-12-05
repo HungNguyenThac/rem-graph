@@ -49,14 +49,14 @@ deprioritize = ["vendor/**"]
 
 ## 环境变量
 
-| 变量                              | 用途                                           |
-| --------------------------------- | ---------------------------------------------- |
+| 变量                               | 用途                                           |
+| ---------------------------------- | ---------------------------------------------- |
 | `REM_GRAPH_NO_DAEMON=1`            | 在前台运行，不启动后台进程，适用于 CI 和脚本。 |
 | `REM_GRAPH_NO_WATCH=1`             | 保留后台进程，但不再监听文件。                 |
 | `REM_GRAPH_WATCH_DEBOUNCE_MS`      | 监听的等待时间，单位为毫秒。                   |
 | `REM_GRAPH_DAEMON_IDLE_TIMEOUT_MS` | 最后一个使用者离开后，后台进程继续保留的时间。 |
 | `REM_GRAPH_MCP_TOOLS`              | Agent 工具列表中显示哪些 MCP 工具。            |
-| `REM_GRAPH_DIR`                    | 在项目中改用其他目录名代替 `.rem-graph`。       |
+| `REM_GRAPH_DIR`                    | 在项目中改用其他目录名代替 `.rem-graph`。      |
 | `REM_GRAPH_UI=1`                   | 开启浏览器查看器（预览）。                     |
 
 完整列表、取值范围和默认值见 [CLI 参考](../../cli.md#environment-variable-reference)。

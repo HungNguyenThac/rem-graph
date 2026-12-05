@@ -531,7 +531,11 @@ fn a_changed_repository_exclude_declines() {
     let Some(repo) = indexed("exclude-scope") else {
         return;
     };
-    fs::write(repo.top.join(".git/info/exclude"), ".rem-graph/\nsrc/b.ts\n").unwrap();
+    fs::write(
+        repo.top.join(".git/info/exclude"),
+        ".rem-graph/\nsrc/b.ts\n",
+    )
+    .unwrap();
     let pending = repo.assert_declines("the repository exclude file changed");
     assert_eq!(pending.removed, paths(&["src/b.ts"]));
 }

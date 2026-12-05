@@ -212,7 +212,8 @@ fn write_mcp_entry(ctx: &InstallContext, loc: Location) -> FileWrite {
 // Ports removeInstructionsEntry (codex.ts:169).
 fn remove_instructions_entry(ctx: &InstallContext, loc: Location) -> FileWrite {
     let file = instructions_path(ctx, loc);
-    let action = shared::remove_marked_section(&file, REM_GRAPH_SECTION_START, REM_GRAPH_SECTION_END);
+    let action =
+        shared::remove_marked_section(&file, REM_GRAPH_SECTION_START, REM_GRAPH_SECTION_END);
     FileWrite { path: file, action }
 }
 

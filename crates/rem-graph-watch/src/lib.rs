@@ -56,8 +56,8 @@ pub use sync::{
     sync_project_reanchor_with_progress, upgrade_outdated_index_once,
 };
 pub use watcher::{
-    LOCK_RECOVERY_INTERVAL, PendingFile, ProjectWatcher, ReconcileRequest,
-    REM_GRAPH_WATCH_SENTINEL_MS, WatchHealth, WatchOptions, start_serve_watcher, watch_health,
+    LOCK_RECOVERY_INTERVAL, PendingFile, ProjectWatcher, REM_GRAPH_WATCH_SENTINEL_MS,
+    ReconcileRequest, WatchHealth, WatchOptions, start_serve_watcher, watch_health,
     watch_options_for_project,
 };
 #[cfg(feature = "test-hooks")]

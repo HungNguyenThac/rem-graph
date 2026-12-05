@@ -178,7 +178,11 @@ fn project_dsl_config_present_before_init_is_used() {
     let project = project_dir.path().join("game");
     write_godot_project(&project);
     fs::create_dir_all(project.join(".rem-graph")).unwrap();
-    fs::write(project.join(".rem-graph").join("rem-graph.json"), DSL_CONFIG).unwrap();
+    fs::write(
+        project.join(".rem-graph").join("rem-graph.json"),
+        DSL_CONFIG,
+    )
+    .unwrap();
     let foreign = TestDir::new("pre-init-config-cwd");
 
     // When indexed,

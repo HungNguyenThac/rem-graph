@@ -21,8 +21,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use rusqlite::Connection;
 use rem_graph_extract::{ExtractOptions, extract_project};
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use crate::corpus::{CORPORA, Corpus, corpus_benchmark_path};

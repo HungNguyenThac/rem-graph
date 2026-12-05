@@ -346,8 +346,13 @@ fn a_store_runs_one_daemon_per_region_and_answers_each_worktree_from_its_layer()
     let forward = rem_graph_daemon::session_tool_forwarder();
     assert!(forward(qr2, "rem_graph_search", &json!({"query": "qrTwo"}), false).is_some());
     git(qr2, &["switch", "-q", "ticket/pay/3"]);
-    let answered = forward(qr2, "rem_graph_search", &json!({"query": "payThree"}), false)
-        .expect("the pay region's daemon answers after the switch");
+    let answered = forward(
+        qr2,
+        "rem_graph_search",
+        &json!({"query": "payThree"}),
+        false,
+    )
+    .expect("the pay region's daemon answers after the switch");
     assert!(
         answered.content[0].text.contains("src/payThree.ts"),
         "{}",

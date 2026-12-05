@@ -105,7 +105,9 @@ pub fn format_tool_debug_line(
 pub fn db_path_for(project_path: &Path) -> Option<PathBuf> {
     rem_graph_core::IndexPaths::resolve(
         project_path,
-        std::env::var(rem_graph_core::brand::ENV_DIR).ok().as_deref(),
+        std::env::var(rem_graph_core::brand::ENV_DIR)
+            .ok()
+            .as_deref(),
     )
     .ok()
     .map(|paths| paths.current_db())
@@ -147,7 +149,9 @@ pub enum RootStatus {
 pub fn probe_root(project_path: &Path) -> RootStatus {
     classify_resolve(rem_graph_core::IndexPaths::resolve(
         project_path,
-        std::env::var(rem_graph_core::brand::ENV_DIR).ok().as_deref(),
+        std::env::var(rem_graph_core::brand::ENV_DIR)
+            .ok()
+            .as_deref(),
     ))
 }
 
@@ -853,7 +857,9 @@ pub(crate) fn write_index_fixture(project: &Path, db_bytes: &[u8]) {
     std::fs::create_dir_all(project).unwrap();
     let paths = rem_graph_core::IndexPaths::resolve(
         project,
-        std::env::var(rem_graph_core::brand::ENV_DIR).ok().as_deref(),
+        std::env::var(rem_graph_core::brand::ENV_DIR)
+            .ok()
+            .as_deref(),
     )
     .expect("fixture project resolves");
     write_index_fixture_at(&paths, db_bytes);

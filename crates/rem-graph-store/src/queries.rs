@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use rusqlite::{Connection, OptionalExtension, Row, ToSql, named_params, params};
 use rem_graph_core::types::{
     CASE_INSENSITIVE_LANGUAGES, Edge, EdgeKind, FileRecord, Language, Node, NodeKind,
     ReferenceSubkind, UnresolvedRef,
 };
+use rusqlite::{Connection, OptionalExtension, Row, ToSql, named_params, params};
 use serde_json::Value;
 
 use crate::connection::Store;

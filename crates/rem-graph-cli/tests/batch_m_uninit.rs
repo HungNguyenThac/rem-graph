@@ -286,7 +286,10 @@ impl LeaseCheckpointBarrier {
 
     fn configure(&self, command: &mut Command) {
         command
-            .env("REM_GRAPH_TEST_LEASE_BARRIER_ADDR", self.address.to_string())
+            .env(
+                "REM_GRAPH_TEST_LEASE_BARRIER_ADDR",
+                self.address.to_string(),
+            )
             .env("REM_GRAPH_TEST_LEASE_BARRIER_CHECKPOINT", "handle-opened");
     }
 

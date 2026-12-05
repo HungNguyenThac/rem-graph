@@ -19,8 +19,8 @@ same file are left alone.
 Supported agents and editors: Claude Code, Cursor, Codex CLI, opencode, Hermes Agent, Gemini CLI, Antigravity IDE,
 Kiro, Trae, Qoder, Zed, Zuno, VS Code (GitHub Copilot), GitHub Copilot CLI and JetBrains IDEs (GitHub Copilot).
 
-| You want to                                              | Run                                             |
-| -------------------------------------------------------- | ----------------------------------------------- |
+| You want to                                              | Run                                              |
+| -------------------------------------------------------- | ------------------------------------------------ |
 | choose the agents                                        | `rem-graph install --target=claude,cursor --yes` |
 | write the project's own config instead of the global one | `rem-graph install --target=auto --local`        |
 | see the entry without writing anything                   | `rem-graph install --print-config cursor`        |
@@ -74,8 +74,8 @@ server never guesses between several indexed projects. [MCP reference](../../../
 
 ## What the agent can ask
 
-| Question                     | MCP tool            | Same thing on the command line   |
-| ---------------------------- | ------------------- | -------------------------------- |
+| Question                     | MCP tool             | Same thing on the command line    |
+| ---------------------------- | -------------------- | --------------------------------- |
 | How does this area work?     | `rem_graph_explore`  | `rem-graph explore "<question>"`  |
 | Show me this symbol or file  | `rem_graph_node`     | `rem-graph node <name>`           |
 | Where is it defined?         | `rem_graph_search`   | `rem-graph search <name>`         |

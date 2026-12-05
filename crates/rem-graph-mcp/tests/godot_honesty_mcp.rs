@@ -90,7 +90,8 @@ fn pipeline_project(files: &[(&str, &str)]) -> TestProject {
 
     let mut resolver = ReferenceResolver::new(base.to_string_lossy().to_string());
     {
-        let context = rem_graph_resolve::StoreResolutionContext::new(&store, base.to_string_lossy());
+        let context =
+            rem_graph_resolve::StoreResolutionContext::new(&store, base.to_string_lossy());
         resolver.initialize(&context);
     }
     let relative: Vec<String> = files.iter().map(|(rel, _)| (*rel).to_string()).collect();

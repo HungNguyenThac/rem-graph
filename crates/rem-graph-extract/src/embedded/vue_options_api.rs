@@ -175,7 +175,8 @@ fn member_head(text: &str) -> Option<Head> {
     // `async`, `get`, `set` before a name.
     for keyword in ["async", "get", "set"] {
         if let Some(rest) = text.strip_prefix(keyword) {
-            let spaced = rest.trim_start_matches(rem_graph_core::generated_header::is_js_whitespace);
+            let spaced =
+                rest.trim_start_matches(rem_graph_core::generated_header::is_js_whitespace);
             if spaced.len() < rest.len()
                 && spaced
                     .chars()

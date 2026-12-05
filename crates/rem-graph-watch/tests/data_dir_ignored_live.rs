@@ -92,7 +92,12 @@ fn writes_inside_either_data_directory_never_reach_a_sync() {
     // Source-looking files and state files inside every data directory. The
     // selected root's own `config.toml` / `codegraph.json` are deliberately NOT
     // written: those are the watcher's control inputs and must trigger a reload.
-    for dir in [".rem-graph", ".codegraph", ".rem-graph-wsl", ".codegraph-wsl"] {
+    for dir in [
+        ".rem-graph",
+        ".codegraph",
+        ".rem-graph-wsl",
+        ".codegraph-wsl",
+    ] {
         for name in ["stray.ts", "stray.py", "notes.json", "daemon.log"] {
             fs::write(
                 root.path().join(dir).join(name),

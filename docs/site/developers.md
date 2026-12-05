@@ -20,8 +20,8 @@ Rust 版本固定在 `rust-toolchain.toml` 中；编译 SQLite 和各语言的�
 
 工作区由一组 crate 组成，依赖方向只有一个：从共享类型一直到命令行。
 
-| Crate              | 负责                                  |
-| ------------------ | ------------------------------------- |
+| Crate               | 负责                                  |
+| ------------------- | ------------------------------------- |
 | `rem-graph-core`    | 共享类型、配置、节点 ID、日志         |
 | `rem-graph-extract` | 语言识别，以及基于 tree-sitter 的提取 |
 | `rem-graph-store`   | SQLite 表结构、迁移、全文检索和查询   |
@@ -31,7 +31,7 @@ Rust 版本固定在 `rust-toolchain.toml` 中；编译 SQLite 和各语言的�
 | `rem-graph-watch`   | 增量同步和文件监听                    |
 | `rem-graph-daemon`  | 后台进程及其锁和登记                  |
 | `rem-graph-ui`      | 浏览器查看器的服务端和内嵌前端        |
-| `rem-graph-cli`     | `rem-graph` 命令和 Agent 安装器        |
+| `rem-graph-cli`     | `rem-graph` 命令和 Agent 安装器       |
 | `rem-graph-bench`   | 等价性校验和基准测试，不随版本发布    |
 
 [架构](../architecture.md)和[数据模型](../data-model.md)两页说明了从文件到答案的流程以及其中用到的表。

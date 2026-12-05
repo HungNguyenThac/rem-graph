@@ -10,8 +10,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use rusqlite::{OptionalExtension, params};
 use rem_graph_core::types::FileRecord;
+use rusqlite::{OptionalExtension, params};
 
 use crate::connection::Store;
 use crate::queries::row_to_file;

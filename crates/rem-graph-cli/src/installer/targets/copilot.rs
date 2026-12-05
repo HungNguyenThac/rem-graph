@@ -155,7 +155,8 @@ fn write_entry(file: &Path, wrapper: &str, entry: &Value) -> FileWrite {
 }
 
 fn remove_entry(file: &Path, wrapper: &str) -> FileWrite {
-    let action = remove_nested_key_jsonc(file, wrapper, "rem-graph").unwrap_or(FileAction::NotFound);
+    let action =
+        remove_nested_key_jsonc(file, wrapper, "rem-graph").unwrap_or(FileAction::NotFound);
     FileWrite {
         path: file.to_path_buf(),
         action,

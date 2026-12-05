@@ -279,7 +279,8 @@ fn cleanup_legacy_windows_state(ctx: &InstallContext) -> Vec<FileWrite> {
 // Ports removeInstructionsEntry (opencode.ts:282).
 fn remove_instructions_entry(ctx: &InstallContext, loc: Location) -> FileWrite {
     let file = instructions_path(ctx, loc);
-    let action = shared::remove_marked_section(&file, REM_GRAPH_SECTION_START, REM_GRAPH_SECTION_END);
+    let action =
+        shared::remove_marked_section(&file, REM_GRAPH_SECTION_START, REM_GRAPH_SECTION_END);
     FileWrite { path: file, action }
 }
 

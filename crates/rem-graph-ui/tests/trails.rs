@@ -230,7 +230,10 @@ async fn refuses_a_nameless_or_hopless_trail() {
         .request(
             "POST",
             "/api/trails",
-            &[("x-rem-graph-ui", "1"), ("content-type", "application/json")],
+            &[
+                ("x-rem-graph-ui", "1"),
+                ("content-type", "application/json"),
+            ],
             Some(b"{not json"),
         )
         .await;
@@ -246,7 +249,10 @@ async fn refuses_a_nameless_or_hopless_trail() {
         .request(
             "POST",
             "/api/trails",
-            &[("x-rem-graph-ui", "1"), ("content-type", "application/json")],
+            &[
+                ("x-rem-graph-ui", "1"),
+                ("content-type", "application/json"),
+            ],
             Some(&huge),
         )
         .await;

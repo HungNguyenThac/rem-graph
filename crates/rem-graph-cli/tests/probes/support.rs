@@ -32,9 +32,9 @@ use std::process::{Command, Output};
 use std::time::{Duration, SystemTime};
 
 use assert_fs::TempDir;
-use rusqlite::{Connection, OpenFlags, Row};
 use rem_graph_core::IndexPaths;
 use rem_graph_core::types::{EdgeKind, NodeKind};
+use rusqlite::{Connection, OpenFlags, Row};
 use serde_json::Value;
 
 /// Modification time of every file written before a project's first index.

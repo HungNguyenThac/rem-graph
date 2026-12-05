@@ -16,5 +16,5 @@ pub mod traits;
 pub mod types;
 pub mod wsl;
 
-pub use errors::{Result, RemGraphError};
+pub use errors::{RemGraphError, Result};
 pub use index_paths::{IndexPaths, IndexPathsError};

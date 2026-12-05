@@ -81,7 +81,8 @@ fn run_pipeline(test_name: &str, root: &Path, relative_files: &[&str]) -> (Store
 
     let mut resolver = ReferenceResolver::new(root.to_string_lossy().to_string());
     {
-        let context = rem_graph_resolve::StoreResolutionContext::new(&store, root.to_string_lossy());
+        let context =
+            rem_graph_resolve::StoreResolutionContext::new(&store, root.to_string_lossy());
         resolver.initialize(&context);
     }
     let relative: Vec<String> = relative_files.iter().map(|f| (*f).to_string()).collect();

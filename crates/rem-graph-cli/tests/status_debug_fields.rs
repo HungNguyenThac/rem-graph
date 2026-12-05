@@ -262,7 +262,10 @@ fn status_json_reports_semantic_coverage_and_why_it_is_off() {
     // THEN index.semantic says it is off, why, and that no file is chunked.
     let semantic = &v["index"]["semantic"];
     assert_eq!(semantic["enabled"], Value::Bool(false), "{v}");
-    assert_eq!(semantic["reason"], "disabled by REM_GRAPH_SEMANTIC=0", "{v}");
+    assert_eq!(
+        semantic["reason"], "disabled by REM_GRAPH_SEMANTIC=0",
+        "{v}"
+    );
     assert_eq!(semantic["chunkedFiles"], 0, "{v}");
     assert_eq!(semantic["files"], v["fileCount"], "{v}");
     let text = run(&["status", p]);

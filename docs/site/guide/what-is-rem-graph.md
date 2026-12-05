@@ -22,9 +22,9 @@ RemGraph 用 tree-sitter 解析一次仓库，把所有符号以及符号之间�
 
 ## 一份索引，三个入口
 
-| 入口         | 适用对象            | 从这里开始                                                        |
-| ------------ | ------------------- | ----------------------------------------------------------------- |
-| 命令行       | 你本人、脚本和 CI   | `rem-graph explore`、`rem-graph search`、`rem-graph impact`          |
+| 入口         | 适用对象            | 从这里开始                                                          |
+| ------------ | ------------------- | ------------------------------------------------------------------- |
+| 命令行       | 你本人、脚本和 CI   | `rem-graph explore`、`rem-graph search`、`rem-graph impact`         |
 | MCP 服务     | 编码 Agent 和编辑器 | `rem-graph serve --mcp`，由 `rem-graph install` 写入各 Agent 的配置 |
 | 浏览器查看器 | 阅读不熟悉的代码    | `REM_GRAPH_UI=1 rem-graph ui`（预览）                               |
 

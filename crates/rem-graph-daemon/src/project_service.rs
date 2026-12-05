@@ -154,7 +154,9 @@ pub fn attach_project_daemon_passive(project_root: &Path) -> Result<ProjectDaemo
 fn live_service_root(project_root: &Path) -> Result<PathBuf> {
     let paths = IndexPaths::resolve(
         project_root,
-        std::env::var(rem_graph_core::brand::ENV_DIR).ok().as_deref(),
+        std::env::var(rem_graph_core::brand::ENV_DIR)
+            .ok()
+            .as_deref(),
     )?;
     let project_root = paths.project().to_path_buf();
     if !paths.current_root().is_dir() || !paths.current_db().is_file() {
@@ -247,7 +249,9 @@ fn connect_project_daemon_until(
                     .context("flushing retained project-service client hello")?;
                 let db_path = IndexPaths::resolve(
                     project_root,
-                    std::env::var(rem_graph_core::brand::ENV_DIR).ok().as_deref(),
+                    std::env::var(rem_graph_core::brand::ENV_DIR)
+                        .ok()
+                        .as_deref(),
                 )
                 .map(|paths| paths.current_db())
                 .unwrap_or_default();

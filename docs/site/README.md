@@ -18,7 +18,7 @@ Site paths below are relative to `https://firlab.app/rem-graph/`.
 | `guide/`, `reference/faq.md`, `privacy.md`, `developers.md` and the same paths under `en/`                                                                         | the user guide                                                                          |
 | `../cli.md`, `../mcp.md`, `../ui.md`, `../languages.md`, `../godot.md`, `../troubleshooting.md`                                                                    | `/en/reference/<name>`, as they are; `/reference/<name>` is a generated Chinese pointer |
 | `../architecture.md`, `../data-model.md`, `../equivalence.md`, `../grammar-manifest.md`, `../embedded-extraction.md`, `../benchmark.md`, `../benchmark-results.md` | `/en/dev/<name>`, with a generated Chinese pointer at `/dev/<name>`                     |
-| `public/`                                                                                                                                                          | the site root (`/rem-graph-logo.svg`, `/screens/*.webp`, `/community/*`)                 |
+| `public/`                                                                                                                                                          | the site root (`/rem-graph-logo.svg`, `/screens/*.webp`, `/community/*`)                |
 | `tools/`, this file                                                                                                                                                | not published                                                                           |
 
 The canonical references stay English, as `docs/AGENTS.md` asks. The site publishes them unchanged and gives each a

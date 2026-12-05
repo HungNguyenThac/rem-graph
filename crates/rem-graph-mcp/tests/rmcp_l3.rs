@@ -13,10 +13,10 @@
 #[path = "support/parity.rs"]
 mod parity;
 
+use rem_graph_mcp::rmcp_handler::RemGraphHandler;
 use rmcp::ServiceExt;
 use rmcp::handler::server::ServerHandler;
 use rmcp::model::{CallToolRequestParams, PaginatedRequestParams, ProtocolVersion};
-use rem_graph_mcp::rmcp_handler::RemGraphHandler;
 use serde_json::json;
 
 use parity::{TestProject, golden_client, setup_mini_project, workspace_root};

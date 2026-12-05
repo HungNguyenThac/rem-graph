@@ -40,8 +40,8 @@ pub use control::{
 };
 pub use install::{InstallIdentity, REM_GRAPH_DAEMON_INSTALL_CHECK_MS, install_check_interval};
 pub use lease_keeper::{
-    DaemonRetryPolicy, REM_GRAPH_DAEMON_RETRY_MAX_MS, REM_GRAPH_DAEMON_RETRY_MS, SessionLeaseKeeper,
-    keep_session_attached,
+    DaemonRetryPolicy, REM_GRAPH_DAEMON_RETRY_MAX_MS, REM_GRAPH_DAEMON_RETRY_MS,
+    SessionLeaseKeeper, keep_session_attached,
 };
 pub use lock::{
     AcquireResult, DaemonLockInfo, clear_stale_daemon_lock, clear_stale_daemon_socket,
@@ -1018,23 +1018,24 @@ fn start_project_watcher(
     // An explicit `--no-watch` (or `REM_GRAPH_NO_WATCH`) still wins over config.
     watch_options.no_watch = watch_options.no_watch || !options.watch;
     watch_options = watch_options.with_cancellation(lease_loops.clone());
-    watch_options.on_sync_complete = Some(Arc::new(move |outcome: rem_graph_watch::SyncOutcome| {
-        let n = counter.fetch_add(1, Ordering::SeqCst) + 1;
-        // Report the watcher event batch even when startup catch-up won the
-        // writer lease and already indexed it. `changed_paths` deliberately
-        // remains the set this particular sync actually mutated.
-        let tail = changed_paths_tail(&outcome.trigger_paths);
-        // The subscriber prepends the RFC3339 timestamp; this daemon's stderr
-        // is redirected to `.rem-graph/daemon.log`, so events land there timed.
-        info!(
-            sync = n,
-            files_reindexed = outcome.files_reindexed,
-            files_removed = outcome.files_removed,
-            "watcher sync #{n}: {} file(s) reindexed, {} removed{tail}",
-            outcome.files_reindexed,
-            outcome.files_removed,
-        );
-    }));
+    watch_options.on_sync_complete =
+        Some(Arc::new(move |outcome: rem_graph_watch::SyncOutcome| {
+            let n = counter.fetch_add(1, Ordering::SeqCst) + 1;
+            // Report the watcher event batch even when startup catch-up won the
+            // writer lease and already indexed it. `changed_paths` deliberately
+            // remains the set this particular sync actually mutated.
+            let tail = changed_paths_tail(&outcome.trigger_paths);
+            // The subscriber prepends the RFC3339 timestamp; this daemon's stderr
+            // is redirected to `.rem-graph/daemon.log`, so events land there timed.
+            info!(
+                sync = n,
+                files_reindexed = outcome.files_reindexed,
+                files_removed = outcome.files_removed,
+                "watcher sync #{n}: {} file(s) reindexed, {} removed{tail}",
+                outcome.files_reindexed,
+                outcome.files_removed,
+            );
+        }));
     watch_options.on_degraded = Some(Arc::new(|reason: String| {
         warn!(%reason, "file watcher degraded");
     }));

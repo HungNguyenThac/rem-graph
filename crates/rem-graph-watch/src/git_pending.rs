@@ -86,7 +86,9 @@ pub fn scope_fingerprint(root: &Path, options: &ExtractOptions) -> String {
         rem_graph_extract::engine::read_repository_exclude(root).unwrap_or_default();
     let reserved = IndexPaths::reserved_index_roots(
         root,
-        std::env::var(rem_graph_core::brand::ENV_DIR).ok().as_deref(),
+        std::env::var(rem_graph_core::brand::ENV_DIR)
+            .ok()
+            .as_deref(),
     );
     let identity = serde_json::json!({
         "ignore_dirs": options.ignore_dirs,

@@ -23,7 +23,9 @@ const V2_RENDEZVOUS_PREFIX: &str = rem_graph_core::brand::RENDEZVOUS_PREFIX;
 pub(crate) fn index_paths(project_root: &Path) -> Result<IndexPaths> {
     Ok(IndexPaths::resolve(
         project_root,
-        std::env::var(rem_graph_core::brand::ENV_DIR).ok().as_deref(),
+        std::env::var(rem_graph_core::brand::ENV_DIR)
+            .ok()
+            .as_deref(),
     )?)
 }
 

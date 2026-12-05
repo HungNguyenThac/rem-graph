@@ -1057,7 +1057,8 @@ mod tests {
     #[test]
     fn rem_graph_dir_is_plain_project_local_root() {
         let project = temp_dir("rel-dir");
-        let paths = IndexPaths::resolve(&project, Some(".rem-graph-win")).expect("resolve override");
+        let paths =
+            IndexPaths::resolve(&project, Some(".rem-graph-win")).expect("resolve override");
 
         assert_eq!(paths.current_root(), project.join(".rem-graph-win"));
         assert_eq!(

@@ -54,14 +54,14 @@ and a malformed file is ignored with an error in the log rather than stopping in
 
 ## Environment variables
 
-| Variable                          | Use                                                                        |
-| --------------------------------- | -------------------------------------------------------------------------- |
+| Variable                           | Use                                                                        |
+| ---------------------------------- | -------------------------------------------------------------------------- |
 | `REM_GRAPH_NO_DAEMON=1`            | Run in the foreground and start no background process, for CI and scripts. |
 | `REM_GRAPH_NO_WATCH=1`             | Keep the background process but stop it watching files.                    |
 | `REM_GRAPH_WATCH_DEBOUNCE_MS`      | The watcher's pause, in milliseconds.                                      |
 | `REM_GRAPH_DAEMON_IDLE_TIMEOUT_MS` | How long the background process stays after its last client leaves.        |
 | `REM_GRAPH_MCP_TOOLS`              | Which MCP tools an agent sees in its tool list.                            |
-| `REM_GRAPH_DIR`                    | Use another directory name inside the project instead of `.rem-graph`.      |
+| `REM_GRAPH_DIR`                    | Use another directory name inside the project instead of `.rem-graph`.     |
 | `REM_GRAPH_UI=1`                   | Turn on the browser viewer (preview).                                      |
 
 The [CLI reference](../../../cli.md#environment-variable-reference) has the complete list with ranges and defaults.

@@ -89,7 +89,9 @@ impl ProjectServiceBroker {
     pub fn ensure(&self, project: &Path) -> Result<()> {
         let paths = IndexPaths::resolve(
             project,
-            std::env::var(rem_graph_core::brand::ENV_DIR).ok().as_deref(),
+            std::env::var(rem_graph_core::brand::ENV_DIR)
+                .ok()
+                .as_deref(),
         )?;
         let key = paths.project().to_path_buf();
 
@@ -410,7 +412,9 @@ mod tests {
     fn wait_for_gate_users(broker: &ProjectServiceBroker, root: &Path, minimum: usize) {
         let key = IndexPaths::resolve(
             root,
-            std::env::var(rem_graph_core::brand::ENV_DIR).ok().as_deref(),
+            std::env::var(rem_graph_core::brand::ENV_DIR)
+                .ok()
+                .as_deref(),
         )
         .unwrap()
         .project()

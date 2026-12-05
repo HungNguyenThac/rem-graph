@@ -102,20 +102,20 @@ exclude = ["crates/rem-graph-ui/viewer/"]
 The workspace members are declared in root `Cargo.toml`; that manifest is the
 authority when the list changes.
 
-| Crate                          | Owns                                                                  |
-| ------------------------------ | --------------------------------------------------------------------- |
-| `rem-graph-core`                | shared types, config, IDs, file classification, logging               |
-| `rem-graph-extract`             | language detection, tree-sitter/custom extraction, scan policy        |
-| `rem-graph-store`               | SQLite schema/migrations, FTS5, persistence and queries               |
-| `rem-graph-resolve`             | import/name resolution and framework resolvers                        |
-| `rem-graph-graph`               | traversal, impact, search scoring and query parsing                   |
-| `rem-graph-mcp`                 | MCP schemas, rmcp transports, project resolution, tool rendering      |
-| `rem-graph-watch`               | incremental synchronization and filesystem watching                   |
-| `rem-graph-daemon`              | shared process lifecycle, IPC, registries and detach behavior         |
-| `rem-graph-ui`                  | browser viewer: loopback JSON API, live channel, embedded `ui/` build |
+| Crate                            | Owns                                                                  |
+| -------------------------------- | --------------------------------------------------------------------- |
+| `rem-graph-core`                 | shared types, config, IDs, file classification, logging               |
+| `rem-graph-extract`              | language detection, tree-sitter/custom extraction, scan policy        |
+| `rem-graph-store`                | SQLite schema/migrations, FTS5, persistence and queries               |
+| `rem-graph-resolve`              | import/name resolution and framework resolvers                        |
+| `rem-graph-graph`                | traversal, impact, search scoring and query parsing                   |
+| `rem-graph-mcp`                  | MCP schemas, rmcp transports, project resolution, tool rendering      |
+| `rem-graph-watch`                | incremental synchronization and filesystem watching                   |
+| `rem-graph-daemon`               | shared process lifecycle, IPC, registries and detach behavior         |
+| `rem-graph-ui`                   | browser viewer: loopback JSON API, live channel, embedded `ui/` build |
 | `rem-graph-cli` (`rem-graph-rs`) | CLI, installer, orchestration and shipped binary                      |
-| `rem-graph-bench`               | equivalence oracle and reproducible benchmark harness; not shipped    |
-| `rem-graph-embed`               | static encoder, Semble chunker, BM25 and hybrid ranking               |
+| `rem-graph-bench`                | equivalence oracle and reproducible benchmark harness; not shipped    |
+| `rem-graph-embed`                | static encoder, Semble chunker, BM25 and hybrid ranking               |
 
 Keep dependency direction acyclic and lower layers independent of presentation.
 Extraction must not depend on store/graph. Query rendering must not leak into core
@@ -126,19 +126,19 @@ semantics. See [`docs/architecture.md`](docs/architecture.md) for the current gr
 Run the narrowest relevant tests while iterating, then the complete gate before
 handoff. Do not use a narrow test to claim a workspace-wide property.
 
-| Change                        | Minimum focused proof                                                                                        | Required documentation                                                       |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
-| extraction/language rules     | extractor tests; affected golden corpus; incremental/full equivalence                                        | `languages.md`, `grammar-manifest.md`, and golden recipe when behavior moves |
-| resolution/framework rules    | resolver unit/integration tests; ambiguity negatives; affected golden                                        | `equivalence.md` or framework reference when public behavior moves           |
-| schema/migrations/store       | schema parity; migration replay; state/lease tests; golden equivalence                                       | `data-model.md`                                                              |
-| graph/search                  | graph/query tests; deterministic ordering and limit cases                                                    | CLI/MCP docs for public output changes                                       |
-| MCP/protocol                  | engine tests; structural MCP goldens; rmcp stdio/HTTP/version tests                                          | `mcp.md`                                                                     |
-| CLI/installer                 | command tests; installer round trips; script contract fixtures                                               | `cli.md`, README only for landing-page behavior                              |
-| daemon/watch/concurrency      | lifecycle, lock, recovery, watcher and platform-focused tests                                                | architecture/CLI/MCP lifecycle sections                                      |
-| release/install/checksum      | shell/PowerShell fixtures, asset-name checks, archive smoke                                                  | README install section and release workflow contract                         |
+| Change                         | Minimum focused proof                                                                                        | Required documentation                                                       |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| extraction/language rules      | extractor tests; affected golden corpus; incremental/full equivalence                                        | `languages.md`, `grammar-manifest.md`, and golden recipe when behavior moves |
+| resolution/framework rules     | resolver unit/integration tests; ambiguity negatives; affected golden                                        | `equivalence.md` or framework reference when public behavior moves           |
+| schema/migrations/store        | schema parity; migration replay; state/lease tests; golden equivalence                                       | `data-model.md`                                                              |
+| graph/search                   | graph/query tests; deterministic ordering and limit cases                                                    | CLI/MCP docs for public output changes                                       |
+| MCP/protocol                   | engine tests; structural MCP goldens; rmcp stdio/HTTP/version tests                                          | `mcp.md`                                                                     |
+| CLI/installer                  | command tests; installer round trips; script contract fixtures                                               | `cli.md`, README only for landing-page behavior                              |
+| daemon/watch/concurrency       | lifecycle, lock, recovery, watcher and platform-focused tests                                                | architecture/CLI/MCP lifecycle sections                                      |
+| release/install/checksum       | shell/PowerShell fixtures, asset-name checks, archive smoke                                                  | README install section and release workflow contract                         |
 | viewer (`rem-graph-ui`, `ui/`) | crate tests over indexed fixtures; `cli_ui`; `make ui-check` (rebuilds and byte-checks the committed bundle) | `ui.md`; `cli.md` for the command                                            |
-| docs/community files          | `python3 scripts/docs-check.py`; formatter; link/anchor checks                                               | update the canonical page, not a duplicate summary                           |
-| website pages (`docs/site/`)  | `docs-check.py`; formatter; firlab's sync + build + `check-dist.sh` (`docs-site.yml`)                        | `docs/site/README.md`; both languages; link canonical references, never copy |
+| docs/community files           | `python3 scripts/docs-check.py`; formatter; link/anchor checks                                               | update the canonical page, not a duplicate summary                           |
+| website pages (`docs/site/`)   | `docs-check.py`; formatter; firlab's sync + build + `check-dist.sh` (`docs-site.yml`)                        | `docs/site/README.md`; both languages; link canonical references, never copy |
 
 If a change alters nodes, edges, reference resolution, file classification, or
 stored graph meaning, decide explicitly whether the extraction version must move.

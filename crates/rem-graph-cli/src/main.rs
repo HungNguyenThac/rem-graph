@@ -1692,7 +1692,9 @@ fn cmd_init_child(
     }
     let own = rem_graph_core::IndexPaths::resolve_unlinked(
         &project,
-        std::env::var(rem_graph_core::brand::ENV_DIR).ok().as_deref(),
+        std::env::var(rem_graph_core::brand::ENV_DIR)
+            .ok()
+            .as_deref(),
     )?;
     let own_root = own.own_root();
 
@@ -3354,7 +3356,9 @@ fn cmd_search(
     let store = open_store(&project)?;
     let paths = rem_graph_core::IndexPaths::resolve(
         &project,
-        std::env::var(rem_graph_core::brand::ENV_DIR).ok().as_deref(),
+        std::env::var(rem_graph_core::brand::ENV_DIR)
+            .ok()
+            .as_deref(),
     )?;
     let config = Config::load_for_paths(None, &paths)?;
     let deprioritize = Arc::new(DeprioritizeMatcher::load_for_paths(&paths, &config));
@@ -6883,8 +6887,12 @@ fn index_project_inner(
             let namespace_scan =
                 rem_graph_watch::cpp_namespace_rows::scan_of(relative, language, &source);
             let head_row = rem_graph_watch::java_heads::row_of(language, &source, &result.nodes);
-            let kotlin_row =
-                rem_graph_watch::kotlin_surfaces::row_of(relative, language, &source, &result.nodes);
+            let kotlin_row = rem_graph_watch::kotlin_surfaces::row_of(
+                relative,
+                language,
+                &source,
+                &result.nodes,
+            );
             let scala_row =
                 rem_graph_watch::scala_surfaces::row_of(relative, language, &source, &result.nodes);
             let csharp_row =
@@ -7201,7 +7209,11 @@ fn index_project_inner(
     }
     // What resolution reads of the control files, and the frameworks it
     // detected (W5-06), once every file row is stored.
-    rem_graph_watch::control_inputs::write_index_rows(&store, project, &resolver.framework_names())?;
+    rem_graph_watch::control_inputs::write_index_rows(
+        &store,
+        project,
+        &resolver.framework_names(),
+    )?;
     if resolver.has_framework_resolvers() {
         let relative_files = store
             .all_files()?
@@ -8702,7 +8714,9 @@ fn normalize_lexical(path: &Path) -> PathBuf {
 fn index_paths(project: &Path) -> Result<rem_graph_core::IndexPaths> {
     rem_graph_core::IndexPaths::resolve(
         project,
-        std::env::var(rem_graph_core::brand::ENV_DIR).ok().as_deref(),
+        std::env::var(rem_graph_core::brand::ENV_DIR)
+            .ok()
+            .as_deref(),
     )
     .map_err(Into::into)
 }
@@ -10309,7 +10323,10 @@ mod formatter_and_env_tests {
 
         env.assert_intact();
         install_completions(Shell::Fish).unwrap();
-        assert!(dir.join(".config/fish/completions/rem-graph.fish").is_file());
+        assert!(
+            dir.join(".config/fish/completions/rem-graph.fish")
+                .is_file()
+        );
 
         env.assert_intact();
         install_completions(Shell::Elvish).unwrap();
