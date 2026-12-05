@@ -105,7 +105,7 @@
       .sort((a, b) => b.entries.length - a.entries.length || a.file.localeCompare(b.file));
   }
 
-  const LEGEND_KEY = 'semgraph-ui:steps-legend';
+  const LEGEND_KEY = 'rem-graph-ui:steps-legend';
   let legendOpen = $state(readLegendOpen());
   function readLegendOpen(): boolean {
     try {

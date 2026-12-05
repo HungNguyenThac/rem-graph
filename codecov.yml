@@ -16,4 +16,4 @@ comment:
   behavior: default
 
 ignore:
-  - "crates/semgraph-bench/**"
+  - "crates/rem-graph-bench/**"

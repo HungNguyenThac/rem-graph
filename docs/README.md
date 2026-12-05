@@ -1,4 +1,4 @@
-# Semgraph documentation
+# RemGraph documentation
 
 The root [README](../README.md) is the landing page. This index points to the
 canonical technical references; update the owning page rather than duplicating
@@ -6,14 +6,14 @@ volatile behavior elsewhere.
 
 ## Website
 
-[firlab.app/semgraph](https://firlab.app/semgraph/) (English at
-[`/semgraph/en/`](https://firlab.app/semgraph/en/)) is the user guide, in Chinese
+[firlab.app/rem-graph](https://firlab.app/rem-graph/) (English at
+[`/rem-graph/en/`](https://firlab.app/rem-graph/en/)) is the user guide, in Chinese
 and English, with screenshots of the browser viewer. Its pages live in
 [`site/`](site/README.md), next to the code they describe; that README explains how
 a change reaches the site, the writing rules and how the screenshots are taken. The
 site publishes the references below unchanged.
 
-## Use Semgraph
+## Use RemGraph
 
 - [CLI reference](cli.md) — command/path contracts, installation targets,
   daemon/watch lifecycle, configuration, and diagnostics

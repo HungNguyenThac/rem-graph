@@ -15,7 +15,7 @@
 export type ThemeChoice = 'system' | 'dark' | 'light';
 
 /** The storage key, named in the design spec. */
-export const THEME_STORAGE_KEY = 'semgraph-ui.theme';
+export const THEME_STORAGE_KEY = 'rem-graph-ui.theme';
 
 export const THEME_CHOICES: readonly ThemeChoice[] = ['system', 'dark', 'light'];
 

@@ -13,12 +13,12 @@
 //   for harnesses that print one of these blocks per run (ab-new-vs-baseline.sh
 //   at RUNS>=2 is otherwise mostly call listings).
 //
-//   Every run also reports EXPLORE SUFFICIENCY — each semgraph_explore call
+//   Every run also reports EXPLORE SUFFICIENCY — each rem_graph_explore call
 //   bucketed by what the agent did next (see classifySufficiency) — and EXPLORE
 //   ALLOCATION EFFICIENCY, the share of the bytes explore returned that belonged
 //   to files the agent's final answer actually cited (see computeAllocation).
 //
-//   `--envelope` additionally reports how the semgraph_explore responses were
+//   `--envelope` additionally reports how the rem_graph_explore responses were
 //   DIVIDED across files — the per-file share of the source envelope (#1500).
 //   `--answer <glob>` (repeatable, implies --envelope) marks the files that
 //   actually answer the question and reports their combined share: bar 2 of the
@@ -65,20 +65,20 @@ const CHARS_PER_TOKEN_FALLBACK = 3.0;
 
 /** Which tool family a tool_use belongs to. */
 function familyOf(name) {
-  if (/semgraph/.test(name)) return 'semgraph';
+  if (/rem-graph/.test(name)) return 'rem-graph';
   if (name === 'Read' || name === 'NotebookRead') return 'read';
   if (name === 'Grep' || name === 'Glob') return 'search';
   if (name === 'Bash' || name === 'BashOutput') return 'bash';
   return 'other';
 }
-const FAMILIES = ['semgraph', 'read', 'search', 'bash', 'other'];
+const FAMILIES = ['rem-graph', 'read', 'search', 'bash', 'other'];
 // The without-arm's way of getting the same bytes: reading and searching files.
 const FILE_ACCESS = ['read', 'search', 'bash'];
 
-// A Bash command that INVOKES the semgraph CLI, in any command position and by
-// any path. Mentions are not invocations: `grep semgraph src/`, `ls .semgraph`
-// and `which semgraph` all pass. Kept in step with run-all.sh's blocking hook.
-const CG_CLI_RE = /(^|[;&|(]|&&|\|\||\$\(|`)\s*(?:[A-Za-z_]\w*=\S*\s+)*[\w./~-]*semgraph(\s|$)/;
+// A Bash command that INVOKES the rem-graph CLI, in any command position and by
+// any path. Mentions are not invocations: `grep rem-graph src/`, `ls .rem-graph`
+// and `which rem-graph` all pass. Kept in step with run-all.sh's blocking hook.
+const CG_CLI_RE = /(^|[;&|(]|&&|\|\||\$\(|`)\s*(?:[A-Za-z_]\w*=\S*\s+)*[\w./~-]*rem-graph(\s|$)/;
 
 const textOf = (content) =>
   Array.isArray(content) ? content.map((c) => c.text ?? (typeof c === 'string' ? c : JSON.stringify(c))).join('')
@@ -110,15 +110,15 @@ export function parseSession(files) {
 
   const toolCalls = [];          // display sequence
   const nameById = new Map();    // tool_use_id -> tool name
-  const cliById = new Set();     // tool_use_ids that tried to run the semgraph CLI
+  const cliById = new Set();     // tool_use_ids that tried to run the rem-graph CLI
   const counts = {};             // tool name -> calls
   // Attempts vs successes: run-all.sh's hook DENIES CLI invocations, and a
-  // denied attempt puts no semgraph output in the window. Only a call that
+  // denied attempt puts no rem-graph output in the window. Only a call that
   // actually returned content contaminates the arm.
   let initTools = null, result = null, raced = false, cliCalls = 0, cliContaminated = 0;
   const results = [];  // one `result` event per session segment (multi-turn)
   let compactions = 0;
-  // Raw semgraph_explore response text, in call order. Feeds the envelope view
+  // Raw rem_graph_explore response text, in call order. Feeds the envelope view
   // (see formatEnvelope) — kept here rather than re-parsed from the log later so
   // a multi-segment session's responses stay in one ordered list.
   const exploreTexts = [];
@@ -131,7 +131,7 @@ export function parseSession(files) {
 
   for (const ev of events) {
     if (ev.type === 'system' && ev.subtype === 'init') {
-      initTools = (ev.tools || []).filter((t) => /semgraph/.test(t));
+      initTools = (ev.tools || []).filter((t) => /rem-graph/.test(t));
     }
     if (ev.type === 'system' && (ev.subtype === 'compact_boundary' || ev.subtype === 'compaction')) {
       compactions++;
@@ -154,12 +154,12 @@ export function parseSession(files) {
           counts[b.name] = (counts[b.name] || 0) + 1;
           let detail = '';
           if (b.name === 'Task') detail = ` [subagent_type=${b.input?.subagent_type ?? '?'}] ${(b.input?.description ?? '').slice(0, 40)}`;
-          else if (/semgraph/.test(b.name)) detail = ` ${JSON.stringify(b.input?.query ?? b.input?.task ?? b.input?.symbol ?? '').slice(0, 60)}`;
+          else if (/rem-graph/.test(b.name)) detail = ` ${JSON.stringify(b.input?.query ?? b.input?.task ?? b.input?.symbol ?? '').slice(0, 60)}`;
           else if (b.name === 'Bash') {
             detail = ` ${(b.input?.command ?? '').slice(0, 50)}`;
-            // An arm with no semgraph MCP can still shell out to the CLI — the
-            // target repo carries the .semgraph/ index and the binary is on
-            // PATH. That silently turns a "without" arm into semgraph-over-CLI.
+            // An arm with no rem-graph MCP can still shell out to the CLI — the
+            // target repo carries the .rem-graph/ index and the binary is on
+            // PATH. That silently turns a "without" arm into rem-graph-over-CLI.
             if (CG_CLI_RE.test(b.input?.command ?? '')) { cliCalls++; cliById.add(b.id); }
           }
           else if (b.name === 'Read') detail = ` ${(b.input?.file_path ?? '').split('/').slice(-1)[0]}`;
@@ -181,7 +181,7 @@ export function parseSession(files) {
             // by the binary being genuinely absent) and put nothing in context.
             if (cliById.has(b.tool_use_id) && !b.is_error) cliContaminated++;
             const name = nameById.get(b.tool_use_id) || '';
-            if (/semgraph_explore/.test(name) && !b.is_error) exploreTexts.push(t);
+            if (/rem_graph_explore/.test(name) && !b.is_error) exploreTexts.push(t);
             timeline.push({ kind: 'add', family: familyOf(name), chars: t.length, tool: name });
           } else {
             timeline.push({ kind: 'add', family: null, chars: textOf([b]).length });
@@ -293,7 +293,7 @@ export function parseSession(files) {
 
   const ctxFinal = reqIdx.length ? timeline[reqIdx[reqIdx.length - 1]].ctx : 0;
   // The FIRST request's prompt is system + tool schemas + the question, before
-  // any tool has answered. Differencing the arms' ctxBase prices semgraph's
+  // any tool has answered. Differencing the arms' ctxBase prices rem-graph's
   // FIXED occupancy — its tool schema and MCP `initialize` instructions — which
   // it pays whether or not the agent ever calls it.
   const ctxBase = reqIdx.length ? timeline[reqIdx[0]].ctx : 0;
@@ -339,7 +339,7 @@ export function parseSession(files) {
     tools: toolCalls.filter((t) => !t.startsWith('ToolSearch')).length,
     reads: counts.Read || 0,
     grep: (counts.Grep || 0) + (counts.Glob || 0),
-    cg: Object.entries(counts).filter(([n]) => /semgraph/.test(n)).reduce((s, [, v]) => s + v, 0),
+    cg: Object.entries(counts).filter(([n]) => /rem-graph/.test(n)).reduce((s, [, v]) => s + v, 0),
     dur: results.reduce((s, r) => s + (r.duration_ms || 0), 0) / 1000,
     cost: results.reduce((s, r) => s + (r.total_cost_usd || 0), 0),
     processed,
@@ -370,7 +370,7 @@ export function formatOccupancy(s, indent = '  ') {
   );
   const out = [`${indent}Residual context occupancy at end of run:`];
   out.push(`${indent}  ${'final context'.padEnd(18)}${(n(o.ctxFinal) + ' tok').padStart(12)}  ${(pctWin(o.ctxFinal) + '%').padStart(6)} of ${Math.round(o.windowTokens / 1000)}k window`);
-  row('semgraph', o.residual.semgraph, o.chars.semgraph, o.results.semgraph);
+  row('rem-graph', o.residual.rem-graph, o.chars.rem-graph, o.results.rem-graph);
   row('Read', o.residual.read, o.chars.read, o.results.read);
   row('Grep/Glob', o.residual.search, o.chars.search, o.results.search);
   row('Bash', o.residual.bash, o.chars.bash, o.results.bash);
@@ -381,8 +381,8 @@ export function formatOccupancy(s, indent = '  ') {
   row('base (prompt+prose)', Math.max(0, o.ctxFinal - toolTotal));
   out.push(`${indent}  ${'  of which fixed'.padEnd(18)}${(n(o.ctxBase) + ' tok').padStart(12)}  system + tool schemas + question, before any tool answered`);
   out.push(...rows);
-  const dropped = o.contributed.semgraph + o.contributedFileAccess + o.contributed.other
-    - (o.residual.semgraph + o.residualFileAccess + o.residual.other);
+  const dropped = o.contributed.rem-graph + o.contributedFileAccess + o.contributed.other
+    - (o.residual.rem-graph + o.residualFileAccess + o.residual.other);
   out.push(
     `${indent}  measure: ${o.charsPerToken.toFixed(2)} chars/tok ${o.calibrated ? 'measured' : '(FALLBACK — no clean gap to calibrate on)'}` +
     (o.dispersion !== null ? ` ±${(o.dispersion * 100).toFixed(1)}%` : '') +
@@ -393,7 +393,7 @@ export function formatOccupancy(s, indent = '  ') {
 }
 
 /**
- * One semgraph_explore response, split into the per-file source sections the
+ * One rem_graph_explore response, split into the per-file source sections the
  * allocator divided its budget across.
  *
  * Parsed out of the RENDERED MARKDOWN, not the CG-4 diagnostic sidecar: the
@@ -419,7 +419,7 @@ const DEFINING_KINDS = new Set([
 /**
  * Per-file section headers, in order, with their byte offsets. Two renderers:
  *   TS 1.6.2   `**\`path\`** — names`        (FILE_SECTION_PREFIX, src/mcp/tools.ts)
- *   Rust       `#### path — names`          (crates/semgraph-mcp/src/engine.rs)
+ *   Rust       `#### path — names`          (crates/rem-graph-mcp/src/engine.rs)
  * Source lines inside a section are numbered (`12\t…`), so neither marker can
  * start a line of returned code.
  * ponytail: the Rust header is `#### {path} — {names}` with no escaping, so the path ends at the
@@ -460,7 +460,7 @@ export function parseExploreCall(text) {
 }
 
 /**
- * How the semgraph_explore responses the agent received were DIVIDED across
+ * How the rem_graph_explore responses the agent received were DIVIDED across
  * files — the per-file share of the source envelope (#1500 / epic CG-1).
  *
  * `answerGlobs` marks the files that actually answer the question; the summary
@@ -673,7 +673,7 @@ export function computeAllocation(exploreTexts, answerText) {
 }
 
 /**
- * Every answered semgraph_explore response in a transcript, in call order.
+ * Every answered rem_graph_explore response in a transcript, in call order.
  * parseSession collects these as it walks the timeline; this is the same list
  * for callers that only have the raw events (parse-session.mjs).
  */
@@ -686,7 +686,7 @@ export function collectExploreTexts(events) {
     for (const b of content) {
       if (b.type === 'tool_use') nameById.set(b.id, b.name);
       else if (b.type === 'tool_result' && !b.is_error
-        && /semgraph_explore/.test(nameById.get(b.tool_use_id) || '')) texts.push(textOf(b.content));
+        && /rem_graph_explore/.test(nameById.get(b.tool_use_id) || '')) texts.push(textOf(b.content));
     }
   }
   return texts;
@@ -713,7 +713,7 @@ export function finalAnswerText(events) {
 /** The allocation block, as printed under a run and reused by aggregators. */
 export function formatAllocation(s, indent = '  ') {
   const a = s.allocation;
-  if (!a || !a.calls.length) return `${indent}Explore allocation: no semgraph_explore responses with source sections`;
+  if (!a || !a.calls.length) return `${indent}Explore allocation: no rem_graph_explore responses with source sections`;
   const pct = (f) => `${(f * 100).toFixed(1)}%`;
   const n = (x) => x.toLocaleString('en-US');
   const out = [
@@ -740,11 +740,11 @@ export function formatAllocation(s, indent = '  ') {
 // ---------------------------------------------------------------------------
 // Explore sufficiency (CG-8)
 // ---------------------------------------------------------------------------
-// The agent's NEXT action after a semgraph_explore is free ground truth about
+// The agent's NEXT action after a rem_graph_explore is free ground truth about
 // whether that response was enough. The buckets are chosen so each one maps to
 // a distinct fix:
 //
-//   another semgraph call      insufficient — the response did not answer
+//   another rem-graph call      insufficient — the response did not answer
 //   Read of a file we RETURNED  allocation bug — right file, wrong bytes
 //   Read of a file we did NOT   recall bug — the file never surfaced
 //   Grep/Glob                   recall bug (weaker: the agent is still hunting)
@@ -848,7 +848,7 @@ function reactionOf(action, returned, mentioned, earlier = []) {
     const named = mentioned.some((m) => samePath(path, m));
     return { bucket: 'read_missed', next: `${prefix}Read ${base}${named ? ' (named, not returned)' : ''}`, named };
   };
-  if (/semgraph/.test(name)) return { bucket: 'explore_again', next: name.replace(/^mcp__[^_]*__/, '') };
+  if (/rem-graph/.test(name)) return { bucket: 'explore_again', next: name.replace(/^mcp__[^_]*__/, '') };
   if (name === 'Read' || name === 'NotebookRead') return readOf(input.file_path ?? input.notebook_path, '');
   if (name === 'Grep' || name === 'Glob') return { bucket: 'search', next: name };
   if (name === 'Bash') {
@@ -865,7 +865,7 @@ const isFileAccess = (a) =>
   || (a.name === 'Bash' && bashIntent(a.input?.command) !== null);
 
 /**
- * Bucket every answered semgraph_explore call in a transcript by what the
+ * Bucket every answered rem_graph_explore call in a transcript by what the
  * agent did next. Takes the raw JSONL events so it serves both transcript
  * shapes: stream-json runs (parse-run.mjs) and interactive session logs
  * (parse-session.mjs) — both emit one assistant event per content block with
@@ -895,7 +895,7 @@ export function classifySufficiency(events) {
       for (const b of content) {
         if (b.type !== 'tool_result') continue;
         const name = nameById.get(b.tool_use_id) || '';
-        if (/semgraph_explore/.test(name) && !b.is_error) textById.set(b.tool_use_id, textOf(b.content));
+        if (/rem_graph_explore/.test(name) && !b.is_error) textById.set(b.tool_use_id, textOf(b.content));
       }
     }
   }
@@ -915,7 +915,7 @@ export function classifySufficiency(events) {
     const earlier = [];  // files previous explores in THIS thread already shipped
     for (let i = 0; i < actions.length; i++) {
       const a = actions[i];
-      if (!/semgraph_explore/.test(a.name)) continue;
+      if (!/rem_graph_explore/.test(a.name)) continue;
       const text = textById.get(a.id);
       // No response text = the call errored, or the run ended before it
       // returned. Nothing to judge the sufficiency of; count it and move on.
@@ -946,7 +946,7 @@ export function classifySufficiency(events) {
 export function formatSufficiency(s, indent = '  ') {
   const f = s.sufficiency;
   if (!f.answered) {
-    return `${indent}Explore sufficiency: no answered semgraph_explore calls`
+    return `${indent}Explore sufficiency: no answered rem_graph_explore calls`
       + (f.errors ? ` (${f.errors} errored or never returned)` : '');
   }
   const pct = (n) => ((n / f.answered) * 100).toFixed(0) + '%';
@@ -997,7 +997,7 @@ function selftest() {
   // 1. Attribution: ratio 2.5 chars/tok, two families, no shedding.
   //    10,000 explore chars over a 4,000-tok gap; 5,000 Read chars over 2,000.
   let f = write('basic.jsonl', [
-    ...req(10000, 'm1', [use('t1', 'mcp__semgraph__semgraph_explore')]),
+    ...req(10000, 'm1', [use('t1', 'mcp__rem-graph__rem_graph_explore')]),
     res('t1', 10000),
     ...req(14000, 'm2', [use('t2', 'Read')]),
     res('t2', 5000),
@@ -1006,7 +1006,7 @@ function selftest() {
   ]);
   let o = parseSession([f]).occupancy;
   check('chars/token', o.charsPerToken * 1000, 2500, 30);
-  check('semgraph residual', o.residual.semgraph, 4000, 60);
+  check('rem-graph residual', o.residual.rem-graph, 4000, 60);
   check('Read residual', o.residual.read, 2000, 40);
   check('file-access residual', o.residualFileAccess, 2000, 40);
   check('final context', o.ctxFinal, 16000, 0);
@@ -1016,7 +1016,7 @@ function selftest() {
   // 2. Dedupe: thinking + tool_use are two events sharing one id and one usage.
   //    Counting usage per event would report 5 requests instead of 3.
   f = write('dupe.jsonl', [
-    ...req(10000, 'm1', [{ type: 'thinking', thinking: '' }, use('t1', 'mcp__semgraph__semgraph_explore')]),
+    ...req(10000, 'm1', [{ type: 'thinking', thinking: '' }, use('t1', 'mcp__rem-graph__rem_graph_explore')]),
     res('t1', 10000),
     ...req(14000, 'm2', [{ type: 'thinking', thinking: '' }, use('t2', 'Read')]),
     res('t2', 5000),
@@ -1025,26 +1025,26 @@ function selftest() {
   ]);
   let s = parseSession([f]);
   check('turns deduped by message.id', s.turns, 3, 0);
-  check('semgraph residual (deduped)', s.occupancy.residual.semgraph, 4000, 60);
+  check('rem-graph residual (deduped)', s.occupancy.residual.rem-graph, 4000, 60);
 
   // 3. Compaction: the boundary clears everything resident before it.
   f = write('compact.jsonl', [
-    ...req(10000, 'm1', [use('t1', 'mcp__semgraph__semgraph_explore')]),
+    ...req(10000, 'm1', [use('t1', 'mcp__rem-graph__rem_graph_explore')]),
     res('t1', 10000),
-    ...req(14000, 'm2', [use('t2', 'mcp__semgraph__semgraph_explore')]),
+    ...req(14000, 'm2', [use('t2', 'mcp__rem-graph__rem_graph_explore')]),
     JSON.stringify({ type: 'system', subtype: 'compact_boundary' }),
     res('t2', 5000),
     ...req(8000, 'm3', [{ type: 'text', text: 'done' }]),
     done(),
   ]);
   o = parseSession([f]).occupancy;
-  check('post-compaction residual = last result only', o.residual.semgraph, 2000, 40);
-  check('contributed still counts both', o.contributed.semgraph, 6000, 80);
+  check('post-compaction residual = last result only', o.residual.rem-graph, 2000, 40);
+  check('contributed still counts both', o.contributed.rem-graph, 6000, 80);
 
   // 4. Micro-compaction: context grows less than the results added, so the
   //    oldest result is shed first (FIFO) — here explore, leaving Read.
   f = write('micro.jsonl', [
-    ...req(10000, 'm1', [use('t1', 'mcp__semgraph__semgraph_explore')]),
+    ...req(10000, 'm1', [use('t1', 'mcp__rem-graph__rem_graph_explore')]),
     res('t1', 10000),
     ...req(14000, 'm2', [use('t2', 'Read')]),
     res('t2', 10000),
@@ -1052,14 +1052,14 @@ function selftest() {
     done(),
   ]);
   o = parseSession([f]).occupancy;
-  check('FIFO evicted the older semgraph result', o.residual.semgraph, 500, 60);
+  check('FIFO evicted the older rem-graph result', o.residual.rem-graph, 500, 60);
   check('newer Read result survives', o.residual.read, 4000, 60);
   check('eviction recorded', o.evicted, 3500, 60);
 
   // 5. Multi-turn stitching: a resumed segment continues the same context, and
   //    a turn that calls no tool leaves the earlier residual in place.
   const a = write('seg1.jsonl', [
-    ...req(10000, 'm1', [use('t1', 'mcp__semgraph__semgraph_explore')]),
+    ...req(10000, 'm1', [use('t1', 'mcp__rem-graph__rem_graph_explore')]),
     res('t1', 10000),
     ...req(14000, 'm2', [{ type: 'text', text: 'answer one' }]),
     done(),
@@ -1070,7 +1070,7 @@ function selftest() {
   ]);
   s = parseSession([a, b]);
   check('stitched turns', s.turns, 3, 0);
-  check('residual carries into turn 2', s.occupancy.residual.semgraph, 4000, 60);
+  check('residual carries into turn 2', s.occupancy.residual.rem-graph, 4000, 60);
   check('stitched final context', s.occupancy.ctxFinal, 14600, 0);
   check('stitched cost sums segments', s.cost * 100, 20, 0.1);
 
@@ -1081,7 +1081,7 @@ function selftest() {
     if (!ok) failures++;
     console.log(`${ok ? '  ok  ' : '  FAIL'} ${name}: got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
   };
-  const EXPLORE = 'mcp__semgraph__semgraph_explore';
+  const EXPLORE = 'mcp__rem-graph__rem_graph_explore';
   // An explore response's shape that matters here: one `**`path`**` section per
   // file whose source it returned, plus whatever else it named.
   // `rust` swaps in the Rust renderer's `#### path — names` header (same sections, other marker).
@@ -1383,10 +1383,10 @@ function selftest() {
   check('parseSession reports allocation', round(s.allocation.efficiency), 50, 0.6);
   checkIs('  …and the block renders', /efficiency\s+50\.\d%/.test(formatAllocation(s)), true);
   checkIs('a run with no explore says so',
-    formatAllocation({ allocation: computeAllocation([], 'answer') }).includes('no semgraph_explore responses'), true);
+    formatAllocation({ allocation: computeAllocation([], 'answer') }).includes('no rem_graph_explore responses'), true);
 
   // ---- 8. The Rust build's section header: `#### path — names`. ----------
-  // All three shapes semgraph-mcp/src/engine.rs renders (normal, changed-since-sync with the
+  // All three shapes rem-graph-mcp/src/engine.rs renders (normal, changed-since-sync with the
   // whole current file, and source omitted), then the trailing heading + quote it ends with.
   const rust = '## Exploration: q\n\n### Source Code\n\n> The code below is the verbatim source.\n\n'
     + '#### src/a.ts — foo(function), a.ts(file), +2 more\n\n```typescript\n1\tfoo()\n```\n\n'
@@ -1429,9 +1429,9 @@ if (isMain) {
   const s = parseSession(files);
 
   console.log(`\n=== ${files.map((f) => f.split('/').pop()).join(' + ')} ===`);
-  console.log(`semgraph tools exposed: ${s.initTools ? s.initTools.length : '?'}${s.raced ? '  [MCP COLD-START RACE — tool call hit "No such tool available"]' : ''}`);
-  if (s.cliContaminated) console.log(`!! ${s.cliContaminated} semgraph CLI call${s.cliContaminated === 1 ? '' : 's'} RETURNED OUTPUT via Bash — if this is a without-arm, the run is CONTAMINATED`);
-  else if (s.cliCalls) console.log(`   (${s.cliCalls} semgraph CLI attempt${s.cliCalls === 1 ? '' : 's'} blocked — no output entered the window)`);
+  console.log(`rem-graph tools exposed: ${s.initTools ? s.initTools.length : '?'}${s.raced ? '  [MCP COLD-START RACE — tool call hit "No such tool available"]' : ''}`);
+  if (s.cliContaminated) console.log(`!! ${s.cliContaminated} rem-graph CLI call${s.cliContaminated === 1 ? '' : 's'} RETURNED OUTPUT via Bash — if this is a without-arm, the run is CONTAMINATED`);
+  else if (s.cliCalls) console.log(`   (${s.cliCalls} rem-graph CLI attempt${s.cliCalls === 1 ? '' : 's'} blocked — no output entered the window)`);
   console.log(`\nTool calls (${s.toolCalls.length}):`);
   console.log('  by type:', JSON.stringify(s.counts));
   if (!brief) s.toolCalls.forEach((tc, i) => console.log(`  ${i + 1}. ${tc}`));

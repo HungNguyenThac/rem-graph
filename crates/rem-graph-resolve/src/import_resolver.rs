@@ -1,0 +1,7229 @@
+//! Import resolver.
+//!
+//! Ports `upstream resolution/import-resolver.ts`. Resolves import
+//! paths to files/symbols, handles path aliases ([`crate::path_aliases`]) and
+//! workspace packages ([`crate::workspace_packages`]), extracts per-file import
+//! mappings + re-exports, and turns import-shaped references into edges. Every
+//! ported branch cites its upstream source range.
+
+use crate::name_matcher::{
+    normalize_inferred_type_name, resolve_method_on_type, resolve_object_literal_member,
+};
+use crate::path_aliases::apply_aliases;
+use crate::pathutil;
+use crate::types::{ImportMapping, ReExport, RefView, ResolutionContext, ResolvedBy, ResolvedRef};
+use crate::workspace_packages::resolve_workspace_import;
+use regex::Regex;
+use rem_graph_core::types::{Language, Node, NodeKind};
+use std::borrow::Borrow;
+use std::collections::BTreeSet;
+use std::sync::{Arc, OnceLock};
+
+/// Result of checking whether a PHP call is owned by a class import.
+///
+/// `Claimed(None)` is intentionally distinct from `NotApplicable`: once a
+/// `use ... as Alias` mapping owns `Alias::method()`, a missing or ambiguous
+/// target must stay unresolved instead of falling through to a same-named
+/// class or method in another namespace (#1545).
+pub(crate) enum PhpImportedStaticCallResolution {
+    NotApplicable,
+    Claimed(Option<ResolvedRef>),
+}
+
+/// Extension resolution order by language (`EXTENSION_RESOLUTION`,
+/// `import-resolver.ts:17-37`).
+fn extension_resolution(language: Language) -> &'static [&'static str] {
+    match language {
+        Language::TypeScript => &[
+            ".ts",
+            ".tsx",
+            ".d.ts",
+            ".js",
+            ".jsx",
+            "/index.ts",
+            "/index.tsx",
+            "/index.js",
+        ],
+        Language::JavaScript => &[
+            ".js",
+            ".jsx",
+            ".mjs",
+            ".cjs",
+            ".xsjs",
+            ".xsjslib",
+            "/index.js",
+            "/index.jsx",
+        ],
+        Language::Tsx => &[
+            ".tsx",
+            ".ts",
+            ".d.ts",
+            ".js",
+            ".jsx",
+            "/index.tsx",
+            "/index.ts",
+            "/index.js",
+        ],
+        Language::Jsx => &[".jsx", ".js", "/index.jsx", "/index.js"],
+        Language::Svelte => &[
+            ".ts",
+            ".js",
+            ".svelte",
+            ".tsx",
+            ".jsx",
+            "/index.ts",
+            "/index.js",
+            "/index.svelte",
+        ],
+        Language::Vue => &[
+            ".ts",
+            ".js",
+            ".vue",
+            ".tsx",
+            ".jsx",
+            "/index.ts",
+            "/index.js",
+            "/index.vue",
+        ],
+        Language::Python => &[".py", "/__init__.py"],
+        Language::Go => &[".go"],
+        Language::Rust => &[".rs", "/mod.rs"],
+        Language::Java => &[".java"],
+        Language::C => &[".h", ".c"],
+        Language::Cpp => &[".h", ".hpp", ".hxx", ".cpp", ".cc", ".cxx"],
+        Language::CSharp => &[".cs"],
+        Language::Php => &[".php"],
+        Language::Ruby => &[".rb"],
+        Language::ObjC => &[".h", ".m", ".mm"],
+        _ => &[],
+    }
+}
+
+fn resolve_source_candidate(
+    base_path: &str,
+    language: Language,
+    context: &dyn ResolutionContext,
+) -> Option<String> {
+    let substitution = if matches!(language, Language::TypeScript | Language::Tsx) {
+        if let Some(stem) = base_path.strip_suffix(".mjs") {
+            Some((stem, &[".mts", ".d.mts"][..]))
+        } else if let Some(stem) = base_path.strip_suffix(".cjs") {
+            Some((stem, &[".cts", ".d.cts"][..]))
+        } else if let Some(stem) = base_path
+            .strip_suffix(".jsx")
+            .or_else(|| base_path.strip_suffix(".js"))
+        {
+            let extensions = if language == Language::Tsx {
+                &[".tsx", ".ts", ".d.ts"][..]
+            } else {
+                &[".ts", ".tsx", ".d.ts"][..]
+            };
+            Some((stem, extensions))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    if let Some((stem, extensions)) = substitution {
+        for extension in extensions {
+            let candidate = format!("{stem}{extension}");
+            if context.file_exists(&candidate) {
+                return Some(candidate);
+            }
+        }
+    }
+
+    for extension in extension_resolution(language) {
+        let candidate = format!("{base_path}{extension}");
+        if context.file_exists(&candidate) {
+            return Some(candidate);
+        }
+    }
+
+    context
+        .file_exists(base_path)
+        .then(|| base_path.to_string())
+}
+
+/// Resolve an import path to an actual file (`resolveImportPath`,
+/// `import-resolver.ts:42-76`).
+pub fn resolve_import_path(
+    import_path: &str,
+    from_file: &str,
+    language: Language,
+    context: &dyn ResolutionContext,
+) -> Option<String> {
+    if is_external_import(import_path, language, context) {
+        return None;
+    }
+
+    let project_root = context.get_project_root().to_string();
+    let from_dir = pathutil::dirname(&pathutil::resolve(&project_root, from_file));
+
+    // Relative imports (import-resolver.ts:59-62).
+    if import_path.starts_with('.') {
+        return resolve_relative_import(import_path, &from_dir, &project_root, language, context);
+    }
+
+    // Aliased/absolute imports (import-resolver.ts:64-66).
+    if let Some(aliased) = resolve_aliased_import(import_path, &project_root, language, context) {
+        return Some(aliased);
+    }
+
+    // C/C++ include directory search (import-resolver.ts:71-73).
+    if matches!(language, Language::C | Language::Cpp) {
+        return resolve_cpp_include_path(import_path, language, context);
+    }
+
+    None
+}
+
+/// C/C++ standard library header names (`C_CPP_STDLIB_HEADERS`,
+/// `import-resolver.ts:82-113`).
+fn c_cpp_stdlib_headers() -> &'static BTreeSet<&'static str> {
+    static SET: OnceLock<BTreeSet<&'static str>> = OnceLock::new();
+    SET.get_or_init(|| {
+        [
+            "assert.h",
+            "complex.h",
+            "ctype.h",
+            "errno.h",
+            "fenv.h",
+            "float.h",
+            "inttypes.h",
+            "iso646.h",
+            "limits.h",
+            "locale.h",
+            "math.h",
+            "setjmp.h",
+            "signal.h",
+            "stdalign.h",
+            "stdarg.h",
+            "stdatomic.h",
+            "stdbool.h",
+            "stddef.h",
+            "stdint.h",
+            "stdio.h",
+            "stdlib.h",
+            "stdnoreturn.h",
+            "string.h",
+            "tgmath.h",
+            "threads.h",
+            "time.h",
+            "uchar.h",
+            "wchar.h",
+            "wctype.h",
+            "cassert",
+            "ccomplex",
+            "cctype",
+            "cerrno",
+            "cfenv",
+            "cfloat",
+            "cinttypes",
+            "ciso646",
+            "climits",
+            "clocale",
+            "cmath",
+            "csetjmp",
+            "csignal",
+            "cstdalign",
+            "cstdarg",
+            "cstdbool",
+            "cstddef",
+            "cstdint",
+            "cstdio",
+            "cstdlib",
+            "cstring",
+            "ctgmath",
+            "ctime",
+            "cuchar",
+            "cwchar",
+            "cwctype",
+            "algorithm",
+            "any",
+            "array",
+            "atomic",
+            "barrier",
+            "bit",
+            "bitset",
+            "charconv",
+            "chrono",
+            "codecvt",
+            "compare",
+            "complex",
+            "concepts",
+            "condition_variable",
+            "coroutine",
+            "deque",
+            "exception",
+            "execution",
+            "expected",
+            "filesystem",
+            "format",
+            "forward_list",
+            "fstream",
+            "functional",
+            "future",
+            "generator",
+            "initializer_list",
+            "iomanip",
+            "ios",
+            "iosfwd",
+            "iostream",
+            "istream",
+            "iterator",
+            "latch",
+            "limits",
+            "list",
+            "locale",
+            "map",
+            "mdspan",
+            "memory",
+            "memory_resource",
+            "mutex",
+            "new",
+            "numbers",
+            "numeric",
+            "optional",
+            "ostream",
+            "print",
+            "queue",
+            "random",
+            "ranges",
+            "ratio",
+            "regex",
+            "scoped_allocator",
+            "semaphore",
+            "set",
+            "shared_mutex",
+            "source_location",
+            "span",
+            "spanstream",
+            "sstream",
+            "stack",
+            "stacktrace",
+            "stdexcept",
+            "stdfloat",
+            "stop_token",
+            "streambuf",
+            "string",
+            "string_view",
+            "strstream",
+            "syncstream",
+            "system_error",
+            "thread",
+            "tuple",
+            "type_traits",
+            "typeindex",
+            "typeinfo",
+            "unordered_map",
+            "unordered_set",
+            "utility",
+            "valarray",
+            "variant",
+            "vector",
+            "version",
+        ]
+        .into_iter()
+        .collect()
+    })
+}
+
+/// Languages using the JS module-specifier grammar, where a bare specifier names
+/// an npm package rather than a project path.
+///
+/// Wider than [`crate::types::ESM_LANGUAGES`] on purpose: that set is about
+/// VISIBILITY (which needs an import-mapping channel), this one is about
+/// SPECIFIER SHAPE, which Astro and ArkTS share even though they have no mapping
+/// channel yet.
+fn is_js_specifier_language(language: Language) -> bool {
+    matches!(
+        language,
+        Language::TypeScript
+            | Language::JavaScript
+            | Language::Tsx
+            | Language::Jsx
+            | Language::Svelte
+            | Language::Vue
+            | Language::Astro
+            | Language::ArkTs
+    )
+}
+
+/// Module-path roots that always name a crate OUTSIDE the repository for a Rust
+/// `use` (#1536).
+///
+/// Keyed on stdlib roots rather than on "the path does not resolve to a file",
+/// because a workspace crate can re-export another crate's modules
+/// (`pub use pupil_core::ports;`), so `crate::ports::X` has no local file and is
+/// nonetheless entirely in-repo. Upstream measured the broader rule deleting 13
+/// real trait implementations.
+const RUST_OUT_OF_REPO_ROOTS: [&str; 4] = ["std", "core", "alloc", "proc_macro"];
+
+/// Check if an import is external (`isExternalImport`, `import-resolver.ts:123-202`).
+fn is_external_import(
+    import_path: &str,
+    language: Language,
+    context: &dyn ResolutionContext,
+) -> bool {
+    is_external_import_with(import_path, language, context, true)
+}
+
+/// [`is_external_import`], where `alias_prefixes: false` skips the test that
+/// a JS specifier starting with a project path alias's prefix is local. Only a
+/// caller that asks [`resolve_import_path`] whether the alias maps the import
+/// to a file may skip it: a catch-all `"*"` alias has an empty prefix, which
+/// every package starts with (upstream #2437).
+fn is_external_import_with(
+    import_path: &str,
+    language: Language,
+    context: &dyn ResolutionContext,
+    alias_prefixes: bool,
+) -> bool {
+    if import_path.starts_with('.') {
+        return false;
+    }
+
+    // Workspace-member imports are local (import-resolver.ts:137-140).
+    if let Some(ws) = context.get_workspace_packages() {
+        if resolve_workspace_import(import_path, &ws).is_some() {
+            return false;
+        }
+    }
+
+    // The whole JS specifier family, not just the four bare-TS/JS languages
+    // (#1537/#1536). `extract_import_mappings` already routes Svelte and Vue
+    // through `extract_js_imports`, so an npm specifier in an SFC reached here and
+    // was answered "not external" — which let an out-of-repo supertype bind an
+    // in-repo class. Astro and ArkTS carry the same specifier grammar; they have
+    // no import-mapping channel yet, so for them only import PATH resolution
+    // changes, in the same correct direction.
+    if is_js_specifier_language(language) {
+        const NODE_BUILTINS: [&str; 12] = [
+            "fs",
+            "path",
+            "os",
+            "crypto",
+            "http",
+            "https",
+            "url",
+            "util",
+            "events",
+            "stream",
+            "child_process",
+            "buffer",
+        ];
+        if NODE_BUILTINS.contains(&import_path) {
+            return true;
+        }
+        // Project-defined alias prefix → local (import-resolver.ts:149-154).
+        if let Some(aliases) = context.get_project_aliases().filter(|_| alias_prefixes) {
+            for pat in &aliases.patterns {
+                if import_path.starts_with(&pat.prefix) {
+                    return false;
+                }
+            }
+        }
+        // Bare specifiers that don't start with known prefixes (import-resolver.ts:155-159).
+        if !import_path.starts_with("@/")
+            && !import_path.starts_with("~/")
+            && !import_path.starts_with("src/")
+        {
+            return true;
+        }
+    }
+
+    if language == Language::Python {
+        const STD_LIBS: [&str; 10] = [
+            "os",
+            "sys",
+            "json",
+            "re",
+            "math",
+            "datetime",
+            "collections",
+            "typing",
+            "pathlib",
+            "logging",
+        ];
+        let head = import_path.split('.').next().unwrap_or(import_path);
+        if STD_LIBS.contains(&head) {
+            return true;
+        }
+    }
+
+    if language == Language::Go {
+        if import_path.starts_with('.') {
+            return false;
+        }
+        // A package of one of the project's modules, whose go.mod may be
+        // below the root or beside other modules (upstream #2322).
+        if crate::go_packages::go_import_package_dir(import_path, None, context).is_some() {
+            return false;
+        }
+        if import_path.contains("/internal/") {
+            return false;
+        }
+        return true;
+    }
+
+    if matches!(language, Language::C | Language::Cpp) {
+        if c_cpp_stdlib_headers().contains(import_path) {
+            return true;
+        }
+        let without_ext = import_path.strip_suffix(".h").unwrap_or(import_path);
+        if c_cpp_stdlib_headers().contains(without_ext) {
+            return true;
+        }
+    }
+
+    false
+}
+
+/// Resolve a relative import (`resolveRelativeImport`, `import-resolver.ts:207-252`).
+fn resolve_relative_import(
+    import_path: &str,
+    from_dir: &str,
+    project_root: &str,
+    language: Language,
+    context: &dyn ResolutionContext,
+) -> Option<String> {
+    // Python dotted-relative imports (import-resolver.ts:221-232).
+    if language == Language::Python && import_path.starts_with('.') {
+        let extensions = extension_resolution(language);
+        let dots = import_path.len() - import_path.trim_start_matches('.').len();
+        let up = "../".repeat(dots.saturating_sub(1));
+        let rest = import_path[dots..].replace('.', "/");
+        let py_base = pathutil::resolve(from_dir, &format!("{up}{rest}"));
+        let py_rel = pathutil::relative(project_root, &py_base);
+        for ext in extensions {
+            let candidate = format!("{py_rel}{ext}");
+            if context.file_exists(&candidate) {
+                return Some(candidate);
+            }
+        }
+        if !py_rel.is_empty() && context.file_exists(&py_rel) {
+            return Some(py_rel);
+        }
+        return None;
+    }
+
+    let base_path = pathutil::resolve(from_dir, import_path);
+    let relative_path = pathutil::relative(project_root, &base_path);
+    // `require('..')` up to the project root is its `index.js` (upstream
+    // #2189): only the `/index…` candidates name a file there.
+    if relative_path.is_empty() || relative_path == "." {
+        return extension_resolution(language)
+            .iter()
+            .filter_map(|extension| extension.strip_prefix('/'))
+            .find(|candidate| context.file_exists(candidate))
+            .map(str::to_string);
+    }
+    resolve_source_candidate(&relative_path, language, context)
+}
+
+/// Resolve an aliased/absolute import (`resolveAliasedImport`,
+/// `import-resolver.ts:265-322`).
+fn resolve_aliased_import(
+    import_path: &str,
+    project_root: &str,
+    language: Language,
+    context: &dyn ResolutionContext,
+) -> Option<String> {
+    let try_with_ext = |base_path: &str| resolve_source_candidate(base_path, language, context);
+
+    // 1. Project tsconfig/jsconfig paths (import-resolver.ts:282-289).
+    if let Some(alias_map) = context.get_project_aliases() {
+        for candidate in apply_aliases(import_path, &alias_map, project_root) {
+            if let Some(hit) = try_with_ext(&candidate) {
+                return Some(hit);
+            }
+        }
+    }
+
+    // 1.5 Workspace packages (import-resolver.ts:294-301).
+    if let Some(ws) = context.get_workspace_packages() {
+        if let Some(base) = resolve_workspace_import(import_path, &ws) {
+            if let Some(hit) = try_with_ext(&base) {
+                return Some(hit);
+            }
+        }
+    }
+
+    // 2. Hard-coded fallback list (import-resolver.ts:305-318).
+    const FALLBACK_ALIASES: [(&str, &str); 6] = [
+        ("@/", "src/"),
+        ("~/", "src/"),
+        ("@src/", "src/"),
+        ("src/", "src/"),
+        ("@app/", "app/"),
+        ("app/", "app/"),
+    ];
+    for (alias, replacement) in FALLBACK_ALIASES {
+        if let Some(rest) = import_path.strip_prefix(alias) {
+            if let Some(hit) = try_with_ext(&format!("{replacement}{rest}")) {
+                return Some(hit);
+            }
+        }
+    }
+
+    // 3. Direct path (import-resolver.ts:321).
+    try_with_ext(import_path)
+}
+
+/// Resolve a C/C++ include path by searching include directories
+/// (`resolveCppIncludePath`, `import-resolver.ts:510-530`).
+fn resolve_cpp_include_path(
+    import_path: &str,
+    language: Language,
+    context: &dyn ResolutionContext,
+) -> Option<String> {
+    let include_dirs = context.get_cpp_include_dirs();
+    let extensions = extension_resolution(language);
+
+    for dir in &include_dirs {
+        let normalized_dir = dir.replace('\\', "/");
+        for ext in extensions {
+            let candidate = format!("{normalized_dir}/{import_path}{ext}");
+            if context.file_exists(&candidate) {
+                return Some(candidate);
+            }
+        }
+        let candidate = format!("{normalized_dir}/{import_path}");
+        if context.file_exists(&candidate) {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// A JS/TS module specifier written as a path (upstream `isJsPathSpecifier`,
+/// #2263): relative (`./x`, `../x`, `.`, `..`), rooted, or an alias with a
+/// folder in it (`@/lib/x`, `~/x`, `$lib/x`), rather than an imported
+/// binding's name or a bare or scoped package (`react`, `@scope/pkg`).
+fn is_js_path_specifier(name: &str) -> bool {
+    if name.starts_with("./") || name.starts_with("../") || name == "." || name == ".." {
+        return true;
+    }
+    if !name.contains('/') || name.chars().any(char::is_whitespace) {
+        return false;
+    }
+    // `@scope/pkg`: exactly one `/`, after an `@`-prefixed segment.
+    let scoped_package = name.strip_prefix('@').is_some_and(|rest| {
+        let mut parts = rest.split('/');
+        let (Some(scope), Some(pkg), None) = (parts.next(), parts.next(), parts.next()) else {
+            return false;
+        };
+        let word = |part: &str| {
+            !part.is_empty()
+                && part
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '-'))
+        };
+        word(scope) && word(pkg)
+    });
+    !scoped_package
+}
+
+/// A JS/TS `imports` reference that names a module by path (upstream
+/// `isJsPathImportRef`, #2263). It names a FILE, not a symbol, so it skips the
+/// name-exists pre-filter.
+pub fn is_js_path_import_ref(reference: &RefView) -> bool {
+    reference.reference_kind == rem_graph_core::types::EdgeKind::Imports
+        && matches!(
+            reference.language,
+            Language::JavaScript
+                | Language::Jsx
+                | Language::TypeScript
+                | Language::Tsx
+                | Language::ArkTs
+        )
+        && is_js_path_specifier(&reference.reference_name)
+}
+
+/// A Lua / Luau `require` (upstream `isLuaRequireRef`, #2392): it names a
+/// module file or a module from outside the project, never a symbol.
+pub fn is_lua_require_ref(reference: &RefView) -> bool {
+    matches!(reference.language, Language::Lua | Language::Luau)
+        && reference.reference_kind == rem_graph_core::types::EdgeKind::Imports
+}
+
+/// A Dart `import`, `export` or `part` (upstream `isDartImportRef`, #2388):
+/// its name is the URI, which names one file or none — `dart:async`, a
+/// package from outside the project, a generated part nobody committed — and
+/// never a symbol: the name-matcher took the URI's last segment for a file
+/// name (`package:flutter/foundation.dart` went to riverpod's own
+/// foundation.dart) or bound it to the file's own `import` node.
+pub fn is_dart_import_ref(reference: &RefView) -> bool {
+    reference.language == Language::Dart
+        && reference.reference_kind == rem_graph_core::types::EdgeKind::Imports
+}
+
+/// Is this reference a PHP include/require PATH (vs a namespace `use` symbol)?
+/// (`isPhpIncludePathRef`, `import-resolver.ts:541-547`).
+pub fn is_php_include_path_ref(reference: &RefView) -> bool {
+    reference.language == Language::Php
+        && reference.reference_kind == rem_graph_core::types::EdgeKind::Imports
+        && (reference.reference_name.contains('/') || reference.reference_name.contains('.'))
+}
+
+/// Resolve a PHP include/require path to a project-relative file
+/// (`resolvePhpIncludePath`, `import-resolver.ts:556-571`).
+fn resolve_php_include_path(
+    include_path: &str,
+    from_file: &str,
+    context: &dyn ResolutionContext,
+) -> Option<String> {
+    let project_root = context.get_project_root().to_string();
+    let from_dir = pathutil::dirname(&pathutil::resolve(&project_root, from_file));
+    let base_path = pathutil::resolve(&from_dir, include_path);
+    let relative_path = pathutil::relative(&project_root, &base_path);
+    if context.file_exists(&relative_path) {
+        return Some(relative_path);
+    }
+    for ext in extension_resolution(Language::Php) {
+        let candidate = format!("{relative_path}{ext}");
+        if context.file_exists(&candidate) {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn js_import_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        // `import type { X }` / `import type * as ns` is TypeScript's type-only
+        // form, not a default import named `type` (upstream #2134); the
+        // optional `type` group takes it, and `import type from './x'`, which
+        // leaves nothing else, still binds `type` (see `extract_js_imports`).
+        // A binding is any JS identifier, `$` included (upstream #2378): `\w`
+        // stops at the `$` of `import $store from './store'`.
+        Regex::new(
+            r#"import\s+(?:(type)\s+)?(?:([A-Za-z_$][0-9A-Za-z_$]*)\s*,?\s*)?(?:\{([^}]+)\})?\s*(?:(\*)\s+as\s+([A-Za-z_$][0-9A-Za-z_$]*))?\s*from\s*['"]([^'"]+)['"]"#,
+        )
+        .expect("valid JS import regex")
+    })
+}
+
+/// A `require` binding: each declarator of a list too (`var express =
+/// require('../'), request = require('supertest')`), and a member of the
+/// module (`require('./utils').methods`, upstream #2189).
+fn js_require_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r#"(?:(?-u:\b)(?:const|let|var)\s+|,\s*)(?:([A-Za-z_$][0-9A-Za-z_$]*)|\{([^}]+)\})\s*=\s*require\(\s*['"]([^'"]+)['"]\s*\)(?:\s*\.\s*([A-Za-z_$][0-9A-Za-z_$]*))?"#,
+        )
+        .expect("valid JS require regex")
+    })
+}
+
+/// Extract import mappings from a file (`extractImportMappings`,
+/// `import-resolver.ts:576-608`).
+pub fn extract_import_mappings(content: &str, language: Language) -> Vec<ImportMapping> {
+    match language {
+        Language::TypeScript
+        | Language::JavaScript
+        | Language::Tsx
+        | Language::Jsx
+        | Language::Svelte
+        | Language::Vue => extract_js_imports(content),
+        Language::Python => extract_python_imports(content),
+        Language::Go => extract_go_imports(content),
+        Language::Java | Language::Kotlin => extract_java_imports(content),
+        Language::Php => extract_php_imports(content),
+        Language::C | Language::Cpp => extract_cpp_imports(content),
+        _ => Vec::new(),
+    }
+}
+
+/// `extractJSImports` (`import-resolver.ts:613-712`).
+fn extract_js_imports(content: &str) -> Vec<ImportMapping> {
+    let mut mappings = Vec::new();
+
+    for caps in js_import_regex().captures_iter(content) {
+        // A default binding is never followed by `{`: the `${` of a code
+        // generator's `` `import ${name} from '${src}'` `` is no binding
+        // (upstream #2378's `(?![\w${])`).
+        if caps
+            .get(2)
+            .is_some_and(|binding| content[binding.end()..].starts_with('{'))
+        {
+            continue;
+        }
+        let type_only = caps.get(1).is_some();
+        let named_imports = caps.get(3).map(|m| m.as_str());
+        let star = caps.get(4).is_some();
+        let namespace_alias = caps.get(5).map(|m| m.as_str());
+        let source = caps.get(6).map(|m| m.as_str()).unwrap_or_default();
+        // `import type from './x'`: the `type` group took the binding's name.
+        let default_import = caps
+            .get(2)
+            .map(|m| m.as_str())
+            .or((type_only && named_imports.is_none() && !star).then_some("type"));
+
+        if let Some(default_import) = default_import {
+            mappings.push(ImportMapping {
+                local_name: default_import.to_string(),
+                exported_name: "default".to_string(),
+                source: source.to_string(),
+                is_default: true,
+                is_namespace: false,
+            });
+        }
+
+        if let Some(named) = named_imports {
+            for raw in named.split(',') {
+                let name = strip_inline_type_modifier(raw.trim());
+                if let Some((orig, alias)) = parse_as_alias(name) {
+                    // `{ default as X }` is the default import spelled as a
+                    // named one (upstream #2412).
+                    let is_default = orig == "default";
+                    mappings.push(ImportMapping {
+                        local_name: alias,
+                        exported_name: orig,
+                        source: source.to_string(),
+                        is_default,
+                        is_namespace: false,
+                    });
+                } else if !name.is_empty() {
+                    mappings.push(ImportMapping {
+                        local_name: name.to_string(),
+                        exported_name: name.to_string(),
+                        source: source.to_string(),
+                        is_default: false,
+                        is_namespace: false,
+                    });
+                }
+            }
+        }
+
+        if star {
+            if let Some(alias) = namespace_alias {
+                mappings.push(ImportMapping {
+                    local_name: alias.to_string(),
+                    exported_name: "*".to_string(),
+                    source: source.to_string(),
+                    is_default: false,
+                    is_namespace: true,
+                });
+            }
+        }
+    }
+
+    for caps in js_require_regex().captures_iter(content) {
+        let default_name = caps.get(1).map(|m| m.as_str());
+        let destructured = caps.get(2).map(|m| m.as_str());
+        let source = caps.get(3).map(|m| m.as_str()).unwrap_or_default();
+        let member = caps.get(4).map(|m| m.as_str());
+
+        if let Some(default_name) = default_name {
+            // `require('./utils').setCharset` is the module's `setCharset`,
+            // not its default (upstream #2189).
+            mappings.push(ImportMapping {
+                local_name: default_name.to_string(),
+                exported_name: member.unwrap_or("default").to_string(),
+                source: source.to_string(),
+                is_default: member.is_none(),
+                is_namespace: false,
+            });
+        }
+
+        if let Some(destructured) = destructured {
+            for raw in destructured.split(',') {
+                let name = raw.trim();
+                if let Some((orig, alias)) = parse_js_colon_alias(name) {
+                    mappings.push(ImportMapping {
+                        local_name: alias,
+                        exported_name: orig,
+                        source: source.to_string(),
+                        is_default: false,
+                        is_namespace: false,
+                    });
+                } else if !name.is_empty() {
+                    mappings.push(ImportMapping {
+                        local_name: name.to_string(),
+                        exported_name: name.to_string(),
+                        source: source.to_string(),
+                        is_default: false,
+                        is_namespace: false,
+                    });
+                }
+            }
+        }
+    }
+
+    mappings
+}
+
+/// `extractPythonImports` (`import-resolver.ts:717-765`), over the code
+/// alone: a docstring's `from x import y` binds nothing, and a parenthesized
+/// list (`from x import (\n    A,\n    B,\n)`, upstream #2291) binds every
+/// name in it, whatever its comments hold.
+fn extract_python_imports(content: &str) -> Vec<ImportMapping> {
+    static FROM_RE: OnceLock<Regex> = OnceLock::new();
+    static IMP_RE: OnceLock<Regex> = OnceLock::new();
+    let from_re = FROM_RE.get_or_init(|| {
+        Regex::new(r"from\s+([\w.]+)\s+import\s+(\([^)]*\)|[^#\n]+)").expect("py from")
+    });
+    let imp_re = IMP_RE.get_or_init(|| {
+        Regex::new(r"(?m)^import\s+([\w.]+)(?:\s+as\s+(\w+))?").expect("py import")
+    });
+    let content = crate::strip_comments::strip_comments_for_regex(
+        content,
+        crate::strip_comments::CommentLang::Python,
+    );
+
+    let mut mappings = Vec::new();
+
+    for caps in from_re.captures_iter(&content) {
+        let source = caps.get(1).map(|m| m.as_str()).unwrap_or_default();
+        let imports = caps.get(2).map(|m| m.as_str()).unwrap_or_default().trim();
+        let imports = imports.strip_prefix('(').unwrap_or(imports);
+        let imports = imports.strip_suffix(')').unwrap_or(imports);
+        for raw in imports.split(',') {
+            let name = raw.trim();
+            if let Some((orig, alias)) = parse_as_alias(name) {
+                mappings.push(ImportMapping {
+                    local_name: alias,
+                    exported_name: orig,
+                    source: source.to_string(),
+                    is_default: false,
+                    is_namespace: false,
+                });
+            } else if !name.is_empty() && name != "*" {
+                mappings.push(ImportMapping {
+                    local_name: name.to_string(),
+                    exported_name: name.to_string(),
+                    source: source.to_string(),
+                    is_default: false,
+                    is_namespace: false,
+                });
+            }
+        }
+    }
+
+    for caps in imp_re.captures_iter(&content) {
+        let source = caps.get(1).map(|m| m.as_str()).unwrap_or_default();
+        let alias = caps.get(2).map(|m| m.as_str());
+        let local_name = alias
+            .map(str::to_string)
+            .unwrap_or_else(|| source.rsplit('.').next().unwrap_or(source).to_string());
+        mappings.push(ImportMapping {
+            local_name,
+            exported_name: "*".to_string(),
+            source: source.to_string(),
+            is_default: false,
+            is_namespace: true,
+        });
+    }
+
+    mappings
+}
+
+/// `extractGoImports` (upstream #2410). An import is bound to the name
+/// written before its path, or else to the name of the package it imports,
+/// which the path alone doesn't settle: `k8s.io/api/core/v1` is package `v1`,
+/// while `go.yaml.in/yaml/v3` and `gopkg.in/yaml.v3` are `yaml` and
+/// `github.com/mattn/go-sqlite3` is `sqlite3`. So an unaliased import keeps its
+/// last path element and also takes the name goimports assumes for the path,
+/// unless another of the file's imports is bound to that name or a second one
+/// assumes it too. Only the import section is read, without its comments: a
+/// word in one is no name (`"fmt" // for printing` named the next import
+/// `printing`), and an import spelled in a comment or a later string is none.
+fn extract_go_imports(content: &str) -> Vec<ImportMapping> {
+    static SINGLE_RE: OnceLock<Regex> = OnceLock::new();
+    static BLOCK_RE: OnceLock<Regex> = OnceLock::new();
+    static LINE_RE: OnceLock<Regex> = OnceLock::new();
+    let single_re = SINGLE_RE.get_or_init(|| {
+        Regex::new(r#"\bimport\s+(?:([A-Za-z_]\w*)[ \t]*)?["']([^"']+)["']"#).expect("go single")
+    });
+    let block_re =
+        BLOCK_RE.get_or_init(|| Regex::new(r"\bimport\s*\(\s*([^)]+)\s*\)").expect("go block"));
+    let line_re = LINE_RE.get_or_init(|| {
+        Regex::new(r#"(?:([A-Za-z_]\w*|\.)[ \t]*)?["']([^"']+)["']"#).expect("go line")
+    });
+    let code = crate::strip_comments::strip_comments_for_regex(
+        &content[..go_imports_end(content)],
+        crate::strip_comments::CommentLang::Go,
+    );
+
+    let mut specs: Vec<(Option<&str>, &str)> = Vec::new();
+    for caps in single_re.captures_iter(&code) {
+        let name = caps.get(1).map(|m| m.as_str());
+        specs.push((name, caps.get(2).map_or("", |m| m.as_str())));
+    }
+    for caps in block_re.captures_iter(&code) {
+        let block = caps.get(1).map_or("", |m| m.as_str());
+        for line_caps in line_re.captures_iter(block) {
+            let name = line_caps.get(1).map(|m| m.as_str());
+            specs.push((name, line_caps.get(2).map_or("", |m| m.as_str())));
+        }
+    }
+
+    let mapping = |local_name: &str, source: &str| ImportMapping {
+        local_name: local_name.to_string(),
+        exported_name: "*".to_string(),
+        source: source.to_string(),
+        is_default: false,
+        is_namespace: true,
+    };
+    // A dot import (`. "pkg"`) binds no name of its own; it stays listed under
+    // its last path element.
+    let mut mappings: Vec<ImportMapping> = specs
+        .iter()
+        .map(|&(name, source)| match name {
+            Some(name) if name != "." => mapping(name, source),
+            _ => mapping(source.rsplit('/').next().unwrap_or(source), source),
+        })
+        .collect();
+    let bound: BTreeSet<String> = mappings.iter().map(|m| m.local_name.clone()).collect();
+    let mut assumed: Vec<(String, Vec<&str>)> = Vec::new();
+    for &(name, source) in &specs {
+        if name.is_some() {
+            continue;
+        }
+        let assumed_name = go_assumed_package_name(source);
+        if assumed_name.is_empty() || bound.contains(&assumed_name) {
+            continue;
+        }
+        match assumed.iter_mut().find(|(name, _)| *name == assumed_name) {
+            Some((_, sources)) => sources.push(source),
+            None => assumed.push((assumed_name, vec![source])),
+        }
+    }
+    // Two imports that assume one name can't both be that package.
+    for (local_name, sources) in &assumed {
+        if let [source] = sources.as_slice() {
+            mappings.push(mapping(local_name, source));
+        }
+    }
+    mappings
+}
+
+/// Where a Go file's imports end: at its first other top-level declaration, a
+/// line opening with `func`, `type`, `var` or `const` outside a block comment
+/// (upstream `goImportsEnd`).
+fn go_imports_end(content: &str) -> usize {
+    static DECL_RE: OnceLock<Regex> = OnceLock::new();
+    let decl_re = DECL_RE
+        .get_or_init(|| Regex::new(r"(?m)^(?:func|type|var|const)\b").expect("go declaration"));
+    decl_re
+        .find_iter(content)
+        .map(|found| found.start())
+        .find(|&at| {
+            let open = content[..at].rfind("/*");
+            let close = content[..at].rfind("*/");
+            open.is_none() || close.is_some_and(|close| open < Some(close))
+        })
+        .unwrap_or(content.len())
+}
+
+/// The package name goimports assumes for an import path
+/// (`ImportPathToAssumedName`, upstream `goAssumedPackageName`): its last
+/// element that isn't a major version (`go.yaml.in/yaml/v3` → `yaml`), without
+/// a `go-` prefix (`github.com/mattn/go-sqlite3` → `sqlite3`), cut where an
+/// identifier can't go on (`gopkg.in/yaml.v3` → `yaml`).
+fn go_assumed_package_name(import_path: &str) -> String {
+    let elements: Vec<&str> = import_path.split('/').collect();
+    let mut base = elements.last().copied().unwrap_or_default();
+    let is_major_version = |element: &str| {
+        element
+            .strip_prefix('v')
+            .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+    };
+    if elements.len() > 1 && is_major_version(base) {
+        base = elements[elements.len() - 2];
+    }
+    let base = base.strip_prefix("go-").unwrap_or(base);
+    base.chars()
+        .take_while(|c| c.is_alphabetic() || c.is_numeric() || *c == '_')
+        .collect()
+}
+
+/// `extractJavaImports` (`import-resolver.ts:826-853`): Java's `import
+/// [static] <fqn>[.*];`, and Kotlin's `import <fqn> [as Alias]` with no `;`
+/// (upstream #2196). A renaming import binds its alias to the imported name.
+fn extract_java_imports(content: &str) -> Vec<ImportMapping> {
+    static BLOCK_RE: OnceLock<Regex> = OnceLock::new();
+    static LINE_RE: OnceLock<Regex> = OnceLock::new();
+    static IMPORT_RE: OnceLock<Regex> = OnceLock::new();
+    let block_re = BLOCK_RE.get_or_init(|| Regex::new(r"(?s)/\*.*?\*/").expect("java block"));
+    let line_re = LINE_RE.get_or_init(|| Regex::new(r"//[^\n]*").expect("java line"));
+    let import_re = IMPORT_RE.get_or_init(|| {
+        Regex::new(r"(?m)^\s*import\s+(static\s+)?([\w.]+(?:\.\*)?)(?:\s+as\s+(\w+))?\s*(?:;|$)")
+            .expect("java import")
+    });
+
+    let no_block = block_re.replace_all(content, "");
+    let stripped = line_re.replace_all(&no_block, "");
+    let mut mappings = Vec::new();
+    for caps in import_re.captures_iter(&stripped) {
+        let fqn = caps.get(2).map(|m| m.as_str()).unwrap_or_default();
+        if fqn.ends_with(".*") {
+            continue;
+        }
+        let exported_name = fqn.rsplit('.').next().unwrap_or(fqn);
+        let local_name = caps.get(3).map_or(exported_name, |alias| alias.as_str());
+        if local_name.is_empty() {
+            continue;
+        }
+        mappings.push(ImportMapping {
+            local_name: local_name.to_string(),
+            exported_name: exported_name.to_string(),
+            source: fqn.to_string(),
+            is_default: false,
+            is_namespace: false,
+        });
+    }
+    mappings
+}
+
+/// `extractPHPImports` (`import-resolver.ts:858-878`).
+fn extract_php_imports(content: &str) -> Vec<ImportMapping> {
+    static USE_RE: OnceLock<Regex> = OnceLock::new();
+    let use_re =
+        USE_RE.get_or_init(|| Regex::new(r"use\s+([\w\\]+)(?:\s+as\s+(\w+))?;").expect("php use"));
+
+    let mut mappings = Vec::new();
+    for caps in use_re.captures_iter(content) {
+        let full_path = caps.get(1).map(|m| m.as_str()).unwrap_or_default();
+        let alias = caps.get(2).map(|m| m.as_str());
+        let class_name = full_path.rsplit('\\').next().unwrap_or(full_path);
+        mappings.push(ImportMapping {
+            local_name: alias.unwrap_or(class_name).to_string(),
+            exported_name: class_name.to_string(),
+            source: full_path.to_string(),
+            is_default: false,
+            is_namespace: false,
+        });
+    }
+    mappings
+}
+
+/// `extractCppImports` (`import-resolver.ts:889-910`).
+fn extract_cpp_imports(content: &str) -> Vec<ImportMapping> {
+    static INC_RE: OnceLock<Regex> = OnceLock::new();
+    static EXT_RE: OnceLock<Regex> = OnceLock::new();
+    let inc_re = INC_RE.get_or_init(|| {
+        Regex::new(r#"(?m)^\s*#\s*include\s+[<"]([^>"]+)[>"]"#).expect("cpp include")
+    });
+    let ext_re = EXT_RE
+        .get_or_init(|| Regex::new(r"\.(h|hpp|hxx|hh|inl|ipp|cxx|cc|cpp)$").expect("cpp ext"));
+
+    let mut mappings = Vec::new();
+    for caps in inc_re.captures_iter(content) {
+        let module_path = caps.get(1).map(|m| m.as_str()).unwrap_or_default();
+        let last = module_path.rsplit('/').next().unwrap_or(module_path);
+        let basename = ext_re.replace(last, "").to_string();
+        let local_name = if basename.is_empty() {
+            module_path.to_string()
+        } else {
+            basename
+        };
+        mappings.push(ImportMapping {
+            local_name,
+            exported_name: "*".to_string(),
+            source: module_path.to_string(),
+            is_default: false,
+            is_namespace: true,
+        });
+    }
+    mappings
+}
+
+/// `{ util, type objectUtil }`: an inline `type` modifier is not part of the
+/// binding's name (upstream #2134, `^type\s+(?=\w)`).
+fn strip_inline_type_modifier(name: &str) -> &str {
+    let Some(rest) = name.strip_prefix("type") else {
+        return name;
+    };
+    if !rest.starts_with(char::is_whitespace) {
+        return name;
+    }
+    let rest = rest.trim_start();
+    if rest
+        .bytes()
+        .next()
+        .is_some_and(|byte| byte.is_ascii_alphabetic() || byte == b'_' || byte == b'$')
+    {
+        rest
+    } else {
+        name
+    }
+}
+
+fn parse_as_alias(name: &str) -> Option<(String, String)> {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(r"([A-Za-z_$][0-9A-Za-z_$]*)\s+as\s+([A-Za-z_$][0-9A-Za-z_$]*)")
+            .expect("as-alias")
+    });
+    re.captures(name)
+        .map(|c| (c[1].to_string(), c[2].to_string()))
+}
+
+/// `key: local` in a destructured `require` pattern, with JS identifiers
+/// (`$` included, upstream's `[A-Za-z_$][\w$]*`).
+fn parse_js_colon_alias(name: &str) -> Option<(String, String)> {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(r"([A-Za-z_$][0-9A-Za-z_$]*)\s*:\s*([A-Za-z_$][0-9A-Za-z_$]*)")
+            .expect("js colon alias")
+    });
+    re.captures(name)
+        .map(|c| (c[1].to_string(), c[2].to_string()))
+}
+
+/// Strip JS line + block comments preserving strings (`stripJsComments`,
+/// `import-resolver.ts:935-972`).
+///
+/// Walks bytes: every character it acts on (the three quotes, `\`, `/`, `*`
+/// and `\n`) is ASCII, and no byte of a multi-byte UTF-8 character equals one,
+/// so each removed comment starts and ends on a character boundary and the
+/// result is the character-by-character scan's, without first copying the text
+/// into a `Vec<char>` (W10-08).
+fn strip_js_comments(content: &str) -> String {
+    let bytes = content.as_bytes();
+    let n = bytes.len();
+    let mut out: Vec<u8> = Vec::with_capacity(n);
+    let mut i = 0;
+    let mut str_ch: Option<u8> = None;
+    while i < n {
+        let ch = bytes[i];
+        if let Some(quote) = str_ch {
+            out.push(ch);
+            if ch == b'\\' && i + 1 < n {
+                out.push(bytes[i + 1]);
+                i += 2;
+                continue;
+            }
+            if ch == quote {
+                str_ch = None;
+            }
+            i += 1;
+            continue;
+        }
+        if ch == b'"' || ch == b'\'' || ch == b'`' {
+            str_ch = Some(ch);
+            out.push(ch);
+            i += 1;
+            continue;
+        }
+        if ch == b'/' && bytes.get(i + 1) == Some(&b'/') {
+            while i < n && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if ch == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            i += 2;
+            while i < n && !(bytes[i] == b'*' && bytes.get(i + 1) == Some(&b'/')) {
+                i += 1;
+            }
+            i += 2;
+            continue;
+        }
+        out.push(ch);
+        i += 1;
+    }
+    String::from_utf8(out).expect("a removed comment starts and ends at an ASCII byte")
+}
+
+/// Bindings a Rust file's `use` declarations introduce, as `(local_name, path)`.
+///
+/// `extract_import_mappings` has no Rust arm, so Rust has no import-mapping
+/// channel at all; this is the narrow one the locality gate needs. Handles nested
+/// groups (`use a::{b, c::d}`), `as` aliases, and `self`; a glob (`use a::*`)
+/// binds no nameable symbol and is skipped rather than guessed at.
+///
+/// Paths are returned verbatim so the caller decides locality — this function has
+/// no notion of in-repo.
+pub fn extract_rust_use_bindings(content: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for raw in content.lines() {
+        let line = raw.trim();
+        let Some(rest) = line
+            .strip_prefix("pub use ")
+            .or_else(|| line.strip_prefix("use "))
+        else {
+            continue;
+        };
+        let body = rest.trim().trim_end_matches(';').trim();
+        if body.is_empty() {
+            continue;
+        }
+        expand_rust_use_tree("", body, &mut out);
+    }
+    out
+}
+
+/// Expand one `use` tree body under `prefix`, appending each `(local_name, path)`.
+fn expand_rust_use_tree(prefix: &str, body: &str, out: &mut Vec<(String, String)>) {
+    let body = body.trim();
+    if body.is_empty() {
+        return;
+    }
+    // A brace group splits into its members, each re-expanded under the prefix
+    // that precedes the brace.
+    if let Some(open) = body.find('{') {
+        let head = body[..open].trim().trim_end_matches("::").trim();
+        let Some(close) = body.rfind('}') else {
+            return;
+        };
+        let inner = &body[open + 1..close];
+        let nested_prefix = join_rust_path(prefix, head);
+        for member in split_top_level_commas(inner) {
+            expand_rust_use_tree(&nested_prefix, &member, out);
+        }
+        return;
+    }
+    if body.ends_with('*') {
+        return;
+    }
+    let (path_part, alias) = match body.split_once(" as ") {
+        Some((path, alias)) => (path.trim(), Some(alias.trim())),
+        None => (body, None),
+    };
+    let full = join_rust_path(prefix, path_part);
+    let last = full.rsplit("::").next().unwrap_or(&full);
+    let local = match alias {
+        Some(alias) => alias.to_string(),
+        None if last == "self" => full
+            .trim_end_matches("::self")
+            .rsplit("::")
+            .next()
+            .unwrap_or("")
+            .to_string(),
+        None => last.to_string(),
+    };
+    if local.is_empty() || local == "self" {
+        return;
+    }
+    out.push((local, full));
+}
+
+fn join_rust_path(prefix: &str, segment: &str) -> String {
+    match (prefix.is_empty(), segment.is_empty()) {
+        (true, _) => segment.to_string(),
+        (false, true) => prefix.to_string(),
+        (false, false) => format!("{prefix}::{segment}"),
+    }
+}
+
+/// Split a `use` group's members on commas that are not inside a nested brace.
+fn split_top_level_commas(inner: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut depth = 0usize;
+    let mut current = String::new();
+    for ch in inner.chars() {
+        match ch {
+            '{' => {
+                depth += 1;
+                current.push(ch);
+            }
+            '}' => {
+                depth = depth.saturating_sub(1);
+                current.push(ch);
+            }
+            ',' if depth == 0 => {
+                parts.push(std::mem::take(&mut current));
+            }
+            _ => current.push(ch),
+        }
+    }
+    parts.push(current);
+    parts
+        .into_iter()
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
+        .collect()
+}
+
+/// Is `reference`'s name bound by an import whose module lives OUTSIDE the
+/// repository? (#1537/#1536)
+///
+/// Such a reference has no in-repo referent, so resolving it to a same-named
+/// project symbol fabricates an edge — and a kind filter cannot catch it, because
+/// the fabricated target is often a legal kind (a `function` for an `imports`
+/// ref, a `type_alias` for a supertype).
+///
+/// Two oracles only, each one its language cannot be wrong about:
+/// - the JS specifier family, via [`is_out_of_repo_js_import`], which
+///   understands tsconfig path aliases and workspace packages; and
+/// - Rust `use`, restricted to [`RUST_OUT_OF_REPO_ROOTS`], with the escape that a
+///   path walking to a real file is local.
+///
+/// Every other language returns `false` and resolves exactly as before: JVM and
+/// Python use dedicated FQN/module matchers rather than `resolve_import_path`, so
+/// there is no oracle here that could be trusted.
+pub fn is_bound_to_out_of_repo_module(
+    reference: &RefView,
+    context: &dyn ResolutionContext,
+) -> bool {
+    let head = reference
+        .reference_name
+        .split(['.', ':'])
+        .next()
+        .unwrap_or(&reference.reference_name);
+    if head.is_empty() {
+        return false;
+    }
+
+    if is_js_specifier_language(reference.language) {
+        return context
+            .get_import_mappings(&reference.file_path, reference.language)
+            .into_iter()
+            .filter(|m| m.local_name == head)
+            .any(|m| {
+                is_out_of_repo_js_import(
+                    &m.source,
+                    &reference.file_path,
+                    reference.language,
+                    context,
+                )
+            });
+    }
+
+    if reference.language == Language::Rust {
+        let Some(content) = context.read_file(&reference.file_path) else {
+            return false;
+        };
+        return extract_rust_use_bindings(&content)
+            .into_iter()
+            .filter(|(local, _)| local == head)
+            .any(|(_, path)| rust_use_path_is_out_of_repo(&path, reference, context));
+    }
+
+    false
+}
+
+/// Does a JS-family import of `source` from `from_file` name a module outside
+/// the repository? A path alias makes it the project's only when it maps the
+/// import to a file the index holds (upstream #2437). Matching the alias's
+/// prefix is not enough: a catch-all `"*": ["./typings/*"]` matches every
+/// package. Nor is a path that exists on disk: an alias can land in
+/// `node_modules`, or on a directory.
+fn is_out_of_repo_js_import(
+    source: &str,
+    from_file: &str,
+    language: Language,
+    context: &dyn ResolutionContext,
+) -> bool {
+    is_external_import_with(source, language, context, false)
+        && !resolve_import_path(source, from_file, language, context)
+            .is_some_and(|resolved| context.is_indexed_file(&resolved))
+}
+
+/// Does a JS-family import of `source`, written in `from_file`, name a module
+/// outside the repository (upstream #2120 `isOutOfRepoImport`, #2128)? A
+/// package that is not a relative path, a path alias onto an indexed file or
+/// a workspace member, and that the file's package.json chain or Deno import
+/// map declares, or a Node built-in, a runtime scheme or a framework's
+/// virtual module ([`crate::package_manifests`]): an alias the resolver does
+/// not follow (`$lib/…`, `~/…`) and the repository's own package stay the
+/// project's. Every other language answers `false`.
+pub fn is_out_of_repo_import(
+    source: &str,
+    from_file: &str,
+    language: Language,
+    context: &dyn ResolutionContext,
+) -> bool {
+    is_js_specifier_language(language)
+        && is_out_of_repo_js_import(source, from_file, language, context)
+        && crate::package_manifests::is_declared_outside_package(source, from_file, context)
+}
+
+/// Does a Rust `use` path name a crate outside the repository?
+///
+/// True only for a [`RUST_OUT_OF_REPO_ROOTS`] root, and even then not when the
+/// path walks to a real project file — a project module legitimately named `core`
+/// must keep resolving.
+fn rust_use_path_is_out_of_repo(
+    path: &str,
+    reference: &RefView,
+    context: &dyn ResolutionContext,
+) -> bool {
+    let segments: Vec<&str> = path.split("::").filter(|s| !s.is_empty()).collect();
+    let Some(root) = segments.first() else {
+        return false;
+    };
+    if !RUST_OUT_OF_REPO_ROOTS.contains(root) {
+        return false;
+    }
+    if segments.len() >= 2 {
+        let module_segments = &segments[..segments.len() - 1];
+        if resolve_rust_module_file(module_segments, &reference.file_path, context).is_some() {
+            return false;
+        }
+    }
+    true
+}
+
+/// A JavaScript identifier without escapes: an `ID_Start` letter, `$` or
+/// `_`, then `ID_Continue`, `$`, ZWNJ or ZWJ. Upstream's `[A-Za-z_$][\w$]*`
+/// (#2378, #2384) is its ASCII subset; the `\w+` the local alias forms read
+/// before took the Unicode letters but not `$`, so `export default items$;`
+/// bound nothing.
+const JS_IDENTIFIER: &str = r"[\p{ID_Start}_$][\p{ID_Continue}$\x{200C}\x{200D}]*";
+
+/// Extract JS/TS cross-file re-exports and explicit local export aliases
+/// (`extractReExports`, `import-resolver.ts:989-1042`).
+pub fn extract_re_exports(content: &str, language: Language) -> Vec<ReExport> {
+    if !matches!(
+        language,
+        Language::TypeScript | Language::JavaScript | Language::Tsx | Language::Jsx
+    ) {
+        return Vec::new();
+    }
+    let cleaned = strip_js_comments(content);
+    let mut out = Vec::new();
+
+    static WILDCARD_RE: OnceLock<Regex> = OnceLock::new();
+    static NAMED_RE: OnceLock<Regex> = OnceLock::new();
+    static LOCAL_CONST_RE: OnceLock<Regex> = OnceLock::new();
+    static LOCAL_NAMED_RE: OnceLock<Regex> = OnceLock::new();
+    static LOCAL_DEFAULT_RE: OnceLock<Regex> = OnceLock::new();
+    // `export * from '…'`; `export * as ns from '…'` exports `ns` alone
+    // (upstream #2192).
+    let wildcard_re = WILDCARD_RE.get_or_init(|| {
+        Regex::new(
+            r#"export\s*\*(?:\s+as\s+([A-Za-z_$][0-9A-Za-z_$]*))?\s*from\s*['"]([^'"]+)['"]"#,
+        )
+        .expect("reexport wildcard")
+    });
+    let named_re = NAMED_RE.get_or_init(|| {
+        Regex::new(r#"export\s*\{([^}]+)\}\s*from\s*['"]([^'"]+)['"]"#).expect("reexport named")
+    });
+    let local_const_re = LOCAL_CONST_RE.get_or_init(|| {
+        Regex::new(&format!(
+            r"(?m)\bexport[ \t]+const[ \t]+({JS_IDENTIFIER})[ \t]*=[ \t]*({JS_IDENTIFIER})[ \t]*(?:;[ \t]*)?$"
+        ))
+        .expect("local const export alias")
+    });
+    let local_named_re = LOCAL_NAMED_RE.get_or_init(|| {
+        Regex::new(r"(?m)\bexport[ \t]*\{([^}]+)\}[ \t]*;?[ \t]*$")
+            .expect("local named export alias")
+    });
+    let local_default_re = LOCAL_DEFAULT_RE.get_or_init(|| {
+        Regex::new(&format!(
+            r"(?m)\bexport[ \t]+default[ \t]+({JS_IDENTIFIER})[ \t]*;?[ \t]*$"
+        ))
+        .expect("local default export alias")
+    });
+
+    for caps in wildcard_re.captures_iter(&cleaned) {
+        let source = caps[2].to_string();
+        out.push(match caps.get(1) {
+            Some(namespace) => ReExport::Namespace {
+                exported_name: namespace.as_str().to_string(),
+                source,
+            },
+            None => ReExport::Wildcard { source },
+        });
+    }
+
+    for caps in named_re.captures_iter(&cleaned) {
+        let inner = &caps[1];
+        let source = caps[2].to_string();
+        for raw in inner.split(',') {
+            let item = raw.trim();
+            if item.is_empty() {
+                continue;
+            }
+            if let Some((orig, alias)) = parse_as_alias(item) {
+                out.push(ReExport::Named {
+                    exported_name: alias,
+                    original_name: orig,
+                    source: source.clone(),
+                });
+            } else if is_word(item) {
+                out.push(ReExport::Named {
+                    exported_name: item.to_string(),
+                    original_name: item.to_string(),
+                    source: source.clone(),
+                });
+            }
+        }
+    }
+
+    for caps in local_const_re.captures_iter(&cleaned) {
+        out.push(ReExport::LocalAlias {
+            exported_name: caps[1].to_string(),
+            original_name: caps[2].to_string(),
+        });
+    }
+
+    for caps in local_named_re.captures_iter(&cleaned) {
+        for raw in caps[1].split(',') {
+            let item = raw.trim();
+            if let Some((original_name, exported_name)) = parse_as_alias(item) {
+                out.push(ReExport::LocalAlias {
+                    exported_name,
+                    original_name,
+                });
+            } else if is_word(item) {
+                out.push(ReExport::LocalAlias {
+                    exported_name: item.to_string(),
+                    original_name: item.to_string(),
+                });
+            }
+        }
+    }
+
+    for caps in local_default_re.captures_iter(&cleaned) {
+        out.push(ReExport::LocalAlias {
+            exported_name: "default".to_string(),
+            original_name: caps[1].to_string(),
+        });
+    }
+
+    // CommonJS (upstream #2189): `exports.setCharset = function setCharset(…)`,
+    // `module.exports.x = impl`, and `module.exports = { parse, format:
+    // formatDate }`.
+    static CJS_MEMBER_RE: OnceLock<Regex> = OnceLock::new();
+    static CJS_OBJECT_RE: OnceLock<Regex> = OnceLock::new();
+    static CJS_ENTRY_RE: OnceLock<Regex> = OnceLock::new();
+    let cjs_member_re = CJS_MEMBER_RE.get_or_init(|| {
+        Regex::new(
+            r"(?m)^[ \t]*(?:module\.)?exports\.([A-Za-z_$][0-9A-Za-z_$]*)\s*=\s*(?:(?:async\s+)?function\s*\*?\s*([A-Za-z_$][0-9A-Za-z_$]*)\s*\(|([A-Za-z_$][0-9A-Za-z_$]*)\s*;?[ \t]*$)",
+        )
+        .expect("commonjs member export")
+    });
+    let cjs_object_re = CJS_OBJECT_RE.get_or_init(|| {
+        Regex::new(r"(?m)^[ \t]*module\.exports\s*=\s*\{([^{}]*)\}")
+            .expect("commonjs object export")
+    });
+    let cjs_entry_re = CJS_ENTRY_RE.get_or_init(|| {
+        Regex::new(r"^\s*([A-Za-z_$][0-9A-Za-z_$]*)\s*(?::\s*([A-Za-z_$][0-9A-Za-z_$]*)\s*)?$")
+            .expect("commonjs object entry")
+    });
+    for caps in cjs_member_re.captures_iter(content) {
+        let local = caps.get(2).or_else(|| caps.get(3));
+        if let Some(local) = local {
+            out.push(ReExport::CommonJsAlias {
+                exported_name: caps[1].to_string(),
+                original_name: local.as_str().to_string(),
+            });
+        }
+    }
+    for caps in cjs_object_re.captures_iter(content) {
+        for raw in caps[1].split(',') {
+            if let Some(entry) = cjs_entry_re.captures(raw) {
+                let exported = entry[1].to_string();
+                let local = entry
+                    .get(2)
+                    .map_or_else(|| exported.clone(), |m| m.as_str().to_string());
+                out.push(ReExport::CommonJsAlias {
+                    exported_name: exported,
+                    original_name: local,
+                });
+            }
+        }
+    }
+
+    out
+}
+
+/// A JS identifier: `[A-Za-z_$][0-9A-Za-z_$]*` (upstream #2378).
+fn is_word(s: &str) -> bool {
+    let mut chars = s.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || c == '$')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
+}
+
+/// Resolve a JVM (Java/Kotlin) FQN import via the qualifiedName index
+/// (`resolveJvmImport`, `import-resolver.ts:1056-1088`).
+pub fn resolve_jvm_import(
+    reference: &RefView,
+    context: &dyn ResolutionContext,
+) -> Option<ResolvedRef> {
+    if reference.reference_kind != rem_graph_core::types::EdgeKind::Imports {
+        return None;
+    }
+    if !matches!(reference.language, Language::Java | Language::Kotlin) {
+        return None;
+    }
+
+    let fqn = &reference.reference_name;
+    let last_dot = fqn.rfind('.')?;
+    if last_dot == 0 {
+        return None;
+    }
+    let pkg = &fqn[..last_dot];
+    let sym = &fqn[last_dot + 1..];
+    if sym == "*" {
+        return None;
+    }
+
+    let candidates = context.get_nodes_by_qualified_name_shared(&format!("{pkg}::{sym}"));
+    if candidates.is_empty() {
+        return None;
+    }
+
+    let best = if candidates.len() == 1 {
+        candidates[0].as_ref().clone()
+    } else {
+        pick_closest_jvm_candidate(&candidates, &reference.file_path)
+    };
+    Some(ResolvedRef {
+        original: reference.clone(),
+        target_node_id: best.id,
+        confidence: 0.95,
+        resolved_by: ResolvedBy::Import,
+    })
+}
+
+/// `pickClosestJvmCandidate` (`import-resolver.ts:1096-1119`).
+fn pick_closest_jvm_candidate(candidates: &[Arc<Node>], from_path: &str) -> Node {
+    let from_dirs: Vec<&str> = drop_last_segment(from_path);
+    let shared_prefix = |p: &str| -> usize {
+        let d = drop_last_segment(p);
+        let mut shared = 0;
+        for i in 0..from_dirs.len().min(d.len()) {
+            if from_dirs[i] == d[i] {
+                shared += 1;
+            } else {
+                break;
+            }
+        }
+        shared
+    };
+    let is_expect = |n: &Node| -> bool { n.decorators.iter().any(|d| d == "expect") };
+
+    let mut best = Arc::clone(&candidates[0]);
+    let mut best_prox = shared_prefix(&best.file_path);
+    for c in &candidates[1..] {
+        let prox = shared_prefix(&c.file_path);
+        if prox > best_prox || (prox == best_prox && is_expect(c) && !is_expect(&best)) {
+            best = Arc::clone(c);
+            best_prox = prox;
+        }
+    }
+    best.as_ref().clone()
+}
+
+fn drop_last_segment(path: &str) -> Vec<&str> {
+    let segs: Vec<&str> = path.split('/').collect();
+    if segs.is_empty() {
+        Vec::new()
+    } else {
+        segs[..segs.len() - 1].to_vec()
+    }
+}
+
+/// The qualified name (`App\Fields::FirstName`) of the class a PHP class
+/// name written with a namespace in it (`Field\FirstName`, `\Ns\X`) names at
+/// `reference`, read as PHP reads it: a leading `\` makes it absolute;
+/// otherwise a first segment a `use` imports is replaced by what it imports,
+/// and any other name is relative to the namespace the reference is in.
+pub(crate) fn php_qualified_class_qn(
+    name: &str,
+    reference: &RefView,
+    context: &dyn ResolutionContext,
+) -> String {
+    let fqn = if let Some(rooted) = name.strip_prefix('\\') {
+        rooted.to_string()
+    } else {
+        let head = name.split('\\').next().unwrap_or(name);
+        match context
+            .get_import_mappings(&reference.file_path, reference.language)
+            .into_iter()
+            .find(|import| import.local_name == head)
+        {
+            Some(import) => format!(
+                "{}{}",
+                import.source.trim_start_matches('\\'),
+                &name[head.len()..]
+            ),
+            // `namespace App;` applies until the next namespace statement.
+            None => match context
+                .get_nodes_in_file_shared(&reference.file_path)
+                .into_iter()
+                .filter(|node| {
+                    node.kind == NodeKind::Namespace && node.start_line <= reference.line
+                })
+                .max_by(|a, b| {
+                    (a.start_line, a.start_column, &b.id).cmp(&(
+                        b.start_line,
+                        b.start_column,
+                        &a.id,
+                    ))
+                }) {
+                Some(namespace) => format!("{}\\{name}", namespace.qualified_name),
+                None => name.to_string(),
+            },
+        }
+    };
+    match fqn.rsplit_once('\\') {
+        Some((namespace, last)) => format!("{namespace}::{last}"),
+        None => fqn,
+    }
+}
+
+/// A PHP class written with a namespace in it (upstream
+/// `resolvePhpQualifiedClassRef`, #2256 / #2286). `use App\Fields as Field;`
+/// aliases a namespace, so `new Field\FirstName()`, `extends Field\Base` and
+/// `Field\FirstName::make()` all name `App\Fields\FirstName`. PHP reads a
+/// qualified name one way: a leading `\` makes it absolute; otherwise a first
+/// segment a `use` imports is replaced by what it imports, and any other name
+/// is relative to the current namespace. `None` when the ref is not a
+/// qualified class name (or names a method the class inherits); `Some(None)`
+/// when it is but no single project class has that name, so it lives outside
+/// the project and the name fallbacks must not guess. KEEP-RUST: a static
+/// call is recorded as written (`Field\FirstName.make`), the other class
+/// name refs by their last segment, whose written name is read back from the
+/// source ([`crate::php_scope::php_written_class_name`]).
+pub(crate) fn resolve_php_qualified_class_ref(
+    reference: &RefView,
+    context: &dyn ResolutionContext,
+) -> Option<Option<ResolvedRef>> {
+    if reference.language != Language::Php {
+        return None;
+    }
+    let (name, member) = if reference.reference_kind == rem_graph_core::types::EdgeKind::Calls {
+        // A static call on the class: `Field\FirstName::make()` is written
+        // `Field\FirstName.make`.
+        static CALL: OnceLock<Regex> = OnceLock::new();
+        let call = CALL
+            .get_or_init(|| {
+                Regex::new(r"^(.*\\[^\\.:]+)(?:\.|::)([0-9A-Za-z_]+)$").expect("php qualified call")
+            })
+            .captures(&reference.reference_name)?;
+        (call[1].to_string(), Some(call[2].to_string()))
+    } else {
+        (
+            crate::php_scope::php_written_class_name(reference, context)?,
+            None,
+        )
+    };
+    if !name.contains('\\') {
+        return None;
+    }
+    let qualified_name = php_qualified_class_qn(&name, reference, context);
+    let classes: Vec<Arc<Node>> = context
+        .get_nodes_by_qualified_name_shared(&qualified_name)
+        .into_iter()
+        .filter(|node| node.language == Language::Php && is_static_member_container(node.kind))
+        .collect();
+    // A type mention can name something other than a class (a namespaced
+    // constant or function), so it keeps the ordinary strategies.
+    let [owner] = classes.as_slice() else {
+        return (reference.reference_kind != rem_graph_core::types::EdgeKind::References)
+            .then_some(None);
+    };
+    let Some(member) = member else {
+        return Some(Some(ResolvedRef {
+            original: reference.clone(),
+            target_node_id: owner.id.clone(),
+            confidence: 0.95,
+            resolved_by: ResolvedBy::Import,
+        }));
+    };
+    let methods: Vec<Arc<Node>> = context
+        .get_nodes_by_qualified_name_shared(&format!("{}::{member}", owner.qualified_name))
+        .into_iter()
+        .filter(|node| {
+            node.language == Language::Php
+                && node.kind == NodeKind::Method
+                && node.file_path == owner.file_path
+        })
+        .collect();
+    // A method the class inherits is left to the strategies that walk
+    // supertypes.
+    let [method] = methods.as_slice() else {
+        return None;
+    };
+    Some(Some(ResolvedRef {
+        original: reference.clone(),
+        target_node_id: method.id.clone(),
+        confidence: 0.95,
+        resolved_by: ResolvedBy::Import,
+    }))
+}
+
+/// Resolve a PHP scoped call through the exact class namespace named by its
+/// local `use` binding.
+///
+/// The extractor encodes both `Alias::method()` and `$Alias->method()` as
+/// `Alias.method`. The source-position check keeps PHP's class and variable
+/// namespaces separate: a leading `$` is an instance receiver and remains
+/// eligible for local type inference. Otherwise an import mapping claims the
+/// call even when its class or member is unavailable, preventing unrelated
+/// name-matching fallbacks from manufacturing an edge (#1545).
+pub(crate) fn resolve_php_imported_static_call(
+    reference: &RefView,
+    context: &dyn ResolutionContext,
+) -> PhpImportedStaticCallResolution {
+    if reference.language != Language::Php
+        || reference.reference_kind != rem_graph_core::types::EdgeKind::Calls
+    {
+        return PhpImportedStaticCallResolution::NotApplicable;
+    }
+
+    let Some((receiver, member)) = reference.reference_name.split_once('.') else {
+        return PhpImportedStaticCallResolution::NotApplicable;
+    };
+    if receiver.is_empty()
+        || member.is_empty()
+        || member.contains('.')
+        || !receiver.chars().all(|c| c == '_' || c.is_alphanumeric())
+        || !member.chars().all(|c| c == '_' || c.is_alphanumeric())
+    {
+        return PhpImportedStaticCallResolution::NotApplicable;
+    }
+
+    let Some(import) = context
+        .get_import_mappings(&reference.file_path, reference.language)
+        .into_iter()
+        .find(|import| import.local_name == receiver)
+    else {
+        return PhpImportedStaticCallResolution::NotApplicable;
+    };
+
+    // Tree-sitter columns are byte offsets. Checking the byte directly avoids
+    // slicing a UTF-8 line at a potentially non-character boundary.
+    let is_variable_receiver = context.read_file(&reference.file_path).and_then(|source| {
+        source
+            .lines()
+            .nth((reference.line.max(1) - 1) as usize)
+            .and_then(|line| line.as_bytes().get(reference.column.max(0) as usize))
+            .copied()
+    }) == Some(b'$');
+    if is_variable_receiver {
+        return PhpImportedStaticCallResolution::NotApplicable;
+    }
+
+    let imported_fqn = import.source.trim_start_matches('\\');
+    let owner_qualified = imported_fqn.rsplit_once('\\').map_or_else(
+        || imported_fqn.to_string(),
+        |(namespace, name)| format!("{namespace}::{name}"),
+    );
+    let owners: Vec<Arc<Node>> = context
+        .get_nodes_by_qualified_name_shared(&owner_qualified)
+        .into_iter()
+        .filter(|node| node.language == Language::Php && is_static_member_container(node.kind))
+        .collect();
+    let [owner] = owners.as_slice() else {
+        return PhpImportedStaticCallResolution::Claimed(None);
+    };
+
+    let member_qualified = format!("{}::{member}", owner.qualified_name);
+    let methods: Vec<Arc<Node>> = context
+        .get_nodes_by_qualified_name_shared(&member_qualified)
+        .into_iter()
+        .filter(|node| {
+            node.language == Language::Php
+                && node.kind == NodeKind::Method
+                && node.file_path == owner.file_path
+        })
+        .collect();
+    let [method] = methods.as_slice() else {
+        return PhpImportedStaticCallResolution::Claimed(None);
+    };
+
+    PhpImportedStaticCallResolution::Claimed(Some(ResolvedRef {
+        original: reference.clone(),
+        target_node_id: method.id.clone(),
+        confidence: 0.95,
+        resolved_by: ResolvedBy::Import,
+    }))
+}
+
+/// Resolve a reference using import mappings (`resolveViaImport`,
+/// `import-resolver.ts:1121-1309`).
+///
+/// NOTE: Go cross-package, Python module-member/absolute-module, Rust path, and
+/// Lua require resolution (import-resolver.ts:1202-1253) are language-specific
+/// import refinements layered on the same `findExportedSymbol` core; the v1 port
+/// implements the JS/TS/JVM/PHP/C-C++ paths that the golden mini exercises plus
+/// the generic import-mapping + re-export chase. The remaining per-language
+/// import refinements are documented in `KNOWN_DIFFS.md`.
+pub fn resolve_via_import(
+    reference: &RefView,
+    context: &dyn ResolutionContext,
+) -> Option<ResolvedRef> {
+    // #2263 — a JS/TS module path (`import './polyfills'`, the module of
+    // `import x from '../lib/a'`) names a FILE, found the way the runtime finds
+    // it: extensions, `index` files, path aliases.
+    if is_js_path_import_ref(reference)
+        && let Some(file) = resolve_import_path(
+            &reference.reference_name,
+            &reference.file_path,
+            reference.language,
+            context,
+        )
+        && file != reference.file_path
+        && let Some(file_node) = context
+            .get_nodes_by_name_shared(pathutil::basename(&file))
+            .into_iter()
+            .find(|n| n.kind == NodeKind::File && n.file_path == file)
+    {
+        return Some(ResolvedRef {
+            original: reference.clone(),
+            target_node_id: file_node.id.clone(),
+            confidence: 0.9,
+            resolved_by: ResolvedBy::Import,
+        });
+    }
+    // A Dart `import` / `export` URI names a library file, and a `part` URI
+    // one of the library's own files: `package:app/x.dart` is app's
+    // lib/x.dart, any other path is from the file the directive is in
+    // (upstream #2388, #2391).
+    if is_dart_import_ref(reference) {
+        let file = crate::dart_libraries::dart_directive_file(
+            &reference.file_path,
+            &reference.reference_name,
+            context,
+        )?;
+        if file == reference.file_path {
+            return None;
+        }
+        let file_node = context
+            .get_nodes_in_file_shared(&file)
+            .into_iter()
+            .find(|n| n.kind == NodeKind::File)?;
+        return Some(ResolvedRef {
+            original: reference.clone(),
+            target_node_id: file_node.id.clone(),
+            confidence: 0.9,
+            resolved_by: ResolvedBy::Import,
+        });
+    }
+    // C/C++ #include → file→file edge (import-resolver.ts:1132-1164).
+    if matches!(reference.language, Language::C | Language::Cpp)
+        && reference.reference_kind == rem_graph_core::types::EdgeKind::Imports
+    {
+        let from_dir = pathutil::dirname(&reference.file_path);
+        let sibling_path = pathutil::normalize(&if from_dir.is_empty() {
+            reference.reference_name.clone()
+        } else {
+            format!("{from_dir}/{}", reference.reference_name)
+        });
+        let sibling_base = pathutil::basename(&sibling_path);
+        if let Some(sibling) = context
+            .get_nodes_by_name_shared(sibling_base)
+            .into_iter()
+            .find(|n| n.kind == NodeKind::File && n.file_path == sibling_path)
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: sibling.id.clone(),
+                confidence: 0.92,
+                resolved_by: ResolvedBy::Import,
+            });
+        }
+        let resolved_path = resolve_import_path(
+            &reference.reference_name,
+            &reference.file_path,
+            reference.language,
+            context,
+        )?;
+        let basename = pathutil::basename(&resolved_path);
+        if let Some(file_node) = context
+            .get_nodes_by_name_shared(basename)
+            .into_iter()
+            .find(|n| n.kind == NodeKind::File && n.file_path == resolved_path)
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: file_node.id.clone(),
+                confidence: 0.9,
+                resolved_by: ResolvedBy::Import,
+            });
+        }
+        return None;
+    }
+
+    // PHP include/require → file→file edge (import-resolver.ts:1173-1194).
+    if is_php_include_path_ref(reference) {
+        if let Some(resolved_path) =
+            resolve_php_include_path(&reference.reference_name, &reference.file_path, context)
+        {
+            let basename = pathutil::basename(&resolved_path);
+            if let Some(file_node) = context
+                .get_nodes_by_name_shared(basename)
+                .into_iter()
+                .find(|n| n.kind == NodeKind::File && n.file_path == resolved_path)
+            {
+                return Some(ResolvedRef {
+                    original: reference.clone(),
+                    target_node_id: file_node.id.clone(),
+                    confidence: 0.9,
+                    resolved_by: ResolvedBy::Import,
+                });
+            }
+        }
+        return None;
+    }
+
+    let imports = context.get_import_mappings(&reference.file_path, reference.language);
+    if imports.is_empty() && !context.is_file_readable(&reference.file_path) {
+        return None;
+    }
+
+    // Go cross-package calls: `pkga.FuncX(...)` → import `…/pkga` maps to a
+    // package DIRECTORY; the generic file-lookup below can't follow that
+    // (import-resolver.ts:1205-1211, issue #388).
+    if reference.language == Language::Go {
+        if let Some(go_result) = resolve_go_cross_package_reference(reference, &imports, context) {
+            return Some(go_result);
+        }
+    }
+
+    // Java / Kotlin imported-reference disambiguation (import-resolver.ts:1217-1220).
+    if matches!(reference.language, Language::Java | Language::Kotlin) {
+        if let Some(java_result) = resolve_java_imported_reference(reference, &imports, context) {
+            return Some(java_result);
+        }
+    }
+
+    // Python qualified access through an imported MODULE (`certs.where()` after
+    // `from . import certs`), and absolute dotted module import
+    // (`import pkg.mod`) (import-resolver.ts:1226-1238).
+    if reference.language == Language::Python {
+        let py_module = lookup_python_module_member(reference, &imports, context);
+        if let Some(py_result) = py_module.resolved {
+            return Some(py_result);
+        }
+        if py_module.claimed {
+            return None;
+        }
+        if let Some(py_member) = resolve_python_from_import_member(reference, &imports, context) {
+            return Some(py_member);
+        }
+        if let Some(py_mod) = resolve_python_absolute_module(reference, context) {
+            return Some(py_mod);
+        }
+    }
+
+    // Rust qualified path: resolve the module prefix of `crate::m::Item` /
+    // `self::sub::Item` / `super::m::func` to a file, then find the leaf symbol
+    // (import-resolver.ts:1243-1248).
+    if reference.language == Language::Rust && reference.reference_name.contains("::") {
+        if let Some(rust_result) = resolve_rust_path_reference(reference, context) {
+            return Some(rust_result);
+        }
+    }
+
+    // Lua / Luau `require(...)` dotted module path → module file
+    // (import-resolver.ts:1253-1256).
+    if matches!(reference.language, Language::Lua | Language::Luau)
+        && reference.reference_kind == rem_graph_core::types::EdgeKind::Imports
+    {
+        if let Some(lua_result) = resolve_lua_require(reference, context) {
+            return Some(lua_result);
+        }
+    }
+
+    // Whole-module / namespace imports → file→file edge (import-resolver.ts:1260-1269).
+    if matches!(
+        reference.language,
+        Language::Python
+            | Language::TypeScript
+            | Language::Tsx
+            | Language::JavaScript
+            | Language::Jsx
+    ) {
+        if let Some(module_file) = resolve_module_import_to_file(reference, &imports, context) {
+            return Some(module_file);
+        }
+    }
+
+    // Kotlin's `import app.model.Outer.Inner as Made`: `Made.create()` is the
+    // aliased class's member, found by its FQN; nothing else binds the alias
+    // (upstream #2196).
+    if reference.language == Language::Kotlin
+        && reference.reference_kind != rem_graph_core::types::EdgeKind::Imports
+    {
+        if let Some(aliased) = resolve_jvm_alias(reference, &imports, context) {
+            return Some(aliased);
+        }
+    }
+
+    // Generic: reference name matches an import (import-resolver.ts:1272-1306).
+    for imp in &imports {
+        if imp.local_name == reference.reference_name
+            || reference
+                .reference_name
+                .starts_with(&format!("{}.", imp.local_name))
+        {
+            // Named Python imports need the same absolute-module lookup as
+            // namespace imports, including aliases used as receiver types
+            // (upstream #1820).
+            let resolved_path = resolve_import_path(
+                &imp.source,
+                &reference.file_path,
+                reference.language,
+                context,
+            )
+            .or_else(|| {
+                (reference.language == Language::Python)
+                    .then(|| find_python_module_file(&imp.source, context, &reference.file_path))
+                    .flatten()
+            });
+            if let Some(resolved_path) = resolved_path {
+                let exported_name = if imp.is_default {
+                    "default".to_string()
+                } else {
+                    imp.exported_name.clone()
+                };
+                let member_name = if imp.is_namespace {
+                    Some(
+                        reference
+                            .reference_name
+                            .replacen(&format!("{}.", imp.local_name), "", 1),
+                    )
+                } else {
+                    None
+                };
+
+                // Python symbols are never marked exported; a named import
+                // names the module's own top-level definition (#1820), or
+                // one it re-exports (#2247).
+                let python_symbol = |name: &str| {
+                    python_module_symbol(&resolved_path, name, context)
+                        .map(|node| node.as_ref().clone())
+                };
+                let wanted_python_name =
+                    member_name.clone().unwrap_or_else(|| exported_name.clone());
+                if let Some(target_node) = find_exported_symbol(
+                    &resolved_path,
+                    &Want {
+                        is_default: imp.is_default,
+                        is_namespace: imp.is_namespace,
+                        exported_name,
+                        member_name,
+                    },
+                    reference.language,
+                    context,
+                    &mut BTreeSet::new(),
+                    0,
+                )
+                .or_else(|| {
+                    (reference.language == Language::Python)
+                        .then(|| python_symbol(&wanted_python_name))
+                        .flatten()
+                }) {
+                    // `Foo.bar()` on a NAMED class import resolves the receiver to the
+                    // class container; descend to the static member so the edge stays a
+                    // `calls`/etc. to `method:bar` rather than mislinking to the class
+                    // (which `create_edges` would then mis-promote to `instantiates`).
+                    // Ports import-resolver.ts:1298-1316 (upstream f7441f21 / #825).
+                    if !imp.is_namespace {
+                        if matches!(target_node.kind, NodeKind::Constant | NodeKind::Variable) {
+                            let prefix = format!("{}.", imp.local_name);
+                            if let Some(member) = reference
+                                .reference_name
+                                .strip_prefix(&prefix)
+                                .and_then(|tail| tail.split('.').next())
+                                .filter(|member| !member.is_empty())
+                            {
+                                if let Some(literal_member) = resolve_object_literal_member(
+                                    &target_node,
+                                    member,
+                                    reference,
+                                    context,
+                                    0.9,
+                                    ResolvedBy::Import,
+                                ) {
+                                    return Some(literal_member);
+                                }
+                                // `{ getUser }` / `{ getUser: fetchUser }`: the
+                                // member names a binding of the literal's file
+                                // (#1932).
+                                if let Some(bound) =
+                                    crate::object_literal::resolve_object_literal_binding(
+                                        &target_node,
+                                        member,
+                                        reference,
+                                        context,
+                                    )
+                                {
+                                    return Some(ResolvedRef {
+                                        confidence: 0.9,
+                                        resolved_by: ResolvedBy::Import,
+                                        ..bound
+                                    });
+                                }
+                            }
+                        }
+                        // An imported VALUE called through a member —
+                        // `reproStore.notifyJoinGuildStatus()` after
+                        // `import { reproStore } from './store'`. Linking the
+                        // CALL to the constant hides the real callee, so
+                        // `callers <method>` misses every cross-file use
+                        // (#1292 / upstream 2ec877b).
+                        if let Some(instance_member) = resolve_imported_instance_member(
+                            &target_node,
+                            reference,
+                            &imp.local_name,
+                            context,
+                        ) {
+                            return Some(instance_member);
+                        }
+                    }
+                    let member_access = !imp.is_namespace
+                        && reference
+                            .reference_name
+                            .starts_with(&format!("{}.", imp.local_name));
+                    let resolved_target = if !imp.is_namespace {
+                        match resolve_static_member(
+                            &target_node,
+                            reference,
+                            &imp.local_name,
+                            context,
+                        ) {
+                            Some(member) => member,
+                            // Finding a named Python import proves the receiver
+                            // exists, not its requested attribute: `task.delay()`
+                            // enqueues work, it does not call the task function.
+                            // Keep unknown members unresolved (upstream #2040).
+                            None if member_access && reference.language == Language::Python => {
+                                return None;
+                            }
+                            None => target_node,
+                        }
+                    } else {
+                        target_node
+                    };
+                    return Some(ResolvedRef {
+                        original: reference.clone(),
+                        target_node_id: resolved_target.id,
+                        confidence: 0.9,
+                        resolved_by: ResolvedBy::Import,
+                    });
+                }
+            }
+        }
+    }
+
+    None
+}
+
+/// Resolve a whole-MODULE import to its file (`resolveModuleImportToFile`,
+/// `import-resolver.ts:1436-1487`). v1 covers the namespace/default → module-file
+/// edge; Python absolute-module file lookup is documented in `KNOWN_DIFFS.md`.
+fn resolve_module_import_to_file(
+    reference: &RefView,
+    imports: &[ImportMapping],
+    context: &dyn ResolutionContext,
+) -> Option<ResolvedRef> {
+    if reference.reference_kind != rem_graph_core::types::EdgeKind::Imports {
+        return None;
+    }
+    if reference.reference_name.contains('.') {
+        return None;
+    }
+
+    for imp in imports {
+        if imp.local_name != reference.reference_name {
+            continue;
+        }
+
+        let module_path = if imp.is_namespace || imp.is_default {
+            imp.source.clone()
+        } else if reference.language == Language::Python {
+            if imp.source.ends_with('.') {
+                format!("{}{}", imp.source, imp.local_name)
+            } else {
+                format!("{}.{}", imp.source, imp.local_name)
+            }
+        } else {
+            continue;
+        };
+
+        if let Some(resolved_path) = resolve_import_path(
+            &module_path,
+            &reference.file_path,
+            reference.language,
+            context,
+        ) {
+            if resolved_path != reference.file_path {
+                if let Some(file_node) = context
+                    .get_nodes_in_file_shared(&resolved_path)
+                    .into_iter()
+                    .find(|n| n.kind == NodeKind::File)
+                {
+                    return Some(ResolvedRef {
+                        original: reference.clone(),
+                        target_node_id: file_node.id.clone(),
+                        confidence: 0.9,
+                        resolved_by: ResolvedBy::Import,
+                    });
+                }
+            }
+        }
+
+        // Python absolute `from a.b import submodule`: resolve_import_path only
+        // maps RELATIVE dotted paths, so fall back to the absolute dotted-module
+        // file lookup (import-resolver.ts:1498-1505).
+        if reference.language == Language::Python {
+            if let Some(mod_file) =
+                find_python_module_file(&module_path, context, &reference.file_path)
+            {
+                if let Some(file_node) = context
+                    .get_nodes_in_file_shared(&mod_file)
+                    .into_iter()
+                    .find(|n| n.kind == NodeKind::File)
+                {
+                    return Some(ResolvedRef {
+                        original: reference.clone(),
+                        target_node_id: file_node.id.clone(),
+                        confidence: 0.9,
+                        resolved_by: ResolvedBy::Import,
+                    });
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Resolve a Java/Kotlin reference whose receiver is an imported FQN's simple
+/// name (`resolveJavaImportedReference`, `import-resolver.ts:1671-1735`).
+/// `Alias` or `Alias.member` through a renaming Kotlin import, by the imported
+/// FQN (upstream #2196 `resolveJvmAlias`): the package is some prefix of the
+/// FQN, the rest the type path (`app.model::Outer::Inner`).
+fn resolve_jvm_alias(
+    reference: &RefView,
+    imports: &[ImportMapping],
+    context: &dyn ResolutionContext,
+) -> Option<ResolvedRef> {
+    let (root, member) = match reference.reference_name.split_once('.') {
+        Some((root, member)) => (root, Some(member)),
+        None => (reference.reference_name.as_str(), None),
+    };
+    let imp = imports.iter().find(|mapping| {
+        mapping.local_name == root && mapping.local_name != mapping.exported_name
+    })?;
+    let parts: Vec<&str> = imp.source.split('.').collect();
+    for cut in (1..parts.len()).rev() {
+        let qualified = format!("{}::{}", parts[..cut].join("."), parts[cut..].join("::"));
+        let Some(target) = context
+            .get_nodes_by_qualified_name_shared(&qualified)
+            .into_iter()
+            .next()
+        else {
+            continue;
+        };
+        let target_node = match member {
+            None => target,
+            Some(member) if member.contains('.') => return None,
+            Some(member) => context
+                .get_nodes_by_qualified_name_shared(&format!("{}::{member}", target.qualified_name))
+                .into_iter()
+                .next()?,
+        };
+        return Some(ResolvedRef {
+            original: reference.clone(),
+            target_node_id: target_node.id.clone(),
+            confidence: 0.9,
+            resolved_by: ResolvedBy::Import,
+        });
+    }
+    None
+}
+
+fn resolve_java_imported_reference(
+    reference: &RefView,
+    imports: &[ImportMapping],
+    context: &dyn ResolutionContext,
+) -> Option<ResolvedRef> {
+    if imports.is_empty() {
+        return None;
+    }
+    let ext = if reference.language == Language::Kotlin {
+        ".kt"
+    } else {
+        ".java"
+    };
+
+    for imp in imports {
+        let matches_bare = imp.local_name == reference.reference_name;
+        let matches_qualified = reference
+            .reference_name
+            .starts_with(&format!("{}.", imp.local_name));
+        if !matches_bare && !matches_qualified {
+            continue;
+        }
+
+        let fqn_path = format!("{}{}", imp.source.replace('.', "/"), ext);
+        let member_name = if matches_bare {
+            imp.local_name.clone()
+        } else {
+            reference.reference_name[imp.local_name.len() + 1..].to_string()
+        };
+
+        let candidates = context.get_nodes_by_name_shared(&member_name);
+        for node in &candidates {
+            if node.language != reference.language {
+                continue;
+            }
+            let fp = node.file_path.replace('\\', "/");
+            if fp.ends_with(&fqn_path) || fp.ends_with(&format!("/{fqn_path}")) {
+                return Some(ResolvedRef {
+                    original: reference.clone(),
+                    target_node_id: node.id.clone(),
+                    confidence: 0.9,
+                    resolved_by: ResolvedBy::Import,
+                });
+            }
+        }
+
+        if matches_bare {
+            if let Some(dot) = imp.source.rfind('.') {
+                if dot > 0 {
+                    let owner_fqn = &imp.source[..dot];
+                    let owner_path = format!("{}{}", owner_fqn.replace('.', "/"), ext);
+                    for node in &candidates {
+                        if node.language != reference.language {
+                            continue;
+                        }
+                        let fp = node.file_path.replace('\\', "/");
+                        if fp.ends_with(&owner_path) || fp.ends_with(&format!("/{owner_path}")) {
+                            return Some(ResolvedRef {
+                                original: reference.clone(),
+                                target_node_id: node.id.clone(),
+                                confidence: 0.9,
+                                resolved_by: ResolvedBy::Import,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// What `module.exports = …` (also `exports = module.exports = …`) default
+/// exports (upstream #2189 `commonJsDefaultExport`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum CommonJsDefault {
+    /// The module it forwards: `module.exports = require('./lib/express')`.
+    Forward(String),
+    /// The name it binds: `createApplication`, `function name(`, `class Name`.
+    Binding(String),
+}
+
+/// A JS-family file's `module.exports = …` default, read from its text.
+pub(crate) fn commonjs_default_of(source: &str) -> Option<CommonJsDefault> {
+    static COMMONJS_DEFAULT_EXPORT: OnceLock<Regex> = OnceLock::new();
+    if !source.contains("module.exports") {
+        return None;
+    }
+    let pattern = COMMONJS_DEFAULT_EXPORT.get_or_init(|| {
+        Regex::new(
+            r#"(?m)^[ \t]*(?:exports\s*=\s*)?module\.exports\s*=\s*(?:exports\s*=\s*)?(?:require\(\s*['"]([^'"]+)['"]\s*\)\s*;?[ \t]*$|(?:async\s+)?function\s*\*?\s*([A-Za-z_$][0-9A-Za-z_$]*)\s*\(|class\s+([A-Za-z_$][0-9A-Za-z_$]*)|([A-Za-z_$][0-9A-Za-z_$]*)\s*;?[ \t]*$)"#,
+        )
+        .expect("commonjs default export")
+    });
+    let captures = pattern.captures(source)?;
+    if let Some(forward) = captures.get(1) {
+        return Some(CommonJsDefault::Forward(forward.as_str().to_string()));
+    }
+    captures
+        .get(2)
+        .or_else(|| captures.get(3))
+        .or_else(|| captures.get(4))
+        .map(|name| CommonJsDefault::Binding(name.as_str().to_string()))
+}
+
+/// `[cm]?[jt]sx?`: a JS-family file (upstream `JS_FAMILY_FILE`).
+pub(crate) fn is_js_family_file(file_path: &str) -> bool {
+    let Some((_, extension)) = file_path.rsplit_once('.') else {
+        return false;
+    };
+    let extension = extension.strip_prefix(['c', 'm']).unwrap_or(extension);
+    matches!(extension, "js" | "jsx" | "ts" | "tsx")
+}
+
+/// Languages with ES import semantics (upstream `ESM_IMPORT_LANGUAGES`).
+fn is_esm_import_language(language: Language) -> bool {
+    matches!(
+        language,
+        Language::TypeScript
+            | Language::Tsx
+            | Language::JavaScript
+            | Language::Jsx
+            | Language::ArkTs
+            | Language::Svelte
+            | Language::Vue
+            | Language::Astro
+    )
+}
+
+/// The node a CommonJS export alias (`exports.x = impl`) names for
+/// `exported_name`: the file's first node of that local name (upstream
+/// `exportedByName`'s clause aliases).
+fn commonjs_alias_target<'n, N: Borrow<Node>>(
+    exported_name: &str,
+    re_exports: &[ReExport],
+    nodes_in_file: &'n [N],
+) -> Option<&'n Node> {
+    let local = re_exports.iter().find_map(|rex| match rex {
+        ReExport::CommonJsAlias {
+            exported_name: exported,
+            original_name,
+        } if exported == exported_name => Some(original_name.as_str()),
+        _ => None,
+    })?;
+    nodes_in_file
+        .iter()
+        .map(Borrow::borrow)
+        .find(|n| n.name == local && n.kind != NodeKind::File)
+}
+
+/// Whether a JS-family file's text holds an `export default` statement
+/// (upstream #2433 `ESM_DEFAULT_EXPORT_RE`).
+pub(crate) fn has_esm_default_statement(source: &str) -> bool {
+    static ESM_DEFAULT_EXPORT: OnceLock<Regex> = OnceLock::new();
+    source.contains("default")
+        && ESM_DEFAULT_EXPORT
+            .get_or_init(|| {
+                Regex::new(r"(?m)^[ \t]*export\s+default(?-u:\b)").expect("export default")
+            })
+            .is_match(source)
+}
+
+/// The declaration an ES module default-exports, when it has an ESM default
+/// export at all (upstream #2433 `hasEsmDefaultExport` / `esmDefaultExport`):
+/// the component a single-file component file is, else what an `export
+/// default NAME` statement names, else the first exported function or class
+/// of a file with an `export default` statement. A CommonJS module has none,
+/// though its `exports.x = function` declarations are exported.
+fn esm_default_export<'n, N: Borrow<Node>>(
+    file_path: &str,
+    nodes_in_file: &'n [N],
+    re_exports: &[ReExport],
+    text: &dyn Fn() -> Option<Arc<str>>,
+) -> Option<&'n Node> {
+    let nodes = || nodes_in_file.iter().map(Borrow::borrow);
+    if let Some(component) = nodes().find(|n| n.is_exported && n.kind == NodeKind::Component) {
+        return Some(component);
+    }
+    if !is_js_family_file(file_path) {
+        return None;
+    }
+    if !has_esm_default_statement(&text()?) {
+        return None;
+    }
+    let bound = re_exports.iter().find_map(|rex| match rex {
+        ReExport::LocalAlias {
+            exported_name,
+            original_name,
+        } if exported_name == "default" => Some(original_name.as_str()),
+        _ => None,
+    });
+    bound
+        .and_then(|name| bound_declaration(name, nodes_in_file))
+        .or_else(|| {
+            nodes()
+                .find(|n| n.is_exported && matches!(n.kind, NodeKind::Function | NodeKind::Class))
+        })
+}
+
+/// The first declaration of `name` an export statement can bind.
+fn bound_declaration<'n, N: Borrow<Node>>(name: &str, nodes_in_file: &'n [N]) -> Option<&'n Node> {
+    nodes_in_file
+        .iter()
+        .map(Borrow::borrow)
+        .filter(|n| {
+            n.name == name
+                && matches!(
+                    n.kind,
+                    NodeKind::Function
+                        | NodeKind::Class
+                        | NodeKind::Component
+                        | NodeKind::Constant
+                        | NodeKind::Variable
+                )
+        })
+        .min_by_key(|n| (n.start_line, n.start_column))
+}
+
+/// Recursive depth cap for re-export chains (`REEXPORT_MAX_DEPTH`,
+/// `import-resolver.ts:1798`).
+const REEXPORT_MAX_DEPTH: u32 = 8;
+
+pub(crate) struct Want {
+    pub(crate) is_default: bool,
+    pub(crate) is_namespace: bool,
+    pub(crate) exported_name: String,
+    pub(crate) member_name: Option<String>,
+}
+
+/// What a file's own declarations and statements answer for a [`Want`],
+/// before any re-export is followed.
+pub(crate) enum InFile<'n> {
+    Hit(&'n Node),
+    /// `module.exports = require(…)`: the answer is in that module.
+    Forward(String),
+    Miss,
+}
+
+/// The half of [`find_exported_symbol`] that reads one file. The module
+/// surface asks it too ([`crate::module_surface`]): which declarations an
+/// import can reach has this one answer.
+pub(crate) fn exported_in_file<'n, N: Borrow<Node>>(
+    file_path: &str,
+    want: &Want,
+    language: Language,
+    depth: u32,
+    nodes_in_file: &'n [N],
+    re_exports: &[ReExport],
+    text: &dyn Fn() -> Option<Arc<str>>,
+) -> InFile<'n> {
+    let nodes = || nodes_in_file.iter().map(Borrow::borrow);
+    // A default request is answered below, where a component file and the
+    // `export default NAME` binding take precedence (upstream F13).
+    let requested_name = if want.is_default {
+        None
+    } else if want.is_namespace {
+        want.member_name.as_deref()
+    } else {
+        Some(want.exported_name.as_str())
+    };
+    if let Some(requested_name) = requested_name {
+        for rex in re_exports {
+            if let ReExport::LocalAlias {
+                exported_name,
+                original_name,
+            } = rex
+            {
+                if exported_name == requested_name {
+                    if let Some(target) = nodes()
+                        .find(|node| node.name == *original_name && node.kind == NodeKind::Function)
+                    {
+                        return InFile::Hit(target);
+                    }
+                }
+            }
+        }
+    }
+
+    // Direct hit (import-resolver.ts:1829-1853).
+    if want.is_default {
+        // The binding an `export default NAME` statement names — a function,
+        // class, component, or a namespace object such as `const Api = { upload
+        // }` that is not exported at its declaration — is the default export
+        // (upstream F13 / `defaultExportBindingNode`). Without one, a component
+        // file IS its default export, and otherwise the first exported function
+        // or class is the guess. Upstream tries the component first, but the
+        // React resolver mints component nodes inside ordinary modules too, and
+        // one of those is not the module's default export when a statement says
+        // which binding is.
+        let bound_name = re_exports.iter().find_map(|rex| match rex {
+            ReExport::LocalAlias {
+                exported_name,
+                original_name,
+            } if exported_name == "default" => Some(original_name.as_str()),
+            _ => None,
+        });
+        if let Some(direct) = bound_name
+            .and_then(|name| bound_declaration(name, nodes_in_file))
+            .or_else(|| nodes().find(|n| n.is_exported && n.kind == NodeKind::Component))
+            .or_else(|| {
+                nodes().find(|n| {
+                    n.is_exported && matches!(n.kind, NodeKind::Function | NodeKind::Class)
+                })
+            })
+        {
+            return InFile::Hit(direct);
+        }
+        // CommonJS: `module.exports = createApplication`, or `=
+        // require('./lib/express')` (upstream #2189).
+        let commonjs = is_js_family_file(file_path)
+            .then(text)
+            .flatten()
+            .and_then(|source| commonjs_default_of(&source));
+        match commonjs {
+            Some(CommonJsDefault::Forward(source)) => return InFile::Forward(source),
+            Some(CommonJsDefault::Binding(name)) => {
+                if let Some(bound) = bound_declaration(&name, nodes_in_file) {
+                    return InFile::Hit(bound);
+                }
+            }
+            None => {}
+        }
+    } else if want.is_namespace {
+        if let Some(member) = &want.member_name {
+            if let Some(direct) = nodes().find(|n| &n.name == member && n.is_exported) {
+                return InFile::Hit(direct);
+            }
+            if let Some(aliased) = commonjs_alias_target(member, re_exports, nodes_in_file) {
+                return InFile::Hit(aliased);
+            }
+        }
+    } else if let Some(direct) = nodes().find(|n| n.name == want.exported_name && n.is_exported) {
+        return InFile::Hit(direct);
+    } else if let Some(aliased) =
+        commonjs_alias_target(&want.exported_name, re_exports, nodes_in_file)
+    {
+        return InFile::Hit(aliased);
+    } else if depth == 0
+        && want.exported_name == "default"
+        && is_esm_import_language(language)
+        && let Some(esm_default) = esm_default_export(file_path, nodes_in_file, re_exports, text)
+    {
+        // `require('./x').default` and `const { default: X } = require('./x')`
+        // read the `default` property of module.exports. A CommonJS module
+        // sets it by name (`exports.default = fn`, found just above); a module
+        // written as an ES module sets it to its default export, which is no
+        // named export (upstream #2433). Only in the module asked for:
+        // `export * from` never forwards a default.
+        return InFile::Hit(esm_default);
+    }
+    InFile::Miss
+}
+
+/// Find an exported symbol through explicit local aliases and re-export chains
+/// (`findExportedSymbol`, `import-resolver.ts:1810-1896`).
+fn find_exported_symbol(
+    file_path: &str,
+    want: &Want,
+    language: Language,
+    context: &dyn ResolutionContext,
+    visited: &mut BTreeSet<String>,
+    depth: u32,
+) -> Option<Node> {
+    if depth > REEXPORT_MAX_DEPTH {
+        return None;
+    }
+    if visited.contains(file_path) {
+        return None;
+    }
+    visited.insert(file_path.to_string());
+
+    let nodes_in_file = context.get_nodes_in_file_shared(file_path);
+    let re_exports = context.get_re_exports(file_path, language);
+
+    match exported_in_file(
+        file_path,
+        want,
+        language,
+        depth,
+        &nodes_in_file,
+        &re_exports,
+        &|| context.read_file_shared(file_path),
+    ) {
+        InFile::Hit(node) => return Some(node.clone()),
+        InFile::Forward(source) => {
+            if let Some(next) = resolve_import_path(&source, file_path, language, context) {
+                return find_exported_symbol(&next, want, language, context, visited, depth + 1);
+            }
+        }
+        InFile::Miss => {}
+    }
+
+    // Cross-file re-export hits (import-resolver.ts:1855-1893).
+    if re_exports.is_empty() {
+        return None;
+    }
+
+    // For `ns.member` through `import * as ns`, the member is the name wanted
+    // (upstream #2192).
+    let target_name = if want.is_default {
+        "default"
+    } else if want.is_namespace
+        && let Some(member) = want.member_name.as_deref()
+    {
+        member
+    } else {
+        &want.exported_name
+    };
+    for rex in &re_exports {
+        match rex {
+            ReExport::Named {
+                exported_name,
+                original_name,
+                source,
+            } => {
+                if exported_name == target_name {
+                    if let Some(next) = resolve_import_path(source, file_path, language, context) {
+                        let chained = find_exported_symbol(
+                            &next,
+                            &Want {
+                                is_default: original_name == "default",
+                                is_namespace: false,
+                                exported_name: original_name.clone(),
+                                member_name: None,
+                            },
+                            language,
+                            context,
+                            visited,
+                            depth + 1,
+                        );
+                        if chained.is_some() {
+                            return chained;
+                        }
+                    }
+                }
+            }
+            ReExport::Wildcard { .. }
+            | ReExport::Namespace { .. }
+            | ReExport::LocalAlias { .. }
+            | ReExport::CommonJsAlias { .. } => {}
+        }
+    }
+
+    // `z.core.util.fn` through `export * as core from './core'`: the member
+    // continues in that module (upstream #2192).
+    if want.is_namespace
+        && let Some(member) = want.member_name.as_deref()
+        && let Some((head, rest)) = member.split_once('.')
+        && let Some(source) = re_exports.iter().find_map(|rex| match rex {
+            ReExport::Namespace {
+                exported_name,
+                source,
+            } if exported_name == head => Some(source),
+            _ => None,
+        })
+    {
+        let next = resolve_import_path(source, file_path, language, context)?;
+        return find_exported_symbol(
+            &next,
+            &Want {
+                is_default: want.is_default,
+                is_namespace: want.is_namespace,
+                exported_name: rest.split('.').next().unwrap_or(rest).to_string(),
+                member_name: Some(rest.to_string()),
+            },
+            language,
+            context,
+            visited,
+            depth + 1,
+        );
+    }
+
+    for rex in &re_exports {
+        match rex {
+            ReExport::Wildcard { source } => {
+                if let Some(next) = resolve_import_path(source, file_path, language, context) {
+                    let chained =
+                        find_exported_symbol(&next, want, language, context, visited, depth + 1);
+                    if chained.is_some() {
+                        return chained;
+                    }
+                }
+            }
+            ReExport::Named { .. }
+            | ReExport::Namespace { .. }
+            | ReExport::LocalAlias { .. }
+            | ReExport::CommonJsAlias { .. } => {}
+        }
+    }
+
+    None
+}
+
+/// Resolve a CALL through an imported VALUE to the method on the value's own
+/// type: `reproStore.notifyJoinGuildStatus()` where the exporting file declares
+/// `export const reproStore = new ReproStore()` (#1292, upstream `2ec877b`).
+///
+/// The same-file form of this call already resolves through local-variable
+/// receiver inference (#1108); this is the cross-file/import half. The type is
+/// recovered ONLY from the value's OWN declaration lines in the exporting file
+/// (the shared #1108 pattern table), so a same-named local elsewhere in that
+/// file cannot donate a type. The member is then resolved AND VALIDATED on that
+/// type by [`resolve_method_on_type`], so a failed inference or a type that does
+/// not declare the member returns `None` and the caller keeps its existing
+/// constant edge — never a fabricated one. Calls only: a plain member READ still
+/// references the value.
+fn resolve_imported_instance_member(
+    value: &Node,
+    reference: &RefView,
+    local_name: &str,
+    context: &dyn ResolutionContext,
+) -> Option<ResolvedRef> {
+    if reference.reference_kind != rem_graph_core::types::EdgeKind::Calls {
+        return None;
+    }
+    if !matches!(value.kind, NodeKind::Constant | NodeKind::Variable) {
+        return None;
+    }
+    let prefix = format!("{local_name}.");
+    let remainder = reference.reference_name.strip_prefix(&prefix)?;
+    let member = remainder.split('.').next().filter(|s| !s.is_empty())?;
+
+    let source = context.read_file(&value.file_path)?;
+    let decl_slice = declaration_slice(&source_lines(&source), value)?;
+    for type_name in declared_value_types(value.language, &value.name, &decl_slice) {
+        if let Some(resolved) = resolve_method_on_type(
+            &type_name,
+            member,
+            reference,
+            context,
+            0.85,
+            ResolvedBy::InstanceMethod,
+            None,
+            0,
+        ) {
+            return Some(resolved);
+        }
+    }
+    None
+}
+
+/// `source` as the lines a node's line range counts.
+pub(crate) fn source_lines(source: &str) -> Vec<&str> {
+    source
+        .split('\n')
+        .map(|l| l.trim_end_matches('\r'))
+        .collect()
+}
+
+/// The lines of `node`'s declaration.
+pub(crate) fn declaration_slice(lines: &[&str], node: &Node) -> Option<String> {
+    let start = (node.start_line.max(1) - 1) as usize;
+    let end = (node.end_line.max(node.start_line) as usize).min(lines.len());
+    (start < end).then(|| lines[start..end].join("\n"))
+}
+
+/// The types a value named `name` can have by its declaration, in the order
+/// resolution tries them: one per receiver-type pattern that matches.
+pub(crate) fn declared_value_types<'a>(
+    language: Language,
+    name: &str,
+    decl_slice: &'a str,
+) -> impl Iterator<Item = String> + 'a {
+    let name = name.to_string();
+    crate::name_pattern::receiver_shapes(language)
+        .iter()
+        .filter_map(move |shape| normalize_inferred_type_name(shape.captured(decl_slice, &name)?))
+}
+
+fn is_static_member_container(kind: NodeKind) -> bool {
+    matches!(
+        kind,
+        NodeKind::Class
+            | NodeKind::Struct
+            | NodeKind::Union
+            | NodeKind::Interface
+            | NodeKind::Enum
+            | NodeKind::Trait
+            | NodeKind::Protocol
+    )
+}
+
+/// Resolve `Container.member` — a static method/property access on a NAMED class
+/// import — down to the member node, given the already-resolved container.
+///
+/// Ports `resolveStaticMember` (import-resolver.ts:1937-1958). Returns `None`
+/// when the container is not a static-member container, the reference is not a
+/// `Container.member...` access, or no same-file member matches; the caller then
+/// keeps the container as the resolution target.
+fn resolve_static_member(
+    container: &Node,
+    reference: &RefView,
+    local_name: &str,
+    context: &dyn ResolutionContext,
+) -> Option<Node> {
+    if !is_static_member_container(container.kind) {
+        return None;
+    }
+    let prefix = format!("{local_name}.");
+    let remainder = reference.reference_name.strip_prefix(&prefix)?;
+    let member = remainder.split('.').next().filter(|s| !s.is_empty())?;
+
+    let qualified = format!("{}::{}", container.qualified_name, member);
+    let mut candidates: Vec<Arc<Node>> = context
+        .get_nodes_by_qualified_name_shared(&qualified)
+        .into_iter()
+        .filter(|n| n.file_path == container.file_path)
+        .collect();
+    if candidates.is_empty() {
+        return None;
+    }
+
+    if reference.reference_kind == rem_graph_core::types::EdgeKind::Calls {
+        if let Some(callable) = candidates
+            .iter()
+            .find(|n| matches!(n.kind, NodeKind::Method | NodeKind::Function))
+        {
+            return Some(callable.as_ref().clone());
+        }
+    }
+    Some(candidates.swap_remove(0).as_ref().clone())
+}
+
+/// Go cross-package call `pkga.FuncX` → the exported member in the package
+/// directory the import maps to. Ports `resolveGoCrossPackageReference`
+/// (import-resolver.ts, issue #388), with #2322's package directories: a
+/// bare name the source writes through a package (`store.Manager` in a field
+/// or a signature, which the index keeps as `Manager`) is that package's
+/// too, and a link inside a longer chain (`s.db.Get`, kept as `db.Get`) is
+/// no package's.
+fn resolve_go_cross_package_reference(
+    reference: &RefView,
+    imports: &[ImportMapping],
+    context: &dyn ResolutionContext,
+) -> Option<ResolvedRef> {
+    let Some(dot_idx) = reference.reference_name.find('.') else {
+        let import = crate::go_packages::go_ref_qualifier(reference, context)?;
+        return find_go_package_member(&reference.reference_name, &import, reference, context);
+    };
+    if dot_idx == 0 || crate::go_packages::is_go_chain_link(reference, context) {
+        return None;
+    }
+    // A parameter or local named like the import holds the call there:
+    // `store := newStore()`, then `store.Get(k)` is no call into package
+    // store (upstream #2448).
+    crate::go_packages::go_ref_qualifier(reference, context)?;
+    let receiver = &reference.reference_name[..dot_idx];
+    let member = &reference.reference_name[dot_idx + 1..];
+    if member.is_empty() {
+        return None;
+    }
+    imports
+        .iter()
+        .filter(|import| import.local_name == receiver)
+        .find_map(|import| find_go_package_member(member, import, reference, context))
+}
+
+/// The exported `member` of the project package `import` names, in the
+/// package's own directory (`pkga.FuncX` never lands on a `FuncX` of
+/// `pkga/subpkg/`; upstream `findGoPackageMember`). `None` when the import
+/// is no project package.
+fn find_go_package_member(
+    member: &str,
+    import: &ImportMapping,
+    reference: &RefView,
+    context: &dyn ResolutionContext,
+) -> Option<ResolvedRef> {
+    let pkg_dir = crate::go_packages::go_import_package_dir(
+        &import.source,
+        Some(&reference.file_path),
+        context,
+    )?;
+    context
+        .get_nodes_by_name_shared(member)
+        .into_iter()
+        .find(|node| {
+            node.language == Language::Go
+                && node.is_exported
+                && crate::go_packages::package_dir_of(&node.file_path) == pkg_dir
+        })
+        .map(|node| ResolvedRef {
+            original: reference.clone(),
+            target_node_id: node.id.clone(),
+            confidence: 0.9,
+            resolved_by: ResolvedBy::Import,
+        })
+}
+
+#[derive(Default)]
+struct PythonModuleMemberLookup {
+    claimed: bool,
+    resolved: Option<ResolvedRef>,
+}
+
+/// Classify and, when possible, resolve Python `mod.func()` where `mod` is an
+/// imported MODULE (a submodule of a package or a bare `import mod`).
+///
+/// The `claimed` bit is as important as the successful result: once a receiver
+/// is known to be a module alias, an absent or ambiguous member must stay
+/// unresolved instead of falling through to a same-named global guess.
+fn lookup_python_module_member(
+    reference: &RefView,
+    imports: &[ImportMapping],
+    context: &dyn ResolutionContext,
+) -> PythonModuleMemberLookup {
+    let Some(dot_idx) = reference.reference_name.find('.') else {
+        return PythonModuleMemberLookup::default();
+    };
+    if dot_idx == 0 {
+        return PythonModuleMemberLookup::default();
+    }
+    let receiver = &reference.reference_name[..dot_idx];
+    let Some(member) = reference.reference_name[dot_idx + 1..].split('.').next() else {
+        return PythonModuleMemberLookup::default();
+    };
+    if member.is_empty() {
+        return PythonModuleMemberLookup::default();
+    }
+
+    let matching: Vec<&ImportMapping> = imports
+        .iter()
+        .filter(|imp| imp.local_name == receiver)
+        .collect();
+    if matching.is_empty() {
+        return PythonModuleMemberLookup::default();
+    }
+
+    let mut module_bindings = Vec::new();
+    let mut namespace_claimed = false;
+    for imp in &matching {
+        let module_name = if imp.exported_name == "*" {
+            imp.local_name.as_str()
+        } else {
+            imp.exported_name.as_str()
+        };
+        let module_path = if imp.is_namespace {
+            namespace_claimed = true;
+            imp.source.clone()
+        } else if imp.source.ends_with('.') {
+            format!("{}{}", imp.source, module_name)
+        } else {
+            format!("{}.{}", imp.source, module_name)
+        };
+
+        let resolved_path = resolve_import_path(
+            &module_path,
+            &reference.file_path,
+            reference.language,
+            context,
+        )
+        .or_else(|| find_python_module_file(&module_path, context, &reference.file_path));
+        if let Some(resolved_path) = resolved_path {
+            module_bindings.push(resolved_path);
+        }
+    }
+
+    // `from pkg import Thing as Alias` is still a member import when
+    // `pkg/Thing.py` does not exist. Preserve that existing path. Namespace
+    // imports (`import pkg as alias`) always claim their receiver, even when the
+    // module is missing, because they cannot denote a package member.
+    if module_bindings.is_empty() {
+        return PythonModuleMemberLookup {
+            claimed: namespace_claimed,
+            resolved: None,
+        };
+    }
+
+    // Rebinding the same local alias is ambiguous by construction. Never select
+    // whichever import happened to be visited first.
+    if matching.len() != 1 || module_bindings.len() != 1 {
+        return PythonModuleMemberLookup {
+            claimed: true,
+            resolved: None,
+        };
+    }
+
+    let resolved_path = &module_bindings[0];
+    if resolved_path == &reference.file_path {
+        return PythonModuleMemberLookup {
+            claimed: true,
+            resolved: None,
+        };
+    }
+
+    // The module's own top-level definition, which must be unique, or one
+    // it re-exports (a package's `__init__.py`, upstream #2248).
+    let own = python_top_level_symbols(resolved_path, member, context);
+    let target = match own.as_slice() {
+        [target] => Some(Arc::clone(target)),
+        [] => python_module_symbol(resolved_path, member, context),
+        _ => None,
+    };
+    let Some(target) = target else {
+        return PythonModuleMemberLookup {
+            claimed: true,
+            resolved: None,
+        };
+    };
+
+    PythonModuleMemberLookup {
+        claimed: true,
+        resolved: Some(ResolvedRef {
+            original: reference.clone(),
+            target_node_id: target.id.clone(),
+            confidence: 0.85,
+            resolved_by: ResolvedBy::Import,
+        }),
+    }
+}
+
+/// Whether a Python qualified reference is bound to an imported module alias.
+///
+/// Used by the strategy orchestrator to prevent a claimed-but-unresolved module
+/// member from falling through to global name matching.
+pub(crate) fn python_module_member_is_claimed(
+    reference: &RefView,
+    context: &dyn ResolutionContext,
+) -> bool {
+    if reference.language != Language::Python {
+        return false;
+    }
+    let imports = context.get_import_mappings(&reference.file_path, reference.language);
+    lookup_python_module_member(reference, &imports, context).claimed
+}
+
+/// Python `from pkg.mod import member [as alias]` → `member` in the file
+/// `pkg.mod` names (#1518 / #1453).
+///
+/// The generic import loop cannot reach this: it only ever resolves an import's
+/// `source` through [`resolve_import_path`], which maps RELATIVE dotted Python
+/// paths but not ABSOLUTE ones, and it then requires
+/// [`find_exported_symbol`] — which gates on `is_exported`, a flag the Python
+/// extractor never sets. Both halves fail, so the reference falls through to the
+/// name matcher: with two same-named definitions it picks the proximity-nearest
+/// (a DECOY module), and with an `as` alias it finds no node named `alias` at all
+/// and emits NO edge. Upstream frames this as a line-wrapped parenthesized
+/// import-list parsing bug; the single-line form fails identically, so the fix is
+/// module-scoped member resolution rather than a list parser.
+///
+/// Deliberately narrow, so it repairs the reported defect without displacing an
+/// already-correct resolution chain:
+///   * `Imports` references keep their own module/file resolution.
+///   * Unaliased FUNCTION-REF references keep the strictly-gated #756 path;
+///     aliased member values need this import binding because no target node is
+///     named after the local alias.
+///   * Only the BARE reference form (`member()`) is handled; a `Member.attr()`
+///     tail stays with `resolve_python_module_member` and the method matcher.
+fn resolve_python_from_import_member(
+    reference: &RefView,
+    imports: &[ImportMapping],
+    context: &dyn ResolutionContext,
+) -> Option<ResolvedRef> {
+    if reference.reference_kind == rem_graph_core::types::EdgeKind::Imports
+        || reference.reference_name.contains('.')
+        || reference.reference_name.is_empty()
+    {
+        return None;
+    }
+
+    let matching = imports
+        .iter()
+        .filter(|imp| imp.local_name == reference.reference_name)
+        .filter(|imp| {
+            !imp.is_namespace
+                && !imp.is_default
+                && !imp.exported_name.is_empty()
+                && !imp.source.is_empty()
+                && imp.source != imp.local_name
+                && (!reference.is_function_ref || imp.local_name != imp.exported_name)
+        })
+        .collect::<Vec<_>>();
+    if matching.len() != 1 {
+        return None;
+    }
+    let imp = matching[0];
+
+    // Relative dotted sources resolve lexically; absolute ones need the
+    // dotted-module file lookup (`pkg.mod` → `pkg/mod.py`).
+    let module_file = resolve_import_path(
+        &imp.source,
+        &reference.file_path,
+        reference.language,
+        context,
+    )
+    .or_else(|| find_python_module_file(&imp.source, context, &reference.file_path))?;
+    if module_file == reference.file_path {
+        return None;
+    }
+
+    let targets = context
+        .get_nodes_in_file_shared(&module_file)
+        .into_iter()
+        .filter(|node| {
+            node.name == imp.exported_name
+                && matches!(
+                    node.kind,
+                    NodeKind::Function | NodeKind::Class | NodeKind::Variable | NodeKind::Constant
+                )
+        })
+        .collect::<Vec<_>>();
+    if targets.len() != 1 {
+        return None;
+    }
+    Some(ResolvedRef {
+        original: reference.clone(),
+        target_node_id: targets[0].id.clone(),
+        confidence: 0.9,
+        resolved_by: ResolvedBy::Import,
+    })
+}
+
+/// Python absolute dotted module import `import a.b.c` → its file (the Django
+/// `AppConfig.ready()` side-effect-import pattern). Ports
+/// `resolvePythonAbsoluteModule` (import-resolver.ts).
+fn resolve_python_absolute_module(
+    reference: &RefView,
+    context: &dyn ResolutionContext,
+) -> Option<ResolvedRef> {
+    if reference.reference_kind != rem_graph_core::types::EdgeKind::Imports {
+        return None;
+    }
+    if !reference.reference_name.contains('.') {
+        return None;
+    }
+    let hit_id = find_python_module_file(&reference.reference_name, context, &reference.file_path)
+        .and_then(|path| {
+            context
+                .get_nodes_in_file_shared(&path)
+                .into_iter()
+                .find(|n| n.kind == NodeKind::File)
+                .map(|n| n.id.clone())
+        })?;
+    Some(ResolvedRef {
+        original: reference.clone(),
+        target_node_id: hit_id,
+        confidence: 0.9,
+        resolved_by: ResolvedBy::Import,
+    })
+}
+
+/// How many modules deep a Python re-export walk goes (upstream #2247).
+const PYTHON_REEXPORT_DEPTH: usize = 3;
+
+/// The top-level classes, functions and values named `name` in the Python
+/// module `file`, in source order.
+fn python_top_level_symbols(
+    file: &str,
+    name: &str,
+    context: &dyn ResolutionContext,
+) -> Vec<Arc<Node>> {
+    let mut symbols: Vec<Arc<Node>> = context
+        .get_nodes_in_file_shared(file)
+        .into_iter()
+        .filter(|node| {
+            node.name == name
+                && !node.qualified_name.contains("::")
+                && matches!(
+                    node.kind,
+                    NodeKind::Class | NodeKind::Function | NodeKind::Variable | NodeKind::Constant
+                )
+        })
+        .collect();
+    symbols.sort_by(|a, b| {
+        (a.start_line, a.start_column, &a.id).cmp(&(b.start_line, b.start_column, &b.id))
+    });
+    symbols
+}
+
+/// The definition the Python module `file` offers as `name` (upstream #2247
+/// `pythonModuleSymbol`): its own top-level class, function or value, else
+/// the one it re-exports by name (`from .tokens import Token`) or through a
+/// star import (`from .users import *`), three modules deep.
+///
+/// Where upstream takes the first hit, this fails closed: two imports
+/// rebinding the name (`try: from .fast import Parser` / `except
+/// ImportError: from .slow import Parser`), or star-imported modules
+/// offering different definitions, leave it unresolved. Each `(module, name,
+/// depth)` answer is memoised for the pass; the walk is a function of the
+/// files alone, so the order in which references ask cannot change it.
+pub(crate) fn python_module_symbol(
+    file: &str,
+    name: &str,
+    context: &dyn ResolutionContext,
+) -> Option<Arc<Node>> {
+    python_module_symbol_at(file, name, context, 0)
+}
+
+fn python_module_symbol_at(
+    file: &str,
+    name: &str,
+    context: &dyn ResolutionContext,
+    depth: usize,
+) -> Option<Arc<Node>> {
+    let compute = || python_module_symbol_uncached(file, name, context, depth);
+    let id = match context.source_facts(file) {
+        Some(facts) => facts.python_module_symbol(name, depth, compute),
+        None => compute(),
+    }?;
+    context.get_node_by_id_shared(&id)
+}
+
+fn python_module_symbol_uncached(
+    file: &str,
+    name: &str,
+    context: &dyn ResolutionContext,
+    depth: usize,
+) -> Option<String> {
+    if let Some(own) = python_top_level_symbols(file, name, context).first() {
+        return Some(own.id.clone());
+    }
+    if depth >= PYTHON_REEXPORT_DEPTH {
+        return None;
+    }
+    let follow = |source: &str, exported: &str| {
+        let target = python_import_target(source, file, context)?;
+        python_module_symbol_at(&target, exported, context, depth + 1)
+    };
+    let named: Vec<ImportMapping> = context
+        .get_import_mappings(file, Language::Python)
+        .into_iter()
+        .filter(|imp| !imp.is_namespace && imp.local_name == name)
+        .collect();
+    match named.as_slice() {
+        [] => {}
+        [imp] => {
+            if let Some(node) = follow(&imp.source, &imp.exported_name) {
+                return Some(node.id.clone());
+            }
+        }
+        _ => return None,
+    }
+    // A star import is not among the import mappings: read it here.
+    let mut found: Option<Arc<Node>> = None;
+    for source in python_star_imports(file, context) {
+        let Some(node) = follow(&source, name) else {
+            continue;
+        };
+        if found.as_ref().is_some_and(|seen| seen.id != node.id) {
+            return None;
+        }
+        found = Some(node);
+    }
+    found.map(|node| node.id.clone())
+}
+
+/// The file a Python import of `source` in `file` names, other than `file`.
+fn python_import_target(
+    source: &str,
+    file: &str,
+    context: &dyn ResolutionContext,
+) -> Option<String> {
+    resolve_import_path(source, file, Language::Python, context)
+        .or_else(|| find_python_module_file(source, context, file))
+        .filter(|target| target != file)
+}
+
+/// The modules Python `code` star-imports (`from .users import *`), in
+/// source order.
+fn python_star_modules(code: &str) -> Vec<String> {
+    static STAR: OnceLock<Regex> = OnceLock::new();
+    let star = STAR.get_or_init(|| {
+        Regex::new(r"(?m)^\s*from\s+([\w.]+)\s+import\s+\*").expect("python star import")
+    });
+    star.captures_iter(code)
+        .filter_map(|captures| captures.get(1))
+        .map(|module| module.as_str().to_string())
+        .collect()
+}
+
+/// The modules `file` star-imports, read from its code (comments and
+/// docstrings blanked).
+fn python_star_imports(file: &str, context: &dyn ResolutionContext) -> Vec<String> {
+    context
+        .source_facts(file)
+        .map(|facts| python_star_modules(facts.python_comment_free().0))
+        .unwrap_or_default()
+}
+
+/// The names a Python import statement of `file` can re-export to the files
+/// that import `file`, as [`python_module_symbol`] reads them: what a `from
+/// … import a, b as c` binds, and for `from m import *` every name module
+/// `m` offers, its own top-level definitions and what it re-exports in turn,
+/// as deep as the walk looks. Sync touches these when the statement comes or
+/// goes, since an importer's name then moves without any node of that name
+/// changing.
+pub fn python_reexported_names(
+    file: &str,
+    statement: &str,
+    context: &dyn ResolutionContext,
+) -> BTreeSet<String> {
+    let mut names: BTreeSet<String> = extract_import_mappings(statement, Language::Python)
+        .into_iter()
+        .filter(|mapping| !mapping.is_namespace)
+        .map(|mapping| mapping.local_name)
+        .collect();
+    let code = crate::strip_comments::strip_comments_for_regex(
+        statement,
+        crate::strip_comments::CommentLang::Python,
+    );
+    let mut seen = std::collections::HashMap::new();
+    for module in python_star_modules(&code) {
+        if let Some(target) = python_import_target(&module, file, context) {
+            python_offered_names(&target, 1, context, &mut names, &mut seen);
+        }
+    }
+    names
+}
+
+/// Every name the walk can find in the Python module `file` when it arrives
+/// there `depth` modules deep.
+fn python_offered_names(
+    file: &str,
+    depth: usize,
+    context: &dyn ResolutionContext,
+    names: &mut BTreeSet<String>,
+    seen: &mut std::collections::HashMap<String, usize>,
+) {
+    // A module already read at this depth or shallower offered all of this.
+    if seen.get(file).is_some_and(|&at| at <= depth) {
+        return;
+    }
+    seen.insert(file.to_string(), depth);
+    names.extend(
+        context
+            .get_nodes_in_file_shared(file)
+            .into_iter()
+            .filter(|node| {
+                !node.qualified_name.contains("::")
+                    && matches!(
+                        node.kind,
+                        NodeKind::Class
+                            | NodeKind::Function
+                            | NodeKind::Variable
+                            | NodeKind::Constant
+                    )
+            })
+            .map(|node| node.name.clone()),
+    );
+    if depth >= PYTHON_REEXPORT_DEPTH {
+        return;
+    }
+    names.extend(
+        context
+            .get_import_mappings(file, Language::Python)
+            .into_iter()
+            .filter(|mapping| !mapping.is_namespace)
+            .map(|mapping| mapping.local_name),
+    );
+    for module in python_star_imports(file, context) {
+        if let Some(target) = python_import_target(&module, file, context) {
+            python_offered_names(&target, depth + 1, context, names, seen);
+        }
+    }
+}
+
+/// Find a Python module file by its absolute dotted path (`a.b.c` →
+/// `a/b/c.py` or `a/b/c/__init__.py`). Ports `findPythonModuleFile`.
+fn find_python_module_file(
+    module: &str,
+    context: &dyn ResolutionContext,
+    exclude_file_path: &str,
+) -> Option<String> {
+    if module.is_empty() || module.starts_with('.') {
+        return None;
+    }
+    let rel = module.replace('.', "/");
+    let last_seg = module.split('.').next_back()?;
+    let ends_with = |p: &str, want: &str| p == want || p.ends_with(&format!("/{want}"));
+
+    let module_file = context
+        .get_nodes_by_name_shared(&format!("{last_seg}.py"))
+        .into_iter()
+        .find(|n| {
+            n.kind == NodeKind::File
+                && n.file_path != exclude_file_path
+                && ends_with(&n.file_path, &format!("{rel}.py"))
+        });
+    if let Some(n) = module_file {
+        return Some(n.file_path.clone());
+    }
+    context
+        .get_nodes_by_name_shared("__init__.py")
+        .into_iter()
+        .find(|n| {
+            n.kind == NodeKind::File
+                && n.file_path != exclude_file_path
+                && ends_with(&n.file_path, &format!("{rel}/__init__.py"))
+        })
+        .map(|n| n.file_path.clone())
+}
+
+/// Rust qualified path `A::B::C` → leaf `C` in the file the module prefix
+/// `A::B` resolves to. Ports `resolveRustPathReference`.
+fn resolve_rust_path_reference(
+    reference: &RefView,
+    context: &dyn ResolutionContext,
+) -> Option<ResolvedRef> {
+    let segments: Vec<&str> = reference
+        .reference_name
+        .split("::")
+        .filter(|s| !s.is_empty())
+        .collect();
+    if segments.len() < 2 {
+        return None;
+    }
+    let leaf = *segments.last()?;
+    let mod_segs = &segments[..segments.len() - 1];
+
+    let file = resolve_rust_module_file(mod_segs, &reference.file_path, context)?;
+    if file == reference.file_path {
+        return None;
+    }
+    let target = context
+        .get_nodes_in_file_shared(&file)
+        .into_iter()
+        .find(|n| {
+            n.name == leaf
+                && matches!(
+                    n.kind,
+                    NodeKind::Function
+                        | NodeKind::Struct
+                        | NodeKind::Union
+                        | NodeKind::Enum
+                        | NodeKind::Trait
+                        | NodeKind::TypeAlias
+                        | NodeKind::Constant
+                        | NodeKind::Method
+                        | NodeKind::Class
+                        | NodeKind::Interface
+                )
+        })?;
+    Some(ResolvedRef {
+        original: reference.clone(),
+        target_node_id: target.id.clone(),
+        confidence: 0.9,
+        resolved_by: ResolvedBy::Import,
+    })
+}
+
+/// The crate-root directory (holds `lib.rs`/`main.rs`), walking up from a file.
+/// Paths are project-relative POSIX. Ports `rustCrateRootDir`.
+fn rust_crate_root_dir(from_file: &str, context: &dyn ResolutionContext) -> Option<String> {
+    let mut dir = pathutil::dirname(from_file);
+    for _ in 0..64 {
+        let lib = if dir.is_empty() {
+            "lib.rs".to_string()
+        } else {
+            format!("{dir}/lib.rs")
+        };
+        let main = if dir.is_empty() {
+            "main.rs".to_string()
+        } else {
+            format!("{dir}/main.rs")
+        };
+        if context.file_exists(&lib) || context.file_exists(&main) {
+            return Some(dir);
+        }
+        if dir.is_empty() {
+            return None;
+        }
+        dir = pathutil::dirname(&dir);
+    }
+    None
+}
+
+/// Directory under which the current file's module declares its SUBMODULES.
+/// Ports `rustSelfModuleDir`.
+fn rust_self_module_dir(from_file: &str) -> String {
+    let base = pathutil::basename(from_file);
+    let dir = pathutil::dirname(from_file);
+    if matches!(base, "mod.rs" | "lib.rs" | "main.rs") {
+        return dir;
+    }
+    let stem = base.strip_suffix(".rs").unwrap_or(base);
+    if dir.is_empty() {
+        stem.to_string()
+    } else {
+        format!("{dir}/{stem}")
+    }
+}
+
+/// Walk module segments to the leaf module's file. Ports `resolveRustModuleFile`.
+fn resolve_rust_module_file(
+    segments: &[&str],
+    from_file: &str,
+    context: &dyn ResolutionContext,
+) -> Option<String> {
+    if segments.is_empty() {
+        return None;
+    }
+    let resolve_under = |start_dir: Option<String>, rest: &[&str]| -> Option<String> {
+        let mut dir = start_dir?;
+        let mut target_file: Option<String> = None;
+        for seg in rest {
+            if matches!(*seg, "self" | "crate" | "super") {
+                continue;
+            }
+            let as_file = if dir.is_empty() {
+                format!("{seg}.rs")
+            } else {
+                format!("{dir}/{seg}.rs")
+            };
+            let as_mod = if dir.is_empty() {
+                format!("{seg}/mod.rs")
+            } else {
+                format!("{dir}/{seg}/mod.rs")
+            };
+            if context.file_exists(&as_file) {
+                target_file = Some(as_file);
+            } else if context.file_exists(&as_mod) {
+                target_file = Some(as_mod);
+            } else {
+                return None;
+            }
+            dir = if dir.is_empty() {
+                (*seg).to_string()
+            } else {
+                format!("{dir}/{seg}")
+            };
+        }
+        target_file
+    };
+
+    let first = segments[0];
+    if first == "crate" {
+        return resolve_under(rust_crate_root_dir(from_file, context), &segments[1..]);
+    }
+    if first == "self" {
+        return resolve_under(Some(rust_self_module_dir(from_file)), &segments[1..]);
+    }
+    if first == "super" {
+        let supers = segments.iter().take_while(|s| **s == "super").count();
+        let mut dir = Some(rust_self_module_dir(from_file));
+        for _ in 0..supers {
+            dir = dir.filter(|d| !d.is_empty()).map(|d| pathutil::dirname(&d));
+        }
+        return resolve_under(dir, &segments[supers..]);
+    }
+    // Bare path: try self-relative (2018 edition submodule) first, then crate.
+    resolve_under(Some(rust_self_module_dir(from_file)), segments)
+        .or_else(|| resolve_under(rust_crate_root_dir(from_file, context), segments))
+}
+
+/// Lua / Luau `require("a.b.c")` dotted module path → module file. Ports
+/// `resolveLuaRequire`.
+pub(crate) fn resolve_lua_require(
+    reference: &RefView,
+    context: &dyn ResolutionContext,
+) -> Option<ResolvedRef> {
+    let name = &reference.reference_name;
+    if name.is_empty() {
+        return None;
+    }
+    let base = if name.contains('.') {
+        name.replace('.', "/")
+    } else {
+        name.clone()
+    };
+    let suffixes = [
+        format!("{base}.lua"),
+        format!("{base}.luau"),
+        format!("{base}/init.lua"),
+        format!("{base}/init.luau"),
+    ];
+    let shared = |a: &str, b: &str| -> usize {
+        a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count()
+    };
+    for suffix in &suffixes {
+        // The files the suffix names, read once per pass (W5-09).
+        let mut matches: Vec<String> = crate::lua_scope::lua_require_matches(suffix, context)
+            .as_ref()
+            .clone();
+        if matches.is_empty() {
+            continue;
+        }
+        matches.sort_by_key(|m| std::cmp::Reverse(shared(m, &reference.file_path)));
+        let best = &matches[0];
+        if best == &reference.file_path {
+            continue;
+        }
+        if let Some(file_node) = context
+            .get_nodes_in_file_shared(best)
+            .into_iter()
+            .find(|n| n.kind == NodeKind::File)
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: file_node.id.clone(),
+                confidence: 0.9,
+                resolved_by: ResolvedBy::Import,
+            });
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::path_aliases::{AliasMap, AliasPattern};
+    use crate::types::{GoModule, ImportMapping, ReExport, RefView, ResolutionContext};
+    use crate::workspace_packages::WorkspacePackages;
+    use rem_graph_core::types::{EdgeKind, Language, Node, NodeKind};
+    use std::collections::{BTreeMap, BTreeSet};
+
+    /// A fully configurable in-memory [`ResolutionContext`] for unit-testing the
+    /// import resolver in isolation (no Store, no filesystem). Every collection
+    /// is a plain field so each test builds exactly the graph it needs.
+    #[derive(Default)]
+    struct TestContext {
+        project_root: String,
+        existing_files: BTreeSet<String>,
+        file_contents: BTreeMap<String, String>,
+        nodes: Vec<Node>,
+        import_mappings: BTreeMap<String, Vec<ImportMapping>>,
+        re_exports: BTreeMap<String, Vec<ReExport>>,
+        project_aliases: Option<AliasMap>,
+        workspace_packages: Option<WorkspacePackages>,
+        go_module: Option<GoModule>,
+        cpp_include_dirs: Vec<String>,
+        /// Files on disk that the index does not hold (a `node_modules` file).
+        disk_only_files: BTreeSet<String>,
+    }
+
+    impl ResolutionContext for TestContext {
+        fn get_nodes_in_file(&self, file_path: &str) -> Vec<Node> {
+            self.nodes
+                .iter()
+                .filter(|n| n.file_path == file_path)
+                .cloned()
+                .collect()
+        }
+        fn get_nodes_by_name(&self, name: &str) -> Vec<Node> {
+            self.nodes
+                .iter()
+                .filter(|n| n.name == name)
+                .cloned()
+                .collect()
+        }
+        fn get_nodes_by_qualified_name(&self, qualified_name: &str) -> Vec<Node> {
+            self.nodes
+                .iter()
+                .filter(|n| n.qualified_name == qualified_name)
+                .cloned()
+                .collect()
+        }
+        fn get_nodes_by_kind(&self, kind: NodeKind) -> Vec<Node> {
+            self.nodes
+                .iter()
+                .filter(|n| n.kind == kind)
+                .cloned()
+                .collect()
+        }
+        fn file_exists(&self, file_path: &str) -> bool {
+            self.existing_files.contains(file_path) || self.disk_only_files.contains(file_path)
+        }
+        fn read_file(&self, file_path: &str) -> Option<String> {
+            self.file_contents.get(file_path).cloned()
+        }
+        fn get_project_root(&self) -> &str {
+            &self.project_root
+        }
+        fn get_all_files(&self) -> Vec<String> {
+            self.existing_files.iter().cloned().collect()
+        }
+        fn get_nodes_by_lower_name(&self, lower_name: &str) -> Vec<Node> {
+            self.nodes
+                .iter()
+                .filter(|n| n.name.to_lowercase() == lower_name)
+                .cloned()
+                .collect()
+        }
+        fn get_node_by_id(&self, id: &str) -> Option<Node> {
+            self.nodes.iter().find(|n| n.id == id).cloned()
+        }
+        fn get_import_mappings(&self, file_path: &str, _language: Language) -> Vec<ImportMapping> {
+            self.import_mappings
+                .get(file_path)
+                .cloned()
+                .unwrap_or_default()
+        }
+        fn get_project_aliases(&self) -> Option<AliasMap> {
+            self.project_aliases.clone()
+        }
+        fn get_workspace_packages(&self) -> Option<WorkspacePackages> {
+            self.workspace_packages.clone()
+        }
+        fn get_go_module(&self) -> Option<GoModule> {
+            self.go_module.clone()
+        }
+        fn get_re_exports(&self, file_path: &str, _language: Language) -> Vec<ReExport> {
+            self.re_exports.get(file_path).cloned().unwrap_or_default()
+        }
+        fn get_cpp_include_dirs(&self) -> Vec<String> {
+            self.cpp_include_dirs.clone()
+        }
+    }
+
+    fn node(id: &str, name: &str, kind: NodeKind, file_path: &str, language: Language) -> Node {
+        Node {
+            id: id.to_string(),
+            kind,
+            name: name.to_string(),
+            qualified_name: name.to_string(),
+            file_path: file_path.to_string(),
+            language,
+            start_line: 1,
+            end_line: 1,
+            start_column: 0,
+            end_column: 0,
+            docstring: None,
+            signature: None,
+            visibility: None,
+            is_exported: false,
+            is_async: false,
+            is_static: false,
+            is_abstract: false,
+            decorators: Vec::new(),
+            type_parameters: Vec::new(),
+            return_type: None,
+            updated_at: 0,
+        }
+    }
+
+    fn exported(mut n: Node) -> Node {
+        n.is_exported = true;
+        n
+    }
+
+    fn file_node(file_path: &str, language: Language) -> Node {
+        node(
+            &format!("file:{file_path}"),
+            pathutil::basename(file_path),
+            NodeKind::File,
+            file_path,
+            language,
+        )
+    }
+
+    fn reference(name: &str, kind: EdgeKind, file_path: &str, language: Language) -> RefView {
+        RefView {
+            row_id: None,
+            from_node_id: "function:caller".to_string(),
+            reference_name: name.to_string(),
+            reference_kind: kind,
+            line: 1,
+            column: 0,
+            file_path: file_path.to_string(),
+            language,
+            is_function_ref: false,
+            reference_subkind: None,
+        }
+    }
+
+    fn mapping(local: &str, exported: &str, source: &str) -> ImportMapping {
+        ImportMapping {
+            local_name: local.to_string(),
+            exported_name: exported.to_string(),
+            source: source.to_string(),
+            is_default: false,
+            is_namespace: false,
+        }
+    }
+
+    // ---- Tier 2 item 6: import locality (#1537/#1536) ----------------------
+
+    #[test]
+    fn rust_use_bindings_cover_groups_aliases_and_globs() {
+        let bindings = extract_rust_use_bindings(concat!(
+            "use std::error::Error;\n",
+            "use crate::ports::Sha256Port;\n",
+            "use std::collections::{BTreeMap, HashMap};\n",
+            "use core::fmt::{self, Display as Disp};\n",
+            "pub use crate::api::Public;\n",
+            "use std::io::*;\n",
+        ));
+        let by_local = |local: &str| -> Option<String> {
+            bindings
+                .iter()
+                .find(|(l, _)| l == local)
+                .map(|(_, path)| path.clone())
+        };
+        assert_eq!(by_local("Error").as_deref(), Some("std::error::Error"));
+        assert_eq!(
+            by_local("Sha256Port").as_deref(),
+            Some("crate::ports::Sha256Port")
+        );
+        assert_eq!(
+            by_local("BTreeMap").as_deref(),
+            Some("std::collections::BTreeMap")
+        );
+        assert_eq!(
+            by_local("HashMap").as_deref(),
+            Some("std::collections::HashMap")
+        );
+        // `self` in a group binds the module name; `as` binds the alias.
+        assert_eq!(by_local("fmt").as_deref(), Some("core::fmt::self"));
+        assert_eq!(by_local("Disp").as_deref(), Some("core::fmt::Display"));
+        assert_eq!(by_local("Public").as_deref(), Some("crate::api::Public"));
+        // A glob binds no nameable symbol.
+        assert!(
+            !bindings.iter().any(|(l, _)| l == "*"),
+            "a glob must not produce a binding: {bindings:?}"
+        );
+    }
+
+    #[test]
+    fn stdlib_rooted_use_is_out_of_repo_but_crate_rooted_is_not() {
+        let mut ctx = TestContext {
+            project_root: "/proj".to_string(),
+            ..Default::default()
+        };
+        ctx.file_contents.insert(
+            "src/lib.rs".to_string(),
+            "use std::error::Error;\nuse crate::ports::Sha256Port;\n".to_string(),
+        );
+        ctx.existing_files.insert("src/ports.rs".to_string());
+
+        let out_of_repo = reference("Error", EdgeKind::Implements, "src/lib.rs", Language::Rust);
+        assert!(
+            is_bound_to_out_of_repo_module(&out_of_repo, &ctx),
+            "`use std::error::Error` is out-of-repo"
+        );
+
+        // The C3 falsifier: locality keys on the STDLIB ROOT, not on whether the
+        // module path resolves to a file. A workspace crate can re-export another
+        // crate's modules, so `crate::…` has no local file yet is entirely in-repo
+        // — the broader rule was measured deleting 13 real trait implementations.
+        let in_repo = reference(
+            "Sha256Port",
+            EdgeKind::Implements,
+            "src/lib.rs",
+            Language::Rust,
+        );
+        assert!(
+            !is_bound_to_out_of_repo_module(&in_repo, &ctx),
+            "a crate-rooted `use` must stay local"
+        );
+    }
+
+    #[test]
+    fn reexported_sibling_crate_module_still_resolves() {
+        // The C3 rejection, stated as its own case: `pub use pupil_core::ports;`
+        // means `crate::ports::CacheStore` walks to NO local file, and it must
+        // still count as in-repo.
+        let mut ctx = TestContext {
+            project_root: "/proj".to_string(),
+            ..Default::default()
+        };
+        ctx.file_contents.insert(
+            "src/cache.rs".to_string(),
+            "use crate::ports::CacheStore;\n".to_string(),
+        );
+        let r = reference(
+            "CacheStore",
+            EdgeKind::Implements,
+            "src/cache.rs",
+            Language::Rust,
+        );
+        assert!(
+            !is_bound_to_out_of_repo_module(&r, &ctx),
+            "an unresolvable but crate-rooted module path must not be judged out-of-repo"
+        );
+    }
+
+    #[test]
+    fn project_module_named_core_escapes_the_stdlib_root_rule() {
+        // The escape hatch: a stdlib-named project module that WALKS to a real
+        // file is local, so a repo with its own `core/` keeps resolving.
+        let mut ctx = TestContext {
+            project_root: "/proj".to_string(),
+            ..Default::default()
+        };
+        ctx.file_contents.insert(
+            "src/lib.rs".to_string(),
+            "use core::engine::Engine;\n".to_string(),
+        );
+        // A real module layout: `src/lib.rs` anchors the crate root, and `core`
+        // is a declared module directory, not a bare directory on disk.
+        ctx.existing_files.insert("src/lib.rs".to_string());
+        ctx.existing_files.insert("src/core/mod.rs".to_string());
+        ctx.existing_files.insert("src/core/engine.rs".to_string());
+        let r = reference("Engine", EdgeKind::Implements, "src/lib.rs", Language::Rust);
+        assert!(
+            !is_bound_to_out_of_repo_module(&r, &ctx),
+            "a stdlib-named project module that resolves to a file is local"
+        );
+    }
+
+    #[test]
+    fn npm_specifier_binding_is_out_of_repo_in_every_sfc_language() {
+        for language in [
+            Language::TypeScript,
+            Language::Svelte,
+            Language::Vue,
+            Language::Astro,
+            Language::ArkTs,
+        ] {
+            let mut ctx = TestContext {
+                project_root: "/proj".to_string(),
+                ..Default::default()
+            };
+            ctx.import_mappings.insert(
+                "src/Box.svelte".to_string(),
+                vec![mapping("Serializable", "Serializable", "some-npm-pkg")],
+            );
+            let r = reference(
+                "Serializable",
+                EdgeKind::Implements,
+                "src/Box.svelte",
+                language,
+            );
+            assert!(
+                is_bound_to_out_of_repo_module(&r, &ctx),
+                "an npm specifier must read as out-of-repo in {language:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn relative_specifier_binding_stays_local() {
+        let mut ctx = TestContext {
+            project_root: "/proj".to_string(),
+            ..Default::default()
+        };
+        ctx.import_mappings.insert(
+            "src/box.ts".to_string(),
+            vec![mapping("Shape", "Shape", "./shape")],
+        );
+        let r = reference(
+            "Shape",
+            EdgeKind::Implements,
+            "src/box.ts",
+            Language::TypeScript,
+        );
+        assert!(
+            !is_bound_to_out_of_repo_module(&r, &ctx),
+            "a relative specifier is never out-of-repo"
+        );
+    }
+
+    #[test]
+    fn languages_without_an_oracle_abstain() {
+        // JVM and Python use dedicated FQN/module matchers rather than
+        // `resolve_import_path`, so the locality gate must not claim to know.
+        for language in [
+            Language::Java,
+            Language::Kotlin,
+            Language::Python,
+            Language::Go,
+        ] {
+            let mut ctx = TestContext {
+                project_root: "/proj".to_string(),
+                ..Default::default()
+            };
+            ctx.import_mappings.insert(
+                "src/A.java".to_string(),
+                vec![mapping(
+                    "Serializable",
+                    "Serializable",
+                    "java.io.Serializable",
+                )],
+            );
+            let r = reference("Serializable", EdgeKind::Implements, "src/A.java", language);
+            assert!(
+                !is_bound_to_out_of_repo_module(&r, &ctx),
+                "{language:?} has no trustworthy oracle and must abstain"
+            );
+        }
+    }
+
+    fn alias(prefix: &str, has_wildcard: bool, replacement: &str) -> AliasPattern {
+        AliasPattern {
+            prefix: prefix.to_string(),
+            suffix: String::new(),
+            has_wildcard,
+            replacements: vec![replacement.to_string()],
+        }
+    }
+
+    /// Upstream #2437: a catch-all `"*"` alias has an empty prefix, which every
+    /// package specifier starts with, so matching it proves nothing. A binding
+    /// is local only when an alias maps it to an indexed file.
+    #[test]
+    fn catch_all_alias_never_makes_a_package_binding_local() {
+        let mut ctx = TestContext {
+            project_root: "/proj".to_string(),
+            project_aliases: Some(AliasMap {
+                base_url: "/proj".to_string(),
+                // In the loader's specificity order: longest prefix first.
+                patterns: vec![
+                    alias("@lib/", true, "lib/*"),
+                    alias("", true, "./typings/*"),
+                ],
+            }),
+            ..Default::default()
+        };
+        ctx.existing_files.insert("lib/thing.ts".to_string());
+        ctx.import_mappings.insert(
+            "src/App.tsx".to_string(),
+            vec![
+                mapping("Typography", "Typography", "@mui/material"),
+                mapping("Thing", "Thing", "@lib/thing"),
+            ],
+        );
+        let package = reference(
+            "Typography",
+            EdgeKind::Imports,
+            "src/App.tsx",
+            Language::Tsx,
+        );
+        assert!(
+            is_bound_to_out_of_repo_module(&package, &ctx),
+            "a catch-all alias must not make `@mui/material` local"
+        );
+        let aliased = reference("Thing", EdgeKind::Imports, "src/App.tsx", Language::Tsx);
+        assert!(
+            !is_bound_to_out_of_repo_module(&aliased, &ctx),
+            "an alias that maps the import to an indexed file keeps it local"
+        );
+        // Resolving an import still honors the catch-all's empty prefix.
+        assert!(!is_external_import("@mui/material", Language::Tsx, &ctx));
+    }
+
+    /// Upstream #2437: an alias that lands on a file outside the index, such as
+    /// one under `node_modules`, does not make the binding the project's.
+    #[test]
+    fn alias_onto_a_file_outside_the_index_is_out_of_repo() {
+        let mut ctx = TestContext {
+            project_root: "/proj".to_string(),
+            project_aliases: Some(AliasMap {
+                base_url: "/proj".to_string(),
+                patterns: vec![alias("lit/format", false, "./node_modules/lit/format.js")],
+            }),
+            ..Default::default()
+        };
+        ctx.disk_only_files
+            .insert("node_modules/lit/format.js".to_string());
+        ctx.import_mappings.insert(
+            "src/card.ts".to_string(),
+            vec![mapping("format", "format", "lit/format")],
+        );
+        let r = reference(
+            "format",
+            EdgeKind::Imports,
+            "src/card.ts",
+            Language::TypeScript,
+        );
+        assert!(
+            is_bound_to_out_of_repo_module(&r, &ctx),
+            "an alias into node_modules is out of the repository"
+        );
+
+        // The same alias onto a file the index holds is the project's.
+        ctx.disk_only_files.clear();
+        ctx.existing_files
+            .insert("node_modules/lit/format.js".to_string());
+        assert!(!is_bound_to_out_of_repo_module(&r, &ctx));
+    }
+
+    #[test]
+    fn extension_resolution_covers_all_language_arms() {
+        assert!(extension_resolution(Language::TypeScript).contains(&".ts"));
+        assert!(extension_resolution(Language::JavaScript).contains(&".js"));
+        assert!(extension_resolution(Language::Tsx).contains(&".tsx"));
+        assert!(extension_resolution(Language::Jsx).contains(&".jsx"));
+        assert!(extension_resolution(Language::Svelte).contains(&".svelte"));
+        assert!(extension_resolution(Language::Vue).contains(&".vue"));
+        assert_eq!(
+            extension_resolution(Language::Python),
+            &[".py", "/__init__.py"]
+        );
+        assert_eq!(extension_resolution(Language::Go), &[".go"]);
+        assert_eq!(extension_resolution(Language::Rust), &[".rs", "/mod.rs"]);
+        assert_eq!(extension_resolution(Language::Java), &[".java"]);
+        assert!(extension_resolution(Language::C).contains(&".h"));
+        assert!(extension_resolution(Language::Cpp).contains(&".cpp"));
+        assert_eq!(extension_resolution(Language::CSharp), &[".cs"]);
+        assert_eq!(extension_resolution(Language::Php), &[".php"]);
+        assert_eq!(extension_resolution(Language::Ruby), &[".rb"]);
+        assert!(extension_resolution(Language::ObjC).contains(&".m"));
+        assert!(extension_resolution(Language::Yaml).is_empty());
+    }
+
+    #[test]
+    fn is_word_recognizes_identifiers() {
+        assert!(is_word("foo_bar123"));
+        assert!(!is_word(""));
+        assert!(!is_word("foo-bar"));
+        assert!(!is_word("a.b"));
+    }
+
+    #[test]
+    fn parse_as_alias_extracts_orig_and_alias() {
+        assert_eq!(
+            parse_as_alias("Foo as Bar"),
+            Some(("Foo".to_string(), "Bar".to_string()))
+        );
+        assert_eq!(parse_as_alias("Foo"), None);
+    }
+
+    #[test]
+    fn parse_colon_alias_extracts_orig_and_alias() {
+        assert_eq!(
+            parse_js_colon_alias("foo: bar"),
+            Some(("foo".to_string(), "bar".to_string()))
+        );
+        assert_eq!(parse_js_colon_alias("foo"), None);
+        assert_eq!(
+            parse_js_colon_alias("$el: $root"),
+            Some(("$el".to_string(), "$root".to_string()))
+        );
+    }
+
+    #[test]
+    fn extract_import_mappings_dispatches_unknown_language_to_empty() {
+        assert!(extract_import_mappings("anything", Language::Yaml).is_empty());
+    }
+
+    #[test]
+    fn extract_js_imports_default_named_and_namespace() {
+        let content = r#"
+import Foo from './foo';
+import { a, b as c } from './bar';
+import * as ns from './baz';
+"#;
+        let m = extract_import_mappings(content, Language::TypeScript);
+        assert!(m.iter().any(|x| x.local_name == "Foo"
+            && x.exported_name == "default"
+            && x.is_default
+            && x.source == "./foo"));
+        assert!(
+            m.iter()
+                .any(|x| x.local_name == "a" && x.exported_name == "a" && !x.is_default)
+        );
+        assert!(
+            m.iter()
+                .any(|x| x.local_name == "c" && x.exported_name == "b")
+        );
+        assert!(
+            m.iter()
+                .any(|x| x.local_name == "ns" && x.exported_name == "*" && x.is_namespace)
+        );
+    }
+
+    /// `local<exported` (` ns` for a namespace), the shape of upstream
+    /// #2134's `import-type-modifier.test.ts`.
+    fn js_bindings(source: &str) -> Vec<String> {
+        extract_import_mappings(source, Language::TypeScript)
+            .into_iter()
+            .map(|m| {
+                format!(
+                    "{}<{}{}",
+                    m.local_name,
+                    m.exported_name,
+                    if m.is_namespace { " ns" } else { "" }
+                )
+            })
+            .collect()
+    }
+
+    /// Upstream #2134: a type-only import binds its names, never `type`.
+    #[test]
+    fn a_type_only_import_binds_its_names_never_type() {
+        assert_eq!(
+            js_bindings("import type { enumUtil } from './helpers/enumUtil.js';\n"),
+            ["enumUtil<enumUtil"]
+        );
+        assert_eq!(js_bindings("import type * as z from './z';\n"), ["z<* ns"]);
+        assert_eq!(
+            js_bindings("import type Foo from './foo';\n"),
+            ["Foo<default"]
+        );
+    }
+
+    /// Upstream #2134: an inline `type` modifier is not part of the name, and
+    /// a default import that is named `type` is still one.
+    #[test]
+    fn an_inline_type_modifier_is_not_part_of_the_name() {
+        assert_eq!(
+            js_bindings("import { util, type objectUtil } from './helpers/util.js';\n"),
+            ["util<util", "objectUtil<objectUtil"]
+        );
+        assert_eq!(
+            js_bindings("import { type A as B } from './ab';\n"),
+            ["B<A"]
+        );
+        assert_eq!(
+            js_bindings("import type from './type';\n"),
+            ["type<default"]
+        );
+    }
+
+    fn mapping_strings(content: &str) -> Vec<String> {
+        extract_js_imports(content)
+            .into_iter()
+            .map(|m| {
+                format!(
+                    "{}<{}{}{}",
+                    m.local_name,
+                    m.exported_name,
+                    if m.is_default { " default" } else { "" },
+                    if m.is_namespace { " ns" } else { "" }
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn import_default_as_is_the_default_import() {
+        assert_eq!(
+            mapping_strings(
+                "import {\n  default as AppRoot,\n  ErrorBoundary as AppRootErrorBoundary,\n} from './routes/app/root';\n"
+            ),
+            [
+                "AppRoot<default default",
+                "AppRootErrorBoundary<ErrorBoundary"
+            ]
+        );
+        assert_eq!(
+            mapping_strings("import { default as Settings } from './settings';\n"),
+            ["Settings<default default"]
+        );
+        assert_eq!(
+            mapping_strings("import type { default as Config } from './config';\n"),
+            ["Config<default default"]
+        );
+        assert_eq!(
+            mapping_strings("import { type default as Config } from './config';\n"),
+            ["Config<default default"]
+        );
+        assert_eq!(
+            mapping_strings("import Main, { default as Again, helper } from './main';\n"),
+            [
+                "Main<default default",
+                "Again<default default",
+                "helper<helper"
+            ]
+        );
+        assert_eq!(
+            mapping_strings("import { defaults as d, defaultTheme as theme } from './theme';\n"),
+            ["d<defaults", "theme<defaultTheme"]
+        );
+    }
+
+    #[test]
+    fn dollar_identifiers_are_import_bindings() {
+        assert_eq!(
+            mapping_strings("import items$ from './store';\n"),
+            ["items$<default default"]
+        );
+        assert_eq!(
+            mapping_strings("import $ from './dom';\n"),
+            ["$<default default"]
+        );
+        assert_eq!(
+            mapping_strings("import * as ns$ from './ns';\n"),
+            ["ns$<* ns"]
+        );
+        assert_eq!(
+            mapping_strings("import { a as b$, default as items$ } from './x';\n"),
+            ["b$<a", "items$<default default"]
+        );
+        assert_eq!(
+            mapping_strings("import type $T from './t';\n"),
+            ["$T<default default"]
+        );
+        // A code generator's template literal is no import.
+        assert!(mapping_strings("const code = `import ${name} from '${src}'`;\n").is_empty());
+        assert_eq!(
+            extract_re_exports(
+                "export { a$ } from './a';\nexport { b as c$ } from './b';\n",
+                Language::TypeScript
+            )
+            .into_iter()
+            .filter_map(|rex| match rex {
+                ReExport::Named {
+                    exported_name,
+                    original_name,
+                    ..
+                } => {
+                    Some(format!("{exported_name}<{original_name}"))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>(),
+            ["a$<a$", "c$<b"]
+        );
+    }
+
+    #[test]
+    fn a_namespace_reexport_is_its_own_kind() {
+        let reexports = extract_re_exports(
+            "export * as core from './core';\nexport * from './schemas';\n",
+            Language::TypeScript,
+        );
+        assert!(reexports.iter().any(|rex| matches!(
+            rex,
+            ReExport::Namespace { exported_name, source } if exported_name == "core" && source == "./core"
+        )));
+        assert!(reexports.iter().any(|rex| matches!(
+            rex,
+            ReExport::Wildcard { source } if source == "./schemas"
+        )));
+        assert_eq!(reexports.len(), 2);
+    }
+
+    #[test]
+    fn extract_js_imports_reads_require_lists_and_members() {
+        let content = "var express = require('../')\n  , request = require('supertest');\nvar setCharset = require('./utils').setCharset;\nconst { default: Service, $el: el } = require('./service');\n";
+        let mappings = extract_js_imports(content);
+        let find = |local: &str| {
+            mappings
+                .iter()
+                .find(|m| m.local_name == local)
+                .unwrap_or_else(|| panic!("{local}: {mappings:?}"))
+        };
+        assert!(find("express").is_default && find("express").source == "../");
+        assert!(find("request").is_default && find("request").source == "supertest");
+        let member = find("setCharset");
+        assert!(!member.is_default);
+        assert_eq!(member.exported_name, "setCharset");
+        assert_eq!(find("Service").exported_name, "default");
+        assert_eq!(find("el").exported_name, "$el");
+    }
+
+    #[test]
+    fn extract_re_exports_reads_commonjs_export_aliases() {
+        let content = "exports.setCharset = function setCharset(type) { return type; };\nmodule.exports.alias = impl;\nexports.default = formatDate;\nmodule.exports = { parse, format: formatDate };\n";
+        let aliases: Vec<(String, String)> = extract_re_exports(content, Language::JavaScript)
+            .into_iter()
+            .filter_map(|rex| match rex {
+                ReExport::CommonJsAlias {
+                    exported_name,
+                    original_name,
+                } => Some((exported_name, original_name)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            aliases,
+            [
+                ("setCharset".to_string(), "setCharset".to_string()),
+                ("alias".to_string(), "impl".to_string()),
+                ("default".to_string(), "formatDate".to_string()),
+                ("parse".to_string(), "parse".to_string()),
+                ("format".to_string(), "formatDate".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn js_family_files_carry_js_or_ts_extensions() {
+        for file in [
+            "a.js", "a.cjs", "a.mjs", "a.jsx", "a.ts", "a.mts", "a.cts", "a.tsx",
+        ] {
+            assert!(is_js_family_file(file), "{file}");
+        }
+        for file in ["a.vue", "a.svelte", "a.json", "a", "a.py"] {
+            assert!(!is_js_family_file(file), "{file}");
+        }
+    }
+
+    #[test]
+    fn extract_js_imports_require_forms() {
+        let content = r#"
+const def = require('./mod');
+const { x, y: z } = require('./other');
+"#;
+        let m = extract_import_mappings(content, Language::JavaScript);
+        assert!(
+            m.iter()
+                .any(|x| x.local_name == "def" && x.is_default && x.source == "./mod")
+        );
+        assert!(
+            m.iter()
+                .any(|x| x.local_name == "x" && x.exported_name == "x")
+        );
+        assert!(
+            m.iter()
+                .any(|x| x.local_name == "z" && x.exported_name == "y")
+        );
+    }
+
+    #[test]
+    fn extract_python_imports_from_and_bare() {
+        let content = "from pkg.mod import a, b as c, *\nimport os.path as osp\nimport sys\n";
+        let m = extract_import_mappings(content, Language::Python);
+        assert!(
+            m.iter()
+                .any(|x| x.local_name == "a" && x.source == "pkg.mod")
+        );
+        assert!(
+            m.iter()
+                .any(|x| x.local_name == "c" && x.exported_name == "b")
+        );
+        assert!(!m.iter().any(|x| x.local_name == "*"));
+        assert!(
+            m.iter()
+                .any(|x| x.local_name == "osp" && x.source == "os.path" && x.is_namespace)
+        );
+        assert!(
+            m.iter()
+                .any(|x| x.local_name == "sys" && x.source == "sys" && x.is_namespace)
+        );
+    }
+
+    /// Upstream #2291's case: a parenthesized from-import binds every name
+    /// it lists, a comment in it holds none, and a docstring imports nothing.
+    #[test]
+    fn extract_python_imports_reads_parenthesized_lists_over_code_only() {
+        let content = "\nfrom store.base import (\n    Base,\n    helper as h,  # a comment, with a comma and a call()\n)\n\"\"\"\nfrom docstring import NotAnImport\n\"\"\"\nfrom store.rows import (Row, Col)\n";
+        let mappings = extract_import_mappings(content, Language::Python);
+        let found: Vec<(&str, &str, &str)> = mappings
+            .iter()
+            .map(|m| {
+                (
+                    m.local_name.as_str(),
+                    m.exported_name.as_str(),
+                    m.source.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("Base", "Base", "store.base"),
+                ("h", "helper", "store.base"),
+                ("Row", "Row", "store.rows"),
+                ("Col", "Col", "store.rows"),
+            ]
+        );
+    }
+
+    /// `name <- path` of every Go import mapping of `source`, sorted.
+    fn go_import_names(source: &str) -> Vec<String> {
+        let mut names: Vec<String> = extract_import_mappings(source, Language::Go)
+            .iter()
+            .map(|m| format!("{} <- {}", m.local_name, m.source))
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// Upstream #2410: an unaliased versioned or `go-` import is bound to its
+    /// package's name as well as its last element.
+    #[test]
+    fn a_go_import_takes_the_name_goimports_assumes() {
+        assert_eq!(
+            go_import_names(
+                "package p\nimport (\n\t\"go.yaml.in/yaml/v3\"\n\t\"github.com/mattn/go-sqlite3\"\n\t\"k8s.io/api/core/v1\"\n\t\"github.com/gin-gonic/gin\"\n\t\"gopkg.in/natefinch/lumberjack.v2\"\n)\n"
+            ),
+            [
+                "core <- k8s.io/api/core/v1",
+                "gin <- github.com/gin-gonic/gin",
+                "go-sqlite3 <- github.com/mattn/go-sqlite3",
+                "lumberjack <- gopkg.in/natefinch/lumberjack.v2",
+                "lumberjack.v2 <- gopkg.in/natefinch/lumberjack.v2",
+                "sqlite3 <- github.com/mattn/go-sqlite3",
+                "v1 <- k8s.io/api/core/v1",
+                "v3 <- go.yaml.in/yaml/v3",
+                "yaml <- go.yaml.in/yaml/v3",
+            ]
+        );
+        assert_eq!(
+            go_import_names("package p\n\nimport \"gopkg.in/yaml.v3\"\n"),
+            ["yaml <- gopkg.in/yaml.v3", "yaml.v3 <- gopkg.in/yaml.v3"]
+        );
+    }
+
+    /// Upstream #2410: no assumed name another import holds, or two assume.
+    #[test]
+    fn a_go_import_takes_no_assumed_name_another_holds_or_two_assume() {
+        assert_eq!(
+            go_import_names(
+                "package p\nimport (\n\t\"k8s.io/api/core/v1\"\n\t\"k8s.io/kubernetes/pkg/apis/core\"\n\tyaml \"sigs.k8s.io/yaml\"\n\t\"go.yaml.in/yaml/v3\"\n\t\"github.com/a/semver/v3\"\n\t\"github.com/b/go-semver\"\n)\n"
+            ),
+            [
+                "core <- k8s.io/kubernetes/pkg/apis/core",
+                "go-semver <- github.com/b/go-semver",
+                "v1 <- k8s.io/api/core/v1",
+                "v3 <- github.com/a/semver/v3",
+                "v3 <- go.yaml.in/yaml/v3",
+                "yaml <- sigs.k8s.io/yaml",
+            ]
+        );
+    }
+
+    /// Upstream #2410: a written name is kept, a dot import assumes none, and
+    /// a comment names nothing.
+    #[test]
+    fn a_go_import_keeps_a_written_name_and_reads_none_from_a_comment() {
+        assert_eq!(
+            go_import_names(
+                "package p\nimport (\n\t\"fmt\" // for printing\n\tmetav1 \"k8s.io/apimachinery/pkg/apis/meta/v1\"\n\t_ \"embed\"\n\t. \"github.com/onsi/ginkgo/v2\"\n\t// yaml decoding\n\t\"gopkg.in/yaml.v3\"\n\t/* the store */ \"example.com/app/store\"\n)\nfunc run() {}\n"
+            ),
+            [
+                "_ <- embed",
+                "fmt <- fmt",
+                "metav1 <- k8s.io/apimachinery/pkg/apis/meta/v1",
+                "store <- example.com/app/store",
+                "v2 <- github.com/onsi/ginkgo/v2",
+                "yaml <- gopkg.in/yaml.v3",
+                "yaml.v3 <- gopkg.in/yaml.v3",
+            ]
+        );
+    }
+
+    /// Upstream #2410: only the import declarations, wherever a comment or a
+    /// later string spells one.
+    #[test]
+    fn a_go_file_reads_only_its_import_declarations() {
+        assert_eq!(
+            go_import_names(
+                "/*\nPackage p is a code generator.\nfunc Example() {}\n*/\npackage p\n// import \"example.com/commented\"\nimport (\n\t\"text/template\" // (for the body below)\n\t\"strings\"\n)\nfunc run() string {\n\treturn strings.TrimSpace(`\nimport \"example.com/generated\"\n`)\n}\n"
+            ),
+            ["strings <- strings", "template <- text/template"]
+        );
+    }
+
+    #[test]
+    fn extract_go_imports_single_and_block_with_alias() {
+        let single = r#"import "fmt""#;
+        let m = extract_import_mappings(single, Language::Go);
+        assert!(
+            m.iter()
+                .any(|x| x.local_name == "fmt" && x.source == "fmt" && x.is_namespace)
+        );
+
+        let block = "import (\n\t\"os\"\n\talias \"github.com/x/y\"\n)\n";
+        let m2 = extract_import_mappings(block, Language::Go);
+        assert!(m2.iter().any(|x| x.local_name == "os"));
+        assert!(
+            m2.iter()
+                .any(|x| x.local_name == "alias" && x.source == "github.com/x/y")
+        );
+    }
+
+    #[test]
+    fn extract_java_imports_strips_comments_and_skips_wildcard() {
+        let content = "/* block import java.util.Bad; */\n// line import java.io.AlsoBad;\nimport java.util.List;\nimport static com.x.Util.foo;\nimport java.util.*;\n";
+        let m = extract_import_mappings(content, Language::Java);
+        assert!(
+            m.iter()
+                .any(|x| x.local_name == "List" && x.source == "java.util.List")
+        );
+        assert!(m.iter().any(|x| x.local_name == "foo"));
+        assert!(!m.iter().any(|x| x.source.ends_with(".*")));
+        assert!(
+            !m.iter()
+                .any(|x| x.local_name == "Bad" || x.local_name == "AlsoBad")
+        );
+    }
+
+    /// Upstream #2196: Kotlin imports carry no `;`, and `as` renames one.
+    #[test]
+    fn extract_kotlin_imports_without_semicolons_and_with_aliases() {
+        let content = "package app\n\nimport java.lang.reflect.Field\nimport app.model.Outer.Inner as Made // the builder\nimport okio.*\n/* import gone.Thing */\n";
+        let m = extract_import_mappings(content, Language::Kotlin);
+        assert!(m.iter().any(|x| x.local_name == "Field"
+            && x.exported_name == "Field"
+            && x.source == "java.lang.reflect.Field"));
+        assert!(m.iter().any(|x| x.local_name == "Made"
+            && x.exported_name == "Inner"
+            && x.source == "app.model.Outer.Inner"));
+        assert!(!m.iter().any(|x| x.source.ends_with(".*")));
+        assert!(!m.iter().any(|x| x.local_name == "Thing"));
+    }
+
+    #[test]
+    fn extract_php_imports_use_and_alias() {
+        let content = "use App\\Models\\User;\nuse App\\Service as Svc;\n";
+        let m = extract_import_mappings(content, Language::Php);
+        assert!(m.iter().any(|x| x.local_name == "User"
+            && x.exported_name == "User"
+            && x.source == "App\\Models\\User"));
+        assert!(
+            m.iter()
+                .any(|x| x.local_name == "Svc" && x.exported_name == "Service")
+        );
+    }
+
+    #[test]
+    fn extract_cpp_imports_include_forms() {
+        let content = "#include <vector>\n#include \"foo/bar.hpp\"\n";
+        let m = extract_import_mappings(content, Language::Cpp);
+        assert!(
+            m.iter()
+                .any(|x| x.local_name == "vector" && x.source == "vector")
+        );
+        assert!(
+            m.iter()
+                .any(|x| x.local_name == "bar" && x.source == "foo/bar.hpp")
+        );
+    }
+
+    /// The character-by-character scan `strip_js_comments` replaced (W10-08),
+    /// kept as the oracle for its byte scan.
+    fn strip_js_comments_by_chars(content: &str) -> String {
+        let chars: Vec<char> = content.chars().collect();
+        let n = chars.len();
+        let mut out = String::with_capacity(content.len());
+        let mut i = 0;
+        let mut str_ch: Option<char> = None;
+        while i < n {
+            let ch = chars[i];
+            if let Some(quote) = str_ch {
+                out.push(ch);
+                if ch == '\\' && i + 1 < n {
+                    out.push(chars[i + 1]);
+                    i += 2;
+                    continue;
+                }
+                if ch == quote {
+                    str_ch = None;
+                }
+                i += 1;
+                continue;
+            }
+            if ch == '"' || ch == '\'' || ch == '`' {
+                str_ch = Some(ch);
+                out.push(ch);
+                i += 1;
+                continue;
+            }
+            if ch == '/' && chars.get(i + 1).copied() == Some('/') {
+                while i < n && chars[i] != '\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            if ch == '/' && chars.get(i + 1).copied() == Some('*') {
+                i += 2;
+                while i < n && !(chars[i] == '*' && chars.get(i + 1).copied() == Some('/')) {
+                    i += 1;
+                }
+                i += 2;
+                continue;
+            }
+            out.push(ch);
+            i += 1;
+        }
+        out
+    }
+
+    #[test]
+    fn strip_js_comments_matches_the_character_scan() {
+        let cases = [
+            "const a = 'é'; // ünïcödé comment\nconst b = \"日本\"; /* 块注释 🦀 */ const c = `🦀${x}`;",
+            "const s = \"\\é\"; const t = '\\🦀'; const u = `\\日`;",
+            "\"unterminated é",
+            "/* unterminated 日本",
+            "x // no newline at the end é",
+            "'\\",
+            "a / b / c; const re = /é+/; d */ e",
+            "const u = 'a // b'; const v = \"c /* d */\"; const w = `e // f`;",
+            "/**/ /*/ x */ /* * / */ // \r\nnext\r\n",
+            "",
+        ];
+        for case in cases {
+            assert_eq!(
+                strip_js_comments(case),
+                strip_js_comments_by_chars(case),
+                "{case:?}"
+            );
+        }
+        let alphabet = [
+            'a', ' ', '/', '*', '\'', '"', '`', '\\', '\n', 'é', '日', '🦀',
+        ];
+        // Every text of at most four of these characters.
+        let mut texts = vec![String::new()];
+        let mut level = vec![String::new()];
+        for _ in 0..4 {
+            level = level
+                .iter()
+                .flat_map(|text| alphabet.iter().map(move |c| format!("{text}{c}")))
+                .collect();
+            texts.extend(level.iter().cloned());
+        }
+        assert_eq!(texts.len(), 1 + 12 + 144 + 1728 + 20736);
+        for text in &texts {
+            assert_eq!(
+                strip_js_comments(text),
+                strip_js_comments_by_chars(text),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn strip_js_comments_removes_comments_preserving_strings() {
+        let src = r#"const a = 1; // line comment
+/* block
+comment */ const b = "http://not-a-comment";
+const c = 'has // slashes';
+const d = `tpl \` escaped`;"#;
+        let out = strip_js_comments(src);
+        assert!(!out.contains("line comment"));
+        assert!(!out.contains("block"));
+        assert!(out.contains("http://not-a-comment"));
+        assert!(out.contains("has // slashes"));
+        assert!(out.contains("escaped"));
+    }
+
+    #[test]
+    fn extract_re_exports_non_js_language_is_empty() {
+        assert!(extract_re_exports("export * from './x'", Language::Python).is_empty());
+    }
+
+    #[test]
+    fn extract_re_exports_wildcard_and_named() {
+        let content = r#"
+export * from './all';
+export * as ns from './ns';
+export { Foo, Bar as Baz } from './named';
+export { } from './empty';
+"#;
+        let out = extract_re_exports(content, Language::TypeScript);
+        assert!(
+            out.iter()
+                .any(|r| matches!(r, ReExport::Wildcard { source } if source == "./all"))
+        );
+        // `export * as ns` exports the namespace alone (upstream #2192).
+        assert!(out.iter().any(|r| matches!(
+            r,
+            ReExport::Namespace { exported_name, source } if exported_name == "ns" && source == "./ns"
+        )));
+        assert!(
+            !out.iter()
+                .any(|r| matches!(r, ReExport::Wildcard { source } if source == "./ns"))
+        );
+        assert!(out.iter().any(|r| matches!(
+            r,
+            ReExport::Named { exported_name, original_name, source }
+                if exported_name == "Foo" && original_name == "Foo" && source == "./named"
+        )));
+        assert!(out.iter().any(|r| matches!(
+            r,
+            ReExport::Named { exported_name, original_name, .. }
+                if exported_name == "Baz" && original_name == "Bar"
+        )));
+    }
+
+    #[test]
+    fn extract_re_exports_captures_local_function_alias_forms() {
+        let content = r#"
+function constTarget() {}
+export const constAlias = constTarget;
+function namedTarget() {}
+export { namedTarget as namedAlias };
+function defaultTarget() {}
+export default defaultTarget;
+export { Remote as RenamedRemote } from './remote';
+export let mutableLetAlias = constTarget;
+export var mutableVarAlias = constTarget;
+export const callAlias = factory();
+export const memberAlias = namespace.target;
+"#;
+
+        let out = extract_re_exports(content, Language::TypeScript);
+
+        assert!(out.iter().any(|r| matches!(
+            r,
+            ReExport::LocalAlias { exported_name, original_name }
+                if exported_name == "constAlias" && original_name == "constTarget"
+        )));
+        assert!(out.iter().any(|r| matches!(
+            r,
+            ReExport::LocalAlias { exported_name, original_name }
+                if exported_name == "namedAlias" && original_name == "namedTarget"
+        )));
+        assert!(out.iter().any(|r| matches!(
+            r,
+            ReExport::LocalAlias { exported_name, original_name }
+                if exported_name == "default" && original_name == "defaultTarget"
+        )));
+        assert!(out.iter().any(|r| matches!(
+            r,
+            ReExport::Named { exported_name, original_name, source }
+                if exported_name == "RenamedRemote"
+                    && original_name == "Remote"
+                    && source == "./remote"
+        )));
+        assert!(!out.iter().any(|r| matches!(
+            r,
+            ReExport::LocalAlias { exported_name, .. }
+                if ["mutableLetAlias", "mutableVarAlias", "callAlias", "memberAlias"]
+                    .contains(&exported_name.as_str())
+        )));
+    }
+
+    #[test]
+    fn extract_re_exports_reads_dollar_and_unicode_identifiers_in_local_aliases() {
+        let content = "const $fmt = () => 1;\nexport default $fmt;\nfunction make$() {}\nexport const $make = make$;\nexport const café = naïve;\n";
+        let out = extract_re_exports(content, Language::TypeScript);
+        let aliases: Vec<(&str, &str)> = out
+            .iter()
+            .filter_map(|r| match r {
+                ReExport::LocalAlias {
+                    exported_name,
+                    original_name,
+                } => Some((exported_name.as_str(), original_name.as_str())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            aliases,
+            [("$make", "make$"), ("café", "naïve"), ("default", "$fmt")]
+        );
+        let trailing = extract_re_exports(
+            "const items$ = {};\nexport default items$;\n",
+            Language::JavaScript,
+        );
+        assert_eq!(
+            trailing,
+            [ReExport::LocalAlias {
+                exported_name: "default".to_string(),
+                original_name: "items$".to_string(),
+            }]
+        );
+        // A default that is no identifier binds nothing new: `42` and a call.
+        let none = extract_re_exports(
+            "export default 42;\nexport default make$();\n",
+            Language::JavaScript,
+        );
+        assert!(
+            none.iter().all(|r| !matches!(
+                r,
+                ReExport::LocalAlias { original_name, .. } if original_name.starts_with("make")
+            )),
+            "{none:?}"
+        );
+    }
+
+    #[test]
+    fn extract_re_exports_stays_empty_for_non_ecmascript_languages() {
+        let content = r#"
+function constTarget() {}
+export const constAlias = constTarget;
+function namedTarget() {}
+export { namedTarget as namedAlias };
+function defaultTarget() {}
+export default defaultTarget;
+"#;
+
+        for language in Language::ALL {
+            if matches!(
+                language,
+                Language::TypeScript | Language::JavaScript | Language::Tsx | Language::Jsx
+            ) {
+                continue;
+            }
+            assert_eq!(
+                extract_re_exports(content, language),
+                Vec::new(),
+                "local aliases leaked into {language:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn is_external_import_relative_is_local() {
+        let ctx = TestContext::default();
+        assert!(!is_external_import("./foo", Language::TypeScript, &ctx));
+    }
+
+    #[test]
+    fn is_external_import_node_builtin_is_external() {
+        let ctx = TestContext::default();
+        assert!(is_external_import("fs", Language::TypeScript, &ctx));
+        assert!(is_external_import("path", Language::JavaScript, &ctx));
+    }
+
+    #[test]
+    fn is_external_import_bare_specifier_is_external() {
+        let ctx = TestContext::default();
+        assert!(is_external_import("lodash", Language::TypeScript, &ctx));
+    }
+
+    #[test]
+    fn is_external_import_alias_prefixes_are_local() {
+        let ctx = TestContext::default();
+        assert!(!is_external_import("@/foo", Language::TypeScript, &ctx));
+        assert!(!is_external_import("~/foo", Language::TypeScript, &ctx));
+        assert!(!is_external_import("src/foo", Language::TypeScript, &ctx));
+    }
+
+    #[test]
+    fn is_external_import_project_alias_prefix_is_local() {
+        let ctx = TestContext {
+            project_aliases: Some(AliasMap {
+                base_url: String::new(),
+                patterns: vec![AliasPattern {
+                    prefix: "@app/".to_string(),
+                    suffix: String::new(),
+                    has_wildcard: true,
+                    replacements: vec!["app/".to_string()],
+                }],
+            }),
+            ..Default::default()
+        };
+        assert!(!is_external_import("@app/x", Language::TypeScript, &ctx));
+    }
+
+    #[test]
+    fn is_external_import_workspace_member_is_local() {
+        let mut by_name = BTreeMap::new();
+        by_name.insert("@scope/ui".to_string(), "packages/ui".to_string());
+        let ctx = TestContext {
+            workspace_packages: Some(WorkspacePackages { by_name }),
+            ..Default::default()
+        };
+        assert!(!is_external_import(
+            "@scope/ui/x",
+            Language::TypeScript,
+            &ctx
+        ));
+    }
+
+    #[test]
+    fn is_external_import_python_stdlib_is_external() {
+        let ctx = TestContext::default();
+        assert!(is_external_import("os.path", Language::Python, &ctx));
+        assert!(is_external_import("json", Language::Python, &ctx));
+        assert!(!is_external_import("mypkg.mod", Language::Python, &ctx));
+    }
+
+    #[test]
+    fn is_external_import_go_module_and_internal() {
+        let ctx = TestContext {
+            go_module: Some(GoModule {
+                module_path: "example.com/proj".to_string(),
+                dir: String::new(),
+            }),
+            ..Default::default()
+        };
+        assert!(!is_external_import("example.com/proj", Language::Go, &ctx));
+        assert!(!is_external_import(
+            "example.com/proj/sub",
+            Language::Go,
+            &ctx
+        ));
+        assert!(!is_external_import("x/internal/y", Language::Go, &ctx));
+        assert!(is_external_import(
+            "github.com/other/pkg",
+            Language::Go,
+            &ctx
+        ));
+    }
+
+    #[test]
+    fn is_external_import_go_without_module_is_external() {
+        let ctx = TestContext::default();
+        assert!(is_external_import("github.com/x/y", Language::Go, &ctx));
+    }
+
+    #[test]
+    fn is_external_import_c_cpp_stdlib_headers() {
+        let ctx = TestContext::default();
+        assert!(is_external_import("stdio.h", Language::C, &ctx));
+        assert!(is_external_import("vector", Language::Cpp, &ctx));
+        assert!(is_external_import("string.h", Language::C, &ctx));
+        assert!(!is_external_import("myheader.h", Language::C, &ctx));
+    }
+
+    #[test]
+    fn resolve_import_path_external_returns_none() {
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            ..Default::default()
+        };
+        assert!(resolve_import_path("lodash", "src/a.ts", Language::TypeScript, &ctx).is_none());
+    }
+
+    #[test]
+    fn resolve_import_path_relative_with_extension() {
+        let mut existing = BTreeSet::new();
+        existing.insert("src/foo.ts".to_string());
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            existing_files: existing,
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_import_path("./foo", "src/a.ts", Language::TypeScript, &ctx),
+            Some("src/foo.ts".to_string())
+        );
+    }
+
+    #[test]
+    fn resolve_import_path_javascript_supports_xsjslib() {
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            existing_files: BTreeSet::from(["src/helpers.xsjslib".to_string()]),
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_import_path("./helpers", "src/service.xsjs", Language::JavaScript, &ctx),
+            Some("src/helpers.xsjslib".to_string())
+        );
+    }
+
+    #[test]
+    fn resolve_import_path_javascript_keeps_js_precedence_over_xsjs() {
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            existing_files: BTreeSet::from([
+                "src/helpers.js".to_string(),
+                "src/helpers.xsjs".to_string(),
+                "src/helpers.xsjslib".to_string(),
+            ]),
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_import_path("./helpers", "src/service.xsjs", Language::JavaScript, &ctx),
+            Some("src/helpers.js".to_string())
+        );
+    }
+
+    #[test]
+    fn resolve_import_path_relative_index_file() {
+        let mut existing = BTreeSet::new();
+        existing.insert("src/dir/index.ts".to_string());
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            existing_files: existing,
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_import_path("./dir", "src/a.ts", Language::TypeScript, &ctx),
+            Some("src/dir/index.ts".to_string())
+        );
+    }
+
+    #[test]
+    fn resolve_import_path_relative_exact_no_ext() {
+        let mut existing = BTreeSet::new();
+        existing.insert("src/data.json".to_string());
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            existing_files: existing,
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_import_path("./data.json", "src/a.ts", Language::TypeScript, &ctx),
+            Some("src/data.json".to_string())
+        );
+    }
+
+    #[test]
+    fn resolve_import_path_relative_unresolved_is_none() {
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            ..Default::default()
+        };
+        assert!(resolve_import_path("./missing", "src/a.ts", Language::TypeScript, &ctx).is_none());
+    }
+
+    #[test]
+    fn resolve_import_path_typescript_js_specifier_substitution() {
+        for (language, specifier, existing, expected) in [
+            (Language::TypeScript, "./foo.js", "src/foo.ts", "src/foo.ts"),
+            (Language::Tsx, "./foo.js", "src/foo.tsx", "src/foo.tsx"),
+            (
+                Language::TypeScript,
+                "./foo.jsx",
+                "src/foo.ts",
+                "src/foo.ts",
+            ),
+            (
+                Language::TypeScript,
+                "./foo.mjs",
+                "src/foo.mts",
+                "src/foo.mts",
+            ),
+            (
+                Language::TypeScript,
+                "./foo.cjs",
+                "src/foo.cts",
+                "src/foo.cts",
+            ),
+        ] {
+            let ctx = TestContext {
+                project_root: "/proj".to_string(),
+                existing_files: BTreeSet::from([existing.to_string()]),
+                ..Default::default()
+            };
+            assert_eq!(
+                resolve_import_path(specifier, "src/a.ts", language, &ctx),
+                Some(expected.to_string()),
+                "specifier {specifier} for {language:?}"
+            );
+        }
+
+        let controls = TestContext {
+            project_root: "/proj".to_string(),
+            existing_files: BTreeSet::from([
+                "src/extensionless.ts".to_string(),
+                "src/data.json".to_string(),
+            ]),
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_import_path(
+                "./extensionless",
+                "src/a.ts",
+                Language::TypeScript,
+                &controls,
+            ),
+            Some("src/extensionless.ts".to_string())
+        );
+        assert_eq!(
+            resolve_import_path("./data.json", "src/a.ts", Language::TypeScript, &controls),
+            Some("src/data.json".to_string())
+        );
+        assert!(
+            resolve_import_path("./missing.js", "src/a.ts", Language::TypeScript, &controls,)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn resolve_import_path_typescript_js_specifier_prefers_typescript_source() {
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            existing_files: BTreeSet::from(["src/foo.ts".to_string(), "src/foo.js".to_string()]),
+            ..Default::default()
+        };
+
+        assert_eq!(
+            resolve_import_path("./foo.js", "src/a.ts", Language::TypeScript, &ctx),
+            Some("src/foo.ts".to_string())
+        );
+    }
+
+    #[test]
+    fn resolve_import_path_alias_js_specifier_substitution() {
+        for language in [Language::TypeScript, Language::Tsx] {
+            let ctx = TestContext {
+                project_root: "/proj".to_string(),
+                existing_files: BTreeSet::from(["src/foo.ts".to_string()]),
+                project_aliases: Some(AliasMap {
+                    base_url: "/proj".to_string(),
+                    patterns: vec![AliasPattern {
+                        prefix: "@/".to_string(),
+                        suffix: String::new(),
+                        has_wildcard: true,
+                        replacements: vec!["src/*".to_string()],
+                    }],
+                }),
+                ..Default::default()
+            };
+
+            assert_eq!(
+                resolve_import_path("@/foo.js", "src/a.ts", language, &ctx),
+                Some("src/foo.ts".to_string()),
+                "alias substitution for {language:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn resolve_import_path_js_specifier_substitution_stays_scoped_by_language() {
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            existing_files: BTreeSet::from(["src/foo.ts".to_string()]),
+            ..Default::default()
+        };
+        let non_target_languages_with_extensions = [
+            Language::JavaScript,
+            Language::Jsx,
+            Language::Svelte,
+            Language::Vue,
+            Language::Python,
+            Language::Go,
+            Language::Rust,
+            Language::Java,
+            Language::C,
+            Language::Cpp,
+            Language::CSharp,
+            Language::Php,
+            Language::Ruby,
+            Language::ObjC,
+        ];
+
+        // A leading `.` is always local, so every non-Python relative row reaches
+        // the shared candidate helper; Python stays on its dedicated dotted path.
+        for language in non_target_languages_with_extensions {
+            if language != Language::Python {
+                assert_eq!(
+                    resolve_import_path("./foo.js", "src/a.ts", language, &ctx),
+                    None,
+                    "relative TS substitution leaked into {language:?}"
+                );
+            }
+            // Without a go.mod, Go is rejected as external before the alias helper;
+            // the remaining rows exercise the shared aliased candidate path.
+            assert_eq!(
+                resolve_import_path("@/foo.js", "src/a.ts", language, &ctx),
+                None,
+                "alias TS substitution leaked into {language:?}"
+            );
+        }
+
+        for language in Language::ALL {
+            if !matches!(
+                language,
+                Language::TypeScript | Language::Tsx | Language::Python
+            ) {
+                assert_eq!(
+                    resolve_import_path("./foo.js", "src/a.ts", language, &ctx),
+                    None,
+                    "relative TS substitution leaked into {language:?}"
+                );
+            }
+            if !matches!(language, Language::TypeScript | Language::Tsx) {
+                assert_eq!(
+                    resolve_import_path("@/foo.js", "src/a.ts", language, &ctx),
+                    None,
+                    "alias TS substitution leaked into {language:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn resolve_import_path_python_dotted_relative() {
+        let mut existing = BTreeSet::new();
+        existing.insert("pkg/sub/mod.py".to_string());
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            existing_files: existing,
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_import_path(".sub.mod", "pkg/app.py", Language::Python, &ctx),
+            Some("pkg/sub/mod.py".to_string())
+        );
+    }
+
+    #[test]
+    fn resolve_import_path_python_dotted_package_dir() {
+        let mut existing = BTreeSet::new();
+        existing.insert("pkg/sub".to_string());
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            existing_files: existing,
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_import_path(".sub", "pkg/app.py", Language::Python, &ctx),
+            Some("pkg/sub".to_string())
+        );
+    }
+
+    #[test]
+    fn resolve_import_path_python_parent_relative() {
+        let mut existing = BTreeSet::new();
+        existing.insert("pkg/other.py".to_string());
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            existing_files: existing,
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_import_path("..other", "pkg/sub/app.py", Language::Python, &ctx),
+            Some("pkg/other.py".to_string())
+        );
+    }
+
+    #[test]
+    fn resolve_import_path_fallback_alias() {
+        let mut existing = BTreeSet::new();
+        existing.insert("src/util.ts".to_string());
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            existing_files: existing,
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_import_path("@/util", "src/a.ts", Language::TypeScript, &ctx),
+            Some("src/util.ts".to_string())
+        );
+    }
+
+    #[test]
+    fn resolve_import_path_project_alias_map() {
+        let mut existing = BTreeSet::new();
+        existing.insert("lib/thing.ts".to_string());
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            existing_files: existing,
+            project_aliases: Some(AliasMap {
+                base_url: "/proj".to_string(),
+                patterns: vec![AliasPattern {
+                    prefix: "@lib/".to_string(),
+                    suffix: String::new(),
+                    has_wildcard: true,
+                    replacements: vec!["lib/*".to_string()],
+                }],
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_import_path("@lib/thing", "src/a.ts", Language::TypeScript, &ctx),
+            Some("lib/thing.ts".to_string())
+        );
+    }
+
+    #[test]
+    fn resolve_import_path_workspace_package() {
+        let mut existing = BTreeSet::new();
+        existing.insert("packages/ui/index.ts".to_string());
+        let mut by_name = BTreeMap::new();
+        by_name.insert("@scope/ui".to_string(), "packages/ui".to_string());
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            existing_files: existing,
+            workspace_packages: Some(WorkspacePackages { by_name }),
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_import_path("@scope/ui", "src/a.ts", Language::TypeScript, &ctx),
+            Some("packages/ui/index.ts".to_string())
+        );
+    }
+
+    #[test]
+    fn resolve_import_path_cpp_include_dir_search() {
+        let mut existing = BTreeSet::new();
+        existing.insert("include/lib/header.h".to_string());
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            existing_files: existing,
+            cpp_include_dirs: vec!["include".to_string()],
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_import_path("lib/header.h", "src/a.cpp", Language::Cpp, &ctx),
+            Some("include/lib/header.h".to_string())
+        );
+    }
+
+    #[test]
+    fn resolve_import_path_cpp_include_dir_with_extension_inference() {
+        let mut existing = BTreeSet::new();
+        existing.insert("include/foo.h".to_string());
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            existing_files: existing,
+            cpp_include_dirs: vec!["include".to_string()],
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_import_path("foo", "src/a.c", Language::C, &ctx),
+            Some("include/foo.h".to_string())
+        );
+    }
+
+    #[test]
+    fn resolve_import_path_cpp_include_not_found() {
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            cpp_include_dirs: vec!["include".to_string()],
+            ..Default::default()
+        };
+        assert!(resolve_import_path("missing.h", "src/a.cpp", Language::Cpp, &ctx).is_none());
+    }
+
+    #[test]
+    fn is_php_include_path_ref_detection() {
+        let with_slash = reference("lib/foo", EdgeKind::Imports, "a.php", Language::Php);
+        assert!(is_php_include_path_ref(&with_slash));
+        let with_dot = reference("foo.php", EdgeKind::Imports, "a.php", Language::Php);
+        assert!(is_php_include_path_ref(&with_dot));
+        let namespace_use = reference("Foo", EdgeKind::Imports, "a.php", Language::Php);
+        assert!(!is_php_include_path_ref(&namespace_use));
+        let not_import = reference("lib/foo", EdgeKind::Calls, "a.php", Language::Php);
+        assert!(!is_php_include_path_ref(&not_import));
+        let not_php = reference("lib/foo", EdgeKind::Imports, "a.ts", Language::TypeScript);
+        assert!(!is_php_include_path_ref(&not_php));
+    }
+
+    #[test]
+    fn resolve_jvm_import_single_candidate() {
+        let target = node(
+            "class:1",
+            "MyClass",
+            NodeKind::Class,
+            "com/example/MyClass.java",
+            Language::Java,
+        );
+        let ctx = TestContext {
+            nodes: vec![{
+                let mut n = target.clone();
+                n.qualified_name = "com.example::MyClass".to_string();
+                n
+            }],
+            ..Default::default()
+        };
+        let r = reference(
+            "com.example.MyClass",
+            EdgeKind::Imports,
+            "Other.java",
+            Language::Java,
+        );
+        let resolved = resolve_jvm_import(&r, &ctx).expect("resolves");
+        assert_eq!(resolved.target_node_id, "class:1");
+        assert_eq!(resolved.confidence, 0.95);
+        assert_eq!(resolved.resolved_by, ResolvedBy::Import);
+    }
+
+    #[test]
+    fn resolve_jvm_import_rejects_non_import_and_non_jvm() {
+        let ctx = TestContext::default();
+        let not_import = reference("a.B", EdgeKind::Calls, "X.java", Language::Java);
+        assert!(resolve_jvm_import(&not_import, &ctx).is_none());
+        let not_jvm = reference("a.B", EdgeKind::Imports, "X.ts", Language::TypeScript);
+        assert!(resolve_jvm_import(&not_jvm, &ctx).is_none());
+    }
+
+    #[test]
+    fn resolve_jvm_import_rejects_no_dot_leading_dot_and_wildcard() {
+        let ctx = TestContext::default();
+        let no_dot = reference("Bare", EdgeKind::Imports, "X.java", Language::Java);
+        assert!(resolve_jvm_import(&no_dot, &ctx).is_none());
+        let leading = reference(".B", EdgeKind::Imports, "X.java", Language::Java);
+        assert!(resolve_jvm_import(&leading, &ctx).is_none());
+        let wildcard = reference("com.example.*", EdgeKind::Imports, "X.java", Language::Java);
+        assert!(resolve_jvm_import(&wildcard, &ctx).is_none());
+    }
+
+    #[test]
+    fn resolve_jvm_import_no_candidates_is_none() {
+        let ctx = TestContext::default();
+        let r = reference(
+            "com.example.Missing",
+            EdgeKind::Imports,
+            "X.java",
+            Language::Java,
+        );
+        assert!(resolve_jvm_import(&r, &ctx).is_none());
+    }
+
+    #[test]
+    fn resolve_jvm_import_picks_closest_by_proximity() {
+        let near = {
+            let mut n = node(
+                "class:near",
+                "Svc",
+                NodeKind::Class,
+                "com/example/app/Svc.java",
+                Language::Java,
+            );
+            n.qualified_name = "com.example::Svc".to_string();
+            n
+        };
+        let far = {
+            let mut n = node(
+                "class:far",
+                "Svc",
+                NodeKind::Class,
+                "org/other/Svc.java",
+                Language::Java,
+            );
+            n.qualified_name = "com.example::Svc".to_string();
+            n
+        };
+        let ctx = TestContext {
+            nodes: vec![far, near],
+            ..Default::default()
+        };
+        let r = reference(
+            "com.example.Svc",
+            EdgeKind::Imports,
+            "com/example/app/Caller.java",
+            Language::Java,
+        );
+        let resolved = resolve_jvm_import(&r, &ctx).expect("resolves");
+        assert_eq!(resolved.target_node_id, "class:near");
+    }
+
+    #[test]
+    fn resolve_jvm_import_prefers_expect_decorator_on_tie() {
+        let plain = {
+            let mut n = node(
+                "class:plain",
+                "Svc",
+                NodeKind::Class,
+                "com/example/Svc.java",
+                Language::Java,
+            );
+            n.qualified_name = "com.example::Svc".to_string();
+            n
+        };
+        let expected = {
+            let mut n = node(
+                "class:expect",
+                "Svc",
+                NodeKind::Class,
+                "com/example/Svc.java",
+                Language::Java,
+            );
+            n.qualified_name = "com.example::Svc".to_string();
+            n.decorators = vec!["expect".to_string()];
+            n
+        };
+        let ctx = TestContext {
+            nodes: vec![plain, expected],
+            ..Default::default()
+        };
+        let r = reference(
+            "com.example.Svc",
+            EdgeKind::Imports,
+            "com/example/Caller.java",
+            Language::Java,
+        );
+        let resolved = resolve_jvm_import(&r, &ctx).expect("resolves");
+        assert_eq!(resolved.target_node_id, "class:expect");
+    }
+
+    #[test]
+    fn resolve_via_import_cpp_sibling_include() {
+        let sibling = file_node("src/util.h", Language::Cpp);
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            nodes: vec![sibling],
+            ..Default::default()
+        };
+        let r = reference("util.h", EdgeKind::Imports, "src/main.cpp", Language::Cpp);
+        let resolved = resolve_via_import(&r, &ctx).expect("resolves");
+        assert_eq!(resolved.target_node_id, "file:src/util.h");
+        assert_eq!(resolved.confidence, 0.92);
+    }
+
+    #[test]
+    fn resolve_via_import_cpp_via_resolve_import_path() {
+        let mut existing = BTreeSet::new();
+        existing.insert("include/lib.h".to_string());
+        let file = file_node("include/lib.h", Language::Cpp);
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            existing_files: existing,
+            nodes: vec![file],
+            cpp_include_dirs: vec!["include".to_string()],
+            ..Default::default()
+        };
+        let r = reference("lib.h", EdgeKind::Imports, "src/main.cpp", Language::Cpp);
+        let resolved = resolve_via_import(&r, &ctx).expect("resolves");
+        assert_eq!(resolved.target_node_id, "file:include/lib.h");
+        assert_eq!(resolved.confidence, 0.9);
+    }
+
+    #[test]
+    fn resolve_via_import_cpp_unresolved_is_none() {
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            ..Default::default()
+        };
+        let r = reference(
+            "missing.h",
+            EdgeKind::Imports,
+            "src/main.cpp",
+            Language::Cpp,
+        );
+        assert!(resolve_via_import(&r, &ctx).is_none());
+    }
+
+    #[test]
+    fn resolve_via_import_php_include_path() {
+        let mut existing = BTreeSet::new();
+        existing.insert("lib/helper.php".to_string());
+        let file = file_node("lib/helper.php", Language::Php);
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            existing_files: existing,
+            nodes: vec![file],
+            ..Default::default()
+        };
+        let r = reference(
+            "lib/helper.php",
+            EdgeKind::Imports,
+            "app.php",
+            Language::Php,
+        );
+        let resolved = resolve_via_import(&r, &ctx).expect("resolves");
+        assert_eq!(resolved.target_node_id, "file:lib/helper.php");
+        assert_eq!(resolved.confidence, 0.9);
+    }
+
+    #[test]
+    fn resolve_via_import_php_include_unresolved_is_none() {
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            ..Default::default()
+        };
+        let r = reference(
+            "lib/missing.php",
+            EdgeKind::Imports,
+            "app.php",
+            Language::Php,
+        );
+        assert!(resolve_via_import(&r, &ctx).is_none());
+    }
+
+    #[test]
+    fn resolve_via_import_empty_imports_and_unreadable_file_is_none() {
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            ..Default::default()
+        };
+        let r = reference("foo", EdgeKind::Calls, "src/a.ts", Language::TypeScript);
+        assert!(resolve_via_import(&r, &ctx).is_none());
+    }
+
+    #[test]
+    fn resolve_via_import_generic_named_symbol() {
+        let mut existing = BTreeSet::new();
+        existing.insert("src/foo.ts".to_string());
+        let mut import_mappings = BTreeMap::new();
+        import_mappings.insert("src/a.ts".to_string(), vec![mapping("bar", "bar", "./foo")]);
+        let target = exported(node(
+            "function:bar",
+            "bar",
+            NodeKind::Function,
+            "src/foo.ts",
+            Language::TypeScript,
+        ));
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            existing_files: existing,
+            import_mappings,
+            nodes: vec![target],
+            ..Default::default()
+        };
+        let r = reference("bar", EdgeKind::Calls, "src/a.ts", Language::TypeScript);
+        let resolved = resolve_via_import(&r, &ctx).expect("resolves");
+        assert_eq!(resolved.target_node_id, "function:bar");
+        assert_eq!(resolved.confidence, 0.9);
+    }
+
+    #[test]
+    fn resolve_via_import_object_literal_member_by_containment() {
+        let mut existing = BTreeSet::new();
+        existing.insert("src/api.ts".to_string());
+        let mut import_mappings = BTreeMap::new();
+        import_mappings.insert(
+            "src/use.ts".to_string(),
+            vec![mapping("api", "api", "./api")],
+        );
+        let mut api = exported(node(
+            "constant:api",
+            "api",
+            NodeKind::Constant,
+            "src/api.ts",
+            Language::TypeScript,
+        ));
+        api.start_line = 1;
+        api.end_line = 6;
+        let mut member = node(
+            "function:call-member",
+            "call",
+            NodeKind::Function,
+            "src/api.ts",
+            Language::TypeScript,
+        );
+        member.start_line = 2;
+        member.end_line = 2;
+        let mut decoy = node(
+            "function:call-decoy",
+            "call",
+            NodeKind::Function,
+            "src/api.ts",
+            Language::TypeScript,
+        );
+        decoy.start_line = 10;
+        decoy.end_line = 10;
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            existing_files: existing,
+            import_mappings,
+            nodes: vec![api, member, decoy],
+            ..Default::default()
+        };
+        let reference = reference(
+            "api.call",
+            EdgeKind::Calls,
+            "src/use.ts",
+            Language::TypeScript,
+        );
+
+        let resolved = resolve_via_import(&reference, &ctx).expect("literal member");
+        assert_eq!(resolved.target_node_id, "function:call-member");
+        assert_eq!(resolved.resolved_by, ResolvedBy::Import);
+        assert_eq!(resolved.confidence, 0.9);
+    }
+
+    #[test]
+    fn resolve_via_import_generic_default_import() {
+        let mut existing = BTreeSet::new();
+        existing.insert("src/foo.ts".to_string());
+        let mut import_mappings = BTreeMap::new();
+        import_mappings.insert(
+            "src/a.ts".to_string(),
+            vec![ImportMapping {
+                local_name: "Foo".to_string(),
+                exported_name: "default".to_string(),
+                source: "./foo".to_string(),
+                is_default: true,
+                is_namespace: false,
+            }],
+        );
+        let target = exported(node(
+            "function:foo",
+            "foo",
+            NodeKind::Function,
+            "src/foo.ts",
+            Language::TypeScript,
+        ));
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            existing_files: existing,
+            import_mappings,
+            nodes: vec![target],
+            ..Default::default()
+        };
+        let r = reference("Foo", EdgeKind::Calls, "src/a.ts", Language::TypeScript);
+        let resolved = resolve_via_import(&r, &ctx).expect("resolves");
+        assert_eq!(resolved.target_node_id, "function:foo");
+    }
+
+    #[test]
+    fn resolve_via_import_namespace_member() {
+        let mut existing = BTreeSet::new();
+        existing.insert("src/ns.ts".to_string());
+        let mut import_mappings = BTreeMap::new();
+        import_mappings.insert(
+            "src/a.ts".to_string(),
+            vec![ImportMapping {
+                local_name: "ns".to_string(),
+                exported_name: "*".to_string(),
+                source: "./ns".to_string(),
+                is_default: false,
+                is_namespace: true,
+            }],
+        );
+        let target = exported(node(
+            "function:helper",
+            "helper",
+            NodeKind::Function,
+            "src/ns.ts",
+            Language::TypeScript,
+        ));
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            existing_files: existing,
+            import_mappings,
+            nodes: vec![target],
+            ..Default::default()
+        };
+        let r = reference(
+            "ns.helper",
+            EdgeKind::Calls,
+            "src/a.ts",
+            Language::TypeScript,
+        );
+        let resolved = resolve_via_import(&r, &ctx).expect("resolves");
+        assert_eq!(resolved.target_node_id, "function:helper");
+    }
+
+    #[test]
+    fn resolve_via_import_static_member_descent() {
+        let mut existing = BTreeSet::new();
+        existing.insert("src/factory.ts".to_string());
+        let mut import_mappings = BTreeMap::new();
+        import_mappings.insert(
+            "src/a.ts".to_string(),
+            vec![mapping("Factory", "Factory", "./factory")],
+        );
+        let class_node = {
+            let mut n = exported(node(
+                "class:Factory",
+                "Factory",
+                NodeKind::Class,
+                "src/factory.ts",
+                Language::TypeScript,
+            ));
+            n.qualified_name = "Factory".to_string();
+            n
+        };
+        let method = {
+            let mut n = node(
+                "method:create",
+                "create",
+                NodeKind::Method,
+                "src/factory.ts",
+                Language::TypeScript,
+            );
+            n.qualified_name = "Factory::create".to_string();
+            n
+        };
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            existing_files: existing,
+            import_mappings,
+            nodes: vec![class_node, method],
+            ..Default::default()
+        };
+        let r = reference(
+            "Factory.create",
+            EdgeKind::Calls,
+            "src/a.ts",
+            Language::TypeScript,
+        );
+        let resolved = resolve_via_import(&r, &ctx).expect("resolves");
+        assert_eq!(resolved.target_node_id, "method:create");
+    }
+
+    #[test]
+    fn resolve_module_import_to_file_namespace() {
+        let mut existing = BTreeSet::new();
+        existing.insert("src/ns.ts".to_string());
+        let mut import_mappings = BTreeMap::new();
+        import_mappings.insert(
+            "src/a.ts".to_string(),
+            vec![ImportMapping {
+                local_name: "ns".to_string(),
+                exported_name: "*".to_string(),
+                source: "./ns".to_string(),
+                is_default: false,
+                is_namespace: true,
+            }],
+        );
+        let file = file_node("src/ns.ts", Language::TypeScript);
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            existing_files: existing,
+            import_mappings,
+            nodes: vec![file],
+            ..Default::default()
+        };
+        let r = reference("ns", EdgeKind::Imports, "src/a.ts", Language::TypeScript);
+        let resolved = resolve_via_import(&r, &ctx).expect("resolves");
+        assert_eq!(resolved.target_node_id, "file:src/ns.ts");
+    }
+
+    #[test]
+    fn resolve_go_cross_package_reference_resolves_exported_member() {
+        let mut import_mappings = BTreeMap::new();
+        import_mappings.insert(
+            "main.go".to_string(),
+            vec![ImportMapping {
+                local_name: "pkga".to_string(),
+                exported_name: "*".to_string(),
+                source: "example.com/proj/pkga".to_string(),
+                is_default: false,
+                is_namespace: true,
+            }],
+        );
+        let target = {
+            let mut n = exported(node(
+                "function:FuncX",
+                "FuncX",
+                NodeKind::Function,
+                "pkga/x.go",
+                Language::Go,
+            ));
+            n.is_exported = true;
+            n
+        };
+        let mut existing = BTreeSet::new();
+        existing.insert("pkga/x.go".to_string());
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            existing_files: existing,
+            file_contents: {
+                let mut m = BTreeMap::new();
+                m.insert("main.go".to_string(), "package main".to_string());
+                m
+            },
+            import_mappings,
+            nodes: vec![target],
+            go_module: Some(GoModule {
+                module_path: "example.com/proj".to_string(),
+                dir: String::new(),
+            }),
+            ..Default::default()
+        };
+        let r = reference("pkga.FuncX", EdgeKind::Calls, "main.go", Language::Go);
+        let resolved = resolve_via_import(&r, &ctx).expect("resolves");
+        assert_eq!(resolved.target_node_id, "function:FuncX");
+    }
+
+    #[test]
+    fn resolve_python_module_member_resolves() {
+        let mut existing = BTreeSet::new();
+        existing.insert("pkg/mod.py".to_string());
+        let mut import_mappings = BTreeMap::new();
+        import_mappings.insert(
+            "app.py".to_string(),
+            vec![ImportMapping {
+                local_name: "mod".to_string(),
+                exported_name: "*".to_string(),
+                source: "pkg.mod".to_string(),
+                is_default: false,
+                is_namespace: true,
+            }],
+        );
+        let helper = node(
+            "function:helper",
+            "helper",
+            NodeKind::Function,
+            "pkg/mod.py",
+            Language::Python,
+        );
+        let mod_file = {
+            let mut n = file_node("pkg/mod.py", Language::Python);
+            n.name = "mod.py".to_string();
+            n
+        };
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            existing_files: existing,
+            file_contents: {
+                let mut m = BTreeMap::new();
+                m.insert("app.py".to_string(), "import mod".to_string());
+                m
+            },
+            import_mappings,
+            nodes: vec![helper, mod_file],
+            ..Default::default()
+        };
+        let r = reference("mod.helper", EdgeKind::Calls, "app.py", Language::Python);
+        let resolved = resolve_via_import(&r, &ctx).expect("resolves");
+        assert_eq!(resolved.target_node_id, "function:helper");
+        assert_eq!(resolved.confidence, 0.85);
+    }
+
+    #[test]
+    fn resolve_python_module_member_uses_exported_name_for_from_import_alias() {
+        let mut existing = BTreeSet::new();
+        existing.insert("pkg/module.py".to_string());
+        let mut import_mappings = BTreeMap::new();
+        import_mappings.insert(
+            "app.py".to_string(),
+            vec![ImportMapping {
+                local_name: "mod_alias".to_string(),
+                exported_name: "module".to_string(),
+                source: "pkg".to_string(),
+                is_default: false,
+                is_namespace: false,
+            }],
+        );
+        let target = node(
+            "function:func",
+            "func",
+            NodeKind::Function,
+            "pkg/module.py",
+            Language::Python,
+        );
+        let module_file = file_node("pkg/module.py", Language::Python);
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            existing_files: existing,
+            import_mappings,
+            nodes: vec![target, module_file],
+            ..Default::default()
+        };
+        let r = reference(
+            "mod_alias.func",
+            EdgeKind::Calls,
+            "app.py",
+            Language::Python,
+        );
+
+        let resolved = resolve_via_import(&r, &ctx).expect("aliased submodule resolves");
+        assert_eq!(resolved.target_node_id, "function:func");
+        assert!(python_module_member_is_claimed(&r, &ctx));
+    }
+
+    #[test]
+    fn resolve_python_plain_module_alias_remains_supported() {
+        let mut existing = BTreeSet::new();
+        existing.insert("top_level.py".to_string());
+        let mut import_mappings = BTreeMap::new();
+        import_mappings.insert(
+            "app.py".to_string(),
+            vec![ImportMapping {
+                local_name: "tl".to_string(),
+                exported_name: "*".to_string(),
+                source: "top_level".to_string(),
+                is_default: false,
+                is_namespace: true,
+            }],
+        );
+        let target = node(
+            "function:top_func",
+            "top_func",
+            NodeKind::Function,
+            "top_level.py",
+            Language::Python,
+        );
+        let module_file = file_node("top_level.py", Language::Python);
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            existing_files: existing,
+            import_mappings,
+            nodes: vec![target, module_file],
+            ..Default::default()
+        };
+        let r = reference("tl.top_func", EdgeKind::Calls, "app.py", Language::Python);
+
+        let resolved = resolve_via_import(&r, &ctx).expect("plain module alias resolves");
+        assert_eq!(resolved.target_node_id, "function:top_func");
+        assert!(python_module_member_is_claimed(&r, &ctx));
+    }
+
+    #[test]
+    fn python_from_import_without_submodule_keeps_member_semantics() {
+        let mut import_mappings = BTreeMap::new();
+        import_mappings.insert(
+            "app.py".to_string(),
+            vec![ImportMapping {
+                local_name: "Alias".to_string(),
+                exported_name: "Thing".to_string(),
+                source: "pkg".to_string(),
+                is_default: false,
+                is_namespace: false,
+            }],
+        );
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            import_mappings,
+            ..Default::default()
+        };
+        let r = reference("Alias.run", EdgeKind::Calls, "app.py", Language::Python);
+
+        assert!(!python_module_member_is_claimed(&r, &ctx));
+        assert!(resolve_via_import(&r, &ctx).is_none());
+    }
+
+    #[test]
+    fn python_aliased_member_function_ref_resolves_in_its_module() {
+        let mut existing = BTreeSet::new();
+        existing.insert("pkg/types.py".to_string());
+        let mut import_mappings = BTreeMap::new();
+        import_mappings.insert(
+            "app.py".to_string(),
+            vec![ImportMapping {
+                local_name: "Alias".to_string(),
+                exported_name: "Thing".to_string(),
+                source: "pkg.types".to_string(),
+                is_default: false,
+                is_namespace: false,
+            }],
+        );
+        let target = node(
+            "class:thing",
+            "Thing",
+            NodeKind::Class,
+            "pkg/types.py",
+            Language::Python,
+        );
+        let module_file = file_node("pkg/types.py", Language::Python);
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            existing_files: existing,
+            import_mappings,
+            nodes: vec![target, module_file],
+            ..Default::default()
+        };
+        let mut reference = reference("Alias", EdgeKind::References, "app.py", Language::Python);
+        reference.is_function_ref = true;
+
+        let resolved = resolve_via_import(&reference, &ctx).expect("aliased member value");
+        assert_eq!(resolved.target_node_id, "class:thing");
+    }
+
+    #[test]
+    fn python_duplicate_module_alias_is_claimed_but_unresolved() {
+        let mut existing = BTreeSet::new();
+        existing.insert("a.py".to_string());
+        existing.insert("b.py".to_string());
+        let mut import_mappings = BTreeMap::new();
+        import_mappings.insert(
+            "app.py".to_string(),
+            vec![
+                ImportMapping {
+                    local_name: "dup".to_string(),
+                    exported_name: "*".to_string(),
+                    source: "a".to_string(),
+                    is_default: false,
+                    is_namespace: true,
+                },
+                ImportMapping {
+                    local_name: "dup".to_string(),
+                    exported_name: "*".to_string(),
+                    source: "b".to_string(),
+                    is_default: false,
+                    is_namespace: true,
+                },
+            ],
+        );
+        let target = node(
+            "function:run",
+            "run",
+            NodeKind::Function,
+            "a.py",
+            Language::Python,
+        );
+        let a_file = file_node("a.py", Language::Python);
+        let b_file = file_node("b.py", Language::Python);
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            existing_files: existing,
+            import_mappings,
+            nodes: vec![target, a_file, b_file],
+            ..Default::default()
+        };
+        let r = reference("dup.run", EdgeKind::Calls, "app.py", Language::Python);
+
+        assert!(python_module_member_is_claimed(&r, &ctx));
+        assert!(resolve_via_import(&r, &ctx).is_none());
+    }
+
+    #[test]
+    fn python_duplicate_member_in_module_is_claimed_but_unresolved() {
+        let mut existing = BTreeSet::new();
+        existing.insert("pkg/mod.py".to_string());
+        let mut import_mappings = BTreeMap::new();
+        import_mappings.insert(
+            "app.py".to_string(),
+            vec![ImportMapping {
+                local_name: "mod".to_string(),
+                exported_name: "*".to_string(),
+                source: "pkg.mod".to_string(),
+                is_default: false,
+                is_namespace: true,
+            }],
+        );
+        let first = node(
+            "function:first",
+            "run",
+            NodeKind::Function,
+            "pkg/mod.py",
+            Language::Python,
+        );
+        let second = node(
+            "function:second",
+            "run",
+            NodeKind::Function,
+            "pkg/mod.py",
+            Language::Python,
+        );
+        let module_file = file_node("pkg/mod.py", Language::Python);
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            existing_files: existing,
+            import_mappings,
+            nodes: vec![first, second, module_file],
+            ..Default::default()
+        };
+        let r = reference("mod.run", EdgeKind::Calls, "app.py", Language::Python);
+
+        assert!(python_module_member_is_claimed(&r, &ctx));
+        assert!(resolve_via_import(&r, &ctx).is_none());
+    }
+
+    #[test]
+    fn resolve_python_absolute_module_import() {
+        let mod_file = file_node("a/b/c.py", Language::Python);
+        let name_file = {
+            let mut n = mod_file.clone();
+            n.name = "c.py".to_string();
+            n
+        };
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            file_contents: {
+                let mut m = BTreeMap::new();
+                m.insert("app.py".to_string(), "import a.b.c".to_string());
+                m
+            },
+            nodes: vec![name_file],
+            ..Default::default()
+        };
+        let r = reference("a.b.c", EdgeKind::Imports, "app.py", Language::Python);
+        let resolved = resolve_via_import(&r, &ctx).expect("resolves");
+        assert_eq!(resolved.target_node_id, "file:a/b/c.py");
+    }
+
+    #[test]
+    fn resolve_rust_path_reference_via_crate_root() {
+        let mut existing = BTreeSet::new();
+        existing.insert("src/lib.rs".to_string());
+        existing.insert("src/utils.rs".to_string());
+        let leaf = node(
+            "function:helper",
+            "helper",
+            NodeKind::Function,
+            "src/utils.rs",
+            Language::Rust,
+        );
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            existing_files: existing,
+            file_contents: {
+                let mut m = BTreeMap::new();
+                m.insert(
+                    "src/main_mod.rs".to_string(),
+                    "use crate::utils::helper;".to_string(),
+                );
+                m
+            },
+            nodes: vec![leaf],
+            ..Default::default()
+        };
+        let r = reference(
+            "crate::utils::helper",
+            EdgeKind::Calls,
+            "src/main_mod.rs",
+            Language::Rust,
+        );
+        let resolved = resolve_via_import(&r, &ctx).expect("resolves");
+        assert_eq!(resolved.target_node_id, "function:helper");
+    }
+
+    #[test]
+    fn resolve_lua_require_dotted_module() {
+        let mut existing = BTreeSet::new();
+        existing.insert("game/lib/mod.lua".to_string());
+        let file = file_node("game/lib/mod.lua", Language::Lua);
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            existing_files: existing,
+            file_contents: {
+                let mut m = BTreeMap::new();
+                m.insert(
+                    "game/main.lua".to_string(),
+                    "require('lib.mod')".to_string(),
+                );
+                m
+            },
+            nodes: vec![file],
+            ..Default::default()
+        };
+        let r = reference(
+            "game.lib.mod",
+            EdgeKind::Imports,
+            "game/main.lua",
+            Language::Lua,
+        );
+        let resolved = resolve_via_import(&r, &ctx).expect("resolves");
+        assert_eq!(resolved.target_node_id, "file:game/lib/mod.lua");
+    }
+
+    #[test]
+    fn resolve_java_imported_reference_qualified_member() {
+        let mut import_mappings = BTreeMap::new();
+        import_mappings.insert(
+            "Caller.java".to_string(),
+            vec![mapping("Utils", "Utils", "com.example.Utils")],
+        );
+        let member = node(
+            "method:doIt",
+            "doIt",
+            NodeKind::Method,
+            "com/example/Utils.java",
+            Language::Java,
+        );
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            file_contents: {
+                let mut m = BTreeMap::new();
+                m.insert(
+                    "Caller.java".to_string(),
+                    "import com.example.Utils;".to_string(),
+                );
+                m
+            },
+            import_mappings,
+            nodes: vec![member],
+            ..Default::default()
+        };
+        let r = reference("Utils.doIt", EdgeKind::Calls, "Caller.java", Language::Java);
+        let resolved = resolve_via_import(&r, &ctx).expect("resolves");
+        assert_eq!(resolved.target_node_id, "method:doIt");
+    }
+
+    #[test]
+    fn find_exported_symbol_local_alias_const_form_prefers_original_function() {
+        let target = node(
+            "function:fn",
+            "fn",
+            NodeKind::Function,
+            "src/mod.ts",
+            Language::TypeScript,
+        );
+        let alias = exported(node(
+            "constant:a",
+            "a",
+            NodeKind::Constant,
+            "src/mod.ts",
+            Language::TypeScript,
+        ));
+        let mut re_exports = BTreeMap::new();
+        re_exports.insert(
+            "src/mod.ts".to_string(),
+            vec![ReExport::LocalAlias {
+                exported_name: "a".to_string(),
+                original_name: "fn".to_string(),
+            }],
+        );
+        let ctx = TestContext {
+            nodes: vec![alias, target],
+            re_exports,
+            ..Default::default()
+        };
+        let want = Want {
+            is_default: false,
+            is_namespace: false,
+            exported_name: "a".to_string(),
+            member_name: None,
+        };
+
+        let found = find_exported_symbol(
+            "src/mod.ts",
+            &want,
+            Language::TypeScript,
+            &ctx,
+            &mut BTreeSet::new(),
+            0,
+        )
+        .expect("local const alias resolves");
+
+        assert_eq!(found.id, "function:fn");
+    }
+
+    #[test]
+    fn find_exported_symbol_local_alias_named_form_targets_unexported_function() {
+        let target = node(
+            "function:fn",
+            "fn",
+            NodeKind::Function,
+            "src/mod.ts",
+            Language::TypeScript,
+        );
+        let mut re_exports = BTreeMap::new();
+        re_exports.insert(
+            "src/mod.ts".to_string(),
+            vec![ReExport::LocalAlias {
+                exported_name: "a".to_string(),
+                original_name: "fn".to_string(),
+            }],
+        );
+        let ctx = TestContext {
+            nodes: vec![target],
+            re_exports,
+            ..Default::default()
+        };
+        let want = Want {
+            is_default: false,
+            is_namespace: false,
+            exported_name: "a".to_string(),
+            member_name: None,
+        };
+
+        let found = find_exported_symbol(
+            "src/mod.ts",
+            &want,
+            Language::TypeScript,
+            &ctx,
+            &mut BTreeSet::new(),
+            0,
+        )
+        .expect("local named alias resolves");
+
+        assert_eq!(found.id, "function:fn");
+    }
+
+    #[test]
+    fn find_exported_symbol_local_alias_default_form_targets_unexported_function() {
+        let target = node(
+            "function:fn",
+            "fn",
+            NodeKind::Function,
+            "src/mod.ts",
+            Language::TypeScript,
+        );
+        let mut re_exports = BTreeMap::new();
+        re_exports.insert(
+            "src/mod.ts".to_string(),
+            vec![ReExport::LocalAlias {
+                exported_name: "default".to_string(),
+                original_name: "fn".to_string(),
+            }],
+        );
+        let ctx = TestContext {
+            nodes: vec![target],
+            re_exports,
+            ..Default::default()
+        };
+        let want = Want {
+            is_default: true,
+            is_namespace: false,
+            exported_name: "default".to_string(),
+            member_name: None,
+        };
+
+        let found = find_exported_symbol(
+            "src/mod.ts",
+            &want,
+            Language::TypeScript,
+            &ctx,
+            &mut BTreeSet::new(),
+            0,
+        )
+        .expect("local default alias resolves");
+
+        assert_eq!(found.id, "function:fn");
+    }
+
+    #[test]
+    fn find_exported_symbol_local_alias_default_form_ignores_unrelated_exported_function() {
+        let target = node(
+            "function:fn",
+            "fn",
+            NodeKind::Function,
+            "src/mod.ts",
+            Language::TypeScript,
+        );
+        let unrelated = exported(node(
+            "function:other",
+            "other",
+            NodeKind::Function,
+            "src/mod.ts",
+            Language::TypeScript,
+        ));
+        let mut re_exports = BTreeMap::new();
+        re_exports.insert(
+            "src/mod.ts".to_string(),
+            vec![ReExport::LocalAlias {
+                exported_name: "default".to_string(),
+                original_name: "fn".to_string(),
+            }],
+        );
+        let ctx = TestContext {
+            nodes: vec![unrelated, target],
+            re_exports,
+            ..Default::default()
+        };
+        let want = Want {
+            is_default: true,
+            is_namespace: false,
+            exported_name: "default".to_string(),
+            member_name: None,
+        };
+
+        let found = find_exported_symbol(
+            "src/mod.ts",
+            &want,
+            Language::TypeScript,
+            &ctx,
+            &mut BTreeSet::new(),
+            0,
+        )
+        .expect("local default alias resolves");
+
+        assert_eq!(found.id, "function:fn");
+    }
+
+    #[test]
+    fn find_exported_symbol_follows_named_reexport_chain() {
+        let mut existing = BTreeSet::new();
+        existing.insert("src/index.ts".to_string());
+        existing.insert("src/impl.ts".to_string());
+        let mut re_exports = BTreeMap::new();
+        re_exports.insert(
+            "src/index.ts".to_string(),
+            vec![ReExport::Named {
+                exported_name: "Widget".to_string(),
+                original_name: "Widget".to_string(),
+                source: "./impl".to_string(),
+            }],
+        );
+        let target = exported(node(
+            "class:Widget",
+            "Widget",
+            NodeKind::Class,
+            "src/impl.ts",
+            Language::TypeScript,
+        ));
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            existing_files: existing,
+            re_exports,
+            nodes: vec![target],
+            ..Default::default()
+        };
+        let want = Want {
+            is_default: false,
+            is_namespace: false,
+            exported_name: "Widget".to_string(),
+            member_name: None,
+        };
+        let found = find_exported_symbol(
+            "src/index.ts",
+            &want,
+            Language::TypeScript,
+            &ctx,
+            &mut BTreeSet::new(),
+            0,
+        )
+        .expect("found via re-export");
+        assert_eq!(found.id, "class:Widget");
+    }
+
+    #[test]
+    fn find_exported_symbol_follows_wildcard_reexport() {
+        let mut existing = BTreeSet::new();
+        existing.insert("src/index.ts".to_string());
+        existing.insert("src/impl.ts".to_string());
+        let mut re_exports = BTreeMap::new();
+        re_exports.insert(
+            "src/index.ts".to_string(),
+            vec![ReExport::Wildcard {
+                source: "./impl".to_string(),
+            }],
+        );
+        let target = exported(node(
+            "function:go",
+            "go",
+            NodeKind::Function,
+            "src/impl.ts",
+            Language::TypeScript,
+        ));
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            existing_files: existing,
+            re_exports,
+            nodes: vec![target],
+            ..Default::default()
+        };
+        let want = Want {
+            is_default: false,
+            is_namespace: false,
+            exported_name: "go".to_string(),
+            member_name: None,
+        };
+        let found = find_exported_symbol(
+            "src/index.ts",
+            &want,
+            Language::TypeScript,
+            &ctx,
+            &mut BTreeSet::new(),
+            0,
+        )
+        .expect("found via wildcard");
+        assert_eq!(found.id, "function:go");
+    }
+
+    #[test]
+    fn find_exported_symbol_respects_depth_and_visited_guards() {
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            ..Default::default()
+        };
+        let want = Want {
+            is_default: false,
+            is_namespace: false,
+            exported_name: "x".to_string(),
+            member_name: None,
+        };
+        assert!(
+            find_exported_symbol(
+                "src/a.ts",
+                &want,
+                Language::TypeScript,
+                &ctx,
+                &mut BTreeSet::new(),
+                REEXPORT_MAX_DEPTH + 1,
+            )
+            .is_none()
+        );
+
+        let mut visited = BTreeSet::new();
+        visited.insert("src/a.ts".to_string());
+        assert!(
+            find_exported_symbol(
+                "src/a.ts",
+                &want,
+                Language::TypeScript,
+                &ctx,
+                &mut visited,
+                0,
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn find_exported_symbol_default_and_namespace_hits() {
+        let comp = exported(node(
+            "component:C",
+            "C",
+            NodeKind::Component,
+            "src/c.tsx",
+            Language::Tsx,
+        ));
+        let ctx = TestContext {
+            project_root: "/proj".to_string(),
+            nodes: vec![comp],
+            ..Default::default()
+        };
+        let want_default = Want {
+            is_default: true,
+            is_namespace: false,
+            exported_name: "default".to_string(),
+            member_name: None,
+        };
+        let found = find_exported_symbol(
+            "src/c.tsx",
+            &want_default,
+            Language::Tsx,
+            &ctx,
+            &mut BTreeSet::new(),
+            0,
+        )
+        .expect("default hit");
+        assert_eq!(found.id, "component:C");
+
+        let member = exported(node(
+            "function:m",
+            "m",
+            NodeKind::Function,
+            "src/ns.ts",
+            Language::TypeScript,
+        ));
+        let ctx2 = TestContext {
+            project_root: "/proj".to_string(),
+            nodes: vec![member],
+            ..Default::default()
+        };
+        let want_ns = Want {
+            is_default: false,
+            is_namespace: true,
+            exported_name: "*".to_string(),
+            member_name: Some("m".to_string()),
+        };
+        let found2 = find_exported_symbol(
+            "src/ns.ts",
+            &want_ns,
+            Language::TypeScript,
+            &ctx2,
+            &mut BTreeSet::new(),
+            0,
+        )
+        .expect("namespace member hit");
+        assert_eq!(found2.id, "function:m");
+    }
+
+    #[test]
+    fn resolve_static_member_declines_non_container() {
+        let container = node(
+            "function:f",
+            "f",
+            NodeKind::Function,
+            "src/a.ts",
+            Language::TypeScript,
+        );
+        let ctx = TestContext::default();
+        let r = reference("f.x", EdgeKind::Calls, "src/a.ts", Language::TypeScript);
+        assert!(resolve_static_member(&container, &r, "f", &ctx).is_none());
+    }
+
+    #[test]
+    fn resolve_static_member_prefers_callable_for_calls() {
+        let container = {
+            let mut n = node(
+                "class:C",
+                "C",
+                NodeKind::Class,
+                "src/c.ts",
+                Language::TypeScript,
+            );
+            n.qualified_name = "C".to_string();
+            n
+        };
+        let method = {
+            let mut n = node(
+                "method:m",
+                "m",
+                NodeKind::Method,
+                "src/c.ts",
+                Language::TypeScript,
+            );
+            n.qualified_name = "C::m".to_string();
+            n
+        };
+        let prop = {
+            let mut n = node(
+                "variable:m",
+                "m",
+                NodeKind::Variable,
+                "src/c.ts",
+                Language::TypeScript,
+            );
+            n.qualified_name = "C::m".to_string();
+            n
+        };
+        let ctx = TestContext {
+            nodes: vec![prop, method],
+            ..Default::default()
+        };
+        let r = reference("C.m", EdgeKind::Calls, "src/x.ts", Language::TypeScript);
+        let resolved = resolve_static_member(&container, &r, "C", &ctx).expect("resolves");
+        assert_eq!(resolved.kind, NodeKind::Method);
+    }
+
+    #[test]
+    fn resolve_static_member_no_match_is_none() {
+        let container = {
+            let mut n = node(
+                "class:C",
+                "C",
+                NodeKind::Class,
+                "src/c.ts",
+                Language::TypeScript,
+            );
+            n.qualified_name = "C".to_string();
+            n
+        };
+        let ctx = TestContext::default();
+        let r = reference(
+            "C.missing",
+            EdgeKind::Calls,
+            "src/x.ts",
+            Language::TypeScript,
+        );
+        assert!(resolve_static_member(&container, &r, "C", &ctx).is_none());
+    }
+
+    #[test]
+    fn is_static_member_container_classification() {
+        assert!(is_static_member_container(NodeKind::Class));
+        assert!(is_static_member_container(NodeKind::Struct));
+        assert!(is_static_member_container(NodeKind::Interface));
+        assert!(is_static_member_container(NodeKind::Enum));
+        assert!(is_static_member_container(NodeKind::Trait));
+        assert!(is_static_member_container(NodeKind::Protocol));
+        assert!(!is_static_member_container(NodeKind::Function));
+    }
+
+    #[test]
+    fn drop_last_segment_behavior() {
+        assert_eq!(drop_last_segment("a/b/c"), vec!["a", "b"]);
+        assert_eq!(drop_last_segment("only"), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn find_python_module_file_via_module_and_init() {
+        let mod_file = {
+            let mut n = file_node("a/b/c.py", Language::Python);
+            n.name = "c.py".to_string();
+            n
+        };
+        let ctx = TestContext {
+            nodes: vec![mod_file],
+            ..Default::default()
+        };
+        assert_eq!(
+            find_python_module_file("a.b.c", &ctx, "app.py"),
+            Some("a/b/c.py".to_string())
+        );
+
+        let init_file = {
+            let mut n = file_node("a/b/__init__.py", Language::Python);
+            n.name = "__init__.py".to_string();
+            n
+        };
+        let ctx2 = TestContext {
+            nodes: vec![init_file],
+            ..Default::default()
+        };
+        assert_eq!(
+            find_python_module_file("a.b", &ctx2, "app.py"),
+            Some("a/b/__init__.py".to_string())
+        );
+    }
+
+    #[test]
+    fn find_python_module_file_rejects_empty_and_relative() {
+        let ctx = TestContext::default();
+        assert!(find_python_module_file("", &ctx, "app.py").is_none());
+        assert!(find_python_module_file(".rel", &ctx, "app.py").is_none());
+    }
+
+    #[test]
+    fn rust_self_module_dir_variants() {
+        assert_eq!(rust_self_module_dir("src/mod.rs"), "src");
+        assert_eq!(rust_self_module_dir("src/lib.rs"), "src");
+        assert_eq!(rust_self_module_dir("src/foo.rs"), "src/foo");
+        assert_eq!(rust_self_module_dir("foo.rs"), "foo");
+    }
+
+    #[test]
+    fn rust_crate_root_dir_walks_up() {
+        let mut existing = BTreeSet::new();
+        existing.insert("src/lib.rs".to_string());
+        let ctx = TestContext {
+            existing_files: existing,
+            ..Default::default()
+        };
+        assert_eq!(
+            rust_crate_root_dir("src/deep/mod.rs", &ctx),
+            Some("src".to_string())
+        );
+
+        let empty_ctx = TestContext::default();
+        assert!(rust_crate_root_dir("src/deep/mod.rs", &empty_ctx).is_none());
+    }
+
+    #[test]
+    fn resolve_rust_module_file_self_super_and_bare() {
+        let mut existing = BTreeSet::new();
+        existing.insert("src/lib.rs".to_string());
+        existing.insert("src/app/sub.rs".to_string());
+        existing.insert("src/sibling.rs".to_string());
+        let ctx = TestContext {
+            existing_files: existing,
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_rust_module_file(&["self", "sub"], "src/app.rs", &ctx),
+            Some("src/app/sub.rs".to_string())
+        );
+        assert_eq!(
+            resolve_rust_module_file(&["super", "sibling"], "src/app/mod.rs", &ctx),
+            Some("src/sibling.rs".to_string())
+        );
+        assert!(resolve_rust_module_file(&[], "src/app.rs", &ctx).is_none());
+    }
+
+    // ---- Imported-singleton instance-method calls (#1292 / upstream 2ec877b) --
+
+    /// The exporting file's source. `reproStore` is the singleton constant on
+    /// line 7; `ReproStore::notifyJoinGuildStatus` is its method.
+    const SINGLETON_STORE_SRC: &str = "export class ReproStore {\n  notifyJoinGuildStatus(): void {\n    console.log('notified');\n  }\n}\n\nexport const reproStore = new ReproStore();\n";
+
+    /// Graph + context for `reproStore.<member>` called from `src/caller.ts`
+    /// through `import { reproStore } from './store'`. `decl_line` places the
+    /// constant's declaration span so the inferrer reads only those lines.
+    fn singleton_ctx(decl_line: i64, source: &str) -> TestContext {
+        let mut existing = BTreeSet::new();
+        existing.insert("src/store.ts".to_string());
+        let mut file_contents = BTreeMap::new();
+        file_contents.insert("src/store.ts".to_string(), source.to_string());
+        let mut import_mappings = BTreeMap::new();
+        import_mappings.insert(
+            "src/caller.ts".to_string(),
+            vec![mapping("reproStore", "reproStore", "./store")],
+        );
+
+        let class_node = {
+            let mut n = exported(node(
+                "class:ReproStore",
+                "ReproStore",
+                NodeKind::Class,
+                "src/store.ts",
+                Language::TypeScript,
+            ));
+            n.qualified_name = "ReproStore".to_string();
+            n
+        };
+        let method = {
+            let mut n = node(
+                "method:notifyJoinGuildStatus",
+                "notifyJoinGuildStatus",
+                NodeKind::Method,
+                "src/store.ts",
+                Language::TypeScript,
+            );
+            n.qualified_name = "ReproStore::notifyJoinGuildStatus".to_string();
+            n.start_line = 2;
+            n.end_line = 4;
+            n
+        };
+        let singleton = {
+            let mut n = exported(node(
+                "constant:reproStore",
+                "reproStore",
+                NodeKind::Constant,
+                "src/store.ts",
+                Language::TypeScript,
+            ));
+            n.start_line = decl_line;
+            n.end_line = decl_line;
+            n
+        };
+
+        TestContext {
+            project_root: "/proj".to_string(),
+            existing_files: existing,
+            file_contents,
+            import_mappings,
+            nodes: vec![class_node, method, singleton],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn imported_singleton_call_resolves_to_the_class_method() {
+        let ctx = singleton_ctx(7, SINGLETON_STORE_SRC);
+        let r = reference(
+            "reproStore.notifyJoinGuildStatus",
+            EdgeKind::Calls,
+            "src/caller.ts",
+            Language::TypeScript,
+        );
+        let resolved = resolve_via_import(&r, &ctx).expect("resolves");
+        assert_eq!(
+            resolved.target_node_id, "method:notifyJoinGuildStatus",
+            "a call through an imported singleton must reach the METHOD, not the constant"
+        );
+        assert_eq!(resolved.resolved_by, ResolvedBy::InstanceMethod);
+        assert_eq!(resolved.confidence, 0.85);
+    }
+
+    #[test]
+    fn imported_singleton_member_read_still_references_the_value() {
+        let ctx = singleton_ctx(7, SINGLETON_STORE_SRC);
+        let r = reference(
+            "reproStore.notifyJoinGuildStatus",
+            EdgeKind::References,
+            "src/caller.ts",
+            Language::TypeScript,
+        );
+        let resolved = resolve_via_import(&r, &ctx).expect("resolves");
+        assert_eq!(
+            resolved.target_node_id, "constant:reproStore",
+            "a plain member READ still points at the imported value"
+        );
+        assert_eq!(resolved.resolved_by, ResolvedBy::Import);
+    }
+
+    #[test]
+    fn imported_singleton_call_keeps_constant_when_type_is_uninferable() {
+        // `= makeStore()` matches no declaration pattern, so no type is
+        // recovered and the existing constant edge stands — never a guess.
+        let src = "export class ReproStore {\n  notifyJoinGuildStatus(): void {}\n}\n\nexport const reproStore = makeStore();\n";
+        let ctx = singleton_ctx(5, src);
+        let r = reference(
+            "reproStore.notifyJoinGuildStatus",
+            EdgeKind::Calls,
+            "src/caller.ts",
+            Language::TypeScript,
+        );
+        let resolved = resolve_via_import(&r, &ctx).expect("resolves");
+        assert_eq!(resolved.target_node_id, "constant:reproStore");
+        assert_eq!(resolved.resolved_by, ResolvedBy::Import);
+    }
+
+    #[test]
+    fn imported_singleton_call_keeps_constant_when_method_is_not_on_the_type() {
+        // The type infers to `ReproStore`, but `ReproStore` declares no
+        // `somethingElse`, so resolve_method_on_type validation fails.
+        let ctx = singleton_ctx(7, SINGLETON_STORE_SRC);
+        let r = reference(
+            "reproStore.somethingElse",
+            EdgeKind::Calls,
+            "src/caller.ts",
+            Language::TypeScript,
+        );
+        let resolved = resolve_via_import(&r, &ctx).expect("resolves");
+        assert_eq!(resolved.target_node_id, "constant:reproStore");
+        assert_eq!(resolved.resolved_by, ResolvedBy::Import);
+    }
+
+    #[test]
+    fn imported_singleton_type_is_read_only_from_its_own_declaration_lines() {
+        // A same-named local in ANOTHER function must not donate a type: the
+        // constant's own declaration span is line 9 only.
+        let src = "export class ReproStore {\n  notifyJoinGuildStatus(): void {}\n}\n\nexport function unrelated(): void {\n  const reproStore = new ReproStore();\n}\n\nexport const reproStore = pickStore();\n";
+        let ctx = singleton_ctx(9, src);
+        let r = reference(
+            "reproStore.notifyJoinGuildStatus",
+            EdgeKind::Calls,
+            "src/caller.ts",
+            Language::TypeScript,
+        );
+        let resolved = resolve_via_import(&r, &ctx).expect("resolves");
+        assert_eq!(
+            resolved.target_node_id, "constant:reproStore",
+            "the line-6 local must not type the line-9 constant"
+        );
+    }
+}

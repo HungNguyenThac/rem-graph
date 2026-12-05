@@ -11,7 +11,7 @@ newest verified release before reporting an issue already fixed on `main`.
 Do **not** open a public issue for a vulnerability or include exploit details in
 a public discussion. Use GitHub Private Vulnerability Reporting:
 
-<https://github.com/OWNER/semgraph/security/advisories/new>
+<https://github.com/HungNguyenThac/rem-graph/security/advisories/new>
 
 Include, when available:
 
@@ -29,7 +29,7 @@ Please do not publish details before that coordination completes.
 
 ## Security boundaries
 
-Semgraph performs static analysis and reads source in the selected project. Its
+RemGraph performs static analysis and reads source in the selected project. Its
 index is not a sandbox and should be protected like derived source code. MCP
 clients and local HTTP users receive source excerpts and graph data according to
 the project path they request.

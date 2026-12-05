@@ -1,7 +1,7 @@
-# Semgraph Rust Equivalence Oracle
+# RemGraph Rust Equivalence Oracle
 
 > AS-BUILT contract: ordinary symbol IDs use
-> `semgraph_core::node_id::generate_node_id`; tree-sitter file nodes use the
+> `rem_graph_core::node_id::generate_node_id`; tree-sitter file nodes use the
 > literal `file:{file_path}`; content hashes use `hash_content`. Framework
 > resolvers are active extensions, not an empty seam: the registry currently
 > contains NestJS, React, Vue, Godot, and Tauri candidates, each gated by project
@@ -10,7 +10,7 @@
 
 This document defines the byte-level and semantic parity contract between the
 Rust port and the pinned upstream TypeScript reference. The current authoritative
-fixture is `crates/semgraph-bench/fixtures/mini/`; the live reference outputs are
+fixture is `crates/rem-graph-bench/fixtures/mini/`; the live reference outputs are
 stored under `reference/golden/mini/`.
 
 The complete committed corpus registry is the set of directories under
@@ -28,7 +28,7 @@ sha256("{filePath}:{kind}:{name}:{line}") -> hex -> first 32 chars
 id = "{kind}:{hash32}"
 ```
 
-Rust mirrors this in `semgraph_core::node_id::generate_node_id()`.
+Rust mirrors this in `rem_graph_core::node_id::generate_node_id()`.
 
 Inputs are part of the compatibility contract:
 
@@ -71,7 +71,7 @@ The content hash (`hashContent`)
 stores a full lowercase SHA-256 hex digest of the file content in
 `files.content_hash`.
 
-Rust mirrors this in `semgraph_core::node_id::hash_content()`. The test fixture
+Rust mirrors this in `rem_graph_core::node_id::hash_content()`. The test fixture
 hashes are cross-checked against:
 
 ```bash
@@ -113,39 +113,39 @@ Tier-3 output can differ only when the difference is intentionally documented in
 
 Node IDs are Tier-1 deterministic. Given the same relative path, serialized
 `NodeKind`, extracted name, and 1-based start line, Rust must produce exactly the
-same bytes as the reference. The golden test in `crates/semgraph-core/src/node_id.rs`
+same bytes as the reference. The golden test in `crates/rem-graph-core/src/node_id.rs`
 loads all 13 real nodes from `reference/golden/mini/colby.nodes.json` and proves
 that every ID reproduces.
 
 ## Harness
 
-The executable oracle lives in `crates/semgraph-bench/src/oracle/` and is the
+The executable oracle lives in `crates/rem-graph-bench/src/oracle/` and is the
 library entry point for later cross-implementation runs. Later tasks should call:
 
 ```rust
-semgraph_bench::oracle::assert_equivalent(rust_db, golden_dir)
+rem_graph_bench::oracle::assert_equivalent(rust_db, golden_dir)
 ```
 
 For the current mini fixture:
 
 ```bash
-cargo test -p semgraph-bench --test equivalence -- --nocapture
+cargo test -p rem-graph-bench --test equivalence -- --nocapture
 ```
 
 ### Layers of a shared index
 
-A child layer of a shared index (`semgraph init --parent`,
-[`cli.md`](cli.md#semgraph-init---parent--child-layers-of-one-index)) must read as the same graph as an
+A child layer of a shared index (`rem-graph init --parent`,
+[`cli.md`](cli.md#rem-graph-init---parent--child-layers-of-one-index)) must read as the same graph as an
 independent index of the same tree: the layer only changes where rows are
 stored, never what they are. Check it by indexing a copy of the worktree on
 its own and comparing the two with
 [`bench --graph-diff`](benchmark.md#graph-diff), reading the shared database
-as that layer sees it (`<db>@<layer>`, the layer id that `semgraph layers
+as that layer sees it (`<db>@<layer>`, the layer id that `rem-graph layers
 --json` lists):
 
 ```bash
-target/release/bench --graph-diff /tmp/ticket-copy/.semgraph/semgraph.db \
-  ~/src/app/.semgraph/semgraph.db@3
+target/release/bench --graph-diff /tmp/ticket-copy/.rem-graph/rem-graph.db \
+  ~/src/app/.rem-graph/rem-graph.db@3
 ```
 
 Exit status 0 is the pass. Layered storage leaves the extraction goldens as
@@ -163,15 +163,15 @@ Canonical fixture files are committed under `reference/golden/<corpus>/`:
 - `schema.sql`
 
 Every corpus except `mini` is re-indexable and is regenerated with one recipe:
-copy its source corpus from `crates/semgraph-bench/fixtures/<corpus>/` into a
+copy its source corpus from `crates/rem-graph-bench/fixtures/<corpus>/` into a
 clean directory, index it with the current binary
-(`SEMGRAPH_NO_DAEMON=1 SEMGRAPH_NO_WATCH=1 semgraph init`), commit the produced
+(`REM_GRAPH_NO_DAEMON=1 REM_GRAPH_NO_WATCH=1 rem-graph init`), commit the produced
 database as `reference/golden/<corpus>/colby.db`, and dump the canonical
 artifacts from that same database with `bench --gen-golden`. Never hand-write a
 golden. `scripts/regen-goldens.sh` runs exactly that recipe:
 
 ```bash
-cargo build --locked --release -p semgraph-rs -p semgraph-bench
+cargo build --locked --release -p rem-graph-rs -p rem-graph-bench
 scripts/regen-goldens.sh --check                 # every corpus; exit 1 on any difference
 scripts/regen-goldens.sh --check cpp go          # only the named corpora
 scripts/regen-goldens.sh --write cpp             # rewrite colby.db + artifacts of cpp only
@@ -180,12 +180,12 @@ scripts/regen-goldens.sh --mini-resolve          # mini; see "Mini resolution re
 ```
 
 `--check` writes nothing into the repository; `--write` writes only under
-`reference/golden/<named corpus>/`. Both use `target/release/semgraph` and
-`target/release/bench` unless `SEMGRAPH_BIN` / `BENCH_BIN` say otherwise, and
+`reference/golden/<named corpus>/`. Both use `target/release/rem-graph` and
+`target/release/bench` unless `REM_GRAPH_BIN` / `BENCH_BIN` say otherwise, and
 work in `mktemp` scratch directories that are removed on exit.
 
 The same comparison runs in the test suite:
-`cargo test -p semgraph-rs --locked --test golden_reextract` indexes every
+`cargo test -p rem-graph-rs --locked --test golden_reextract` indexes every
 re-indexable corpus with the test build of the binary and fails, naming the
 changed artifacts and the canonical row diff, when extraction or resolution
 output moved without its golden being regenerated. `equivalence.rs` (below)
@@ -195,7 +195,7 @@ runs the extractor.
 To dump a single database by hand (for example while investigating a diff):
 
 ```bash
-cargo run -p semgraph-bench --bin bench -- \
+cargo run -p rem-graph-bench --bin bench -- \
   --gen-golden reference/golden/mini/colby.db reference/golden/mini
 ```
 
@@ -212,7 +212,7 @@ that regenerated it. Older regenerations are described in each corpus section.
 | `test(bench): seed the PHP, CommonJS and mobile corpora with the shapes W0-06 requires`                 | php, commonjs, mobile                                                                                                    | all                                                                                           | baseline capture of a `static::` call, `require().member` and a Flutter `pubspec.yaml` app; each adds rows only, no existing row changes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | `scripts/regen-goldens.sh --write php commonjs mobile`                                                                                                                     |
 | `feat(store): add schema 9 for synthesis inputs and move the extraction version to 22`                  | every corpus, plus `reference/golden/colby.schema.sql`                                                                   | `schema.sql`, `colby.db`                                                                      | schema 9 adds the `synthesis_inputs` table and the `idx_edges_synthesis_site` index; the canonical JSON of every corpus is unchanged                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | `scripts/regen-goldens.sh --write <every re-indexable corpus>`, then `scripts/regen-goldens.sh --mini-transplant`                                                          |
 | `perf(store): keep resolved references so sync re-resolves dependents without re-extracting them`       | every corpus, plus `reference/golden/colby.schema.sql`                                                                   | `schema.sql`, `colby.db`                                                                      | schema 10 adds the `resolved_refs` table and its two indexes, and each reference resolution takes out of `unresolved_refs` now moves there, so every `colby.db` also holds its resolved references; the canonical JSON of every corpus is unchanged                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | `scripts/regen-goldens.sh --write <every re-indexable corpus>`, then `scripts/regen-goldens.sh --mini-transplant`                                                          |
-| `fix(watch): rescan the project when the watcher may have lost events`                                  | mcp                                                                                                                      | `initialize.json`                                                                             | the server instructions now say that a burst of changes, or a sign that the operating system dropped file events, makes the watcher re-scan the whole project, that responses can start with the RECOVERING banner until that catch-up commits, and that renames never need a rebuild (sunerpy/codegraph-rust#269); the fixture's `instructions` string gains that one sentence, the rest of the fixture is unchanged, and no graph artifact moves                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | edited with `crates/semgraph-mcp/src/instructions.rs`; `cargo test -p semgraph-mcp --locked --test golden_mcp --test rmcp_parity` requires the instructions byte-identical |
+| `fix(watch): rescan the project when the watcher may have lost events`                                  | mcp                                                                                                                      | `initialize.json`                                                                             | the server instructions now say that a burst of changes, or a sign that the operating system dropped file events, makes the watcher re-scan the whole project, that responses can start with the RECOVERING banner until that catch-up commits, and that renames never need a rebuild (sunerpy/codegraph-rust#269); the fixture's `instructions` string gains that one sentence, the rest of the fixture is unchanged, and no graph artifact moves                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | edited with `crates/rem-graph-mcp/src/instructions.rs`; `cargo test -p rem-graph-mcp --locked --test golden_mcp --test rmcp_parity` requires the instructions byte-identical |
 | `fix(resolve): never offer import statements as name-match candidates`                                  | csharp, erlang, java, mobile, php, python, python_bases, routers, ruby, rust, servers, swift, synthesis, typescript, vue | `edges.json`, `refs.json` (ruby: `edges.json` only), `colby.db`                               | an import statement is not a definition (upstream #965): every `imports` edge exact name matching bound to an import node goes, all but one to the file's own statement, and its ref stays unresolved; PHP `use App\Field;` binds `namespace App\Field` instead, and Ruby `require_relative "logger"` falls through to the fuzzy match `class Logger`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | `scripts/regen-goldens.sh --write csharp erlang java mobile php python python_bases routers ruby rust servers swift synthesis typescript vue`                              |
 | `fix(extract): store the sniffed language on the file row`                                              | cpp, objc                                                                                                                | `files.json`, `colby.db`                                                                      | a `.h` header promoted to C++ or Objective-C by its content records that language on its file row, as its nodes already did (G15): `plain_derived.h` and `ue_actor.h` become `cpp`, `Sources/Base.h` becomes `objc`; no node, edge or reference changes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | `scripts/regen-goldens.sh --write cpp objc`                                                                                                                                |
 | `feat(extract): extract C# base lists`                                                                  | csharp, servers                                                                                                          | `edges.json` (csharp), `refs.json` (servers), `colby.db`                                      | every `base_list` entry is an `extends` ref (G1, upstream `b712e4de`): csharp `Store : BaseStore, IStore` gains `extends BaseStore` and `implements IStore`; servers' `UsersController : ControllerBase` parks the out-of-repo base as unresolved                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | `scripts/regen-goldens.sh --write csharp servers`                                                                                                                          |
@@ -272,7 +272,7 @@ The canonicalizer strips inherently unstable timestamp columns
 columns before re-serializing them with deterministic key order, asserts all
 stored paths are relative `/` paths, ignores `edges.id` and
 `unresolved_refs.id`, and normalizes `.schema` text with the same rules used by
-`crates/semgraph-store/tests/schema_parity.rs`.
+`crates/rem-graph-store/tests/schema_parity.rs`.
 
 ### Godot fixture
 
@@ -296,7 +296,7 @@ extraction that the mini fixture cannot reach — there are no `.gd`/`.tscn`/
   `Autoload`-subkind UNRESOLVED ref; the `.gd.uid` sidecar is NOT indexed (it maps
   to `Language::Unknown`, so it is neither a file record nor a node).
 
-The minimal source corpus lives at `crates/semgraph-bench/fixtures/godot/`
+The minimal source corpus lives at `crates/rem-graph-bench/fixtures/godot/`
 (`project.godot`, `game_flow.gd`, `stage_manager.gd`, `main.tscn`,
 `effect_manager.gd`, `effect_manager.gd.uid`, `combo_ui.tscn`).
 
@@ -306,7 +306,7 @@ The extraction and `--gen-golden` steps are both byte-stable: re-running the
 index or the dump reproduces identical `nodes.json`/`edges.json`/`refs.json`/
 `files.json`/`schema.sql`. The `generated_golden_matches_committed_godot_fixture`
 and `upstream_db_is_self_equivalent_to_godot_golden` tests in
-`crates/semgraph-bench/tests/equivalence.rs` enforce this.
+`crates/rem-graph-bench/tests/equivalence.rs` enforce this.
 
 Two properties this recipe does NOT claim, for every fixture below as well:
 
@@ -322,8 +322,8 @@ Two properties this recipe does NOT claim, for every fixture below as well:
   do exactly that, which keeps the pair self-consistent — and review an
   order-only diff as expected rather than as drift.
 
-The schema normalization helper is replicated inside `semgraph-bench` rather
-than extracted into `semgraph-store` to avoid changing store source during the
+The schema normalization helper is replicated inside `rem-graph-bench` rather
+than extracted into `rem-graph-store` to avoid changing store source during the
 parallel CRUD work. It preserves `.schema` statement order, strips optional
 `IF NOT EXISTS` from `CREATE TABLE/INDEX/VIRTUAL TABLE/TRIGGER`, trims line
 whitespace, removes blank lines, joins statements with `;\n`, and enforces a
@@ -347,7 +347,7 @@ shapes:
 - **bare `include`** — `include Greeting` still records an `Implements` edge
   (regression guard: the receiver.method path must not disturb it).
 
-The minimal source corpus lives at `crates/semgraph-bench/fixtures/ruby/`
+The minimal source corpus lives at `crates/rem-graph-bench/fixtures/ruby/`
 (`service.rb`, `logger.rb`).
 
 Regenerate it with `scripts/regen-goldens.sh --write ruby` (the shared recipe in [Regenerating goldens](#regenerating-goldens)).
@@ -355,14 +355,14 @@ Regenerate it with `scripts/regen-goldens.sh --write ruby` (the shared recipe in
 Like the Godot fixture, both the index and the dump are byte-stable, and the
 `generated_golden_matches_committed_ruby_fixture` and
 `upstream_db_is_self_equivalent_to_ruby_golden` tests in
-`crates/semgraph-bench/tests/equivalence.rs` enforce it.
+`crates/rem-graph-bench/tests/equivalence.rs` enforce it.
 
 ### Python fixture
 
 The dedicated `reference/golden/python/` fixture guards Python bare
 class-as-value references plus aliased imports (#1626) without changing the
 shared `mini` corpus. Its seven indexed files live at
-`crates/semgraph-bench/fixtures/python/` and retain the original six positive
+`crates/rem-graph-bench/fixtures/python/` and retain the original six positive
 `References` edges:
 
 - same-file class values in a direct return, assignment RHS, registry-pair
@@ -413,7 +413,7 @@ self-equivalence.
 
 The dedicated `reference/golden/kotlin/` fixture guards Kotlin callable
 signatures (#1495) without changing a shared corpus. Its single source file,
-`crates/semgraph-bench/fixtures/kotlin/signatures.kt`, pins five positive
+`crates/rem-graph-bench/fixtures/kotlin/signatures.kt`, pins five positive
 shapes: an explicit return, an inferred return, a generic return, a multiline
 class method with a nullable generic return, and an extension function. The
 `Processor` primary constructor is the negative boundary: the class signature
@@ -439,7 +439,7 @@ self-equivalence.
 
 `reference/golden/scala/` guards the Scala 3 inheritance and companion-object
 fixes from upstream #1823 and #1824. Its two-file corpus under
-`crates/semgraph-bench/fixtures/scala/` pins all of these as one contract:
+`crates/rem-graph-bench/fixtures/scala/` pins all of these as one contract:
 
 - the `tree-sitter-scala` 0.26.2 grammar accepts a class with multiple
   constructor parameter lists whose parent constructor also has multiple lists;
@@ -458,7 +458,7 @@ database-to-artifact agreement.
 ### Dart fixture
 
 `reference/golden/dart/` guards upstream #1784 / PR #1865. The focused Dart 3
-corpus at `crates/semgraph-bench/fixtures/dart/extension_type.dart` proves an
+corpus at `crates/rem-graph-bench/fixtures/dart/extension_type.dart` proves an
 `extension type MetersT` is class-like and owns `MetersT::km` and
 `MetersT::report` as methods with their complete spans; `Widget::half` is the
 ordinary-class control. This prevents either the old top-level-function shape
@@ -650,7 +650,7 @@ files this change has no business touching. `read_field` keeps the property that
 matters (two same-named members inside the new file, so receiver type must
 disambiguate) and drops the one that only adds risk.
 
-The minimal source corpus lives at `crates/semgraph-bench/fixtures/cpp/`
+The minimal source corpus lives at `crates/rem-graph-bench/fixtures/cpp/`
 (`attr_macro.c`, `base.hpp`, `com_interface.hpp`, `derived.cpp`,
 `instantiate_agg.cpp`, `instantiate_rank.cpp`, `namespaced.cpp`,
 `namespaced_member.cpp`, `namespaced_member.hpp`, `neg_interface.hpp`,
@@ -668,7 +668,7 @@ Regenerate it with `scripts/regen-goldens.sh --write cpp` (the shared recipe in 
 Like the Ruby fixture, both the index and the dump are byte-stable, and the
 `generated_golden_matches_committed_cpp_fixture` and
 `cpp_db_is_self_equivalent_to_cpp_golden` tests in
-`crates/semgraph-bench/tests/equivalence.rs` enforce it.
+`crates/rem-graph-bench/tests/equivalence.rs` enforce it.
 
 ### Rust fixture
 
@@ -793,7 +793,7 @@ For a schema migration, rebuild `mini` on the fresh schema and transplant its ro
 `scripts/regen-goldens.sh --mini-transplant` does exactly this: `bench --migrate`
 opens a copy of `reference/golden/mini/colby.db` with the current store, so a
 migration that derives columns from the rows (schema 13's retry keys) computes
-them as a write would; a fresh `init` over `crates/semgraph-bench/fixtures/mini/`
+them as a write would; a fresh `init` over `crates/rem-graph-bench/fixtures/mini/`
 creates a database from the current `BASE_SCHEMA`; its freshly-extracted rows are
 replaced with the migrated copy's rows (an `ATTACH`); the result is committed as
 `colby.db`, and the JSON + schema goldens are re-derived from it. The `sqlite3`
@@ -810,7 +810,7 @@ Two constraints in that transplant are load-bearing, and the script keeps both:
   `table l_files has N columns but M values were supplied` once a column is added,
   and the omitted column correctly takes its `DEFAULT`, which is exactly the
   migrated-but-not-re-extracted semantics the goldens should pin.
-- **Do NOT transplant `schema_versions`.** `semgraph_store::test_support::
+- **Do NOT transplant `schema_versions`.** `rem_graph_store::test_support::
 finalize_current_test_fixture` calls `Store::open` on a COPY of this database
   from seven call sites. Copying `mini`'s rows would leave `MAX(version)` behind
   the layered schema on a database that already has its tables, and `Store::open`
@@ -853,7 +853,7 @@ import statement`: `imports file:src/app.ts -> import:4ec14e7f…`
 
 The final OD-4 parity run (2026-10-20) built upstream `b635dd46` with Node
 22.23.2 (`npm ci --ignore-scripts`, `tsc`, `npm run copy-assets`), ran its
-`semgraph init -y` on a copy of `crates/semgraph-bench/fixtures/mini/` with
+`rem-graph init -y` on a copy of `crates/rem-graph-bench/fixtures/mini/` with
 telemetry and the update check off, and compared that database with this golden
 through `bench --graph-diff`. The compared copy first gained an empty
 `reference_subkind` column, which the canonical form reads and upstream does not
@@ -890,7 +890,7 @@ support (upstream #1121 / `cc89146`). MSL ≈ C++14 and rides the existing
 `Language` variant**. It guards the `.metal`-gated `[[attribute]]` blank: MSL's
 post-declarator attributes (`float4 position [[position]];`) otherwise misparse a
 struct field into a spurious `extends` edge from the struct to the field's own
-type. The corpus (`crates/semgraph-bench/fixtures/metal/shader.metal`) defines
+type. The corpus (`crates/rem-graph-bench/fixtures/metal/shader.metal`) defines
 `float4`/`float2` structs, a `VertexIn` struct whose fields carry
 `[[position]]`/`[[user(locn0)]]` attributes on those self-defined types, and a
 `vertex_main` function that calls a `tint` helper. The golden must show:
@@ -912,7 +912,7 @@ and likewise rides `tree-sitter-cpp` — `.cu`/`.cuh` map to `Language::Cpp` wit
 **no new `Language` variant**. It guards the CUDA pre-parse blank (execution-space
 specifiers + `<<<grid, block>>>` launch configs, offset-preserving and
 brace-balance-checked) and macro-defined-kernel name recovery. The corpus
-(`crates/semgraph-bench/fixtures/cuda/kernel.cu`) defines a `__global__ void
+(`crates/rem-graph-bench/fixtures/cuda/kernel.cu`) defines a `__global__ void
 add_kernel`, a templated `__global__ scale_kernel`, a
 `DEFINE_FLASH_FORWARD_KERNEL(my_kernel, …)` macro-defined kernel, and a `launch`
 host function with a plain launch and a templated launch. The golden must show:
@@ -932,7 +932,7 @@ Regenerate both fixtures with `scripts/regen-goldens.sh --write metal cuda` (the
 
 The `generated_golden_matches_committed_{metal,cuda}_fixture` and
 `{metal,cuda}_db_is_self_equivalent_to_{metal,cuda}_golden` tests in
-`crates/semgraph-bench/tests/equivalence.rs` enforce byte-stability.
+`crates/rem-graph-bench/tests/equivalence.rs` enforce byte-stability.
 
 ### ArkTS fixture
 
@@ -942,7 +942,7 @@ OpenHarmony `.ets`) extraction (the extraction slice of upstream #1186 /
 by a **dedicated `tree-sitter-arkts` grammar** — a TypeScript-superset fork that
 understands the ArkUI `@Component struct` syntax `tree-sitter-typescript` cannot
 parse. `.ets` maps to `Language::ArkTs`; plain `.ts` stays TypeScript. The corpus
-(`crates/semgraph-bench/fixtures/arkts/component.ets`) has an `import`, a global
+(`crates/rem-graph-bench/fixtures/arkts/component.ets`) has an `import`, a global
 `function helper`, a `function driver` that calls `helper`, a `@Component struct
 MyView` with a `build()` method, and a plain `class Model`. The golden must show:
 
@@ -970,14 +970,14 @@ Regenerate it with `scripts/regen-goldens.sh --write arkts` (the shared recipe i
 
 The `generated_golden_matches_committed_arkts_fixture` and
 `arkts_db_is_self_equivalent_to_arkts_golden` tests in
-`crates/semgraph-bench/tests/equivalence.rs` enforce byte-stability.
+`crates/rem-graph-bench/tests/equivalence.rs` enforce byte-stability.
 
 ### Solidity fixture
 
 An eighth golden fixture, `reference/golden/solidity/`, guards Solidity (`.sol`)
 extraction (upstream #1170 / `1441933`). Solidity is a **new `Language::Solidity`
 variant** backed by a **dedicated `tree-sitter-solidity` grammar**. `.sol` maps to
-`Language::Solidity`. The corpus (`crates/semgraph-bench/fixtures/solidity/`) has
+`Language::Solidity`. The corpus (`crates/rem-graph-bench/fixtures/solidity/`) has
 an `IERC20.sol` interface and a `Token.sol` that imports it, declares a file-level
 `error` and a file-level `constant`, and a `contract Token is IERC20` carrying a
 state variable, an `event`, an `enum`, a `struct`, a `modifier`, a `constructor`,
@@ -1011,7 +1011,7 @@ Regenerate it with `scripts/regen-goldens.sh --write solidity` (the shared recip
 
 The `generated_golden_matches_committed_solidity_fixture` and
 `solidity_db_is_self_equivalent_to_solidity_golden` tests in
-`crates/semgraph-bench/tests/equivalence.rs` enforce byte-stability.
+`crates/rem-graph-bench/tests/equivalence.rs` enforce byte-stability.
 
 ### Nix fixture
 
@@ -1022,7 +1022,7 @@ A ninth golden fixture, `reference/golden/nix/`, guards Nix (`.nix`) extraction
 C-family `class`/`struct`/`method`/`enum` node kinds, `NIX_SPEC` has all-empty
 type-sets and the extraction is driven by the `Language::Nix`-guarded
 `visit_nix_node` walker extension. The corpus
-(`crates/semgraph-bench/fixtures/nix/`) has a top-level lambda
+(`crates/rem-graph-bench/fixtures/nix/`) has a top-level lambda
 `{ pkgs, lib }: …`, a `let … in`, a returned attrset with bindings, an
 `import ./foo.nix`, a `pkgs.callPackage ./bar.nix { }`, an `inherit lib;`, an
 `imports = [ ./foo.nix ./bar.nix ]` module list, and a curried `build = { src }:
@@ -1050,7 +1050,7 @@ Regenerate it with `scripts/regen-goldens.sh --write nix` (the shared recipe in 
 
 The `generated_golden_matches_committed_nix_fixture` and
 `nix_db_is_self_equivalent_to_nix_golden` tests in
-`crates/semgraph-bench/tests/equivalence.rs` enforce byte-stability.
+`crates/rem-graph-bench/tests/equivalence.rs` enforce byte-stability.
 
 ### Terraform fixture
 
@@ -1062,7 +1062,7 @@ HCL is intentionally generic — every top-level construct is a `block`
 distinguished only by its first `identifier` child — so `TERRAFORM_SPEC` has
 all-empty type-sets and extraction is driven by the `Language::Terraform`-guarded
 `visit_terraform_node` walker extension. The corpus
-(`crates/semgraph-bench/fixtures/terraform/main.tf`) is a single deterministic
+(`crates/rem-graph-bench/fixtures/terraform/main.tf`) is a single deterministic
 file with a `terraform {}` settings block, a `provider "aws"`, a
 `variable "region"`, a `locals` block, a `data "aws_ami" "ubuntu"`, a
 `resource "aws_s3_bucket" "b"`, a `module "vpc"`, and two `output` blocks. What
@@ -1094,7 +1094,7 @@ Regenerate it with `scripts/regen-goldens.sh --write terraform` (the shared reci
 
 The `generated_golden_matches_committed_terraform_fixture` and
 `terraform_db_is_self_equivalent_to_terraform_golden` tests in
-`crates/semgraph-bench/tests/equivalence.rs` enforce byte-stability.
+`crates/rem-graph-bench/tests/equivalence.rs` enforce byte-stability.
 
 ### Erlang fixture
 
@@ -1105,7 +1105,7 @@ on its `function_clause`, the grammar emits one `fun_decl` per clause, and
 `-spec`/type bodies also contain `call` nodes — so extraction remains in the
 `Language::Erlang`-guarded walker extension rather than the C-family type sets.
 
-The seven-file corpus under `crates/semgraph-bench/fixtures/erlang/` pins:
+The seven-file corpus under `crates/rem-graph-bench/fixtures/erlang/` pins:
 
 - display names remain bare (`get`, `job`, `header`), while qualified names are
   `module::function/arity`, such as `store::get/1`, `store::get/2`,
@@ -1136,7 +1136,7 @@ Regenerate it with `scripts/regen-goldens.sh --write erlang` (the shared recipe 
 
 The `generated_golden_matches_committed_erlang_fixture` and
 `erlang_db_is_self_equivalent_to_erlang_golden` tests in
-`crates/semgraph-bench/tests/equivalence.rs` enforce byte-stability.
+`crates/rem-graph-bench/tests/equivalence.rs` enforce byte-stability.
 
 ### CFML fixture
 
@@ -1147,7 +1147,7 @@ extraction. CFML is a **`Language::Cfml` variant** backed by the
 (`is_bare_script_cfml`): script files parse with the bundled `cfscript` grammar
 and drive the generic type-set dispatch; tag files parse with the `cfml` tag
 grammar and are walked by the `Language::Cfml`-guarded tag walker
-(`walk_cfml_program`). The corpus (`crates/semgraph-bench/fixtures/cfml/`) has
+(`walk_cfml_program`). The corpus (`crates/rem-graph-bench/fixtures/cfml/`) has
 three deterministic files — a script `Base.cfc`, a tag `Widget.cfm`, and a
 bare-script `Gadget.cfs`. What it guards:
 
@@ -1173,7 +1173,7 @@ the `extends`-chain scope of a bare call and the untyped-receiver gate. Those
 are guarded by the CFML probes, the walker's unit tests and the
 sync-convergence matrix, not by this golden. A `<cfscript>` or `<cfquery>` body
 nested past the walker's depth limit fails its whole file with the depth error,
-as a deep tag tree does (`crates/semgraph-extract/tests/deep_nesting.rs`).
+as a deep tag tree does (`crates/rem-graph-extract/tests/deep_nesting.rs`).
 Adding the variant was byte-neutral for `colby.schema.sql` (language is a
 stored TEXT value, not DDL) and for the eleven goldens before it (none holds a
 `.cfc`/`.cfm`/`.cfs` file).
@@ -1182,7 +1182,7 @@ Regenerate it with `scripts/regen-goldens.sh --write cfml` (the shared recipe in
 
 The `generated_golden_matches_committed_cfml_fixture` and
 `cfml_db_is_self_equivalent_to_cfml_golden` tests in
-`crates/semgraph-bench/tests/equivalence.rs` enforce byte-stability.
+`crates/rem-graph-bench/tests/equivalence.rs` enforce byte-stability.
 
 ### TypeScript resolution fixture
 
@@ -1259,7 +1259,7 @@ Regenerate it with `scripts/regen-goldens.sh --write typescript` (the shared rec
 
 The `generated_golden_matches_committed_typescript_fixture` and
 `typescript_db_is_self_equivalent_to_typescript_golden` tests in
-`crates/semgraph-bench/tests/equivalence.rs` enforce artifact/database
+`crates/rem-graph-bench/tests/equivalence.rs` enforce artifact/database
 self-equivalence. As for every fixture below the Godot caveats, do not compare
 `colby.db` bytes; compare the four JSON artifacts byte-for-byte and compare
 `schema.sql` as a normalized statement set when statement order differs.
@@ -1366,7 +1366,7 @@ Regenerate any of them with `scripts/regen-goldens.sh --write <corpus>`.
 
 ### Retrieval and ranking wave (golden-neutral)
 
-Explicit-path pinning in `semgraph_explore`, camel/segment explore seeding,
+Explicit-path pinning in `rem_graph_explore`, camel/segment explore seeding,
 case-insensitive exact-name index seeks, and `[indexing].deprioritize` are
 query/render-time behavior only. They do not modify extraction, resolution,
 node IDs, files, nodes, edges, unresolved references, FTS schema, or any
@@ -1386,7 +1386,7 @@ that every extraction golden is byte-stable.
 Tier-3 differences are allowlisted by grep-able lines in
 `docs/upstream-sync/KNOWN_DIFFS.md` — the single path
 `KnownDiffs::repo_doc_path` hardcodes
-(`crates/semgraph-bench/src/oracle/diff.rs`):
+(`crates/rem-graph-bench/src/oracle/diff.rs`):
 
 ```text
 RULE tier=3 surface=<surface> key=<substring-or-*> justification=<short-token>

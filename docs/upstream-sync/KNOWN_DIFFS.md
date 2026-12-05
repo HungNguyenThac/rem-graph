@@ -159,7 +159,7 @@ confined to `codegraph_explore` and `codegraph_status`.
     never a correctness change.
 - **`codegraph_explore` drops test/spec/icon/i18n files at EVERY size tier.**
   The ported `excludeLowValueFiles` budget flag (above) gated this filter to the
-  tiny and small tiers. The filter now runs unconditionally, as the semgraph
+  tiny and small tiers. The filter now runs unconditionally, as the rem-graph
   reference does (`tools.ts:5134-5152` calls the per-tier flag dead config): it
   is skipped when the query mentions tests, kept only when at least two
   non-low-value files remain, and exempts pinned files.

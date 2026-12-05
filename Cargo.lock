@@ -1920,7 +1920,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "semgraph-bench"
+name = "rem-graph-bench"
 version = "0.55.2"
 dependencies = [
  "anyhow",
@@ -1928,16 +1928,16 @@ dependencies = [
  "criterion",
  "libc",
  "rusqlite",
- "semgraph-core",
- "semgraph-extract",
- "semgraph-store",
+ "rem-graph-core",
+ "rem-graph-extract",
+ "rem-graph-store",
  "serde",
  "serde_json",
  "sha2",
 ]
 
 [[package]]
-name = "semgraph-core"
+name = "rem-graph-core"
 version = "0.55.2"
 dependencies = [
  "anyhow",
@@ -1955,7 +1955,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "semgraph-daemon"
+name = "rem-graph-daemon"
 version = "0.55.2"
 dependencies = [
  "anyhow",
@@ -1963,10 +1963,10 @@ dependencies = [
  "libc",
  "notify",
  "rustix",
- "semgraph-core",
- "semgraph-mcp",
- "semgraph-store",
- "semgraph-watch",
+ "rem-graph-core",
+ "rem-graph-mcp",
+ "rem-graph-store",
+ "rem-graph-watch",
  "serde",
  "serde_json",
  "sha2",
@@ -1977,7 +1977,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "semgraph-embed"
+name = "rem-graph-embed"
 version = "0.55.2"
 dependencies = [
  "assert_fs",
@@ -1995,14 +1995,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "semgraph-extract"
+name = "rem-graph-extract"
 version = "0.55.2"
 dependencies = [
  "anyhow",
  "ignore",
  "rayon",
  "regex",
- "semgraph-core",
+ "rem-graph-core",
  "serde",
  "serde_json",
  "streaming-iterator",
@@ -2044,16 +2044,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "semgraph-graph"
+name = "rem-graph-graph"
 version = "0.55.2"
 dependencies = [
  "anyhow",
  "regex",
  "rusqlite",
- "semgraph-core",
- "semgraph-extract",
- "semgraph-resolve",
- "semgraph-store",
+ "rem-graph-core",
+ "rem-graph-extract",
+ "rem-graph-resolve",
+ "rem-graph-store",
  "serde",
  "serde_json",
  "tempfile",
@@ -2061,7 +2061,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "semgraph-mcp"
+name = "rem-graph-mcp"
 version = "0.55.2"
 dependencies = [
  "anyhow",
@@ -2069,14 +2069,14 @@ dependencies = [
  "regex",
  "reqwest",
  "rmcp",
- "semgraph-core",
- "semgraph-embed",
- "semgraph-extract",
- "semgraph-graph",
- "semgraph-mcp",
- "semgraph-resolve",
- "semgraph-store",
- "semgraph-watch",
+ "rem-graph-core",
+ "rem-graph-embed",
+ "rem-graph-extract",
+ "rem-graph-graph",
+ "rem-graph-mcp",
+ "rem-graph-resolve",
+ "rem-graph-store",
+ "rem-graph-watch",
  "serde",
  "serde_json",
  "tokio",
@@ -2086,21 +2086,21 @@ dependencies = [
 ]
 
 [[package]]
-name = "semgraph-resolve"
+name = "rem-graph-resolve"
 version = "0.55.2"
 dependencies = [
  "anyhow",
  "rayon",
  "regex",
- "semgraph-core",
- "semgraph-extract",
- "semgraph-store",
+ "rem-graph-core",
+ "rem-graph-extract",
+ "rem-graph-store",
  "serde",
  "serde_json",
 ]
 
 [[package]]
-name = "semgraph-rs"
+name = "rem-graph-rs"
 version = "0.55.2"
 dependencies = [
  "anyhow",
@@ -2117,16 +2117,16 @@ dependencies = [
  "regex",
  "rstest",
  "rusqlite",
- "semgraph-bench",
- "semgraph-core",
- "semgraph-daemon",
- "semgraph-extract",
- "semgraph-graph",
- "semgraph-mcp",
- "semgraph-resolve",
- "semgraph-store",
- "semgraph-ui",
- "semgraph-watch",
+ "rem-graph-bench",
+ "rem-graph-core",
+ "rem-graph-daemon",
+ "rem-graph-extract",
+ "rem-graph-graph",
+ "rem-graph-mcp",
+ "rem-graph-resolve",
+ "rem-graph-store",
+ "rem-graph-ui",
+ "rem-graph-watch",
  "serde",
  "serde_json",
  "sha1_smol",
@@ -2138,7 +2138,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "semgraph-store"
+name = "rem-graph-store"
 version = "0.55.2"
 dependencies = [
  "anyhow",
@@ -2146,7 +2146,7 @@ dependencies = [
  "cap-std",
  "rusqlite",
  "rustix",
- "semgraph-core",
+ "rem-graph-core",
  "serde",
  "serde_json",
  "thiserror",
@@ -2154,7 +2154,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "semgraph-ui"
+name = "rem-graph-ui"
 version = "0.55.2"
 dependencies = [
  "anyhow",
@@ -2166,13 +2166,13 @@ dependencies = [
  "notify",
  "percent-encoding",
  "rusqlite",
- "semgraph-core",
- "semgraph-extract",
- "semgraph-graph",
- "semgraph-mcp",
- "semgraph-resolve",
- "semgraph-store",
- "semgraph-watch",
+ "rem-graph-core",
+ "rem-graph-extract",
+ "rem-graph-graph",
+ "rem-graph-mcp",
+ "rem-graph-resolve",
+ "rem-graph-store",
+ "rem-graph-watch",
  "serde",
  "serde_json",
  "sha2",
@@ -2184,19 +2184,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "semgraph-watch"
+name = "rem-graph-watch"
 version = "0.55.2"
 dependencies = [
  "anyhow",
  "notify",
  "rayon",
  "rusqlite",
- "semgraph-core",
- "semgraph-embed",
- "semgraph-extract",
- "semgraph-resolve",
- "semgraph-store",
- "semgraph-watch",
+ "rem-graph-core",
+ "rem-graph-embed",
+ "rem-graph-extract",
+ "rem-graph-resolve",
+ "rem-graph-store",
+ "rem-graph-watch",
  "serde",
  "serde_json",
  "tracing",

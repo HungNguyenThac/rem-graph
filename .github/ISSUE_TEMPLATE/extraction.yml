@@ -13,8 +13,8 @@ body:
   - type: input
     id: version
     attributes:
-      label: Semgraph version
-      description: Output of `semgraph --version`.
+      label: RemGraph version
+      description: Output of `rem-graph --version`.
     validations:
       required: true
   - type: textarea

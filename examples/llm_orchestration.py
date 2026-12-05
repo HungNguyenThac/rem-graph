@@ -1,27 +1,27 @@
 #!/usr/bin/env python3
-"""semgraph -> LLM 代码分析编排示例 / orchestration example.
+"""rem-graph -> LLM 代码分析编排示例 / orchestration example.
 
 演示推荐的分工(README §"结合 LLM"的 ② 模式):
-  - semgraph 出**确定性**结构事实(图谱 / 子图 / 中心性 / 影响面),毫秒级、可复现、零 LLM 成本;
+  - rem-graph 出**确定性**结构事实(图谱 / 子图 / 中心性 / 影响面),毫秒级、可复现、零 LLM 成本;
   - 外部 LLM 只对**已定位的小上下文**做语义分析(诊断 / 摘要 / 建议),不啃整个仓库。
 
-semgraph 二进制本身**不内置 LLM**(no-AI guardrail);LLM 调用发生在本脚本(编排层),
+rem-graph 二进制本身**不内置 LLM**(no-AI guardrail);LLM 调用发生在本脚本(编排层),
 这正是 opsx 后端替换 graphify 的落地形态。
 
 用法:
     # 1) 索引目标仓库(一次性)
-    ./semgraph init /path/to/repo
+    ./rem-graph init /path/to/repo
 
     # 2) 跑编排(默认 dry-run,只打印将要发给 LLM 的 prompt,不真正调用)
     python examples/llm_orchestration.py --repo /path/to/repo --query "auth flow"
 
     # 3) 真正调用 LLM:设环境变量后去掉 --dry-run
     export OPENAI_API_KEY=sk-...                 # 或任意兼容 OpenAI 的端点
-    export SEMGRAPH_LLM_BASE_URL=https://api.openai.com/v1   # 可选,默认 OpenAI
-    export SEMGRAPH_LLM_MODEL=gpt-4o-mini                    # 可选
+    export REM_GRAPH_LLM_BASE_URL=https://api.openai.com/v1   # 可选,默认 OpenAI
+    export REM_GRAPH_LLM_MODEL=gpt-4o-mini                    # 可选
     python examples/llm_orchestration.py --repo /path/to/repo --query "auth flow" --call-llm
 
-环境:仅依赖 Python 标准库(urllib);semgraph 二进制路径默认取仓库根的 ./semgraph,
+环境:仅依赖 Python 标准库(urllib);rem-graph 二进制路径默认取仓库根的 ./rem-graph,
 可用 --bin 覆盖。
 """
 
@@ -37,9 +37,9 @@ import urllib.request
 from pathlib import Path
 
 
-def run_semgraph(bin_path: str, args: list[str]) -> str:
-    """跑一条 semgraph 命令,返回 stdout。失败则带 stderr 抛出。"""
-    env = {**os.environ, "SEMGRAPH_NO_DAEMON": "1"}
+def run_rem_graph(bin_path: str, args: list[str]) -> str:
+    """跑一条 rem-graph 命令,返回 stdout。失败则带 stderr 抛出。"""
+    env = {**os.environ, "REM_GRAPH_NO_DAEMON": "1"}
     proc = subprocess.run(
         [bin_path, *args],
         capture_output=True,
@@ -48,14 +48,14 @@ def run_semgraph(bin_path: str, args: list[str]) -> str:
     )
     if proc.returncode != 0:
         raise RuntimeError(
-            f"semgraph {' '.join(args)} failed (exit {proc.returncode}):\n{proc.stderr}"
+            f"rem-graph {' '.join(args)} failed (exit {proc.returncode}):\n{proc.stderr}"
         )
     return proc.stdout
 
 
 def top_god_nodes(bin_path: str, repo: str, limit: int) -> list[dict]:
     """导出全图(带中心性),返回 god_score 最高的若干符号节点。"""
-    raw = run_semgraph(bin_path, ["export", "--path", repo])
+    raw = run_rem_graph(bin_path, ["export", "--path", repo])
     graph = json.loads(raw)
     code_nodes = [n for n in graph["nodes"] if n.get("file_type") == "code"]
     code_nodes.sort(key=lambda n: float(n.get("god_score") or 0.0), reverse=True)
@@ -65,7 +65,7 @@ def top_god_nodes(bin_path: str, repo: str, limit: int) -> list[dict]:
 def explore(bin_path: str, repo: str, query: str) -> str:
     """用 explore 拿与 query 相关的跨文件子图 + 源码(给 LLM 的主上下文)。
 
-    通过 MCP tools/call 调用 semgraph_explore;stdio 一发一收。
+    通过 MCP tools/call 调用 rem_graph_explore;stdio 一发一收。
     """
     requests = (
         json.dumps({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}})
@@ -75,12 +75,12 @@ def explore(bin_path: str, repo: str, query: str) -> str:
                 "jsonrpc": "2.0",
                 "id": 1,
                 "method": "tools/call",
-                "params": {"name": "semgraph_explore", "arguments": {"query": query}},
+                "params": {"name": "rem_graph_explore", "arguments": {"query": query}},
             }
         )
         + "\n"
     )
-    env = {**os.environ, "SEMGRAPH_NO_DAEMON": "1"}
+    env = {**os.environ, "REM_GRAPH_NO_DAEMON": "1"}
     proc = subprocess.run(
         [bin_path, "serve", "--mcp", "--path", repo],
         input=requests,
@@ -102,13 +102,13 @@ def explore(bin_path: str, repo: str, query: str) -> str:
 
 
 def build_prompt(query: str, gods: list[dict], explore_text: str) -> str:
-    """把 semgraph 的确定性事实组装成给 LLM 的分析 prompt。"""
+    """把 rem-graph 的确定性事实组装成给 LLM 的分析 prompt。"""
     god_lines = "\n".join(
         f"- {n['label']} ({n['kind']}) — {n['source_file']}  "
         f"[god_score={float(n.get('god_score') or 0):.4f}, in={n.get('in_degree', 0)}, out={n.get('out_degree', 0)}]"
         for n in gods
     )
-    return f"""你是一名资深代码分析师。下面是由 semgraph(确定性 tree-sitter 代码图谱)
+    return f"""你是一名资深代码分析师。下面是由 rem-graph(确定性 tree-sitter 代码图谱)
 提供的**精确结构事实**,请基于它们做分析——这些事实是可信的,不要臆测代码里没有的东西。
 
 ## 用户问题
@@ -117,23 +117,23 @@ def build_prompt(query: str, gods: list[dict], explore_text: str) -> str:
 ## 架构中枢节点(按 PageRank 中心性,改动风险/理解优先级最高)
 {god_lines}
 
-## 与问题相关的跨文件流程 + 源码(semgraph explore)
+## 与问题相关的跨文件流程 + 源码(rem-graph explore)
 {explore_text}
 
 ## 你的任务
 1. 用 2-4 句话回答用户问题,引用上面出现的具体符号/文件。
 2. 指出 1-3 个诊断要点(耦合热点、潜在影响面、可疑设计),关联到中枢节点或 explore 路径。
-3. 若信息不足以下结论,明确说明还需要 semgraph 的哪个查询(callers/callees/impact/check)。
+3. 若信息不足以下结论,明确说明还需要 rem-graph 的哪个查询(callers/callees/impact/check)。
 保持简洁,基于事实。"""
 
 
 def call_llm(prompt: str) -> str:
     """调用兼容 OpenAI Chat Completions 的端点。仅用标准库。"""
-    api_key = os.environ.get("OPENAI_API_KEY") or os.environ.get("SEMGRAPH_LLM_API_KEY")
+    api_key = os.environ.get("OPENAI_API_KEY") or os.environ.get("REM_GRAPH_LLM_API_KEY")
     if not api_key:
-        raise RuntimeError("未设置 OPENAI_API_KEY / SEMGRAPH_LLM_API_KEY")
-    base_url = os.environ.get("SEMGRAPH_LLM_BASE_URL", "https://api.openai.com/v1").rstrip("/")
-    model = os.environ.get("SEMGRAPH_LLM_MODEL", "gpt-4o-mini")
+        raise RuntimeError("未设置 OPENAI_API_KEY / REM_GRAPH_LLM_API_KEY")
+    base_url = os.environ.get("REM_GRAPH_LLM_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+    model = os.environ.get("REM_GRAPH_LLM_MODEL", "gpt-4o-mini")
     body = json.dumps(
         {
             "model": model,
@@ -156,18 +156,18 @@ def call_llm(prompt: str) -> str:
 
 def main() -> int:
     repo_root = Path(__file__).resolve().parent.parent
-    parser = argparse.ArgumentParser(description="semgraph -> LLM 代码分析编排示例")
+    parser = argparse.ArgumentParser(description="rem-graph -> LLM 代码分析编排示例")
     parser.add_argument("--repo", default=str(repo_root), help="目标仓库路径(默认:本项目)")
     parser.add_argument("--query", required=True, help="分析问题,例如 'how does indexing work'")
-    parser.add_argument("--bin", default=str(repo_root / "semgraph"), help="semgraph 二进制路径")
+    parser.add_argument("--bin", default=str(repo_root / "rem-graph"), help="rem-graph 二进制路径")
     parser.add_argument("--gods", type=int, default=10, help="取前 N 个中枢节点")
     parser.add_argument("--call-llm", action="store_true", help="真正调用 LLM(否则只打印 prompt)")
     args = parser.parse_args()
 
     if not Path(args.bin).exists():
-        print(f"找不到 semgraph 二进制:{args.bin}(先 cargo build --release)", file=sys.stderr)
+        print(f"找不到 rem-graph 二进制:{args.bin}(先 cargo build --release)", file=sys.stderr)
         return 1
-    if not (Path(args.repo) / ".semgraph" / "semgraph.db").is_file():
+    if not (Path(args.repo) / ".rem-graph" / "rem-graph.db").is_file():
         print(f"仓库未索引:先跑 `{args.bin} init {args.repo}`", file=sys.stderr)
         return 1
 

@@ -1,13 +1,13 @@
 ---
 layout: home
-title: "Semgraph: a local code knowledge graph for agents and people"
+title: "RemGraph: a local code knowledge graph for agents and people"
 titleTemplate: false
-description: Semgraph parses a repository with tree-sitter into a local index of symbols and calls, and answers who calls a function, what a change reaches and how one function reaches another, on the command line, over MCP and in a browser viewer. No LLM involved.
+description: RemGraph parses a repository with tree-sitter into a local index of symbols and calls, and answers who calls a function, what a change reaches and how one function reaches another, on the command line, over MCP and in a browser viewer. No LLM involved.
 
 hero:
-  name: Semgraph
+  name: RemGraph
   text: Who calls this, and what does changing it reach
-  tagline: Semgraph parses a repository with tree-sitter into a local index of symbols, calls and imports, and answers structural questions from it, on the command line, for coding agents over MCP, and in a browser viewer. There is no LLM inside, and the graph never depends on a model, so the same repository gives the same graph on every machine.
+  tagline: RemGraph parses a repository with tree-sitter into a local index of symbols, calls and imports, and answers structural questions from it, on the command line, for coding agents over MCP, and in a browser viewer. There is no LLM inside, and the graph never depends on a model, so the same repository gives the same graph on every machine.
   actions:
     - theme: brand
       text: Install
@@ -17,14 +17,14 @@ hero:
       link: /en/guide/quick-start
     - theme: alt
       text: GitHub
-      link: https://github.com/OWNER/semgraph
+      link: https://github.com/HungNguyenThac/rem-graph
 
 home:
   facts:
     - term: Runs on
       text: Linux, macOS and Windows, on x86_64 and ARM64. One executable with SQLite built in.
     - term: Your code
-      text: The index stays in the project's .semgraph directory. Indexing and queries never go online.
+      text: The index stays in the project's .rem-graph directory. Indexing and queries never go online.
 
   visual:
     desktop:
@@ -32,10 +32,10 @@ home:
       dark: /screens/viewer-symbol-dark.webp
       width: 1440
       height: 900
-      alt: The Semgraph viewer showing the method IndexPaths::resolve, with its callers on the left, its source in the middle and the functions it calls on the right.
+      alt: The RemGraph viewer showing the method IndexPaths::resolve, with its callers on the left, its source in the middle and the functions it calls on the right.
 
   index:
-    title: What Semgraph does
+    title: What RemGraph does
     intro: The browser viewer is a preview and is switched off unless you turn it on; everything else is part of the regular command set.
     groups:
       - name: Ask
@@ -105,36 +105,36 @@ home:
     title: From install to the first answer
     items:
       - title: Install
-        command: curl -fsSL https://raw.githubusercontent.com/OWNER/semgraph/main/scripts/install.sh | sh
+        command: curl -fsSL https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/install.sh | sh
         body: Or the PowerShell script on Windows, or an archive from the releases page.
       - title: Index a project
-        command: semgraph init .
-        body: Builds the index in the project's .semgraph directory. Later updates read only what changed.
+        command: rem-graph init .
+        body: Builds the index in the project's .rem-graph directory. Later updates read only what changed.
       - title: Ask a question
-        command: semgraph explore "how does checkout compute the total" -p .
+        command: rem-graph explore "how does checkout compute the total" -p .
         body: Returns the relevant source, what depends on it and the calls between it.
       - title: Connect your agent
-        command: semgraph install --yes
+        command: rem-graph install --yes
         body: Adds the MCP server to the config of every agent it finds.
 
   tools:
     columns: [Question, Command line, MCP tool]
     rows:
       - question: How does this area work?
-        cli: semgraph explore
-        mcp: semgraph_explore
+        cli: rem-graph explore
+        mcp: rem_graph_explore
       - question: Show me this symbol or file
-        cli: semgraph node
-        mcp: semgraph_node
+        cli: rem-graph node
+        mcp: rem_graph_node
       - question: Where is it defined?
-        cli: semgraph search
-        mcp: semgraph_search
+        cli: rem-graph search
+        mcp: rem_graph_search
       - question: Who calls it?
-        cli: semgraph callers
-        mcp: semgraph_callers
+        cli: rem-graph callers
+        mcp: rem_graph_callers
       - question: What does changing it reach?
-        cli: semgraph impact
-        mcp: semgraph_impact
+        cli: rem-graph impact
+        mcp: rem_graph_impact
     caption: Both sides run the same engine, so an agent and you get the same answer. Every tool is read-only.
 
   shots:
@@ -157,7 +157,7 @@ home:
       - depth: File level
         extracted: Files and the references between them
         members: YAML, Twig, Properties, and Godot scene, resource and project files
-    caption: A file in a language outside this table is not in the graph. Extensions can be mapped onto these languages in .semgraph/semgraph.json.
+    caption: A file in a language outside this table is not in the graph. Extensions can be mapped onto these languages in .rem-graph/rem-graph.json.
 
   platforms:
     title: Platforms
@@ -186,7 +186,7 @@ home:
 
   privacy:
     title: What stays on your machine
-    intro: Semgraph depends on no hosted service.
+    intro: RemGraph depends on no hosted service.
     sendsLabel: Goes online
     modes:
       - name: Indexing and queries
@@ -216,11 +216,11 @@ home:
 
 ## For coding agents
 
-An agent with Semgraph asks one structural question instead of searching and reading files one at a time, and gets
+An agent with RemGraph asks one structural question instead of searching and reading files one at a time, and gets
 back the relevant source together with the calls between it. Answers come from the parsed code, so they are the
 same on every run.
 
-`semgraph install --yes` writes the MCP server into the config of Claude Code, Cursor, Codex CLI, Kiro, Zed, VS Code
+`rem-graph install --yes` writes the MCP server into the config of Claude Code, Cursor, Codex CLI, Kiro, Zed, VS Code
 and the other agents it supports.
 
 [Connect a coding agent](guide/agents.md) · [MCP reference](../../mcp.md)
@@ -259,27 +259,27 @@ formats are tracked at file level. The table says which is which, rather than on
 ::: code-group
 
 ```sh [Linux and macOS]
-curl -fsSL https://raw.githubusercontent.com/OWNER/semgraph/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/install.sh | sh
 ```
 
 ```powershell [Windows]
-irm https://raw.githubusercontent.com/OWNER/semgraph/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/install.ps1 | iex
 ```
 
 ```sh [From source]
-cargo install --locked --git https://github.com/OWNER/semgraph semgraph-rs
+cargo install --locked --git https://github.com/HungNguyenThac/rem-graph rem-graph-rs
 ```
 
 :::
 
 The scripts check every archive against the release's `SHA256SUMS` before installing it. The
-[install guide](guide/install.md) covers pinning a version, updating and removing Semgraph.
+[install guide](guide/install.md) covers pinning a version, updating and removing RemGraph.
 
 <HomeScope />
 
 ## Community and feedback
 
-Bug reports and feature requests go to [GitHub Issues](https://github.com/OWNER/semgraph/issues). Scan the code
-with WeChat to follow the Official Account 六月水蓝. Semgraph is MIT-licensed.
+Bug reports and feature requests go to [GitHub Issues](https://github.com/HungNguyenThac/rem-graph/issues). Scan the code
+with WeChat to follow the Official Account 六月水蓝. RemGraph is MIT-licensed.
 
 <QrCode src="/community/wechat-official-account.jpg" alt="QR code of the WeChat Official Account 六月水蓝" caption="Official Account 六月水蓝" />

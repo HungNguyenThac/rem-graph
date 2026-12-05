@@ -2,8 +2,8 @@
  * The data seam: everything these components know about a project arrives
  * through one {@link GraphAdapter} (task CG-61).
  *
- * The viewer shipped by `semgraph ui` uses {@link createHttpAdapter}, which is
- * the JSON API over loopback. A host that already holds the graph — Semgraph
+ * The viewer shipped by `rem-graph ui` uses {@link createHttpAdapter}, which is
+ * the JSON API over loopback. A host that already holds the graph — RemGraph
  * Pro, which opens the index in-process — implements the same thirteen required
  * methods against its own reads and never makes an HTTP request. The components
  * cannot tell the difference, which is the whole point: one implementation of
@@ -25,7 +25,7 @@
  * plain TypeScript and cannot read a component's context, and a reader is
  * looking at one project at a time — the screens are a reading of *a* graph.
  * A host calls {@link setGraphAdapter} once before it renders, or wraps its
- * tree in `<SemgraphUi>`, which does it during initialisation.
+ * tree in `<RemGraphUi>`, which does it during initialisation.
  */
 
 import type {
@@ -98,7 +98,7 @@ export interface SourceRequest {
 
 /**
  * A flow question. Exactly one of the three shapes is asked at a time:
- * `{ from, to }` ("how does X reach Y"), `{ symbols }` (`semgraph_explore`'s
+ * `{ from, to }` ("how does X reach Y"), `{ symbols }` (`rem_graph_explore`'s
  * own question, verbatim) or `{ trail }` (the hops the reader walked, as
  * `<dir><id>` strings).
  */
@@ -294,10 +294,10 @@ function query(params: URLSearchParams): string {
  * proof the request came from a page the server itself served. Must match
  * `WRITE_HEADER` in `src/ui-server/security.ts`.
  */
-export const WRITE_HEADER = 'X-Semgraph-UI';
+export const WRITE_HEADER = 'X-RemGraph-UI';
 
 /**
- * The default adapter: the JSON API `semgraph ui` serves.
+ * The default adapter: the JSON API `rem-graph ui` serves.
  *
  * Every failure it can describe comes back as an {@link ApiFailure} carrying
  * the server's own sentence. The one it cannot describe — the server was
@@ -318,8 +318,8 @@ export function createHttpAdapter(options: HttpAdapterOptions = {}): GraphAdapte
       throw new ApiFailure(
         0,
         'unreachable',
-        'The semgraph ui server is not answering.',
-        'It may have been stopped — restart it with `semgraph ui` and reload this page.'
+        'The rem-graph ui server is not answering.',
+        'It may have been stopped — restart it with `rem-graph ui` and reload this page.'
       );
     }
 
@@ -416,7 +416,7 @@ export function createHttpAdapter(options: HttpAdapterOptions = {}): GraphAdapte
       return getJson<WireScreensPayload>('api/screens', signal);
     },
 
-    // No `steps`: the semgraph-rs server does not build Steps yet (its effect
+    // No `steps`: the rem-graph-rs server does not build Steps yet (its effect
     // and program builders are a later port), so the view says it cannot draw
     // them instead of asking for an endpoint that is not there.
 

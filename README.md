@@ -1,6 +1,6 @@
 <div align="center">
 
-# Semgraph-Rust
+# RemGraph-Rust
 
 **Deterministic code intelligence for agents and developers.**
 
@@ -8,25 +8,25 @@ Tree-sitter extraction, SQLite/FTS5 search, graph traversal, CLI, and MCP in one
 native binary. No AI service or LLM; the only model is a small static embedding
 table for semantic search.
 
-[![CI](https://github.com/OWNER/semgraph/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/semgraph/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/OWNER/semgraph)](https://github.com/OWNER/semgraph/releases)
-[![Codecov](https://codecov.io/gh/OWNER/semgraph/branch/main/graph/badge.svg)](https://codecov.io/gh/OWNER/semgraph)
+[![CI](https://github.com/HungNguyenThac/rem-graph/actions/workflows/ci.yml/badge.svg)](https://github.com/HungNguyenThac/rem-graph/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/HungNguyenThac/rem-graph)](https://github.com/HungNguyenThac/rem-graph/releases)
+[![Codecov](https://codecov.io/gh/HungNguyenThac/rem-graph/branch/main/graph/badge.svg)](https://codecov.io/gh/HungNguyenThac/rem-graph)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE-MIT)
 
 [English](README.md) · [简体中文](docs/readme/README.zh-CN.md) ·
-[Website](https://firlab.app/semgraph/en/) · [Documentation](docs/README.md) ·
+[Website](https://firlab.app/rem-graph/en/) · [Documentation](docs/README.md) ·
 [Browser viewer](#browser-viewer) · [Community](#community) · [Contributing](CONTRIBUTING.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/site/public/screens/viewer-symbol-dark.webp" />
-  <img src="docs/site/public/screens/viewer-symbol-light.webp" width="880" alt="The Semgraph browser viewer showing the method IndexPaths::resolve: its callers on the left, its source with every call marked in the middle, and the functions it calls on the right." />
+  <img src="docs/site/public/screens/viewer-symbol-light.webp" width="880" alt="The RemGraph browser viewer showing the method IndexPaths::resolve: its callers on the left, its source with every call marked in the middle, and the functions it calls on the right." />
 </picture>
 
 </div>
 
-## Why Semgraph
+## Why RemGraph
 
-Semgraph turns a source tree into a local knowledge graph: symbols become nodes;
+RemGraph turns a source tree into a local knowledge graph: symbols become nodes;
 calls, imports, inheritance, ownership, references, and type relationships become
 edges. The graph is persisted per project and can be queried without asking an
 LLM to rediscover structure through repeated text searches.
@@ -59,30 +59,30 @@ verify the checksum, and then install the binary.
 
 ```sh
 # Linux / macOS
-curl -fsSL https://raw.githubusercontent.com/OWNER/semgraph/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/install.sh | sh
 ```
 
 ```powershell
 # Windows PowerShell 5.1+
-irm https://raw.githubusercontent.com/OWNER/semgraph/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/install.ps1 | iex
 ```
 
 Semantic search in `explore` runs on BM25 and Semble's ranking out of the box.
 The installers also fetch the `potion-code-16M-v2` model (about 32 MB), pinned
 by revision and SHA-256, which adds embeddings; a failed fetch only warns,
-`SEMGRAPH_NO_MODEL=1` skips it, and `SEMGRAPH_MODEL_PATH` chooses where it
+`REM_GRAPH_NO_MODEL=1` skips it, and `REM_GRAPH_MODEL_PATH` chooses where it
 goes. See [Install](docs/site/en/guide/install.md#the-semantic-search-model).
 
 Pin an exact release when reproducibility matters:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/OWNER/semgraph/vX.Y.Z/scripts/install.sh \
-  | SEMGRAPH_VERSION=vX.Y.Z sh
+curl -fsSL https://raw.githubusercontent.com/HungNguyenThac/rem-graph/vX.Y.Z/scripts/install.sh \
+  | REM_GRAPH_VERSION=vX.Y.Z sh
 ```
 
 ```powershell
-$env:SEMGRAPH_VERSION = "vX.Y.Z"
-irm https://raw.githubusercontent.com/OWNER/semgraph/vX.Y.Z/scripts/install.ps1 | iex
+$env:REM_GRAPH_VERSION = "vX.Y.Z"
+irm https://raw.githubusercontent.com/HungNguyenThac/rem-graph/vX.Y.Z/scripts/install.ps1 | iex
 ```
 
 ### Prebuilt archives
@@ -105,9 +105,9 @@ Each release also includes `SHA256SUMS`. GitHub CLI users can additionally verif
 an archive's build provenance:
 
 ```bash
-gh attestation verify semgraph-X.Y.Z-x86_64-unknown-linux-musl.tar.gz \
-  --repo OWNER/semgraph \
-  --signer-workflow OWNER/semgraph/.github/workflows/release.yml \
+gh attestation verify rem-graph-X.Y.Z-x86_64-unknown-linux-musl.tar.gz \
+  --repo HungNguyenThac/rem-graph \
+  --signer-workflow HungNguyenThac/rem-graph/.github/workflows/release.yml \
   --deny-self-hosted-runners
 ```
 
@@ -116,12 +116,12 @@ gh attestation verify semgraph-X.Y.Z-x86_64-unknown-linux-musl.tar.gz \
 The project is not published to crates.io:
 
 ```bash
-cargo install --locked --git https://github.com/OWNER/semgraph semgraph-rs
+cargo install --locked --git https://github.com/HungNguyenThac/rem-graph rem-graph-rs
 # or, from a local checkout:
-cargo install --locked --path crates/semgraph-cli
+cargo install --locked --path crates/rem-graph-cli
 ```
 
-The installed executable is `semgraph`; SQLite is bundled.
+The installed executable is `rem-graph`; SQLite is bundled.
 
 ## Quickstart
 
@@ -129,23 +129,23 @@ Create an index, check its state, then ask a structural question:
 
 ```bash
 cd /path/to/project
-semgraph init .
-semgraph status . --json
-semgraph search "main" -p .
-semgraph explore "startup and configuration flow" -p .
+rem-graph init .
+rem-graph status . --json
+rem-graph search "main" -p .
+rem-graph explore "startup and configuration flow" -p .
 ```
 
 Lifecycle commands take a positional project path. Research commands take one
 query or target plus `-p/--path`. For example:
 
 ```bash
-semgraph sync .
-semgraph node "ReferenceResolver" -p .
-semgraph callers "ReferenceResolver" -p .
-semgraph impact "ReferenceResolver" -p .
+rem-graph sync .
+rem-graph node "ReferenceResolver" -p .
+rem-graph callers "ReferenceResolver" -p .
+rem-graph impact "ReferenceResolver" -p .
 ```
 
-If a command rejects an argument, run `semgraph <command> --help`; do not abandon
+If a command rejects an argument, run `rem-graph <command> --help`; do not abandon
 an available index because a lifecycle and research command use different path
 syntax.
 
@@ -155,26 +155,26 @@ Common workflows:
 
 ```bash
 # Index lifecycle
-semgraph status . --json
-semgraph sync .
-semgraph index .                 # full rebuild of the selected project
+rem-graph status . --json
+rem-graph sync .
+rem-graph index .                 # full rebuild of the selected project
 
 # Research
-semgraph search "symbol" -p .
-semgraph explore "area or flow" -p .
-semgraph node "symbol-or-id" -p .
-semgraph files -p . --format tree
+rem-graph search "symbol" -p .
+rem-graph explore "area or flow" -p .
+rem-graph node "symbol-or-id" -p .
+rem-graph files -p . --format tree
 
 # Relationships
-semgraph callers "symbol" -p .
-semgraph callees "symbol" -p .
-semgraph impact "symbol" -p .
+rem-graph callers "symbol" -p .
+rem-graph callees "symbol" -p .
+rem-graph impact "symbol" -p .
 
 # Operations
-semgraph serve --mcp --path .
-semgraph serve --http --path .
-semgraph mcp list
-semgraph http list
+rem-graph serve --mcp --path .
+rem-graph serve --http --path .
+rem-graph mcp list
+rem-graph http list
 ```
 
 `query` remains an alias for `search`. For every command and flag, see
@@ -187,8 +187,8 @@ Register the stdio server manually:
 ```jsonc
 {
   "mcpServers": {
-    "semgraph": {
-      "command": "semgraph",
+    "rem-graph": {
+      "command": "rem-graph",
       "args": ["serve", "--mcp"],
     },
   },
@@ -198,14 +198,14 @@ Register the stdio server manually:
 Or let the installer update supported agent configurations:
 
 ```bash
-semgraph install --yes
-semgraph install --yes --init
-semgraph install --target=codex,claude,kiro --yes
+rem-graph install --yes
+rem-graph install --yes --init
+rem-graph install --target=codex,claude,kiro --yes
 ```
 
 Global profile overrides are honored: Claude Code follows
 `CLAUDE_CONFIG_DIR`, Codex follows `CODEX_HOME`, and OpenCode 2 receives its
-native `mcp.servers.semgraph` entry with `codemode: false`. Claude entries set
+native `mcp.servers.rem-graph` entry with `codemode: false`. Claude entries set
 `alwaysLoad: true`; Copilot CLI entries set `deferTools: "never"` so Explore is
 available from the first prompt.
 
@@ -215,46 +215,46 @@ adoption. First explicit access to an existing index waits for catch-up and
 retains that project's shared daemon/watcher; multiple child projects remain
 separate and multiple MCP sessions share one writer per project. Pin `--path`
 when a project should be the default rather than supplied per call. Explicit
-direct mode (`SEMGRAPH_NO_DAEMON=1`) opts out of lazy cross-project daemon
+direct mode (`REM_GRAPH_NO_DAEMON=1`) opts out of lazy cross-project daemon
 services, permits one direct writer, and rejects a second.
 
 The default visible MCP surface emphasizes exploration, file/symbol reads,
 search, and callers. Additional known tools can be enabled with
-`SEMGRAPH_MCP_TOOLS`. Tool schemas, project resolution, stdio/HTTP behavior,
+`REM_GRAPH_MCP_TOOLS`. Tool schemas, project resolution, stdio/HTTP behavior,
 and protocol compatibility are in [`docs/mcp.md`](docs/mcp.md).
 
 ## Agents and IDEs
 
-`semgraph install` supports common coding agents and IDE integrations. Some
+`rem-graph install` supports common coding agents and IDE integrations. Some
 clients can expand a workspace variable in global configuration; others require a
 project-local absolute path for live watching. The installer prints the relevant
 caveat rather than guessing.
 
 ```bash
-semgraph install --target=auto --global --yes
-semgraph install --target=auto --local --yes
-semgraph init --target=kiro .
-semgraph init --target=zed .
+rem-graph install --target=auto --global --yes
+rem-graph install --target=auto --local --yes
+rem-graph init --target=kiro .
+rem-graph init --target=zed .
 ```
 
-The optional embedded skill teaches an agent to use Semgraph before grep/read:
+The optional embedded skill teaches an agent to use RemGraph before grep/read:
 
 ```bash
-semgraph skill install --yes
-semgraph skill status
-semgraph skill update --dry-run --diff
+rem-graph skill install --yes
+rem-graph skill status
+rem-graph skill update --dry-run --diff
 ```
 
 <details>
 <summary>Compact guidance for coding agents</summary>
 
-1. Run `semgraph status <project> --json` before research.
-2. Use `semgraph_explore` first for architecture, a bug, or a flow.
-3. Use `semgraph_search` to locate one name and `semgraph_node` to read one
+1. Run `rem-graph status <project> --json` before research.
+2. Use `rem_graph_explore` first for architecture, a bug, or a flow.
+3. Use `rem_graph_search` to locate one name and `rem_graph_node` to read one
    symbol or indexed file with its caller/callee trail.
-4. Use `semgraph_impact` before changing a shared symbol.
+4. Use `rem_graph_impact` before changing a shared symbol.
 5. Trust the structural index; re-read only files explicitly reported stale.
-6. Use `semgraph sync <project>` for ordinary catch-up. Rebuild only when status
+6. Use `rem-graph sync <project>` for ordinary catch-up. Rebuild only when status
    or a requested operation requires it.
 
 </details>
@@ -265,16 +265,16 @@ Full target and configuration matrices:
 
 ## Browser viewer
 
-`semgraph ui` opens a local, read-only reader of the index in your browser. It is a
-preview, refused unless `SEMGRAPH_UI=1` is set:
+`rem-graph ui` opens a local, read-only reader of the index in your browser. It is a
+preview, refused unless `REM_GRAPH_UI=1` is set:
 
 ```bash
-SEMGRAPH_UI=1 semgraph ui              # the indexed project you are in
-SEMGRAPH_UI=1 semgraph ui --read-only  # also refuse saving trails
+REM_GRAPH_UI=1 rem-graph ui              # the indexed project you are in
+REM_GRAPH_UI=1 rem-graph ui --read-only  # also refuse saving trails
 ```
 
 It binds `127.0.0.1` only, never builds or changes the index, and writes nothing but
-the trails you choose to save under `.semgraph/ui/trails/`. It has a dark and a light
+the trails you choose to save under `.rem-graph/ui/trails/`. It has a dark and a light
 theme and follows the system's until you pick one.
 
 <table>
@@ -289,7 +289,7 @@ theme and follows the system's until you pick one.
 </table>
 
 A tour of every view is on the website:
-[the browser viewer](https://firlab.app/semgraph/en/guide/viewer). The reference is
+[the browser viewer](https://firlab.app/rem-graph/en/guide/viewer). The reference is
 [`docs/ui.md`](docs/ui.md).
 
 ## Determinism and safety
@@ -299,7 +299,7 @@ SQLite schema parity, deterministic resolution and ordering, project-contained
 filesystem access, and fail-closed ambiguity. Incremental output is tested against
 a clean full index.
 
-Semgraph reports static evidence, not runtime certainty. Reflection, registries,
+RemGraph reports static evidence, not runtime certainty. Reflection, registries,
 event buses, framework conventions, generated code, and dynamic dispatch can
 continue beyond a known edge. Absence of a static reference is not proof that code
 is dead.
@@ -325,8 +325,8 @@ The pinned Rust toolchain and locked dependency graph are repository contracts.
 Start with:
 
 ```bash
-git clone https://github.com/OWNER/semgraph.git
-cd semgraph
+git clone https://github.com/HungNguyenThac/rem-graph.git
+cd rem-graph
 make hooks
 make check
 ```
@@ -337,13 +337,13 @@ make check
 
 ## Documentation
 
-- [firlab.app/semgraph](https://firlab.app/semgraph/en/) — the website: guide, quick
-  start and a tour of the viewer ([简体中文](https://firlab.app/semgraph/))
+- [firlab.app/rem-graph](https://firlab.app/rem-graph/en/) — the website: guide, quick
+  start and a tour of the viewer ([简体中文](https://firlab.app/rem-graph/))
 - [`docs/README.md`](docs/README.md) — documentation map
 - [`docs/architecture.md`](docs/architecture.md) — workspace and runtime design
 - [`docs/cli.md`](docs/cli.md) — complete command reference
 - [`docs/mcp.md`](docs/mcp.md) — MCP transports, tools, and clients
-- [`docs/ui.md`](docs/ui.md) — local browser viewer (preview, `SEMGRAPH_UI=1`)
+- [`docs/ui.md`](docs/ui.md) — local browser viewer (preview, `REM_GRAPH_UI=1`)
 - [`docs/languages.md`](docs/languages.md) — language coverage and boundaries
 - [`docs/equivalence.md`](docs/equivalence.md) — deterministic golden contract
 - [`docs/upstream-sync/UPSTREAM.md`](docs/upstream-sync/UPSTREAM.md) — upstream ledger
@@ -352,7 +352,7 @@ make check
 ## Community
 
 - Questions, bug reports and feature requests:
-  [GitHub Issues](https://github.com/OWNER/semgraph/issues).
+  [GitHub Issues](https://github.com/HungNguyenThac/rem-graph/issues).
 - WeChat: the Official Account 六月水蓝.
 
 <img src="docs/site/public/community/wechat-official-account.jpg" width="180" alt="QR code of the WeChat Official Account 六月水蓝" />

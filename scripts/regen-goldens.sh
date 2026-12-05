@@ -17,20 +17,20 @@
 #                                                  build resolves (OD-4)
 #
 # With no corpus named, --check covers every directory under reference/golden/
-# that has a source corpus under crates/semgraph-bench/fixtures/. mini is never
+# that has a source corpus under crates/rem-graph-bench/fixtures/. mini is never
 # re-indexed: it has no re-indexable provenance (see docs/equivalence.md, "Mini
 # schema rebuild"), so only --mini-transplant and --mini-resolve touch it.
 #
-# Binaries default to target/release/semgraph and target/release/bench; build
-# them with `cargo build --locked --release -p semgraph-rs -p semgraph-bench`
-# or point SEMGRAPH_BIN / BENCH_BIN elsewhere. Scratch directories come from
+# Binaries default to target/release/rem-graph and target/release/bench; build
+# them with `cargo build --locked --release -p rem-graph-rs -p rem-graph-bench`
+# or point REM_GRAPH_BIN / BENCH_BIN elsewhere. Scratch directories come from
 # mktemp and are removed on exit.
 set -euo pipefail
 shopt -s inherit_errexit
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$script_dir/.." && pwd)"
-semgraph_bin="${SEMGRAPH_BIN:-$repo/target/release/semgraph}"
+rem_graph_bin="${REM_GRAPH_BIN:-$repo/target/release/rem-graph}"
 bench_bin="${BENCH_BIN:-$repo/target/release/bench}"
 artifacts=(nodes.json edges.json refs.json files.json schema.sql)
 
@@ -56,12 +56,12 @@ usage() {
 # Sets scratch_dir. Called directly (never in a command substitution) so the
 # EXIT trap sees every directory it created.
 new_scratch() {
-    scratch_dir="$(mktemp -d "${TMPDIR:-/tmp}/semgraph-regen-$1.XXXXXX")"
+    scratch_dir="$(mktemp -d "${TMPDIR:-/tmp}/rem-graph-regen-$1.XXXXXX")"
     scratch+=("$scratch_dir")
 }
 
 require_binaries() {
-    [ -x "$semgraph_bin" ] || die "semgraph binary not found at $semgraph_bin (build it or set SEMGRAPH_BIN)"
+    [ -x "$rem_graph_bin" ] || die "rem-graph binary not found at $rem_graph_bin (build it or set REM_GRAPH_BIN)"
     [ -x "$bench_bin" ] || die "bench binary not found at $bench_bin (build it or set BENCH_BIN)"
 }
 
@@ -70,7 +70,7 @@ default_corpora() {
     for dir in "$repo"/reference/golden/*/; do
         name="$(basename "$dir")"
         [ "$name" = mini ] && continue
-        [ -d "$repo/crates/semgraph-bench/fixtures/$name" ] || continue
+        [ -d "$repo/crates/rem-graph-bench/fixtures/$name" ] || continue
         printf '%s\n' "$name"
     done
 }
@@ -81,7 +81,7 @@ validate_corpus() {
         "" | *[!A-Za-z0-9_-]*) die "invalid corpus name: '$name'" ;;
         mini) die "mini is not re-indexable; use --mini-transplant or --mini-resolve" ;;
     esac
-    [ -d "$repo/crates/semgraph-bench/fixtures/$name" ] || die "no source corpus at crates/semgraph-bench/fixtures/$name"
+    [ -d "$repo/crates/rem-graph-bench/fixtures/$name" ] || die "no source corpus at crates/rem-graph-bench/fixtures/$name"
 }
 
 # Index one corpus into a scratch directory; sets indexed_db.
@@ -89,15 +89,15 @@ index_corpus() {
     local name="$1" work log
     new_scratch "$name"
     work="$scratch_dir"
-    cp -a "$repo/crates/semgraph-bench/fixtures/$name/." "$work/"
+    cp -a "$repo/crates/rem-graph-bench/fixtures/$name/." "$work/"
     new_scratch "$name-init-log"
     log="$scratch_dir/init.log"
-    if ! env -u SEMGRAPH_DIR SEMGRAPH_NO_DAEMON=1 SEMGRAPH_NO_WATCH=1 SEMGRAPH_SEMANTIC=0 \
-        "$semgraph_bin" init "$work" >"$log" 2>&1; then
+    if ! env -u REM_GRAPH_DIR REM_GRAPH_NO_DAEMON=1 REM_GRAPH_NO_WATCH=1 REM_GRAPH_SEMANTIC=0 \
+        "$rem_graph_bin" init "$work" >"$log" 2>&1; then
         cat "$log" >&2
-        die "semgraph init failed for corpus $name"
+        die "rem-graph init failed for corpus $name"
     fi
-    indexed_db="$work/.semgraph/semgraph.db"
+    indexed_db="$work/.rem-graph/rem-graph.db"
 }
 
 # Dump canonical artifacts of a database into a directory. The log goes to a
@@ -161,15 +161,15 @@ mini_rebuild() {
     committed="$scratch_dir/colby.db"
     new_scratch mini
     work="$scratch_dir"
-    cp -a "$repo/crates/semgraph-bench/fixtures/mini/." "$work/"
+    cp -a "$repo/crates/rem-graph-bench/fixtures/mini/." "$work/"
     new_scratch mini-init-log
     log="$scratch_dir/init.log"
-    if ! env -u SEMGRAPH_DIR SEMGRAPH_NO_DAEMON=1 SEMGRAPH_NO_WATCH=1 SEMGRAPH_SEMANTIC=0 \
-        "$semgraph_bin" init "$work" >"$log" 2>&1; then
+    if ! env -u REM_GRAPH_DIR REM_GRAPH_NO_DAEMON=1 REM_GRAPH_NO_WATCH=1 REM_GRAPH_SEMANTIC=0 \
+        "$rem_graph_bin" init "$work" >"$log" 2>&1; then
         cat "$log" >&2
-        die "semgraph init failed for mini"
+        die "rem-graph init failed for mini"
     fi
-    fresh="$work/.semgraph/semgraph.db"
+    fresh="$work/.rem-graph/rem-graph.db"
     # Keep the fresh schema_versions rows: copying mini's would leave
     # MAX(version) behind the schema the fresh database already has.
     # The sqlite3 CLI has no lens, so these statements name the physical

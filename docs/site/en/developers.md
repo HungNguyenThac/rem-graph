@@ -1,19 +1,19 @@
 # Contributing
 
-This page is for people who want to build Semgraph from source, change it, or improve this site.
+This page is for people who want to build RemGraph from source, change it, or improve this site.
 
-Semgraph is open source under the MIT licence. The code, the issue tracker and the pull requests are on
-[GitHub](https://github.com/OWNER/semgraph). It is a Rust port of the TypeScript project
+RemGraph is open source under the MIT licence. The code, the issue tracker and the pull requests are on
+[GitHub](https://github.com/HungNguyenThac/rem-graph). It is a Rust port of the TypeScript project
 [colbymchenry/codegraph](https://github.com/colbymchenry/codegraph), developed independently and kept in step with
-it; the [upstream ledger](https://github.com/OWNER/semgraph/blob/main/docs/upstream-sync/UPSTREAM.md)
+it; the [upstream ledger](https://github.com/HungNguyenThac/rem-graph/blob/main/docs/upstream-sync/UPSTREAM.md)
 records what has been ported.
 
 ## Build and test
 
 ```sh
-git clone https://github.com/OWNER/semgraph
-cd semgraph
-cargo build --release      # target/release/semgraph
+git clone https://github.com/HungNguyenThac/rem-graph
+cd rem-graph
+cargo build --release      # target/release/rem-graph
 make check                 # formatting, lints, tests, guardrails: the same gate as CI
 make pre-ci                # make check, plus the viewer frontend and a release-archive smoke test
 ```
@@ -28,17 +28,17 @@ The workspace is a set of crates with one direction of dependency, from shared t
 
 | Crate              | Owns                                                        |
 | ------------------ | ----------------------------------------------------------- |
-| `semgraph-core`    | shared types, configuration, node ids, logging              |
-| `semgraph-extract` | language detection and extraction with tree-sitter          |
-| `semgraph-store`   | the SQLite schema, migrations, full-text search and queries |
-| `semgraph-resolve` | import and name resolution, and framework resolvers         |
-| `semgraph-graph`   | traversal, impact, search ranking                           |
-| `semgraph-mcp`     | the MCP server and its tools                                |
-| `semgraph-watch`   | incremental sync and file watching                          |
-| `semgraph-daemon`  | the background process, its locks and registries            |
-| `semgraph-ui`      | the browser viewer's server and its embedded frontend       |
-| `semgraph-cli`     | the `semgraph` command, the agent installer                 |
-| `semgraph-bench`   | the equivalence oracle and benchmarks; not shipped          |
+| `rem-graph-core`    | shared types, configuration, node ids, logging              |
+| `rem-graph-extract` | language detection and extraction with tree-sitter          |
+| `rem-graph-store`   | the SQLite schema, migrations, full-text search and queries |
+| `rem-graph-resolve` | import and name resolution, and framework resolvers         |
+| `rem-graph-graph`   | traversal, impact, search ranking                           |
+| `rem-graph-mcp`     | the MCP server and its tools                                |
+| `rem-graph-watch`   | incremental sync and file watching                          |
+| `rem-graph-daemon`  | the background process, its locks and registries            |
+| `rem-graph-ui`      | the browser viewer's server and its embedded frontend       |
+| `rem-graph-cli`     | the `rem-graph` command, the agent installer                 |
+| `rem-graph-bench`   | the equivalence oracle and benchmarks; not shipped          |
 
 The [architecture](../../architecture.md) and [data model](../../data-model.md) pages describe the flow from a file to an
 answer and the tables in between.
@@ -54,8 +54,8 @@ answer and the tables in between.
   scripts fetch; without that model the output is exactly the graph-only output.
 - **Fail closed.** An ambiguous or unsafe answer stays unresolved or is refused.
 
-The [contributor contract](https://github.com/OWNER/semgraph/blob/main/AGENTS.md) and
-[CONTRIBUTING.md](https://github.com/OWNER/semgraph/blob/main/CONTRIBUTING.md) have the full rules,
+The [contributor contract](https://github.com/HungNguyenThac/rem-graph/blob/main/AGENTS.md) and
+[CONTRIBUTING.md](https://github.com/HungNguyenThac/rem-graph/blob/main/CONTRIBUTING.md) have the full rules,
 including commit messages and the release process.
 
 ## Changing this site

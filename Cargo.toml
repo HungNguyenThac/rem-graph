@@ -1,17 +1,17 @@
 [workspace]
 members = [
-    "crates/semgraph-core",
-    "crates/semgraph-extract",
-    "crates/semgraph-store",
-    "crates/semgraph-graph",
-    "crates/semgraph-resolve",
-    "crates/semgraph-mcp",
-    "crates/semgraph-daemon",
-    "crates/semgraph-watch",
-    "crates/semgraph-ui",
-    "crates/semgraph-cli",
-    "crates/semgraph-bench",
-    "crates/semgraph-embed",
+    "crates/rem-graph-core",
+    "crates/rem-graph-extract",
+    "crates/rem-graph-store",
+    "crates/rem-graph-graph",
+    "crates/rem-graph-resolve",
+    "crates/rem-graph-mcp",
+    "crates/rem-graph-daemon",
+    "crates/rem-graph-watch",
+    "crates/rem-graph-ui",
+    "crates/rem-graph-cli",
+    "crates/rem-graph-bench",
+    "crates/rem-graph-embed",
 ]
 resolver = "2"
 
@@ -21,8 +21,8 @@ publish = false
 edition = "2024"
 license = "MIT"
 authors = ["sunerpy <nkuzhangshn@gmail.com>"]
-repository = "https://github.com/OWNER/semgraph"
-homepage = "https://github.com/OWNER/semgraph"
+repository = "https://github.com/HungNguyenThac/rem-graph"
+homepage = "https://github.com/HungNguyenThac/rem-graph"
 rust-version = "1.98"
 keywords = ["code-graph", "tree-sitter", "code-analysis", "sqlite", "mcp"]
 categories = ["development-tools", "command-line-utilities", "parsing"]

@@ -1,9 +1,9 @@
 # MCP Server Reference
 
-`semgraph serve --mcp` runs a newline-delimited JSON-RPC MCP server over
+`rem-graph serve --mcp` runs a newline-delimited JSON-RPC MCP server over
 stdin/stdout. It does **not** use LSP `Content-Length` framing.
 
-Protocol handshake: `initialize` returns `serverInfo.name: "semgraph"`.
+Protocol handshake: `initialize` returns `serverInfo.name: "rem-graph"`.
 `serverInfo.version` reports the running binary's crate version (from
 `CARGO_PKG_VERSION`), so it tracks releases automatically rather than being
 hardcoded.
@@ -66,14 +66,14 @@ defaults we do not override, and they add no advertised capability. Logging
 
 ## Quick-Register
 
-Add to your agent's MCP config file, or run `semgraph install --yes` to write
+Add to your agent's MCP config file, or run `rem-graph install --yes` to write
 it automatically:
 
 ```jsonc
 {
   "mcpServers": {
-    "semgraph": {
-      "command": "semgraph",
+    "rem-graph": {
+      "command": "rem-graph",
       "args": ["serve", "--mcp"],
     },
   },
@@ -106,11 +106,11 @@ Codex accepts the same TOML entry at two locations:
 - global: `~/.codex/config.toml`, with managed instructions in
   `~/.codex/AGENTS.md`;
 - local: `<project>/.codex/config.toml`, with managed instructions in the
-  project-root `AGENTS.md` and the Skill in `.agents/skills/semgraph`.
+  project-root `AGENTS.md` and the Skill in `.agents/skills/rem-graph`.
 
-Run `semgraph install --target=codex --local --yes` from the project root for
+Run `rem-graph install --target=codex --local --yes` from the project root for
 the local form. `--print-config=codex --local` prints the project snippet
-without writing. Local uninstall removes only local Semgraph markers/files and
+without writing. Local uninstall removes only local RemGraph markers/files and
 does not touch the global entry. Codex disables project-layer configuration for
 untrusted repositories, so mark the project trusted in Codex before expecting
 the local MCP server to appear.
@@ -124,26 +124,26 @@ Zuno uses an `mcp.<name>` wrapper and a string-array command:
 ```jsonc
 {
   "mcp": {
-    "semgraph": {
+    "rem-graph": {
       "type": "local",
-      "command": ["semgraph", "serve", "--mcp"],
+      "command": ["rem-graph", "serve", "--mcp"],
       "enabled": true,
     },
   },
 }
 ```
 
-Run `semgraph install --target=zuno --global` for
+Run `rem-graph install --target=zuno --global` for
 `$XDG_CONFIG_HOME/zuno/zuno.json[c]` (normally
 `~/.config/zuno/zuno.json[c]`), or `--local` for
 `.zuno/zuno.json[c]`. Existing JSONC comments and sibling MCP entries are
-preserved. A pre-existing `mcp.semgraph-mcp-server` entry is migrated to the
-canonical `mcp.semgraph` key.
+preserved. A pre-existing `mcp.rem-graph-mcp-server` entry is migrated to the
+canonical `mcp.rem-graph` key.
 
-The installer also manages only the fenced Semgraph block in Zuno's
+The installer also manages only the fenced RemGraph block in Zuno's
 `AGENTS.md`: global `$XDG_CONFIG_HOME/zuno/AGENTS.md`, or the project-root
-`AGENTS.md` for a local install. `semgraph skill update --target=zuno` refreshes
-that block together with the shared `.agents/skills/semgraph/SKILL.md`.
+`AGENTS.md` for a local install. `rem-graph skill update --target=zuno` refreshes
+that block together with the shared `.agents/skills/rem-graph/SKILL.md`.
 
 ---
 
@@ -155,8 +155,8 @@ it uses a `context_servers` key, and the entry has **no `type` field**:
 ```jsonc
 {
   "context_servers": {
-    "semgraph": {
-      "command": "semgraph",
+    "rem-graph": {
+      "command": "rem-graph",
       "args": ["serve", "--mcp"],
       "env": {},
     },
@@ -171,14 +171,14 @@ expansion in Zed's `context_servers` args. A global entry therefore runs
 read-only off whatever index the working directory resolves to.
 
 To pin a project's server to an absolute path and get live per-project indexing,
-run `semgraph init --target=zed` inside the project. This writes a
+run `rem-graph init --target=zed` inside the project. This writes a
 **project-level** `.zed/settings.json` with the absolute `--path` baked in:
 
 ```jsonc
 {
   "context_servers": {
-    "semgraph": {
-      "command": "semgraph",
+    "rem-graph": {
+      "command": "rem-graph",
       "args": ["serve", "--mcp", "--path", "/absolute/path/to/project"],
       "env": {},
     },
@@ -190,19 +190,19 @@ This is the **only** way to give Zed a per-project path. Without it the server
 falls back to home safe mode if Zed's CWD cannot find an indexed project via
 find-up.
 
-Run `semgraph install --target=zed` to write the bare global entry, or
-`semgraph init --target=zed` inside a project to write the project-level entry.
+Run `rem-graph install --target=zed` to write the bare global entry, or
+`rem-graph init --target=zed` inside a project to write the project-level entry.
 
 ### Zed over SSH (remote development)
 
 **Symptom.** You open a remote SSH project in Zed (Zed UI on your local machine,
-code and `.semgraph/` index on a remote Linux host). All semgraph MCP tools
+code and `.rem-graph/` index on a remote Linux host). All rem-graph MCP tools
 return empty — "No relevant code found" — even after the index built successfully.
 
 **Root cause.** Zed currently executes `context_servers` entries on the **local
 machine**, not on the remote host. This is true even when a remote SSH project is
-open: the `command: "semgraph"` runs locally, cannot reach the remote
-`.semgraph/` index, and returns nothing. Native remote MCP execution — running
+open: the `command: "rem-graph"` runs locally, cannot reach the remote
+`.rem-graph/` index, and returns nothing. Native remote MCP execution — running
 the server on the remote host — is not yet implemented in Zed (tracked in Zed's
 GitHub issues; status as of mid-2026).
 
@@ -214,14 +214,14 @@ to the remote server, so the process reading the index runs where the index live
 On the **remote** host:
 
 ```bash
-semgraph serve --http --detach --path /abs/path/to/project
+rem-graph serve --http --detach --path /abs/path/to/project
 ```
 
 `--http` binds `127.0.0.1:8111` by default (override with
 `--http-addr <host>:<port>`); `--detach` runs it in the background and prints its
-pid and log path. `semgraph http list` shows running servers and
-`semgraph http stop 127.0.0.1:8111` terminates one. With `--path`, the project
-must already be indexed — run `semgraph init /abs/path/to/project` first.
+pid and log path. `rem-graph http list` shows running servers and
+`rem-graph http stop 127.0.0.1:8111` terminates one. With `--path`, the project
+must already be indexed — run `rem-graph init /abs/path/to/project` first.
 
 Forward the port from your **local** machine:
 
@@ -234,7 +234,7 @@ Then in `.zed/settings.json` on the **local** machine:
 ```jsonc
 {
   "context_servers": {
-    "semgraph": {
+    "rem-graph": {
       "url": "http://localhost:8111/mcp",
     },
   },
@@ -248,26 +248,26 @@ view. That matters because MCP hosts commonly permit plain `http` only for
 localhost and require `https` for anything remote (Kiro enforces exactly this).
 Forwarding keeps you on the localhost side of that rule without terminating TLS.
 
-`semgraph install --target=zed` writes this HTTP entry into your `settings.json`
+`rem-graph install --target=zed` writes this HTTP entry into your `settings.json`
 as a `//`-commented alternative next to the active stdio entry, marked RECOMMENDED
 for remote — uncomment it rather than typing it out.
 
 **Fallback — SSH stdio bridge.** If you cannot forward a port, make Zed's local
-`command` be `ssh` into the remote host and run semgraph there. SSH proxies
+`command` be `ssh` into the remote host and run rem-graph there. SSH proxies
 stdin/stdout transparently, so the MCP JSON-RPC stream flows through the tunnel
-without any change to the semgraph binary itself.
+without any change to the rem-graph binary itself.
 
 In your project's `.zed/settings.json` on the **local** machine:
 
 ```jsonc
 {
   "context_servers": {
-    "semgraph": {
+    "rem-graph": {
       "command": "ssh",
       "args": [
         "-T",
         "<your-ssh-host-alias>",
-        "cd /abs/path/to/project && /abs/path/to/semgraph serve --mcp --path /abs/path/to/project",
+        "cd /abs/path/to/project && /abs/path/to/rem-graph serve --mcp --path /abs/path/to/project",
       ],
       "env": {},
     },
@@ -278,16 +278,16 @@ In your project's `.zed/settings.json` on the **local** machine:
 **Why each part matters:**
 
 - `command: "ssh"` — runs on the local machine (satisfying Zed's
-  "MCP runs locally" constraint) while the actual semgraph process runs on the
+  "MCP runs locally" constraint) while the actual rem-graph process runs on the
   remote host and reads the remote index.
 - `-T` — disables PTY allocation. Without it, SSH allocates a pseudo-terminal
   whose control sequences corrupt the MCP JSON-RPC byte stream.
 - `<your-ssh-host-alias>` — use the host alias from your local `~/.ssh/config`
   (e.g. `code-server`). An alias lets you keep key/port/ProxyJump options out of
   this config and reuse an existing entry.
-- Absolute path to semgraph — a non-login SSH shell may not source
+- Absolute path to rem-graph — a non-login SSH shell may not source
   `~/.cargo/env`, so `~/.cargo/bin` is often absent from `PATH`. Use the full
-  path to the binary (e.g. `/config/.cargo/bin/semgraph` or wherever you
+  path to the binary (e.g. `/config/.cargo/bin/rem-graph` or wherever you
   installed it on the remote host).
 - `--path /abs/path/to/project` — pins the server to the right project
   explicitly, so resolution never depends on the remote cwd or the MCP roots
@@ -295,7 +295,7 @@ In your project's `.zed/settings.json` on the **local** machine:
 
 **Bridge caveats.** Each Zed window opens a fresh SSH session (the shared daemon is
 not reused across them), so startup is slightly slower than a local connection. The
-remote semgraph daemon does still run for the duration of that session and serves
+remote rem-graph daemon does still run for the duration of that session and serves
 queries normally. The HTTP transport avoids this — one detached server handles every
 window — which is why it is the recommended path. Both are stopgaps until Zed ships
 native remote MCP support.
@@ -307,11 +307,11 @@ native remote MCP support.
 `tools/list` surfaces only the **6 default tools** by default
 (`explore`, `node`, `search`, `callers`, `semantic`, `flow` — the
 `DEFAULT_MCP_TOOLS` set). All 12 tools remain callable via `tools/call`. To expose additional tools in `tools/list`,
-set the `SEMGRAPH_MCP_TOOLS` environment variable to a comma-separated list of
+set the `REM_GRAPH_MCP_TOOLS` environment variable to a comma-separated list of
 short names, e.g.:
 
 ```bash
-SEMGRAPH_MCP_TOOLS=explore,node,search,callers,impact,check semgraph serve --mcp
+REM_GRAPH_MCP_TOOLS=explore,node,search,callers,impact,check rem-graph serve --mcp
 ```
 
 ---
@@ -320,35 +320,35 @@ SEMGRAPH_MCP_TOOLS=explore,node,search,callers,impact,check semgraph serve --mcp
 
 | Tool                | Purpose                                                                                                                                 |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `semgraph_explore`  | PRIMARY tool: blast radius + relationship map + dynamic-dispatch boundaries + source blocks (output is size-adaptive to project scale). |
-| `semgraph_search`   | FTS5 + multi-signal scored symbol search.                                                                                               |
-| `semgraph_node`     | Node detail (symbol view) or file view (line-numbered source). A smarter `Read`.                                                        |
-| `semgraph_callers`  | Callers of a symbol (along calls/references/imports edges).                                                                             |
-| `semgraph_callees`  | Targets a symbol calls.                                                                                                                 |
-| `semgraph_impact`   | Blast radius of changing a symbol (transitive incoming deps).                                                                           |
-| `semgraph_status`   | Index status summary (files/nodes/edges/DB size/stale files).                                                                           |
-| `semgraph_files`    | List/tree indexed files under a path.                                                                                                   |
-| `semgraph_check`    | Circular-dependency detection. Returns each cycle as `a.ts -> b.ts -> a.ts`.                                                            |
-| `semgraph_export`   | Whole-graph NetworkX node-link JSON export with optional PageRank centrality.                                                           |
-| `semgraph_semantic` | Semble's hybrid search over the indexed chunks: file paths, line ranges, symbol names and snippets; graph neighbors of a spelled name.  |
-| `semgraph_flow`     | The project's declared business flows: the list, or one flow's skeleton.                                                                |
+| `rem_graph_explore`  | PRIMARY tool: blast radius + relationship map + dynamic-dispatch boundaries + source blocks (output is size-adaptive to project scale). |
+| `rem_graph_search`   | FTS5 + multi-signal scored symbol search.                                                                                               |
+| `rem_graph_node`     | Node detail (symbol view) or file view (line-numbered source). A smarter `Read`.                                                        |
+| `rem_graph_callers`  | Callers of a symbol (along calls/references/imports edges).                                                                             |
+| `rem_graph_callees`  | Targets a symbol calls.                                                                                                                 |
+| `rem_graph_impact`   | Blast radius of changing a symbol (transitive incoming deps).                                                                           |
+| `rem_graph_status`   | Index status summary (files/nodes/edges/DB size/stale files).                                                                           |
+| `rem_graph_files`    | List/tree indexed files under a path.                                                                                                   |
+| `rem_graph_check`    | Circular-dependency detection. Returns each cycle as `a.ts -> b.ts -> a.ts`.                                                            |
+| `rem_graph_export`   | Whole-graph NetworkX node-link JSON export with optional PageRank centrality.                                                           |
+| `rem_graph_semantic` | Semble's hybrid search over the indexed chunks: file paths, line ranges, symbol names and snippets; graph neighbors of a spelled name.  |
+| `rem_graph_flow`     | The project's declared business flows: the list, or one flow's skeleton.                                                                |
 
 Every tool is query-only, so each carries MCP tool **annotations** in
 `tools/list` — `readOnlyHint: true`, `destructiveHint: false`,
 `idempotentHint: true`, `openWorldHint: false`. Hosts that respect these hints
-can call semgraph tools freely without write-confirmation prompts. The hint
+can call rem-graph tools freely without write-confirmation prompts. The hint
 describes the caller's environment: a tool never writes a source file or any
 path outside the project's index directory. The first call with an explicit
 `projectPath` may start that project's shared daemon and bring its
 **existing** derived index up to date (see the explicit-project lifecycle
-below); that is cache maintenance inside `.semgraph/`, never the creation of
+below); that is cache maintenance inside `.rem-graph/`, never the creation of
 an index or a change to user files, so the hint stays `true`.
 
 ---
 
 ## Tool Usage Notes
 
-**`semgraph_explore`** is the primary entry point for agent queries. One call
+**`rem_graph_explore`** is the primary entry point for agent queries. One call
 returns the symbols relevant to a query, their verbatim source grouped by file,
 plus the call/impact graph around them. Prefer it over individual `callers`/
 `callees` chains when surveying an unfamiliar area.
@@ -404,28 +404,28 @@ list. A `maxFiles` the caller passes is a limit and is kept.
 Explore also resolves prose and camelCase query segments against indexed symbol
 names, then merges the resulting callable, Variable, and Constant names as
 dampened exact seeds. This recovers names such as `feedAtBottom` from "feed
-bottom" while keeping ordinary `semgraph_search` on its fast SQL/FTS path.
+bottom" while keeping ordinary `rem_graph_search` on its fast SQL/FTS path.
 
-### `semgraph_semantic`
+### `rem_graph_semantic`
 
 The two entry points split the work the same way an agent pairs Semble with a
-code graph. `semgraph_semantic` only **locates**: it runs the same Semble
+code graph. `rem_graph_semantic` only **locates**: it runs the same Semble
 hybrid search explore seeds from (below) and returns the chunks it ranks; the
-graph adds only the neighbors of a name the query spells (`related`, below). `semgraph_explore` **locates and traces**: a natural-language query
+graph adds only the neighbors of a name the query spells (`related`, below). `rem_graph_explore` **locates and traces**: a natural-language query
 is located the same way and then traced through the graph, and a bag of names
 skips the search and goes straight to the graph. So an agent that already knows
 the names calls explore; one that does not can call semantic, read the file and
-line ranges, and pass the names it finds to explore or `semgraph_node`.
+line ranges, and pass the names it finds to explore or `rem_graph_node`.
 
 Arguments mirror Semble's `search`: `query`; `topK` (default 5, at most 100);
 `maxSnippetLines` (default 10, `0` for locations only, `null` for the whole
 chunk). The text is Semble's MCP JSON,
 `{"query", "results": [{"file_path", "start_line", "end_line", "score", "symbols", "content"}]}`,
-or `{"error": "No results found."}`. `symbols` is semgraph's addition: the
+or `{"error": "No results found."}`. `symbols` is rem-graph's addition: the
 names of the graph symbols the chunk maps to, chosen exactly as explore picks
 its seeds (the smallest definition holding the chunk, else those starting in
 it, else the nearest one in the file; empty for a file with no symbols), ready
-to pass to `semgraph_explore` or `semgraph_node`, even with
+to pass to `rem_graph_explore` or `rem_graph_node`, even with
 `maxSnippetLines: 0`. When the query spells a name the index defines (an
 identifier-shaped token, as explore's classifier reads it), the answer also
 carries `related`: up to five definitions one graph edge away from that name's
@@ -438,19 +438,19 @@ also carries `matched`: the query's BM25 terms (deduplicated, in query order)
 that the chunk's text and path hold. `score` is a relative rank, so `matched` is
 the per-result evidence: an empty list means the chunk ranked on the embedding
 and the boosts alone, with no query word in it. BM25 terms are Semble's
-identifier tokens plus semgraph's whole hyphenated codes (`MAP-REG-01` is also
+identifier tokens plus rem-graph's whole hyphenated codes (`MAP-REG-01` is also
 the term `map-reg-01`), so a query that spells a test ID or error code matches
 it exactly. A query made only of such codes ranks by BM25 alone, without the
 embedding or the test-path penalty, since test IDs live in tests. A result whose file may have changed since
 its last sync keeps its location and omits `content` and `matched`, since its
 stored lines may be stale. Without a model it ranks by BM25 and Semble's ranking alone. With
-semantic search off (`SEMGRAPH_SEMANTIC=0`) or no
-chunks, the call is an error that points to `semgraph_explore`. The CLI
-equivalent is `semgraph semantic "<query>" -p .`.
+semantic search off (`REM_GRAPH_SEMANTIC=0`) or no
+chunks, the call is an error that points to `rem_graph_explore`. The CLI
+equivalent is `rem-graph semantic "<query>" -p .`.
 
 ### Query terms
 
-`semgraph terms guide` says how to declare terms that work.
+`rem-graph terms guide` says how to declare terms that work.
 
 A project can map the words its people type to names in its code, which helps
 where the two share no vocabulary (domain language, languages other than the one
@@ -469,22 +469,22 @@ A phrase matches when its words appear adjacent and whole in the query,
 ignoring case and Unicode composition. An identifier in the query (`load_user`,
 `UserService.save`, `Store::put`) is one word, so no phrase matches a part of
 it. Where matches overlap, even partly, the longest phrase wins (the earlier one
-if equally long) and the others are not applied there. `semgraph_explore` and
-`semgraph_semantic` (and their CLI forms) then search for the query with the
+if equally long) and the others are not applied there. `rem_graph_explore` and
+`rem_graph_semantic` (and their CLI forms) then search for the query with the
 matched names appended, and treat those names as spelled by the query. Whether
 `explore` takes the graph path or semantic seeds, whether it keeps test files,
 and the explanation it gives when it finds nothing, are still decided on the
 query as asked.
-`semgraph_semantic` reports the applied phrases in an added `terms` field,
+`rem_graph_semantic` reports the applied phrases in an added `terms` field,
 `[{"phrase", "names"}]`. The table is read on every call, so an edit needs no
 `sync`; a project without one answers as before.
 
 A name an applied phrase stands for that the index does not define skews the
-query, so both tools say so: `semgraph_explore` with a line
+query, so both tools say so: `rem_graph_explore` with a line
 `Term "<phrase>" names <name>, which the index does not define.`, whatever
-`explore_note` says, and `semgraph_semantic` with a `missing` list in that
+`explore_note` says, and `rem_graph_semantic` with a `missing` list in that
 phrase's entry, present only when there is one. Only the applied phrases are
-looked up; [`semgraph terms check`](cli.md#semgraph-terms--query-terms) looks
+looked up; [`rem-graph terms check`](cli.md#rem-graph-terms--query-terms) looks
 up the whole table.
 
 Optional settings in the index directory's `config.toml`:
@@ -493,7 +493,7 @@ Optional settings in the index directory's `config.toml`:
 [terms]
 # The table, relative to the project root. Absolute paths, `..` and symlinks
 # are refused. Default: terms.json in the index directory.
-file = "docs/semgraph-terms.json"
+file = "docs/rem-graph-terms.json"
 # Also match "hoc vien" against the phrase "học viên".
 ignore_diacritics = false
 # Have explore print which terms it applied.
@@ -509,16 +509,16 @@ unknown key in `[terms]` is warned about and ignored.
 
 ### Business flows in answers
 
-A project's [declared flows](cli.md#semgraph-flows--declared-business-flows)
+A project's [declared flows](cli.md#rem-graph-flows--declared-business-flows)
 reach an agent through the tools it already calls, with no extra call:
 
-- `semgraph_node`, `semgraph_impact` and `semgraph_explore` (and their CLI
+- `rem_graph_node`, `rem_graph_impact` and `rem_graph_explore` (and their CLI
   forms) end an answer that holds a flow's step with a `### Business flows`
   section, one line per flow naming the step and its role;
-- `semgraph_explore` and `semgraph_semantic` also name a flow whose `phrases`
+- `rem_graph_explore` and `rem_graph_semantic` also name a flow whose `phrases`
   the query uses as whole, adjacent words, even when nothing else is found.
   `[terms] ignore_diacritics` applies to these phrases too;
-- when such a phrase has two or more words, `semgraph_explore` (and `explore`)
+- when such a phrase has two or more words, `rem_graph_explore` (and `explore`)
   instead **opens** with a `### Flows this question names` block, ahead of any
   source: for at most two flows (longest phrase first, then by id), the title,
   description and every step in run order with its role, symbol, `path:line`,
@@ -528,9 +528,9 @@ reach an agent through the tools it already calls, with no extra call:
   first, then its last steps, and says how many are left. A step in a file that
   changed since its sync is named without a line number. A flow shown there is
   not repeated at the end. The search itself is unchanged;
-- `semgraph_flow` reads them directly: without `id` the list, each flow with the
-  state of its steps; with `id` the skeleton, as `semgraph flows show` prints it;
-- `semgraph_semantic` carries them in an added `flows` field,
+- `rem_graph_flow` reads them directly: without `id` the list, each flow with the
+  state of its steps; with `id` the skeleton, as `rem-graph flows show` prints it;
+- `rem_graph_semantic` carries them in an added `flows` field,
   `[{"id", "title", "steps": [{"step", "of", "role", "symbol"}], "phrase"}]`,
   with `moreFlows` when some are left out.
 
@@ -542,8 +542,8 @@ without flows answers exactly as before.
 
 ### Semantic seeds
 
-When the index holds semantic chunks (see `semgraph status`, "semantic
-coverage") and `SEMGRAPH_SEMANTIC` is not `0`, explore first classifies the query after
+When the index holds semantic chunks (see `rem-graph status`, "semantic
+coverage") and `REM_GRAPH_SEMANTIC` is not `0`, explore first classifies the query after
 dropping English stopwords. A token counts as a name only when it is
 identifier-shaped (an uppercase letter after the first character, `_`, a
 digit, `.` or `::`) and a node has exactly that name, case-sensitively; a plain
@@ -612,12 +612,12 @@ held that way belong to one layer and are never served to another.
 `status --json` reports which (`vectorSource`).
 Every session of the project then searches the one copy. The scores and the
 order are the same as a read of the index gives; postings and locations are
-still read per query. A session that answers in-process (`SEMGRAPH_NO_DAEMON=1`,
+still read per query. A session that answers in-process (`REM_GRAPH_NO_DAEMON=1`,
 or the session that started the daemon) holds nothing. Chunks of a file
-whose content changed since they were cut are ignored until the next pass. `SEMGRAPH_SEMANTIC=0`, a missing or broken model,
+whose content changed since they were cut are ignored until the next pass. `REM_GRAPH_SEMANTIC=0`, a missing or broken model,
 or an index without chunks gives exactly the graph-only output. A session
 served by a shared daemon sends the switch with each tool call (`_meta` key
-`semgraph/semanticOff`), so the session's own environment decides, not the
+`rem-graph/semanticOff`), so the session's own environment decides, not the
 daemon's.
 
 Each classified query appends one line to `<index dir>/routing.jsonl`
@@ -627,7 +627,7 @@ characters. The file stays local, is never sent anywhere, and rotates to
 `routing.jsonl.1` past 1 MiB.
 
 The blast-radius block that `explore` prints reports **measured** test coverage.
-When no test file calls a root directly, semgraph walks UP the caller graph
+When no test file calls a root directly, rem-graph walks UP the caller graph
 before saying anything — up to 3 hops (direct callers are hop 1), bounded by 64
 caller lookups per root. The three outcomes, verbatim:
 
@@ -643,8 +643,8 @@ Neither not-found form carries a warning glyph any more: the note states what wa
 searched instead of implying the symbol is untested, which for anything reached
 through a helper it usually was not.
 
-**`semgraph_node`** accepts a symbol name, qualified name, exact node ID (for
-example, `node.id` from CLI `semgraph search --json`), or a file path. `file`
+**`rem_graph_node`** accepts a symbol name, qualified name, exact node ID (for
+example, `node.id` from CLI `rem-graph search --json`), or a file path. `file`
 and `line` can pin an overloaded symbol to one definition. When given a file
 path without a symbol it returns the file's source with line numbers, which is a
 more accurate alternative to a plain `Read` tool call.
@@ -658,7 +658,7 @@ miss may strip a valid positive selector. A single line supplies the default
 `{"file":"src/app.ts:42-80","offset":5,"limit":2}` reads lines 5–6. Invalid,
 zero, reversed, overflowing, and ambiguous Windows-drive spellings stay literal.
 
-**`semgraph_callers`**, **`semgraph_callees`**, and **`semgraph_impact`** do
+**`rem_graph_callers`**, **`rem_graph_callees`**, and **`rem_graph_impact`** do
 not silently merge unrelated same-named definitions. Results are grouped by
 `(filePath, qualifiedName)`; same-definition overloads stay together, while two
 apps that each define `handle` get separate sections/blast radii. Pass `file`
@@ -668,27 +668,27 @@ returning a misleading empty result. Caller/callee limits apply per definition;
 when a cap hides rows, the response reports `Showing N of M` and tells the host
 to widen `limit` (up to 100).
 
-**`semgraph_impact`** returns the transitive incoming dependency set — every
+**`rem_graph_impact`** returns the transitive incoming dependency set — every
 symbol that would break if the queried symbol changed. Use it before a refactor
 to understand the blast radius instead of walking callers manually.
 
-**`semgraph_check`** returns cycles as ordered lists of file paths. It's
+**`rem_graph_check`** returns cycles as ordered lists of file paths. It's
 additive: most projects have zero cycles; run it after a large dependency
 restructuring to confirm no new cycles were introduced.
 
-In a project that declares terms or flows, **`semgraph_status`** also gives one
+In a project that declares terms or flows, **`rem_graph_status`** also gives one
 summary line for each (see
-[`status`](cli.md#semgraph-status--terms-and-flows)).
+[`status`](cli.md#rem-graph-status--terms-and-flows)).
 
-**`semgraph_status`** appends a `Pending sync` section when the current source
+**`rem_graph_status`** appends a `Pending sync` section when the current source
 scope differs from the persisted file inventory. It sees committed-but-unindexed
 work as well as working-tree and non-Git changes, applies the same project scope
 and content-hash gates as whole-tree sync, and lists each added/modified/removed
 path. The check is read-only and holds the engine's existing shared index lease.
-In a git work tree it takes the same git fast path as `semgraph status`, and it
+In a git work tree it takes the same git fast path as `rem-graph status`, and it
 falls back to the full inventory under the same conditions.
 
-**`semgraph_export`** dumps the complete graph as NetworkX node-link JSON.
+**`rem_graph_export`** dumps the complete graph as NetworkX node-link JSON.
 Useful for external visualization tools, custom analysis scripts, or feeding an
 LLM a high-level structural summary of the entire codebase.
 
@@ -706,7 +706,7 @@ Two distinct error channels:
 
 ## Daemon & live watch
 
-When the project is indexed (`.semgraph/` exists), `serve --mcp` does not run
+When the project is indexed (`.rem-graph/` exists), `serve --mcp` does not run
 inline. Instead it spawns — or attaches to — a single shared detached daemon
 process per project. Multiple agent clients (e.g. Claude Code + Cursor open
 simultaneously) all attach to the same daemon, so the index is loaded and
@@ -718,14 +718,14 @@ the daemon of the project each one addresses. A request therefore never depends 
 daemon staying alive: if the daemon is killed, crashes or is replaced, the
 session answers the call in its own process.
 
-The daemon runs a file watcher (`semgraph-watch`) that live-reindexes changed
+The daemon runs a file watcher (`rem-graph-watch`) that live-reindexes changed
 files. Events are debounced (default ~2 s; tunable via
-`SEMGRAPH_WATCH_DEBOUNCE_MS`) so a burst of saves triggers one incremental
+`REM_GRAPH_WATCH_DEBOUNCE_MS`) so a burst of saves triggers one incremental
 rebuild rather than many. A burst of more than 500 paths, or any sign that the
 OS dropped events, runs one full project reconcile instead (see
 [`cli.md`](cli.md#live-file-watch)). The watcher is auto-disabled on WSL2 `/mnt/` drives
-where recursive watch is too slow; set `SEMGRAPH_FORCE_WATCH=1` to override.
-The selected index root's `config.toml` and `semgraph.json`, the project root
+where recursive watch is too slow; set `REM_GRAPH_FORCE_WATCH=1` to override.
+The selected index root's `config.toml` and `rem-graph.json`, the project root
 `.gitignore`, and `.git/info/exclude` are live control files: their events bypass ordinary
 include/exclude filtering, reload the running scope, reconcile OS watch targets,
 and trigger one full scan that supersedes queued path deltas. Invalid TOML keeps
@@ -742,18 +742,18 @@ is the one of the worktree's region, not of the worktree: a session's call goes
 to the daemon of the region its worktree's branch is in, and that daemon
 answers it from the worktree's own layer. The daemon checks every call's
 worktree (and `projectPath`) against its store and region and refuses one it
-does not serve with JSON-RPC error `-32010`, `data.semgraph` `wrongRegion`
+does not serve with JSON-RPC error `-32010`, `data.rem-graph` `wrongRegion`
 (the worktree's branch is in another region; `data` names the branch and the
 region) or `notServed`, so no answer comes from another layer. After `git
 switch` to a branch of another region mid-session, the session's next call
 is refused with `wrongRegion`, looked up again and sent to the right daemon,
 up to three times before the session answers the call itself from the
 worktree's layer. An answer from a child layer whose last sync found that
-re-anchoring would shrink it ends with a note to run `semgraph sync
+re-anchoring would shrink it ends with a note to run `rem-graph sync
 --reanchor` in that worktree; the answer is right either way.
 
 A tool call does not wait for an incremental sync, the watcher's or a
-`semgraph sync` beside it. It answers from the index as it was before that
+`rem-graph sync` beside it. It answers from the index as it was before that
 sync, and from the sync's result once the sync has folded it in; a call that
 arrives during that fold waits for it. Source read for an answer is checked
 for [drift](#stale-index-warning) as before, so a file edited since the index a
@@ -762,14 +762,14 @@ calls wait, up to the read lease timeout.
 
 Exactly one process owns background writes for each indexed project. Besides the
 short-lived `index.lock` leases taken by individual mutations, the daemon holds an
-OS kernel exclusive lock on `.semgraph/writer.pid` for its whole watcher/catch-up
+OS kernel exclusive lock on `.rem-graph/writer.pid` for its whole watcher/catch-up
 lifetime. The file's JSON is diagnostic; process death releases the kernel lock
 without trusting PID reuse or deleting/recreating the authority path. A
 foreground stdio process, whether it started the daemon or found it running,
 answers the handshake directly and starts no second watcher. It retains a
 passive connection to the daemon, so the daemon keeps live sync running for as long as the session is
 open instead of idle-exiting under it; if that connection is lost, the session
-starts or re-attaches a daemon with backoff (`SEMGRAPH_DAEMON_RETRY_MS`, see
+starts or re-attaches a daemon with backoff (`REM_GRAPH_DAEMON_RETRY_MS`, see
 [`cli.md`](cli.md#detached-daemon-lifecycle)). That session keeps its own stdio
 transport and answers `initialize` and `tools/list` itself for its whole life,
 but while a daemon answers, each `tools/call` is sent to the daemon of the project
@@ -788,13 +788,13 @@ second before trying the daemon again. A daemon left running by an older
 release is drained and replaced by one from the session's own install; a newer or
 unresponsive one is left alone, and the session then serves reads without
 auto-sync and says so on stderr. A session also exits once the process that
-started it does, even if its stdin is still open (Unix). When `SEMGRAPH_NO_DAEMON=1` is used, the foreground
+started it does, even if its stdin is still open (Unix). When `REM_GRAPH_NO_DAEMON=1` is used, the foreground
 process owns this writer lock; a second direct server for the same project exits
 with actionable guidance. Read-only/no-default sessions take no writer lock.
 When the resolved root is exactly `$HOME` or the filesystem root (`/`), the
 server first disables the daemon, the file watcher, AND catch-up sync — not just
 the watcher. This happens when an IDE or agent (e.g. Kiro) launches
-`semgraph serve --mcp` with no `--path` and its CWD is the home directory;
+`rem-graph serve --mcp` with no `--path` and its CWD is the home directory;
 without the guard, the server would spawn a daemon that indexes the entire home
 tree and peg a CPU at 99%. In this initial safe mode the server still answers the
 handshake, but it will not start background services against `$HOME`. If the
@@ -810,7 +810,7 @@ request's `_meta`; such a session is answered throughout by the handler a direct
 session uses, still with no background services for the broad root. That
 lifecycle has no roots, so the session never adopts the client's workspace: its
 tools list `projectPath` as required, and a call that passes one still gets that
-project's shared daemon and watcher (see below). `SEMGRAPH_FORCE_WATCH` does **not**
+project's shared daemon and watcher (see below). `REM_GRAPH_FORCE_WATCH` does **not**
 override this guard (it only overrides the WSL2 `/mnt/` disable). A real project
 nested under `$HOME` (e.g. `~/projects/myapp`) is unaffected and gets the full
 daemon, watcher, and catch-up. To guarantee per-project services for clients that
@@ -820,7 +820,7 @@ project folder as the working directory.
 
 For a normal unindexed workspace container, stdio startup has one additional
 safe path before entering no-default mode: if the launch directory has a
-workspace manifest or `.git`, Semgraph scans downward to depth 4, inspects at
+workspace manifest or `.git`, RemGraph scans downward to depth 4, inspects at
 most 64 indexed candidates and 10,000 directory entries in all (with a 500 ms
 backstop for slow filesystems), skips dot/heavy/build/vendor/venv/cache/temp
 directories, and stops below an indexed child. Exactly one candidate is adopted
@@ -833,7 +833,7 @@ first `tools/list` or tool call rather than before answering `initialize`, so a
 large launch directory delays the handshake by at most the backstop.
 
 Multiple indexed children do not need duplicate MCP registrations. On the first
-tool call that supplies an explicit `projectPath`, Semgraph starts or attaches
+tool call that supplies an explicit `projectPath`, RemGraph starts or attaches
 that **existing** project's shared daemon, retains one connection for the MCP
 session, and waits for a whole-project catch-up before executing the tool. Later
 saves are handled by that daemon's single watcher. A second MCP session reuses
@@ -844,7 +844,7 @@ exited, or the project's index was removed or re-created since the service
 attached, the stale connection is released and the next call attaches and
 catches up again instead of answering without live synchronization. This never
 creates an index, selects a default, or eagerly watches all discovered
-children. `SEMGRAPH_NO_DAEMON=1` explicitly opts out of this lazy daemon-backed
+children. `REM_GRAPH_NO_DAEMON=1` explicitly opts out of this lazy daemon-backed
 lifecycle; `--no-watch` still permits the first catch-up but disables later
 file watching. Streamable HTTP global/no-path mode does not adopt a cwd child;
 because HTTP requests carry no session, one explicit-project service broker is
@@ -856,7 +856,7 @@ connections last until the server exits.
 ## Project resolution
 
 `tools/list` **always** returns the full default tool surface (6 tools by
-default, or the `SEMGRAPH_MCP_TOOLS` allowlist). What changes depending on
+default, or the `REM_GRAPH_MCP_TOOLS` allowlist). What changes depending on
 whether a default project was resolved is which tool parameters are required:
 
 - **`projectPath` optional** — the server resolved a default project. Tools just
@@ -870,7 +870,7 @@ The stdio server resolves a default project from these sources:
 
 1. **`--path` flag** — explicit pin; always wins.
 2. **find-up from cwd** — ascends from the working directory to the nearest
-   `.semgraph/` index root. A cwd at or inside an indexed project resolves it
+   `.rem-graph/` index root. A cwd at or inside an indexed project resolves it
    here, and `projectPath` is optional.
 3. **bounded workspace child scan** — if find-up yields nothing and the launch
    directory contains `.git` or a workspace manifest, scan at most four levels,
@@ -917,9 +917,9 @@ default project.
 The daemon exits automatically after all clients disconnect and an idle timeout
 elapses. It also exits to release memory once its footprint stays over the
 project's limit, and sessions start the next one. Logs are appended to
-`.semgraph/daemons/root.log` (a buffer region's daemon: `.semgraph/daemons/<k>.log`), whose old entries are removed; both are set in
+`.rem-graph/daemons/root.log` (a buffer region's daemon: `.rem-graph/daemons/<k>.log`), whose old entries are removed; both are set in
 [`[daemon]`](cli.md#daemon-settings-daemon). A stale lock (e.g. after
-a crash) can be cleared with `semgraph unlock`.
+a crash) can be cleared with `rem-graph unlock`.
 
 On Unix, the detached daemon calls `setsid` to become a session leader, so when
 the session that spawned it exits the daemon is reparented to `init`
@@ -930,7 +930,7 @@ for this check because a deliberately daemonized process legitimately reparents
 to `init`.
 
 To disable the daemon entirely and run the MCP server in the foreground, set
-`SEMGRAPH_NO_DAEMON=1`. Run only one such writer per indexed project; additional
+`REM_GRAPH_NO_DAEMON=1`. Run only one such writer per indexed project; additional
 clients should leave daemon mode enabled and use the shared process. For the
 full set of env-var knobs — timeouts, sweep intervals, watch settings — see
 [`docs/cli.md`](cli.md).
@@ -939,12 +939,12 @@ full set of env-var knobs — timeouts, sweep intervals, watch settings — see
 
 ## Claude prompt-hook (confidence-tiered gate)
 
-`semgraph install --prompt-hook` writes a Claude Code `UserPromptSubmit` hook
-that pipes each user prompt into `semgraph prompt-hook` on stdin. Claude sends a
+`rem-graph install --prompt-hook` writes a Claude Code `UserPromptSubmit` hook
+that pipes each user prompt into `rem-graph prompt-hook` on stdin. Claude sends a
 JSON payload — `{prompt, cwd}` (the `"prompt"`/`"cwd"` object) — so the hook reads
 `.prompt` as the query and resolves the project from `.cwd` (falling back to
 `--path`, then the process cwd). A raw-string argument or raw-string stdin still
-works for direct invocation (`semgraph prompt-hook "how does X work"`).
+works for direct invocation (`rem-graph prompt-hook "how does X work"`).
 
 The hook is a **three-tier confidence gate** — it decides not just _whether_ to
 inject context but _how much_:
@@ -954,7 +954,7 @@ inject context but _how much_:
   Latin, Cyrillic, Greek, CJK, Hangul, Arabic, Hebrew, Thai, and Devanagari
   scripts), OR a code-shaped token (`getUserId`, `get_user`, `Counter()`,
   `user.login`) that is verified as a real symbol in the index, runs
-  `semgraph_explore` and injects its full output (capped at 9,000 UTF-8 bytes,
+  `rem_graph_explore` and injects its full output (capped at 9,000 UTF-8 bytes,
   leaving wrapper headroom under Claude Code's 10,000-byte inline limit).
 - **Plain words matching indexed symbols → short hint.** When the prompt has no
   structural keyword or verified token but its prose words match indexed
@@ -968,8 +968,8 @@ inject context but _how much_:
 The gate is a pure, deterministic function of the prompt plus the current
 indexed node-name set: the plain-words tier is derived at query time from the
 existing symbol names (no extra table, no schema change), and there is **no
-telemetry or tracking of any kind**. Set `SEMGRAPH_NO_PROMPT_HOOK=1` (or
-`SEMGRAPH_PROMPT_HOOK=0`) to disable the hook without editing the config. Every
+telemetry or tracking of any kind**. Set `REM_GRAPH_NO_PROMPT_HOOK=1` (or
+`REM_GRAPH_PROMPT_HOOK=0`) to disable the hook without editing the config. Every
 failure path — kill-switch, non-matching prompt, no index, engine error — exits 0
 with no output; the hook is degradable by contract and never breaks the prompt.
 Host-generated task completions and subagent hand-backs are also discarded
@@ -991,7 +991,7 @@ A referenced file is compared against its stored record before its text is used.
 Freshness is fail-closed: **proven fresh** is an earned state, not the default:
 
 1. **The file record loads and size + millisecond mtime match** → proven fresh,
-   no hashing. This is the same fast path `semgraph sync` uses.
+   no hashing. This is the same fast path `rem-graph sync` uses.
 2. **Stat mismatch** → the file's sha256 content hash is computed and compared.
    A matching indexed hash also proves freshness; a hash mismatch is possibly
    drifted.
@@ -1007,15 +1007,15 @@ stats the same file twice.
 
 ### A drifted file ships whole or not at all
 
-Stored line numbers are unsafe once the bytes moved, so semgraph will not slice a
+Stored line numbers are unsafe once the bytes moved, so rem-graph will not slice a
 drifted file at them. Instead:
 
-- **`semgraph_node`** on a symbol in a drifted file emits the file's full
+- **`rem_graph_node`** on a symbol in a drifted file emits the file's full
   **current** source when it fits under the 2000-line whole-file cap
   (`FILE_MODE_MAX_LINES`, the same ceiling normal file mode uses). Over the cap,
   the body is omitted with a notice; the location and signature are still shown,
   flagged as possibly shifted.
-- **`semgraph_explore`** flags a drifted file and disables adaptive, skeleton,
+- **`rem_graph_explore`** flags a drifted file and disables adaptive, skeleton,
   and cluster slicing for it. Whole-file rendering is correct by construction, so
   a small file still comes back in full; a large one is omitted rather than
   sliced.
@@ -1028,7 +1028,7 @@ a file over that limit was never extracted, so its text is not served either way
 A response is prefixed with:
 
 ```
-⚠️ Some files referenced below were edited since the last index sync — their semgraph entries may be stale:
+⚠️ Some files referenced below were edited since the last index sync — their rem-graph entries may be stale:
   - path/to/file.rs
 For accurate content of those specific files, Read them directly. The rest of this response is fresh.
 ```
@@ -1039,7 +1039,7 @@ is still not treated as fresh, but it does **not** fabricate a banner entry for
 bytes the response never exposed. A response with no cited possibly-drifted bytes
 gets **no** banner, which is what makes "trust everything not listed" a real
 guarantee rather than an assumption — the agent instructions had described this
-banner before anything produced it. Run `semgraph sync`, or wait for the watcher,
+banner before anything produced it. Run `rem-graph sync`, or wait for the watcher,
 if you see it on a hot codebase; ordinary drift does not require a full rebuild.
 
 ### Auto-sync health
@@ -1056,13 +1056,13 @@ per-file banner above:
   than 500 paths, or, on Windows, drift its sentinel found), in which case it
   runs right away. Watching
   continues and changes are still collected; until the reconcile commits each
-  response starts with `⚠️ Semgraph auto-sync is RECOVERING …`.
+  response starts with `⚠️ RemGraph auto-sync is RECOVERING …`.
 - **DISABLED** — watching stopped (watch resources exhausted, or syncs failing
-  persistently). Responses start with `⚠️ Semgraph auto-sync is DISABLED …` and
-  the reason; run `semgraph sync` and restart the server.
+  persistently). Responses start with `⚠️ RemGraph auto-sync is DISABLED …` and
+  the reason; run `rem-graph sync` and restart the server.
 
-In either state `semgraph_search`, `semgraph_callers`, `semgraph_callees`
-and `semgraph_impact` check every indexed file they would name against disk,
+In either state `rem_graph_search`, `rem_graph_callers`, `rem_graph_callees`
+and `rem_graph_impact` check every indexed file they would name against disk,
 and when one changed or disappeared since its last sync they name those files
-instead of answering from the frozen graph. `semgraph_status` reports the
+instead of answering from the frozen graph. `rem_graph_status` reports the
 state as `Auto-sync:`.

@@ -1,15 +1,15 @@
 # 参与开发
 
-本页面向希望从源码构建、修改 Semgraph 或改进本站点的开发者。
+本页面向希望从源码构建、修改 RemGraph 或改进本站点的开发者。
 
-Semgraph 以 MIT 许可开源，代码、问题和拉取请求都在 [GitHub](https://github.com/OWNER/semgraph) 上。它是 TypeScript 项目 [colbymchenry/codegraph](https://github.com/colbymchenry/codegraph) 的 Rust 移植版本，独立开发并持续跟进上游；[上游同步记录](https://github.com/OWNER/semgraph/blob/main/docs/upstream-sync/UPSTREAM.md)列出了已移植的内容。
+RemGraph 以 MIT 许可开源，代码、问题和拉取请求都在 [GitHub](https://github.com/HungNguyenThac/rem-graph) 上。它是 TypeScript 项目 [colbymchenry/codegraph](https://github.com/colbymchenry/codegraph) 的 Rust 移植版本，独立开发并持续跟进上游；[上游同步记录](https://github.com/HungNguyenThac/rem-graph/blob/main/docs/upstream-sync/UPSTREAM.md)列出了已移植的内容。
 
 ## 构建与测试
 
 ```sh
-git clone https://github.com/OWNER/semgraph
-cd semgraph
-cargo build --release      # target/release/semgraph
+git clone https://github.com/HungNguyenThac/rem-graph
+cd rem-graph
+cargo build --release      # target/release/rem-graph
 make check                 # 格式、lint、测试和防护检查：与 CI 相同的门禁
 make pre-ci                # make check，外加查看器前端检查和发布包冒烟测试
 ```
@@ -22,17 +22,17 @@ Rust 版本固定在 `rust-toolchain.toml` 中；编译 SQLite 和各语言的�
 
 | Crate              | 负责                                  |
 | ------------------ | ------------------------------------- |
-| `semgraph-core`    | 共享类型、配置、节点 ID、日志         |
-| `semgraph-extract` | 语言识别，以及基于 tree-sitter 的提取 |
-| `semgraph-store`   | SQLite 表结构、迁移、全文检索和查询   |
-| `semgraph-resolve` | 导入和名称匹配，以及框架解析器        |
-| `semgraph-graph`   | 图遍历、影响范围、搜索排序            |
-| `semgraph-mcp`     | MCP 服务及其工具                      |
-| `semgraph-watch`   | 增量同步和文件监听                    |
-| `semgraph-daemon`  | 后台进程及其锁和登记                  |
-| `semgraph-ui`      | 浏览器查看器的服务端和内嵌前端        |
-| `semgraph-cli`     | `semgraph` 命令和 Agent 安装器        |
-| `semgraph-bench`   | 等价性校验和基准测试，不随版本发布    |
+| `rem-graph-core`    | 共享类型、配置、节点 ID、日志         |
+| `rem-graph-extract` | 语言识别，以及基于 tree-sitter 的提取 |
+| `rem-graph-store`   | SQLite 表结构、迁移、全文检索和查询   |
+| `rem-graph-resolve` | 导入和名称匹配，以及框架解析器        |
+| `rem-graph-graph`   | 图遍历、影响范围、搜索排序            |
+| `rem-graph-mcp`     | MCP 服务及其工具                      |
+| `rem-graph-watch`   | 增量同步和文件监听                    |
+| `rem-graph-daemon`  | 后台进程及其锁和登记                  |
+| `rem-graph-ui`      | 浏览器查看器的服务端和内嵌前端        |
+| `rem-graph-cli`     | `rem-graph` 命令和 Agent 安装器        |
+| `rem-graph-bench`   | 等价性校验和基准测试，不随版本发布    |
 
 [架构](../architecture.md)和[数据模型](../data-model.md)两页说明了从文件到答案的流程以及其中用到的表。
 
@@ -43,7 +43,7 @@ Rust 版本固定在 `rust-toolchain.toml` 中；编译 SQLite 和各语言的�
 - **不含模型运行时**：构建中不能引入任何 AI 服务、LLM、推理、分词器或向量相关的依赖，有专门的防护脚本检查。唯一的 embedding 路径是手写的静态编码器，其模型由安装脚本下载；没有该模型时，输出与纯图结构的输出完全相同。
 - **出错即停止**：有歧义或不安全的答案保持未解析或直接拒绝。
 
-完整规则（包括提交信息和发布流程）见[贡献者约定](https://github.com/OWNER/semgraph/blob/main/AGENTS.md)和 [CONTRIBUTING.md](https://github.com/OWNER/semgraph/blob/main/CONTRIBUTING.md)。
+完整规则（包括提交信息和发布流程）见[贡献者约定](https://github.com/HungNguyenThac/rem-graph/blob/main/AGENTS.md)和 [CONTRIBUTING.md](https://github.com/HungNguyenThac/rem-graph/blob/main/CONTRIBUTING.md)。
 
 ## 修改本站点
 

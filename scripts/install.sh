@@ -1,20 +1,20 @@
 #!/bin/sh
-# Install semgraph from a GitHub Release after mandatory SHA-256 verification.
+# Install rem-graph from a GitHub Release after mandatory SHA-256 verification.
 #
 # Then fetch the potion-code-16M-v2 model for semantic search, pinned by
-# revision and SHA-256. A failed model fetch only warns: semgraph runs
+# revision and SHA-256. A failed model fetch only warns: rem-graph runs
 # without it, with semantic search on BM25 alone.
 #
 # Environment:
-#   SEMGRAPH_VERSION      release version, with or without v (default: latest)
-#   SEMGRAPH_INSTALL_DIR  destination (default: $HOME/.local/bin)
-#   SEMGRAPH_MODEL_PATH   model directory
-#                         (default: ${XDG_DATA_HOME:-$HOME/.local/share}/semgraph/models/potion-code-16M-v2)
-#   SEMGRAPH_NO_MODEL=1   skip the model
+#   REM_GRAPH_VERSION      release version, with or without v (default: latest)
+#   REM_GRAPH_INSTALL_DIR  destination (default: $HOME/.local/bin)
+#   REM_GRAPH_MODEL_PATH   model directory
+#                         (default: ${XDG_DATA_HOME:-$HOME/.local/share}/rem-graph/models/potion-code-16M-v2)
+#   REM_GRAPH_NO_MODEL=1   skip the model
 set -eu
 
-REPO="OWNER/semgraph"
-BIN="semgraph"
+REPO="HungNguyenThac/rem-graph"
+BIN="rem-graph"
 SUMS="SHA256SUMS"
 
 err() { printf 'error: %s\n' "$1" >&2; exit 1; }
@@ -46,7 +46,7 @@ Darwin) os_part="apple-darwin" ;;
 MINGW* | MSYS* | CYGWIN*)
 	# A Windows POSIX shell (Git Bash, MSYS2, Cygwin): the Windows build is
 	# installed by the PowerShell installer.
-	info "semgraph: on Windows, open PowerShell and run:"
+	info "rem-graph: on Windows, open PowerShell and run:"
 	info "  irm https://raw.githubusercontent.com/${REPO}/main/scripts/install.ps1 | iex"
 	exit 1
 	;;
@@ -60,8 +60,8 @@ esac
 
 target="${arch_part}-${os_part}"
 ext="tar.gz"
-if [ -n "${SEMGRAPH_VERSION:-}" ]; then
-	version=$(printf '%s' "$SEMGRAPH_VERSION" | sed 's/^v//')
+if [ -n "${REM_GRAPH_VERSION:-}" ]; then
+	version=$(printf '%s' "$REM_GRAPH_VERSION" | sed 's/^v//')
 else
 	info "Resolving latest release..."
 	api="https://api.github.com/repos/${REPO}/releases/latest"
@@ -72,8 +72,8 @@ fi
 
 asset="${BIN}-${version}-${target}.${ext}"
 base_url="https://github.com/${REPO}/releases/download/v${version}"
-install_dir="${SEMGRAPH_INSTALL_DIR:-$HOME/.local/bin}"
-tmp=$(mktemp -d 2>/dev/null || mktemp -d -t semgraph)
+install_dir="${REM_GRAPH_INSTALL_DIR:-$HOME/.local/bin}"
+tmp=$(mktemp -d 2>/dev/null || mktemp -d -t rem-graph)
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
 info "Downloading ${asset}"
@@ -110,9 +110,9 @@ model_ok() {
 }
 
 # Download and verify every file before placing any, so a failed or tampered
-# download never reaches the directory semgraph loads from.
+# download never reaches the directory rem-graph loads from.
 install_model() {
-	model_dir="${SEMGRAPH_MODEL_PATH:-${XDG_DATA_HOME:-$HOME/.local/share}/semgraph/models/potion-code-16M-v2}"
+	model_dir="${REM_GRAPH_MODEL_PATH:-${XDG_DATA_HOME:-$HOME/.local/share}/rem-graph/models/potion-code-16M-v2}"
 	hf_snapshot="${HF_HUB_CACHE:-${HF_HOME:-$HOME/.cache/huggingface}/hub}/models--minishlab--potion-code-16M-v2/snapshots/${MODEL_REV}"
 	if model_ok "$model_dir"; then
 		info "Model: already installed in ${model_dir}"
@@ -139,10 +139,10 @@ install_model() {
 	info "Model: sha256 OK, installed in ${model_dir}"
 }
 
-if [ "${SEMGRAPH_NO_MODEL:-}" = 1 ]; then
-	info "Model: skipped (SEMGRAPH_NO_MODEL=1)"
+if [ "${REM_GRAPH_NO_MODEL:-}" = 1 ]; then
+	info "Model: skipped (REM_GRAPH_NO_MODEL=1)"
 elif ! install_model; then
-	warn "semgraph is installed without its model; semantic search runs on BM25 alone. Re-run the installer to retry."
+	warn "rem-graph is installed without its model; semantic search runs on BM25 alone. Re-run the installer to retry."
 fi
 
 case ":$PATH:" in

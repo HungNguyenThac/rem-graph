@@ -1,5 +1,5 @@
 /* =====================================================================
-   semgraph ui — design tokens, direction D "Modern Tech"
+   rem-graph ui — design tokens, direction D "Modern Tech"
 
    The numbers are docs/design/viewer-d.md: §3 colour (`D · Nebula`, dark),
    §3.6 the light set (`D · Daylight`), §4 effects, §5 type. Every component
@@ -136,7 +136,7 @@
 }
 
 /* An explicit choice, wherever it is made. `:root[data-theme]` is the viewer's
-   own switch; the bare attribute selector is what `<SemgraphUi theme="dark">`
+   own switch; the bare attribute selector is what `<RemGraphUi theme="dark">`
    sets on its wrapper, so a host can put a dark reader inside a light page and
    the reverse. */
 :root[data-theme='dark'],

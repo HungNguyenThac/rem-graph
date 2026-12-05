@@ -1,66 +1,66 @@
 # Install
 
-This page covers installing Semgraph, keeping it up to date and removing it again.
+This page covers installing RemGraph, keeping it up to date and removing it again.
 
-Semgraph is one executable named `semgraph`. Releases are published on
-[GitHub Releases](https://github.com/OWNER/semgraph/releases) for Linux, macOS and Windows; the package is not
+RemGraph is one executable named `rem-graph`. Releases are published on
+[GitHub Releases](https://github.com/HungNguyenThac/rem-graph/releases) for Linux, macOS and Windows; the package is not
 on crates.io.
 
 ## Linux and macOS
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/OWNER/semgraph/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/install.sh | sh
 ```
 
 The script picks the archive for your platform, refuses to continue unless the archive's SHA-256 matches the
-release's `SHA256SUMS`, and installs `semgraph` into `$HOME/.local/bin`. It needs `curl` or `wget`, `tar`, and
+release's `SHA256SUMS`, and installs `rem-graph` into `$HOME/.local/bin`. It needs `curl` or `wget`, `tar`, and
 `sha256sum` or `shasum`. It does not edit your shell profile: when the directory is not on your `PATH`, it says so,
 and adding it is up to you.
 
-Set `SEMGRAPH_INSTALL_DIR` to install somewhere else.
+Set `REM_GRAPH_INSTALL_DIR` to install somewhere else.
 
 ## Windows
 
 In PowerShell 5.1 or later:
 
 ```powershell
-irm https://raw.githubusercontent.com/OWNER/semgraph/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/install.ps1 | iex
 ```
 
-The script verifies the archive the same way and installs `semgraph.exe` into `%LOCALAPPDATA%\Programs\semgraph`.
+The script verifies the archive the same way and installs `rem-graph.exe` into `%LOCALAPPDATA%\Programs\rem-graph`.
 It adds that directory to your **user** `PATH` if it is not there yet; open a new terminal for the change to apply.
-`SEMGRAPH_INSTALL_DIR` changes the directory here too.
+`REM_GRAPH_INSTALL_DIR` changes the directory here too.
 
 In Git Bash, MSYS2 or Cygwin, use the PowerShell script: the shell script stops and points you to it.
 
 ## The semantic search model
 
 Both scripts also download the `minishlab/potion-code-16M-v2` model (about 32 MB, MIT
-licensed) from Hugging Face, pinned to one revision, to add embeddings; `SEMGRAPH_NO_MODEL=1` skips it. The model is optional: without it, semantic search runs on BM25 and Semble's ranking alone. Each file must match the SHA-256 written in the script; nothing is placed
-until every file does. The model goes into `${XDG_DATA_HOME:-$HOME/.local/share}/semgraph/models/potion-code-16M-v2`,
-or `%LOCALAPPDATA%\semgraph\models\potion-code-16M-v2` on Windows; `SEMGRAPH_MODEL_PATH` chooses another directory.
+licensed) from Hugging Face, pinned to one revision, to add embeddings; `REM_GRAPH_NO_MODEL=1` skips it. The model is optional: without it, semantic search runs on BM25 and Semble's ranking alone. Each file must match the SHA-256 written in the script; nothing is placed
+until every file does. The model goes into `${XDG_DATA_HOME:-$HOME/.local/share}/rem-graph/models/potion-code-16M-v2`,
+or `%LOCALAPPDATA%\rem-graph\models\potion-code-16M-v2` on Windows; `REM_GRAPH_MODEL_PATH` chooses another directory.
 
 The download is skipped when that directory, or the Hugging Face cache (where tools such as Semble keep it), already
-holds a verified copy. A failed or mismatched download does not stop the install: the script warns and `semgraph`
+holds a verified copy. A failed or mismatched download does not stop the install: the script warns and `rem-graph`
 works without the model. Run the script again to retry. A model installed later is used from the next `sync`, which
 embeds the chunks cut without it.
 
-`semgraph explore` reads the model to locate code from a plain-language question. Without it, or with
-`SEMGRAPH_SEMANTIC=0`, `explore` answers from the graph alone.
+`rem-graph explore` reads the model to locate code from a plain-language question. Without it, or with
+`REM_GRAPH_SEMANTIC=0`, `explore` answers from the graph alone.
 
 ## Install a specific version
 
-Both scripts install the latest release unless `SEMGRAPH_VERSION` names one. To make an install reproducible, take
+Both scripts install the latest release unless `REM_GRAPH_VERSION` names one. To make an install reproducible, take
 the script from the same tag:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/OWNER/semgraph/vX.Y.Z/scripts/install.sh \
-  | SEMGRAPH_VERSION=vX.Y.Z sh
+curl -fsSL https://raw.githubusercontent.com/HungNguyenThac/rem-graph/vX.Y.Z/scripts/install.sh \
+  | REM_GRAPH_VERSION=vX.Y.Z sh
 ```
 
 ```powershell
-$env:SEMGRAPH_VERSION = "vX.Y.Z"
-irm https://raw.githubusercontent.com/OWNER/semgraph/vX.Y.Z/scripts/install.ps1 | iex
+$env:REM_GRAPH_VERSION = "vX.Y.Z"
+irm https://raw.githubusercontent.com/HungNguyenThac/rem-graph/vX.Y.Z/scripts/install.ps1 | iex
 ```
 
 ## Download an archive yourself
@@ -76,16 +76,16 @@ Every release carries six archives, one per platform:
 | Windows x86_64      | `x86_64-pc-windows-msvc`     | `.zip`    |
 | Windows ARM64       | `aarch64-pc-windows-msvc`    | `.zip`    |
 
-The Linux builds are statically linked, so they need no system library. Extract the archive and put `semgraph` on
+The Linux builds are statically linked, so they need no system library. Extract the archive and put `rem-graph` on
 your `PATH`.
 
 Each release also has `SHA256SUMS`, and every archive carries a build attestation. To check where an archive was built:
 
 ```sh
 sha256sum -c SHA256SUMS --ignore-missing
-gh attestation verify semgraph-X.Y.Z-x86_64-unknown-linux-musl.tar.gz \
-  --repo OWNER/semgraph \
-  --signer-workflow OWNER/semgraph/.github/workflows/release.yml \
+gh attestation verify rem-graph-X.Y.Z-x86_64-unknown-linux-musl.tar.gz \
+  --repo HungNguyenThac/rem-graph \
+  --signer-workflow HungNguyenThac/rem-graph/.github/workflows/release.yml \
   --deny-self-hosted-runners
 ```
 
@@ -94,51 +94,51 @@ gh attestation verify semgraph-X.Y.Z-x86_64-unknown-linux-musl.tar.gz \
 With a Rust toolchain and a C compiler (SQLite and the language grammars are compiled from source):
 
 ```sh
-cargo install --locked --git https://github.com/OWNER/semgraph semgraph-rs
+cargo install --locked --git https://github.com/HungNguyenThac/rem-graph rem-graph-rs
 ```
 
-The package is `semgraph-rs`; the command it installs is `semgraph`. The repository pins the Rust version it is
+The package is `rem-graph-rs`; the command it installs is `rem-graph`. The repository pins the Rust version it is
 tested with in `rust-toolchain.toml`.
 
 ## Check the install
 
 ```sh
-semgraph --version
+rem-graph --version
 ```
 
 ## Update
 
 Run the install script again. It installs the latest release over the existing executable, or the release
-`SEMGRAPH_VERSION` names, with the same checksum verification, and keeps a model that still verifies. With
+`REM_GRAPH_VERSION` names, with the same checksum verification, and keeps a model that still verifies. With
 `cargo install`, run the same `cargo install` command again.
 
-A new release may change how the index is built. When it does, `semgraph status` reports the index as outdated, and
-`semgraph sync` rebuilds it. Use `semgraph index --force` only when a command tells you the index needs recovery.
+A new release may change how the index is built. When it does, `rem-graph status` reports the index as outdated, and
+`rem-graph sync` rebuilds it. Use `rem-graph index --force` only when a command tells you the index needs recovery.
 The [CLI reference](../../../cli.md#extraction-version-upgrades) has the details.
 
 ## Uninstall
 
-Remove what Semgraph wrote, then the executable:
+Remove what RemGraph wrote, then the executable:
 
-1. **Stop what is running.** `semgraph http list` shows background HTTP servers with their log files. Note the log
-   path, stop the server with `semgraph http stop <address>`, then delete the log; the stopped server is no longer
-   listed. Quit the agents and editors that use Semgraph, which ends their MCP servers.
-2. **Remove the agent configuration.** `semgraph uninstall` removes the Semgraph entry from your agents' configs (add
-   `--local` for configs inside a project), and `semgraph skill uninstall` removes the skill if you installed it.
-3. **Remove each index.** `semgraph uninit --force <project>` stops that project's background process and deletes
-   its database and settings. The `.semgraph/` directory stays behind with a few state files and any viewer trails
+1. **Stop what is running.** `rem-graph http list` shows background HTTP servers with their log files. Note the log
+   path, stop the server with `rem-graph http stop <address>`, then delete the log; the stopped server is no longer
+   listed. Quit the agents and editors that use RemGraph, which ends their MCP servers.
+2. **Remove the agent configuration.** `rem-graph uninstall` removes the RemGraph entry from your agents' configs (add
+   `--local` for configs inside a project), and `rem-graph skill uninstall` removes the skill if you installed it.
+3. **Remove each index.** `rem-graph uninit --force <project>` stops that project's background process and deletes
+   its database and settings. The `.rem-graph/` directory stays behind with a few state files and any viewer trails
    you saved; delete the directory to leave nothing.
-4. **Remove shell completions**, if you installed them with `semgraph completions <shell> --install`. Delete the
+4. **Remove shell completions**, if you installed them with `rem-graph completions <shell> --install`. Delete the
    completion file; for zsh and elvish, also the line you added to your shell configuration; for PowerShell, also the
    line it added to `Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1` in your user folder (or to the
-   file `SEMGRAPH_PS_PROFILE` named). The
-   [completions reference](../../../cli.md#semgraph-completions--shell-completions) names the files.
+   file `REM_GRAPH_PS_PROFILE` named). The
+   [completions reference](../../../cli.md#rem-graph-completions--shell-completions) names the files.
 5. **Remove files you asked for**: diagnostic logs written with `--debug-log <FILE>` and graphs written with
-   `semgraph export -o <FILE>` stay where you put them.
-6. **Delete the executable**: `$HOME/.local/bin/semgraph`, or `semgraph.exe` in `%LOCALAPPDATA%\Programs\semgraph`
-   on Windows, or the directory you chose with `SEMGRAPH_INSTALL_DIR`. With `cargo install`, run
-   `cargo uninstall semgraph-rs`. On Windows, also remove that directory from your user `PATH`.
+   `rem-graph export -o <FILE>` stay where you put them.
+6. **Delete the executable**: `$HOME/.local/bin/rem-graph`, or `rem-graph.exe` in `%LOCALAPPDATA%\Programs\rem-graph`
+   on Windows, or the directory you chose with `REM_GRAPH_INSTALL_DIR`. With `cargo install`, run
+   `cargo uninstall rem-graph-rs`. On Windows, also remove that directory from your user `PATH`.
 7. **Delete the model** directory the install script wrote (see [The semantic search model](#the-semantic-search-model)).
 
-Neither `uninstall` nor `uninit` removes the executable. [Data and network](../privacy.md) lists everything Semgraph
+Neither `uninstall` nor `uninit` removes the executable. [Data and network](../privacy.md) lists everything RemGraph
 writes, including the small registry files running MCP servers keep in your user state directory.

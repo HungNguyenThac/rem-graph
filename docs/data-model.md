@@ -1,14 +1,14 @@
 # SQLite and FTS5 data model
 
-This is the AS-BUILT storage contract owned by `semgraph-store`.
+This is the AS-BUILT storage contract owned by `rem-graph-store`.
 
 - Current schema version: **13**
-- Base DDL: `crates/semgraph-store/src/schema.rs`
-- Per-connection views and write triggers: `crates/semgraph-store/src/lens.rs`
-- Schema setup and version check: `crates/semgraph-store/src/migrations.rs`
-- Connection and lease policy: `crates/semgraph-store/src/connection.rs`
+- Base DDL: `crates/rem-graph-store/src/schema.rs`
+- Per-connection views and write triggers: `crates/rem-graph-store/src/lens.rs`
+- Schema setup and version check: `crates/rem-graph-store/src/migrations.rs`
+- Connection and lease policy: `crates/rem-graph-store/src/connection.rs`
 - Canonical schema oracle: `reference/golden/*/schema.sql` and
-  `crates/semgraph-store/tests/schema_parity.rs`
+  `crates/rem-graph-store/tests/schema_parity.rs`
 
 `scripts/docs-check.py` derives the version from source and checks this document,
 so version prose cannot silently drift.
@@ -32,8 +32,8 @@ catch-up included) has opened it for writing.
 Schema 11 is the layered store (below) and has no in-place path from an earlier
 schema: the tables changed name and shape. It moved the extraction version with
 it, so an index an earlier version built classifies as `Outdated` and the next
-`semgraph sync` or `semgraph index` rebuilds it. A write-capable open that still
-meets a schema below 11 stops with an error naming `semgraph index`.
+`rem-graph sync` or `rem-graph index` rebuilds it. A write-capable open that still
+meets a schema below 11 stops with an error naming `rem-graph index`.
 
 | Version | Change                                                                       |
 | ------: | ---------------------------------------------------------------------------- |
@@ -127,8 +127,8 @@ Four tables describe the layers themselves:
 
 An index is the root layer of its worktree; once it has child layers, its
 worktree is the one on the main branch, and it is indexed clean.
-`semgraph init --parent`
-([CLI](cli.md#semgraph-init---parent--child-layers-of-one-index)) adds a child
+`rem-graph init --parent`
+([CLI](cli.md#rem-graph-init---parent--child-layers-of-one-index)) adds a child
 layer for another branch of the same repository: a `layers` row keyed by the
 branch, whose `worktree` is the path of the worktree that has it checked out
 (messages name a child by both), and `layer_lens` rows for its parent and
@@ -156,7 +156,7 @@ is the sync's one transaction, so no other connection ever sees a
 `working_epoch`, and every pin names a finished epoch. A sync refuses a layer
 whose `working_epoch` another connection committed (left by a version that
 committed file by file); migrating such a schema 11 store is refused too, and
-the index is rebuilt with `semgraph index`. A child pins each ancestor at that ancestor's `epoch` when it is
+the index is rebuilt with `rem-graph index`. A child pins each ancestor at that ancestor's `epoch` when it is
 created, and sees an ancestor row born at or before the pin that had not died
 by it.
 
@@ -171,7 +171,7 @@ layer holds at most one live record per row. Layer-local metadata is never
 versioned. Writes outside a sync (a rebuild, `init --parent`) are born at the
 layer's epoch and refused on a layer with active children.
 
-Re-anchoring (`semgraph sync --reanchor`) is one sync of a child that first, in
+Re-anchoring (`rem-graph sync --reanchor`) is one sync of a child that first, in
 the sync's one transaction, ends every live row and `hidden` record of the layer
 as a sync would end them (dying where a descendant's pin sees them), deletes its
 `file_stats` and pins it on its parent's current epoch exactly as `init
@@ -179,7 +179,7 @@ as a sync would end them (dying where a descendant's pin sees them), deletes its
 branch changes against that parent.
 
 A dead row is kept while some pin on its layer sees it (`born <= pin < died`).
-After a re-anchor, a removal and in `semgraph layers prune`, the dead rows and
+After a re-anchor, a removal and in `rem-graph layers prune`, the dead rows and
 dead `hidden` records no pin sees are deleted in batches walked forward by
 `born` over the `*_nonbase` index (each kept row is read once, not once per
 batch), with the
@@ -762,7 +762,7 @@ Normal write-capable connections are configured in this order:
 busy_timeout = 5000 ms
 foreign_keys = ON
 journal_mode = WAL
-journal_size_limit = SEMGRAPH_WAL_VALVE_MB (default 256 MiB)
+journal_size_limit = REM_GRAPH_WAL_VALVE_MB (default 256 MiB)
 synchronous = NORMAL
 cache_size = -64000
 temp_store = MEMORY
@@ -782,7 +782,7 @@ Bulk indexing temporarily uses `synchronous=OFF` and a larger page cache, turns
 memory mapping off (`mmap_size=0`, so database pages are not held twice), and
 normally disables WAL autocheckpoint. Each of its write loops (file and node
 rows, edges, references, resolution, and the semantic chunk pass) then folds
-the log back into the database once it passes `SEMGRAPH_WAL_VALVE_MB`, so the
+the log back into the database once it passes `REM_GRAPH_WAL_VALVE_MB`, so the
 `-wal` sidecar stays near that size however large the project is. A fallible
 finalizer restores defaults, compacts, and publishes the completed namespace.
 Early failure leaves the building namespace unreadable rather than publishing a
@@ -849,8 +849,8 @@ without one, and never deleted.
 Run the store tests and full oracle rather than comparing prose:
 
 ```bash
-cargo test --locked -p semgraph-store schema_parity
-cargo test --locked -p semgraph-bench --test equivalence
+cargo test --locked -p rem-graph-store schema_parity
+cargo test --locked -p rem-graph-bench --test equivalence
 ```
 
 The oracle normalizes schema syntax consistently, but it does not make SQLite

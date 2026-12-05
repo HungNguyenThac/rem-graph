@@ -58,7 +58,7 @@
 <svelte:window {onpointerdown} {onkeydown} />
 
 <nav class="navrail" aria-label="Views">
-  <a class="brand" href="#/" aria-label="Semgraph — start">
+  <a class="brand" href="#/" aria-label="RemGraph — start">
     <BrandMark />
   </a>
 

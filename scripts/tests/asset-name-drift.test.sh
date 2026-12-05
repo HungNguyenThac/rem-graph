@@ -37,11 +37,11 @@ run A_repository "$root"; expect A_repository zero 'check-asset-names: OK'
 B=$(fixture B_pristine); run B_pristine "$B"; expect B_pristine zero 'matrix targets   : 6'
 C=$(fixture C_cosmetic); mutate "$C/.github/workflows/release.yml" '          pattern: dist-*' '          pattern: "dist-*"'; run C_cosmetic "$C"; expect C_cosmetic zero 'check-asset-names: OK'
 D=$(fixture D_archive_name); mutate "$D/.github/workflows/release.yml" '${BINARY_NAME}-${VERSION}-${TARGET}.${ARCHIVE_KIND}' '${BINARY_NAME}_${VERSION}-${TARGET}.${ARCHIVE_KIND}'; run D_archive_name "$D"; expect D_archive_name nonzero 'MISMATCH \[archive-name\]'
-E=$(fixture E_binary); mutate "$E/scripts/install.sh" 'BIN="semgraph"' 'BIN="codegraf"'; run E_binary "$E"; expect E_binary nonzero 'MISMATCH \[binary-name\]'
+E=$(fixture E_binary); mutate "$E/scripts/install.sh" 'BIN="rem-graph"' 'BIN="codegraf"'; run E_binary "$E"; expect E_binary nonzero 'MISMATCH \[binary-name\]'
 F=$(fixture F_download); mutate "$F/.github/workflows/release.yml" '          pattern: dist-*' '          pattern: bins-*'; run F_download "$F"; expect F_download nonzero 'MISMATCH \[artifact-plumbing\]'
 G=$(fixture G_arm); mutate "$G/scripts/install.ps1" "    '^(ARM64|aarch64)$'    { \$archPart = 'aarch64' }" ''; run G_arm "$G"; expect G_arm nonzero 'MISMATCH \[target-coverage\]'
 H=$(fixture H_remote_exact); mutate "$H/.github/workflows/release.yml" '--asset dist/SHA256SUMS --exact' '--asset dist/SHA256SUMS'; run H_remote_exact "$H"; expect H_remote_exact nonzero 'MISMATCH \[remote-assets\]'
-I=$(fixture I_bypass); mutate "$I/scripts/install.sh" '# Install semgraph' '# SEMGRAPH_SKIP_CHECKSUM would be unsafe\n# Install semgraph'; run I_bypass "$I"; expect I_bypass nonzero 'checksum bypass detected'
+I=$(fixture I_bypass); mutate "$I/scripts/install.sh" '# Install rem-graph' '# REM_GRAPH_SKIP_CHECKSUM would be unsafe\n# Install rem-graph'; run I_bypass "$I"; expect I_bypass nonzero 'checksum bypass detected'
 J=$(fixture J_yaml); mutate "$J/.github/workflows/release.yml" 'jobs:' 'jobs: [not-a-mapping]\nignored:'; run J_yaml "$J"; expect J_yaml nonzero 'check-asset-names: ERROR'
 
 echo "asset-name harness: $pass passed, $fail failed"
