@@ -104,6 +104,8 @@ impl Repo {
             write(&master, path, body);
         }
         git(&master, &["init", "-q", "-b", "main"]);
+        // Worktree inheritance compares file bytes, including line endings.
+        git(&master, &["config", "core.autocrlf", "false"]);
         git(&master, &["config", "user.email", "t@example.com"]);
         git(&master, &["config", "user.name", "t"]);
         git(&master, &["add", "."]);
@@ -231,14 +233,9 @@ fn layer_row(root: &Path, worktree: &Path) -> (i64, i64) {
         .output()
         .unwrap();
     let branch = String::from_utf8(output.stdout).unwrap().trim().to_string();
-    let conn = rusqlite::Connection::open_with_flags(
-        format!(
-            "file:{}?immutable=1",
-            root.join(".semgraph/semgraph.db").display()
-        ),
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
-    )
-    .unwrap();
+    let conn =
+        semgraph_store::test_support::open_immutable_fixture(&root.join(".semgraph/semgraph.db"))
+            .unwrap();
     conn.query_row(
         "SELECT id, parent_id FROM layers WHERE branch = ?1",
         [&branch],
@@ -492,14 +489,9 @@ fn status(worktree: &Path) -> serde_json::Value {
 
 /// `(epoch, working_epoch)` of layer `layer` of the store in `root`.
 fn epoch(root: &Path, layer: i64) -> (i64, Option<i64>) {
-    let conn = rusqlite::Connection::open_with_flags(
-        format!(
-            "file:{}?immutable=1",
-            root.join(".semgraph/semgraph.db").display()
-        ),
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
-    )
-    .unwrap();
+    let conn =
+        semgraph_store::test_support::open_immutable_fixture(&root.join(".semgraph/semgraph.db"))
+            .unwrap();
     conn.query_row(
         "SELECT epoch, working_epoch FROM layers WHERE id = ?1",
         [layer],
@@ -510,14 +502,9 @@ fn epoch(root: &Path, layer: i64) -> (i64, Option<i64>) {
 
 /// `layers.head` of layer `layer` of the store in `root`.
 fn head(root: &Path, layer: i64) -> Option<String> {
-    let conn = rusqlite::Connection::open_with_flags(
-        format!(
-            "file:{}?immutable=1",
-            root.join(".semgraph/semgraph.db").display()
-        ),
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
-    )
-    .unwrap();
+    let conn =
+        semgraph_store::test_support::open_immutable_fixture(&root.join(".semgraph/semgraph.db"))
+            .unwrap();
     conn.query_row("SELECT head FROM layers WHERE id = ?1", [layer], |r| {
         r.get(0)
     })
@@ -888,14 +875,9 @@ fn layers_json(dir: &Path, branch: &str) -> serde_json::Value {
 /// How many rows, hide records, stats and pins of `layer` the store in
 /// `root` still has.
 fn rows_of(root: &Path, layer: i64) -> i64 {
-    let conn = rusqlite::Connection::open_with_flags(
-        format!(
-            "file:{}?immutable=1",
-            root.join(".semgraph/semgraph.db").display()
-        ),
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
-    )
-    .unwrap();
+    let conn =
+        semgraph_store::test_support::open_immutable_fixture(&root.join(".semgraph/semgraph.db"))
+            .unwrap();
     let tables: Vec<String> = conn
         .prepare(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'l\\_%' ESCAPE '\\'",
@@ -1066,14 +1048,9 @@ fn layers_are_removed_without_touching_the_others() {
 
 /// The files layer `layer` of the store in `root` holds itself (live rows).
 fn own_files(root: &Path, layer: i64) -> Vec<String> {
-    let conn = rusqlite::Connection::open_with_flags(
-        format!(
-            "file:{}?immutable=1",
-            root.join(".semgraph/semgraph.db").display()
-        ),
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
-    )
-    .unwrap();
+    let conn =
+        semgraph_store::test_support::open_immutable_fixture(&root.join(".semgraph/semgraph.db"))
+            .unwrap();
     conn.prepare("SELECT path FROM l_files WHERE layer = ?1 AND died IS NULL ORDER BY path")
         .unwrap()
         .query_map([layer], |r| r.get(0))
@@ -1084,14 +1061,9 @@ fn own_files(root: &Path, layer: i64) -> Vec<String> {
 
 /// How many dead rows layer `layer` of the store in `root` keeps.
 fn dead_rows(root: &Path, layer: i64) -> i64 {
-    let conn = rusqlite::Connection::open_with_flags(
-        format!(
-            "file:{}?immutable=1",
-            root.join(".semgraph/semgraph.db").display()
-        ),
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
-    )
-    .unwrap();
+    let conn =
+        semgraph_store::test_support::open_immutable_fixture(&root.join(".semgraph/semgraph.db"))
+            .unwrap();
     [
         "l_nodes",
         "l_edges",

@@ -66,6 +66,15 @@ pub fn finalize_current_test_fixture(paths: &IndexPaths) -> Result<()> {
     Ok(())
 }
 
+/// Inspect a checkpointed, inactive fixture without creating SQLite sidecars.
+pub fn open_immutable_fixture(db: &std::path::Path) -> Result<rusqlite::Connection> {
+    let uri = crate::connection::read_only_file_uri(db).context("invalid fixture database path")?;
+    Ok(rusqlite::Connection::open_with_flags(
+        format!("{uri}&immutable=1"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+    )?)
+}
+
 /// Check the epoch invariants of the layered store at `db` (design S3), over
 /// its physical tables:
 ///
@@ -79,10 +88,8 @@ pub fn finalize_current_test_fixture(paths: &IndexPaths) -> Result<()> {
 /// - (S4) no row, hide record, stat or pin belongs to a layer the store no
 ///   longer has.
 pub fn check_layer_invariants(db: &std::path::Path) -> Result<()> {
-    let conn = rusqlite::Connection::open_with_flags(
-        format!("file:{}?mode=ro", db.display()),
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
-    )?;
+    let conn =
+        rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let count = |sql: &str| -> Result<i64> { Ok(conn.query_row(sql, [], |r| r.get(0))?) };
     let after_epoch = |col: &str| {
         format!(

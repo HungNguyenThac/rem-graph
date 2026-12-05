@@ -1909,7 +1909,7 @@ fn open_hint_snapshot(db_path: &Path) -> Result<Connection> {
 /// and spaces in a path stay part of it. Windows separators become `/` and a
 /// drive gets its leading `/`. `None` for a path a URI cannot name (a Windows
 /// path that is not Unicode, or a UNC share): the open fails closed.
-fn read_only_file_uri(db_path: &Path) -> Option<String> {
+pub(crate) fn read_only_file_uri(db_path: &Path) -> Option<String> {
     #[cfg(unix)]
     let path: Vec<u8> = {
         use std::os::unix::ffi::OsStrExt;
