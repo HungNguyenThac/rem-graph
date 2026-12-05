@@ -1259,7 +1259,7 @@ and adds one line each, for example `Terms:     82 phrases, 2 names missing` and
 the project declares it:
 
 - `terms`: `phrases` counts applied phrases and `missing` counts distinct missing
-  names. When phrase keys conflict after normalization, `clashes` counts the
+  names. When phrase keys conflict after normalization, `clashing_phrases` counts the
   conflicting groups; none of their phrases apply. `terms check` fails, while
   `sync` warns and succeeds. An unreadable table adds `"unreadable": true`.
 - `flows`: `{"count", "broken_steps", "unreadable"}`, `broken_steps` counting

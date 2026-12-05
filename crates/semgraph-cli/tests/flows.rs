@@ -446,7 +446,7 @@ fn terms_clashes_are_reported_until_removed() {
         assert!(!ok && text.contains("neither is applied"), "{text}");
         assert_eq!(
             project.status_json()["terms"],
-            serde_json::json!({"phrases": phrases, "missing": 0, "clashes": 1})
+            serde_json::json!({"phrases": phrases, "missing": 0, "clashing_phrases": 1})
         );
         for command in ["status", "sync"] {
             let (ok, text) = project.run(&[command]);

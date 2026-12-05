@@ -203,7 +203,7 @@ impl Health {
         if let Some(terms) = self.terms {
             status["terms"] = json!({ "phrases": terms.phrases, "missing": terms.missing });
             if terms.clashes > 0 {
-                status["terms"]["clashes"] = json!(terms.clashes);
+                status["terms"]["clashing_phrases"] = json!(terms.clashes);
             }
             if terms.unreadable {
                 status["terms"]["unreadable"] = json!(true);
