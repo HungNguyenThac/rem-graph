@@ -623,7 +623,7 @@ impl Store {
         if !migrations::is_current_schema(&conn).map_err(configure)? {
             return Ok(None);
         }
-        let sync_tx = SyncTx::begin(&conn, &db_path)?;
+        let sync_tx = SyncTx::begin(&mut conn, &db_path)?;
         let (layer, working) =
             open_lens(&conn, Some(paths), crate::lens::LensMode::Sync, &db_path)?;
         let epoch = working.map(|working| EpochRun {
@@ -749,7 +749,7 @@ impl Store {
                 // A sync is one transaction, from its lens (which marks the
                 // layer mid-sync) to `finish_current_mutation`.
                 let sync_tx = (purpose == StoreWritePurpose::IncrementalSync)
-                    .then(|| SyncTx::begin(&conn, &db_path))
+                    .then(|| SyncTx::begin(&mut conn, &db_path))
                     .transpose()?;
                 // Only a sync versions its writes: it is the one writer that
                 // ends its epoch (`finish_epoch`).
@@ -902,10 +902,10 @@ impl Store {
     /// The checkpoint is best-effort by SQLite's own contract: a reader's
     /// snapshot can leave the log un-truncated, which is reported as busy
     /// rather than as an error. Any genuine failure propagates.
-    pub fn finish_current_mutation(self) -> Result<()> {
+    pub fn finish_current_mutation(mut self) -> Result<()> {
         if let Some(sync_tx) = &self.sync_tx {
             let start = Instant::now();
-            sync_tx.commit(&self.conn, &self.path, self.epoch.is_some())?;
+            sync_tx.commit(&mut self.conn, &self.path, self.epoch.is_some())?;
             if let Some(paths) = &self.guarded_paths {
                 tracing::debug!(target: "sync_phase", project = %paths.project().display(), phase = "commit", us = start.elapsed().as_micros() as u64);
             }
@@ -1726,7 +1726,7 @@ struct SyncTx {
 }
 
 impl SyncTx {
-    fn begin(conn: &Connection, path: &Path) -> Result<Self> {
+    fn begin(conn: &mut Connection, path: &Path) -> Result<Self> {
         let step = |step| {
             move |source| StoreError::SyncTransaction {
                 path: path.to_path_buf(),
@@ -1756,7 +1756,7 @@ impl SyncTx {
     /// is gone without the sync having rolled it back, and while the sync's
     /// epoch is open: committed with its mark, the layer would stay mid-sync
     /// for good.
-    fn commit(&self, conn: &Connection, path: &Path, epoch_open: bool) -> Result<()> {
+    fn commit(&self, conn: &mut Connection, path: &Path, epoch_open: bool) -> Result<()> {
         if self.rolled_back() {
             return Ok(());
         }
