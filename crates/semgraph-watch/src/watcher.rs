@@ -671,37 +671,51 @@ fn relink(
         WatchRegistration::SingleRootRecursive => supplemental_watches(&new.dir_links),
         WatchRegistration::PerDirNonRecursive => (Vec::new(), false),
     };
-    let (old_set, new_set, mode) = match registration {
-        WatchRegistration::PerDirNonRecursive => (
-            old.watched_dirs.clone(),
-            new.watched_dirs.clone(),
-            RecursiveMode::NonRecursive,
-        ),
-        WatchRegistration::SingleRootRecursive => (
-            old_supplemental
+    if registration == WatchRegistration::SingleRootRecursive {
+        // The root already covers targets inside it. Watch external targets by
+        // physical path: after a retarget the logical name no longer identifies
+        // the old registration. Leave unchanged FSEvents streams alone.
+        let external = |links: &[(String, PathBuf)]| -> BTreeSet<PathBuf> {
+            links
                 .iter()
-                .map(|(dir, _)| dir.clone())
-                .collect(),
-            new_supplemental
-                .iter()
-                .map(|(dir, _)| dir.clone())
-                .collect(),
-            RecursiveMode::Recursive,
-        ),
-    };
+                .map(|(_, target)| target.clone())
+                .filter(|target| !target.starts_with(project_root))
+                .collect()
+        };
+        let old = external(old_supplemental);
+        let new = external(&new_supplemental);
+        if let Ok(mut guard) = watcher.lock()
+            && let Some(watcher) = guard.as_mut()
+        {
+            for target in old.difference(&new) {
+                let _ = watcher.unwatch(target);
+            }
+            for target in new.difference(&old) {
+                if let Err(err) = watcher.watch(target, RecursiveMode::Recursive)
+                    && matches!(
+                        handle_watch_error(&err, degraded, on_degraded, on_sync_error),
+                        WatchErrorClass::Degrade
+                    )
+                {
+                    return None;
+                }
+            }
+        }
+        return Some((new_supplemental, truncated));
+    }
     let Ok(mut guard) = watcher.lock() else {
         return Some((new_supplemental, truncated));
     };
     let Some(watcher) = guard.as_mut() else {
         return Some((new_supplemental, truncated));
     };
-    let (unwatch, watch) = relink_plan(&old_set, &new_set);
+    let (unwatch, watch) = relink_plan(&old.watched_dirs, &new.watched_dirs);
     for dir in unwatch {
         // Best effort: a removed link's watch is often already gone.
         let _ = watcher.unwatch(&project_root.join(dir));
     }
     for dir in watch {
-        if let Err(err) = watcher.watch(&project_root.join(dir), mode) {
+        if let Err(err) = watcher.watch(&project_root.join(dir), RecursiveMode::NonRecursive) {
             match handle_watch_error(&err, degraded, on_degraded, on_sync_error) {
                 WatchErrorClass::Degrade => return None,
                 WatchErrorClass::Warn | WatchErrorClass::Other => {}
@@ -1221,7 +1235,8 @@ impl ProjectWatcher {
                 WatchRegistration::SingleRootRecursive => targets.extend(
                     supplemental
                         .iter()
-                        .map(|(dir, _)| (project_root.join(dir), RecursiveMode::Recursive)),
+                        .filter(|(_, target)| !target.starts_with(&project_root))
+                        .map(|(_, target)| (target.clone(), RecursiveMode::Recursive)),
                 ),
             }
             // The index root is structurally ignored source, but its two
@@ -5185,11 +5200,6 @@ mod tests {
         fs::write(first.0.join("x.ts"), "export const x = 2;\n").unwrap();
         let watched_first = wait_until(|| saw_path(&synced, "lib/x.ts"));
 
-        // FSEvents can deliver the target's write after the corresponding
-        // logical sync callback. Let that burst settle before measuring the
-        // next topology transition, so a delayed first full sync cannot be
-        // mistaken for the retarget's full sync.
-        std::thread::sleep(Duration::from_millis(300));
         let before_retarget = full.load(AtomicOrdering::SeqCst);
         remove_symlink(&link);
         assert!(symlink_at(&second.0, &link, true));
