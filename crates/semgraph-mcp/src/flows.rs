@@ -67,6 +67,10 @@ pub fn index_path(declared: &str) -> String {
     path.strip_prefix("./").unwrap_or(&path).to_string()
 }
 
+pub(crate) fn segments_from_end(name: &str) -> impl Iterator<Item = &str> {
+    name.rsplit(['.', ':']).filter(|part| !part.is_empty())
+}
+
 /// Whether `node` is what `symbol` writes: its name, or a qualified name that
 /// ends the node's own, whole segment by whole segment.
 pub(crate) fn names(symbol: &str, node: &Node) -> bool {
@@ -75,12 +79,9 @@ pub(crate) fn names(symbol: &str, node: &Node) -> bool {
     }
     // Compared from the end without allocating: this runs on every candidate of
     // every declared name, and a common one has hundreds.
-    fn from_end(name: &str) -> impl Iterator<Item = &str> {
-        name.rsplit(['.', ':']).filter(|part| !part.is_empty())
-    }
-    let mut held = from_end(&node.qualified_name);
+    let mut held = segments_from_end(&node.qualified_name);
     let mut wanted = 0;
-    for part in from_end(symbol) {
+    for part in segments_from_end(symbol) {
         if held.next() != Some(part) {
             return false;
         }
@@ -268,14 +269,38 @@ pub fn mentions<'a>(
 ) -> anyhow::Result<Vec<Mention<'a>>> {
     // Rank: the question's flows in their order, then by the first node held.
     let mut found: Vec<((bool, usize), Mention<'a>)> = Vec::new();
-    for flow in &flows.flows {
+    let mut existing_files = HashMap::new();
+    // Keep the first candidate's position for file-only steps. Symbol steps still
+    // need their own resolution: a shared name does not imply a shared definition.
+    let candidates: Vec<_> = flows
+        .flows
+        .iter()
+        .map(|flow| {
+            let steps: Vec<_> = (1..)
+                .zip(&flow.steps)
+                .filter_map(|(number, step)| {
+                    nodes
+                        .iter()
+                        .position(|node| may_be(step, node))
+                        .map(|first| (number, step, first))
+                })
+                .collect();
+            (flow, steps)
+        })
+        .collect();
+    let names = Names::read(
+        store,
+        candidates.iter().flat_map(|(_, steps)| {
+            steps
+                .iter()
+                .filter_map(|(_, step, _)| step.symbol.as_deref())
+        }),
+    )?;
+    for (flow, steps) in candidates {
         let mut held: Vec<(usize, usize)> = Vec::new();
-        for (number, step) in (1..).zip(&flow.steps) {
-            if !nodes.iter().any(|node| may_be(step, node)) {
-                continue;
-            }
+        for (number, step, first) in steps {
             let at = if step.symbol.is_some() {
-                let resolution = resolve_step(store, project_root, step)?;
+                let resolution = resolve_read(&names, project_root, step);
                 if resolution.status.is_broken() {
                     continue;
                 }
@@ -283,7 +308,11 @@ pub fn mentions<'a>(
                     .iter()
                     .position(|node| resolution.nodes.iter().any(|n| n.id == node.id))
             } else {
-                nodes.iter().position(|node| may_be(step, node))
+                let path = nodes[first].file_path.as_str();
+                existing_files
+                    .entry(path)
+                    .or_insert_with(|| project_regular_file_exists(project_root, path))
+                    .then_some(first)
             };
             if let Some(at) = at {
                 held.push((at, number));
@@ -571,12 +600,19 @@ pub fn report(flow: &Flow, resolutions: &[Resolution]) -> Value {
 /// The flow's skeleton: its steps with role, place, signature and what the
 /// declaration says about them.
 pub fn render(flow: &Flow, resolutions: &[Resolution]) -> String {
+    render_steps(flow, resolutions, false)
+}
+
+pub fn render_steps(flow: &Flow, resolutions: &[Resolution], sources: bool) -> String {
     let mut lines = vec![
         format!("## Flow: {} — {}", flow.id, flow.title),
         String::new(),
         flow.description.clone(),
         String::new(),
     ];
+    if sources {
+        lines.push("Declared: step order, role, symbol, file, via and note. Symbol locations and signatures: index.".into());
+    }
     for (number, (step, resolution)) in (1..).zip(flow.steps.iter().zip(resolutions)) {
         lines.push(format!(
             "{number}. [{}] {} — {}",
@@ -585,6 +621,12 @@ pub fn render(flow: &Flow, resolutions: &[Resolution]) -> String {
             whereabouts(step, resolution)
         ));
         let one_place = matches!(resolution.status, Status::Ok | Status::Moved);
+        if sources && let Some(file) = &step.file {
+            lines.push(format!("   declared file: {file}"));
+            if step.symbol.is_none() {
+                lines.push(format!("   filesystem: {}", resolution.status.as_str()));
+            }
+        }
         let signature = resolution
             .nodes
             .first()
@@ -727,7 +769,8 @@ mod tests {
     fn an_answer_names_at_most_three_flows_most_relevant_first() {
         let root = std::env::temp_dir().join(format!("cg-flow-mention-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/mail.ts"), "").unwrap();
         let mut store = Store::open(&root.join("index.db")).unwrap();
         let save = node("Repo::save", "src/repo.ts", 1, NodeKind::Method);
         let send = node("send", "src/mail.ts", 1, NodeKind::Function);
