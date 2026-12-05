@@ -21,6 +21,9 @@
 //! store holds their edges, which an incremental sync changes in any store,
 //! layered or not.
 
+#[path = "support/git_worktree.rs"]
+mod git_worktree;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -85,7 +88,15 @@ impl Repo {
         let path = self.path(name);
         git(
             &self.path("master"),
-            &["worktree", "add", "-q", "-b", name, s(&path), "main"],
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                name,
+                s(&git_worktree::from_master(&self.base, &path)),
+                "main",
+            ],
         );
         path.canonicalize().unwrap()
     }

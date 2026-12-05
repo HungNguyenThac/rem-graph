@@ -8,6 +8,9 @@
 //! three checks a child makes when it opens the store and the preconditions
 //! of `init --parent` (G1).
 
+#[path = "support/git_worktree.rs"]
+mod git_worktree;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -128,7 +131,7 @@ impl Repo {
                 "-q",
                 "-b",
                 branch,
-                path.to_str().unwrap(),
+                s(&git_worktree::from_master(&self.base, &path)),
                 from,
             ],
         );
@@ -983,7 +986,15 @@ fn layers_are_removed_without_touching_the_others() {
     invariants(&master);
 
     // A deleted branch and a renamed one: their leaves go when the root syncs.
-    git(&master, &["worktree", "remove", "--force", s(&sibling)]);
+    git(
+        &master,
+        &[
+            "worktree",
+            "remove",
+            "--force",
+            s(&git_worktree::from_master(&repo.base, &sibling)),
+        ],
+    );
     git(&master, &["branch", "-D", "sibling"]);
     // Its last sync died: with the branch gone no sync can finish it, so the
     // mark does not keep the layer.
@@ -1031,7 +1042,15 @@ fn layers_are_removed_without_touching_the_others() {
     commit(&merged, "merged");
     ok(&["sync", s(&merged)]);
     let merged_layer = layer_of(&master, &merged);
-    git(&master, &["worktree", "remove", "--force", s(&merged)]);
+    git(
+        &master,
+        &[
+            "worktree",
+            "remove",
+            "--force",
+            s(&git_worktree::from_master(&repo.base, &merged)),
+        ],
+    );
     git(&master, &["merge", "-q", "--ff-only", "merged"]);
     assert_eq!(layers_json(&master, "merged")["branchState"], "contained");
     ok(&["layers", "prune", "-p", s(&master)]);
@@ -1430,7 +1449,13 @@ fn a_layer_is_its_branch() {
     let detached = repo.path("detached");
     git(
         &master,
-        &["worktree", "add", "-q", "--detach", s(&detached)],
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            s(&git_worktree::from_master(&repo.base, &detached)),
+        ],
     );
     let error = refused(&["init", "--parent", s(&master), s(&detached)]);
     assert!(error.contains("detached"), "{error}");
@@ -1469,8 +1494,25 @@ fn a_layer_is_its_branch() {
     fs::remove_file(ticket.join("src/late.ts")).unwrap();
 
     // The worktree removed and made again on its branch finds its layer.
-    git(&master, &["worktree", "remove", "--force", s(&ticket)]);
-    git(&master, &["worktree", "add", "-q", s(&ticket), "hotfix"]);
+    git(
+        &master,
+        &[
+            "worktree",
+            "remove",
+            "--force",
+            s(&git_worktree::from_master(&repo.base, &ticket)),
+        ],
+    );
+    git(
+        &master,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            s(&git_worktree::from_master(&repo.base, &ticket)),
+            "hotfix",
+        ],
+    );
     init_parent(&ticket, &master);
     assert_eq!(layer_of(&master, &ticket), layer);
     let control = repo.worktree("control");

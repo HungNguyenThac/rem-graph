@@ -8,6 +8,9 @@
 //! starts them: the first `explore` of a worktree with none answers itself and
 //! spawns its region's daemon.
 
+#[path = "support/git_worktree.rs"]
+mod git_worktree;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -79,7 +82,15 @@ impl Repo {
         let path = self.path(name);
         git(
             &self.path("master"),
-            &["worktree", "add", "-q", "-b", name, s(&path), from],
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                name,
+                s(&git_worktree::from_master(&self.base, &path)),
+                from,
+            ],
         );
         path.canonicalize().unwrap()
     }
@@ -341,7 +352,15 @@ fn a_store_runs_one_daemon_per_region_and_answers_each_worktree_from_its_layer()
     let moved = repo.worktree("ticket/pay/3", "buffer/pay");
     repo.run(&["init", s(&moved), "--parent"], true);
     repo.own_function(&moved, "payThree");
-    git(&master, &["worktree", "remove", "--force", s(&moved)]);
+    git(
+        &master,
+        &[
+            "worktree",
+            "remove",
+            "--force",
+            s(&git_worktree::from_master(&repo.base, &moved)),
+        ],
+    );
     let qr2 = &trees[1].0;
     let forward = semgraph_daemon::session_tool_forwarder();
     assert!(forward(qr2, "semgraph_search", &json!({"query": "qrTwo"}), false).is_some());
@@ -369,7 +388,15 @@ fn a_store_runs_one_daemon_per_region_and_answers_each_worktree_from_its_layer()
 
     // The buffer's worktree, which started the QR daemon, goes; the daemon
     // still serves the region's tickets.
-    git(&master, &["worktree", "remove", "--force", s(&trees[2].0)]);
+    git(
+        &master,
+        &[
+            "worktree",
+            "remove",
+            "--force",
+            s(&git_worktree::from_master(&repo.base, &trees[2].0)),
+        ],
+    );
     assert!(search(&trees[0].0, "qrOne").contains("src/qrOne.ts"));
     assert!(semgraph_daemon::is_process_alive(again));
 
@@ -422,7 +449,15 @@ fn a_worktree_reaches_and_moves_between_region_daemons() {
     let pay = layer("buffer/pay", "main", &master);
     let target = layer("ticket/pay/1", "buffer/pay", &pay);
     repo.own_function(&target, "payOne");
-    git(&master, &["worktree", "remove", "--force", s(&target)]);
+    git(
+        &master,
+        &[
+            "worktree",
+            "remove",
+            "--force",
+            s(&git_worktree::from_master(&repo.base, &target)),
+        ],
+    );
 
     let mut daemons = Daemons::default();
     let qr_pid = daemon_of(&repo, &ticket, &mut daemons);
