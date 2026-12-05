@@ -94,7 +94,7 @@ fn completions_powershell_install_is_idempotent() {
     };
 
     run();
-    let script = local.join("semgraph/completion.ps1");
+    let script = local.join("semgraph").join("completion.ps1");
     let script_body = std::fs::read_to_string(&script).expect("powershell script written");
     assert!(
         script_body.contains("using namespace System.Management.Automation"),
