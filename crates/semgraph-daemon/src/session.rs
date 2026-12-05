@@ -8,7 +8,6 @@ use std::time::Instant;
 use anyhow::Result;
 #[cfg(unix)]
 use interprocess::local_socket::traits::Stream as _;
-use interprocess::local_socket::traits::tokio::Stream as _;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tracing::debug;
@@ -388,16 +387,11 @@ pub struct DaemonHello<'a> {
 /// parse recorded BEFORE serving, force-close reap via the recorded recv fd
 /// (unix), and no lost/duplicated bytes at the hello seam.
 ///
-/// The recv half is split with interprocess's OWN async split (not
-/// `tokio::io::split`) so its unix `AsFd` raw fd can be recorded for the
-/// pid-sweep force-close; the (hello-consumed) recv remainder is re-chained via
-/// [`tokio::io::AsyncReadExt::chain`] and joined with the send half into one
-/// async transport handed to the standard rmcp serve. On non-unix the recv fd is
-/// not recorded (no `SHUT_RDWR`), so the half-dead-peer force-close reap is
-/// unix-only; ordinary disconnects still reap via async EOF everywhere.
+/// The handshake consumes only the first line; rmcp receives the same duplex
+/// stream positioned at the next frame.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn serve_session_async(
-    stream: AsyncStream,
+    mut stream: AsyncStream,
     socket_path: String,
     registry: SessionRegistry,
     run_mcp: bool,
@@ -408,14 +402,11 @@ pub(crate) async fn serve_session_async(
     let guard = registry.start_session();
     let session_id = guard.session_id();
 
-    let (recv, mut send) = stream.split();
-
     #[cfg(unix)]
     {
-        use interprocess::local_socket::tokio::RecvHalf;
         use std::os::fd::{AsFd, AsRawFd};
         #[allow(irrefutable_let_patterns)]
-        if let RecvHalf::UdSocket(uds) = &recv {
+        if let AsyncStream::UdSocket(uds) = &stream {
             registry.set_recv_fd(session_id, uds.as_fd().as_raw_fd());
         }
     }
@@ -428,8 +419,8 @@ pub(crate) async fn serve_session_async(
         protocol: crate::peer::EXPECTED_PROTOCOL as u8,
     };
     let hello_line = format!("{}\n", serde_json::to_string(&hello)?);
-    send.write_all(hello_line.as_bytes()).await?;
-    send.flush().await?;
+    stream.write_all(hello_line.as_bytes()).await?;
+    stream.flush().await?;
 
     if !run_mcp && control.is_none() {
         return Ok(());
@@ -445,8 +436,8 @@ pub(crate) async fn serve_session_async(
     let mut closing = registry.closing_signal();
     // Mark the current value seen so `changed()` awaits the NEXT edge.
     let _ = closing.borrow_and_update();
-    let (first, recv) = tokio::select! {
-        read = read_first_line_bounded_async(recv, MAX_HELLO_LINE_BYTES + 1) => read,
+    let first = tokio::select! {
+        read = read_first_line_bounded_async(&mut stream, MAX_HELLO_LINE_BYTES + 1) => read,
         _ = closing.changed() => {
             debug!("daemon session closed by shutdown drain before its first frame");
             return Ok(());
@@ -463,7 +454,7 @@ pub(crate) async fn serve_session_async(
             debug!("test hook: closing a control frame's connection unanswered");
             return Ok(());
         }
-        return serve_control_frame(send, &frame, control.as_ref()).await;
+        return serve_control_frame(stream, &frame, control.as_ref()).await;
     }
     if !run_mcp {
         return Ok(());
@@ -480,9 +471,10 @@ pub(crate) async fn serve_session_async(
         tracing::warn!(
             "daemon session refused: its first line is not a client hello naming a worktree"
         );
-        send.write_all(unnamed_worktree_refusal().as_bytes())
+        stream
+            .write_all(unnamed_worktree_refusal().as_bytes())
             .await?;
-        send.flush().await?;
+        stream.flush().await?;
         return Ok(());
     };
     registry.set_pid(session_id, host_pid);
@@ -496,13 +488,12 @@ pub(crate) async fn serve_session_async(
             .await
             .ok()
     };
-    let transport = tokio::io::join(recv, send);
     // Race the session against the registry's closing signal so a shutdown
     // control frame ACTIVELY ends this session (dropping the transport closes the
     // socket) instead of waiting for the client to disconnect.
     tokio::select! {
         served = semgraph_mcp::rmcp_session::serve_session_rmcp_async_gated(
-            transport,
+            stream,
             project_root,
             project_services,
             Some(gate),
@@ -538,7 +529,7 @@ fn unnamed_worktree_refusal() -> String {
 /// authorized frame hands the request to the accept loop, waits for the loop's
 /// post-drain signal, writes the ACK, and reports completion.
 async fn serve_control_frame(
-    mut send: crate::transport::AsyncSendHalf,
+    mut send: AsyncStream,
     frame: &ControlFrame,
     control: Option<&ControlHandle>,
 ) -> Result<()> {
@@ -601,12 +592,8 @@ fn refusal_line(frame: &ControlFrame) -> String {
 
 /// Async analog of [`read_first_line_bounded`]: read from `recv` up to and
 /// including the first `\n`, or `max` bytes, whichever comes first. Returns the
-/// raw bytes read plus the (unconsumed) recv half so the caller can chain the
-/// put-back bytes in front of it. One-byte reads consume EXACTLY the first line.
-async fn read_first_line_bounded_async(
-    mut recv: crate::transport::AsyncRecvHalf,
-    max: usize,
-) -> (Vec<u8>, crate::transport::AsyncRecvHalf) {
+/// raw bytes read without consuming bytes from the following frame.
+async fn read_first_line_bounded_async(recv: &mut AsyncStream, max: usize) -> Vec<u8> {
     let mut buf = Vec::with_capacity(64);
     let mut byte = [0u8; 1];
     while buf.len() < max {
@@ -621,7 +608,7 @@ async fn read_first_line_bounded_async(
             Err(_) => break,
         }
     }
-    (buf, recv)
+    buf
 }
 
 /// The session reader/writer bounds. The rmcp path (`serve_session_rmcp`) moves
