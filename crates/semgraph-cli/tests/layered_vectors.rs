@@ -75,6 +75,8 @@ impl Repo {
             base: base.canonicalize().unwrap(),
         };
         git(&master, &["init", "-q", "-b", "main"]);
+        // The control worktrees must contain the same source bytes as master.
+        git(&master, &["config", "core.autocrlf", "false"]);
         git(&master, &["add", "."]);
         git(&master, &["commit", "-qm", "base"]);
         repo
