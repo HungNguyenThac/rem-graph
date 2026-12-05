@@ -230,10 +230,28 @@ fn no_watch_disables_auto_sync() {
     let (out, err, ok) = cli(&["init", project.to_str().unwrap()]);
     assert!(ok, "init failed: stdout={out} stderr={err}");
 
+    // No-watch disables continuous updates, not the one-shot startup sync.
+    // Seeing an offline edit proves that sync committed before the live edit.
+    fs::write(
+        project.join("src/offline_marker.rs"),
+        "pub fn zzz_offline_marker() {}\n",
+    )
+    .unwrap();
     let mut serve = ServeProcess::spawn(&project, true);
 
     serve.send(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"e2e-test","version":"0"}}}"#);
     let _ = serve.read_line().expect("initialize response");
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut probe = 1000;
+    while !search_finds(&mut serve, probe, "zzz_offline_marker") {
+        assert!(
+            Instant::now() < deadline,
+            "startup sync did not publish the offline edit"
+        );
+        probe += 1;
+        std::thread::sleep(Duration::from_millis(25));
+    }
 
     assert!(
         !search_finds(&mut serve, 2, "zzz_nowatch_marker"),

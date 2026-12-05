@@ -4656,7 +4656,7 @@ fn serve_direct(
     // serve from an unindexed cwd, where `Store::open` would otherwise create
     // `.semgraph/` and race roots adoption (the real project root Zed reports
     // would then be rejected as "already indexed cwd").
-    let _catch_up_done = (run_services && !no_watch && should_run_daemon_services(project_root))
+    let _catch_up_done = (run_services && should_run_daemon_services(project_root))
         .then(|| spawn_catch_up(project_root));
     serve_direct_stdio(project, explicit_project_services(no_watch), None)
 }
