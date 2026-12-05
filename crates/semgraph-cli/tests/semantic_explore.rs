@@ -218,6 +218,93 @@ fn semantic_locates_the_question_as_semble_json() {
 }
 
 #[test]
+fn drifted_text_cannot_move_semantic_hits_or_explore_seeds() {
+    let dir = test_dir();
+    let root = dir.0.join("p");
+    fs::create_dir(&root).unwrap();
+    let indexed = "export function pruneCache() { return 1; }\n";
+    let path = root.join("a.ts");
+    fs::write(&path, indexed).unwrap();
+    fs::write(root.join("b.ts"), indexed).unwrap();
+    let modified = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    let set_stamp = || {
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap()
+    };
+    set_stamp();
+    let project = root.to_str().unwrap();
+    cli(&dir, &["init", project], true);
+    let revision = || {
+        semgraph_store::Store::open(&root.join(".semgraph/semgraph.db"))
+            .unwrap()
+            .chunk_view(256)
+            .unwrap()
+            .unwrap()
+            .revision()
+            .unwrap()
+    };
+    let before = revision();
+    let ask = || {
+        let engine = semgraph_mcp::SemgraphEngine::open(&root).unwrap();
+        let query = "how does pruneCache discard entries";
+        let result = engine.execute("semgraph_semantic", &json!({"query": query}));
+        let answer: Value = serde_json::from_str(&result.content[0].text).unwrap();
+        let probe = engine.probe(query, 2).unwrap();
+        assert_eq!(probe["route"], "nl");
+        (answer["results"].clone(), probe["roots"].clone())
+    };
+
+    // No disk text for a.ts: its callback returns None while b.ts stays live.
+    fs::remove_file(&path).unwrap();
+    let control = ask();
+    assert_eq!(control.0.as_array().unwrap().len(), 2);
+    assert_eq!(control.0[0]["file_path"], "b.ts");
+    assert!(
+        control.0[0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("return 1")
+    );
+    assert_eq!(control.0[1]["file_path"], "a.ts");
+    assert!(control.0[1].get("content").is_none());
+    assert!(control.0[1].get("matched").is_none());
+    assert_eq!(control.1[0]["path"], "b.ts");
+    for body in ["return 2", "return 3"] {
+        fs::write(&path, indexed.replace("return 1", body)).unwrap();
+        set_stamp();
+        let stat = fs::metadata(&path).unwrap();
+        assert_eq!(stat.len(), indexed.len() as u64);
+        assert_eq!(stat.modified().unwrap(), modified);
+        let actual = ask();
+        assert_eq!(revision(), before);
+        assert_eq!(actual, control, "unverified definition affected ranking");
+    }
+
+    // Make the edit visible to incremental sync's metadata scan.
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(modified + Duration::from_secs(1))
+        .unwrap();
+    cli(&dir, &["sync", project], true);
+    assert_ne!(revision(), before);
+    let synced = ask();
+    assert_eq!(synced.0[0]["file_path"], "a.ts");
+    assert!(
+        synced.0[0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("return 3")
+    );
+    assert_eq!(synced.1[0]["path"], "a.ts");
+}
+
+#[test]
 fn a_name_bag_keeps_the_graph_path_and_is_logged_as_such() {
     let dir = test_dir();
     let root = dir.0.join("p");

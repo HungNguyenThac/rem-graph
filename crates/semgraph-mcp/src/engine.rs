@@ -293,7 +293,7 @@ impl SemgraphEngine {
                 &search,
                 &names,
                 &query_embedding,
-                &|path, start, end| self.project_source(path).line_span(start, end),
+                &|path, start, end| self.project_source(path).verified_span(start, end),
             )
         } else {
             Vec::new()
@@ -362,7 +362,7 @@ impl SemgraphEngine {
         let ranked =
             semgraph_embed::search::search_source(&source, query, &query_vec, top_k, &|c| {
                 self.project_source(&c.meta.file_path)
-                    .line_span(c.meta.start_line, c.meta.end_line)
+                    .verified_span(c.meta.start_line, c.meta.end_line)
             });
         Some(
             ranked
@@ -457,9 +457,7 @@ impl SemgraphEngine {
                     "symbols": symbols,
                 });
                 let source = self.project_source(&c.file_path);
-                let content = (!source.is_possibly_drifted())
-                    .then(|| source.line_span(c.start_line, c.end_line))
-                    .flatten();
+                let content = source.verified_span(c.start_line, c.end_line);
                 if let Some(content) = &content {
                     entry["matched"] = serde_json::json!(crate::semantic::matched_terms(
                         &query_terms,
@@ -4472,8 +4470,11 @@ struct ExploreFileRender {
 }
 
 impl SourceProbe {
-    fn line_span(&self, start: usize, end: usize) -> Option<String> {
+    fn verified_span(&self, start: usize, end: usize) -> Option<String> {
         const STRIDE: usize = 64;
+        if self.freshness != SourceFreshness::ProvenFresh {
+            return None;
+        }
         let text = self.content.as_deref()?;
         let block = start.saturating_sub(1) / STRIDE;
         let offset = if block == 0 {
@@ -8617,12 +8618,13 @@ mod tests {
         let text = "\r\nα\nline\r\n".repeat(64) + "last\r";
         let probe = SourceProbe {
             content: Some(Arc::from(text.as_str())),
+            freshness: SourceFreshness::ProvenFresh,
             ..Default::default()
         };
         for start in [0, 1, 62, 64, 65, 127, 128, 129, 193, 194, 300] {
             for end in [start + 1, start + 67] {
                 assert_eq!(
-                    probe.line_span(start, end).unwrap(),
+                    probe.verified_span(start, end).unwrap(),
                     crate::semantic::line_span(&text, start, end)
                 );
             }
@@ -8650,7 +8652,7 @@ mod tests {
                         let probe = engine.project_source(&paths[hit % files]);
                         assert!(!probe.is_possibly_drifted());
                         let at = if files == 1 { lines - hit } else { 1 };
-                        std::hint::black_box(probe.line_span(at, at).unwrap());
+                        std::hint::black_box(probe.verified_span(at, at).unwrap());
                     }
                     let elapsed = start.elapsed();
                     let cache = engine.source_probes.borrow();
