@@ -462,12 +462,19 @@ pub fn report(flow: &Flow, resolutions: &[Resolution]) -> Value {
 /// The flow's skeleton: its steps with role, place, signature and what the
 /// declaration says about them.
 pub fn render(flow: &Flow, resolutions: &[Resolution]) -> String {
+    render_steps(flow, resolutions, false)
+}
+
+pub fn render_steps(flow: &Flow, resolutions: &[Resolution], sources: bool) -> String {
     let mut lines = vec![
         format!("## Flow: {} — {}", flow.id, flow.title),
         String::new(),
         flow.description.clone(),
         String::new(),
     ];
+    if sources {
+        lines.push("Declared: step order, role, symbol, file, via and note. Symbol locations and signatures: index.".into());
+    }
     for (number, (step, resolution)) in (1..).zip(flow.steps.iter().zip(resolutions)) {
         lines.push(format!(
             "{number}. [{}] {} — {}",
@@ -476,6 +483,12 @@ pub fn render(flow: &Flow, resolutions: &[Resolution]) -> String {
             whereabouts(step, resolution)
         ));
         let one_place = matches!(resolution.status, Status::Ok | Status::Moved);
+        if sources && let Some(file) = &step.file {
+            lines.push(format!("   declared file: {file}"));
+            if step.symbol.is_none() {
+                lines.push(format!("   filesystem: {}", resolution.status.as_str()));
+            }
+        }
         let signature = resolution
             .nodes
             .first()
@@ -618,7 +631,8 @@ mod tests {
     fn an_answer_names_at_most_three_flows_most_relevant_first() {
         let root = std::env::temp_dir().join(format!("cg-flow-mention-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/mail.ts"), "").unwrap();
         let mut store = Store::open(&root.join("index.db")).unwrap();
         let save = node("Repo::save", "src/repo.ts", 1, NodeKind::Method);
         let send = node("send", "src/mail.ts", 1, NodeKind::Function);

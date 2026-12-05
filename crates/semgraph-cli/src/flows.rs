@@ -11,8 +11,8 @@ use semgraph_core::config::Config;
 use semgraph_core::flows::{Flow, Flows, ROLES, declaration, directory};
 use semgraph_core::types::Node;
 use semgraph_mcp::flows::{
-    Resolution, Status, index_path, mention_json, mentions, render, report, resolve_flow, section,
-    step_name, summary,
+    Resolution, Status, index_path, mention_json, mentions, render_steps, report, resolve_flow,
+    section, step_name, summary,
 };
 use semgraph_store::Store;
 use serde_json::{Value, json};
@@ -207,10 +207,46 @@ fn show(id: &str, at: &FlowsAt) -> Result<()> {
         );
     };
     let resolutions = project.resolve(flow)?;
+    let mut calls = Vec::new();
+    for (i, pair) in resolutions.windows(2).enumerate() {
+        if pair
+            .iter()
+            .any(|r| r.status.is_broken() || r.nodes.is_empty())
+        {
+            continue;
+        }
+        let targets: BTreeSet<_> = pair[1].nodes.iter().map(|n| n.id.as_str()).collect();
+        for source in &pair[0].nodes {
+            let edges = project
+                .store
+                .edges_by_source_kind(&source.id, Some(semgraph_core::types::EdgeKind::Calls))?;
+            if edges.iter().any(|e| targets.contains(e.target.as_str())) {
+                calls.push((i + 1, i + 2));
+                break;
+            }
+        }
+    }
     if at.json {
-        print_json_pretty(&report(flow, &resolutions))?;
+        let mut data = report(flow, &resolutions);
+        data["declaredFields"] = json!(["order", "role", "symbol", "file", "kind", "via", "note"]);
+        data["locationsSource"] = json!("index");
+        for (i, step) in flow.steps.iter().enumerate() {
+            data["steps"][i]["statusSource"] = json!(if step.symbol.is_some() {
+                "index"
+            } else {
+                "filesystem"
+            });
+        }
+        data["observedCalls"] = calls
+            .iter()
+            .map(|(from, to)| json!({"fromStep":from,"toStep":to}))
+            .collect();
+        print_json_pretty(&data)?;
     } else {
-        println!("{}", render(flow, &resolutions));
+        println!("{}", render_steps(flow, &resolutions, true));
+        for (from, to) in calls {
+            println!("Observed calls (index): {from} -> {to}");
+        }
     }
     Ok(())
 }

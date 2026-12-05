@@ -136,6 +136,38 @@ fn check_follows_the_code_a_flow_names() {
 }
 
 #[test]
+fn show_distinguishes_declarations_from_evidence() {
+    let p = Project::new();
+    p.write("fresh.yml", "");
+    let mut flow: serde_json::Value = serde_json::from_str(FLOW).unwrap();
+    flow["steps"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({"role":"event","file":"fresh.yml","via":"enrollment.created"}));
+    p.write(".semgraph/flows/enrollment.json", &flow.to_string());
+    let (ok, text) = p.run(&["flows", "show", "enrollment"]);
+    assert!(
+        ok && text.contains("Observed calls (index): 1 -> 2")
+            && !text.contains("2 -> 3")
+            && text.contains("filesystem: ok")
+            && text.contains("via: enrollment.created"),
+        "{text}"
+    );
+    let (ok, text) = p.run(&["flows", "show", "enrollment", "--json"]);
+    assert!(ok, "{text}");
+    let data: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        data["observedCalls"],
+        serde_json::json!([{"fromStep":1,"toStep":2}])
+    );
+    let file = &data["steps"][2];
+    assert_eq!(file["status"], "ok");
+    assert_eq!(file["statusSource"], "filesystem");
+    assert_eq!(file["locations"], serde_json::json!([]));
+    assert_eq!(data["steps"][1]["statusSource"], "index");
+}
+
+#[test]
 fn a_named_directory_serves_a_checkout_without_local_config() {
     let project = Project::new();
     project.write("docs/flows/enrollment.json", FLOW);

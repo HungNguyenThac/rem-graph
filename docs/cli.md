@@ -888,6 +888,13 @@ as it is, so run `semgraph sync` first, for instance in CI:
 semgraph sync . && semgraph flows check -p . --dir docs/flows
 ```
 
+In `flows show --json`, `declaredFields` identifies author input. Symbol
+locations and signatures come from the index; each step's `statusSource`
+distinguishes a symbol lookup from a filesystem check for a file-only step.
+`observedCalls` lists direct indexed calls from a resolved step to the next
+resolved step **only when adjacent in the declaration** (1-based step numbers).
+An absent edge is not a failed step. Neither the order nor `via` creates an edge.
+
 `flows touched` lists the flows and steps whose file changed: the file a step
 declares or the one its symbol is in. Without `--base` the changes are those
 against `HEAD`; with `--base <ref>`, those since the ref's merge base with

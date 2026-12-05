@@ -15,3 +15,9 @@ probe, not a human decision study or a production latency benchmark.
 | Version | Roles correct/missed | Wrong guard labels | Drift found | True call identified | Unsupported calls | Tokens | ms/answer |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Baseline `45d6bce` | 3/0 | 0 | 1 | 0 | 0 | 291 | 13.36 |
+| Explicit sources and calls | 3/0 | 0 | 1 | 1 | 0 | 405 | 13.72 |
+
+One previously unsupported decision now has direct evidence, costing 114
+additional output tokens. Role selection and drift detection did not improve.
+The observed 0.36 ms difference is not a reliable latency effect. These results
+do not justify expanding labels, seeding flows or changing retrieval ranking.
