@@ -74,6 +74,10 @@ jobs:
           # The external preview theme expects its logo at this fixed filename.
           cp docs/site/public/semgraph-logo.svg docs/site/public/codegraph-logo.svg
           ./firlab/codegraph/scripts/sync-codegraph-docs.sh "$GITHUB_WORKSPACE"
+          # The preview theme links to its own introduction slug in both locales.
+          for guide in firlab/codegraph/src/{guide,en/guide}; do
+            cp "$guide/what-is-semgraph.md" "$guide/what-is-codegraph.md"
+          done
 
       - name: Install the site's dependencies
         working-directory: firlab/codegraph
