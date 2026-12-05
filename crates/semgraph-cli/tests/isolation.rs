@@ -115,6 +115,8 @@ fn global_registries_are_disjoint_from_upstream_codegraph() {
     let xdg = home.join("xdg-state");
     let saved: Vec<(&str, Option<std::ffi::OsString>)> = [
         "HOME",
+        #[cfg(windows)]
+        "LOCALAPPDATA",
         "XDG_STATE_HOME",
         brand::ENV_DIR,
         "SEMGRAPH_MCP_REGISTRY_DIR",
@@ -129,6 +131,8 @@ fn global_registries_are_disjoint_from_upstream_codegraph() {
     // SAFETY: serialised by ENV; restored below.
     unsafe {
         std::env::set_var("HOME", &home);
+        #[cfg(windows)]
+        std::env::set_var("LOCALAPPDATA", home.join("local"));
         std::env::remove_var("SEMGRAPH_MCP_REGISTRY_DIR");
         std::env::remove_var("SEMGRAPH_HTTP_REGISTRY_DIR");
         // An upstream override exported by the user must not move OUR registries.
@@ -155,6 +159,10 @@ fn global_registries_are_disjoint_from_upstream_codegraph() {
     }
 
     let upstream: BTreeSet<PathBuf> = [
+        #[cfg(windows)]
+        home.join("local/codegraph/mcp"),
+        #[cfg(windows)]
+        home.join("local/codegraph/http"),
         home.join(".local/state/codegraph/mcp"),
         home.join(".local/state/codegraph/http"),
         xdg.join("codegraph/mcp"),
@@ -165,21 +173,19 @@ fn global_registries_are_disjoint_from_upstream_codegraph() {
     ]
     .into_iter()
     .collect();
+    #[cfg(unix)]
+    let bases = [home.join(".local/state"), xdg];
+    #[cfg(windows)]
+    let bases = [home.join("local"), home.join("local")];
+    for ((mcp, http), base) in [&default_home, &with_xdg].into_iter().zip(bases) {
+        assert_eq!(mcp, &base.join("semgraph/mcp"));
+        assert_eq!(http, &base.join("semgraph/http"));
+    }
     let ours: BTreeSet<PathBuf> = [default_home.0, default_home.1, with_xdg.0, with_xdg.1]
         .into_iter()
         .collect();
 
     assert!(ours.is_disjoint(&upstream), "{ours:?} vs {upstream:?}");
-    assert!(
-        ours.contains(&home.join(".local/state/semgraph/mcp")),
-        "{ours:?}"
-    );
-    assert!(
-        ours.contains(&home.join(".local/state/semgraph/http")),
-        "{ours:?}"
-    );
-    assert!(ours.contains(&xdg.join("semgraph/mcp")), "{ours:?}");
-    assert!(ours.contains(&xdg.join("semgraph/http")), "{ours:?}");
 }
 
 #[test]
