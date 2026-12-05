@@ -524,7 +524,7 @@ fn prompt_hook_unindexed_hint_needs_a_code_question_and_a_real_project() {
             "what calls loadUser()",
         ])
         .env("SEMGRAPH_NO_DAEMON", "1")
-        .env("HOME", &project)
+        .env(if cfg!(windows) { "USERPROFILE" } else { "HOME" }, &project)
         .output()
         .expect("run semgraph binary");
     assert!(output.status.success());
