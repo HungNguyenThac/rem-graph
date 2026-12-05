@@ -74,6 +74,19 @@ fn parent_indexed_child_not(dir: &TestDir) -> (PathBuf, PathBuf) {
     (parent, child)
 }
 
+// Windows canonicalization adds a verbatim drive prefix to the fixture;
+// the CLI reports the process working directory in its ordinary spelling.
+fn diagnostic_path(path: &Path) -> &str {
+    let text = path.to_str().expect("UTF-8 fixture path");
+    #[cfg(windows)]
+    if let Some(std::path::Component::Prefix(prefix)) = path.components().next()
+        && matches!(prefix.kind(), std::path::Prefix::VerbatimDisk(_))
+    {
+        return text.strip_prefix(r"\\?\").unwrap();
+    }
+    text
+}
+
 /// The parent path is a PREFIX of the child path, and an unrelated warning (the
 /// stdio-MCP index-holder pre-warning) already prints the resolved project — so
 /// asserting "stderr mentions the parent" would pass without any retarget
@@ -87,11 +100,14 @@ fn assert_retarget_warning(stderr: &str, parent: &Path, child: &Path) {
             panic!("no ancestor-retarget warning line in stderr:\n{stderr}");
         });
     assert!(
-        line.contains(&child.display().to_string()),
+        line.contains(diagnostic_path(child)),
         "the warning must name the directory the user asked for: {line}"
     );
     assert!(
-        line.contains(&parent.display().to_string()),
+        line.contains(&format!(
+            "ancestor index at {} and",
+            diagnostic_path(parent)
+        )),
         "the warning must name the ANCESTOR actually operated on: {line}"
     );
     assert!(
@@ -112,13 +128,13 @@ fn index_with_an_explicit_unindexed_child_refuses_to_retarget_the_parent() {
         "explicit index must refuse ancestor retargeting: stdout={stdout} stderr={stderr}"
     );
     assert!(
-        stderr.contains(&format!("not initialized in {}", child.display())),
+        stderr.contains(&format!("not initialized in {}", diagnostic_path(&child))),
         "the error must name the requested directory: {stderr}"
     );
     assert!(
         stderr.contains(&format!(
             "nearest initialized project is {}",
-            parent.display()
+            diagnostic_path(&parent)
         )),
         "the error must name the ancestor without operating on it: {stderr}"
     );
