@@ -298,7 +298,13 @@ impl SemgraphEngine {
         } else {
             Vec::new()
         };
-        crate::semantic::log_route(&self.index_dir, query, &classified, seeds.len());
+        crate::semantic::log_route(
+            &self.index_dir,
+            classified.route,
+            classified.tokens,
+            classified.name_ratio,
+            seeds.len(),
+        );
         (!seeds.is_empty()).then_some(seeds)
     }
 

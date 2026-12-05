@@ -52,10 +52,6 @@ const BACKFILL_DEPTH: usize = 4;
 const RELATED_CAP: usize = 5;
 const ROUTING_LOG: &str = "routing.jsonl";
 const ROUTING_LOG_MAX_BYTES: u64 = 1 << 20;
-/// Characters of the query the routing log keeps: the prompt hook passes the
-/// user's whole prompt as the query, and the log is for routing, not a record
-/// of what was asked.
-const ROUTING_LOG_QUERY_CHARS: usize = 200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Route {
@@ -413,10 +409,15 @@ pub(crate) fn matched_terms(query_terms: &[String], content: &str, file_path: &s
 }
 
 /// Append one routing record to `<index dir>/routing.jsonl`, never sent
-/// anywhere. The query is cut to [`ROUTING_LOG_QUERY_CHARS`] characters, so a
-/// record stays small. The file rotates to `routing.jsonl.1` past 1 MiB. Failures are
+/// anywhere. The file rotates to `routing.jsonl.1` past 1 MiB. Failures are
 /// ignored: the log must never fail a query.
-pub(crate) fn log_route(index_dir: &Path, query: &str, classified: &Classified, seeds: usize) {
+pub(crate) fn log_route(
+    index_dir: &Path,
+    route: Route,
+    tokens: usize,
+    name_ratio: f64,
+    seeds: usize,
+) {
     let path = index_dir.join(ROUTING_LOG);
     if std::fs::metadata(&path).is_ok_and(|m| m.len() > ROUTING_LOG_MAX_BYTES) {
         let _ = std::fs::rename(&path, index_dir.join(format!("{ROUTING_LOG}.1")));
@@ -426,11 +427,10 @@ pub(crate) fn log_route(index_dir: &Path, query: &str, classified: &Classified, 
         .map_or(0, |d| d.as_millis() as u64);
     let record = serde_json::json!({
         "ts": ts,
-        "route": match classified.route { Route::Symbol => "symbol", Route::Nl => "nl" },
-        "tokens": classified.tokens,
-        "nameRatio": classified.name_ratio,
+        "route": match route { Route::Symbol => "symbol", Route::Nl => "nl" },
+        "tokens": tokens,
+        "nameRatio": name_ratio,
         "seeds": seeds,
-        "query": query.chars().take(ROUTING_LOG_QUERY_CHARS).collect::<String>(),
     });
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
@@ -960,17 +960,13 @@ mod tests {
     }
 
     #[test]
-    fn the_routing_log_keeps_only_the_start_of_a_long_query() {
+    fn the_routing_log_contains_no_prompt() {
         let dir = std::env::temp_dir().join(format!("semgraph-routing-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let query = "é".repeat(5_000);
-        log_route(&dir, &query, &classify_with(&query, &[]), 0);
+        log_route(&dir, Route::Nl, 2, 0.0, 0);
         let line = std::fs::read_to_string(dir.join(ROUTING_LOG)).unwrap();
         let record: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
-        assert_eq!(
-            record["query"].as_str().unwrap().chars().count(),
-            ROUTING_LOG_QUERY_CHARS
-        );
+        assert!(record.get("query").is_none());
         assert!(line.len() < 1_000, "{} bytes", line.len());
         let _ = std::fs::remove_dir_all(&dir);
     }
