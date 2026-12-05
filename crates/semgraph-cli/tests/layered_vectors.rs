@@ -306,6 +306,62 @@ fn status(repo: &Repo, tree: &Path) -> serde_json::Value {
     serde_json::from_str(&repo.run(&["status", s(tree), "--json"], true)).unwrap()
 }
 
+const CACHE: &str = "src/cache.ts";
+const PRIVATE_A: &str = "private_ticket_a_37f9";
+const CACHE_QUERY: &str = "how does pruneLru discard entries past their deadline";
+
+#[test]
+fn sibling_tickets_keep_their_own_cache_source_and_ranking() {
+    let repo = Repo::new("siblings");
+    let main = repo.path("master");
+    let buffer = repo.worktree("buffer/v");
+    let a = repo.worktree("ticket/v/a");
+    let b = repo.worktree("ticket/v/b");
+    let control = repo.worktree("control-b");
+    repo.run(&["init", s(&main)], true);
+    repo.run(&["init", "--parent", s(&main), s(&buffer)], true);
+    let cache = fs::read_to_string(main.join(CACHE)).unwrap();
+    for tree in [&buffer, &a, &b, &control] {
+        write(tree, CACHE, &cache.replace("not expired yet", "in buffer"));
+    }
+    repo.run(&["sync", s(&buffer)], true);
+    for tree in [&a, &b] {
+        repo.run(&["init", "--parent", s(&buffer), s(tree)], true);
+    }
+    for tree in [&b, &control] {
+        write(
+            tree,
+            CACHE,
+            &cache.replace("not expired yet", "in ticket B"),
+        );
+    }
+    repo.run(&["sync", s(&b)], true);
+    repo.run(&["init", s(&control)], true);
+    let ask = |tree: &Path| {
+        let raw = repo.run(&["semantic", CACHE_QUERY, "-p", s(tree)], true);
+        let graph = repo.run(&["explore", CACHE_QUERY, "-p", s(tree)], true);
+        assert!(!raw.contains(PRIVATE_A) && !graph.contains(PRIVATE_A));
+        let json: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        (
+            json["results"].clone(),
+            located(&graph).replace(s(tree), "<root>"),
+        )
+    };
+    let expected = ask(&control);
+    assert!(expected.0.to_string().contains("in ticket B"));
+    assert!(expected.1.contains("in ticket B"));
+    write(&a, CACHE, &cache.replace("not expired yet", PRIVATE_A));
+    assert_eq!(ask(&b), expected, "while A is dirty");
+    repo.run(&["sync", s(&a)], true);
+    for tool in ["semantic", "explore"] {
+        assert!(
+            repo.run(&[tool, CACHE_QUERY, "-p", s(&a)], true)
+                .contains(PRIVATE_A)
+        );
+    }
+    assert_eq!(ask(&b), expected, "after A syncs");
+}
+
 #[test]
 fn every_layer_explores_through_the_shared_segment_as_an_independent_index() {
     let repo = Repo::new("chain");
