@@ -1126,7 +1126,13 @@ fn install_with(
         }
         Some(_) => {}
     }
-    conn.pragma_update(None, "temp_store", "MEMORY")?;
+    if mode == LensMode::Read {
+        // Small exclusion sets stay in the pager. Large sibling deltas can
+        // spill instead of pinning their entire B-tree for every reader.
+        conn.execute_batch("PRAGMA temp_store=FILE; PRAGMA temp.cache_size=-256;")?;
+    } else {
+        conn.pragma_update(None, "temp_store", "MEMORY")?;
+    }
     let ancestors: Vec<(i64, i64)> = {
         let mut stmt = conn
             .prepare("SELECT ancestor, pin FROM main.layer_lens WHERE layer = ?1 ORDER BY depth")?;
@@ -1771,6 +1777,60 @@ mod tests {
                 .unwrap();
         }
         (dir, root)
+    }
+
+    #[test]
+    fn only_readers_use_a_file_backed_temp_cache() {
+        let (dir, writer) = layered("temp-cache");
+        assert_eq!(count(&writer, "PRAGMA temp_store"), 2); // MEMORY
+        let reader = Connection::open_with_flags(
+            dir.join("db.sqlite"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        reader.execute_batch("BEGIN DEFERRED").unwrap();
+        install(&reader, 2, LensMode::Read).unwrap();
+        assert_eq!(count(&reader, "PRAGMA temp_store"), 1); // FILE
+        assert_eq!(count(&reader, "PRAGMA temp.cache_size"), -256);
+        drop((reader, writer));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    #[ignore = "memory probe: run in isolation with --ignored --nocapture"]
+    fn concurrent_read_lens_memory() {
+        let (dir, root) = layered("memory");
+        root.execute_batch("WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<200000)
+            INSERT INTO l_files(path,content_hash,language,indexed_at,layer) SELECT 'sibling/'||i,'x','rust',1,3 FROM seq;").unwrap();
+        drop(root);
+        // SQLite's process-wide allocator gauge, not process RSS. Run alone.
+        let memory = || unsafe { rusqlite::ffi::sqlite3_memory_used() };
+        let start = memory();
+        let mut readers = Vec::new();
+        let timer = std::time::Instant::now();
+        for n in 1..=32 {
+            let conn = Connection::open_with_flags(
+                dir.join("db.sqlite"),
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )
+            .unwrap();
+            conn.execute_batch("BEGIN DEFERRED").unwrap();
+            install(&conn, 2, LensMode::Read).unwrap();
+            assert_eq!(
+                count(&conn, "SELECT count(*) FROM files WHERE path='sibling/123'"),
+                0
+            );
+            readers.push(conn);
+            if [1, 8, 32].contains(&n) {
+                eprintln!(
+                    "readers={n} sqlite_bytes={} elapsed_ms={}",
+                    memory() - start,
+                    timer.elapsed().as_millis()
+                );
+            }
+        }
+        drop(readers);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A root with no child layers (so not frozen), nodes `a`, `b` and one

@@ -515,28 +515,37 @@ const HELD_VIEWS: usize = 64;
 /// How long a process waits for another one building the segment it needs.
 const BUILD_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// What this process keeps of layered stores' vectors: the segment it maps
-/// for each store, the layer views over them, and the segments it could not
-/// build or use, not tried again by this process.
+/// This process's segments, cached layer views and failed builds.
+/// A failed build is retried after a short cooldown; an existing valid file is
+/// always opened first, so a peer can repair the store without restarting us.
 #[derive(Default)]
 struct Vectors {
     /// By vectors directory.
     segments: HashMap<PathBuf, Arc<Segment>>,
     /// By `(database, layer)`, least recently used first.
     views: Vec<((PathBuf, i64), Arc<LayerView>)>,
-    /// Segment path → why it is not used.
-    refused: HashMap<PathBuf, String>,
+    /// Last failed build per store. Throttle builds, never opening a peer's file.
+    refused: HashMap<PathBuf, (PathBuf, std::time::Instant, Fallback)>,
     /// `(store, reason)` pairs already logged, so a fallback warns once.
     warned: std::collections::HashSet<(PathBuf, String)>,
     /// Vectors directories of stores without child layers this process
     /// emptied: not looked at again until it maps a segment there.
     emptied: std::collections::HashSet<PathBuf>,
+    /// Invalidations published while requests build outside the mutex.
+    /// Requests may finish with local `Arc`s, but cannot repopulate the cache.
+    generations: HashMap<PathBuf, u64>,
 }
 
 static VECTORS: std::sync::LazyLock<Mutex<Vectors>> = std::sync::LazyLock::new(Mutex::default);
 
 fn vectors() -> std::sync::MutexGuard<'static, Vectors> {
     VECTORS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Vectors {
+    fn generation(&self, dir: &Path) -> u64 {
+        self.generations.get(dir).copied().unwrap_or_default()
+    }
 }
 
 /// Where a layered store keeps its vector segments: `vectors/` next to the
@@ -563,6 +572,7 @@ enum Held {
 /// reasons `status --json` reports as `vectorFallbackReason`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Fallback {
+    OlderSnapshot,
     NoChildLayers,
     /// No rebuild ever finished on the store: chunk ids are not tied to one
     /// build.
@@ -579,6 +589,7 @@ pub(crate) enum Fallback {
 impl std::fmt::Display for Fallback {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Fallback::OlderSnapshot => f.write_str("older-snapshot"),
             Fallback::NoChildLayers => f.write_str("no-child-layers"),
             Fallback::NoBuildStamp => f.write_str("no-build-stamp"),
             Fallback::BuildFailed => f.write_str("build-failed"),
@@ -599,6 +610,7 @@ fn held_for(store: &Store, view: &ChunkView<'_>) -> Held {
     }
     match layer_view(store, view) {
         Ok(layer) => return Held::Layer(layer),
+        Err(Fallback::OlderSnapshot) => return Held::None,
         Err(fallback) => {
             if fallback == Fallback::NoChildLayers {
                 drop_leftover_segments(store);
@@ -621,10 +633,23 @@ fn held_for(store: &Store, view: &ChunkView<'_>) -> Held {
 /// process's views when its key still holds, else built now (the segment
 /// too, when missing).
 fn layer_view(store: &Store, view: &ChunkView<'_>) -> Result<Arc<LayerView>, Fallback> {
+    layer_view_before_publish(store, view, || {})
+}
+
+fn layer_view_before_publish(
+    store: &Store,
+    view: &ChunkView<'_>,
+    before_publish: impl FnOnce(),
+) -> Result<Arc<LayerView>, Fallback> {
     let failed = |error: &dyn std::fmt::Display| {
         tracing::warn!(%error, "semantic search: cannot read the layer's vector state");
         Fallback::BuildFailed
     };
+    let dir = vectors_dir(store);
+    let generation = vectors().generation(&dir);
+    if store.snapshot_generation() < generation {
+        return Err(Fallback::OlderSnapshot);
+    }
     let root = store.root_vectors().map_err(|e| failed(&e))?;
     if !root.children {
         return Err(Fallback::NoChildLayers);
@@ -668,7 +693,7 @@ fn layer_view(store: &Store, view: &ChunkView<'_>) -> Result<Arc<LayerView>, Fal
         oldest_pin: root.oldest_pin,
         built,
     };
-    let segment = match root_segment(store, view, meta) {
+    let segment = match root_segment(&dir, generation, view, meta) {
         Ok(segment) => segment,
         Err(fallback) => return keep_cached(fallback),
     };
@@ -687,7 +712,11 @@ fn layer_view(store: &Store, view: &ChunkView<'_>) -> Result<Arc<LayerView>, Fal
         ms = started.elapsed().as_millis() as u64,
         "semantic search: built a layer's view over the shared vector segment"
     );
+    before_publish();
     let mut held = vectors();
+    if held.generation(&dir) != generation {
+        return Ok(layer);
+    }
     held.views.retain(|(k, _)| *k != at);
     if held.views.len() >= HELD_VIEWS {
         held.views.remove(0);
@@ -715,60 +744,47 @@ fn touch_view(at: &(PathBuf, i64), layer: &Arc<LayerView>) {
 /// 3.3). After a build, every other segment and leftover temporary file
 /// goes (3.4).
 fn root_segment(
-    store: &Store,
+    dir: &Path,
+    generation: u64,
     view: &ChunkView<'_>,
     meta: SegmentMeta,
 ) -> Result<Arc<Segment>, Fallback> {
-    let dir = vectors_dir(store);
     let path = dir.join(meta.file_name());
     {
         let held = vectors();
-        if let Some(segment) = held.segments.get(&dir).filter(|s| s.path() == path) {
+        if let Some(segment) = held.segments.get(dir).filter(|s| s.path() == path) {
             return Ok(Arc::clone(segment));
-        }
-        if let Some(reason) = held.refused.get(&path) {
-            return Err(refused_reason(reason));
         }
     }
     let open = || Segment::open(&path, meta.dim, meta.epoch, meta.built);
-    let segment = match open() {
-        Ok(segment) => segment,
-        Err(_) => build_segment(&dir, view, meta, &open)?,
-    };
+    let segment = build_segment(dir, generation, view, meta, &open)?;
     let segment = Arc::new(segment);
     let mut held = vectors();
-    held.emptied.remove(&dir);
-    held.segments.insert(dir, Arc::clone(&segment));
+    if held.generation(dir) != generation {
+        return Ok(segment);
+    }
+    held.emptied.remove(dir);
+    held.refused.remove(dir);
+    held.segments.insert(dir.to_owned(), Arc::clone(&segment));
     Ok(segment)
 }
 
-fn refused_reason(reason: &str) -> Fallback {
-    match reason.strip_prefix("invalid:") {
-        Some(step) => Fallback::Invalid(invalid_step(step)),
-        None => Fallback::BuildFailed,
-    }
-}
-
-/// The static name of a check's step, for [`Fallback::Invalid`].
-fn invalid_step(step: &str) -> &'static str {
-    [
-        "io", "magic", "version", "dim", "identity", "size", "layout", "digest", "pin",
-    ]
-    .into_iter()
-    .find(|known| *known == step)
-    .unwrap_or("unknown")
-}
-
 fn refuse(dir: &Path, meta: &SegmentMeta, reason: &Fallback) {
-    vectors()
-        .refused
-        .insert(dir.join(meta.file_name()), reason.to_string());
+    vectors().refused.insert(
+        dir.to_owned(),
+        (
+            dir.join(meta.file_name()),
+            std::time::Instant::now(),
+            reason.clone(),
+        ),
+    );
 }
 
 /// Build the segment `meta` names under the build lock, unless another
 /// process built it while this one waited, and clean the directory after.
 fn build_segment(
     dir: &Path,
+    generation: u64,
     view: &ChunkView<'_>,
     meta: SegmentMeta,
     open: &dyn Fn() -> Result<Segment, semgraph_embed::segment::Invalid>,
@@ -782,8 +798,17 @@ fn build_segment(
     let Some(_lock) = segment::lock_build(dir, BUILD_WAIT).map_err(|e| build_failed(&e))? else {
         return Err(Fallback::BuildTimeout);
     };
+    if vectors().generation(dir) != generation {
+        return Err(Fallback::OlderSnapshot);
+    }
     if let Ok(segment) = open() {
         return Ok(segment);
+    }
+    if let Some((failed, since, reason)) = vectors().refused.get(dir)
+        && *failed == dir.join(meta.file_name())
+        && since.elapsed() < BUILD_WAIT
+    {
+        return Err(reason.clone());
     }
     let started = std::time::Instant::now();
     let mut writer = SegmentWriter::create(dir, meta).map_err(|e| build_failed(&e))?;
@@ -829,18 +854,43 @@ fn build_segment(
 /// the directory is not looked at again by this process's queries, so a
 /// store without child layers costs no file system call per query.
 fn drop_leftover_segments(store: &Store) {
+    drop_before_disk_cleanup(store, || {});
+}
+
+fn drop_before_disk_cleanup(store: &Store, before_disk: impl FnOnce()) {
     let dir = vectors_dir(store);
-    if vectors().emptied.contains(&dir) {
-        return;
-    }
+    let fence = {
+        let mut held = vectors();
+        if held.emptied.contains(&dir) || store.snapshot_generation() < held.generation(&dir) {
+            return;
+        }
+        let fence = Store::advance_snapshot_generation();
+        held.generations.insert(dir.clone(), fence);
+        held.views.retain(|((db, _), _)| db != store.path());
+        held.segments.remove(&dir);
+        held.refused.remove(&dir);
+        fence
+    };
+    before_disk();
+    let mark_empty = || {
+        let mut held = vectors();
+        if held.generation(&dir) == fence && !held.segments.contains_key(&dir) {
+            held.emptied.insert(dir.clone());
+        }
+    };
     if !dir.is_dir() {
-        vectors().emptied.insert(dir);
+        mark_empty();
         return;
     }
     if let Ok(Some(_lock)) = segment::lock_build(&dir, std::time::Duration::ZERO) {
+        // A peer may have published a child since the triggering snapshot.
+        // Never unlink its file; builders must acquire this lock to replace it.
+        if !matches!(store.has_current_child_layers(), Ok(false)) {
+            return;
+        }
         match segment::remove_others(&dir, None) {
             Ok(removed) => {
-                vectors().emptied.insert(dir.clone());
+                mark_empty();
                 if removed > 0 {
                     tracing::info!(
                         removed,
@@ -851,7 +901,6 @@ fn drop_leftover_segments(store: &Store) {
             Err(error) => tracing::warn!(%error, "semantic search: cannot remove vector segments"),
         }
     }
-    vectors().segments.remove(&dir);
 }
 
 /// What `status --json` reports of how a server sharing embeddings reads
@@ -1794,6 +1843,8 @@ mod tests {
             let store = l.open(ticket, semgraph_store::LensMode::Read);
             let view = store.chunk_view(semgraph_embed::DIM).unwrap().unwrap();
             assert_eq!(layer_view(&store, &view).err(), Some(Fallback::BuildFailed));
+            // A rebuild would succeed now; only the cooldown can stop it.
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
             assert_eq!(
                 layer_view(&store, &view).err(),
                 Some(Fallback::BuildFailed),
@@ -1809,9 +1860,137 @@ mod tests {
                 held: Held::Heap(Arc::new(Embeddings::read(&store, &view).unwrap())),
             };
             assert_eq!(bits(heap.scan(&vec_of(4))), bits(lens.scan(&vec_of(4))));
-            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
             assert!(l.segments().is_empty(), "{:?}", l.segments());
+            // A peer publishes the repaired segment at the same epoch.
+            std::fs::write(&path, &original).unwrap();
+            assert_layer_matches_lens(&l, ticket, "peer repaired segment");
         }
+    }
+
+    #[test]
+    fn superseded_cleanup_preserves_the_new_childs_file_and_cache() {
+        use semgraph_store::LensMode::{Read, Write};
+        let l = layered("superseded-cleanup");
+        put(&mut l.open(1, Write), "a.rs", "h1", &[(1, 1)]);
+        let root = l.open(1, Read);
+        assert!(!root.root_vectors().unwrap().children);
+        let mut child = 0;
+        drop_before_disk_cleanup(&root, || {
+            child = l.child("refs/heads/new", 1);
+            assert_layer_matches_lens(&l, child, "new child");
+        });
+        assert_eq!(l.segments().len(), 1);
+        let request = assert_layer_matches_lens(&l, child, "after old cleanup");
+        let weak = Arc::downgrade(&request.segment);
+        l.open(1, Write)
+            .connection()
+            .execute_batch(&format!(
+                "DELETE FROM layer_lens WHERE layer={child}; DELETE FROM layers WHERE id={child};"
+            ))
+            .unwrap();
+        drop_leftover_segments(&l.open(1, Read));
+        drop(request);
+        assert!(weak.upgrade().is_none());
+        assert!(l.segments().is_empty());
+    }
+
+    #[test]
+    fn pinned_snapshot_cannot_rebuild_after_last_child_cleanup() {
+        use semgraph_store::LensMode::{Read, Write};
+        let l = layered("late-snapshot");
+        put(&mut l.open(1, Write), "a.rs", "h1", &[(1, 1)]);
+        let child = l.child("refs/heads/ticket/old", 1);
+        let old = l.open(child, Read);
+        old.connection().execute_batch("BEGIN DEFERRED").unwrap();
+        assert!(old.root_vectors().unwrap().children); // pin the WAL snapshot
+        let segment = Arc::downgrade(&assert_layer_matches_lens(&l, child, "old").segment);
+        l.open(1, Write)
+            .connection()
+            .execute_batch(&format!(
+                "DELETE FROM layer_lens WHERE layer={child}; DELETE FROM layers WHERE id={child};"
+            ))
+            .unwrap();
+        let root = l.open(1, Read);
+        assert!(!root.root_vectors().unwrap().children);
+        drop_leftover_segments(&root);
+        assert!(segment.upgrade().is_none());
+        assert!(old.root_vectors().unwrap().children);
+        let view = old.chunk_view(semgraph_embed::DIM).unwrap().unwrap();
+        assert_eq!(layer_view(&old, &view).err(), Some(Fallback::OlderSnapshot));
+        assert!(l.segments().is_empty());
+        let next = l.child("refs/heads/ticket/new", 1);
+        let fresh = assert_layer_matches_lens(&l, next, "new child");
+        assert_eq!(layer_view(&old, &view).err(), Some(Fallback::OlderSnapshot));
+        assert!(Arc::ptr_eq(
+            &fresh,
+            &assert_layer_matches_lens(&l, next, "cached")
+        ));
+    }
+
+    #[test]
+    fn cleanup_during_view_build_does_not_repopulate_cache() {
+        use semgraph_store::LensMode::{Read, Write};
+        let l = layered("late-view");
+        put(&mut l.open(1, Write), "a.rs", "h1", &[(1, 1)]);
+        let ticket = l.child("refs/heads/ticket/late", 1);
+        let (ready, built) = std::sync::mpsc::channel();
+        let (resume, cleaned) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let fixture = &l;
+            let reader = scope.spawn(move || {
+                let store = fixture.open(ticket, Read);
+                let view = store.chunk_view(semgraph_embed::DIM).unwrap().unwrap();
+                let query = vec_of(1);
+                let want = bits(
+                    StoreSource {
+                        view: store.chunk_view(semgraph_embed::DIM).unwrap().unwrap(),
+                        held: Held::None,
+                    }
+                    .scan(&query),
+                );
+                let layer = layer_view_before_publish(&store, &view, || {
+                    ready.send(()).unwrap();
+                    cleaned.recv().unwrap();
+                })
+                .unwrap();
+                assert_eq!(bits(layer.scan(&view, &query)), want);
+                Arc::downgrade(&layer.segment)
+            });
+            built.recv().unwrap();
+            l.open(1, Write).connection().execute_batch(&format!(
+                "DELETE FROM layer_lens WHERE layer={ticket}; DELETE FROM layers WHERE id={ticket};"
+            )).unwrap();
+            let root = l.open(1, Read);
+            assert!(!root.root_vectors().unwrap().children);
+            drop_leftover_segments(&root);
+            resume.send(()).unwrap();
+            assert!(reader.join().unwrap().upgrade().is_none());
+        });
+    }
+
+    #[test]
+    fn the_last_child_releases_its_cached_view_after_inflight_reads() {
+        use semgraph_store::LensMode::{Read, Write};
+        let l = layered("release-last");
+        put(&mut l.open(1, Write), "a.rs", "h1", &[(1, 1)]);
+        let branch = "refs/heads/ticket/x/1";
+        let ticket = l.child(branch, 1);
+        let request = assert_layer_matches_lens(&l, ticket, "before removal");
+        let segment = Arc::downgrade(&request.segment);
+        // Standalone fixture stores have no daemon lease. Remove the leaf and
+        // its pin directly; it has no own facts to collect.
+        l.open(1, Write)
+            .connection()
+            .execute_batch(&format!(
+                "DELETE FROM layer_lens WHERE layer={ticket}; DELETE FROM layers WHERE id={ticket};"
+            ))
+            .unwrap();
+        let root = l.open(1, Read);
+        assert!(!root.root_vectors().unwrap().children);
+        drop_leftover_segments(&root);
+        assert!(segment.upgrade().is_some());
+        drop(request);
+        assert!(segment.upgrade().is_none());
     }
 
     /// A store without child layers keeps no segment: none is built, and one

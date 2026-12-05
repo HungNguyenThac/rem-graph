@@ -36,6 +36,9 @@ pub(crate) fn check(path: Option<PathBuf>) -> Result<()> {
             term.phrase,
             term.name
         );
+        for (file, line) in term.candidates.iter() {
+            println!("          {file}:{line}");
+        }
     }
     let missing = checked
         .iter()

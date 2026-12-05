@@ -811,9 +811,14 @@ before editing the table.
 prints one line each:
 
 - `ok`: one definition;
-- `ambiguous`: several definitions fit. Only reported, since a term only adds
-  words to a search;
+- `ambiguous`: several definitions fit. Their indexed `file:line` locations
+  follow; ambiguity alone does not fail the check;
 - `missing`: none does.
+
+In symbol mode, `node` shows a declared term on a definition only when one of
+the phrase's names resolves to that definition without ambiguity. A different
+ambiguous name in the same phrase neither adds nor suppresses labels. Search
+expansion is unchanged.
 
 A name carries no file or kind, and is looked up as a flow step's `symbol` is
 (below), except that a test's definition counts only when there is no other. It
@@ -888,11 +893,27 @@ as it is, so run `semgraph sync` first, for instance in CI:
 semgraph sync . && semgraph flows check -p . --dir docs/flows
 ```
 
+In `flows show --json`, `declaredFields` identifies author input. Symbol
+locations and signatures come from the index; each step's `statusSource`
+distinguishes a symbol lookup from a filesystem check for a file-only step.
+`observedCalls` lists direct indexed calls from a resolved step to the next
+resolved step **only when adjacent in the declaration** (1-based step numbers).
+An absent edge is not a failed step. Neither the order nor `via` creates an edge.
+
 `flows touched` lists the flows and steps whose file changed: the file a step
 declares or the one its symbol is in. Without `--base` the changes are those
 against `HEAD`; with `--base <ref>`, those since the ref's merge base with
 `HEAD`. Uncommitted and untracked files count in both. It needs a git work tree,
 only reports (exit 0), and like `check` reads the index as it is.
+
+With a nonempty diff, a missing symbol with no declared file has unknown
+impact. `flows touched` lists it separately (`unresolvedSteps` in JSON), not
+as a hit in `flows`: the symbol may already have been missing before the diff.
+A declared path can still be compared even if its file no longer exists.
+When no step has unknown impact, the JSON field is absent.
+Changed candidate files of an ambiguous symbol are only possible matches
+(`possibleSteps[].candidateFiles`). A changed declared path still counts in
+`flows[].steps[].files`, independently of those candidates.
 
 ```bash
 semgraph sync . && semgraph flows touched -p . --base origin/main
@@ -1258,15 +1279,18 @@ and adds one line each, for example `Terms:     82 phrases, 2 names missing` and
 `Flows:     55, 1 step missing`. `status --json` adds the fields, each only when
 the project declares it:
 
-- `terms`: `{"phrases", "missing"}`, `missing` counting distinct names; a table
-  that cannot be read adds `"unreadable": true`.
+- `terms`: `phrases` counts applied phrases and `missing` counts distinct missing
+  names. When phrase keys conflict after normalization, `clashing_phrases` counts the
+  conflicting groups; none of their phrases apply. `terms check` fails, while
+  `sync` warns and succeeds. An unreadable table adds `"unreadable": true`.
 - `flows`: `{"count", "broken_steps", "unreadable"}`, `broken_steps` counting
   `missing` and `ambiguous` steps and `unreadable` the declarations that could
   not be read.
 
 An index that is busy or cannot be opened has neither. `semgraph_status` gives
-the same two lines. `sync` prints them after its summary only when something no
-longer resolves, an ambiguous step included; the daemon's syncs print nothing.
+the same two lines. `sync` prints them after its summary only when something
+is wrong with a declaration, including conflicting terms or an ambiguous step;
+the daemon's syncs print nothing.
 
 ## `semgraph status` — WAL diagnostics
 
