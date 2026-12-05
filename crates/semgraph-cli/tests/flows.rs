@@ -433,6 +433,37 @@ fn terms_check_looks_every_name_up() {
 }
 
 #[test]
+fn terms_clashes_are_reported_until_removed() {
+    let project = Project::new();
+    for (extra, phrases, summary) in [
+        (r#", "keep": "save""#, 1, "1 phrase, 1 conflicting group"),
+        ("", 0, "0 phrases, 1 conflicting group"),
+    ] {
+        project.terms(&format!(
+            r#"{{"terms": {{"Ghi Danh": "save", "ghi danh": "save"{extra}}}}}"#
+        ));
+        let (ok, text) = project.run(&["terms", "check"]);
+        assert!(!ok && text.contains("neither is applied"), "{text}");
+        assert_eq!(
+            project.status_json()["terms"],
+            serde_json::json!({"phrases": phrases, "missing": 0, "clashes": 1})
+        );
+        for command in ["status", "sync"] {
+            let (ok, text) = project.run(&[command]);
+            assert!(ok && text.contains(summary), "{text}");
+        }
+    }
+    project.terms(r#"{"terms": {"ghi danh": "save"}}"#);
+    assert!(project.run(&["terms", "check"]).0);
+    assert_eq!(
+        project.status_json()["terms"],
+        serde_json::json!({"phrases": 1, "missing": 0})
+    );
+    let (ok, text) = project.run(&["sync"]);
+    assert!(ok && !text.contains("Terms:"), "{text}");
+}
+
+#[test]
 fn status_and_sync_say_what_no_longer_resolves() {
     let project = Project::new();
     // Nothing declared: no field and no line.

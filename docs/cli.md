@@ -1258,15 +1258,18 @@ and adds one line each, for example `Terms:     82 phrases, 2 names missing` and
 `Flows:     55, 1 step missing`. `status --json` adds the fields, each only when
 the project declares it:
 
-- `terms`: `{"phrases", "missing"}`, `missing` counting distinct names; a table
-  that cannot be read adds `"unreadable": true`.
+- `terms`: `phrases` counts applied phrases and `missing` counts distinct missing
+  names. When phrase keys conflict after normalization, `clashes` counts the
+  conflicting groups; none of their phrases apply. `terms check` fails, while
+  `sync` warns and succeeds. An unreadable table adds `"unreadable": true`.
 - `flows`: `{"count", "broken_steps", "unreadable"}`, `broken_steps` counting
   `missing` and `ambiguous` steps and `unreadable` the declarations that could
   not be read.
 
 An index that is busy or cannot be opened has neither. `semgraph_status` gives
-the same two lines. `sync` prints them after its summary only when something no
-longer resolves, an ambiguous step included; the daemon's syncs print nothing.
+the same two lines. `sync` prints them after its summary only when something
+is wrong with a declaration, including conflicting terms or an ambiguous step;
+the daemon's syncs print nothing.
 
 ## `semgraph status` — WAL diagnostics
 

@@ -50,6 +50,7 @@ pub fn check_terms<'t>(
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TermsHealth {
     pub phrases: usize,
+    pub clashes: usize,
     /// Distinct names the index does not define. An ambiguous name is fine: a
     /// term only adds words to a search.
     pub missing: usize,
@@ -112,6 +113,7 @@ impl Health {
                     .collect();
                 (phrases > 0 || terms.clashes > 0).then_some(TermsHealth {
                     phrases,
+                    clashes: terms.clashes,
                     missing: missing.len(),
                     unreadable: false,
                 })
@@ -153,7 +155,8 @@ impl Health {
 
     /// Whether something declared no longer works.
     pub fn is_broken(&self) -> bool {
-        self.terms.is_some_and(|t| t.unreadable || t.missing > 0)
+        self.terms
+            .is_some_and(|t| t.unreadable || t.missing > 0 || t.clashes > 0)
             || self
                 .flows
                 .is_some_and(|f| f.unreadable + f.missing_steps + f.ambiguous_steps > 0)
@@ -170,6 +173,12 @@ impl Health {
             };
             if terms.missing > 0 {
                 text.push_str(&format!(", {} missing", counted(terms.missing, "name")));
+            }
+            if terms.clashes > 0 {
+                text.push_str(&format!(
+                    ", {}",
+                    counted(terms.clashes, "conflicting group")
+                ));
             }
             out.push(("Terms", text));
         }
@@ -193,6 +202,9 @@ impl Health {
     pub fn add_to(&self, status: &mut Value) {
         if let Some(terms) = self.terms {
             status["terms"] = json!({ "phrases": terms.phrases, "missing": terms.missing });
+            if terms.clashes > 0 {
+                status["terms"]["clashes"] = json!(terms.clashes);
+            }
             if terms.unreadable {
                 status["terms"]["unreadable"] = json!(true);
             }
