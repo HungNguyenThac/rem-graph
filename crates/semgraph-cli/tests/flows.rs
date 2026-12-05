@@ -551,7 +551,10 @@ fn a_draft_is_reviewed_then_imported() {
     let (ok, text) = project.run(&["flows", "import", source]);
     assert!(!ok && text.contains("--force"), "{text}");
     let (ok, text) = project.run(&["flows", "import", source, "--force", "--dir", "docs/flows"]);
-    assert!(ok && text.contains("docs/flows"), "{text}");
+    assert!(
+        ok && text.contains(&project.0.join("docs").join("flows").display().to_string()),
+        "{text}"
+    );
 
     project.write(
         "draft.json",
