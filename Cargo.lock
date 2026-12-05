@@ -2077,6 +2077,7 @@ dependencies = [
  "semgraph-watch",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "tokio-util",
  "tower",

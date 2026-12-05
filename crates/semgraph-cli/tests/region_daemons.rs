@@ -448,6 +448,7 @@ fn a_worktree_reaches_and_moves_between_region_daemons() {
 }
 
 /// The branches whose worktrees have a client at some daemon of the store.
+#[cfg(unix)]
 fn client_branches(tree: &Path) -> std::collections::BTreeSet<String> {
     semgraph_daemon::store_client_branches(tree).expect("every daemon answers")
 }

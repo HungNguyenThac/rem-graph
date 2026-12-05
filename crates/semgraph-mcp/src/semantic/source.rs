@@ -1408,28 +1408,18 @@ mod tests {
     /// A layered store in its own directory (segments live next to the
     /// database), stamped as a finished rebuild stamps it.
     struct Layered {
-        dir: PathBuf,
+        _dir: tempfile::TempDir,
         db: PathBuf,
     }
 
-    impl Drop for Layered {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.dir);
-        }
-    }
-
     fn layered(tag: &str) -> Layered {
-        let dir = std::env::temp_dir().join(format!(
-            "semgraph-vectors-{tag}-{}-{:?}",
-            std::process::id(),
-            std::time::SystemTime::now()
-        ));
-        let db = dir.join(".semgraph").join("semgraph.db");
+        let dir = tempfile::Builder::new().prefix(tag).tempdir().unwrap();
+        let db = dir.path().join(".semgraph").join("semgraph.db");
         let store = Store::open(&db).unwrap();
         store
             .set_project_metadata(semgraph_store::EXTRACTION_VERSION_KEY, "1")
             .unwrap();
-        Layered { dir, db }
+        Layered { _dir: dir, db }
     }
 
     impl Layered {

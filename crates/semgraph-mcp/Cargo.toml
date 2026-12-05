@@ -58,6 +58,7 @@ tokio-util = { version = "0.7" }
 test-hooks = ["semgraph-store/test-hooks", "semgraph-watch/test-hooks"]
 
 [dev-dependencies]
+tempfile = "3"
 # Self-reference with `test-hooks` so the seams above are compiled into the lib
 # for THIS crate's test/integration builds only.
 semgraph-mcp = { path = ".", features = ["test-hooks"] }
