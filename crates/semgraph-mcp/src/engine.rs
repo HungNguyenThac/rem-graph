@@ -293,11 +293,7 @@ impl SemgraphEngine {
                 &search,
                 &names,
                 &query_embedding,
-                &|path, start, end| {
-                    self.project_source(path)
-                        .content
-                        .map(|text| crate::semantic::line_span(&text, start, end))
-                },
+                &|path, start, end| self.project_source(path).line_span(start, end),
             )
         } else {
             Vec::new()
@@ -365,9 +361,8 @@ impl SemgraphEngine {
         let query_vec = query_embedding(query);
         let ranked =
             semgraph_embed::search::search_source(&source, query, &query_vec, top_k, &|c| {
-                self.project_source(&c.meta.file_path).content.map(|text| {
-                    crate::semantic::line_span(&text, c.meta.start_line, c.meta.end_line)
-                })
+                self.project_source(&c.meta.file_path)
+                    .line_span(c.meta.start_line, c.meta.end_line)
             });
         Some(
             ranked
@@ -463,9 +458,8 @@ impl SemgraphEngine {
                 });
                 let source = self.project_source(&c.file_path);
                 let content = (!source.is_possibly_drifted())
-                    .then_some(source.content)
-                    .flatten()
-                    .map(|text| crate::semantic::line_span(&text, c.start_line, c.end_line));
+                    .then(|| source.line_span(c.start_line, c.end_line))
+                    .flatten();
                 if let Some(content) = &content {
                     entry["matched"] = serde_json::json!(crate::semantic::matched_terms(
                         &query_terms,
@@ -618,7 +612,11 @@ impl SemgraphEngine {
                     }
                     _ => None,
                 };
-                SourceProbe { content, freshness }
+                SourceProbe {
+                    content,
+                    freshness,
+                    ..Default::default()
+                }
             }
             Err(_) => SourceProbe::default(),
         };
@@ -4458,6 +4456,7 @@ enum SourceFreshness {
 struct SourceProbe {
     content: Option<Arc<str>>,
     freshness: SourceFreshness,
+    checkpoints: Arc<OnceLock<Vec<usize>>>,
 }
 
 struct ExploreFileRender {
@@ -4473,6 +4472,34 @@ struct ExploreFileRender {
 }
 
 impl SourceProbe {
+    fn line_span(&self, start: usize, end: usize) -> Option<String> {
+        const STRIDE: usize = 64;
+        let text = self.content.as_deref()?;
+        let block = start.saturating_sub(1) / STRIDE;
+        let offset = if block == 0 {
+            0
+        } else {
+            // Each checkpoint starts a block after exactly STRIDE newlines.
+            let offsets = self.checkpoints.get_or_init(|| {
+                text.match_indices('\n')
+                    .skip(STRIDE - 1)
+                    .step_by(STRIDE)
+                    .map(|(at, _)| at + 1)
+                    .collect()
+            });
+            match offsets.get(block - 1) {
+                Some(&at) => at,
+                None => return Some(String::new()),
+            }
+        };
+        let skipped = block * STRIDE;
+        Some(crate::semantic::line_span(
+            &text[offset..],
+            start - skipped,
+            end.saturating_sub(skipped),
+        ))
+    }
+
     fn is_possibly_drifted(&self) -> bool {
         self.freshness == SourceFreshness::PossiblyDrifted
     }
@@ -8586,6 +8613,23 @@ mod tests {
     }
 
     #[test]
+    fn checkpoint_spans_match_sequential_spans() {
+        let text = "\r\nα\nline\r\n".repeat(64) + "last\r";
+        let probe = SourceProbe {
+            content: Some(Arc::from(text.as_str())),
+            ..Default::default()
+        };
+        for start in [0, 1, 62, 64, 65, 127, 128, 129, 193, 194, 300] {
+            for end in [start + 1, start + 67] {
+                assert_eq!(
+                    probe.line_span(start, end).unwrap(),
+                    crate::semantic::line_span(&text, start, end)
+                );
+            }
+        }
+    }
+
+    #[test]
     #[ignore = "manual T2 source-probe and line-span latency measurement"]
     fn source_probe_workloads() {
         for (files, hits) in [(12, 12), (1, 64)] {
@@ -8606,11 +8650,7 @@ mod tests {
                         let probe = engine.project_source(&paths[hit % files]);
                         assert!(!probe.is_possibly_drifted());
                         let at = if files == 1 { lines - hit } else { 1 };
-                        std::hint::black_box(crate::semantic::line_span(
-                            &probe.content.unwrap(),
-                            at,
-                            at,
-                        ));
+                        std::hint::black_box(probe.line_span(at, at).unwrap());
                     }
                     let elapsed = start.elapsed();
                     let cache = engine.source_probes.borrow();
@@ -8859,6 +8899,7 @@ mod tests {
             SourceProbe {
                 content: Some(Arc::<str>::from("fn truncated() {}\n")),
                 freshness: SourceFreshness::PossiblyDrifted,
+                ..Default::default()
             },
         );
         let lines = vec![
