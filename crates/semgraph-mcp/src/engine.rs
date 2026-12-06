@@ -2255,6 +2255,7 @@ impl SemgraphEngine {
 
         // "Additional relevant files (not shown)" — the excluded set, so the
         // agent can request specifics. Gated by the budget (`tools.ts:2910-2927`).
+        let mut pointer_rows = 0..0;
         if budget.include_additional_files && !excluded_files.is_empty() {
             lines.push(POINTER_BLOCK_HEADER.to_string());
             lines.push(String::new());
@@ -2264,6 +2265,7 @@ impl SemgraphEngine {
             // for by the reserve and so are not charged here.
             let (pointer_lines, unlisted) = fit_pointer_lines(&pointer_candidates, epilogue_room);
             epilogue_room = epilogue_room.saturating_sub(joined_line_cost(&pointer_lines));
+            pointer_rows = lines.len()..lines.len() + pointer_lines.len();
             lines.extend(pointer_lines);
             // The TRUE unlisted count — those dropped by elasticity plus those
             // dropped by the file cap — so a file the response did not render is
@@ -2321,6 +2323,25 @@ impl SemgraphEngine {
         let (output, kept_prefix_len) =
             cut_at_section_boundary(&output, hard_ceiling, &trimmed_paths);
         self.mark_surviving_explore_citations(&lines, &rendered_sources, kept_prefix_len);
+        // The fitter emits a ranked prefix. Track its locations, not source
+        // citations: pointer-only files must not trigger a source banner.
+        if !pointer_rows.is_empty() {
+            let shown = if kept_prefix_len == output.len() {
+                pointer_rows.len()
+            } else {
+                let mut offset = joined_line_cost(&lines[..pointer_rows.start]);
+                lines[pointer_rows]
+                    .iter()
+                    .take_while(|line| {
+                        offset += line.len() + 1;
+                        offset - 1 <= kept_prefix_len
+                    })
+                    .count()
+            };
+            self.answer_files
+                .borrow_mut()
+                .extend(excluded_files.into_iter().take(shown).cloned());
+        }
         Ok(ToolResult::text(output))
     }
 
@@ -9216,6 +9237,73 @@ mod tests {
         assert!(
             !text.contains(&format!("\n  - {dropped_file}\n")),
             "source text that mimics a dropped section header must not cite that dropped file: {text}"
+        );
+    }
+
+    #[test]
+    fn recovering_explore_checks_only_listed_pointer_files() {
+        let mut engine = test_engine();
+        let root = node("dispatch", "src/root.rs", 1, 1, NodeKind::Function);
+        put_indexed_source(
+            &engine,
+            &root.file_path,
+            "fn dispatch() {}",
+            Language::Rust,
+            1,
+        );
+        put_nodes(&mut engine, std::slice::from_ref(&root));
+        let mut paths = Vec::new();
+        for i in 0..POINTER_MAX_FILES + 2 {
+            let path = format!("src/leaf{i}.rs");
+            let leaf = node(&format!("leaf{i}"), &path, 1, 1, NodeKind::Function);
+            put_indexed_source(&engine, &path, "fn leaf() {}", Language::Rust, 1);
+            put_nodes(&mut engine, std::slice::from_ref(&leaf));
+            put_edges(
+                &mut engine,
+                &[mk_edge(
+                    &root.id,
+                    &leaf.id,
+                    semgraph_core::types::EdgeKind::Calls,
+                )],
+            );
+            paths.push(path);
+        }
+        for i in 0..5001 {
+            put_file(
+                &engine,
+                &file_rec(&format!("pad/f{i}.rs"), Language::Rust, 0),
+            );
+        }
+        let _guard = semgraph_watch::register_watch_health_for_tests(
+            &engine.project_root,
+            semgraph_watch::WatchHealth::Recovering {
+                reason: "writer contention".into(),
+            },
+        );
+        let ask = || {
+            text_of(&engine.execute(
+                "semgraph_explore",
+                &serde_json::json!({"query":"src/root.rs dispatch", "maxFiles":1}),
+            ))
+        };
+        let before = ask();
+        let listed = paths
+            .iter()
+            .find(|p| before.contains(&format!("- {p}:")))
+            .expect(&before);
+        let hidden = paths
+            .iter()
+            .find(|p| !before.contains(p.as_str()))
+            .expect(&before);
+        assert!(!before.contains(&format!("#### {listed}")));
+        write_src(&engine, hidden, "fn changed() {}");
+        assert_eq!(ask(), before);
+        write_src(&engine, listed, "fn changed() {}");
+        let refused = ask();
+        assert!(
+            refused.contains("cannot answer from this index")
+                && refused.lines().any(|line| line == format!("- {listed}")),
+            "{refused}"
         );
     }
 
