@@ -3552,20 +3552,21 @@ impl SemgraphEngine {
 
     /// `handleFiles` (`tools.ts:2953-3010`). tree/flat/grouped formats.
     fn handle_files(&self, args: &Value) -> anyhow::Result<ToolResult> {
-        let mut files = self.store.all_files()?;
-        if files.is_empty() {
-            return Ok(ToolResult::text(
-                "No files indexed. Run `semgraph index` first.",
-            ));
-        }
         let prefix = args["path"].as_str().unwrap_or("").trim_end_matches('/');
-        if !prefix.is_empty() {
-            files.retain(|f| f.path.starts_with(prefix));
-            if files.is_empty() {
+        let mut files = if prefix.is_empty() {
+            self.store.all_files()?
+        } else {
+            self.store.files_with_path_prefix(prefix)?
+        };
+        if files.is_empty() {
+            if !prefix.is_empty() && self.store.has_files()? {
                 return Ok(ToolResult::text(
                     "No indexed path starts with the supplied prefix. Use a project-relative path or omit path to list indexed files.",
                 ));
             }
+            return Ok(ToolResult::text(
+                "No files indexed. Run `semgraph index` first.",
+            ));
         }
         if let Some(pattern) = args.get("pattern").and_then(Value::as_str) {
             files.retain(|f| glob_match(pattern, &f.path));
@@ -10167,6 +10168,35 @@ mod tests {
         assert!(text_of(&flat).contains("## Files ("));
         let grouped = engine.execute("semgraph_files", &serde_json::json!({"format": "grouped"}));
         assert!(text_of(&grouped).contains("Files by Language"));
+    }
+
+    #[test]
+    #[ignore = "set SEMGRAPH_BENCH_PROJECT and SEMGRAPH_BENCH_PREFIX to an indexed workload"]
+    fn bench_files_prefix() {
+        let project = std::env::var("SEMGRAPH_BENCH_PROJECT").unwrap();
+        let prefix = std::env::var("SEMGRAPH_BENCH_PREFIX").unwrap();
+        let engine = SemgraphEngine::open(Path::new(&project)).unwrap();
+        let args = serde_json::json!({"path":prefix,"format":"flat","includeMetadata":false});
+        let ask = || text_of(&engine.execute("semgraph_files", &args));
+        let expected = ask();
+        assert!(expected.contains(&prefix), "{expected}");
+        for _ in 0..4 {
+            assert_eq!(ask(), expected);
+        }
+        let mut samples = Vec::new();
+        for _ in 0..30 {
+            let start = Instant::now();
+            let answer = ask();
+            samples.push(start.elapsed());
+            assert_eq!(answer, expected);
+        }
+        samples.sort();
+        eprintln!(
+            "visible={} output_bytes={} p95={:?}",
+            engine.store.file_count().unwrap(),
+            expected.len(),
+            samples[28]
+        );
     }
 
     #[test]

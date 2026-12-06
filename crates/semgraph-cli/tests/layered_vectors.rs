@@ -450,6 +450,41 @@ fn check_dirty_ticket(tree: &Path) {
 }
 
 #[test]
+fn mcp_files_lists_only_paths_visible_to_the_ticket() {
+    let repo = Repo::new("files");
+    let main = repo.path("master");
+    let buffer = repo.worktree("buffer/v");
+    let a = repo.worktree("ticket/v/a");
+    let b = repo.worktree("ticket/v/b");
+    repo.run(&["init", s(&main)], true);
+    for tree in [&buffer, &a, &b] {
+        write(tree, "src/inherited.ts", "export const inherited = 1;");
+    }
+    repo.run(&["init", "--parent", s(&main), s(&buffer)], true);
+    for tree in [&a, &b] {
+        repo.run(&["init", "--parent", s(&buffer), s(tree)], true);
+    }
+    fs::remove_file(a.join(CACHE)).unwrap();
+    write(&b, "src/private_b.ts", "export const privateB = 1;");
+    for tree in [&a, &b] {
+        repo.run(&["sync", s(tree)], true);
+    }
+    for (tree, is_b) in [(&a, false), (&b, true)] {
+        let engine = semgraph_mcp::SemgraphEngine::open(tree).unwrap();
+        for prefix in ["", "src/"] {
+            let answer = engine.execute(
+                "semgraph_files",
+                &serde_json::json!({"format":"flat", "path":prefix}),
+            );
+            let text = &answer.content[0].text;
+            assert!(text.contains("src/inherited.ts"), "{text}");
+            assert_eq!(text.contains(CACHE), is_b, "{text}");
+            assert_eq!(text.contains("src/private_b.ts"), is_b, "{text}");
+        }
+    }
+}
+
+#[test]
 fn sibling_tickets_keep_their_own_cache_source_and_ranking() {
     let repo = Repo::new("siblings");
     let main = repo.path("master");
