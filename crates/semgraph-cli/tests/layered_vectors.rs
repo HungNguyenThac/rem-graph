@@ -33,13 +33,7 @@ mod synthetic_model;
 use semantic_project::{QUESTION, write_project};
 
 struct Repo {
-    base: PathBuf,
-}
-
-impl Drop for Repo {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.base);
-    }
+    base: tempfile::TempDir,
 }
 
 fn git(dir: &Path, args: &[&str]) {
@@ -57,20 +51,15 @@ impl Repo {
     /// A repository whose `master` worktree holds the semantic test project,
     /// committed, and a synthetic model beside it.
     fn new(label: &str) -> Self {
-        let base = std::env::temp_dir().join(format!(
-            "semgraph-vectors-{label}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let master = base.join("master");
-        write_project(&master);
-        synthetic_model::write_model(&base.join("model"));
         let repo = Self {
-            base: base.canonicalize().unwrap(),
+            base: tempfile::Builder::new()
+                .prefix(&format!("semgraph-vectors-{label}-"))
+                .tempdir_in(std::env::temp_dir().canonicalize().unwrap())
+                .unwrap(),
         };
+        let master = repo.path("master");
+        write_project(&master);
+        synthetic_model::write_model(&repo.path("model"));
         git(&master, &["init", "-q", "-b", "main"]);
         git(&master, &["add", "."]);
         git(&master, &["commit", "-qm", "base"]);
@@ -78,7 +67,7 @@ impl Repo {
     }
 
     fn path(&self, name: &str) -> PathBuf {
-        self.base.join(name)
+        self.base.path().join(name)
     }
 
     fn worktree(&self, name: &str) -> PathBuf {
