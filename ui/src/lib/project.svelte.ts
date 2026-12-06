@@ -35,7 +35,7 @@ export const project = {
   get error(): string | null {
     return error;
   },
-  /** "semgraph" — the indexed project's directory name. */
+  /** "rem-graph" — the indexed project's directory name. */
   get name(): string | null {
     return stats?.project.name ?? null;
   },

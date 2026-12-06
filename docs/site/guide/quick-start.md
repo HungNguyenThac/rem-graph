@@ -1,8 +1,8 @@
 # 快速开始
 
-本页为一个小项目建立索引，演示 Semgraph 擅长回答的问题，并给出你应当看到的输出。
+本页为一个小项目建立索引，演示 RemGraph 擅长回答的问题，并给出你应当看到的输出。
 
-开始前请先安装 Semgraph（见[安装](install.md)）。下面的命令都在项目目录中运行：`init` 和 `status` 用位置参数 `.` 指定项目，查询命令用 `-p .` 指定。在你自己的仓库中用法相同。
+开始前请先安装 RemGraph（见[安装](install.md)）。下面的命令都在项目目录中运行：`init` 和 `status` 用位置参数 `.` 指定项目，查询命令用 `-p .` 指定。在你自己的仓库中用法相同。
 
 ## 示例项目
 
@@ -81,7 +81,7 @@ console.log(checkout(cart, "SPRING"));
 
 ```sh
 cd shop
-semgraph init .
+rem-graph init .
 ```
 
 ```text
@@ -91,16 +91,16 @@ Indexed 4 files
 22 nodes, 39 edges in 94ms
 ```
 
-`init` 在项目中创建 `.semgraph/`，并索引它能识别的所有文件。`.gitignore` 忽略的文件，以及 `node_modules`、`target` 等依赖和构建目录，不会被索引。新建的索引目录包含自己的 `.gitignore`，因此这个本地缓存不会出现在 `git status` 中。如果索引目录原本已经存在，Semgraph 不会补写或修改该文件；此时请自行把索引目录加入项目的 `.gitignore`。
+`init` 在项目中创建 `.rem-graph/`，并索引它能识别的所有文件。`.gitignore` 忽略的文件，以及 `node_modules`、`target` 等依赖和构建目录，不会被索引。新建的索引目录包含自己的 `.gitignore`，因此这个本地缓存不会出现在 `git status` 中。如果索引目录原本已经存在，RemGraph 不会补写或修改该文件；此时请自行把索引目录加入项目的 `.gitignore`。
 
 ## 2. 检查索引
 
 ```sh
-semgraph status .
+rem-graph status .
 ```
 
 ```text
-Semgraph Status
+RemGraph Status
 
 Project: /tmp/shop
 
@@ -112,7 +112,7 @@ Index Statistics:
   Backend:   rusqlite - bundled SQLite
   Journal:   wal
 
-  DB Path:   /tmp/shop/.semgraph/semgraph.db
+  DB Path:   /tmp/shop/.rem-graph/rem-graph.db
   Daemon:    stopped
 
 Nodes by Kind:
@@ -136,7 +136,7 @@ Index is up to date
 ## 3. 查看一个符号
 
 ```sh
-semgraph node applyDiscount -p .
+rem-graph node applyDiscount -p .
 ```
 
 ````text
@@ -151,7 +151,7 @@ semgraph node applyDiscount -p .
 5	  return roundCents(amount * (1 - rate));
 6	}
 ```
-### Trail — semgraph_node any of these to follow it (no Read needed)
+### Trail — rem_graph_node any of these to follow it (no Read needed)
 **Calls →** roundCents (src/pricing.ts:12)
 **Called by ←** checkout (src/checkout.ts:4), checkout.ts (src/checkout.ts:1)
 ````
@@ -161,7 +161,7 @@ semgraph node applyDiscount -p .
 ## 4. 了解一块代码
 
 ```sh
-semgraph explore "how does checkout compute the total" -p .
+rem-graph explore "how does checkout compute the total" -p .
 ```
 
 ````text
@@ -185,7 +185,7 @@ Found 10 symbols across 4 files.
 ```
 ````
 
-输出接着列出四个文件的源码。`explore` 接受一个问题或几个名称，找出涉及的符号，按文件返回它们的源码、依赖它们的代码，以及它们之间的调用。它是 `semgraph_explore` 在命令行中的对应命令，而 `semgraph_explore` 是编码 Agent 调用最多的工具。
+输出接着列出四个文件的源码。`explore` 接受一个问题或几个名称，找出涉及的符号，按文件返回它们的源码、依赖它们的代码，以及它们之间的调用。它是 `rem_graph_explore` 在命令行中的对应命令，而 `rem_graph_explore` 是编码 Agent 调用最多的工具。
 
 ## 5. 跟踪调用和改动
 
@@ -194,7 +194,7 @@ Found 10 symbols across 4 files.
 ::: code-group
 
 ```text [search]
-$ semgraph search applyDiscount -p .
+$ rem-graph search applyDiscount -p .
 
 Search Results for "applyDiscount":
 
@@ -208,7 +208,7 @@ import      ./pricing
 ```
 
 ```text [callers]
-$ semgraph callers applyDiscount -p .
+$ rem-graph callers applyDiscount -p .
 
 Callers of "applyDiscount" (2):
 
@@ -222,7 +222,7 @@ file        checkout.ts [imports]
 ```
 
 ```text [callees]
-$ semgraph callees checkout -p .
+$ rem-graph callees checkout -p .
 
 Callees of "checkout" (4):
 
@@ -242,7 +242,7 @@ class       Cart [references]
 ```
 
 ```text [impact]
-$ semgraph impact applyDiscount -p .
+$ rem-graph impact applyDiscount -p .
 
 Impact of changing "applyDiscount" - 4 affected symbols:
 

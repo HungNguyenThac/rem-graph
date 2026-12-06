@@ -1,24 +1,24 @@
 /**
- * `@colbymchenry/semgraph-ui` — the Semgraph reader as Svelte components.
+ * `@colbymchenry/rem-graph-ui` — the RemGraph reader as Svelte components.
  *
- * The same Symbol view, Flow strip and Map that `semgraph ui` serves, behind
+ * The same Symbol view, Flow strip and Map that `rem-graph ui` serves, behind
  * one seam: a {@link GraphAdapter}. The CLI's viewer runs them on
  * {@link createHttpAdapter} (the read-only JSON API over loopback); a host that
- * already holds the index — Semgraph Pro, which opens it in-process — installs
+ * already holds the index — RemGraph Pro, which opens it in-process — installs
  * its own adapter and renders the identical components over its own reads.
  * Nothing is forked, so the two can never draw different answers from the same
  * graph.
  *
  * ```svelte
  * <script>
- *   import { SemgraphUi, SymbolView, FlowStrip, ArchitectureMap }
- *     from '@colbymchenry/semgraph-ui';
- *   import '@colbymchenry/semgraph-ui/theme.css';
+ *   import { RemGraphUi, SymbolView, FlowStrip, ArchitectureMap }
+ *     from '@colbymchenry/rem-graph-ui';
+ *   import '@colbymchenry/rem-graph-ui/theme.css';
  * </script>
  *
- * <SemgraphUi adapter={myAdapter} nav={myNavigation}>
+ * <RemGraphUi adapter={myAdapter} nav={myNavigation}>
  *   <SymbolView id={symbolId} line={null} />
- * </SemgraphUi>
+ * </RemGraphUi>
  * ```
  *
  * Three things a host has to know, all of them in the docs and repeated here
@@ -29,7 +29,7 @@
  *    any variable on a narrower selector.
  * 2. **The adapter is module-level, not context.** The pure model modules are
  *    plain TypeScript and cannot read a component's context, so one page reads
- *    one project. `<SemgraphUi>` installs it during initialisation.
+ *    one project. `<RemGraphUi>` installs it during initialisation.
  * 3. **Geometry is not themable.** 44px callee rows, the 288/320px rails, the
  *    20px code line: the Symbol view measures these against each other to put a
  *    callee row beside the line that calls it. Colour and type are yours.
@@ -37,7 +37,7 @@
 
 /* ------------------------------------------------------------ the seams -- */
 
-export { default as SemgraphUi } from './components/SemgraphUi.svelte';
+export { default as RemGraphUi } from './components/RemGraphUi.svelte';
 
 export {
   ApiFailure,

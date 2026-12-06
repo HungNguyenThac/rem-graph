@@ -1,6 +1,6 @@
-# Contributing to Semgraph-Rust
+# Contributing to RemGraph-Rust
 
-Thank you for improving Semgraph. The project values deterministic behavior,
+Thank you for improving RemGraph. The project values deterministic behavior,
 small evidence-backed changes, and explicit static-analysis boundaries.
 
 ## Before you start
@@ -21,8 +21,8 @@ The repository pins Rust and all shipped dependencies. Install the non-Rust tool
 reported by `make help`/`make tools-check`, then enable the versioned hook:
 
 ```bash
-git clone https://github.com/OWNER/semgraph.git
-cd semgraph
+git clone https://github.com/HungNguyenThac/rem-graph.git
+cd rem-graph
 make hooks
 make check
 ```

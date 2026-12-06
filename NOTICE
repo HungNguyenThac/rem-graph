@@ -1,4 +1,4 @@
-semgraph
+rem-graph
 ========
 
 This tree is a derivative of sunerpy/codegraph-rust, v0.55.2
@@ -11,13 +11,13 @@ The MIT license text in LICENSE-MIT applies to this derivative and is kept
 unchanged. Changes made here are recorded in the git history of this branch:
 the binary, data directory, environment variables, daemon rendezvous names,
 MCP server/tool names and agent-installer registrations are renamed to
-`semgraph` so it can run next to an upstream CodeGraph install without
+`rem-graph` so it can run next to an upstream CodeGraph install without
 sharing any of its state.
 
-Crate and package names were renamed from codegraph-* to semgraph-* as well.
+Crate and package names were renamed from codegraph-* to rem-graph-* as well.
 
 scripts/agent-eval/ (run-all.sh, no-cli-shim.sh, t2-check.sh, parse-run.mjs,
 compare-arms.mjs, itrun.sh) comes from the agent-eval harness of
-colbymchenry/codegraph (MIT), as adapted in the sem-graph TypeScript fork (unpublished;
-the `codegraph/` checkout of the sem-graph workspace, commit 003146d8, based on upstream
+colbymchenry/codegraph (MIT), as adapted in the rem-graph TypeScript fork (unpublished;
+the `codegraph/` checkout of the rem-graph workspace, commit 003146d8, based on upstream
 v1.6.2). It is pointed at this Rust build.

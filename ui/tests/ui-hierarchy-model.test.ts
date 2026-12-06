@@ -2,8 +2,8 @@
  * The type hierarchy tree the viewer draws — the layout half of upstream
  * `__tests__/type-hierarchy.test.ts` (v1.6.1), verbatim. The walk half (which
  * needs a real index) is ported to Rust beside the engine it covers:
- * `crates/semgraph-ui/tests/hierarchy.rs` and
- * `crates/semgraph-graph/tests/hierarchy_bounds.rs`.
+ * `crates/rem-graph-ui/tests/hierarchy.rs` and
+ * `crates/rem-graph-graph/tests/hierarchy_bounds.rs`.
  */
 
 import { describe, it, expect } from 'vitest';

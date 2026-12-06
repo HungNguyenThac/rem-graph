@@ -1,0 +1,33 @@
+[package]
+name = "rem-graph-embed"
+description = "Static Model2Vec encoder (potion-code-16M-v2) and Semble-compatible BM25 for rem-graph."
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+rust-version.workspace = true
+readme = "../../README.md"
+
+[dependencies]
+regex = "1.10"
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+tree-sitter = { workspace = true }
+unicode-normalization = "0.1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+assert_fs = { workspace = true }
+# Same grammar versions as rem-graph-extract and semble_grammars, for chunk parity.
+tree-sitter-go = "0.25.0"
+tree-sitter-javascript = "0.25.0"
+tree-sitter-python = "0.25.0"
+tree-sitter-rust = "0.24.2"

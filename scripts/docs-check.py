@@ -39,7 +39,7 @@ def markdown_files() -> list[Path]:
     ).stdout.splitlines()
     paths = {ROOT / item for item in tracked}
     for path in ROOT.rglob("*.md"):
-        if not any(part in {".git", ".semgraph", "target", "node_modules"} for part in path.parts):
+        if not any(part in {".git", ".rem-graph", "target", "node_modules"} for part in path.parts):
             paths.add(path)
     return sorted(path for path in paths if path.is_file())
 
@@ -131,14 +131,14 @@ def require_headings(path: str, expected: list[str]) -> None:
 
 
 def source_contracts() -> None:
-    migrations = read("crates/semgraph-store/src/migrations.rs")
+    migrations = read("crates/rem-graph-store/src/migrations.rs")
     schema_match = re.search(r"CURRENT_SCHEMA_VERSION:\s*i64\s*=\s*(\d+)", migrations)
     if not schema_match:
         fail("could not derive CURRENT_SCHEMA_VERSION")
     elif f"Current schema version: **{schema_match.group(1)}**" not in read("docs/data-model.md"):
         fail("docs/data-model.md does not match CURRENT_SCHEMA_VERSION")
 
-    types = read("crates/semgraph-core/src/types.rs")
+    types = read("crates/rem-graph-core/src/types.rs")
     language_match = re.search(r"LANGUAGE_STRINGS:\s*\[&str;\s*(\d+)\]", types)
     if not language_match:
         fail("could not derive LANGUAGE_STRINGS length")
@@ -149,7 +149,7 @@ def source_contracts() -> None:
                 fail(f"{doc} does not mention the derived language-id count {expected}")
 
     try:
-        tools = json.loads(read("crates/semgraph-mcp/src/tools_list.json"))
+        tools = json.loads(read("crates/rem-graph-mcp/src/tools_list.json"))
     except json.JSONDecodeError as exc:
         fail(f"invalid embedded MCP tools JSON: {exc}")
         tools = []
@@ -170,11 +170,11 @@ def main() -> int:
 
     require_headings(
         "README.md",
-        ["Why Semgraph", "Install", "Quickstart", "CLI", "MCP", "Agents and IDEs", "Browser viewer", "Performance", "Development", "Community", "License"],
+        ["Why RemGraph", "Install", "Quickstart", "CLI", "MCP", "Agents and IDEs", "Browser viewer", "Performance", "Development", "Community", "License"],
     )
     require_headings(
         "docs/readme/README.zh-CN.md",
-        ["为什么选择 Semgraph", "安装", "快速上手", "CLI", "MCP", "Agents 与 IDE", "浏览器查看器", "性能", "开发", "交流与反馈", "许可证"],
+        ["为什么选择 RemGraph", "安装", "快速上手", "CLI", "MCP", "Agents 与 IDE", "浏览器查看器", "性能", "开发", "交流与反馈", "许可证"],
     )
 
     english = read("README.md")
@@ -183,9 +183,9 @@ def main() -> int:
         "scripts/install.sh",
         "scripts/install.ps1",
         "cargo install --locked --git",
-        "semgraph init .",
-        "semgraph search",
-        "semgraph explore",
+        "rem-graph init .",
+        "rem-graph search",
+        "rem-graph explore",
         "gh attestation verify",
     ):
         if snippet not in english or snippet not in chinese:

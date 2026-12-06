@@ -1,0 +1,1873 @@
+//! Helpers shared across `AgentTarget` implementations.
+//!
+//! Ports `upstream installer/targets/shared.ts`,
+//! `instructions-template.ts`, and `toml.ts`.
+
+use std::fs;
+use std::path::Path;
+use std::sync::OnceLock;
+
+use jsonc_parser::ParseOptions;
+use jsonc_parser::cst::{CstInputValue, CstRootNode};
+use regex::Regex;
+use serde_json::{Map, Value};
+
+use super::types::{FileAction, FileWrite};
+
+/// Markers for the marker-based section write/removal.
+/// Ports `instructions-template.ts:29-30`.
+pub const REM_GRAPH_SECTION_START: &str = "<!-- REM_GRAPH_START -->";
+pub const REM_GRAPH_SECTION_END: &str = "<!-- REM_GRAPH_END -->";
+
+/// The marker-fenced agent-instructions block.
+///
+/// Kept agent-neutral because the same body is written to Codex/OpenCode
+/// `AGENTS.md`, Claude `CLAUDE.md`, Gemini `GEMINI.md`, and Zuno `AGENTS.md`.
+pub const REM_GRAPH_INSTRUCTIONS_BLOCK: &str = "<!-- REM_GRAPH_START -->
+## RemGraph
+
+When a repository contains a `.rem-graph/` directory, use RemGraph before grep/find or reading source files when you need to understand or locate code.
+
+Before the first query in a repository, verify that the index is usable:
+
+- **MCP:** `rem_graph_status`
+- **Shell:** `rem-graph status . --json`
+
+Do not infer index readiness from the directory alone. Follow the recovery guidance reported by `status`; do not initialize or rebuild an index unless the user requests it or `status` explicitly requires it.
+
+Shell project-path syntax differs by command family:
+
+- Lifecycle commands accept an optional positional path: `rem-graph status . --json`, `rem-graph init .`, `rem-graph sync .`, `rem-graph index .`.
+- Research commands take exactly one positional query/target and use `-p/--path` for the project: `rem-graph explore \"<question>\" -p .`, `rem-graph search \"<symbol>\" -p .`, `rem-graph node \"<symbol-name-or-id>\" -p .`.
+
+Do not append the project as a second positional argument to a research command. If the shell rejects an argument, run `rem-graph <command> --help` and correct the syntax before falling back to grep/find.
+
+For code research:
+
+- Start with `rem_graph_explore` for an area, feature, or call flow.
+- Use `rem_graph_search` to locate a known symbol.
+- Use `rem_graph_node` for a symbol's source and caller/callee trail, or for a line-numbered whole file.
+- If MCP tools are unavailable, use `rem-graph explore`, `rem-graph search`, and `rem-graph node`.
+
+If there is no `.rem-graph/` directory, do not create one unless the user asks.
+<!-- REM_GRAPH_END -->";
+
+/// The MCP-server config block rem-graph injects. Ports `getMcpServerConfig`
+/// (shared.ts:24). The Rust port launches the `rem-graph` binary directly with
+/// `serve --mcp` (the CLI's `Serve { mcp, path }` command, main.rs:158).
+pub fn mcp_server_config() -> Value {
+    serde_json::json!({
+        "type": "stdio",
+        "command": "rem-graph",
+        "args": ["serve", "--mcp"],
+    })
+}
+
+/// Idempotency sentinel: presence of this substring means the HTTP hint is
+/// already injected, so [`inject_kiro_http_comment`] becomes a no-op.
+pub const KIRO_HTTP_COMMENT_SENTINEL: &str = "// HTTP alternative";
+
+/// The `//`-commented HTTP alternative injected into Kiro's JSONC `mcp.json`
+/// alongside the active stdio entry. localhost is mandatory: Kiro allows http
+/// only for localhost (remote servers must be https; a non-local http url is
+/// silently rejected), and localhost also sidesteps HTTP_PROXY.
+pub fn kiro_http_comment_block() -> &'static str {
+    "// HTTP alternative — run `rem-graph serve --http` (defaults to 127.0.0.1:8111),\n\
+     // then uncomment below and remove the stdio entry above. stdio is primary\n\
+     // (works out of the box; live watch when project-local). HTTP needs a\n\
+     // separate `rem-graph serve --http`, and Kiro allows http ONLY for localhost\n\
+     // (remote servers must be https), so the url MUST use localhost:\n\
+     // \"rem-graph\": { \"url\": \"http://localhost:8111/mcp\" }"
+}
+
+/// Idempotency sentinel for [`zed_remote_comment_block`].
+pub const ZED_REMOTE_COMMENT_SENTINEL: &str = "// Remote development alternatives";
+
+/// The `//`-commented remote-development alternatives injected into Zed's JSONC
+/// `settings.json` alongside the active stdio `context_servers.rem-graph` entry.
+///
+/// Two options: (1) SSH stdio — run rem-graph on the remote host over `ssh -T`;
+/// (2) HTTP, marked RECOMMENDED for remote (a single `rem-graph serve --http`
+/// avoids the extra ssh hop + stdio buffering fragility). Zed's HTTP context-
+/// server shape is a bare `{ "url": … }` (verified against Zed's MCP docs +
+/// source: untagged enum, `url` is the sole discriminator, no `type`/`source`).
+pub fn zed_remote_comment_block() -> &'static str {
+    "// Remote development alternatives (uncomment ONE; remove the stdio entry above):\n\
+     // 1) SSH stdio — run rem-graph on the remote host over `ssh -T`:\n\
+     //    \"rem-graph\": { \"command\": \"ssh\", \"args\": [\"-T\", \"<host>\", \"cd <project> && rem-graph serve --mcp --path <project>\"], \"env\": {} }\n\
+     // 2) HTTP (RECOMMENDED for remote) — start `rem-graph serve --http` (default\n\
+     //    127.0.0.1:8111) on the reachable host, or port-forward it, then point Zed\n\
+     //    at the url. HTTP avoids the extra ssh hop + stdio buffering that make\n\
+     //    ssh-stdio fragile over Zed remote development. Zed's HTTP context-server\n\
+     //    shape is a bare `url` (see https://zed.dev/docs/ai/mcp):\n\
+     //    \"rem-graph\": { \"url\": \"http://localhost:8111/mcp\" }"
+}
+
+/// Best-effort idempotent injection of the [`kiro_http_comment_block`] after the
+/// active stdio `rem-graph` entry inside `mcpServers`. See
+/// [`inject_commented_alternative`] for the shared mechanics.
+pub fn inject_kiro_http_comment(path: &Path) -> bool {
+    inject_commented_alternative(
+        path,
+        "mcpServers",
+        "rem-graph",
+        KIRO_HTTP_COMMENT_SENTINEL,
+        kiro_http_comment_block(),
+    )
+}
+
+/// Best-effort idempotent injection of the [`zed_remote_comment_block`] after the
+/// active stdio `rem-graph` entry inside `context_servers`.
+pub fn inject_zed_remote_comment(path: &Path) -> bool {
+    inject_commented_alternative(
+        path,
+        "context_servers",
+        "rem-graph",
+        ZED_REMOTE_COMMENT_SENTINEL,
+        zed_remote_comment_block(),
+    )
+}
+
+/// Append a `//`-commented `comment_block` right after the active
+/// `<parent_key>.<entry_key>` object inside a JSONC file, matching the entry's
+/// indentation. Idempotent (no-op if `sentinel` is already present) and
+/// non-corrupting: no-op when the file is unreadable or the parent/entry cannot
+/// be located, and the active entry itself is never touched. Correctness over
+/// always injecting.
+pub fn inject_commented_alternative(
+    path: &Path,
+    parent_key: &str,
+    entry_key: &str,
+    sentinel: &str,
+    comment_block: &str,
+) -> bool {
+    let Ok(text) = fs::read_to_string(path) else {
+        return false;
+    };
+    if text.contains(sentinel) {
+        return false;
+    }
+    let parent_needle = format!("\"{parent_key}\"");
+    let Some(anchor) = text.find(&parent_needle) else {
+        return false;
+    };
+    let Some(brace_rel) = text[anchor..].find('{') else {
+        return false;
+    };
+    let obj_open = anchor + brace_rel;
+    let entry_needle = format!("\"{entry_key}\"");
+    let Some(cg_rel) = text[obj_open..].find(&entry_needle) else {
+        return false;
+    };
+    let cg_at = obj_open + cg_rel;
+    let bytes = text.as_bytes();
+    let Some(val_open_rel) = text[cg_at..].find('{') else {
+        return false;
+    };
+    let Some(mut end) = balanced_object_end(bytes, cg_at + val_open_rel) else {
+        return false;
+    };
+    if bytes.get(end) == Some(&b',') {
+        end += 1;
+    }
+    let line_start = text[..cg_at].rfind('\n').map_or(0, |n| n + 1);
+    let indent: String = text[line_start..cg_at]
+        .chars()
+        .take_while(|c| *c == ' ' || *c == '\t')
+        .collect();
+    let block = comment_block
+        .lines()
+        .map(|l| format!("{indent}{l}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut out = String::with_capacity(text.len() + block.len() + indent.len() + 2);
+    out.push_str(&text[..end]);
+    out.push('\n');
+    out.push_str(&block);
+    out.push_str(&text[end..]);
+    atomic_write_file(path, &out).is_ok()
+}
+
+/// Return the index just past the matching `}` for the object that opens at
+/// `open` (which must index a `{`), tracking string/escape state so braces
+/// inside string literals do not miscount. `None` if unbalanced.
+fn balanced_object_end(bytes: &[u8], open: usize) -> Option<usize> {
+    let mut i = open;
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_string = false;
+            }
+        } else if b == b'"' {
+            in_string = true;
+        } else if b == b'{' {
+            depth += 1;
+        } else if b == b'}' {
+            depth -= 1;
+            if depth == 0 {
+                return Some(i + 1);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Permissions list for Claude `settings.json`. Ports `getRemGraphPermissions`
+/// (shared.ts:37) — order preserved.
+pub fn rem_graph_permissions() -> Vec<&'static str> {
+    vec![
+        "mcp__rem-graph__rem_graph_explore",
+        "mcp__rem-graph__rem_graph_search",
+        "mcp__rem-graph__rem_graph_node",
+        "mcp__rem-graph__rem_graph_callers",
+        "mcp__rem-graph__rem_graph_callees",
+        "mcp__rem-graph__rem_graph_impact",
+        "mcp__rem-graph__rem_graph_files",
+        "mcp__rem-graph__rem_graph_status",
+    ]
+}
+
+/// Data-safety invariant: a missing file is safe to treat as empty (fresh
+/// install), but an existing-yet-unparseable file must NEVER become `{}` — that
+/// empty map, written back, destroys the user's real config. Write paths abort
+/// on `Unparseable`.
+pub enum ConfigRead {
+    Missing,
+    Parsed(Map<String, Value>),
+    Unparseable,
+}
+
+/// Strip `//` line comments and `/* */` block comments from JSONC, preserving
+/// anything inside string literals (so `"a//b"` and `"a/*b*/c"` survive). Also
+/// drops a single trailing comma before `}`/`]`. Pure string transform — no I/O.
+fn strip_jsonc(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    let mut in_string = false;
+    let mut escaped = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_string {
+            out.push(b as char);
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'"' {
+            in_string = true;
+            out.push('"');
+            i += 1;
+            continue;
+        }
+        if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i += 2;
+            continue;
+        }
+        out.push(b as char);
+        i += 1;
+    }
+    drop_trailing_commas(&out)
+}
+
+/// Remove `,` that is immediately followed (ignoring whitespace) by `}` or `]`.
+/// Runs on comment-stripped text, so it never sees commas inside comments;
+/// commas inside strings are guarded by tracking string state.
+fn drop_trailing_commas(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let bytes = text.as_bytes();
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_string {
+            out.push(b as char);
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'"' {
+            in_string = true;
+            out.push('"');
+            i += 1;
+            continue;
+        }
+        if b == b',' {
+            let mut j = i + 1;
+            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if j < bytes.len() && (bytes[j] == b'}' || bytes[j] == b']') {
+                i += 1;
+                continue;
+            }
+        }
+        out.push(b as char);
+        i += 1;
+    }
+    out
+}
+
+/// Parse JSON, then JSONC (comments / trailing commas) as a fallback. Returns the
+/// top-level object map, or `None` if neither parse yields a JSON object.
+pub fn parse_json_object(text: &str) -> Option<Map<String, Value>> {
+    if text.trim().is_empty() {
+        return Some(Map::new());
+    }
+    if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(text) {
+        return Some(map);
+    }
+    match serde_json::from_str::<Value>(&strip_jsonc(text)) {
+        Ok(Value::Object(map)) => Some(map),
+        _ => None,
+    }
+}
+
+/// Read an agent config file on a WRITE path, distinguishing missing / parsed /
+/// unparseable.
+///
+/// Tolerates JSONC (comments + trailing commas). A present-but-unparseable file
+/// is backed up to `<path>.backup` and reported as [`ConfigRead::Unparseable`]
+/// WITHOUT being modified, so the caller can skip writing instead of clobbering
+/// the user's config.
+pub fn read_config_file(path: &Path) -> ConfigRead {
+    let read = read_config(path);
+    if matches!(read, ConfigRead::Unparseable) {
+        let _ = fs::copy(path, path.with_extension("backup"));
+    }
+    read
+}
+
+/// Read a JSON/JSONC file into a map, `{}` when missing or unparseable.
+///
+/// Read-only and silent: every target's `detect()` reads its agent's config
+/// on every run, including agents rem-graph was never installed into, and
+/// `install --refresh` skips the unconfigured ones on that answer, so a
+/// `.backup` left by a read would touch a config rem-graph has no business
+/// touching (upstream #1870). Callers on the WRITE path must NOT use this (it
+/// cannot signal the unparseable case); use [`read_config_file`] and abort on
+/// [`ConfigRead::Unparseable`] there.
+pub fn read_json_file(path: &Path) -> Map<String, Value> {
+    match read_config(path) {
+        ConfigRead::Parsed(map) => map,
+        ConfigRead::Missing | ConfigRead::Unparseable => Map::new(),
+    }
+}
+
+fn read_config(path: &Path) -> ConfigRead {
+    let Ok(text) = fs::read_to_string(path) else {
+        return ConfigRead::Missing;
+    };
+    match parse_json_object(&text) {
+        Some(map) => ConfigRead::Parsed(map),
+        None => ConfigRead::Unparseable,
+    }
+}
+
+/// Copy a config about to be replaced to `<path>.backup` when it does not
+/// parse: a read handed the caller `{}` for it, so the write is a replacement,
+/// not an edit. No-op when the file is absent or parses.
+fn backup_unparseable_config(path: &Path) {
+    let Ok(bytes) = fs::read(path) else {
+        return;
+    };
+    if std::str::from_utf8(&bytes)
+        .ok()
+        .and_then(parse_json_object)
+        .is_none()
+    {
+        let _ = fs::copy(path, path.with_extension("backup"));
+    }
+}
+
+/// Write a file atomically: write to `<path>.tmp.<pid>`, then rename.
+/// Ports `atomicWriteFileSync` (shared.ts:80).
+pub fn atomic_write_file(path: &Path, content: &str) -> std::io::Result<()> {
+    if let Some(dir) = path.parent()
+        && !dir.as_os_str().is_empty()
+    {
+        fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    match fs::write(&tmp, content).and_then(|()| fs::rename(&tmp, path)) {
+        Ok(()) => Ok(()),
+        Err(err) => {
+            let _ = fs::remove_file(&tmp);
+            Err(err)
+        }
+    }
+}
+
+/// Atomic JSON write with a trailing newline. Ports `writeJsonFile`
+/// (shared.ts:99) — `JSON.stringify(data, null, 2) + '\n'`.
+///
+/// The one place a target replaces a JSON config, so it is also where an
+/// unparseable one is preserved (upstream #1870).
+pub fn write_json_file(path: &Path, data: &Map<String, Value>) -> std::io::Result<()> {
+    backup_unparseable_config(path);
+    let mut content = to_upstream_json(&Value::Object(data.clone()));
+    content.push('\n');
+    atomic_write_file(path, &content)
+}
+
+/// Serialize a JSON value exactly as `JSON.stringify(value, null, 2)` does:
+/// 2-space indent, `": "` separators, no trailing spaces. `serde_json`'s pretty
+/// printer matches this for the object/array/string/number shapes we write.
+pub fn to_upstream_json(value: &Value) -> String {
+    serde_json::to_string_pretty(value).unwrap_or_else(|_| "{}".to_string())
+}
+
+// jsonc-parser's `CstStringLit::new_escaped` escapes `"`, `\` and control
+// characters itself (since 0.34; 0.26 escaped only `"`, which made a Windows
+// path `C:\Users` invalid JSON), so a string goes in raw.
+fn to_cst_input(value: &Value) -> CstInputValue {
+    match value {
+        Value::Null => CstInputValue::Null,
+        Value::Bool(b) => CstInputValue::Bool(*b),
+        Value::Number(n) => CstInputValue::Number(n.to_string()),
+        Value::String(s) => CstInputValue::String(s.clone()),
+        Value::Array(arr) => CstInputValue::Array(arr.iter().map(to_cst_input).collect()),
+        Value::Object(map) => CstInputValue::Object(
+            map.iter()
+                .map(|(k, v)| (k.clone(), to_cst_input(v)))
+                .collect(),
+        ),
+    }
+}
+
+/// Surgically upsert `<parent_key>.<leaf_key> = value` in JSONC, preserving the
+/// file's comments, key order, and formatting. `Unchanged` when the leaf already
+/// equals `value` (no write — avoids comment churn). Caller must pre-confirm the
+/// file parses (see `read_config_file`); a parse failure returns an error so the
+/// caller skips rather than clobbers.
+pub fn upsert_nested_key_jsonc(
+    path: &Path,
+    parent_key: &str,
+    leaf_key: &str,
+    value: &Value,
+    schema_url: Option<&str>,
+) -> std::io::Result<FileAction> {
+    let text = fs::read_to_string(path)?;
+    let existed = !text.trim().is_empty();
+
+    let parsed = parse_json_object(&text);
+    if let Some(map) = &parsed {
+        let current = map.get(parent_key).and_then(|p| p.get(leaf_key));
+        if current == Some(value) && (schema_url.is_none() || map.contains_key("$schema")) {
+            return Ok(FileAction::Unchanged);
+        }
+    }
+
+    let root = CstRootNode::parse(&text, &ParseOptions::default())
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
+    let root_obj = root.object_value_or_set();
+    let parent = root_obj.object_value_or_create(parent_key).ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("`{parent_key}` exists but is not an object"),
+        )
+    })?;
+    match parent.get(leaf_key) {
+        Some(prop) => prop.set_value(to_cst_input(value)),
+        None => {
+            parent.append(leaf_key, to_cst_input(value));
+        }
+    }
+    if let Some(schema) = schema_url
+        && root_obj.get("$schema").is_none()
+    {
+        root_obj.insert(0, "$schema", CstInputValue::String(schema.to_string()));
+    }
+
+    let mut out = root.to_string();
+    if text.ends_with('\n') && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    atomic_write_file(path, &out)?;
+    Ok(if existed {
+        FileAction::Updated
+    } else {
+        FileAction::Created
+    })
+}
+
+/// Surgically remove `<parent_key>.<leaf_key>` from a JSONC file, preserving
+/// surrounding comments/formatting. Drops the now-empty parent object too.
+/// Returns `Removed` if the key was present, `NotFound` otherwise.
+pub fn remove_nested_key_jsonc(
+    path: &Path,
+    parent_key: &str,
+    leaf_key: &str,
+) -> std::io::Result<FileAction> {
+    let Ok(text) = fs::read_to_string(path) else {
+        return Ok(FileAction::NotFound);
+    };
+    let present = parse_json_object(&text)
+        .and_then(|m| m.get(parent_key).and_then(|p| p.get(leaf_key)).cloned())
+        .is_some();
+    if !present {
+        return Ok(FileAction::NotFound);
+    }
+    let root = CstRootNode::parse(&text, &ParseOptions::default())
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
+    if let Some(parent) = root.object_value().and_then(|o| o.object_value(parent_key)) {
+        if let Some(prop) = parent.get(leaf_key) {
+            prop.remove();
+        }
+        if parent.properties().is_empty()
+            && let Some(parent_prop) = root.object_value().and_then(|o| o.get(parent_key))
+        {
+            parent_prop.remove();
+        }
+    }
+    let mut out = root.to_string();
+    if text.ends_with('\n') && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    atomic_write_file(path, &out)?;
+    Ok(FileAction::Removed)
+}
+
+/// Surgically upsert `<root>.<middle>.<leaf> = value` in JSONC while preserving
+/// comments, sibling servers, key order, and formatting. This is the native
+/// OpenCode 2 `mcp.servers.rem-graph` shape; keeping the primitive generic stops
+/// targets from replacing the whole `servers` object and dropping user comments.
+pub fn upsert_three_level_key_jsonc(
+    path: &Path,
+    root_key: &str,
+    middle_key: &str,
+    leaf_key: &str,
+    value: &Value,
+    schema_url: Option<&str>,
+) -> std::io::Result<FileAction> {
+    let text = fs::read_to_string(path)?;
+    let existed = !text.trim().is_empty();
+    let parsed = parse_json_object(&text);
+    if let Some(map) = &parsed {
+        let current = map
+            .get(root_key)
+            .and_then(|root| root.get(middle_key))
+            .and_then(|middle| middle.get(leaf_key));
+        if current == Some(value) && (schema_url.is_none() || map.contains_key("$schema")) {
+            return Ok(FileAction::Unchanged);
+        }
+    }
+
+    let root = CstRootNode::parse(&text, &ParseOptions::default())
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error.to_string()))?;
+    let root_object = root.object_value_or_set();
+    let first = root_object
+        .object_value_or_create(root_key)
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("`{root_key}` exists but is not an object"),
+            )
+        })?;
+    let second = first.object_value_or_create(middle_key).ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("`{root_key}.{middle_key}` exists but is not an object"),
+        )
+    })?;
+    match second.get(leaf_key) {
+        Some(property) => property.set_value(to_cst_input(value)),
+        None => {
+            second.append(leaf_key, to_cst_input(value));
+        }
+    }
+    if let Some(schema) = schema_url
+        && root_object.get("$schema").is_none()
+    {
+        root_object.insert(0, "$schema", CstInputValue::String(schema.to_string()));
+    }
+    let mut output = root.to_string();
+    if text.ends_with('\n') && !output.ends_with('\n') {
+        output.push('\n');
+    }
+    atomic_write_file(path, &output)?;
+    Ok(if existed {
+        FileAction::Updated
+    } else {
+        FileAction::Created
+    })
+}
+
+/// Remove `<root>.<middle>.<leaf>` from JSONC, dropping only wrappers that become
+/// empty. Comments and unrelated entries at every level remain untouched.
+pub fn remove_three_level_key_jsonc(
+    path: &Path,
+    root_key: &str,
+    middle_key: &str,
+    leaf_key: &str,
+) -> std::io::Result<FileAction> {
+    let Ok(text) = fs::read_to_string(path) else {
+        return Ok(FileAction::NotFound);
+    };
+    let present = parse_json_object(&text)
+        .and_then(|map| {
+            map.get(root_key)
+                .and_then(|root| root.get(middle_key))
+                .and_then(|middle| middle.get(leaf_key))
+                .cloned()
+        })
+        .is_some();
+    if !present {
+        return Ok(FileAction::NotFound);
+    }
+
+    let root = CstRootNode::parse(&text, &ParseOptions::default())
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error.to_string()))?;
+    if let Some(root_object) = root.object_value()
+        && let Some(first) = root_object.object_value(root_key)
+        && let Some(second) = first.object_value(middle_key)
+    {
+        if let Some(property) = second.get(leaf_key) {
+            property.remove();
+        }
+        if second.properties().is_empty()
+            && let Some(property) = first.get(middle_key)
+        {
+            property.remove();
+        }
+        if first.properties().is_empty()
+            && let Some(property) = root_object.get(root_key)
+        {
+            property.remove();
+        }
+    }
+    let mut output = root.to_string();
+    if text.ends_with('\n') && !output.ends_with('\n') {
+        output.push('\n');
+    }
+    atomic_write_file(path, &output)?;
+    Ok(FileAction::Removed)
+}
+
+/// Replace or append a marker-delimited section. Ports
+/// `replaceOrAppendMarkedSection` (shared.ts:141).
+pub fn replace_or_append_marked_section(
+    path: &Path,
+    body: &str,
+    start_marker: &str,
+    end_marker: &str,
+) -> FileAction {
+    let Ok(content) = fs::read_to_string(path) else {
+        let _ = atomic_write_file(path, &format!("{body}\n"));
+        return FileAction::Created;
+    };
+
+    if let (Some(start_idx), Some(end_idx)) = (content.find(start_marker), content.find(end_marker))
+        && end_idx > start_idx
+    {
+        let block_end = end_idx + end_marker.len();
+        let existing_block = &content[start_idx..block_end];
+        if existing_block == body {
+            return FileAction::Unchanged;
+        }
+        let before = &content[..start_idx];
+        let after = &content[block_end..];
+        let _ = atomic_write_file(path, &format!("{before}{body}{after}"));
+        return FileAction::Updated;
+    }
+
+    let trimmed = content.trim_end();
+    let sep = if trimmed.is_empty() { "" } else { "\n\n" };
+    let _ = atomic_write_file(path, &format!("{trimmed}{sep}{body}\n"));
+    // The TS returns 'appended'; callers fold it into 'updated'.
+    FileAction::Updated
+}
+
+/// Preview what [`upsert_instructions_entry`] would do without writing.
+pub fn instructions_entry_action(path: &Path) -> FileAction {
+    let Ok(content) = fs::read_to_string(path) else {
+        return FileAction::Created;
+    };
+    if let (Some(start_idx), Some(end_idx)) = (
+        content.find(REM_GRAPH_SECTION_START),
+        content.find(REM_GRAPH_SECTION_END),
+    ) && end_idx > start_idx
+    {
+        let block_end = end_idx + REM_GRAPH_SECTION_END.len();
+        if &content[start_idx..block_end] == REM_GRAPH_INSTRUCTIONS_BLOCK {
+            return FileAction::Unchanged;
+        }
+    }
+    FileAction::Updated
+}
+
+/// Upsert the RemGraph instructions block. Ports `upsertInstructionsEntry`
+/// (shared.ts:185) — the `appended` action is folded into `Updated` there too.
+pub fn upsert_instructions_entry(path: &Path) -> FileWrite {
+    let action = replace_or_append_marked_section(
+        path,
+        REM_GRAPH_INSTRUCTIONS_BLOCK,
+        REM_GRAPH_SECTION_START,
+        REM_GRAPH_SECTION_END,
+    );
+    FileWrite {
+        path: path.to_path_buf(),
+        action,
+    }
+}
+
+/// Strip the marker block, deleting the file if it becomes empty. Ports
+/// `removeMarkedSection` (shared.ts:204).
+pub fn remove_marked_section(path: &Path, start_marker: &str, end_marker: &str) -> FileAction {
+    if !path.exists() {
+        return FileAction::Kept;
+    }
+    let Ok(content) = fs::read_to_string(path) else {
+        return FileAction::Kept;
+    };
+    let (Some(start_idx), Some(end_idx)) = (content.find(start_marker), content.find(end_marker))
+    else {
+        return FileAction::NotFound;
+    };
+    if end_idx <= start_idx {
+        return FileAction::NotFound;
+    }
+
+    let before = content[..start_idx].trim_end();
+    let after = content[end_idx + end_marker.len()..].trim_start();
+    let join_sep = if !before.is_empty() && !after.is_empty() {
+        "\n\n"
+    } else {
+        ""
+    };
+    let joined = format!("{before}{join_sep}{after}");
+
+    if joined.trim().is_empty() {
+        let _ = fs::remove_file(path);
+    } else {
+        let _ = atomic_write_file(path, &format!("{}\n", joined.trim()));
+    }
+    FileAction::Removed
+}
+
+/// Remove the `rem-graph` MCP server from a `mcpServers` JSON config, pruning an
+/// emptied `mcpServers` wrapper. Shared by the `mcpServers`-shaped targets
+/// (Claude/Cursor/Gemini/Kiro/Antigravity uninstall). Returns whether it removed
+/// anything; the caller persists.
+pub fn remove_rem_graph_from_mcp_servers(config: &mut Map<String, Value>) -> bool {
+    let Some(Value::Object(servers)) = config.get_mut("mcpServers") else {
+        return false;
+    };
+    if servers.remove("rem-graph").is_none() {
+        return false;
+    }
+    if servers.is_empty() {
+        config.remove("mcpServers");
+    }
+    true
+}
+
+// === TOML helpers (port of toml.ts) ===
+
+fn quote_toml_string(s: &str) -> String {
+    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// Build a TOML table block: header line + body. Ports `buildTomlTable`
+/// (toml.ts:52) restricted to string / string-array values.
+pub fn build_toml_table(header: &str, values: &[(&str, TomlValue<'_>)]) -> String {
+    let mut lines = vec![format!("[{header}]")];
+    for (key, value) in values {
+        match value {
+            TomlValue::Str(s) => lines.push(format!("{key} = {}", quote_toml_string(s))),
+            TomlValue::Array(items) => {
+                let parts = items
+                    .iter()
+                    .map(|v| quote_toml_string(v))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                lines.push(format!("{key} = [{parts}]"));
+            }
+        }
+    }
+    lines.join("\n")
+}
+
+pub enum TomlValue<'a> {
+    Str(&'a str),
+    Array(Vec<&'a str>),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum TomlUpsert {
+    Inserted,
+    Replaced,
+    Unchanged,
+}
+
+/// Insert or replace a top-level dotted-key TOML table block. Ports
+/// `upsertTomlTable` (toml.ts:64).
+pub fn upsert_toml_table(content: &str, header: &str, block: &str) -> (String, TomlUpsert) {
+    let header_line = format!("[{header}]");
+    let Some(header_match) = find_header_index(content, &header_line) else {
+        let trimmed = content.trim_end();
+        let sep = if trimmed.is_empty() { "" } else { "\n\n" };
+        return (format!("{trimmed}{sep}{block}\n"), TomlUpsert::Inserted);
+    };
+
+    let block_end = find_next_table_header(content, header_match.line_end);
+    let existing_block = content[header_match.start..block_end].trim_end_matches('\n');
+    if existing_block == block {
+        return (content.to_string(), TomlUpsert::Unchanged);
+    }
+
+    let before_clean = content[..header_match.start].trim_end_matches('\n');
+    let after_clean = content[block_end..].trim_start_matches('\n');
+    let sep_before = if before_clean.is_empty() { "" } else { "\n\n" };
+    let sep_after = if after_clean.is_empty() { "\n" } else { "\n\n" };
+    (
+        format!("{before_clean}{sep_before}{block}{sep_after}{after_clean}"),
+        TomlUpsert::Replaced,
+    )
+}
+
+/// Remove a top-level dotted-key TOML table block. Ports `removeTomlTable`
+/// (toml.ts:108).
+pub fn remove_toml_table(content: &str, header: &str) -> (String, bool) {
+    let header_line = format!("[{header}]");
+    let Some(header_match) = find_header_index(content, &header_line) else {
+        return (content.to_string(), false);
+    };
+    let block_end = find_next_table_header(content, header_match.line_end);
+    let before = content[..header_match.start].trim_end_matches('\n');
+    let after = content[block_end..].trim_start_matches('\n');
+    let sep = if !before.is_empty() && !after.is_empty() {
+        "\n\n"
+    } else {
+        ""
+    };
+    (format!("{before}{sep}{after}"), true)
+}
+
+struct TomlHeaderMatch {
+    start: usize,
+    line_end: usize,
+}
+
+/// Return our table header's line bounds while ignoring header-shaped text inside
+/// multiline values. This deliberately reuses the same lexer as the end scan so
+/// block start and end cannot disagree about TOML state. The line end lets callers
+/// start the end scan after any leading indentation instead of assuming the bare
+/// header's byte length.
+fn find_header_index(content: &str, header_line: &str) -> Option<TomlHeaderMatch> {
+    let mut state = TomlLexState::default();
+    let mut line_start = 0;
+
+    while line_start < content.len() {
+        let newline_idx = content[line_start..]
+            .find('\n')
+            .map(|relative| line_start + relative);
+        let line_end = newline_idx.unwrap_or(content.len());
+        let line = &content[line_start..line_end];
+
+        if state.multiline_string.is_none()
+            && state.array_depth == 0
+            && state.inline_table_depth == 0
+            && line
+                .trim_start_matches(&[' ', '\t'][..])
+                .starts_with(header_line)
+            && is_toml_table_header(line)
+        {
+            return Some(TomlHeaderMatch {
+                start: line_start,
+                line_end,
+            });
+        }
+
+        scan_toml_line(line, &mut state);
+        let Some(newline_idx) = newline_idx else {
+            break;
+        };
+        line_start = newline_idx + 1;
+    }
+
+    None
+}
+
+pub(super) fn contains_toml_table(content: &str, header: &str) -> bool {
+    find_header_index(content, &format!("[{header}]")).is_some()
+}
+
+/// Find the next `[...]` or `[[...]]` TOML table header. Ports
+/// `findNextTableHeader` (toml.ts:140).
+fn find_next_table_header(content: &str, from: usize) -> usize {
+    let mut state = TomlLexState::default();
+    let mut line_start = from;
+    let mut is_header_remainder = true;
+
+    while line_start < content.len() {
+        let newline_idx = content[line_start..]
+            .find('\n')
+            .map(|relative| line_start + relative);
+        let line_end = newline_idx.unwrap_or(content.len());
+        let line = &content[line_start..line_end];
+
+        if !is_header_remainder
+            && state.multiline_string.is_none()
+            && state.array_depth == 0
+            && state.inline_table_depth == 0
+            && is_toml_table_header(line)
+        {
+            return line_start;
+        }
+
+        scan_toml_line(line, &mut state);
+        let Some(newline_idx) = newline_idx else {
+            break;
+        };
+        line_start = newline_idx + 1;
+        is_header_remainder = false;
+    }
+
+    content.len()
+}
+
+#[derive(Default)]
+struct TomlLexState {
+    multiline_string: Option<&'static str>,
+    array_depth: usize,
+    inline_table_depth: usize,
+}
+
+fn is_toml_table_header(line: &str) -> bool {
+    static TOML_TABLE_HEADER: OnceLock<Regex> = OnceLock::new();
+    TOML_TABLE_HEADER
+        .get_or_init(|| {
+            let key_part = r#"(?:[A-Za-z0-9_-]+|"(?:\\.|[^"\\])*"|'[^']*')"#;
+            let dotted_key = format!(r#"{key_part}(?:[ \t]*\.[ \t]*{key_part})*"#);
+            let table = format!(r#"\[[ \t]*{dotted_key}[ \t]*\]"#);
+            let array_table = format!(r#"\[\[[ \t]*{dotted_key}[ \t]*\]\]"#);
+            Regex::new(&format!(
+                r#"^[ \t]*(?:{table}|{array_table})[ \t]*(?:#.*)?\r?$"#
+            ))
+            .expect("static TOML table-header regex must compile")
+        })
+        .is_match(line)
+}
+
+/// Track value constructs that may legally span lines so bracket-shaped string
+/// content and nested arrays cannot be mistaken for sibling table headers.
+fn scan_toml_line(line: &str, state: &mut TomlLexState) {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if let Some(delimiter) = state.multiline_string {
+            let Some(end) = find_multiline_string_end(bytes, i, delimiter) else {
+                return;
+            };
+            i = end + delimiter.len();
+            state.multiline_string = None;
+            continue;
+        }
+
+        if bytes[i] == b'#' {
+            return;
+        }
+
+        let multiline = if bytes[i..].starts_with(b"\"\"\"") {
+            Some("\"\"\"")
+        } else if bytes[i..].starts_with(b"'''") {
+            Some("'''")
+        } else {
+            None
+        };
+        if let Some(delimiter) = multiline {
+            state.multiline_string = Some(delimiter);
+            i += delimiter.len();
+            continue;
+        }
+
+        match bytes[i] {
+            quote @ (b'\"' | b'\'') => {
+                i = skip_single_line_string(bytes, i, quote);
+                continue;
+            }
+            b'[' => state.array_depth += 1,
+            b']' if state.array_depth > 0 => state.array_depth -= 1,
+            b'{' => state.inline_table_depth += 1,
+            b'}' if state.inline_table_depth > 0 => state.inline_table_depth -= 1,
+            _ => {}
+        }
+        i += 1;
+    }
+}
+
+fn find_multiline_string_end(line: &[u8], from: usize, delimiter: &'static str) -> Option<usize> {
+    let delimiter_bytes = delimiter.as_bytes();
+    let mut cursor = from;
+    while cursor + delimiter_bytes.len() <= line.len() {
+        let relative = line[cursor..]
+            .windows(delimiter_bytes.len())
+            .position(|window| window == delimiter_bytes)?;
+        let end = cursor + relative;
+        if delimiter != "\"\"\"" || !is_backslash_escaped(line, end) {
+            return Some(end);
+        }
+        cursor = end + 1;
+    }
+    None
+}
+
+fn is_backslash_escaped(line: &[u8], index: usize) -> bool {
+    let mut backslashes = 0;
+    let mut cursor = index;
+    while cursor > 0 && line[cursor - 1] == b'\\' {
+        backslashes += 1;
+        cursor -= 1;
+    }
+    backslashes % 2 == 1
+}
+
+fn skip_single_line_string(line: &[u8], start: usize, quote: u8) -> usize {
+    let mut i = start + 1;
+    while i < line.len() {
+        if quote == b'\"' && line[i] == b'\\' {
+            i += 2;
+            continue;
+        }
+        if line[i] == quote {
+            return i + 1;
+        }
+        i += 1;
+    }
+    line.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use super::*;
+
+    /// Monotonic per-process serial that makes every [`tmp_path`] directory unique.
+    ///
+    /// A wall-clock timestamp alone is NOT sufficient. `SystemTime::now()` has
+    /// nanosecond resolution on Linux but is only updated at the system timer tick
+    /// on Windows (~15.6 ms), so two of this module's tests — run concurrently in
+    /// threads of ONE process, hence one pid — can observe the SAME `as_nanos()`
+    /// value and land in the SAME directory. `create_dir_all` does not error on
+    /// that, so the two tests silently share a directory and clobber each other's
+    /// fixture files. The serial cannot collide by construction.
+    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+
+    #[test]
+    fn parses_jsonc_with_line_and_block_comments() {
+        let text = r#"{
+            // a line comment
+            "a": 1, /* inline */
+            "b": "keep // and /* */ inside string"
+        }"#;
+        let map = parse_json_object(text).expect("JSONC must parse");
+        assert_eq!(map.get("a"), Some(&serde_json::json!(1)));
+        assert_eq!(
+            map.get("b"),
+            Some(&serde_json::json!("keep // and /* */ inside string"))
+        );
+    }
+
+    #[test]
+    fn parses_jsonc_with_trailing_commas() {
+        let map = parse_json_object("{ \"a\": [1, 2,], \"b\": 3, }").expect("trailing commas ok");
+        assert_eq!(map.get("a"), Some(&serde_json::json!([1, 2])));
+        assert_eq!(map.get("b"), Some(&serde_json::json!(3)));
+    }
+
+    #[test]
+    fn truly_corrupt_text_is_unparseable() {
+        assert!(parse_json_object("{ this is not json").is_none());
+    }
+
+    #[test]
+    fn jsonc_preserves_escaped_quote_inside_string() {
+        let map = parse_json_object(r#"{ "a": "he said \"hi\" // x" }"#).expect("parse");
+        assert_eq!(
+            map.get("a"),
+            Some(&serde_json::json!("he said \"hi\" // x"))
+        );
+    }
+
+    #[test]
+    fn empty_text_parses_to_empty_map() {
+        assert_eq!(parse_json_object("   \n"), Some(Map::new()));
+    }
+
+    #[test]
+    fn to_upstream_json_renders_null_and_number() {
+        let value = serde_json::json!({ "n": null, "x": 42, "arr": [1, 2] });
+        let out = to_upstream_json(&value);
+        assert!(out.contains("\"n\": null"));
+        assert!(out.contains("\"x\": 42"));
+    }
+
+    #[test]
+    fn upsert_nested_key_via_cst_handles_null_and_number_values() {
+        let p = tmp_path("cst.json");
+        fs::write(&p, "{\n  \"cfg\": {}\n}\n").unwrap();
+        let value = serde_json::json!({ "n": null, "x": 7, "on": true, "name": "cg" });
+        let action = upsert_nested_key_jsonc(&p, "cfg", "rem-graph", &value, None).unwrap();
+        assert_eq!(action, FileAction::Updated);
+        let out = fs::read_to_string(&p).unwrap();
+        assert!(out.contains("\"rem-graph\""));
+        assert!(out.contains("null"));
+        assert!(out.contains('7'));
+        let _ = fs::remove_dir_all(p.parent().unwrap());
+    }
+
+    #[test]
+    fn upsert_nested_key_via_cst_handles_backslash_and_control_chars() {
+        let p = tmp_path("cst-backslash.json");
+        fs::write(
+            &p,
+            "{\n  \"mcpServers\": { \"other\": { \"command\": \"foo\" } }\n}\n",
+        )
+        .unwrap();
+        let win = "C:\\Users\\me\\proj\"q\ttab";
+        let value = serde_json::json!({ "command": "rem-graph", "args": ["--path", win] });
+        upsert_nested_key_jsonc(&p, "mcpServers", "rem-graph", &value, None).unwrap();
+        let out = fs::read_to_string(&p).unwrap();
+        let reparsed = parse_json_object(&out).expect("emitted JSONC must re-parse");
+        assert_eq!(
+            reparsed["mcpServers"]["rem-graph"]["args"][1]
+                .as_str()
+                .unwrap(),
+            win
+        );
+        assert!(reparsed["mcpServers"]["other"].is_object());
+        let _ = fs::remove_dir_all(p.parent().unwrap());
+    }
+
+    #[test]
+    fn remove_nested_key_absent_is_not_found() {
+        let p = tmp_path("absent.json");
+        fs::write(&p, "{\n  \"other\": 1\n}\n").unwrap();
+        let action = remove_nested_key_jsonc(&p, "mcpServers", "rem-graph").unwrap();
+        assert_eq!(action, FileAction::NotFound);
+        let _ = fs::remove_dir_all(p.parent().unwrap());
+    }
+
+    #[test]
+    fn marked_section_created_then_updated_then_removed() {
+        let p = tmp_path("AGENTS.md");
+        let start = REM_GRAPH_SECTION_START;
+        let end = REM_GRAPH_SECTION_END;
+
+        let block_v1 = format!("{start}\nv1\n{end}");
+        let created = replace_or_append_marked_section(&p, &block_v1, start, end);
+        assert_eq!(created, FileAction::Created);
+
+        let unchanged = replace_or_append_marked_section(&p, &block_v1, start, end);
+        assert_eq!(unchanged, FileAction::Unchanged);
+
+        let block_v2 = format!("{start}\nv2\n{end}");
+        let updated = replace_or_append_marked_section(&p, &block_v2, start, end);
+        assert_eq!(updated, FileAction::Updated);
+        assert!(fs::read_to_string(&p).unwrap().contains("v2"));
+
+        let removed = remove_marked_section(&p, start, end);
+        assert_eq!(removed, FileAction::Removed);
+        let _ = fs::remove_dir_all(p.parent().unwrap());
+    }
+
+    #[test]
+    fn managed_instructions_are_status_first_and_agent_neutral() {
+        let text = REM_GRAPH_INSTRUCTIONS_BLOCK;
+        assert!(text.contains("`rem_graph_status`"));
+        assert!(text.contains("`rem-graph status . --json`"));
+        assert!(text.contains("`rem_graph_search`"));
+        assert!(text.contains("`rem-graph search \"<symbol>\" -p .`"));
+        assert!(text.contains("`rem-graph <command> --help`"));
+        assert!(text.contains("caller/callee trail"));
+        assert!(text.contains("do not create one unless the user asks"));
+        assert!(!text.contains("deferred"));
+        assert!(!text.contains("tool search"));
+    }
+
+    #[test]
+    fn instructions_entry_action_previews_without_writing() {
+        let p = tmp_path("AGENTS-preview.md");
+        assert_eq!(instructions_entry_action(&p), FileAction::Created);
+        assert!(!p.exists());
+
+        fs::write(
+            &p,
+            format!("user content\n\n{REM_GRAPH_SECTION_START}\nold\n{REM_GRAPH_SECTION_END}\n"),
+        )
+        .unwrap();
+        assert_eq!(instructions_entry_action(&p), FileAction::Updated);
+        assert!(fs::read_to_string(&p).unwrap().contains("\nold\n"));
+
+        upsert_instructions_entry(&p);
+        assert_eq!(instructions_entry_action(&p), FileAction::Unchanged);
+        let _ = fs::remove_dir_all(p.parent().unwrap());
+    }
+
+    #[test]
+    fn marked_section_appends_to_existing_body() {
+        let p = tmp_path("doc.md");
+        fs::write(&p, "existing user content\n").unwrap();
+        let block = format!("{REM_GRAPH_SECTION_START}\nours\n{REM_GRAPH_SECTION_END}");
+        let action = replace_or_append_marked_section(
+            &p,
+            &block,
+            REM_GRAPH_SECTION_START,
+            REM_GRAPH_SECTION_END,
+        );
+        assert_eq!(action, FileAction::Updated);
+        let out = fs::read_to_string(&p).unwrap();
+        assert!(out.contains("existing user content"));
+        assert!(out.contains("ours"));
+        let _ = fs::remove_dir_all(p.parent().unwrap());
+    }
+
+    #[test]
+    fn remove_marked_section_kept_when_missing_file() {
+        let p = tmp_path("nope.md");
+        assert_eq!(
+            remove_marked_section(&p, REM_GRAPH_SECTION_START, REM_GRAPH_SECTION_END),
+            FileAction::Kept
+        );
+        let _ = fs::remove_dir_all(p.parent().unwrap());
+    }
+
+    #[test]
+    fn remove_marked_section_not_found_when_no_markers() {
+        let p = tmp_path("plain.md");
+        fs::write(&p, "no markers here\n").unwrap();
+        assert_eq!(
+            remove_marked_section(&p, REM_GRAPH_SECTION_START, REM_GRAPH_SECTION_END),
+            FileAction::NotFound
+        );
+        let _ = fs::remove_dir_all(p.parent().unwrap());
+    }
+
+    #[test]
+    fn remove_rem_graph_from_mcp_servers_variants() {
+        let mut absent = Map::new();
+        assert!(!remove_rem_graph_from_mcp_servers(&mut absent));
+
+        let mut no_key: Map<String, Value> =
+            serde_json::from_str("{ \"mcpServers\": { \"other\": { \"command\": \"x\" } } }")
+                .unwrap();
+        assert!(!remove_rem_graph_from_mcp_servers(&mut no_key));
+
+        let mut only_cg: Map<String, Value> =
+            serde_json::from_str("{ \"mcpServers\": { \"rem-graph\": {} } }").unwrap();
+        assert!(remove_rem_graph_from_mcp_servers(&mut only_cg));
+        assert!(
+            only_cg.get("mcpServers").is_none(),
+            "emptied wrapper pruned"
+        );
+
+        let mut with_sibling: Map<String, Value> =
+            serde_json::from_str("{ \"mcpServers\": { \"rem-graph\": {}, \"other\": {} } }")
+                .unwrap();
+        assert!(remove_rem_graph_from_mcp_servers(&mut with_sibling));
+        assert!(with_sibling["mcpServers"].get("other").is_some());
+    }
+
+    #[test]
+    fn toml_table_insert_replace_unchanged_remove() {
+        let block = build_toml_table(
+            "mcp_servers.rem-graph",
+            &[
+                ("command", TomlValue::Str("rem-graph")),
+                ("args", TomlValue::Array(vec!["serve", "--mcp"])),
+            ],
+        );
+        assert!(block.contains("[mcp_servers.rem-graph]"));
+        assert!(block.contains("command = \"rem-graph\""));
+        assert!(block.contains("args = [\"serve\", \"--mcp\"]"));
+
+        let (inserted, kind) = upsert_toml_table("", "mcp_servers.rem-graph", &block);
+        assert_eq!(kind, TomlUpsert::Inserted);
+        assert!(inserted.contains("[mcp_servers.rem-graph]"));
+
+        let (unchanged, kind) = upsert_toml_table(&inserted, "mcp_servers.rem-graph", &block);
+        assert_eq!(kind, TomlUpsert::Unchanged);
+        assert_eq!(unchanged, inserted);
+
+        let stale = "[mcp_servers.rem-graph]\ncommand = \"old\"\n\n[other]\nx = 1\n";
+        let (replaced, kind) = upsert_toml_table(stale, "mcp_servers.rem-graph", &block);
+        assert_eq!(kind, TomlUpsert::Replaced);
+        assert!(replaced.contains("command = \"rem-graph\""));
+        assert!(replaced.contains("[other]"));
+
+        let (removed, did_remove) = remove_toml_table(&replaced, "mcp_servers.rem-graph");
+        assert!(did_remove);
+        assert!(!removed.contains("[mcp_servers.rem-graph]"));
+        assert!(removed.contains("[other]"));
+
+        let (unchanged_remove, did_remove) =
+            remove_toml_table("[other]\nx = 1\n", "mcp_servers.rem-graph");
+        assert!(!did_remove);
+        assert!(unchanged_remove.contains("[other]"));
+    }
+
+    #[test]
+    fn toml_upsert_replaces_indented_header_with_canonical_header() {
+        let content = concat!(
+            "# fixture — valid TOML\n",
+            "[[user.tools]]\n",
+            "name = \"keep\"\n",
+            "\n",
+            "  [mcp_servers.rem-graph]\n",
+            "  command = \"old\"\n",
+        );
+        let block = concat!(
+            "[mcp_servers.rem-graph]\n",
+            "command = \"rem-graph\"\n",
+            "args = [\"serve\", \"--mcp\"]",
+        );
+        toml::from_str::<toml::Value>(content).expect("fixture must be valid TOML");
+
+        let (updated, action) = upsert_toml_table(content, "mcp_servers.rem-graph", block);
+
+        toml::from_str::<toml::Value>(&updated)
+            .expect("install replacement must not create a duplicate TOML table");
+        assert_eq!(action, TomlUpsert::Replaced);
+        assert_eq!(updated.matches("[mcp_servers.rem-graph]").count(), 1);
+        assert!(
+            updated
+                .lines()
+                .any(|line| line == "[mcp_servers.rem-graph]")
+        );
+        assert!(
+            !updated
+                .lines()
+                .any(|line| line == "  [mcp_servers.rem-graph]")
+        );
+        assert!(updated.contains("name = \"keep\""));
+    }
+
+    #[test]
+    fn toml_remove_removes_indented_header() {
+        let content = concat!(
+            "[[user.tools]]\n",
+            "name = \"keep\"\n",
+            "\n",
+            "  [mcp_servers.rem-graph]\n",
+            "  command = \"old\"\n",
+        );
+
+        let (updated, removed) = remove_toml_table(content, "mcp_servers.rem-graph");
+
+        assert!(removed);
+        assert!(!updated.contains("[mcp_servers.rem-graph]"));
+        assert!(updated.contains("name = \"keep\""));
+        toml::from_str::<toml::Value>(&updated).expect("uninstall result must be valid TOML");
+    }
+
+    #[test]
+    fn toml_upsert_replaces_tab_indented_header() {
+        let content = "[user]\nname = \"keep\"\n\n\t[mcp_servers.rem-graph]\ncommand = \"old\"\n";
+        let block = "[mcp_servers.rem-graph]\ncommand = \"rem-graph\"";
+
+        let (updated, action) = upsert_toml_table(content, "mcp_servers.rem-graph", block);
+
+        assert_eq!(action, TomlUpsert::Replaced);
+        assert_eq!(updated.matches("[mcp_servers.rem-graph]").count(), 1);
+        assert!(
+            updated
+                .lines()
+                .any(|line| line == "[mcp_servers.rem-graph]")
+        );
+        toml::from_str::<toml::Value>(&updated).expect("updated TOML must stay valid");
+    }
+
+    #[test]
+    fn toml_upsert_still_replaces_column_zero_header() {
+        let content = "[mcp_servers.rem-graph]\ncommand = \"old\"\n";
+        let block = "[mcp_servers.rem-graph]\ncommand = \"rem-graph\"";
+
+        let (updated, action) = upsert_toml_table(content, "mcp_servers.rem-graph", block);
+
+        assert_eq!(action, TomlUpsert::Replaced);
+        assert_eq!(updated, format!("{block}\n"));
+    }
+
+    #[test]
+    fn toml_string_escaping_quotes_and_backslashes() {
+        let block = build_toml_table("h", &[("path", TomlValue::Str("C:\\a\\\"b\""))]);
+        assert!(block.contains("\\\\"));
+        assert!(block.contains("\\\""));
+    }
+
+    #[test]
+    fn toml_remove_preserves_trailing_array_of_tables() {
+        let trailing = "[[mcp_servers.other.env]]\nname = \"KEEP_ME\"\nvalue = \"critical\"\n";
+        let content = format!("[mcp_servers.rem-graph]\ncommand = \"rem-graph\"\n\n{trailing}");
+
+        let (removed, did_remove) = remove_toml_table(&content, "mcp_servers.rem-graph");
+
+        assert!(did_remove);
+        assert_eq!(removed, trailing);
+    }
+
+    #[test]
+    fn toml_upsert_preserves_trailing_array_of_tables() {
+        let trailing = "[[mcp_servers.other.env]]\nname = \"KEEP_ME\"\n";
+        let content = format!("[mcp_servers.rem-graph]\ncommand = \"old\"\n\n{trailing}");
+        let block = "[mcp_servers.rem-graph]\ncommand = \"rem-graph\"";
+
+        let (replaced, kind) = upsert_toml_table(&content, "mcp_servers.rem-graph", block);
+
+        assert_eq!(kind, TomlUpsert::Replaced);
+        assert!(replaced.contains(trailing));
+    }
+
+    #[test]
+    fn toml_header_shape_inside_multiline_string_is_not_a_boundary() {
+        let content = "[a]\ns = \"\"\"\n[not_a_header]\n\"\"\"\n[real]\nx = 1\n";
+
+        assert_eq!(
+            find_next_table_header(content, "[a]".len()),
+            content.find("[real]").unwrap()
+        );
+    }
+
+    #[test]
+    fn toml_header_shape_inside_multiline_array_is_not_a_boundary() {
+        let content = "[a]\nvalues = [\n[nested]\n]\n[real]\nx = 1\n";
+
+        assert_eq!(
+            find_next_table_header(content, "[a]".len()),
+            content.find("[real]").unwrap()
+        );
+    }
+
+    #[test]
+    fn toml_header_with_trailing_comment_is_a_boundary() {
+        let content = "[a]\nx = 1\n[foo] # comment\ny = 2\n";
+
+        assert_eq!(
+            find_next_table_header(content, "[a]".len()),
+            content.find("[foo]").unwrap()
+        );
+    }
+
+    #[test]
+    fn toml_quoted_key_headers_are_boundaries() {
+        for header in ["[\"weird.key\"]", "['literal']"] {
+            let content = format!("[a]\nx = 1\n{header}\ny = 2\n");
+
+            assert_eq!(
+                find_next_table_header(&content, "[a]".len()),
+                content.find(header).unwrap(),
+                "failed to recognize {header}"
+            );
+        }
+    }
+
+    #[test]
+    fn toml_remove_preserves_plain_sibling_table() {
+        let sibling = "[mcp_servers.other]\ncommand = \"other\"\n";
+        let content = format!("[mcp_servers.rem-graph]\ncommand = \"rem-graph\"\n\n{sibling}");
+
+        let (removed, did_remove) = remove_toml_table(&content, "mcp_servers.rem-graph");
+
+        assert!(did_remove);
+        assert_eq!(removed, sibling);
+    }
+
+    #[test]
+    fn toml_remove_preserves_crlf_array_of_tables_byte_for_byte() {
+        let trailing = "[[mcp_servers.other.env]]\r\nname = \"KEEP_ME\"\r\n";
+        let content =
+            format!("[mcp_servers.rem-graph]\r\ncommand = \"rem-graph\"\r\n\r\n{trailing}");
+
+        let (removed, did_remove) = remove_toml_table(&content, "mcp_servers.rem-graph");
+
+        assert!(did_remove);
+        assert_eq!(removed, trailing);
+    }
+
+    #[test]
+    fn toml_header_shape_inside_multiline_inline_table_is_not_a_boundary() {
+        let content = concat!(
+            "[a]\n",
+            "x = { a = 1,\n",
+            "[not_a_header]\n",
+            "  b = \"[not_a_header]\" }\n",
+            "[real]\n",
+            "x = 1\n",
+        );
+
+        assert_eq!(
+            find_next_table_header(content, "[a]".len()),
+            content.find("[real]").unwrap()
+        );
+    }
+
+    #[test]
+    fn toml_odd_backslash_escaped_multiline_delimiter_stays_open() {
+        let content = r#"[a]
+s = """text \""" still inside
+[fake]
+still inside"""
+[real]
+x = 1
+"#;
+
+        assert_eq!(
+            find_next_table_header(content, "[a]".len()),
+            content.find("[real]").unwrap()
+        );
+    }
+
+    #[test]
+    fn toml_non_ascii_content_is_char_boundary_safe() {
+        let trailing = "[[mcp_servers.other.env]]\nname = \"KEEP_ME\"\n";
+        let content = format!("[mcp_servers.rem-graph]\nname = \"配置项 🎯\"\n\n{trailing}");
+
+        let (removed, did_remove) =
+            std::panic::catch_unwind(|| remove_toml_table(&content, "mcp_servers.rem-graph"))
+                .expect("non-ASCII TOML must not panic");
+
+        assert!(did_remove);
+        assert_eq!(removed, trailing);
+    }
+
+    #[test]
+    fn toml_even_backslashes_allow_multiline_delimiter_to_close() {
+        let content = r#"[a]
+s = """text \\"""
+[real]
+x = 1
+"#;
+
+        assert_eq!(
+            find_next_table_header(content, "[a]".len()),
+            content.find("[real]").unwrap()
+        );
+    }
+
+    fn assert_decoy_upsert_preserves_user_data(content: &str) {
+        toml::from_str::<toml::Value>(content).expect("test fixture must be valid TOML");
+        let block = concat!(
+            "[mcp_servers.rem-graph]\n",
+            "command = \"rem-graph\"\n",
+            "args = [\"serve\", \"--mcp\"]",
+        );
+
+        let (updated, action) = upsert_toml_table(content, "mcp_servers.rem-graph", block);
+
+        if !updated.contains("important-user-tool") {
+            let validity = match toml::from_str::<toml::Value>(&updated) {
+                Ok(_) => "resulting TOML unexpectedly remains valid".to_string(),
+                Err(error) => format!("resulting TOML is invalid: {error}"),
+            };
+            panic!(
+                "upsert silently removed trailing user data: input={} bytes, output={} bytes; {validity}\n{updated}",
+                content.len(),
+                updated.len(),
+            );
+        }
+
+        assert_eq!(action, TomlUpsert::Inserted);
+        assert!(updated.starts_with(content.trim_end()));
+        toml::from_str::<toml::Value>(&updated).expect("updated config must remain valid TOML");
+    }
+
+    #[test]
+    fn toml_upsert_ignores_column_zero_header_decoy_in_basic_multiline_string() {
+        let content = r#"model = "gpt-5"
+
+[settings]
+instructions = """
+To wire up rem-graph, add this to your config:
+
+[mcp_servers.rem-graph]
+command = "rem-graph"
+args = ["serve", "--mcp"]
+"""
+
+[[mcp_servers.other.tools]]
+name = "important-user-tool"
+token = "keep-this"
+"#;
+
+        assert_decoy_upsert_preserves_user_data(content);
+    }
+
+    #[test]
+    fn toml_upsert_ignores_column_zero_header_decoy_in_literal_multiline_string() {
+        let content = r#"model = "gpt-5"
+
+[settings]
+instructions = '''
+To wire up rem-graph, add this to your config:
+
+[mcp_servers.rem-graph]
+command = "rem-graph"
+args = ["serve", "--mcp"]
+'''
+
+[[mcp_servers.other.tools]]
+name = "important-user-tool"
+token = "keep-this"
+"#;
+
+        assert_decoy_upsert_preserves_user_data(content);
+    }
+
+    #[test]
+    fn toml_upsert_ignores_header_decoy_closed_on_same_content_line() {
+        let content = r#"model = "gpt-5"
+
+[settings]
+instructions = """
+To wire up rem-graph, add this to your config:
+[mcp_servers.rem-graph]"""
+
+[[mcp_servers.other.tools]]
+name = "important-user-tool"
+token = "keep-this"
+"#;
+
+        assert_decoy_upsert_preserves_user_data(content);
+    }
+
+    #[test]
+    fn toml_upsert_still_ignores_indented_header_decoy() {
+        let content = r#"[settings]
+instructions = """
+    [mcp_servers.rem-graph]
+"""
+
+[[mcp_servers.other.tools]]
+name = "important-user-tool"
+"#;
+
+        assert_decoy_upsert_preserves_user_data(content);
+    }
+
+    #[test]
+    fn toml_upsert_still_ignores_header_decoy_in_comment() {
+        let content = r#"[settings]
+# [mcp_servers.rem-graph]
+enabled = true
+
+[[mcp_servers.other.tools]]
+name = "important-user-tool"
+"#;
+
+        assert_decoy_upsert_preserves_user_data(content);
+    }
+
+    #[test]
+    fn toml_upsert_still_ignores_header_decoy_as_quoted_array_element() {
+        let content = r#"[settings]
+examples = [
+    "[mcp_servers.rem-graph]",
+]
+
+[[mcp_servers.other.tools]]
+name = "important-user-tool"
+"#;
+
+        assert_decoy_upsert_preserves_user_data(content);
+    }
+
+    #[test]
+    fn toml_upsert_still_uses_real_header_before_multiline_decoy() {
+        let content = r#"[mcp_servers.rem-graph]
+command = "old"
+
+[settings]
+instructions = """
+[mcp_servers.rem-graph]
+"""
+
+[[mcp_servers.other.tools]]
+name = "important-user-tool"
+"#;
+        let block = "[mcp_servers.rem-graph]\ncommand = \"rem-graph\"";
+
+        let (updated, action) = upsert_toml_table(content, "mcp_servers.rem-graph", block);
+
+        assert_eq!(action, TomlUpsert::Replaced);
+        assert!(updated.contains("important-user-tool"));
+        assert!(updated.contains("instructions = \"\"\"\n[mcp_servers.rem-graph]\n\"\"\""));
+        let parsed = toml::from_str::<toml::Value>(&updated).expect("updated TOML must stay valid");
+        assert_eq!(
+            parsed["mcp_servers"]["rem-graph"]["command"].as_str(),
+            Some("rem-graph")
+        );
+    }
+
+    #[test]
+    fn read_outcome_missing_parsed_unparseable() {
+        let dir = std::env::temp_dir().join(format!(
+            "cg-shared-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+
+        let missing = dir.join("missing.json");
+        assert!(matches!(read_config_file(&missing), ConfigRead::Missing));
+
+        let jsonc = dir.join("config.jsonc");
+        fs::write(&jsonc, "{\n  // c\n  \"x\": 1,\n}\n").unwrap();
+        match read_config_file(&jsonc) {
+            ConfigRead::Parsed(map) => assert_eq!(map.get("x"), Some(&serde_json::json!(1))),
+            other => panic!("expected Parsed, got {:?}", std::mem::discriminant(&other)),
+        }
+
+        let corrupt = dir.join("corrupt.json");
+        let raw = "{ broken not json";
+        fs::write(&corrupt, raw).unwrap();
+        assert!(matches!(
+            read_config_file(&corrupt),
+            ConfigRead::Unparseable
+        ));
+        assert_eq!(
+            fs::read_to_string(&corrupt).unwrap(),
+            raw,
+            "unparseable file must be left byte-for-byte unchanged"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Reading a config is read-only (upstream #1870): every target's
+    /// `detect()` reads its agent's config on every run, and `install
+    /// --refresh` skips unconfigured agents on that answer, so a read must not
+    /// leave a `.backup` beside a config rem-graph never touches. A backup is
+    /// made where a config is about to be replaced, or before a write path
+    /// skips one it cannot parse.
+    #[test]
+    fn reading_an_unparseable_config_leaves_no_backup() {
+        let config = tmp_path("mcp_config.json");
+        let backup = config.with_extension("backup");
+        fs::write(&config, "{ broken").unwrap();
+
+        assert!(read_json_file(&config).is_empty());
+        assert!(!backup.exists(), "a read is not a write");
+
+        assert!(matches!(read_config_file(&config), ConfigRead::Unparseable));
+        assert_eq!(fs::read_to_string(&backup).unwrap(), "{ broken");
+        fs::remove_file(&backup).unwrap();
+
+        let mut data = Map::new();
+        data.insert("k".to_string(), Value::from(1));
+        write_json_file(&config, &data).unwrap();
+        assert_eq!(fs::read_to_string(&backup).unwrap(), "{ broken");
+
+        fs::remove_file(&backup).unwrap();
+        write_json_file(&config, &data).unwrap();
+        assert!(!backup.exists(), "a parseable config needs no backup");
+        let _ = fs::remove_dir_all(config.parent().unwrap());
+    }
+
+    fn tmp_path(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "cg-jsonc-{}-{}-{}",
+            std::process::id(),
+            NEXT_TEMP.fetch_add(1, Ordering::Relaxed),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir.join(name)
+    }
+
+    #[test]
+    fn upsert_preserves_comments_and_key_order() {
+        let p = tmp_path("opencode.json");
+        let original = "{\n  // lead comment\n  \"$schema\": \"https://x\",\n  \"theme\": \"dark\", // trailing\n  \"mcp\": {\n    \"existing\": { \"enabled\": true }\n  },\n  \"zzz\": \"last\"\n}\n";
+        fs::write(&p, original).unwrap();
+        let value = serde_json::json!({"type": "local", "enabled": true});
+        let action =
+            upsert_nested_key_jsonc(&p, "mcp", "rem-graph", &value, Some("https://x")).unwrap();
+        assert_eq!(action, FileAction::Updated);
+        let out = fs::read_to_string(&p).unwrap();
+        assert!(out.contains("// lead comment"), "lead comment preserved");
+        assert!(out.contains("// trailing"), "trailing comment preserved");
+        assert!(out.contains("\"existing\""), "sibling preserved");
+        assert!(out.contains("\"rem-graph\""), "rem-graph inserted");
+        let theme_at = out.find("\"theme\"").unwrap();
+        let zzz_at = out.find("\"zzz\"").unwrap();
+        assert!(theme_at < zzz_at, "original key order preserved");
+        let _ = fs::remove_dir_all(p.parent().unwrap());
+    }
+
+    #[test]
+    fn upsert_is_idempotent() {
+        let p = tmp_path("conf.json");
+        fs::write(&p, "{\n  // keep\n  \"mcpServers\": {}\n}\n").unwrap();
+        let value = serde_json::json!({"command": "rem-graph"});
+        let first = upsert_nested_key_jsonc(&p, "mcpServers", "rem-graph", &value, None).unwrap();
+        assert_eq!(first, FileAction::Updated);
+        let after_first = fs::read_to_string(&p).unwrap();
+        let second = upsert_nested_key_jsonc(&p, "mcpServers", "rem-graph", &value, None).unwrap();
+        assert_eq!(second, FileAction::Unchanged);
+        assert_eq!(
+            fs::read_to_string(&p).unwrap(),
+            after_first,
+            "no churn on re-run"
+        );
+        assert!(after_first.contains("// keep"));
+        let _ = fs::remove_dir_all(p.parent().unwrap());
+    }
+
+    #[test]
+    fn remove_preserves_comments() {
+        let p = tmp_path("conf.json");
+        fs::write(
+            &p,
+            "{\n  // keep me\n  \"mcpServers\": {\n    \"other\": 1,\n    \"rem-graph\": { \"x\": 1 }\n  }\n}\n",
+        )
+        .unwrap();
+        let action = remove_nested_key_jsonc(&p, "mcpServers", "rem-graph").unwrap();
+        assert_eq!(action, FileAction::Removed);
+        let out = fs::read_to_string(&p).unwrap();
+        assert!(out.contains("// keep me"), "comment preserved on remove");
+        assert!(out.contains("\"other\""), "sibling preserved");
+        assert!(!out.contains("\"rem-graph\""), "rem-graph removed");
+        let _ = fs::remove_dir_all(p.parent().unwrap());
+    }
+}

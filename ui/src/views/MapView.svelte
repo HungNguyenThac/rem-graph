@@ -62,7 +62,7 @@
   // request; the choice survives a reload but is per browser — a preference,
   // not a fact about the project. Same storage shape as the Screens and Steps
   // keys. (Upstream opened the full key by default, over the map.)
-  const LEGEND_KEY = 'semgraph-ui:map-legend';
+  const LEGEND_KEY = 'rem-graph-ui:map-legend';
   let legendOpen = $state(readLegendOpen());
   function readLegendOpen(): boolean {
     try {

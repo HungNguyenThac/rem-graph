@@ -1,11 +1,11 @@
 {
-  "name": "@colbymchenry/semgraph-ui",
+  "name": "@colbymchenry/rem-graph-ui",
   "private": true,
   "version": "1.6.0",
   "type": "module",
-  "description": "The Semgraph reader as Svelte components: Symbol view, Flow strip and architecture Map behind one data adapter.",
+  "description": "The RemGraph reader as Svelte components: Symbol view, Flow strip and architecture Map behind one data adapter.",
   "keywords": [
-    "semgraph",
+    "rem-graph",
     "svelte",
     "code-intelligence",
     "knowledge-graph"

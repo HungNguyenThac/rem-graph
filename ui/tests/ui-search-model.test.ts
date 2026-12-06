@@ -71,7 +71,7 @@ describe('the flow grammar', () => {
   it('asks about the last segment of a qualified name', () => {
     // `Class.method` names the method; the class is how you say WHICH one, and
     // the search ranks that out on its own.
-    expect(parseFlowQuery('how does Semgraph.sync reach Cache.read')).toEqual({
+    expect(parseFlowQuery('how does RemGraph.sync reach Cache.read')).toEqual({
       from: 'sync',
       to: 'read',
     });

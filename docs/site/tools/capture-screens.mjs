@@ -17,7 +17,7 @@
  * non-2xx request, or a symbol lookup that does not find exactly one match.
  *
  * Only Chrome's DevTools protocol is used, over Node's built-in WebSocket; nothing is installed.
- * SEMGRAPH_CHROME names the Chrome or Chromium executable.
+ * REM_GRAPH_CHROME names the Chrome or Chromium executable.
  */
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -30,9 +30,9 @@ if (!base) {
   console.error("usage: node capture-screens.mjs <viewer-url> [out-dir]");
   process.exit(2);
 }
-const CHROME = process.env.SEMGRAPH_CHROME;
+const CHROME = process.env.REM_GRAPH_CHROME;
 if (!CHROME || !existsSync(CHROME)) {
-  console.error("set SEMGRAPH_CHROME to a Chrome or Chromium executable");
+  console.error("set REM_GRAPH_CHROME to a Chrome or Chromium executable");
   process.exit(2);
 }
 const outDir = resolve(outArg ?? join(here, "../public/screens"));
@@ -48,13 +48,13 @@ const SYMBOLS = {
     query: "IndexPaths::resolve",
     qualifiedName: "IndexPaths::resolve",
     kind: "method",
-    file: "crates/semgraph-core/src/index_paths.rs",
+    file: "crates/rem-graph-core/src/index_paths.rs",
   },
   frameworkResolver: {
     query: "FrameworkResolver",
     qualifiedName: "FrameworkResolver",
     kind: "trait",
-    file: "crates/semgraph-resolve/src/framework.rs",
+    file: "crates/rem-graph-resolve/src/framework.rs",
   },
 };
 
@@ -63,7 +63,7 @@ const CAPTURES = [
   ["viewer-home", () => "/", "Index composition"],
   ["viewer-symbol", (ids) => `/s/${ids.resolve}`, "Called by"],
   ["viewer-hierarchy", (ids) => `/s/${ids.frameworkResolver}`, "Type hierarchy"],
-  ["viewer-file", () => "/file/crates/semgraph-core/src/index_paths.rs", "Outline"],
+  ["viewer-file", () => "/file/crates/rem-graph-core/src/index_paths.rs", "Outline"],
   ["viewer-flow", () => "/flow?from=cmd_explore&to=explore_file_header", "Every hop"],
   ["viewer-map", () => "/map?root=crates&depth=1", "Architecture map"],
   ["viewer-dead", () => "/dead", "What the list leaves out"],
@@ -235,7 +235,7 @@ try {
   // localStorage belongs to the viewer's origin, so the theme is set from one of its pages.
   await load("/");
   for (const theme of THEMES) {
-    await evaluate(`localStorage.setItem('semgraph-ui.theme', '${theme}'); true`);
+    await evaluate(`localStorage.setItem('rem-graph-ui.theme', '${theme}'); true`);
     for (const [name, route, expected] of CAPTURES) {
       const hash = route(ids);
       await load(hash);

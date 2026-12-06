@@ -1,0 +1,45 @@
+[package]
+name = "rem-graph-watch"
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+rust-version.workspace = true
+description = "Debounced file watcher and incremental sync for RemGraph-rs."
+readme = "../../README.md"
+
+[features]
+# Test seams for dependents' test builds (e.g. publishing a watcher health
+# without a running watcher). NEVER enabled in the shipped binary.
+test-hooks = []
+
+[dependencies]
+serde = { workspace = true }
+anyhow = { workspace = true }
+notify = { workspace = true }
+rusqlite = { workspace = true }
+serde_json = { workspace = true }
+rem-graph-core = { path = "../rem-graph-core" }
+rem-graph-embed = { path = "../rem-graph-embed" }
+rem-graph-extract = { path = "../rem-graph-extract" }
+rem-graph-resolve = { path = "../rem-graph-resolve" }
+rem-graph-store = { path = "../rem-graph-store" }
+rayon = { workspace = true }
+tracing = { workspace = true }
+tree-sitter = { workspace = true }
+
+[dev-dependencies]
+# Self-reference with `test-hooks`, so integration tests compile the writer
+# seams in (the pattern `rem-graph-mcp` uses); the shipped binary never does.
+rem-graph-watch = { path = ".", features = ["test-hooks"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_System_Threading",
+] }

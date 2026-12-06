@@ -1,15 +1,15 @@
-"""G0 (design T6): score semgraph on Semble's benchmark with Semble's own metric.
+"""G0 (design T6): score rem-graph on Semble's benchmark with Semble's own metric.
 
 Run from the Semble checkout so its `benchmarks` package and `semble` import:
 
     cd semble && uv run python ../rem-graph/scripts/agent-eval/g0.py \
-        --bin ../rem-graph/target/release/semgraph --out /tmp/g0.jsonl [--repo flask]
+        --bin ../rem-graph/target/release/rem-graph --out /tmp/g0.jsonl [--repo flask]
 
 Per query it records NDCG@10 for four rankings, all scored by Semble's
 `target_matches_location` + `ndcg_at_k` (the body of `metrics.target_rank`):
-  port    top-10 chunks of semgraph's port of Semble search (same unit as 0.855)
+  port    top-10 chunks of rem-graph's port of Semble search (same unit as 0.855)
   seeds   the roots `explore` starts from (<= 8 symbols), semantic on
-  graph   the roots with SEMGRAPH_SEMANTIC=0 (CodeGraph name search, the baseline)
+  graph   the roots with REM_GRAPH_SEMANTIC=0 (CodeGraph name search, the baseline)
   semble  real `semble` top-10 chunks on the same checkout (parity reference)
 plus the top-10 overlap of port vs semble and the classifier route.
 """
@@ -41,10 +41,10 @@ def ndcg10(locs: list[tuple[str, int, int]], task: Task) -> float:
 
 
 def probe(bin_: str, root: Path, queries: list[str], semantic: bool) -> list[dict]:
-    env = {**os.environ, "SEMGRAPH_NO_DAEMON": "1", "SEMGRAPH_NO_WATCH": "1"}
-    env.pop("SEMGRAPH_SEMANTIC", None)
+    env = {**os.environ, "REM_GRAPH_NO_DAEMON": "1", "REM_GRAPH_NO_WATCH": "1"}
+    env.pop("REM_GRAPH_SEMANTIC", None)
     if not semantic:
-        env["SEMGRAPH_SEMANTIC"] = "0"
+        env["REM_GRAPH_SEMANTIC"] = "0"
     # One query per line: flatten any newline so lines stay aligned with tasks.
     stdin = "".join(q.replace("\n", " ") + "\n" for q in queries)
     out = subprocess.run(
@@ -61,9 +61,9 @@ def locs(items: list[dict]) -> list[tuple[str, int, int]]:
 
 def run_repo(bin_: str, spec, tasks: list[Task], with_semble: bool) -> list[dict]:
     root = spec.benchmark_dir
-    if not (root / ".semgraph").exists():
+    if not (root / ".rem-graph").exists():
         subprocess.run([bin_, "init", str(root)], check=True, capture_output=True,
-                       env={**os.environ, "SEMGRAPH_NO_DAEMON": "1", "SEMGRAPH_NO_WATCH": "1"})
+                       env={**os.environ, "REM_GRAPH_NO_DAEMON": "1", "REM_GRAPH_NO_WATCH": "1"})
     queries = [t.query for t in tasks]
     on = probe(bin_, root, queries, semantic=True)
     off = probe(bin_, root, queries, semantic=False)
@@ -133,7 +133,7 @@ def main() -> None:
     ap.add_argument("--repo", action="append", default=[])
     ap.add_argument("--no-semble", action="store_true", help="skip the real-semble parity reference")
     ap.add_argument("--skip-language", action="append", default=[],
-                    help="leave out a language semgraph does not index (the G0 gate skips bash, zig, elixir, haskell)")
+                    help="leave out a language rem-graph does not index (the G0 gate skips bash, zig, elixir, haskell)")
     args = ap.parse_args()
 
     specs, tasks = load_filtered_tasks(args.repo or None, None)

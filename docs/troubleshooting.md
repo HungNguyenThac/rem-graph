@@ -5,22 +5,22 @@
 `init`, `index`, and `sync` can write an opt-in JSONL diagnostic log:
 
 ```bash
-semgraph init /path/to/project --debug
-semgraph index /path/to/project --debug
-semgraph sync /path/to/project --debug
+rem-graph init /path/to/project --debug
+rem-graph index /path/to/project --debug
+rem-graph sync /path/to/project --debug
 
 # Choose the output path explicitly; this also enables diagnostics.
-semgraph index /path/to/project --debug-log /tmp/semgraph-index.jsonl
+rem-graph index /path/to/project --debug-log /tmp/rem-graph-index.jsonl
 ```
 
 The default path is:
 
 ```text
-.semgraph/diagnostics/<command>-<UTC timestamp>-<pid>.jsonl
+.rem-graph/diagnostics/<command>-<UTC timestamp>-<pid>.jsonl
 ```
 
 The CLI prints the selected path once, including with `--quiet --debug`.
-`init` does not create `.semgraph` early: it starts the log in a temporary
+`init` does not create `.rem-graph` early: it starts the log in a temporary
 project-root file, then moves it into `diagnostics/` after the rebuild owns a
 valid index root.
 
@@ -41,14 +41,14 @@ protocol leaves it in `phase=building` rather than publishing a partial index.
 remain separate and compatible:
 
 ```bash
-SEMGRAPH_DEBUG=1 semgraph index /path/to/project
-RUST_LOG=semgraph_resolve=debug semgraph index /path/to/project
+REM_GRAPH_DEBUG=1 rem-graph index /path/to/project
+RUST_LOG=rem_graph_resolve=debug rem-graph index /path/to/project
 ```
 
 When reporting an indexing problem, include both:
 
 ```bash
-semgraph --version
+rem-graph --version
 ```
 
 and the generated JSONL file. The most useful records are `heartbeat`,

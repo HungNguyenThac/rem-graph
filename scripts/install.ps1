@@ -1,15 +1,15 @@
 #Requires -Version 5.1
-<# Install semgraph from a GitHub Release after mandatory SHA-256 verification,
+<# Install rem-graph from a GitHub Release after mandatory SHA-256 verification,
 then fetch the potion-code-16M-v2 model for semantic search, pinned by revision
-and SHA-256. A failed model fetch only warns: semgraph runs without it, with
+and SHA-256. A failed model fetch only warns: rem-graph runs without it, with
 semantic search on BM25 alone.
-Environment: SEMGRAPH_VERSION, SEMGRAPH_INSTALL_DIR, SEMGRAPH_MODEL_PATH (model
-directory, default %LOCALAPPDATA%\semgraph\models\potion-code-16M-v2) and
-SEMGRAPH_NO_MODEL=1 (skip the model). #>
+Environment: REM_GRAPH_VERSION, REM_GRAPH_INSTALL_DIR, REM_GRAPH_MODEL_PATH (model
+directory, default %LOCALAPPDATA%\rem-graph\models\potion-code-16M-v2) and
+REM_GRAPH_NO_MODEL=1 (skip the model). #>
 $ErrorActionPreference = 'Stop'
 
-$Repo = 'OWNER/semgraph'
-$Bin = 'semgraph'
+$Repo = 'HungNguyenThac/rem-graph'
+$Bin = 'rem-graph'
 $sums = 'SHA256SUMS'
 $ext = 'zip'
 
@@ -31,33 +31,33 @@ switch -Regex ($archRaw) {
 }
 $target = "$archPart-pc-windows-msvc"
 
-if ($env:SEMGRAPH_VERSION) {
-    $version = $env:SEMGRAPH_VERSION -replace '^v', ''
+if ($env:REM_GRAPH_VERSION) {
+    $version = $env:REM_GRAPH_VERSION -replace '^v', ''
 } else {
     $release = Invoke-RestMethod `
         -Uri "https://api.github.com/repos/$Repo/releases/latest" `
-        -Headers @{ 'User-Agent' = 'semgraph-installer' }
+        -Headers @{ 'User-Agent' = 'rem-graph-installer' }
     $version = $release.tag_name -replace '^v', ''
     if (-not $version) { throw 'Could not resolve the latest release' }
 }
 
 $asset = "$Bin-$version-$target.$ext"
 $baseUrl = "https://github.com/$Repo/releases/download/v$version"
-$installDir = if ($env:SEMGRAPH_INSTALL_DIR) {
-    $env:SEMGRAPH_INSTALL_DIR
+$installDir = if ($env:REM_GRAPH_INSTALL_DIR) {
+    $env:REM_GRAPH_INSTALL_DIR
 } else {
-    Join-Path $env:LOCALAPPDATA 'Programs\semgraph'
+    Join-Path $env:LOCALAPPDATA 'Programs\rem-graph'
 }
 if (-not (Get-Command Get-FileHash -ErrorAction SilentlyContinue)) {
     throw 'Get-FileHash is required; refusing an unverified install'
 }
 
-$tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("semgraph-" + [Guid]::NewGuid().ToString('N'))
+$tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("rem-graph-" + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tmp -Force | Out-Null
 try {
     $archive = Join-Path $tmp $asset
     $sumsPath = Join-Path $tmp $sums
-    $headers = @{ 'User-Agent' = 'semgraph-installer' }
+    $headers = @{ 'User-Agent' = 'rem-graph-installer' }
     Invoke-WebRequest -Uri "$baseUrl/$asset" -OutFile $archive -Headers $headers
     try {
         Invoke-WebRequest -Uri "$baseUrl/$sums" -OutFile $sumsPath -Headers $headers
@@ -102,7 +102,7 @@ $modelFiles = [ordered]@{
 }
 
 # Every pinned file is present in $Dir with its pinned SHA-256.
-function Test-SemgraphModel([string]$Dir) {
+function Test-RemGraphModel([string]$Dir) {
     foreach ($f in $modelFiles.Keys) {
         $p = Join-Path $Dir $f
         if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { return $false }
@@ -111,13 +111,13 @@ function Test-SemgraphModel([string]$Dir) {
     return $true
 }
 
-if ($env:SEMGRAPH_NO_MODEL -eq '1') {
-    Write-Host 'Model: skipped (SEMGRAPH_NO_MODEL=1)'
+if ($env:REM_GRAPH_NO_MODEL -eq '1') {
+    Write-Host 'Model: skipped (REM_GRAPH_NO_MODEL=1)'
 } else {
-    $modelDir = if ($env:SEMGRAPH_MODEL_PATH) {
-        $env:SEMGRAPH_MODEL_PATH
+    $modelDir = if ($env:REM_GRAPH_MODEL_PATH) {
+        $env:REM_GRAPH_MODEL_PATH
     } else {
-        Join-Path $env:LOCALAPPDATA 'semgraph\models\potion-code-16M-v2'
+        Join-Path $env:LOCALAPPDATA 'rem-graph\models\potion-code-16M-v2'
     }
     $hfHub = if ($env:HF_HUB_CACHE) {
         $env:HF_HUB_CACHE
@@ -127,14 +127,14 @@ if ($env:SEMGRAPH_NO_MODEL -eq '1') {
         Join-Path $env:USERPROFILE '.cache\huggingface\hub'
     }
     $hfSnapshot = Join-Path $hfHub "models--minishlab--potion-code-16M-v2\snapshots\$modelRev"
-    if (Test-SemgraphModel $modelDir) {
+    if (Test-RemGraphModel $modelDir) {
         Write-Host "Model: already installed in $modelDir"
-    } elseif (Test-SemgraphModel $hfSnapshot) {
+    } elseif (Test-RemGraphModel $hfSnapshot) {
         Write-Host "Model: using the Hugging Face cache copy in $hfSnapshot"
     } else {
         # Download and verify every file before placing any, so a failed or
-        # tampered download never reaches the directory semgraph loads from.
-        $modelTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("semgraph-model-" + [Guid]::NewGuid().ToString('N'))
+        # tampered download never reaches the directory rem-graph loads from.
+        $modelTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("rem-graph-model-" + [Guid]::NewGuid().ToString('N'))
         $savedProgress = $ProgressPreference
         try {
             # Windows PowerShell 5.1's progress bar slows a large download severalfold.
@@ -145,7 +145,7 @@ if ($env:SEMGRAPH_NO_MODEL -eq '1') {
                 $out = Join-Path $modelTmp $f
                 try {
                     Invoke-WebRequest -Uri "https://huggingface.co/$modelRepo/resolve/$modelRev/$f" `
-                        -OutFile $out -Headers @{ 'User-Agent' = 'semgraph-installer' }
+                        -OutFile $out -Headers @{ 'User-Agent' = 'rem-graph-installer' }
                 } catch {
                     throw "model download failed: $f"
                 }
@@ -160,7 +160,7 @@ if ($env:SEMGRAPH_NO_MODEL -eq '1') {
             Write-Host "Model: sha256 OK, installed in $modelDir"
         } catch {
             Write-Warning "$($_.Exception.Message)"
-            Write-Warning 'semgraph is installed without its model; semantic search runs on BM25 alone. Re-run the installer to retry.'
+            Write-Warning 'rem-graph is installed without its model; semantic search runs on BM25 alone. Re-run the installer to retry.'
         } finally {
             $ProgressPreference = $savedProgress
             Remove-Item -Path $modelTmp -Recurse -Force -ErrorAction SilentlyContinue

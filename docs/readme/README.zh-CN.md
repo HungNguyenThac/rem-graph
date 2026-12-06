@@ -1,31 +1,31 @@
 <div align="center">
 
-# Semgraph-Rust
+# RemGraph-Rust
 
 **面向编码代理与开发者的确定性代码智能。**
 
 一个原生二进制集成 tree-sitter 提取、SQLite/FTS5 检索、图遍历、CLI 与 MCP。
 不含 AI 服务或 LLM；唯一的模型是供语义搜索使用的小型静态 embedding 表。
 
-[![CI](https://github.com/OWNER/semgraph/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/semgraph/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/OWNER/semgraph)](https://github.com/OWNER/semgraph/releases)
-[![Codecov](https://codecov.io/gh/OWNER/semgraph/branch/main/graph/badge.svg)](https://codecov.io/gh/OWNER/semgraph)
+[![CI](https://github.com/HungNguyenThac/rem-graph/actions/workflows/ci.yml/badge.svg)](https://github.com/HungNguyenThac/rem-graph/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/HungNguyenThac/rem-graph)](https://github.com/HungNguyenThac/rem-graph/releases)
+[![Codecov](https://codecov.io/gh/HungNguyenThac/rem-graph/branch/main/graph/badge.svg)](https://codecov.io/gh/HungNguyenThac/rem-graph)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](../../LICENSE-MIT)
 
 [English](../../README.md) · [简体中文](README.zh-CN.md) ·
-[网站](https://firlab.app/semgraph/) · [文档](../README.md) ·
+[网站](https://firlab.app/rem-graph/) · [文档](../README.md) ·
 [浏览器查看器](#浏览器查看器) · [交流与反馈](#交流与反馈) · [参与贡献](../../CONTRIBUTING.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../site/public/screens/viewer-symbol-dark.webp" />
-  <img src="../site/public/screens/viewer-symbol-light.webp" width="880" alt="Semgraph 浏览器查看器中的方法 IndexPaths::resolve：左侧是调用方，中间是标出每处调用的源码，右侧是它调用的函数。" />
+  <img src="../site/public/screens/viewer-symbol-light.webp" width="880" alt="RemGraph 浏览器查看器中的方法 IndexPaths::resolve：左侧是调用方，中间是标出每处调用的源码，右侧是它调用的函数。" />
 </picture>
 
 </div>
 
-## 为什么选择 Semgraph
+## 为什么选择 RemGraph
 
-Semgraph 把源码树转换成本地知识图谱：符号成为节点，调用、导入、继承、归属、
+RemGraph 把源码树转换成本地知识图谱：符号成为节点，调用、导入、继承、归属、
 引用和类型关系成为边。图谱按项目持久化，查询时无需让 LLM 反复全文搜索来重建结构。
 
 - **确定性：** 无 LLM 调用，图结构从不依赖模型；字节稳定 golden fixture 守护
@@ -51,24 +51,24 @@ Semgraph 把源码树转换成本地知识图谱：符号成为节点，调用�
 
 ```sh
 # Linux / macOS
-curl -fsSL https://raw.githubusercontent.com/OWNER/semgraph/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/install.sh | sh
 ```
 
 ```powershell
 # Windows PowerShell 5.1+
-irm https://raw.githubusercontent.com/OWNER/semgraph/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/install.ps1 | iex
 ```
 
 需要可复现安装时固定精确 Release：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/OWNER/semgraph/vX.Y.Z/scripts/install.sh \
-  | SEMGRAPH_VERSION=vX.Y.Z sh
+curl -fsSL https://raw.githubusercontent.com/HungNguyenThac/rem-graph/vX.Y.Z/scripts/install.sh \
+  | REM_GRAPH_VERSION=vX.Y.Z sh
 ```
 
 ```powershell
-$env:SEMGRAPH_VERSION = "vX.Y.Z"
-irm https://raw.githubusercontent.com/OWNER/semgraph/vX.Y.Z/scripts/install.ps1 | iex
+$env:REM_GRAPH_VERSION = "vX.Y.Z"
+irm https://raw.githubusercontent.com/HungNguyenThac/rem-graph/vX.Y.Z/scripts/install.ps1 | iex
 ```
 
 ### 预编译归档
@@ -89,9 +89,9 @@ Linux 归档是静态链接的 musl 构建，内存分配走 mimalloc；macOS �
 每个 Release 还包含 `SHA256SUMS`。GitHub CLI 用户可进一步验证归档构建来源：
 
 ```bash
-gh attestation verify semgraph-X.Y.Z-x86_64-unknown-linux-musl.tar.gz \
-  --repo OWNER/semgraph \
-  --signer-workflow OWNER/semgraph/.github/workflows/release.yml \
+gh attestation verify rem-graph-X.Y.Z-x86_64-unknown-linux-musl.tar.gz \
+  --repo HungNguyenThac/rem-graph \
+  --signer-workflow HungNguyenThac/rem-graph/.github/workflows/release.yml \
   --deny-self-hosted-runners
 ```
 
@@ -100,12 +100,12 @@ gh attestation verify semgraph-X.Y.Z-x86_64-unknown-linux-musl.tar.gz \
 本项目不发布到 crates.io：
 
 ```bash
-cargo install --locked --git https://github.com/OWNER/semgraph semgraph-rs
+cargo install --locked --git https://github.com/HungNguyenThac/rem-graph rem-graph-rs
 # 或从本地检出安装：
-cargo install --locked --path crates/semgraph-cli
+cargo install --locked --path crates/rem-graph-cli
 ```
 
-安装后的命令名是 `semgraph`；SQLite 已内置。
+安装后的命令名是 `rem-graph`；SQLite 已内置。
 
 ## 快速上手
 
@@ -113,23 +113,23 @@ cargo install --locked --path crates/semgraph-cli
 
 ```bash
 cd /path/to/project
-semgraph init .
-semgraph status . --json
-semgraph search "main" -p .
-semgraph explore "startup and configuration flow" -p .
+rem-graph init .
+rem-graph status . --json
+rem-graph search "main" -p .
+rem-graph explore "startup and configuration flow" -p .
 ```
 
 生命周期命令使用位置项目路径；研究命令只接受一个 query/target，并通过
 `-p/--path` 指定项目。例如：
 
 ```bash
-semgraph sync .
-semgraph node "ReferenceResolver" -p .
-semgraph callers "ReferenceResolver" -p .
-semgraph impact "ReferenceResolver" -p .
+rem-graph sync .
+rem-graph node "ReferenceResolver" -p .
+rem-graph callers "ReferenceResolver" -p .
+rem-graph impact "ReferenceResolver" -p .
 ```
 
-参数被拒绝时先运行 `semgraph <command> --help`；不要因为生命周期命令和研究命令
+参数被拒绝时先运行 `rem-graph <command> --help`；不要因为生命周期命令和研究命令
 路径语法不同，就放弃已有索引。
 
 ## CLI
@@ -138,26 +138,26 @@ semgraph impact "ReferenceResolver" -p .
 
 ```bash
 # 索引生命周期
-semgraph status . --json
-semgraph sync .
-semgraph index .                 # 对选中项目完整重建
+rem-graph status . --json
+rem-graph sync .
+rem-graph index .                 # 对选中项目完整重建
 
 # 代码研究
-semgraph search "symbol" -p .
-semgraph explore "area or flow" -p .
-semgraph node "symbol-or-id" -p .
-semgraph files -p . --format tree
+rem-graph search "symbol" -p .
+rem-graph explore "area or flow" -p .
+rem-graph node "symbol-or-id" -p .
+rem-graph files -p . --format tree
 
 # 关系查询
-semgraph callers "symbol" -p .
-semgraph callees "symbol" -p .
-semgraph impact "symbol" -p .
+rem-graph callers "symbol" -p .
+rem-graph callees "symbol" -p .
+rem-graph impact "symbol" -p .
 
 # 运行与观测
-semgraph serve --mcp --path .
-semgraph serve --http --path .
-semgraph mcp list
-semgraph http list
+rem-graph serve --mcp --path .
+rem-graph serve --http --path .
+rem-graph mcp list
+rem-graph http list
 ```
 
 `query` 仍是 `search` 的兼容别名。所有命令和参数见
@@ -170,8 +170,8 @@ semgraph http list
 ```jsonc
 {
   "mcpServers": {
-    "semgraph": {
-      "command": "semgraph",
+    "rem-graph": {
+      "command": "rem-graph",
       "args": ["serve", "--mcp"],
     },
   },
@@ -181,52 +181,52 @@ semgraph http list
 也可由安装器修改支持的代理配置：
 
 ```bash
-semgraph install --yes
-semgraph install --yes --init
-semgraph install --target=codex,claude,kiro --yes
+rem-graph install --yes
+rem-graph install --yes --init
+rem-graph install --target=codex,claude,kiro --yes
 ```
 
 不带 `--path` 启动的服务器可通过每次调用显式传入的 `projectPath`、客户端 roots，
 或确定性的 workspace adoption 选择已有索引。首次显式访问已有索引时会先等待
 catch-up，并保留该项目的共享 daemon/watcher；多个子项目仍使用各自独立索引，多个
 MCP 会话则复用每个项目唯一的 writer。需要把某项目设为默认值时再固定 `--path`。
-`SEMGRAPH_NO_DAEMON=1` 会显式关闭这种跨项目的懒加载 daemon 服务。
+`REM_GRAPH_NO_DAEMON=1` 会显式关闭这种跨项目的懒加载 daemon 服务。
 
 默认可见 MCP surface 聚焦 explore、文件/符号读取、search 与 callers；其他已知
-工具可通过 `SEMGRAPH_MCP_TOOLS` 启用。工具 schema、项目解析、stdio/HTTP 行为与
+工具可通过 `REM_GRAPH_MCP_TOOLS` 启用。工具 schema、项目解析、stdio/HTTP 行为与
 协议兼容性见 [`docs/mcp.md`](../mcp.md)。
 
 ## Agents 与 IDE
 
-`semgraph install` 支持常见编码代理和 IDE。部分客户端可在全局配置中展开 workspace
+`rem-graph install` 支持常见编码代理和 IDE。部分客户端可在全局配置中展开 workspace
 变量；另一些客户端要获得实时 watcher，就必须写入带绝对路径的项目级配置。安装器会
 明确说明差异，不会猜测。
 
 ```bash
-semgraph install --target=auto --global --yes
-semgraph install --target=auto --local --yes
-semgraph init --target=kiro .
-semgraph init --target=zed .
+rem-graph install --target=auto --global --yes
+rem-graph install --target=auto --local --yes
+rem-graph init --target=kiro .
+rem-graph init --target=zed .
 ```
 
-可选的内嵌 Skill 会教代理优先用 Semgraph，而不是先 grep/read：
+可选的内嵌 Skill 会教代理优先用 RemGraph，而不是先 grep/read：
 
 ```bash
-semgraph skill install --yes
-semgraph skill status
-semgraph skill update --dry-run --diff
+rem-graph skill install --yes
+rem-graph skill status
+rem-graph skill update --dry-run --diff
 ```
 
 <details>
 <summary>给编码代理的精简规则</summary>
 
-1. 研究前运行 `semgraph status <project> --json`。
-2. 架构、bug 或流程问题先调用 `semgraph_explore`。
-3. 用 `semgraph_search` 定位名称；用 `semgraph_node` 读取一个符号或已索引文件，
+1. 研究前运行 `rem-graph status <project> --json`。
+2. 架构、bug 或流程问题先调用 `rem_graph_explore`。
+3. 用 `rem_graph_search` 定位名称；用 `rem_graph_node` 读取一个符号或已索引文件，
    同时获取 callers/callees 轨迹。
-4. 修改共享符号前调用 `semgraph_impact`。
+4. 修改共享符号前调用 `rem_graph_impact`。
 5. 信任结构索引；只重新读取响应明确标记为 stale 的文件。
-6. 普通追赶运行 `semgraph sync <project>`；只有 status 或请求动作明确要求时才重建。
+6. 普通追赶运行 `rem-graph sync <project>`；只有 status 或请求动作明确要求时才重建。
 
 </details>
 
@@ -236,16 +236,16 @@ semgraph skill update --dry-run --diff
 
 ## 浏览器查看器
 
-`semgraph ui` 在浏览器中以只读方式打开项目的索引。它目前是预览功能，未设置
-`SEMGRAPH_UI=1` 时会被拒绝：
+`rem-graph ui` 在浏览器中以只读方式打开项目的索引。它目前是预览功能，未设置
+`REM_GRAPH_UI=1` 时会被拒绝：
 
 ```bash
-SEMGRAPH_UI=1 semgraph ui              # 当前所在的已建立索引的项目
-SEMGRAPH_UI=1 semgraph ui --read-only  # 同时拒绝保存 Trail
+REM_GRAPH_UI=1 rem-graph ui              # 当前所在的已建立索引的项目
+REM_GRAPH_UI=1 rem-graph ui --read-only  # 同时拒绝保存 Trail
 ```
 
 它只监听 `127.0.0.1`，从不建立或修改索引，唯一写入的是你主动保存在
-`.semgraph/ui/trails/` 下的 Trail。它有深色和浅色两种主题，在你选择之前跟随系统设置。
+`.rem-graph/ui/trails/` 下的 Trail。它有深色和浅色两种主题，在你选择之前跟随系统设置。
 
 <table>
   <tr>
@@ -258,7 +258,7 @@ SEMGRAPH_UI=1 semgraph ui --read-only  # 同时拒绝保存 Trail
   </tr>
 </table>
 
-网站上有每个视图的介绍：[浏览器查看器](https://firlab.app/semgraph/guide/viewer)。参考文档见
+网站上有每个视图的介绍：[浏览器查看器](https://firlab.app/rem-graph/guide/viewer)。参考文档见
 [`docs/ui.md`](../ui.md)。
 
 ## 确定性与安全边界
@@ -267,7 +267,7 @@ SEMGRAPH_UI=1 semgraph ui --read-only  # 同时拒绝保存 Trail
 确定性解析与排序、项目范围内的文件系统访问，以及对歧义 fail-closed。增量输出会与
 干净全量索引进行等价验证。
 
-Semgraph 报告静态证据，不承诺运行时确定性。反射、注册表、事件总线、框架约定、
+RemGraph 报告静态证据，不承诺运行时确定性。反射、注册表、事件总线、框架约定、
 生成代码和动态 dispatch 都可能在已知边之外继续。没有静态引用不等于代码一定无用。
 
 Schema 与 oracle 细节见 [`docs/data-model.md`](../data-model.md) 和
@@ -288,8 +288,8 @@ Schema 与 oracle 细节见 [`docs/data-model.md`](../data-model.md) 和
 固定 Rust toolchain 和锁定依赖图都是仓库契约。开始方式：
 
 ```bash
-git clone https://github.com/OWNER/semgraph.git
-cd semgraph
+git clone https://github.com/HungNguyenThac/rem-graph.git
+cd rem-graph
 make hooks
 make check
 ```
@@ -299,13 +299,13 @@ canonical agent 契约 [`AGENTS.md`](../../AGENTS.md)。
 
 ## 文档
 
-- [firlab.app/semgraph](https://firlab.app/semgraph/) — 网站：指南、快速开始和查看器介绍
-  （[English](https://firlab.app/semgraph/en/)）
+- [firlab.app/rem-graph](https://firlab.app/rem-graph/) — 网站：指南、快速开始和查看器介绍
+  （[English](https://firlab.app/rem-graph/en/)）
 - [`docs/README.md`](../README.md) — 文档地图
 - [`docs/architecture.md`](../architecture.md) — workspace 与运行时设计
 - [`docs/cli.md`](../cli.md) — 完整命令参考
 - [`docs/mcp.md`](../mcp.md) — MCP transport、工具与客户端
-- [`docs/ui.md`](../ui.md) — 本地浏览器查看器（预览，`SEMGRAPH_UI=1`）
+- [`docs/ui.md`](../ui.md) — 本地浏览器查看器（预览，`REM_GRAPH_UI=1`）
 - [`docs/languages.md`](../languages.md) — 语言覆盖与边界
 - [`docs/equivalence.md`](../equivalence.md) — 确定性 golden 契约
 - [`docs/upstream-sync/UPSTREAM.md`](../upstream-sync/UPSTREAM.md) — 上游台账
@@ -313,7 +313,7 @@ canonical agent 契约 [`AGENTS.md`](../../AGENTS.md)。
 
 ## 交流与反馈
 
-- 提问、问题报告和功能建议：[GitHub Issues](https://github.com/OWNER/semgraph/issues)。
+- 提问、问题报告和功能建议：[GitHub Issues](https://github.com/HungNguyenThac/rem-graph/issues)。
 - 微信：公众号「六月水蓝」。
 
 <img src="../site/public/community/wechat-official-account.jpg" width="180" alt="微信公众号「六月水蓝」的二维码" />

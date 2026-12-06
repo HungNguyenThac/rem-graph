@@ -20,7 +20,7 @@ binary, root = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
 
 def run(*args):
     return subprocess.check_output([binary, *args], cwd=root, text=True, env={
-        **os.environ, "SEMGRAPH_NO_DAEMON": "1", "SEMGRAPH_NO_WATCH": "1", "SEMGRAPH_SEMANTIC": "0"})
+        **os.environ, "REM_GRAPH_NO_DAEMON": "1", "REM_GRAPH_NO_WATCH": "1", "REM_GRAPH_SEMANTIC": "0"})
 
 
 if sys.argv[3:] == ["--init"]:
@@ -34,7 +34,7 @@ if sys.argv[3:] == ["--init"]:
     event.write_text("export function notify() {}\nexport function logAudit() {}\n")
     run("sync", ".")
     (root / "enroll.spec.ts").touch()  # Present on disk, never indexed.
-    flows = root / ".semgraph/flows"
+    flows = root / ".rem-graph/flows"
     flows.mkdir(exist_ok=True)
     (flows / "join.json").write_text(json.dumps({"id":"join", "title":"Enrollment", "description":"Admit a student.", "steps":[
         {"role":"entry", "symbol":"enroll"}, {"role":"guard", "symbol":"allowed", "file":"policy.ts"},

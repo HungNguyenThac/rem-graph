@@ -2,7 +2,7 @@
 
 ## The question
 
-A user asked whether Semgraph could or should use
+A user asked whether RemGraph could or should use
 [`gdext`](https://github.com/godot-rust/gdext) — the godot-rust GDExtension
 bindings — to improve Godot/GDScript analysis.
 
@@ -10,7 +10,7 @@ bindings — to improve Godot/GDScript analysis.
 
 **Rejected, and unnecessary.** `gdext` is a binding for Rust code running inside
 a live Godot engine. It exposes no offline API for reading `.gd`, `.tscn`,
-`.tres` or `project.godot`, so it cannot do the job Semgraph does, and it
+`.tres` or `project.godot`, so it cannot do the job RemGraph does, and it
 solves none of the gaps recorded in
 [`docs/godot.md`](godot.md#limitations) — those are either genuinely runtime-only
 or solvable with better static parsing.
@@ -23,7 +23,7 @@ Godot's `extension_api.json`, and those types are only meaningful once the engin
 has initialized — a `Gd<Node>` is a handle into a running engine's object
 database, not a description of a file on disk. It is not a GDScript parser, not
 a `.tscn`/`.tres` reader, and offers no offline API for inspecting project files.
-Anything Semgraph wanted from it would require launching Godot.
+Anything RemGraph wanted from it would require launching Godot.
 
 To be precise about the build step, because an earlier draft of this document got
 it wrong: a plain `gdext` dependency does **not** need a Godot binary present at
@@ -53,15 +53,15 @@ corpus, which is the runtime problem stated above.
 
 ## Why it disqualifies itself
 
-**1. It requires the engine at runtime; Semgraph deliberately requires none.**
-`docs/godot.md` opens by stating that Semgraph parses Godot project files
+**1. It requires the engine at runtime; RemGraph deliberately requires none.**
+`docs/godot.md` opens by stating that RemGraph parses Godot project files
 "— no engine required, no compilation, no runtime". Releases are standalone
 binaries, and README.md notes that "Linux builds are statically linked (musl) —
 no glibc or SQLite system dependency". Users indexing a Godot repo on CI, on a
 server, or on a machine without the editor installed are a supported case.
 `gdext` code only executes as a GDExtension loaded by a Godot process, so
 reaching its types at all would mean shipping or locating an engine and starting
-it. `semgraph index` would stop being a self-contained command.
+it. `rem-graph index` would stop being a self-contained command.
 
 **2. It solves none of the recorded gaps.**
 The limitations in [`docs/godot.md`](godot.md#limitations) split cleanly, and
@@ -70,7 +70,7 @@ neither half needs an engine binding:
 - Runtime-only by nature — `get_node(var)` / `call(method_var)` computed
   targets, `NodePath`s built by string concatenation, and "No runtime
   verification". An in-engine binding does not make a static analyser able to
-  know a value that only exists while the game runs; it would only let Semgraph
+  know a value that only exists while the game runs; it would only let RemGraph
   _run_ the project, which is a different tool (`docs/godot.md` already assigns
   runtime load-verification to Godot MCP Pro).
 - Statically solvable — scene-backed autoloads not binding the attached script's
@@ -94,7 +94,7 @@ when exactly one matching `func` exists) closes a concrete, user-visible gap
 inside one resolver, with a new golden fixture to pin it. Purely additive.
 
 **2. Move the `.gd` dynamic scanner onto tree-sitter queries (high value,
-moderate risk).** `crates/semgraph-resolve/src/frameworks/godot_script.rs` is
+moderate risk).** `crates/rem-graph-resolve/src/frameworks/godot_script.rs` is
 today a defensive line/string/paren scanner — `scan_line`, `scan_connect`,
 `scan_dollar_node`, `first_arg`, `top_level_comma`, `ident_before` and friends
 walk raw bytes per line. It is deliberately tolerant (malformed input is
@@ -114,7 +114,7 @@ plus the golden fixture as the gate.
 
 **3. Upgrade the GDScript grammar (conditional value, low risk).**
 The pinned version is `tree-sitter-gdscript = "6.1.0"`
-(`crates/semgraph-extract/Cargo.toml`, checksum
+(`crates/rem-graph-extract/Cargo.toml`, checksum
 `b7a37fe8c0a10c0c39ecd5b2f7db53933f691488f5572409a4d3c0dfeb3f6108` in
 `Cargo.lock`, also recorded in [`docs/grammar-manifest.md`](grammar-manifest.md)).
 Whether a newer release exists is **unverified** — nothing in this repository
@@ -122,7 +122,7 @@ records the upstream crate's latest version, and no network lookup was performed
 for this decision. What would settle it: `cargo search tree-sitter-gdscript` or
 the crate's registry page, plus the grammar's changelog. Ranked below (2) because
 its value is unknown until that check happens: a grammar bump only helps if it
-fixes parse gaps Semgraph actually hits, and any bump is a golden-affecting
+fixes parse gaps RemGraph actually hits, and any bump is a golden-affecting
 change that must be re-verified against `reference/golden/godot/`.
 
 **4. Parse binary `.res` (lowest value).** Recorded as a limitation, but it
@@ -139,7 +139,7 @@ the correct answer; replacing it with a guess would be a regression in honesty.
 ## What remains uncertain
 
 - Whether a newer `tree-sitter-gdscript` release exists, and whether it fixes
-  anything Semgraph hits. Unverified, as above.
+  anything RemGraph hits. Unverified, as above.
 - Whether the tree-sitter-query port of `godot_script.rs` can be made exactly
   output-preserving. Unknown until attempted; the golden fixture decides it, and
   a diff there is a stop signal, not something to regenerate around.
@@ -158,7 +158,7 @@ that list is the mechanism; it is recommended here, not done here.
 
 ## See also
 
-- [`docs/godot.md`](godot.md) — what Semgraph extracts from Godot projects, the
+- [`docs/godot.md`](godot.md) — what RemGraph extracts from Godot projects, the
   static-vs-runtime boundary, and the limitations argued against above.
 - [`AGENTS.md`](../AGENTS.md) — the hard invariants quoted here.
 - [`docs/grammar-manifest.md`](grammar-manifest.md) — the pinned GDScript

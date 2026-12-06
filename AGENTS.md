@@ -1,13 +1,13 @@
-# AGENTS.md — semgraph-rs contributor contract
+# AGENTS.md — rem-graph-rs contributor contract
 
 Read [`CONSTRAINTS.md`](CONSTRAINTS.md) before writing code. Do not weaken it
 to make a change pass.
 
-Semgraph is a deterministic tree-sitter + SQLite/FTS5 code knowledge graph. The
-single `semgraph` binary indexes source, resolves relationships, answers graph
+RemGraph is a deterministic tree-sitter + SQLite/FTS5 code knowledge graph. The
+single `rem-graph` binary indexes source, resolves relationships, answers graph
 queries through the CLI and MCP, and can keep an index current through a local
 daemon. It contains no AI service, LLM, inference runtime, or vector database;
-the only model path is a static embedding encoder (`semgraph-embed`; index and
+the only model path is a static embedding encoder (`rem-graph-embed`; index and
 sync store its chunks, natural-language `explore` queries search them) over an
 optional model the install scripts fetch on request.
 
@@ -15,23 +15,23 @@ This file is the canonical instruction source for coding agents. `CLAUDE.md`
 imports it; do not create a second agent guide. Detailed, changeable behavior
 belongs in [`docs/`](docs/README.md), not here.
 
-## Navigate with Semgraph first
+## Navigate with RemGraph first
 
 Before researching source in an indexed checkout, verify the index:
 
 ```bash
-semgraph status . --json
+rem-graph status . --json
 ```
 
 Lifecycle commands take an optional positional project path. Research commands
 take one query/target plus `-p/--path`:
 
 ```bash
-semgraph status . --json
-semgraph sync .
-semgraph explore "index and resolve flow" -p .
-semgraph search "ReferenceResolver" -p .
-semgraph node "ReferenceResolver" -p .
+rem-graph status . --json
+rem-graph sync .
+rem-graph explore "index and resolve flow" -p .
+rem-graph search "ReferenceResolver" -p .
+rem-graph node "ReferenceResolver" -p .
 ```
 
 Use `explore` for an area or call flow, `search` for a known name, `node` for one
@@ -40,19 +40,19 @@ a second positional argument to a research command. If the index is unavailable,
 follow `status` recovery guidance; do not initialize or rebuild unless requested
 or required by that guidance.
 
-The committed viewer bundle in `crates/semgraph-ui/viewer/` is minified
+The committed viewer bundle in `crates/rem-graph-ui/viewer/` is minified
 `make ui` output. Indexed, it adds about 3,300 symbols, nine in ten of them with
 one- or two-letter names, that crowd the most-depended-on and entry-point lists,
 and every name it shares with real code lowers that name's exact-match
-confidence. Keep it out of a local index with `.semgraph/config.toml`, which is
-local and never committed; `semgraph sync .` (or a running daemon) applies it:
+confidence. Keep it out of a local index with `.rem-graph/config.toml`, which is
+local and never committed; `rem-graph sync .` (or a running daemon) applies it:
 
 ```toml
 [app]
-name = "semgraph"
+name = "rem-graph"
 
 [indexing]
-exclude = ["crates/semgraph-ui/viewer/"]
+exclude = ["crates/rem-graph-ui/viewer/"]
 ```
 
 ## Hard invariants
@@ -74,11 +74,11 @@ exclude = ["crates/semgraph-ui/viewer/"]
 4. **No AI service, LLM, or inference runtime; static embeddings only.** Do not
    add AI, LLM, inference, ML-framework, tokenizer, or vector-database
    dependencies; `scripts/guardrail.sh` enforces the dependency boundary. The one
-   embedding path is `semgraph-embed`: a hand-written static encoder (token
+   embedding path is `rem-graph-embed`: a hand-written static encoder (token
    lookup and mean, no neural network) for one pinned, optional model. The binary
    never downloads the model (the install scripts do, unless
-   `SEMGRAPH_NO_MODEL=1`). Without a valid model, semantic search runs on BM25
-   and Semble's ranking alone; `SEMGRAPH_SEMANTIC=0` turns it off, and output is
+   `REM_GRAPH_NO_MODEL=1`). Without a valid model, semantic search runs on BM25
+   and Semble's ranking alone; `REM_GRAPH_SEMANTIC=0` turns it off, and output is
    then identical to graph-only output. Graph artifacts (nodes, edges, IDs,
    goldens) never depend on the model.
 5. **Project containment.** Managed state stays under the selected project index
@@ -86,7 +86,7 @@ exclude = ["crates/semgraph-ui/viewer/"]
    reading a path. Do not broaden project authority through ancestor discovery,
    symlink guessing, environment-global state, or another project's configuration.
    Two exceptions, both explicit: a child-layer worktree
-   (`semgraph init --parent`) reads and writes the shared index of its
+   (`rem-graph init --parent`) reads and writes the shared index of its
    repository's root worktree, which its own `layer.json` names and which must belong to the same
    repository; and a daemon socket whose path is too long for the platform
    binds in the temporary directory, recorded in its pid record.
@@ -105,20 +105,20 @@ exclude = ["crates/semgraph-ui/viewer/"]
 The workspace members are declared in root `Cargo.toml`; that manifest is the
 authority when the list changes.
 
-| Crate                          | Owns                                                                  |
-| ------------------------------ | --------------------------------------------------------------------- |
-| `semgraph-core`                | shared types, config, IDs, file classification, logging               |
-| `semgraph-extract`             | language detection, tree-sitter/custom extraction, scan policy        |
-| `semgraph-store`               | SQLite schema/migrations, FTS5, persistence and queries               |
-| `semgraph-resolve`             | import/name resolution and framework resolvers                        |
-| `semgraph-graph`               | traversal, impact, search scoring and query parsing                   |
-| `semgraph-mcp`                 | MCP schemas, rmcp transports, project resolution, tool rendering      |
-| `semgraph-watch`               | incremental synchronization and filesystem watching                   |
-| `semgraph-daemon`              | shared process lifecycle, IPC, registries and detach behavior         |
-| `semgraph-ui`                  | browser viewer: loopback JSON API, live channel, embedded `ui/` build |
-| `semgraph-cli` (`semgraph-rs`) | CLI, installer, orchestration and shipped binary                      |
-| `semgraph-bench`               | equivalence oracle and reproducible benchmark harness; not shipped    |
-| `semgraph-embed`               | static encoder, Semble chunker, BM25 and hybrid ranking               |
+| Crate                            | Owns                                                                  |
+| -------------------------------- | --------------------------------------------------------------------- |
+| `rem-graph-core`                 | shared types, config, IDs, file classification, logging               |
+| `rem-graph-extract`              | language detection, tree-sitter/custom extraction, scan policy        |
+| `rem-graph-store`                | SQLite schema/migrations, FTS5, persistence and queries               |
+| `rem-graph-resolve`              | import/name resolution and framework resolvers                        |
+| `rem-graph-graph`                | traversal, impact, search scoring and query parsing                   |
+| `rem-graph-mcp`                  | MCP schemas, rmcp transports, project resolution, tool rendering      |
+| `rem-graph-watch`                | incremental synchronization and filesystem watching                   |
+| `rem-graph-daemon`               | shared process lifecycle, IPC, registries and detach behavior         |
+| `rem-graph-ui`                   | browser viewer: loopback JSON API, live channel, embedded `ui/` build |
+| `rem-graph-cli` (`rem-graph-rs`) | CLI, installer, orchestration and shipped binary                      |
+| `rem-graph-bench`                | equivalence oracle and reproducible benchmark harness; not shipped    |
+| `rem-graph-embed`                | static encoder, Semble chunker, BM25 and hybrid ranking               |
 
 Keep dependency direction acyclic and lower layers independent of presentation.
 Extraction must not depend on store/graph. Query rendering must not leak into core
@@ -129,19 +129,19 @@ semantics. See [`docs/architecture.md`](docs/architecture.md) for the current gr
 Run the narrowest relevant tests while iterating, then the complete gate before
 handoff. Do not use a narrow test to claim a workspace-wide property.
 
-| Change                        | Minimum focused proof                                                                                        | Required documentation                                                       |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
-| extraction/language rules     | extractor tests; affected golden corpus; incremental/full equivalence                                        | `languages.md`, `grammar-manifest.md`, and golden recipe when behavior moves |
-| resolution/framework rules    | resolver unit/integration tests; ambiguity negatives; affected golden                                        | `equivalence.md` or framework reference when public behavior moves           |
-| schema/migrations/store       | schema parity; migration replay; state/lease tests; golden equivalence                                       | `data-model.md`                                                              |
-| graph/search                  | graph/query tests; deterministic ordering and limit cases                                                    | CLI/MCP docs for public output changes                                       |
-| MCP/protocol                  | engine tests; structural MCP goldens; rmcp stdio/HTTP/version tests                                          | `mcp.md`                                                                     |
-| CLI/installer                 | command tests; installer round trips; script contract fixtures                                               | `cli.md`, README only for landing-page behavior                              |
-| daemon/watch/concurrency      | lifecycle, lock, recovery, watcher and platform-focused tests                                                | architecture/CLI/MCP lifecycle sections                                      |
-| release/install/checksum      | shell/PowerShell fixtures, asset-name checks, archive smoke                                                  | README install section and release workflow contract                         |
-| viewer (`semgraph-ui`, `ui/`) | crate tests over indexed fixtures; `cli_ui`; `make ui-check` (rebuilds and byte-checks the committed bundle) | `ui.md`; `cli.md` for the command                                            |
-| docs/community files          | `python3 scripts/docs-check.py`; formatter; link/anchor checks                                               | update the canonical page, not a duplicate summary                           |
-| website pages (`docs/site/`)  | `docs-check.py`; formatter; firlab's sync + build + `check-dist.sh` (`docs-site.yml`)                        | `docs/site/README.md`; both languages; link canonical references, never copy |
+| Change                         | Minimum focused proof                                                                                        | Required documentation                                                       |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| extraction/language rules      | extractor tests; affected golden corpus; incremental/full equivalence                                        | `languages.md`, `grammar-manifest.md`, and golden recipe when behavior moves |
+| resolution/framework rules     | resolver unit/integration tests; ambiguity negatives; affected golden                                        | `equivalence.md` or framework reference when public behavior moves           |
+| schema/migrations/store        | schema parity; migration replay; state/lease tests; golden equivalence                                       | `data-model.md`                                                              |
+| graph/search                   | graph/query tests; deterministic ordering and limit cases                                                    | CLI/MCP docs for public output changes                                       |
+| MCP/protocol                   | engine tests; structural MCP goldens; rmcp stdio/HTTP/version tests                                          | `mcp.md`                                                                     |
+| CLI/installer                  | command tests; installer round trips; script contract fixtures                                               | `cli.md`, README only for landing-page behavior                              |
+| daemon/watch/concurrency       | lifecycle, lock, recovery, watcher and platform-focused tests                                                | architecture/CLI/MCP lifecycle sections                                      |
+| release/install/checksum       | shell/PowerShell fixtures, asset-name checks, archive smoke                                                  | README install section and release workflow contract                         |
+| viewer (`rem-graph-ui`, `ui/`) | crate tests over indexed fixtures; `cli_ui`; `make ui-check` (rebuilds and byte-checks the committed bundle) | `ui.md`; `cli.md` for the command                                            |
+| docs/community files           | `python3 scripts/docs-check.py`; formatter; link/anchor checks                                               | update the canonical page, not a duplicate summary                           |
+| website pages (`docs/site/`)   | `docs-check.py`; formatter; firlab's sync + build + `check-dist.sh` (`docs-site.yml`)                        | `docs/site/README.md`; both languages; link canonical references, never copy |
 
 If a change alters nodes, edges, reference resolution, file classification, or
 stored graph meaning, decide explicitly whether the extraction version must move.
@@ -176,7 +176,7 @@ make check
 
 `make ci` is a compatibility alias for the same complete gate. `make pre-ci` adds the
 viewer frontend gate (`make ui-check`: `npm ci`, svelte-check, vitest, a production
-build, and a byte check of the committed bundle under `crates/semgraph-ui/viewer`)
+build, and a byte check of the committed bundle under `crates/rem-graph-ui/viewer`)
 and a package/unpack/execute smoke over the built release bytes.
 It validates workspace-version consistency before any Cargo subprocess, required
 tool versions, Rust and repository-text formatting, workflow/shell linting,
@@ -187,8 +187,8 @@ Useful focused commands:
 
 ```bash
 cargo test -p <crate> --locked <test-filter>
-cargo test -p semgraph-bench --test equivalence --locked
-cargo test -p semgraph-mcp --locked
+cargo test -p rem-graph-bench --test equivalence --locked
+cargo test -p rem-graph-mcp --locked
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 python3 scripts/docs-check.py

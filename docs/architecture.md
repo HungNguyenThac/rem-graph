@@ -1,4 +1,4 @@
-# Semgraph architecture
+# RemGraph architecture
 
 This page describes the current Rust implementation. It covers ownership and
 data flow; detailed CLI, MCP, storage, and golden contracts live in their owning
@@ -12,18 +12,18 @@ and benchmark-only development dependencies are omitted.
 
 ```mermaid
 graph TD
-    core[semgraph-core]
-    extract[semgraph-extract]
-    store[semgraph-store]
-    resolve[semgraph-resolve]
-    graph[semgraph-graph]
-    mcp[semgraph-mcp]
-    watch[semgraph-watch]
-    daemon[semgraph-daemon]
-    ui[semgraph-ui]
-    cli[semgraph-rs / semgraph binary]
-    bench[semgraph-bench]
-    embed[semgraph-embed]
+    core[rem-graph-core]
+    extract[rem-graph-extract]
+    store[rem-graph-store]
+    resolve[rem-graph-resolve]
+    graph[rem-graph-graph]
+    mcp[rem-graph-mcp]
+    watch[rem-graph-watch]
+    daemon[rem-graph-daemon]
+    ui[rem-graph-ui]
+    cli[rem-graph-rs / rem-graph binary]
+    bench[rem-graph-bench]
+    embed[rem-graph-embed]
 
     extract --> core
     store --> core
@@ -65,20 +65,20 @@ graph TD
     bench --> extract
 ```
 
-| Crate              | Responsibility                                                        |
-| ------------------ | --------------------------------------------------------------------- |
-| `semgraph-core`    | shared types, node IDs, configuration, classification, logging        |
-| `semgraph-extract` | source discovery, language/custom extraction, unresolved references   |
-| `semgraph-store`   | SQLite/FTS5 schema, migrations, persistence, queries, leases          |
-| `semgraph-resolve` | generic import/name matching and framework-aware resolution           |
-| `semgraph-graph`   | traversal, impact, query parsing, search ranking                      |
-| `semgraph-mcp`     | tool schemas/engine, rmcp stdio and streamable-HTTP transports        |
-| `semgraph-watch`   | incremental reconciliation and filesystem watcher                     |
-| `semgraph-daemon`  | detached shared process, IPC, and process registries                  |
-| `semgraph-ui`      | browser viewer: loopback JSON API, live channel, embedded `ui/` build |
-| `semgraph-rs`      | clap CLI, agent installer, orchestration, shipped binary              |
-| `semgraph-bench`   | equivalence oracle and benchmark harness; not shipped                 |
-| `semgraph-embed`   | static encoder, Semble chunker, BM25 and hybrid ranking               |
+| Crate               | Responsibility                                                        |
+| ------------------- | --------------------------------------------------------------------- |
+| `rem-graph-core`    | shared types, node IDs, configuration, classification, logging        |
+| `rem-graph-extract` | source discovery, language/custom extraction, unresolved references   |
+| `rem-graph-store`   | SQLite/FTS5 schema, migrations, persistence, queries, leases          |
+| `rem-graph-resolve` | generic import/name matching and framework-aware resolution           |
+| `rem-graph-graph`   | traversal, impact, query parsing, search ranking                      |
+| `rem-graph-mcp`     | tool schemas/engine, rmcp stdio and streamable-HTTP transports        |
+| `rem-graph-watch`   | incremental reconciliation and filesystem watcher                     |
+| `rem-graph-daemon`  | detached shared process, IPC, and process registries                  |
+| `rem-graph-ui`      | browser viewer: loopback JSON API, live channel, embedded `ui/` build |
+| `rem-graph-rs`      | clap CLI, agent installer, orchestration, shipped binary              |
+| `rem-graph-bench`   | equivalence oracle and benchmark harness; not shipped                 |
+| `rem-graph-embed`   | static encoder, Semble chunker, BM25 and hybrid ranking               |
 
 The dependency direction keeps extraction independent of persistence and keeps
 storage independent of query presentation. The CLI is the product assembly root.
@@ -104,7 +104,7 @@ graph LR
 
 ### Discovery and extraction
 
-`semgraph-extract` applies project configuration, ignore rules, extension
+`rem-graph-extract` applies project configuration, ignore rules, extension
 overrides, generated-file signals, and deterministic path ordering before
 parallel file parsing. A file then follows one of these paths:
 
@@ -126,7 +126,7 @@ order is never a graph contract.
 
 ### Storage
 
-`semgraph-store` owns a project-local SQLite database with FTS5. Fresh databases
+`rem-graph-store` owns a project-local SQLite database with FTS5. Fresh databases
 start at the current schema; older supported databases advance through ordered,
 transactional migrations. Foreign keys, WAL behavior, indexes, FTS triggers, and
 lease/state gates are configured by the store rather than by callers.
@@ -143,7 +143,7 @@ writes by epoch, so a parent syncs while children pin it; `sync --reanchor`
 moves its pin to the parent's current state once its branch holds it;
 `uninit`, `layers rm`, and the root's sync for a deleted branch remove it; and
 the dead rows no pin sees are dropped after each of those
-([CLI](cli.md#semgraph-init---parent--child-layers-of-one-index)).
+([CLI](cli.md#rem-graph-init---parent--child-layers-of-one-index)).
 The root's chunk vectors, the largest data of such a store, are also kept in
 one immutable segment file every daemon of the store maps read-only
 ([data model](data-model.md#shared-vector-segment)); each daemon holds per
@@ -257,7 +257,7 @@ ledger in [`upstream-sync/KNOWN_DIFFS.md`](upstream-sync/KNOWN_DIFFS.md).
 
 ## Query layer
 
-`semgraph-graph` operates on persisted nodes and edges. It owns callers,
+`rem-graph-graph` operates on persisted nodes and edges. It owns callers,
 callees, impact, paths, hierarchies, cycle detection, FTS candidates, fallback
 matching, filters, and deterministic scoring. Generated/ambient/deprioritized
 paths can affect ranking without removing graph facts.
@@ -268,7 +268,7 @@ between interfaces.
 
 ## CLI assembly
 
-The `semgraph-rs` package builds the `semgraph` binary. The CLI owns:
+The `rem-graph-rs` package builds the `rem-graph` binary. The CLI owns:
 
 - lifecycle commands (`init`, `sync`, full index, status, recovery);
 - query and analysis commands;
@@ -277,14 +277,14 @@ The `semgraph-rs` package builds the `semgraph` binary. The CLI owns:
 - shell completion; and
 - human/JSON output contracts.
 
-The CLI directly uses `semgraph-watch` for one-shot incremental synchronization
-and `semgraph-daemon` for shared MCP service. It keeps logs on stderr so JSON and
+The CLI directly uses `rem-graph-watch` for one-shot incremental synchronization
+and `rem-graph-daemon` for shared MCP service. It keeps logs on stderr so JSON and
 MCP stdout remain protocol-clean. The complete command contract is
 [`cli.md`](cli.md).
 
 ## MCP architecture
 
-`semgraph-mcp` uses rmcp and Tokio for MCP protocol handling over stdio and
+`rem-graph-mcp` uses rmcp and Tokio for MCP protocol handling over stdio and
 streamable HTTP. The source schema defines a known callable tool set and a smaller
 default `tools/list` surface; an allowlist can expose any known tool. The current
 source-derived counts are validated by `scripts/docs-check.py`, not maintained as
@@ -335,7 +335,7 @@ socket location recorded in the rendezvous metadata.
 
 The watcher maintains per-directory watches outside ignored trees, debounces
 bursts, reloads project control files, and reconciles additions, modifications,
-deletions, and scope changes through `semgraph-watch`. A burst past 500 paths,
+deletions, and scope changes through `rem-graph-watch`. A burst past 500 paths,
 a backend's sign of dropped events, or (on Windows) drift found by an idle
 sentinel escalates to one full reconcile, reported as RECOVERING until it
 commits. A sync re-resolves the references that name what it changed, a
@@ -705,7 +705,7 @@ them. Once the daemon's socket is up, the session retains a passive lease on it,
 explicit `projectPath` service holds, so the daemon does not idle-exit while the
 session lives. The session is never a byte bridge to the daemon: it keeps its
 own transport and answers the protocol itself, and its handler offers each
-`tools/call` to the daemon of the project it addresses through an injected forwarder (`semgraph-daemon`'s
+`tools/call` to the daemon of the project it addresses through an injected forwarder (`rem-graph-daemon`'s
 `session_tool_forwarder`), answering in-process whenever the daemon is not up,
 is another build, or fails the call. Tool calls only read, so the fallback is
 safe and the host receives exactly one answer, whatever happens to the daemon.
@@ -718,9 +718,9 @@ meets a daemon of an older plain `X.Y.Z` release asks it to drain over the
 project-bound control channel and starts one from its own install; a daemon of
 any other version keeps the project. Each daemon also exits once its own
 executable is replaced or removed. Explicit direct mode
-(`SEMGRAPH_NO_DAEMON=1`) may own the writer instead; a second direct process fails
+(`REM_GRAPH_NO_DAEMON=1`) may own the writer instead; a second direct process fails
 fast rather than alternating sync mutations. An unindexed explicit path remains
-state-free: only `semgraph init` creates an index namespace.
+state-free: only `rem-graph init` creates an index namespace.
 
 Streamable HTTP is different: a server is keyed by bind address and can be pinned
 to one project or globally accept explicit per-call projects. Detached HTTP and

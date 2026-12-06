@@ -1,22 +1,22 @@
 #!/usr/bin/env bash
-# Keep the semgraph and semble CLIs out of an eval arm, so the MCP servers are the
+# Keep the rem-graph and semble CLIs out of an eval arm, so the MCP servers are the
 # ONLY way the agent can reach them. Sourced by run-all.sh and ab-new-vs-baseline.sh.
 #
 #   . "$HARNESS/no-cli-shim.sh"
 #   cg_no_cli_setup "$OUT" [bin…]  # -> sets $ARM_PATH and $ARM_SETTINGS
-#                                  #    bins default to "semgraph semble"; one dir per arm
+#                                  #    bins default to "rem-graph semble"; one dir per arm
 #   cg_contamination run-*.jsonl   # -> "blocked=N leaked=M"; leaked must be 0
 #   PATH="$ARM_PATH" claude … --settings "$ARM_SETTINGS"
 #
 # Why this exists, in both harnesses:
 #
 #   with/without (run-all.sh)  The without-arm gets an empty MCP config but still
-#   has Bash, and the target repo carries the .semgraph/ index. Agents find that:
-#   14 of 15 without-arm runs in one 7-repo pass ran `semgraph explore` through
-#   Bash (one via `ls .semgraph && semgraph explore …`), so that arm was
-#   measuring semgraph-over-CLI, not semgraph-absent.
+#   has Bash, and the target repo carries the .rem-graph/ index. Agents find that:
+#   14 of 15 without-arm runs in one 7-repo pass ran `rem-graph explore` through
+#   Bash (one via `ls .rem-graph && rem-graph explore …`), so that arm was
+#   measuring rem-graph-over-CLI, not rem-graph-absent.
 #
-#   new/baseline (ab-new-vs-baseline.sh)  Both arms are semgraph-on, so a CLI
+#   new/baseline (ab-new-vs-baseline.sh)  Both arms are rem-graph-on, so a CLI
 #   call is not a with/without leak — it is an ATTRIBUTION leak, and it breaks all
 #   three feedback metrics at once. Output that arrives through Bash is charged to
 #   Bash (understating occupancy), and an explore issued through the CLI is not a
@@ -28,24 +28,24 @@
 #   1. PATH. The binary usually shares a directory with tools the run needs
 #      (claude itself lives next to it here), so dropping the whole directory is
 #      not an option. Substitute an equivalent directory IN PLACE: symlinks to
-#      every entry except semgraph, keeping PATH order and precedence intact.
-#   2. A PreToolUse hook. An agent denied `semgraph` ran
-#      `find / -maxdepth 4 -iname "*semgraph*"`, found the binary, and invoked it
+#      every entry except rem-graph, keeping PATH order and precedence intact.
+#   2. A PreToolUse hook. An agent denied `rem-graph` ran
+#      `find / -maxdepth 4 -iname "*rem-graph*"`, found the binary, and invoked it
 #      by ABSOLUTE PATH — so block the invocation itself. Written into the output
 #      dir as a run artifact rather than a repo file, same as the MCP configs.
 #
 # Neither layer is a substitute for the counter: parse-run.mjs flags any Bash
-# command that named semgraph, separating attempts it blocked (no output entered
+# command that named rem-graph, separating attempts it blocked (no output entered
 # the window) from calls that RETURNED output. Prevention fails silently the next
 # time the binary lands somewhere new; the counter does not.
 
 # ONE definition of "this Bash command uses a blocked CLI", shared by the hook (denies)
 # and the counter (counts), so the counter can never be blind where the hook is.
 # A command is split into simple commands at ; & | ( ) ` $( and newlines. A segment that
-# names a blocked bin as a whole word (`semble`, `/abs/semble`, `"semgraph"`, `uvx … semble`)
+# names a blocked bin as a whole word (`semble`, `/abs/semble`, `"rem-graph"`, `uvx … semble`)
 # is a USE unless its first word is a pure looker (grep, ls, cat, which, find without
-# -exec, …). So `env /abs/semble q`, `sh -c '/abs/semgraph q'`, `{ semble q; }` and
-# `time semble q` are all caught, while `grep -rn semble src/`, `ls .semgraph` and
+# -exec, …). So `env /abs/semble q`, `sh -c '/abs/rem-graph q'`, `{ semble q; }` and
+# `time semble q` are all caught, while `grep -rn semble src/`, `ls .rem-graph` and
 # `which semble` pass. A shell/runner in ANOTHER segment (`echo semble | sh`) also denies.
 # ponytail: textual, not a shell parser. Not caught: names built at run time (`s=sem;
 # ${s}ble`, base64, `sem""ble`) — a deliberate-evasion ceiling the PATH layer still covers
@@ -67,7 +67,7 @@ def blocked($n):
 
 cg_no_cli_setup() {
   local out="${1:?cg_no_cli_setup <out-dir> [bin…]}"; shift
-  local bins=("$@"); [ ${#bins[@]} -gt 0 ] || bins=(semgraph semble)
+  local bins=("$@"); [ ${#bins[@]} -gt 0 ] || bins=(rem-graph semble)
   case "$out" in /*) ;; *) out="$PWD/$out";; esac   # the hook runs from the repo's cwd
   local shim="$out/nocg-bin"
   CG_BLOCKED="$(IFS='|'; echo "${bins[*]}")"
@@ -138,7 +138,7 @@ HOOK
 # no result at all counts as leaked (conservative). Uses the names of the last
 # cg_no_cli_setup (default: both), so a counter run never disagrees with its hook.
 cg_contamination() {
-  jq -rs --arg n "${CG_BLOCKED:-semgraph|semble}" "$CG_JQ_DEF"'
+  jq -rs --arg n "${CG_BLOCKED:-rem-graph|semble}" "$CG_JQ_DEF"'
     [.[] | select(.type=="assistant") | .message.content[]? | select(.type=="tool_use" and .name=="Bash") | select((.input.command // "") | blocked($n)) | .id] as $ids
     | [.[] | select(.type=="user") | .message.content[]? | select(.type=="tool_result" and (.tool_use_id as $i | $ids | index($i)) != null)
         | select(.is_error == true and ((.content | tostring) | test("not available in this session")))] as $denied

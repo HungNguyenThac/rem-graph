@@ -1,10 +1,10 @@
 # 配置
 
-本页列出影响 Semgraph 索引范围和结果排序的设置。
+本页列出影响 RemGraph 索引范围和结果排序的设置。
 
-Semgraph 不需要任何配置即可使用。设置保存在项目 `.semgraph/` 目录下的两个可选文件中，另有几个环境变量用于调整后台进程。
+RemGraph 不需要任何配置即可使用。设置保存在项目 `.rem-graph/` 目录下的两个可选文件中，另有几个环境变量用于调整后台进程。
 
-## `.semgraph/config.toml`
+## `.rem-graph/config.toml`
 
 ```toml
 [app]
@@ -20,7 +20,7 @@ deprioritize = ["vendor/**"]
 | 设置                     | 默认值                                                           | 作用                                                                                                                                                             |
 | ------------------------ | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `app.name`               | —                                                                | 项目名称。                                                                                                                                                       |
-| `app.log_level`          | `info`                                                           | Semgraph 向标准错误输出日志的详细程度。                                                                                                                          |
+| `app.log_level`          | `info`                                                           | RemGraph 向标准错误输出日志的详细程度。                                                                                                                          |
 | `indexing.exclude`       | 无                                                               | 不纳入索引的路径，写法与 `.gitignore` 规则相同（`static/`、`gen*`）。                                                                                            |
 | `indexing.include`       | 无                                                               | 即使被 `.gitignore` 排除也要索引的路径，适用于由另一套版本控制系统管理、未纳入 Git 的源码。`exclude` 的优先级更高，`node_modules` 等依赖目录始终不会被重新纳入。 |
 | `indexing.ignore_dirs`   | `node_modules`、`target`、`dist`、`.venv` 等依赖、构建和缓存目录 | 在任意层级跳过的目录名。在这里写入的列表会**替换**默认列表，需要保留的默认目录请一并写上。                                                                       |
@@ -30,11 +30,11 @@ deprioritize = ["vendor/**"]
 | `watch.enabled`          | `true`                                                           | 后台进程是否监听文件。                                                                                                                                           |
 | `watch.debounce_ms`      | `2000`                                                           | 监听等待一连串变化平息的时间。                                                                                                                                   |
 
-项目的 `.gitignore` 同样生效，包括根目录和各子目录自己的 `.gitignore`：它们忽略的文件，Semgraph 不会索引。修改 `config.toml` 或任一 `.gitignore` 后无需重启即可生效；如果没有后台进程在运行，请执行 `semgraph sync`。
+项目的 `.gitignore` 同样生效，包括根目录和各子目录自己的 `.gitignore`：它们忽略的文件，RemGraph 不会索引。修改 `config.toml` 或任一 `.gitignore` 后无需重启即可生效；如果没有后台进程在运行，请执行 `rem-graph sync`。
 
-## `.semgraph/semgraph.json`
+## `.rem-graph/rem-graph.json`
 
-把 Semgraph 不认识的文件扩展名映射到它能解析的语言：
+把 RemGraph 不认识的文件扩展名映射到它能解析的语言：
 
 ```json
 {
@@ -45,18 +45,18 @@ deprioritize = ["vendor/**"]
 }
 ```
 
-扩展名匹配时不区分大小写，开头的点可有可无。Semgraph 不认识的语言名称会被跳过；文件格式错误时会被忽略，并在日志中记录错误，不会中断索引。[CLI 参考](../../cli.md#custom-extension-mapping-semgraphsemgraphjson)
+扩展名匹配时不区分大小写，开头的点可有可无。RemGraph 不认识的语言名称会被跳过；文件格式错误时会被忽略，并在日志中记录错误，不会中断索引。[CLI 参考](../../cli.md#custom-extension-mapping-rem-graphrem-graphjson)
 
 ## 环境变量
 
-| 变量                              | 用途                                           |
-| --------------------------------- | ---------------------------------------------- |
-| `SEMGRAPH_NO_DAEMON=1`            | 在前台运行，不启动后台进程，适用于 CI 和脚本。 |
-| `SEMGRAPH_NO_WATCH=1`             | 保留后台进程，但不再监听文件。                 |
-| `SEMGRAPH_WATCH_DEBOUNCE_MS`      | 监听的等待时间，单位为毫秒。                   |
-| `SEMGRAPH_DAEMON_IDLE_TIMEOUT_MS` | 最后一个使用者离开后，后台进程继续保留的时间。 |
-| `SEMGRAPH_MCP_TOOLS`              | Agent 工具列表中显示哪些 MCP 工具。            |
-| `SEMGRAPH_DIR`                    | 在项目中改用其他目录名代替 `.semgraph`。       |
-| `SEMGRAPH_UI=1`                   | 开启浏览器查看器（预览）。                     |
+| 变量                               | 用途                                           |
+| ---------------------------------- | ---------------------------------------------- |
+| `REM_GRAPH_NO_DAEMON=1`            | 在前台运行，不启动后台进程，适用于 CI 和脚本。 |
+| `REM_GRAPH_NO_WATCH=1`             | 保留后台进程，但不再监听文件。                 |
+| `REM_GRAPH_WATCH_DEBOUNCE_MS`      | 监听的等待时间，单位为毫秒。                   |
+| `REM_GRAPH_DAEMON_IDLE_TIMEOUT_MS` | 最后一个使用者离开后，后台进程继续保留的时间。 |
+| `REM_GRAPH_MCP_TOOLS`              | Agent 工具列表中显示哪些 MCP 工具。            |
+| `REM_GRAPH_DIR`                    | 在项目中改用其他目录名代替 `.rem-graph`。      |
+| `REM_GRAPH_UI=1`                   | 开启浏览器查看器（预览）。                     |
 
 完整列表、取值范围和默认值见 [CLI 参考](../../cli.md#environment-variable-reference)。

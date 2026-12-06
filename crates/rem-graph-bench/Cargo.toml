@@ -1,0 +1,35 @@
+[package]
+name = "rem-graph-bench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "rem_graph_bench"
+path = "src/lib.rs"
+
+[[bin]]
+name = "bench"
+path = "src/main.rs"
+
+[[bench]]
+name = "micro"
+harness = false
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+anyhow = { workspace = true }
+clap = { workspace = true }
+rusqlite = { workspace = true }
+sha2 = { workspace = true }
+rem-graph-core = { path = "../rem-graph-core" }
+rem-graph-extract = { path = "../rem-graph-extract" }
+rem-graph-store = { path = "../rem-graph-store" }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+criterion = { workspace = true }

@@ -7,18 +7,21 @@
 editors/zed/target/
 **/*.rs.bk
 
-# Benchmark corpora are fetched on demand (semgraph-bench), not committed.
+# Benchmark corpora are fetched on demand (rem-graph-bench), not committed.
 bench/corpora/
 
 # Locally-built release binary (see README install/build instructions).
-/semgraph
+/rem-graph
 dist/
 
 # Coverage artifacts (cargo-llvm-cov): lcov file + HTML report.
 lcov.info
 target/llvm-cov/
 
-# Per-project index DB written by `semgraph init` / `index`.
+# Per-project index DB written by `rem-graph init` / `index`.
+.rem-graph/
+.rem-graph-v2/
+# Ignore indexes from older installations too.
 .semgraph/
 .semgraph-v2/
 
@@ -35,5 +38,5 @@ target/llvm-cov/
 .aws/*.rendered.local.json
 .aws/pipeline.rendered*
 
-# The browser viewer's npm install (ui/); its build output is committed under crates/semgraph-ui/viewer/.
+# The browser viewer's npm install (ui/); its build output is committed under crates/rem-graph-ui/viewer/.
 node_modules/

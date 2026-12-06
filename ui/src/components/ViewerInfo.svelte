@@ -41,7 +41,7 @@
 
   let trailsLine = $derived(
     trails.canSave
-      ? `saved to ${trails.directory ?? '.semgraph/ui/trails'}`
+      ? `saved to ${trails.directory ?? '.rem-graph/ui/trails'}`
       : (trails.readOnlyReason ?? 'not saved')
   );
 </script>
@@ -58,7 +58,7 @@
     <dt>Trails</dt>
     <dd>{trailsLine}</dd>
   </dl>
-  <p class="dim">Port, read-only and watching are set on the command line: <code>semgraph ui --help</code>.</p>
+  <p class="dim">Port, read-only and watching are set on the command line: <code>rem-graph ui --help</code>.</p>
 </div>
 
 <style>

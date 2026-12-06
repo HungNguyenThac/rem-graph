@@ -1,0 +1,1319 @@
+//! Single source of truth for RemGraph's on-disk index paths.
+//!
+//! `IndexPaths` is the ONE path authority shared by CLI, store, daemon, watch,
+//! and MCP. Production code must NOT reconstruct `.rem-graph*` paths
+//! independently. For a given project and optional `REM_GRAPH_DIR` override it
+//! computes:
+//!
+//! - the physical [`project_identity`](IndexPaths::project_identity) (full
+//!   lowercase SHA-256 of a versioned binary payload of the OS filesystem
+//!   identifiers — `st_dev`/`st_ino` on Unix, volume serial + 128-bit file id on
+//!   Windows). Unsupported filesystems fail closed; there is NO lexical-spelling
+//!   fallback;
+//! - the [`current_root`](IndexPaths::current_root) — `<project>/.rem-graph` by
+//!   default, or `<project>/<REM_GRAPH_DIR>` when the override is a safe single
+//!   directory name;
+//! - every current-root-owned artifact path (DB, permanent lock, the two fixed
+//!   state slots, the `uninitialized` tombstone, `config.toml`, `rem-graph.json`,
+//!   and the daemon pid/log/socket identities).
+//!
+//! Path identity is PHYSICAL, not lexical: the project and existing index root
+//! are canonicalized; a not-yet-created root canonicalizes its nearest
+//! existing ancestor and appends the normalized remainder. Empty/root/dot/parent
+//! aliases, symlink (or Windows reparse-point) components below the canonical
+//! ancestor, absolute overrides, and overrides containing path separators all
+//! fail closed with typed, stable diagnostics.
+
+use std::path::{Component, Path, PathBuf};
+
+use sha2::{Digest, Sha256};
+use thiserror::Error;
+
+/// Default per-project index-root directory name. This is the ONE place the
+/// `.rem-graph` literal is defined; every production consumer derives its root
+/// from [`IndexPaths::resolve`].
+pub const DEFAULT_CURRENT_DIR: &str = crate::brand::DATA_DIR;
+
+/// The index-root name WSL gives a fresh project on a Windows drive, so it
+/// never shares one index with CodeGraph on Windows (upstream #995).
+pub const WSL_CURRENT_DIR: &str = crate::brand::WSL_DATA_DIR;
+
+/// Version byte of the binary payload hashed into the project identity. Bump
+/// only with a deliberate, reviewed identity-format change.
+const IDENTITY_PAYLOAD_VERSION: u8 = 1;
+/// Magic prefix so the identity payload can never collide with an unrelated
+/// SHA-256 preimage.
+const IDENTITY_MAGIC: &[u8; 5] = b"cgpid";
+#[cfg(unix)]
+const IDENTITY_PLATFORM_UNIX: u8 = 1;
+#[cfg(windows)]
+const IDENTITY_PLATFORM_WINDOWS: u8 = 2;
+
+/// Errors from [`IndexPaths::resolve`]. All variants carry stable, deterministic
+/// diagnostics; there is never a fallback from physical identity to path
+/// spelling on unsupported filesystems.
+#[derive(Debug, Error)]
+pub enum IndexPathsError {
+    /// The project path could not be canonicalized (missing or inaccessible).
+    #[error("project path is not accessible: {path} ({source})")]
+    ProjectInaccessible {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+
+    /// The filesystem does not expose the stable physical identifiers required to
+    /// derive a project identity. Fail closed — never fall back to path spelling.
+    #[error(
+        "cannot derive a physical project identity for {path}: \
+         the filesystem does not expose stable identifiers ({detail})"
+    )]
+    UnsupportedFilesystem { path: PathBuf, detail: String },
+
+    /// A path component could not be canonicalized (an existing ancestor became
+    /// inaccessible mid-resolution).
+    #[error("cannot canonicalize index path component {path}: {source}")]
+    Canonicalize {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+
+    /// An empty/filesystem-root/`.`/`..` alias was supplied or derived.
+    #[error("refusing an unsafe index root {path}: {reason}")]
+    RootAlias { path: PathBuf, reason: String },
+
+    /// A symlink (or Windows reparse-point) component was found below the
+    /// canonical ancestor of an index root. Fail closed rather than follow it.
+    #[error(
+        "refusing index root: {path} is (or descends through) a symlink / \
+         reparse point below its canonical ancestor"
+    )]
+    SymlinkComponent { path: PathBuf },
+
+    /// `<index root>/layer.json` exists but cannot be used. Fail closed:
+    /// treating the worktree as an independent project would hide that its
+    /// layer of the shared store is lost.
+    #[error(
+        "cannot use the layer link {path}: {reason}; run `rem-graph init --parent <worktree>` here again"
+    )]
+    LayerLink { path: PathBuf, reason: String },
+}
+
+/// The resolved, physical, fail-closed set of index paths for one project.
+///
+/// Construct via [`IndexPaths::resolve`]. Every artifact path is derived from a
+/// single validated [`current_root`](IndexPaths::current_root); callers consume
+/// these accessors instead of rebuilding `.rem-graph` strings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexPaths {
+    project: PathBuf,
+    project_identity: String,
+    current_root: PathBuf,
+    /// The branch (`refs/heads/...`) a child layer is: the store keys its
+    /// layer by it. `None` for a root worktree.
+    branch: Option<String>,
+    /// This worktree's own index root and identity. They own its processes
+    /// (daemon, watcher writer lock) and its `layer.json`; `current_root` and
+    /// `project_identity` own the store. The same pair for a root worktree; a
+    /// child layer's store is its root worktree's.
+    own_root: PathBuf,
+    own_identity: String,
+    /// The worktree that owns the store: the root worktree of a child layer,
+    /// `project` itself otherwise.
+    store_project: PathBuf,
+}
+
+impl IndexPaths {
+    /// Resolve the physical index paths for `project`, honoring an optional
+    /// `REM_GRAPH_DIR` override (one project-local directory name). Production callers pass
+    /// `std::env::var(rem_graph_core::brand::ENV_DIR).ok().as_deref()`.
+    ///
+    /// `project` MUST exist (it is canonicalized to derive the physical
+    /// identity). Fails closed on unsafe names, symlink aliases, and unsupported
+    /// filesystems.
+    pub fn resolve(project: &Path, rem_graph_dir: Option<&str>) -> Result<Self, IndexPathsError> {
+        Self::resolve_with(project, rem_graph_dir, true)
+    }
+
+    /// `project` resolved as a root worktree, ignoring any `layer.json`: what
+    /// its own index root and identity are while its link is being replaced.
+    /// Never open a store through it.
+    pub fn resolve_unlinked(
+        project: &Path,
+        rem_graph_dir: Option<&str>,
+    ) -> Result<Self, IndexPathsError> {
+        Self::resolve_with(project, rem_graph_dir, false)
+    }
+
+    /// [`resolve`](Self::resolve); `follow_link` false resolves `project` as a
+    /// root worktree and leaves any `layer.json` unread.
+    fn resolve_with(
+        project: &Path,
+        rem_graph_dir: Option<&str>,
+        follow_link: bool,
+    ) -> Result<Self, IndexPathsError> {
+        let project =
+            project
+                .canonicalize()
+                .map_err(|source| IndexPathsError::ProjectInaccessible {
+                    path: project.to_path_buf(),
+                    source,
+                })?;
+
+        let project_identity = physical_identity(&project)?;
+
+        let directory_name = match rem_graph_dir {
+            None => default_directory_name(&project, crate::wsl::is_wsl_windows_drive(&project)),
+            Some(_) => configured_directory_name(rem_graph_dir)?,
+        };
+        let candidate = lexical_normalize(&project.join(directory_name));
+        reject_project_alias(&project, &candidate, directory_name)?;
+        let current_root = physical_normalize(&project, &candidate)?;
+
+        // A worktree carrying `layer.json` is a child layer: it addresses the
+        // store of the root worktree the link names, which the user chose
+        // explicitly with `init --parent` (the one exception to containment
+        // the layered store makes, docs/data-model.md).
+        if let Some(link) = follow_link
+            .then(|| read_layer_link(&current_root))
+            .transpose()?
+            .flatten()
+        {
+            let invalid = |reason: String| IndexPathsError::LayerLink {
+                path: current_root.join(LAYER_LINK_FILE),
+                reason,
+            };
+            let root = Self::resolve_with(&link.root_project, rem_graph_dir, false)
+                .map_err(|error| invalid(format!("the root worktree is unusable: {error}")))?;
+            if root.project_identity == project_identity {
+                return Err(invalid(
+                    "it names this worktree as its own root".to_string(),
+                ));
+            }
+            if root.current_root.join(LAYER_LINK_FILE).exists() {
+                return Err(invalid(format!(
+                    "{} is itself a child layer",
+                    root.project.display()
+                )));
+            }
+            let branch = worktree_branch(&project).map_err(invalid)?;
+            return Ok(Self {
+                project,
+                store_project: root.project,
+                project_identity: root.project_identity,
+                current_root: root.current_root,
+                branch: Some(branch),
+                own_root: current_root,
+                own_identity: project_identity,
+            });
+        }
+
+        Ok(Self {
+            store_project: project.clone(),
+            project,
+            own_root: current_root.clone(),
+            own_identity: project_identity.clone(),
+            project_identity,
+            current_root,
+            branch: None,
+        })
+    }
+
+    /// The branch whose layer this child worktree reads and writes; `None`
+    /// for a root worktree (layer [`ROOT_LAYER`]).
+    pub fn branch(&self) -> Option<&str> {
+        self.branch.as_deref()
+    }
+
+    /// Whether this worktree is a child layer of another worktree's store.
+    pub fn is_child_layer(&self) -> bool {
+        self.branch.is_some()
+    }
+
+    /// This worktree's own index root: its process artifacts (daemon pid, log,
+    /// socket, watcher writer lock) and its `layer.json` live here. Equal to
+    /// [`current_root`](Self::current_root) except in a child layer.
+    pub fn own_root(&self) -> &Path {
+        &self.own_root
+    }
+
+    /// The physical identity of this worktree itself. A daemon serving it binds
+    /// this (socket name, control frames), and a child layer's `layers` row
+    /// carries it. Equal to [`project_identity`](Self::project_identity) except
+    /// in a child layer, whose daemon must never be mistaken for the root's.
+    pub fn own_identity(&self) -> &str {
+        &self.own_identity
+    }
+
+    /// The worktree that owns the store this worktree reads: its root
+    /// worktree for a child layer, [`project`](Self::project) otherwise.
+    pub fn store_project(&self) -> &Path {
+        &self.store_project
+    }
+
+    /// `<own_root>/layer.json`, the link a child layer's worktree carries.
+    pub fn layer_link(&self) -> PathBuf {
+        self.own_root.join(LAYER_LINK_FILE)
+    }
+
+    /// The EXACT resolved physical index-root PATHS the scanner/watcher must
+    /// exclude before descending: the default root plus the resolved current
+    /// root, as full normalized paths (not basenames). The scanner
+    /// compares each candidate directory path against this set, so a nested
+    /// configured root such as `<project>/cache/index` is excluded at its true
+    /// depth while an unrelated directory that merely shares a basename is not.
+    ///
+    /// In-project roots are re-anchored onto the caller's `project` spelling
+    /// (`resolve` canonicalizes) so scanner candidates compare directly; roots
+    /// outside the project keep their absolute form. Always includes
+    /// `<project>/.rem-graph`, even when an override is active, so an index from
+    /// another environment is never scanned as source. On a `resolve` failure it
+    /// degrades to that safe default path rather than reconstructing an invalid
+    /// configured-root path; the fail-closed DB
+    /// contract is enforced separately at the CLI/MCP/watch boundary by
+    /// [`IndexPaths::resolve`].
+    pub fn reserved_index_roots(
+        project: &Path,
+        rem_graph_dir: Option<&str>,
+    ) -> std::collections::BTreeSet<PathBuf> {
+        let mut roots = std::collections::BTreeSet::new();
+        // Never scan the other build's data directory as source either.
+        roots.insert(project.join(crate::brand::FOREIGN_DATA_DIR));
+        match Self::resolve(project, rem_graph_dir) {
+            Ok(paths) => {
+                let canonical = paths.project();
+                let reanchor = |root: &Path| -> PathBuf {
+                    match root.strip_prefix(canonical) {
+                        Ok(rel) => project.join(rel),
+                        Err(_) => root.to_path_buf(),
+                    }
+                };
+                roots.insert(project.join(DEFAULT_CURRENT_DIR));
+                roots.insert(reanchor(paths.current_root()));
+                roots.insert(reanchor(paths.own_root()));
+            }
+            Err(_) => {
+                roots.insert(project.join(DEFAULT_CURRENT_DIR));
+            }
+        }
+        roots
+    }
+
+    /// Canonical project root.
+    pub fn project(&self) -> &Path {
+        &self.project
+    }
+
+    /// Full lowercase SHA-256 (64 hex chars) of the versioned physical-identity
+    /// payload. The value seeds state ownership.
+    pub fn project_identity(&self) -> &str {
+        &self.project_identity
+    }
+
+    /// The current index root (`<project>/.rem-graph` by default, or the safe
+    /// project-local `REM_GRAPH_DIR` override).
+    pub fn current_root(&self) -> &Path {
+        &self.current_root
+    }
+
+    /// `<current_root>/rem-graph.db`.
+    pub fn current_db(&self) -> PathBuf {
+        self.current_root.join("rem-graph.db")
+    }
+
+    /// `<current_root>/vectors/`: the shared vector segments of a store with
+    /// child layers, and their build lock.
+    pub fn vectors_dir(&self) -> PathBuf {
+        self.current_root.join(VECTORS_DIR)
+    }
+
+    /// `<current_root>/.gitignore`.
+    pub fn gitignore(&self) -> PathBuf {
+        self.current_root.join(".gitignore")
+    }
+
+    /// `<current_root>/index.lock` — the permanent lock file (never truncated or
+    /// deleted by normal operation).
+    pub fn permanent_lock(&self) -> PathBuf {
+        self.current_root.join("index.lock")
+    }
+
+    /// `<current_root>/sync.lock` — held by the one incremental sync whose
+    /// writes are still only in the write-ahead log. Created by the first such
+    /// sync and never deleted.
+    pub fn sync_lock(&self) -> PathBuf {
+        self.current_root.join("sync.lock")
+    }
+
+    /// `<current_root>/gate.lock` — the turnstile of the permanent lock: a
+    /// writer waiting for its exclusive lease holds it, so no new reader
+    /// starts before the writer. Created by the first such writer and never
+    /// deleted; a priority, never lock authority.
+    pub fn gate_lock(&self) -> PathBuf {
+        self.current_root.join("gate.lock")
+    }
+
+    /// The two fixed state-slot files `index-state.{0,1}.json`, in slot order.
+    pub fn state_slots(&self) -> [PathBuf; 2] {
+        [
+            self.current_root.join("index-state.0.json"),
+            self.current_root.join("index-state.1.json"),
+        ]
+    }
+
+    /// `<current_root>/uninitialized` — the interrupted-uninit tombstone marker.
+    pub fn tombstone(&self) -> PathBuf {
+        self.current_root.join("uninitialized")
+    }
+
+    /// `<current_root>/config.toml` — the project-scoped default config.
+    pub fn config_toml(&self) -> PathBuf {
+        self.current_root.join("config.toml")
+    }
+
+    /// `<current_root>/rem-graph.json` — the project-scoped custom-extension /
+    /// Godot DSL config.
+    pub fn extension_config(&self) -> PathBuf {
+        self.current_root.join("rem-graph.json")
+    }
+
+    /// `<current_root>/daemons/`: the pid record, socket and log of each of
+    /// the store's daemons, one per region (ARCHITECT 4.2): `root.*` for the
+    /// root region, `<k>.*` for a `buffer/<f>` region.
+    pub fn daemons_dir(&self) -> PathBuf {
+        self.current_root.join(DAEMONS_DIR)
+    }
+
+    /// `<current_root>/daemons/root.pid`: the record of the root region's
+    /// daemon, which serves the root worktree and every layer not under a
+    /// `buffer/<f>` branch.
+    pub fn daemon_pid(&self) -> PathBuf {
+        self.daemons_dir().join("root.pid")
+    }
+
+    /// `<current_root>/daemons/root.log`, the root region daemon's log.
+    pub fn daemon_log(&self) -> PathBuf {
+        self.daemons_dir().join("root.log")
+    }
+
+    /// `<current_root>/daemons/root.sock` — the root region daemon's in-root
+    /// socket identity. (The POSIX tmp-socket fallback and Windows
+    /// namespaced-pipe forms are owned by the daemon lifecycle layer.)
+    pub fn daemon_socket(&self) -> PathBuf {
+        self.daemons_dir().join("root.sock")
+    }
+}
+
+/// The layer id of a worktree without a layer link: the store's own root layer.
+pub const ROOT_LAYER: i64 = 1;
+
+/// File name of a child layer's link inside its own index root.
+pub const LAYER_LINK_FILE: &str = "layer.json";
+
+/// The directory of a store's shared vector segments, under its index root.
+pub const VECTORS_DIR: &str = "vectors";
+
+/// The directory of a store's buffer-region daemons, under its index root.
+pub const DAEMONS_DIR: &str = "daemons";
+
+/// The git directory of the worktree whose top is `worktree`: `.git` itself,
+/// or the directory a `.git` file names.
+fn worktree_git_dir(worktree: &Path) -> Result<PathBuf, String> {
+    let dot_git = worktree.join(".git");
+    if dot_git.is_dir() {
+        return Ok(dot_git);
+    }
+    let text = std::fs::read_to_string(&dot_git).map_err(|error| {
+        format!(
+            "{} is not the top of a git worktree ({error})",
+            worktree.display()
+        )
+    })?;
+    let named = text
+        .strip_prefix("gitdir:")
+        .map(str::trim)
+        .ok_or_else(|| format!("{} does not name a git directory", dot_git.display()))?;
+    Ok(worktree.join(named))
+}
+
+/// The common git directory of the worktree whose top is `worktree`: the one
+/// every worktree of its repository shares (its `commondir`, or its own git
+/// directory for the main worktree), canonicalized.
+pub fn git_common_dir(worktree: &Path) -> Result<PathBuf, String> {
+    let git_dir = worktree_git_dir(worktree)?;
+    let common = match std::fs::read_to_string(git_dir.join("commondir")) {
+        Ok(named) => git_dir.join(named.trim()),
+        Err(_) => git_dir,
+    };
+    common
+        .canonicalize()
+        .map_err(|error| format!("{}: {error}", common.display()))
+}
+
+/// The git operation that has `worktree`'s files half-changed (a rebase or a
+/// merge, whose files may hold conflict markers), if any.
+pub fn git_operation_in_progress(worktree: &Path) -> Option<&'static str> {
+    let git_dir = worktree_git_dir(worktree).ok()?;
+    [
+        ("rebase-merge", "a rebase"),
+        ("rebase-apply", "a rebase"),
+        ("MERGE_HEAD", "a merge"),
+    ]
+    .into_iter()
+    .find(|(name, _)| git_dir.join(name).exists())
+    .map(|(_, operation)| operation)
+}
+
+/// What `layer.json` records: the root worktree whose store this worktree is a
+/// layer of. Which layer is the branch the worktree has checked out; the store
+/// path and owner identity derive from the root worktree.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LayerLink {
+    pub root_project: PathBuf,
+}
+
+/// The branch `worktree` has checked out, as a full ref (`refs/heads/...`).
+/// While git rebases it, HEAD is detached and the branch is the one the
+/// rebase will move (`rebase-merge/head-name` or `rebase-apply/head-name`).
+/// Any other detached HEAD is no branch, so no layer.
+///
+/// Reads git's files directly: `worktree` must be the top of a git worktree
+/// (its `.git` a directory, or a file naming the worktree's git directory).
+pub fn worktree_branch(worktree: &Path) -> Result<String, String> {
+    let git_dir = worktree_git_dir(worktree)?;
+    let read = |name: &str| std::fs::read_to_string(git_dir.join(name)).ok();
+    let head = read("HEAD").ok_or_else(|| format!("{} has no HEAD", git_dir.display()))?;
+    if let Some(reference) = head.trim().strip_prefix("ref:") {
+        return Ok(reference.trim().to_string());
+    }
+    for rebase in ["rebase-merge/head-name", "rebase-apply/head-name"] {
+        if let Some(name) = read(rebase).map(|name| name.trim().to_string())
+            && name.starts_with("refs/heads/")
+        {
+            return Ok(name);
+        }
+    }
+    Err(format!(
+        "{} is not on a branch (detached HEAD), and a layer is a branch; create one with \
+         `git switch -c <branch>`",
+        worktree.display()
+    ))
+}
+
+/// The layer link in `index_root`, `None` when there is none.
+fn read_layer_link(index_root: &Path) -> Result<Option<LayerLink>, IndexPathsError> {
+    let path = index_root.join(LAYER_LINK_FILE);
+    let invalid = |reason: String| IndexPathsError::LayerLink {
+        path: path.clone(),
+        reason,
+    };
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(invalid(error.to_string())),
+    };
+    let link: LayerLink =
+        serde_json::from_slice(&bytes).map_err(|error| invalid(error.to_string()))?;
+    if !link.root_project.is_absolute() {
+        return Err(invalid(
+            "`root_project` is not an absolute path".to_string(),
+        ));
+    }
+    Ok(Some(link))
+}
+
+/// Lexically normalize an absolute path: drop `.` components and fold each `..`
+/// into the preceding normal component. Never touches the filesystem.
+fn lexical_normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if matches!(out.components().next_back(), Some(Component::Normal(_))) {
+                    out.pop();
+                } else {
+                    out.push(component);
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// The index-root name for `project` with no `REM_GRAPH_DIR` set. Off a WSL
+/// Windows drive it is always [`DEFAULT_CURRENT_DIR`]. On one, Windows-native
+/// rem-graph opens `.rem-graph` in the same tree and SQLite's locking does not
+/// hold across the 9p/DrvFs bridge, so sharing one index fails with "disk I/O
+/// error" (upstream #995):
+///   1. `.rem-graph-wsl/` exists: it, even once Windows builds a `.rem-graph`;
+///   2. `.rem-graph/rem-graph.db` exists: `.rem-graph`, so an index built before
+///      this default is kept rather than silently rebuilt elsewhere;
+///   3. neither: `.rem-graph-wsl`, so a fresh WSL index never shares.
+fn default_directory_name(project: &Path, wsl_windows_drive: bool) -> &'static str {
+    if !wsl_windows_drive {
+        return DEFAULT_CURRENT_DIR;
+    }
+    if project.join(WSL_CURRENT_DIR).is_dir() {
+        return WSL_CURRENT_DIR;
+    }
+    if project
+        .join(DEFAULT_CURRENT_DIR)
+        .join("rem-graph.db")
+        .exists()
+    {
+        return DEFAULT_CURRENT_DIR;
+    }
+    WSL_CURRENT_DIR
+}
+
+fn configured_directory_name(rem_graph_dir: Option<&str>) -> Result<&str, IndexPathsError> {
+    let Some(raw_value) = rem_graph_dir else {
+        return Ok(DEFAULT_CURRENT_DIR);
+    };
+    let value = raw_value.trim();
+    let invalid = value.is_empty()
+        || value == "."
+        || value.contains("..")
+        || value.contains('/')
+        || value.contains('\\')
+        || Path::new(value).is_absolute()
+        || !matches!(
+            Path::new(value).components().collect::<Vec<_>>().as_slice(),
+            [Component::Normal(_)]
+        );
+    if invalid {
+        return Err(IndexPathsError::RootAlias {
+            path: PathBuf::from(raw_value),
+            reason: format!(
+                "REM_GRAPH_DIR={raw_value:?} must be one non-empty project-local directory name"
+            ),
+        });
+    }
+    Ok(value)
+}
+
+/// Reject a configured root that aliases the project itself, an ancestor of the
+/// project, or the filesystem root — the `.`/`..`/root alias cases.
+fn reject_project_alias(
+    project: &Path,
+    cli_root: &Path,
+    raw_value: &str,
+) -> Result<(), IndexPathsError> {
+    if cli_root.parent().is_none() {
+        return Err(IndexPathsError::RootAlias {
+            path: cli_root.to_path_buf(),
+            reason: format!("REM_GRAPH_DIR={raw_value:?} resolves to the filesystem root"),
+        });
+    }
+    if cli_root == project {
+        return Err(IndexPathsError::RootAlias {
+            path: cli_root.to_path_buf(),
+            reason: format!("REM_GRAPH_DIR={raw_value:?} resolves to the project root itself"),
+        });
+    }
+    if project.starts_with(cli_root) {
+        return Err(IndexPathsError::RootAlias {
+            path: cli_root.to_path_buf(),
+            reason: format!("REM_GRAPH_DIR={raw_value:?} resolves to an ancestor of the project"),
+        });
+    }
+    Ok(())
+}
+
+/// The deepest ancestor of `path` (inclusive) that currently exists, if any.
+fn nearest_existing_ancestor(path: &Path) -> Option<PathBuf> {
+    let mut current: Option<&Path> = Some(path);
+    while let Some(candidate) = current {
+        if candidate.symlink_metadata().is_ok() {
+            return Some(candidate.to_path_buf());
+        }
+        current = candidate.parent();
+    }
+    None
+}
+
+/// Whether `path` currently exists AND is a symlink or reparse point.
+///
+/// On Windows `FileType::is_symlink` misses directory junctions and other
+/// reparse points, so the raw `FILE_ATTRIBUTE_REPARSE_POINT` attribute bit is
+/// checked as well; those are the alias forms an index root must refuse.
+fn is_symlink(path: &Path) -> bool {
+    let Ok(meta) = path.symlink_metadata() else {
+        return false;
+    };
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt as _;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Physically normalize an index root: reject empty/root aliases, reject any
+/// symlink component below the canonical ancestor, and return the path anchored
+/// on the canonicalized nearest-existing ancestor.
+fn physical_normalize(project: &Path, target: &Path) -> Result<PathBuf, IndexPathsError> {
+    let target = lexical_normalize(target);
+    if target.parent().is_none() {
+        return Err(IndexPathsError::RootAlias {
+            path: target.clone(),
+            reason: "path is the filesystem root".to_string(),
+        });
+    }
+
+    let existing =
+        nearest_existing_ancestor(&target).ok_or_else(|| IndexPathsError::RootAlias {
+            path: target.clone(),
+            reason: "no existing ancestor directory".to_string(),
+        })?;
+
+    // `project` is already canonical (no symlink components). For a target under
+    // the project, probe only the tail below it and reject symlink components —
+    // the components above are the trusted physical base.
+    if let Ok(tail) = existing.strip_prefix(project) {
+        let mut probe = project.to_path_buf();
+        for component in tail.components() {
+            probe.push(component);
+            if is_symlink(&probe) {
+                return Err(IndexPathsError::SymlinkComponent { path: probe });
+            }
+        }
+        let remainder = target
+            .strip_prefix(&existing)
+            .expect("existing is an ancestor of target");
+        return Ok(existing.join(remainder));
+    }
+
+    // Target outside the project (an absolute REM_GRAPH_DIR or its sibling):
+    // reject an alias in ANY existing component, not just the last one.
+    // `<base>/link/child` where `link` is a symlink/junction reaches an ordinary
+    // `child` directory through the alias, so checking only `existing` would
+    // silently follow it. Walk every prefix from the filesystem root down to
+    // `existing` and reject the first symlink/reparse component.
+    let mut probe = PathBuf::new();
+    for component in existing.components() {
+        probe.push(component);
+        if is_symlink(&probe) {
+            return Err(IndexPathsError::SymlinkComponent { path: probe });
+        }
+    }
+    let base = existing
+        .canonicalize()
+        .map_err(|source| IndexPathsError::Canonicalize {
+            path: existing.clone(),
+            source,
+        })?;
+    let remainder = target
+        .strip_prefix(&existing)
+        .expect("existing is an ancestor of target");
+    Ok(base.join(remainder))
+}
+
+/// Compute the full lowercase SHA-256 of the versioned physical-identity payload
+/// for a canonical project path. Fails closed on unsupported filesystems.
+fn physical_identity(project: &Path) -> Result<String, IndexPathsError> {
+    let payload = identity_payload(project)?;
+    let mut hasher = Sha256::new();
+    hasher.update(&payload);
+    Ok(hex_lower(&hasher.finalize()))
+}
+
+#[cfg(unix)]
+fn identity_payload(project: &Path) -> Result<Vec<u8>, IndexPathsError> {
+    use std::os::unix::fs::MetadataExt as _;
+
+    // `st_dev` + `st_ino` uniquely identify a filesystem object on POSIX; std
+    // exposes them without an external crate. A path that cannot be stat'd fails
+    // closed rather than falling back to spelling.
+    let meta = project
+        .metadata()
+        .map_err(|source| IndexPathsError::UnsupportedFilesystem {
+            path: project.to_path_buf(),
+            detail: format!("stat failed: {source}"),
+        })?;
+    let dev = meta.dev();
+    let ino = meta.ino();
+
+    let mut payload = Vec::with_capacity(IDENTITY_MAGIC.len() + 2 + 16);
+    payload.extend_from_slice(IDENTITY_MAGIC);
+    payload.push(IDENTITY_PAYLOAD_VERSION);
+    payload.push(IDENTITY_PLATFORM_UNIX);
+    payload.extend_from_slice(&dev.to_le_bytes());
+    payload.extend_from_slice(&ino.to_le_bytes());
+    Ok(payload)
+}
+
+#[cfg(windows)]
+fn identity_payload(project: &Path) -> Result<Vec<u8>, IndexPathsError> {
+    // The volume serial number + 128-bit file id from
+    // GetFileInformationByHandleEx(FileIdInfo) are the stable physical
+    // identifiers on Windows (the 64-bit BY_HANDLE index is insufficient on
+    // ReFS). Raw kernel32 FFI avoids adding a dependency; the whole block is
+    // `cfg(windows)` and never compiled on Unix CI.
+    let (volume_serial, file_id) = windows_identity::file_id_info(project)?;
+
+    let mut payload = Vec::with_capacity(IDENTITY_MAGIC.len() + 2 + 8 + 16);
+    payload.extend_from_slice(IDENTITY_MAGIC);
+    payload.push(IDENTITY_PAYLOAD_VERSION);
+    payload.push(IDENTITY_PLATFORM_WINDOWS);
+    payload.extend_from_slice(&volume_serial.to_le_bytes());
+    payload.extend_from_slice(&file_id);
+    Ok(payload)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn identity_payload(project: &Path) -> Result<Vec<u8>, IndexPathsError> {
+    // Fail closed: no stable physical identifier available. NEVER fall back to
+    // path spelling.
+    Err(IndexPathsError::UnsupportedFilesystem {
+        path: project.to_path_buf(),
+        detail: "platform exposes no stable filesystem object identifier".to_string(),
+    })
+}
+
+#[cfg(windows)]
+mod windows_identity {
+    //! Minimal raw kernel32 FFI for the physical file identity. Compiled only on
+    //! Windows; adds no crate dependency.
+
+    use std::os::windows::ffi::OsStrExt as _;
+    use std::path::Path;
+
+    use super::IndexPathsError;
+
+    // FILE_INFO_BY_HANDLE_CLASS::FileIdInfo
+    const FILE_ID_INFO_CLASS: i32 = 18;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const OPEN_EXISTING: u32 = 3;
+    const FILE_SHARE_READ: u32 = 0x0000_0001;
+    const FILE_SHARE_WRITE: u32 = 0x0000_0002;
+    const FILE_SHARE_DELETE: u32 = 0x0000_0004;
+    const INVALID_HANDLE_VALUE: isize = -1;
+
+    #[repr(C)]
+    struct FileIdInfo {
+        volume_serial_number: u64,
+        file_id: [u8; 16],
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateFileW(
+            lp_file_name: *const u16,
+            dw_desired_access: u32,
+            dw_share_mode: u32,
+            lp_security_attributes: *mut core::ffi::c_void,
+            dw_creation_disposition: u32,
+            dw_flags_and_attributes: u32,
+            h_template_file: isize,
+        ) -> isize;
+        fn GetFileInformationByHandleEx(
+            h_file: isize,
+            file_information_class: i32,
+            lp_file_information: *mut core::ffi::c_void,
+            dw_buffer_size: u32,
+        ) -> i32;
+        fn CloseHandle(h_object: isize) -> i32;
+    }
+
+    /// Return `(volume_serial_number, 128-bit file id)` for `path`, failing
+    /// closed on any filesystem that does not support the query.
+    pub(super) fn file_id_info(path: &Path) -> Result<(u64, [u8; 16]), IndexPathsError> {
+        let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+        wide.push(0);
+
+        // SAFETY: `wide` is a NUL-terminated UTF-16 path; all other pointers are
+        // null/valid and the handle is closed on every path below.
+        let handle = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                core::ptr::null_mut(),
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS,
+                0,
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(IndexPathsError::UnsupportedFilesystem {
+                path: path.to_path_buf(),
+                detail: format!("CreateFileW failed: {}", std::io::Error::last_os_error()),
+            });
+        }
+
+        let mut info = FileIdInfo {
+            volume_serial_number: 0,
+            file_id: [0u8; 16],
+        };
+        // SAFETY: `handle` is valid; `info` is a correctly sized FILE_ID_INFO.
+        let ok = unsafe {
+            GetFileInformationByHandleEx(
+                handle,
+                FILE_ID_INFO_CLASS,
+                (&mut info as *mut FileIdInfo).cast(),
+                core::mem::size_of::<FileIdInfo>() as u32,
+            )
+        };
+        // Capture the query's OS error BEFORE CloseHandle, which itself sets the
+        // thread-local last-error and would otherwise mask the real failure.
+        let query_err = (ok == 0).then(std::io::Error::last_os_error);
+        // SAFETY: close the handle exactly once regardless of the query result.
+        unsafe {
+            CloseHandle(handle);
+        }
+
+        if let Some(err) = query_err {
+            return Err(IndexPathsError::UnsupportedFilesystem {
+                path: path.to_path_buf(),
+                detail: format!("GetFileInformationByHandleEx(FileIdInfo) failed: {err}"),
+            });
+        }
+        Ok((info.volume_serial_number, info.file_id))
+    }
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "cg-indexpaths-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Canonicalize so expectations compare against the same physical base
+        // `resolve` uses (macOS `/tmp` is a symlink to `/private/tmp`).
+        dir.canonicalize().unwrap()
+    }
+
+    #[test]
+    fn default_current_root_is_rem_graph() {
+        let project = temp_dir("default");
+        let paths = IndexPaths::resolve(&project, None).expect("resolve default");
+
+        assert_eq!(paths.current_root(), project.join(".rem-graph"));
+        assert_eq!(
+            paths.current_db(),
+            project.join(".rem-graph").join("rem-graph.db")
+        );
+
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    #[test]
+    fn every_derived_artifact_lives_under_current_root() {
+        let project = temp_dir("artifacts");
+        let paths = IndexPaths::resolve(&project, None).expect("resolve");
+        let root = project.join(".rem-graph");
+
+        assert_eq!(paths.current_root(), root);
+        assert_eq!(paths.current_db(), root.join("rem-graph.db"));
+        assert_eq!(paths.gitignore(), root.join(".gitignore"));
+        assert_eq!(paths.permanent_lock(), root.join("index.lock"));
+        assert_eq!(
+            paths.state_slots(),
+            [
+                root.join("index-state.0.json"),
+                root.join("index-state.1.json"),
+            ]
+        );
+        assert_eq!(paths.tombstone(), root.join("uninitialized"));
+        assert_eq!(paths.config_toml(), root.join("config.toml"));
+        assert_eq!(paths.extension_config(), root.join("rem-graph.json"));
+        assert_eq!(paths.daemon_pid(), root.join("daemons/root.pid"));
+        assert_eq!(paths.daemon_log(), root.join("daemons/root.log"));
+        assert_eq!(paths.daemon_socket(), root.join("daemons/root.sock"));
+
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    /// A child layer reads and writes its root worktree's store, and its
+    /// link is its own. Its daemon is its region's, under the store (which
+    /// region needs the store's `layers`, so `IndexPaths` names the root
+    /// region's files only).
+    #[test]
+    fn a_child_layer_shares_the_store_but_keeps_its_link() {
+        let root_project = temp_dir("layer-root");
+        let child_project = temp_dir("layer-child");
+        let root = IndexPaths::resolve(&root_project, None).expect("resolve root");
+        let link_dir = child_project.join(".rem-graph");
+        std::fs::create_dir_all(&link_dir).unwrap();
+        std::fs::create_dir_all(child_project.join(".git")).unwrap();
+        let head = |text: &str| std::fs::write(child_project.join(".git/HEAD"), text).unwrap();
+        head("ref: refs/heads/ticket/x\n");
+        let write_link =
+            |body: String| std::fs::write(link_dir.join(LAYER_LINK_FILE), body).unwrap();
+        write_link(serde_json::json!({ "root_project": root.project() }).to_string());
+        let child = IndexPaths::resolve(&child_project, None).expect("resolve child");
+        let own = child_project.canonicalize().unwrap().join(".rem-graph");
+
+        assert_eq!(child.branch(), Some("refs/heads/ticket/x"));
+        assert_eq!(root.branch(), None);
+        assert_eq!(child.store_project(), root.project());
+        assert_eq!(root.store_project(), root.project());
+        assert!(child.is_child_layer() && !root.is_child_layer());
+        assert_eq!(child.project(), child_project.canonicalize().unwrap());
+        assert_eq!(child.current_db(), root.current_db());
+        assert_eq!(child.permanent_lock(), root.permanent_lock());
+        assert_eq!(child.project_identity(), root.project_identity());
+        assert_eq!(child.own_root(), own);
+        assert_eq!(child.layer_link(), own.join(LAYER_LINK_FILE));
+        assert_eq!(child.daemons_dir(), root.daemons_dir());
+        assert_ne!(child.own_identity(), root.own_identity());
+        assert_eq!(root.own_identity(), root.project_identity());
+        assert!(
+            IndexPaths::reserved_index_roots(&child_project.canonicalize().unwrap(), None)
+                .contains(&own)
+        );
+
+        // A link that cannot be used is an error, never an independent project.
+        let refused = |body: String| {
+            write_link(body);
+            matches!(
+                IndexPaths::resolve(&child_project, None),
+                Err(IndexPathsError::LayerLink { .. })
+            )
+        };
+        assert!(refused("{".to_string()));
+        assert!(refused(
+            serde_json::json!({ "root_project": "relative" }).to_string()
+        ));
+        assert!(refused(
+            serde_json::json!({ "root_project": root.project().join("gone") }).to_string()
+        ));
+        assert!(refused(
+            serde_json::json!({ "root_project": child.project() }).to_string()
+        ));
+        // A layer is a branch: a detached HEAD has none, unless a rebase is
+        // moving one.
+        let link = serde_json::json!({ "root_project": root.project() }).to_string();
+        head("0123456789abcdef0123456789abcdef01234567\n");
+        assert!(refused(link.clone()));
+        std::fs::create_dir_all(child_project.join(".git/rebase-merge")).unwrap();
+        std::fs::write(
+            child_project.join(".git/rebase-merge/head-name"),
+            "refs/heads/ticket/x\n",
+        )
+        .unwrap();
+        write_link(link.clone());
+        assert_eq!(
+            IndexPaths::resolve(&child_project, None).unwrap().branch(),
+            Some("refs/heads/ticket/x")
+        );
+        head("ref: refs/heads/ticket/x\n");
+        // The root of a link must be a root: chains go through the store's
+        // `layer_lens`, never through links.
+        std::fs::create_dir_all(root.current_root()).unwrap();
+        std::fs::write(root.current_root().join(LAYER_LINK_FILE), "{}").unwrap();
+        assert!(refused(link));
+
+        let _ = std::fs::remove_dir_all(&root_project);
+        let _ = std::fs::remove_dir_all(&child_project);
+    }
+
+    #[test]
+    fn project_identity_is_full_lowercase_sha256() {
+        let project = temp_dir("identity");
+        let paths = IndexPaths::resolve(&project, None).expect("resolve");
+        let id = paths.project_identity();
+
+        assert_eq!(id.len(), 64, "identity is a full SHA-256 hex string");
+        assert!(
+            id.bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
+            "identity is lowercase hex: {id}"
+        );
+
+        // Deterministic: a second resolve of the same physical project agrees.
+        let again = IndexPaths::resolve(&project, None).expect("resolve again");
+        assert_eq!(again.project_identity(), id);
+
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    #[test]
+    fn rem_graph_dir_is_plain_project_local_root() {
+        let project = temp_dir("rel-dir");
+        let paths =
+            IndexPaths::resolve(&project, Some(".rem-graph-win")).expect("resolve override");
+
+        assert_eq!(paths.current_root(), project.join(".rem-graph-win"));
+        assert_eq!(
+            paths.current_db(),
+            project.join(".rem-graph-win").join("rem-graph.db")
+        );
+
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    #[test]
+    fn absolute_rem_graph_dir_is_rejected() {
+        let project = temp_dir("abs-proj");
+        let cache = temp_dir("abs-cache");
+        let configured = cache.join("cg");
+        let error = IndexPaths::resolve(&project, Some(configured.to_str().unwrap()))
+            .expect_err("absolute override must fail closed");
+        assert!(
+            matches!(error, IndexPathsError::RootAlias { .. }),
+            "{error:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&project);
+        let _ = std::fs::remove_dir_all(&cache);
+    }
+
+    #[test]
+    fn wsl_windows_drive_projects_default_to_their_own_index_root() {
+        let fresh = temp_dir("wsl-fresh");
+        assert_eq!(default_directory_name(&fresh, false), DEFAULT_CURRENT_DIR);
+        assert_eq!(default_directory_name(&fresh, true), WSL_CURRENT_DIR);
+
+        let legacy = temp_dir("wsl-legacy");
+        std::fs::create_dir_all(legacy.join(DEFAULT_CURRENT_DIR)).unwrap();
+        assert_eq!(
+            default_directory_name(&legacy, true),
+            WSL_CURRENT_DIR,
+            "an index root without a database is not an index to keep"
+        );
+        std::fs::write(legacy.join(DEFAULT_CURRENT_DIR).join("rem-graph.db"), b"").unwrap();
+        assert_eq!(default_directory_name(&legacy, true), DEFAULT_CURRENT_DIR);
+
+        std::fs::create_dir_all(legacy.join(WSL_CURRENT_DIR)).unwrap();
+        assert_eq!(
+            default_directory_name(&legacy, true),
+            WSL_CURRENT_DIR,
+            "WSL keeps its own index once it has one"
+        );
+    }
+
+    #[test]
+    fn configured_directory_name_stays_local_to_each_project() {
+        let project_a = temp_dir("collide-a");
+        let project_b = temp_dir("collide-b");
+
+        let a = IndexPaths::resolve(&project_a, Some("cache")).expect("a");
+        let b = IndexPaths::resolve(&project_b, Some("cache")).expect("b");
+
+        assert_eq!(a.current_root(), project_a.join("cache"));
+        assert_eq!(b.current_root(), project_b.join("cache"));
+        assert_ne!(a.current_root(), b.current_root());
+
+        let _ = std::fs::remove_dir_all(&project_a);
+        let _ = std::fs::remove_dir_all(&project_b);
+    }
+
+    #[test]
+    fn path_separators_and_parent_traversal_are_rejected() {
+        let base = temp_dir("escape-base");
+        for invalid in ["../shared", "cache/index", "cache\\index", "name..other"] {
+            let error = IndexPaths::resolve(&base, Some(invalid))
+                .expect_err("non-plain override must fail closed");
+            assert!(
+                matches!(error, IndexPathsError::RootAlias { .. }),
+                "{invalid}: {error:?}"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn rejects_nonexistent_project() {
+        let missing = std::env::temp_dir().join("cg-indexpaths-does-not-exist-xyz");
+        let err = IndexPaths::resolve(&missing, None).expect_err("missing project fails closed");
+        assert!(matches!(err, IndexPathsError::ProjectInaccessible { .. }));
+    }
+
+    #[test]
+    fn rejects_root_dot_and_parent_rem_graph_dir_aliases() {
+        let project = temp_dir("aliases");
+
+        // A configured root resolving to the project root itself.
+        let dot = IndexPaths::resolve(&project, Some(".")).expect_err("`.` must fail closed");
+        assert!(matches!(dot, IndexPathsError::RootAlias { .. }), "{dot:?}");
+
+        // A configured root resolving to an ancestor of the project.
+        let parent = IndexPaths::resolve(&project, Some("..")).expect_err("`..` must fail closed");
+        assert!(
+            matches!(parent, IndexPathsError::RootAlias { .. }),
+            "{parent:?}"
+        );
+
+        // The filesystem root.
+        let root = IndexPaths::resolve(&project, Some("/")).expect_err("`/` must fail closed");
+        assert!(
+            matches!(root, IndexPathsError::RootAlias { .. }),
+            "{root:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    #[test]
+    fn empty_rem_graph_dir_is_rejected() {
+        let project = temp_dir("empty-dir");
+        let error = IndexPaths::resolve(&project, Some(""))
+            .expect_err("an explicitly empty override must fail closed");
+        assert!(
+            matches!(error, IndexPathsError::RootAlias { .. }),
+            "{error:?}"
+        );
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlink_ancestor_below_project() {
+        use std::os::unix::fs::symlink;
+
+        let project = temp_dir("symlink");
+        let real = project.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        let link = project.join("link");
+        symlink(&real, &link).unwrap();
+
+        let err = IndexPaths::resolve(&project, Some("link"))
+            .expect_err("symlink component must fail closed");
+        assert!(
+            matches!(err, IndexPathsError::SymlinkComponent { .. }),
+            "{err:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_configured_root_symlink_with_hidden_name() {
+        use std::os::unix::fs::symlink;
+
+        let project = temp_dir("symlink-inproj-mid");
+        let real = project.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        let link = project.join(".rem-graph-win");
+        symlink(&real, &link).unwrap();
+
+        let err = IndexPaths::resolve(&project, Some(".rem-graph-win"))
+            .expect_err("configured symlink must fail closed");
+        assert!(
+            matches!(err, IndexPathsError::SymlinkComponent { .. }),
+            "{err:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlinked_default_root() {
+        use std::os::unix::fs::symlink;
+
+        let project = temp_dir("symlink-abs-proj");
+        let real = project.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        let link = project.join(DEFAULT_CURRENT_DIR);
+        symlink(&real, &link).unwrap();
+
+        let err = IndexPaths::resolve(&project, None)
+            .expect_err("symlinked default root must fail closed");
+        assert!(
+            matches!(err, IndexPathsError::SymlinkComponent { .. }),
+            "{err:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    #[test]
+    fn lexical_normalize_folds_dot_and_parent() {
+        assert_eq!(
+            lexical_normalize(Path::new("/a/./b/../c")),
+            PathBuf::from("/a/c")
+        );
+        assert_eq!(lexical_normalize(Path::new("/a/b/..")), PathBuf::from("/a"));
+    }
+
+    #[test]
+    fn reserved_roots_default_is_own_and_foreign_data_dirs_only() {
+        let project = temp_dir("reserved-default");
+        let roots = IndexPaths::reserved_index_roots(&project, None);
+        assert_eq!(
+            roots,
+            [project.join(".rem-graph"), project.join(".codegraph")]
+                .into_iter()
+                .collect()
+        );
+        // A user source directory sharing the `.rem-graph-` prefix is NOT a
+        // reserved root and must remain scannable.
+        assert!(!roots.contains(&project.join(".rem-graph-sources")));
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    #[test]
+    fn reserved_roots_include_default_and_configured_paths() {
+        let project = temp_dir("reserved-configured");
+        let roots = IndexPaths::reserved_index_roots(&project, Some("cache"));
+        assert!(roots.contains(&project.join(".rem-graph")), "{roots:?}");
+        assert!(
+            roots.contains(&project.join("cache")),
+            "configured current root: {roots:?}"
+        );
+        assert!(
+            roots.contains(&project.join(".codegraph")),
+            "the other build's data dir is always reserved: {roots:?}"
+        );
+        assert_eq!(roots.len(), 3);
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    #[test]
+    fn reserved_roots_degrade_to_default_on_nested_configured_root() {
+        let project = temp_dir("reserved-nested");
+        let roots = IndexPaths::reserved_index_roots(&project, Some("cache/index"));
+        assert_eq!(
+            roots,
+            [project.join(".rem-graph"), project.join(".codegraph")]
+                .into_iter()
+                .collect()
+        );
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    #[test]
+    fn reserved_roots_degrade_to_default_paths_on_invalid_configured_root() {
+        let project = temp_dir("reserved-invalid");
+        // `.` resolves to the project root itself — an invalid alias. Root
+        // derivation degrades to the safe default paths, never errors.
+        let roots = IndexPaths::reserved_index_roots(&project, Some("."));
+        assert_eq!(
+            roots,
+            [project.join(".rem-graph"), project.join(".codegraph")]
+                .into_iter()
+                .collect()
+        );
+        let _ = std::fs::remove_dir_all(&project);
+    }
+}

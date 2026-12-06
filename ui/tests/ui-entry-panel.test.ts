@@ -4,7 +4,7 @@
  * panel from a live server over two fixtures; here the same two payloads are
  * literals with the shapes those fixtures produce (a routed Go service and a
  * library with no routes), so the panel's rules are pinned without an index.
- * The server half runs in `crates/semgraph-ui/tests/entrypoints.rs`.
+ * The server half runs in `crates/rem-graph-ui/tests/entrypoints.rs`.
  */
 
 import { describe, it, expect } from 'vitest';

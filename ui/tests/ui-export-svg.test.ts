@@ -14,7 +14,7 @@
  * - it fits the drawing, with nothing running off the edge of the canvas.
  *
  * Everything here is pure. The raster step needs a browser and is verified
- * over CDP against a live `semgraph ui`.
+ * over CDP against a live `rem-graph ui`.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -238,9 +238,9 @@ describe('wrapText', () => {
 
 describe('exportFilename', () => {
   it('slugs a flow label into something a filesystem accepts', () => {
-    expect(exportFilename('flow', 'execute → getFile')).toBe('semgraph-flow-execute-getfile');
-    expect(exportFilename('map', 'src/')).toBe('semgraph-map-src');
-    expect(exportFilename('map', '')).toBe('semgraph-map');
+    expect(exportFilename('flow', 'execute → getFile')).toBe('rem-graph-flow-execute-getfile');
+    expect(exportFilename('map', 'src/')).toBe('rem-graph-map-src');
+    expect(exportFilename('map', '')).toBe('rem-graph-map');
   });
 });
 

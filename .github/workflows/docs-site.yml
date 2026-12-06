@@ -1,6 +1,6 @@
-# Builds the Semgraph website (https://firlab.app/semgraph/) from a pull request's pages against
+# Builds the RemGraph website (https://firlab.app/rem-graph/) from a pull request's pages against
 # firlab's public main, so a dead link, an unknown component, a page missing in one language, a
-# missing screenshot, a banned word, a malformed home page or a link that leaves /semgraph/ fails
+# missing screenshot, a banned word, a malformed home page or a link that leaves /rem-graph/ fails
 # before the merge rather than in publish-site.yml after it. Nothing is published and no secret is
 # read, so a fork's pull request runs it the same way. Advisory: not part of CI Success.
 # docs/site/README.md describes the whole path.
@@ -72,11 +72,11 @@ jobs:
       - name: Sync the pages
         run: |
           # The external preview theme expects its logo at this fixed filename.
-          cp docs/site/public/semgraph-logo.svg docs/site/public/codegraph-logo.svg
+          cp docs/site/public/rem-graph-logo.svg docs/site/public/codegraph-logo.svg
           ./firlab/codegraph/scripts/sync-codegraph-docs.sh "$GITHUB_WORKSPACE"
           # The preview theme links to its own introduction slug in both locales.
           for guide in firlab/codegraph/src/{guide,en/guide}; do
-            cp "$guide/what-is-semgraph.md" "$guide/what-is-codegraph.md"
+            cp "$guide/what-is-rem-graph.md" "$guide/what-is-codegraph.md"
           done
 
       - name: Install the site's dependencies

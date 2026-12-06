@@ -11,8 +11,8 @@
     "result": {
       "tools": [
         {
-          "name": "semgraph_search",
-          "description": "Quick symbol search by name. Returns locations only (no code). Use semgraph_explore instead to get the actual source / understand an area in one call.",
+          "name": "rem_graph_search",
+          "description": "Quick symbol search by name. Returns locations only (no code). Use rem_graph_explore instead to get the actual source / understand an area in one call.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -41,7 +41,7 @@
               },
               "projectPath": {
                 "type": "string",
-                "description": "Path to a different project with .semgraph/ initialized. If omitted, uses current project. Use this to query other codebases."
+                "description": "Path to a different project with .rem-graph/ initialized. If omitted, uses current project. Use this to query other codebases."
               }
             },
             "required": [
@@ -56,8 +56,8 @@
           }
         },
         {
-          "name": "semgraph_callers",
-          "description": "List functions that call <symbol>. For the full flow, use semgraph_explore.",
+          "name": "rem_graph_callers",
+          "description": "List functions that call <symbol>. For the full flow, use rem_graph_explore.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -76,7 +76,7 @@
               },
               "projectPath": {
                 "type": "string",
-                "description": "Path to a different project with .semgraph/ initialized. If omitted, uses current project. Use this to query other codebases."
+                "description": "Path to a different project with .rem-graph/ initialized. If omitted, uses current project. Use this to query other codebases."
               }
             },
             "required": [
@@ -91,14 +91,14 @@
           }
         },
         {
-          "name": "semgraph_node",
-          "description": "Two modes. (1) READ A FILE — use INSTEAD of the Read tool: pass `file` (a path or basename) with no `symbol` and it returns that file's current on-disk source with line numbers, exactly the shape Read gives you (`<n>\\t<line>`, safe to Edit from), narrowable with `offset`/`limit` just like Read — PLUS a one-line note of which files depend on it. Same bytes as Read, faster (served from the index), with the blast radius attached. Use it whenever you would Read a source file. (2) ONE SYMBOL by name or exact node ID — its location, signature, verbatim source (includeCode=true) and caller/callee trail in one call, so before changing it you see what calls it and what your edit would break. For an AMBIGUOUS name it returns EVERY matching definition's body in one call (so you never Read a file to find the right overload); pass `file`/`line` to pin one. Use semgraph_explore for several related symbols or the full flow.",
+          "name": "rem_graph_node",
+          "description": "Two modes. (1) READ A FILE — use INSTEAD of the Read tool: pass `file` (a path or basename) with no `symbol` and it returns that file's current on-disk source with line numbers, exactly the shape Read gives you (`<n>\\t<line>`, safe to Edit from), narrowable with `offset`/`limit` just like Read — PLUS a one-line note of which files depend on it. Same bytes as Read, faster (served from the index), with the blast radius attached. Use it whenever you would Read a source file. (2) ONE SYMBOL by name or exact node ID — its location, signature, verbatim source (includeCode=true) and caller/callee trail in one call, so before changing it you see what calls it and what your edit would break. For an AMBIGUOUS name it returns EVERY matching definition's body in one call (so you never Read a file to find the right overload); pass `file`/`line` to pin one. Use rem_graph_explore for several related symbols or the full flow.",
           "inputSchema": {
             "type": "object",
             "properties": {
               "symbol": {
                 "type": "string",
-                "description": "Name or exact node ID of the symbol to read (symbol mode). CLI `semgraph search --json` exposes node IDs. Omit it and pass `file` alone to read a whole file like Read."
+                "description": "Name or exact node ID of the symbol to read (symbol mode). CLI `rem-graph search --json` exposes node IDs. Omit it and pass `file` alone to read a whole file like Read."
               },
               "includeCode": {
                 "type": "boolean",
@@ -128,7 +128,7 @@
               },
               "projectPath": {
                 "type": "string",
-                "description": "Path to a different project with .semgraph/ initialized. If omitted, uses current project. Use this to query other codebases."
+                "description": "Path to a different project with .rem-graph/ initialized. If omitted, uses current project. Use this to query other codebases."
               }
             },
             "required": []
@@ -141,14 +141,14 @@
           }
         },
         {
-          "name": "semgraph_explore",
+          "name": "rem_graph_explore",
           "description": "PRIMARY TOOL — call FIRST for almost any question OR before an edit: how does X work, architecture, a bug, where/what is X, surveying an area, or the symbols you are about to change. Returns the verbatim source of the relevant symbols grouped by file in ONE capped call (Read-equivalent — treat the shown source as already Read; do NOT re-open those files), plus the call path among them. Query can be a natural-language question OR a bag of symbol/file names. Usually the ONLY call you need — more accurate context, in far fewer tokens and round-trips than a search/Read/Grep loop.",
           "inputSchema": {
             "type": "object",
             "properties": {
               "query": {
                 "type": "string",
-                "description": "Symbol names, file names, or short code terms to explore (e.g., \"AuthService loginUser session-manager\", \"GraphTraverser BFS impact traversal.ts\"). Use semgraph_search first to find relevant names."
+                "description": "Symbol names, file names, or short code terms to explore (e.g., \"AuthService loginUser session-manager\", \"GraphTraverser BFS impact traversal.ts\"). Use rem_graph_search first to find relevant names."
               },
               "maxFiles": {
                 "type": "number",
@@ -157,7 +157,7 @@
               },
               "projectPath": {
                 "type": "string",
-                "description": "Path to a different project with .semgraph/ initialized. If omitted, uses current project. Use this to query other codebases."
+                "description": "Path to a different project with .rem-graph/ initialized. If omitted, uses current project. Use this to query other codebases."
               }
             },
             "required": [

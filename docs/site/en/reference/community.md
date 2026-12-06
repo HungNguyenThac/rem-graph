@@ -1,15 +1,15 @@
 ---
-description: Where to ask questions, report problems and follow news about Semgraph.
+description: Where to ask questions, report problems and follow news about RemGraph.
 ---
 
 # Community
 
-This page lists where to ask questions, report problems and follow news about Semgraph.
+This page lists where to ask questions, report problems and follow news about RemGraph.
 
 ## Problems and suggestions
 
-Report bugs and request features in [GitHub Issues](https://github.com/OWNER/semgraph/issues). Include the
-output of `semgraph --version` and the steps that reproduce the problem.
+Report bugs and request features in [GitHub Issues](https://github.com/HungNguyenThac/rem-graph/issues). Include the
+output of `rem-graph --version` and the steps that reproduce the problem.
 
 ## WeChat
 
