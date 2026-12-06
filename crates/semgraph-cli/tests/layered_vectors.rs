@@ -117,8 +117,10 @@ impl Repo {
             cmd.env("SEMGRAPH_NO_DAEMON", "1");
         }
         // Wait for the CLI, not for EOF on pipes a detached daemon could inherit.
-        let stdout = self.path("cli.stdout");
-        let stderr = self.path("cli.stderr");
+        // Concurrent callers need independent capture files.
+        let capture = assert_fs::TempDir::new().unwrap();
+        let stdout = capture.path().join("cli.stdout");
+        let stderr = capture.path().join("cli.stderr");
         let status = cmd
             .stdin(std::process::Stdio::null())
             .stdout(fs::File::create(&stdout).unwrap())
