@@ -1027,7 +1027,7 @@ source <(rem-graph completions bash)
 rem-graph completions zsh --install
 ```
 
-Writes to `~/.zfunc/_rem_graph`. If `~/.zfunc` is not yet on your `$fpath`, add
+Writes to `~/.zfunc/_rem-graph`. If `~/.zfunc` is not yet on your `$fpath`, add
 this line to `~/.zshrc` **before** the `compinit` call (the command reminds you
 if it detects it's missing):
 
@@ -1040,7 +1040,7 @@ Then open a new shell or run `exec zsh`.
 **Manual fallback:**
 
 ```bash
-rem-graph completions zsh > ~/.zfunc/_rem_graph
+rem-graph completions zsh > ~/.zfunc/_rem-graph
 # then ensure fpath+=~/.zfunc is in ~/.zshrc before compinit
 ```
 

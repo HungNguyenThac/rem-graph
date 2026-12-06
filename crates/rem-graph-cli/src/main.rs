@@ -10172,7 +10172,7 @@ mod formatter_and_env_tests {
         );
         assert_eq!(
             completion_target(Shell::Zsh).unwrap(),
-            PathBuf::from("/h/.zfunc/_rem_graph")
+            PathBuf::from("/h/.zfunc/_rem-graph")
         );
         assert_eq!(
             completion_target(Shell::Fish).unwrap(),
@@ -10319,7 +10319,7 @@ mod formatter_and_env_tests {
         // HOME fails here instead of installing into the real home directory.
         env.assert_intact();
         install_completions(Shell::Zsh).unwrap();
-        assert!(dir.join(".zfunc/_rem_graph").is_file());
+        assert!(dir.join(".zfunc/_rem-graph").is_file());
 
         env.assert_intact();
         install_completions(Shell::Fish).unwrap();
