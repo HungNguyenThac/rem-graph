@@ -4,6 +4,10 @@ A flow names, once, what takes part in a piece of business behavior. rem-graph
 then shows it on its own in `explore`, `semantic`, `node` and `impact`, so work
 next to it joins it instead of running beside it.
 
+A flow helps a reader who has already found the code; it does not help a
+question find the code. The words people use for a behavior only reach it
+through a term (`rem-graph terms guide`).
+
 ## Format
 
 One JSON file per flow, `<id>.json`:
@@ -12,7 +16,7 @@ One JSON file per flow, `<id>.json`:
       "id": "student-enrollment",
       "title": "Student enrollment",
       "description": "A student picks a course; the seat is checked, saved, announced.",
-      "phrases": ["enroll", "ghi danh"],
+      "phrases": ["sign up", "join a course"],
       "related": ["group-enrollment"],
       "steps": [
         { "role": "entry", "symbol": "EnrollmentController.create" },
@@ -37,6 +41,11 @@ One JSON file per flow, `<id>.json`:
   not a layer ("services") or a module. A variant is its own flow, in `related`.
 - Declare the landmarks, in the order they run. The graph already knows the
   calls and branches between them. A flow too long to review should be split.
+- Spend steps on what the graph does not reach. In the comparison run
+  (`docs/benchmark-comparison.md`), `callers` and `callees` from a change's
+  first symbol added nothing to what `explore` showed of the other files the
+  change touched, and most of them stayed unseen. Handoffs, specs, exports and
+  config are the steps no query finds from the entry point.
 - List what the graph cannot connect (events, queues, injected interfaces, UI,
   config, tests) and say how it is reached in `via`.
 - Write `note` where someone adding a feature would go wrong, and keep it short.
@@ -49,7 +58,8 @@ One JSON file per flow, `<id>.json`:
 
 - Spell `Class.method` as the code does, and add `file` when two share a name. A
   bare `create` turns ambiguous when a second one appears, and an ambiguous or
-  missing step labels nothing.
+  missing step labels nothing. Name the `entry` step with care: terms and
+  `rem-graph node <entry>` both lead people to the flow from there.
 - Leave out shared helpers (logger, base repository, config loader). Every
   answer holding one names your flow, and an answer names at most three flows.
 - A step with only a `file` labels every symbol in that file. Use it for specs,
@@ -65,8 +75,10 @@ One JSON file per flow, `<id>.json`:
   the reader reuses them. Pick wording that is about this behavior and nothing
   else.
 - One word ("login", "refund") only names the flow at the end of an answer.
-- A phrase never changes what is searched. For words the code does not use, add
-  a term too (`rem-graph terms guide`).
+- A phrase never changes what is searched: in the comparison run, flow phrases
+  without a term found the flow's entry no more often than no phrase at all.
+  For every phrase in words the code does not use, add a term that maps it to
+  the flow's `entry` symbol (`rem-graph terms guide`).
 
 ## Check what you declared
 
@@ -81,6 +93,9 @@ One JSON file per flow, `<id>.json`:
 
 rem-graph never rewrites a declaration. After changing code, run `rem-graph sync`,
 then `rem-graph flows touched` and `rem-graph flows check`.
+
+`touched` starts from changed files: it points to declarations worth reviewing,
+not every behavior a change could affect. Use `impact` for graph dependents.
 
 - `missing` or `ambiguous`: fix `symbol`, or add the class name or `file`.
 - `moved`: point `file` at the new place.
@@ -98,7 +113,9 @@ then `rem-graph flows touched` and `rem-graph flows check`.
    paths and names: delete what is not the behavior, check each step with
    `rem-graph node`, fix roles and order, add the missing parts.
 4. `rem-graph flows import <file>` (or `-` for stdin).
-5. Check as above and report to the developer what is still open.
+5. For each phrase in words the code does not use, add a term to the entry
+   step, then ask the question in those words to see the flow open the answer.
+6. Check as above and report to the developer what is still open.
 
 Files are read from `flows/` in the index directory, or from the directory
 `[flows] dir` names in its `config.toml`; keep them in the repository to review

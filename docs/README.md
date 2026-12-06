@@ -43,6 +43,8 @@ site publishes the references below unchanged.
 - [Benchmark methodology](benchmark.md) and
   [current result status](benchmark-results.md) — how performance evidence is
   collected and what is currently safe to claim
+- [Benchmark comparison](benchmark-comparison.md) — one run against two other Rust
+  code-graph tools: method, commands, run counts
 
 ## Project governance
 

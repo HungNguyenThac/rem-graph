@@ -607,7 +607,7 @@ fn the_terms_guide_teaches_a_table_that_loads() {
     let project = Project::new();
     project.write(".rem-graph/terms.json", &example);
     project.write(".rem-graph/config.toml", "[terms]\nexplore_note = true\n");
-    let (ok, answer) = project.run(&["explore", "ghi danh"]);
+    let (ok, answer) = project.run(&["explore", "sign up"]);
     assert!(
         ok && answer.contains("Terms applied") && !answer.contains("terms ignored"),
         "{answer}"

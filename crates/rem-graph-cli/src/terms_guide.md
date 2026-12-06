@@ -12,7 +12,18 @@ holds the phrase is then also searched for those names, in `explore` and
   first when a question uses one of its phrases of two or more words; its
   `phrases` do not change the search (`rem-graph flows guide`).
 
-A behavior people ask for in words the code does not use may need both.
+A behavior people ask for in words the code does not use needs both: the term
+finds the code, the flow tells the next developer what else belongs to it.
+
+## What a term is worth
+
+In the comparison run (`docs/benchmark-comparison.md`), questions asked in the
+project's own words found the right code almost always when the phrase had a
+term, and rarely when it had none. A flow's `phrases` without a term gained
+nothing. Only a declared phrase is bridged: neither the index nor the model
+guesses your vocabulary, and the model reads English, so a phrase in another
+language needs a term too. That run used phrases the same author had mapped, so
+it shows what a term does, not how many phrases a team will think to declare.
 
 ## Format
 
@@ -21,9 +32,9 @@ in its `config.toml` names:
 
     {
       "terms": {
-        "ghi danh": ["EnrollmentService.enroll"],
-        "học viên": ["StudentService", "enrollStudent"],
-        "phiếu thu": "ReceiptService"
+        "sign up": ["EnrollmentService.enroll"],
+        "pupil": ["StudentService", "enrollStudent"],
+        "payment slip": "ReceiptService"
       }
     }
 
@@ -38,7 +49,9 @@ so always check after editing. Two phrases that read the same apply neither.
   definitions outside tests, `explore` takes those definitions as asked for.
 - Avoid names many places share (`create`, `save`, `handle`): they point
   everywhere.
-- Give a few entry points per phrase, not every symbol of an area.
+- Give a few entry points per phrase, not every symbol of an area. Point at
+  where the behavior starts (the controller action, command handler, job): that
+  is also the `entry` step of its flow. `explore` follows calls from there.
 
 ## Choosing phrases
 
@@ -46,12 +59,15 @@ so always check after editing. Two phrases that read the same apply neither.
   translations or business behavior.
 - A phrase matches whole, adjacent words, ignoring case. `enroll` does not match
   `enrollment`: list each form people use.
-- Prefer two or more words. A common single word ("data", "danh sách") applies
-  to unrelated queries and pushes noise into them.
-- Where two phrases overlap the longer one wins, so `huỷ ghi danh` can point
-  elsewhere than `ghi danh`.
+- Prefer two or more words. A common single word ("data", "list") applies
+  to unrelated queries and pushes noise into them. Every applied term also
+  adds work to that query, so keep the table to phrases people really use.
+- List a phrase once. Words around it ("where is sign up handled") do not stop
+  it from applying.
+- Where two phrases overlap the longer one wins, so `cancel sign up` can point
+  elsewhere than `sign up`.
 - No term for a word that already is the code name.
-- `[terms] ignore_diacritics = true` also matches `hoc vien` to `học viên`.
+- `[terms] ignore_diacritics = true` also matches `cafe` to `café`.
 - Words are separated by spaces and punctuation, so text written without spaces
   (Chinese, Japanese, Thai) does not match a phrase inside it.
 
@@ -65,6 +81,9 @@ so always check after editing. Two phrases that read the same apply neither.
    applied. A `terms` warning on stderr (`daemon.log` when a daemon answers) says
    what was left out. Without semantic search, set `[terms] explore_note = true`
    and run `rem-graph explore`, which then prints `Terms applied`.
+   In a semantic answer, `terms` says how the question was expanded and each
+   result's `matched` says which search terms its text or path contains. Open the
+   symbol to confirm it implements the behavior.
 4. Ask the same question without the term. If the right code already came first,
    drop the term.
 

@@ -459,8 +459,8 @@ the code is written in). The table is `terms.json` in the index directory:
 ```json
 {
   "terms": {
-    "học viên": ["StudentService", "enrollStudent"],
-    "thanh toán": "PaymentService"
+    "pupil": ["StudentService", "enrollStudent"],
+    "checkout": "PaymentService"
   }
 }
 ```
@@ -494,7 +494,7 @@ Optional settings in the index directory's `config.toml`:
 # The table, relative to the project root. Absolute paths, `..` and symlinks
 # are refused. Default: terms.json in the index directory.
 file = "docs/rem-graph-terms.json"
-# Also match "hoc vien" against the phrase "học viên".
+# Also match "cafe" against a term spelled "café".
 ignore_diacritics = false
 # Have explore print which terms it applied.
 explore_note = false
