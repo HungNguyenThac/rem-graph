@@ -376,6 +376,7 @@ fn ignores_control_frames() -> bool {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DaemonHello<'a> {
+    #[serde(rename = "rem-graph")]
     pub rem_graph: &'a str,
     pub pid: u32,
     pub socket_path: String,
