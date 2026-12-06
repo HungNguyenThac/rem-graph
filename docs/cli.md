@@ -546,8 +546,10 @@ ambiguous.
 
 ### Update semantics
 
-`skill update` compares the installed file's content hash against the embedded
-version using a git blob SHA-1:
+The installed skill includes `SKILL.md` and the guides it links under
+`references/`. `skill update` compares each managed file against its embedded
+version using a git blob SHA-1. A missing reference is restored on update;
+a locally edited reference protects the bundle from an unforced update.
 
 - **Unchanged** — installed file matches the embedded version; nothing to do.
 - **Update** — installed file was written by rem-graph and is now outdated; the
@@ -557,7 +559,7 @@ version using a git blob SHA-1:
   `--force` to overwrite" note. Pass `--force` to overwrite anyway.
 
 A small sidecar file (`.rem-graph-skill.json`) next to `SKILL.md` records the
-installed hash, version, and timestamp. Deleting the sidecar causes the update
+installed hashes, version, and timestamp. Deleting the sidecar causes the update
 check to treat the file as locally modified (conservative).
 
 Before any write, `skill update` prints the installed-to-embedded version
@@ -803,8 +805,8 @@ referrers under `affected`; it now reports `edgeCount: 12` with
 
 ## `rem-graph terms` — query terms
 
-`terms guide` prints when to add a [query term](mcp.md#query-terms), its format,
-how to choose phrases and names, and how to check the result. An agent reads it
+`terms guide` prints when to add a [query term](mcp.md#query-terms), what a term
+is worth, its format, how to choose phrases and names, and how to check the result. An agent reads it
 before editing the table.
 
 `terms check` looks every name of every phrase up in the current index and
@@ -843,7 +845,7 @@ what the graph cannot connect. Each flow is one JSON file, `<id>.json`:
   "id": "student-enrollment",
   "title": "Student enrollment",
   "description": "A student picks a course; the seat is checked, saved, announced.",
-  "phrases": ["enroll", "ghi danh"],
+  "phrases": ["enroll a student", "sign up"],
   "related": ["group-enrollment"],
   "steps": [
     { "role": "entry", "symbol": "EnrollmentController.create" },

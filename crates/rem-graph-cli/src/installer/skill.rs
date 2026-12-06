@@ -27,6 +27,20 @@ use super::types::{FileAction, FileWrite, WriteResult};
 /// `installer` → `src` → `rem-graph-cli` → `crates` → repo root.
 pub const SKILL_MD: &str = include_str!("../../../../skills/rem-graph/SKILL.md");
 
+macro_rules! reference {
+    ($file:literal) => {
+        (
+            concat!("references/", $file),
+            include_str!(concat!("../../../../skills/rem-graph/references/", $file)),
+        )
+    };
+}
+const REFERENCES: &[(&str, &str)] = &[
+    reference!("layers.md"),
+    reference!("queries.md"),
+    reference!("vocabulary.md"),
+];
+
 /// CLI version that owns the embedded skill.
 pub const EMBEDDED_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -60,6 +74,8 @@ pub fn git_blob_sha1(content: &[u8]) -> String {
 /// INFORMATIONAL ONLY (human-facing provenance), never decision inputs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillMarker {
+    #[serde(default)]
+    pub references: std::collections::BTreeMap<String, String>,
     /// git-blob SHA-1 of the SKILL.md content this marker accompanies.
     pub hash: String,
     /// CLI version that wrote the skill (informational).
@@ -72,6 +88,10 @@ impl SkillMarker {
     /// Build a fresh marker for the embedded skill at the current instant.
     fn for_embedded() -> Self {
         Self {
+            references: REFERENCES
+                .iter()
+                .map(|&(name, text)| (name.to_owned(), git_blob_sha1(text.as_bytes())))
+                .collect(),
             hash: git_blob_sha1(SKILL_MD.as_bytes()),
             version: EMBEDDED_VERSION.to_string(),
             installed_at: now_rfc3339(),
@@ -129,6 +149,20 @@ pub fn decide(
     sidecar: Option<&SkillMarker>,
     force: bool,
 ) -> SkillUpdateDecision {
+    file_decision(
+        installed_content,
+        SKILL_MD,
+        sidecar.map(|m| m.hash.as_str()),
+        force,
+    )
+}
+
+fn file_decision(
+    installed_content: Option<&str>,
+    embedded: &str,
+    known: Option<&str>,
+    force: bool,
+) -> SkillUpdateDecision {
     let Some(installed) = installed_content else {
         // Branch 2: fresh install (also covers force on a missing file).
         return SkillUpdateDecision::Update;
@@ -139,7 +173,7 @@ pub fn decide(
         return SkillUpdateDecision::Update;
     }
 
-    let embedded_hash = git_blob_sha1(SKILL_MD.as_bytes());
+    let embedded_hash = git_blob_sha1(embedded.as_bytes());
     let installed_hash = git_blob_sha1(installed.as_bytes());
 
     // Branch 3: byte-identical to embedded — nothing to do, sidecar irrelevant.
@@ -147,9 +181,9 @@ pub fn decide(
         return SkillUpdateDecision::Unchanged;
     }
 
-    match sidecar {
+    match known {
         // Branch 4: we recorded this exact installed content ⇒ safe to refresh.
-        Some(marker) if marker.hash == installed_hash => SkillUpdateDecision::Update,
+        Some(hash) if hash == installed_hash => SkillUpdateDecision::Update,
         // Branch 5: sidecar exists but disagrees ⇒ user edited the file.
         Some(_) => SkillUpdateDecision::LocallyModified,
         // Branch 6: no provenance ⇒ conservative.
@@ -231,10 +265,11 @@ pub fn read_installed(skill_parent_dir: &Path) -> (Option<String>, Option<SkillM
 pub fn write_skill_to_dir(skill_parent_dir: &Path, force: bool) -> WriteResult {
     let skill_path = skill_file(skill_parent_dir);
     let sidecar_path = sidecar_file(skill_parent_dir);
-    let (installed, sidecar) = read_installed(skill_parent_dir);
+    let (installed, _) = read_installed(skill_parent_dir);
     let existed = installed.is_some();
 
-    match decide(installed.as_deref(), sidecar.as_ref(), force) {
+    let preview = preview_update_for_dir(skill_parent_dir, force);
+    match preview.decision {
         SkillUpdateDecision::Unchanged => WriteResult {
             files: vec![FileWrite {
                 path: skill_path,
@@ -253,6 +288,21 @@ pub fn write_skill_to_dir(skill_parent_dir: &Path, force: bool) -> WriteResult {
         },
         SkillUpdateDecision::Update => {
             let marker = SkillMarker::for_embedded();
+            let dir = skill_dir(skill_parent_dir);
+            for &(name, text) in REFERENCES {
+                let path = dir.join(name);
+                if std::fs::read_to_string(&path).ok().as_deref() != Some(text)
+                    && let Err(err) = atomic_write_file(&path, text)
+                {
+                    return WriteResult {
+                        files: vec![FileWrite {
+                            path,
+                            action: FileAction::Skipped,
+                        }],
+                        notes: vec![format!("failed to write skill reference: {err}")],
+                    };
+                }
+            }
             if let Err(err) = atomic_write_file(&skill_path, SKILL_MD) {
                 return WriteResult {
                     files: vec![FileWrite {
@@ -308,6 +358,20 @@ pub fn uninstall_from_dir(skill_parent_dir: &Path) -> WriteResult {
     let sidecar_path = sidecar_file(skill_parent_dir);
 
     let mut files = Vec::new();
+    if safe_reference_dir(&dir) {
+        for &(name, text) in REFERENCES {
+            let path = dir.join(name);
+            if std::fs::read_to_string(&path).ok().as_deref() == Some(text)
+                && std::fs::remove_file(&path).is_ok()
+            {
+                files.push(FileWrite {
+                    path,
+                    action: FileAction::Removed,
+                });
+            }
+        }
+        let _ = std::fs::remove_dir(dir.join("references"));
+    }
     if skill_path.exists() && std::fs::remove_file(&skill_path).is_ok() {
         files.push(FileWrite {
             path: skill_path.clone(),
@@ -342,8 +406,18 @@ pub fn uninstall_from_dir(skill_parent_dir: &Path) -> WriteResult {
 
 /// Report installed-skill status with marker version provenance.
 pub fn status_details_for_dir(skill_parent_dir: &Path) -> SkillStatusDetails {
-    let (installed, sidecar) = read_installed(skill_parent_dir);
-    status_details_from_parts(installed.as_deref(), sidecar.as_ref())
+    let preview = preview_update_for_dir(skill_parent_dir, false);
+    SkillStatusDetails {
+        status: preview.status,
+        installed_version: preview.installed_version,
+    }
+}
+
+fn safe_reference_dir(dir: &Path) -> bool {
+    match std::fs::symlink_metadata(dir.join("references")) {
+        Ok(meta) => meta.is_dir(),
+        Err(err) => err.kind() == std::io::ErrorKind::NotFound,
+    }
 }
 
 fn status_details_from_parts(
@@ -376,9 +450,9 @@ fn status_details_from_parts(
 /// Build a read-only update preview for one skill directory.
 pub fn preview_update_for_dir(skill_parent_dir: &Path, force: bool) -> SkillUpdatePreview {
     let (installed, sidecar) = read_installed(skill_parent_dir);
-    let decision = decide(installed.as_deref(), sidecar.as_ref(), force);
-    let details = status_details_from_parts(installed.as_deref(), sidecar.as_ref());
-    let (added_lines, removed_lines, unified_diff) = match installed.as_deref() {
+    let mut decision = decide(installed.as_deref(), sidecar.as_ref(), force);
+    let mut details = status_details_from_parts(installed.as_deref(), sidecar.as_ref());
+    let (mut added_lines, mut removed_lines, mut unified_diff) = match installed.as_deref() {
         Some(content) if content != SKILL_MD => {
             let old_label = match details.installed_version.as_deref() {
                 Some(version) => format!("installed RemGraph skill {version}"),
@@ -404,6 +478,50 @@ pub fn preview_update_for_dir(skill_parent_dir: &Path, force: bool) -> SkillUpda
         Some(_) => (0, 0, None),
     };
 
+    let dir = skill_dir(skill_parent_dir);
+    for &(name, text) in REFERENCES {
+        let path = dir.join(name);
+        let old = if safe_reference_dir(&dir) {
+            match std::fs::symlink_metadata(&path) {
+                Ok(meta) if meta.is_file() => std::fs::read_to_string(&path).map(Some),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                _ => Err(std::io::Error::other("not a regular file")),
+            }
+        } else {
+            Err(std::io::Error::other("not a references directory"))
+        };
+        let Ok(old) = old else {
+            decision = SkillUpdateDecision::LocallyModified;
+            details.status = SkillStatus::LocallyModified;
+            continue;
+        };
+        let known = sidecar
+            .as_ref()
+            .and_then(|m| m.references.get(name))
+            .map(String::as_str);
+        match file_decision(old.as_deref(), text, known, false) {
+            SkillUpdateDecision::Unchanged => continue,
+            SkillUpdateDecision::LocallyModified => {
+                details.status = SkillStatus::LocallyModified;
+                if !force {
+                    decision = SkillUpdateDecision::LocallyModified;
+                }
+            }
+            SkillUpdateDecision::Update if details.status == SkillStatus::UpToDate => {
+                details.status = SkillStatus::Outdated
+            }
+            _ => {}
+        }
+        if decision == SkillUpdateDecision::Unchanged {
+            decision = SkillUpdateDecision::Update;
+        }
+        let diff = render_unified_diff(old.as_deref().unwrap_or(""), text, name, name);
+        added_lines += diff.added_lines;
+        removed_lines += diff.removed_lines;
+        unified_diff
+            .get_or_insert_with(String::new)
+            .push_str(&diff.text);
+    }
     SkillUpdatePreview {
         decision,
         status: details.status,
@@ -744,6 +862,7 @@ mod tests {
         );
         // also with a matching sidecar present
         let marker = SkillMarker {
+            references: Default::default(),
             hash: git_blob_sha1(b"anything at all"),
             version: "x".into(),
             installed_at: "x".into(),
@@ -769,6 +888,7 @@ mod tests {
             SkillUpdateDecision::Unchanged
         );
         let stale = SkillMarker {
+            references: Default::default(),
             hash: "deadbeef".into(),
             version: "old".into(),
             installed_at: "old".into(),
@@ -784,6 +904,7 @@ mod tests {
         // installed != embedded AND sidecar.hash == sha(installed) → Update
         let installed = "we wrote this once\n";
         let marker = SkillMarker {
+            references: Default::default(),
             hash: git_blob_sha1(installed.as_bytes()),
             version: "0.1.0".into(),
             installed_at: "t".into(),
@@ -799,6 +920,7 @@ mod tests {
         // installed != embedded AND sidecar.hash != sha(installed) → LocallyModified
         let installed = "user edited this\n";
         let marker = SkillMarker {
+            references: Default::default(),
             hash: git_blob_sha1(b"some other content"),
             version: "0.1.0".into(),
             installed_at: "t".into(),
@@ -882,6 +1004,38 @@ mod tests {
     }
 
     #[test]
+    fn installed_reference_links_resolve_and_edits_are_protected() {
+        let parent = temp_parent("reference-update");
+        let dir = skill_dir(&parent);
+        write_skill_to_dir(&parent, false);
+        let body = fs::read_to_string(dir.join(SKILL_FILE_NAME)).unwrap();
+        for (i, link) in body.split("](references/").skip(1).enumerate() {
+            let file = link.split_once(')').unwrap().0;
+            let installed = fs::read_to_string(dir.join("references").join(file)).unwrap();
+            assert!(REFERENCES.iter().any(|&(_, text)| text == installed));
+            assert!(i < REFERENCES.len());
+        }
+        let path = dir.join(REFERENCES[0].0);
+        fs::write(&path, "team-specific notes\n").unwrap();
+        assert_eq!(
+            status_details_for_dir(&parent).status,
+            SkillStatus::LocallyModified
+        );
+        let preview = preview_update_for_dir(&parent, false);
+        assert!(preview.unified_diff.unwrap().contains(REFERENCES[0].0));
+        write_skill_to_dir(&parent, false);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "team-specific notes\n");
+        fs::remove_file(&path).unwrap();
+        assert_eq!(
+            status_details_for_dir(&parent).status,
+            SkillStatus::Outdated
+        );
+        write_skill_to_dir(&parent, false);
+        assert_eq!(fs::read_to_string(path).unwrap(), REFERENCES[0].1);
+        fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[test]
     fn write_then_drift_matching_sidecar_updates() {
         let parent = temp_parent("write-drift");
         write_skill_to_dir(&parent, false);
@@ -891,6 +1045,7 @@ mod tests {
         let drifted = "previously-embedded skill\n";
         fs::write(skill_file(&parent), drifted).unwrap();
         let marker = SkillMarker {
+            references: Default::default(),
             hash: git_blob_sha1(drifted.as_bytes()),
             version: "0.0.1".into(),
             installed_at: "t".into(),
@@ -944,6 +1099,7 @@ mod tests {
         fs::create_dir_all(skill_dir(&parent)).unwrap();
         fs::write(skill_file(&parent), drifted).unwrap();
         let marker = SkillMarker {
+            references: Default::default(),
             hash: git_blob_sha1(drifted.as_bytes()),
             version: "0.40.1".into(),
             installed_at: "t".into(),
@@ -978,7 +1134,7 @@ mod tests {
             .iter()
             .filter(|f| f.action == FileAction::Removed)
             .count();
-        assert_eq!(removed, 2, "SKILL.md + sidecar removed");
+        assert_eq!(removed, 2 + REFERENCES.len(), "skill bundle removed");
         assert!(!skill_dir(&parent).exists(), "empty skill dir removed");
 
         let _ = fs::remove_dir_all(&parent);
@@ -1020,6 +1176,7 @@ mod tests {
         let drifted = "old embedded\n";
         fs::write(skill_file(&parent), drifted).unwrap();
         let marker = SkillMarker {
+            references: Default::default(),
             hash: git_blob_sha1(drifted.as_bytes()),
             version: "0.0.1".into(),
             installed_at: "t".into(),
