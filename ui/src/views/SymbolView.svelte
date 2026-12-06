@@ -59,7 +59,7 @@
   } from '../lib/symbol-model';
   import { encodeTrail, trail } from '../lib/trail.svelte';
   import { liveRefresh } from '../lib/live.svelte';
-  import { fileHref, flowHref, navigate, symbolHref } from '../lib/navigation';
+  import { fileHref, flowHref, flowsHref, termsHref, navigate, symbolHref } from '../lib/navigation';
   import { arrivedFrom, walkTo } from '../lib/walk';
 
   interface Props {
@@ -660,6 +660,28 @@
           </button>
           <SymbolHeader {payload} onopen={open} relationChips={!payload.hierarchy} signature={!codeBlock} />
 
+          {#if payload.flows && payload.flows.length > 0}
+            <!-- The declared business flows this symbol is a step of. -->
+            <div class="flowsrow">
+              <span class="micro">In flows</span>
+              {#each payload.flows as held (held.id)}
+                <a class="pill primary" href={flowsHref(held.id)} title={held.steps.map((s) => `step ${s.step} of ${s.of} (${s.role})`).join(', ')}>
+                  <Icon name="route" size={13} />{held.title} · step {held.steps.map((s) => s.step).join(', ')}/{held.steps[0]?.of}
+                </a>
+              {/each}
+            </div>
+          {/if}
+
+          {#if payload.terms && payload.terms.length > 0}
+            <!-- The query terms that name this symbol. -->
+            <div class="flowsrow">
+              <span class="micro">Query terms</span>
+              {#each payload.terms as term (term)}
+                <a class="pill violet" href={termsHref()} title="Open the query terms">“{term}”</a>
+              {/each}
+            </div>
+          {/if}
+
           {#if payload.drift}
             <div class="banner">
               <DriftBanner file={payload.node.file}>
@@ -835,6 +857,14 @@
 
   .banner {
     margin: 16px 0 4px;
+  }
+
+  .flowsrow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+    margin: 10px 0 0;
   }
 
   .note {

@@ -43,3 +43,5 @@ http-body-util = "0.1"
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
 tempfile = "3"
+# `Store::open_layer` and `add_child_layer`, to give a fixture a child layer.
+rem-graph-store = { path = "../rem-graph-store", features = ["test-hooks"] }

@@ -1,10 +1,13 @@
 # Browser viewer (`rem-graph ui`)
 
-`rem-graph ui` opens a local, read-only reader of a project's existing index in
+`rem-graph ui` opens a local reader of a project's existing index in
 the browser: a symbol with its callers, source and callees side by side, a file's
 outline and imports, the call path between two symbols, the repository as a map
-of modules, a type's hierarchy, the code nothing reaches, and the places to start
-reading an unfamiliar project. It is a Rust port of the upstream
+of modules, a type's hierarchy, the code nothing reaches, the places to start
+reading an unfamiliar project, and what the project declares about itself: its
+[business flows](cli.md#rem-graph-flows--declared-business-flows), its
+[query terms](mcp.md#query-terms) and the [layers](data-model.md#layered-storage)
+of a shared index. It is a Rust port of the upstream
 colbymchenry/codegraph `v1.6.1` viewer: the frontend is upstream's `ui/` (Svelte
 5 + Vite, MIT, see [`ui/LICENSE`](../ui/LICENSE)), restyled to the selected
 design ([`design/viewer-d.md`](design/viewer-d.md), direction D) with a dark and
@@ -19,7 +22,7 @@ REM_GRAPH_UI=1 rem-graph ui                    # the indexed project you are sta
 REM_GRAPH_UI=1 rem-graph ui ~/code/my-app      # a specific indexed project
 REM_GRAPH_UI=1 rem-graph ui --port 8080        # one specific port (fails if it is taken)
 REM_GRAPH_UI=1 rem-graph ui --no-open          # print the URL; do not open a browser
-REM_GRAPH_UI=1 rem-graph ui --read-only        # refuse every write, saved trails included
+REM_GRAPH_UI=1 rem-graph ui --read-only        # refuse every write: saved trails, flows and terms
 ```
 
 `[path]` walks up to the nearest directory with an index, like the lifecycle
@@ -45,15 +48,27 @@ next one. With no index it answers `no-index` (HTTP 503) with the command that
 fixes it; an index this binary cannot read (an older extraction, a build in
 progress, a newer format) is `index-unusable` with its own remedy.
 
-The one thing it writes is a **saved trail**: a walk through the graph that a
-reader named and kept. Trails are JSON files under the index root it resolved,
+It writes two kinds of file, and only when asked to. A **saved trail** is a walk
+through the graph that a reader named and kept. Trails are JSON files under the index root it resolved,
 `<index root>/ui/trails/<slug>.json` — `.rem-graph/ui/trails/` by default, and
 under the override when `REM_GRAPH_DIR` selects another index directory. A save
 writes a temp file beside the target and renames it. A hop is stored by what it
 is (qualified name, kind, file) with its node id only as a fast path, and every
 hop is re-resolved when the list is read: `ok`, `moved`, `ambiguous` (a labelled
-best guess) or `missing`. `--read-only` refuses saving and deleting with HTTP 403
-and still lists what is there.
+best guess) or `missing`.
+
+The Flows and Terms screens **edit the project's declarations**: a flow is its
+own `<id>.json` in the flows directory and the terms table is `terms.json` (or
+`[terms] file`), the same files `flows import` and a hand edit write, checked by
+the same rules (`rem-graph-core`'s `Flows::save` and `Terms::save`; a bad id, a
+step with neither symbol nor file, a name with a space are refused with 400 and
+nothing is written). Each write is renamed into place, and names the `rev` of
+the file as the screen read it: a file changed since (by hand, by git, in
+another tab) or removed is HTTP 409 `conflict`, never an overwrite. A new flow
+sends no `rev`, so an id already taken is a 409 too. The saved terms keep the
+order they were sent in, since of two equally long matches the earlier wins.
+`--read-only` refuses saving and deleting of all three with HTTP 403 and still
+lists what is there; the screens then show no edit buttons.
 
 ## Boundary
 
@@ -122,9 +137,35 @@ All answers are JSON; failures are `{error, code, hint?}` with `bad-request`
 | `GET /api/map?root=&depth=`                                   | the repository by module: links with their declared subset, file-level cycles                 |
 | `GET /api/deadcode?limit=&kinds=&exported=&tests=&generated=` | what nothing reaches, grouped by file, with every exclusion counted                           |
 | `GET /api/flow?from=&to=` · `?symbols=` · `?hop=…`            | the call path as cards, with where the static graph stops and why                             |
+| `GET /api/flows`                                              | the declared business flows, each step looked up in the index, with the calls it confirms     |
+| `GET /api/terms`                                              | the declared query terms, each name `ok`, `ambiguous` (with its definitions) or `missing`     |
+| `GET /api/layers`                                             | the layers of the shared index, their pins, branch state, and the layer this viewer reads     |
+| `GET /api/layers/<id>`                                        | the files one layer adds, modifies and deletes against its parents                            |
 | `GET /api/screens`                                            | screens and the navigation between them                                                       |
 | `GET /api/events`                                             | the live channel above                                                                        |
-| `GET/POST /api/trails`, `DELETE /api/trails/<id>`             | saved trails, re-resolved; the one write                                                      |
+| `GET/POST /api/trails`, `DELETE /api/trails/<id>`             | saved trails, re-resolved; a write                                                            |
+| `POST /api/flows`, `DELETE /api/flows/<id>?base=<rev>`        | create, replace or remove one flow file (`{ flow, base? }`); answers the flows as they stand  |
+| `POST /api/terms`                                             | replace the terms table (`{ phrases: [{ phrase, names }], base }`); answers it as it stands   |
+
+`/api/flows` and `/api/terms` read the declarations on every request, exactly as
+`flows list` and `terms check` do (`[flows] dir`, `[terms] file`, the index
+directory's defaults): an edit shows after the screen's Reload, with no sync.
+They link the declarations to each other and to the code: a term's name carries
+every definition it resolves to (`locations`, to open as symbols) and the flows
+with a step on or inside that symbol (`flows`, so a term naming a class lists the
+flows through its methods); a phrase lists the flows that name the same phrase
+among their own; a flow step's location lists the `terms` that name that very
+symbol, and `/api/node/<id>` adds the same `terms`. Each flow and the table carry
+a `rev`, and `readOnly` says whether the viewer refuses edits. A directory or table that cannot be read is an answer
+(`unreadable`), not an error. `/api/layers` is `rem-graph layers`: for each layer its parent, epoch, own files, the pin it holds on
+each ancestor (`behind` is the epochs the ancestor moved since), and whether
+re-anchoring is due, and git's view of its branch (`branchState`: `deleted`,
+`contained` for a branch merged into its parent or with no commit of its own,
+`present`; `null` when git cannot say). `current` marks the layer the viewer's
+worktree reads. `/api/layers/<id>` lists what any one layer changes, from its own
+file rows and the ancestor rows it hides, at most 500 paths a list with the exact
+totals. `/api/node/<id>` adds `flows`: the declared flows the symbol is a step of
+and which steps, empty when the project declares none.
 
 The entry points' hubs leave out symbols in test files and in generated files
 (the indexed flag or the path convention), so a vendored bundle's one-letter

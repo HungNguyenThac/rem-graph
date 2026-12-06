@@ -69,6 +69,11 @@ struct Entry {
 #[derive(Default)]
 pub struct Terms {
     entries: Vec<Entry>,
+    /// Every phrase as written, applied or not, with whether it applies.
+    declared: Vec<(String, Vec<String>, bool)>,
+    /// Of the file as read ([`revision`]); a save names it, so it cannot
+    /// overwrite an edit made since.
+    pub revision: String,
     ignore_diacritics: bool,
     /// `[terms] explore_note`: whether `explore` says which terms it applied.
     pub explore_note: bool,
@@ -120,7 +125,135 @@ impl Expansion {
     }
 }
 
+/// Why a declaration could not be saved.
+#[derive(Debug, thiserror::Error)]
+pub enum SaveError {
+    /// The declaration is not valid.
+    #[error("{0:#}")]
+    Invalid(anyhow::Error),
+    /// A file of that name is already there.
+    #[error("{} exists; pass --force to replace it", .0.display())]
+    Exists(PathBuf),
+    /// The file is not what the caller read: someone changed or removed it.
+    #[error("{0} changed on disk since it was read; reload it before saving")]
+    Changed(String),
+    #[error("{0:#}")]
+    Io(anyhow::Error),
+}
+
+/// A short digest of a file's text, to tell whether it is still what was read.
+/// A file that does not exist reads as empty.
+pub fn revision(source: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(source.as_bytes())
+        .iter()
+        .take(8)
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// `text` as `dir/name`, renamed into place so a reader never sees half a file
+/// and a link at the target is replaced, not written through.
+pub(crate) fn write_atomic(dir: &Path, name: &str, text: &str) -> Result<()> {
+    use std::io::Write as _;
+    std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
+    let target = dir.join(name);
+    let partial = dir.join(format!(".{name}.partial"));
+    let _ = std::fs::remove_file(&partial);
+    File::options()
+        .write(true)
+        .create_new(true)
+        .open(&partial)
+        .and_then(|mut file| file.write_all(text.as_bytes()))
+        .and_then(|()| std::fs::rename(&partial, &target))
+        .with_context(|| format!("write {}", target.display()))
+}
+
+fn config(section: Option<&toml::Value>) -> Result<TermsConfig> {
+    match section {
+        Some(value) => value.clone().try_into().context("reading [terms]"),
+        None => Ok(TermsConfig::default()),
+    }
+}
+
+/// Where this project's table is, whether or not it exists yet.
+pub fn path(
+    section: Option<&toml::Value>,
+    project_root: &Path,
+    index_dir: &Path,
+) -> Result<PathBuf> {
+    Ok(match &config(section)?.file {
+        Some(file) => contained(project_root, file, "[terms] file")?,
+        None => index_dir.join(FILE_NAME),
+    })
+}
+
+/// The table as `terms.json` text: phrases in the order given (the earlier of
+/// two equally long matches wins, so order is meaning), a lone name as a string.
+fn render(table: &[(String, Vec<String>)]) -> String {
+    let rows: Vec<String> = table
+        .iter()
+        .map(|(phrase, names)| {
+            let value = match names.as_slice() {
+                [one] => serde_json::to_string(one),
+                many => serde_json::to_string(many),
+            };
+            format!(
+                "    {}: {}",
+                serde_json::to_string(phrase).unwrap_or_default(),
+                value.unwrap_or_default()
+            )
+        })
+        .collect();
+    format!("{{\n  \"terms\": {{\n{}\n  }}\n}}\n", rows.join(",\n"))
+}
+
 impl Terms {
+    /// Replace the project's table with `table`, if the file is still `base`
+    /// (a [`Terms::revision`]). Checked as `load` checks it: a name with a
+    /// space, a phrase with no word and the like are refused and nothing is
+    /// written. Phrases that read the same are saved all the same; they show
+    /// in [`Terms::clashes`] when the table is read again. Returns the new
+    /// revision.
+    pub fn save(
+        section: Option<&toml::Value>,
+        project_root: &Path,
+        index_dir: &Path,
+        table: &[(String, Vec<String>)],
+        base: &str,
+    ) -> Result<String, SaveError> {
+        let config = config(section).map_err(SaveError::Invalid)?;
+        let path = path(section, project_root, index_dir).map_err(SaveError::Invalid)?;
+        let text = render(table);
+        Self::parse(&text, &config).map_err(SaveError::Invalid)?;
+        let current = read_regular(&path)
+            .map_err(SaveError::Io)?
+            .unwrap_or_default();
+        if revision(&current) != base {
+            return Err(SaveError::Changed(path.file_name().map_or_else(
+                || FILE_NAME.into(),
+                |n| n.to_string_lossy().into_owned(),
+            )));
+        }
+        let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+            return Err(SaveError::Io(anyhow::anyhow!(
+                "{} has no parent",
+                path.display()
+            )));
+        };
+        write_atomic(dir, &name.to_string_lossy(), &text).map_err(SaveError::Io)?;
+        Ok(revision(&text))
+    }
+
+    /// Every phrase as written: `(phrase, names, applies)`. Unlike
+    /// [`Terms::entries`] it keeps phrases that read the same as another, which
+    /// is what an editor has to show to let them be fixed.
+    pub fn declared(&self) -> impl Iterator<Item = (&str, &[String], bool)> {
+        self.declared
+            .iter()
+            .map(|(phrase, names, applies)| (phrase.as_str(), names.as_slice(), *applies))
+    }
+
     /// Read the table of one project. `section` is `[terms]` as written. A
     /// project with no `terms.json` and no `file` setting has an empty table.
     pub fn load(
@@ -128,21 +261,22 @@ impl Terms {
         project_root: &Path,
         index_dir: &Path,
     ) -> Result<Self> {
-        let config: TermsConfig = match section {
-            Some(value) => value.clone().try_into().context("reading [terms]")?,
-            None => TermsConfig::default(),
-        };
-        let path = match &config.file {
-            Some(file) => contained(project_root, file, "[terms] file")?,
-            None => index_dir.join(FILE_NAME),
-        };
+        let config = config(section)?;
+        let path = path(section, project_root, index_dir)?;
         let mut terms =
             match read_regular(&path).with_context(|| format!("reading {}", path.display()))? {
-                Some(json) => Self::parse(&json, &config)
-                    .with_context(|| format!("parsing {}", path.display()))?,
+                Some(json) => {
+                    let mut terms = Self::parse(&json, &config)
+                        .with_context(|| format!("parsing {}", path.display()))?;
+                    terms.revision = revision(&json);
+                    terms
+                }
                 // Only the default file may be absent: one named by `file` is meant
                 // to exist, and a typo there must not silently turn terms off.
-                None if config.file.is_none() => Self::default(),
+                None if config.file.is_none() => Self {
+                    revision: revision(""),
+                    ..Self::default()
+                },
                 None => bail!("{} does not exist", path.display()),
             };
         // Also without a table: a misspelt `file` leaves exactly that.
@@ -160,6 +294,7 @@ impl Terms {
         let file: TermsFile = serde_json::from_str(json.strip_prefix('\u{feff}').unwrap_or(json))?;
         let ignore_diacritics = config.ignore_diacritics;
         let mut entries = Vec::with_capacity(file.terms.0.len());
+        let mut declared = Vec::with_capacity(file.terms.0.len());
         let mut phrases: BTreeMap<Vec<String>, String> = BTreeMap::new();
         let mut clashing: BTreeSet<Vec<String>> = BTreeSet::new();
         let mut warnings = Vec::new();
@@ -187,6 +322,7 @@ impl Terms {
             {
                 bail!("phrase {phrase:?} needs names without spaces");
             }
+            declared.push((phrase.clone(), names.clone(), words.clone()));
             entries.push(Entry {
                 words,
                 phrase,
@@ -194,8 +330,14 @@ impl Terms {
             });
         }
         entries.retain(|entry: &Entry| !clashing.contains(&entry.words));
+        let declared = declared
+            .into_iter()
+            .map(|(phrase, names, words)| (phrase, names, !clashing.contains(&words)))
+            .collect();
         Ok(Self {
             entries,
+            declared,
+            revision: String::new(),
             clashes: clashing.len(),
             ignore_diacritics,
             explore_note: config.explore_note,

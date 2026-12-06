@@ -14,13 +14,19 @@
 import { ApiFailure, getGraphAdapter } from './adapter';
 import type {
   WireDeadCode,
+  WireDeclaredFlows,
+  WireFlowDraft,
+  WireTermsDraft,
   WireEntryPoints,
   WireFilePayload,
   WireFileCodePayload,
   WireFlowPayload,
+  WireLayerChanges,
+  WireLayers,
   WireMapPayload,
   WireScreensPayload,
   WireStepsPayload,
+  WireTerms,
   WireNodeRefs,
   WireRoutes,
   WireSearch,
@@ -245,4 +251,54 @@ export function deleteTrail(id: string, signal?: AbortSignal): Promise<WireTrail
     return Promise.reject(new ApiFailure(0, 'refused', 'This viewer cannot delete trails.', null));
   }
   return adapter.deleteTrail(id, signal);
+}
+
+/** What a host that never wired an optional read answers, in the server's own shape. */
+function absent(what: string): never {
+  throw new ApiFailure(404, 'not-found', `This viewer does not provide ${what}.`, null);
+}
+
+/** The flows the project declares (`rem-graph flows`), each step re-looked-up. */
+export function fetchDeclaredFlows(signal?: AbortSignal): Promise<WireDeclaredFlows> {
+  const adapter = getGraphAdapter();
+  return adapter.declaredFlows ? adapter.declaredFlows(signal) : absent('declared flows');
+}
+
+/** Create (`base` null) or replace a flow; answers the flows as they now stand. */
+export function saveFlow(flow: WireFlowDraft, base: string | null, signal?: AbortSignal): Promise<WireDeclaredFlows> {
+  const adapter = getGraphAdapter();
+  return adapter.saveFlow ? adapter.saveFlow(flow, base, signal) : refusedWrite('edit flows');
+}
+
+export function deleteFlow(id: string, base: string, signal?: AbortSignal): Promise<WireDeclaredFlows> {
+  const adapter = getGraphAdapter();
+  return adapter.deleteFlow ? adapter.deleteFlow(id, base, signal) : refusedWrite('delete flows');
+}
+
+/** Replace the whole terms table the caller read; answers the table as it now stands. */
+export function saveTerms(phrases: WireTermsDraft, base: string, signal?: AbortSignal): Promise<WireTerms> {
+  const adapter = getGraphAdapter();
+  return adapter.saveTerms ? adapter.saveTerms(phrases, base, signal) : refusedWrite('edit terms');
+}
+
+function refusedWrite(what: string): Promise<never> {
+  return Promise.reject(new ApiFailure(0, 'refused', `This viewer cannot ${what}.`, null));
+}
+
+/** The query terms the project declares (`rem-graph terms`), each name re-looked-up. */
+export function fetchTerms(signal?: AbortSignal): Promise<WireTerms> {
+  const adapter = getGraphAdapter();
+  return adapter.terms ? adapter.terms(signal) : absent('query terms');
+}
+
+/** The layers of the shared index and the one this viewer reads. */
+export function fetchLayers(signal?: AbortSignal): Promise<WireLayers> {
+  const adapter = getGraphAdapter();
+  return adapter.layers ? adapter.layers(signal) : absent('layers');
+}
+
+/** The files one layer adds, modifies and deletes against its parents. */
+export function fetchLayerChanges(id: number, signal?: AbortSignal): Promise<WireLayerChanges> {
+  const adapter = getGraphAdapter();
+  return adapter.layerChanges ? adapter.layerChanges(id, signal) : absent('layer changes');
 }

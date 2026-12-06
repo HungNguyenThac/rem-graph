@@ -11,6 +11,9 @@
  *   #/map                  module map       (?root=&depth=&tests=1)
  *   #/flow                 flow strip       (?from=&to= | ?symbols= | ?t=<trail>)
  *   #/entry                entry points     (where a flow starts)
+ *   #/flows                declared flows   (?id=<flow id>)
+ *   #/terms                declared query terms
+ *   #/layers               layers of the shared index and this viewer's lens
  *   #/screens              screens          (the app's screens and transitions)
  *   #/steps                steps            (?anchor=<id> | ?symbol=<name>: what happens from there; ?view=order|tree)
  *   #/dead                 dead code        (?exported=1 widens the claim)
@@ -38,14 +41,17 @@ export {
   entryHref,
   fileHref,
   flowHref,
+  flowsHref,
   getNavigationDriver,
   hashNavigation,
+  layersHref,
   mapHref,
   navigate,
   screensHref,
   setNavigationDriver,
   stepsHref,
   symbolHref,
+  termsHref,
 } from './navigation';
 export type {
   DeadCodeHrefOptions,
@@ -80,6 +86,10 @@ export type Route =
       trail: string | null;
     }
   | { view: 'entry' }
+  /** The declared business flows; `id` opens one. */
+  | { view: 'flows'; id: string | null }
+  | { view: 'terms' }
+  | { view: 'layers' }
   | { view: 'screens' }
   | {
       view: 'steps';
@@ -158,6 +168,12 @@ export function parseHash(hash: string): RouterLocation {
     };
   } else if (head === 'entry' && rest.length === 0) {
     route = { view: 'entry' };
+  } else if (head === 'flows' && rest.length === 0) {
+    route = { view: 'flows', id: params.get('id') };
+  } else if (head === 'terms' && rest.length === 0) {
+    route = { view: 'terms' };
+  } else if (head === 'layers' && rest.length === 0) {
+    route = { view: 'layers' };
   } else if (head === 'screens' && rest.length === 0) {
     route = { view: 'screens' };
   } else if (head === 'steps' && rest.length === 0) {

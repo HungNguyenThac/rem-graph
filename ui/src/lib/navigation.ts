@@ -276,3 +276,18 @@ export function navigate(href: string, opts: { replace?: boolean } = {}): void {
 export function back(): void {
   driver.back();
 }
+
+/* The three views below exist only in the standalone viewer, so they build
+   hash links directly instead of widening the host `NavigationDriver`. */
+
+export function flowsHref(id?: string): string {
+  return id ? `#/flows?id=${encodeURIComponent(id)}` : '#/flows';
+}
+
+export function termsHref(): string {
+  return '#/terms';
+}
+
+export function layersHref(): string {
+  return '#/layers';
+}

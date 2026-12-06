@@ -193,6 +193,10 @@ export interface WireSymbolPayload {
   blast: WireBlastSummary | null;
   /** The file changed on disk since the index — line ranges may be shifted. */
   drift: boolean;
+  /** Declared business flows this symbol is a step of. Absent from a host that has none. */
+  flows?: WireNodeFlow[];
+  /** The query-term phrases that name this symbol. */
+  terms?: string[];
 }
 
 export interface WireSource {
@@ -1035,4 +1039,196 @@ export interface WireTrails {
   replaced?: boolean;
   /** The id just removed, on the answer to a delete. */
   deleted?: string;
+}
+
+/* ------------------------------------------------- declared: flows, terms -- */
+
+/** How a declared name resolves in the index (`rem-graph flows check`). */
+export type WireDeclStatus = 'ok' | 'moved' | 'ambiguous' | 'missing';
+
+/** One definition a declared step stands for. */
+export interface WireFlowLocation {
+  id: string;
+  name: string;
+  kind: string;
+  file: string;
+  line: number;
+  signature: string | null;
+  /** The query-term phrases that name this very symbol. */
+  terms?: string[];
+}
+
+export interface WireFlowStep {
+  role: string;
+  symbol?: string | null;
+  file?: string | null;
+  kind?: string | null;
+  via?: string | null;
+  note?: string | null;
+  status: WireDeclStatus;
+  /** One place when `ok`/`moved`, every candidate when `ambiguous`, none for a file step. */
+  locations: WireFlowLocation[];
+}
+
+export interface WireDeclaredFlow {
+  id: string;
+  /** Of the file as read; a save or delete names it, so it never overwrites a newer file. */
+  rev: string | null;
+  title: string;
+  description: string;
+  phrases: string[];
+  related: string[];
+  /** `5 steps, 1 missing`, as `flows list` prints it. */
+  summary: string;
+  /** A step is missing or ambiguous — what makes `flows check` fail. */
+  broken: boolean;
+  steps: WireFlowStep[];
+  /** 1-based step numbers the index confirms with a `calls` edge. */
+  observedCalls: Array<{ fromStep: number; toStep: number }>;
+}
+
+export interface WireDeclaredFlows {
+  declared: boolean;
+  /** The directory could not be read; why. */
+  unreadable: string | null;
+  dir: string | null;
+  flows: WireDeclaredFlow[];
+  /** Declarations that could not be read. */
+  problems: Array<{ file: string; message: string }>;
+  warnings: string[];
+  /** The roles flows share; another is accepted with a warning. */
+  roles: string[];
+  /** The viewer refuses to edit (`--read-only`); why, when it says. */
+  readOnly: boolean;
+  readOnlyReason: string | null;
+  /** Set by a save / delete: the id it touched. */
+  saved?: string;
+  deleted?: string;
+}
+
+/** A flow as the editor sends it: the declaration file's own shape. */
+export interface WireFlowDraft {
+  id: string;
+  title: string;
+  description: string;
+  phrases?: string[];
+  related?: string[];
+  steps: Array<{
+    role: string;
+    symbol?: string;
+    file?: string;
+    kind?: string;
+    via?: string;
+    note?: string;
+  }>;
+}
+
+/** The whole terms table, in order (the earlier of two equal matches wins). */
+export type WireTermsDraft = Array<{ phrase: string; names: string[] }>;
+
+/** A flow a term's symbol takes part in, with the step. */
+export interface WireTermFlow {
+  id: string;
+  title: string;
+  step: number;
+  of: number;
+  role: string;
+}
+
+export interface WireTermName {
+  name: string;
+  status: WireDeclStatus;
+  /** Every definition the name resolves to (the symbol pages to open). */
+  locations: WireFlowLocation[];
+  /** The flows with a step on, or inside, this symbol. */
+  flows: WireTermFlow[];
+}
+
+export interface WireTermPhrase {
+  phrase: string;
+  /** False when another phrase reads the same once normalised: none of them applies. */
+  applies: boolean;
+  names: WireTermName[];
+  /** The flows that list this very phrase among their own `phrases`. */
+  flows: Array<{ id: string; title: string }>;
+}
+
+export interface WireTerms {
+  declared: boolean;
+  unreadable: string | null;
+  /** Of the file as read; a save names it. */
+  rev: string | null;
+  readOnly: boolean;
+  readOnlyReason: string | null;
+  phrases: WireTermPhrase[];
+  /** Groups of phrases that read the same once normalised: none of them apply. */
+  clashes: number;
+  warnings: string[];
+}
+
+/* ------------------------------------------------------------- layers -- */
+
+/** A layer's pin on one ancestor. `behind` is how far the ancestor moved since. */
+export interface WireLayerPin {
+  ancestor: number;
+  branch: string;
+  pin: number;
+  epoch: number | null;
+  behind: number | null;
+}
+
+export interface WireLayer {
+  id: number;
+  /** `null` is the root layer (the main branch). */
+  branch: string | null;
+  parent: number | null;
+  worktree: string | null;
+  worktreeExists: boolean;
+  epoch: number;
+  /** `active`, or `removing` while a stopped removal is unfinished. */
+  status: string;
+  head: string | null;
+  /** Another layer pins it. */
+  pinned: boolean;
+  children: number;
+  /** Files the layer holds itself — what its branch changes. */
+  ownFiles: number;
+  /** The layer this viewer reads. */
+  current: boolean;
+  reanchorDue: boolean;
+  /**
+   * `deleted`: the branch is gone; `contained`: merged into its parent or no
+   * commit of its own; `present` otherwise. `null` when git cannot say.
+   */
+  branchState: 'deleted' | 'contained' | 'present' | null;
+  /** Nearest ancestor first. */
+  pins: WireLayerPin[];
+}
+
+export interface WireLayers {
+  /** More than the root exists. */
+  layered: boolean;
+  current: number;
+  layers: WireLayer[];
+}
+
+/** A capped list of paths with the exact total. */
+export interface WirePathList {
+  total: number;
+  items: string[];
+}
+
+/** What one layer adds, modifies and deletes against its parents. */
+export interface WireLayerChanges {
+  id: number;
+  added: WirePathList;
+  modified: WirePathList;
+  deleted: WirePathList;
+}
+
+/** A declared flow a symbol takes part in, with the steps it holds. */
+export interface WireNodeFlow {
+  id: string;
+  title: string;
+  steps: Array<{ step: number; of: number; role: string; symbol: string }>;
 }

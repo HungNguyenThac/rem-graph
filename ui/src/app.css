@@ -586,6 +586,11 @@ h3 {
   color: var(--amber);
 }
 
+.callout.red {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
 .callout.violet {
   background: var(--violet-soft);
   color: var(--fg);

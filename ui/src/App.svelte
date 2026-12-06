@@ -15,6 +15,9 @@
   import FlowView from './views/FlowView.svelte';
   import EntryView from './views/EntryView.svelte';
   import DeadCodeView from './views/DeadCodeView.svelte';
+  import FlowsView from './views/FlowsView.svelte';
+  import TermsView from './views/TermsView.svelte';
+  import LayersView from './views/LayersView.svelte';
   import NotFoundView from './views/NotFoundView.svelte';
   import Toast from './components/Toast.svelte';
   import {
@@ -26,6 +29,9 @@
     entryHref,
     screensHref,
     deadHref,
+    flowsHref,
+    termsHref,
+    layersHref,
   } from './lib/router.svelte';
   import { palette } from './lib/palette.svelte';
   import { trail, resolveTrailNames } from './lib/trail.svelte';
@@ -167,6 +173,18 @@
         event.preventDefault();
         navigate(deadHref());
         break;
+      case 'b':
+        event.preventDefault();
+        navigate(flowsHref());
+        break;
+      case 't':
+        event.preventDefault();
+        navigate(termsHref());
+        break;
+      case 'l':
+        event.preventDefault();
+        navigate(layersHref());
+        break;
       case 'Backspace':
       case '[':
         event.preventDefault();
@@ -205,6 +223,12 @@
     <ScreensView />
   {:else if route.view === 'steps'}
     <StepsView anchor={route.anchor} symbol={route.symbol} depth={route.depth} through={route.through} reading={route.reading} />
+  {:else if route.view === 'flows'}
+    <FlowsView id={route.id} />
+  {:else if route.view === 'terms'}
+    <TermsView />
+  {:else if route.view === 'layers'}
+    <LayersView />
   {:else if route.view === 'dead'}
     <DeadCodeView exported={route.exported} />
   {:else if route.view === 'unknown'}

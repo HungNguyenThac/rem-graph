@@ -6,7 +6,7 @@
 //! or node ID, and is looked up when it is read.
 
 use crate::config::FlowsConfig;
-use crate::terms::{contained, read_regular, words};
+use crate::terms::{SaveError, contained, read_regular, revision, words, write_atomic};
 use crate::types::NodeKind;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -87,9 +87,62 @@ pub struct Flows {
     pub problems: Vec<Problem>,
     /// What applies all the same but deserves a look, one line each.
     pub warnings: Vec<String>,
+    /// Of each flow's file as read, by id ([`Flows::save`] checks it).
+    pub revisions: std::collections::BTreeMap<String, String>,
+}
+
+/// What a save may replace.
+#[derive(Debug, Clone, Copy)]
+pub enum Base<'a> {
+    /// Nothing: the id must be new.
+    Create,
+    /// The file as read, by its revision.
+    Replace(&'a str),
+    /// Whatever is there.
+    Force,
 }
 
 impl Flows {
+    /// Check `json` and save it as `<id>.json` in `dir` (see [`directory`]),
+    /// renamed into place. Returns the flow and the file's new revision. The
+    /// text is written as given.
+    pub fn save(dir: &Path, json: &str, base: Base<'_>) -> Result<(Flow, String), SaveError> {
+        let flow = declaration(json).map_err(SaveError::Invalid)?;
+        let name = format!("{}.json", flow.id);
+        let target = dir.join(&name);
+        match base {
+            Base::Create if target.symlink_metadata().is_ok() => {
+                return Err(SaveError::Exists(target));
+            }
+            Base::Replace(base) => {
+                let current = read_regular(&target).map_err(SaveError::Io)?;
+                if current.as_deref().map(revision).as_deref() != Some(base) {
+                    return Err(SaveError::Changed(name));
+                }
+            }
+            _ => {}
+        }
+        write_atomic(dir, &name, json).map_err(SaveError::Io)?;
+        Ok((flow, revision(json)))
+    }
+
+    /// Remove `<id>.json` from `dir`, if it is still `base`.
+    pub fn remove(dir: &Path, id: &str, base: &str) -> Result<(), SaveError> {
+        if !is_id(id) {
+            return Err(SaveError::Invalid(anyhow::anyhow!(
+                "{id:?} is not a flow id"
+            )));
+        }
+        let name = format!("{id}.json");
+        let target = dir.join(&name);
+        let current = read_regular(&target).map_err(SaveError::Io)?;
+        if current.as_deref().map(revision).as_deref() != Some(base) {
+            return Err(SaveError::Changed(name));
+        }
+        std::fs::remove_file(&target)
+            .map_err(|e| SaveError::Io(anyhow::Error::new(e).context(format!("remove {name}"))))
+    }
+
     /// Read every `*.json` of the flows directory. `section` is `[flows]` as
     /// written; `dir` overrides it, for a machine with no `config.toml`. A
     /// bad declaration is reported in [`Flows::problems`] and the rest load.
@@ -133,7 +186,10 @@ impl Flows {
         names.sort();
         for name in names {
             match read_flow(&path.join(&name)) {
-                Ok(flow) => out.flows.push(flow),
+                Ok((flow, rev)) => {
+                    out.revisions.insert(flow.id.clone(), rev);
+                    out.flows.push(flow);
+                }
                 Err(error) => out.problems.push(Problem {
                     file: name,
                     message: format!("{error:#}"),
@@ -230,12 +286,12 @@ fn is_id(id: &str) -> bool {
             .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
-fn read_flow(path: &Path) -> Result<Flow> {
+fn read_flow(path: &Path) -> Result<(Flow, String)> {
     let Some(json) = read_regular(path)? else {
         bail!("removed while being read");
     };
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-    parse(&json, stem)
+    Ok((parse(&json, stem)?, revision(&json)))
 }
 
 /// One declaration, as read from `<id>.json`.

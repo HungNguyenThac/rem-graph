@@ -2,13 +2,12 @@
 //! index it already has.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
 use rem_graph_core::config::Config;
-use rem_graph_core::flows::{Flow, Flows, ROLES, declaration, directory};
+use rem_graph_core::flows::{Base, Flow, Flows, ROLES, directory};
 use rem_graph_core::types::Node;
 use rem_graph_mcp::flows::{
     Resolution, Status, index_path, mention_json, mentions, render_steps, report, resolve_flow,
@@ -395,29 +394,17 @@ fn import(source: &Path, force: bool, at: &FlowsAt) -> Result<()> {
     } else {
         std::fs::read_to_string(source).with_context(|| format!("read {}", source.display()))?
     };
-    let flow = declaration(&json)?;
     let dir = directory(
         config.flows.as_ref(),
         &root,
         paths.current_root(),
         at.dir.as_deref(),
     )?;
+    // Checked, then renamed into place, so a reader never sees half a file and
+    // a link at the target is replaced, not written through.
+    let base = if force { Base::Force } else { Base::Create };
+    let (flow, _) = Flows::save(&dir, &json, base)?;
     let target = dir.join(format!("{}.json", flow.id));
-    if !force && target.symlink_metadata().is_ok() {
-        bail!("{} exists; pass --force to replace it", target.display());
-    }
-    std::fs::create_dir_all(&dir).with_context(|| format!("create {}", dir.display()))?;
-    // Renamed into place, so a reader never sees half a file and a link at the
-    // target is replaced, not written through.
-    let partial = dir.join(format!(".{}.json.partial", flow.id));
-    let _ = std::fs::remove_file(&partial);
-    std::fs::File::options()
-        .write(true)
-        .create_new(true)
-        .open(&partial)
-        .and_then(|mut file| file.write_all(json.as_bytes()))
-        .and_then(|()| std::fs::rename(&partial, &target))
-        .with_context(|| format!("write {}", target.display()))?;
     let store = open_store(&root)?;
     let resolutions = resolve_flow(&store, &root, &flow)?;
     println!("Saved {} ({})", target.display(), summary(&resolutions));

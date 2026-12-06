@@ -14,6 +14,9 @@
     [['e'], 'Entry points and saved trails'],
     [['s'], 'Screens'],
     [['d'], 'Dead code'],
+    [['b'], 'Business flows'],
+    [['t'], 'Query terms'],
+    [['l'], 'Layers'],
     [['⌫'], 'Back one step'],
   ];
 

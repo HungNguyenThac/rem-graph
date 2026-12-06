@@ -13,6 +13,8 @@ pub enum ApiErrorCode {
     BadRequest,
     NotFound,
     Refused,
+    /// A write would overwrite what changed since the caller read it.
+    Conflict,
     NoIndex,
     IndexUnusable,
     Internal,
@@ -24,6 +26,7 @@ impl ApiErrorCode {
             Self::BadRequest => "bad-request",
             Self::NotFound => "not-found",
             Self::Refused => "refused",
+            Self::Conflict => "conflict",
             Self::NoIndex => "no-index",
             Self::IndexUnusable => "index-unusable",
             Self::Internal => "internal",
@@ -35,6 +38,7 @@ impl ApiErrorCode {
             Self::BadRequest => 400,
             Self::NotFound => 404,
             Self::Refused => 403,
+            Self::Conflict => 409,
             Self::NoIndex | Self::IndexUnusable => 503,
             Self::Internal => 500,
         }
@@ -65,6 +69,10 @@ impl ApiError {
 
     pub fn not_found(message: impl Into<String>, hint: Option<&str>) -> Self {
         Self::new(ApiErrorCode::NotFound, message, hint.map(str::to_string))
+    }
+
+    pub fn conflict(message: impl Into<String>) -> Self {
+        Self::new(ApiErrorCode::Conflict, message, None)
     }
 
     pub fn refused(message: impl Into<String>) -> Self {

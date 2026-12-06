@@ -20,8 +20,8 @@ pub use chunks::{
     VectorViewKey,
 };
 pub use connection::{
-    ExtractionStampIssue, LayerEpochs, LayerInfo, LayerPin, Store, StoreError, StoreStatusOpen,
-    StoreWriteAuthorization, StoreWriteOpen, StoreWritePurpose, daemon_region,
+    ExtractionStampIssue, LayerChanges, LayerEpochs, LayerInfo, LayerPin, Store, StoreError,
+    StoreStatusOpen, StoreWriteAuthorization, StoreWriteOpen, StoreWritePurpose, daemon_region,
 };
 pub use file_identity::{PathIdentity, path_still_names_file};
 pub use index_lease::{IndexLease, IndexLeaseError, IndexLeaseValidationError};

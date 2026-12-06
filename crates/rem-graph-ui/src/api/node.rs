@@ -262,7 +262,42 @@ pub fn build(ctx: &Ctx<'_>, node_id: &str) -> ApiResult<Value> {
         "outsideIndex": summarize_outside_index(ctx, node_id),
         "blast": summarize_blast(&traverser, &node, incoming_total),
         "drift": drift,
+        "flows": declared_flows_of(ctx, &node),
+        "terms": declared_terms_of(ctx, &node),
     }))
+}
+
+/// The query-term phrases that name `node`, sorted. Like the flows, optional:
+/// an unreadable table is an empty list.
+fn declared_terms_of(ctx: &Ctx<'_>, node: &Node) -> Vec<String> {
+    let Ok(terms) = super::declared::load_terms(ctx) else {
+        return Vec::new();
+    };
+    rem_graph_mcp::declarations::node_term_labels(ctx.store, &terms, std::slice::from_ref(node))
+        .ok()
+        .and_then(|mut labels| labels.remove(&node.id))
+        .map(|set| set.into_iter().collect())
+        .unwrap_or_default()
+}
+
+/// The declared business flows `node` takes part in, as
+/// `[{id, title, steps: [{step, of, role, symbol}]}]`. Declarations are
+/// optional and never cost the symbol its answer: whatever cannot be read or
+/// resolved is an empty list.
+fn declared_flows_of(ctx: &Ctx<'_>, node: &Node) -> Vec<Value> {
+    let Ok(flows) = super::declared::load_flows(ctx) else {
+        return Vec::new();
+    };
+    if flows.flows.is_empty() {
+        return Vec::new();
+    }
+    rem_graph_mcp::flows::mentions(ctx.store, ctx.project_root(), &flows, &[node], &[])
+        .map(|held| {
+            held.iter()
+                .map(rem_graph_mcp::flows::mention_json)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// The focal symbol's members in source order, one level of nesting deep.

@@ -7,10 +7,12 @@
 
 pub mod boundary;
 pub mod deadcode;
+pub mod declared;
 pub mod entrypoints;
 pub mod file;
 pub mod filecode;
 pub mod flow;
+pub mod layers;
 pub mod map;
 pub mod node;
 pub mod nodes;
@@ -53,7 +55,10 @@ fn api_index() -> Value {
     json!({
         "name": "rem-graph ui",
         "readOnly": false,
-        "writes": ["POST /api/trails", "DELETE /api/trails/<id>"],
+        "writes": [
+            "POST /api/trails", "DELETE /api/trails/<id>",
+            "POST /api/flows", "DELETE /api/flows/<id>", "POST /api/terms"
+        ],
         "endpoints": [
             { "path": "/api/stats", "description": "Index state, graph counts, detected frameworks." },
             { "path": "/api/search", "description": "Ranked symbol search.", "params": ["q", "limit"] },
@@ -69,6 +74,10 @@ fn api_index() -> Value {
             { "path": "/api/events", "description": "Live channel (server-sent events): source files that changed on disk, and the index moving." },
             { "path": "/api/deadcode", "description": "Symbols nothing in the index reaches, grouped by file, with every reason a candidate was excluded.", "params": ["limit", "kinds", "exported", "tests", "generated"] },
             { "path": "/api/entrypoints", "description": "Where to start reading: routes, files that run something, and hubs.", "params": ["limit"] },
+            { "path": "/api/flows", "description": "The business flows the project declares, each step looked up in the index." },
+            { "path": "/api/terms", "description": "The query terms the project declares, each name looked up in the index." },
+            { "path": "/api/layers", "description": "The layers of the shared index and the lens this viewer reads through." },
+            { "path": "/api/layers/<id>", "description": "The files one layer adds, modifies and deletes against its parents." },
             { "path": "/api/trails", "description": "Saved trails, each hop re-resolved against the current index. POST saves one, DELETE /api/trails/<id> removes it. The only endpoint that writes." }
         ]
     })
@@ -130,7 +139,7 @@ pub async fn dispatch(
     let method = method.to_string();
 
     if method == "POST" || method == "DELETE" {
-        return dispatch_write(state, &method, &route, body).await;
+        return dispatch_write(state, &method, &route, &query, body).await;
     }
 
     match route.as_str() {
@@ -148,6 +157,9 @@ pub async fn dispatch(
         "/api/nodes" => read(state, &method, move |ctx| nodes::build(ctx, &query)).await,
         "/api/source" => read(state, &method, move |ctx| source::build(ctx, &query)).await,
         "/api/flow" => read(state, &method, move |ctx| flow::build(ctx, &query)).await,
+        "/api/flows" => read(state, &method, declared::flows).await,
+        "/api/terms" => read(state, &method, declared::terms).await,
+        "/api/layers" => read(state, &method, layers::build).await,
         "/api/events" => crate::events::subscribe(state, &method).await,
         // Steps needs the effect/program builders and the branch conditions
         // (UI families F1–F6 and F11), which are not ported yet; the frontend
@@ -182,6 +194,15 @@ async fn dispatch_path_routes(state: Arc<AppState>, method: &str, route: &str) -
     }
     // Before `/api/file/`, so a later `/api/file…` sibling cannot silently start
     // matching the shorter prefix.
+    if let Some(id) = route.strip_prefix("/api/layers/") {
+        return match id.parse::<i64>() {
+            Ok(id) => read(state, method, move |ctx| layers::changes(ctx, id)).await,
+            Err(_) => fail(
+                &ApiError::bad_request("A layer id is a number: /api/layers/<id>."),
+                method,
+            ),
+        };
+    }
     if let Some(path) = route.strip_prefix("/api/filecode/") {
         let path = path.to_string();
         return read(state, method, move |ctx| filecode::build(ctx, &path)).await;
@@ -226,17 +247,37 @@ async fn dispatch_write(
     state: Arc<AppState>,
     method: &str,
     route: &str,
+    query: &Query,
     body: Result<Vec<u8>, ApiError>,
 ) -> Response {
     enum Write {
         Save(Vec<u8>),
         Delete(String),
+        SaveFlow(Vec<u8>),
+        DeleteFlow(String, Option<String>),
+        SaveTerms(Vec<u8>),
     }
     let write = if method == "POST" && route == "/api/trails" {
         match body {
             Ok(body) => Write::Save(body),
             Err(err) => return fail(&err, method),
         }
+    } else if method == "POST" && route == "/api/flows" {
+        match body {
+            Ok(body) => Write::SaveFlow(body),
+            Err(err) => return fail(&err, method),
+        }
+    } else if method == "POST" && route == "/api/terms" {
+        match body {
+            Ok(body) => Write::SaveTerms(body),
+            Err(err) => return fail(&err, method),
+        }
+    } else if method == "DELETE"
+        && let Some(id) = route
+            .strip_prefix("/api/flows/")
+            .filter(|id| !id.is_empty())
+    {
+        Write::DeleteFlow(id.to_string(), query.get("base").map(str::to_string))
     } else if method == "DELETE"
         && let Some(id) = route
             .strip_prefix("/api/trails/")
@@ -253,7 +294,7 @@ async fn dispatch_write(
         // that does accept one.
         let mut response = fail(
             &ApiError::bad_request(format!("{method} {route} is not something this server changes.")).with_hint(
-                "The only endpoint that writes is /api/trails (POST to save, DELETE /api/trails/<id> to remove).",
+                "Writes: /api/trails (POST to save, DELETE /api/trails/<id>), /api/flows (POST to save, DELETE /api/flows/<id>?base=<rev>) and /api/terms (POST).",
             ),
             method,
         );
@@ -272,6 +313,9 @@ async fn dispatch_write(
         match write {
             Write::Save(body) => trails::save(&ctx, &body),
             Write::Delete(id) => trails::delete(&ctx, &id),
+            Write::SaveFlow(body) => declared::save_flow(&ctx, &body),
+            Write::DeleteFlow(id, base) => declared::delete_flow(&ctx, &id, base.as_deref()),
+            Write::SaveTerms(body) => declared::save_terms(&ctx, &body),
         }
     })
     .await;

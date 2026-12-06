@@ -30,13 +30,19 @@
 
 import type {
   WireDeadCode,
+  WireDeclaredFlows,
+  WireFlowDraft,
+  WireTermsDraft,
   WireEntryPoints,
   WireFilePayload,
   WireFileCodePayload,
   WireFlowPayload,
+  WireLayerChanges,
+  WireLayers,
   WireMapPayload,
   WireScreensPayload,
   WireStepsPayload,
+  WireTerms,
   WireNodeRefs,
   WireRoutes,
   WireSearch,
@@ -256,6 +262,25 @@ export interface GraphAdapter {
   /** Remove a saved trail by id, answering the list as it now stands. */
   deleteTrail?(id: string, signal?: AbortSignal): Promise<WireTrails>;
   /**
+   * The business flows the project declares, each step looked up in the index.
+   * Optional: a host without declarations renders the view as absent.
+   */
+  declaredFlows?(signal?: AbortSignal): Promise<WireDeclaredFlows>;
+  /** The query terms the project declares, each name looked up in the index. */
+  terms?(signal?: AbortSignal): Promise<WireTerms>;
+  /**
+   * Editing the declarations. Like the trails, an adapter that cannot write
+   * omits them; the server answers `refused` under `--read-only`, and
+   * `conflict` when the file changed since `base`/`rev` was read.
+   */
+  saveFlow?(flow: WireFlowDraft, base: string | null, signal?: AbortSignal): Promise<WireDeclaredFlows>;
+  deleteFlow?(id: string, base: string, signal?: AbortSignal): Promise<WireDeclaredFlows>;
+  saveTerms?(phrases: WireTermsDraft, base: string, signal?: AbortSignal): Promise<WireTerms>;
+  /** The layers of the shared index and the lens the viewer reads through. */
+  layers?(signal?: AbortSignal): Promise<WireLayers>;
+  /** The files one layer adds, modifies and deletes against its parents. */
+  layerChanges?(id: number, signal?: AbortSignal): Promise<WireLayerChanges>;
+  /**
    * Subscribe to index/disk changes. Optional — a host without a live channel
    * omits it and nothing polls. Returns a function that closes the stream.
    */
@@ -436,6 +461,28 @@ export function createHttpAdapter(options: HttpAdapterOptions = {}): GraphAdapte
       if (request.includeGenerated) params.set('generated', '1');
       return getJson<WireDeadCode>(`api/deadcode${query(params)}`, signal);
     },
+
+    declaredFlows: (signal) => getJson<WireDeclaredFlows>('api/flows', signal),
+
+    terms: (signal) => getJson<WireTerms>('api/terms', signal),
+
+    saveFlow: (flow, base, signal) =>
+      write<WireDeclaredFlows>('api/flows', 'POST', base === null ? { flow } : { flow, base }, signal),
+
+    deleteFlow: (id, base, signal) =>
+      write<WireDeclaredFlows>(
+        `api/flows/${encodeURIComponent(id)}?base=${encodeURIComponent(base)}`,
+        'DELETE',
+        undefined,
+        signal
+      ),
+
+    saveTerms: (phrases, base, signal) =>
+      write<WireTerms>('api/terms', 'POST', { phrases, base }, signal),
+
+    layers: (signal) => getJson<WireLayers>('api/layers', signal),
+
+    layerChanges: (id, signal) => getJson<WireLayerChanges>(`api/layers/${id}`, signal),
 
     trails: (signal) => getJson<WireTrails>('api/trails', signal),
 

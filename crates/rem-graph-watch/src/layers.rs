@@ -31,6 +31,14 @@ pub fn local_branches(worktree: &Path) -> Option<BTreeSet<String>> {
         .then_some(branches)
 }
 
+/// Whether `branch` (`refs/heads/...`) is already contained in `parent`: merged
+/// into it, or holding no commit of its own (git cannot tell those apart).
+/// `false` when git fails.
+#[must_use]
+pub fn branch_contained_in(worktree: &Path, branch: &str, parent: &str) -> bool {
+    crate::git_pending::git(worktree, &["merge-base", "--is-ancestor", branch, parent]).is_some()
+}
+
 /// Whether re-anchoring a child layer checked out at `worktree` would shrink
 /// it (design S4, 3.2): its parent moved past the layer's `pin`, and the
 /// branch already holds `parent_head`, the commit the parent last indexed

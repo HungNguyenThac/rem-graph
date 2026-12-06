@@ -32,7 +32,7 @@ fn resolve_term(names: &Names, name: &str) -> Resolution {
 
 /// Resolve each relevant declared name once, then attach its phrases only to
 /// returned node IDs. Other definitions still participate in disambiguation.
-pub(crate) fn node_term_labels(
+pub fn node_term_labels(
     store: &Store,
     terms: &Terms,
     nodes: &[Node],

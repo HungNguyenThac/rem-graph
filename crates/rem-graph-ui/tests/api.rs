@@ -157,7 +157,13 @@ async fn lists_the_endpoints_it_answers() {
     assert_eq!(body["readOnly"], false);
     assert_eq!(
         body["writes"],
-        serde_json::json!(["POST /api/trails", "DELETE /api/trails/<id>"])
+        serde_json::json!([
+            "POST /api/trails",
+            "DELETE /api/trails/<id>",
+            "POST /api/flows",
+            "DELETE /api/flows/<id>",
+            "POST /api/terms"
+        ])
     );
     let paths = names(&body["endpoints"], "/path");
     for path in [

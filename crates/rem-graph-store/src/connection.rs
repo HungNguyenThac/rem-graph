@@ -362,6 +362,17 @@ pub struct LayerInfo {
     pub pins: Vec<LayerPin>,
 }
 
+/// The files one layer changes against what its parents show it, as paths.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LayerChanges {
+    /// Files only this layer has.
+    pub added: Vec<String>,
+    /// Files this layer holds its own version of, over a parent's.
+    pub modified: Vec<String>,
+    /// A parent's files this layer hides.
+    pub deleted: Vec<String>,
+}
+
 /// A layer's pin on one ancestor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LayerPin {
@@ -1324,6 +1335,37 @@ impl Store {
                 path: self.path.clone(),
                 source,
             })
+    }
+
+    /// The files `layer` changes against its parents: its own live file rows,
+    /// and the ancestor file rows it hides (`hidden`, table code 3). A file in
+    /// both is modified, only in the first added, only in the second deleted.
+    /// Empty for the root, which hides nothing.
+    pub fn layer_changes(&self, layer: i64) -> Result<LayerChanges> {
+        let sql = |source| StoreError::Configure {
+            path: self.path.clone(),
+            source,
+        };
+        let paths = |query: &str| -> Result<std::collections::BTreeSet<String>> {
+            self.conn
+                .prepare(query)
+                .and_then(|mut stmt| {
+                    stmt.query_map([layer], |r| r.get::<_, String>(0))?
+                        .collect::<rusqlite::Result<_>>()
+                })
+                .map_err(sql)
+        };
+        let own =
+            paths("SELECT path FROM main.l_files WHERE layer = ?1 AND died IS NULL AND ?1 <> 1")?;
+        let hidden = paths(
+            "SELECT f.path FROM main.hidden h JOIN main.l_files f ON f.rid = h.rid \
+             WHERE h.tbl = 3 AND h.layer = ?1 AND h.died IS NULL",
+        )?;
+        Ok(LayerChanges {
+            added: own.difference(&hidden).cloned().collect(),
+            modified: own.intersection(&hidden).cloned().collect(),
+            deleted: hidden.difference(&own).cloned().collect(),
+        })
     }
 
     /// Finish removing every layer a stopped run left `removing`; returns

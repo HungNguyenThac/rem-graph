@@ -12,11 +12,14 @@ import {
   deadHref,
   entryHref,
   flowHref,
+  flowsHref,
+  layersHref,
   mapHref,
   router,
   screensHref,
   stepsHref,
   symbolHref,
+  termsHref,
 } from './router.svelte';
 import { trail } from './trail.svelte';
 
@@ -27,6 +30,9 @@ export type DestinationId =
   | 'flow'
   | 'screens'
   | 'steps'
+  | 'flows'
+  | 'terms'
+  | 'layers'
   | 'dead'
   | 'trails';
 
@@ -84,6 +90,16 @@ export function destinations(hasScreens: boolean): Destination[] {
       active: view === 'screens' || (view === 'home' && hasScreens),
     },
     { id: 'steps', label: 'Steps', short: 'Steps', icon: 'footprints', href: stepsHref(), active: view === 'steps' },
+    {
+      id: 'flows',
+      label: 'Business flows',
+      short: 'Flows',
+      icon: 'route',
+      href: flowsHref(),
+      active: view === 'flows',
+    },
+    { id: 'terms', label: 'Query terms', short: 'Terms', icon: 'key-round', href: termsHref(), active: view === 'terms' },
+    { id: 'layers', label: 'Layers', short: 'Layers', icon: 'layers', href: layersHref(), active: view === 'layers' },
     { id: 'dead', label: 'Dead code', short: 'Dead code', icon: 'ghost', href: deadHref(), active: view === 'dead' },
     {
       id: 'trails',

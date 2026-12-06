@@ -1221,10 +1221,11 @@ holder is still not proof there is none.
 
 ## `rem-graph ui` — browser viewer (preview)
 
-`REM_GRAPH_UI=1 rem-graph ui [path]` serves a local, read-only reader of the
+`REM_GRAPH_UI=1 rem-graph ui [path]` serves a local reader of the
 project's existing index on `127.0.0.1` and opens it in the browser. It never
-indexes or syncs; the one thing it writes is a trail a reader saves, under the
-index root's `ui/trails/` (`--read-only` refuses that too). Without `--port` it
+indexes or syncs; what it writes is a trail a reader saves, under the index
+root's `ui/trails/`, and the flows and terms files a reader edits (`--read-only`
+refuses all of it). Without `--port` it
 takes 4747 or the next free of the 20 ports after it; an explicit `--port` never
 moves. `REM_GRAPH_BROWSER` picks the browser, `--no-open` prints the URL only.
 
