@@ -71,6 +71,57 @@ fn routing_log(root: &Path) -> Vec<Value> {
 }
 
 #[test]
+fn routing_log_rotates_without_persisting_prompts() {
+    let dir = test_dir();
+    let root = dir.0.join("p");
+    write_project(&root);
+    let root_str = root.to_str().unwrap();
+    cli(&dir, &["init", root_str], true);
+
+    let log_path = root.join(".rem-graph/routing.jsonl");
+    let old_marker = "legacy-prompt-marker";
+    let new_symbol_marker = "pruneLru";
+    let new_nl_marker = "new-nl-prompt-marker";
+    fs::write(
+        &log_path,
+        format!("{{\"query\":\"{old_marker}\"}}\n").repeat(40_000),
+    )
+    .unwrap();
+
+    for query in [
+        new_symbol_marker,
+        &format!("what expires soon {new_nl_marker}"),
+    ] {
+        let response = cli(&dir, &["semantic", query, "-p", root_str], true);
+        assert_eq!(
+            serde_json::from_str::<Value>(&response).unwrap()["query"],
+            query
+        );
+        cli(&dir, &["explore", query, "-p", root_str], true);
+    }
+
+    let rotated = fs::read_to_string(root.join(".rem-graph/routing.jsonl.1")).unwrap();
+    assert!(rotated.contains(old_marker));
+    let current = fs::read_to_string(&log_path).unwrap();
+    assert!(!rotated.contains(new_symbol_marker));
+    assert!(!rotated.contains(new_nl_marker));
+    assert!(!current.contains(new_symbol_marker));
+    assert!(!current.contains(new_nl_marker));
+
+    let mut lines = current.lines();
+    for route in ["symbol", "nl"] {
+        let record: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+        assert_eq!(record["route"], route);
+        assert!(record["ts"].as_u64().is_some(), "{record}");
+        assert!(record["tokens"].as_u64().is_some(), "{record}");
+        assert!(record["seeds"].as_u64().is_some(), "{record}");
+        assert!(record["nameRatio"].as_f64().is_some(), "{record}");
+        assert_eq!(record.as_object().unwrap().len(), 5, "{record}");
+    }
+    assert!(lines.next().is_none());
+}
+
+#[test]
 fn one_explore_call_locates_a_question_and_traces_its_callers() {
     let dir = test_dir();
     let root = dir.0.join("p");
@@ -98,7 +149,7 @@ fn one_explore_call_locates_a_question_and_traces_its_callers() {
     let log = routing_log(&root);
     assert_eq!(log.len(), 1, "{log:?}");
     assert_eq!(log[0]["route"], "nl");
-    assert_eq!(log[0]["query"], QUESTION);
+    assert!(log[0].get("query").is_none());
     assert!(log[0]["seeds"].as_u64().unwrap() >= 1);
 }
 
@@ -218,6 +269,93 @@ fn semantic_locates_the_question_as_semble_json() {
 }
 
 #[test]
+fn drifted_text_cannot_move_semantic_hits_or_explore_seeds() {
+    let dir = test_dir();
+    let root = dir.0.join("p");
+    fs::create_dir(&root).unwrap();
+    let indexed = "export function pruneCache() { return 1; }\n";
+    let path = root.join("a.ts");
+    fs::write(&path, indexed).unwrap();
+    fs::write(root.join("b.ts"), indexed).unwrap();
+    let modified = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    let set_stamp = || {
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap()
+    };
+    set_stamp();
+    let project = root.to_str().unwrap();
+    cli(&dir, &["init", project], true);
+    let revision = || {
+        rem_graph_store::Store::open(&root.join(".rem-graph/rem-graph.db"))
+            .unwrap()
+            .chunk_view(256)
+            .unwrap()
+            .unwrap()
+            .revision()
+            .unwrap()
+    };
+    let before = revision();
+    let ask = || {
+        let engine = rem_graph_mcp::RemGraphEngine::open(&root).unwrap();
+        let query = "how does pruneCache discard entries";
+        let result = engine.execute("rem_graph_semantic", &json!({"query": query}));
+        let answer: Value = serde_json::from_str(&result.content[0].text).unwrap();
+        let probe = engine.probe(query, 2).unwrap();
+        assert_eq!(probe["route"], "nl");
+        (answer["results"].clone(), probe["roots"].clone())
+    };
+
+    // No disk text for a.ts: its callback returns None while b.ts stays live.
+    fs::remove_file(&path).unwrap();
+    let control = ask();
+    assert_eq!(control.0.as_array().unwrap().len(), 2);
+    assert_eq!(control.0[0]["file_path"], "b.ts");
+    assert!(
+        control.0[0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("return 1")
+    );
+    assert_eq!(control.0[1]["file_path"], "a.ts");
+    assert!(control.0[1].get("content").is_none());
+    assert!(control.0[1].get("matched").is_none());
+    assert_eq!(control.1[0]["path"], "b.ts");
+    for body in ["return 2", "return 3"] {
+        fs::write(&path, indexed.replace("return 1", body)).unwrap();
+        set_stamp();
+        let stat = fs::metadata(&path).unwrap();
+        assert_eq!(stat.len(), indexed.len() as u64);
+        assert_eq!(stat.modified().unwrap(), modified);
+        let actual = ask();
+        assert_eq!(revision(), before);
+        assert_eq!(actual, control, "unverified definition affected ranking");
+    }
+
+    // Make the edit visible to incremental sync's metadata scan.
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(modified + Duration::from_secs(1))
+        .unwrap();
+    cli(&dir, &["sync", project], true);
+    assert_ne!(revision(), before);
+    let synced = ask();
+    assert_eq!(synced.0[0]["file_path"], "a.ts");
+    assert!(
+        synced.0[0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("return 3")
+    );
+    assert_eq!(synced.1[0]["path"], "a.ts");
+}
+
+#[test]
 fn a_name_bag_keeps_the_graph_path_and_is_logged_as_such() {
     let dir = test_dir();
     let root = dir.0.join("p");
@@ -315,7 +453,7 @@ fn a_term_locates_what_the_question_does_not_spell() {
     let log = routing_log(&root);
     assert_eq!(log.len(), 1, "{log:?}");
     assert_eq!(log[0]["route"], "nl", "{log:?}");
-    assert_eq!(log[0]["query"], ASKED);
+    assert!(log[0].get("query").is_none());
 }
 
 /// Serve `root` over stdio, ask the question of it and of `other` by

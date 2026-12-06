@@ -318,8 +318,8 @@ REM_GRAPH_MCP_TOOLS=explore,node,search,callers,impact,check rem-graph serve --m
 
 ## All 12 Tools
 
-| Tool                 | Purpose                                                                                                                                 |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Tool                | Purpose                                                                                                                                 |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | `rem_graph_explore`  | PRIMARY tool: blast radius + relationship map + dynamic-dispatch boundaries + source blocks (output is size-adaptive to project scale). |
 | `rem_graph_search`   | FTS5 + multi-signal scored symbol search.                                                                                               |
 | `rem_graph_node`     | Node detail (symbol view) or file view (line-numbered source). A smarter `Read`.                                                        |
@@ -327,7 +327,7 @@ REM_GRAPH_MCP_TOOLS=explore,node,search,callers,impact,check rem-graph serve --m
 | `rem_graph_callees`  | Targets a symbol calls.                                                                                                                 |
 | `rem_graph_impact`   | Blast radius of changing a symbol (transitive incoming deps).                                                                           |
 | `rem_graph_status`   | Index status summary (files/nodes/edges/DB size/stale files).                                                                           |
-| `rem_graph_files`    | List/tree indexed files under a path.                                                                                                   |
+| `rem_graph_files`    | List indexed files by project-relative path prefix. The glob always matches the full path: use `{"path":"tests","pattern":"tests/*map*"}` for direct children. Omit `pattern` to inspect indexed candidates. Only `**` crosses `/`; braces are literal. |
 | `rem_graph_check`    | Circular-dependency detection. Returns each cycle as `a.ts -> b.ts -> a.ts`.                                                            |
 | `rem_graph_export`   | Whole-graph NetworkX node-link JSON export with optional PageRank centrality.                                                           |
 | `rem_graph_semantic` | Semble's hybrid search over the indexed chunks: file paths, line ranges, symbol names and snippets; graph neighbors of a spelled name.  |
@@ -621,10 +621,11 @@ served by a shared daemon sends the switch with each tool call (`_meta` key
 daemon's.
 
 Each classified query appends one line to `<index dir>/routing.jsonl`
-(`ts`, `route`, `tokens`, `nameRatio`, `seeds`, `query`). The prompt hook
-passes the user's prompt as the query, so `query` keeps only its first 200
-characters. The file stays local, is never sent anywhere, and rotates to
-`routing.jsonl.1` past 1 MiB.
+(`ts`, `route`, `tokens`, `nameRatio`, `seeds`). The prompt itself is never
+written to this log. The file stays local, is never sent anywhere, and rotates to
+`routing.jsonl.1` past 1 MiB. Upgrading does not scrub either file: older
+records may still contain up to 200 characters of a prompt. Handle existing
+logs according to your retention policy.
 
 The blast-radius block that `explore` prints reports **measured** test coverage.
 When no test file calls a root directly, rem-graph walks UP the caller graph

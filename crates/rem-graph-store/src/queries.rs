@@ -1031,6 +1031,20 @@ impl Store {
         rows.collect()
     }
 
+    /// Under the path index's BINARY collation, 0xff sorts after every
+    /// possible UTF-8 suffix. This range treats glob characters literally.
+    pub fn files_with_path_prefix(&self, prefix: &str) -> rusqlite::Result<Vec<FileRecord>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT * FROM files WHERE path >= ?1 AND path < (?1 || X'FF') ORDER BY path",
+        )?;
+        stmt.query_map([prefix], row_to_file)?.collect()
+    }
+
+    pub fn has_files(&self) -> rusqlite::Result<bool> {
+        self.conn
+            .query_row("SELECT EXISTS(SELECT 1 FROM files)", [], |row| row.get(0))
+    }
+
     /// The paths of the files of `language`, in path order (W4-DART-03b: a
     /// sync lane reading every Dart file's text needs no other column).
     pub fn file_paths_of_language(&self, language: Language) -> rusqlite::Result<Vec<String>> {

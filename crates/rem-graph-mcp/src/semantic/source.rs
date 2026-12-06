@@ -1649,6 +1649,15 @@ mod tests {
         let first = l.segments();
         assert_eq!(first.len(), 1, "{first:?}");
         assert!(first[0].starts_with("root-1-"), "{first:?}");
+        let ticket_b_is_stale = || {
+            let store = l.open(ticket, Read);
+            store
+                .chunk_view(rem_graph_embed::DIM)
+                .unwrap()
+                .unwrap()
+                .is_stale("b.rs")
+        };
+        assert!(ticket_b_is_stale());
         let ticket_before = assert_layer_matches_lens(&l, ticket, "kept");
 
         // The root moves on twice while both children pin epoch 1.
@@ -1690,7 +1699,8 @@ mod tests {
         // A ticket's sync moves neither the segment nor another view's key.
         let names = l.segments();
         let buffer_view = assert_layer_matches_lens(&l, buffer, "before the ticket syncs");
-        l.sync(ticket, |s| put(s, "g.rs", "h1", &[(1, 2)]));
+        l.sync(ticket, |s| put(s, "b.rs", "h9", &[(1, 2)]));
+        assert!(!ticket_b_is_stale());
         assert_layer_matches_lens(&l, ticket, "the ticket synced");
         let again = assert_layer_matches_lens(&l, buffer, "the ticket synced");
         assert!(

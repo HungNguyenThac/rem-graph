@@ -36,13 +36,7 @@ mod synthetic_model;
 use semantic_project::{QUESTION, write_project};
 
 struct Repo {
-    base: PathBuf,
-}
-
-impl Drop for Repo {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.base);
-    }
+    base: tempfile::TempDir,
 }
 
 fn git(dir: &Path, args: &[&str]) {
@@ -60,20 +54,15 @@ impl Repo {
     /// A repository whose `master` worktree holds the semantic test project,
     /// committed, and a synthetic model beside it.
     fn new(label: &str) -> Self {
-        let base = std::env::temp_dir().join(format!(
-            "rem-graph-vectors-{label}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let master = base.join("master");
-        write_project(&master);
-        synthetic_model::write_model(&base.join("model"));
         let repo = Self {
-            base: base.canonicalize().unwrap(),
+            base: tempfile::Builder::new()
+                .prefix(&format!("rem-graph-vectors-{label}-"))
+                .tempdir_in(std::env::temp_dir().canonicalize().unwrap())
+                .unwrap(),
         };
+        let master = repo.path("master");
+        write_project(&master);
+        synthetic_model::write_model(&repo.path("model"));
         git(&master, &["init", "-q", "-b", "main"]);
         // The control worktrees must contain the same source bytes as master.
         git(&master, &["config", "core.autocrlf", "false"]);
@@ -83,7 +72,7 @@ impl Repo {
     }
 
     fn path(&self, name: &str) -> PathBuf {
-        self.base.join(name)
+        self.base.path().join(name)
     }
 
     fn worktree(&self, name: &str) -> PathBuf {
@@ -96,7 +85,7 @@ impl Repo {
                 "-q",
                 "-b",
                 name,
-                s(&git_worktree::from_master(&self.base, &path)),
+                s(&git_worktree::from_master(self.base.path(), &path)),
                 "main",
             ],
         );
@@ -332,6 +321,248 @@ fn located(answer: &str) -> &str {
 
 fn status(repo: &Repo, tree: &Path) -> serde_json::Value {
     serde_json::from_str(&repo.run(&["status", s(tree), "--json"], true)).unwrap()
+}
+
+const CACHE: &str = "src/cache.ts";
+const PRIVATE_A: &str = "private_ticket_a_37f9";
+const CACHE_QUERY: &str = "how does pruneLru discard entries past their deadline";
+
+fn recovering_explore_after_edit(file: &str) -> String {
+    let repo = Repo::new("graph-control");
+    let tree = repo.path("master");
+    write(
+        &tree,
+        "src/job.ts",
+        "import { tick } from './tick';\nexport function job() { return tick([]); }\n",
+    );
+    write(
+        &tree,
+        "src/job.test.ts",
+        "import { job } from './job';\nexport function covers() { return job(); }\n",
+    );
+    write(
+        &tree,
+        "src/other.ts",
+        "import { tick } from './tick';\nexport function other() { return tick([]); }\n",
+    );
+    repo.run(&["init", s(&tree)], true);
+    let engine = rem_graph_mcp::RemGraphEngine::open(&tree).unwrap();
+    let _guard = rem_graph_watch::register_watch_health_for_tests(
+        &tree,
+        rem_graph_watch::WatchHealth::Recovering {
+            reason: "writer contention".into(),
+        },
+    );
+    let ask = || {
+        let answer = engine.execute(
+            "rem_graph_explore",
+            &serde_json::json!({"query":"src/cache.ts pruneLru", "maxFiles":1}),
+        );
+        assert_ne!(answer.is_error, Some(true), "{answer:?}");
+        let text = answer.content.into_iter().next().unwrap().text;
+        assert!(text.contains("auto-sync is RECOVERING"), "{text}");
+        text
+    };
+    let before = ask();
+    assert!(
+        before.contains("tested via callers: `src/job.test.ts`"),
+        "{before}"
+    );
+    assert!(
+        before
+            .lines()
+            .any(|line| line.contains("in `src/tick.ts`") && line.contains("`pruneLru`")),
+        "{before}"
+    );
+    assert!(
+        before.contains("#### src/cache.ts") && !before.contains("#### src/tick.ts"),
+        "{before}"
+    );
+    assert!(!before.contains("src/user.ts"), "{before}");
+    write(&tree, file, "export function replacement() {}\n");
+    ask()
+}
+
+#[test]
+fn recovering_explore_refuses_drifted_caller_without_rendered_source() {
+    assert_refuses_caller_edit("src/tick.ts");
+}
+
+#[test]
+fn recovering_explore_checks_indirect_test_and_intermediate_caller() {
+    for file in ["src/job.test.ts", "src/job.ts"] {
+        assert_refuses_caller_edit(file);
+    }
+}
+
+fn assert_refuses_caller_edit(file: &str) {
+    let answer = recovering_explore_after_edit(file);
+    assert!(
+        answer.lines().any(|line| line == format!("- {file}")),
+        "{answer}"
+    );
+    for expected in [
+        "cannot answer from this index",
+        "Retry after a successful rem-graph sync",
+    ] {
+        assert!(answer.contains(expected), "{answer}");
+    }
+    assert!(!answer.contains("### Blast radius"), "{answer}");
+}
+
+#[test]
+fn recovering_explore_answers_despite_unrelated_drift() {
+    let answer = recovering_explore_after_edit("src/other.ts");
+    assert!(
+        !answer.contains("cannot answer from this index"),
+        "{answer}"
+    );
+    assert!(
+        answer.contains("tested via callers: `src/job.test.ts`")
+            && answer.contains("#### src/cache.ts"),
+        "{answer}"
+    );
+}
+
+fn check_dirty_ticket(tree: &Path) {
+    use rem_graph_watch::{WatchHealth, register_watch_health_for_tests};
+
+    let engine = rem_graph_mcp::RemGraphEngine::open(tree).unwrap();
+    let ask = |tool| {
+        let answer = engine.execute(tool, &serde_json::json!({"query": CACHE_QUERY}));
+        assert_ne!(answer.is_error, Some(true), "{answer:?}");
+        answer.content.into_iter().next().unwrap().text
+    };
+    {
+        let _healthy = register_watch_health_for_tests(tree, WatchHealth::Healthy);
+        let semantic: serde_json::Value = serde_json::from_str(&ask("rem_graph_semantic")).unwrap();
+        let hit = semantic["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|hit| hit["file_path"] == CACHE)
+            .unwrap();
+        assert_eq!(hit["start_line"], 1);
+        assert!(
+            hit.get("content").is_none() && hit.get("matched").is_none(),
+            "{hit}"
+        );
+        let graph = ask("rem_graph_explore");
+        assert!(
+            graph.contains("edited since the last index sync") && graph.contains(PRIVATE_A),
+            "{graph}"
+        );
+    }
+    let _paused = register_watch_health_for_tests(
+        tree,
+        WatchHealth::Recovering {
+            reason: "writer contention".into(),
+        },
+    );
+    for tool in ["rem_graph_semantic", "rem_graph_explore"] {
+        let refused = ask(tool);
+        for expected in [
+            "auto-sync is RECOVERING",
+            "cannot answer from this index",
+            "- src/cache.ts",
+            "Retry after a successful rem-graph sync",
+        ] {
+            assert!(refused.contains(expected), "{refused}");
+        }
+        assert!(!refused.contains(PRIVATE_A));
+        assert!(
+            !refused.contains("edited since the last index sync"),
+            "{refused}"
+        );
+    }
+}
+
+#[test]
+fn mcp_files_lists_only_paths_visible_to_the_ticket() {
+    let repo = Repo::new("files");
+    let main = repo.path("master");
+    let buffer = repo.worktree("buffer/v");
+    let a = repo.worktree("ticket/v/a");
+    let b = repo.worktree("ticket/v/b");
+    repo.run(&["init", s(&main)], true);
+    for tree in [&buffer, &a, &b] {
+        write(tree, "src/inherited.ts", "export const inherited = 1;");
+    }
+    repo.run(&["init", "--parent", s(&main), s(&buffer)], true);
+    for tree in [&a, &b] {
+        repo.run(&["init", "--parent", s(&buffer), s(tree)], true);
+    }
+    fs::remove_file(a.join(CACHE)).unwrap();
+    write(&b, "src/private_b.ts", "export const privateB = 1;");
+    for tree in [&a, &b] {
+        repo.run(&["sync", s(tree)], true);
+    }
+    for (tree, is_b) in [(&a, false), (&b, true)] {
+        let engine = rem_graph_mcp::RemGraphEngine::open(tree).unwrap();
+        for prefix in ["", "src/"] {
+            let answer = engine.execute(
+                "rem_graph_files",
+                &serde_json::json!({"format":"flat", "path":prefix}),
+            );
+            let text = &answer.content[0].text;
+            assert!(text.contains("src/inherited.ts"), "{text}");
+            assert_eq!(text.contains(CACHE), is_b, "{text}");
+            assert_eq!(text.contains("src/private_b.ts"), is_b, "{text}");
+        }
+    }
+}
+
+#[test]
+fn sibling_tickets_keep_their_own_cache_source_and_ranking() {
+    let repo = Repo::new("siblings");
+    let main = repo.path("master");
+    let buffer = repo.worktree("buffer/v");
+    let a = repo.worktree("ticket/v/a");
+    let b = repo.worktree("ticket/v/b");
+    let control = repo.worktree("control-b");
+    repo.run(&["init", s(&main)], true);
+    repo.run(&["init", "--parent", s(&main), s(&buffer)], true);
+    let cache = fs::read_to_string(main.join(CACHE)).unwrap();
+    for tree in [&buffer, &a, &b, &control] {
+        write(tree, CACHE, &cache.replace("not expired yet", "in buffer"));
+    }
+    repo.run(&["sync", s(&buffer)], true);
+    for tree in [&a, &b] {
+        repo.run(&["init", "--parent", s(&buffer), s(tree)], true);
+    }
+    for tree in [&b, &control] {
+        write(
+            tree,
+            CACHE,
+            &cache.replace("not expired yet", "in ticket B"),
+        );
+    }
+    repo.run(&["sync", s(&b)], true);
+    repo.run(&["init", s(&control)], true);
+    let ask = |tree: &Path| {
+        let raw = repo.run(&["semantic", CACHE_QUERY, "-p", s(tree)], true);
+        let graph = repo.run(&["explore", CACHE_QUERY, "-p", s(tree)], true);
+        assert!(!raw.contains(PRIVATE_A) && !graph.contains(PRIVATE_A));
+        let json: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        (
+            json["results"].clone(),
+            located(&graph).replace(s(tree), "<root>"),
+        )
+    };
+    let expected = ask(&control);
+    assert!(expected.0.to_string().contains("in ticket B"));
+    assert!(expected.1.contains("in ticket B"));
+    write(&a, CACHE, &cache.replace("not expired yet", PRIVATE_A));
+    check_dirty_ticket(&a);
+    assert_eq!(ask(&b), expected, "while A is dirty");
+    repo.run(&["sync", s(&a)], true);
+    for tool in ["semantic", "explore"] {
+        assert!(
+            repo.run(&[tool, CACHE_QUERY, "-p", s(&a)], true)
+                .contains(PRIVATE_A)
+        );
+    }
+    assert_eq!(ask(&b), expected, "after A syncs");
 }
 
 #[test]

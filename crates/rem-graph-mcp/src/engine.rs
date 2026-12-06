@@ -11,7 +11,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, OnceLock};
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use crate::declarations::{Health, check_terms};
 use rem_graph_core::config::Config;
@@ -295,16 +295,18 @@ impl RemGraphEngine {
                 &search,
                 &names,
                 &query_embedding,
-                &|path, start, end| {
-                    self.project_source(path)
-                        .content
-                        .map(|text| crate::semantic::line_span(&text, start, end))
-                },
+                &|path, start, end| self.project_source(path).verified_span(start, end),
             )
         } else {
             Vec::new()
         };
-        crate::semantic::log_route(&self.index_dir, query, &classified, seeds.len());
+        crate::semantic::log_route(
+            &self.index_dir,
+            classified.route,
+            classified.tokens,
+            classified.name_ratio,
+            seeds.len(),
+        );
         (!seeds.is_empty()).then_some(seeds)
     }
 
@@ -367,9 +369,8 @@ impl RemGraphEngine {
         let query_vec = query_embedding(query);
         let ranked =
             rem_graph_embed::search::search_source(&source, query, &query_vec, top_k, &|c| {
-                self.project_source(&c.meta.file_path).content.map(|text| {
-                    crate::semantic::line_span(&text, c.meta.start_line, c.meta.end_line)
-                })
+                self.project_source(&c.meta.file_path)
+                    .verified_span(c.meta.start_line, c.meta.end_line)
             });
         Some(
             ranked
@@ -464,10 +465,7 @@ impl RemGraphEngine {
                     "symbols": symbols,
                 });
                 let source = self.project_source(&c.file_path);
-                let content = (!source.is_possibly_drifted())
-                    .then_some(source.content)
-                    .flatten()
-                    .map(|text| crate::semantic::line_span(&text, c.start_line, c.end_line));
+                let content = source.verified_span(c.start_line, c.end_line);
                 if let Some(content) = &content {
                     entry["matched"] = serde_json::json!(crate::semantic::matched_terms(
                         &query_terms,
@@ -587,9 +585,8 @@ impl RemGraphEngine {
     /// already treats an unreadable file.
     ///
     /// Freshness is fail-closed: it is proven only after successfully loading the
-    /// file record and matching either size + millisecond mtime (the sync fast
-    /// path, with no hash) or, after a stat mismatch, the indexed sha256 content
-    /// hash — of the file's text, or of its size stamp for a file over the limit,
+    /// file record and matching the indexed sha256 content hash of the file's
+    /// decoded text, or of its size stamp for a file over the limit,
     /// which is compared without being read, exactly as indexing hashed it. A
     /// missing/unreadable record or a read failure remains possibly drifted. The
     /// full probe is memoized for the current handler.
@@ -599,45 +596,35 @@ impl RemGraphEngine {
         }
 
         let abs = self.project_root.join(file_path);
-        let probe = match fs::metadata(&abs) {
-            Ok(metadata) if metadata.is_file() => {
-                let stored = match self.store.file_by_path(file_path) {
-                    Ok(Some(file)) => Some(file),
-                    Ok(None) | Err(_) => None,
+        let probe = match rem_graph_core::source_file::read_source_file(
+            &abs,
+            file_path,
+            self.config.indexing.max_file_size,
+        ) {
+            Ok((_, source)) => {
+                let stored = self.store.file_by_path(file_path).ok().flatten();
+                let freshness = if source.hash_input().is_some_and(|input| {
+                    stored
+                        .as_ref()
+                        .is_some_and(|file| file.content_hash == hash_content(&input))
+                }) {
+                    SourceFreshness::ProvenFresh
+                } else {
+                    SourceFreshness::PossiblyDrifted
                 };
-                let stat_matches = stored.as_ref().is_some_and(|file| {
-                    file.size == metadata.len() as i64
-                        && metadata_modified_millis(&metadata)
-                            .is_some_and(|mtime| file.modified_at == mtime)
-                });
-                match rem_graph_core::source_file::read_source_file(
-                    &abs,
-                    file_path,
-                    self.config.indexing.max_file_size,
-                ) {
-                    Ok((_, source)) => {
-                        let freshness = if stat_matches
-                            || source.hash_input().is_some_and(|input| {
-                                stored
-                                    .as_ref()
-                                    .is_some_and(|file| file.content_hash == hash_content(&input))
-                            }) {
-                            SourceFreshness::ProvenFresh
-                        } else {
-                            SourceFreshness::PossiblyDrifted
-                        };
-                        let content = match source {
-                            rem_graph_core::source_file::SourceText::Text(text) => {
-                                Some(Arc::<str>::from(text))
-                            }
-                            _ => None,
-                        };
-                        SourceProbe { content, freshness }
+                let content = match source {
+                    rem_graph_core::source_file::SourceText::Text(text) => {
+                        Some(Arc::<str>::from(text))
                     }
-                    Err(_) => SourceProbe::default(),
+                    _ => None,
+                };
+                SourceProbe {
+                    content,
+                    freshness,
+                    ..Default::default()
                 }
             }
-            _ => SourceProbe::default(),
+            Err(_) => SourceProbe::default(),
         };
         self.source_probes
             .borrow_mut()
@@ -778,6 +765,12 @@ impl RemGraphEngine {
                 let tr = self.with_flows(tr);
                 let tr = match &health {
                     Some(health) if *health != rem_graph_watch::WatchHealth::Healthy => {
+                        if tool_name == "rem_graph_explore" {
+                            // Only source sections retained in the final answer count.
+                            self.answer_files
+                                .borrow_mut()
+                                .extend(self.source_citations.borrow().iter().cloned());
+                        }
                         self.refuse_drifted_answer(tr)
                     }
                     _ => tr,
@@ -952,8 +945,7 @@ impl RemGraphEngine {
     /// While auto-sync is paused or stopped the graph is frozen: a graph answer
     /// that names a file changed (or gone) since its last sync would present
     /// stale edges as current, so the drifted files are named instead of the
-    /// answer (upstream #1959). `rem_graph_node` and explore keep their own
-    /// per-file drift gates, which serve or omit current bytes.
+    /// answer (upstream #1959). `rem_graph_node` keeps its per-file drift gate.
     fn refuse_drifted_answer(&self, result: ToolResult) -> ToolResult {
         if result.is_error == Some(true) {
             return result;
@@ -966,6 +958,8 @@ impl RemGraphEngine {
         if stale.is_empty() {
             return result;
         }
+        // The replacement answer no longer contains any cited source.
+        self.source_citations.borrow_mut().clear();
         let mut lines = vec![
             "⚠️ RemGraph cannot answer from this index:".to_string(),
             "These files changed or became unavailable after their last sync:".to_string(),
@@ -2263,6 +2257,7 @@ impl RemGraphEngine {
 
         // "Additional relevant files (not shown)" — the excluded set, so the
         // agent can request specifics. Gated by the budget (`tools.ts:2910-2927`).
+        let mut pointer_rows = 0..0;
         if budget.include_additional_files && !excluded_files.is_empty() {
             lines.push(POINTER_BLOCK_HEADER.to_string());
             lines.push(String::new());
@@ -2272,6 +2267,7 @@ impl RemGraphEngine {
             // for by the reserve and so are not charged here.
             let (pointer_lines, unlisted) = fit_pointer_lines(&pointer_candidates, epilogue_room);
             epilogue_room = epilogue_room.saturating_sub(joined_line_cost(&pointer_lines));
+            pointer_rows = lines.len()..lines.len() + pointer_lines.len();
             lines.extend(pointer_lines);
             // The TRUE unlisted count — those dropped by elasticity plus those
             // dropped by the file cap — so a file the response did not render is
@@ -2329,6 +2325,25 @@ impl RemGraphEngine {
         let (output, kept_prefix_len) =
             cut_at_section_boundary(&output, hard_ceiling, &trimmed_paths);
         self.mark_surviving_explore_citations(&lines, &rendered_sources, kept_prefix_len);
+        // The fitter emits a ranked prefix. Track its locations, not source
+        // citations: pointer-only files must not trigger a source banner.
+        if !pointer_rows.is_empty() {
+            let shown = if kept_prefix_len == output.len() {
+                pointer_rows.len()
+            } else {
+                let mut offset = joined_line_cost(&lines[..pointer_rows.start]);
+                lines[pointer_rows]
+                    .iter()
+                    .take_while(|line| {
+                        offset += line.len() + 1;
+                        offset - 1 <= kept_prefix_len
+                    })
+                    .count()
+            };
+            self.answer_files
+                .borrow_mut()
+                .extend(excluded_files.into_iter().take(shown).cloned());
+        }
         Ok(ToolResult::text(output))
     }
 
@@ -3260,6 +3275,9 @@ impl RemGraphEngine {
             let mut fseen = HashSet::new();
             for n in &uniq {
                 if fseen.insert(n.file_path.clone()) {
+                    // Blast-radius paths are part of the answer even when the
+                    // source renderer omits their bodies due to maxFiles.
+                    self.answer_files.borrow_mut().insert(n.file_path.clone());
                     caller_files.push(n.file_path.clone());
                 }
             }
@@ -3362,6 +3380,9 @@ impl RemGraphEngine {
                         continue;
                     }
                     if is_test_file(&caller.file_path) {
+                        // At depth <= 3, this edge plus the already tracked direct
+                        // callers covers the witness path. Ignore sibling branches.
+                        self.mark_answer_files([node, &caller]);
                         if found_set.insert(caller.file_path.clone()) {
                             found.push(caller.file_path);
                         }
@@ -3533,21 +3554,40 @@ impl RemGraphEngine {
 
     /// `handleFiles` (`tools.ts:2953-3010`). tree/flat/grouped formats.
     fn handle_files(&self, args: &Value) -> anyhow::Result<ToolResult> {
-        let mut files = self.store.all_files()?;
+        let prefix = args["path"].as_str().unwrap_or("").trim_end_matches('/');
+        let mut files = if prefix.is_empty() {
+            self.store.all_files()?
+        } else {
+            self.store.files_with_path_prefix(prefix)?
+        };
         if files.is_empty() {
+            if !prefix.is_empty() && self.store.has_files()? {
+                return Ok(ToolResult::text(
+                    "No indexed path starts with the supplied prefix. Use a project-relative path or omit path to list indexed files.",
+                ));
+            }
             return Ok(ToolResult::text(
                 "No files indexed. Run `rem-graph index` first.",
             ));
         }
-        if let Some(prefix) = args.get("path").and_then(Value::as_str) {
-            let prefix = prefix.trim_end_matches('/');
-            files.retain(|f| f.path.starts_with(prefix));
-        }
         if let Some(pattern) = args.get("pattern").and_then(Value::as_str) {
             files.retain(|f| glob_match(pattern, &f.path));
-        }
-        if files.is_empty() {
-            return Ok(ToolResult::text("No files found matching the criteria."));
+            if files.is_empty() {
+                let mut hint = String::from(
+                    "No files found matching the pattern. Patterns match the full project-relative path; omit pattern to list indexed candidates.",
+                );
+                if pattern.contains('{') && pattern.contains('}') {
+                    hint.push_str(
+                        " Braces are literal: use a separate pattern for each alternative.",
+                    );
+                } else if !prefix.is_empty() && !pattern.is_empty() && !pattern.contains('/') {
+                    let scoped = Value::String(format!("{prefix}/{pattern}"));
+                    hint.push_str(&format!(
+                        " To search direct children, try pattern {scoped}."
+                    ));
+                }
+                return Ok(ToolResult::text(hint));
+            }
         }
         let include_metadata = args
             .get("includeMetadata")
@@ -4475,6 +4515,7 @@ enum SourceFreshness {
 struct SourceProbe {
     content: Option<Arc<str>>,
     freshness: SourceFreshness,
+    checkpoints: Arc<OnceLock<Vec<usize>>>,
 }
 
 struct ExploreFileRender {
@@ -4490,18 +4531,40 @@ struct ExploreFileRender {
 }
 
 impl SourceProbe {
+    fn verified_span(&self, start: usize, end: usize) -> Option<String> {
+        const STRIDE: usize = 64;
+        if self.freshness != SourceFreshness::ProvenFresh {
+            return None;
+        }
+        let text = self.content.as_deref()?;
+        let block = start.saturating_sub(1) / STRIDE;
+        let offset = if block == 0 {
+            0
+        } else {
+            // Each checkpoint starts a block after exactly STRIDE newlines.
+            let offsets = self.checkpoints.get_or_init(|| {
+                text.match_indices('\n')
+                    .skip(STRIDE - 1)
+                    .step_by(STRIDE)
+                    .map(|(at, _)| at + 1)
+                    .collect()
+            });
+            match offsets.get(block - 1) {
+                Some(&at) => at,
+                None => return Some(String::new()),
+            }
+        };
+        let skipped = block * STRIDE;
+        Some(crate::semantic::line_span(
+            &text[offset..],
+            start - skipped,
+            end.saturating_sub(skipped),
+        ))
+    }
+
     fn is_possibly_drifted(&self) -> bool {
         self.freshness == SourceFreshness::PossiblyDrifted
     }
-}
-
-fn metadata_modified_millis(metadata: &fs::Metadata) -> Option<i64> {
-    metadata
-        .modified()
-        .ok()?
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .map(|duration| duration.as_millis() as i64)
 }
 
 #[derive(Clone, Copy)]
@@ -8511,11 +8574,11 @@ mod tests {
         );
         put_nodes(&mut engine, std::slice::from_ref(&target));
 
-        let mut current_lines = indexed_lines;
-        current_lines[999] = "fn different_symbol() {".to_string();
-        current_lines[1000] = "    WRONG_BODY_FROM_DIFFERENT_SYMBOL();".to_string();
-        current_lines[1001] = "}".to_string();
-        write_src(&engine, file, &current_lines.join("\n"));
+        write_src(
+            &engine,
+            file,
+            &indexed.replace("indexed_body", "foreign_body"),
+        );
 
         let tr = engine.execute(
             "rem_graph_node",
@@ -8523,7 +8586,7 @@ mod tests {
         );
         let txt = text_of(&tr);
         assert!(
-            !txt.contains("WRONG_BODY_FROM_DIFFERENT_SYMBOL"),
+            !txt.contains("foreign_body"),
             "a drifted indexed range must never be sliced from current bytes: {txt}"
         );
         assert!(
@@ -8567,6 +8630,120 @@ mod tests {
             txt.starts_with("⚠️ Some files referenced below were edited since the last index sync"),
             "possibly-drifted bytes served from a missing-record file need a banner: {txt}"
         );
+    }
+
+    #[test]
+    fn project_source_same_size_and_mtime_rewrite_is_possibly_drifted() {
+        let engine = test_engine();
+        let file = "src/same_stat.rs";
+        let indexed = "fn target() { indexed_body(); }\n";
+        put_indexed_source(&engine, file, indexed, Language::Rust, 1);
+        let path = engine.project_root.join(file);
+        let modified = fs::metadata(&path).unwrap().modified().unwrap();
+        let current = indexed.replace("indexed_body", "foreign_body");
+        assert_eq!(current.len(), indexed.len());
+        write_src(&engine, file, &current);
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+
+        let stat = fs::metadata(&path).unwrap();
+        let record = engine.store.file_by_path(file).unwrap().unwrap();
+        assert_eq!(stat.len() as i64, record.size);
+        assert_eq!(
+            stat.modified()
+                .unwrap()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as i64,
+            record.modified_at
+        );
+
+        let probe = engine.project_source(file);
+        assert_eq!(probe.freshness, SourceFreshness::PossiblyDrifted);
+        assert!(
+            probe.content.is_some(),
+            "content remains available for render paths"
+        );
+        write_src(&engine, file, indexed);
+        let handle = fs::File::options().write(true).open(&path).unwrap();
+        handle
+            .set_modified(modified - Duration::from_secs(60))
+            .unwrap();
+        assert_ne!(handle.metadata().unwrap().modified().unwrap(), modified);
+        engine.source_probes.borrow_mut().clear();
+        assert_eq!(
+            engine.project_source(file).freshness,
+            SourceFreshness::ProvenFresh
+        );
+    }
+
+    #[test]
+    fn checkpoint_spans_match_sequential_spans() {
+        let text = "\r\nα\nline\r\n".repeat(64) + "last\r";
+        let probe = SourceProbe {
+            content: Some(Arc::from(text.as_str())),
+            freshness: SourceFreshness::ProvenFresh,
+            ..Default::default()
+        };
+        for start in [0, 1, 62, 64, 65, 127, 128, 129, 193, 194, 300] {
+            for end in [start + 1, start + 67] {
+                assert_eq!(
+                    probe.verified_span(start, end).unwrap(),
+                    crate::semantic::line_span(&text, start, end)
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "manual T2 source-probe and line-span latency measurement"]
+    fn source_probe_workloads() {
+        for (files, hits) in [(12, 12), (1, 64)] {
+            let engine = test_engine();
+            let line = "fn target() {}\n";
+            let lines = engine.config.indexing.max_file_size as usize / line.len();
+            let text = line.repeat(lines);
+            let paths: Vec<_> = (0..files).map(|i| format!("src/f{i}.rs")).collect();
+            for path in &paths {
+                put_indexed_source(&engine, path, &text, Language::Rust, 1);
+            }
+            for _ in 0..3 {
+                let mut samples = Vec::new();
+                for request in 0..25 {
+                    engine.source_probes.borrow_mut().clear();
+                    let start = Instant::now();
+                    for hit in 0..hits {
+                        let probe = engine.project_source(&paths[hit % files]);
+                        assert!(!probe.is_possibly_drifted());
+                        let at = if files == 1 { lines - hit } else { 1 };
+                        std::hint::black_box(probe.verified_span(at, at).unwrap());
+                    }
+                    let elapsed = start.elapsed();
+                    let cache = engine.source_probes.borrow();
+                    assert_eq!(cache.len(), files);
+                    assert_eq!(
+                        cache
+                            .values()
+                            .map(|p| p.content.as_ref().unwrap().len())
+                            .sum::<usize>(),
+                        files * text.len()
+                    );
+                    if request >= 5 {
+                        samples.push(elapsed);
+                    }
+                }
+                samples.sort_unstable();
+                eprintln!(
+                    "files={files} hits={hits} file_bytes={} p95={:?}",
+                    text.len(),
+                    samples[18]
+                );
+            }
+        }
     }
 
     #[test]
@@ -8792,6 +8969,7 @@ mod tests {
             SourceProbe {
                 content: Some(Arc::<str>::from("fn truncated() {}\n")),
                 freshness: SourceFreshness::PossiblyDrifted,
+                ..Default::default()
             },
         );
         let lines = vec![
@@ -9087,6 +9265,73 @@ mod tests {
         assert!(
             !text.contains(&format!("\n  - {dropped_file}\n")),
             "source text that mimics a dropped section header must not cite that dropped file: {text}"
+        );
+    }
+
+    #[test]
+    fn recovering_explore_checks_only_listed_pointer_files() {
+        let mut engine = test_engine();
+        let root = node("dispatch", "src/root.rs", 1, 1, NodeKind::Function);
+        put_indexed_source(
+            &engine,
+            &root.file_path,
+            "fn dispatch() {}",
+            Language::Rust,
+            1,
+        );
+        put_nodes(&mut engine, std::slice::from_ref(&root));
+        let mut paths = Vec::new();
+        for i in 0..POINTER_MAX_FILES + 2 {
+            let path = format!("src/leaf{i}.rs");
+            let leaf = node(&format!("leaf{i}"), &path, 1, 1, NodeKind::Function);
+            put_indexed_source(&engine, &path, "fn leaf() {}", Language::Rust, 1);
+            put_nodes(&mut engine, std::slice::from_ref(&leaf));
+            put_edges(
+                &mut engine,
+                &[mk_edge(
+                    &root.id,
+                    &leaf.id,
+                    rem_graph_core::types::EdgeKind::Calls,
+                )],
+            );
+            paths.push(path);
+        }
+        for i in 0..5001 {
+            put_file(
+                &engine,
+                &file_rec(&format!("pad/f{i}.rs"), Language::Rust, 0),
+            );
+        }
+        let _guard = rem_graph_watch::register_watch_health_for_tests(
+            &engine.project_root,
+            rem_graph_watch::WatchHealth::Recovering {
+                reason: "writer contention".into(),
+            },
+        );
+        let ask = || {
+            text_of(&engine.execute(
+                "rem_graph_explore",
+                &serde_json::json!({"query":"src/root.rs dispatch", "maxFiles":1}),
+            ))
+        };
+        let before = ask();
+        let listed = paths
+            .iter()
+            .find(|p| before.contains(&format!("- {p}:")))
+            .expect(&before);
+        let hidden = paths
+            .iter()
+            .find(|p| !before.contains(p.as_str()))
+            .expect(&before);
+        assert!(!before.contains(&format!("#### {listed}")));
+        write_src(&engine, hidden, "fn changed() {}");
+        assert_eq!(ask(), before);
+        write_src(&engine, listed, "fn changed() {}");
+        let refused = ask();
+        assert!(
+            refused.contains("cannot answer from this index")
+                && refused.lines().any(|line| line == format!("- {listed}")),
+            "{refused}"
         );
     }
 
@@ -9935,6 +10180,35 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "set REM_GRAPH_BENCH_PROJECT and REM_GRAPH_BENCH_PREFIX to an indexed workload"]
+    fn bench_files_prefix() {
+        let project = std::env::var("REM_GRAPH_BENCH_PROJECT").unwrap();
+        let prefix = std::env::var("REM_GRAPH_BENCH_PREFIX").unwrap();
+        let engine = RemGraphEngine::open(Path::new(&project)).unwrap();
+        let args = serde_json::json!({"path":prefix,"format":"flat","includeMetadata":false});
+        let ask = || text_of(&engine.execute("rem_graph_files", &args));
+        let expected = ask();
+        assert!(expected.contains(&prefix), "{expected}");
+        for _ in 0..4 {
+            assert_eq!(ask(), expected);
+        }
+        let mut samples = Vec::new();
+        for _ in 0..30 {
+            let start = Instant::now();
+            let answer = ask();
+            samples.push(start.elapsed());
+            assert_eq!(answer, expected);
+        }
+        samples.sort();
+        eprintln!(
+            "visible={} output_bytes={} p95={:?}",
+            engine.store.file_count().unwrap(),
+            expected.len(),
+            samples[28]
+        );
+    }
+
+    #[test]
     fn ext_files_path_and_pattern_filters() {
         let engine = test_engine();
         put_file(&engine, &file_rec("src/a.rs", Language::Rust, 1));
@@ -9957,6 +10231,25 @@ mod tests {
 
         let none = engine.execute("rem_graph_files", &serde_json::json!({"pattern": "*.zzz"}));
         assert!(text_of(&none).contains("No files found matching"));
+
+        put_file(&engine, &file_rec("tests/map.rs", Language::Rust, 1));
+        let list = |pattern: &str| {
+            text_of(&engine.execute(
+                "rem_graph_files",
+                &serde_json::json!({"path": "tests", "pattern": pattern, "format": "flat"}),
+            ))
+        };
+        assert!(list("*map*").contains("tests/*map*"));
+        assert!(list("tests/*map*").contains("tests/map.rs"));
+        let scoped = |path: &str| {
+            text_of(&engine.execute(
+                "rem_graph_files",
+                &serde_json::json!({"path":path,"pattern":"*.rs"}),
+            ))
+        };
+        assert!(scoped("src/").contains("src/*.rs"));
+        assert!(scoped("missing").contains("No indexed path starts with"));
+        assert!(list("tests/{map,geo}.rs").contains("Braces are literal"));
     }
 
     #[test]
