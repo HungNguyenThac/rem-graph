@@ -260,11 +260,11 @@
       "properties": {
         "path": {
           "type": "string",
-          "description": "Filter to files under this directory path (e.g., \"src/components\"). Returns all files if not specified."
+          "description": "Prefix of the indexed project-relative path, e.g. 'src/components'. This filters candidates but does not change the base of pattern."
         },
         "pattern": {
           "type": "string",
-          "description": "Filter files matching this glob pattern (e.g., \"*.tsx\", \"**/*.test.ts\")"
+          "description": "Glob over the full project-relative path. With path 'tests', use 'tests/*map*' for direct children, not '*map*'. Only *, ** and ? are wildcards; only ** crosses '/'. Brace alternatives like {a,b} are not expanded."
         },
         "format": {
           "type": "string",

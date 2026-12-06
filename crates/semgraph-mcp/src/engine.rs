@@ -3558,15 +3558,33 @@ impl SemgraphEngine {
                 "No files indexed. Run `semgraph index` first.",
             ));
         }
-        if let Some(prefix) = args.get("path").and_then(Value::as_str) {
-            let prefix = prefix.trim_end_matches('/');
+        let prefix = args["path"].as_str().unwrap_or("").trim_end_matches('/');
+        if !prefix.is_empty() {
             files.retain(|f| f.path.starts_with(prefix));
+            if files.is_empty() {
+                return Ok(ToolResult::text(
+                    "No indexed path starts with the supplied prefix. Use a project-relative path or omit path to list indexed files.",
+                ));
+            }
         }
         if let Some(pattern) = args.get("pattern").and_then(Value::as_str) {
             files.retain(|f| glob_match(pattern, &f.path));
-        }
-        if files.is_empty() {
-            return Ok(ToolResult::text("No files found matching the criteria."));
+            if files.is_empty() {
+                let mut hint = String::from(
+                    "No files found matching the pattern. Patterns match the full project-relative path; omit pattern to list indexed candidates.",
+                );
+                if pattern.contains('{') && pattern.contains('}') {
+                    hint.push_str(
+                        " Braces are literal: use a separate pattern for each alternative.",
+                    );
+                } else if !prefix.is_empty() && !pattern.is_empty() && !pattern.contains('/') {
+                    let scoped = Value::String(format!("{prefix}/{pattern}"));
+                    hint.push_str(&format!(
+                        " To search direct children, try pattern {scoped}."
+                    ));
+                }
+                return Ok(ToolResult::text(hint));
+            }
         }
         let include_metadata = args
             .get("includeMetadata")
@@ -10174,6 +10192,25 @@ mod tests {
 
         let none = engine.execute("semgraph_files", &serde_json::json!({"pattern": "*.zzz"}));
         assert!(text_of(&none).contains("No files found matching"));
+
+        put_file(&engine, &file_rec("tests/map.rs", Language::Rust, 1));
+        let list = |pattern: &str| {
+            text_of(&engine.execute(
+                "semgraph_files",
+                &serde_json::json!({"path": "tests", "pattern": pattern, "format": "flat"}),
+            ))
+        };
+        assert!(list("*map*").contains("tests/*map*"));
+        assert!(list("tests/*map*").contains("tests/map.rs"));
+        let scoped = |path: &str| {
+            text_of(&engine.execute(
+                "semgraph_files",
+                &serde_json::json!({"path":path,"pattern":"*.rs"}),
+            ))
+        };
+        assert!(scoped("src/").contains("src/*.rs"));
+        assert!(scoped("missing").contains("No indexed path starts with"));
+        assert!(list("tests/{map,geo}.rs").contains("Braces are literal"));
     }
 
     #[test]

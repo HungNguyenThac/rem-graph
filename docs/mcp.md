@@ -327,7 +327,7 @@ SEMGRAPH_MCP_TOOLS=explore,node,search,callers,impact,check semgraph serve --mcp
 | `semgraph_callees`  | Targets a symbol calls.                                                                                                                 |
 | `semgraph_impact`   | Blast radius of changing a symbol (transitive incoming deps).                                                                           |
 | `semgraph_status`   | Index status summary (files/nodes/edges/DB size/stale files).                                                                           |
-| `semgraph_files`    | List/tree indexed files under a path.                                                                                                   |
+| `semgraph_files`    | List indexed files by project-relative path prefix. The glob always matches the full path: use `{"path":"tests","pattern":"tests/*map*"}` for direct children. Omit `pattern` to inspect indexed candidates. Only `**` crosses `/`; braces are literal. |
 | `semgraph_check`    | Circular-dependency detection. Returns each cycle as `a.ts -> b.ts -> a.ts`.                                                            |
 | `semgraph_export`   | Whole-graph NetworkX node-link JSON export with optional PageRank centrality.                                                           |
 | `semgraph_semantic` | Semble's hybrid search over the indexed chunks: file paths, line ranges, symbol names and snippets; graph neighbors of a spelled name.  |
