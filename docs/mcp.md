@@ -318,20 +318,20 @@ REM_GRAPH_MCP_TOOLS=explore,node,search,callers,impact,check rem-graph serve --m
 
 ## All 12 Tools
 
-| Tool                | Purpose                                                                                                                                 |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `rem_graph_explore`  | PRIMARY tool: blast radius + relationship map + dynamic-dispatch boundaries + source blocks (output is size-adaptive to project scale). |
-| `rem_graph_search`   | FTS5 + multi-signal scored symbol search.                                                                                               |
-| `rem_graph_node`     | Node detail (symbol view) or file view (line-numbered source). A smarter `Read`.                                                        |
-| `rem_graph_callers`  | Callers of a symbol (along calls/references/imports edges).                                                                             |
-| `rem_graph_callees`  | Targets a symbol calls.                                                                                                                 |
-| `rem_graph_impact`   | Blast radius of changing a symbol (transitive incoming deps).                                                                           |
-| `rem_graph_status`   | Index status summary (files/nodes/edges/DB size/stale files).                                                                           |
+| Tool                 | Purpose                                                                                                                                                                                                                                                 |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rem_graph_explore`  | PRIMARY tool: blast radius + relationship map + dynamic-dispatch boundaries + source blocks (output is size-adaptive to project scale).                                                                                                                 |
+| `rem_graph_search`   | FTS5 + multi-signal scored symbol search.                                                                                                                                                                                                               |
+| `rem_graph_node`     | Node detail (symbol view) or file view (line-numbered source). A smarter `Read`.                                                                                                                                                                        |
+| `rem_graph_callers`  | Callers of a symbol (along calls/references/imports edges).                                                                                                                                                                                             |
+| `rem_graph_callees`  | Targets a symbol calls.                                                                                                                                                                                                                                 |
+| `rem_graph_impact`   | Blast radius of changing a symbol (transitive incoming deps).                                                                                                                                                                                           |
+| `rem_graph_status`   | Index status summary (files/nodes/edges/DB size/stale files).                                                                                                                                                                                           |
 | `rem_graph_files`    | List indexed files by project-relative path prefix. The glob always matches the full path: use `{"path":"tests","pattern":"tests/*map*"}` for direct children. Omit `pattern` to inspect indexed candidates. Only `**` crosses `/`; braces are literal. |
-| `rem_graph_check`    | Circular-dependency detection. Returns each cycle as `a.ts -> b.ts -> a.ts`.                                                            |
-| `rem_graph_export`   | Whole-graph NetworkX node-link JSON export with optional PageRank centrality.                                                           |
-| `rem_graph_semantic` | Semble's hybrid search over the indexed chunks: file paths, line ranges, symbol names and snippets; graph neighbors of a spelled name.  |
-| `rem_graph_flow`     | The project's declared business flows: the list, or one flow's skeleton.                                                                |
+| `rem_graph_check`    | Circular-dependency detection. Returns each cycle as `a.ts -> b.ts -> a.ts`.                                                                                                                                                                            |
+| `rem_graph_export`   | Whole-graph NetworkX node-link JSON export with optional PageRank centrality.                                                                                                                                                                           |
+| `rem_graph_semantic` | Semble's hybrid search over the indexed chunks: file paths, line ranges, symbol names and snippets; graph neighbors of a spelled name.                                                                                                                  |
+| `rem_graph_flow`     | The project's declared business flows: the list, or one flow's skeleton.                                                                                                                                                                                |
 
 Every tool is query-only, so each carries MCP tool **annotations** in
 `tools/list` — `readOnlyHint: true`, `destructiveHint: false`,
