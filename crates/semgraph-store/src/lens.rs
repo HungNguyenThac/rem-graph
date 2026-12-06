@@ -2772,7 +2772,6 @@ mod tests {
             refused_layer(create_child_layer(&raw, "x", Path::new("x"), 99)),
             99
         );
-
     }
 
     /// `project_metadata` has three kinds of key (design "Cấu trúc dữ liệu"
@@ -2862,7 +2861,6 @@ mod tests {
                 .is_err()
         );
         assert_eq!(own_rows(&child), 0);
-
     }
 
     #[test]
@@ -3367,8 +3365,7 @@ mod tests {
                     step(&conn, layer, i);
                 }
                 finish(&conn, layer, w);
-                let seen = contents(&path, layer);
-                seen
+                contents(&path, layer)
             })
             .collect();
 
