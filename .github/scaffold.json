@@ -6,7 +6,7 @@
   "placeholders": {
     "BINARY": "semgraph",
     "CRATE": "semgraph-rs",
-    "CURRENT_VERSION": "0.55.2",
+    "CURRENT_VERSION": "0.56.0",
     "DEFAULT_BRANCH": "main",
     "OWNER": "sunerpy",
     "PACKAGE_NAME": "semgraph-rs",
