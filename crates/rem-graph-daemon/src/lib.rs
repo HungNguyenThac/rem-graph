@@ -1429,7 +1429,7 @@ mod tests {
         match start_or_attach(&root, quiet_options()).expect("second call resolves") {
             StartOrAttach::Attached(client) => {
                 assert!(
-                    client.hello.get("rem-graph").is_some(),
+                    client.hello.get("remGraph").is_some(),
                     "hello carries version"
                 );
             }
