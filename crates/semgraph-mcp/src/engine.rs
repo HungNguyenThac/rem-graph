@@ -3357,6 +3357,9 @@ impl SemgraphEngine {
                         continue;
                     }
                     if is_test_file(&caller.file_path) {
+                        // At depth <= 3, this edge plus the already tracked direct
+                        // callers covers the witness path. Ignore sibling branches.
+                        self.mark_answer_files([node, &caller]);
                         if found_set.insert(caller.file_path.clone()) {
                             found.push(caller.file_path);
                         }

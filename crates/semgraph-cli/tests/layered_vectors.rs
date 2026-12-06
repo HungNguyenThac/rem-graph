@@ -313,6 +313,21 @@ const CACHE_QUERY: &str = "how does pruneLru discard entries past their deadline
 fn recovering_explore_after_edit(file: &str) -> String {
     let repo = Repo::new("graph-control");
     let tree = repo.path("master");
+    write(
+        &tree,
+        "src/job.ts",
+        "import { tick } from './tick';\nexport function job() { return tick([]); }\n",
+    );
+    write(
+        &tree,
+        "src/job.test.ts",
+        "import { job } from './job';\nexport function covers() { return job(); }\n",
+    );
+    write(
+        &tree,
+        "src/other.ts",
+        "import { tick } from './tick';\nexport function other() { return tick([]); }\n",
+    );
     repo.run(&["init", s(&tree)], true);
     let engine = semgraph_mcp::SemgraphEngine::open(&tree).unwrap();
     let _guard = semgraph_watch::register_watch_health_for_tests(
@@ -333,6 +348,10 @@ fn recovering_explore_after_edit(file: &str) -> String {
     };
     let before = ask();
     assert!(
+        before.contains("tested via callers: `src/job.test.ts`"),
+        "{before}"
+    );
+    assert!(
         before
             .lines()
             .any(|line| line.contains("in `src/tick.ts`") && line.contains("`pruneLru`")),
@@ -349,10 +368,24 @@ fn recovering_explore_after_edit(file: &str) -> String {
 
 #[test]
 fn recovering_explore_refuses_drifted_caller_without_rendered_source() {
-    let answer = recovering_explore_after_edit("src/tick.ts");
+    assert_refuses_caller_edit("src/tick.ts");
+}
+
+#[test]
+fn recovering_explore_checks_indirect_test_and_intermediate_caller() {
+    for file in ["src/job.test.ts", "src/job.ts"] {
+        assert_refuses_caller_edit(file);
+    }
+}
+
+fn assert_refuses_caller_edit(file: &str) {
+    let answer = recovering_explore_after_edit(file);
+    assert!(
+        answer.lines().any(|line| line == format!("- {file}")),
+        "{answer}"
+    );
     for expected in [
         "cannot answer from this index",
-        "- src/tick.ts",
         "Retry after a successful semgraph sync",
     ] {
         assert!(answer.contains(expected), "{answer}");
@@ -362,13 +395,14 @@ fn recovering_explore_refuses_drifted_caller_without_rendered_source() {
 
 #[test]
 fn recovering_explore_answers_despite_unrelated_drift() {
-    let answer = recovering_explore_after_edit("src/user.ts");
+    let answer = recovering_explore_after_edit("src/other.ts");
     assert!(
         !answer.contains("cannot answer from this index"),
         "{answer}"
     );
     assert!(
-        answer.contains("in `src/tick.ts`") && answer.contains("#### src/cache.ts"),
+        answer.contains("tested via callers: `src/job.test.ts`")
+            && answer.contains("#### src/cache.ts"),
         "{answer}"
     );
 }
