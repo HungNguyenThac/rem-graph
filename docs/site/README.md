@@ -154,5 +154,12 @@ interface and stored with:
 gh secret set FIRLAB_DOCS_TOKEN --repo HungNguyenThac/rem-graph
 ```
 
-Until it exists, `publish-site.yml` stops at its first step with an error that says so, and the site keeps the last
-synced content.
+`publish-site.yml` is switched off until the repository variable `PUBLISH_SITE` is `true`, so a push to `main` does not
+fail while the token or firlab's `rem-graph/` directory is missing. Turn it on once both exist:
+
+```sh
+gh variable set PUBLISH_SITE --body true --repo HungNguyenThac/rem-graph
+```
+
+With the variable set and no token, the workflow stops at its first step with an error that says so, and the site keeps
+the last synced content.

@@ -47,6 +47,9 @@ permissions:
 jobs:
   publish:
     name: Push the site's pages to firlab
+    # Off until sunerpy/firlab has a rem-graph/ directory and FIRLAB_DOCS_TOKEN exists. Turn it on
+    # with: gh variable set PUBLISH_SITE --body true --repo HungNguyenThac/rem-graph
+    if: vars.PUBLISH_SITE == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
