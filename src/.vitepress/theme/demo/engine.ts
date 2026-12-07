@@ -11,7 +11,8 @@
  * - Throttled HUD state emission (only fires when displayed values change)
  */
 
-import { DEMO_DURATION_SEC, DEMO_SHOTS } from "./shots";
+import { DEMO_DURATION_SEC, DEMO_SHOTS } from "./shots.ts";
+import { clampCanvasDimensions, clampShotIndex } from "./playback.ts";
 
 export type DemoTheme = "light" | "dark";
 
@@ -103,29 +104,31 @@ interface PacketState {
 }
 
 // Tagged union render item — avoids allocating per-frame closures in renderQueue
-const enum RenderKind {
-  MiniBay = 0,
-  TermsGate = 1,
-  SemanticCyl = 2,
-  FlowsHub = 3,
-  CheckoutBox = 4,
-  BillingBox = 5,
-  PlanVault = 6,
-  SharedDaemon = 7,
-  MemPool = 8,
-  Compactor = 9,
-  MainDaemon = 10,
-  ExecHub = 11,
-  SpecBoard = 12,
-  ClusterDaemon = 13,
-  ClusterLens = 14,
-  Building = 15,
-  Robot = 16,
-}
+const RenderKind = {
+  MiniBay: 0,
+  TermsGate: 1,
+  SemanticCyl: 2,
+  FlowsHub: 3,
+  CheckoutBox: 4,
+  BillingBox: 5,
+  PlanVault: 6,
+  SharedDaemon: 7,
+  MemPool: 8,
+  Compactor: 9,
+  MainDaemon: 10,
+  ExecHub: 11,
+  SpecBoard: 12,
+  ClusterDaemon: 13,
+  ClusterLens: 14,
+  Building: 15,
+  Robot: 16,
+} as const;
+
+type RenderKindValue = (typeof RenderKind)[keyof typeof RenderKind];
 
 interface RenderItem {
   depth: number;
-  kind: RenderKind;
+  kind: RenderKindValue;
   index: number;
   alpha: number;
 }
@@ -781,15 +784,14 @@ export class IsometricDemoEngine {
   }
 
   resize(width: number, height: number, dpr: number): void {
-    const safeW = Math.max(320, Math.round(width));
-    const safeH = Math.max(180, Math.round(height));
-    this.dpr = clamp(dpr || 1, 1, 2);
-    this.width = safeW;
-    this.height = safeH;
-    this.scaleX = safeW / LOGICAL_W;
-    this.scaleY = safeH / LOGICAL_H;
-    this.canvas.width = Math.round(safeW * this.dpr);
-    this.canvas.height = Math.round(safeH * this.dpr);
+    const dims = clampCanvasDimensions(width, height, dpr);
+    this.dpr = dims.dpr;
+    this.width = dims.width;
+    this.height = dims.height;
+    this.scaleX = dims.width / LOGICAL_W;
+    this.scaleY = dims.height / LOGICAL_H;
+    this.canvas.width = dims.backingWidth;
+    this.canvas.height = dims.backingHeight;
     this.ctx.setTransform(this.dpr * this.scaleX, 0, 0, this.dpr * this.scaleY, 0, 0);
     this.renderFrame(0);
   }
@@ -802,7 +804,7 @@ export class IsometricDemoEngine {
   }
 
   jumpToShot(index: number): void {
-    const clamped = ((index % DEMO_SHOTS.length) + DEMO_SHOTS.length) % DEMO_SHOTS.length;
+    const clamped = clampShotIndex(index, DEMO_SHOTS.length);
     const shot = DEMO_SHOTS[clamped];
     this.elapsed = shot.startSec + 0.05;
     this.currentShotIdx = clamped;
@@ -814,11 +816,11 @@ export class IsometricDemoEngine {
     this.spotOpacity.B = shot.spotlight.B;
     this.spotOpacity.C = shot.spotlight.C;
     this.spotOpacity.D = shot.spotlight.D;
-    this.renderFrame(0.016);
+    this.renderFrame(0);
   }
 
   renderOnce(): void {
-    this.renderFrame(0.016);
+    this.renderFrame(0);
   }
 
   start(): void {
@@ -858,7 +860,7 @@ export class IsometricDemoEngine {
     };
   }
 
-  private enqueue(depth: number, kind: RenderKind, index: number, alpha: number): void {
+  private enqueue(depth: number, kind: RenderKindValue, index: number, alpha: number): void {
     if (this.renderCount >= this.renderPool.length) {
       this.renderPool.push({ depth, kind, index, alpha });
     } else {
