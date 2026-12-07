@@ -15,6 +15,7 @@ import {
   type BlueprintLabelSpec,
   type SceneId,
 } from "../blueprint/world";
+import { branchVisibility, type BranchDisplayMode } from "../blueprint/layerLensCompare";
 import BlueprintLabel from "./BlueprintLabel.vue";
 import IsoBox from "./IsoBox.vue";
 
@@ -24,7 +25,7 @@ const props = withDefaults(
     alt: string;
     caption: string;
     summary?: string;
-    activeBranch?: "both" | "a" | "b";
+    activeBranch?: BranchDisplayMode;
   }>(),
   {
     summary: "",
@@ -40,13 +41,16 @@ const idPrefix = computed(() => `rg-bp-${props.scene}`);
 const titleId = computed(() => `${idPrefix.value}-title`);
 const descId = computed(() => `${idPrefix.value}-desc`);
 const hasSummary = computed(() => props.summary.trim().length > 0);
-const branchAOpacity = computed(() => (props.activeBranch === "b" ? 0.25 : 1));
-const branchBOpacity = computed(() => (props.activeBranch === "a" ? 0.25 : 1));
+const visibility = computed(() => branchVisibility(props.activeBranch));
+const showBranchA = computed(() => visibility.value.showA);
+const showBranchB = computed(() => visibility.value.showB);
 
-function labelOpacity(label: BlueprintLabelSpec): number {
-  if (label.branch === "a") return branchAOpacity.value;
-  if (label.branch === "b") return branchBOpacity.value;
-  return 1;
+function visibleLabels(labels: readonly BlueprintLabelSpec[]): BlueprintLabelSpec[] {
+  return labels.filter((label) => {
+    if (label.branch === "a") return showBranchA.value;
+    if (label.branch === "b") return showBranchB.value;
+    return true;
+  });
 }
 </script>
 
@@ -224,10 +228,9 @@ function labelOpacity(label: BlueprintLabelSpec): number {
 
           <g v-if="scene === 'terms'">
             <BlueprintLabel
-              v-for="lbl in STATION_LABELS.terms"
+              v-for="lbl in visibleLabels(STATION_LABELS.terms)"
               :key="lbl.id"
-              :label="lbl"
-              :opacity="labelOpacity(lbl)" />
+              :label="lbl" />
           </g>
         </g>
 
@@ -257,7 +260,7 @@ function labelOpacity(label: BlueprintLabelSpec): number {
           </g>
 
           <!-- Worktree A observed bridge 1 -> 2 -->
-          <g data-branch="a" :opacity="branchAOpacity">
+          <g v-if="showBranchA" data-branch="a">
             <IsoBox :box="FLOWS_STATION.bridgeDeckA" tone="emerald-pale" :stroke-width="0.9" />
             <polyline
               :points="FLOWS_STATION.edgeA"
@@ -268,7 +271,7 @@ function labelOpacity(label: BlueprintLabelSpec): number {
           </g>
 
           <!-- Worktree B absent direct call edge (amber gap) -->
-          <g data-branch="b" :opacity="branchBOpacity">
+          <g v-if="showBranchB" data-branch="b">
             <polyline
               :points="FLOWS_STATION.edgeBLeft"
               fill="none"
@@ -305,10 +308,9 @@ function labelOpacity(label: BlueprintLabelSpec): number {
 
           <g v-if="scene === 'flows'">
             <BlueprintLabel
-              v-for="lbl in STATION_LABELS.flows"
+              v-for="lbl in visibleLabels(STATION_LABELS.flows)"
               :key="lbl.id"
-              :label="lbl"
-              :opacity="labelOpacity(lbl)" />
+              :label="lbl" />
           </g>
         </g>
 
@@ -332,7 +334,7 @@ function labelOpacity(label: BlueprintLabelSpec): number {
             stroke-width="1.1" />
 
           <!-- Branch A (main) caller & edge -->
-          <g data-branch="a" :opacity="branchAOpacity">
+          <g v-if="showBranchA" data-branch="a">
             <polyline
               :points="LAYER_LENS_STATION.edgeA"
               fill="none"
@@ -351,7 +353,7 @@ function labelOpacity(label: BlueprintLabelSpec): number {
           </g>
 
           <!-- Branch B elevated emerald glass Layer-Lens overlay -->
-          <g data-branch="b" :opacity="branchBOpacity">
+          <g v-if="showBranchB" data-branch="b">
             <line
               v-for="(ray, idx) in LAYER_LENS_STATION.dropRays"
               :key="idx"
@@ -391,10 +393,9 @@ function labelOpacity(label: BlueprintLabelSpec): number {
 
           <g v-if="scene === 'layer-lens'">
             <BlueprintLabel
-              v-for="lbl in STATION_LABELS['layer-lens']"
+              v-for="lbl in visibleLabels(STATION_LABELS['layer-lens'])"
               :key="lbl.id"
-              :label="lbl"
-              :opacity="labelOpacity(lbl)" />
+              :label="lbl" />
           </g>
         </g>
 
@@ -449,10 +450,9 @@ function labelOpacity(label: BlueprintLabelSpec): number {
         <!-- Wide Overview Callouts (Station 4 frames all 4 fixed stations simultaneously) -->
         <g v-if="scene === 'overview'" class="rg-bp-overview-callouts">
           <BlueprintLabel
-            v-for="lbl in STATION_LABELS.overview"
+            v-for="lbl in visibleLabels(STATION_LABELS.overview)"
             :key="lbl.id"
-            :label="lbl"
-            :opacity="labelOpacity(lbl)" />
+            :label="lbl" />
         </g>
 
         <!-- Isometric Agent Robot positioned at the active station -->
