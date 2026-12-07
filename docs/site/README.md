@@ -1,165 +1,58 @@
-# docs/site — the pages of firlab.app/rem-graph
+# docs/site — independent RemGraph website sources
 
-This directory holds the words and screenshots of the RemGraph website: Chinese at `docs/site/`, English at
-`docs/site/en/`, one file per page and the same path in both languages. The site itself (the VitePress
-configuration, the theme, the components and the deployment) lives in [`sunerpy/firlab`](https://github.com/sunerpy/firlab)
-under `rem-graph/`. The site has no domain of its own: firlab.app's GitHub Pages deploy publishes it at
-<https://firlab.app/rem-graph/>.
+This repository builds and verifies the standalone RemGraph website (Simplified Chinese at `/`, English at `/en/`, and
+Vietnamese at `/vi/`) directly from a single checkout, with no external upstream repository or sync token.
 
 This file is for maintainers and is not published.
 
-## Paths
+## Source layout (single source of truth)
 
-Site paths below are relative to `https://firlab.app/rem-graph/`.
+| Path here                                                                                                                                          | Published at                                                                                                                 |
+| -------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `src/index.md`, `src/en/index.md`, `src/vi/index.md`                                                                                               | `/`, `/en/`, `/vi/` (home pages)                                                                                             |
+| `src/docs/index.md`, `src/en/docs/index.md`, `src/vi/docs/index.md`                                                                                | `/docs/`, `/en/docs/`, `/vi/docs/` (docs indexes)                                                                            |
+| `docs/site/guide/`, `docs/site/reference/`, `docs/site/privacy.md`, `docs/site/developers.md` (and mirrors under `docs/site/en/`, `docs/site/vi/`) | `/docs/...`, `/en/docs/...`, `/vi/docs/...`                                                                                  |
+| `docs/{cli,mcp,ui,languages,godot,troubleshooting}.md`                                                                                             | `/en/docs/reference/<name>` (with generated ZH/VI pointer pages at `/docs/reference/<name>` and `/vi/docs/reference/<name>`) |
+| `docs/{architecture,data-model,equivalence,grammar-manifest,embedded-extraction,benchmark,benchmark-results,benchmark-comparison}.md`              | `/en/docs/dev/<name>` (with generated ZH/VI pointer pages at `/docs/dev/<name>` and `/vi/docs/dev/<name>`)                   |
+| `docs/site/public/`                                                                                                                                | site root (`/rem-graph-logo.svg`, `/screens/*.webp`, `/community/*`)                                                         |
+| `src/.vitepress/`                                                                                                                                  | VitePress configuration, theme, and docs component renderers (`ScreenFigure`, `StatusTag`, `QrCode`)                         |
+| `docs/site/tools/`, this file                                                                                                                      | not published                                                                                                                |
 
-| Path here                                                                                                                                                          | Published at                                                                            |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
-| `index.md`, `en/index.md`                                                                                                                                          | `/`, `/en/` (home pages; the words are in their frontmatter, see "The home pages")      |
-| `guide/`, `reference/faq.md`, `privacy.md`, `developers.md` and the same paths under `en/`                                                                         | the user guide                                                                          |
-| `../cli.md`, `../mcp.md`, `../ui.md`, `../languages.md`, `../godot.md`, `../troubleshooting.md`                                                                    | `/en/reference/<name>`, as they are; `/reference/<name>` is a generated Chinese pointer |
-| `../architecture.md`, `../data-model.md`, `../equivalence.md`, `../grammar-manifest.md`, `../embedded-extraction.md`, `../benchmark.md`, `../benchmark-results.md` | `/en/dev/<name>`, with a generated Chinese pointer at `/dev/<name>`                     |
-| `public/`                                                                                                                                                          | the site root (`/rem-graph-logo.svg`, `/screens/*.webp`, `/community/*`)                |
-| `tools/`, this file                                                                                                                                                | not published                                                                           |
+## Local preview and checks
 
-The canonical references stay English, as `docs/AGENTS.md` asks. The site publishes them unchanged and gives each a
-Chinese page that points to the English one, because VitePress's language switch maps the current path onto the other
-locale and would otherwise lead to a 404.
-
-## How a change reaches the site
-
-1. A pull request that touches these files or the references above runs `.github/workflows/docs-site.yml`. It checks
-   out the public firlab repository, syncs this directory into it with firlab's
-   `rem-graph/scripts/sync-rem-graph-docs.sh`, builds the site and runs firlab's `rem-graph/scripts/check-dist.sh`.
-   The step fails on any of these:
-   - a dead link, or a page that exists in one language only;
-   - an unknown component, a missing screenshot or a malformed home page;
-   - a banned word, or a link that leaves `/rem-graph/`.
-
-   It reads no secret, so a pull request from a fork runs it too. It is advisory and not part of `CI Success`.
-
-2. After the merge, `.github/workflows/publish-site.yml` runs the same sync script and commits the result to firlab's
-   `main` as `docs(codegraph): sync from codegraph-rust@<sha>`. It needs the repository secret `FIRLAB_DOCS_TOKEN`
-   (see "One-time setup").
-3. firlab's `deploy.yml` builds the main site and this one, checks this one, puts it at `dist/rem-graph/` and deploys
-   firlab.app to GitHub Pages.
-
-The footer of every page names the codegraph-rust commit its content came from.
-
-## Preview
-
-```bash
-git clone https://github.com/sunerpy/firlab ../firlab    # once
-../firlab/rem-graph/scripts/sync-rem-graph-docs.sh "$PWD"
-cd ../firlab/rem-graph && pnpm install --frozen-lockfile && pnpm dev    # http://localhost:5173/rem-graph/
-```
-
-Run the sync again after each edit. It stops and names the problem when a page has no counterpart in the other
-language, uses a component the site does not register, shows a screenshot that does not exist, or uses a word from the
-lists below. A sync from an uncommitted tree marks the footer commit `-dirty`. Run `python3 scripts/docs-check.py` as
-well: it checks every relative link and anchor here, the same way GitHub renders them.
-
-## Writing
-
-- **Both languages together.** The Chinese and English page have the same sections in the same order.
-- **Relative `.md` links.** Link pages with paths such as `../guide/install.md`, and the canonical references by their
-  real path, such as `../../cli.md` from a Chinese guide page or `../../../cli.md` from an English one. GitHub and
-  `docs-check.py` follow them as written; the sync script rewrites them to the site's paths. Frontmatter links, which
-  components render, use site paths (`/guide/install`, `/en/guide/install`).
-- **AS-BUILT.** Every command, flag, default and output must match the code and the canonical reference. Output blocks
-  are pasted from a real run, never written by hand. When the two disagree, fix the page.
-- **No counts and no performance claims.** No language or tool totals and no latency, memory or throughput figures in
-  prose; the sync rejects "sub-millisecond" and 亚毫秒. A screenshot or an output block may show numbers, because it
-  shows one real run.
-- **Plain written language.** Chinese pages use the register of Apple's and Microsoft's Chinese documentation, no
-  colloquial words (还没、没能、免得、搭的、咋、啥), a space between Chinese and Latin text, headings without a full stop.
-  English pages avoid "just", "gonna" and "stuff". The first sentence of a page says what the page helps with.
-- **User pages name no internals:** no crate names and no `§`. `developers.md` is the exception.
-- **Unreleased or preview features** are marked with `<StatusTag>` and never described as generally available.
-- **No real secrets or private hosts**, in text or in a screenshot.
-
-## Components
-
-Pages may use these components and no others; the sync rejects any other tag.
-
-| Component                                                                           | Use                                                       |
-| ----------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| `<StatusTag status="available \| preview" />`                                       | release state, shown as text                              |
-| `<ScreenFigure src dark? width height alt caption? />`                              | a screenshot; `dark` is the same screen in the dark theme |
-| `<QrCode src alt caption? size? />`                                                 | a QR code on a white plate in both themes                 |
-| `<Badge>`                                                                           | VitePress's own badge                                     |
-| `HomeIndex`, `HomeSteps`, `SplitBlock`, `HomePlatforms`, `HomePrivacy`, `HomeScope` | the home pages only; they render the `home:` frontmatter  |
-
-## The home pages
-
-Both home pages keep their words in frontmatter: VitePress's `hero:` (name, text, tagline, buttons) and a `home:`
-block that the components render. The build checks `home:` against firlab's
-`codegraph/src/.vitepress/theme/data/home-schema.ts` and fails on a missing or an unknown field.
-
-| Key         | Holds                                                                                                |
-| ----------- | ---------------------------------------------------------------------------------------------------- |
-| `facts`     | the lines under the tagline: `term`, `text` (at least two)                                           |
-| `visual`    | the hero capture: `desktop` with `light`, `dark`, `width`, `height`, `alt`                           |
-| `index`     | the feature index: `title`, `intro`, `groups[].items[]` (`title`, `body`, `status`, `link`)          |
-| `steps`     | `title`, `items[]` (`title`, `body`, optional `command`; at least two)                               |
-| `tools`     | the agent split's table: `columns` (three), `rows[]` (`question`, `cli`, `mcp`), `caption`           |
-| `shots`     | captures that `<SplitBlock proof="screen" shot="…">` names, keyed by `shot`                          |
-| `languages` | the language split's table: `columns` (three), `rows[]` (`depth`, `extracted`, `members`), `caption` |
-| `platforms` | `title`, `intro`, `columns`, `rows[]` (`name`, `status`, `cells`: one fewer than `columns`), `note`  |
-| `privacy`   | `title`, `intro`, `sendsLabel`, `modes[]` (`name`, `sends`, `detail`)                                |
-| `scope`     | what RemGraph does not do: `title`, `items[]`                                                        |
-
-`status` is `available` or `preview`.
-
-## Screenshots
-
-The screenshots are WebP files in `public/screens/`, named `viewer-<view>-<theme>.webp`, 1440 × 900 at device pixel
-ratio 1. The viewer's interface is English only, so one set serves both languages. They come from the real viewer
-reading this repository's own index:
-
-```bash
-cargo build --release -p rem-graph-rs
-REM_GRAPH_CHROME=/path/to/chrome docs/site/tools/capture-screens.sh target/release/rem-graph
-```
-
-`tools/capture-screens.sh` does four things:
-
-1. it extracts this repository at a fixed commit into `codegraph-rust/` inside a new temporary directory, which it
-   removes, index included, when it exits;
-2. it writes the corpus's `.rem-graph/config.toml`, which excludes the viewer bundle as `AGENTS.md` recommends;
-3. it indexes the corpus and serves it with `rem-graph ui` on `127.0.0.1:4791`;
-4. it runs `tools/capture-screens.mjs`.
-
-That script drives Chrome over its DevTools protocol and installs nothing. It opens each view as a fresh page in the
-light and the dark theme, and waits until the view has finished loading. It stops without saving on:
-
-- a console error, a failed request or a timeout;
-- a view that does not show what it should;
-- a symbol lookup that does not find exactly one match.
-
-`REM_GRAPH_SCREENS_COMMIT` changes the corpus commit and `REM_GRAPH_SCREENS_PORT` the port.
-
-`public/community/wechat-official-account.jpg` is the WeChat Official Account's QR code, the same image the pt-tools
-and Voltip sites show. The sync stops when a page names a `/screens/` or `/community/` file that does not exist.
-
-Look at every image before committing it. Capture again when the viewer's text or layout changes, and update the
-`width`/`height` in both home pages and in the `<ScreenFigure>` tags if the size changes.
-
-## One-time setup
-
-`publish-site.yml` needs `FIRLAB_DOCS_TOKEN`: a fine-grained personal access token for `sunerpy/firlab` only, with
-Contents read and write and nothing else. GitHub has no API that creates one, so it is made by hand in the GitHub web
-interface and stored with:
+From the repository root:
 
 ```sh
-gh secret set FIRLAB_DOCS_TOKEN --repo HungNguyenThac/rem-graph
+python3 scripts/docs-check.py
+pnpm install --frozen-lockfile
+pnpm dev
 ```
 
-`publish-site.yml` is switched off until the repository variable `PUBLISH_SITE` is `true`, so a push to `main` does not
-fail while the token or firlab's `rem-graph/` directory is missing. Turn it on once both exist:
+To run the exact preview and production builds and full post-build checks locally:
 
 ```sh
-gh variable set PUBLISH_SITE --body true --repo HungNguyenThac/rem-graph
+bash scripts/tests/site-pipeline.test.sh
+pnpm build
+python3 scripts/check-site-baseline.py src/.vitepress/dist preview
+python3 scripts/check-site-dist.py src/.vitepress/dist preview
+
+SITE_TARGET=production pnpm build --outDir ./dist-production
+python3 scripts/check-site-baseline.py dist-production production
+python3 scripts/check-site-dist.py dist-production production
 ```
 
-With the variable set and no token, the workflow stops at its first step with an error that says so, and the site keeps
-the last synced content.
+`scripts/prepare-site.py` stages the VitePress tree into the gitignored `.site-stage/` directory, copies `docs/site/public/`,
+generates ZH/VI pointer pages for the 14 canonical English references, and rewrites relative `.md` links from their real
+source paths to same-origin site URLs (or to the RemGraph repository on GitHub for unpublished maintainer documents).
+
+## Writing rules
+
+- **Relative `.md` links.** Link pages using real repository-relative `.md` paths so both GitHub and `scripts/docs-check.py`
+  verify them before build; `scripts/prepare-site.py` rewrites them to site URLs automatically.
+- **AS-BUILT.** Every command, flag, default and output must match the code and canonical references.
+- **No unversioned performance claims.** Do not use `sub-millisecond` or `亚毫秒` in prose; `check-site-dist.py` rejects them.
+- **Allowed docs components:** `<ScreenFigure src dark? width height alt caption? />`, `<StatusTag status="available | preview" />`,
+  `<QrCode src alt caption? size? />`, and VitePress `<Badge>`.
+- **Vietnamese terminology (`docs/site/vi/` & `src/vi/`):** Keep technical nouns `index`, `worktree`, `symbol`, `caller`,
+  `callee`, `flow`, `trail` untranslated in technical prose (e.g., "lập index", "caller trực tiếp", "góc nhìn Flow"); never
+  translate CLI commands, flags, environment variables, or MCP tool names.

@@ -60,7 +60,7 @@ including commit messages and the release process.
 
 ## Changing this site
 
-The words and screenshots of this site live in the repository under `docs/site/`, next to the code they describe, so
-a pull request that changes what you see also updates the page. The site itself (theme, components and publishing)
-lives in [sunerpy/firlab](https://github.com/sunerpy/firlab). `docs/site/README.md` explains how to preview a change,
-the writing rules and how the screenshots are taken.
+The guides and screenshots of this site live in this repository under `docs/site/`, canonical references live under
+`docs/`, and the VitePress configuration and theme live under `src/.vitepress/`, next to the code they describe, so a
+pull request that changes what you see also updates and checks the site. `docs/site/README.md` explains how to preview
+a change locally, run the dist checks and capture screenshots.

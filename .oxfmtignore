@@ -60,7 +60,11 @@ scripts/agent-eval/
 # Build artifacts / vendored deps.
 target/
 dist/
+dist-production/
 node_modules/
+.site-stage/
+src/.vitepress/cache/
+src/.vitepress/dist/
 
 # IDE local configuration (editor paths/settings, not versioned).
 .zed/

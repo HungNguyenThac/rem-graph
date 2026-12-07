@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""Unit and regression tests for scripts/site_manifest.py, prepare-site.py, and check-site-dist.py."""
+
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+SCRIPTS_DIR = Path(__file__).resolve().parent.parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import site_manifest  # noqa: E402
+
+
+def load_module(name: str, filename: str):
+    spec = importlib.util.spec_from_file_location(name, SCRIPTS_DIR / filename)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+prepare_site = load_module("prepare_site", "prepare-site.py")
+check_site_dist = load_module("check_site_dist", "check-site-dist.py")
+
+
+class PrepareSiteTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.url_map = site_manifest.source_to_site_url_map()
+        self.src_doc = prepare_site.ROOT / "src" / "en" / "docs" / "index.md"
+
+    def test_rewrite_href_published_page_preserves_query_and_fragment(self) -> None:
+        rewritten = prepare_site.rewrite_href(
+            "../../../docs/cli.md?tab=1#rem-graph-init",
+            self.src_doc,
+            self.url_map,
+        )
+        self.assertEqual(rewritten, "/en/docs/reference/cli?tab=1#rem-graph-init")
+
+    def test_rewrite_href_unquotes_percent_encoded_path(self) -> None:
+        rewritten = prepare_site.rewrite_href(
+            "../../../docs/%63li.md#usage",
+            self.src_doc,
+            self.url_map,
+        )
+        self.assertEqual(rewritten, "/en/docs/reference/cli#usage")
+
+    def test_rewrite_href_public_asset_maps_to_site_root(self) -> None:
+        rewritten = prepare_site.rewrite_href(
+            "../../../docs/site/public/rem-graph-logo.svg",
+            self.src_doc,
+            self.url_map,
+        )
+        self.assertEqual(rewritten, "/rem-graph-logo.svg")
+
+    def test_rewrite_href_unpublished_repo_file_maps_to_github(self) -> None:
+        rewritten = prepare_site.rewrite_href(
+            "../../../docs/upstream-sync/UPSTREAM.md",
+            self.src_doc,
+            self.url_map,
+        )
+        self.assertEqual(
+            rewritten,
+            "https://github.com/HungNguyenThac/rem-graph/blob/main/docs/upstream-sync/UPSTREAM.md",
+        )
+
+    def test_rewrite_href_raises_when_escaping_repo_root(self) -> None:
+        with self.assertRaisesRegex(RuntimeError, "escapes repository root"):
+            prepare_site.rewrite_href("../../../../../../../../etc/passwd", self.src_doc, self.url_map)
+
+    def test_rewrite_href_raises_on_missing_in_root_target(self) -> None:
+        with self.assertRaisesRegex(RuntimeError, "broken relative link target"):
+            prepare_site.rewrite_href("../../../docs/does-not-exist.md", self.src_doc, self.url_map)
+
+    def test_transform_markdown_handles_multi_backtick_code_spans(self) -> None:
+        text = "Use ``foo `bar` [no](missing.md)`` then see [CLI](../../../docs/cli.md).\n"
+        out = prepare_site.transform_markdown(text, self.src_doc, self.url_map)
+        self.assertEqual(
+            out,
+            "Use ``foo `bar` [no](missing.md)`` then see [CLI](/en/docs/reference/cli).\n",
+        )
+
+    def test_transform_markdown_escapes_mustache_in_prose_and_link_labels_only(self) -> None:
+        text = (
+            "Prose {{x}} and `code {{y}}` and [label {{z}} `{{k}}`](../../../docs/cli.md)\n"
+            "```txt\n"
+            "{{fenced}} [not-a-link](missing.md)\n"
+            "```\n"
+        )
+        out = prepare_site.transform_markdown(text, self.src_doc, self.url_map, escape_mustache=True)
+        expected = (
+            "Prose &#123;&#123;x&#125;&#125; and `code {{y}}` and "
+            "[label &#123;&#123;z&#125;&#125; `{{k}}`](/en/docs/reference/cli)\n"
+            "```txt\n"
+            "{{fenced}} [not-a-link](missing.md)\n"
+            "```\n"
+        )
+        self.assertEqual(out, expected)
+
+
+class CheckSiteDistTests(unittest.TestCase):
+    def _build_minimal_dist(self, dist: Path, mode: str = "production") -> None:
+        noindex = '<meta name="robots" content="noindex">' if mode == "preview" else ""
+        (dist / "rem-graph-logo.svg").write_text("<svg/>", encoding="utf-8")
+        (dist / "screens").mkdir(parents=True, exist_ok=True)
+        (dist / "screens" / "a-light.webp").write_bytes(b"img-light")
+        (dist / "screens" / "a-dark.webp").write_bytes(b"img-dark")
+        (dist / "community").mkdir(parents=True, exist_ok=True)
+        (dist / "community" / "qr.jpg").write_bytes(b"qr")
+        (dist / "404.html").write_text("<!doctype html><html><body>404</body></html>", encoding="utf-8")
+
+        for url, locale, kind in check_site_dist.expected_routes():
+            html_path = check_site_dist.route_to_html_path(dist, url)
+            html_path.parent.mkdir(parents=True, exist_ok=True)
+            lang = site_manifest.LOCALES[locale]["lang"]
+            prefix = site_manifest.LOCALES[locale]["prefix"]
+            suffix = url[len(prefix) :] if prefix else url
+            if not suffix.startswith("/"):
+                suffix = "/" + suffix
+            peer_links = "".join(
+                f'<a href="{(site_manifest.LOCALES[other]["prefix"] + suffix) if suffix != "/" else (site_manifest.LOCALES[other]["prefix"] + "/")}">{other}</a>'
+                for other in site_manifest.LOCALES
+                if other != locale
+            )
+            extra = ""
+            if kind == "docs-index":
+                extra = (
+                    '<a href="/en/docs/reference/cli">CLI</a>'
+                    '<a href="/en/docs/reference/cli?v=1#top">CLI section</a>'
+                    '<a href="/en/docs/reference/mcp">MCP</a>'
+                )
+            elif kind == "guide:guide/viewer.md":
+                status_label = {"zh": "预览", "en": "Preview", "vi": "Bản xem trước"}[locale]
+                figs = "".join(
+                    '<figure class="rg-screen-figure" data-has-dark="true">'
+                    '<img class="rg-screen-light" src="/screens/a-light.webp" alt="shot">'
+                    '<img class="rg-screen-dark" src="/screens/a-dark.webp" alt="shot">'
+                    "</figure>"
+                    for _ in range(7)
+                )
+                extra = f'<span class="rg-status-tag" data-status="preview">{status_label}</span>{figs}'
+            elif kind == "guide:reference/community.md":
+                extra = (
+                    '<figure class="rg-qr-code">'
+                    '<img src="/community/qr.jpg" alt="qr">'
+                    "<figcaption>WeChat</figcaption>"
+                    "</figure>"
+                )
+            elif kind.startswith("ref-pointer:"):
+                _, _, target_en = kind.split(":", 2)
+                extra = f'<a href="{target_en}">EN</a>'
+            elif url in {"/en/docs/dev/benchmark-comparison", "/en/docs/dev/equivalence"}:
+                extra = "<p>Benchmarked against sunerpy/codegraph-rust.</p>"
+
+            html_path.write_text(
+                f'<!doctype html><html lang="{lang}"><head>{noindex}</head>'
+                f'<body><h1 id="top">Title</h1>{peer_links}{extra}</body></html>',
+                encoding="utf-8",
+            )
+
+    def _run_checker(self, dist: Path, mode: str = "production") -> tuple[int, str, str]:
+        from io import StringIO
+
+        out_buf, err_buf = StringIO(), StringIO()
+        with (
+            mock.patch.object(sys, "argv", ["check-site-dist.py", str(dist), mode]),
+            mock.patch.object(sys, "stdout", out_buf),
+            mock.patch.object(sys, "stderr", err_buf),
+        ):
+            rc = check_site_dist.main()
+        return rc, out_buf.getvalue(), err_buf.getvalue()
+
+    def test_screen_figure_parser_rejects_missing_dark_image(self) -> None:
+        parser = check_site_dist.DistPageParser()
+        parser.feed(
+            '<figure class="rg-screen-figure" data-has-dark="true">'
+            '<img class="rg-screen-light" src="/screens/a-light.webp" alt="shot">'
+            "</figure>"
+        )
+        self.assertEqual(parser.screen_figures_with_dark, 0)
+        self.assertTrue(any("missing rendered .rg-screen-dark" in e for e in parser.screen_figure_errors))
+
+    def test_screen_figure_parser_accepts_light_and_dark_pair(self) -> None:
+        parser = check_site_dist.DistPageParser()
+        parser.feed(
+            '<figure class="rg-screen-figure" data-has-dark="true">'
+            '<img class="rg-screen-light" src="/screens/a-light.webp" alt="shot">'
+            '<img class="rg-screen-dark" src="/screens/a-dark.webp" alt="shot">'
+            "</figure>"
+        )
+        self.assertEqual(parser.screen_figures_with_dark, 1)
+        self.assertEqual(parser.screen_figure_errors, [])
+
+    def test_minimal_dist_passes_including_query_anchor_and_allowlisted_codegraph_rust(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            self._build_minimal_dist(dist, mode="production")
+            rc, stdout, stderr = self._run_checker(dist, "production")
+            self.assertEqual(rc, 0, msg=stderr)
+            self.assertIn("check-site-dist: OK", stdout)
+
+    def test_rejects_codegraph_rust_on_non_allowlisted_page(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            self._build_minimal_dist(dist, mode="production")
+            install_html = dist / "en" / "docs" / "guide" / "install.html"
+            install_html.write_text(
+                install_html.read_text(encoding="utf-8").replace("</body>", "<p>codegraph-rust</p></body>"),
+                encoding="utf-8",
+            )
+            rc, _, stderr = self._run_checker(dist, "production")
+            self.assertEqual(rc, 1)
+            self.assertIn("/en/docs/guide/install: contains forbidden string 'codegraph-rust'", stderr)
+
+    def test_rejects_unexpected_stray_html_outside_manifest(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            self._build_minimal_dist(dist, mode="production")
+            (dist / "stray-readme.html").write_text("<html><body>stray</body></html>", encoding="utf-8")
+            rc, _, stderr = self._run_checker(dist, "production")
+            self.assertEqual(rc, 1)
+            self.assertIn("unexpected HTML page outside manifest: stray-readme.html", stderr)
+
+    def test_rejects_unrendered_legacy_component_tag(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            self._build_minimal_dist(dist, mode="production")
+            home_html = dist / "index.html"
+            home_html.write_text(
+                home_html.read_text(encoding="utf-8").replace("</body>", "<HomeSteps /></body>"),
+                encoding="utf-8",
+            )
+            rc, _, stderr = self._run_checker(dist, "production")
+            self.assertEqual(rc, 1)
+            self.assertIn("unrendered custom component tag <HomeSteps", stderr)
+
+    def test_rejects_relative_link_escaping_dist_without_crashing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            self._build_minimal_dist(dist, mode="production")
+            home_html = dist / "index.html"
+            home_html.write_text(
+                home_html.read_text(encoding="utf-8").replace("</body>", '<a href="../../outside.html">bad</a></body>'),
+                encoding="utf-8",
+            )
+            rc, _, stderr = self._run_checker(dist, "production")
+            self.assertEqual(rc, 1)
+            self.assertIn("broken internal link '../../outside.html'", stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

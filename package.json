@@ -3,9 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vitepress dev src",
-    "build": "vitepress build src",
-    "preview": "vitepress preview src"
+    "prepare-site": "python3 scripts/prepare-site.py",
+    "dev": "python3 scripts/prepare-site.py && vitepress dev .site-stage",
+    "build": "python3 scripts/prepare-site.py && vitepress build .site-stage",
+    "preview": "vitepress preview .site-stage"
   },
   "devDependencies": {
     "@fontsource-variable/inter": "5.3.0",

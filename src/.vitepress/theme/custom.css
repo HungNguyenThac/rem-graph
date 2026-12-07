@@ -1,0 +1,104 @@
+:root {
+  --vp-font-family-base:
+    "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --vp-font-family-mono:
+    "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco,
+    monospace;
+  --vp-c-brand-1: #059669;
+  --vp-c-brand-2: #047857;
+  --vp-c-brand-3: #065f46;
+  --vp-c-brand-soft: rgba(5, 150, 105, 0.14);
+}
+
+.dark {
+  --vp-c-brand-1: #34d399;
+  --vp-c-brand-2: #10b981;
+  --vp-c-brand-3: #059669;
+  --vp-c-brand-soft: rgba(16, 185, 129, 0.16);
+}
+
+.rg-screen-figure {
+  margin: 1.25rem 0;
+  padding: 0;
+}
+
+.rg-screen-figure img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 10px;
+  border: 1px solid var(--vp-c-divider);
+}
+
+.rg-screen-figure .rg-screen-dark {
+  display: none;
+}
+
+.dark .rg-screen-figure[data-has-dark="true"] .rg-screen-light {
+  display: none;
+}
+
+.dark .rg-screen-figure[data-has-dark="true"] .rg-screen-dark {
+  display: block;
+}
+
+.rg-screen-figure figcaption,
+.rg-qr-code figcaption {
+  margin-top: 0.5rem;
+  font-size: 0.875rem;
+  color: var(--vp-c-text-2);
+}
+
+.rg-status-tag {
+  display: inline-block;
+  margin-left: 0.4rem;
+  padding: 0.12rem 0.5rem;
+  border-radius: 999px;
+  font-family: var(--vp-font-family-mono);
+  font-size: 0.75rem;
+  font-weight: 600;
+  vertical-align: middle;
+  border: 1px solid var(--vp-c-divider);
+  background: var(--vp-c-bg-soft);
+  color: var(--vp-c-text-1);
+}
+
+.rg-status-tag[data-status="preview"] {
+  border-color: rgba(217, 119, 6, 0.45);
+  background: rgba(217, 119, 6, 0.12);
+  color: #b45309;
+}
+
+.dark .rg-status-tag[data-status="preview"] {
+  color: #fbbf24;
+}
+
+.rg-status-tag[data-status="available"] {
+  border-color: rgba(5, 150, 105, 0.45);
+  background: rgba(5, 150, 105, 0.12);
+  color: #047857;
+}
+
+.dark .rg-status-tag[data-status="available"] {
+  color: #34d399;
+}
+
+.rg-qr-code {
+  margin: 1.25rem 0;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.rg-qr-plate {
+  display: inline-flex;
+  padding: 0.75rem;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid var(--vp-c-divider);
+}
+
+.rg-qr-plate img {
+  display: block;
+  height: auto;
+}

@@ -1,0 +1,346 @@
+#!/usr/bin/env python3
+"""Fail-closed post-build verification of the entire RemGraph website dist.
+
+Checks against scripts/site_manifest.py:
+- All expected routes exist with correct <html lang>, robots noindex mode, and non-empty <h1>
+- Reciprocal locale links across ZH, EN and VI
+- Every internal link resolves to an existing HTML/asset file AND valid DOM #id anchor
+- Every rendered <img> (including ScreenFigure light+dark pairs and QrCode) exists in dist with alt text
+- Custom components (<ScreenFigure>, <StatusTag>, <QrCode>) actually rendered (no raw tags, localized labels, captions)
+- Docs indexes link to same-origin CLI/MCP references (not GitHub)
+- Zero legacy/banned string leakage (firlab.app, codegraph-rust, /rem-graph/, sub-millisecond, 亚毫秒)
+"""
+
+from __future__ import annotations
+
+import argparse
+from html.parser import HTMLParser
+from pathlib import Path
+import sys
+from urllib.parse import unquote
+
+from site_manifest import (
+    ALLOWED_CUSTOM_COMPONENTS,
+    ALL_TRANSLATED_PAGES,
+    FORBIDDEN_DIST_SUBSTRINGS,
+    FORBIDDEN_DIST_SUBSTRINGS_ALLOWLIST,
+    HAND_AUTHORED_ROUTES,
+    LEGACY_FORBIDDEN_COMPONENTS,
+    LOCALES,
+    REFERENCE_DOCS,
+    guide_url,
+    hand_url,
+)
+
+
+class DistPageParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.lang: str | None = None
+        self.noindex = False
+        self.ids: set[str] = set()
+        self.links: list[str] = []
+        self.images: list[tuple[str, str]] = []
+        self.has_h1 = False
+        self._in_h1 = False
+        self.h1_text: list[str] = []
+        self.screen_figures_with_dark = 0
+        self.screen_figure_errors: list[str] = []
+        self._in_screen_figure = False
+        self._figure_has_dark_attr = False
+        self._figure_light_imgs = 0
+        self._figure_dark_imgs = 0
+        self.status_tags: list[tuple[str, str]] = []
+        self._in_status_tag = False
+        self._current_status = ""
+        self._status_buf: list[str] = []
+        self.qr_codes = 0
+        self.figcaptions: list[str] = []
+        self._in_figcaption = False
+        self._figcaption_buf: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr_map = {k: (v or "") for k, v in attrs}
+        elem_id = attr_map.get("id")
+        if elem_id:
+            self.ids.add(elem_id)
+
+        if tag == "html":
+            self.lang = attr_map.get("lang")
+        elif tag == "meta" and attr_map.get("name", "").lower() == "robots":
+            if "noindex" in attr_map.get("content", "").lower():
+                self.noindex = True
+        elif tag == "a":
+            href = attr_map.get("href", "")
+            if href:
+                self.links.append(href)
+        elif tag == "img":
+            src = attr_map.get("src", "")
+            alt = attr_map.get("alt", "")
+            if src:
+                self.images.append((src, alt))
+                if self._in_screen_figure:
+                    img_classes = set(attr_map.get("class", "").split())
+                    if "rg-screen-light" in img_classes:
+                        self._figure_light_imgs += 1
+                    if "rg-screen-dark" in img_classes:
+                        self._figure_dark_imgs += 1
+        elif tag == "h1":
+            self._in_h1 = True
+        elif tag == "figure":
+            classes = set(attr_map.get("class", "").split())
+            if "rg-screen-figure" in classes:
+                self._in_screen_figure = True
+                self._figure_has_dark_attr = attr_map.get("data-has-dark") == "true"
+                self._figure_light_imgs = 0
+                self._figure_dark_imgs = 0
+            if "rg-qr-code" in classes:
+                self.qr_codes += 1
+        elif tag == "span":
+            classes = set(attr_map.get("class", "").split())
+            if "rg-status-tag" in classes:
+                self._in_status_tag = True
+                self._current_status = attr_map.get("data-status", "")
+                self._status_buf = []
+        elif tag == "figcaption":
+            self._in_figcaption = True
+            self._figcaption_buf = []
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "h1" and self._in_h1:
+            self._in_h1 = False
+            if "".join(self.h1_text).strip():
+                self.has_h1 = True
+        elif tag == "span" and self._in_status_tag:
+            self._in_status_tag = False
+            self.status_tags.append((self._current_status, "".join(self._status_buf).strip()))
+        elif tag == "figure" and self._in_screen_figure:
+            self._in_screen_figure = False
+            if self._figure_light_imgs < 1:
+                self.screen_figure_errors.append("ScreenFigure missing rendered .rg-screen-light <img>")
+            if self._figure_has_dark_attr:
+                if self._figure_dark_imgs < 1:
+                    self.screen_figure_errors.append(
+                        "ScreenFigure with data-has-dark='true' missing rendered .rg-screen-dark <img>"
+                    )
+                elif self._figure_light_imgs >= 1:
+                    self.screen_figures_with_dark += 1
+        elif tag == "figcaption" and self._in_figcaption:
+            self._in_figcaption = False
+            self.figcaptions.append("".join(self._figcaption_buf).strip())
+
+    def handle_data(self, data: str) -> None:
+        if self._in_h1:
+            self.h1_text.append(data)
+        if self._in_status_tag:
+            self._status_buf.append(data)
+        if self._in_figcaption:
+            self._figcaption_buf.append(data)
+
+
+def route_to_html_path(dist: Path, url: str) -> Path:
+    clean = url.lstrip("/")
+    if not clean or url.endswith("/"):
+        return dist / clean / "index.html"
+    return dist / f"{clean}.html"
+
+
+def resolve_dist_target(dist: Path, path_part: str) -> Path | None:
+    clean = unquote(path_part).lstrip("/")
+    if not clean:
+        cand = dist / "index.html"
+        return cand if cand.is_file() else None
+    exact = dist / clean
+    if exact.is_file():
+        return exact
+    if exact.is_dir() and (exact / "index.html").is_file():
+        return exact / "index.html"
+    html_file = dist / f"{clean}.html"
+    if html_file.is_file():
+        return html_file
+    return None
+
+
+def expected_routes() -> list[tuple[str, str, str]]:
+    """Return list of (url, locale_key, kind)."""
+    routes: list[tuple[str, str, str]] = []
+    for locale in LOCALES:
+        for route_rel in HAND_AUTHORED_ROUTES:
+            kind = "home" if route_rel == "index.md" else "docs-index"
+            routes.append((hand_url(locale, route_rel), locale, kind))
+        for page_rel in ALL_TRANSLATED_PAGES:
+            routes.append((guide_url(locale, page_rel), locale, f"guide:{page_rel}"))
+        for ref in REFERENCE_DOCS:
+            kind = f"ref-en:{ref.slug}" if locale == "en" else f"ref-pointer:{ref.slug}:{ref.en_url}"
+            routes.append((ref.locale_url(locale), locale, kind))
+    return routes
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("dist", type=Path)
+    parser.add_argument("mode", choices=["preview", "production"])
+    args = parser.parse_args()
+
+    dist = args.dist.resolve()
+    if not dist.is_dir():
+        print(f"check-site-dist: ERROR: dist directory not found: {dist}", file=sys.stderr)
+        return 1
+
+    errors: list[str] = []
+    parsed_by_file: dict[Path, DistPageParser] = {}
+    routes = expected_routes()
+
+    # 1. Parse and check all manifest routes
+    for url, locale, kind in routes:
+        html_path = route_to_html_path(dist, url)
+        if not html_path.is_file():
+            errors.append(f"missing manifest page for {url} (expected {html_path.relative_to(dist)})")
+            continue
+
+        raw_html = html_path.read_text(encoding="utf-8")
+        page = DistPageParser()
+        page.feed(raw_html)
+        parsed_by_file[html_path] = page
+
+        expected_lang = LOCALES[locale]["lang"]
+        if page.lang != expected_lang:
+            errors.append(f"{url}: lang={page.lang!r}, expected {expected_lang!r}")
+
+        want_noindex = args.mode == "preview"
+        if page.noindex != want_noindex:
+            errors.append(f"{url}: noindex={page.noindex}, expected {want_noindex} for mode={args.mode}")
+
+        if not page.has_h1:
+            errors.append(f"{url}: missing non-empty <h1>")
+
+        for fig_err in page.screen_figure_errors:
+            errors.append(f"{url}: {fig_err}")
+
+        # Raw unrendered custom component tag check
+        for tag_name in (*sorted(ALLOWED_CUSTOM_COMPONENTS), *LEGACY_FORBIDDEN_COMPONENTS):
+            if f"<{tag_name}" in raw_html:
+                errors.append(f"{url}: unrendered custom component tag <{tag_name}")
+
+        # Forbidden legacy / banned string check (case-insensitive)
+        lowered = raw_html.lower()
+        for bad in FORBIDDEN_DIST_SUBSTRINGS:
+            if bad.lower() in lowered:
+                errors.append(f"{url}: contains forbidden string {bad!r}")
+        for bad, allowed_urls in FORBIDDEN_DIST_SUBSTRINGS_ALLOWLIST.items():
+            if url not in allowed_urls and bad.lower() in lowered:
+                errors.append(f"{url}: contains forbidden string {bad!r}")
+
+        # Reciprocal locale link check
+        prefix = LOCALES[locale]["prefix"]
+        suffix = url[len(prefix) :] if prefix else url
+        if not suffix.startswith("/"):
+            suffix = "/" + suffix
+        expected_peers = {
+            (LOCALES[other]["prefix"] + suffix) if suffix != "/" else (LOCALES[other]["prefix"] + "/")
+            for other in LOCALES
+            if other != locale
+        }
+        link_set = set(page.links)
+        missing_peers = expected_peers - link_set
+        if missing_peers:
+            errors.append(f"{url}: missing reciprocal locale link(s): {sorted(missing_peers)}")
+
+        # Kind-specific assertions
+        if kind == "docs-index":
+            for required_ref in ("/en/docs/reference/cli", "/en/docs/reference/mcp"):
+                if required_ref not in link_set:
+                    errors.append(f"{url}: docs index missing same-origin link to {required_ref}")
+            for href in page.links:
+                if "github.com/HungNguyenThac/rem-graph/blob/main/docs/cli.md" in href or "github.com/HungNguyenThac/rem-graph/blob/main/docs/mcp.md" in href:
+                    errors.append(f"{url}: docs index still points CLI/MCP to GitHub instead of same origin: {href}")
+
+        elif kind == "guide:guide/viewer.md":
+            if page.screen_figures_with_dark < 7:
+                errors.append(f"{url}: expected >=7 ScreenFigure light/dark blocks, found {page.screen_figures_with_dark}")
+            want_status = {"zh": "预览", "en": "Preview", "vi": "Bản xem trước"}[locale]
+            if ("preview", want_status) not in page.status_tags:
+                errors.append(f"{url}: missing rendered StatusTag ('preview', {want_status!r}), got {page.status_tags}")
+
+        elif kind == "guide:reference/community.md":
+            if page.qr_codes < 1:
+                errors.append(f"{url}: missing rendered QrCode block")
+            if not any(cap for cap in page.figcaptions):
+                errors.append(f"{url}: missing non-empty figcaption for QrCode")
+
+        elif kind.startswith("ref-pointer:"):
+            _, _, target_en = kind.split(":", 2)
+            if target_en not in link_set:
+                errors.append(f"{url}: reference pointer page missing link to {target_en}")
+
+    # 1b. Reject unexpected extra HTML pages outside the manifest (+ VitePress 404.html)
+    expected_html_files = set(parsed_by_file.keys()) | {dist / "404.html"}
+    for html_file in sorted(dist.rglob("*.html")):
+        if html_file not in expected_html_files:
+            errors.append(f"unexpected HTML page outside manifest: {html_file.relative_to(dist).as_posix()}")
+
+    # 2. Crawl every internal link, anchor and image on every parsed page
+    for html_path, page in parsed_by_file.items():
+        rel_page = html_path.relative_to(dist).as_posix()
+
+        for src, alt in page.images:
+            if src.startswith(("http://", "https://", "data:")):
+                continue
+            if not src.startswith("/"):
+                errors.append(f"{rel_page}: non-root image src {src!r}")
+                continue
+            asset = dist / unquote(src.lstrip("/"))
+            if not asset.is_file() or asset.stat().st_size == 0:
+                errors.append(f"{rel_page}: missing or empty image asset {src}")
+            if not alt.strip() and not src.endswith("rem-graph-logo.svg"):
+                errors.append(f"{rel_page}: image {src} missing alt text")
+
+        for href in page.links:
+            if href.startswith(("http://", "https://", "mailto:", "tel:", "javascript:")):
+                continue
+            path_part, has_hash, frag = href.partition("#")
+            path_part, _, _ = path_part.partition("?")
+            if not path_part:
+                target_file = html_path
+            elif path_part.startswith("/"):
+                target_file = resolve_dist_target(dist, path_part)
+            else:
+                resolved_rel = (html_path.parent / unquote(path_part)).resolve()
+                try:
+                    rel_target = resolved_rel.relative_to(dist).as_posix()
+                except ValueError:
+                    target_file = None
+                else:
+                    target_file = resolve_dist_target(dist, rel_target)
+
+            if target_file is None:
+                errors.append(f"{rel_page}: broken internal link {href!r}")
+                continue
+
+            if has_hash and frag and target_file.suffix == ".html":
+                target_page = parsed_by_file.get(target_file)
+                if target_page is None:
+                    target_page = DistPageParser()
+                    target_page.feed(target_file.read_text(encoding="utf-8"))
+                    parsed_by_file[target_file] = target_page
+                decoded_frag = unquote(frag)
+                if decoded_frag not in target_page.ids and decoded_frag.lower() not in {i.lower() for i in target_page.ids}:
+                    errors.append(f"{rel_page}: missing anchor #{decoded_frag} in {target_file.relative_to(dist).as_posix()}")
+
+    if errors:
+        for err in errors[:50]:
+            print(f"check-site-dist: ERROR: {err}", file=sys.stderr)
+        if len(errors) > 50:
+            print(f"check-site-dist: ... and {len(errors) - 50} more error(s)", file=sys.stderr)
+        print(f"check-site-dist: FAIL ({len(errors)} problem(s))", file=sys.stderr)
+        return 1
+
+    print(
+        f"check-site-dist: OK ({len(routes)} manifest pages, mode={args.mode}; "
+        f"links, anchors, images, renderers, locale switches, and leak guards verified)"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

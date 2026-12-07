@@ -39,7 +39,7 @@ def markdown_files() -> list[Path]:
     ).stdout.splitlines()
     paths = {ROOT / item for item in tracked}
     for path in ROOT.rglob("*.md"):
-        if not any(part in {".git", ".rem-graph", "target", "node_modules"} for part in path.parts):
+        if not any(part in {".git", ".rem-graph", ".site-stage", "target", "node_modules"} for part in path.parts):
             paths.add(path)
     return sorted(path for path in paths if path.is_file())
 
