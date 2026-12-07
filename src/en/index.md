@@ -50,8 +50,8 @@ Move to Layer-Lens to see what calls `strip_ansi` directly in B. [Install](#inst
 
 ## 3. Layer-Lens: keep the target fixed, compare direct callers
 
-<BlueprintScene
-  scene="layer-lens"
+<LayerLensCompare
+  locale="en"
   alt="Station 3 (Layer-Lens): target strip_ansi at src/click/_compat.py:485 stays unchanged with 10 affected symbols in both worktrees, while the direct caller in src/click/termui.py shifts from unstyle:591 in worktree A to plain_terminal_text:603 in worktree B."
   caption="Same strip_ansi, different direct caller in termui.py: unstyle in A, plain_terminal_text in B." />
 

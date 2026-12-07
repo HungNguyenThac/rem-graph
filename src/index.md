@@ -50,8 +50,8 @@ A 与 B 都将该术语解析到 `src/click/_compat.py:485` 的 `strip_ansi`。�
 
 ## 3. Layer-Lens：固定目标，对比直接调用方
 
-<BlueprintScene
-  scene="layer-lens"
+<LayerLensCompare
+  locale="zh"
   alt="站点 3（Layer-Lens）：目标符号 strip_ansi（src/click/_compat.py:485，共 10 个受影响符号）在两个工作树中保持不变，而 src/click/termui.py 中的直接调用方从工作树 A 的 unstyle:591 变为工作树 B 的 plain_terminal_text:603。"
   caption="目标仍是 strip_ansi。在 termui.py 中，直接调用它的函数从 A 的 unstyle 变成了 B 的 plain_terminal_text。" />
 

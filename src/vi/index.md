@@ -50,8 +50,8 @@ Sang trạm Layer-Lens để tìm caller trực tiếp của `strip_ansi` trong 
 
 ## 3. Layer-Lens: giữ nguyên đích, đối chiếu caller
 
-<BlueprintScene
-  scene="layer-lens"
+<LayerLensCompare
+  locale="vi"
   alt="Trạm 3 (Layer-Lens): symbol đích strip_ansi tại src/click/_compat.py:485 giữ nguyên cùng 10 symbol bị ảnh hưởng ở cả hai worktree, trong khi caller trực tiếp ở src/click/termui.py đổi từ unstyle:591 ở worktree A sang plain_terminal_text:603 ở worktree B."
   caption="Đích vẫn là strip_ansi. Trong termui.py, hàm gọi trực tiếp đổi từ unstyle ở A sang plain_terminal_text ở B." />
 
