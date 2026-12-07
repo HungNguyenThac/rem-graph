@@ -6,6 +6,7 @@ import "./custom.css";
 import ScreenFigure from "./components/ScreenFigure.vue";
 import StatusTag from "./components/StatusTag.vue";
 import QrCode from "./components/QrCode.vue";
+import BlueprintScene from "./components/BlueprintScene.vue";
 
 const theme: Theme = {
   extends: DefaultTheme,
@@ -13,6 +14,7 @@ const theme: Theme = {
     app.component("ScreenFigure", ScreenFigure);
     app.component("StatusTag", StatusTag);
     app.component("QrCode", QrCode);
+    app.component("BlueprintScene", BlueprintScene);
   },
 };
 

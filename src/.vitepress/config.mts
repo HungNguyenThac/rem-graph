@@ -122,9 +122,15 @@ export default defineConfig({
   },
   head:
     process.env.SITE_TARGET === "production"
-      ? [["link", { rel: "icon", type: "image/svg+xml", href: "/rem-graph-logo.svg" }]]
-      : [
+      ? [
+          ["meta", { name: "color-scheme", content: "light dark" }],
           ["link", { rel: "icon", type: "image/svg+xml", href: "/rem-graph-logo.svg" }],
+          ["noscript", {}, '<link rel="stylesheet" href="/nojs-dark.css">'],
+        ]
+      : [
+          ["meta", { name: "color-scheme", content: "light dark" }],
+          ["link", { rel: "icon", type: "image/svg+xml", href: "/rem-graph-logo.svg" }],
+          ["noscript", {}, '<link rel="stylesheet" href="/nojs-dark.css">'],
           ["meta", { name: "robots", content: "noindex" }],
         ],
   themeConfig: {

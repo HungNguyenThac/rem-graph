@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light dark;
   --vp-font-family-base:
     "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --vp-font-family-mono:
@@ -8,13 +9,323 @@
   --vp-c-brand-2: #047857;
   --vp-c-brand-3: #065f46;
   --vp-c-brand-soft: rgba(5, 150, 105, 0.14);
+
+  /* Architectural blueprint palette — Light mode (drafting paper) */
+  --rg-bp-paper: #f8f8f5;
+  --rg-bp-grid-minor: #eaeae2;
+  --rg-bp-grid-major: #d8d8ce;
+  --rg-bp-card: rgba(248, 248, 245, 0.94);
+  --rg-bp-tag-bg: rgba(255, 255, 255, 0.96);
+  --rg-bp-border: rgba(30, 41, 59, 0.16);
+  --rg-bp-shadow: rgba(15, 23, 42, 0.09);
+  --rg-bp-ink: #1e293b;
+  --rg-bp-ink-muted: #475569;
+  --rg-bp-ink-soft: #64748b;
+  --rg-bp-diamond-fill: rgba(236, 253, 245, 0.28);
+  --rg-bp-track: rgba(100, 116, 139, 0.45);
+  --rg-bp-track-strong: rgba(71, 85, 105, 0.52);
+
+  --rg-bp-emerald: #059669;
+  --rg-bp-emerald-bright: #10b981;
+  --rg-bp-emerald-strong: #065f46;
+  --rg-bp-emerald-soft: #ecfdf5;
+  --rg-bp-emerald-border: rgba(5, 150, 105, 0.48);
+  --rg-bp-emerald-glass: rgba(16, 185, 129, 0.22);
+  --rg-bp-emerald-shadow: rgba(5, 150, 105, 0.1);
+  --rg-bp-glass-sheen: rgba(255, 255, 255, 0.85);
+
+  --rg-bp-blue: #2563eb;
+  --rg-bp-blue-strong: #1e3a8a;
+  --rg-bp-blue-soft: #eff6ff;
+  --rg-bp-blue-border: rgba(37, 99, 235, 0.45);
+
+  --rg-bp-amber: #d97706;
+  --rg-bp-amber-strong: #92400e;
+  --rg-bp-amber-soft: #fffbeb;
+  --rg-bp-amber-border: rgba(217, 119, 6, 0.45);
+
+  --rg-bp-pad-neutral: rgba(255, 255, 255, 0.74);
+  --rg-bp-pad-stroke: rgba(30, 41, 59, 0.3);
+  --rg-bp-pad-emerald: rgba(236, 253, 245, 0.52);
+  --rg-bp-pad-blue: rgba(239, 246, 255, 0.68);
+  --rg-bp-pad-amber: rgba(255, 251, 235, 0.6);
+
+  --rg-bp-plinth-left: #94a3b8;
+  --rg-bp-plinth-right: #cbd5e1;
+  --rg-bp-plinth-top: #e2e8f0;
+  --rg-bp-neutral-left: #cbd5e1;
+  --rg-bp-neutral-right: #e2e8f0;
+  --rg-bp-neutral-top: #ffffff;
+  --rg-bp-block-stroke: #1e293b;
+
+  --rg-bp-core-left: #334155;
+  --rg-bp-core-right: #475569;
+  --rg-bp-core-top: #1e293b;
+  --rg-bp-core-stroke: #0f172a;
+
+  --rg-bp-em-left: #059669;
+  --rg-bp-em-right: #10b981;
+  --rg-bp-em-top: #34d399;
+  --rg-bp-em-pale: #ecfdf5;
+  --rg-bp-em-stroke: #064e3b;
+
+  --rg-bp-bl-left: #93c5fd;
+  --rg-bp-bl-right: #bfdbfe;
+  --rg-bp-bl-top: #eff6ff;
+  --rg-bp-bl-stroke: #1d4ed8;
+
+  --rg-bp-badge-dark-bg: #1e293b;
+  --rg-bp-badge-dark-accent: #34d399;
 }
 
 .dark {
+  color-scheme: dark;
   --vp-c-brand-1: #34d399;
   --vp-c-brand-2: #10b981;
   --vp-c-brand-3: #059669;
   --vp-c-brand-soft: rgba(16, 185, 129, 0.16);
+
+  /* Architectural blueprint palette — Dark mode (slate drafting board) */
+  --rg-bp-paper: #0f172a;
+  --rg-bp-grid-minor: #172338;
+  --rg-bp-grid-major: #24344f;
+  --rg-bp-card: rgba(15, 23, 42, 0.92);
+  --rg-bp-tag-bg: rgba(15, 23, 42, 0.94);
+  --rg-bp-border: rgba(148, 163, 184, 0.24);
+  --rg-bp-shadow: rgba(2, 6, 23, 0.5);
+  --rg-bp-ink: #f1f5f9;
+  --rg-bp-ink-muted: #cbd5e1;
+  --rg-bp-ink-soft: #94a3b8;
+  --rg-bp-diamond-fill: rgba(16, 185, 129, 0.08);
+  --rg-bp-track: rgba(148, 163, 184, 0.38);
+  --rg-bp-track-strong: rgba(148, 163, 184, 0.56);
+
+  --rg-bp-emerald: #34d399;
+  --rg-bp-emerald-bright: #10b981;
+  --rg-bp-emerald-strong: #a7f3d0;
+  --rg-bp-emerald-soft: rgba(6, 78, 59, 0.72);
+  --rg-bp-emerald-border: rgba(52, 211, 153, 0.52);
+  --rg-bp-emerald-glass: rgba(16, 185, 129, 0.26);
+  --rg-bp-emerald-shadow: rgba(16, 185, 129, 0.16);
+  --rg-bp-glass-sheen: rgba(236, 253, 245, 0.65);
+
+  --rg-bp-blue: #60a5fa;
+  --rg-bp-blue-strong: #bfdbfe;
+  --rg-bp-blue-soft: rgba(30, 58, 138, 0.68);
+  --rg-bp-blue-border: rgba(96, 165, 250, 0.52);
+
+  --rg-bp-amber: #fbbf24;
+  --rg-bp-amber-strong: #fde68a;
+  --rg-bp-amber-soft: rgba(120, 53, 15, 0.72);
+  --rg-bp-amber-border: rgba(251, 191, 36, 0.52);
+
+  --rg-bp-pad-neutral: rgba(30, 41, 59, 0.72);
+  --rg-bp-pad-stroke: rgba(148, 163, 184, 0.4);
+  --rg-bp-pad-emerald: rgba(6, 78, 59, 0.34);
+  --rg-bp-pad-blue: rgba(30, 58, 138, 0.34);
+  --rg-bp-pad-amber: rgba(120, 53, 15, 0.3);
+
+  --rg-bp-plinth-left: #1e293b;
+  --rg-bp-plinth-right: #334155;
+  --rg-bp-plinth-top: #475569;
+  --rg-bp-neutral-left: #1e293b;
+  --rg-bp-neutral-right: #334155;
+  --rg-bp-neutral-top: #475569;
+  --rg-bp-block-stroke: #94a3b8;
+
+  --rg-bp-core-left: #0f172a;
+  --rg-bp-core-right: #1e293b;
+  --rg-bp-core-top: #334155;
+  --rg-bp-core-stroke: #64748b;
+
+  --rg-bp-em-left: #047857;
+  --rg-bp-em-right: #059669;
+  --rg-bp-em-top: #34d399;
+  --rg-bp-em-pale: #065f46;
+  --rg-bp-em-stroke: #a7f3d0;
+
+  --rg-bp-bl-left: #1d4ed8;
+  --rg-bp-bl-right: #2563eb;
+  --rg-bp-bl-top: #60a5fa;
+  --rg-bp-bl-stroke: #bfdbfe;
+
+  --rg-bp-badge-dark-bg: #020617;
+  --rg-bp-badge-dark-accent: #6ee7b7;
+}
+
+/* Homepage blueprint layout & architectural scene frames */
+.rg-home .VPDoc:not(.has-sidebar) .content {
+  max-width: 960px;
+}
+
+.rg-home .VPDoc:not(.has-sidebar) .content-container {
+  max-width: 920px;
+}
+
+.rg-bp-figure {
+  margin: 1.25rem 0 1.5rem;
+  border-radius: 12px;
+  border: 1px solid var(--rg-bp-border);
+  background: var(--rg-bp-paper);
+  overflow: hidden;
+  box-shadow: 0 6px 24px var(--rg-bp-shadow);
+}
+
+.rg-bp-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  padding: 0.65rem 0.9rem;
+  background: var(--rg-bp-card);
+  border-bottom: 1px solid var(--rg-bp-border);
+}
+
+.rg-bp-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.rg-bp-mark {
+  width: 0.65rem;
+  height: 0.65rem;
+  border-radius: 3px;
+  background: var(--rg-bp-emerald);
+  flex-shrink: 0;
+}
+
+.rg-bp-name {
+  font-family: var(--vp-font-family-base);
+  font-size: 0.9rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--rg-bp-ink);
+}
+
+.rg-bp-corpus {
+  font-family: var(--vp-font-family-mono);
+  font-size: 0.72rem;
+  color: var(--rg-bp-ink-soft);
+}
+
+.rg-bp-stations {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.rg-bp-station-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.14rem 0.45rem;
+  border-radius: 999px;
+  border: 1px solid var(--rg-bp-border);
+  background: var(--rg-bp-tag-bg);
+  font-family: var(--vp-font-family-mono);
+  font-size: 0.7rem;
+  color: var(--rg-bp-ink-muted);
+}
+
+.rg-bp-station-pill[data-active="true"] {
+  border-color: var(--rg-bp-emerald);
+  background: var(--rg-bp-emerald-soft);
+  color: var(--rg-bp-emerald-strong);
+  font-weight: 700;
+}
+
+.rg-bp-station-num {
+  font-weight: 700;
+}
+
+.rg-bp-sheet {
+  padding: 0.2rem 0.55rem;
+  border-radius: 6px;
+  background: var(--rg-bp-badge-dark-bg);
+  color: var(--rg-bp-badge-dark-accent);
+  font-family: var(--vp-font-family-mono);
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.rg-bp-stage {
+  position: relative;
+  width: 100%;
+  background: var(--rg-bp-paper);
+}
+
+.rg-bp-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 10;
+}
+
+.rg-bp-sans {
+  font-family: var(--vp-font-family-base);
+}
+
+.rg-bp-mono {
+  font-family: var(--vp-font-family-mono);
+}
+
+.rg-bp-caption {
+  margin: 0;
+  padding: 0.8rem 0.95rem;
+  border-top: 1px solid var(--rg-bp-border);
+  background: var(--rg-bp-card);
+  font-size: 0.92rem;
+  line-height: 1.55;
+  color: var(--rg-bp-ink);
+}
+
+.rg-home :where(a:any-link, button):focus-visible {
+  outline: 2px solid var(--vp-c-brand-1);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+@media (max-width: 640px) {
+  .rg-bp-header {
+    padding: 0.55rem 0.7rem;
+  }
+
+  .rg-bp-corpus {
+    display: none;
+  }
+
+  .rg-bp-station-name {
+    display: none;
+  }
+
+  .rg-bp-svg {
+    aspect-ratio: 4 / 3;
+  }
+
+  .rg-bp-caption {
+    padding: 0.7rem 0.75rem;
+    font-size: 0.875rem;
+  }
+}
+
+@media (forced-colors: active) {
+  .rg-bp-figure,
+  .rg-bp-header,
+  .rg-bp-caption,
+  .rg-bp-station-pill {
+    border-color: CanvasText;
+    background: Canvas;
+    color: CanvasText;
+  }
+
+  .rg-bp-station-pill[data-active="true"] {
+    outline: 2px solid Highlight;
+  }
 }
 
 .rg-screen-figure {
