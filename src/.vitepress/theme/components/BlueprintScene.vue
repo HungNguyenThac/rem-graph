@@ -1186,11 +1186,11 @@ const branchBOpacity = computed(() => (props.activeBranch === "a" ? 0.25 : 1));
 
           <!-- Sub-labels for CLI & MCP exits in wide view -->
           <g
-            :transform="`translate(${CLI_MCP_STATION.labels.cliCmd.x - 135}, ${CLI_MCP_STATION.labels.cliCmd.y + 42})`">
+            :transform="`translate(${CLI_MCP_STATION.labels.cliCmd.x - 195}, ${CLI_MCP_STATION.labels.cliCmd.y + 62})`">
             <rect
-              x="-158"
+              x="-164"
               y="-17"
-              width="316"
+              width="328"
               height="34"
               rx="7"
               fill="var(--rg-bp-tag-bg)"
@@ -1208,11 +1208,11 @@ const branchBOpacity = computed(() => (props.activeBranch === "a" ? 0.25 : 1));
             </text>
           </g>
           <g
-            :transform="`translate(${CLI_MCP_STATION.labels.mcpTool.x + 135}, ${CLI_MCP_STATION.labels.mcpTool.y + 42})`">
+            :transform="`translate(${CLI_MCP_STATION.labels.mcpTool.x + 195}, ${CLI_MCP_STATION.labels.mcpTool.y + 62})`">
             <rect
-              x="-148"
+              x="-156"
               y="-17"
-              width="296"
+              width="312"
               height="34"
               rx="7"
               fill="var(--rg-bp-blue-soft)"

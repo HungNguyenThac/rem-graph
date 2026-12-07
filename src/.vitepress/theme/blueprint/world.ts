@@ -346,9 +346,9 @@ export const TERMS_STATION = (() => {
     labels: {
       query: worldToIso(su - 3.4, sv + 2.4, 2.55),
       gate: worldToIso(su, sv, 2.55),
-      gateSub: worldToIso(su + 0.2, sv + 2.4, 0.05),
+      gateSub: worldToIso(su - 0.7, sv + 3.1, 0.05),
       target: worldToIso(su + 3.25, sv - 1.65, 2.65),
-      targetFile: worldToIso(su + 3.55, sv - 0.1, 0.05),
+      targetFile: worldToIso(su + 3.7, sv + 0.2, 0.05),
     },
   };
 })();
@@ -387,11 +387,11 @@ export const FLOWS_STATION = (() => {
     ]),
     gapMarkerB: worldToIso(su + 0.4, sv + 0.58, 0.55),
     labels: {
-      flowTitle: worldToIso(su - 2.6, sv - 2.8, 1.6),
-      step1: worldToIso(su - 2.5, sv + 1.5, 2.2),
-      step2: worldToIso(su + 2.5, sv - 1.5, 2.5),
-      observedA: worldToIso(su - 0.35, sv - 0.65, 1.45),
-      missingB: worldToIso(su + 0.9, sv + 1.85, 0.25),
+      flowTitle: worldToIso(su - 1.2, sv - 4.1, 2.3),
+      step1: worldToIso(su - 3.3, sv + 0.8, 2.9),
+      step2: worldToIso(su + 2.8, sv - 2.3, 3.35),
+      observedA: worldToIso(su - 0.5, sv - 0.1, 1.35),
+      missingB: worldToIso(su + 0.8, sv + 2.7, 0.05),
     },
   };
 })();
@@ -449,10 +449,10 @@ export const LAYER_LENS_STATION = (() => {
     ]),
     packetB: isoBox(su + 0.35, sv - 0.6, 0.45, 0.45, 0.42, lensZ + 0.05),
     labels: {
-      branchB: worldToIso(callerU + 0.85, callerV + 0.8, lensZ + 1.72),
-      branchA: worldToIso(callerU + 0.5, callerV + 2.65, 0.05),
-      targetTag: worldToIso(su + 3.05, sv - 1.35, 2.75),
-      targetFile: worldToIso(su + 3.3, sv + 0.25, 0.05),
+      branchB: worldToIso(callerU + 0.85, callerV + 0.8, lensZ + 2.05),
+      branchA: worldToIso(callerU + 0.45, callerV + 3.0, 0.05),
+      targetTag: worldToIso(su + 3.05, sv - 1.35, 2.85),
+      targetFile: worldToIso(su + 3.35, sv + 0.55, 0.05),
       callB: worldToIso(su + 0.4, sv - 1.25, lensZ + 0.55),
       callA: worldToIso(su + 0.75, sv + 0.85, 0.2),
     },
@@ -508,21 +508,21 @@ export const SHOTS: Record<SceneId, ShotSpec> = {
   flows: {
     id: "flows",
     sheet: "02 / 04 · FLOWS",
-    viewBox: `${round(STATIONS[1].center.x - 245)} ${round(STATIONS[1].center.y - 165)} 490 315`,
+    viewBox: `${round(STATIONS[1].center.x - 270)} ${round(STATIONS[1].center.y - 180)} 540 345`,
     spotlight: { terms: 0.32, flows: 1, "layer-lens": 0.32, overview: 0.24 },
-    agentAt: { u: -STATION_RADIUS - 0.2, v: -STATION_RADIUS - 3.0, z: 0 },
+    agentAt: { u: -STATION_RADIUS - 4.9, v: -STATION_RADIUS + 3.3, z: 0 },
   },
   "layer-lens": {
     id: "layer-lens",
     sheet: "03 / 04 · LAYER-LENS",
-    viewBox: `${round(STATIONS[2].center.x - 245)} ${round(STATIONS[2].center.y - 180)} 490 325`,
+    viewBox: `${round(STATIONS[2].center.x - 255)} ${round(STATIONS[2].center.y - 186)} 510 336`,
     spotlight: { terms: 0.24, flows: 0.32, "layer-lens": 1, overview: 0.32 },
-    agentAt: { u: STATION_RADIUS - 3.6, v: -STATION_RADIUS - 2.5, z: 0 },
+    agentAt: { u: STATION_RADIUS - 4.4, v: -STATION_RADIUS + 2.1, z: 0 },
   },
   overview: {
     id: "overview",
     sheet: "04 / 04 · CLI / MCP",
-    viewBox: "-690 -430 1380 860",
+    viewBox: "-700 -440 1400 900",
     spotlight: { terms: 0.85, flows: 0.85, "layer-lens": 0.85, overview: 1 },
     agentAt: { u: STATION_RADIUS, v: STATION_RADIUS + 2.25, z: 0 },
   },

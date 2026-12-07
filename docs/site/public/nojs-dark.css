@@ -88,6 +88,10 @@
     --rg-bp-badge-dark-accent: #6ee7b7;
   }
 
+  .vp-doc [class*="language-"] code span {
+    color: var(--shiki-dark, var(--vp-c-text-1)) !important;
+  }
+
   .rg-screen-figure[data-has-dark="true"] .rg-screen-light {
     display: none;
   }
