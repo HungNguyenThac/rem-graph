@@ -1,0 +1,36 @@
+/* Hardening styles for Tier 1 HeroIsometricDemo (focus visibility, reduced motion, forced-colors) */
+
+.rg-demo-play-btn:focus-visible,
+.rg-demo-chapter-btn:focus-visible {
+  outline: 2px solid var(--rg-bp-emerald);
+  outline-offset: 2px;
+}
+
+.rg-demo-chapter-btn:hover {
+  border-color: var(--rg-bp-emerald-border);
+  color: var(--rg-bp-ink);
+}
+
+.rg-demo-chapter-btn[data-active="true"] {
+  box-shadow: inset 0 0 0 1px var(--rg-bp-emerald);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rg-demo-canvas {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .rg-demo-play-btn,
+  .rg-demo-chapter-btn {
+    border: 1px solid ButtonText;
+    forced-color-adjust: auto;
+  }
+
+  .rg-demo-chapter-btn[data-active="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+    box-shadow: none;
+  }
+}

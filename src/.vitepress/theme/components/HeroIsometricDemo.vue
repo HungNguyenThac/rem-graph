@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useData } from "vitepress";
 import { DEMO_SHOTS } from "../demo/shots";
+import { clampCanvasDimensions, shouldRunDemo } from "../demo/playback";
 import type { DemoHudState, DemoTheme, IsometricDemoEngine } from "../demo/engine";
 
 const { isDark } = useData();
@@ -13,7 +14,8 @@ const canvasEl = ref<HTMLCanvasElement | null>(null);
 const canvasReady = ref(false);
 const userPaused = ref(false);
 const prefersReducedMotion = ref(false);
-const inViewport = ref(true);
+const intersecting = ref(true);
+const contentSkipped = ref(false);
 const tabVisible = ref(true);
 const renderBackend = ref<"worker" | "main" | "static">("static");
 
@@ -27,15 +29,25 @@ const hud = ref<DemoHudState>({
 });
 
 const activeShot = computed(() => DEMO_SHOTS[hud.value.shotIndex] ?? DEMO_SHOTS[0]);
-const isActivelyPlaying = computed(() => !userPaused.value && inViewport.value && tabVisible.value);
+const isActivelyPlaying = computed(() =>
+  shouldRunDemo({
+    userPaused: userPaused.value,
+    intersecting: intersecting.value,
+    contentSkipped: contentSkipped.value,
+    tabVisible: tabVisible.value,
+    disposed,
+  }),
+);
 
 let worker: Worker | null = null;
 let fallbackEngine: IsometricDemoEngine | null = null;
 let intersectionObserver: IntersectionObserver | null = null;
 let resizeObserver: ResizeObserver | null = null;
 let motionQuery: MediaQueryList | null = null;
+let initRaf: number | null = null;
 let resizeRaf: number | null = null;
 let initialized = false;
+let disposed = false;
 
 function currentTheme(): DemoTheme {
   return isDark.value ? "dark" : "light";
@@ -66,15 +78,16 @@ function jumpToShot(index: number): void {
 }
 
 function sendResize(): void {
+  if (disposed) return;
   const stage = stageEl.value;
   if (!stage) return;
   const rect = stage.getBoundingClientRect();
-  if (rect.width < 100 || rect.height < 60) return;
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  if (rect.width < 60 || rect.height < 40) return;
+  const dims = clampCanvasDimensions(rect.width, rect.height, window.devicePixelRatio || 1);
   if (worker) {
-    worker.postMessage({ type: "resize", width: rect.width, height: rect.height, dpr });
+    worker.postMessage({ type: "resize", width: dims.width, height: dims.height, dpr: dims.dpr });
   } else if (fallbackEngine) {
-    fallbackEngine.resize(rect.width, rect.height, dpr);
+    fallbackEngine.resize(dims.width, dims.height, dims.dpr);
   }
 }
 
@@ -92,8 +105,7 @@ function onVisibilityChange(): void {
 }
 
 function onContentVisibilityChange(event: Event): void {
-  const skipped = Boolean((event as Event & { skipped?: boolean }).skipped);
-  inViewport.value = !skipped;
+  contentSkipped.value = Boolean((event as Event & { skipped?: boolean }).skipped);
   syncEnginePlayback();
 }
 
@@ -106,16 +118,19 @@ function onMotionChange(event: MediaQueryListEvent): void {
 }
 
 async function initEngine(): Promise<void> {
-  if (initialized) return;
+  if (initialized || disposed) return;
   const canvas = canvasEl.value;
   const stage = stageEl.value;
   if (!canvas || !stage) return;
   initialized = true;
 
   const rect = stage.getBoundingClientRect();
-  const width = Math.max(320, Math.round(rect.width || 920));
-  const height = Math.max(180, Math.round(rect.height || (width * 9) / 16));
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  if (rect.height > 0 && typeof window !== "undefined") {
+    intersecting.value = rect.bottom > -120 && rect.top < window.innerHeight + 120;
+  }
+  const rawWidth = rect.width || 920;
+  const rawHeight = rect.height || (rawWidth * 9) / 16;
+  const dims = clampCanvasDimensions(rawWidth, rawHeight, window.devicePixelRatio || 1);
   const autoplay = isActivelyPlaying.value;
   const theme = currentTheme();
 
@@ -129,15 +144,33 @@ async function initEngine(): Promise<void> {
         type: "module",
       });
       w.addEventListener("message", (ev: MessageEvent<{ type: string; state?: DemoHudState }>) => {
+        if (disposed) return;
         if (ev.data.type === "ready") {
           canvasReady.value = true;
         } else if (ev.data.type === "hud" && ev.data.state) {
           hud.value = ev.data.state;
         }
       });
-      w.postMessage({ type: "init", canvas: offscreen, theme, width, height, dpr, autoplay }, [
-        offscreen,
-      ]);
+      w.addEventListener("error", () => {
+        w.terminate();
+        if (worker === w) {
+          worker = null;
+        }
+        canvasReady.value = false;
+        renderBackend.value = "static";
+      });
+      w.postMessage(
+        {
+          type: "init",
+          canvas: offscreen,
+          theme,
+          width: dims.width,
+          height: dims.height,
+          dpr: dims.dpr,
+          autoplay,
+        },
+        [offscreen],
+      );
       worker = w;
       renderBackend.value = "worker";
       return;
@@ -147,20 +180,23 @@ async function initEngine(): Promise<void> {
   }
 
   const { IsometricDemoEngine: EngineCtor } = await import("../demo/engine");
+  if (disposed) return;
   const engine = new EngineCtor(canvas, {
     theme,
-    width,
-    height,
-    dpr,
+    width: dims.width,
+    height: dims.height,
+    dpr: dims.dpr,
     onHudChange: (state) => {
-      hud.value = state;
+      if (!disposed) {
+        hud.value = state;
+      }
     },
   });
   engine.renderOnce();
   fallbackEngine = engine;
   renderBackend.value = "main";
   canvasReady.value = true;
-  if (autoplay) {
+  if (isActivelyPlaying.value) {
     engine.start();
   }
 }
@@ -197,8 +233,7 @@ onMounted(() => {
   if (typeof IntersectionObserver !== "undefined" && stageEl.value) {
     intersectionObserver = new IntersectionObserver(
       (entries) => {
-        const visible = entries.some((e) => e.isIntersecting);
-        inViewport.value = visible;
+        intersecting.value = entries.some((e) => e.isIntersecting);
         syncEnginePlayback();
       },
       { rootMargin: "120px 0px" },
@@ -212,12 +247,18 @@ onMounted(() => {
   }
 
   // Defer Worker startup by one frame so the SSR WebP poster paints cleanly for LCP first
-  requestAnimationFrame(() => {
+  initRaf = requestAnimationFrame(() => {
+    initRaf = null;
     void initEngine();
   });
 });
 
 onBeforeUnmount(() => {
+  disposed = true;
+  if (initRaf !== null) {
+    cancelAnimationFrame(initRaf);
+    initRaf = null;
+  }
   if (resizeRaf !== null) {
     cancelAnimationFrame(resizeRaf);
     resizeRaf = null;
@@ -263,13 +304,23 @@ onBeforeUnmount(() => {
         <span v-if="prefersReducedMotion && userPaused" class="rg-demo-status">
           Reduced motion · static
         </span>
-        <button type="button" class="rg-demo-play-btn" @click="togglePlayback">
+        <button
+          type="button"
+          class="rg-demo-play-btn"
+          :data-state="userPaused ? 'paused' : 'playing'"
+          @click="togglePlayback">
           {{ userPaused ? "Play demo" : "Pause demo" }}
         </button>
       </div>
     </div>
 
-    <div ref="stageEl" class="rg-demo-stage" :data-backend="renderBackend">
+    <div
+      ref="stageEl"
+      class="rg-demo-stage"
+      :data-backend="renderBackend"
+      :data-playing="isActivelyPlaying ? 'true' : 'false'"
+      :data-paused="userPaused ? 'true' : 'false'"
+      :data-shot="activeShot.id">
       <img
         class="rg-demo-poster rg-demo-poster-light"
         src="/media/usecase-demo-light-poster.webp"
@@ -303,6 +354,7 @@ onBeforeUnmount(() => {
         type="button"
         class="rg-demo-chapter-btn"
         :data-active="shot.index === hud.shotIndex ? 'true' : 'false'"
+        :aria-pressed="shot.index === hud.shotIndex ? 'true' : 'false'"
         @click="jumpToShot(shot.index)">
         {{ shot.shortLabel }}
       </button>
