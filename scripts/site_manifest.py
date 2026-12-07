@@ -86,7 +86,15 @@ REFERENCE_DOCS: tuple[ReferenceDoc, ...] = (
 
 # Custom components allowed in site/docs Markdown (legacy firlab Home* / SplitBlock are excluded)
 ALLOWED_CUSTOM_COMPONENTS: frozenset[str] = frozenset(
-    {"ScreenFigure", "StatusTag", "QrCode", "Badge", "BlueprintScene", "HeroIsometricDemo"}
+    {
+        "ScreenFigure",
+        "StatusTag",
+        "QrCode",
+        "Badge",
+        "BlueprintScene",
+        "HeroIsometricDemo",
+        "LayerLensCompare",
+    }
 )
 BLUEPRINT_SCENE_IDS: tuple[str, ...] = ("terms", "flows", "layer-lens", "overview")
 REQUIRED_HOME_INSTALL_SNIPPETS: tuple[str, ...] = (
