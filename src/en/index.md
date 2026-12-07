@@ -4,13 +4,20 @@ pageClass: rg-home
 aside: false
 ---
 
+<script setup>
+import BlueprintScene from "../.vitepress/theme/components/BlueprintScene.vue";
+import HeroIsometricDemo from "../.vitepress/theme/components/HeroIsometricDemo.vue";
+</script>
+
 # RemGraph
 
 **When removing terminal color, which function calls `strip_ansi`?**
 
-RemGraph indexes your code locally so developers can query it from the terminal and coding agents can query the same graph through MCP. Follow one reproducible Click 8.1.7 (`874ca2bc`) query across four fixed stations on one shared 30° isometric blueprint: **A** is stock Click 8.1.7 (`main`), and **B** is a comparison worktree at the same commit with an illustrative patch (not a Click release). Diamond lines are map paths between fixed stations, not call edges.
+RemGraph indexes your code locally so developers can query it from the terminal and coding agents can query the same graph through MCP. Watch the conceptual multi-agent use-case demo first, then follow one reproducible Click 8.1.7 (`874ca2bc`) query across four fixed stations on one shared 30° isometric blueprint: **A** is stock Click 8.1.7 (`main`), and **B** is a comparison worktree at the same commit with an illustrative patch (not a Click release). Diamond lines are map paths between fixed stations, not call edges.
 
 [Install](#install) · [Install guide](../../docs/site/en/guide/install.md) · [Documentation](./docs/index.md) · [CLI](../../docs/cli.md) · [MCP](../../docs/mcp.md)
+
+<HeroIsometricDemo />
 
 ## 1. Terms: start from plain language
 

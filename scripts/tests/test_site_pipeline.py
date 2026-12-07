@@ -102,6 +102,22 @@ class PrepareSiteTests(unittest.TestCase):
         )
         self.assertEqual(out, expected)
 
+    def test_build_nojs_dark_css_copies_all_dark_blueprint_tokens_from_custom_css(self) -> None:
+        custom_css = prepare_site.SRC / ".vitepress" / "theme" / "custom.css"
+        generated = prepare_site.build_nojs_dark_css(custom_css)
+        self.assertIn("@media (prefers-color-scheme: dark)", generated)
+        self.assertIn("--rg-bp-paper: #0f172a;", generated)
+        self.assertIn("--rg-bp-badge-dark-accent: #6ee7b7;", generated)
+        self.assertIn('.rg-status-tag[data-status="preview"]', generated)
+        self.assertIn('.rg-screen-figure[data-has-dark="true"] .rg-screen-dark', generated)
+
+    def test_build_nojs_dark_css_raises_without_token_markers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_css = Path(tmp) / "custom.css"
+            bad_css.write_text(".dark { color-scheme: dark; }\n", encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "@dark-tokens:start"):
+                prepare_site.build_nojs_dark_css(bad_css)
+
 
 class CheckSiteDistTests(unittest.TestCase):
     def _build_minimal_dist(self, dist: Path, mode: str = "production") -> None:
@@ -134,8 +150,8 @@ class CheckSiteDistTests(unittest.TestCase):
                 h1_title = "RemGraph"
                 bp_figs = "".join(
                     f'<figure class="rg-bp-figure" data-scene="{scene}">'
-                    f'<svg role="img" viewBox="{idx * 100} 0 490 315" aria-label="Scene {scene}">'
-                    f'<title id="rg-bp-{scene}-title">{scene}</title></svg>'
+                    f'<svg role="img" viewBox="{idx * 100} 0 490 315" aria-labelledby="rg-bp-{scene}-title">'
+                    f'<title id="rg-bp-{scene}-title">Scene {scene}</title></svg>'
                     f"<figcaption>Caption {scene}</figcaption>"
                     "</figure>"
                     for idx, scene in enumerate(site_manifest.BLUEPRINT_SCENE_IDS)
@@ -290,18 +306,92 @@ class CheckSiteDistTests(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertIn("/en/: home blueprint scenes=", stderr)
 
-    def test_rejects_home_blueprint_missing_aria_label(self) -> None:
+    def test_rejects_home_blueprint_missing_accessible_title(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             dist = Path(tmp)
             self._build_minimal_dist(dist, mode="production")
             home_html = dist / "vi" / "index.html"
             home_html.write_text(
-                home_html.read_text(encoding="utf-8").replace('aria-label="Scene terms"', 'aria-label=""'),
+                home_html.read_text(encoding="utf-8").replace(
+                    '<title id="rg-bp-terms-title">Scene terms</title>',
+                    '<title id="rg-bp-terms-title"></title>',
+                ),
                 encoding="utf-8",
             )
             rc, _, stderr = self._run_checker(dist, "production")
             self.assertEqual(rc, 1)
-            self.assertIn("missing non-empty SVG aria-label", stderr)
+            self.assertIn("missing SVG aria-labelledby resolving to non-empty <title>", stderr)
+
+    def test_rejects_home_blueprint_conflicting_aria_label_and_labelledby(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            self._build_minimal_dist(dist, mode="production")
+            home_html = dist / "en" / "index.html"
+            home_html.write_text(
+                home_html.read_text(encoding="utf-8").replace(
+                    'aria-labelledby="rg-bp-terms-title"',
+                    'aria-label="Duplicate" aria-labelledby="rg-bp-terms-title"',
+                ),
+                encoding="utf-8",
+            )
+            rc, _, stderr = self._run_checker(dist, "production")
+            self.assertEqual(rc, 1)
+            self.assertIn("sets both aria-label and aria-labelledby on <svg>", stderr)
+
+    def test_rejects_home_color_scheme_missing_dark(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            self._build_minimal_dist(dist, mode="production")
+            home_html = dist / "en" / "index.html"
+            home_html.write_text(
+                home_html.read_text(encoding="utf-8").replace(
+                    '<meta name="color-scheme" content="light dark">',
+                    '<meta name="color-scheme" content="light">',
+                ),
+                encoding="utf-8",
+            )
+            rc, _, stderr = self._run_checker(dist, "production")
+            self.assertEqual(rc, 1)
+            self.assertIn("missing <meta name='color-scheme' content='light dark'>", stderr)
+
+    def test_rejects_missing_nojs_dark_css_asset_or_outside_noscript(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            self._build_minimal_dist(dist, mode="production")
+            (dist / "nojs-dark.css").unlink()
+            rc, _, stderr = self._run_checker(dist, "production")
+            self.assertEqual(rc, 1)
+            self.assertIn("missing <noscript><link rel='stylesheet' href='/nojs-dark.css'></noscript>", stderr)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            self._build_minimal_dist(dist, mode="production")
+            home_html = dist / "index.html"
+            home_html.write_text(
+                home_html.read_text(encoding="utf-8").replace(
+                    '<noscript><link rel="stylesheet" href="/nojs-dark.css"></noscript>',
+                    '<link rel="stylesheet" href="/nojs-dark.css">',
+                ),
+                encoding="utf-8",
+            )
+            rc, _, stderr = self._run_checker(dist, "production")
+            self.assertEqual(rc, 1)
+            self.assertIn("missing <noscript><link rel='stylesheet' href='/nojs-dark.css'></noscript>", stderr)
+
+    def test_rejects_duplicate_blueprint_svg_id(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            self._build_minimal_dist(dist, mode="production")
+            home_html = dist / "en" / "index.html"
+            home_html.write_text(
+                home_html.read_text(encoding="utf-8").replace(
+                    "</body>", '<span id="rg-bp-terms-title">dup</span></body>'
+                ),
+                encoding="utf-8",
+            )
+            rc, _, stderr = self._run_checker(dist, "production")
+            self.assertEqual(rc, 1)
+            self.assertIn("duplicate blueprint SVG id 'rg-bp-terms-title'", stderr)
 
     def test_rejects_home_missing_install_command(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

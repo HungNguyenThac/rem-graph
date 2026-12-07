@@ -4,13 +4,20 @@ pageClass: rg-home
 aside: false
 ---
 
+<script setup>
+import BlueprintScene from "./.vitepress/theme/components/BlueprintScene.vue";
+import HeroIsometricDemo from "./.vitepress/theme/components/HeroIsometricDemo.vue";
+</script>
+
 # RemGraph
 
 **去除终端颜色样式时，哪个函数调用了 `strip_ansi`？**
 
-RemGraph 在本机为代码建立索引，让开发者通过命令行、让编码助手通过 MCP 查询同一份代码图谱。下面用 Click 8.1.7（`874ca2bc`）的一条可复现查询，沿着同一张 30° 等轴测蓝图上的四个固定站点追踪结果：**A** 是原版 Click 8.1.7（`main`），**B** 是同一提交上带示例补丁的对比工作树（并非 Click 发布版本）。菱形边是四个固定站点之间的地图路径，不是函数调用边。
+RemGraph 在本机为代码建立索引，让开发者通过命令行、让编码助手通过 MCP 查询同一份代码图谱。下面先通过概念演示视频了解多代理工作流，再用 Click 8.1.7（`874ca2bc`）的一条可复现查询，沿着同一张 30° 等轴测蓝图上的四个固定站点追踪结果：**A** 是原版 Click 8.1.7（`main`），**B** 是同一提交上带示例补丁的对比工作树（并非 Click 发布版本）。菱形边是四个固定站点之间的地图路径，不是函数调用边。
 
 [安装](#安装) · [安装指南](../docs/site/guide/install.md) · [阅读文档](./docs/index.md) · [CLI (English)](../docs/cli.md) · [MCP (English)](../docs/mcp.md)
+
+<HeroIsometricDemo />
 
 ## 1. Terms：从自然语言出发
 

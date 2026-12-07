@@ -1,5 +1,7 @@
 export type SceneId = "terms" | "flows" | "layer-lens" | "overview";
 
+export type LabelTone = "tag" | "emerald" | "emerald-tag" | "blue" | "amber" | "dark";
+
 export interface Point2D {
   x: number;
   y: number;
@@ -14,7 +16,6 @@ export interface WorldPoint {
 export interface StationMeta {
   id: SceneId;
   index: 1 | 2 | 3 | 4;
-  code: string;
   label: string;
   u: number;
   v: number;
@@ -36,12 +37,34 @@ export interface IsoHexPrismPolygons {
   rings: Array<{ cx: number; cy: number; rx: number; ry: number; opacity: number }>;
 }
 
+export interface BlueprintLabelSpec {
+  id: string;
+  text: string;
+  pos: Point2D;
+  width: number;
+  height: number;
+  tone: LabelTone;
+  font?: "sans" | "mono";
+  fontSize?: number;
+  rx?: number;
+  strokeWidth?: number;
+  textY?: number;
+  branch?: "a" | "b" | "shared";
+}
+
 export interface ShotSpec {
   id: SceneId;
   sheet: string;
   viewBox: string;
   spotlight: Record<SceneId, number>;
   agentAt: WorldPoint;
+}
+
+export interface Rect2D {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 export const COS30 = Math.cos(Math.PI / 6);
@@ -130,7 +153,7 @@ export function isoHexPrism(
     innerTopPts.push(worldToIso(u + du * 0.56, v + dv * 0.56, z0 + h + 0.04));
     shadowPts.push(worldToIso(u + du + 0.16, v + dv + 0.16, 0));
   }
-  // Visible front-facing sides in isometric view (indices 0->1, 1->2, 2->3, 5->0)
+  // Visible front-facing sides in isometric view (indices 5->0, 0->1, 1->2, 2->3)
   const sideIndices: Array<[number, number]> = [
     [5, 0],
     [0, 1],
@@ -167,6 +190,20 @@ export function isoPolyline(points: WorldPoint[]): string {
   return pts(points.map((p) => worldToIso(p.u, p.v, p.z ?? 0)));
 }
 
+export function parseViewBox(viewBox: string): Rect2D {
+  const [x, y, width, height] = viewBox.split(" ").map(Number);
+  return { x, y, width, height };
+}
+
+export function labelBounds(label: BlueprintLabelSpec): Rect2D {
+  return {
+    x: round(label.pos.x - label.width / 2),
+    y: round(label.pos.y - label.height / 2),
+    width: label.width,
+    height: label.height,
+  };
+}
+
 /**
  * Four fixed stations on one square in (u, v) space (side = 24 units)
  * that projects to an exact 30-degree isometric diamond:
@@ -181,7 +218,6 @@ export const STATIONS: readonly StationMeta[] = [
   {
     id: "terms",
     index: 1,
-    code: "01",
     label: "Terms",
     u: -STATION_RADIUS,
     v: STATION_RADIUS,
@@ -190,7 +226,6 @@ export const STATIONS: readonly StationMeta[] = [
   {
     id: "flows",
     index: 2,
-    code: "02",
     label: "Flows",
     u: -STATION_RADIUS,
     v: -STATION_RADIUS,
@@ -199,7 +234,6 @@ export const STATIONS: readonly StationMeta[] = [
   {
     id: "layer-lens",
     index: 3,
-    code: "03",
     label: "Layer-Lens",
     u: STATION_RADIUS,
     v: -STATION_RADIUS,
@@ -208,20 +242,12 @@ export const STATIONS: readonly StationMeta[] = [
   {
     id: "overview",
     index: 4,
-    code: "04",
     label: "CLI / MCP",
     u: STATION_RADIUS,
     v: STATION_RADIUS,
     center: worldToIso(STATION_RADIUS, STATION_RADIUS, 0),
   },
 ] as const;
-
-export const STATION_BY_ID: Record<SceneId, StationMeta> = {
-  terms: STATIONS[0],
-  flows: STATIONS[1],
-  "layer-lens": STATIONS[2],
-  overview: STATIONS[3],
-};
 
 /**
  * Diamond perimeter tracks connecting the four fixed stations strictly along
@@ -315,7 +341,6 @@ export function buildAgentRobot(u: number, v: number, z = 0) {
     chassis: isoBox(u - 0.62, v - 0.62, 1.24, 1.24, 0.72, z + 0.24),
     visor: isoBox(u - 0.42, v - 0.42, 0.84, 0.84, 0.34, z + 0.96),
     beacon: isoBox(u - 0.44, v - 0.44, 0.88, 0.88, 0.54, z + 1.3),
-    labelPos: worldToIso(u, v, z + 2.35),
   };
 }
 
@@ -343,13 +368,54 @@ export const TERMS_STATION = (() => {
       { u: su + 1.1, v: sv - 0.8, z: 0.55 },
       { u: su + 2.35, v: sv - 1.5, z: 0.55 },
     ]),
-    labels: {
-      query: worldToIso(su - 3.4, sv + 2.4, 2.55),
-      gate: worldToIso(su, sv, 2.55),
-      gateSub: worldToIso(su - 0.7, sv + 3.1, 0.05),
-      target: worldToIso(su + 3.25, sv - 1.65, 2.65),
-      targetFile: worldToIso(su + 3.7, sv + 0.2, 0.05),
-    },
+    labels: [
+      {
+        id: "terms-query",
+        text: "“plain terminal output”",
+        pos: worldToIso(su - 4.0, sv + 2.5, 2.75),
+        width: 164,
+        height: 22,
+        tone: "emerald-tag",
+        font: "sans",
+        fontSize: 10.5,
+      },
+      {
+        id: "terms-gate",
+        text: "TERMS GATE",
+        pos: worldToIso(su, sv, 2.55),
+        width: 92,
+        height: 21,
+        tone: "emerald",
+        fontSize: 9.5,
+      },
+      {
+        id: "terms-gate-sub",
+        text: "terms.json · A + B",
+        pos: worldToIso(su - 0.7, sv + 3.1, 0.05),
+        width: 128,
+        height: 20,
+        tone: "emerald-tag",
+        fontSize: 9.2,
+      },
+      {
+        id: "terms-target",
+        text: "strip_ansi",
+        pos: worldToIso(su + 3.25, sv - 1.65, 2.65),
+        width: 96,
+        height: 23,
+        tone: "dark",
+        fontSize: 11.5,
+      },
+      {
+        id: "terms-target-file",
+        text: "src/click/_compat.py:485",
+        pos: worldToIso(su + 3.7, sv + 0.2, 0.05),
+        width: 164,
+        height: 20,
+        tone: "tag",
+        fontSize: 9.2,
+      },
+    ] satisfies readonly BlueprintLabelSpec[],
   };
 })();
 
@@ -386,13 +452,55 @@ export const FLOWS_STATION = (() => {
       { u: su + 1.9, v: sv - 0.55, z: 0.45 },
     ]),
     gapMarkerB: worldToIso(su + 0.4, sv + 0.58, 0.55),
-    labels: {
-      flowTitle: worldToIso(su - 1.2, sv - 4.1, 2.3),
-      step1: worldToIso(su - 3.3, sv + 0.8, 2.9),
-      step2: worldToIso(su + 2.8, sv - 2.3, 3.35),
-      observedA: worldToIso(su - 0.5, sv - 0.1, 1.35),
-      missingB: worldToIso(su + 0.8, sv + 2.7, 0.05),
-    },
+    labels: [
+      {
+        id: "flows-title",
+        text: "FLOW · plain-output",
+        pos: worldToIso(su - 1.2, sv - 4.1, 2.3),
+        width: 132,
+        height: 21,
+        tone: "tag",
+        fontSize: 9.4,
+      },
+      {
+        id: "flows-step1",
+        text: "1. [entry] unstyle:591",
+        pos: worldToIso(su - 3.3, sv + 0.8, 2.9),
+        width: 148,
+        height: 21,
+        tone: "blue",
+        fontSize: 9.5,
+      },
+      {
+        id: "flows-step2",
+        text: "2. [logic] strip_ansi:485",
+        pos: worldToIso(su + 2.8, sv - 2.3, 3.35),
+        width: 152,
+        height: 22,
+        tone: "dark",
+        fontSize: 9.5,
+      },
+      {
+        id: "flows-observed-a",
+        text: "A · Observed: 1 → 2",
+        pos: worldToIso(su - 0.5, sv - 0.1, 1.35),
+        width: 140,
+        height: 20,
+        tone: "emerald",
+        fontSize: 9.2,
+        branch: "a",
+      },
+      {
+        id: "flows-missing-b",
+        text: "B · no direct 1 → 2 edge",
+        pos: worldToIso(su + 0.8, sv + 2.7, 0.05),
+        width: 152,
+        height: 20,
+        tone: "amber",
+        fontSize: 9.2,
+        branch: "b",
+      },
+    ] satisfies readonly BlueprintLabelSpec[],
   };
 })();
 
@@ -448,14 +556,48 @@ export const LAYER_LENS_STATION = (() => {
       { u: su + 2.15, v: sv - 1.35, z: 1.45 },
     ]),
     packetB: isoBox(su + 0.35, sv - 0.6, 0.45, 0.45, 0.42, lensZ + 0.05),
-    labels: {
-      branchB: worldToIso(callerU + 0.85, callerV + 0.8, lensZ + 2.05),
-      branchA: worldToIso(callerU + 0.45, callerV + 3.0, 0.05),
-      targetTag: worldToIso(su + 3.05, sv - 1.35, 2.85),
-      targetFile: worldToIso(su + 3.35, sv + 0.55, 0.05),
-      callB: worldToIso(su + 0.4, sv - 1.25, lensZ + 0.55),
-      callA: worldToIso(su + 0.75, sv + 0.85, 0.2),
-    },
+    labels: [
+      {
+        id: "lens-branch-b",
+        text: "B · Layer-Lens: plain_terminal_text:603",
+        pos: worldToIso(callerU + 0.85, callerV + 0.8, lensZ + 2.05),
+        width: 232,
+        height: 21,
+        tone: "emerald",
+        fontSize: 9.4,
+        branch: "b",
+      },
+      {
+        id: "lens-branch-a",
+        text: "A · main: unstyle:591",
+        pos: worldToIso(callerU + 0.45, callerV + 3.0, 0.05),
+        width: 152,
+        height: 20,
+        tone: "blue",
+        fontSize: 9.4,
+        branch: "a",
+      },
+      {
+        id: "lens-target-tag",
+        text: "SAME TARGET · A + B",
+        pos: worldToIso(su + 3.05, sv - 1.35, 2.85),
+        width: 132,
+        height: 21,
+        tone: "dark",
+        fontSize: 9.2,
+        branch: "shared",
+      },
+      {
+        id: "lens-target-file",
+        text: "strip_ansi (_compat.py:485)",
+        pos: worldToIso(su + 3.35, sv + 0.55, 0.05),
+        width: 172,
+        height: 20,
+        tone: "tag",
+        fontSize: 9.2,
+        branch: "shared",
+      },
+    ] satisfies readonly BlueprintLabelSpec[],
   };
 })();
 
@@ -466,6 +608,7 @@ export const LAYER_LENS_STATION = (() => {
 export const CLI_MCP_STATION = (() => {
   const su = STATION_RADIUS;
   const sv = STATION_RADIUS;
+  const exitPillY = round(STATIONS[3].center.y + 114);
   return {
     pad: isoQuad(su - 4.8, sv - 3.6, 9.6, 7.2, 0),
     cliPad: isoQuad(su - 3.7, sv - 1.4, 2.8, 2.8, 0.02),
@@ -483,14 +626,53 @@ export const CLI_MCP_STATION = (() => {
       { u: su + 0.4, v: sv + 1.8, z: 0.45 },
       { u: su + 1.85, v: sv + 0.75, z: 0.45 },
     ]),
-    labels: {
-      cli: worldToIso(su - 2.3, sv, 2.2),
-      cliCmd: worldToIso(su - 2.3, sv + 1.75, 0.05),
-      mcp: worldToIso(su + 2.3, sv, 2.4),
-      mcpTool: worldToIso(su + 2.3, sv + 1.75, 0.05),
-    },
+    overviewLabels: [
+      ...STATIONS.map((st): BlueprintLabelSpec => ({
+        id: `overview-station-${st.id}`,
+        text: `${st.index} · ${st.label}`,
+        pos: { x: st.center.x, y: round(st.center.y - 108) },
+        width: 188,
+        height: 40,
+        tone: st.id === "overview" ? "dark" : "tag",
+        fontSize: 20,
+        rx: 8,
+        strokeWidth: 1.8,
+        textY: 6,
+      })),
+      {
+        id: "overview-cli-exit",
+        text: "CLI: flows show plain-output -p B",
+        pos: { x: -230, y: exitPillY },
+        width: 328,
+        height: 34,
+        tone: "emerald-tag",
+        fontSize: 16,
+        rx: 7,
+        strokeWidth: 1.5,
+        textY: 5,
+      },
+      {
+        id: "overview-mcp-exit",
+        text: "MCP: rem_graph_flow (plain-output)",
+        pos: { x: 230, y: exitPillY },
+        width: 312,
+        height: 34,
+        tone: "blue",
+        fontSize: 16,
+        rx: 7,
+        strokeWidth: 1.5,
+        textY: 5,
+      },
+    ] satisfies readonly BlueprintLabelSpec[],
   };
 })();
+
+export const STATION_LABELS: Record<SceneId, readonly BlueprintLabelSpec[]> = {
+  terms: TERMS_STATION.labels,
+  flows: FLOWS_STATION.labels,
+  "layer-lens": LAYER_LENS_STATION.labels,
+  overview: CLI_MCP_STATION.overviewLabels,
+};
 
 /**
  * Four fixed camera shots (`viewBox` crops) over the single unified 4-station

@@ -33,6 +33,7 @@ on:
       - "scripts/check-site-dist.py"
       - "scripts/tests/site-pipeline.test.sh"
       - "scripts/tests/test_site_pipeline.py"
+      - "scripts/tests/blueprint-world.test.mjs"
       - ".github/workflows/docs-site.yml"
       - ".github/workflows/publish-site.yml"
 

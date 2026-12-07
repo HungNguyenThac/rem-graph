@@ -61,12 +61,20 @@ class DistPageParser(HTMLParser):
         self._in_figcaption = False
         self._figcaption_buf: list[str] = []
         self.color_scheme_meta = False
+        self._in_noscript = False
+        self.nojs_dark_link_in_noscript = False
         self.blueprint_scenes: list[tuple[str, str, str, str]] = []
         self.blueprint_errors: list[str] = []
         self._in_blueprint_figure = False
+        self._in_blueprint_svg = False
         self._bp_scene = ""
         self._bp_viewbox = ""
-        self._bp_aria_label = ""
+        self._bp_aria_labelledby: list[str] = []
+        self._bp_has_conflicting_aria_label = False
+        self._bp_titles: dict[str, str] = {}
+        self._in_bp_title = False
+        self._bp_title_id = ""
+        self._bp_title_buf: list[str] = []
         self._bp_svg_count = 0
         self._bp_caption = ""
         self.duplicate_bp_ids: list[str] = []
@@ -86,6 +94,12 @@ class DistPageParser(HTMLParser):
 
         if tag == "html":
             self.lang = attr_map.get("lang")
+        elif tag == "noscript":
+            self._in_noscript = True
+        elif tag == "link" and self._in_noscript:
+            rel_tokens = set(attr_map.get("rel", "").lower().split())
+            if "stylesheet" in rel_tokens and attr_map.get("href", "").strip() == "/nojs-dark.css":
+                self.nojs_dark_link_in_noscript = True
         elif tag == "meta":
             meta_name = attr_map.get("name", "").lower()
             meta_content = attr_map.get("content", "").lower()
@@ -121,16 +135,26 @@ class DistPageParser(HTMLParser):
                 self.qr_codes += 1
             if "rg-bp-figure" in classes:
                 self._in_blueprint_figure = True
+                self._in_blueprint_svg = False
                 self._bp_scene = attr_map.get("data-scene", "")
                 self._bp_viewbox = ""
-                self._bp_aria_label = ""
+                self._bp_aria_labelledby = []
+                self._bp_has_conflicting_aria_label = False
+                self._bp_titles = {}
                 self._bp_svg_count = 0
                 self._bp_caption = ""
         elif tag == "svg" and self._in_blueprint_figure:
             if attr_map.get("role") == "img":
+                self._in_blueprint_svg = True
                 self._bp_svg_count += 1
                 self._bp_viewbox = attr_map.get("viewbox", "").strip()
-                self._bp_aria_label = attr_map.get("aria-label", "").strip()
+                self._bp_aria_labelledby = attr_map.get("aria-labelledby", "").split()
+                if attr_map.get("aria-label", "").strip() and self._bp_aria_labelledby:
+                    self._bp_has_conflicting_aria_label = True
+        elif tag == "title" and self._in_blueprint_svg:
+            self._in_bp_title = True
+            self._bp_title_id = attr_map.get("id", "").strip()
+            self._bp_title_buf = []
         elif tag == "span":
             classes = set(attr_map.get("class", "").split())
             if "rg-status-tag" in classes:
@@ -144,6 +168,14 @@ class DistPageParser(HTMLParser):
     def handle_endtag(self, tag: str) -> None:
         if tag in {"script", "style"} and self._skip_text_depth > 0:
             self._skip_text_depth -= 1
+        if tag == "noscript":
+            self._in_noscript = False
+        elif tag == "title" and self._in_bp_title:
+            self._in_bp_title = False
+            if self._bp_title_id:
+                self._bp_titles[self._bp_title_id] = "".join(self._bp_title_buf).strip()
+        elif tag == "svg" and self._in_blueprint_svg:
+            self._in_blueprint_svg = False
         if tag == "h1" and self._in_h1:
             self._in_h1 = False
             if "".join(self.h1_text).strip():
@@ -164,24 +196,33 @@ class DistPageParser(HTMLParser):
                     self.screen_figures_with_dark += 1
         elif tag == "figure" and self._in_blueprint_figure:
             self._in_blueprint_figure = False
+            self._in_blueprint_svg = False
+            resolved_name = " ".join(
+                self._bp_titles[ref] for ref in self._bp_aria_labelledby if self._bp_titles.get(ref)
+            ).strip()
             if self._bp_svg_count < 1:
                 self.blueprint_errors.append(
                     f"BlueprintScene {self._bp_scene!r} missing rendered <svg role='img'>"
                 )
-            elif not self._bp_viewbox:
-                self.blueprint_errors.append(
-                    f"BlueprintScene {self._bp_scene!r} missing non-empty SVG viewBox"
-                )
-            elif not self._bp_aria_label:
-                self.blueprint_errors.append(
-                    f"BlueprintScene {self._bp_scene!r} missing non-empty SVG aria-label"
-                )
+            else:
+                if not self._bp_viewbox:
+                    self.blueprint_errors.append(
+                        f"BlueprintScene {self._bp_scene!r} missing non-empty SVG viewBox"
+                    )
+                if self._bp_has_conflicting_aria_label:
+                    self.blueprint_errors.append(
+                        f"BlueprintScene {self._bp_scene!r} sets both aria-label and aria-labelledby on <svg>"
+                    )
+                if not self._bp_aria_labelledby or not resolved_name:
+                    self.blueprint_errors.append(
+                        f"BlueprintScene {self._bp_scene!r} missing SVG aria-labelledby resolving to non-empty <title>"
+                    )
             if not self._bp_caption:
                 self.blueprint_errors.append(
                     f"BlueprintScene {self._bp_scene!r} missing non-empty <figcaption>"
                 )
             self.blueprint_scenes.append(
-                (self._bp_scene, self._bp_viewbox, self._bp_aria_label, self._bp_caption)
+                (self._bp_scene, self._bp_viewbox, resolved_name, self._bp_caption)
             )
         elif tag == "figcaption" and self._in_figcaption:
             self._in_figcaption = False
@@ -199,6 +240,8 @@ class DistPageParser(HTMLParser):
             self._status_buf.append(data)
         if self._in_figcaption:
             self._figcaption_buf.append(data)
+        if self._in_bp_title:
+            self._bp_title_buf.append(data)
 
 
 def route_to_html_path(dist: Path, url: str) -> Path:
@@ -320,8 +363,10 @@ def main() -> int:
                 errors.append(f"{url}: home <h1> is {h1_clean!r}, expected 'RemGraph'")
             if not page.color_scheme_meta:
                 errors.append(f"{url}: missing <meta name='color-scheme' content='light dark'>")
-            if "/nojs-dark.css" not in raw_html or not (dist / "nojs-dark.css").is_file():
-                errors.append(f"{url}: missing no-JS dark mode fallback stylesheet /nojs-dark.css")
+            if not page.nojs_dark_link_in_noscript or not (dist / "nojs-dark.css").is_file():
+                errors.append(
+                    f"{url}: missing <noscript><link rel='stylesheet' href='/nojs-dark.css'></noscript> or /nojs-dark.css asset"
+                )
             rendered_scenes = tuple(scene for scene, _, _, _ in page.blueprint_scenes)
             if rendered_scenes != BLUEPRINT_SCENE_IDS:
                 errors.append(

@@ -4,13 +4,20 @@ pageClass: rg-home
 aside: false
 ---
 
+<script setup>
+import BlueprintScene from "../.vitepress/theme/components/BlueprintScene.vue";
+import HeroIsometricDemo from "../.vitepress/theme/components/HeroIsometricDemo.vue";
+</script>
+
 # RemGraph
 
 **Khi bỏ màu terminal, hàm nào gọi `strip_ansi`?**
 
-RemGraph lập index code ngay trên máy để developer tra cứu từ terminal và coding agent truy vấn cùng đồ thị đó qua MCP. Theo dấu một truy vấn có thể tự chạy lại trên Click 8.1.7 (`874ca2bc`) qua bốn trạm cố định trên cùng bản vẽ isometric 30°: **A** là Click 8.1.7 nguyên bản (`main`), còn **B** là worktree đối chiếu ở cùng commit có bản vá minh họa (không phải một bản phát hành của Click). Các cạnh hình thoi là đường nối giữa bốn trạm trên bản đồ, không phải cạnh gọi hàm.
+RemGraph lập index code ngay trên máy để developer tra cứu từ terminal và coding agent truy vấn cùng đồ thị đó qua MCP. Xem nhanh video minh họa kịch bản sử dụng đa agent (English), sau đó theo dấu một truy vấn có thể tự chạy lại trên Click 8.1.7 (`874ca2bc`) qua bốn trạm cố định trên cùng bản vẽ isometric 30°: **A** là Click 8.1.7 nguyên bản (`main`), còn **B** là worktree đối chiếu ở cùng commit có bản vá minh họa (không phải một bản phát hành của Click). Các cạnh hình thoi là đường nối giữa bốn trạm trên bản đồ, không phải cạnh gọi hàm.
 
 [Cài đặt](#cài-đặt) · [Hướng dẫn cài đặt](../../docs/site/vi/guide/install.md) · [Đọc tài liệu](./docs/index.md) · [CLI (English)](../../docs/cli.md) · [MCP (English)](../../docs/mcp.md)
+
+<HeroIsometricDemo />
 
 ## 1. Terms: bắt đầu bằng lời người dùng
 
