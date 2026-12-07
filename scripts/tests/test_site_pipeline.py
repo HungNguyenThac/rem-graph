@@ -107,6 +107,7 @@ class CheckSiteDistTests(unittest.TestCase):
     def _build_minimal_dist(self, dist: Path, mode: str = "production") -> None:
         noindex = '<meta name="robots" content="noindex">' if mode == "preview" else ""
         (dist / "rem-graph-logo.svg").write_text("<svg/>", encoding="utf-8")
+        (dist / "nojs-dark.css").write_text("@media (prefers-color-scheme: dark) {}", encoding="utf-8")
         (dist / "screens").mkdir(parents=True, exist_ok=True)
         (dist / "screens" / "a-light.webp").write_bytes(b"img-light")
         (dist / "screens" / "a-dark.webp").write_bytes(b"img-dark")
@@ -128,7 +129,28 @@ class CheckSiteDistTests(unittest.TestCase):
                 if other != locale
             )
             extra = ""
-            if kind == "docs-index":
+            h1_title = "Title"
+            if kind == "home":
+                h1_title = "RemGraph"
+                bp_figs = "".join(
+                    f'<figure class="rg-bp-figure" data-scene="{scene}">'
+                    f'<svg role="img" viewBox="{idx * 100} 0 490 315" aria-label="Scene {scene}">'
+                    f'<title id="rg-bp-{scene}-title">{scene}</title></svg>'
+                    f"<figcaption>Caption {scene}</figcaption>"
+                    "</figure>"
+                    for idx, scene in enumerate(site_manifest.BLUEPRINT_SCENE_IDS)
+                )
+                install_url = site_manifest.guide_url(locale, "guide/install.md")
+                docs_url = site_manifest.hand_url(locale, "docs/index.md")
+                extra = (
+                    f"{bp_figs}"
+                    f'<a href="{install_url}">Install</a>'
+                    f'<a href="{docs_url}">Docs</a>'
+                    '<a href="/en/docs/reference/cli">CLI</a>'
+                    '<a href="/en/docs/reference/mcp">MCP</a>'
+                    "<pre>scripts/install.sh scripts/install.ps1 cargo install --locked --git</pre>"
+                )
+            elif kind == "docs-index":
                 extra = (
                     '<a href="/en/docs/reference/cli">CLI</a>'
                     '<a href="/en/docs/reference/cli?v=1#top">CLI section</a>'
@@ -158,8 +180,11 @@ class CheckSiteDistTests(unittest.TestCase):
                 extra = "<p>Benchmarked against sunerpy/codegraph-rust.</p>"
 
             html_path.write_text(
-                f'<!doctype html><html lang="{lang}"><head>{noindex}</head>'
-                f'<body><h1 id="top">Title</h1>{peer_links}{extra}</body></html>',
+                f'<!doctype html><html lang="{lang}"><head>'
+                f'<meta name="color-scheme" content="light dark">'
+                f'<noscript><link rel="stylesheet" href="/nojs-dark.css"></noscript>'
+                f"{noindex}</head>"
+                f'<body><h1 id="top">{h1_title}</h1>{peer_links}{extra}</body></html>',
                 encoding="utf-8",
             )
 
@@ -251,6 +276,45 @@ class CheckSiteDistTests(unittest.TestCase):
             rc, _, stderr = self._run_checker(dist, "production")
             self.assertEqual(rc, 1)
             self.assertIn("broken internal link '../../outside.html'", stderr)
+
+    def test_rejects_home_missing_blueprint_scene(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            self._build_minimal_dist(dist, mode="production")
+            home_html = dist / "en" / "index.html"
+            home_html.write_text(
+                home_html.read_text(encoding="utf-8").replace('data-scene="flows"', 'data-scene="other"'),
+                encoding="utf-8",
+            )
+            rc, _, stderr = self._run_checker(dist, "production")
+            self.assertEqual(rc, 1)
+            self.assertIn("/en/: home blueprint scenes=", stderr)
+
+    def test_rejects_home_blueprint_missing_aria_label(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            self._build_minimal_dist(dist, mode="production")
+            home_html = dist / "vi" / "index.html"
+            home_html.write_text(
+                home_html.read_text(encoding="utf-8").replace('aria-label="Scene terms"', 'aria-label=""'),
+                encoding="utf-8",
+            )
+            rc, _, stderr = self._run_checker(dist, "production")
+            self.assertEqual(rc, 1)
+            self.assertIn("missing non-empty SVG aria-label", stderr)
+
+    def test_rejects_home_missing_install_command(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            self._build_minimal_dist(dist, mode="production")
+            home_html = dist / "index.html"
+            home_html.write_text(
+                home_html.read_text(encoding="utf-8").replace("scripts/install.ps1", "removed"),
+                encoding="utf-8",
+            )
+            rc, _, stderr = self._run_checker(dist, "production")
+            self.assertEqual(rc, 1)
+            self.assertIn("home missing required install command snippet 'scripts/install.ps1'", stderr)
 
 
 if __name__ == "__main__":

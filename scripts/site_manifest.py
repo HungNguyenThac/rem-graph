@@ -84,8 +84,16 @@ REFERENCE_DOCS: tuple[ReferenceDoc, ...] = (
     ReferenceDoc("docs/benchmark-comparison.md", "dev", "benchmark-comparison", "Benchmark Comparison", "基准对比", "So sánh benchmark"),
 )
 
-# Custom components allowed in docs Markdown (legacy firlab Home* / SplitBlock are excluded)
-ALLOWED_CUSTOM_COMPONENTS: frozenset[str] = frozenset({"ScreenFigure", "StatusTag", "QrCode", "Badge"})
+# Custom components allowed in site/docs Markdown (legacy firlab Home* / SplitBlock are excluded)
+ALLOWED_CUSTOM_COMPONENTS: frozenset[str] = frozenset(
+    {"ScreenFigure", "StatusTag", "QrCode", "Badge", "BlueprintScene"}
+)
+BLUEPRINT_SCENE_IDS: tuple[str, ...] = ("terms", "flows", "layer-lens", "overview")
+REQUIRED_HOME_INSTALL_SNIPPETS: tuple[str, ...] = (
+    "scripts/install.sh",
+    "scripts/install.ps1",
+    "cargo install --locked --git",
+)
 LEGACY_FORBIDDEN_COMPONENTS: tuple[str, ...] = (
     "HomeIndex",
     "HomeSteps",

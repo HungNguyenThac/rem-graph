@@ -22,12 +22,14 @@ from urllib.parse import unquote
 from site_manifest import (
     ALLOWED_CUSTOM_COMPONENTS,
     ALL_TRANSLATED_PAGES,
+    BLUEPRINT_SCENE_IDS,
     FORBIDDEN_DIST_SUBSTRINGS,
     FORBIDDEN_DIST_SUBSTRINGS_ALLOWLIST,
     HAND_AUTHORED_ROUTES,
     LEGACY_FORBIDDEN_COMPONENTS,
     LOCALES,
     REFERENCE_DOCS,
+    REQUIRED_HOME_INSTALL_SNIPPETS,
     guide_url,
     hand_url,
 )
@@ -58,18 +60,39 @@ class DistPageParser(HTMLParser):
         self.figcaptions: list[str] = []
         self._in_figcaption = False
         self._figcaption_buf: list[str] = []
+        self.color_scheme_meta = False
+        self.blueprint_scenes: list[tuple[str, str, str, str]] = []
+        self.blueprint_errors: list[str] = []
+        self._in_blueprint_figure = False
+        self._bp_scene = ""
+        self._bp_viewbox = ""
+        self._bp_aria_label = ""
+        self._bp_svg_count = 0
+        self._bp_caption = ""
+        self.duplicate_bp_ids: list[str] = []
+        self._skip_text_depth = 0
+        self._text_buf: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attr_map = {k: (v or "") for k, v in attrs}
         elem_id = attr_map.get("id")
         if elem_id:
+            if elem_id.startswith("rg-bp-") and elem_id in self.ids:
+                self.duplicate_bp_ids.append(elem_id)
             self.ids.add(elem_id)
+
+        if tag in {"script", "style"}:
+            self._skip_text_depth += 1
 
         if tag == "html":
             self.lang = attr_map.get("lang")
-        elif tag == "meta" and attr_map.get("name", "").lower() == "robots":
-            if "noindex" in attr_map.get("content", "").lower():
+        elif tag == "meta":
+            meta_name = attr_map.get("name", "").lower()
+            meta_content = attr_map.get("content", "").lower()
+            if meta_name == "robots" and "noindex" in meta_content:
                 self.noindex = True
+            elif meta_name == "color-scheme" and "light" in meta_content and "dark" in meta_content:
+                self.color_scheme_meta = True
         elif tag == "a":
             href = attr_map.get("href", "")
             if href:
@@ -96,6 +119,18 @@ class DistPageParser(HTMLParser):
                 self._figure_dark_imgs = 0
             if "rg-qr-code" in classes:
                 self.qr_codes += 1
+            if "rg-bp-figure" in classes:
+                self._in_blueprint_figure = True
+                self._bp_scene = attr_map.get("data-scene", "")
+                self._bp_viewbox = ""
+                self._bp_aria_label = ""
+                self._bp_svg_count = 0
+                self._bp_caption = ""
+        elif tag == "svg" and self._in_blueprint_figure:
+            if attr_map.get("role") == "img":
+                self._bp_svg_count += 1
+                self._bp_viewbox = attr_map.get("viewbox", "").strip()
+                self._bp_aria_label = attr_map.get("aria-label", "").strip()
         elif tag == "span":
             classes = set(attr_map.get("class", "").split())
             if "rg-status-tag" in classes:
@@ -107,6 +142,8 @@ class DistPageParser(HTMLParser):
             self._figcaption_buf = []
 
     def handle_endtag(self, tag: str) -> None:
+        if tag in {"script", "style"} and self._skip_text_depth > 0:
+            self._skip_text_depth -= 1
         if tag == "h1" and self._in_h1:
             self._in_h1 = False
             if "".join(self.h1_text).strip():
@@ -125,11 +162,37 @@ class DistPageParser(HTMLParser):
                     )
                 elif self._figure_light_imgs >= 1:
                     self.screen_figures_with_dark += 1
+        elif tag == "figure" and self._in_blueprint_figure:
+            self._in_blueprint_figure = False
+            if self._bp_svg_count < 1:
+                self.blueprint_errors.append(
+                    f"BlueprintScene {self._bp_scene!r} missing rendered <svg role='img'>"
+                )
+            elif not self._bp_viewbox:
+                self.blueprint_errors.append(
+                    f"BlueprintScene {self._bp_scene!r} missing non-empty SVG viewBox"
+                )
+            elif not self._bp_aria_label:
+                self.blueprint_errors.append(
+                    f"BlueprintScene {self._bp_scene!r} missing non-empty SVG aria-label"
+                )
+            if not self._bp_caption:
+                self.blueprint_errors.append(
+                    f"BlueprintScene {self._bp_scene!r} missing non-empty <figcaption>"
+                )
+            self.blueprint_scenes.append(
+                (self._bp_scene, self._bp_viewbox, self._bp_aria_label, self._bp_caption)
+            )
         elif tag == "figcaption" and self._in_figcaption:
             self._in_figcaption = False
-            self.figcaptions.append("".join(self._figcaption_buf).strip())
+            caption_text = "".join(self._figcaption_buf).strip()
+            self.figcaptions.append(caption_text)
+            if self._in_blueprint_figure:
+                self._bp_caption = caption_text
 
     def handle_data(self, data: str) -> None:
+        if self._skip_text_depth == 0:
+            self._text_buf.append(data)
         if self._in_h1:
             self.h1_text.append(data)
         if self._in_status_tag:
@@ -216,6 +279,10 @@ def main() -> int:
 
         for fig_err in page.screen_figure_errors:
             errors.append(f"{url}: {fig_err}")
+        for bp_err in page.blueprint_errors:
+            errors.append(f"{url}: {bp_err}")
+        for dup_id in page.duplicate_bp_ids:
+            errors.append(f"{url}: duplicate blueprint SVG id {dup_id!r}")
 
         # Raw unrendered custom component tag check
         for tag_name in (*sorted(ALLOWED_CUSTOM_COMPONENTS), *LEGACY_FORBIDDEN_COMPONENTS):
@@ -247,7 +314,36 @@ def main() -> int:
             errors.append(f"{url}: missing reciprocal locale link(s): {sorted(missing_peers)}")
 
         # Kind-specific assertions
-        if kind == "docs-index":
+        if kind == "home":
+            h1_clean = "".join(page.h1_text).strip().rstrip("\u200b").strip()
+            if h1_clean != "RemGraph":
+                errors.append(f"{url}: home <h1> is {h1_clean!r}, expected 'RemGraph'")
+            if not page.color_scheme_meta:
+                errors.append(f"{url}: missing <meta name='color-scheme' content='light dark'>")
+            if "/nojs-dark.css" not in raw_html or not (dist / "nojs-dark.css").is_file():
+                errors.append(f"{url}: missing no-JS dark mode fallback stylesheet /nojs-dark.css")
+            rendered_scenes = tuple(scene for scene, _, _, _ in page.blueprint_scenes)
+            if rendered_scenes != BLUEPRINT_SCENE_IDS:
+                errors.append(
+                    f"{url}: home blueprint scenes={rendered_scenes!r}, expected {BLUEPRINT_SCENE_IDS!r}"
+                )
+            viewboxes = {vb for _, vb, _, _ in page.blueprint_scenes if vb}
+            if len(viewboxes) < len(BLUEPRINT_SCENE_IDS):
+                errors.append(f"{url}: expected {len(BLUEPRINT_SCENE_IDS)} distinct blueprint viewBoxes, got {len(viewboxes)}")
+            visible_text = "".join(page._text_buf)
+            for snippet in REQUIRED_HOME_INSTALL_SNIPPETS:
+                if snippet not in visible_text:
+                    errors.append(f"{url}: home missing required install command snippet {snippet!r}")
+            for required_home_link in (
+                guide_url(locale, "guide/install.md"),
+                hand_url(locale, "docs/index.md"),
+                "/en/docs/reference/cli",
+                "/en/docs/reference/mcp",
+            ):
+                if required_home_link not in link_set:
+                    errors.append(f"{url}: home missing same-origin link to {required_home_link}")
+
+        elif kind == "docs-index":
             for required_ref in ("/en/docs/reference/cli", "/en/docs/reference/mcp"):
                 if required_ref not in link_set:
                     errors.append(f"{url}: docs index missing same-origin link to {required_ref}")
