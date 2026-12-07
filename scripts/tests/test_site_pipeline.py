@@ -158,8 +158,23 @@ class CheckSiteDistTests(unittest.TestCase):
                 )
                 install_url = site_manifest.guide_url(locale, "guide/install.md")
                 docs_url = site_manifest.hand_url(locale, "docs/index.md")
+                tablist_label = {
+                    "zh": "对比 strip_ansi 所在的 Click 8.1.7 工作树",
+                    "en": "Compare Click 8.1.7 worktrees for strip_ansi",
+                    "vi": "So sánh hai worktree Click 8.1.7 cho strip_ansi",
+                }[locale]
+                lens_compare = (
+                    f'<div class="rg-lens-compare">'
+                    f'<div role="tablist" aria-label="{tablist_label}">'
+                    f'<button type="button" role="tab" id="rg-lens-tab-a" data-branch="a" aria-selected="true">Worktree A</button>'
+                    f'<button type="button" role="tab" id="rg-lens-tab-b" data-branch="b" aria-selected="false">Worktree B</button>'
+                    "</div>"
+                    '<div role="tabpanel" data-branch="a" aria-labelledby="rg-lens-tab-a">main unstyle:591</div>'
+                    '<div role="tabpanel" data-branch="b" aria-labelledby="rg-lens-tab-b">fixture/plain-output plain_terminal_text:603</div>'
+                    "</div>"
+                )
                 extra = (
-                    f"{bp_figs}"
+                    f"{bp_figs}{lens_compare}"
                     f'<a href="{install_url}">Install</a>'
                     f'<a href="{docs_url}">Docs</a>'
                     '<a href="/en/docs/reference/cli">CLI</a>'
@@ -405,6 +420,48 @@ class CheckSiteDistTests(unittest.TestCase):
             rc, _, stderr = self._run_checker(dist, "production")
             self.assertEqual(rc, 1)
             self.assertIn("home missing required install command snippet 'scripts/install.ps1'", stderr)
+
+    def test_rejects_home_missing_layer_lens_tablist(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            self._build_minimal_dist(dist, mode="production")
+            home_html = dist / "vi" / "index.html"
+            home_html.write_text(
+                home_html.read_text(encoding="utf-8").replace('role="tablist"', 'role="group"'),
+                encoding="utf-8",
+            )
+            rc, _, stderr = self._run_checker(dist, "production")
+            self.assertEqual(rc, 1)
+            self.assertIn("missing localized Layer-Lens role='tablist' aria-label", stderr)
+
+    def test_rejects_home_layer_lens_hidden_panel_in_ssr(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            self._build_minimal_dist(dist, mode="production")
+            home_html = dist / "en" / "index.html"
+            home_html.write_text(
+                home_html.read_text(encoding="utf-8").replace(
+                    'role="tabpanel" data-branch="b"',
+                    'role="tabpanel" data-branch="b" hidden',
+                ),
+                encoding="utf-8",
+            )
+            rc, _, stderr = self._run_checker(dist, "production")
+            self.assertEqual(rc, 1)
+            self.assertIn("Layer-Lens tabpanel 'b' must not be hidden in SSR HTML", stderr)
+
+    def test_rejects_home_layer_lens_missing_branch_caller(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            self._build_minimal_dist(dist, mode="production")
+            home_html = dist / "index.html"
+            home_html.write_text(
+                home_html.read_text(encoding="utf-8").replace("plain_terminal_text:603", "removed"),
+                encoding="utf-8",
+            )
+            rc, _, stderr = self._run_checker(dist, "production")
+            self.assertEqual(rc, 1)
+            self.assertIn("Layer-Lens tabpanel 'b' missing verified T2 evidence token 'plain_terminal_text:603'", stderr)
 
 
 if __name__ == "__main__":
