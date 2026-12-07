@@ -112,6 +112,14 @@ class DistPageParser(HTMLParser):
         self._lens_panel_labelledby = ""
         self._lens_panel_hidden = False
         self._lens_panel_buf: list[str] = []
+        self._in_demo_figure = False
+        self.demo_figure_count = 0
+        self.demo_light_posters: list[str] = []
+        self.demo_dark_posters: list[str] = []
+        self.demo_canvas_labels: list[str] = []
+        self.demo_play_buttons = 0
+        self.demo_chapter_buttons: list[str] = []
+        self.video_tags = 0
         self._skip_text_depth = 0
         self._text_buf: list[str] = []
 
@@ -174,12 +182,29 @@ class DistPageParser(HTMLParser):
             alt = attr_map.get("alt", "")
             if src:
                 self.images.append((src, alt))
+                img_classes = set(attr_map.get("class", "").split())
                 if self._in_screen_figure:
-                    img_classes = set(attr_map.get("class", "").split())
                     if "rg-screen-light" in img_classes:
                         self._figure_light_imgs += 1
                     if "rg-screen-dark" in img_classes:
                         self._figure_dark_imgs += 1
+                if self._in_demo_figure:
+                    if "rg-demo-poster-light" in img_classes:
+                        self.demo_light_posters.append(src)
+                    if "rg-demo-poster-dark" in img_classes:
+                        self.demo_dark_posters.append(src)
+        elif tag == "canvas" and self._in_demo_figure:
+            canvas_classes = set(attr_map.get("class", "").split())
+            if "rg-demo-canvas" in canvas_classes and attr_map.get("role") == "img":
+                self.demo_canvas_labels.append(attr_map.get("aria-label", "").strip())
+        elif tag == "button" and self._in_demo_figure:
+            btn_classes = set(attr_map.get("class", "").split())
+            if "rg-demo-play-btn" in btn_classes:
+                self.demo_play_buttons += 1
+            if "rg-demo-chapter-btn" in btn_classes:
+                self.demo_chapter_buttons.append(attr_map.get("aria-pressed", "").strip())
+        elif tag == "video":
+            self.video_tags += 1
         elif tag == "h1":
             self._in_h1 = True
         elif tag == "figure":
@@ -191,6 +216,9 @@ class DistPageParser(HTMLParser):
                 self._figure_dark_imgs = 0
             if "rg-qr-code" in classes:
                 self.qr_codes += 1
+            if "rg-demo-figure" in classes:
+                self._in_demo_figure = True
+                self.demo_figure_count += 1
             if "rg-bp-figure" in classes:
                 self._in_blueprint_figure = True
                 self._in_blueprint_svg = False
@@ -270,6 +298,8 @@ class DistPageParser(HTMLParser):
                     )
                 elif self._figure_light_imgs >= 1:
                     self.screen_figures_with_dark += 1
+        elif tag == "figure" and self._in_demo_figure:
+            self._in_demo_figure = False
         elif tag == "figure" and self._in_blueprint_figure:
             self._in_blueprint_figure = False
             self._in_blueprint_svg = False
@@ -507,6 +537,32 @@ def main() -> int:
                             errors.append(
                                 f"{url}: Layer-Lens tabpanel {b!r} missing verified T2 evidence token {token!r}"
                             )
+            # T7 Hero Live Isometric Canvas (OffscreenCanvas + Web Worker) SSR/fallback checks
+            if page.demo_figure_count < 1:
+                errors.append(f"{url}: missing rendered HeroIsometricDemo <figure class='rg-demo-figure'>")
+            else:
+                if "/media/usecase-demo-light-poster.webp" not in page.demo_light_posters:
+                    errors.append(f"{url}: HeroIsometricDemo missing light WebP poster")
+                if "/media/usecase-demo-dark-poster.webp" not in page.demo_dark_posters:
+                    errors.append(f"{url}: HeroIsometricDemo missing dark WebP poster")
+                if not any(lbl for lbl in page.demo_canvas_labels):
+                    errors.append(
+                        f"{url}: HeroIsometricDemo missing <canvas class='rg-demo-canvas' role='img'> with aria-label"
+                    )
+                if page.demo_play_buttons < 1:
+                    errors.append(f"{url}: HeroIsometricDemo missing Pause/Play control button")
+                if len(page.demo_chapter_buttons) != 6:
+                    errors.append(
+                        f"{url}: HeroIsometricDemo expected 6 scene jump buttons, got {len(page.demo_chapter_buttons)}"
+                    )
+                elif sorted(page.demo_chapter_buttons) != ["false", "false", "false", "false", "false", "true"]:
+                    errors.append(
+                        f"{url}: HeroIsometricDemo scene buttons must expose one aria-pressed='true' and five 'false', "
+                        f"got {page.demo_chapter_buttons!r}"
+                    )
+            if page.video_tags > 0:
+                errors.append(f"{url}: unexpected <video> tag on homepage (replaced by OffscreenCanvas demo)")
+
             visible_text = "".join(page._text_buf)
             for snippet in REQUIRED_HOME_INSTALL_SNIPPETS:
                 if snippet not in visible_text:
@@ -551,6 +607,20 @@ def main() -> int:
     for html_file in sorted(dist.rglob("*.html")):
         if html_file not in expected_html_files:
             errors.append(f"unexpected HTML page outside manifest: {html_file.relative_to(dist).as_posix()}")
+
+    # 1c. Verify T7 Web Worker bundle exists and legacy mp4/webm video files are absent
+    assets_dir = dist / "assets"
+    worker_bundles = (
+        [p for p in assets_dir.glob("demo.worker-*.js") if p.is_file() and p.stat().st_size > 0]
+        if assets_dir.is_dir()
+        else []
+    )
+    if not worker_bundles:
+        errors.append("missing compiled demo.worker-*.js Web Worker bundle in dist/assets/")
+    media_dir = dist / "media"
+    if media_dir.is_dir():
+        for stray_video in sorted(list(media_dir.glob("*.mp4")) + list(media_dir.glob("*.webm"))):
+            errors.append(f"unexpected legacy video asset in dist: {stray_video.relative_to(dist).as_posix()}")
 
     # 2. Crawl every internal link, anchor and image on every parsed page
     for html_path, page in parsed_by_file.items():

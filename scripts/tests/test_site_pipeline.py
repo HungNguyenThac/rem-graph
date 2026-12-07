@@ -129,6 +129,11 @@ class CheckSiteDistTests(unittest.TestCase):
         (dist / "screens" / "a-dark.webp").write_bytes(b"img-dark")
         (dist / "community").mkdir(parents=True, exist_ok=True)
         (dist / "community" / "qr.jpg").write_bytes(b"qr")
+        (dist / "media").mkdir(parents=True, exist_ok=True)
+        (dist / "media" / "usecase-demo-light-poster.webp").write_bytes(b"poster-light")
+        (dist / "media" / "usecase-demo-dark-poster.webp").write_bytes(b"poster-dark")
+        (dist / "assets").mkdir(parents=True, exist_ok=True)
+        (dist / "assets" / "demo.worker-test.js").write_text("self.onmessage = () => {};", encoding="utf-8")
         (dist / "404.html").write_text("<!doctype html><html><body>404</body></html>", encoding="utf-8")
 
         for url, locale, kind in check_site_dist.expected_routes():
@@ -173,8 +178,21 @@ class CheckSiteDistTests(unittest.TestCase):
                     '<div role="tabpanel" id="rg-lens-panel-b" data-branch="b" aria-labelledby="rg-lens-tab-b">fixture/plain-output plain_terminal_text:603</div>'
                     "</div>"
                 )
+                demo_chapters = "".join(
+                    f'<button type="button" class="rg-demo-chapter-btn" aria-pressed="{"true" if i == 0 else "false"}">0{i + 1}</button>'
+                    for i in range(6)
+                )
+                hero_demo = (
+                    '<figure class="rg-demo-figure">'
+                    '<button type="button" class="rg-demo-play-btn">Pause demo</button>'
+                    '<img class="rg-demo-poster rg-demo-poster-light" src="/media/usecase-demo-light-poster.webp" alt="Light demo poster">'
+                    '<img class="rg-demo-poster rg-demo-poster-dark" src="/media/usecase-demo-dark-poster.webp" alt="Dark demo poster">'
+                    '<canvas class="rg-demo-canvas" role="img" aria-label="Live isometric canvas animation"></canvas>'
+                    f"{demo_chapters}"
+                    "</figure>"
+                )
                 extra = (
-                    f"{bp_figs}{lens_compare}"
+                    f"{hero_demo}{bp_figs}{lens_compare}"
                     f'<a href="{install_url}">Install</a>'
                     f'<a href="{docs_url}">Docs</a>'
                     '<a href="/en/docs/reference/cli">CLI</a>'
@@ -521,6 +539,48 @@ class CheckSiteDistTests(unittest.TestCase):
         self.assertEqual(parser.lens_panels["a"][0], "rg-lens-panel-a")
         self.assertIn("unstyle:591", parser.lens_panels["a"][3])
         self.assertIn("plain_terminal_text:603", parser.lens_panels["b"][3])
+
+    def test_rejects_home_demo_missing_dark_poster_or_chapter_buttons(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            self._build_minimal_dist(dist, mode="production")
+            home_html = dist / "en" / "index.html"
+            home_html.write_text(
+                home_html.read_text(encoding="utf-8").replace(
+                    '<img class="rg-demo-poster rg-demo-poster-dark" src="/media/usecase-demo-dark-poster.webp" alt="Dark demo poster">',
+                    "",
+                ),
+                encoding="utf-8",
+            )
+            rc, _, stderr = self._run_checker(dist, "production")
+            self.assertEqual(rc, 1)
+            self.assertIn("HeroIsometricDemo missing dark WebP poster", stderr)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            self._build_minimal_dist(dist, mode="production")
+            home_html = dist / "en" / "index.html"
+            home_html.write_text(
+                home_html.read_text(encoding="utf-8").replace(
+                    '<button type="button" class="rg-demo-chapter-btn" aria-pressed="false">06</button>',
+                    "",
+                ),
+                encoding="utf-8",
+            )
+            rc, _, stderr = self._run_checker(dist, "production")
+            self.assertEqual(rc, 1)
+            self.assertIn("HeroIsometricDemo expected 6 scene jump buttons, got 5", stderr)
+
+    def test_rejects_missing_demo_worker_bundle_and_legacy_video(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            self._build_minimal_dist(dist, mode="production")
+            (dist / "assets" / "demo.worker-test.js").unlink()
+            (dist / "media" / "usecase-demo-light.mp4").write_bytes(b"mp4")
+            rc, _, stderr = self._run_checker(dist, "production")
+            self.assertEqual(rc, 1)
+            self.assertIn("missing compiled demo.worker-*.js Web Worker bundle", stderr)
+            self.assertIn("unexpected legacy video asset in dist: media/usecase-demo-light.mp4", stderr)
 
 
 if __name__ == "__main__":
