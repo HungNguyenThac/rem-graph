@@ -48,15 +48,9 @@ const LABEL_PALETTES: Record<LabelTone, LabelPalette> = {
   },
 };
 
-const props = withDefaults(
-  defineProps<{
-    label: BlueprintLabelSpec;
-    opacity?: number;
-  }>(),
-  {
-    opacity: 1,
-  },
-);
+const props = defineProps<{
+  label: BlueprintLabelSpec;
+}>();
 
 const palette = computed(() => LABEL_PALETTES[props.label.tone]);
 const textFill = computed(() =>
@@ -65,10 +59,7 @@ const textFill = computed(() =>
 </script>
 
 <template>
-  <g
-    :data-branch="label.branch"
-    :opacity="opacity"
-    :transform="`translate(${label.pos.x}, ${label.pos.y})`">
+  <g :data-branch="label.branch" :transform="`translate(${label.pos.x}, ${label.pos.y})`">
     <rect
       :x="-label.width / 2"
       :y="-label.height / 2"

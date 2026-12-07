@@ -35,6 +35,26 @@ from site_manifest import (
 )
 
 
+HTML_VOID_ELEMENTS: frozenset[str] = frozenset(
+    {
+        "area",
+        "base",
+        "br",
+        "col",
+        "embed",
+        "hr",
+        "img",
+        "input",
+        "link",
+        "meta",
+        "param",
+        "source",
+        "track",
+        "wbr",
+    }
+)
+
+
 class DistPageParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
@@ -79,14 +99,16 @@ class DistPageParser(HTMLParser):
         self._bp_caption = ""
         self.duplicate_bp_ids: list[str] = []
         self.lens_tablist_labels: list[str] = []
-        self.lens_tabs: dict[str, tuple[str, str, str]] = {}
-        self.lens_panels: dict[str, tuple[str, bool, str]] = {}
+        self.lens_tabs: dict[str, tuple[str, str, str, str]] = {}
+        self.lens_panels: dict[str, tuple[str, str, bool, str]] = {}
         self._in_lens_tab_branch: str | None = None
         self._lens_tab_id = ""
+        self._lens_tab_controls = ""
         self._lens_tab_selected = ""
         self._lens_tab_buf: list[str] = []
         self._in_lens_panel_branch: str | None = None
         self._lens_panel_depth = 0
+        self._lens_panel_id = ""
         self._lens_panel_labelledby = ""
         self._lens_panel_hidden = False
         self._lens_panel_buf: list[str] = []
@@ -104,7 +126,7 @@ class DistPageParser(HTMLParser):
         if tag in {"script", "style"}:
             self._skip_text_depth += 1
 
-        if self._in_lens_panel_branch is not None:
+        if self._in_lens_panel_branch is not None and tag not in HTML_VOID_ELEMENTS:
             self._lens_panel_depth += 1
 
         role = attr_map.get("role", "").strip()
@@ -115,6 +137,7 @@ class DistPageParser(HTMLParser):
             if branch in {"a", "b"}:
                 self._in_lens_tab_branch = branch
                 self._lens_tab_id = attr_map.get("id", "").strip()
+                self._lens_tab_controls = attr_map.get("aria-controls", "").strip()
                 self._lens_tab_selected = attr_map.get("aria-selected", "").strip()
                 self._lens_tab_buf = []
         elif role == "tabpanel":
@@ -122,6 +145,7 @@ class DistPageParser(HTMLParser):
             if branch in {"a", "b"}:
                 self._in_lens_panel_branch = branch
                 self._lens_panel_depth = 1
+                self._lens_panel_id = attr_map.get("id", "").strip()
                 self._lens_panel_labelledby = attr_map.get("aria-labelledby", "").strip()
                 self._lens_panel_hidden = any(k == "hidden" for k, _ in attrs)
                 self._lens_panel_buf = []
@@ -205,14 +229,16 @@ class DistPageParser(HTMLParser):
         if tag == "button" and self._in_lens_tab_branch is not None:
             self.lens_tabs[self._in_lens_tab_branch] = (
                 self._lens_tab_id,
+                self._lens_tab_controls,
                 self._lens_tab_selected,
                 "".join(self._lens_tab_buf).strip(),
             )
             self._in_lens_tab_branch = None
-        if self._in_lens_panel_branch is not None:
+        if self._in_lens_panel_branch is not None and tag not in HTML_VOID_ELEMENTS:
             self._lens_panel_depth -= 1
             if self._lens_panel_depth == 0:
                 self.lens_panels[self._in_lens_panel_branch] = (
+                    self._lens_panel_id,
                     self._lens_panel_labelledby,
                     self._lens_panel_hidden,
                     "".join(self._lens_panel_buf).strip(),
@@ -431,7 +457,7 @@ def main() -> int:
                 errors.append(f"{url}: expected {len(BLUEPRINT_SCENE_IDS)} distinct blueprint viewBoxes, got {len(viewboxes)}")
 
             # T6 Layer-Lens branch comparison ARIA + static no-JS evidence checks
-            want_tablist_token = {"zh": "工作树", "en": "worktrees", "vi": "worktree"}[locale]
+            want_tablist_token = {"zh": "工作树", "en": "Compare", "vi": "So sánh"}[locale]
             if not any(want_tablist_token in lbl for lbl in page.lens_tablist_labels):
                 errors.append(
                     f"{url}: missing localized Layer-Lens role='tablist' aria-label containing {want_tablist_token!r}, "
@@ -440,14 +466,16 @@ def main() -> int:
             if set(page.lens_tabs.keys()) != {"a", "b"}:
                 errors.append(f"{url}: Layer-Lens tabs missing branches a/b, got {sorted(page.lens_tabs.keys())!r}")
             else:
-                selected_states = {b: info[1] for b, info in page.lens_tabs.items()}
+                selected_states = {b: info[2] for b, info in page.lens_tabs.items()}
                 if sorted(selected_states.values()) != ["false", "true"]:
                     errors.append(
                         f"{url}: Layer-Lens tabs must expose one aria-selected='true' and one 'false', got {selected_states!r}"
                     )
-                for b, (tab_id, _, tab_text) in page.lens_tabs.items():
+                for b, (tab_id, tab_controls, _, tab_text) in page.lens_tabs.items():
                     if not tab_id or not tab_text:
                         errors.append(f"{url}: Layer-Lens tab {b!r} missing id or visible label")
+                    if not tab_controls:
+                        errors.append(f"{url}: Layer-Lens tab {b!r} missing aria-controls")
             if set(page.lens_panels.keys()) != {"a", "b"}:
                 errors.append(
                     f"{url}: Layer-Lens tabpanels missing branches a/b, got {sorted(page.lens_panels.keys())!r}"
@@ -457,8 +485,15 @@ def main() -> int:
                     "a": ("main", "unstyle:591"),
                     "b": ("fixture/plain-output", "plain_terminal_text:603"),
                 }
-                for b, (labelled_by, is_hidden, panel_text) in page.lens_panels.items():
-                    expected_tab_id = page.lens_tabs.get(b, ("", "", ""))[0]
+                for b, (panel_id, labelled_by, is_hidden, panel_text) in page.lens_panels.items():
+                    tab_info = page.lens_tabs.get(b, ("", "", "", ""))
+                    expected_tab_id, tab_controls = tab_info[0], tab_info[1]
+                    if not panel_id:
+                        errors.append(f"{url}: Layer-Lens tabpanel {b!r} missing id")
+                    elif tab_controls and tab_controls != panel_id:
+                        errors.append(
+                            f"{url}: Layer-Lens tab {b!r} aria-controls={tab_controls!r}, expected {panel_id!r}"
+                        )
                     if expected_tab_id and labelled_by != expected_tab_id:
                         errors.append(
                             f"{url}: Layer-Lens tabpanel {b!r} aria-labelledby={labelled_by!r}, expected {expected_tab_id!r}"

@@ -6,6 +6,8 @@ import {
   LAYER_LENS_BRANCHES,
   LAYER_LENS_COPY,
   LAYER_LENS_TARGET,
+  isTabPanelHidden,
+  nextTabIndexForKey,
   resolveCompareLocale,
   type BranchDisplayMode,
   type BranchId,
@@ -57,7 +59,7 @@ function isTabSelected(id: BranchId): boolean {
 }
 
 function isPanelHidden(id: BranchId): boolean {
-  return isHydrated.value && selectedBranch.value !== id;
+  return isTabPanelHidden(isHydrated.value, selectedBranch.value, id);
 }
 
 function selectBranch(id: BranchId, moveFocus = false) {
@@ -68,17 +70,7 @@ function selectBranch(id: BranchId, moveFocus = false) {
 }
 
 function onTabKeydown(event: KeyboardEvent, currentIndex: number) {
-  let nextIndex: number | null = null;
-  if (event.key === "ArrowRight" || event.key === "ArrowDown") {
-    nextIndex = (currentIndex + 1) % BRANCH_IDS.length;
-  } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
-    nextIndex = (currentIndex - 1 + BRANCH_IDS.length) % BRANCH_IDS.length;
-  } else if (event.key === "Home") {
-    nextIndex = 0;
-  } else if (event.key === "End") {
-    nextIndex = BRANCH_IDS.length - 1;
-  }
-
+  const nextIndex = nextTabIndexForKey(event.key, currentIndex, BRANCH_IDS.length);
   if (nextIndex !== null) {
     event.preventDefault();
     selectBranch(BRANCH_IDS[nextIndex], true);
@@ -107,6 +99,7 @@ onMounted(() => {
           role="tab"
           class="rg-lens-tab"
           :data-branch="branch.id"
+          :aria-controls="panelId(branch.id)"
           :aria-selected="isTabSelected(branch.id) ? 'true' : 'false'"
           :tabindex="isTabSelected(branch.id) ? 0 : -1"
           @click="selectBranch(branch.id, false)"

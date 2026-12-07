@@ -167,3 +167,28 @@ export function branchVisibility(mode: BranchDisplayMode): { showA: boolean; sho
     showB: mode !== "a",
   };
 }
+
+export function isTabPanelHidden(
+  isHydrated: boolean,
+  selectedBranch: BranchId,
+  panelBranch: BranchId,
+): boolean {
+  return isHydrated && selectedBranch !== panelBranch;
+}
+
+/**
+ * Horizontal WAI-ARIA tablist keyboard navigation.
+ * Leaves ArrowUp / ArrowDown unbound so vertical page scrolling is preserved.
+ */
+export function nextTabIndexForKey(
+  key: string,
+  currentIndex: number,
+  count: number,
+): number | null {
+  if (count <= 0) return null;
+  if (key === "ArrowRight") return (currentIndex + 1) % count;
+  if (key === "ArrowLeft") return (currentIndex - 1 + count) % count;
+  if (key === "Home") return 0;
+  if (key === "End") return count - 1;
+  return null;
+}

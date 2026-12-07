@@ -166,11 +166,11 @@ class CheckSiteDistTests(unittest.TestCase):
                 lens_compare = (
                     f'<div class="rg-lens-compare">'
                     f'<div role="tablist" aria-label="{tablist_label}">'
-                    f'<button type="button" role="tab" id="rg-lens-tab-a" data-branch="a" aria-selected="true">Worktree A</button>'
-                    f'<button type="button" role="tab" id="rg-lens-tab-b" data-branch="b" aria-selected="false">Worktree B</button>'
+                    f'<button type="button" role="tab" id="rg-lens-tab-a" aria-controls="rg-lens-panel-a" data-branch="a" aria-selected="true">Worktree A</button>'
+                    f'<button type="button" role="tab" id="rg-lens-tab-b" aria-controls="rg-lens-panel-b" data-branch="b" aria-selected="false">Worktree B</button>'
                     "</div>"
-                    '<div role="tabpanel" data-branch="a" aria-labelledby="rg-lens-tab-a">main unstyle:591</div>'
-                    '<div role="tabpanel" data-branch="b" aria-labelledby="rg-lens-tab-b">fixture/plain-output plain_terminal_text:603</div>'
+                    '<div role="tabpanel" id="rg-lens-panel-a" data-branch="a" aria-labelledby="rg-lens-tab-a">main unstyle:591</div>'
+                    '<div role="tabpanel" id="rg-lens-panel-b" data-branch="b" aria-labelledby="rg-lens-tab-b">fixture/plain-output plain_terminal_text:603</div>'
                     "</div>"
                 )
                 extra = (
@@ -441,8 +441,8 @@ class CheckSiteDistTests(unittest.TestCase):
             home_html = dist / "en" / "index.html"
             home_html.write_text(
                 home_html.read_text(encoding="utf-8").replace(
-                    'role="tabpanel" data-branch="b"',
-                    'role="tabpanel" data-branch="b" hidden',
+                    'id="rg-lens-panel-b" data-branch="b"',
+                    'id="rg-lens-panel-b" data-branch="b" hidden',
                 ),
                 encoding="utf-8",
             )
@@ -462,6 +462,65 @@ class CheckSiteDistTests(unittest.TestCase):
             rc, _, stderr = self._run_checker(dist, "production")
             self.assertEqual(rc, 1)
             self.assertIn("Layer-Lens tabpanel 'b' missing verified T2 evidence token 'plain_terminal_text:603'", stderr)
+
+    def test_rejects_home_layer_lens_missing_or_mismatched_aria_controls(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            self._build_minimal_dist(dist, mode="production")
+            home_html = dist / "en" / "index.html"
+            home_html.write_text(
+                home_html.read_text(encoding="utf-8").replace(' aria-controls="rg-lens-panel-a"', ""),
+                encoding="utf-8",
+            )
+            rc, _, stderr = self._run_checker(dist, "production")
+            self.assertEqual(rc, 1)
+            self.assertIn("Layer-Lens tab 'a' missing aria-controls", stderr)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            self._build_minimal_dist(dist, mode="production")
+            home_html = dist / "en" / "index.html"
+            home_html.write_text(
+                home_html.read_text(encoding="utf-8").replace(
+                    'aria-controls="rg-lens-panel-b"',
+                    'aria-controls="rg-lens-panel-wrong"',
+                ),
+                encoding="utf-8",
+            )
+            rc, _, stderr = self._run_checker(dist, "production")
+            self.assertEqual(rc, 1)
+            self.assertIn("Layer-Lens tab 'b' aria-controls='rg-lens-panel-wrong', expected 'rg-lens-panel-b'", stderr)
+
+    def test_rejects_home_vi_layer_lens_english_tablist_label(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            self._build_minimal_dist(dist, mode="production")
+            home_html = dist / "vi" / "index.html"
+            home_html.write_text(
+                home_html.read_text(encoding="utf-8").replace(
+                    "So sánh hai worktree Click 8.1.7 cho strip_ansi",
+                    "Compare Click 8.1.7 worktrees for strip_ansi",
+                ),
+                encoding="utf-8",
+            )
+            rc, _, stderr = self._run_checker(dist, "production")
+            self.assertEqual(rc, 1)
+            self.assertIn("missing localized Layer-Lens role='tablist' aria-label containing 'So sánh'", stderr)
+
+    def test_lens_tabpanel_parser_handles_void_elements(self) -> None:
+        parser = check_site_dist.DistPageParser()
+        parser.feed(
+            '<div role="tabpanel" id="rg-lens-panel-a" data-branch="a" aria-labelledby="rg-lens-tab-a">'
+            '<p>main<br><img src="/x.png" alt="x"><br />unstyle:591</p>'
+            "</div>"
+            '<div role="tabpanel" id="rg-lens-panel-b" data-branch="b" aria-labelledby="rg-lens-tab-b">'
+            "<p>fixture/plain-output plain_terminal_text:603</p>"
+            "</div>"
+        )
+        self.assertEqual(set(parser.lens_panels.keys()), {"a", "b"})
+        self.assertEqual(parser.lens_panels["a"][0], "rg-lens-panel-a")
+        self.assertIn("unstyle:591", parser.lens_panels["a"][3])
+        self.assertIn("plain_terminal_text:603", parser.lens_panels["b"][3])
 
 
 if __name__ == "__main__":

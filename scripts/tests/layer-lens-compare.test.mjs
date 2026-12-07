@@ -6,6 +6,8 @@ import {
   LAYER_LENS_COPY,
   LAYER_LENS_TARGET,
   branchVisibility,
+  isTabPanelHidden,
+  nextTabIndexForKey,
   resolveCompareLocale,
 } from "../../src/.vitepress/theme/blueprint/layerLensCompare.ts";
 import { SHOTS, STATION_LABELS } from "../../src/.vitepress/theme/blueprint/world.ts";
@@ -70,4 +72,26 @@ test("localized ARIA and control copy exists and is distinct across EN, ZH, and 
   }
 
   assert.equal(tablistLabels.size, 3);
+});
+
+test("isTabPanelHidden keeps both panels visible before hydration and hides only the inactive panel after", () => {
+  assert.equal(isTabPanelHidden(false, "a", "a"), false);
+  assert.equal(isTabPanelHidden(false, "a", "b"), false);
+  assert.equal(isTabPanelHidden(true, "a", "a"), false);
+  assert.equal(isTabPanelHidden(true, "a", "b"), true);
+  assert.equal(isTabPanelHidden(true, "b", "a"), true);
+  assert.equal(isTabPanelHidden(true, "b", "b"), false);
+});
+
+test("nextTabIndexForKey handles horizontal tablist keys and ignores vertical scroll keys", () => {
+  assert.equal(nextTabIndexForKey("ArrowRight", 0, 2), 1);
+  assert.equal(nextTabIndexForKey("ArrowRight", 1, 2), 0);
+  assert.equal(nextTabIndexForKey("ArrowLeft", 0, 2), 1);
+  assert.equal(nextTabIndexForKey("ArrowLeft", 1, 2), 0);
+  assert.equal(nextTabIndexForKey("Home", 1, 2), 0);
+  assert.equal(nextTabIndexForKey("End", 0, 2), 1);
+  assert.equal(nextTabIndexForKey("ArrowDown", 0, 2), null);
+  assert.equal(nextTabIndexForKey("ArrowUp", 1, 2), null);
+  assert.equal(nextTabIndexForKey("Enter", 0, 2), null);
+  assert.equal(nextTabIndexForKey("ArrowRight", 0, 0), null);
 });
