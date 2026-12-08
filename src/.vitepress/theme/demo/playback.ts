@@ -3,6 +3,7 @@ export interface DemoPlaybackInputs {
   intersecting: boolean;
   contentSkipped: boolean;
   tabVisible: boolean;
+  backendActive?: boolean;
   disposed?: boolean;
 }
 
@@ -11,7 +12,7 @@ export interface DemoPlaybackInputs {
  * condition allows active animation. Any false condition stops rAF completely (0% CPU).
  */
 export function shouldRunDemo(inputs: DemoPlaybackInputs): boolean {
-  if (inputs.disposed) return false;
+  if (inputs.disposed || inputs.backendActive === false) return false;
   return !inputs.userPaused && inputs.intersecting && !inputs.contentSkipped && inputs.tabVisible;
 }
 

@@ -136,12 +136,13 @@ test("DEMO_SHOTS defines 6 contiguous English scenes with zero banned KPI or tra
   }
 });
 
-test("shouldRunDemo enforces 0% CPU stop conditions across pause, viewport, content-visibility, tab, and dispose", () => {
+test("shouldRunDemo enforces 0% CPU stop conditions across pause, viewport, content-visibility, tab, backend, and dispose", () => {
   const base = {
     userPaused: false,
     intersecting: true,
     contentSkipped: false,
     tabVisible: true,
+    backendActive: true,
     disposed: false,
   };
   assert.equal(shouldRunDemo(base), true);
@@ -149,6 +150,7 @@ test("shouldRunDemo enforces 0% CPU stop conditions across pause, viewport, cont
   assert.equal(shouldRunDemo({ ...base, intersecting: false }), false);
   assert.equal(shouldRunDemo({ ...base, contentSkipped: true }), false);
   assert.equal(shouldRunDemo({ ...base, tabVisible: false }), false);
+  assert.equal(shouldRunDemo({ ...base, backendActive: false }), false);
   assert.equal(shouldRunDemo({ ...base, disposed: true }), false);
 });
 

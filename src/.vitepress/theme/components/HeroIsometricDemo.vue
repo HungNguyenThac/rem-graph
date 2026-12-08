@@ -17,6 +17,8 @@ const prefersReducedMotion = ref(false);
 const intersecting = ref(true);
 const contentSkipped = ref(false);
 const tabVisible = ref(true);
+const workerFailed = ref(false);
+const disposed = ref(false);
 const renderBackend = ref<"worker" | "main" | "static">("static");
 
 const hud = ref<DemoHudState>({
@@ -35,7 +37,8 @@ const isActivelyPlaying = computed(() =>
     intersecting: intersecting.value,
     contentSkipped: contentSkipped.value,
     tabVisible: tabVisible.value,
-    disposed,
+    backendActive: !workerFailed.value,
+    disposed: disposed.value,
   }),
 );
 
@@ -47,7 +50,6 @@ let motionQuery: MediaQueryList | null = null;
 let initRaf: number | null = null;
 let resizeRaf: number | null = null;
 let initialized = false;
-let disposed = false;
 
 function currentTheme(): DemoTheme {
   return isDark.value ? "dark" : "light";
@@ -64,11 +66,13 @@ function syncEnginePlayback(): void {
 }
 
 function togglePlayback(): void {
+  if (workerFailed.value) return;
   userPaused.value = !userPaused.value;
   syncEnginePlayback();
 }
 
 function jumpToShot(index: number): void {
+  if (workerFailed.value) return;
   hud.value = { ...hud.value, shotIndex: index };
   if (worker) {
     worker.postMessage({ type: "jump", index });
@@ -78,7 +82,7 @@ function jumpToShot(index: number): void {
 }
 
 function sendResize(): void {
-  if (disposed) return;
+  if (disposed.value) return;
   const stage = stageEl.value;
   if (!stage) return;
   const rect = stage.getBoundingClientRect();
@@ -118,7 +122,7 @@ function onMotionChange(event: MediaQueryListEvent): void {
 }
 
 async function initEngine(): Promise<void> {
-  if (initialized || disposed) return;
+  if (initialized || disposed.value) return;
   const canvas = canvasEl.value;
   const stage = stageEl.value;
   if (!canvas || !stage) return;
@@ -138,13 +142,15 @@ async function initEngine(): Promise<void> {
     typeof Worker !== "undefined" && typeof canvas.transferControlToOffscreen === "function";
 
   if (canUseOffscreenWorker) {
+    let w: Worker | null = null;
     try {
-      const offscreen = canvas.transferControlToOffscreen();
-      const w = new Worker(new URL("../demo/demo.worker.ts", import.meta.url), {
+      // Construct Worker before transferControlToOffscreen() so the canvas stays usable
+      // for the main-thread fallback if Worker creation is blocked (e.g. strict CSP).
+      w = new Worker(new URL("../demo/demo.worker.ts", import.meta.url), {
         type: "module",
       });
       w.addEventListener("message", (ev: MessageEvent<{ type: string; state?: DemoHudState }>) => {
-        if (disposed) return;
+        if (disposed.value) return;
         if (ev.data.type === "ready") {
           canvasReady.value = true;
         } else if (ev.data.type === "hud" && ev.data.state) {
@@ -152,13 +158,16 @@ async function initEngine(): Promise<void> {
         }
       });
       w.addEventListener("error", () => {
-        w.terminate();
+        w?.terminate();
         if (worker === w) {
           worker = null;
         }
+        workerFailed.value = true;
+        userPaused.value = true;
         canvasReady.value = false;
         renderBackend.value = "static";
       });
+      const offscreen = canvas.transferControlToOffscreen();
       w.postMessage(
         {
           type: "init",
@@ -175,29 +184,37 @@ async function initEngine(): Promise<void> {
       renderBackend.value = "worker";
       return;
     } catch {
+      w?.terminate();
       // Fall through cleanly to main-thread fallback if Worker creation is restricted
     }
   }
 
-  const { IsometricDemoEngine: EngineCtor } = await import("../demo/engine");
-  if (disposed) return;
-  const engine = new EngineCtor(canvas, {
-    theme,
-    width: dims.width,
-    height: dims.height,
-    dpr: dims.dpr,
-    onHudChange: (state) => {
-      if (!disposed) {
-        hud.value = state;
-      }
-    },
-  });
-  engine.renderOnce();
-  fallbackEngine = engine;
-  renderBackend.value = "main";
-  canvasReady.value = true;
-  if (isActivelyPlaying.value) {
-    engine.start();
+  try {
+    const { IsometricDemoEngine: EngineCtor } = await import("../demo/engine");
+    if (disposed.value) return;
+    const engine = new EngineCtor(canvas, {
+      theme,
+      width: dims.width,
+      height: dims.height,
+      dpr: dims.dpr,
+      onHudChange: (state) => {
+        if (!disposed.value) {
+          hud.value = state;
+        }
+      },
+    });
+    engine.renderOnce();
+    fallbackEngine = engine;
+    renderBackend.value = "main";
+    canvasReady.value = true;
+    if (isActivelyPlaying.value) {
+      engine.start();
+    }
+  } catch {
+    workerFailed.value = true;
+    userPaused.value = true;
+    canvasReady.value = false;
+    renderBackend.value = "static";
   }
 }
 
@@ -254,7 +271,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
-  disposed = true;
+  disposed.value = true;
   if (initRaf !== null) {
     cancelAnimationFrame(initRaf);
     initRaf = null;
@@ -301,13 +318,15 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="rg-demo-actions">
-        <span v-if="prefersReducedMotion && userPaused" class="rg-demo-status">
+        <span v-if="workerFailed" class="rg-demo-status">Static preview</span>
+        <span v-else-if="prefersReducedMotion && userPaused" class="rg-demo-status">
           Reduced motion · static
         </span>
         <button
           type="button"
           class="rg-demo-play-btn"
           :data-state="userPaused ? 'paused' : 'playing'"
+          :disabled="workerFailed"
           @click="togglePlayback">
           {{ userPaused ? "Play demo" : "Pause demo" }}
         </button>
@@ -355,6 +374,7 @@ onBeforeUnmount(() => {
         class="rg-demo-chapter-btn"
         :data-active="shot.index === hud.shotIndex ? 'true' : 'false'"
         :aria-pressed="shot.index === hud.shotIndex ? 'true' : 'false'"
+        :disabled="workerFailed"
         @click="jumpToShot(shot.index)">
         {{ shot.shortLabel }}
       </button>

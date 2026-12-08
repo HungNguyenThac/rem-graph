@@ -665,6 +665,25 @@ class CheckSiteDistTests(unittest.TestCase):
             self.assertIn("missing compiled demo.worker-*.js Web Worker bundle", stderr)
             self.assertIn("unexpected legacy video asset in dist: media/usecase-demo-light.mp4", stderr)
 
+    def test_rejects_home_video_tag_and_invalid_chapter_aria_pressed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            self._build_minimal_dist(dist, mode="production")
+            home_html = dist / "en" / "index.html"
+            home_html.write_text(
+                home_html.read_text(encoding="utf-8")
+                .replace(
+                    'class="rg-demo-chapter-btn" aria-pressed="true"',
+                    'class="rg-demo-chapter-btn" aria-pressed="false"',
+                )
+                .replace("</figure>", "<video src='/media/demo.mp4'></video></figure>", 1),
+                encoding="utf-8",
+            )
+            rc, _, stderr = self._run_checker(dist, "production")
+            self.assertEqual(rc, 1)
+            self.assertIn("must expose one aria-pressed='true' and five 'false'", stderr)
+            self.assertIn("unexpected <video> tag on homepage", stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
