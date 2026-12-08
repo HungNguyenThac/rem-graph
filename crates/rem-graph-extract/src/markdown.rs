@@ -26,10 +26,8 @@ pub struct MdSection {
 /// `.markdown`, ASCII case-insensitive).
 #[must_use]
 pub fn is_markdown_path(path: &str) -> bool {
-    if path.ends_with('/') || path.ends_with('\\') {
-        return false;
-    }
-    Path::new(path)
+    let file_name = path.rsplit(['/', '\\']).next().unwrap_or("");
+    Path::new(file_name)
         .extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| {
@@ -127,11 +125,10 @@ fn collect_document_headings(root: Node<'_>, source: &[u8], out: &mut Vec<RawHea
     while let Some(node) = stack.pop() {
         match node.kind() {
             "document" | "section" => {
+                let start = stack.len();
                 let mut cursor = node.walk();
-                let children: Vec<Node<'_>> = node.children(&mut cursor).collect();
-                for child in children.into_iter().rev() {
-                    stack.push(child);
-                }
+                stack.extend(node.children(&mut cursor));
+                stack[start..].reverse();
             }
             "atx_heading" => {
                 if let Some(heading) = parse_atx_heading(node, source) {
@@ -150,19 +147,17 @@ fn collect_document_headings(root: Node<'_>, source: &[u8], out: &mut Vec<RawHea
 
 fn parse_atx_heading(node: Node<'_>, source: &[u8]) -> Option<RawHeading> {
     let mut cursor = node.walk();
-    let mut level = None;
-    for child in node.children(&mut cursor) {
-        level = match child.kind() {
+    let level = node
+        .children(&mut cursor)
+        .find_map(|child| match child.kind() {
             "atx_h1_marker" => Some(1),
             "atx_h2_marker" => Some(2),
             "atx_h3_marker" => Some(3),
             "atx_h4_marker" => Some(4),
             "atx_h5_marker" => Some(5),
             "atx_h6_marker" => Some(6),
-            _ => level,
-        };
-    }
-    let level = level?;
+            _ => None,
+        })?;
 
     let raw_text = node
         .child_by_field_name("heading_content")
@@ -201,22 +196,13 @@ fn clean_atx_heading_text(raw: &str) -> String {
 
 fn parse_setext_heading(node: Node<'_>, source: &[u8]) -> Option<RawHeading> {
     let mut cursor = node.walk();
-    let mut level = None;
-    let mut underline_line = None;
-    for child in node.children(&mut cursor) {
-        match child.kind() {
-            "setext_h1_underline" => {
-                level = Some(1);
-                underline_line = Some(child.start_position().row + 1);
-            }
-            "setext_h2_underline" => {
-                level = Some(2);
-                underline_line = Some(child.start_position().row + 1);
-            }
-            _ => {}
-        }
-    }
-    let level = level?;
+    let (level, underline_line) =
+        node.children(&mut cursor)
+            .find_map(|child| match child.kind() {
+                "setext_h1_underline" => Some((1, child.start_position().row + 1)),
+                "setext_h2_underline" => Some((2, child.start_position().row + 1)),
+                _ => None,
+            })?;
 
     let raw_text = node
         .child_by_field_name("heading_content")
@@ -230,7 +216,7 @@ fn parse_setext_heading(node: Node<'_>, source: &[u8]) -> Option<RawHeading> {
         .join(" ");
 
     let heading_line = node.start_position().row + 1;
-    let heading_end_line = underline_line.unwrap_or(heading_line).max(heading_line);
+    let heading_end_line = underline_line.max(heading_line);
 
     Some(RawHeading {
         level,
@@ -254,6 +240,7 @@ mod tests {
             "notes.markdown",
             "NOTES.MARKDOWN",
             "a/b/c/file.md",
+            "a\\b\\file.md",
         ] {
             assert!(is_markdown_path(valid), "expected markdown path: {valid}");
         }
@@ -261,6 +248,8 @@ mod tests {
         for invalid in [
             "",
             ".md",
+            "dir/.md",
+            "dir\\.md",
             "README",
             "README.md.bak",
             "notes.txt",
@@ -558,9 +547,19 @@ after list
                 expected: vec![],
             },
             Case {
-                name: "no trailing newline at eof for atx and setext",
+                name: "no trailing newline at eof for setext",
                 input: "# First\n\nSecond\n------",
                 expected: vec![sec(1, "First", 1, 4), sec(2, "Second", 3, 4)],
+            },
+            Case {
+                name: "no trailing newline at eof for atx",
+                input: "# First\n\n## Final ATX",
+                expected: vec![sec(1, "First", 1, 3), sec(2, "Final ATX", 3, 3)],
+            },
+            Case {
+                name: "atx closing hashes preceded by tab",
+                input: "## Tabbed\t##\n###\tTab Before And After\t###\t\n",
+                expected: vec![sec(2, "Tabbed", 1, 2), sec(3, "Tab Before And After", 2, 2)],
             },
             Case {
                 name: "unclosed fenced code block at eof ignores inner hashes",
