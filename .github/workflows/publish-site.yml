@@ -34,6 +34,7 @@ on:
       - "scripts/prepare-site.py"
       - "scripts/check-site-baseline.py"
       - "scripts/check-site-dist.py"
+      - "scripts/verify-site-release.py"
       - "scripts/tests/**"
       - ".github/workflows/docs-site.yml"
       - ".github/workflows/publish-site.yml"
