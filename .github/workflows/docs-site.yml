@@ -33,8 +33,11 @@ on:
       - "scripts/check-site-dist.py"
       - "scripts/tests/site-pipeline.test.sh"
       - "scripts/tests/test_site_pipeline.py"
+      - "scripts/tests/test_site_seo.py"
       - "scripts/tests/blueprint-world.test.mjs"
       - "scripts/tests/layer-lens-compare.test.mjs"
+      - "scripts/tests/hero-demo.test.mjs"
+      - "scripts/tests/site-seo.test.mjs"
       - ".github/workflows/docs-site.yml"
       - ".github/workflows/publish-site.yml"
 
@@ -85,7 +88,8 @@ jobs:
       - name: Build and check production artifact (indexable)
         env:
           SITE_TARGET: production
+          SITE_ORIGIN: https://remgraph.example
         run: |
           pnpm build --outDir ./dist-production
           python3 scripts/check-site-baseline.py dist-production production
-          python3 scripts/check-site-dist.py dist-production production
+          python3 scripts/check-site-dist.py dist-production production --origin "$SITE_ORIGIN"
