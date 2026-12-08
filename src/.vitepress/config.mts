@@ -1,5 +1,37 @@
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitepress";
 import type { DefaultTheme } from "vitepress";
+import {
+  LOCALE_SEO,
+  type RouteSeoManifest,
+  buildSeoHeadTags,
+  filterSitemapItems,
+  isHomeRoute,
+  relativePathToRouteUrl,
+  resolveSiteOrigin,
+  sanitizePageTitle,
+} from "./seo";
+
+function loadRouteSeoManifest(): RouteSeoManifest {
+  const candidates = [
+    path.resolve(process.cwd(), ".site-stage/.vitepress/site-routes.json"),
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), "site-routes.json"),
+  ];
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) {
+      return JSON.parse(readFileSync(candidate, "utf-8")) as RouteSeoManifest;
+    }
+  }
+  throw new Error(
+    `Missing staged route SEO manifest site-routes.json (checked: ${candidates.join(", ")}). Run python3 scripts/prepare-site.py first.`,
+  );
+}
+
+const isProduction = process.env.SITE_TARGET === "production";
+const siteOrigin = resolveSiteOrigin(process.env.SITE_ORIGIN, isProduction);
+const routeSeoManifest = loadRouteSeoManifest();
 
 function makeSidebar(
   prefix: string,
@@ -108,6 +140,44 @@ export default defineConfig({
   cleanUrls: true,
   outDir: "../src/.vitepress/dist",
   cacheDir: "../src/.vitepress/cache",
+  sitemap: isProduction
+    ? {
+        hostname: siteOrigin,
+        transformItems: (items) => filterSitemapItems(items, routeSeoManifest),
+      }
+    : undefined,
+  transformPageData(pageData) {
+    const routeUrl = relativePathToRouteUrl(pageData.relativePath);
+    const routeMeta = routeSeoManifest.routes[routeUrl];
+    if (!routeMeta) {
+      return;
+    }
+    const localeCfg = LOCALE_SEO[routeMeta.locale];
+    if (isHomeRoute(routeUrl)) {
+      pageData.title = localeCfg.homeTitle;
+      pageData.titleTemplate = false;
+    } else if (pageData.title) {
+      pageData.title = sanitizePageTitle(pageData.title);
+    }
+    if (!pageData.description?.trim()) {
+      pageData.description = localeCfg.description;
+    }
+  },
+  transformHead(ctx) {
+    const routeUrl = relativePathToRouteUrl(ctx.pageData.relativePath);
+    const routeMeta = routeSeoManifest.routes[routeUrl];
+    if (!routeMeta) {
+      return;
+    }
+    return buildSeoHeadTags({
+      routeUrl,
+      routeMeta,
+      siteOrigin,
+      title: ctx.title,
+      description: ctx.description,
+      isProduction,
+    });
+  },
   markdown: {
     anchor: {
       slugify: githubSlugify,
@@ -120,19 +190,18 @@ export default defineConfig({
       },
     },
   },
-  head:
-    process.env.SITE_TARGET === "production"
-      ? [
-          ["meta", { name: "color-scheme", content: "light dark" }],
-          ["link", { rel: "icon", type: "image/svg+xml", href: "/rem-graph-logo.svg" }],
-          ["noscript", {}, '<link rel="stylesheet" href="/nojs-dark.css">'],
-        ]
-      : [
-          ["meta", { name: "color-scheme", content: "light dark" }],
-          ["link", { rel: "icon", type: "image/svg+xml", href: "/rem-graph-logo.svg" }],
-          ["noscript", {}, '<link rel="stylesheet" href="/nojs-dark.css">'],
-          ["meta", { name: "robots", content: "noindex" }],
-        ],
+  head: isProduction
+    ? [
+        ["meta", { name: "color-scheme", content: "light dark" }],
+        ["link", { rel: "icon", type: "image/svg+xml", href: "/rem-graph-logo.svg" }],
+        ["noscript", {}, '<link rel="stylesheet" href="/nojs-dark.css">'],
+      ]
+    : [
+        ["meta", { name: "color-scheme", content: "light dark" }],
+        ["link", { rel: "icon", type: "image/svg+xml", href: "/rem-graph-logo.svg" }],
+        ["noscript", {}, '<link rel="stylesheet" href="/nojs-dark.css">'],
+        ["meta", { name: "robots", content: "noindex" }],
+      ],
   themeConfig: {
     logo: "/rem-graph-logo.svg",
     socialLinks: [{ icon: "github", link: "https://github.com/HungNguyenThac/rem-graph" }],
@@ -141,6 +210,7 @@ export default defineConfig({
     root: {
       label: "简体中文",
       lang: "zh-CN",
+      description: LOCALE_SEO.zh.description,
       link: "/",
       themeConfig: {
         nav: [
@@ -182,6 +252,7 @@ export default defineConfig({
     en: {
       label: "English",
       lang: "en",
+      description: LOCALE_SEO.en.description,
       link: "/en/",
       themeConfig: {
         nav: [
@@ -223,6 +294,7 @@ export default defineConfig({
     vi: {
       label: "Tiếng Việt",
       lang: "vi",
+      description: LOCALE_SEO.vi.description,
       link: "/vi/",
       themeConfig: {
         nav: [
