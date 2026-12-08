@@ -156,7 +156,7 @@
         },
         {
           "name": "rem_graph_explore",
-          "description": "PRIMARY TOOL: call FIRST for almost any question or before an edit (how X works, architecture, a bug, where X is, symbols you are about to change). One capped call returns the relevant symbols grouped by file and the call path among them, usually replacing a search/Read/Grep loop. `full` mode includes their verbatim source: treat it as already Read, do NOT re-open it. `skeleton` mode omits source: read the bodies you need with rem_graph_node `symbols`.",
+          "description": "How code connects: the call path between symbols, or an overview of an area, in one capped call (relevant symbols grouped by file). For a known symbol use rem_graph_node; if you know no names, locate them with rem_graph_semantic first. `skeleton` mode omits source: read bodies with rem_graph_node `symbols`. `full` mode includes verbatim source: treat it as already Read, do NOT re-open it.",
           "inputSchema": {
             "type": "object",
             "properties": {

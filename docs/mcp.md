@@ -332,7 +332,7 @@ so their `rem_graph_flow` hint also names `rem-graph flows show <id>`.
 
 | Tool                 | Purpose                                                                                                                                                                                                                                                 |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rem_graph_explore`  | PRIMARY tool: blast radius + relationship map + dynamic-dispatch boundaries + source blocks, or a source-free skeleton (output is size-adaptive to project scale).                                                                                      |
+| `rem_graph_explore`  | How code connects: blast radius + relationship map + dynamic-dispatch boundaries + source blocks, or a source-free skeleton (output is size-adaptive to project scale).                                                                                 |
 | `rem_graph_search`   | FTS5 + multi-signal scored symbol search.                                                                                                                                                                                                               |
 | `rem_graph_node`     | Symbol-first reader (`symbol` or `symbols: [...]`, bodies by default + compact trail) or file slice (large files return a symbol map with line ranges first).                                                                                           |
 | `rem_graph_callers`  | Callers of a symbol (along calls/references/imports edges).                                                                                                                                                                                             |
@@ -360,10 +360,11 @@ an index or a change to user files, so the hint stays `true`.
 
 ## Tool Usage Notes
 
-**`rem_graph_explore`** is the primary entry point for agent queries. One call
-returns the symbols relevant to a query, their verbatim source grouped by file,
-plus the call/impact graph around them. Prefer it over individual `callers`/
-`callees` chains when surveying an unfamiliar area.
+**`rem_graph_explore`** answers how code connects. One call returns the symbols
+relevant to a query, their verbatim source grouped by file, plus the call/impact
+graph around them. Prefer it over individual `callers`/`callees` chains when
+surveying an unfamiliar area. The instructions and tool descriptions send a known
+name to `rem_graph_node` and an unknown one to `rem_graph_semantic` first.
 
 `mode` is `"full"` (source, as above) or `"skeleton"`: blast radius,
 relationships (at every project size), dynamic boundaries and the ranked files

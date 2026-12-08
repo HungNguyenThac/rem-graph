@@ -147,6 +147,11 @@ confined to `codegraph_explore` and `codegraph_status`.
   them set the output is unchanged. This skeleton is a whole-answer mode, not
   colby's off-spine skeletonization below, which stays deferred
   ([usage notes](../mcp.md#tool-usage-notes)).
+- **Agent routing is narrowest-tool first.** The ported instructions and
+  `explore` description told agents to call `explore` first for almost any
+  question. RemGraph's instructions, tool description, installer block and skill
+  send known names to `node`, unknown names to `semantic`, and call paths and area
+  overviews to `explore`.
 - **`initialize` instructions follow the listed tools.** Tools hidden by
   `REM_GRAPH_MCP_TOOLS` are not recommended by the instructions
   ([tool set](../mcp.md#default-vs-full-tool-set)).

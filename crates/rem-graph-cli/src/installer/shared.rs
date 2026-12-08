@@ -30,7 +30,7 @@ When a repository contains a `.rem-graph/` directory, use RemGraph before grep/f
 
 Before the first query in a repository, verify that the index is usable:
 
-- **MCP:** `rem_graph_status`
+- **MCP:** `rem_graph_status`, if the session lists it
 - **Shell:** `rem-graph status . --json`
 
 Do not infer index readiness from the directory alone. Follow the recovery guidance reported by `status`; do not initialize or rebuild an index unless the user requests it or `status` explicitly requires it.
@@ -42,12 +42,13 @@ Shell project-path syntax differs by command family:
 
 Do not append the project as a positional argument to a research command. If the shell rejects an argument, run `rem-graph <command> --help` and correct the syntax before falling back to grep/find.
 
-For code research:
+For code research, start with the narrowest tool that answers:
 
-- Start with `rem_graph_explore` for an area, feature, or call flow.
-- Use `rem_graph_search` to locate a known symbol.
-- Use `rem_graph_node` for one or more symbols (`symbol` or `symbols: [...]`, bodies by default plus compact caller/callee trail), or a file slice (`file` + `offset`/`limit`; files over 200 lines without `limit` return a symbol map with line ranges first).
-- If MCP tools are unavailable, use `rem-graph explore`, `rem-graph search`, and `rem-graph node`.
+- Use `rem_graph_node` for one or more known symbols (`symbol` or `symbols: [...]`, bodies by default plus compact caller/callee trail), or a file slice (`file` + `offset`/`limit`; files over 200 lines without `limit` return a symbol map with line ranges first).
+- Use `rem_graph_search` to locate a partial name.
+- Use `rem_graph_semantic` with `maxSnippetLines: 0` when you know no names.
+- Use `rem_graph_explore` for call paths between symbols or an area overview (`mode: \"skeleton\"` to locate).
+- For a tool the session does not list, use `rem-graph node`, `rem-graph search`, `rem-graph semantic`, or `rem-graph explore`.
 
 If there is no `.rem-graph/` directory, do not create one unless the user asks.
 <!-- REM_GRAPH_END -->";
@@ -1212,6 +1213,11 @@ mod tests {
         assert!(text.contains("`rem_graph_status`"));
         assert!(text.contains("`rem-graph status . --json`"));
         assert!(text.contains("`rem_graph_search`"));
+        let at = |tool: &str| text.find(&format!("Use `{tool}`")).expect(tool);
+        assert!(
+            at("rem_graph_node") < at("rem_graph_explore"),
+            "narrowest first"
+        );
         assert!(text.contains("`rem-graph search \"<symbol>\" -p .`"));
         assert!(text.contains("`rem-graph <command> --help`"));
         assert!(text.contains("caller/callee trail"));

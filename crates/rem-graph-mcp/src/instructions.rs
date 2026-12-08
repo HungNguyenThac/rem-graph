@@ -6,9 +6,11 @@
 //! the byte content matches what `initialize` returned. The MCP client surfaces
 //! this in the agent's system prompt (see that file's doc comment).
 //!
-//! The body diverges from upstream in two ways: it follows the tools the session
-//! lists ([`render_server_instructions`]), and the `rem_graph_explore` text holds
-//! in both its `full` and `skeleton` modes.
+//! The body diverges from upstream in three ways: it follows the tools the session
+//! lists ([`render_server_instructions`]), the `rem_graph_explore` text holds in
+//! both its `full` and `skeleton` modes, and it routes to the narrowest tool
+//! first, as `skills/rem-graph/SKILL.md` does, where upstream says to call
+//! `explore` first.
 //!
 //! One section is NOT upstream text: "Supported languages" (#671) is GENERATED
 //! from this build's own [`Language`] registry, so it
@@ -125,15 +127,16 @@ round-trips than reading files yourself.
 ## Use rem-graph instead of reading files — for questions AND edits
 
 Whether you're answering "how does X work" or implementing a change (fixing
-a bug, adding a feature), reach for rem-graph before you Read. For
-understanding, answer DIRECTLY — usually with ONE `rem_graph_explore` call.
-`rem_graph_explore` takes either a natural-language question or a bag of
-symbol/file names and returns the relevant symbols grouped by file. In
-`full` mode that includes their verbatim source, so it is Read-equivalent and
-most often the ONLY rem-graph call you need. In `skeleton` mode (the `mode`
-argument, or the project's `[explore] default_mode`) it lists them without
-source: fetch the bodies you need with one `rem_graph_node` `symbols: [...]`
-call. RemGraph IS the pre-built search index — so
+a bug, adding a feature), reach for rem-graph before you Read. Start with the
+narrowest tool that answers: `rem_graph_node` for names you know,
+`rem_graph_semantic` to find names you do not, and `rem_graph_explore` for how
+symbols connect. `rem_graph_explore` takes either a natural-language question or
+a bag of symbol/file names and returns the relevant symbols grouped by file. In
+`skeleton` mode (the `mode` argument, or the project's `[explore] default_mode`)
+it lists them without source: use it to locate, then fetch the bodies you need
+with one `rem_graph_node` `symbols: [...]` call. In `full` mode it includes
+their verbatim source, so it is Read-equivalent: ask for that when you need many
+bodies along one path. RemGraph IS the pre-built search index — so
 delegating the lookup to a separate file-reading sub-task/agent, or
 running your own grep + read loop, repeats work rem-graph already did and
 costs more for the same answer. Reach for raw Read/Grep only to confirm a
@@ -142,15 +145,15 @@ typically one to a few calls; a grep/read exploration is dozens.
 
 ## Tool selection by intent
 
-- **Almost any question — "how does X work", architecture, a bug, "what/where is X", or surveying an area** → `rem_graph_explore` (PRIMARY — call FIRST; ONE capped call returns the relevant symbols grouped by file)
-- **"How does X reach/become Y? / the flow / the path from X to Y"** → `rem_graph_explore`, naming the symbols that span the flow (e.g. `mutateElement renderScene`) — it surfaces the call path among them, including dynamic-dispatch hops (callbacks, React re-render, JSX children) grep can't follow
-- **"What is the symbol named X?" (just its location)** → `rem_graph_search`
-- **Locating code by MEANING when you do not know its names** (the words differ from the identifiers) → `rem_graph_semantic`: file paths, line ranges and snippets only, no graph. Then pass the names it finds to `rem_graph_explore` to trace the flow. Already know the names? Skip it and call `rem_graph_explore` directly
+- **About to read or edit known symbol(s) (by name or exact node ID)** → `rem_graph_node` with `symbol` or `symbols: [...]` (up to 10 in one call; `includeCode` defaults to `true`, pass `trail: false` to omit trails, pass `file` to pin overloaded names): returns verbatim source PLUS a compact caller/callee trail grouped by file, so you inspect only the symbols you need instead of whole files. For a container (class/interface), it returns a member outline ready for a `symbols` follow-up
+- **Reading a specific source FILE slice (or small file)** → `rem_graph_node` with `file` alone (path, basename, or `path:start-end`). Files up to `[node] large_file_lines` (default 200) or calls with an explicit `limit` return `<n>\t<line>` source plus dependents; larger files without `limit` return a symbol map with line ranges so you can fetch specific symbols via `symbols: [...]` or slice with `offset`/`limit`. Pass `symbolsOnly: true` for just the symbol map. Fall back to `Read` for unindexed files (configs, docs) or when you must inspect an edited file before editing
 - **"What calls this?"** → `rem_graph_callers`
 ?callees - **"What does this call?"** → `rem_graph_callees`
 ?impact - **"What would changing this break?"** → `rem_graph_impact`
-- **About to read or edit known symbol(s) (by name or exact node ID)** → `rem_graph_node` with `symbol` or `symbols: [...]` (up to 10 in one call; `includeCode` defaults to `true`, pass `trail: false` to omit trails, pass `file` to pin overloaded names): returns verbatim source PLUS a compact caller/callee trail grouped by file, so you inspect only the symbols you need instead of whole files. For a container (class/interface), it returns a member outline ready for a `symbols` follow-up
-- **Reading a specific source FILE slice (or small file)** → `rem_graph_node` with `file` alone (path, basename, or `path:start-end`). Files up to `[node] large_file_lines` (default 200) or calls with an explicit `limit` return `<n>\t<line>` source plus dependents; larger files without `limit` return a symbol map with line ranges so you can fetch specific symbols via `symbols: [...]` or slice with `offset`/`limit`. Pass `symbolsOnly: true` for just the symbol map. Fall back to `Read` for unindexed files (configs, docs) or when you must inspect an edited file before editing
+- **"What is the symbol named X?" (just its location)** → `rem_graph_search`
+- **Locating code by MEANING when you do not know its names** (the words differ from the identifiers) → `rem_graph_semantic` with `maxSnippetLines: 0`: file paths, line ranges and symbol names, no graph. Read all five results, then drill down with `rem_graph_node`. When semantic search is off, search candidate names with `rem_graph_search` or ask `rem_graph_explore` one plain sentence
+- **"How does X reach/become Y? / the flow / the path from X to Y"** → `rem_graph_explore`, naming the symbols that span the flow (e.g. `mutateElement renderScene`) — it surfaces the call path among them, including dynamic-dispatch hops (callbacks, React re-render, JSX children) grep can't follow
+- **"How does this area work?" / architecture / surveying an area** → `rem_graph_explore` with one plain sentence, `mode: "skeleton"` first, then `rem_graph_node` for the bodies that matter
 ?flow - **"What takes part in business behavior X?" / about to extend one** → `rem_graph_flow`: the project's declared flows, or with an `id` one flow's steps in run order. Answers from the other tools already name the flow a shown symbol belongs to
 ?files - **"What's in directory X?"** → `rem_graph_files`
 ?status - **"Is the index ready / what's its size?"** → `rem_graph_status`
@@ -158,7 +161,7 @@ typically one to a few calls; a grep/read exploration is dozens.
 ## Common chains
 
 - **Flow / "how does X reach Y"**: ONE `rem_graph_explore` with the symbol names spanning the flow — it surfaces the call path among them (riding dynamic-dispatch hops) AND shows those symbols. No need to reconstruct the path with `rem_graph_search` + `rem_graph_callers`.
-- **Onboarding / understanding any area**: ONE `rem_graph_explore` is usually the whole answer. Only follow up — `rem_graph_node` for a specific symbol — if something is still unclear.
+- **A bug or change where you know no names**: `rem_graph_semantic` → `rem_graph_node` on what it finds → `rem_graph_callers`.
 ?impact - **Refactor planning**: `rem_graph_search` → `rem_graph_callers` → `rem_graph_impact`. The blast-radius answer comes from impact, not from walking callers manually.
 ?impact - **Debugging a regression**: `rem_graph_callers` of the suspected symbol; widen with `rem_graph_impact` if an unexpected call appears.
 !impact - **Refactor planning / debugging a regression**: `rem_graph_search` → `rem_graph_callers` of the symbol in question.
