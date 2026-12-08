@@ -156,6 +156,39 @@ function appendDomHealthFailures(health, failures, label) {
   }
 }
 
+export async function waitForVisibleImages(page, { timeout = 15000 } = {}) {
+  await page.evaluate(async () => {
+    const imgs = Array.from(document.querySelectorAll("img"));
+    for (const img of imgs) {
+      const style = getComputedStyle(img);
+      if (style.display === "none" || style.visibility === "hidden") continue;
+      if (img.closest("[hidden]")) continue;
+      if (img.loading === "lazy") {
+        img.loading = "eager";
+      }
+      if (!img.complete) {
+        img.scrollIntoView({ block: "nearest" });
+      }
+    }
+  });
+  await page
+    .waitForFunction(
+      () => {
+        for (const img of document.querySelectorAll("img")) {
+          const style = getComputedStyle(img);
+          if (style.display === "none" || style.visibility === "hidden") continue;
+          if (img.closest("[hidden]")) continue;
+          if (!img.complete || img.naturalWidth === 0) return false;
+        }
+        return true;
+      },
+      undefined,
+      { timeout },
+    )
+    .catch(() => {});
+  await page.evaluate(() => window.scrollTo(0, 0));
+}
+
 export async function applyThemeMode(page, mode) {
   await page.emulateMedia({ colorScheme: mode });
   await page.evaluate((targetMode) => {
@@ -177,6 +210,7 @@ export async function applyThemeMode(page, mode) {
     }
   }, mode);
   await page.waitForTimeout(150);
+  await waitForVisibleImages(page);
 }
 
 export async function inspectDomHealth(page) {
