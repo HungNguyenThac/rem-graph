@@ -3,6 +3,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { gunzipSync } from "node:zlib";
 import {
   PERFORMANCE_BUDGETS,
   computeMedian,
@@ -33,10 +34,10 @@ function makeFixtureDist() {
   return dir;
 }
 
-function dispatchHandler(handler, url, method = "GET") {
+function dispatchHandler(handler, url, method = "GET", reqHeaders = {}) {
   let status = 0;
   let headers = {};
-  let body = "";
+  const chunks = [];
   const res = {
     writeHead(code, hdrs = {}) {
       status = code;
@@ -46,12 +47,13 @@ function dispatchHandler(handler, url, method = "GET") {
     },
     end(chunk) {
       if (chunk !== undefined) {
-        body += Buffer.isBuffer(chunk) ? chunk.toString("utf-8") : String(chunk);
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf-8"));
       }
     },
   };
-  handler({ method, url }, res);
-  return { status, headers, body };
+  handler({ method, url, headers: reqHeaders }, res);
+  const rawBody = Buffer.concat(chunks);
+  return { status, headers, rawBody, body: rawBody.toString("utf-8") };
 }
 
 test("resolveCleanUrlPath resolves root, cleanUrls HTML, directory redirects, assets, and 404s", () => {
@@ -126,6 +128,14 @@ test("createCleanUrlsRequestHandler serves cleanUrls HTML, redirects bare direct
 
     const badMethod = dispatchHandler(handler, "/", "POST");
     assert.equal(badMethod.status, 405);
+
+    const gzipped = dispatchHandler(handler, "/en/docs/reference/cli", "GET", {
+      "accept-encoding": "gzip, deflate, br",
+    });
+    assert.equal(gzipped.status, 200);
+    assert.equal(gzipped.headers["content-encoding"], "gzip");
+    assert.equal(gzipped.headers.vary, "Accept-Encoding");
+    assert.match(gunzipSync(gzipped.rawBody).toString("utf-8"), /CLI Reference/);
   } finally {
     rmSync(dist, { recursive: true, force: true });
   }

@@ -3,6 +3,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { gzipSync } from "node:zlib";
 
 export const PERFORMANCE_BUDGETS = Object.freeze({
   lcpMs: 2500,
@@ -26,6 +27,23 @@ const MIME_TYPES = Object.freeze({
   ".woff2": "font/woff2",
   ".xml": "application/xml; charset=utf-8",
 });
+
+const COMPRESSIBLE_EXTENSIONS = new Set([
+  ".css",
+  ".html",
+  ".js",
+  ".json",
+  ".mjs",
+  ".svg",
+  ".txt",
+  ".xml",
+]);
+
+function acceptsGzip(req) {
+  const header = req.headers?.["accept-encoding"];
+  if (typeof header !== "string") return false;
+  return /\bgzip\b/i.test(header);
+}
 
 function isInsideRoot(rootDir, candidatePath) {
   const rel = path.relative(rootDir, candidatePath);
@@ -135,7 +153,10 @@ export function createCleanUrlsRequestHandler(distDir) {
       return;
     }
 
-    const body = readFileSync(resolved.filePath);
+    const rawBody = readFileSync(resolved.filePath);
+    const ext = path.extname(resolved.filePath).toLowerCase();
+    const shouldGzip = COMPRESSIBLE_EXTENSIONS.has(ext) && acceptsGzip(req);
+    const body = shouldGzip ? gzipSync(rawBody, { level: 6 }) : rawBody;
     const headers = {
       "Content-Type": contentTypeForFile(resolved.filePath),
       "Content-Length": String(body.byteLength),
@@ -143,6 +164,10 @@ export function createCleanUrlsRequestHandler(distDir) {
         ? "public, max-age=31536000, immutable"
         : "no-cache",
     };
+    if (shouldGzip) {
+      headers["Content-Encoding"] = "gzip";
+      headers.Vary = "Accept-Encoding";
+    }
     res.writeHead(resolved.status, headers);
     if (method === "HEAD") {
       res.end();
