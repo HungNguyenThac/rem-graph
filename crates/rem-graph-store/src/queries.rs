@@ -26,6 +26,10 @@ pub const DEFAULT_WAL_VALVE_MB: u64 = 256;
 
 const NODE_REFERENCE_NAMES_SQL: &str = "SELECT DISTINCT reference_name FROM unresolved_refs \
      WHERE from_node_id = ?1 ORDER BY reference_name";
+const FILE_PATH_EXACT_SQL: &str = "SELECT path FROM files WHERE path = ?1";
+/// `?1` starts with `/`; compared literally, so `%`, `_` and `*` mean themselves.
+const FILE_PATH_SUFFIX_SQL: &str =
+    "SELECT path FROM files WHERE substr(path, -length(?1)) = ?1 ORDER BY path";
 const NODE_WITH_SIGNATURE_SQL: &str = "SELECT EXISTS(SELECT 1 FROM nodes \
      WHERE language = ?1 AND +kind = ?2 AND signature = ?3)";
 
@@ -1022,6 +1026,29 @@ impl Store {
             .prepare_cached("SELECT * FROM files WHERE path = ?")?
             .query_row([file_path], row_to_file)
             .optional()
+    }
+
+    /// The indexed paths `path` names, in path order: that exact path, else
+    /// every path ending in `/{path}`, so a bare name matches by basename.
+    ///
+    /// Asks for the `path` column only: the exact probe is one index seek, and
+    /// nothing is built for the files that do not match.
+    // ponytail: the suffix probe walks every path (about 1 ms per 12,000
+    // files). An expression index on the basename would make it a seek, at the
+    // price of a schema version.
+    pub fn file_paths_matching(&self, path: &str) -> rusqlite::Result<Vec<String>> {
+        let exact = self
+            .conn
+            .prepare_cached(FILE_PATH_EXACT_SQL)?
+            .query_row([path], |row| row.get(0))
+            .optional()?;
+        if let Some(exact) = exact {
+            return Ok(vec![exact]);
+        }
+        self.conn
+            .prepare_cached(FILE_PATH_SUFFIX_SQL)?
+            .query_map([format!("/{path}")], |row| row.get(0))?
+            .collect()
     }
 
     /// Ports `getAllFiles` from `upstream db/queries.ts:1481-1490`.
@@ -3933,6 +3960,48 @@ mod tests {
             errors: vec!["warn".to_string()],
             generated: false,
         }
+    }
+
+    #[test]
+    fn file_paths_matching_prefers_the_exact_path_then_whole_segment_suffixes() {
+        let store = store("paths-matching");
+        for path in [
+            "x/src/a.rs",
+            "src/a.rs",
+            "src/ba.rs",
+            "a.rs",
+            "lib/a_b.rs",
+            "lib/axb.rs",
+            "tài liệu/ghi chú.md",
+        ] {
+            store.upsert_file(&file(path)).unwrap();
+        }
+        let matching = |path: &str| store.file_paths_matching(path).unwrap();
+
+        // An exact path wins over longer paths that end the same way.
+        assert_eq!(matching("src/a.rs"), ["src/a.rs"]);
+        assert_eq!(matching("a.rs"), ["a.rs"]);
+        // Otherwise every path ending in whole segments, in path order.
+        assert_eq!(matching("ba.rs"), ["src/ba.rs"]);
+        store.upsert_file(&file("y/src/ba.rs")).unwrap();
+        assert_eq!(matching("src/ba.rs"), ["src/ba.rs"]);
+        assert_eq!(matching("ghi chú.md"), ["tài liệu/ghi chú.md"]);
+        assert_eq!(matching("liệu/ghi chú.md"), Vec::<String>::new());
+        // `_` is not a wildcard, case counts, and a partial segment is a miss.
+        assert_eq!(matching("a_b.rs"), ["lib/a_b.rs"]);
+        for miss in ["A.rs", "rc/a.rs", ".rs", "", "/a.rs", "z/x/src/a.rs"] {
+            assert_eq!(matching(miss), Vec::<String>::new(), "{miss:?}");
+        }
+
+        let explained = format!("EXPLAIN QUERY PLAN {FILE_PATH_EXACT_SQL}");
+        let mut stmt = store.conn.prepare(&explained).unwrap();
+        let plan = stmt
+            .query_map(["src/a.rs"], |row| row.get::<_, String>(3))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+            .join(" | ");
+        assert!(plan.contains("SEARCH files"), "exact probe scans: {plan}");
     }
 
     #[test]

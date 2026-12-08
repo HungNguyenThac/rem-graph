@@ -704,25 +704,12 @@ impl RemGraphEngine {
         HashSet::new()
     }
 
-    /// Indexed file paths (repo-relative). Exposed for the CLI `node`
-    /// subcommand, which uses it to decide whether a bare argument names a file
-    /// (file-view mode) or a symbol — the CLI has one positional where the MCP
-    /// tool has separate `file`/`symbol` params.
-    pub fn indexed_file_paths(&self) -> anyhow::Result<Vec<String>> {
-        Ok(self
-            .store
-            .all_files()?
-            .into_iter()
-            .map(|f| f.path)
-            .collect())
-    }
-
     /// The CLI `node` rule for file versus symbol: return the first target that
     /// names a file. That is a path separator, a Markdown spelling, or a match
     /// against an indexed path, including a pasted line suffix (`lib.rs:42-80`).
     /// The indexed match is the MCP file view's resolver, so the two cannot
-    /// drift. The string-only checks run first; only they miss does the file
-    /// list load, once for the whole batch.
+    /// drift. The string-only checks run first, so a path or Markdown spelling
+    /// never queries the index.
     pub fn first_file_target<'a>(&self, targets: &'a [String]) -> anyhow::Result<Option<&'a str>> {
         if let Some(path_like) = targets
             .iter()
@@ -730,12 +717,8 @@ impl RemGraphEngine {
         {
             return Ok(Some(path_like.as_str()));
         }
-        let files = self.store.all_files()?;
         for target in targets {
-            if !resolve_file_view_target(&files, target)
-                .candidates
-                .is_empty()
-            {
+            if !self.resolve_indexed_target(target)?.candidates.is_empty() {
                 return Ok(Some(target.as_str()));
             }
         }
@@ -1422,9 +1405,7 @@ impl RemGraphEngine {
             && let Some(file_hint) = file_hint
         {
             return match self.resolve_node_file_target(file_hint)? {
-                NodeFileDispatch::Indexed { file_arg, files } => {
-                    self.handle_file_view_with_files(args, &file_arg, files)
-                }
+                NodeFileDispatch::Indexed(target) => self.handle_file_view(args, target),
                 NodeFileDispatch::Markdown { raw_path, selector } => {
                     if line_val.is_some() {
                         return Ok(ToolResult::error(MARKDOWN_LINE_ERROR));
@@ -1919,65 +1900,71 @@ impl RemGraphEngine {
         Ok(out.join("\n"))
     }
 
-    /// `handleFileView` (`tools.ts:2659-2799`): read an indexed file with line
-    /// numbers + a dependents note, or a structural symbol map with line ranges
-    /// Route a file-mode `rem_graph_node` request: normalize an absolute path
-    /// inside `project_root` before checking the index (AD-2), and fall back to
-    /// on-disk Markdown only when the target is not indexed and has a Markdown
-    /// extension.
-    fn resolve_node_file_target(&self, file_arg: &str) -> anyhow::Result<NodeFileDispatch> {
-        let files = self.store.all_files()?;
-        let literal_norm = strip_project_root_prefix(&self.project_root, file_arg);
-        let literal_lookup = literal_norm.as_deref().unwrap_or(file_arg);
-        if !files.is_empty() && !resolve_file_candidates(&files, literal_lookup).is_empty() {
-            return Ok(NodeFileDispatch::Indexed {
-                file_arg: literal_lookup.to_string(),
-                files,
-            });
-        }
+    /// Match a file argument against the index. The literal spelling wins: an
+    /// indexed file genuinely named `foo.rs:42` is never read as a line pointer.
+    /// Only a literal miss retries without a supported line suffix. An absolute
+    /// path inside the project is looked up in its relative form (AD-2). A miss
+    /// returns the argument as given, with no candidates.
+    fn resolve_indexed_target(&self, file_arg: &str) -> anyhow::Result<ResolvedFileViewTarget> {
+        let relative = |arg: &str| {
+            strip_project_root_prefix(&self.project_root, arg).unwrap_or_else(|| arg.to_string())
+        };
+        let matching = |path: &str| self.store.file_paths_matching(&path.replace('\\', "/"));
 
-        if let Some((base, selector)) = split_file_line_selector(file_arg) {
-            let base_norm = strip_project_root_prefix(&self.project_root, base);
-            let base_lookup = base_norm.as_deref().unwrap_or(base);
-            if !files.is_empty() && !resolve_file_candidates(&files, base_lookup).is_empty() {
-                let suffix = &file_arg[base.len()..];
-                return Ok(NodeFileDispatch::Indexed {
-                    file_arg: format!("{base_lookup}{suffix}"),
-                    files,
-                });
-            }
-            if rem_graph_extract::markdown::is_markdown_path(base) {
-                return Ok(NodeFileDispatch::Markdown {
-                    raw_path: base.to_string(),
-                    selector: Some(selector),
-                });
-            }
-            return Ok(NodeFileDispatch::Indexed {
-                file_arg: file_arg.to_string(),
-                files,
-            });
-        }
-
-        if rem_graph_extract::markdown::is_markdown_path(file_arg) {
-            return Ok(NodeFileDispatch::Markdown {
-                raw_path: file_arg.to_string(),
+        let literal = relative(file_arg);
+        let candidates = matching(&literal)?;
+        if !candidates.is_empty() {
+            return Ok(ResolvedFileViewTarget {
+                candidates,
+                shown_arg: literal,
                 selector: None,
             });
         }
-
-        Ok(NodeFileDispatch::Indexed {
-            file_arg: file_arg.to_string(),
-            files,
+        if let Some((base, selector)) = split_file_line_selector(file_arg) {
+            let base = relative(base);
+            let candidates = matching(&base)?;
+            if !candidates.is_empty() {
+                return Ok(ResolvedFileViewTarget {
+                    candidates,
+                    shown_arg: base,
+                    selector: Some(selector),
+                });
+            }
+        }
+        Ok(ResolvedFileViewTarget {
+            candidates: Vec::new(),
+            shown_arg: file_arg.to_string(),
+            selector: None,
         })
     }
 
+    /// Route a file-mode `rem_graph_node` request: the index first, and on-disk
+    /// Markdown only for a Markdown spelling the index does not hold.
+    fn resolve_node_file_target(&self, file_arg: &str) -> anyhow::Result<NodeFileDispatch> {
+        let target = self.resolve_indexed_target(file_arg)?;
+        if target.candidates.is_empty() {
+            let (base, selector) = match split_file_line_selector(file_arg) {
+                Some((base, selector)) => (base, Some(selector)),
+                None => (file_arg, None),
+            };
+            if rem_graph_extract::markdown::is_markdown_path(base) {
+                return Ok(NodeFileDispatch::Markdown {
+                    raw_path: base.to_string(),
+                    selector,
+                });
+            }
+        }
+        Ok(NodeFileDispatch::Indexed(target))
+    }
+
+    /// `handleFileView` (`tools.ts:2659-2799`): read an indexed file with line
+    /// numbers + a dependents note, or a structural symbol map with line ranges
     /// when a file exceeds `[node] large_file_lines` (default 200) and no
     /// `limit` was requested.
-    fn handle_file_view_with_files(
+    fn handle_file_view(
         &self,
         args: &Value,
-        file_arg: &str,
-        files: Vec<FileRecord>,
+        resolved_target: ResolvedFileViewTarget,
     ) -> anyhow::Result<ToolResult> {
         let explicit_offset = args.get("offset").and_then(Value::as_i64);
         let explicit_limit = args.get("limit").and_then(Value::as_i64);
@@ -1992,22 +1979,18 @@ impl RemGraphEngine {
         }
         let large_file_limit = node_cfg.large_file_lines;
 
-        if files.is_empty() {
+        let candidates = &resolved_target.candidates;
+        if candidates.is_empty() && !self.store.has_files()? {
             return Ok(ToolResult::not_found_text(
                 "No files indexed. Run `rem-graph index` first.",
             ));
         }
-
-        // Resolve the literal spelling first: an indexed file genuinely named
-        // `foo.rs:42` must win over interpreting `:42` as a line pointer. Only a
-        // literal miss may retry after stripping a supported line suffix.
-        let resolved_target = resolve_file_view_target(&files, file_arg);
-        let candidates = &resolved_target.candidates;
         let file_path = match candidates.as_slice() {
             [one] => one.clone(),
             [] => {
                 return Ok(ToolResult::not_found_text(format!(
-                    "No indexed file matches \"{file_arg}\". RemGraph indexes source files; configs or non-Markdown files it doesn't parse won't appear — Read those directly."
+                    "No indexed file matches \"{}\". RemGraph indexes source files; configs or non-Markdown files it doesn't parse won't appear — Read those directly.",
+                    resolved_target.shown_arg
                 )));
             }
             many => {
@@ -5964,10 +5947,7 @@ fn dependents_summary(dependents: &[String]) -> String {
 }
 
 enum NodeFileDispatch {
-    Indexed {
-        file_arg: String,
-        files: Vec<FileRecord>,
-    },
+    Indexed(ResolvedFileViewTarget),
     Markdown {
         raw_path: String,
         selector: Option<FileLineSelector>,
@@ -6029,19 +6009,6 @@ fn strip_windows_verbatim(path: &Path) -> Option<PathBuf> {
     }
 }
 
-fn resolve_file_candidates(files: &[FileRecord], file_arg: &str) -> Vec<String> {
-    let arg = file_arg.replace('\\', "/");
-    if let Some(exact) = files.iter().find(|f| f.path == arg) {
-        return vec![exact.path.clone()];
-    }
-    let suffix = format!("/{arg}");
-    files
-        .iter()
-        .filter(|f| f.path.ends_with(&suffix) || basename(&f.path) == arg)
-        .map(|f| f.path.clone())
-        .collect()
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FileLineSelector {
     pub(crate) start: usize,
@@ -6049,47 +6016,10 @@ pub(crate) struct FileLineSelector {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct ResolvedFileViewTarget<'a> {
+struct ResolvedFileViewTarget {
     candidates: Vec<String>,
-    shown_arg: &'a str,
+    shown_arg: String,
     selector: Option<FileLineSelector>,
-}
-
-/// Resolve a file-view argument while preserving literal-path precedence.
-///
-/// Agents routinely paste editor locations (`a.rs:12`, `a.rs:12-40`,
-/// `a.rs#L12-L40`). These are pagination hints only when the literal spelling
-/// matches no indexed path and the stripped base does. This also prevents a
-/// real filename ending in `:12` from being silently reinterpreted.
-fn resolve_file_view_target<'a>(
-    files: &[FileRecord],
-    file_arg: &'a str,
-) -> ResolvedFileViewTarget<'a> {
-    let literal = resolve_file_candidates(files, file_arg);
-    if !literal.is_empty() {
-        return ResolvedFileViewTarget {
-            candidates: literal,
-            shown_arg: file_arg,
-            selector: None,
-        };
-    }
-
-    if let Some((base, selector)) = split_file_line_selector(file_arg) {
-        let stripped = resolve_file_candidates(files, base);
-        if !stripped.is_empty() {
-            return ResolvedFileViewTarget {
-                candidates: stripped,
-                shown_arg: base,
-                selector: Some(selector),
-            };
-        }
-    }
-
-    ResolvedFileViewTarget {
-        candidates: Vec::new(),
-        shown_arg: file_arg,
-        selector: None,
-    }
 }
 
 /// Whether `target` spells a Markdown document, with or without a line selector
@@ -6197,10 +6127,6 @@ pub(crate) fn project_regular_file_exists(project_root: &Path, relative: &str) -
         }
     }
     fs::metadata(candidate).is_ok_and(|metadata| metadata.is_file())
-}
-
-fn basename(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
 }
 
 /// Whether an indexed `file_path` is the file a `rem_graph_node` `file` hint
@@ -10754,13 +10680,14 @@ mod tests {
 
     #[test]
     fn file_view_selector_parsing_preserves_literal_and_windows_ambiguities() {
-        let literal = file_rec("src/lib.rs:42", Language::Rust, 0);
-        let base = file_rec("src/lib.rs", Language::Rust, 0);
-        let resolved = resolve_file_view_target(&[literal, base.clone()], "src/lib.rs:42");
+        let engine = test_engine();
+        put_file(&engine, &file_rec("src/lib.rs:42", Language::Rust, 0));
+        put_file(&engine, &file_rec("src/lib.rs", Language::Rust, 0));
+        let resolved = engine.resolve_indexed_target("src/lib.rs:42").unwrap();
         assert_eq!(resolved.candidates, vec!["src/lib.rs:42"]);
         assert_eq!(resolved.selector, None, "literal path must win");
 
-        let ranged = resolve_file_view_target(&[base], "src/lib.rs#L42-L80");
+        let ranged = engine.resolve_indexed_target("src/lib.rs#L42-L80").unwrap();
         assert_eq!(ranged.candidates, vec!["src/lib.rs"]);
         assert_eq!(
             ranged.selector,
@@ -11498,11 +11425,10 @@ mod tests {
     }
 
     #[test]
-    fn ext_helpers_plural_normalize_basename_stripext() {
+    fn ext_helpers_plural_normalize_stripext() {
         assert_eq!(plural(1), "");
         assert_eq!(plural(2), "s");
         assert_eq!(crate::node::normalize_ws("a   b\tc"), "a b c");
-        assert_eq!(basename("a/b/c.rs"), "c.rs");
         assert_eq!(strip_ext("mod.rs"), "mod");
         assert_eq!(strip_ext(".hidden"), ".hidden");
     }
