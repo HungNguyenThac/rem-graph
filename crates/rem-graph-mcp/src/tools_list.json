@@ -188,7 +188,7 @@
         },
         "limit": {
           "type": "number",
-          "description": "File mode: maximum lines (capped at 2000). Overrides the symbol-map threshold."
+          "description": "File mode: maximum lines, clamped to `[node] max_slice_lines` (default 200) and 2000. Overrides the symbol-map threshold."
         },
         "symbolsOnly": {
           "type": "boolean",

@@ -152,7 +152,8 @@ rem-graph node "function:b8b1c4a981a1841066418516bc8ebf86" -p .
 
 File mode accepts `--offset`/`--limit` as well as editor-style line selectors
 for an inclusive read window (files longer than `[node] large_file_lines`,
-default 200, without `--limit` return a symbol map with line ranges first):
+default 200, without `--limit` return a symbol map with line ranges first; a
+`--limit` or range is clamped to `[node] max_slice_lines`, default 200):
 
 ```bash
 rem-graph node "src/main.rs:42" -p .                  # start at line 42

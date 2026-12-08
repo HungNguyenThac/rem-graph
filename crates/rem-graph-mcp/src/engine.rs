@@ -37,9 +37,9 @@ use crate::explore_budget::{
 };
 use crate::node::{
     HINT_SYMBOL_CAP, MAX_NODE_SYMBOLS, NodeRenderOpts, file_symbol_map_section,
-    format_large_file_guidance, format_node_details, format_trail_entries, is_container,
-    logical_line_count, number_source_lines_at, plural, top_symbol_names, truncate_batch_output,
-    truncate_output,
+    format_clamped_slice_note, format_large_file_guidance, format_node_details,
+    format_trail_entries, is_container, logical_line_count, number_source_lines_at, plural,
+    slice_window, top_symbol_names, truncate_batch_output, truncate_output,
 };
 use crate::protocol::ToolResult;
 use crate::query_paths::{
@@ -1447,7 +1447,7 @@ impl RemGraphEngine {
                     Ok(crate::markdown::handle_markdown_file_view(
                         &self.project_root,
                         &self.config,
-                        node_cfg.large_file_lines,
+                        &node_cfg,
                         &raw_path,
                         selector,
                         args,
@@ -2052,7 +2052,7 @@ impl RemGraphEngine {
                 out.push(format_large_file_guidance(
                     &file_path,
                     &hint_symbols,
-                    large_file_limit,
+                    node_cfg.bounded_slice(large_file_limit),
                 ));
             } else {
                 out.push(
@@ -2111,7 +2111,7 @@ impl RemGraphEngine {
             out.push(format_large_file_guidance(
                 &file_path,
                 &hint_symbols,
-                large_file_limit,
+                node_cfg.bounded_slice(large_file_limit),
             ));
             return Ok(ToolResult::text(out.join("\n")));
         }
@@ -2123,21 +2123,9 @@ impl RemGraphEngine {
             )));
         }
 
-        let effective_limit = if let Some(l) = limit {
-            l.max(0) as usize
-        } else if large_file_limit > 0 {
-            let remaining = logical_lines.saturating_sub(offset - 1);
-            if remaining > large_file_limit {
-                large_file_limit
-            } else {
-                FILE_MODE_MAX_LINES
-            }
-        } else {
-            FILE_MODE_MAX_LINES
-        };
-        let cap = effective_limit.min(FILE_MODE_MAX_LINES);
+        let window = slice_window(offset, limit, logical_lines, &node_cfg);
         let start_idx = offset - 1;
-        let end_idx = (start_idx + cap).min(total);
+        let end_idx = (start_idx + window.cap).min(total);
         let slice = &file_lines[start_idx..end_idx];
         let numbered = number_source_lines_at(slice, offset);
         let complete = start_idx == 0 && end_idx == total;
@@ -2151,7 +2139,18 @@ impl RemGraphEngine {
             plural(nodes.len())
         );
         let mut out = vec![header, String::new(), numbered];
-        if !complete {
+        if let Some(requested) = window.clamped_from {
+            let names = clamped_slice_names(&nodes, end_idx, start_idx.saturating_add(requested));
+            let names = if names.is_empty() {
+                hint_symbols
+            } else {
+                names
+            };
+            out.push(String::new());
+            out.push(format_clamped_slice_note(
+                &file_path, offset, end_idx, total, requested, &names,
+            ));
+        } else if !complete {
             out.push(String::new());
             out.push(format!(
                 "(lines {offset}–{} of {total} — pass `offset`/`limit` for another range, or `rem_graph_node` with `symbols` for specific symbols)",
@@ -5910,6 +5909,29 @@ impl<'a> TreeDir<'a> {
 
 /// Dependent paths a file view names before counting the rest.
 const DEPENDENTS_SHOWN: usize = 4;
+
+/// Names that reach what a clamped slice withheld, lines `shown_end + 1` to
+/// `asked_end`: first the callable cut in two, then what begins in that range.
+/// `nodes` is sorted by start line, so the latter are one contiguous run.
+fn clamped_slice_names(nodes: &[Node], shown_end: usize, asked_end: usize) -> Vec<String> {
+    let line = |value: i64| usize::try_from(value).unwrap_or(0);
+    let from = nodes.partition_point(|n| line(n.start_line) <= shown_end);
+    let to = nodes.partition_point(|n| line(n.start_line) <= asked_end);
+    let cut = nodes[..from].iter().rfind(|n| {
+        line(n.end_line) > shown_end
+            && matches!(
+                n.kind,
+                NodeKind::Function | NodeKind::Method | NodeKind::Component | NodeKind::Route
+            )
+    });
+    let mut names: Vec<String> = cut.map(|n| n.name.clone()).into_iter().collect();
+    for name in top_symbol_names(&nodes[from..to], HINT_SYMBOL_CAP) {
+        if names.len() < HINT_SYMBOL_CAP && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
 
 /// File-mode dependents note (`tools.ts:2711-2713`). A later page of the same
 /// file passes `list_paths: false`: the first one already named them.
@@ -10586,6 +10608,70 @@ mod tests {
         assert!(
             unblocked.contains("201\tlet l201 = 201;"),
             "got: {unblocked}"
+        );
+    }
+
+    #[test]
+    fn ext_file_view_clamps_an_explicit_slice_to_max_slice_lines() {
+        let mut engine = test_engine();
+        let source: String = (1..=600).map(|i| format!("let l{i} = {i};\n")).collect();
+        put_indexed_source(&engine, "big.rs", &source, Language::Rust, 4);
+        let function = |name: &str, start: i64, end: i64| {
+            node_lang(
+                name,
+                name,
+                "big.rs",
+                start,
+                end,
+                NodeKind::Function,
+                Language::Rust,
+            )
+        };
+        put_nodes(
+            &mut engine,
+            &[
+                function("head", 1, 20),
+                function("straddle", 190, 210),
+                function("tail", 300, 320),
+                function("beyond", 550, 560),
+            ],
+        );
+        let view = |engine: &RemGraphEngine, args: Value| {
+            text_of(&engine.execute("rem_graph_node", &args))
+        };
+
+        for args in [
+            serde_json::json!({"file": "big.rs", "offset": 1, "limit": 500}),
+            serde_json::json!({"file": "big.rs:1-500"}),
+        ] {
+            let text = view(&engine, args);
+            assert!(
+                text.contains("200\tlet l200") && !text.contains("201\tlet l201"),
+                "{text}"
+            );
+            assert!(
+                text.ends_with("(lines 1–200 of 601 — 500 requested, clamped to 200 lines by [node] max_slice_lines; continue with `offset: 201`, or read by name with `symbols: [\"straddle\", \"tail\"]` and `file: \"big.rs\"`)"),
+                "{text}"
+            );
+        }
+
+        // At the ceiling, and overshooting a tail shorter than it: no clamp note.
+        for args in [
+            serde_json::json!({"file": "big.rs", "limit": 200}),
+            serde_json::json!({"file": "big.rs", "offset": 401, "limit": 500}),
+        ] {
+            let text = view(&engine, args);
+            assert!(!text.contains("max_slice_lines"), "{text}");
+        }
+
+        let cfg_path = engine.project_root.join(".rem-graph-node-test.toml");
+        std::fs::write(&cfg_path, "[node]\nmax_slice_lines = 0\n").unwrap();
+        engine.config =
+            std::sync::Arc::new(rem_graph_core::config::Config::from_path(&cfg_path).unwrap());
+        let text = view(&engine, serde_json::json!({"file": "big.rs", "limit": 500}));
+        assert!(
+            text.contains("500\tlet l500") && !text.contains("max_slice_lines"),
+            "{text}"
         );
     }
 

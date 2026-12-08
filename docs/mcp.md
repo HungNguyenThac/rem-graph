@@ -706,6 +706,16 @@ via `offset`/`limit` (files with zero indexed symbols return the first
 `.rem-graph/config.toml` to disable the threshold and restore the legacy
 2,000-line whole-file default.
 
+An explicit `limit`, or a closed `path:start-end` range, returns at most
+`[node] max_slice_lines` lines (default `200`). When that withholds lines, the
+response ends with a note naming the clamp, the `offset` to continue from, and
+up to three symbols (headings, for Markdown) to read by name, preferring those
+that begin in the withheld part. A request that only overshoots the end of the
+file is not clamped. `max_slice_lines = 0` removes the ceiling, up to the
+2,000-line cap; a value that is not a non-negative integer makes the whole
+`[node]` section fall back to its defaults with a warning. The ceiling does not
+apply to calls without `limit`, which `large_file_lines` governs.
+
 A symbol-map row shows at most 120 characters of a signature. In a file with
 more than 20 symbols besides imports, the map counts instead of listing the
 properties, fields and enum members declared inside a type it does list; call
@@ -719,8 +729,8 @@ only their count unless `symbolsOnly` is set.
 > `includeCode: false` for metadata-only responses), trails group entries per
 > file, and unbounded file-mode calls above 200 lines return a symbol map first.
 > To restore unbounded whole-file reads up to 2,000 lines for a repository, set
-> `[node] large_file_lines = 0` in `.rem-graph/config.toml` (or pass an explicit
-> `limit`).
+> `[node] large_file_lines = 0` in `.rem-graph/config.toml`. Explicit `limit`
+> values above 200 are clamped; `[node] max_slice_lines = 0` rolls that back.
 
 File mode also accepts pasted editor/GitHub locations: `src/app.ts:42`,
 `src/app.ts:42-80`, `src/app.ts#L42`, and `src/app.ts#L42-L80` (the final `L` is

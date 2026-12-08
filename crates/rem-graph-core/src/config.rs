@@ -87,6 +87,9 @@ pub enum ExploreDefaultMode {
 /// explicit `limit` returns a structural symbol map instead of whole-file source.
 pub const DEFAULT_NODE_LARGE_FILE_LINES: usize = 200;
 
+/// Default ceiling on the lines one explicit file-mode slice may return.
+pub const DEFAULT_NODE_MAX_SLICE_LINES: usize = 200;
+
 /// `[node]`: how `rem_graph_node` / `rem-graph node` behaves on large files.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default)]
@@ -96,6 +99,9 @@ pub struct NodeConfig {
     /// this many lines. `0` disables the threshold (falls back to the 2000-line
     /// whole-file cap).
     pub large_file_lines: usize,
+    /// Most lines an explicit file-mode `limit` or line range returns. `0`
+    /// disables the ceiling (the 2000-line whole-file cap still applies).
+    pub max_slice_lines: usize,
     /// Keys not read here, kept so they can be warned about.
     #[serde(flatten)]
     pub unknown: BTreeMap<String, toml::Value>,
@@ -105,7 +111,19 @@ impl Default for NodeConfig {
     fn default() -> Self {
         Self {
             large_file_lines: DEFAULT_NODE_LARGE_FILE_LINES,
+            max_slice_lines: DEFAULT_NODE_MAX_SLICE_LINES,
             unknown: BTreeMap::new(),
+        }
+    }
+}
+
+impl NodeConfig {
+    /// `lines`, cut to [`Self::max_slice_lines`] unless that is `0`.
+    #[must_use]
+    pub fn bounded_slice(&self, lines: usize) -> usize {
+        match self.max_slice_lines {
+            0 => lines,
+            max => lines.min(max),
         }
     }
 }
@@ -1013,6 +1031,24 @@ max_file_size = 2097152
         let (fallback, warnings) = settings("[node]\nlarge_file_lines = \"many\"\n");
         assert_eq!(fallback, NodeConfig::default());
         assert_eq!(warnings.len(), 1, "{warnings:?}");
+    }
+
+    #[test]
+    fn node_max_slice_lines_defaults_bounds_and_survives_a_wrong_value() {
+        let settings = |text: &str| toml::from_str::<Config>(text).unwrap().node_settings();
+        assert_eq!(NodeConfig::default().max_slice_lines, 200);
+        assert_eq!(NodeConfig::default().bounded_slice(500), 200);
+        assert_eq!(NodeConfig::default().bounded_slice(50), 50);
+
+        let (off, warnings) = settings("[node]\nmax_slice_lines = 0\n");
+        assert_eq!(off.bounded_slice(500), 500);
+        assert!(warnings.is_empty());
+
+        for wrong in ["\"many\"", "-1"] {
+            let (fallback, warnings) = settings(&format!("[node]\nmax_slice_lines = {wrong}\n"));
+            assert_eq!(fallback, NodeConfig::default());
+            assert!(warnings[0].contains("[node] ignored"), "{warnings:?}");
+        }
     }
 
     #[test]

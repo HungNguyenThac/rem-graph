@@ -26,7 +26,8 @@ may not be listed in your session: use the matching CLI command (`rem-graph
     without `limit` return a symbol map with line ranges; `symbolsOnly: true` asks
     for it on any file. Read source with `symbols`, `offset`/`limit` (CLI
     `--offset`/`--limit`) or a pasted selector (`src/app.ts:42-80`,
-    `src/app.ts#L42`).
+    `src/app.ts#L42`). One slice returns at most `[node] max_slice_lines` lines
+    (default 200): prefer the `symbols` its note names over paging.
   - Use `rem_graph_search` (milliseconds, locations only) when you only know a
     partial name, want a `kind` filter, or need to disambiguate. When a name
     misses, verify with `rg -F` before concluding absence.

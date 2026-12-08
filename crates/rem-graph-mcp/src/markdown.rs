@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use rem_graph_core::config::Config;
+use rem_graph_core::config::{Config, NodeConfig};
 use rem_graph_core::source_file::{SourceText, read_source_file};
 use rem_graph_extract::markdown::{MdSection, outline};
 use rem_graph_extract::{AdmissionError, ExtensionOverrides, ExtractOptions, document_admission};
@@ -16,8 +16,8 @@ use serde_json::Value;
 
 use crate::engine::{FILE_MODE_MAX_LINES, FileLineSelector};
 use crate::node::{
-    HINT_SYMBOL_CAP, logical_line_count, number_source_lines_at, plural, truncate_chars_ellipsis,
-    truncate_output,
+    HINT_SYMBOL_CAP, format_clamped_slice_note, logical_line_count, number_source_lines_at, plural,
+    slice_window, truncate_chars_ellipsis, truncate_output,
 };
 use crate::protocol::ToolResult;
 
@@ -32,7 +32,7 @@ const HINT_HEADING_MAX_CHARS: usize = 60;
 pub(crate) fn handle_markdown_file_view(
     project_root: &Path,
     config: &Config,
-    large_file_limit: usize,
+    settings: &NodeConfig,
     raw_path: &str,
     selector: Option<FileLineSelector>,
     args: &Value,
@@ -62,7 +62,7 @@ pub(crate) fn handle_markdown_file_view(
         }
     };
 
-    render_markdown_file_view(&rel_path, &content, large_file_limit, selector, args)
+    render_markdown_file_view(&rel_path, &content, settings, selector, args)
 }
 
 fn admission_error_result(raw_path: &str, err: AdmissionError) -> ToolResult {
@@ -77,10 +77,11 @@ fn admission_error_result(raw_path: &str, err: AdmissionError) -> ToolResult {
 fn render_markdown_file_view(
     rel_path: &str,
     content: &str,
-    large_file_limit: usize,
+    settings: &NodeConfig,
     selector: Option<FileLineSelector>,
     args: &Value,
 ) -> ToolResult {
+    let large_file_limit = settings.large_file_lines;
     let explicit_offset = args.get("offset").and_then(Value::as_i64);
     let explicit_limit = args.get("limit").and_then(Value::as_i64);
     let symbols_only = args
@@ -112,7 +113,7 @@ fn render_markdown_file_view(
             rel_path,
             &sections,
             exceeds_large,
-            large_file_limit,
+            settings.bounded_slice(large_file_limit),
             true,
             FILE_MODE_MAX_LINES,
         );
@@ -125,7 +126,7 @@ fn render_markdown_file_view(
             rel_path,
             &sections,
             true,
-            large_file_limit,
+            settings.bounded_slice(large_file_limit),
             false,
             FILE_MODE_MAX_LINES,
         );
@@ -150,27 +151,36 @@ fn render_markdown_file_view(
         ));
     }
 
-    let effective_limit = if let Some(l) = limit {
-        l.max(0) as usize
-    } else if large_file_limit > 0 {
-        let remaining = logical_lines.saturating_sub(offset - 1);
-        if remaining > large_file_limit {
-            large_file_limit
-        } else {
-            FILE_MODE_MAX_LINES
-        }
-    } else {
-        FILE_MODE_MAX_LINES
-    };
-    let cap = effective_limit.min(FILE_MODE_MAX_LINES);
+    let window = slice_window(offset, limit, logical_lines, settings);
     let start_idx = offset - 1;
-    let end_idx = (start_idx + cap).min(total);
+    let end_idx = (start_idx + window.cap).min(total);
     let slice = &file_lines[start_idx..end_idx];
     let numbered = number_source_lines_at(slice, offset);
     let complete = start_idx == 0 && end_idx == total;
 
     let mut out = vec![header, String::new(), numbered];
-    if !complete {
+    if let Some(requested) = window.clamped_from {
+        // Sections are in line order: hint the one cut in two and those that
+        // begin in the withheld part.
+        let asked_end = start_idx.saturating_add(requested);
+        let from = sections.partition_point(|s| s.heading_line <= end_idx);
+        let to = sections.partition_point(|s| s.heading_line <= asked_end);
+        let cut = usize::from(from > 0 && sections[from - 1].end_line > end_idx);
+        let withheld = if from - cut < to {
+            &sections[from - cut..to]
+        } else {
+            &sections[..]
+        };
+        out.push(String::new());
+        out.push(format_clamped_slice_note(
+            rel_path,
+            offset,
+            end_idx,
+            total,
+            requested,
+            &pick_hint_headings(withheld, HINT_SYMBOL_CAP),
+        ));
+    } else if !complete {
         out.push(String::new());
         if sections.is_empty() {
             out.push(format!(
@@ -356,6 +366,40 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::SystemTime;
 
+    fn node_cfg(large_file_lines: usize) -> NodeConfig {
+        NodeConfig {
+            large_file_lines,
+            ..NodeConfig::default()
+        }
+    }
+
+    #[test]
+    fn markdown_slice_clamp_names_the_withheld_sections() {
+        let mut lines = vec!["body".to_string(); 600];
+        lines[0] = "# Title".to_string();
+        lines[49] = "## Early".to_string();
+        lines[299] = "## Late".to_string();
+        lines[549] = "## Past The Request".to_string();
+        let doc = format!("{}\n", lines.join("\n"));
+
+        let clamped = render_markdown_file_view(
+            "docs/guide.md",
+            &doc,
+            &node_cfg(200),
+            None,
+            &serde_json::json!({"limit": 500}),
+        );
+        let text = text_of(&clamped);
+        assert!(
+            text.contains("200\tbody") && !text.contains("201\tbody"),
+            "{text}"
+        );
+        assert!(
+            text.ends_with("(lines 1–200 of 600 — 500 requested, clamped to 200 lines by [node] max_slice_lines; continue with `offset: 201`, or read by name with `symbols: [\"Early\", \"Late\"]` and `file: \"docs/guide.md\"`)"),
+            "{text}"
+        );
+    }
+
     fn temp_project(tag: &str) -> std::path::PathBuf {
         static COUNTER: AtomicU32 = AtomicU32::new(0);
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -399,8 +443,13 @@ mod tests {
         let doc_201 = make_headed_doc(201);
 
         // 200 lines (<= 200): returns numbered full file, not outline-only.
-        let full =
-            render_markdown_file_view("docs/guide.md", &doc_200, 200, None, &serde_json::json!({}));
+        let full = render_markdown_file_view(
+            "docs/guide.md",
+            &doc_200,
+            &node_cfg(200),
+            None,
+            &serde_json::json!({}),
+        );
         assert_eq!(full.is_error, None);
         let full_text = text_of(&full);
         assert!(
@@ -420,8 +469,13 @@ mod tests {
         );
 
         // 201 lines (> 200) without limit: returns heading outline with rem_graph_node hint, no body.
-        let outlined =
-            render_markdown_file_view("docs/guide.md", &doc_201, 200, None, &serde_json::json!({}));
+        let outlined = render_markdown_file_view(
+            "docs/guide.md",
+            &doc_201,
+            &node_cfg(200),
+            None,
+            &serde_json::json!({}),
+        );
         assert_eq!(outlined.is_error, None);
         let out_text = text_of(&outlined);
         assert!(
@@ -455,7 +509,7 @@ mod tests {
         let limited = render_markdown_file_view(
             "docs/guide.md",
             &doc_201,
-            200,
+            &node_cfg(200),
             None,
             &serde_json::json!({"limit": 50}),
         );
@@ -476,7 +530,7 @@ mod tests {
         let sliced = render_markdown_file_view(
             "docs/guide.md",
             &doc_201,
-            200,
+            &node_cfg(200),
             Some(selector),
             &serde_json::json!({}),
         );
@@ -491,8 +545,13 @@ mod tests {
         );
 
         // large_file_lines = 0 disables auto-outline.
-        let disabled =
-            render_markdown_file_view("docs/guide.md", &doc_201, 0, None, &serde_json::json!({}));
+        let disabled = render_markdown_file_view(
+            "docs/guide.md",
+            &doc_201,
+            &node_cfg(0),
+            None,
+            &serde_json::json!({}),
+        );
         let disabled_text = text_of(&disabled);
         assert!(
             disabled_text.contains("1\t# Document Title")
@@ -549,7 +608,7 @@ mod tests {
         let res = render_markdown_file_view(
             "docs/vn.md",
             &doc,
-            200,
+            &node_cfg(200),
             None,
             &serde_json::json!({"symbolsOnly": true}),
         );
@@ -572,8 +631,13 @@ mod tests {
             .collect();
 
         // Default call on >200-line headingless file returns first 200 lines + pagination note.
-        let slice =
-            render_markdown_file_view("notes.md", &plain_205, 200, None, &serde_json::json!({}));
+        let slice = render_markdown_file_view(
+            "notes.md",
+            &plain_205,
+            &node_cfg(200),
+            None,
+            &serde_json::json!({}),
+        );
         let slice_text = text_of(&slice);
         assert!(
             slice_text.contains("1\tplain paragraph line 1")
@@ -587,7 +651,7 @@ mod tests {
         let sym_only = render_markdown_file_view(
             "notes.md",
             &plain_205,
-            200,
+            &node_cfg(200),
             None,
             &serde_json::json!({"symbolsOnly": true}),
         );
@@ -612,7 +676,7 @@ mod tests {
         let oversize = handle_markdown_file_view(
             &root,
             &cfg,
-            200,
+            &node_cfg(200),
             "docs/big.md",
             None,
             &serde_json::json!({}),
@@ -627,7 +691,7 @@ mod tests {
         let missing = handle_markdown_file_view(
             &root,
             &Config::default(),
-            200,
+            &node_cfg(200),
             "docs/missing.md",
             None,
             &serde_json::json!({}),
@@ -643,7 +707,7 @@ mod tests {
         let escaped = handle_markdown_file_view(
             &root,
             &Config::default(),
-            200,
+            &node_cfg(200),
             "../outside.md",
             None,
             &serde_json::json!({}),

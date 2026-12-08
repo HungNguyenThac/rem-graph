@@ -2,8 +2,11 @@
 
 use std::collections::HashSet;
 
+use rem_graph_core::config::NodeConfig;
 use rem_graph_core::types::{Node, NodeKind};
 use rem_graph_graph::graph::NodeEdge;
+
+use crate::engine::FILE_MODE_MAX_LINES;
 
 /// `TRAIL_CAP` from `tools.ts` — max callees/callers shown in a node trail.
 const TRAIL_CAP: usize = 8;
@@ -64,6 +67,72 @@ pub(crate) fn number_source_lines_at(slice: &[&str], first_line_number: usize) -
         .map(|(i, l)| format!("{}\t{}", first_line_number + i, l))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// The lines a file view serves from its first line.
+pub(crate) struct SliceWindow {
+    pub(crate) cap: usize,
+    /// The requested line count, when `[node] max_slice_lines` cut it.
+    pub(crate) clamped_from: Option<usize>,
+}
+
+/// Size the slice of a `logical_lines` file starting at `offset` (1-based).
+/// An explicit `limit` is clamped only when that withholds a real line, so a
+/// request that overshoots the end of a short file is served unchanged.
+pub(crate) fn slice_window(
+    offset: usize,
+    limit: Option<i64>,
+    logical_lines: usize,
+    settings: &NodeConfig,
+) -> SliceWindow {
+    let remaining = logical_lines.saturating_sub(offset - 1);
+    let large = settings.large_file_lines;
+    let (cap, clamped_from) = match limit {
+        None if large > 0 && remaining > large => (large, None),
+        None => (FILE_MODE_MAX_LINES, None),
+        Some(limit) => {
+            let requested = usize::try_from(limit.max(0)).unwrap_or(usize::MAX);
+            let available = requested.min(FILE_MODE_MAX_LINES).min(remaining);
+            let bounded = settings.bounded_slice(available);
+            if bounded < available {
+                (bounded, Some(requested))
+            } else {
+                (requested, None)
+            }
+        }
+    };
+    SliceWindow {
+        cap: cap.min(FILE_MODE_MAX_LINES),
+        clamped_from,
+    }
+}
+
+/// Footer of a clamped slice: what was cut, where to resume, and the names that
+/// reach the withheld part without paging.
+pub(crate) fn format_clamped_slice_note(
+    file_path: &str,
+    offset: usize,
+    end: usize,
+    total: usize,
+    requested: usize,
+    names: &[String],
+) -> String {
+    let by_name = if names.is_empty() {
+        String::new()
+    } else {
+        let quote = |s: &str| serde_json::Value::from(s).to_string();
+        let list: Vec<String> = names.iter().map(|name| quote(name)).collect();
+        format!(
+            ", or read by name with `symbols: [{}]` and `file: {}`",
+            list.join(", "),
+            quote(file_path)
+        )
+    };
+    format!(
+        "(lines {offset}–{end} of {total} — {requested} requested, clamped to {} lines by [node] max_slice_lines; continue with `offset: {}`{by_name})",
+        end + 1 - offset,
+        end + 1
+    )
 }
 
 /// Count logical lines without double-counting a trailing newline.

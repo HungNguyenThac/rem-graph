@@ -687,7 +687,8 @@ enum Command {
         /// File mode: 1-based line to start reading from.
         #[arg(long = "offset")]
         offset: Option<usize>,
-        /// File mode: maximum number of lines to return.
+        /// File mode: maximum number of lines to return, clamped to `[node]
+        /// max_slice_lines` (default 200).
         #[arg(long = "limit")]
         limit: Option<usize>,
         /// Symbol mode: omit the caller/callee trail block.

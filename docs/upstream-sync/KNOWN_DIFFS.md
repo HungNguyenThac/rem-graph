@@ -144,6 +144,9 @@ confined to `codegraph_explore` and `codegraph_status`.
     type instead of listing them. The dependents note
     names at most 4 files (the ported note names 8) and only counts them on a
     view starting past line 1.
+  - An explicit `limit` or closed line range returns at most
+    `[node] max_slice_lines` lines (default `200`; `0` removes the ceiling) and
+    says so, where the ported tool honors any `limit` up to 2,000.
 
 - **`rem_graph_explore` source-free mode and caller-set cap.** The ported
   `codegraph_explore` always returns source under the size tier's budget.
