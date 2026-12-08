@@ -10,14 +10,14 @@ use std::path::Path;
 
 use rem_graph_core::config::Config;
 use rem_graph_core::source_file::{SourceText, read_source_file};
-use rem_graph_extract::markdown::{MdSection, outline};
+use rem_graph_extract::markdown::{HeadingIndex, MdSection, outline};
 use rem_graph_extract::{AdmissionError, ExtensionOverrides, ExtractOptions, document_admission};
 use serde_json::Value;
 
 use crate::engine::{FILE_MODE_MAX_LINES, FileLineSelector};
 use crate::node::{
-    HINT_SYMBOL_CAP, logical_line_count, number_source_lines_at, plural, truncate_chars_ellipsis,
-    truncate_output,
+    HINT_SYMBOL_CAP, logical_line_count, number_source_lines_at, plural, truncate_batch_output,
+    truncate_chars_ellipsis, truncate_output,
 };
 use crate::protocol::ToolResult;
 
@@ -26,6 +26,9 @@ pub(crate) const MAX_HEADING_TEXT_CHARS: usize = 120;
 
 /// Maximum characters kept in a hint heading example before trimming to a clean prefix.
 const HINT_HEADING_MAX_CHARS: usize = 60;
+
+/// Most candidates listed for one ambiguous heading query.
+const MAX_HEADING_CANDIDATES: usize = 20;
 
 /// Render file-view mode (`rem_graph_node` with `file` and no `symbol`/`symbols`)
 /// for an unindexed Markdown document.
@@ -37,32 +40,182 @@ pub(crate) fn handle_markdown_file_view(
     selector: Option<FileLineSelector>,
     args: &Value,
 ) -> ToolResult {
+    match load_markdown(project_root, config, raw_path) {
+        Ok((rel_path, content)) => {
+            render_markdown_file_view(&rel_path, &content, large_file_limit, selector, args)
+        }
+        Err(refused) => refused,
+    }
+}
+
+/// Section mode (`rem_graph_node` with `file` plus `symbol`/`symbols`): each
+/// query names a heading, answered in request order.
+pub(crate) fn handle_markdown_sections(
+    project_root: &Path,
+    config: &Config,
+    large_file_limit: usize,
+    raw_path: &str,
+    queries: &[&str],
+    include_code: bool,
+) -> ToolResult {
+    match load_markdown(project_root, config, raw_path) {
+        Ok((rel_path, content)) => {
+            render_markdown_sections(&rel_path, &content, large_file_limit, queries, include_code)
+        }
+        Err(refused) => refused,
+    }
+}
+
+/// Admit and read one Markdown document, returning its project-relative path.
+fn load_markdown(
+    project_root: &Path,
+    config: &Config,
+    raw_path: &str,
+) -> Result<(String, String), ToolResult> {
     let options = ExtractOptions::for_project(config, ExtensionOverrides::empty());
-    let rel_path = match document_admission(project_root, &options, raw_path) {
-        Ok(rel) => rel,
-        Err(err) => return admission_error_result(raw_path, err),
-    };
+    let rel_path = document_admission(project_root, &options, raw_path)
+        .map_err(|err| admission_error_result(raw_path, err))?;
 
     let abs = project_root.join(&rel_path);
-    let content = match read_source_file(&abs, &rel_path, config.indexing.max_file_size) {
-        Ok((_, SourceText::Text(text))) => text,
-        Ok((_, SourceText::Oversize(size))) => {
-            return ToolResult::error(format!(
-                "Markdown file \"{rel_path}\" is {size} bytes, exceeding [indexing] max_file_size ({} bytes)",
-                config.indexing.max_file_size
-            ));
-        }
-        Ok((_, SourceText::MpegTransportStream)) => {
-            return ToolResult::error(format!(
-                "Cannot read Markdown file \"{rel_path}\": file is not readable text"
-            ));
-        }
-        Err(err) => {
-            return ToolResult::error(format!("Cannot read Markdown file \"{rel_path}\": {err}"));
-        }
-    };
+    match read_source_file(&abs, &rel_path, config.indexing.max_file_size) {
+        Ok((_, SourceText::Text(text))) => Ok((rel_path, text)),
+        Ok((_, SourceText::Oversize(size))) => Err(ToolResult::error(format!(
+            "Markdown file \"{rel_path}\" is {size} bytes, exceeding [indexing] max_file_size ({} bytes)",
+            config.indexing.max_file_size
+        ))),
+        Ok((_, SourceText::MpegTransportStream)) => Err(ToolResult::error(format!(
+            "Cannot read Markdown file \"{rel_path}\": file is not readable text"
+        ))),
+        Err(err) => Err(ToolResult::error(format!(
+            "Cannot read Markdown file \"{rel_path}\": {err}"
+        ))),
+    }
+}
 
-    render_markdown_file_view(&rel_path, &content, large_file_limit, selector, args)
+fn render_markdown_sections(
+    rel_path: &str,
+    content: &str,
+    large_file_limit: usize,
+    queries: &[&str],
+    include_code: bool,
+) -> ToolResult {
+    let body = content.strip_prefix('\u{FEFF}').unwrap_or(content);
+    let sections = outline(body);
+    let index = HeadingIndex::new(&sections);
+    let lines: Vec<&str> = body.lines().collect();
+
+    let mut emitted: Vec<usize> = Vec::with_capacity(queries.len());
+    let mut missed = 0;
+    let mut parts: Vec<(&str, String)> = Vec::with_capacity(queries.len());
+    for &query in queries {
+        let shown = truncate_chars_ellipsis(query, MAX_HEADING_TEXT_CHARS);
+        let text = match index.find(query)[..] {
+            [] => {
+                missed += 1;
+                format!("> Heading \"{shown}\" not found in \"{rel_path}\"")
+            }
+            // Two spellings of one section: do not pay for its body twice.
+            [hit] if emitted.contains(&hit) => format!(
+                "> \"{shown}\" names the section already shown at L{}",
+                sections[hit].heading_line
+            ),
+            [hit] => {
+                emitted.push(hit);
+                render_section(
+                    rel_path,
+                    &sections,
+                    hit,
+                    &lines,
+                    large_file_limit,
+                    include_code,
+                )
+            }
+            ref hits => render_candidates(rel_path, &shown, &sections, hits),
+        };
+        parts.push((query, text));
+    }
+
+    if missed == queries.len() {
+        let mut out: Vec<String> = parts.into_iter().map(|(_, text)| text).collect();
+        out.push("> Pass only `file` with `symbolsOnly: true` to list the headings.".to_string());
+        return ToolResult::not_found_text(truncate_output(&out.join("\n")));
+    }
+    ToolResult::text(truncate_batch_output(&parts))
+}
+
+/// One section: its numbered lines, or, past `large_file_limit` (`0` disables),
+/// the outline of its subsections or its first lines.
+fn render_section(
+    rel_path: &str,
+    sections: &[MdSection],
+    hit: usize,
+    lines: &[&str],
+    large_file_limit: usize,
+    include_code: bool,
+) -> String {
+    let MdSection {
+        ref text,
+        heading_line: start,
+        end_line: end,
+        ..
+    } = sections[hit];
+    let title = truncate_chars_ellipsis(text, MAX_HEADING_TEXT_CHARS);
+    let header = format!("### {rel_path} § {title} (L{start}–L{end})");
+    if !include_code {
+        return header;
+    }
+
+    let span = end - start + 1;
+    let collapses = large_file_limit > 0 && span > large_file_limit;
+    if collapses {
+        // Headings are in line order, so the subsections are one contiguous run.
+        let rest = &sections[hit + 1..];
+        let children = &rest[..rest.partition_point(|s| s.heading_line <= end)];
+        if !children.is_empty() {
+            return format!(
+                "{header}\n\n{}\n\n> Section is {span} lines. Pass a subheading in `symbols`, or `{rel_path}:start-end` for a line range.",
+                render_outline_lines(children, FILE_MODE_MAX_LINES).join("\n")
+            );
+        }
+    }
+
+    let cap = if collapses {
+        large_file_limit.min(FILE_MODE_MAX_LINES)
+    } else {
+        FILE_MODE_MAX_LINES
+    };
+    let shown_end = end.min(start - 1 + cap);
+    let numbered = number_source_lines_at(&lines[start - 1..shown_end], start);
+    if shown_end == end {
+        return format!("{header}\n\n{numbered}");
+    }
+    let next = shown_end + 1;
+    format!(
+        "{header}\n\n{numbered}\n\n(lines {start}–{shown_end} of the section — continue with `{rel_path}:{next}-{end}` or `offset: {next}`)"
+    )
+}
+
+fn render_candidates(
+    rel_path: &str,
+    shown: &str,
+    sections: &[MdSection],
+    hits: &[usize],
+) -> String {
+    let mut out = vec![format!(
+        "> \"{shown}\" matches {} headings in \"{rel_path}\":",
+        hits.len()
+    )];
+    out.extend(hits.iter().take(MAX_HEADING_CANDIDATES).map(|&hit| {
+        format_outline_entry(&sections[hit])
+            .trim_start()
+            .to_string()
+    }));
+    let omitted = hits.len().saturating_sub(MAX_HEADING_CANDIDATES);
+    if omitted > 0 {
+        out.push(format!("+{omitted} more"));
+    }
+    out.push(format!("> Read one with `{rel_path}:start-end`."));
+    out.join("\n")
 }
 
 fn admission_error_result(raw_path: &str, err: AdmissionError) -> ToolResult {

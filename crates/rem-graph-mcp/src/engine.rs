@@ -71,6 +71,9 @@ const SEMANTIC_SNIPPET_LINES: usize = 10;
 /// `Read`-tool cap mirrored by file-mode `rem_graph_node` (`tools.ts:489`).
 pub(crate) const FILE_MODE_MAX_LINES: usize = 2000;
 
+const MARKDOWN_LINE_ERROR: &str =
+    "`line` is not supported for Markdown files; use `path:start-end` or `offset`/`limit` instead";
+
 /// Upstream's per-file protected-focus cap (`.slice(0, 6)`), so a 40-token query
 /// cannot pin a whole file.
 const FOCUS_CAP: usize = 6;
@@ -1417,6 +1420,9 @@ impl RemGraphEngine {
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
             let show_trail = args.get("trail").and_then(Value::as_bool).unwrap_or(true);
+            if let Some(result) = self.markdown_sections(file_hint, &names, include_code, false)? {
+                return Ok(result);
+            }
             return self.handle_node_symbols(&names, file_hint, include_code, show_trail);
         }
 
@@ -1429,18 +1435,12 @@ impl RemGraphEngine {
                 }
                 NodeFileDispatch::Markdown { raw_path, selector } => {
                     if line_val.is_some() {
-                        return Ok(ToolResult::error(
-                            "`line` is not supported for Markdown files; use `path:start-end` or `offset`/`limit` instead",
-                        ));
-                    }
-                    let (node_cfg, cfg_warnings) = self.config.node_settings();
-                    for warning in cfg_warnings {
-                        tracing::warn!("{warning}");
+                        return Ok(ToolResult::error(MARKDOWN_LINE_ERROR));
                     }
                     Ok(crate::markdown::handle_markdown_file_view(
                         &self.project_root,
                         &self.config,
-                        node_cfg.large_file_lines,
+                        self.large_file_lines(),
                         &raw_path,
                         selector,
                         args,
@@ -1463,6 +1463,11 @@ impl RemGraphEngine {
             .and_then(Value::as_bool)
             .unwrap_or(true);
         let show_trail = args.get("trail").and_then(Value::as_bool).unwrap_or(true);
+        if let Some(result) =
+            self.markdown_sections(file_hint, &[symbol], include_code, line_val.is_some())?
+        {
+            return Ok(result);
+        }
 
         // Exact node IDs are authoritative. This makes the public
         // `rem-graph search --json` -> `rem-graph node <id>` flow round-trip
@@ -1526,6 +1531,53 @@ impl RemGraphEngine {
         Ok(ToolResult::text(truncate_output(
             &self.render_node_matches(symbol, &matches, &opts, &labels, &mut emitted_drifted)?,
         )))
+    }
+
+    /// `Some` when `file` is an unindexed Markdown document, whose `names` are
+    /// headings rather than graph symbols. The extension check comes first so a
+    /// code lookup never pays for the file list.
+    fn markdown_sections(
+        &self,
+        file: Option<&str>,
+        names: &[&str],
+        include_code: bool,
+        has_line: bool,
+    ) -> anyhow::Result<Option<ToolResult>> {
+        let Some(file) = file.filter(|file| {
+            let base = split_file_line_selector(file).map_or(*file, |(base, _)| base);
+            rem_graph_extract::markdown::is_markdown_path(base)
+        }) else {
+            return Ok(None);
+        };
+        let NodeFileDispatch::Markdown { raw_path, selector } =
+            self.resolve_node_file_target(file)?
+        else {
+            return Ok(None);
+        };
+        if has_line {
+            return Ok(Some(ToolResult::error(MARKDOWN_LINE_ERROR)));
+        }
+        if selector.is_some() {
+            return Ok(Some(ToolResult::error(
+                "Pass a line range or headings, not both",
+            )));
+        }
+        Ok(Some(crate::markdown::handle_markdown_sections(
+            &self.project_root,
+            &self.config,
+            self.large_file_lines(),
+            &raw_path,
+            names,
+            include_code,
+        )))
+    }
+
+    fn large_file_lines(&self) -> usize {
+        let (node_cfg, warnings) = self.config.node_settings();
+        for warning in warnings {
+            tracing::warn!("{warning}");
+        }
+        node_cfg.large_file_lines
     }
 
     fn handle_node_symbols(
@@ -14638,6 +14690,90 @@ mod tests {
             fs::create_dir_all(parent).unwrap();
         }
         fs::write(full, content).unwrap();
+    }
+
+    #[test]
+    fn ext_node_markdown_sections_by_heading() {
+        use serde_json::json;
+        let engine = test_engine();
+        let long_leaf: String = (1..=250).map(|i| format!("leaf {i}\n")).collect();
+        let doc = format!(
+            "# Guide\n## 4.1 Load\nload body\n## 4.10 Lệnh lưu theo widget\nsave body\n\
+             ## Ghi chú\na\n## Ghi chú\nb\n## Big\nintro\n### Part\n{long_leaf}\
+             ## Flat\n{long_leaf}"
+        );
+        write_project_file(&engine.project_root, "docs/sec.md", &doc);
+        let node = |args: Value| {
+            let result = engine.execute("rem_graph_node", &args);
+            (text_of(&result), result.is_error, result.not_found)
+        };
+        let read = |symbols: &[&str]| json!({"file": "docs/sec.md", "symbols": symbols});
+
+        let (saved, ..) = node(read(&["4.10"]));
+        assert_eq!(
+            saved,
+            "### docs/sec.md § 4.10 Lệnh lưu theo widget (L4–L5)\n\n\
+             4\t## 4.10 Lệnh lưu theo widget\n5\tsave body"
+        );
+        for query in ["4.10 Lệnh lưu theo widget", "4.10 lệnh lưu THEO widget"] {
+            assert_eq!(node(read(&[query])).0, saved, "{query}");
+        }
+        let (single, ..) = node(json!({"file": "docs/sec.md", "symbol": "4.10", "trail": true}));
+        assert_eq!(single, saved);
+
+        let (many, ..) = node(read(&["4.10", "4.1", "Guide", "4.10"]));
+        let at = |needle: &str| {
+            many.find(needle)
+                .unwrap_or_else(|| panic!("{needle}: {many}"))
+        };
+        assert!(at("§ 4.10") < at("§ 4.1 Load") && at("§ 4.1 Load") < at("§ Guide"));
+        assert!(many.contains("already shown at L4"), "{many}");
+
+        let (twins, error, missing) = node(read(&["Ghi chú"]));
+        assert!(
+            twins.contains("matches 2 headings")
+                && twins.contains("L6–L7 (2 lines) ## Ghi chú")
+                && twins.contains("L8–L9 (2 lines) ## Ghi chú")
+                && !twins.contains("7\ta"),
+            "{twins}"
+        );
+        assert_eq!((error, missing), (None, None));
+
+        let (partial, _, missing) = node(read(&["4.10", "không-có"]));
+        assert!(partial.contains("save body") && partial.contains("\"không-có\" not found"));
+        assert_eq!(missing, None);
+        assert_eq!(node(read(&["không-có"])).2, Some(true));
+
+        // Over the threshold: subsections list, a leaf pages, others stay whole.
+        let (big, ..) = node(read(&["Big", "4.1"]));
+        assert!(
+            big.contains("### Part") && !big.contains("\tleaf 1\n") && big.contains("load body"),
+            "{big}"
+        );
+        let (flat, ..) = node(read(&["Flat"]));
+        assert!(
+            flat.contains("\tleaf 199") && !flat.contains("\tleaf 200"),
+            "{flat}"
+        );
+        assert!(flat.contains("continue with `docs/sec.md:"), "{flat}");
+
+        let (ranges, ..) =
+            node(json!({"file": "docs/sec.md", "symbols": ["4.10"], "includeCode": false}));
+        assert_eq!(
+            ranges,
+            "### docs/sec.md § 4.10 Lệnh lưu theo widget (L4–L5)"
+        );
+
+        let eleven = vec!["4.1"; 11];
+        for args in [
+            read(&eleven),
+            read(&[]),
+            json!({"file": "docs/sec.md", "symbol": "4.1", "line": 2}),
+            json!({"file": "docs/sec.md", "symbols": ["4.1"], "line": 2}),
+            json!({"file": "docs/sec.md:1-3", "symbols": ["4.1"]}),
+        ] {
+            assert_eq!(node(args.clone()).1, Some(true), "{args}");
+        }
     }
 
     #[test]
