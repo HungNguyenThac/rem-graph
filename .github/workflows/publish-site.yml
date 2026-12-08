@@ -203,8 +203,9 @@ jobs:
           npx --yes wrangler@4 pages project create "$CF_PAGES_PREVIEW_PROJECT" --production-branch main || true
           npx --yes wrangler@4 pages deploy extracted-preview \
             --project-name "$CF_PAGES_PREVIEW_PROJECT" \
-            --branch preview \
-            --commit-hash "$SOURCE_SHA"
+            --branch main \
+            --commit-hash "$SOURCE_SHA" \
+            --commit-dirty=true
 
       - name: Verify live preview noindex and byte parity
         if: ${{ vars.CF_PAGES_PREVIEW_URL != '' }}
@@ -309,7 +310,8 @@ jobs:
           npx --yes wrangler@4 pages deploy extracted-production \
             --project-name "$CF_PAGES_PRODUCTION_PROJECT" \
             --branch main \
-            --commit-hash "$SOURCE_SHA"
+            --commit-hash "$SOURCE_SHA" \
+            --commit-dirty=true
 
       - name: Verify live production endpoints, sitemap, and byte parity
         env:
