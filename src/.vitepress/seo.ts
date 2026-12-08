@@ -94,6 +94,11 @@ export function resolveSiteOrigin(rawOrigin: string | undefined, isProduction: b
   if (parsed.protocol !== "https:") {
     throw new Error(`Invalid SITE_ORIGIN ${JSON.stringify(candidate)}: protocol must be https:`);
   }
+  if (parsed.username || parsed.password) {
+    throw new Error(
+      `Invalid SITE_ORIGIN ${JSON.stringify(candidate)}: origin must not include credentials`,
+    );
+  }
   if ((parsed.pathname && parsed.pathname !== "/") || parsed.search || parsed.hash) {
     throw new Error(
       `Invalid SITE_ORIGIN ${JSON.stringify(candidate)}: origin must not include path, query, or hash`,
@@ -113,6 +118,9 @@ export function resolveSiteOrigin(rawOrigin: string | undefined, isProduction: b
     if (
       host === "localhost" ||
       host === "127.0.0.1" ||
+      host === "[::1]" ||
+      host === "::1" ||
+      host === "0.0.0.0" ||
       host.endsWith(".local") ||
       host.startsWith("preview.") ||
       host.includes(".preview.") ||

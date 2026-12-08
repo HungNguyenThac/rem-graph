@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 import importlib.util
+from io import StringIO
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent
 TESTS_DIR = Path(__file__).resolve().parent
@@ -16,6 +18,8 @@ if str(SCRIPTS_DIR) not in sys.path:
 if str(TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(TESTS_DIR))
 
+import site_manifest  # noqa: E402
+import site_seo  # noqa: E402
 import test_site_pipeline  # noqa: E402
 
 
@@ -28,6 +32,7 @@ def load_module(name: str, filename: str):
 
 
 prepare_site = load_module("prepare_site_seo", "prepare-site.py")
+check_site_dist = load_module("check_site_dist_seo", "check-site-dist.py")
 
 
 class PrepareSiteSeoTests(unittest.TestCase):
@@ -49,9 +54,50 @@ class PrepareSiteSeoTests(unittest.TestCase):
         desc = prepare_site.extract_lead_description(md)
         self.assertEqual(desc, "AS-BUILT contract: ordinary symbol IDs use generate_node_id.")
 
+    def test_extract_lead_description_handles_single_line_script_and_style_tags(self) -> None:
+        md = (
+            "<script setup>import Demo from './Demo.vue'</script>\n"
+            "<style>.x { color: red; }</style>\n\n"
+            "# Guide\n\n"
+            "Real lead paragraph after single-line tags.\n"
+        )
+        self.assertEqual(
+            prepare_site.extract_lead_description(md),
+            "Real lead paragraph after single-line tags.",
+        )
+
     def test_ensure_frontmatter_description_preserves_existing_description(self) -> None:
         md = "---\ndescription: Existing custom description.\npageClass: rg-home\n---\n\n# RemGraph\n"
         self.assertEqual(prepare_site.ensure_frontmatter_description(md, "Fallback"), md)
+
+    def test_ensure_frontmatter_description_handles_nested_and_empty_top_level_keys(self) -> None:
+        nested = "---\nhero:\n  description: Nested card copy.\n---\n\n# Home\n\nTop-level prose.\n"
+        updated_nested = prepare_site.ensure_frontmatter_description(nested, "Fallback")
+        self.assertIn('\ndescription: "Top-level prose."\n', updated_nested)
+        self.assertIn("  description: Nested card copy.", updated_nested)
+
+        for empty_line in ("description:", 'description: ""', "description: ''"):
+            blank = f"---\n{empty_line}\naside: false\n---\n\n# Guide\n\nFilled from prose.\n"
+            updated_blank = prepare_site.ensure_frontmatter_description(blank, "Fallback")
+            fm_block = updated_blank.split("---", 2)[1]
+            top_level_desc_lines = [l for l in fm_block.splitlines() if l.startswith("description:")]
+            self.assertEqual(top_level_desc_lines, ['description: "Filled from prose."'])
+
+    def test_normalize_site_origin_matches_url_origin_and_rejects_credentials(self) -> None:
+        self.assertEqual(
+            site_seo.normalize_site_origin("https://RemGraph.EXAMPLE:443///", "production"),
+            "https://remgraph.example",
+        )
+        self.assertEqual(
+            site_seo.normalize_site_origin("https://RemGraph.example:8443/", "production"),
+            "https://remgraph.example:8443",
+        )
+        with self.assertRaisesRegex(ValueError, "credentials"):
+            site_seo.normalize_site_origin("https://user:pass@remgraph.example", "production")
+        with self.assertRaisesRegex(ValueError, "preview/local host"):
+            site_seo.normalize_site_origin("https://[::1]:4173", "production")
+        with self.assertRaisesRegex(ValueError, "preview/local host"):
+            site_seo.normalize_site_origin("https://0.0.0.0", "production")
 
     def test_ensure_frontmatter_description_injects_into_existing_or_new_frontmatter(self) -> None:
         plain = "# Install\n\nInstall `rem-graph` locally in one command.\n"
@@ -128,8 +174,26 @@ class CheckSiteDistSeoTests(unittest.TestCase):
         else:
             self._helper._build_minimal_dist(dist, mode=mode, origin=origin)
 
-    def _run_checker(self, dist: Path, mode: str = "production", origin: str | None = None) -> tuple[int, str, str]:
-        return self._helper._run_checker(dist, mode=mode, origin=origin)
+    def _run_checker(
+        self,
+        dist: Path,
+        mode: str = "production",
+        origin: str | None = None,
+        repo_root: Path | None = None,
+    ) -> tuple[int, str, str]:
+        if repo_root is None:
+            return self._helper._run_checker(dist, mode=mode, origin=origin)
+        argv = ["check-site-dist.py", str(dist), mode, "--repo-root", str(repo_root)]
+        if origin is not None:
+            argv.extend(["--origin", origin])
+        out_buf, err_buf = StringIO(), StringIO()
+        with (
+            mock.patch.object(sys, "argv", argv),
+            mock.patch.object(sys, "stdout", out_buf),
+            mock.patch.object(sys, "stderr", err_buf),
+        ):
+            rc = check_site_dist.main()
+        return rc, out_buf.getvalue(), err_buf.getvalue()
 
     @staticmethod
     def _minimal_png_bytes(width: int = 1200, height: int = 630) -> bytes:
@@ -217,6 +281,113 @@ class CheckSiteDistSeoTests(unittest.TestCase):
             self.assertIn("/docs/reference/cli: noindex=False, expected True", stderr)
             self.assertIn("/en/docs/reference/cli: hreflang=", stderr)
             self.assertIn("sitemap.xml contains unexpected/pointer URL(s): ['https://remgraph.example/docs/reference/cli']", stderr)
+
+    def test_rejects_wrong_canonical_wrong_og_image_and_mutated_sitemap_xhtml_links(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            self._build_minimal_dist(dist, mode="production")
+            en_install = dist / "en" / "docs" / "guide" / "install.html"
+            en_install.write_text(
+                en_install.read_text(encoding="utf-8")
+                .replace(
+                    '<link rel="canonical" href="https://remgraph.example/en/docs/guide/install">',
+                    '<link rel="canonical" href="https://remgraph.example/docs/guide/install">',
+                )
+                .replace(
+                    '<meta property="og:image" content="https://remgraph.example/og/rem-graph-en.png">',
+                    '<meta property="og:image" content="https://remgraph.example/og/rem-graph-zh.png">',
+                ),
+                encoding="utf-8",
+            )
+            sm = dist / "sitemap.xml"
+            sm.write_text(
+                sm.read_text(encoding="utf-8").replace(
+                    '<xhtml:link rel="alternate" hreflang="x-default" href="https://remgraph.example/en/docs/guide/install"/>',
+                    '<xhtml:link rel="alternate" hreflang="x-default" href="https://remgraph.example/docs/guide/install"/>',
+                    1,
+                ),
+                encoding="utf-8",
+            )
+            rc, _, stderr = self._run_checker(dist, "production")
+            self.assertEqual(rc, 1)
+            self.assertIn("/en/docs/guide/install: canonical=", stderr)
+            self.assertIn("/en/docs/guide/install: og:image=", stderr)
+            self.assertIn("sitemap.xml https://remgraph.example/docs/guide/install: xhtml:link=", stderr)
+
+    def test_accepts_uppercase_origin_and_default_443_port_matching_url_origin(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            self._build_minimal_dist(dist, mode="production", origin="https://remgraph.example")
+            for raw_origin in ("https://RemGraph.EXAMPLE", "https://remgraph.example:443"):
+                rc, stdout, stderr = self._run_checker(dist, "production", origin=raw_origin)
+                self.assertEqual(rc, 0, msg=f"{raw_origin}: {stderr}")
+                self.assertIn("check-site-dist: OK", stdout)
+
+    def test_supports_tier2_vi_pointer_fallback_in_dist_checker_and_sitemap(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_repo = root / "repo"
+            for page_rel in site_manifest.ALL_TRANSLATED_PAGES:
+                if page_rel == "privacy.md":
+                    continue
+                target = fake_repo / site_manifest.guide_source_rel("vi", page_rel)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("# Stub\n", encoding="utf-8")
+
+            dist = root / "dist"
+            dist.mkdir()
+            self._build_minimal_dist(dist, mode="production")
+
+            # Transform /vi/docs/privacy into a Tier-2 EN pointer and update ZH/EN alternates + sitemap
+            vi_priv = dist / "vi" / "docs" / "privacy.html"
+            vi_priv.write_text(
+                vi_priv.read_text(encoding="utf-8")
+                .replace("</head>", '<meta name="robots" content="noindex, follow"></head>')
+                .replace('<link rel="alternate" hreflang="zh-CN" href="https://remgraph.example/docs/privacy">', "")
+                .replace('<link rel="alternate" hreflang="en" href="https://remgraph.example/en/docs/privacy">', "")
+                .replace('<link rel="alternate" hreflang="vi" href="https://remgraph.example/vi/docs/privacy">', "")
+                .replace('<link rel="alternate" hreflang="x-default" href="https://remgraph.example/en/docs/privacy">', "")
+                .replace('<meta property="og:locale:alternate" content="zh_CN">', "")
+                .replace('<meta property="og:locale:alternate" content="en_US">', ""),
+                encoding="utf-8",
+            )
+            for sibling in (dist / "docs" / "privacy.html", dist / "en" / "docs" / "privacy.html"):
+                sibling.write_text(
+                    sibling.read_text(encoding="utf-8")
+                    .replace('<link rel="alternate" hreflang="vi" href="https://remgraph.example/vi/docs/privacy">', "")
+                    .replace('<meta property="og:locale:alternate" content="vi_VN">', ""),
+                    encoding="utf-8",
+                )
+            sm = dist / "sitemap.xml"
+            sm_text = sm.read_text(encoding="utf-8")
+            sm_text = sm_text.replace(
+                '<url><loc>https://remgraph.example/vi/docs/privacy</loc>'
+                '<xhtml:link rel="alternate" hreflang="zh-CN" href="https://remgraph.example/docs/privacy"/>'
+                '<xhtml:link rel="alternate" hreflang="en" href="https://remgraph.example/en/docs/privacy"/>'
+                '<xhtml:link rel="alternate" hreflang="vi" href="https://remgraph.example/vi/docs/privacy"/>'
+                '<xhtml:link rel="alternate" hreflang="x-default" href="https://remgraph.example/en/docs/privacy"/></url>',
+                "",
+            ).replace(
+                '<xhtml:link rel="alternate" hreflang="vi" href="https://remgraph.example/vi/docs/privacy"/>',
+                "",
+            )
+            sm.write_text(sm_text, encoding="utf-8")
+
+            rc, stdout, stderr = self._run_checker(dist, "production", repo_root=fake_repo)
+            self.assertEqual(rc, 0, msg=stderr)
+            self.assertIn("check-site-dist: OK", stdout)
+
+            # Mutate: leaking the Tier-2 VI pointer back into sitemap must fail
+            sm.write_text(
+                sm.read_text(encoding="utf-8").replace(
+                    "</urlset>",
+                    "<url><loc>https://remgraph.example/vi/docs/privacy</loc></url></urlset>",
+                ),
+                encoding="utf-8",
+            )
+            rc_bad, _, stderr_bad = self._run_checker(dist, "production", repo_root=fake_repo)
+            self.assertEqual(rc_bad, 1)
+            self.assertIn("https://remgraph.example/vi/docs/privacy", stderr_bad)
 
 
 if __name__ == "__main__":

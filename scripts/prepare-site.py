@@ -36,12 +36,7 @@ from site_manifest import (
     hand_url,
     source_to_site_url_map,
 )
-
-OG_LOCALES: dict[str, str] = {
-    "zh": "zh_CN",
-    "en": "en_US",
-    "vi": "vi_VN",
-}
+from site_seo import OG_LOCALES, build_route_seo_manifest
 
 DEFAULT_LOCALE_DESCRIPTIONS: dict[str, str] = {
     "zh": "本机确定性代码图谱、项目术语表、业务流程与多工作树 Layer-Lens，支持 CLI 与 MCP。",
@@ -327,7 +322,8 @@ def extract_lead_description(markdown_text: str, max_len: int = 160) -> str:
             continue
 
         if re.match(r"^<(?:script|style)\b", line, re.IGNORECASE):
-            in_html_block = True
+            if not re.search(r"</(?:script|style)>", line, re.IGNORECASE):
+                in_html_block = True
             continue
         if in_html_block:
             if re.search(r"</(?:script|style)>", line, re.IGNORECASE):
@@ -376,67 +372,44 @@ def extract_lead_description(markdown_text: str, max_len: int = 160) -> str:
     return ""
 
 
+TOP_LEVEL_DESC_RE = re.compile(r"^description\s*:(.*)$")
+
+
 def ensure_frontmatter_description(markdown_text: str, fallback_description: str) -> str:
-    """Guarantee every staged Markdown page has a non-empty frontmatter description."""
+    """Guarantee every staged Markdown page has a non-empty top-level frontmatter description."""
     match = FRONTMATTER_RE.match(markdown_text)
     if match:
         fm_body = match.group(1)
-        for line in fm_body.splitlines():
-            if re.match(r"^\s*description\s*:\s*\S+", line):
+        fm_lines = fm_body.splitlines()
+        empty_desc_idx: int | None = None
+        for idx, line in enumerate(fm_lines):
+            desc_match = TOP_LEVEL_DESC_RE.match(line)
+            if not desc_match:
+                continue
+            val = desc_match.group(1).strip()
+            has_indented_continuation = (
+                not val
+                and idx + 1 < len(fm_lines)
+                and fm_lines[idx + 1].startswith((" ", "\t"))
+                and bool(fm_lines[idx + 1].strip())
+            )
+            if (val and val not in {'""', "''"}) or has_indented_continuation:
                 return markdown_text
+            empty_desc_idx = idx
+            break
         desc = extract_lead_description(markdown_text) or fallback_description
         escaped = json.dumps(desc, ensure_ascii=False)
+        if empty_desc_idx is not None:
+            fm_lines[empty_desc_idx] = f"description: {escaped}"
+        else:
+            fm_lines.append(f"description: {escaped}")
+        new_fm = "\n".join(fm_lines)
         rest = markdown_text[match.end() :]
-        return f"---\n{fm_body}\ndescription: {escaped}\n---\n{rest}"
+        return f"---\n{new_fm}\n---\n{rest}"
 
     desc = extract_lead_description(markdown_text) or fallback_description
     escaped = json.dumps(desc, ensure_ascii=False)
     return f"---\ndescription: {escaped}\n---\n\n{markdown_text}"
-
-
-def build_route_seo_manifest(staged_pages: list[dict[str, object]]) -> dict[str, object]:
-    """Compute canonical, translated hreflang alternates (excluding pointers), and x-default."""
-    translated_by_group: dict[str, dict[str, str]] = {}
-    for entry in staged_pages:
-        if entry["pointer"]:
-            continue
-        group = str(entry["group"])
-        locale = str(entry["locale"])
-        url = str(entry["url"])
-        lang = LOCALES[locale]["lang"]
-        translated_by_group.setdefault(group, {})[lang] = url
-
-    routes: dict[str, dict[str, object]] = {}
-    for entry in staged_pages:
-        url = str(entry["url"])
-        locale = str(entry["locale"])
-        group = str(entry["group"])
-        is_pointer = bool(entry["pointer"])
-        group_map = translated_by_group.get(group, {})
-        if not is_pointer and len(group_map) >= 2:
-            alternates = {
-                LOCALES[loc]["lang"]: group_map[LOCALES[loc]["lang"]]
-                for loc in LOCALES
-                if LOCALES[loc]["lang"] in group_map
-            }
-            x_default: str | None = alternates.get("en") or next(iter(alternates.values()))
-        else:
-            alternates = {}
-            x_default = None
-
-        routes[url] = {
-            "locale": locale,
-            "lang": LOCALES[locale]["lang"],
-            "ogLocale": OG_LOCALES[locale],
-            "pointer": is_pointer,
-            "alternates": alternates,
-            "xDefault": x_default,
-        }
-
-    return {
-        "xDefaultDecision": "en",
-        "routes": routes,
-    }
 
 
 def write_staged(rel_path: str, content: str) -> None:

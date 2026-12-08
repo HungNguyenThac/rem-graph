@@ -17,25 +17,33 @@ import argparse
 from html.parser import HTMLParser
 import os
 from pathlib import Path
-import struct
 import sys
-from urllib.parse import unquote, urlparse
-import xml.etree.ElementTree as ET
+from urllib.parse import unquote
 
 from site_manifest import (
     ALLOWED_CUSTOM_COMPONENTS,
-    ALL_TRANSLATED_PAGES,
     BLUEPRINT_SCENE_IDS,
     FORBIDDEN_DIST_SUBSTRINGS,
     FORBIDDEN_DIST_SUBSTRINGS_ALLOWLIST,
-    HAND_AUTHORED_ROUTES,
     LEGACY_FORBIDDEN_COMPONENTS,
     LOCALES,
-    REFERENCE_DOCS,
     REQUIRED_HOME_INSTALL_SNIPPETS,
     guide_url,
     hand_url,
 )
+from site_seo import (
+    DEFAULT_SITE_ORIGIN,
+    OG_LOCALES as OG_LOCALE_BY_LOCALE,
+    build_expected_seo_map,
+    expected_routes_for_repo,
+    is_pointer_kind,
+    normalize_site_origin,
+    verify_og_assets,
+    verify_page_seo,
+    verify_sitemap,
+)
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 HTML_VOID_ELEMENTS: frozenset[str] = frozenset(
@@ -56,49 +64,6 @@ HTML_VOID_ELEMENTS: frozenset[str] = frozenset(
         "wbr",
     }
 )
-
-
-DEFAULT_SITE_ORIGIN = "https://remgraph.example"
-OG_LOCALE_BY_LOCALE: dict[str, str] = {
-    "zh": "zh_CN",
-    "en": "en_US",
-    "vi": "vi_VN",
-}
-FORBIDDEN_ORIGIN_HOSTS: tuple[str, ...] = ("firlab.app", "sunerpy.github.io")
-
-
-def normalize_site_origin(raw_origin: str, mode: str) -> str:
-    candidate = raw_origin.strip().rstrip("/")
-    parsed = urlparse(candidate)
-    if parsed.scheme != "https" or not parsed.netloc:
-        raise ValueError(f"invalid site origin {raw_origin!r}: expected https://<host>")
-    if parsed.path not in {"", "/"} or parsed.query or parsed.fragment:
-        raise ValueError(f"invalid site origin {raw_origin!r}: must not contain path, query, or fragment")
-    host = (parsed.hostname or "").lower()
-    for banned in FORBIDDEN_ORIGIN_HOSTS:
-        if host == banned or host.endswith(f".{banned}"):
-            raise ValueError(f"invalid site origin {raw_origin!r}: upstream host {banned!r} is forbidden")
-    if mode == "production":
-        if (
-            host in {"localhost", "127.0.0.1"}
-            or host.endswith(".local")
-            or host.startswith("preview.")
-            or ".preview." in host
-            or "-preview." in host
-        ):
-            raise ValueError(f"invalid production site origin {raw_origin!r}: preview/local host is forbidden")
-    return f"{parsed.scheme}://{parsed.netloc}"
-
-
-def read_png_dimensions(path: Path) -> tuple[int, int] | None:
-    try:
-        header = path.read_bytes()[:24]
-    except OSError:
-        return None
-    if len(header) < 24 or header[:8] != b"\x89PNG\r\n\x1a\n" or header[12:16] != b"IHDR":
-        return None
-    width, height = struct.unpack(">II", header[16:24])
-    return width, height
 
 
 class DistPageParser(HTMLParser):
@@ -459,24 +424,14 @@ def resolve_dist_target(dist: Path, path_part: str) -> Path | None:
     return None
 
 
-def expected_routes() -> list[tuple[str, str, str]]:
-    """Return list of (url, locale_key, kind)."""
-    routes: list[tuple[str, str, str]] = []
-    for locale in LOCALES:
-        for route_rel in HAND_AUTHORED_ROUTES:
-            kind = "home" if route_rel == "index.md" else "docs-index"
-            routes.append((hand_url(locale, route_rel), locale, kind))
-        for page_rel in ALL_TRANSLATED_PAGES:
-            routes.append((guide_url(locale, page_rel), locale, f"guide:{page_rel}"))
-        for ref in REFERENCE_DOCS:
-            kind = f"ref-en:{ref.slug}" if locale == "en" else f"ref-pointer:{ref.slug}:{ref.en_url}"
-            routes.append((ref.locale_url(locale), locale, kind))
-    return routes
+def expected_routes(repo_root: Path | None = REPO_ROOT) -> list[tuple[str, str, str]]:
+    """Return list of (url, locale_key, kind), detecting optional Tier-2 VI pointer fallbacks."""
+    return expected_routes_for_repo(repo_root)
 
 
 def route_translated_alternates(url: str, locale: str, kind: str) -> dict[str, str]:
     """Return expected BCP-47 hreflang -> path map (plus x-default) for translated routes."""
-    if kind.startswith("ref-"):
+    if kind.startswith(("ref-", "tier2-pointer:")):
         return {}
     prefix = LOCALES[locale]["prefix"]
     suffix = url[len(prefix) :] if prefix else url
@@ -499,6 +454,12 @@ def main() -> int:
         default=os.environ.get("SITE_ORIGIN", "").strip() or DEFAULT_SITE_ORIGIN,
         help=f"Configured site origin for canonical, hreflang, OG, and sitemap checks (default: {DEFAULT_SITE_ORIGIN})",
     )
+    parser.add_argument(
+        "--repo-root",
+        type=Path,
+        default=REPO_ROOT,
+        help="Repository root used to detect optional Tier-2 VI pointer fallbacks",
+    )
     args = parser.parse_args()
 
     try:
@@ -514,7 +475,8 @@ def main() -> int:
 
     errors: list[str] = []
     parsed_by_file: dict[Path, DistPageParser] = {}
-    routes = expected_routes()
+    routes = expected_routes(args.repo_root.resolve())
+    seo_map = build_expected_seo_map(routes)
 
     # 1. Parse and check all manifest routes
     for url, locale, kind in routes:
@@ -532,7 +494,7 @@ def main() -> int:
         if page.lang != expected_lang:
             errors.append(f"{url}: lang={page.lang!r}, expected {expected_lang!r}")
 
-        is_pointer = kind.startswith("ref-pointer:")
+        is_pointer = is_pointer_kind(kind)
         want_noindex = args.mode == "preview" or is_pointer
         if page.noindex != want_noindex:
             errors.append(f"{url}: noindex={page.noindex}, expected {want_noindex} for mode={args.mode}")
@@ -540,73 +502,7 @@ def main() -> int:
         if not page.has_h1:
             errors.append(f"{url}: missing non-empty <h1>")
 
-        # T8 SEO metadata: <title>, <meta name="description">, canonical, hreflang, OG & Twitter
-        if not page.page_title or "<" in page.page_title or ">" in page.page_title:
-            errors.append(f"{url}: invalid or empty <title>: {page.page_title!r}")
-        if not page.description:
-            errors.append(f"{url}: missing non-empty <meta name='description'>")
-
-        expected_canonical = f"{site_origin}{url}"
-        if page.canonical_links != [expected_canonical]:
-            errors.append(
-                f"{url}: canonical={page.canonical_links!r}, expected [{expected_canonical!r}]"
-            )
-
-        expected_og_locale = OG_LOCALE_BY_LOCALE[locale]
-        expected_og_image = f"{site_origin}/og/rem-graph-{locale}.png"
-        expected_og_type = "website" if kind == "home" else "article"
-        if page.og_meta.get("og:locale") != [expected_og_locale]:
-            errors.append(
-                f"{url}: og:locale={page.og_meta.get('og:locale')!r}, expected [{expected_og_locale!r}]"
-            )
-        if page.og_meta.get("og:url") != [expected_canonical]:
-            errors.append(
-                f"{url}: og:url={page.og_meta.get('og:url')!r}, expected [{expected_canonical!r}]"
-            )
-        if page.og_meta.get("og:type") != [expected_og_type]:
-            errors.append(
-                f"{url}: og:type={page.og_meta.get('og:type')!r}, expected [{expected_og_type!r}]"
-            )
-        if page.og_meta.get("og:site_name") != ["RemGraph"]:
-            errors.append(f"{url}: og:site_name={page.og_meta.get('og:site_name')!r}, expected ['RemGraph']")
-        og_titles = page.og_meta.get("og:title", [])
-        if len(og_titles) != 1 or not og_titles[0] or "<" in og_titles[0]:
-            errors.append(f"{url}: invalid og:title={og_titles!r}")
-        if len(page.og_meta.get("og:description", [])) != 1:
-            errors.append(f"{url}: missing or duplicate og:description={page.og_meta.get('og:description')!r}")
-        if page.og_meta.get("og:image") != [expected_og_image]:
-            errors.append(
-                f"{url}: og:image={page.og_meta.get('og:image')!r}, expected [{expected_og_image!r}]"
-            )
-        if page.og_meta.get("og:image:width") != ["1200"] or page.og_meta.get("og:image:height") != ["630"]:
-            errors.append(
-                f"{url}: og:image dimensions={page.og_meta.get('og:image:width')}x{page.og_meta.get('og:image:height')}, expected 1200x630"
-            )
-        if not page.og_meta.get("og:image:alt"):
-            errors.append(f"{url}: missing og:image:alt")
-        if page.twitter_meta.get("twitter:card") != ["summary_large_image"]:
-            errors.append(f"{url}: missing twitter:card='summary_large_image'")
-        if page.twitter_meta.get("twitter:image") != [expected_og_image]:
-            errors.append(
-                f"{url}: twitter:image={page.twitter_meta.get('twitter:image')!r}, expected [{expected_og_image!r}]"
-            )
-
-        expected_alts = route_translated_alternates(url, locale, kind)
-        expected_hreflang_map = {k: [f"{site_origin}{v}"] for k, v in expected_alts.items()}
-        if page.hreflang_links != expected_hreflang_map:
-            errors.append(
-                f"{url}: hreflang={page.hreflang_links!r}, expected {expected_hreflang_map!r}"
-            )
-        expected_og_alt_locales = (
-            sorted(OG_LOCALE_BY_LOCALE[other] for other in LOCALES if other != locale)
-            if expected_alts
-            else []
-        )
-        actual_og_alt_locales = sorted(page.og_meta.get("og:locale:alternate", []))
-        if actual_og_alt_locales != expected_og_alt_locales:
-            errors.append(
-                f"{url}: og:locale:alternate={actual_og_alt_locales!r}, expected {expected_og_alt_locales!r}"
-            )
+        errors.extend(verify_page_seo(url, locale, kind, page, site_origin, seo_map[url]))
 
         for fig_err in page.screen_figure_errors:
             errors.append(f"{url}: {fig_err}")
@@ -775,10 +671,10 @@ def main() -> int:
             if not any(cap for cap in page.figcaptions):
                 errors.append(f"{url}: missing non-empty figcaption for QrCode")
 
-        elif kind.startswith("ref-pointer:"):
+        elif kind.startswith(("ref-pointer:", "tier2-pointer:")):
             _, _, target_en = kind.split(":", 2)
             if target_en not in link_set:
-                errors.append(f"{url}: reference pointer page missing link to {target_en}")
+                errors.append(f"{url}: pointer page missing link to {target_en}")
 
     # 1b. Reject unexpected extra HTML pages outside the manifest (+ VitePress 404.html)
     expected_html_files = set(parsed_by_file.keys()) | {dist / "404.html"}
@@ -801,73 +697,10 @@ def main() -> int:
             errors.append(f"unexpected legacy video asset in dist: {stray_video.relative_to(dist).as_posix()}")
 
     # 1d. Verify localized 1200x630 Open Graph PNG assets
-    for loc in LOCALES:
-        og_asset = dist / "og" / f"rem-graph-{loc}.png"
-        dims = read_png_dimensions(og_asset)
-        if dims != (1200, 630):
-            errors.append(
-                f"invalid or missing OG image {og_asset.relative_to(dist).as_posix()}: dimensions={dims!r}, expected (1200, 630)"
-            )
+    errors.extend(verify_og_assets(dist))
 
     # 1e. Verify sitemap.xml (absent in preview, exact indexable route set + hreflang in production)
-    sitemap_path = dist / "sitemap.xml"
-    if args.mode == "preview":
-        if sitemap_path.exists():
-            errors.append("preview dist must not emit sitemap.xml")
-    else:
-        if not sitemap_path.is_file():
-            errors.append("production dist missing sitemap.xml")
-        else:
-            try:
-                sitemap_root = ET.fromstring(sitemap_path.read_text(encoding="utf-8"))
-            except ET.ParseError as exc:
-                errors.append(f"production sitemap.xml is not valid XML: {exc}")
-            else:
-                sm_ns = {
-                    "sm": "http://www.sitemaps.org/schemas/sitemap/0.9",
-                    "xhtml": "http://www.w3.org/1999/xhtml",
-                }
-                expected_sitemap: dict[str, dict[str, str]] = {}
-                for url, locale, kind in routes:
-                    if kind.startswith("ref-pointer:"):
-                        continue
-                    alts = route_translated_alternates(url, locale, kind)
-                    expected_sitemap[f"{site_origin}{url}"] = {
-                        k: f"{site_origin}{v}" for k, v in alts.items()
-                    }
-
-                seen_locs: dict[str, dict[str, str]] = {}
-                for url_elem in sitemap_root.findall("sm:url", sm_ns):
-                    loc = (url_elem.findtext("sm:loc", default="", namespaces=sm_ns)).strip()
-                    if not loc:
-                        errors.append("sitemap.xml contains <url> entry with empty <loc>")
-                        continue
-                    if loc in seen_locs:
-                        errors.append(f"sitemap.xml contains duplicate <loc>: {loc}")
-                        continue
-                    if not loc.startswith(site_origin):
-                        errors.append(f"sitemap.xml <loc> {loc!r} does not match configured origin {site_origin!r}")
-                    links: dict[str, str] = {}
-                    for link_elem in url_elem.findall("xhtml:link", sm_ns):
-                        if link_elem.attrib.get("rel") == "alternate":
-                            hlang = link_elem.attrib.get("hreflang", "").strip()
-                            href = link_elem.attrib.get("href", "").strip()
-                            if hlang in links:
-                                errors.append(f"sitemap.xml {loc}: duplicate xhtml:link hreflang={hlang!r}")
-                            links[hlang] = href
-                    seen_locs[loc] = links
-
-                missing_locs = sorted(set(expected_sitemap.keys()) - set(seen_locs.keys()))
-                extra_locs = sorted(set(seen_locs.keys()) - set(expected_sitemap.keys()))
-                if missing_locs:
-                    errors.append(f"sitemap.xml missing indexable URL(s): {missing_locs[:10]}")
-                if extra_locs:
-                    errors.append(f"sitemap.xml contains unexpected/pointer URL(s): {extra_locs[:10]}")
-                for loc, expected_links in expected_sitemap.items():
-                    if loc in seen_locs and seen_locs[loc] != expected_links:
-                        errors.append(
-                            f"sitemap.xml {loc}: xhtml:link={seen_locs[loc]!r}, expected {expected_links!r}"
-                        )
+    errors.extend(verify_sitemap(dist, args.mode, site_origin, routes, seo_map))
 
     # 2. Crawl every internal link, anchor and image on every parsed page
     for html_path, page in parsed_by_file.items():

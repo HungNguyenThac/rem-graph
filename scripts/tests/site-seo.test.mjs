@@ -9,11 +9,17 @@ import {
   sanitizePageTitle,
 } from "../../src/.vitepress/seo.ts";
 
-test("resolveSiteOrigin normalizes valid HTTPS origins and rejects upstream/preview hosts", () => {
+test("resolveSiteOrigin normalizes valid HTTPS origins and rejects upstream/preview/credential hosts", () => {
   assert.equal(resolveSiteOrigin(undefined, true), DEFAULT_SITE_ORIGIN);
   assert.equal(resolveSiteOrigin("https://remgraph.dev///", true), "https://remgraph.dev");
+  assert.equal(resolveSiteOrigin("https://RemGraph.DEV:443///", true), "https://remgraph.dev");
+  assert.equal(resolveSiteOrigin("https://remgraph.dev:8443", true), "https://remgraph.dev:8443");
 
   assert.throws(() => resolveSiteOrigin("http://remgraph.dev", true), /protocol must be https/);
+  assert.throws(
+    () => resolveSiteOrigin("https://user:pass@remgraph.dev", true),
+    /must not include credentials/,
+  );
   assert.throws(
     () => resolveSiteOrigin("https://remgraph.dev/docs", true),
     /must not include path/,
@@ -25,6 +31,8 @@ test("resolveSiteOrigin normalizes valid HTTPS origins and rejects upstream/prev
     /preview\/local host/,
   );
   assert.throws(() => resolveSiteOrigin("https://localhost:4173", true), /preview\/local host/);
+  assert.throws(() => resolveSiteOrigin("https://[::1]:4173", true), /preview\/local host/);
+  assert.throws(() => resolveSiteOrigin("https://0.0.0.0", true), /preview\/local host/);
   // Preview mode allows preview hostname (still rejects upstream)
   assert.equal(
     resolveSiteOrigin("https://preview.remgraph.example", false),
@@ -83,6 +91,10 @@ test("buildSeoHeadTags emits canonical, reciprocal hreflang with x-default, and 
   );
   assert.equal(findMeta("name", "robots"), undefined);
   assert.equal(findMeta("property", "og:locale")?.content, "vi_VN");
+  const ogAltLocales = tags
+    .filter(([tag, attrs]) => tag === "meta" && attrs.property === "og:locale:alternate")
+    .map(([, attrs]) => attrs.content);
+  assert.deepEqual(ogAltLocales, ["zh_CN", "en_US"]);
   assert.equal(
     findMeta("property", "og:image")?.content,
     "https://remgraph.dev/og/rem-graph-vi.png",
@@ -119,6 +131,33 @@ test("buildSeoHeadTags marks pointer pages noindex in production and omits hrefl
   assert.equal(
     pointerTags.filter(([tag, attrs]) => tag === "link" && attrs.rel === "alternate").length,
     0,
+  );
+  assert.equal(
+    pointerTags.filter(([tag, attrs]) => tag === "meta" && attrs.property === "og:locale:alternate")
+      .length,
+    0,
+  );
+
+  // In preview mode, global <meta name="robots" content="noindex"> is already emitted in config.head,
+  // so buildSeoHeadTags must not emit a duplicate robots tag on pointer routes.
+  const previewPointerTags = buildSeoHeadTags({
+    routeUrl: "/docs/reference/cli",
+    routeMeta: {
+      locale: "zh",
+      lang: "zh-CN",
+      ogLocale: "zh_CN",
+      pointer: true,
+      alternates: {},
+      xDefault: null,
+    },
+    siteOrigin: "https://preview.remgraph.example",
+    title: "CLI 参考 | RemGraph",
+    description: "CLI 参考导引",
+    isProduction: false,
+  });
+  assert.equal(
+    previewPointerTags.find(([tag, attrs]) => tag === "meta" && attrs.name === "robots"),
+    undefined,
   );
 
   const enRefTags = buildSeoHeadTags({

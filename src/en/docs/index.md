@@ -1,3 +1,7 @@
+---
+description: "RemGraph guides and reference directory covering local installation, quick start, MCP agent setup, configuration, browser viewer, and CLI/MCP references."
+---
+
 # RemGraph documentation
 
 [Install and check your version](../../../docs/site/en/guide/install.md), then follow the [quick start](../../../docs/site/en/guide/quick-start.md) at the root of your project:

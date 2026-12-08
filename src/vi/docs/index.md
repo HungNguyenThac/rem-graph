@@ -1,3 +1,7 @@
+---
+description: "Mục lục hướng dẫn và tài liệu tham chiếu RemGraph: cài đặt cục bộ, bắt đầu nhanh, kết nối agent qua MCP, cấu hình, trình xem trình duyệt và tham chiếu CLI/MCP."
+---
+
 # Tài liệu RemGraph
 
 Sau khi [cài đặt và kiểm tra phiên bản](../../../docs/site/vi/guide/install.md), làm theo [hướng dẫn bắt đầu nhanh](../../../docs/site/vi/guide/quick-start.md) tại thư mục gốc của dự án:

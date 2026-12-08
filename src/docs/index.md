@@ -1,3 +1,7 @@
+---
+description: "RemGraph 使用指南与参考文档目录：本地安装、快速上手、MCP 接入、配置、浏览器查看器与 CLI/MCP 参考。"
+---
+
 # RemGraph 文档
 
 [安装并检查版本](../../docs/site/guide/install.md)后，按[快速上手](../../docs/site/guide/quick-start.md)在项目根目录运行：
