@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+import struct
 import sys
 import tempfile
 import unittest
@@ -120,10 +121,21 @@ class PrepareSiteTests(unittest.TestCase):
 
 
 class CheckSiteDistTests(unittest.TestCase):
-    def _build_minimal_dist(self, dist: Path, mode: str = "production") -> None:
-        noindex = '<meta name="robots" content="noindex">' if mode == "preview" else ""
+    @staticmethod
+    def _minimal_png_bytes(width: int = 1200, height: int = 630) -> bytes:
+        return b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">II", width, height) + b"\x08\x02\x00\x00\x00"
+
+    def _build_minimal_dist(
+        self,
+        dist: Path,
+        mode: str = "production",
+        origin: str = check_site_dist.DEFAULT_SITE_ORIGIN,
+    ) -> None:
         (dist / "rem-graph-logo.svg").write_text("<svg/>", encoding="utf-8")
         (dist / "nojs-dark.css").write_text("@media (prefers-color-scheme: dark) {}", encoding="utf-8")
+        (dist / "og").mkdir(parents=True, exist_ok=True)
+        for loc in site_manifest.LOCALES:
+            (dist / "og" / f"rem-graph-{loc}.png").write_bytes(self._minimal_png_bytes(1200, 630))
         (dist / "screens").mkdir(parents=True, exist_ok=True)
         (dist / "screens" / "a-light.webp").write_bytes(b"img-light")
         (dist / "screens" / "a-dark.webp").write_bytes(b"img-dark")
@@ -136,6 +148,7 @@ class CheckSiteDistTests(unittest.TestCase):
         (dist / "assets" / "demo.worker-test.js").write_text("self.onmessage = () => {};", encoding="utf-8")
         (dist / "404.html").write_text("<!doctype html><html><body>404</body></html>", encoding="utf-8")
 
+        sitemap_entries: list[str] = []
         for url, locale, kind in check_site_dist.expected_routes():
             html_path = check_site_dist.route_to_html_path(dist, url)
             html_path.parent.mkdir(parents=True, exist_ok=True)
@@ -228,21 +241,91 @@ class CheckSiteDistTests(unittest.TestCase):
             elif url in {"/en/docs/dev/benchmark-comparison", "/en/docs/dev/equivalence"}:
                 extra = "<p>Benchmarked against sunerpy/codegraph-rust.</p>"
 
+            is_pointer = kind.startswith("ref-pointer:")
+            robots_meta = (
+                '<meta name="robots" content="noindex">'
+                if mode == "preview"
+                else ('<meta name="robots" content="noindex, follow">' if is_pointer else "")
+            )
+            canonical_url = f"{origin}{url}"
+            og_locale = check_site_dist.OG_LOCALE_BY_LOCALE[locale]
+            og_image = f"{origin}/og/rem-graph-{locale}.png"
+            og_type = "website" if kind == "home" else "article"
+            alts = check_site_dist.route_translated_alternates(url, locale, kind)
+            hreflang_tags = "".join(
+                f'<link rel="alternate" hreflang="{hlang}" href="{origin}{alt_path}">'
+                for hlang, alt_path in alts.items()
+            )
+            og_alt_tags = (
+                "".join(
+                    f'<meta property="og:locale:alternate" content="{check_site_dist.OG_LOCALE_BY_LOCALE[other]}">'
+                    for other in site_manifest.LOCALES
+                    if other != locale
+                )
+                if alts
+                else ""
+            )
+            page_title = f"{h1_title} | RemGraph" if kind != "home" else "RemGraph — Local Code Graph"
+            seo_head = (
+                f"<title>{page_title}</title>"
+                f'<meta name="description" content="RemGraph {locale} page description.">'
+                f'<link rel="canonical" href="{canonical_url}">'
+                f"{hreflang_tags}"
+                f'<meta property="og:type" content="{og_type}">'
+                '<meta property="og:site_name" content="RemGraph">'
+                f'<meta property="og:title" content="{page_title}">'
+                f'<meta property="og:description" content="RemGraph {locale} page description.">'
+                f'<meta property="og:url" content="{canonical_url}">'
+                f'<meta property="og:locale" content="{og_locale}">'
+                f"{og_alt_tags}"
+                f'<meta property="og:image" content="{og_image}">'
+                '<meta property="og:image:width" content="1200">'
+                '<meta property="og:image:height" content="630">'
+                f'<meta property="og:image:alt" content="RemGraph {locale} social card">'
+                '<meta name="twitter:card" content="summary_large_image">'
+                f'<meta name="twitter:image" content="{og_image}">'
+            )
+
             html_path.write_text(
                 f'<!doctype html><html lang="{lang}"><head>'
                 f'<meta name="color-scheme" content="light dark">'
                 f'<noscript><link rel="stylesheet" href="/nojs-dark.css"></noscript>'
-                f"{noindex}</head>"
+                f"{robots_meta}{seo_head}</head>"
                 f'<body><h1 id="top">{h1_title}</h1>{peer_links}{extra}</body></html>',
                 encoding="utf-8",
             )
 
-    def _run_checker(self, dist: Path, mode: str = "production") -> tuple[int, str, str]:
+            if mode == "production" and not is_pointer:
+                xhtml_links = "".join(
+                    f'<xhtml:link rel="alternate" hreflang="{hlang}" href="{origin}{alt_path}"/>'
+                    for hlang, alt_path in alts.items()
+                )
+                sitemap_entries.append(f"<url><loc>{canonical_url}</loc>{xhtml_links}</url>")
+
+        if mode == "production":
+            (dist / "sitemap.xml").write_text(
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" '
+                'xmlns:xhtml="http://www.w3.org/1999/xhtml">'
+                + "".join(sitemap_entries)
+                + "</urlset>",
+                encoding="utf-8",
+            )
+
+    def _run_checker(
+        self,
+        dist: Path,
+        mode: str = "production",
+        origin: str | None = None,
+    ) -> tuple[int, str, str]:
         from io import StringIO
 
+        argv = ["check-site-dist.py", str(dist), mode]
+        if origin is not None:
+            argv.extend(["--origin", origin])
         out_buf, err_buf = StringIO(), StringIO()
         with (
-            mock.patch.object(sys, "argv", ["check-site-dist.py", str(dist), mode]),
+            mock.patch.object(sys, "argv", argv),
             mock.patch.object(sys, "stdout", out_buf),
             mock.patch.object(sys, "stderr", err_buf),
         ):

@@ -6,11 +6,17 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent
+TESTS_DIR = Path(__file__).resolve().parent
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
+if str(TESTS_DIR) not in sys.path:
+    sys.path.insert(0, str(TESTS_DIR))
+
+import test_site_pipeline  # noqa: E402
 
 
 def load_module(name: str, filename: str):
@@ -110,6 +116,107 @@ class PrepareSiteSeoTests(unittest.TestCase):
         self.assertIsNone(routes["/en/docs/reference/cli"]["xDefault"])
         self.assertTrue(routes["/docs/reference/cli"]["pointer"])
         self.assertTrue(routes["/vi/docs/reference/cli"]["pointer"])
+
+
+class CheckSiteDistSeoTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._helper = test_site_pipeline.CheckSiteDistTests()
+
+    def _build_minimal_dist(self, dist: Path, mode: str = "production", origin: str | None = None) -> None:
+        if origin is None:
+            self._helper._build_minimal_dist(dist, mode=mode)
+        else:
+            self._helper._build_minimal_dist(dist, mode=mode, origin=origin)
+
+    def _run_checker(self, dist: Path, mode: str = "production", origin: str | None = None) -> tuple[int, str, str]:
+        return self._helper._run_checker(dist, mode=mode, origin=origin)
+
+    @staticmethod
+    def _minimal_png_bytes(width: int = 1200, height: int = 630) -> bytes:
+        return test_site_pipeline.CheckSiteDistTests._minimal_png_bytes(width, height)
+    def test_accepts_custom_origin_in_production_and_preview_without_sitemap(self) -> None:
+        custom_origin = "https://docs.remgraph-staging.example"
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            self._build_minimal_dist(dist, mode="production", origin=custom_origin)
+            rc, stdout, stderr = self._run_checker(dist, "production", origin=custom_origin)
+            self.assertEqual(rc, 0, msg=stderr)
+            self.assertIn("check-site-dist: OK", stdout)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            self._build_minimal_dist(dist, mode="preview", origin=custom_origin)
+            rc, stdout, stderr = self._run_checker(dist, "preview", origin=custom_origin)
+            self.assertEqual(rc, 0, msg=stderr)
+            self.assertIn("check-site-dist: OK", stdout)
+
+    def test_rejects_preview_sitemap_and_upstream_or_preview_origin(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            self._build_minimal_dist(dist, mode="preview")
+            (dist / "sitemap.xml").write_text("<urlset/>", encoding="utf-8")
+            rc, _, stderr = self._run_checker(dist, "preview")
+            self.assertEqual(rc, 1)
+            self.assertIn("preview dist must not emit sitemap.xml", stderr)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            self._build_minimal_dist(dist, mode="production")
+            rc1, _, err1 = self._run_checker(dist, "production", origin="https://firlab.app")
+            rc2, _, err2 = self._run_checker(dist, "production", origin="https://preview.remgraph.example")
+            self.assertEqual(rc1, 1)
+            self.assertIn("upstream host", err1)
+            self.assertEqual(rc2, 1)
+            self.assertIn("preview/local host", err2)
+
+    def test_rejects_wrong_og_locale_wrong_og_dimensions_and_missing_x_default(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            self._build_minimal_dist(dist, mode="production")
+            vi_home = dist / "vi" / "index.html"
+            vi_home.write_text(
+                vi_home.read_text(encoding="utf-8")
+                .replace('<meta property="og:locale" content="vi_VN">', '<meta property="og:locale" content="en_US">')
+                .replace('<link rel="alternate" hreflang="x-default" href="https://remgraph.example/en/">', ""),
+                encoding="utf-8",
+            )
+            (dist / "og" / "rem-graph-vi.png").write_bytes(self._minimal_png_bytes(800, 400))
+            rc, _, stderr = self._run_checker(dist, "production")
+            self.assertEqual(rc, 1)
+            self.assertIn("/vi/: og:locale=['en_US'], expected ['vi_VN']", stderr)
+            self.assertIn("/vi/: hreflang=", stderr)
+            self.assertIn("invalid or missing OG image og/rem-graph-vi.png: dimensions=(800, 400)", stderr)
+
+    def test_rejects_pointer_in_sitemap_pointer_without_noindex_and_en_ref_hreflang_to_pointer(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            self._build_minimal_dist(dist, mode="production")
+            zh_ptr = dist / "docs" / "reference" / "cli.html"
+            zh_ptr.write_text(
+                zh_ptr.read_text(encoding="utf-8").replace('<meta name="robots" content="noindex, follow">', ""),
+                encoding="utf-8",
+            )
+            en_ref = dist / "en" / "docs" / "reference" / "cli.html"
+            en_ref.write_text(
+                en_ref.read_text(encoding="utf-8").replace(
+                    "</head>",
+                    '<link rel="alternate" hreflang="zh-CN" href="https://remgraph.example/docs/reference/cli"></head>',
+                ),
+                encoding="utf-8",
+            )
+            sm = dist / "sitemap.xml"
+            sm.write_text(
+                sm.read_text(encoding="utf-8").replace(
+                    "</urlset>",
+                    "<url><loc>https://remgraph.example/docs/reference/cli</loc></url></urlset>",
+                ),
+                encoding="utf-8",
+            )
+            rc, _, stderr = self._run_checker(dist, "production")
+            self.assertEqual(rc, 1)
+            self.assertIn("/docs/reference/cli: noindex=False, expected True", stderr)
+            self.assertIn("/en/docs/reference/cli: hreflang=", stderr)
+            self.assertIn("sitemap.xml contains unexpected/pointer URL(s): ['https://remgraph.example/docs/reference/cli']", stderr)
 
 
 if __name__ == "__main__":
