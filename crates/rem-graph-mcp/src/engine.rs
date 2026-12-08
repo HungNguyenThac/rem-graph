@@ -28,6 +28,9 @@ use rem_graph_graph::segments::extract_segment_search_words;
 use rem_graph_store::Store;
 use serde_json::Value;
 
+mod explore_skeleton;
+use explore_skeleton::SkeletonSections;
+
 use crate::dynamic_boundaries::scan_dynamic_dispatch;
 use crate::explore_budget::{
     ExploreOutputBudget, get_explore_output_budget, resolve_explore_max_chars,
@@ -869,26 +872,33 @@ impl RemGraphEngine {
     /// End an answer with the flows its symbols take part in or its question
     /// names. Added after the answer's own truncation, which cuts from the end.
     fn with_flows(&self, mut result: ToolResult) -> ToolResult {
+        if result.is_error != Some(true)
+            && let Some(section) = self.take_flow_section()
+            && let Some(content) = result.content.first_mut()
+        {
+            content.text = format!("{}\n\n{section}", content.text);
+        }
+        result
+    }
+
+    /// The closing flows section of this answer. Taken once: a handler that
+    /// caps its own output calls this first and counts it against the cap.
+    fn take_flow_section(&self) -> Option<String> {
         let symbols = std::mem::take(&mut *self.answer_symbols.borrow_mut());
         let question = self.answer_question.borrow_mut().take();
-        if result.is_error == Some(true) || (symbols.is_empty() && question.is_none()) {
-            return result;
+        if symbols.is_empty() && question.is_none() {
+            return None;
         }
         let loaded = self.answer_flows.borrow_mut().take();
-        let Some(flows) = loaded.unwrap_or_else(|| self.load_flows()) else {
-            return result;
-        };
+        let flows = loaded.unwrap_or_else(|| self.load_flows())?;
         let symbols: Vec<&Node> = symbols.iter().collect();
         let headed = std::mem::take(&mut *self.headed_flows.borrow_mut());
+        let mut section = None;
         self.flow_mentions(&flows, &symbols, question.as_deref(), |mut mentions| {
             mentions.retain(|mention| !headed.contains(&mention.flow.id));
-            if let Some(section) = crate::flows::section(&mentions)
-                && let Some(content) = result.content.first_mut()
-            {
-                content.text = format!("{}\n\n{section}", content.text);
-            }
+            section = crate::flows::section(&mentions);
         });
-        result
+        section
     }
 
     /// Hand `then` the flows an answer holding `symbols`, to `question`, names.
@@ -2100,10 +2110,6 @@ impl RemGraphEngine {
         let indexed_file_count = self.store.file_count().ok();
         let mut budget = get_explore_output_budget(indexed_file_count.unwrap_or(i64::MAX));
         let max_chars = resolve_explore_max_chars(&budget, is_skeleton, asked_max_chars);
-        if !is_skeleton && asked_max_chars.is_some() {
-            budget.max_output_chars = max_chars;
-            budget.max_chars_per_file = budget.max_chars_per_file.min(max_chars);
-        }
         // `clamp((args.maxFiles) || budget.defaultMaxFiles, 1, 20)`
         // (`tools.ts:2030`).
         let asked_max_files = args
@@ -2233,6 +2239,20 @@ impl RemGraphEngine {
         );
         let file_count = subgraph.file_order.len();
 
+        // A capped answer pays for its closing flows section out of the cap.
+        // Uncapped full mode keeps `with_flows` appending past the budget.
+        let capped = is_skeleton || asked_max_chars.is_some();
+        let flow_section = capped
+            .then(|| self.take_flow_section())
+            .flatten()
+            .map(|section| format!("\n\n{section}"))
+            .unwrap_or_default();
+        let max_chars = max_chars.saturating_sub(flow_section.len());
+        if !is_skeleton && asked_max_chars.is_some() {
+            budget.max_output_chars = max_chars;
+            budget.max_chars_per_file = budget.max_chars_per_file.min(max_chars);
+        }
+
         let mut lines = vec![
             format!("## Exploration: {query}"),
             String::new(),
@@ -2335,7 +2355,7 @@ impl RemGraphEngine {
                 &candidate_files,
                 max_chars,
             );
-            return Ok(ToolResult::text(output));
+            return Ok(ToolResult::text(output + &flow_section));
         }
 
         if let Some(blast) = self.build_blast_radius(&subgraph)? {
@@ -2685,169 +2705,7 @@ impl RemGraphEngine {
                 .borrow_mut()
                 .extend(excluded_files.into_iter().take(shown).cloned());
         }
-        Ok(ToolResult::text(output))
-    }
-
-    /// Render `rem_graph_explore` in `"skeleton"` mode: header, optional flow
-    /// block, blast radius, relationships (always on), dynamic boundaries, and
-    /// `### Relevant Files & Symbols` with 120-char signatures and `:start-end`
-    /// line ranges — capped at `max_chars`, without code fences or source
-    /// citations, ending with a `rem_graph_node(symbols: [...])` follow-up hint.
-    fn render_explore_skeleton(
-        &self,
-        sections: SkeletonSections<'_>,
-        subgraph: &ExploreSubgraph,
-        file_order: &[&String],
-        max_chars: usize,
-    ) -> String {
-        const SKELETON_SIG_MAX_CHARS: usize = 120;
-        const SKELETON_SYMBOLS_PER_FILE: usize = 12;
-
-        let hint_symbols = skeleton_hint_symbols(subgraph, file_order, 4);
-        let hint_list = if hint_symbols.is_empty() {
-            "...".to_string()
-        } else {
-            hint_symbols
-                .iter()
-                .map(|s| format!("\"{s}\""))
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
-        let hint = format!(
-            "> Skeleton view (source omitted). Call `rem_graph_node(symbols: [{hint_list}])` for symbol bodies, or `rem_graph_explore(..., mode: \"full\")` for full source."
-        );
-        let hint_reserve = hint.len() + 2; // "\n\n" + hint
-        let body_ceiling = max_chars.saturating_sub(hint_reserve);
-        let min_symbols_room = (max_chars / 3).max(600).min(body_ceiling);
-        let preamble_ceiling = body_ceiling.saturating_sub(min_symbols_room);
-
-        let mut out = sections.header_lines.join("\n");
-        while out.ends_with('\n') {
-            out.pop();
-        }
-        if out.len() > preamble_ceiling {
-            out = trim_to_line_or_char_boundary(&out, preamble_ceiling);
-        }
-
-        // Preserve full-mode section order (blast radius -> relationships ->
-        // dynamic boundaries) while ensuring blast radius never starves
-        // Relationships when tight.
-        if let Some(blast_text) = sections.blast {
-            let blast_ceiling = if sections.relationships.is_some() {
-                let remaining = preamble_ceiling.saturating_sub(out.len());
-                out.len() + remaining / 2
-            } else {
-                preamble_ceiling
-            };
-            append_trimmed_skeleton_section(&mut out, blast_text, blast_ceiling);
-        }
-        if let Some(rel_text) = sections.relationships {
-            append_trimmed_skeleton_section(&mut out, rel_text, preamble_ceiling);
-        }
-        if let Some(bound_text) = sections.boundaries {
-            append_trimmed_skeleton_section(&mut out, bound_text, preamble_ceiling);
-        }
-
-        let heading = "\n\n### Relevant Files & Symbols";
-        if out.len() + heading.len() <= body_ceiling {
-            out.push_str(heading);
-            let mut files_omitted = 0usize;
-            for (idx, file_path) in file_order.iter().enumerate() {
-                let remaining_after = file_order.len().saturating_sub(idx + 1);
-                let tail_reserve = if remaining_after > 0 {
-                    omitted_files_note(remaining_after).len() + 2
-                } else {
-                    0
-                };
-                let avail_end = body_ceiling.saturating_sub(tail_reserve);
-
-                let (symbol_lines, extra_syms) = format_skeleton_file_symbols(
-                    subgraph,
-                    file_path,
-                    SKELETON_SYMBOLS_PER_FILE,
-                    SKELETON_SIG_MAX_CHARS,
-                );
-                let file_header = format!("\n\n#### {file_path}");
-                let mut full_block = file_header.clone();
-                for line in &symbol_lines {
-                    full_block.push('\n');
-                    full_block.push_str(line);
-                }
-                if extra_syms > 0 {
-                    full_block.push_str(&format!("\n- … +{extra_syms} more"));
-                }
-
-                if out.len() + full_block.len() <= avail_end {
-                    out.push_str(&full_block);
-                    self.answer_files.borrow_mut().insert((*file_path).clone());
-                    continue;
-                }
-
-                // Partial file fit: include heading + leading symbol lines if
-                // at least one symbol line (or heading alone when empty) fits.
-                if out.len() + file_header.len() <= avail_end {
-                    if symbol_lines.is_empty() {
-                        out.push_str(&file_header);
-                        self.answer_files.borrow_mut().insert((*file_path).clone());
-                        continue;
-                    }
-                    let mut partial = file_header;
-                    let mut included_syms = 0usize;
-                    let total_syms = symbol_lines.len() + extra_syms;
-                    for line in &symbol_lines {
-                        let remaining_syms = total_syms.saturating_sub(included_syms + 1);
-                        let more_len = if remaining_syms > 0 {
-                            format!("\n- … +{remaining_syms} more").len()
-                        } else {
-                            0
-                        };
-                        if out.len() + partial.len() + 1 + line.len() + more_len <= avail_end {
-                            partial.push('\n');
-                            partial.push_str(line);
-                            included_syms += 1;
-                        } else {
-                            break;
-                        }
-                    }
-                    if included_syms > 0 {
-                        let omitted_syms = total_syms.saturating_sub(included_syms);
-                        if omitted_syms > 0 {
-                            partial.push_str(&format!("\n- … +{omitted_syms} more"));
-                        }
-                        out.push_str(&partial);
-                        self.answer_files.borrow_mut().insert((*file_path).clone());
-                        files_omitted = remaining_after;
-                        break;
-                    }
-                }
-
-                files_omitted = file_order.len() - idx;
-                break;
-            }
-            if files_omitted > 0 {
-                let note = format!("\n\n{}", omitted_files_note(files_omitted));
-                if out.len() + note.len() <= body_ceiling {
-                    out.push_str(&note);
-                }
-            }
-        }
-
-        while out.ends_with('\n') {
-            out.pop();
-        }
-        if out.len() + 2 + hint.len() <= max_chars {
-            out.push_str("\n\n");
-            out.push_str(&hint);
-        } else if hint.len() <= max_chars {
-            let prefix_limit = max_chars.saturating_sub(hint.len() + 2);
-            out = trim_to_line_or_char_boundary(&out, prefix_limit);
-            out.push_str("\n\n");
-            out.push_str(&hint);
-        }
-        if out.len() > max_chars {
-            out.truncate(out.floor_char_boundary(max_chars));
-        }
-        out
+        Ok(ToolResult::text(output + &flow_section))
     }
 
     /// Why an explore came back empty (upstream #1904). Explore matches names
@@ -7030,13 +6888,6 @@ fn cut_at_section_boundary(
     )
 }
 
-struct SkeletonSections<'a> {
-    header_lines: &'a [String],
-    blast: Option<&'a str>,
-    relationships: Option<&'a str>,
-    boundaries: Option<&'a str>,
-}
-
 fn require_string(args: &Value, field: &str) -> Result<String, String> {
     match args.get(field).and_then(Value::as_str) {
         Some(s) if !s.is_empty() => Ok(s.to_string()),
@@ -7069,181 +6920,6 @@ fn parse_explore_max_chars(args: &Value) -> Result<Option<usize>, String> {
             _ => Err("maxChars must be a positive integer".to_string()),
         },
     }
-}
-
-fn truncate_sig_chars(s: &str, max_chars: usize) -> String {
-    if max_chars == 0 {
-        return String::new();
-    }
-    let mut chars = s.chars();
-    if chars.clone().nth(max_chars).is_none() {
-        return s.to_string();
-    }
-    let mut out: String = chars.by_ref().take(max_chars.saturating_sub(1)).collect();
-    out.push('…');
-    out
-}
-
-fn trim_to_line_or_char_boundary(text: &str, limit: usize) -> String {
-    if text.len() <= limit {
-        return text.to_string();
-    }
-    let prefix = &text[..text.floor_char_boundary(limit)];
-    if let Some(nl) = prefix.rfind('\n')
-        && nl > 0
-    {
-        return prefix[..nl].trim_end().to_string();
-    }
-    prefix.trim_end().to_string()
-}
-
-fn append_trimmed_skeleton_section(out: &mut String, section: &str, ceiling: usize) {
-    let trimmed = section.trim();
-    if trimmed.is_empty() {
-        return;
-    }
-    let sep = if out.is_empty() { "" } else { "\n\n" };
-    if out.len() + sep.len() + trimmed.len() <= ceiling {
-        out.push_str(sep);
-        out.push_str(trimmed);
-        return;
-    }
-    let avail = ceiling.saturating_sub(out.len() + sep.len());
-    const TRIM_TAIL: &str = "\n- … (trimmed)";
-    if avail <= TRIM_TAIL.len() + 32 {
-        return;
-    }
-    let budget = avail - TRIM_TAIL.len();
-    let mut kept = String::new();
-    let mut kept_lines = 0usize;
-    for line in trimmed.lines() {
-        let extra = if kept.is_empty() { 0 } else { 1 } + line.len();
-        if kept.len() + extra > budget {
-            break;
-        }
-        if !kept.is_empty() {
-            kept.push('\n');
-        }
-        kept.push_str(line);
-        kept_lines += 1;
-    }
-    if kept_lines >= 2 {
-        out.push_str(sep);
-        out.push_str(kept.trim_end());
-        out.push_str(TRIM_TAIL);
-    }
-}
-
-fn omitted_files_note(count: usize) -> String {
-    format!(
-        "_… and {count} more relevant file{} omitted_",
-        plural(count)
-    )
-}
-
-fn format_skeleton_file_symbols(
-    subgraph: &ExploreSubgraph,
-    file_path: &str,
-    per_file_cap: usize,
-    sig_max_chars: usize,
-) -> (Vec<String>, usize) {
-    let mut nodes: Vec<&Node> = subgraph
-        .nodes
-        .iter()
-        .filter(|n| {
-            n.file_path == file_path
-                && !matches!(n.kind, NodeKind::File | NodeKind::Import | NodeKind::Export)
-        })
-        .collect();
-    if nodes.is_empty() {
-        return (Vec::new(), 0);
-    }
-    let total = nodes.len();
-    if total > per_file_cap {
-        nodes.sort_by(|a, b| {
-            let rank = |n: &Node| -> u8 {
-                if subgraph.is_exact(&n.id) {
-                    0
-                } else if subgraph.roots.iter().any(|r| r == &n.id) {
-                    1
-                } else {
-                    2
-                }
-            };
-            rank(a)
-                .cmp(&rank(b))
-                .then_with(|| a.start_line.cmp(&b.start_line))
-                .then_with(|| a.name.cmp(&b.name))
-        });
-        nodes.truncate(per_file_cap);
-    }
-    nodes.sort_by(|a, b| {
-        a.start_line
-            .cmp(&b.start_line)
-            .then_with(|| a.name.cmp(&b.name))
-    });
-    let lines = nodes
-        .into_iter()
-        .map(|n| {
-            let sig = n
-                .signature
-                .as_deref()
-                .map(crate::node::normalize_ws)
-                .filter(|s| !s.is_empty())
-                .map(|s| {
-                    let safe = s.replace("```", "` ` `");
-                    format!(" {}", truncate_sig_chars(&safe, sig_max_chars))
-                })
-                .unwrap_or_default();
-            let loc = if n.end_line > n.start_line {
-                format!(":{}-{}", n.start_line, n.end_line)
-            } else {
-                format!(":{}", n.start_line)
-            };
-            format!("- `{}` ({}){} — {}", n.name, n.kind.as_str(), sig, loc)
-        })
-        .collect();
-    let omitted = total.saturating_sub(per_file_cap);
-    (lines, omitted)
-}
-
-fn skeleton_hint_symbols(
-    subgraph: &ExploreSubgraph,
-    file_order: &[&String],
-    cap: usize,
-) -> Vec<String> {
-    fn push_node(names: &mut Vec<String>, cap: usize, n: &Node) {
-        if names.len() >= cap
-            || matches!(n.kind, NodeKind::File | NodeKind::Import | NodeKind::Export)
-            || n.name == "constructor"
-        {
-            return;
-        }
-        if !names.iter().any(|existing| existing == &n.name) {
-            names.push(n.name.clone());
-        }
-    }
-
-    let mut names = Vec::new();
-    for id in subgraph.exact_ids.iter().chain(&subgraph.roots) {
-        if let Some(n) = subgraph.node(id) {
-            push_node(&mut names, cap, n);
-        }
-    }
-    if names.len() < cap {
-        for file_path in file_order {
-            let mut in_file: Vec<&Node> = subgraph
-                .nodes
-                .iter()
-                .filter(|n| n.file_path == **file_path)
-                .collect();
-            in_file.sort_by_key(|n| n.start_line);
-            for n in in_file {
-                push_node(&mut names, cap, n);
-            }
-        }
-    }
-    names
 }
 
 #[cfg(test)]
@@ -14624,5 +14300,192 @@ mod tests {
             "{clamped_skel}"
         );
         assert!(!clamped_skel.contains("```"), "{clamped_skel}");
+    }
+
+    #[test]
+    fn explore_skeleton_omits_line_numbers_of_changed_and_missing_files() {
+        let mut engine = test_engine();
+        for (path, name) in [("src/a.rs", "alphaTask"), ("src/b.rs", "betaTask")] {
+            put_indexed_source(
+                &engine,
+                path,
+                &format!("fn {name}() {{}}\n"),
+                Language::Rust,
+                1,
+            );
+            let mut n = node_lang(name, name, path, 1, 9, NodeKind::Function, Language::Rust);
+            n.signature = Some("fn indexedSignature()".to_string());
+            put_nodes(&mut engine, &[n]);
+        }
+        write_src(&engine, "src/a.rs", "// moved\n\nfn alphaTask() {}\n");
+        std::fs::remove_file(engine.project_root.join("src/b.rs")).unwrap();
+
+        let txt = text_of(&engine.execute(
+            "rem_graph_explore",
+            &serde_json::json!({"query": "alphaTask betaTask", "mode": "skeleton"}),
+        ));
+        for path in ["src/a.rs", "src/b.rs"] {
+            assert!(
+                txt.contains(&format!("#### {path} · ⚠ changed or unavailable")),
+                "{txt}"
+            );
+        }
+        assert!(txt.contains("- `alphaTask` (function)\n"), "{txt}");
+        assert!(!txt.contains(":1-9"), "{txt}");
+        assert!(!txt.contains("indexedSignature"), "{txt}");
+    }
+
+    /// `files` files of eight 16-line functions each, large enough to be clipped.
+    fn put_bulky_files(engine: &mut RemGraphEngine, files: usize) {
+        let mut nodes = Vec::new();
+        for f in 0..files {
+            let path = format!("src/bulk_{f}.rs");
+            let mut body = String::new();
+            for i in 0..8i64 {
+                let name = format!("bulkStep_{f}_{i}");
+                body.push_str(&format!("pub fn {name}() {{\n"));
+                for step in 0..14 {
+                    body.push_str(&format!(
+                        "    let v_{step} = \"padding_padding_padding_padding_{f}_{i}_{step}\".len();\n"
+                    ));
+                }
+                body.push_str("}\n");
+                let mut n = node_lang(
+                    &name,
+                    &name,
+                    &path,
+                    i * 16 + 1,
+                    i * 16 + 16,
+                    NodeKind::Function,
+                    Language::Rust,
+                );
+                // Long enough that a skeleton of these files fills its cap.
+                n.signature = Some(format!("pub fn {name}({})", "argument: usize, ".repeat(6)));
+                nodes.push(n);
+            }
+            put_indexed_source(engine, &path, &body, Language::Rust, 1);
+        }
+        put_nodes(engine, &nodes);
+    }
+
+    #[test]
+    fn explore_max_chars_includes_the_flow_section() {
+        let mut engine = test_engine();
+        put_bulky_files(&mut engine, 6);
+        let dir = engine.index_dir.join(rem_graph_core::flows::DIR_NAME);
+        std::fs::create_dir_all(&dir).unwrap();
+        let title = "A deliberately long flow title ".repeat(4);
+        for f in 0..3 {
+            std::fs::write(
+                dir.join(format!("f{f}.json")),
+                format!(
+                    r#"{{"id": "f{f}", "title": "{title}", "description": "d",
+                        "steps": [{{"role": "logic", "symbol": "bulkStep_{f}_0"}}]}}"#
+                ),
+            )
+            .unwrap();
+        }
+        let query = "bulkStep_0_0 bulkStep_1_0 bulkStep_2_0";
+        for mode in ["skeleton", "full"] {
+            let txt = text_of(&engine.execute(
+                "rem_graph_explore",
+                &serde_json::json!({"query": query, "mode": mode, "maxChars": 2000}),
+            ));
+            assert!(txt.contains("### Business flows"), "{mode}: {txt}");
+            assert!(txt.len() <= 2000, "{mode}: {} chars\n{txt}", txt.len());
+        }
+    }
+
+    #[test]
+    fn explore_full_max_chars_sizes_sections_instead_of_cutting_the_tail() {
+        let mut engine = test_engine();
+        put_bulky_files(&mut engine, 6);
+        let txt = text_of(&engine.execute(
+            "rem_graph_explore",
+            &serde_json::json!({"query": "bulkStep", "mode": "full", "maxChars": 8000}),
+        ));
+        assert!(txt.len() <= 8000, "{}", txt.len());
+        assert!(txt.contains("### Source Code"), "{txt}");
+        assert!(!txt.contains("output truncated to budget"), "{txt}");
+    }
+
+    #[test]
+    fn explore_skeleton_honors_max_files() {
+        let mut engine = test_engine();
+        put_bulky_files(&mut engine, 3);
+        let txt = text_of(&engine.execute(
+            "rem_graph_explore",
+            &serde_json::json!({
+                "query": "bulkStep_0_0 bulkStep_1_0 bulkStep_2_0",
+                "mode": "skeleton",
+                "maxFiles": 1
+            }),
+        ));
+        assert_eq!(txt.matches("\n#### ").count(), 1, "{txt}");
+    }
+
+    #[test]
+    fn explore_skeleton_boundaries_do_not_promise_source() {
+        let mut engine = test_engine();
+        put_indexed_source(
+            &engine,
+            "bus.ts",
+            "function dispatchIt(m) {\n  return handlers['saveOrder'](x);\n}\n",
+            Language::TypeScript,
+            1,
+        );
+        let root = node_lang(
+            "dispatchIt",
+            "dispatchIt",
+            "bus.ts",
+            1,
+            3,
+            NodeKind::Function,
+            Language::TypeScript,
+        );
+        put_nodes(&mut engine, &[root]);
+        let txt = text_of(&engine.execute(
+            "rem_graph_explore",
+            &serde_json::json!({"query": "dispatchIt", "mode": "skeleton"}),
+        ));
+        assert!(txt.contains("Dynamic boundaries"), "{txt}");
+        assert!(!txt.contains("is included below"), "{txt}");
+    }
+
+    #[test]
+    fn explore_skeleton_shares_room_and_lists_a_file_in_part() {
+        let engine = test_engine();
+        let source = "fn x() {}\n";
+        put_indexed_source(&engine, "src/many.rs", source, Language::Rust, 1);
+        let nodes: Vec<Node> = (1..=12)
+            .map(|i| {
+                let name = format!("member_{i:02}");
+                let mut n = node(&name, "src/many.rs", i, i, NodeKind::Function);
+                n.signature = Some("fn member(argument: ArgumentType) -> ReturnType".repeat(2));
+                n
+            })
+            .collect();
+        let subgraph = subgraph_with(nodes, Vec::new());
+        let blast = format!(
+            "### Blast radius\n{}",
+            "- a caller line of some length\n".repeat(100)
+        );
+        let file = "src/many.rs".to_string();
+        let out = engine.render_explore_skeleton(
+            SkeletonSections {
+                header_lines: &["## Exploration: member".to_string()],
+                blast: Some(&blast),
+                relationships: Some("### Relationships\n- member_01 → member_02"),
+                boundaries: None,
+            },
+            &subgraph,
+            &[&file],
+            2000,
+        );
+        assert!(out.len() <= 2000, "{}", out.len());
+        assert!(out.contains("### Relationships"), "{out}");
+        assert!(out.contains("- `member_01`"), "{out}");
+        assert!(!out.contains("- `member_12`"), "{out}");
+        assert!(out.contains(" more"), "{out}");
     }
 }

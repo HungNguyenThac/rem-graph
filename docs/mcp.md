@@ -353,6 +353,23 @@ returns the symbols relevant to a query, their verbatim source grouped by file,
 plus the call/impact graph around them. Prefer it over individual `callers`/
 `callees` chains when surveying an unfamiliar area.
 
+`mode` is `"full"` (source, as above) or `"skeleton"`: blast radius,
+relationships (at every project size), dynamic boundaries and the ranked files
+with their symbols, signatures (at most 120 characters) and `:start-end` lines,
+with no source. A file changed or missing since its last sync lists symbol names
+and kinds only. An omitted `mode` takes the project's setting:
+
+```toml
+[explore]
+default_mode = "skeleton"  # "full" when absent or unreadable
+```
+
+`maxChars`, a positive integer, caps the answer including its business-flows
+section; the health and stale-index notices added in front of an answer are not
+counted. It is raised to 2000 and lowered to the project size's full-mode budget
+when outside that range. Skeleton mode defaults it to 6000. Any other `mode`, or
+a `maxChars` that is not a positive integer, is an error.
+
 Explicit source paths in the query are resolved before fuzzy search and pinned
 to the front of the result. Quoted/backticked paths, `./`, and Windows
 separators are normalized; exact matches precede segment-aligned suffix

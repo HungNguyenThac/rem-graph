@@ -32,6 +32,19 @@ pub(crate) fn normalize_ws(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// At most `max_chars` characters of `s`, the last one `…` when it was cut.
+pub(crate) fn truncate_chars_ellipsis(s: &str, max_chars: usize) -> String {
+    if s.chars().nth(max_chars).is_none() {
+        return s.to_string();
+    }
+    if max_chars == 0 {
+        return String::new();
+    }
+    let mut out: String = s.chars().take(max_chars - 1).collect();
+    out.push('…');
+    out
+}
+
 /// `numberSourceLines` (`tools.ts:279-286`): `<n>\t<line>` per line.
 pub(crate) fn number_source_lines_at(slice: &[&str], first_line_number: usize) -> String {
     slice
