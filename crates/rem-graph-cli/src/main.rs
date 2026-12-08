@@ -649,25 +649,37 @@ enum Command {
         #[arg(long = "max-snippet-lines")]
         max_snippet_lines: Option<usize>,
     },
-    /// Read one symbol or file (the shell equivalent of the MCP `rem_graph_node`
-    /// tool). Runs the SAME engine: for a symbol it prints its source plus the
-    /// caller/callee trail; for a file it prints the line-numbered source plus
-    /// which files depend on it. NO LLM.
+    /// Read one or more symbols, or an indexed file (the shell equivalent of
+    /// the MCP `rem_graph_node` tool). Runs the SAME engine: for symbols it
+    /// prints each body plus its compact caller/callee trail; for a file it
+    /// prints line-numbered source (or a symbol map with line ranges above the
+    /// `[node] large_file_lines` threshold unless `--limit` is given). NO LLM.
     Node {
-        /// A symbol name, exact node ID (for example from `search --json`), or
-        /// a file path/basename to read.
-        target: String,
+        /// One or more symbol names (up to 10), an exact node ID (for example
+        /// from `search --json`), or a single indexed file path/basename.
+        #[arg(required = true, num_args = 1..=10)]
+        targets: Vec<String>,
         /// Project root. Query commands require `-p/--path`; do not append the
         /// project as another positional argument.
         #[arg(short, long)]
         path: Option<PathBuf>,
-        /// Pin an overloaded SYMBOL to the definition in this file (path or
-        /// basename). Its source body is returned, like the unpinned form.
+        /// Pin overloaded SYMBOL target(s) to definitions in this file (path or
+        /// basename).
         #[arg(short = 'f', long = "file")]
         file: Option<String>,
-        /// Symbol mode: return just the file's symbol map instead of source.
+        /// File mode: return just the file's symbol map (with line ranges)
+        /// instead of source.
         #[arg(long = "symbols-only")]
         symbols_only: bool,
+        /// File mode: 1-based line to start reading from.
+        #[arg(long = "offset")]
+        offset: Option<usize>,
+        /// File mode: maximum number of lines to return.
+        #[arg(long = "limit")]
+        limit: Option<usize>,
+        /// Symbol mode: omit the caller/callee trail block.
+        #[arg(long = "no-trail")]
+        no_trail: bool,
         #[arg(short = 'j', long = "json")]
         json: bool,
         /// Exit non-zero when the symbol/file is not found (default exits 0).
@@ -998,13 +1010,26 @@ fn run(cli: Cli) -> Result<()> {
             max_snippet_lines,
         } => cmd_semantic(query, path, top_k, max_snippet_lines),
         Command::Node {
-            target,
+            targets,
             path,
             file,
             symbols_only,
+            offset,
+            limit,
+            no_trail,
             json,
             strict,
-        } => cmd_node(target, path, file, symbols_only, json, strict),
+        } => cmd_node(NodeCliOpts {
+            targets,
+            path,
+            file,
+            symbols_only,
+            offset,
+            limit,
+            no_trail,
+            json_output: json,
+            strict,
+        }),
         Command::Install {
             target,
             location,
@@ -5820,28 +5845,146 @@ fn call_via_daemon(
     Some(result)
 }
 
-fn cmd_node(
-    target: String,
+struct NodeCliOpts {
+    targets: Vec<String>,
     path: Option<PathBuf>,
     file: Option<String>,
     symbols_only: bool,
+    offset: Option<usize>,
+    limit: Option<usize>,
+    no_trail: bool,
     json_output: bool,
     strict: bool,
-) -> Result<()> {
+}
+
+fn looks_like_project_path_arg(arg: &str, project_flag_given: bool) -> bool {
+    if matches!(arg, "." | "..") {
+        return true;
+    }
+    let p = Path::new(arg);
+    if p.join(".rem-graph").exists() {
+        return true;
+    }
+    if !project_flag_given || arg.contains(['/', '\\']) {
+        return p.is_dir();
+    }
+    false
+}
+
+fn cmd_node(opts: NodeCliOpts) -> Result<()> {
+    let NodeCliOpts {
+        targets,
+        path,
+        file,
+        symbols_only,
+        offset,
+        limit,
+        no_trail,
+        json_output,
+        strict,
+    } = opts;
+
+    if offset == Some(0) {
+        bail!("rem-graph node: --offset must be >= 1");
+    }
+
+    // Preserve the positional project-path guardrail: reject `rem-graph node Foo .`
+    // before opening the store so forgetting `-p` never silently searches for ".".
+    // When `-p/--path` is already given, allow bare symbol names that happen to
+    // share a name with a directory in CWD (unless they contain `.rem-graph` or
+    // a path separator).
+    if targets.len() > 1 {
+        let project_flag_given = path.is_some();
+        for target in &targets {
+            if looks_like_project_path_arg(target, project_flag_given) {
+                bail!(
+                    "rem-graph node: \"{target}\" looks like a project directory — pass the project with `-p/--path`, not as a positional argument"
+                );
+            }
+        }
+    }
+
     let project = resolve_required_project(path)?;
     let engine = rem_graph_mcp::RemGraphEngine::open(&project)?;
-    // #1314: `-f/--file` PINS an overloaded symbol to one file and must still
-    // carry `includeCode`, exactly like the bare-symbol branch below — the
-    // pinned definition's source body is the whole point of the pin.
-    let args = if let Some(file) = &file {
-        json!({ "symbol": target, "file": file, "includeCode": true })
-    } else if node_target_is_file(&engine, &target) {
-        json!({ "file": target, "symbolsOnly": symbols_only })
+    let has_file_flags = symbols_only || offset.is_some() || limit.is_some();
+
+    let args = if targets.len() > 1 {
+        if has_file_flags {
+            bail!(
+                "rem-graph node: --symbols-only, --offset, and --limit apply to file mode (one file target) only"
+            );
+        }
+        if let Some(file_target) = engine
+            .first_indexed_file_target(&targets)
+            .unwrap_or_else(|_| {
+                targets
+                    .iter()
+                    .find(|t| t.contains(['/', '\\']))
+                    .map(String::as_str)
+            })
+        {
+            bail!(
+                "rem-graph node: multiple targets are supported for symbols only (\"{file_target}\" looks like a file; pass `-f <file>` to pin symbols to a file)"
+            );
+        }
+        let mut obj = serde_json::Map::new();
+        obj.insert("symbols".to_string(), json!(targets));
+        if let Some(f) = &file {
+            obj.insert("file".to_string(), json!(f));
+        }
+        if no_trail {
+            obj.insert("trail".to_string(), json!(false));
+        }
+        serde_json::Value::Object(obj)
     } else {
-        json!({ "symbol": target, "includeCode": true })
+        let target = &targets[0];
+        if let Some(f) = &file {
+            if has_file_flags {
+                bail!(
+                    "rem-graph node: --symbols-only, --offset, and --limit cannot be combined with `-f/--file` symbol pin"
+                );
+            }
+            let mut obj = serde_json::Map::new();
+            obj.insert("symbol".to_string(), json!(target));
+            obj.insert("file".to_string(), json!(f));
+            if no_trail {
+                obj.insert("trail".to_string(), json!(false));
+            }
+            serde_json::Value::Object(obj)
+        } else if node_target_is_file(&engine, target) {
+            if no_trail {
+                bail!("rem-graph node: --no-trail applies to symbol mode only");
+            }
+            let mut obj = serde_json::Map::new();
+            obj.insert("file".to_string(), json!(target));
+            if symbols_only {
+                obj.insert("symbolsOnly".to_string(), json!(true));
+            }
+            if let Some(off) = offset {
+                obj.insert("offset".to_string(), json!(off));
+            }
+            if let Some(lim) = limit {
+                obj.insert("limit".to_string(), json!(lim));
+            }
+            serde_json::Value::Object(obj)
+        } else {
+            if has_file_flags {
+                bail!(
+                    "rem-graph node: --symbols-only, --offset, and --limit apply to file mode only (\"{target}\" is not an indexed file)"
+                );
+            }
+            let mut obj = serde_json::Map::new();
+            obj.insert("symbol".to_string(), json!(target));
+            if no_trail {
+                obj.insert("trail".to_string(), json!(false));
+            }
+            serde_json::Value::Object(obj)
+        }
     };
+
+    let query_label = targets.join(", ");
     let result = engine.execute("rem_graph_node", &args);
-    print_engine_result("node", &target, &result, json_output, strict)
+    print_engine_result("node", &query_label, &result, json_output, strict)
 }
 
 /// Decide whether a `rem-graph node <target>` argument names an indexed FILE (→

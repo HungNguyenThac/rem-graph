@@ -20,8 +20,13 @@ so work from names and declared terms.
 
 ## Workflow for a task
 
-1. **Known name:** `search`, then `node` for source and direct callers/callees.
-   Both answer in milliseconds. When a name misses, try `rg -F` before concluding.
+1. **Known name(s):** `node` directly (`symbol` or `symbols: [...]`, up to 10 in
+   one call; bodies are returned by default with a compact file-grouped trail,
+   pass `trail: false` to omit, `file` to pin). For partial names, run `search`
+   first. In file mode, files over `[node] large_file_lines` (default 200)
+   without `limit` return a symbol map with line ranges first; pass `symbols` or
+   `offset`/`limit` for targeted source. When a name misses, try `rg -F` before
+   concluding.
 2. **Only the behavior is known:** one `explore` with a plain English question
    per area. If the answer opens with `Flows this question names`, those steps are
    the work area: extend them instead of writing beside them. Do not append an

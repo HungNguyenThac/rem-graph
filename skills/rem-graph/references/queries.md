@@ -4,10 +4,16 @@ Lifecycle commands take a positional project path (`rem-graph sync .`). Research
 commands use `-p`: `rem-graph search EnrollmentService -p .`. Do not append
 the worktree as a second target. A syntax or routing error is not a miss.
 
-- **Definition:** `rem_graph_search` takes one name; it answers in milliseconds,
-  so run it before `explore`, and `rg -F` the name when it misses. Disambiguate by qualified
-  name, file or node ID before following edges. `rem_graph_node` shows source
-  and direct callers/callees; a file query supports `offset`/`limit` over MCP.
+- **Definition:** `rem_graph_node` is symbol-first: pass `symbol` or
+  `symbols: [...]` (up to 10 in one call; CLI: `rem-graph node a b -f x.ts -p .`)
+  for verbatim bodies (`includeCode` defaults to `true`) plus a compact
+  file-grouped caller/callee trail (`trail: false` / `--no-trail` omits it;
+  internal edges between batch symbols are dropped). Use `rem_graph_search` when
+  you only know a partial name, and `rg -F` when a name misses. Disambiguate by
+  qualified name, `file`, or `node.id` before following edges. In file mode,
+  files longer than `[node] large_file_lines` (default 200) without `limit`
+  return a symbol map with line ranges first; pass `symbols` or `offset`/`limit`
+  (CLI: `--offset`/`--limit`, or pasted `path:start-end`) for targeted source.
 - **Path or overview:** give `rem_graph_explore` a plain question, or just the
   related identifiers for a path between known symbols. Include an explicit
   source path when available. Follow up on relevant `Not shown above` entries;

@@ -322,7 +322,7 @@ REM_GRAPH_MCP_TOOLS=explore,node,search,callers,impact,check rem-graph serve --m
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `rem_graph_explore`  | PRIMARY tool: blast radius + relationship map + dynamic-dispatch boundaries + source blocks (output is size-adaptive to project scale).                                                                                                                 |
 | `rem_graph_search`   | FTS5 + multi-signal scored symbol search.                                                                                                                                                                                                               |
-| `rem_graph_node`     | Node detail (symbol view) or file view (line-numbered source). A smarter `Read`.                                                                                                                                                                        |
+| `rem_graph_node`     | Symbol-first reader (`symbol` or `symbols: [...]`, bodies by default + compact trail) or file slice (large files return a symbol map with line ranges first).                                                                                           |
 | `rem_graph_callers`  | Callers of a symbol (along calls/references/imports edges).                                                                                                                                                                                             |
 | `rem_graph_callees`  | Targets a symbol calls.                                                                                                                                                                                                                                 |
 | `rem_graph_impact`   | Blast radius of changing a symbol (transitive incoming deps).                                                                                                                                                                                           |
@@ -644,11 +644,36 @@ Neither not-found form carries a warning glyph any more: the note states what wa
 searched instead of implying the symbol is untested, which for anything reached
 through a helper it usually was not.
 
-**`rem_graph_node`** accepts a symbol name, qualified name, exact node ID (for
-example, `node.id` from CLI `rem-graph search --json`), or a file path. `file`
-and `line` can pin an overloaded symbol to one definition. When given a file
-path without a symbol it returns the file's source with line numbers, which is a
-more accurate alternative to a plain `Read` tool call.
+**`rem_graph_node`** is symbol-first. Pass `symbol` (name, qualified name, or
+exact node ID from CLI `rem-graph search --json`) or `symbols` (an array of 1–10
+names in one call; mutually exclusive with `symbol` and `line`). `includeCode`
+defaults to `true` (pass `includeCode: false` for location, signature, and
+trail only). `file` pins overloaded definitions for every name in the call;
+`line` pins single `symbol` lookups. Each symbol's caller/callee trail is
+grouped by file (`path: sym:line, …`), omits edges between symbols queried in
+the same batch before applying the 8-entry cap, and can be suppressed with
+`trail: false`. Containers (classes, interfaces) render a member outline whose
+footer suggests a `symbols` follow-up instead of `Read`. When multiple symbols
+in a batch live in the same drifted file, its current source is emitted once.
+
+When given `file` alone (no `symbol`/`symbols`), `rem_graph_node` enters file
+mode. Files up to `[node] large_file_lines` (default `200`, configured in
+`.rem-graph/config.toml`) or calls with an explicit `limit` return line-numbered
+source (`<n>\t<line>`) plus dependents. Files longer than `large_file_lines`
+called without `limit` return a symbol map with inclusive line ranges
+(`:start-end`) and guidance to fetch specific symbols via `symbols` or a slice
+via `offset`/`limit` (files with zero indexed symbols return the first
+`large_file_lines` lines with a pagination note; an open `offset` without
+`limit` is bounded to `large_file_lines`). Set `[node] large_file_lines = 0` in
+`.rem-graph/config.toml` to disable the threshold and restore the legacy
+2,000-line whole-file default.
+
+> **Breaking behavior & rollback:** `includeCode` now defaults to `true` (pass
+> `includeCode: false` for metadata-only responses), trails group entries per
+> file, and unbounded file-mode calls above 200 lines return a symbol map first.
+> To restore unbounded whole-file reads up to 2,000 lines for a repository, set
+> `[node] large_file_lines = 0` in `.rem-graph/config.toml` (or pass an explicit
+> `limit`).
 
 File mode also accepts pasted editor/GitHub locations: `src/app.ts:42`,
 `src/app.ts:42-80`, `src/app.ts#L42`, and `src/app.ts#L42-L80` (the final `L` is

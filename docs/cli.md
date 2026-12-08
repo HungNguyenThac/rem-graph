@@ -45,7 +45,7 @@
 | `export`          | Export the whole code graph as NetworkX node-link JSON                                                                                    | `-p/--path`, `-o/--out <file>`, `--no-centrality`                                                                                          |
 | `explore`         | Explore an area with the same deterministic engine/output as `rem_graph_explore`                                                          | `<query>`, `-p`, `--max-files <1..20>`, `-j/--json`                                                                                        |
 | `semantic`        | Locate code by meaning with the `rem_graph_semantic` engine (Semble's hybrid search; JSON locations, symbol names and snippets, no graph) | `<query>`, `-p`, `--top-k` (default 5), `--max-snippet-lines` (default 10, `0` = locations only)                                           |
-| `node`            | Read a symbol name, exact node ID, or indexed file with the `rem_graph_node` engine                                                       | `<target>`, `-p`, `-f/--file`, `--symbols-only`, `-j/--json`, `--strict`                                                                   |
+| `node`            | Read one or more symbols (up to 10), an exact node ID, or an indexed file slice with the `rem_graph_node` engine                          | `<targets...>`, `-p`, `-f/--file`, `--symbols-only`, `--offset`, `--limit`, `--no-trail`, `-j/--json`, `--strict`                          |
 | `http`            | Inspect or stop detached HTTP MCP servers                                                                                                 | `<action>` (`list`, `status`, `stop`)                                                                                                      |
 | `mcp`             | Inspect foreground stdio MCP processes                                                                                                    | `list`, optional `--json`                                                                                                                  |
 | `ui`              | Open the browser viewer over the existing index (preview: refused unless `REM_GRAPH_UI=1`; see [the viewer reference](ui.md))             | `[path]`, `--port <N>`, `--no-open`, `--read-only`; alias `web`                                                                            |
@@ -116,8 +116,10 @@ rem-graph explore "node lookup flow" -p .
 rem-graph node "handle_node" -p .
 ```
 
-Do not append `.` as a second positional argument to `search`, `explore`, or
-`node`. On an argument error, use `rem-graph <command> --help`; a CLI-shape
+Do not append `.` as a positional argument to `search`, `explore`, or `node`
+(`node` accepts 1–10 symbol targets, e.g. `rem-graph node a b -f x.ts -p .`,
+and fails closed if a positional target looks like a project directory such as
+`.`). On an argument error, use `rem-graph <command> --help`; a CLI-shape
 mismatch is not a reason to abandon the index for grep.
 
 `explore` and `semantic` (and the prompt hook) ask the project's shared daemon when one is
@@ -148,13 +150,16 @@ passed directly to `node`, avoiding name ambiguity:
 rem-graph node "function:b8b1c4a981a1841066418516bc8ebf86" -p .
 ```
 
-File mode accepts editor-style line selectors and uses them as an inclusive read
-window:
+File mode accepts `--offset`/`--limit` as well as editor-style line selectors
+for an inclusive read window (files longer than `[node] large_file_lines`,
+default 200, without `--limit` return a symbol map with line ranges first):
 
 ```bash
-rem-graph node "src/main.rs:42" -p .        # start at line 42
-rem-graph node "src/main.rs:42-80" -p .     # lines 42 through 80
-rem-graph node "src/main.rs#L42-L80" -p .   # GitHub/editor spelling
+rem-graph node "src/main.rs:42" -p .                  # start at line 42
+rem-graph node "src/main.rs:42-80" -p .               # lines 42 through 80
+rem-graph node "src/main.rs#L42-L80" -p .             # GitHub/editor spelling
+rem-graph node "src/main.rs" --offset 10 --limit 25 -p .
+rem-graph node alpha beta -f src/svc.ts --no-trail -p .
 ```
 
 The literal indexed path is resolved first, so a real filename ending in `:42`

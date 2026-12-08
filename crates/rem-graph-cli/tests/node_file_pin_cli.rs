@@ -277,3 +277,137 @@ fn mcp_node_symbol_plus_file_pins_and_returns_the_body() {
         "MCP node symbol+file must not return the other overload: {text}"
     );
 }
+
+#[test]
+fn node_cli_supports_multi_symbol_offset_limit_no_trail_and_preserves_guards() {
+    let dir = TestDir::new("batch-and-range");
+    let project = dir.path().join("proj");
+    let src = project.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    // Create a top-level `config/` directory in the project to verify bare
+    // symbol names matching a CWD directory are not falsely rejected under `-p`.
+    std::fs::create_dir_all(project.join("config")).unwrap();
+    std::fs::write(
+        src.join("svc.ts"),
+        "export function firstFn(): number {\n  return 111;\n}\n\n\
+         export function secondFn(): number {\n  return firstFn() + 222;\n}\n\n\
+         export function config(): number {\n  return 333;\n}\n",
+    )
+    .unwrap();
+    let lines_20: String = (1..=20)
+        .map(|i| format!("export const line_{i} = {i};\n"))
+        .collect();
+    std::fs::write(src.join("lines.ts"), lines_20).unwrap();
+
+    let init = run_in(dir.path(), &["init", project.to_str().unwrap()]);
+    assert!(init.ok, "init failed: {} {}", init.stdout, init.stderr);
+    let p = project.to_str().unwrap();
+
+    // Multi-symbol batch with file pin returns both bodies and omits internal edge trail.
+    let batch = run_in(
+        project.as_path(),
+        &["node", "firstFn", "secondFn", "-f", "src/svc.ts", "-p", p],
+    );
+    assert!(batch.ok, "multi-symbol node must succeed: {}", batch.stderr);
+    assert!(
+        batch.stdout.contains("111") && batch.stdout.contains("222"),
+        "both symbol bodies must be returned: {}",
+        batch.stdout
+    );
+    assert!(
+        !batch.stdout.contains("### Trail"),
+        "internal-only trail must be omitted in batch mode: {}",
+        batch.stdout
+    );
+
+    // `--no-trail` suppresses trail on a single symbol.
+    let no_trail = run_in(
+        project.as_path(),
+        &["node", "secondFn", "--no-trail", "-p", p],
+    );
+    assert!(no_trail.ok, "--no-trail must succeed: {}", no_trail.stderr);
+    assert!(
+        !no_trail.stdout.contains("### Trail"),
+        "{}",
+        no_trail.stdout
+    );
+
+    // `--offset` / `--limit` in file mode prints exact lines 10..=14.
+    let slice = run_in(
+        project.as_path(),
+        &[
+            "node",
+            "src/lines.ts",
+            "--offset",
+            "10",
+            "--limit",
+            "5",
+            "-p",
+            p,
+        ],
+    );
+    assert!(slice.ok, "offset/limit must succeed: {}", slice.stderr);
+    assert!(
+        slice.stdout.contains("10\texport const line_10 = 10;")
+            && slice.stdout.contains("14\texport const line_14 = 14;")
+            && !slice.stdout.contains("9\t")
+            && !slice.stdout.contains("15\t"),
+        "slice must contain exact lines 10-14: {}",
+        slice.stdout
+    );
+
+    // Positional project-path guardrail: `node firstFn .` must fail closed.
+    let forgot_p = run_in(project.as_path(), &["node", "firstFn", "."]);
+    assert!(!forgot_p.ok, "node <sym> . must be rejected");
+    assert!(
+        forgot_p.stderr.contains("-p/--path"),
+        "error must direct caller to -p/--path: {}",
+        forgot_p.stderr
+    );
+
+    // Without `-p`, a positional matching a local directory is still rejected.
+    let forgot_p_dir = run_in(project.as_path(), &["node", "firstFn", "config"]);
+    assert!(
+        !forgot_p_dir.ok && forgot_p_dir.stderr.contains("-p/--path"),
+        "without -p, directory target must still be rejected: {}",
+        forgot_p_dir.stderr
+    );
+
+    // With `-p` explicitly provided, a bare symbol name matching a CWD directory
+    // (`config`) must NOT be falsely rejected, while a path-like directory (`./config`) still is.
+    let bare_sym_with_p = run_in(project.as_path(), &["node", "config", "firstFn", "-p", p]);
+    assert!(
+        bare_sym_with_p.ok
+            && bare_sym_with_p.stdout.contains("333")
+            && bare_sym_with_p.stdout.contains("111"),
+        "bare symbol matching CWD dir must work when -p is provided: {} {}",
+        bare_sym_with_p.stdout,
+        bare_sym_with_p.stderr
+    );
+    let path_dir_with_p = run_in(project.as_path(), &["node", "firstFn", "./config", "-p", p]);
+    assert!(
+        !path_dir_with_p.ok && path_dir_with_p.stderr.contains("-p/--path"),
+        "path-like directory arg must still fail closed even with -p: {}",
+        path_dir_with_p.stderr
+    );
+
+    // Multiple file targets must fail closed.
+    let two_files = run_in(
+        project.as_path(),
+        &["node", "src/svc.ts", "src/lines.ts", "-p", p],
+    );
+    assert!(!two_files.ok, "multiple files must fail closed");
+
+    // File flags in symbol mode and `--no-trail` in file mode must fail closed.
+    let bad_sym_flag = run_in(
+        project.as_path(),
+        &["node", "firstFn", "--limit", "5", "-p", p],
+    );
+    assert!(!bad_sym_flag.ok, "--limit on symbol must fail closed");
+
+    let bad_file_flag = run_in(
+        project.as_path(),
+        &["node", "src/lines.ts", "--no-trail", "-p", p],
+    );
+    assert!(!bad_file_flag.ok, "--no-trail on file must fail closed");
+}

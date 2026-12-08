@@ -24,7 +24,8 @@ rem-graph status . --json
 ```
 
 Lifecycle commands take an optional positional project path. Research commands
-take one query/target plus `-p/--path`:
+take their query/target(s) plus `-p/--path` (`node` accepts up to 10 symbol
+targets with optional `-f/--file`, or one file path with `--offset`/`--limit`):
 
 ```bash
 rem-graph status . --json
@@ -34,9 +35,10 @@ rem-graph search "ReferenceResolver" -p .
 rem-graph node "ReferenceResolver" -p .
 ```
 
-Use `explore` for an area or call flow, `search` for a known name, `node` for one
-symbol/file plus its trail, and `impact` before a refactor. Do not append `.` as
-a second positional argument to a research command. If the index is unavailable,
+Use `explore` for an area or call flow, `search` for a known name, `node` for
+one or more symbols (bodies by default plus compact trail, `--no-trail` to omit)
+or a file slice, and `impact` before a refactor. Do not append `.` as a
+positional argument to a research command. If the index is unavailable,
 follow `status` recovery guidance; do not initialize or rebuild unless requested
 or required by that guidance.
 

@@ -38,15 +38,15 @@ Do not infer index readiness from the directory alone. Follow the recovery guida
 Shell project-path syntax differs by command family:
 
 - Lifecycle commands accept an optional positional path: `rem-graph status . --json`, `rem-graph init .`, `rem-graph sync .`, `rem-graph index .`.
-- Research commands take exactly one positional query/target and use `-p/--path` for the project: `rem-graph explore \"<question>\" -p .`, `rem-graph search \"<symbol>\" -p .`, `rem-graph node \"<symbol-name-or-id>\" -p .`.
+- Research commands take their query/target(s) positionally and use `-p/--path` for the project: `rem-graph explore \"<question>\" -p .`, `rem-graph search \"<symbol>\" -p .`, `rem-graph node \"<symbol-name-or-id>\" -p .` (`node` accepts up to 10 symbol names with optional `-f <file>`).
 
-Do not append the project as a second positional argument to a research command. If the shell rejects an argument, run `rem-graph <command> --help` and correct the syntax before falling back to grep/find.
+Do not append the project as a positional argument to a research command. If the shell rejects an argument, run `rem-graph <command> --help` and correct the syntax before falling back to grep/find.
 
 For code research:
 
 - Start with `rem_graph_explore` for an area, feature, or call flow.
 - Use `rem_graph_search` to locate a known symbol.
-- Use `rem_graph_node` for a symbol's source and caller/callee trail, or for a line-numbered whole file.
+- Use `rem_graph_node` for one or more symbols (`symbol` or `symbols: [...]`, bodies by default plus compact caller/callee trail), or a file slice (`file` + `offset`/`limit`; files over 200 lines without `limit` return a symbol map with line ranges first).
 - If MCP tools are unavailable, use `rem-graph explore`, `rem-graph search`, and `rem-graph node`.
 
 If there is no `.rem-graph/` directory, do not create one unless the user asks.

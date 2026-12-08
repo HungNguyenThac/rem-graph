@@ -121,6 +121,25 @@ text-formatting / relevance-ordering differences. Six of the eight shared tools 
 `codegraph_files` tree/flat/grouped) are byte-identical; the diffs below are
 confined to `codegraph_explore` and `codegraph_status`.
 
+- **`rem_graph_node` symbol-first defaults, batch `symbols`, compact trails, and
+  configurable large-file progressive disclosure.** Upstream `codegraph_node`
+  defaults `includeCode` to `false`, renders one symbol per call with repeated
+  file paths in trails, directs container outlines to `Read`, and returns up to
+  2,000 lines for unbounded file-mode calls. RemGraph intentionally diverges to
+  reduce agent context waste:
+  - `symbols: string[]` (1–10) batches symbol lookups in one call, dropping
+    internal edges between queried symbols before `TRAIL_CAP`, loading `Terms`
+    once, and deduplicating drifted whole-file fallbacks.
+  - `includeCode` defaults to `true` (`includeCode: false` stays supported).
+  - `trail` (default `true`, CLI `--no-trail`) groups callers/callees by file
+    path (`path: sym:line, …`) in deterministic first-seen order.
+  - Container outlines suggest `symbols: [...]` + `file` instead of `Read`.
+  - File mode above `[node] large_file_lines` (default `200`; `0` restores the
+    legacy 2,000-line whole-file behavior) without an explicit `limit` returns a
+    symbol map with inclusive `:start-end` line ranges instead of dumping the
+    whole file. The MCP goldens (`initialize.json`, `tools_list.json`,
+    `rem_graph_node.json`) are intentionally updated to pin this contract.
+
 - **`codegraph_explore` relevance ranking (RWR/flow/skeletonization) is not
   ported; the size-adaptive output BUDGET is.** colby's `findRelevantContext`
   (`reference/colby/src/context/index.ts`) ranks the subgraph with

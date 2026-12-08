@@ -51,6 +51,37 @@ pub struct Config {
     /// `[layers]` as written, read by [`Config::layers_settings`].
     #[serde(default)]
     pub layers: Option<toml::Value>,
+    /// `[node]` as written, read by [`Config::node_settings`] so a wrong
+    /// value there does not fail the whole file.
+    #[serde(default)]
+    pub node: Option<toml::Value>,
+}
+
+/// Default line threshold above which file-mode `rem_graph_node` without an
+/// explicit `limit` returns a structural symbol map instead of whole-file source.
+pub const DEFAULT_NODE_LARGE_FILE_LINES: usize = 200;
+
+/// `[node]`: how `rem_graph_node` / `rem-graph node` behaves on large files.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct NodeConfig {
+    /// Return a symbol map with line ranges instead of whole-file source when
+    /// file-mode `node` is called without `offset`/`limit` on a file longer than
+    /// this many lines. `0` disables the threshold (falls back to the 2000-line
+    /// whole-file cap).
+    pub large_file_lines: usize,
+    /// Keys not read here, kept so they can be warned about.
+    #[serde(flatten)]
+    pub unknown: BTreeMap<String, toml::Value>,
+}
+
+impl Default for NodeConfig {
+    fn default() -> Self {
+        Self {
+            large_file_lines: DEFAULT_NODE_LARGE_FILE_LINES,
+            unknown: BTreeMap::new(),
+        }
+    }
 }
 
 /// `[layers]`: how a child layer of a shared index behaves.
@@ -464,6 +495,29 @@ impl Config {
             Err(error) => (
                 LayersConfig::default(),
                 vec![format!("[layers] ignored, using the defaults: {error}")],
+            ),
+        }
+    }
+
+    /// The `[node]` settings, and what to warn about: a section that cannot be
+    /// read falls back to defaults and an unknown key is warned about and ignored.
+    #[must_use]
+    pub fn node_settings(&self) -> (NodeConfig, Vec<String>) {
+        let Some(written) = &self.node else {
+            return (NodeConfig::default(), Vec::new());
+        };
+        match written.clone().try_into::<NodeConfig>() {
+            Ok(settings) => {
+                let warnings = settings
+                    .unknown
+                    .keys()
+                    .map(|key| format!("unknown [node] key `{key}` ignored"))
+                    .collect();
+                (settings, warnings)
+            }
+            Err(error) => (
+                NodeConfig::default(),
+                vec![format!("[node] ignored, using the defaults: {error}")],
             ),
         }
     }
@@ -889,6 +943,25 @@ max_file_size = 2097152
 
         let (fallback, warnings) = settings("[daemon]\nmemory_limit_mb = \"big\"\n");
         assert_eq!(fallback, DaemonConfig::default());
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+    }
+
+    #[test]
+    fn node_settings_default_read_and_survive_a_wrong_value() {
+        let settings = |text: &str| toml::from_str::<Config>(text).unwrap().node_settings();
+        assert_eq!(settings(""), (NodeConfig::default(), Vec::new()));
+        assert_eq!(NodeConfig::default().large_file_lines, 200);
+
+        let (read, warnings) = settings("[node]\nlarge_file_lines = 0\nextra = true\n");
+        assert_eq!(read.large_file_lines, 0);
+        assert_eq!(warnings, ["unknown [node] key `extra` ignored"]);
+
+        let (custom, warnings) = settings("[node]\nlarge_file_lines = 150\n");
+        assert_eq!(custom.large_file_lines, 150);
+        assert!(warnings.is_empty());
+
+        let (fallback, warnings) = settings("[node]\nlarge_file_lines = \"many\"\n");
+        assert_eq!(fallback, NodeConfig::default());
         assert_eq!(warnings.len(), 1, "{warnings:?}");
     }
 

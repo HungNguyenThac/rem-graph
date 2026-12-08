@@ -151,39 +151,53 @@
   },
   {
     "name": "rem_graph_node",
-    "description": "Two modes. (1) READ A FILE — use INSTEAD of the Read tool: pass `file` (a path or basename) with no `symbol` and it returns that file's current on-disk source with line numbers, exactly the shape Read gives you (`<n>\\t<line>`, safe to Edit from), narrowable with `offset`/`limit` just like Read — PLUS a one-line note of which files depend on it. Same bytes as Read, faster (served from the index), with the blast radius attached. Use it whenever you would Read a source file. (2) ONE SYMBOL by name or exact node ID — its location, signature, verbatim source (includeCode=true) and caller/callee trail in one call, so before changing it you see what calls it and what your edit would break. For an AMBIGUOUS name it returns EVERY matching definition's body in one call (so you never Read a file to find the right overload); pass `file`/`line` to pin one. Use rem_graph_explore for several related symbols or the full flow.",
+    "description": "Symbol-first code reader with two modes. (1) SYMBOL(S) — pass `symbol` (one name or exact node ID) or `symbols` (up to 10 names in one call) to get verbatim source (`includeCode` defaults to true) plus a compact caller/callee trail (`trail: false` omits it). Pass `file` (and `line` for single `symbol`) to pin overloaded names; for containers (class/interface) it returns a member outline ready for a `symbols` follow-up. (2) FILE SLICE — pass `file` alone (path, basename, or `path:start-end`) to read a line-numbered file (`<n>\\t<line>`) plus its dependents. Files longer than `[node] large_file_lines` (default 200) without `limit` return a symbol map with line ranges first; pass `symbols` or `offset`/`limit` for targeted source.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "symbol": {
           "type": "string",
-          "description": "Name or exact node ID of the symbol to read (symbol mode). CLI `rem-graph search --json` exposes node IDs. Omit it and pass `file` alone to read a whole file like Read."
+          "description": "Name or exact node ID of one symbol to read (symbol mode). CLI `rem-graph search --json` exposes node IDs. Mutually exclusive with `symbols`."
+        },
+        "symbols": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 10,
+          "description": "Read up to 10 symbols in one call (symbol mode). Mutually exclusive with `symbol` and `line`; `file` pins every name in the list. Internal edges between the requested symbols are omitted from each trail."
         },
         "includeCode": {
           "type": "boolean",
-          "description": "Symbol mode: include the symbol's full body (default: false). Ignored in file mode, which always returns source unless `symbolsOnly` is set.",
-          "default": false
+          "description": "Symbol mode: include each symbol's full body (default: true; pass false for signature/location/trail only). Ignored in file mode.",
+          "default": true
+        },
+        "trail": {
+          "type": "boolean",
+          "description": "Symbol mode: include the compact caller/callee trail grouped by file (default: true; pass false to omit).",
+          "default": true
         },
         "file": {
           "type": "string",
-          "description": "A file path or basename (e.g. \"harness.rs\", \"src/auth/session.ts\"). Pass it ALONE (no symbol) to READ the file like the Read tool — its full source with line numbers + which files depend on it. Or pass it WITH a symbol to disambiguate an overloaded name to the definition in this file."
+          "description": "A file path, basename, or pasted line selector (e.g. \"harness.rs\", \"src/auth/session.ts:40-80\"). With `symbol`/`symbols`, pins definitions to this file. Alone (no symbol/symbols), reads the file if <= large_file_lines (default 200) or bounded by `limit`, otherwise returns its symbol map with line ranges."
         },
         "offset": {
           "type": "number",
-          "description": "File mode: 1-based line to start reading from, exactly like Read's offset. Defaults to the start of the file."
+          "description": "File mode: 1-based line to start reading from. Defaults to line 1."
         },
         "limit": {
           "type": "number",
-          "description": "File mode: maximum number of lines to return, exactly like Read's limit. Defaults to the whole file (capped at 2000 lines, like Read)."
+          "description": "File mode: maximum number of lines to return (capped at 2000). Overrides the large-file symbol-map threshold."
         },
         "symbolsOnly": {
           "type": "boolean",
-          "description": "File mode: return just the file's symbol map + dependents (a cheap structural overview) instead of its source.",
+          "description": "File mode: return just the file's symbol map (with line ranges) + dependents instead of source.",
           "default": false
         },
         "line": {
           "type": "number",
-          "description": "Symbol mode only: disambiguate to the definition at/around this line (use with the file:line a trail showed you)."
+          "description": "Single-symbol mode only (cannot be combined with `symbols`): disambiguate to the definition enclosing this line."
         },
         "projectPath": {
           "type": "string",
