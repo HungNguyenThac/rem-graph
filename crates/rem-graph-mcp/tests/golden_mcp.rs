@@ -101,6 +101,12 @@ fn setup_mini_project() -> TestProject {
         fs::create_dir_all(dst.parent().unwrap()).unwrap();
         copy_with_retry(&fixtures.join(rel), &dst);
     }
+    fs::create_dir_all(base.join("docs")).unwrap();
+    fs::write(
+        base.join("docs/guide.md"),
+        "# Guide\n\n## 4.1 Load\n\nload body\n\n## 4.10 Lệnh lưu theo widget\n\nsave body\n",
+    )
+    .unwrap();
     TestProject { path: base }
 }
 
@@ -609,6 +615,17 @@ fn node_symbol_mode_matches_golden() {
 #[test]
 fn node_file_mode_matches_golden() {
     run_tool_case("rem_graph_node_1");
+}
+
+#[test]
+fn rem_graph_node_markdown_matches_golden_byte_for_byte() {
+    let project = setup_mini_project();
+    let (req, golden_resp) = load_golden("rem_graph_node_markdown");
+    // Stricter than the line-set comparison: section order and bytes are ours.
+    for _ in 0..2 {
+        let resp = roundtrip(project.path(), req.clone());
+        assert_eq!(resp["result"], golden_resp["result"]);
+    }
 }
 
 #[test]
