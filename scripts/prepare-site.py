@@ -14,6 +14,7 @@ RemGraph repository on GitHub for unpublished maintainer documents.
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import sys
@@ -32,8 +33,21 @@ from site_manifest import (
     guide_stage_rel,
     guide_url,
     hand_source_rel,
+    hand_url,
     source_to_site_url_map,
 )
+
+OG_LOCALES: dict[str, str] = {
+    "zh": "zh_CN",
+    "en": "en_US",
+    "vi": "vi_VN",
+}
+
+DEFAULT_LOCALE_DESCRIPTIONS: dict[str, str] = {
+    "zh": "本机确定性代码图谱、项目术语表、业务流程与多工作树 Layer-Lens，支持 CLI 与 MCP。",
+    "en": "Local-first deterministic code graph, project vocabulary, business flows, and branch-isolated Layer-Lens for CLI and MCP.",
+    "vi": "Đồ thị mã nguồn xác định trên máy, từ điển thuật ngữ, luồng nghiệp vụ và Layer-Lens tách nhánh cho CLI và MCP.",
+}
 
 ROOT = Path(__file__).resolve().parent.parent
 STAGE = ROOT / ".site-stage"
@@ -248,6 +262,183 @@ def build_nojs_dark_css(custom_css_path: Path) -> str:
     )
 
 
+FRONTMATTER_RE = re.compile(r"\A---\r?\n(.*?)\r?\n---(?:\r?\n|\Z)", re.DOTALL)
+MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\([^)]+\)")
+MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
+HTML_TAG_RE = re.compile(r"<[^>]+>")
+HEADING_RE = re.compile(r"^\s*#{1,6}\s+")
+LIST_OR_TABLE_RE = re.compile(r"^\s*(?:[-*+]\s+|\d+\.\s+|\|)")
+
+
+def clean_inline_markdown(text: str) -> str:
+    cleaned = MD_IMAGE_RE.sub("", text)
+    cleaned = MD_LINK_RE.sub(r"\1", cleaned)
+    cleaned = HTML_TAG_RE.sub("", cleaned)
+    cleaned = cleaned.replace("&#123;", "{").replace("&#125;", "}")
+    cleaned = re.sub(r"`([^`]+)`", r"\1", cleaned)
+    cleaned = re.sub(r"(\*\*|__)(.*?)\1", r"\2", cleaned)
+    cleaned = re.sub(r"(?<!\w)(\*|_)(.*?)\1(?!\w)", r"\2", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned
+
+
+def truncate_description(text: str, max_len: int = 160) -> str:
+    if len(text) <= max_len:
+        return text
+    cut = text[: max_len - 1].rstrip()
+    for sep in ("。", "；", ". ", "; ", " "):
+        idx = cut.rfind(sep)
+        if idx >= max_len // 2:
+            return cut[: idx + (1 if sep in {"。", "；"} else 0)].rstrip(" ,;:-") + "…"
+    return cut + "…"
+
+
+def extract_lead_description(markdown_text: str, max_len: int = 160) -> str:
+    """Extract a clean plain-text description from the first prose paragraph."""
+    body = FRONTMATTER_RE.sub("", markdown_text, count=1)
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+    in_html_block = False
+    paragraph: list[str] = []
+    blockquote_fallback: list[str] = []
+
+    def finish_paragraph(buf: list[str]) -> str:
+        return clean_inline_markdown(" ".join(buf))
+
+    for raw_line in body.splitlines():
+        line = raw_line.strip()
+        fence = FENCE_RE.match(raw_line)
+        if fence:
+            marker = fence.group(2)
+            if not in_fence:
+                if paragraph:
+                    candidate = finish_paragraph(paragraph)
+                    if candidate:
+                        return truncate_description(candidate, max_len)
+                    paragraph.clear()
+                in_fence = True
+                fence_char = marker[0]
+                fence_len = len(marker)
+            elif marker[0] == fence_char and len(marker) >= fence_len and line == marker:
+                in_fence = False
+            continue
+        if in_fence:
+            continue
+
+        if re.match(r"^<(?:script|style)\b", line, re.IGNORECASE):
+            in_html_block = True
+            continue
+        if in_html_block:
+            if re.search(r"</(?:script|style)>", line, re.IGNORECASE):
+                in_html_block = False
+            continue
+
+        if not line:
+            if paragraph:
+                candidate = finish_paragraph(paragraph)
+                if candidate:
+                    return truncate_description(candidate, max_len)
+                paragraph.clear()
+            continue
+
+        if line.startswith(">"):
+            if not paragraph and not blockquote_fallback:
+                quote_line = line.lstrip(">").strip()
+                if quote_line:
+                    blockquote_fallback.append(quote_line)
+            continue
+
+        if (
+            HEADING_RE.match(line)
+            or LIST_OR_TABLE_RE.match(line)
+            or line.startswith(":::")
+            or line.startswith("<")
+            or set(line) <= {"-", "=", "*"}
+        ):
+            if paragraph:
+                candidate = finish_paragraph(paragraph)
+                if candidate:
+                    return truncate_description(candidate, max_len)
+                paragraph.clear()
+            continue
+
+        paragraph.append(line)
+
+    if paragraph:
+        candidate = finish_paragraph(paragraph)
+        if candidate:
+            return truncate_description(candidate, max_len)
+    if blockquote_fallback:
+        candidate = finish_paragraph(blockquote_fallback)
+        if candidate:
+            return truncate_description(candidate, max_len)
+    return ""
+
+
+def ensure_frontmatter_description(markdown_text: str, fallback_description: str) -> str:
+    """Guarantee every staged Markdown page has a non-empty frontmatter description."""
+    match = FRONTMATTER_RE.match(markdown_text)
+    if match:
+        fm_body = match.group(1)
+        for line in fm_body.splitlines():
+            if re.match(r"^\s*description\s*:\s*\S+", line):
+                return markdown_text
+        desc = extract_lead_description(markdown_text) or fallback_description
+        escaped = json.dumps(desc, ensure_ascii=False)
+        rest = markdown_text[match.end() :]
+        return f"---\n{fm_body}\ndescription: {escaped}\n---\n{rest}"
+
+    desc = extract_lead_description(markdown_text) or fallback_description
+    escaped = json.dumps(desc, ensure_ascii=False)
+    return f"---\ndescription: {escaped}\n---\n\n{markdown_text}"
+
+
+def build_route_seo_manifest(staged_pages: list[dict[str, object]]) -> dict[str, object]:
+    """Compute canonical, translated hreflang alternates (excluding pointers), and x-default."""
+    translated_by_group: dict[str, dict[str, str]] = {}
+    for entry in staged_pages:
+        if entry["pointer"]:
+            continue
+        group = str(entry["group"])
+        locale = str(entry["locale"])
+        url = str(entry["url"])
+        lang = LOCALES[locale]["lang"]
+        translated_by_group.setdefault(group, {})[lang] = url
+
+    routes: dict[str, dict[str, object]] = {}
+    for entry in staged_pages:
+        url = str(entry["url"])
+        locale = str(entry["locale"])
+        group = str(entry["group"])
+        is_pointer = bool(entry["pointer"])
+        group_map = translated_by_group.get(group, {})
+        if not is_pointer and len(group_map) >= 2:
+            alternates = {
+                LOCALES[loc]["lang"]: group_map[LOCALES[loc]["lang"]]
+                for loc in LOCALES
+                if LOCALES[loc]["lang"] in group_map
+            }
+            x_default: str | None = alternates.get("en") or next(iter(alternates.values()))
+        else:
+            alternates = {}
+            x_default = None
+
+        routes[url] = {
+            "locale": locale,
+            "lang": LOCALES[locale]["lang"],
+            "ogLocale": OG_LOCALES[locale],
+            "pointer": is_pointer,
+            "alternates": alternates,
+            "xDefault": x_default,
+        }
+
+    return {
+        "xDefaultDecision": "en",
+        "routes": routes,
+    }
+
+
 def write_staged(rel_path: str, content: str) -> None:
     dest = STAGE / rel_path
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -256,10 +447,12 @@ def write_staged(rel_path: str, content: str) -> None:
 
 def pointer_page_content(locale: str, title: str, en_url: str) -> str:
     if locale == "zh":
+        desc = json.dumps(f"{title}（英文权威参考文档导引），与 RemGraph 文档站点同域发布。", ensure_ascii=False)
         return (
             "---\n"
             "pointer: true\n"
             f"title: {title}\n"
+            f"description: {desc}\n"
             "---\n\n"
             f"# {title}\n\n"
             "本参考文档以英文为权威版本，并与 RemGraph 文档站点同域发布。\n\n"
@@ -267,10 +460,15 @@ def pointer_page_content(locale: str, title: str, en_url: str) -> str:
             "- [返回中文文档目录](/docs/)\n"
         )
     if locale == "vi":
+        desc = json.dumps(
+            f"{title} — trang chỉ dẫn tới tài liệu tham chiếu gốc bằng tiếng Anh trên cùng domain RemGraph.",
+            ensure_ascii=False,
+        )
         return (
             "---\n"
             "pointer: true\n"
             f"title: {title}\n"
+            f"description: {desc}\n"
             "---\n\n"
             f"# {title}\n\n"
             "Tài liệu tham chiếu này được duy trì bằng tiếng Anh làm bản gốc và phát hành trên cùng domain của RemGraph.\n\n"
@@ -280,15 +478,24 @@ def pointer_page_content(locale: str, title: str, en_url: str) -> str:
     raise ValueError(f"Unexpected pointer locale: {locale}")
 
 
-def stage_reference(ref: ReferenceDoc, url_map: dict[str, str]) -> None:
+def stage_reference(
+    ref: ReferenceDoc,
+    url_map: dict[str, str],
+    staged_pages: list[dict[str, object]],
+) -> None:
     src_path = ROOT / ref.source
     if not src_path.is_file():
         raise FileNotFoundError(f"Missing canonical reference source: {ref.source}")
     raw = src_path.read_text(encoding="utf-8")
     transformed = transform_markdown(raw, src_path, url_map, escape_mustache=True)
+    transformed = ensure_frontmatter_description(transformed, DEFAULT_LOCALE_DESCRIPTIONS["en"])
     write_staged(ref.stage_rel("en"), transformed)
     write_staged(ref.stage_rel("zh"), pointer_page_content("zh", ref.title_zh, ref.en_url))
     write_staged(ref.stage_rel("vi"), pointer_page_content("vi", ref.title_vi, ref.en_url))
+    group = f"/docs/{ref.section}/{ref.slug}"
+    staged_pages.append({"url": ref.locale_url("en"), "locale": "en", "group": group, "pointer": False})
+    staged_pages.append({"url": ref.locale_url("zh"), "locale": "zh", "group": group, "pointer": True})
+    staged_pages.append({"url": ref.locale_url("vi"), "locale": "vi", "group": group, "pointer": True})
 
 
 def main() -> int:
@@ -314,6 +521,7 @@ def main() -> int:
     (STAGE / "public" / "nojs-dark.css").write_text(nojs_dark_css, encoding="utf-8")
 
     url_map = source_to_site_url_map()
+    staged_pages: list[dict[str, object]] = []
 
     # 3. Stage hand-authored homes and docs indexes from src/
     for locale in LOCALES:
@@ -324,8 +532,18 @@ def main() -> int:
                 raise FileNotFoundError(f"Missing hand-authored source: {src_rel}")
             raw = src_path.read_text(encoding="utf-8")
             transformed = transform_markdown(raw, src_path, url_map)
+            transformed = ensure_frontmatter_description(transformed, DEFAULT_LOCALE_DESCRIPTIONS[locale])
             stage_rel = src_rel.removeprefix("src/")
             write_staged(stage_rel, transformed)
+            group = "/" if route_rel == "index.md" else "/docs/"
+            staged_pages.append(
+                {
+                    "url": hand_url(locale, route_rel),
+                    "locale": locale,
+                    "group": group,
+                    "pointer": False,
+                }
+            )
 
     # 4. Stage translated guide and info pages from docs/site/
     for locale in LOCALES:
@@ -333,25 +551,50 @@ def main() -> int:
             src_rel = guide_source_rel(locale, page_rel)
             src_path = ROOT / src_rel
             stage_rel = guide_stage_rel(locale, page_rel)
+            group = f"/docs/{page_rel.removesuffix('.md')}"
             if src_path.is_file():
                 raw = src_path.read_text(encoding="utf-8")
                 transformed = transform_markdown(raw, src_path, url_map)
+                transformed = ensure_frontmatter_description(transformed, DEFAULT_LOCALE_DESCRIPTIONS[locale])
                 write_staged(stage_rel, transformed)
+                staged_pages.append(
+                    {
+                        "url": guide_url(locale, page_rel),
+                        "locale": locale,
+                        "group": group,
+                        "pointer": False,
+                    }
+                )
             elif locale == "vi" and page_rel not in TIER1_GUIDES:
                 # Allowed Tier 2 fallback: explicit pointer to EN page on same origin
                 en_target = guide_url("en", page_rel)
                 title = page_rel.removesuffix(".md").split("/")[-1].replace("-", " ").title()
                 write_staged(stage_rel, pointer_page_content("vi", title, en_target))
+                staged_pages.append(
+                    {
+                        "url": guide_url(locale, page_rel),
+                        "locale": locale,
+                        "group": group,
+                        "pointer": True,
+                    }
+                )
             else:
                 raise FileNotFoundError(f"Missing required translated page: {src_rel}")
 
     # 5. Stage all 14 canonical EN reference pages + ZH/VI pointer pages
     for ref in REFERENCE_DOCS:
-        stage_reference(ref, url_map)
+        stage_reference(ref, url_map, staged_pages)
+
+    # 6. Emit authoritative route SEO manifest for VitePress config (canonical, hreflang, sitemap)
+    route_seo_manifest = build_route_seo_manifest(staged_pages)
+    write_staged(
+        ".vitepress/site-routes.json",
+        json.dumps(route_seo_manifest, ensure_ascii=False, indent=2) + "\n",
+    )
 
     print(
         f"prepare-site: OK (staged 3 locales, {len(ALL_TRANSLATED_PAGES)} guide/info pages x3, "
-        f"{len(REFERENCE_DOCS)} EN references + ZH/VI pointers, and public assets)"
+        f"{len(REFERENCE_DOCS)} EN references + ZH/VI pointers, route SEO manifest, and public assets)"
     )
     return 0
 
