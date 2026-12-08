@@ -11,8 +11,13 @@ const TRAIL_CAP: usize = 8;
 /// Longest signature a symbol-map row shows, in characters.
 const MAP_SIGNATURE_MAX_CHARS: usize = 120;
 
-/// Above this many symbols a file map folds members into their type.
+/// Above this many symbols besides imports, a file map folds members into their
+/// type.
 const MAP_MEMBER_FOLD_ABOVE: usize = 20;
+
+/// Bytes of rows a symbol map prints. The rest of [`MAX_OUTPUT_LENGTH`] is left
+/// for the header, notes and guidance around them.
+const MAP_ROWS_MAX_BYTES: usize = MAX_OUTPUT_LENGTH - 5_000;
 
 /// Maximum symbols accepted in one `rem_graph_node` `symbols: [...]` batch.
 pub(crate) const MAX_NODE_SYMBOLS: usize = 10;
@@ -228,8 +233,8 @@ fn fold_members(defs: &mut Vec<&Node>) -> usize {
         .map(|n| (n.start_line, n.end_line))
         .collect();
     types.sort_unstable();
-    // Declarations nest or are disjoint, so a member is enclosed exactly when
-    // the furthest end among types starting at or before it reaches its end.
+    // A member is enclosed exactly when the furthest end among the types
+    // starting at or before it reaches its end.
     let mut reach = 0;
     for (_, end) in &mut types {
         reach = reach.max(*end);
@@ -254,15 +259,18 @@ pub(crate) fn file_symbol_map_section(nodes: &[Node], limit: usize) -> Vec<Strin
     if defs.is_empty() {
         std::mem::swap(&mut imports, &mut defs);
     }
-    let folded = if nodes.len() > MAP_MEMBER_FOLD_ABOVE {
+    let folded = if defs.len() > MAP_MEMBER_FOLD_ABOVE {
         fold_members(&mut defs)
     } else {
         0
     };
     let mut lines = symbol_map("### Symbols", &defs, limit);
     if folded > 0 {
+        // A type name alone can match many files; `file` pins this one.
         lines.push(format!(
-            "_{folded} properties/fields/enum members omitted — call rem_graph_node on the enclosing type_"
+            "_{folded} type member{} omitted — call rem_graph_node with the enclosing type's name and `file: \"{}\"`_",
+            plural(folded),
+            nodes[0].file_path
         ));
     }
     if imports.is_empty() {
@@ -370,8 +378,11 @@ pub(crate) fn format_node_details(
 }
 
 /// `symbolMap` (`tools.ts:2716-2724`), carrying inclusive line ranges (`:start-end`).
+/// Stops at `limit` rows or [`MAP_ROWS_MAX_BYTES`], whichever comes first, and
+/// says where the unlisted rows start; `nodes` are in line order.
 pub(crate) fn symbol_map(heading: &str, nodes: &[&Node], limit: usize) -> Vec<String> {
     let mut lines = vec![heading.to_string()];
+    let mut bytes = 0;
     for n in nodes.iter().take(limit) {
         let sig = n
             .signature
@@ -386,16 +397,20 @@ pub(crate) fn symbol_map(heading: &str, nodes: &[&Node], limit: usize) -> Vec<St
         } else {
             format!(":{}", n.start_line)
         };
-        lines.push(format!(
-            "- `{}` ({}){} — {}",
-            n.name,
-            n.kind.as_str(),
-            sig,
-            loc
-        ));
+        let row = format!("- `{}` ({}){} — {}", n.name, n.kind.as_str(), sig, loc);
+        bytes += row.len() + 1;
+        if bytes > MAP_ROWS_MAX_BYTES {
+            break;
+        }
+        lines.push(row);
     }
-    if nodes.len() > limit {
-        lines.push(format!("- … +{} more", nodes.len() - limit));
+    let shown = lines.len() - 1;
+    if let Some(next) = nodes.get(shown) {
+        lines.push(format!(
+            "- … +{} more, from line {}",
+            nodes.len() - shown,
+            next.start_line
+        ));
     }
     lines
 }
@@ -503,17 +518,23 @@ mod tests {
             sym(NodeKind::Property, "area", (15, 15), None),
             // No listed type encloses this one: omitting it would lose it.
             sym(NodeKind::Field, "orphan", (50, 50), None),
+            // Past a nested type's end but still inside the outer one.
+            sym(NodeKind::Class, "Outer", (60, 80), None),
+            sym(NodeKind::Enum, "Inner", (61, 63), None),
+            sym(NodeKind::Field, "afterInner", (70, 70), None),
         ];
         nodes.extend(functions(11));
         let map = file_symbol_map_section(&nodes, 2000).join("\n");
-        for hidden in ["oneLiner", "title", "count", "Red", "area"] {
+        for hidden in ["oneLiner", "title", "count", "Red", "area", "afterInner"] {
             assert!(!map.contains(&format!("`{hidden}`")), "{hidden}: {map}");
         }
-        for shown in ["Tiny", "Props", "Color", "Shape", "orphan", "f10"] {
+        for shown in [
+            "Tiny", "Props", "Color", "Shape", "orphan", "Outer", "Inner", "f10",
+        ] {
             assert!(map.contains(&format!("`{shown}`")), "{shown}: {map}");
         }
         assert!(
-            map.contains("_5 properties/fields/enum members omitted — call rem_graph_node on the enclosing type_"),
+            map.contains("_6 type members omitted — call rem_graph_node with the enclosing type's name and `file: \"src/a.ts\"`_"),
             "{map}"
         );
     }
@@ -534,5 +555,52 @@ mod tests {
             .collect();
         let map = file_symbol_map_section(&member_only, 2000).join("\n");
         assert!(map.contains("`p25`") && !map.contains("omitted"), "{map}");
+    }
+
+    fn imports(count: i64) -> impl Iterator<Item = Node> {
+        (1..=count).map(|i| sym(NodeKind::Import, &format!("i{i}"), (i, i), None))
+    }
+
+    #[test]
+    fn imports_do_not_count_toward_the_fold_threshold() {
+        let mut nodes: Vec<Node> = imports(25).collect();
+        nodes.push(sym(NodeKind::Interface, "Props", (30, 40), None));
+        nodes.push(sym(NodeKind::Property, "title", (31, 31), None));
+        nodes.extend(functions(18));
+        let map = file_symbol_map_section(&nodes, 2000).join("\n");
+        assert!(map.contains("`title`"), "{map}");
+
+        // One more definition crosses the threshold.
+        nodes.push(sym(NodeKind::Function, "last", (200, 200), None));
+        let map = file_symbol_map_section(&nodes, 2000).join("\n");
+        assert!(!map.contains("`title`"), "{map}");
+        assert!(map.contains("_1 type member omitted"), "{map}");
+    }
+
+    #[test]
+    fn import_only_map_lists_its_imports() {
+        let nodes: Vec<Node> = imports(25).collect();
+        let map = file_symbol_map_section(&nodes, 2000).join("\n");
+        assert!(map.contains("`i25`") && !map.contains("omitted"), "{map}");
+    }
+
+    #[test]
+    fn symbol_map_stops_at_its_byte_bound_and_says_where_to_resume() {
+        let long = "x".repeat(200);
+        let nodes: Vec<Node> = (1..=2000)
+            .map(|i| sym(NodeKind::Function, &format!("f{i}"), (i, i), Some(&long)))
+            .collect();
+        let refs: Vec<&Node> = nodes.iter().collect();
+        let mut lines = symbol_map("### Symbols", &refs, 2000);
+        let tail = lines.pop().unwrap();
+        let rows = &lines[1..];
+        let bytes: usize = rows.iter().map(|row| row.len() + 1).sum();
+        assert!(bytes <= MAP_ROWS_MAX_BYTES, "{bytes}");
+        assert!(bytes + rows[0].len() * 2 > MAP_ROWS_MAX_BYTES, "{bytes}");
+        let shown = rows.len();
+        assert_eq!(
+            tail,
+            format!("- … +{} more, from line {}", 2000 - shown, shown + 1)
+        );
     }
 }

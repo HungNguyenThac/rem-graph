@@ -707,9 +707,11 @@ via `offset`/`limit` (files with zero indexed symbols return the first
 2,000-line whole-file default.
 
 A symbol-map row shows at most 120 characters of a signature. In a file with
-more than 20 symbols, the map counts instead of listing the properties, fields
-and enum members declared inside a type it does list; call `rem_graph_node` on
-that type to see them. The dependents note names up to four files in path order;
+more than 20 symbols besides imports, the map counts instead of listing the
+properties, fields and enum members declared inside a type it does list; call
+`rem_graph_node` with that type's name and the file to see them. The rows stop
+at 2,000 or 45,000 bytes, and the map then says how many are left and the line
+they start at. The dependents note names up to four files in path order;
 a view starting past line 1 (`offset`, or a `path:start-end` selector) gives
 only their count unless `symbolsOnly` is set.
 
