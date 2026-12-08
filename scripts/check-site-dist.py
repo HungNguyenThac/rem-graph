@@ -702,6 +702,30 @@ def main() -> int:
     # 1e. Verify sitemap.xml (absent in preview, exact indexable route set + hreflang in production)
     errors.extend(verify_sitemap(dist, args.mode, site_origin, routes, seo_map))
 
+    # 1f. Verify Cloudflare Pages _worker.js (HTTP 503 switch) and _headers match build mode
+    cf_worker = dist / "_worker.js"
+    if not cf_worker.is_file() or cf_worker.stat().st_size == 0:
+        errors.append("missing Cloudflare Pages _worker.js in dist root")
+    else:
+        worker_text = cf_worker.read_text(encoding="utf-8")
+        if "__SITE_TARGET__" in worker_text:
+            errors.append("_worker.js still contains unreplaced __SITE_TARGET__ placeholder")
+        if f'siteTarget: "{args.mode}"' not in worker_text:
+            errors.append(f"_worker.js missing expected siteTarget: {args.mode!r}")
+        if "MAINTENANCE_MODE" not in worker_text or "status: 503" not in worker_text:
+            errors.append("_worker.js missing Launch #1 HTTP 503 MAINTENANCE_MODE handler")
+
+    cf_headers = dist / "_headers"
+    if not cf_headers.is_file() or cf_headers.stat().st_size == 0:
+        errors.append("missing Cloudflare Pages _headers in dist root")
+    else:
+        headers_text = cf_headers.read_text(encoding="utf-8")
+        has_noindex_header = "X-Robots-Tag: noindex" in headers_text
+        if args.mode == "preview" and not has_noindex_header:
+            errors.append("preview _headers must set X-Robots-Tag: noindex")
+        elif args.mode == "production" and has_noindex_header:
+            errors.append("production _headers must not set global X-Robots-Tag: noindex")
+
     # 2. Crawl every internal link, anchor and image on every parsed page
     for html_path, page in parsed_by_file.items():
         rel_page = html_path.relative_to(dist).as_posix()

@@ -146,6 +146,14 @@ class CheckSiteDistTests(unittest.TestCase):
         (dist / "media" / "usecase-demo-dark-poster.webp").write_bytes(b"poster-dark")
         (dist / "assets").mkdir(parents=True, exist_ok=True)
         (dist / "assets" / "demo.worker-test.js").write_text("self.onmessage = () => {};", encoding="utf-8")
+        (dist / "_worker.js").write_text(
+            f'/* MAINTENANCE_MODE status: 503 */ export default createWorker({{ siteTarget: "{mode}" }});\n',
+            encoding="utf-8",
+        )
+        headers_lines = ["/*", "  X-Content-Type-Options: nosniff"]
+        if mode == "preview":
+            headers_lines.append("  X-Robots-Tag: noindex, nofollow")
+        (dist / "_headers").write_text("\n".join(headers_lines) + "\n", encoding="utf-8")
         (dist / "404.html").write_text("<!doctype html><html><body>404</body></html>", encoding="utf-8")
 
         sitemap_entries: list[str] = []
@@ -683,6 +691,20 @@ class CheckSiteDistTests(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertIn("must expose one aria-pressed='true' and five 'false'", stderr)
             self.assertIn("unexpected <video> tag on homepage", stderr)
+
+    def test_rejects_mismatched_cloudflare_worker_or_preview_headers_in_production(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            self._build_minimal_dist(dist, mode="production")
+            (dist / "_worker.js").write_text(
+                '/* MAINTENANCE_MODE status: 503 */ export default createWorker({ siteTarget: "preview" });\n',
+                encoding="utf-8",
+            )
+            (dist / "_headers").write_text("/*\n  X-Robots-Tag: noindex, nofollow\n", encoding="utf-8")
+            rc, _, stderr = self._run_checker(dist, "production")
+            self.assertEqual(rc, 1)
+            self.assertIn("_worker.js missing expected siteTarget: 'production'", stderr)
+            self.assertIn("production _headers must not set global X-Robots-Tag: noindex", stderr)
 
 
 if __name__ == "__main__":
