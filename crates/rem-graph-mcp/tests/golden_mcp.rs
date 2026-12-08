@@ -184,6 +184,8 @@ fn normalize_header_line(line: String) -> String {
 
 #[test]
 fn initialize_matches_golden() {
+    // `initialize` reads REM_GRAPH_MCP_TOOLS, which the allowlist test sets.
+    let _env = lock_env();
     let project = setup_mini_project();
     let (req, golden_resp) = load_golden("initialize");
     let resp = roundtrip(project.path(), req);
@@ -566,7 +568,17 @@ fn tools_list_honors_rem_graph_mcp_tools_allowlist() {
         project.path(),
         json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}),
     );
+    let init = roundtrip(
+        project.path(),
+        json!({"jsonrpc":"2.0","id":3,"method":"initialize","params":{}}),
+    );
     unsafe { std::env::remove_var("REM_GRAPH_MCP_TOOLS") };
+
+    let instructions = init["result"]["instructions"].as_str().unwrap();
+    assert!(
+        instructions.contains("`rem_graph_impact`") && !instructions.contains("`rem_graph_flow`"),
+        "initialize follows the same allowlist: {instructions}"
+    );
 
     let names: Vec<&str> = resp["result"]["tools"]
         .as_array()

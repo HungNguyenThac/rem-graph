@@ -314,6 +314,18 @@ short names, e.g.:
 REM_GRAPH_MCP_TOOLS=explore,node,search,callers,impact,check rem-graph serve --mcp
 ```
 
+The `initialize` instructions follow the same list, read from the environment of
+the process that answers the session:
+
+- `callees`, `impact`, `flow`, `files` and `status` are named only when listed.
+  Without `status`, pending-sync checks point at `rem-graph status .`.
+- `explore`, `node`, `search`, `callers` and `semantic` are what the text is built
+  around. A list that drops one of them gets an opening notice naming the listed
+  tools and sending everything else to the CLI.
+
+Tool results can come from a shared daemon, which does not see a session's list,
+so their `rem_graph_flow` hint also names `rem-graph flows show <id>`.
+
 ---
 
 ## All 12 Tools

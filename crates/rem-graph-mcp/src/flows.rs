@@ -342,6 +342,11 @@ pub fn shown<'a, 'm>(mentions: &'m [Mention<'a>]) -> (&'m [Mention<'a>], usize) 
     (&mentions[..count], mentions.len() - count)
 }
 
+/// How to open a flow. A daemon renders answers for sessions whose tool lists it
+/// cannot see, so the hint holds whether or not `rem_graph_flow` is listed.
+const OPEN_FLOW: &str =
+    "`rem_graph_flow` with `id` if that tool is listed, else CLI `rem-graph flows show <id>`.";
+
 /// The section an answer ends with: a line per flow, at most three. `None`
 /// when it names no flow.
 pub fn section(mentions: &[Mention<'_>]) -> Option<String> {
@@ -376,9 +381,7 @@ pub fn section(mentions: &[Mention<'_>]) -> Option<String> {
     if more > 0 {
         lines.push(format!("(+{more} more flows)"));
     }
-    lines.push(
-        "Whole flow: `rem_graph_flow` with `id` (CLI: `rem-graph flows show <id>`).".to_string(),
-    );
+    lines.push(format!("Whole flow: {OPEN_FLOW}"));
     Some(lines.join("\n"))
 }
 
@@ -409,14 +412,14 @@ pub fn head_block(
          before writing something new."
             .to_string(),
     ];
-    let foot = "Signatures: `rem_graph_flow` with `id` (CLI: `rem-graph flows show <id>`).";
+    let foot = format!("Signatures: {OPEN_FLOW}");
     let mut left = room.saturating_sub(cost(&lines) + foot.len());
     for (left_to_show, (asked, resolutions)) in (1..=named.len()).rev().zip(named) {
         let block = flow_lines(asked, resolutions, left / left_to_show, stale);
         left = left.saturating_sub(cost(&block));
         lines.extend(block);
     }
-    lines.push(foot.to_string());
+    lines.push(foot);
     Some(lines.join("\n"))
 }
 
@@ -479,8 +482,7 @@ fn flow_lines(
         shown = steps(false);
     }
     if cost(&shown) > room {
-        let tail =
-            |more: usize| format!("… {more} more steps: `rem_graph_flow` with `{}`", flow.id);
+        let tail = |more: usize| format!("… {more} more steps in `{}`", flow.id);
         let mut used = tail(shown.len()).len() + 1;
         let kept = shown
             .iter()
@@ -904,8 +906,7 @@ mod tests {
         let text = head_block(&[(asked(&b, 2), long.clone())], 800, &|_| false).unwrap();
         assert!(text.len() <= 800, "{} {text}", text.len());
         assert!(
-            text.contains("1. [logic] run1 —")
-                && text.contains("more steps: `rem_graph_flow` with `b`"),
+            text.contains("1. [logic] run1 —") && text.contains("more steps in `b`"),
             "{text}"
         );
         // A short flow leaves what it does not use to the next.

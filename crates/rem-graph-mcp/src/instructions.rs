@@ -6,9 +6,9 @@
 //! the byte content matches what `initialize` returned. The MCP client surfaces
 //! this in the agent's system prompt (see that file's doc comment).
 //!
-//! The body diverges from upstream in two ways: bullets for optional tools are
-//! emitted only when the session lists those tools ([`render_server_instructions`]),
-//! and the `rem_graph_explore` text holds in both its `full` and `skeleton` modes.
+//! The body diverges from upstream in two ways: it follows the tools the session
+//! lists ([`render_server_instructions`]), and the `rem_graph_explore` text holds
+//! in both its `full` and `skeleton` modes.
 //!
 //! One section is NOT upstream text: "Supported languages" (#671) is GENERATED
 //! from this build's own [`Language`] registry, so it
@@ -19,7 +19,10 @@
 use rem_graph_core::types::Language;
 use std::collections::HashSet;
 
-use crate::schemas::visible_tool_short_names;
+use crate::schemas::{TOOL_NAMES, short_name, visible_tool_short_names};
+
+/// Tools the body is built around: their mentions are untagged.
+const CORE_TOOLS: [&str; 5] = ["explore", "node", "search", "callers", "semantic"];
 
 /// The instructions returned in `initialize.result.instructions` for this
 /// process's `REM_GRAPH_MCP_TOOLS` — the same environment `tools/list` reads.
@@ -31,11 +34,14 @@ pub fn server_instructions_for_env() -> String {
 /// supported-language section.
 ///
 /// A body line `?tool text` is kept only when `tool` is listed, `!tool text`
-/// only when it is not.
-// ponytail: only the optional tools are tagged; `explore`, `node`, `search`,
-// `callers` and `semantic` are assumed listed. Tag them if an allowlist drops one.
+/// only when it is not; `{status}` names the pending-sync check the session can
+/// run. The core tools are not tagged: an allowlist that drops one gets a notice
+/// naming what is listed instead.
 pub fn render_server_instructions(visible: &HashSet<String>) -> String {
     let mut out = String::new();
+    if !CORE_TOOLS.iter().all(|tool| visible.contains(*tool)) {
+        out.push_str(&render_restricted_notice(visible));
+    }
     for line in SERVER_INSTRUCTIONS_BODY.split_inclusive('\n') {
         let tag = line
             .strip_prefix(['?', '!'])
@@ -49,8 +55,32 @@ pub fn render_server_instructions(visible: &HashSet<String>) -> String {
             None => out.push_str(line),
         }
     }
+    let status = if visible.contains("status") {
+        "rem_graph_status"
+    } else {
+        "rem-graph status ."
+    };
+    out = out.replace("{status}", status);
     out.push_str(&render_supported_languages());
     out
+}
+
+/// The listed tools, in definition order, and what to do about the others.
+fn render_restricted_notice(visible: &HashSet<String>) -> String {
+    let listed: Vec<String> = TOOL_NAMES
+        .iter()
+        .filter(|name| visible.contains(short_name(name)))
+        .map(|name| format!("`{name}`"))
+        .collect();
+    let listed = if listed.is_empty() {
+        "none".to_string()
+    } else {
+        listed.join(", ")
+    };
+    format!(
+        "**This session lists only these rem-graph tools: {listed}.** Do not call another \
+         one, even where this text or a tool result names it; use the `rem-graph` CLI instead.\n\n"
+    )
 }
 
 /// The languages this build extracts, in [`Language::ALL`] order.
@@ -140,8 +170,7 @@ typically one to a few calls; a grep/read exploration is dozens.
 - **Don't chain `rem_graph_search` + `rem_graph_node`** to understand an area — ONE `rem_graph_explore` returns the relevant symbols together in a single round-trip.
 - **Reading several known symbols? Batch them in one `rem_graph_node` call** — pass `symbols: ["a", "b", "c"]` (with `file` if they live in one file) instead of looping single calls or reading whole files. Use `rem_graph_explore` when you need the call path across multiple files.
 - **Don't dump whole large source files for lookup** — call `rem_graph_node` with `symbol`/`symbols` for the definitions you need, or pass `file` with `offset`/`limit` (or `symbolsOnly: true`). Reach for raw `Read` for unindexed files (configs, docs) or when the staleness banner flags a file as pending re-index.
-?status - **After editing, check the staleness banner.** When a tool response starts with "⚠️ Some files referenced below were edited since the last index sync…", the listed files are pending re-index — Read those specific files for accurate content. Every file NOT in that banner is fresh, so still trust rem-graph. `rem_graph_status` also lists pending files under "Pending sync".
-!status - **After editing, check the staleness banner.** When a tool response starts with "⚠️ Some files referenced below were edited since the last index sync…", the listed files are pending re-index — Read those specific files for accurate content. Every file NOT in that banner is fresh, so still trust rem-graph. `rem-graph status .` also lists pending files under "Pending sync".
+- **After editing, check the staleness banner.** When a tool response starts with "⚠️ Some files referenced below were edited since the last index sync…", the listed files are pending re-index — Read those specific files for accurate content. Every file NOT in that banner is fresh, so still trust rem-graph. `{status}` also lists pending files under "Pending sync".
 
 ## Limitations
 
@@ -243,6 +272,28 @@ mod tests {
     }
 
     #[test]
+    fn instructions_announce_a_surface_without_a_core_tool() {
+        let notice = "**This session lists only these rem-graph tools: ";
+        assert!(!render_server_instructions(&all_tools()).contains(notice));
+        for core in CORE_TOOLS {
+            let mut visible = all_tools();
+            visible.remove(core);
+            assert!(
+                render_server_instructions(&visible).starts_with(notice),
+                "{core}"
+            );
+        }
+        let two = ["files", "impact"].map(String::from).into();
+        assert!(
+            render_server_instructions(&two)
+                .starts_with(&format!("{notice}`rem_graph_impact`, `rem_graph_files`.**"))
+        );
+        assert!(
+            render_server_instructions(&HashSet::new()).starts_with(&format!("{notice}none.**"))
+        );
+    }
+
+    #[test]
     fn instructions_name_only_listed_optional_tools() {
         let visible: HashSet<String> = [
             "explore", "node", "search", "callers", "impact", "semantic", "files",
@@ -261,6 +312,7 @@ mod tests {
             assert!(all.contains(&format!("`rem_graph_{name}`")), "{name}");
         }
         assert!(!all.contains("`rem-graph status .`"));
+        assert!(!text.contains("{status}") && !all.contains("{status}"));
         for rendered in [&text, &all] {
             assert!(
                 !rendered.lines().any(|line| line.starts_with(['?', '!'])),
