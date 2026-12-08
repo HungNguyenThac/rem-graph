@@ -110,6 +110,75 @@ pub fn outline(source: &str) -> Vec<MdSection> {
         .collect()
 }
 
+/// Heading lookup over one document's outline: case folds every heading once so
+/// a batch of queries does not repeat that work.
+pub struct HeadingIndex<'a> {
+    sections: &'a [MdSection],
+    folded: Vec<String>,
+}
+
+impl<'a> HeadingIndex<'a> {
+    #[must_use]
+    pub fn new(sections: &'a [MdSection]) -> Self {
+        let folded = sections.iter().map(|s| s.text.to_lowercase()).collect();
+        Self { sections, folded }
+    }
+
+    /// Indices, in document order, of the headings `query` names. The first
+    /// rule with any hit decides, so several indices mean the query is
+    /// ambiguous and the caller must not pick one:
+    ///
+    /// 1. exact text (outer blanks and an ATX closing `#` run ignored);
+    /// 2. case-insensitive text;
+    /// 3. section number (`4.1` names `4.1 Title`, not `4.10` or `4.1.1`);
+    /// 4. case-insensitive prefix of at least three characters; a trailing `…`
+    ///    is dropped, so a heading cut short in an outline still resolves.
+    #[must_use]
+    pub fn find(&self, query: &str) -> Vec<usize> {
+        let query = clean_atx_heading_text(query);
+        if query.is_empty() {
+            return Vec::new();
+        }
+        let folded = query.to_lowercase();
+        let mut hits = self.positions(|i| self.sections[i].text == query);
+        if hits.is_empty() {
+            hits = self.positions(|i| self.folded[i] == folded);
+        }
+        if hits.is_empty() && is_section_number(&query) {
+            hits = self.positions(|i| has_section_number(&self.sections[i].text, &query));
+        }
+        let prefix = folded.trim_end_matches('…').trim_end();
+        if hits.is_empty() && prefix.chars().nth(2).is_some() && !is_section_number(prefix) {
+            hits = self.positions(|i| self.folded[i].starts_with(prefix));
+        }
+        hits
+    }
+
+    fn positions(&self, matches: impl Fn(usize) -> bool) -> Vec<usize> {
+        (0..self.sections.len()).filter(|&i| matches(i)).collect()
+    }
+}
+
+/// `^\d+(\.\d+)*$`.
+fn is_section_number(query: &str) -> bool {
+    query
+        .split('.')
+        .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn has_section_number(heading: &str, number: &str) -> bool {
+    let Some(rest) = heading.strip_prefix(number) else {
+        return false;
+    };
+    let mut rest = rest.chars();
+    match rest.next() {
+        None | Some(')') => true,
+        // `4.` ends the number; `4.1` is a different, deeper one.
+        Some('.') => !rest.next().is_some_and(|c| c.is_ascii_digit()),
+        Some(c) => c.is_whitespace(),
+    }
+}
+
 struct RawHeading {
     level: u8,
     text: String,
@@ -807,6 +876,41 @@ Ghi chú cuối tài liệu
 
 Tổng kết và liên hệ.
 ";
+
+    #[test]
+    fn markdown_heading_lookup_applies_rules_in_order_without_guessing() {
+        let source = "# Guide\n## 4. Widgets\n### 4.1 Load\n#### 4.1.1 Cache\n\
+                      ### 4.10 Lệnh lưu theo widget\n### 4.11) Undo\n## Ghi chú\n\
+                      ## GHI CHÚ\n## Appendix\n## Appendix\n## 2024 plan\n";
+        let sections = outline(source);
+        let index = HeadingIndex::new(&sections);
+        let found = |query: &str| -> Vec<&str> {
+            index
+                .find(query)
+                .into_iter()
+                .map(|i| sections[i].text.as_str())
+                .collect()
+        };
+        let saved = vec!["4.10 Lệnh lưu theo widget"];
+        for query in [
+            "4.10",
+            " 4.10 Lệnh lưu theo widget ## ",
+            "4.10 lệnh lưu THEO widget",
+            "4.10 Lệnh lưu…",
+        ] {
+            assert_eq!(found(query), saved, "{query}");
+        }
+        assert_eq!(found("4.1"), ["4.1 Load"]);
+        assert_eq!(found("4"), ["4. Widgets"]);
+        assert_eq!(found("4.11"), ["4.11) Undo"]);
+        // Exact text wins over the case-insensitive twin.
+        assert_eq!(found("Ghi chú"), ["Ghi chú"]);
+        assert_eq!(found("ghi chú"), ["Ghi chú", "GHI CHÚ"]);
+        assert_eq!(found("appen"), ["Appendix", "Appendix"]);
+        for query in ["", "##", "Ap", "202", "4.2", "không-có", "…"] {
+            assert!(found(query).is_empty(), "{query}");
+        }
+    }
 
     #[test]
     fn markdown_outline_synthetic_39_heading_fixture_exact_ranges_and_determinism() {
