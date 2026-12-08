@@ -52,7 +52,7 @@ pub fn tool_definitions() -> Value {
 /// `REM_GRAPH_MCP_TOOLS`.
 const DEFAULT_MCP_TOOLS: [&str; 6] = ["explore", "node", "search", "callers", "semantic", "flow"];
 
-fn short_name(name: &str) -> &str {
+pub(crate) fn short_name(name: &str) -> &str {
     name.strip_prefix(rem_graph_core::brand::TOOL_PREFIX)
         .unwrap_or(name)
 }
@@ -98,6 +98,17 @@ pub fn visible_tool_definitions() -> Value {
         .cloned()
         .collect();
     Value::Array(visible)
+}
+
+/// Short names of the tools [`visible_tool_definitions`] lists.
+pub(crate) fn visible_tool_short_names() -> std::collections::HashSet<String> {
+    visible_tool_definitions()
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|tool| tool.get("name").and_then(Value::as_str))
+        .map(|name| short_name(name).to_string())
+        .collect()
 }
 
 /// True if `name` is one of the known tools. Used to reject unknown tool
