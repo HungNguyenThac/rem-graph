@@ -94,6 +94,8 @@ ALLOWED_CUSTOM_COMPONENTS: frozenset[str] = frozenset(
         "BlueprintScene",
         "HeroIsometricDemo",
         "LayerLensCompare",
+        "HomeHero",
+        "ArchitectureShowcase",
     }
 )
 BLUEPRINT_SCENE_IDS: tuple[str, ...] = ("terms", "flows", "layer-lens", "overview")

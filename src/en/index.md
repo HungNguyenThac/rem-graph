@@ -1,25 +1,44 @@
 ---
-description: Trace symbols, callers and the impact of code changes locally.
+description: Local-first deterministic code graph, project vocabulary, business flows, and branch-isolated Layer-Lens for developers and coding agents.
 pageClass: rg-home
 aside: false
 ---
 
 <script setup>
+import HomeHero from "../.vitepress/theme/components/HomeHero.vue";
+import ArchitectureShowcase from "../.vitepress/theme/components/ArchitectureShowcase.vue";
 import BlueprintScene from "../.vitepress/theme/components/BlueprintScene.vue";
-import HeroIsometricDemo from "../.vitepress/theme/components/HeroIsometricDemo.vue";
+import LayerLensCompare from "../.vitepress/theme/components/LayerLensCompare.vue";
 </script>
 
-# RemGraph
+<HomeHero
+  locale="en"
+  install-anchor="#install"
+  install-guide-href="/en/docs/guide/install"
+  docs-href="/en/docs/"
+  cli-href="/en/docs/reference/cli"
+  mcp-href="/en/docs/reference/mcp"
+  tagline="Local code graph, project vocabulary, and branch-isolated Layer-Lens."
+  subtitle="Index a repository once with tree-sitter into local SQLite/FTS5 so developers query from the CLI and coding agents query the exact same graph over MCP—with zero LLM calls and isolated per-worktree layers."
+  install-cta="Install RemGraph"
+  docs-cta="Read Documentation"
+  install-guide-label="Install guide"
+  cli-label="CLI Reference"
+  mcp-label="MCP Reference" />
 
-**When removing terminal color, which function calls `strip_ansi`?**
+<ArchitectureShowcase />
 
-RemGraph indexes your code locally so developers can query it from the terminal and coding agents can query the same graph through MCP. Watch the conceptual multi-agent use-case demo first, then follow one reproducible Click 8.1.7 (`874ca2bc`) query across four fixed stations on one shared 30° isometric blueprint: **A** is stock Click 8.1.7 (`main`), and **B** is a comparison worktree at the same commit with an illustrative patch (not a Click release). Diamond lines are map paths between fixed stations, not call edges.
+<section class="rg-walkthrough-intro" aria-labelledby="walkthrough-heading">
+  <p class="rg-section-eyebrow">REPRODUCIBLE CLI &amp; MCP WALKTHROUGH · CLICK 8.1.7 (874ca2bc)</p>
+  <h2 id="walkthrough-heading" class="rg-section-title">When removing terminal color, which function calls <code>strip_ansi</code>?</h2>
+  <p class="rg-section-desc">
+    Every output below comes from a reproducible local run on stock Click 8.1.7 (<strong>Worktree A · <code>main</code></strong>) compared against a child worktree at the same commit with an illustrative patch (<strong>Worktree B · <code>fixture/plain-output</code></strong>). Diamond lines in the blueprint show map paths between fixed stations, not call edges.
+  </p>
+</section>
 
-[Install](#install) · [Install guide](../../docs/site/en/guide/install.md) · [Documentation](./docs/index.md) · [CLI](../../docs/cli.md) · [MCP](../../docs/mcp.md)
+<div class="rg-step-card">
 
-<HeroIsometricDemo />
-
-## 1. Terms: start from plain language
+### 1. Terms: start from plain language
 
 <BlueprintScene
   scene="terms"
@@ -32,9 +51,13 @@ Run `rem-graph explore 'plain terminal output' --max-files 1 -p A` (and repeat w
 Terms applied: "plain terminal output" → strip_ansi.
 ```
 
-Both A and B resolve the term to `strip_ansi` at `src/click/_compat.py:485`. Next, check whether the declared call order still matches the index at Flows. [Install](#install)
+Both A and B resolve the term to `strip_ansi` at `src/click/_compat.py:485`. Next, verify whether the declared flow order still matches observed index edges. [Jump to Install](#install)
 
-## 2. Flows: does the declared order match observed calls?
+</div>
+
+<div class="rg-step-card">
+
+### 2. Flows: does the declared order match observed calls?
 
 <BlueprintScene
   scene="flows"
@@ -46,9 +69,13 @@ Run `rem-graph flows show plain-output -p A`, then compare with `-p B`:
 - **Worktree A (`main`):** declares `1. [entry] unstyle` (`src/click/termui.py:591`) and `2. [logic] strip_ansi` (`src/click/_compat.py:485`), followed by `Observed calls (index): 1 -> 2`.
 - **Worktree B (`fixture/plain-output`):** keeps both declared steps, with no direct `Observed calls (index): 1 -> 2` line.
 
-Move to Layer-Lens to see what calls `strip_ansi` directly in B. [Install](#install)
+Move to Layer-Lens to see what calls `strip_ansi` directly in worktree B. [Jump to Install](#install)
 
-## 3. Layer-Lens: keep the target fixed, compare direct callers
+</div>
+
+<div class="rg-step-card">
+
+### 3. Layer-Lens: keep the target fixed, compare direct callers
 
 <LayerLensCompare
   locale="en"
@@ -61,9 +88,13 @@ Run `rem-graph impact strip_ansi --depth 1 --file src/click/_compat.py -p A`, th
 - **Worktree A (`main`):** direct caller in `src/click/termui.py` is `unstyle:591`.
 - **Worktree B (`fixture/plain-output`):** direct caller in `src/click/termui.py` is `plain_terminal_text:603`.
 
-Depth 1 lists direct callers of `strip_ansi`; it does not claim that `unstyle` was removed. [Install](#install)
+Depth 1 lists direct callers of `strip_ansi`; it does not claim that `unstyle` was removed. [Jump to Install](#install)
 
-## 4. Overview: rerun from CLI or query over MCP
+</div>
+
+<div class="rg-step-card">
+
+### 4. CLI & MCP: one engine for humans and coding agents
 
 <BlueprintScene
   scene="overview"
@@ -81,26 +112,68 @@ Continue with `rem-graph flows show plain-output -p B`, or invoke the MCP tool `
 
 - [CLI reference](../../docs/cli.md)
 - [MCP reference](../../docs/mcp.md)
-- [Install](#install)
+- [Jump to Install](#install)
+
+</div>
+
+<section class="rg-install-section">
+  <p class="rg-section-eyebrow">GET STARTED IN SECONDS</p>
 
 ## Install
 
-Linux / macOS (downloads a release binary and verifies SHA-256):
+<div class="rg-install-grid">
+<div class="rg-install-card">
+
+### Linux / macOS
+
+Downloads a release binary and verifies SHA-256:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/install.sh | sh
 ```
 
-Windows (PowerShell 5.1+):
+</div>
+<div class="rg-install-card">
+
+### Windows (PowerShell 5.1+)
+
+Downloads a release binary and verifies SHA-256:
 
 ```powershell
 irm https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/install.ps1 | iex
 ```
 
-Or build from source with Cargo:
+</div>
+<div class="rg-install-card">
+
+### Cargo (from source)
+
+Builds directly from Git with locked dependencies:
 
 ```sh
 cargo install --locked --git https://github.com/HungNguyenThac/rem-graph rem-graph-rs
 ```
 
-Next steps: [Full install guide](../../docs/site/en/guide/install.md) · [Quick start](../../docs/site/en/guide/quick-start.md) · [Coding agents](../../docs/site/en/guide/agents.md) · [Documentation](./docs/index.md)
+</div>
+</div>
+
+<div class="rg-next-grid">
+  <a class="rg-next-card" href="/en/docs/guide/install">
+    <strong>Full Install Guide</strong>
+    <span>Checksum verification, semantic model setup, and version pinning.</span>
+  </a>
+  <a class="rg-next-card" href="/en/docs/guide/quick-start">
+    <strong>Quick Start</strong>
+    <span>Index your first repository and run explore, callers, and impact.</span>
+  </a>
+  <a class="rg-next-card" href="/en/docs/guide/agents">
+    <strong>Coding Agents &amp; MCP</strong>
+    <span>Connect Claude Code, Cursor, Zed, Codex, Copilot, and Kiro.</span>
+  </a>
+  <a class="rg-next-card" href="/en/docs/">
+    <strong>Documentation</strong>
+    <span>Browse guides, CLI &amp; MCP references, architecture, and benchmarks.</span>
+  </a>
+</div>
+
+</section>

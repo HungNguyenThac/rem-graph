@@ -1,25 +1,44 @@
 ---
-description: Tìm nơi gọi một hàm và xem phạm vi ảnh hưởng của thay đổi ngay trên máy.
+description: Đồ thị mã nguồn xác định trên máy, từ điển thuật ngữ, luồng nghiệp vụ và Layer-Lens tách nhánh cho developer và coding agent.
 pageClass: rg-home
 aside: false
 ---
 
 <script setup>
+import HomeHero from "../.vitepress/theme/components/HomeHero.vue";
+import ArchitectureShowcase from "../.vitepress/theme/components/ArchitectureShowcase.vue";
 import BlueprintScene from "../.vitepress/theme/components/BlueprintScene.vue";
-import HeroIsometricDemo from "../.vitepress/theme/components/HeroIsometricDemo.vue";
+import LayerLensCompare from "../.vitepress/theme/components/LayerLensCompare.vue";
 </script>
 
-# RemGraph
+<HomeHero
+  locale="vi"
+  install-anchor="#cài-đặt"
+  install-guide-href="/vi/docs/guide/install"
+  docs-href="/vi/docs/"
+  cli-href="/en/docs/reference/cli"
+  mcp-href="/en/docs/reference/mcp"
+  tagline="Đồ thị mã nguồn trên máy, từ điển thuật ngữ và Layer-Lens tách nhánh."
+  subtitle="Phân tích repo một lần bằng tree-sitter vào SQLite/FTS5 cục bộ để developer tra cứu qua CLI và coding agent truy vấn cùng đồ thị qua MCP — không gọi LLM và cô lập từng worktree."
+  install-cta="Cài đặt RemGraph"
+  docs-cta="Đọc tài liệu"
+  install-guide-label="Hướng dẫn cài đặt"
+  cli-label="CLI (English)"
+  mcp-label="MCP (English)" />
 
-**Khi bỏ màu terminal, hàm nào gọi `strip_ansi`?**
+<ArchitectureShowcase />
 
-RemGraph lập index code ngay trên máy để developer tra cứu từ terminal và coding agent truy vấn cùng đồ thị đó qua MCP. Xem nhanh video minh họa kịch bản sử dụng đa agent (English), sau đó theo dấu một truy vấn có thể tự chạy lại trên Click 8.1.7 (`874ca2bc`) qua bốn trạm cố định trên cùng bản vẽ isometric 30°: **A** là Click 8.1.7 nguyên bản (`main`), còn **B** là worktree đối chiếu ở cùng commit có bản vá minh họa (không phải một bản phát hành của Click). Các cạnh hình thoi là đường nối giữa bốn trạm trên bản đồ, không phải cạnh gọi hàm.
+<section class="rg-walkthrough-intro" aria-labelledby="walkthrough-heading">
+  <p class="rg-section-eyebrow">VÍ DỤ CLI &amp; MCP TỰ CHẠY LẠI ĐƯỢC · CLICK 8.1.7 (874ca2bc)</p>
+  <h2 id="walkthrough-heading" class="rg-section-title">Khi bỏ màu terminal, hàm nào gọi <code>strip_ansi</code>?</h2>
+  <p class="rg-section-desc">
+    Mọi kết quả dưới đây trích từ lần chạy CLI thực tế trên Click 8.1.7 nguyên bản (<strong>Worktree A · <code>main</code></strong>) đối chiếu với worktree cùng commit có bản vá minh họa (<strong>Worktree B · <code>fixture/plain-output</code></strong>). Các cạnh hình thoi là đường nối trạm trên bản đồ, không phải cạnh gọi hàm.
+  </p>
+</section>
 
-[Cài đặt](#cài-đặt) · [Hướng dẫn cài đặt](../../docs/site/vi/guide/install.md) · [Đọc tài liệu](./docs/index.md) · [CLI (English)](../../docs/cli.md) · [MCP (English)](../../docs/mcp.md)
+<div class="rg-step-card">
 
-<HeroIsometricDemo />
-
-## 1. Terms: bắt đầu bằng lời người dùng
+### 1. Terms: bắt đầu bằng lời người dùng
 
 <BlueprintScene
   scene="terms"
@@ -34,7 +53,11 @@ Terms applied: "plain terminal output" → strip_ansi.
 
 Cả A lẫn B đều trỏ tới symbol `strip_ansi` ở `src/click/_compat.py:485`. Tiếp theo, sang trạm Flows để kiểm tra thứ tự khai báo có khớp với lời gọi thật trong index hay không. [Cài đặt](#cài-đặt)
 
-## 2. Flows: thứ tự khai báo có khớp với lời gọi thật?
+</div>
+
+<div class="rg-step-card">
+
+### 2. Flows: thứ tự khai báo có khớp với lời gọi thật?
 
 <BlueprintScene
   scene="flows"
@@ -48,7 +71,11 @@ Chạy `rem-graph flows show plain-output -p A`, rồi đối chiếu với `-p 
 
 Sang trạm Layer-Lens để tìm caller trực tiếp của `strip_ansi` trong worktree B. [Cài đặt](#cài-đặt)
 
-## 3. Layer-Lens: giữ nguyên đích, đối chiếu caller
+</div>
+
+<div class="rg-step-card">
+
+### 3. Layer-Lens: giữ nguyên đích, đối chiếu caller
 
 <LayerLensCompare
   locale="vi"
@@ -63,7 +90,11 @@ Chạy `rem-graph impact strip_ansi --depth 1 --file src/click/_compat.py -p A`,
 
 Depth 1 chỉ liệt kê các caller trực tiếp của `strip_ansi` và không kết luận rằng `unstyle` đã biến mất. [Cài đặt](#cài-đặt)
 
-## 4. Toàn cảnh: chạy lại bằng CLI hay hỏi qua MCP?
+</div>
+
+<div class="rg-step-card">
+
+### 4. Toàn cảnh: chạy lại bằng CLI hay hỏi qua MCP?
 
 <BlueprintScene
   scene="overview"
@@ -83,24 +114,66 @@ Whole flow: `rem_graph_flow` with `id` (CLI: `rem-graph flows show <id>`).
 - [Tham chiếu MCP (English)](../../docs/mcp.md)
 - [Cài đặt](#cài-đặt)
 
+</div>
+
+<section class="rg-install-section">
+  <p class="rg-section-eyebrow">CÀI ĐẶT NHANH</p>
+
 ## Cài đặt
 
-Linux / macOS (tải binary và kiểm SHA-256):
+<div class="rg-install-grid">
+<div class="rg-install-card">
+
+### Linux / macOS
+
+Tải binary và kiểm SHA-256:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/install.sh | sh
 ```
 
-Windows (PowerShell 5.1+):
+</div>
+<div class="rg-install-card">
+
+### Windows (PowerShell 5.1+)
+
+Tải binary và kiểm SHA-256:
 
 ```powershell
 irm https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/install.ps1 | iex
 ```
 
-Hoặc cài từ mã nguồn bằng Cargo:
+</div>
+<div class="rg-install-card">
+
+### Cargo (từ mã nguồn)
+
+Biên dịch trực tiếp từ Git với phụ thuộc khóa phiên bản:
 
 ```sh
 cargo install --locked --git https://github.com/HungNguyenThac/rem-graph rem-graph-rs
 ```
 
-Bước tiếp theo: [Hướng dẫn cài đặt đầy đủ](../../docs/site/vi/guide/install.md) · [Bắt đầu nhanh](../../docs/site/vi/guide/quick-start.md) · [Kết nối coding agent](../../docs/site/vi/guide/agents.md) · [Đọc tài liệu](./docs/index.md)
+</div>
+</div>
+
+<div class="rg-next-grid">
+  <a class="rg-next-card" href="/vi/docs/guide/install">
+    <strong>Hướng dẫn cài đặt đầy đủ</strong>
+    <span>Kiểm SHA-256, mô hình ngữ nghĩa cục bộ và khóa phiên bản.</span>
+  </a>
+  <a class="rg-next-card" href="/vi/docs/guide/quick-start">
+    <strong>Bắt đầu nhanh</strong>
+    <span>Lập index dự án đầu tiên và chạy explore, callers, impact.</span>
+  </a>
+  <a class="rg-next-card" href="/vi/docs/guide/agents">
+    <strong>Kết nối coding agent</strong>
+    <span>Cấu hình MCP cho Claude Code, Cursor, Zed, Codex, Copilot, Kiro.</span>
+  </a>
+  <a class="rg-next-card" href="/vi/docs/">
+    <strong>Đọc tài liệu</strong>
+    <span>Xem hướng dẫn, tham chiếu CLI / MCP, kiến trúc và benchmark.</span>
+  </a>
+</div>
+
+</section>

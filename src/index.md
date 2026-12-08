@@ -1,25 +1,44 @@
 ---
-description: 在本机查询代码符号、调用关系和变更影响。
+description: 在本机查询代码符号、调用关系、业务流程和分支隔离影响分析。
 pageClass: rg-home
 aside: false
 ---
 
 <script setup>
+import HomeHero from "./.vitepress/theme/components/HomeHero.vue";
+import ArchitectureShowcase from "./.vitepress/theme/components/ArchitectureShowcase.vue";
 import BlueprintScene from "./.vitepress/theme/components/BlueprintScene.vue";
-import HeroIsometricDemo from "./.vitepress/theme/components/HeroIsometricDemo.vue";
+import LayerLensCompare from "./.vitepress/theme/components/LayerLensCompare.vue";
 </script>
 
-# RemGraph
+<HomeHero
+  locale="zh"
+  install-anchor="#安装"
+  install-guide-href="/docs/guide/install"
+  docs-href="/docs/"
+  cli-href="/en/docs/reference/cli"
+  mcp-href="/en/docs/reference/mcp"
+  tagline="本机确定性代码图谱、项目术语表与多工作树 Layer-Lens。"
+  subtitle="通过 tree-sitter 一次性将仓库解析到本地 SQLite/FTS5 索引，让开发者在终端通过 CLI、让编码助手通过 MCP 查询同一份图谱——无需调用 LLM，且多分支工作树彼此隔离。"
+  install-cta="立即安装"
+  docs-cta="阅读文档"
+  install-guide-label="安装指南"
+  cli-label="CLI (English)"
+  mcp-label="MCP (English)" />
 
-**去除终端颜色样式时，哪个函数调用了 `strip_ansi`？**
+<ArchitectureShowcase />
 
-RemGraph 在本机为代码建立索引，让开发者通过命令行、让编码助手通过 MCP 查询同一份代码图谱。下面先通过概念演示视频了解多代理工作流，再用 Click 8.1.7（`874ca2bc`）的一条可复现查询，沿着同一张 30° 等轴测蓝图上的四个固定站点追踪结果：**A** 是原版 Click 8.1.7（`main`），**B** 是同一提交上带示例补丁的对比工作树（并非 Click 发布版本）。菱形边是四个固定站点之间的地图路径，不是函数调用边。
+<section class="rg-walkthrough-intro" aria-labelledby="walkthrough-heading">
+  <p class="rg-section-eyebrow">可复现 CLI / MCP 实测示例 · CLICK 8.1.7 (874ca2bc)</p>
+  <h2 id="walkthrough-heading" class="rg-section-title">去除终端颜色样式时，哪个函数调用了 <code>strip_ansi</code>？</h2>
+  <p class="rg-section-desc">
+    以下结果来自 Click 8.1.7（<strong>工作树 A · <code>main</code></strong>）与同一提交上带示例补丁的对比工作树（<strong>工作树 B · <code>fixture/plain-output</code></strong>）的真实 CLI 实测输出。菱形边是四个固定站点之间的地图路径，不是函数调用边。
+  </p>
+</section>
 
-[安装](#安装) · [安装指南](../docs/site/guide/install.md) · [阅读文档](./docs/index.md) · [CLI (English)](../docs/cli.md) · [MCP (English)](../docs/mcp.md)
+<div class="rg-step-card">
 
-<HeroIsometricDemo />
-
-## 1. Terms：从自然语言出发
+### 1. Terms：从自然语言出发
 
 <BlueprintScene
   scene="terms"
@@ -34,7 +53,11 @@ Terms applied: "plain terminal output" → strip_ansi.
 
 A 与 B 都将该术语解析到 `src/click/_compat.py:485` 的 `strip_ansi`。接下来到 Flows 检查声明顺序是否与索引中的实际调用一致。[安装](#安装)
 
-## 2. Flows：声明顺序是否与实际调用一致？
+</div>
+
+<div class="rg-step-card">
+
+### 2. Flows：声明顺序是否与实际调用一致？
 
 <BlueprintScene
   scene="flows"
@@ -48,7 +71,11 @@ A 与 B 都将该术语解析到 `src/click/_compat.py:485` 的 `strip_ansi`。�
 
 前往 Layer-Lens 查看工作树 B 中究竟是谁直接调用了 `strip_ansi`。[安装](#安装)
 
-## 3. Layer-Lens：固定目标，对比直接调用方
+</div>
+
+<div class="rg-step-card">
+
+### 3. Layer-Lens：固定目标，对比直接调用方
 
 <LayerLensCompare
   locale="zh"
@@ -63,7 +90,11 @@ A 与 B 都将该术语解析到 `src/click/_compat.py:485` 的 `strip_ansi`。�
 
 Depth 1 只列出 `strip_ansi` 的直接调用方，并不表示 `unstyle` 已被删除。[安装](#安装)
 
-## 4. 全景：通过 CLI 复现，或经由 MCP 查询
+</div>
+
+<div class="rg-step-card">
+
+### 4. 全景：通过 CLI 复现，或经由 MCP 查询
 
 <BlueprintScene
   scene="overview"
@@ -83,24 +114,66 @@ Whole flow: `rem_graph_flow` with `id` (CLI: `rem-graph flows show <id>`).
 - [MCP 参考（English）](../docs/mcp.md)
 - [安装](#安装)
 
+</div>
+
+<section class="rg-install-section">
+  <p class="rg-section-eyebrow">快速安装</p>
+
 ## 安装
 
-Linux / macOS（下载发布包并校验 SHA-256）：
+<div class="rg-install-grid">
+<div class="rg-install-card">
+
+### Linux / macOS
+
+下载发布包并校验 SHA-256：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/install.sh | sh
 ```
 
-Windows（PowerShell 5.1+）：
+</div>
+<div class="rg-install-card">
+
+### Windows（PowerShell 5.1+）
+
+下载发布包并校验 SHA-256：
 
 ```powershell
 irm https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/install.ps1 | iex
 ```
 
-或使用 Cargo 从源码构建：
+</div>
+<div class="rg-install-card">
+
+### Cargo（从源码构建）
+
+使用锁定依赖从 Git 构建：
 
 ```sh
 cargo install --locked --git https://github.com/HungNguyenThac/rem-graph rem-graph-rs
 ```
 
-下一步：[完整安装指南](../docs/site/guide/install.md) · [快速上手](../docs/site/guide/quick-start.md) · [接入编码助手](../docs/site/guide/agents.md) · [阅读文档](./docs/index.md)
+</div>
+</div>
+
+<div class="rg-next-grid">
+  <a class="rg-next-card" href="/docs/guide/install">
+    <strong>完整安装指南</strong>
+    <span>SHA-256 校验、本地语义模型配置与版本锁定说明。</span>
+  </a>
+  <a class="rg-next-card" href="/docs/guide/quick-start">
+    <strong>快速上手</strong>
+    <span>建立首个索引并体验 explore、callers 与 impact。</span>
+  </a>
+  <a class="rg-next-card" href="/docs/guide/agents">
+    <strong>接入编码助手</strong>
+    <span>配置 Claude Code、Cursor、Zed、Codex、Copilot 与 Kiro。</span>
+  </a>
+  <a class="rg-next-card" href="/docs/">
+    <strong>阅读文档</strong>
+    <span>查看完整指南、CLI / MCP 参考、架构设计与基准数据。</span>
+  </a>
+</div>
+
+</section>
