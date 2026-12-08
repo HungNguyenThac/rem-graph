@@ -6,14 +6,15 @@
  * Non-negotiable lab targets from tasks/rem-graph-website/todo.md:
  *   - median LCP <= 2500 ms
  *   - median CLS <= 0.1
- *   - zero Lighthouse accessibility failures
+ *   - zero Lighthouse accessibility failures across every run (100/100)
  *
- * When a full Lighthouse package provides trace-based LCP, its numeric LCP is
- * recorded directly. When running against the offline chrome-devtools-mcp
- * Lighthouse bundle (which runs full accessibility/best-practices/SEO/CLS
- * audits without the trace-based LCP gatherer), each run also collects real
- * Chromium LCP/FCP/CLS via CDP under Lighthouse's mobile Slow-4G + 4x CPU
- * throttling profile (412x823, DPR 1.75, 150ms RTT, 1.6 Mbps down, 750 kbps up).
+ * Loads the official `lighthouse` + `puppeteer` packages first when available,
+ * and falls back to an offline `chrome-devtools-mcp` bundle when running in an
+ * isolated local environment without a standalone `lighthouse` install. When a
+ * Lighthouse runner does not emit trace-based numeric LCP, each run also
+ * collects real Chromium LCP/FCP/CLS via CDP under Lighthouse's mobile
+ * Slow-4G + 4x CPU throttling profile (412x823, DPR 1.75, 150ms RTT,
+ * 1.6 Mbps down, 750 kbps up).
  *
  * Usage:
  *   node scripts/qa-site-lighthouse.mjs --dist dist-production --runs 3 \
@@ -21,14 +22,17 @@
  *   node scripts/qa-site-lighthouse.mjs --base-url https://staging.remgraph.example --runs 3
  */
 
-import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import {
   PERFORMANCE_BUDGETS,
+  extractFailingAudits,
   loadOptionalModule,
+  mergeFailingAudits,
+  parseQaCliArgs,
   startCleanUrlsServer,
   summarizeLighthouseRuns,
+  writeJsonReport,
 } from "./qa_site_lib.mjs";
 
 const MOBILE_UA =
@@ -51,70 +55,40 @@ const MOBILE_CDP_THROTTLING = Object.freeze({
 });
 
 const DEFAULT_PATHS = ["/", "/en/", "/vi/", "/en/docs/guide/install", "/en/docs/guide/viewer"];
+const USAGE =
+  "Usage: node scripts/qa-site-lighthouse.mjs [--dist <dir> | --base-url <url>] [--runs 3] [--paths /,/en/,/vi/] [--report-json <file>]";
 
 function parseArgs(argv) {
-  const opts = {
-    dist: "dist-production",
-    baseUrl: null,
-    runs: 3,
-    paths: DEFAULT_PATHS,
-    reportJson: null,
-  };
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg === "--dist" && argv[i + 1]) {
-      opts.dist = argv[++i];
-    } else if (arg === "--base-url" && argv[i + 1]) {
-      opts.baseUrl = argv[++i].replace(/\/+$/, "");
-    } else if (arg === "--runs" && argv[i + 1]) {
-      opts.runs = Number.parseInt(argv[++i], 10);
-      if (!Number.isInteger(opts.runs) || opts.runs < 1) {
-        throw new Error(`--runs must be a positive integer, got: ${argv[i]}`);
-      }
-    } else if (arg === "--paths" && argv[i + 1]) {
-      opts.paths = argv[++i]
-        .split(",")
-        .map((p) => p.trim())
-        .filter(Boolean);
-    } else if (arg === "--report-json" && argv[i + 1]) {
-      opts.reportJson = argv[++i];
-    } else if (arg === "--help" || arg === "-h") {
-      console.log(
-        "Usage: node scripts/qa-site-lighthouse.mjs [--dist <dir> | --base-url <url>] [--runs 3] [--paths /,/en/,/vi/] [--report-json <file>]",
-      );
-      process.exit(0);
-    } else {
-      throw new Error(`Unknown argument: ${arg}`);
-    }
-  }
-  return opts;
-}
-
-function extractFailingAudits(lhr, categoryId) {
-  const category = lhr.categories?.[categoryId];
-  if (!category) return [];
-  const failing = [];
-  for (const ref of category.auditRefs ?? []) {
-    const audit = lhr.audits?.[ref.id];
-    if (!audit || audit.score === null || audit.score >= 1) continue;
-    const items = Array.isArray(audit.details?.items) ? audit.details.items : [];
-    const nodes = items
-      .map((item) => ({
-        selector: item?.node?.selector ?? null,
-        snippet: item?.node?.snippet ?? null,
-        explanation: item?.node?.explanation ?? null,
-      }))
-      .filter((node) => node.selector || node.snippet)
-      .slice(0, 8);
-    failing.push({
-      id: audit.id,
-      title: audit.title,
-      score: audit.score,
-      displayValue: audit.displayValue ?? null,
-      nodes,
-    });
-  }
-  return failing;
+  return parseQaCliArgs(argv, {
+    usage: USAGE,
+    extraFlags: {
+      runs: {
+        flag: "--runs",
+        defaultValue: 3,
+        parse(raw) {
+          const parsed = Number.parseInt(raw, 10);
+          if (!Number.isInteger(parsed) || parsed < 1) {
+            throw new Error(`--runs must be a positive integer, got: ${raw}`);
+          }
+          return parsed;
+        },
+      },
+      paths: {
+        flag: "--paths",
+        defaultValue: DEFAULT_PATHS,
+        parse(raw) {
+          const parsed = raw
+            .split(",")
+            .map((p) => p.trim())
+            .filter(Boolean);
+          if (parsed.length === 0) {
+            throw new Error("--paths must include at least one path");
+          }
+          return parsed;
+        },
+      },
+    },
+  });
 }
 
 async function resolveChromeExecutable() {
@@ -130,6 +104,83 @@ async function resolveChromeExecutable() {
   } catch {
     return undefined;
   }
+}
+
+function buildChromeLaunchArgs() {
+  const args = [];
+  if (process.platform === "linux") {
+    args.push("--disable-dev-shm-usage");
+  }
+  const needsNoSandbox =
+    process.env.QA_CHROME_NO_SANDBOX === "1" ||
+    (process.platform === "linux" &&
+      typeof process.getuid === "function" &&
+      process.getuid() === 0);
+  if (needsNoSandbox) {
+    args.push("--no-sandbox");
+  }
+  return args;
+}
+
+async function loadLighthouseRunner() {
+  // 1. Prefer official `lighthouse` + `puppeteer` / `puppeteer-core` packages when installed.
+  try {
+    const lhMod = await loadOptionalModule("lighthouse", {
+      envVar: "LIGHTHOUSE_MODULE",
+      npxSubpath: path.join("lighthouse", "core", "index.js"),
+    });
+    const lighthouseFn = lhMod.default ?? lhMod;
+    if (typeof lighthouseFn === "function") {
+      let puppeteerMod = null;
+      for (const pkg of ["puppeteer", "puppeteer-core"]) {
+        try {
+          puppeteerMod = await loadOptionalModule(pkg, {
+            envVar: "PUPPETEER_MODULE",
+            npxSubpath: path.join(pkg, "lib", "esm", "puppeteer", `${pkg}.js`),
+          });
+          break;
+        } catch {
+          // Try next Puppeteer package
+        }
+      }
+      const puppeteer = puppeteerMod?.default ?? puppeteerMod;
+      if (puppeteer?.launch) {
+        return {
+          provider: "lighthouse",
+          puppeteer,
+          runNavigation: (page, targetUrl, flags) =>
+            lighthouseFn(targetUrl, flags, undefined, page),
+        };
+      }
+    }
+  } catch {
+    // Fall back to offline chrome-devtools-mcp bundle below.
+  }
+
+  // 2. Fallback: offline chrome-devtools-mcp Lighthouse bundle.
+  try {
+    const mcpBundle = await loadOptionalModule(
+      "chrome-devtools-mcp/build/src/third_party/index.js",
+      {
+        envVar: "LIGHTHOUSE_MCP_BUNDLE",
+        npxSubpath: path.join("chrome-devtools-mcp", "build", "src", "third_party", "index.js"),
+      },
+    );
+    const { puppeteer, lighthouseNavigation } = mcpBundle;
+    if (puppeteer?.launch && typeof lighthouseNavigation === "function") {
+      return {
+        provider: "chrome-devtools-mcp-bundle",
+        puppeteer,
+        runNavigation: (page, targetUrl, flags) => lighthouseNavigation(page, targetUrl, { flags }),
+      };
+    }
+  } catch {
+    // Surface actionable error below.
+  }
+
+  throw new Error(
+    'Could not load a Lighthouse runner. Install "lighthouse" and "puppeteer" (or set LIGHTHOUSE_MODULE + PUPPETEER_MODULE, or LIGHTHOUSE_MCP_BUNDLE for offline bundle fallback).',
+  );
 }
 
 async function measureMobileCwvWithCdp(browser, targetUrl) {
@@ -229,14 +280,7 @@ async function measureMobileCwvWithCdp(browser, targetUrl) {
 }
 
 async function runLighthouseSuite(options) {
-  const mcpBundle = await loadOptionalModule("chrome-devtools-mcp/build/src/third_party/index.js", {
-    envVar: "LIGHTHOUSE_MCP_BUNDLE",
-    npxSubpath: path.join("chrome-devtools-mcp", "build", "src", "third_party", "index.js"),
-  });
-  const { puppeteer, lighthouseNavigation } = mcpBundle;
-  if (!puppeteer || !lighthouseNavigation) {
-    throw new Error("Loaded Lighthouse bundle does not export puppeteer and lighthouseNavigation");
-  }
+  const { provider, puppeteer, runNavigation } = await loadLighthouseRunner();
 
   let server = null;
   let baseUrl = options.baseUrl;
@@ -249,7 +293,7 @@ async function runLighthouseSuite(options) {
   const browser = await puppeteer.launch({
     headless: true,
     executablePath,
-    args: ["--no-sandbox", "--disable-dev-shm-usage"],
+    args: buildChromeLaunchArgs(),
   });
 
   const lighthouseFlags = {
@@ -267,21 +311,23 @@ async function runLighthouseSuite(options) {
     for (const routePath of options.paths) {
       const targetUrl = `${baseUrl}${routePath.startsWith("/") ? routePath : `/${routePath}`}`;
       const runs = [];
-      let lastA11yFailures = [];
-      let lastBestPracticeFailures = [];
-      let lastSeoFailures = [];
+      const perRunA11yFailures = [];
+      const perRunBpFailures = [];
+      const perRunSeoFailures = [];
 
       for (let runIdx = 0; runIdx < options.runs; runIdx += 1) {
-        const lhPage = await browser.newPage();
+        const lhContext = await browser.createBrowserContext();
+        const lhPage = await lhContext.newPage();
         let lhr;
         try {
-          const result = await lighthouseNavigation(lhPage, targetUrl, { flags: lighthouseFlags });
+          const result = await runNavigation(lhPage, targetUrl, lighthouseFlags);
           lhr = result?.lhr;
           if (!lhr) {
             throw new Error(`Lighthouse returned empty LHR for ${targetUrl} (run ${runIdx + 1})`);
           }
         } finally {
           await lhPage.close();
+          await lhContext.close();
         }
 
         const lhLcpMs = lhr.audits?.["largest-contentful-paint"]?.numericValue;
@@ -317,13 +363,16 @@ async function runLighthouseSuite(options) {
           bestPracticesScore: lhr.categories?.["best-practices"]?.score ?? 0,
           seoScore: lhr.categories?.seo?.score ?? 0,
         });
-        lastA11yFailures = extractFailingAudits(lhr, "accessibility");
-        lastBestPracticeFailures = extractFailingAudits(lhr, "best-practices");
-        lastSeoFailures = extractFailingAudits(lhr, "seo");
+        perRunA11yFailures.push(extractFailingAudits(lhr, "accessibility"));
+        perRunBpFailures.push(extractFailingAudits(lhr, "best-practices"));
+        perRunSeoFailures.push(extractFailingAudits(lhr, "seo"));
       }
 
       const summary = summarizeLighthouseRuns(runs, PERFORMANCE_BUDGETS);
-      const passedAll = summary.passedBudgets && lastA11yFailures.length === 0;
+      const a11yFailures = mergeFailingAudits(perRunA11yFailures);
+      const bestPracticeFailures = mergeFailingAudits(perRunBpFailures);
+      const seoFailures = mergeFailingAudits(perRunSeoFailures);
+      const passedAll = summary.passedBudgets && a11yFailures.length === 0;
       if (!passedAll) {
         anyFailure = true;
       }
@@ -332,9 +381,9 @@ async function runLighthouseSuite(options) {
         path: routePath,
         runs,
         summary,
-        a11yFailures: lastA11yFailures,
-        bestPracticeFailures: lastBestPracticeFailures,
-        seoFailures: lastSeoFailures,
+        a11yFailures,
+        bestPracticeFailures,
+        seoFailures,
         passedAll,
       };
       pageSummaries.push(entry);
@@ -344,15 +393,15 @@ async function runLighthouseSuite(options) {
         `[${status}] ${routePath} (median of ${options.runs} mobile runs): ` +
           `LCP=${Math.round(summary.medianLcpMs)}ms (<=2500ms), ` +
           `CLS=${summary.medianCls.toFixed(4)} (<=0.1), ` +
-          `A11y=${Math.round(summary.medianAccessibility * 100)}, ` +
+          `A11y=${Math.round(summary.medianAccessibility * 100)} (min=${Math.round(summary.minAccessibility * 100)}), ` +
           `BP=${Math.round(summary.medianBestPractices * 100)}, ` +
           `SEO=${Math.round(summary.medianSeo * 100)}`,
       );
       if (summary.budgetFailures.length > 0) {
         console.log(`  Budget failures: ${summary.budgetFailures.join("; ")}`);
       }
-      if (lastA11yFailures.length > 0) {
-        console.log(`  A11y failures: ${JSON.stringify(lastA11yFailures)}`);
+      if (a11yFailures.length > 0) {
+        console.log(`  A11y failures: ${JSON.stringify(a11yFailures)}`);
       }
     }
   } finally {
@@ -366,6 +415,7 @@ async function runLighthouseSuite(options) {
     baseUrl: options.baseUrl ?? `local-cleanUrls(${options.dist})`,
     timestamp: new Date().toISOString(),
     device: "mobile",
+    provider,
     runsPerPage: options.runs,
     lcpSource,
     budgets: PERFORMANCE_BUDGETS,
@@ -378,10 +428,7 @@ async function runLighthouseSuite(options) {
     passedAll: !anyFailure,
   };
 
-  if (options.reportJson) {
-    mkdirSync(path.dirname(path.resolve(options.reportJson)), { recursive: true });
-    writeFileSync(options.reportJson, `${JSON.stringify(report, null, 2)}\n`, "utf-8");
-  }
+  writeJsonReport(options.reportJson, report);
 
   if (anyFailure) {
     process.exit(1);
@@ -389,6 +436,10 @@ async function runLighthouseSuite(options) {
 }
 
 const opts = parseArgs(process.argv.slice(2));
+if (opts.help) {
+  console.log(USAGE);
+  process.exit(0);
+}
 runLighthouseSuite(opts).catch((err) => {
   console.error(err);
   process.exit(1);

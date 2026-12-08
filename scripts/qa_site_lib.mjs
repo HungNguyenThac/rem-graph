@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -105,7 +105,7 @@ export function resolveCleanUrlPath(distDir, rawPathname) {
     // 4. Directory without trailing slash (e.g. "/en/docs" -> redirect "/en/docs/")
     const dirIndex = path.resolve(rootDir, trimmed, "index.html");
     if (isInsideRoot(rootDir, dirIndex) && isRegularFile(dirIndex)) {
-      return { status: 301, filePath: null, redirect: `${normalized}/` };
+      return { status: 301, filePath: null, redirect: `/${trimmed}/` };
     }
   }
 
@@ -157,12 +157,12 @@ export function createCleanUrlsRequestHandler(distDir) {
     const ext = path.extname(resolved.filePath).toLowerCase();
     const shouldGzip = COMPRESSIBLE_EXTENSIONS.has(ext) && acceptsGzip(req);
     const body = shouldGzip ? gzipSync(rawBody, { level: 6 }) : rawBody;
+    const relFromRoot = path.relative(rootDir, resolved.filePath);
+    const isHashedAsset = relFromRoot.startsWith(`assets${path.sep}`);
     const headers = {
       "Content-Type": contentTypeForFile(resolved.filePath),
       "Content-Length": String(body.byteLength),
-      "Cache-Control": resolved.filePath.includes(`${path.sep}assets${path.sep}`)
-        ? "public, max-age=31536000, immutable"
-        : "no-cache",
+      "Cache-Control": isHashedAsset ? "public, max-age=31536000, immutable" : "no-cache",
     };
     if (shouldGzip) {
       headers["Content-Encoding"] = "gzip";
@@ -231,6 +231,7 @@ export function summarizeLighthouseRuns(runs, budgets = PERFORMANCE_BUDGETS) {
   const medianAccessibility = computeMedian(runs.map((run) => run.accessibilityScore));
   const medianBestPractices = computeMedian(runs.map((run) => run.bestPracticesScore));
   const medianSeo = computeMedian(runs.map((run) => run.seoScore));
+  const minAccessibility = Math.min(...runs.map((run) => run.accessibilityScore));
 
   const failures = [];
   if (medianLcpMs > budgets.lcpMs) {
@@ -239,6 +240,9 @@ export function summarizeLighthouseRuns(runs, budgets = PERFORMANCE_BUDGETS) {
   if (medianCls > budgets.cls) {
     failures.push(`median CLS ${medianCls.toFixed(4)} exceeds budget ${budgets.cls}`);
   }
+  if (minAccessibility < 1) {
+    failures.push(`minimum Accessibility score ${Math.round(minAccessibility * 100)} is below 100`);
+  }
 
   return {
     runCount: runs.length,
@@ -246,12 +250,117 @@ export function summarizeLighthouseRuns(runs, budgets = PERFORMANCE_BUDGETS) {
     medianCls,
     medianPerformance,
     medianAccessibility,
+    minAccessibility,
     medianBestPractices,
     medianSeo,
     budgets: { ...budgets },
     passedBudgets: failures.length === 0,
     budgetFailures: failures,
   };
+}
+
+export function extractFailingAudits(lhr, categoryId) {
+  const category = lhr?.categories?.[categoryId];
+  if (!category) {
+    return [
+      {
+        id: `${categoryId}-category-missing`,
+        title: `Lighthouse category "${categoryId}" missing from LHR`,
+        score: 0,
+        displayValue: null,
+        nodes: [],
+      },
+    ];
+  }
+  const failing = [];
+  for (const ref of category.auditRefs ?? []) {
+    const audit = lhr.audits?.[ref.id];
+    if (!audit) continue;
+    const isError = audit.scoreDisplayMode === "error";
+    if (!isError && (audit.score === null || audit.score >= 1)) continue;
+    const items = Array.isArray(audit.details?.items) ? audit.details.items : [];
+    const nodes = items
+      .map((item) => ({
+        selector: item?.node?.selector ?? null,
+        snippet: item?.node?.snippet ?? null,
+        explanation: item?.node?.explanation ?? null,
+      }))
+      .filter((node) => node.selector || node.snippet)
+      .slice(0, 8);
+    failing.push({
+      id: audit.id ?? ref.id,
+      title: audit.title ?? ref.id,
+      score: isError ? 0 : audit.score,
+      displayValue: isError
+        ? (audit.errorMessage ?? "Audit errored")
+        : (audit.displayValue ?? null),
+      nodes,
+    });
+  }
+  return failing;
+}
+
+export function mergeFailingAudits(runsFailures) {
+  const byId = new Map();
+  for (const [runIdx, list] of runsFailures.entries()) {
+    for (const item of list) {
+      const existing = byId.get(item.id);
+      if (existing) {
+        existing.failedRuns.push(runIdx + 1);
+      } else {
+        byId.set(item.id, { ...item, failedRuns: [runIdx + 1] });
+      }
+    }
+  }
+  return Array.from(byId.values());
+}
+
+export function parseQaCliArgs(argv, spec = {}) {
+  const { usage = "", extraFlags = {} } = spec;
+  const opts = {
+    dist: "dist-production",
+    baseUrl: null,
+    reportJson: null,
+    help: false,
+  };
+  for (const [key, def] of Object.entries(extraFlags)) {
+    opts[key] = def.defaultValue;
+  }
+
+  const flagLookup = new Map();
+  for (const [key, def] of Object.entries(extraFlags)) {
+    flagLookup.set(def.flag, { key, def });
+  }
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--help" || arg === "-h") {
+      opts.help = true;
+      return opts;
+    }
+    if (arg === "--dist" && argv[i + 1]) {
+      opts.dist = argv[++i];
+    } else if (arg === "--base-url" && argv[i + 1]) {
+      opts.baseUrl = argv[++i].replace(/\/+$/, "");
+    } else if (arg === "--report-json" && argv[i + 1]) {
+      opts.reportJson = argv[++i];
+    } else if (flagLookup.has(arg) && argv[i + 1]) {
+      const { key, def } = flagLookup.get(arg);
+      const raw = argv[++i];
+      opts[key] = def.parse ? def.parse(raw) : raw;
+    } else {
+      const suffix = usage ? `\n${usage}` : "";
+      throw new Error(`Unknown or incomplete argument: ${arg}${suffix}`);
+    }
+  }
+  return opts;
+}
+
+export function writeJsonReport(reportPath, payload) {
+  if (!reportPath) return;
+  const resolved = path.resolve(reportPath);
+  mkdirSync(path.dirname(resolved), { recursive: true });
+  writeFileSync(resolved, `${JSON.stringify(payload, null, 2)}\n`, "utf-8");
 }
 
 export function findCachedNpxModule(relativeSubpath) {
@@ -261,18 +370,25 @@ export function findCachedNpxModule(relativeSubpath) {
   }
   let entries;
   try {
-    entries = readdirSync(npxRoot, { withFileTypes: true });
+    entries = readdirSync(npxRoot, { withFileTypes: true }).sort((a, b) =>
+      a.name.localeCompare(b.name),
+    );
   } catch {
     return null;
   }
+  const matches = [];
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
     const candidate = path.join(npxRoot, entry.name, "node_modules", relativeSubpath);
     if (isRegularFile(candidate)) {
-      return candidate;
+      matches.push(candidate);
     }
   }
-  return null;
+  if (matches.length === 0) {
+    return null;
+  }
+  matches.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
+  return matches[0];
 }
 
 export async function loadOptionalModule(packageName, options = {}) {
