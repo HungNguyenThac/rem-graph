@@ -913,7 +913,10 @@ whose role is `test`. A step is:
 - `missing`: none does.
 
 `flows list` prints each flow with the state of its steps, `flows show <id>`
-the skeleton (role, place, signature, `via`, `note`). `flows check` exits
+the skeleton (role, place, signature, `via`, `note`). `flows show <id> --outline`
+prints the flow's shape without notes, signatures or declared-source lines (it
+keeps `via` and the observed calls) and does not combine with `--json`.
+`flows check` exits
 non-zero on a `missing` or `ambiguous` step, on a declaration it cannot read,
 and when there is no flow at all; `moved` is only reported. It reads the index
 as it is, so run `rem-graph sync` first, for instance in CI:

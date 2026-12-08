@@ -574,7 +574,7 @@ pub fn summary(resolutions: &[Resolution]) -> String {
     parts.join(", ")
 }
 
-/// The same as [`render`], as data.
+/// What [`render`] shows, as data.
 pub fn report(flow: &Flow, resolutions: &[Resolution]) -> Value {
     let steps: Vec<Value> = flow
         .steps
@@ -600,20 +600,32 @@ pub fn report(flow: &Flow, resolutions: &[Resolution]) -> Value {
     })
 }
 
-/// The flow's skeleton: its steps with role, place, signature and what the
-/// declaration says about them.
-pub fn render(flow: &Flow, resolutions: &[Resolution]) -> String {
-    render_steps(flow, resolutions, false)
+/// How much of a flow [`render`] prints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum View {
+    /// Every step with its place, signature, `via` and `note`.
+    Full,
+    /// [`View::Full`], saying which parts are declared and which are indexed.
+    Sources,
+    /// The flow's shape: every step's place and state, and its `via`.
+    Outline,
 }
 
-pub fn render_steps(flow: &Flow, resolutions: &[Resolution], sources: bool) -> String {
+/// One flow, step by step. `calls` are pairs of step numbers the index saw
+/// calling each other.
+pub fn render(
+    flow: &Flow,
+    resolutions: &[Resolution],
+    view: View,
+    calls: &[(usize, usize)],
+) -> String {
     let mut lines = vec![
         format!("## Flow: {} — {}", flow.id, flow.title),
         String::new(),
         flow.description.clone(),
         String::new(),
     ];
-    if sources {
+    if view == View::Sources {
         lines.push("Declared: step order, role, symbol, file, via and note. Symbol locations and signatures: index.".into());
     }
     for (number, (step, resolution)) in (1..).zip(flow.steps.iter().zip(resolutions)) {
@@ -623,18 +635,20 @@ pub fn render_steps(flow: &Flow, resolutions: &[Resolution], sources: bool) -> S
             step_name(step),
             whereabouts(step, resolution)
         ));
-        let one_place = matches!(resolution.status, Status::Ok | Status::Moved);
-        if sources && let Some(file) = &step.file {
+        if view == View::Sources
+            && let Some(file) = &step.file
+        {
             lines.push(format!("   declared file: {file}"));
             if step.symbol.is_none() {
                 lines.push(format!("   filesystem: {}", resolution.status.as_str()));
             }
         }
+        let one_place = matches!(resolution.status, Status::Ok | Status::Moved);
         let signature = resolution
             .nodes
             .first()
             .and_then(|n| n.signature.as_deref());
-        if let Some(signature) = signature.filter(|_| one_place) {
+        if let Some(signature) = signature.filter(|_| one_place && view != View::Outline) {
             // A signature written over several lines keeps its indentation.
             let signature: Vec<&str> = signature.split_whitespace().collect();
             lines.push(format!("   `{}`", signature.join(" ")));
@@ -642,13 +656,25 @@ pub fn render_steps(flow: &Flow, resolutions: &[Resolution], sources: bool) -> S
         if let Some(via) = &step.via {
             lines.push(format!("   via: {via}"));
         }
-        if let Some(note) = &step.note {
+        if let Some(note) = step.note.as_ref().filter(|_| view != View::Outline) {
             lines.push(format!("   note: {note}"));
         }
     }
     if !flow.related.is_empty() {
         lines.push(String::new());
         lines.push(format!("Related flows: {}", flow.related.join(", ")));
+    }
+    for (from, to) in calls {
+        lines.push(format!("Observed calls (index): {from} -> {to}"));
+    }
+    if view == View::Outline {
+        lines.push(String::new());
+        lines.push(format!(
+            "Outline: notes, signatures and source details are left out. Read the whole flow \
+             before changing it: `rem_graph_flow` with `id` and no `detail` if that tool is \
+             listed, else CLI `rem-graph flows show {}`.",
+            flow.id
+        ));
     }
     lines.join("\n")
 }
@@ -756,7 +782,8 @@ mod tests {
                 step("ui", Some("Button"), Some("src/old.tsx")),
             ],
         };
-        let text = render(&flow, &resolve_flow(&store, &root, &flow).unwrap());
+        let resolutions = resolve_flow(&store, &root, &flow).unwrap();
+        let text = render(&flow, &resolutions, View::Full, &[]);
         assert!(
             text.contains("1. [storage] save — ambiguous: src/draft.ts:1"),
             "{text}"
@@ -835,6 +862,65 @@ mod tests {
             "{text}"
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn each_view_prints_its_own_parts_of_a_flow() {
+        let mut first = step("logic", Some("run"), Some("src/old.ts"));
+        first.via = Some("run.started".to_string());
+        first.note = Some("Extend here.".to_string());
+        let flow = Flow {
+            id: "run".to_string(),
+            title: "Run".to_string(),
+            description: "Runs.".to_string(),
+            phrases: Vec::new(),
+            related: vec!["stop".to_string()],
+            steps: vec![first, step("job", None, Some("jobs.yml"))],
+        };
+        let mut found = node("run", "src/a.ts", 7, NodeKind::Function);
+        found.signature = Some("(id: string,\n    at: Date): void".to_string());
+        let resolutions = [
+            Resolution {
+                status: Status::Moved,
+                nodes: vec![found],
+            },
+            Resolution {
+                status: Status::Missing,
+                nodes: Vec::new(),
+            },
+        ];
+        let view = |view| render(&flow, &resolutions, view, &[(1, 2)]);
+        let head = "## Flow: run — Run\n\nRuns.\n\n";
+        let moved = "1. [logic] run — src/a.ts:7 (moved; declared in src/old.ts)\n";
+        let signature = "   `(id: string, at: Date): void`\n";
+        let tail = "\n\nRelated flows: stop\nObserved calls (index): 1 -> 2";
+
+        assert_eq!(
+            view(View::Full),
+            format!(
+                "{head}{moved}{signature}   via: run.started\n   note: Extend here.\n\
+                 2. [job] jobs.yml — missing{tail}"
+            )
+        );
+        assert_eq!(
+            view(View::Sources),
+            format!(
+                "{head}Declared: step order, role, symbol, file, via and note. Symbol \
+                 locations and signatures: index.\n{moved}   declared file: src/old.ts\n\
+                 {signature}   via: run.started\n   note: Extend here.\n\
+                 2. [job] jobs.yml — missing\n   declared file: jobs.yml\n   \
+                 filesystem: missing{tail}"
+            )
+        );
+        assert_eq!(
+            view(View::Outline),
+            format!(
+                "{head}{moved}   via: run.started\n2. [job] jobs.yml — missing{tail}\n\n\
+                 Outline: notes, signatures and source details are left out. Read the whole \
+                 flow before changing it: `rem_graph_flow` with `id` and no `detail` if that \
+                 tool is listed, else CLI `rem-graph flows show run`."
+            )
+        );
     }
 
     #[test]

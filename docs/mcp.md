@@ -561,7 +561,11 @@ reach an agent through the tools it already calls, with no extra call:
   changed since its sync is named without a line number. A flow shown there is
   not repeated at the end. The search itself is unchanged;
 - `rem_graph_flow` reads them directly: without `id` the list, each flow with the
-  state of its steps; with `id` the skeleton, as `rem-graph flows show` prints it;
+  state of its steps; with `id` the skeleton, as `rem-graph flows show` prints it.
+  With `id`, `detail: "outline"` keeps the title, description, every step's role,
+  name, place or state, `via` and the related flows, leaves out notes and
+  signatures, and ends by saying how to read the whole flow. `detail` defaults to
+  `"full"`; any value other than those two is an error, and the list ignores it;
 - `rem_graph_semantic` carries them in an added `flows` field,
   `[{"id", "title", "steps": [{"step", "of", "role", "symbol"}], "phrase"}]`,
   with `moreFlows` when some are left out.

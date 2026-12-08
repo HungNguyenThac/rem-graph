@@ -814,8 +814,12 @@ impl RemGraphEngine {
         }
     }
 
-    /// `rem_graph_flow`: the declared flows, or one flow's skeleton.
+    /// `rem_graph_flow`: the declared flows, or one flow's skeleton or outline.
     fn handle_flow(&self, args: &Value) -> anyhow::Result<ToolResult> {
+        let view = match parse_flow_detail(args) {
+            Ok(view) => view,
+            Err(message) => return Ok(ToolResult::error(message)),
+        };
         let flows = Flows::load(
             self.config.flows.as_ref(),
             &self.project_root,
@@ -849,6 +853,8 @@ impl RemGraphEngine {
             return Ok(ToolResult::text(truncate_output(&crate::flows::render(
                 flow,
                 &resolutions,
+                view,
+                &[],
             ))));
         }
         let mut lines = Vec::new();
@@ -7038,6 +7044,18 @@ fn require_string(args: &Value, field: &str) -> Result<String, String> {
     }
 }
 
+fn parse_flow_detail(args: &Value) -> Result<crate::flows::View, &'static str> {
+    use crate::flows::View;
+    match args.get("detail") {
+        None | Some(Value::Null) => Ok(View::Full),
+        Some(value) => match value.as_str() {
+            Some("full") => Ok(View::Full),
+            Some("outline") => Ok(View::Outline),
+            _ => Err("detail must be \"full\" or \"outline\""),
+        },
+    }
+}
+
 fn parse_explore_mode(
     args: &Value,
     default_mode: ExploreDefaultMode,
@@ -7477,6 +7495,31 @@ mod tests {
         assert!(one.contains("1. [logic] enroll — src/a.ts:3"), "{one}");
         let unknown = call(&engine, serde_json::json!({ "id": "leave" }));
         assert!(unknown.contains("Declared: join."), "{unknown}");
+
+        for detail in [Value::Null, "full".into()] {
+            let args = serde_json::json!({ "id": "join", "detail": detail });
+            assert_eq!(call(&engine, args), one);
+        }
+        let outline = call(
+            &engine,
+            serde_json::json!({ "id": "join", "detail": "outline" }),
+        );
+        assert!(
+            outline.contains("1. [logic] enroll — src/a.ts:3")
+                && outline.contains("rem-graph flows show join"),
+            "{outline}"
+        );
+        // The list has one form.
+        let args = serde_json::json!({ "detail": "outline" });
+        assert_eq!(call(&engine, args), list);
+        for args in [
+            serde_json::json!({ "id": "join", "detail": "brief" }),
+            serde_json::json!({ "id": "join", "detail": 1 }),
+            serde_json::json!({ "detail": "" }),
+        ] {
+            let result = engine.execute("rem_graph_flow", &args);
+            assert_eq!(result.is_error, Some(true), "{args}");
+        }
     }
 
     #[test]

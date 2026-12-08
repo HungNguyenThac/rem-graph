@@ -411,6 +411,14 @@
           "type": "string",
           "description": "Flow id, as an answer or the list names it. Omit to list the flows."
         },
+        "detail": {
+          "type": "string",
+          "enum": [
+            "full",
+            "outline"
+          ],
+          "description": "With `id`. `outline`: steps, locations and `via` only. Default: full."
+        },
         "projectPath": {
           "type": "string",
           "description": "Root of another indexed project (default: the current one)."

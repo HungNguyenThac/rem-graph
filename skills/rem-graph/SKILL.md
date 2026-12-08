@@ -20,7 +20,9 @@ BM25 only, so rely on names, `terms`, and declared flows.
 
 A session lists only some MCP tools, and which ones depends on its
 configuration. For a tool it does not list, use the CLI: `status`, `callers`,
-`callees`, `impact`, `files`, `flows list` and `flows show <id>`.
+`callees`, `impact`, `files`, `flows list` and `flows show <id>`
+(`--outline`, or `rem_graph_flow` with `detail: "outline"`, for the shape only;
+read the whole flow before changing it).
 
 ## Escalation workflow
 
