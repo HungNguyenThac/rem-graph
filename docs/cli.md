@@ -170,6 +170,24 @@ also remain literal, while `C:\repo\src\main.rs:42` is unambiguous. CLI file mod
 uses the selector directly; MCP callers can override its offset and limit as
 described in [`mcp.md`](mcp.md).
 
+A Markdown file (`.md`, `.mdx`, `.markdown`) that is not indexed is read from
+disk. It needs a project-relative path, never a basename, and returns a heading
+outline where a code file returns a symbol map. With `-f <doc.md>` the targets
+are headings or section numbers:
+
+```bash
+rem-graph node README.md -p .
+rem-graph node docs/guide.md:10-50 -p .
+rem-graph node docs/guide.md --symbols-only -p .
+rem-graph node "4.10" "API / Auth" -f docs/guide.md -p .
+```
+
+With both `-p` and `-f <doc.md>`, a heading may contain `/` or share a directory's
+name; only `.` and `..` are still refused as project directories. Without `-f`,
+a target ending in a Markdown extension is read as a file, so write a symbol
+named `md` with `::` (`Renderer::md`, not `Renderer.md`). Add `--strict` when a
+script must tell a missing document from an answer: without it a miss exits `0`.
+
 Case-insensitive exact-name search probes seek through `idx_nodes_lower_name`
 rather than scanning `nodes`. Explore separately supplements its context seeds
 with camelCase/snake-case segments, including Variable and Constant definitions.

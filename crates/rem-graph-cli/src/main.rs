@@ -5965,10 +5965,10 @@ fn cmd_node(opts: NodeCliOpts) -> Result<()> {
         // With `-f` every target is a symbol or heading inside that file, so a
         // `/` in one (`API / Auth`) does not make it a file.
         if file.is_none()
-            && let Some(file_target) = engine.first_indexed_file_target(&targets)?
+            && let Some(file_target) = engine.first_file_target(&targets)?
         {
             bail!(
-                "rem-graph node: multiple targets are supported for symbols only (\"{file_target}\" looks like a file; pass `-f <file>` to pin symbols to a file)"
+                "rem-graph node: multiple targets are supported for symbols only (\"{file_target}\" looks like a file; pass `-f <file>` to pin symbols, or Markdown headings, to a file)"
             );
         }
         let mut obj = serde_json::Map::new();
@@ -5995,7 +5995,7 @@ fn cmd_node(opts: NodeCliOpts) -> Result<()> {
                 obj.insert("trail".to_string(), json!(false));
             }
             serde_json::Value::Object(obj)
-        } else if node_target_is_file(&engine, target) {
+        } else if engine.first_file_target(&targets)?.is_some() {
             if no_trail {
                 bail!("rem-graph node: --no-trail applies to symbol mode only");
             }
@@ -6029,17 +6029,6 @@ fn cmd_node(opts: NodeCliOpts) -> Result<()> {
     let query_label = targets.join(", ");
     let result = engine.execute("rem_graph_node", &args);
     print_engine_result("node", &query_label, &result, json_output, strict)
-}
-
-/// Decide whether a `rem-graph node <target>` argument names a FILE (→
-/// file-view mode) or a SYMBOL (→ symbol mode). A path separator, a Markdown
-/// spelling, or a match against an indexed file path means file mode; anything
-/// else is a symbol.
-fn node_target_is_file(engine: &rem_graph_mcp::RemGraphEngine, target: &str) -> bool {
-    if target.contains(['/', '\\']) || rem_graph_mcp::is_markdown_target(target) {
-        return true;
-    }
-    engine.node_target_is_indexed_file(target).unwrap_or(false)
 }
 
 /// Render an MCP-engine `ToolResult` for a CLI subcommand: the plain rendered

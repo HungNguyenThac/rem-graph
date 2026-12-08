@@ -183,10 +183,15 @@ fn several_targets_without_a_file_pin_must_be_symbols() {
         assert!(!run.ok, "{targets:?}: {}", run.stdout);
         assert!(run.stderr.contains("looks like a file"), "{}", run.stderr);
     }
-    // The forgotten-`-p` guardrail holds, with or without a file pin.
+    // The forgotten-`-p` guardrail holds, with or without a file pin. A
+    // Markdown pin relaxes it for headings only when `-p` is given, and never
+    // for `.`/`..`.
     for argv in [
         vec!["node", "a", "."],
         vec!["node", "a", ".", "-f", "docs/X.md"],
+        vec!["node", "a", ".", "-f", "docs/X.md", "-p", "."],
+        vec!["node", "a", "..", "-f", "docs/X.md", "-p", "."],
+        vec!["node", "api/auth", "4.10", "-f", "docs/X.md"],
     ] {
         let run = run_in(&dir.path, &argv);
         assert!(!run.ok, "{argv:?}: {}", run.stdout);

@@ -717,25 +717,13 @@ impl RemGraphEngine {
             .collect())
     }
 
-    /// Whether a CLI `node` positional resolves to an indexed file, including a
-    /// pasted line/range suffix such as `lib.rs:42-80` or `lib.rs#L42-L80`.
-    /// The MCP file-view handler uses the same resolver, so the CLI cannot drift
-    /// into symbol mode for a spelling the MCP tool accepts.
-    pub fn node_target_is_indexed_file(&self, target: &str) -> anyhow::Result<bool> {
-        let files = self.store.all_files()?;
-        Ok(!resolve_file_view_target(&files, target)
-            .candidates
-            .is_empty())
-    }
-
-    /// Return the first target in `targets` that names a file (contains a path
-    /// separator, spells a Markdown document, or matches an indexed file path),
-    /// loading the indexed file list at most once for the whole batch. The
-    /// string-only checks run first, so they never pay for that list.
-    pub fn first_indexed_file_target<'a>(
-        &self,
-        targets: &'a [String],
-    ) -> anyhow::Result<Option<&'a str>> {
+    /// The CLI `node` rule for file versus symbol: return the first target that
+    /// names a file. That is a path separator, a Markdown spelling, or a match
+    /// against an indexed path, including a pasted line suffix (`lib.rs:42-80`).
+    /// The indexed match is the MCP file view's resolver, so the two cannot
+    /// drift. The string-only checks run first; only they miss does the file
+    /// list load, once for the whole batch.
+    pub fn first_file_target<'a>(&self, targets: &'a [String]) -> anyhow::Result<Option<&'a str>> {
         if let Some(path_like) = targets
             .iter()
             .find(|t| t.contains(['/', '\\']) || is_markdown_target(t))
@@ -6046,11 +6034,10 @@ fn resolve_file_candidates(files: &[FileRecord], file_arg: &str) -> Vec<String> 
     if let Some(exact) = files.iter().find(|f| f.path == arg) {
         return vec![exact.path.clone()];
     }
+    let suffix = format!("/{arg}");
     files
         .iter()
-        .filter(|f| {
-            f.path == arg || f.path.ends_with(&format!("/{arg}")) || basename(&f.path) == arg
-        })
+        .filter(|f| f.path.ends_with(&suffix) || basename(&f.path) == arg)
         .map(|f| f.path.clone())
         .collect()
 }
@@ -10798,6 +10785,18 @@ mod tests {
         );
         for invalid in ["lib.rs:0", "lib.rs:80-42", "lib.rs#Lx", "lib.rs:42-"] {
             assert_eq!(split_file_line_selector(invalid), None, "{invalid}");
+        }
+    }
+
+    #[test]
+    fn markdown_target_is_a_spelling_and_never_a_file_node_id() {
+        for target in ["README.md", "docs/a.md:10-50", "a.MDX#L3", "b.markdown"] {
+            assert!(is_markdown_target(target), "{target}");
+        }
+        // `file:README.md` is what `search --json` prints for an indexed file;
+        // `node` must keep resolving it as an ID.
+        for target in ["file:README.md", "file:docs/a.md", "lib.rs", "README"] {
+            assert!(!is_markdown_target(target), "{target}");
         }
     }
 
