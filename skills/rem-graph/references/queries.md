@@ -1,55 +1,98 @@
-# Choose evidence for the question
+# Choose evidence and control context cost
 
-Lifecycle commands take a positional project path (`rem-graph sync .`). Research
-commands use `-p`: `rem-graph search EnrollmentService -p .`. Do not append
-the worktree as a second target. A syntax or routing error is not a miss.
+Lifecycle commands take a positional project path (`rem-graph sync .`,
+`rem-graph status . --json`). Research commands take `-p`:
+`rem-graph search EnrollmentService -p .`. Never append the worktree as a second
+positional argument; a CLI syntax error is not a miss.
 
-- **Definition:** `rem_graph_node` is symbol-first: pass `symbol` or
-  `symbols: [...]` (up to 10 in one call; CLI: `rem-graph node a b -f x.ts -p .`)
-  for verbatim bodies (`includeCode` defaults to `true`) plus a compact
-  file-grouped caller/callee trail (`trail: false` / `--no-trail` omits it;
-  internal edges between batch symbols are dropped). Use `rem_graph_search` when
-  you only know a partial name, and `rg -F` when a name misses. Disambiguate by
-  qualified name, `file`, or `node.id` before following edges. In file mode,
-  files longer than `[node] large_file_lines` (default 200) without `limit`
-  return a symbol map with line ranges first; pass `symbols` or `offset`/`limit`
-  (CLI: `--offset`/`--limit`, or pasted `path:start-end`) for targeted source.
-- **Path or overview:** give `rem_graph_explore` a plain question, or just the
-  related identifiers for a path between known symbols. Include an explicit
-  source path when available. Follow up on relevant `Not shown above` entries;
-  a capped answer is not an exhaustive call graph. An answer is several
-  thousand tokens: ask once per area and read it, not once per keyword.
-  Do not append an identifier to a plain question. In the comparison run that
-  found a few more names but lost most of the files; ask the question and the
-  name as two calls.
-- **Size of an `explore` answer:** `mode: "skeleton"` lists files, symbols,
-  signatures, line ranges and relationships with no source (6000 characters unless
-  `maxChars` says otherwise). Follow it with `rem_graph_node(symbols: [...])`; a
-  skeleton is not source you have read. `maxChars`, at least 2000, caps either
-  mode (CLI: `--skeleton`, `--max-chars N`). A project can make the skeleton its
-  default (`[explore] default_mode = "skeleton"` in `.rem-graph/config.toml`):
-  when an answer says `Skeleton view` and you need the source, call `node`, or
-  repeat over MCP with `mode: "full"` (the CLI has no flag for it).
-- **Meaning:** use `rem_graph_semantic` with `maxSnippetLines: 0` for locations,
-  then inspect a symbol with `node`. Read all five results: rank 1 is often
-  wrong and the right range is often missing from the top five, so when none
-  fits run `explore` on the same question. It needs the model and an English question
-  (`rem-graph status --json`: `index.semantic.model`); without the model, plain
-  questions locate almost nothing, so search by name or declared term instead.
-  `score` is relative rank, not confidence;
-  `matched` lists query terms in the text or path. For `MAP-REG-01`, query the
-  code alone and look for `map-reg-01`, not just `reg`. Use `rg -F` on source
-  to verify a case-sensitive literal or find all occurrences.
-- **Dependencies:** use `rem_graph_callers` or `rem_graph_callees` for direct
-  edges and `rem_graph_impact` for transitive dependents. Calls do not list
-  everything a change touches: specs, exports, config and event handlers are
-  often not callers. Check the declared flow (`rem_graph_flow`) and `rg` for them. Neither a semantic
-  hit nor a declared flow step proves a call. Use `rem_graph_files` to list
-  indexed paths, not to establish that no other file exists on disk.
+By default MCP `tools/list` shows `explore`, `node`, `search`, `callers`,
+`semantic` and `flow`; `REM_GRAPH_MCP_TOOLS` replaces that set. A tool named below
+may not be listed in your session: use the matching CLI command (`rem-graph
+<command> -p .`; flows are `flows list` and `flows show <id>`).
 
-If the stale banner names files, read those files in the selected worktree.
-For files you edited, `rem-graph sync .` takes seconds and makes the graph
-current, so sync rather than read around the gap.
-A stale semantic hit can omit `matched` and content; omission is different
-from no matched terms. A `RECOVERING` banner without paths qualifies the whole
-answer: wait for catch-up or verify the source on which the answer depends.
+## Pick the cheapest tool that answers the question
+
+- **Known symbol or file (`node`, `search`):**
+  - When you already know the exact name, call `rem_graph_node` directly instead
+    of paying for `search` first. Pass `symbol`, or `symbols: [...]` for up to 10
+    in one call (CLI: `rem-graph node a b -f x.ts -p .`). Edges between the batch
+    symbols are left out of the trail.
+  - Bodies come by default (`includeCode: true`): pass `includeCode: false` when
+    you only need location, signature and direct edges, and `trail: false`
+    (`--no-trail`) when you only need the body.
+  - Ambiguous names return every matching definition — pass `file` (and `line`
+    with a single `symbol`) or a `node.id` from `rem-graph search --json`.
+  - In file mode (no symbol), files over `[node] large_file_lines` (default 200)
+    without `limit` return a symbol map with line ranges; `symbolsOnly: true` asks
+    for it on any file. Read source with `symbols`, `offset`/`limit` (CLI
+    `--offset`/`--limit`) or a pasted selector (`src/app.ts:42-80`,
+    `src/app.ts#L42`).
+  - Use `rem_graph_search` (milliseconds, locations only) when you only know a
+    partial name, want a `kind` filter, or need to disambiguate. When a name
+    misses, verify with `rg -F` before concluding absence.
+
+- **Direct edges & blast radius (`callers`, `callees`, `impact`):**
+  - Use `rem_graph_callers` / `rem_graph_callees` for direct edges without
+    pulling symbol bodies. Pass `file` to pin an overload and widen `limit` (up
+    to 100) only when `Showing N of M` truncates needed rows.
+  - Use `rem_graph_impact` (or CLI `rem-graph impact <symbol> -p .`) for
+    transitive dependents before refactoring instead of chaining `callers`.
+  - Calls never cover everything a change touches: specs, exports, config, and
+    async/event handlers are often not callers. Pair `impact` with
+    `rem_graph_flow` and `rg`. Neither a semantic hit nor a flow step proves a
+    direct call edge.
+  - Use `rem_graph_files` to list indexed paths (glob matches the full
+    project-relative path), not to prove no other file exists on disk.
+
+- **Unknown name (`semantic` with `maxSnippetLines: 0`):**
+  - Call `rem_graph_semantic` with `maxSnippetLines: 0` before reaching for
+    `explore`. Even at `0`, every result includes `file_path`, `start_line`,
+    `end_line`, `score`, `symbols` (ready to pass to `node`, `callers`, or
+    `explore`), `matched`, plus top-level `related`, `terms`, and `flows`.
+  - Read all five results: rank 1 is often wrong and `score` is relative rank,
+    not confidence. Check `matched` (empty means embedding/boosts only, no query
+    word present).
+  - For hyphenated codes like `MAP-REG-01`, query the code alone and verify
+    `map-reg-01` in `matched`, not just `reg`. Use `rg -F` for exact
+    case-sensitive literals or exhaustive counts.
+  - Works from an English query (or declared `terms`) and an installed model
+    (`status --json`: `index.semantic.model`). Without the model it ranks by
+    BM25 only; with `REM_GRAPH_SEMANTIC=0` or no chunks it is an error, so fall
+    back to declared flows, `search`, or `explore`.
+
+- **Cross-file flow or multi-file overview (`explore` — escalate last):**
+  - **Skeleton:** `mode: "skeleton"` lists files, symbols (at most 12 per file),
+    signatures, line ranges and relationships with no source, within 6000
+    characters unless `maxChars` says otherwise. It ends with the
+    `rem_graph_node(symbols: [...])` call to make next. A file changed since its
+    last sync lists names and kinds only.
+  - **Full** (`mode: "full"`) adds verbatim source, a budget of 13K–24K
+    characters by repo size. Call it once per area — never once per keyword — and
+    pass `maxFiles` when a tighter window suffices.
+  - `maxChars` caps either mode: raised to 2000 and lowered to the full-mode
+    budget when outside that range. CLI: `--skeleton`, `--max-chars N`.
+  - An omitted `mode` takes `[explore] default_mode` from
+    `.rem-graph/config.toml` (`full` when unset). The CLI has no flag for full
+    mode in a skeleton-default project: read bodies with `rem-graph node`.
+  - **Known endpoints (2–4 symbols from `semantic`/`search`/`flow`):** pass ONLY
+    those symbol names (plus an explicit file path or `file:line` anchor if
+    helpful) so `explore` takes the direct graph path, including dynamic
+    dispatch (callbacks, JSX, re-renders).
+  - **Unknown multi-file area:** pass one plain English question. Never append
+    an identifier: six or more words mixing two or more symbol names with prose
+    are seeded by meaning (`Seeded by meaning: …`), not traced between the names.
+    Ask the prose question and the symbol name in separate calls.
+  - Treat returned verbatim source as already read (do not re-`Read` those
+    files). Follow up on relevant `Not shown above` entries with `node`; a
+    capped answer is not an exhaustive call graph. A skeleton is not source you
+    have read.
+
+## Freshness and stale banners
+
+If a stale banner names edited files, read only those listed files from the
+selected worktree; unlisted files remain fresh. After your own edits,
+`rem-graph sync .` takes seconds and updates the graph — sync instead of reading
+around the gap. A stale semantic hit keeps its location and omits `content` and
+`matched` (omission differs from an empty `matched: []`). A `RECOVERING` banner
+without paths qualifies the whole answer: wait for catch-up or verify key files
+directly.

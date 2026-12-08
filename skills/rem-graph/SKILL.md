@@ -1,70 +1,97 @@
 ---
 name: rem-graph
 description: >
-  Use RemGraph before grep in an indexed repository: find where a feature or
-  symbol is implemented, who calls it, what a change would break, which declared
-  business flow (entry, events, jobs, tests) a task belongs to, or why a worktree
-  sees different code than main. Also for index status, query terms (the team's
-  words for code) and flow declarations.
+  Use RemGraph before grep or raw file reads in an indexed repository: inspect
+  known symbols, callers or blast radius; locate unknown behavior cheaply by
+  meaning before drilling down; trace cross-file call flows; inspect declared
+  business flows (entries, events, jobs, tests) and query terms; or diagnose
+  worktree layers and index status.
 ---
 
 # RemGraph
 
-Run `rem-graph status . --json` in the requested worktree first (MCP:
-`rem_graph_status` with `projectPath`). A `.rem-graph/` directory alone does not
-establish readiness. Follow the reported recovery guidance; do not create,
-replace or drop an index merely to answer a research question. If the CLI is
-unavailable, use the configured MCP tools or state the limitation. Note
-`index.semantic.model`: when it is false, plain questions locate almost nothing,
-so work from names and declared terms.
+Start with the narrowest, lowest-token tool and escalate only when needed. Check
+index health once per worktree/session — or on errors, unexpected misses, or a
+stale/`RECOVERING` banner — via `rem-graph status . --json` (MCP:
+`rem_graph_status` if exposed). A `.rem-graph/` directory alone does not prove
+readiness; follow reported recovery steps and never create, replace or drop an
+index for research. If `index.semantic.model` is `false`, semantic queries use
+BM25 only, so rely on names, `terms`, and declared flows.
 
-A session may list only some of the MCP tools. For one it does not list, use the
-CLI: `status`, `callees`, `impact`, `files`, `flows list` and `flows show <id>`.
+A session lists only some MCP tools, and which ones depends on its
+configuration. For a tool it does not list, use the CLI: `status`, `callers`,
+`callees`, `impact`, `files`, `flows list` and `flows show <id>`.
 
-## Workflow for a task
+## Escalation workflow
 
-1. **Known name(s):** `node` directly (`symbol` or `symbols: [...]`, up to 10 in
-   one call; bodies are returned by default with a compact file-grouped trail,
-   pass `trail: false` to omit, `file` to pin). For partial names, run `search`
-   first. In file mode, files over `[node] large_file_lines` (default 200)
-   without `limit` return a symbol map with line ranges first; pass `symbols` or
-   `offset`/`limit` for targeted source. When a name misses, try `rg -F` before
-   concluding.
-2. **Only the behavior is known:** one `explore` with a plain English question
-   per area. If the answer opens with `Flows this question names`, those steps are
-   the work area: extend them instead of writing beside them. Do not append an
-   identifier to the question; ask for the name in a second call. To locate
-   before reading, ask for a skeleton (`mode: "skeleton"`, CLI `--skeleton`):
-   symbols, line ranges and relationships without source. Then `node` the symbols
-   you need.
-3. **Still unsure where:** `semantic` with `maxSnippetLines: 0`. Read all five
-   results, not just the first. If none fits, run `explore` on the same question.
-4. **Before editing:** `impact` on the symbol you change. Calls are not the whole
-   change: specs, exports, config and event handlers are often not callers. Get
-   them from the declared flow (`rem_graph_flow`) and from `rg`.
-5. **The user's words missed but the code was found under other names:** confirm
-   the name with `search`, then propose the phrase and its entry symbol as a term
-   (add it only when authorised). A flow's phrases do not change what is searched.
-6. **After editing code:** `rem-graph sync .` (seconds), then `flows touched`,
-   `flows check` and `terms check`.
+1. **Known name -> `node`, `callers`, or `impact`:**
+   - **Symbols:** call `node` directly with `symbol`, or `symbols: [...]` for up
+     to 10 in one call. Bodies and a compact caller/callee trail come by default;
+     pass `includeCode: false` for signature and edges only, `trail: false` to
+     drop the trail. Pin overloaded names with `file` (`line` with one `symbol`)
+     or a `node.id`.
+   - **Files:** pass `file` alone instead of `Read`. A call without `limit` on a
+     file above `[node] large_file_lines` (default 200) returns a symbol map with
+     line ranges; follow with `symbols` or `offset`/`limit`.
+   - **Who calls it:** call `callers` (pass `file` to narrow overloads).
+   - **Before editing/refactoring:** run `impact` for transitive dependents. Pair
+     it with the declared flow and `rg` for non-call dependents (specs, config,
+     exports, event handlers).
+   - **Partial name only:** `search` first (milliseconds, locations only), then
+     `node` / `callers` / `impact`. Verify misses with `rg -F`.
+2. **Unknown name -> `semantic` with `maxSnippetLines: 0` first:**
+   - For a named business process, check `rem_graph_flow` (no `id`) cheaply,
+     then `rem_graph_flow(id)` for steps and non-call handoffs.
+   - Otherwise run `semantic` with `maxSnippetLines: 0` for locations,
+     `symbols`, `matched`, `related`, `terms` and `flows` with minimal tokens.
+     Read all five results, not just rank 1.
+   - Drill down with narrow tools: `rem_graph_flow(id)` if a flow matched, or
+     `node` / `callers` / `impact` on located symbols or `file:start-end`.
+   - If semantic is disabled, unmodeled, or non-English with no term, fall back
+     to `rem_graph_flow`, `search` on candidate names/terms, or `rg -F`.
+3. **Cross-file paths or an area overview -> only now use `explore`:**
+   - **Skeleton first:** `mode: "skeleton"` (CLI `--skeleton`) returns files,
+     symbols, line ranges and relationships without source (6,000 characters by
+     default). Then `node` the symbols that matter.
+   - **Full source** costs several thousand tokens (a 13K–24K character budget by
+     repo size). Ask for it when you need many bodies along one path, including
+     dynamic dispatch (callbacks, JSX, re-renders). `maxChars` (`--max-chars`)
+     caps either mode.
+   - A project may default to the skeleton. If an answer says `Skeleton view` and
+     you need source, call `node`, or repeat over MCP with `mode: "full"`.
+   - Have 2–4 key symbols? Pass **only those names** for the direct graph path.
+     Otherwise ask **one plain English question** per area — never mix
+     identifiers into prose (ask names separately). Pass `maxFiles` when scope
+     is narrow.
+   - If the answer opens with `Flows this question names`, extend those steps
+     instead of writing beside them.
+   - Treat verbatim source from `node` or `explore` as already read; do not
+     re-open those files with `Read` unless a stale banner names them. A skeleton
+     is not source you have read.
+4. **Maintain `terms` and `flows`:**
+   - Read the flows that `semantic`, `node`, `impact` and `explore` name, and
+     the `terms` (with `missing` targets) that `semantic` reports. When user words
+     miss but code exists under another name, confirm with `search` and propose a
+     term (edit only when authorised). Flow phrases do not change search.
+   - After code edits: `rem-graph sync .`, then `rem-graph flows touched -p .`,
+     `rem-graph flows check -p .`, and `rem-graph terms check -p .`.
 
-| Tool             | Good for                                        | Do not rely on it for                  |
-| ---------------- | ----------------------------------------------- | -------------------------------------- |
-| `search`, `node` | a known name; direct callers and callees        | meaning, or proof that code is absent  |
-| `explore`        | an area from a plain question; calls from there | a question with an identifier added    |
-| `semantic`       | ranked code ranges (English, model installed)   | rank 1 as the answer                   |
-| `impact`         | transitive dependents                           | files that do not call (specs, config) |
-| `rem_graph_flow` | the declared parts of a behavior, handoffs too  | proof that two steps call each other   |
+| Tool             | Best for                                         | Watch out for                                  |
+| ---------------- | ------------------------------------------------ | ---------------------------------------------- |
+| `node`           | known symbols (batch up to 10) or a file slice   | overloaded names (pass `file`); re-`Read`ing   |
+| `callers`        | direct callers of a known symbol                 | manual transitive walks (use `impact`)         |
+| `impact`         | transitive blast radius                          | non-call files (specs, config, event handlers) |
+| `search`         | partial name, `kind` filter, or `node.id` lookup | meaning queries; treating a miss as absence    |
+| `semantic`       | unknown name (`maxSnippetLines: 0` first)        | rank 1 alone; empty `matched`; `model: false`  |
+| `rem_graph_flow` | list declared flows, or one flow's steps         | assuming declared steps call each other        |
+| `explore`        | skeleton to locate; full source for call paths   | single-symbol lookups; one call per keyword    |
 
 ## Read more when
 
-- **Paths, limits, stale answers:** [query evidence](references/queries.md).
-- **A branch, worktree or parent question, or root and child disagree:**
-  [layers and lenses](references/layers.md).
-- **A phrase misses, a flow matches, or a change renames a symbol or adds a step
-  to a business process:** [terms and flows](references/vocabulary.md). Another
-  language than the code's needs a term, not a rephrase.
+- **Flags, token caps, disambiguation, stale banners:** [query evidence](references/queries.md).
+- **Branches, worktrees, parent pins, root/child drift:** [layers and lenses](references/layers.md).
+- **Vocabulary misses, stale terms, adding/updating flows:** [terms and flows](references/vocabulary.md). Non-code languages need a `term`, not a rephrase.
 
-Prefer the graph for indexed source and relationships. Use the worktree itself
-for excluded files, exact text, and edits not yet indexed. A miss is not proof of
-absence. Respect repository instructions and the scope of the request.
+Prefer the graph for indexed source and edges; use the worktree for excluded
+files, exact literals, and unindexed edits. A miss is not proof of absence.
+Respect repository instructions and request scope.
