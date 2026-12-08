@@ -104,35 +104,58 @@ fn render_markdown_sections(
     let index = HeadingIndex::new(&sections);
     let lines: Vec<&str> = body.lines().collect();
 
-    let mut emitted: Vec<usize> = Vec::with_capacity(queries.len());
+    // Echoed instead of the raw query, so no message grows with its length.
+    let labels: Vec<String> = queries
+        .iter()
+        .map(|query| truncate_chars_ellipsis(query, MAX_HEADING_TEXT_CHARS))
+        .collect();
+    // Sections already answered, each with whether its whole body was printed.
+    let mut emitted: Vec<(usize, bool)> = Vec::with_capacity(queries.len());
     let mut missed = 0;
     let mut parts: Vec<(&str, String)> = Vec::with_capacity(queries.len());
-    for &query in queries {
-        let shown = truncate_chars_ellipsis(query, MAX_HEADING_TEXT_CHARS);
+    for (&query, shown) in queries.iter().zip(&labels) {
         let text = match index.find(query)[..] {
             [] => {
                 missed += 1;
                 format!("> Heading \"{shown}\" not found in \"{rel_path}\"")
             }
-            // Two spellings of one section: do not pay for its body twice.
-            [hit] if emitted.contains(&hit) => format!(
-                "> \"{shown}\" names the section already shown at L{}",
-                sections[hit].heading_line
-            ),
             [hit] => {
-                emitted.push(hit);
-                render_section(
-                    rel_path,
-                    &sections,
-                    hit,
-                    &lines,
-                    large_file_limit,
-                    include_code,
-                )
+                // Two spellings of one section, or a subsection of one already
+                // printed whole: do not pay for those lines twice.
+                let wanted = &sections[hit];
+                let covering = emitted.iter().find(|&&(earlier, whole)| {
+                    let outer = &sections[earlier];
+                    earlier == hit
+                        || (whole
+                            && outer.heading_line <= wanted.heading_line
+                            && wanted.end_line <= outer.end_line)
+                });
+                match covering {
+                    Some(&(earlier, _)) if earlier == hit => format!(
+                        "> \"{shown}\" names the section already shown at L{}",
+                        wanted.heading_line
+                    ),
+                    Some(&(earlier, _)) => format!(
+                        "> \"{shown}\" (L{}–L{}) is part of the section already shown at L{}",
+                        wanted.heading_line, wanted.end_line, sections[earlier].heading_line
+                    ),
+                    None => {
+                        let (text, whole) = render_section(
+                            rel_path,
+                            &sections,
+                            hit,
+                            &lines,
+                            large_file_limit,
+                            include_code,
+                        );
+                        emitted.push((hit, whole));
+                        text
+                    }
+                }
             }
-            ref hits => render_candidates(rel_path, &shown, &sections, hits),
+            ref hits => render_candidates(rel_path, shown, &sections, hits),
         };
-        parts.push((query, text));
+        parts.push((shown, text));
     }
 
     if missed == queries.len() {
@@ -144,7 +167,8 @@ fn render_markdown_sections(
 }
 
 /// One section: its numbered lines, or, past `large_file_limit` (`0` disables),
-/// the outline of its subsections or its first lines.
+/// the outline of its subsections or its first lines. The flag says whether the
+/// whole body was printed.
 fn render_section(
     rel_path: &str,
     sections: &[MdSection],
@@ -152,7 +176,7 @@ fn render_section(
     lines: &[&str],
     large_file_limit: usize,
     include_code: bool,
-) -> String {
+) -> (String, bool) {
     let MdSection {
         ref text,
         heading_line: start,
@@ -162,7 +186,7 @@ fn render_section(
     let title = truncate_chars_ellipsis(text, MAX_HEADING_TEXT_CHARS);
     let header = format!("### {rel_path} § {title} (L{start}–L{end})");
     if !include_code {
-        return header;
+        return (header, false);
     }
 
     let span = end - start + 1;
@@ -172,9 +196,12 @@ fn render_section(
         let rest = &sections[hit + 1..];
         let children = &rest[..rest.partition_point(|s| s.heading_line <= end)];
         if !children.is_empty() {
-            return format!(
-                "{header}\n\n{}\n\n> Section is {span} lines. Pass a subheading in `symbols`, or `{rel_path}:start-end` for a line range.",
-                render_outline_lines(children, FILE_MODE_MAX_LINES).join("\n")
+            let outline = render_outline_lines(children, FILE_MODE_MAX_LINES).join("\n");
+            return (
+                format!(
+                    "{header}\n\n{outline}\n\n> Section is {span} lines. Pass a subheading in `symbols`, or `{rel_path}:start-end` for a line range."
+                ),
+                false,
             );
         }
     }
@@ -187,11 +214,14 @@ fn render_section(
     let shown_end = end.min(start - 1 + cap);
     let numbered = number_source_lines_at(&lines[start - 1..shown_end], start);
     if shown_end == end {
-        return format!("{header}\n\n{numbered}");
+        return (format!("{header}\n\n{numbered}"), true);
     }
     let next = shown_end + 1;
-    format!(
-        "{header}\n\n{numbered}\n\n(lines {start}–{shown_end} of the section — continue with `{rel_path}:{next}-{end}` or `offset: {next}`)"
+    (
+        format!(
+            "{header}\n\n{numbered}\n\n(lines {start}–{shown_end} of the section — continue with `{rel_path}:{next}-{end}`, or pass `file` without `symbols` and `offset: {next}`)"
+        ),
+        false,
     )
 }
 
@@ -372,14 +402,19 @@ fn render_outline_response(
     out.join("\n")
 }
 
-/// Format heading outline lines, collapsing to levels 1–2 when `sections.len()`
-/// exceeds `max_lines` (AD-7).
+/// Format heading outline lines. When `sections.len()` exceeds `max_lines`,
+/// keep only the two highest levels present (AD-7): 1–2 for a whole file, deeper
+/// ones for the subsections of one section.
 pub(crate) fn render_outline_lines(sections: &[MdSection], max_lines: usize) -> Vec<String> {
     if sections.len() <= max_lines {
         return sections.iter().map(format_outline_entry).collect();
     }
 
-    let top_level: Vec<&MdSection> = sections.iter().filter(|s| s.level <= 2).collect();
+    let deepest_kept = sections.iter().map(|s| s.level).min().unwrap_or(1) + 1;
+    let top_level: Vec<&MdSection> = sections
+        .iter()
+        .filter(|s| s.level <= deepest_kept)
+        .collect();
     let deeper_count = sections.len() - top_level.len();
     let omitted_top = top_level.len().saturating_sub(max_lines);
 
@@ -716,6 +751,55 @@ mod tests {
             .expect("prefix");
         assert_eq!(rendered_title.chars().count(), MAX_HEADING_TEXT_CHARS);
         assert!(rendered_title.ends_with('…'), "got: {rendered_title}");
+    }
+
+    #[test]
+    fn markdown_sections_bound_outlines_candidates_labels_and_repeats() {
+        let read = |doc: &str, limit: usize, queries: &[&str]| {
+            text_of(&render_markdown_sections("d.md", doc, limit, queries, true))
+        };
+        let body: String = (1..=5).map(|i| format!("line {i}\n")).collect();
+        let doc = format!("# Top\n## Big\n### Part\n{body}## Flat\nflat body\n");
+
+        // A collapsed section lists its own subsections only.
+        let big = read(&doc, 3, &["Big"]);
+        assert!(big.contains("### Part") && !big.contains("Flat"), "{big}");
+        // `0` disables collapsing.
+        let whole = read(&doc, 0, &["Big"]);
+        assert!(whole.contains("\tline 5"), "{whole}");
+
+        // A subsection of a section printed whole is not printed again...
+        let nested = read(&doc, 0, &["Big", "Part"]);
+        assert_eq!(nested.matches("\tline 5").count(), 1, "{nested}");
+        assert!(nested.contains("is part of the section already shown at L2"));
+        // ...but one under a collapsed parent still is.
+        let under_collapsed = read(&doc, 6, &["Big", "Part"]);
+        assert!(under_collapsed.contains("\tline 5"), "{under_collapsed}");
+
+        // Candidates are capped and say how many were left out.
+        let twins = "## Same\n".repeat(MAX_HEADING_CANDIDATES + 3);
+        let many = read(&twins, 200, &["Same"]);
+        assert!(many.contains("+3 more"), "{many}");
+        assert_eq!(
+            many.matches("(1 line) ## Same").count(),
+            MAX_HEADING_CANDIDATES
+        );
+
+        // Subsections past the outline cap are still named.
+        let subs: String = (0..=FILE_MODE_MAX_LINES)
+            .map(|i| format!("### s{i}\n"))
+            .collect();
+        let capped = read(&format!("## Many\n{subs}"), 200, &["Many"]);
+        assert!(capped.contains("### s0\n"), "{capped}");
+        // The byte cap cuts this long list before its own footer, and says so.
+        assert!(capped.contains("(output truncated)"));
+
+        // The truncation footer echoes the bounded label, not the raw query.
+        let long = "q".repeat(10_000);
+        let wide = format!("## Wide\n{}\n", "x".repeat(60_000));
+        let cut = read(&wide, 0, &["Wide", &long]);
+        assert!(cut.contains("remaining symbols not shown in full"));
+        assert!(!cut.contains(&"q".repeat(MAX_HEADING_TEXT_CHARS)));
     }
 
     #[test]

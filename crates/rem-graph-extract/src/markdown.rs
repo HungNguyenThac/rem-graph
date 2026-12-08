@@ -133,8 +133,24 @@ impl<'a> HeadingIndex<'a> {
     /// 3. section number (`4.1` names `4.1 Title`, not `4.10` or `4.1.1`);
     /// 4. case-insensitive prefix of at least three characters; a trailing `…`
     ///    is dropped, so a heading cut short in an outline still resolves.
+    ///
+    /// When all four miss, a leading ATX marker (`## `, as outline lines print
+    /// it) is dropped and the rules run once more.
     #[must_use]
     pub fn find(&self, query: &str) -> Vec<usize> {
+        let hits = self.find_text(query);
+        if !hits.is_empty() {
+            return hits;
+        }
+        let marked = query.trim_start();
+        let bare = marked.trim_start_matches('#');
+        if bare.len() < marked.len() && bare.starts_with(char::is_whitespace) {
+            return self.find_text(bare);
+        }
+        hits
+    }
+
+    fn find_text(&self, query: &str) -> Vec<usize> {
         let query = clean_atx_heading_text(query);
         if query.is_empty() {
             return Vec::new();
@@ -901,6 +917,9 @@ Tổng kết và liên hệ.
             assert_eq!(found(query), saved, "{query}");
         }
         assert_eq!(found("4.1"), ["4.1 Load"]);
+        assert_eq!(found("### 4.10 Lệnh lưu theo widget"), saved);
+        assert_eq!(found(" ## 4.10"), saved);
+        assert!(found("##4.10").is_empty());
         assert_eq!(found("4"), ["4. Widgets"]);
         assert_eq!(found("4.11"), ["4.11) Undo"]);
         // Exact text wins over the case-insensitive twin.
