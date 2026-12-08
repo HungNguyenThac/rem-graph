@@ -37,8 +37,9 @@ use crate::explore_budget::{
 };
 use crate::node::{
     HINT_SYMBOL_CAP, MAX_NODE_SYMBOLS, NodeRenderOpts, file_symbol_map_section,
-    format_large_file_guidance, format_node_details, format_trail_entries, logical_line_count,
-    number_source_lines_at, plural, top_symbol_names, truncate_batch_output, truncate_output,
+    format_large_file_guidance, format_node_details, format_trail_entries, is_container,
+    logical_line_count, number_source_lines_at, plural, top_symbol_names, truncate_batch_output,
+    truncate_output,
 };
 use crate::protocol::ToolResult;
 use crate::query_paths::{
@@ -2011,8 +2012,10 @@ impl RemGraphEngine {
         nodes.retain(|n| n.kind != NodeKind::File);
         nodes.sort_by_key(|n| n.start_line);
         self.note_symbols(&nodes);
-        let dependents = self.store.dependent_file_paths(&file_path)?;
-        let dep_summary = dependents_summary(&dependents);
+        let mut dependents = self.store.dependent_file_paths(&file_path)?;
+        // The query is unordered, and only the first few are named.
+        dependents.sort_unstable();
+        let dep_summary = dependents_summary(&dependents, symbols_only || offset == 1);
 
         let hint_symbols = top_symbol_names(&nodes, HINT_SYMBOL_CAP);
 
@@ -5905,27 +5908,35 @@ impl<'a> TreeDir<'a> {
 
 // === Small helpers =======================================================
 
-/// File-mode dependents note (`tools.ts:2711-2713`).
-fn dependents_summary(dependents: &[String]) -> String {
+/// Dependent paths a file view names before counting the rest.
+const DEPENDENTS_SHOWN: usize = 4;
+
+/// File-mode dependents note (`tools.ts:2711-2713`). A later page of the same
+/// file passes `list_paths: false`: the first one already named them.
+fn dependents_summary(dependents: &[String], list_paths: bool) -> String {
     if dependents.is_empty() {
         return "no other indexed file depends on it".to_string();
     }
+    let count = format!(
+        "used by {} file{}",
+        dependents.len(),
+        plural(dependents.len())
+    );
+    if !list_paths {
+        return count;
+    }
     let shown = dependents
         .iter()
-        .take(8)
+        .take(DEPENDENTS_SHOWN)
         .cloned()
         .collect::<Vec<_>>()
         .join(", ");
-    let more = if dependents.len() > 8 {
-        format!(", +{} more", dependents.len() - 8)
+    let more = if dependents.len() > DEPENDENTS_SHOWN {
+        format!(", +{} more", dependents.len() - DEPENDENTS_SHOWN)
     } else {
         String::new()
     };
-    format!(
-        "used by {} file{}: {shown}{more}",
-        dependents.len(),
-        plural(dependents.len())
-    )
+    format!("{count}: {shown}{more}")
 }
 
 enum NodeFileDispatch {
@@ -6332,19 +6343,6 @@ fn exact_symbol_tokens(query: &str) -> Vec<String> {
         }
     }
     out
-}
-
-fn is_container(kind: NodeKind) -> bool {
-    matches!(
-        kind,
-        NodeKind::Class
-            | NodeKind::Interface
-            | NodeKind::Struct
-            | NodeKind::Union
-            | NodeKind::Trait
-            | NodeKind::Protocol
-            | NodeKind::Enum
-    )
 }
 
 /// A symbol worth handing the agent as a root: a definition with code to read
@@ -10784,6 +10782,50 @@ mod tests {
     }
 
     #[test]
+    fn ext_file_view_later_pages_count_dependents_without_listing_them() {
+        let mut engine = test_engine();
+        let body: String = (1..=10).map(|i| format!("line {i}\n")).collect();
+        put_indexed_source(&engine, "svc.rs", &body, Language::Rust, 1);
+        let target = node_lang(
+            "thing",
+            "thing",
+            "svc.rs",
+            3,
+            4,
+            NodeKind::Function,
+            Language::Rust,
+        );
+        let mut nodes = vec![target.clone()];
+        let mut edges = Vec::new();
+        for file in ["e.rs", "b.rs", "d.rs", "a.rs", "c.rs"] {
+            let caller = node_lang(file, file, file, 1, 1, NodeKind::Function, Language::Rust);
+            edges.push(mk_edge(&caller.id, &target.id, EdgeKind::Calls));
+            nodes.push(caller);
+        }
+        put_nodes(&mut engine, &nodes);
+        put_edges(&mut engine, &edges);
+        let view = |args: Value| text_of(&engine.execute("rem_graph_node", &args));
+        let listed = "used by 5 files: a.rs, b.rs, c.rs, d.rs, +1 more";
+
+        for args in [
+            serde_json::json!({"file": "svc.rs", "offset": 1, "limit": 3}),
+            serde_json::json!({"file": "svc.rs", "offset": 4, "symbolsOnly": true}),
+        ] {
+            let first = view(args);
+            assert!(first.contains(listed), "got: {first}");
+        }
+        for args in [
+            serde_json::json!({"file": "svc.rs", "offset": 4, "limit": 3}),
+            serde_json::json!({"file": "svc.rs:4-6"}),
+            serde_json::json!({"file": "svc.rs", "offset": 999}),
+        ] {
+            let later = view(args);
+            assert!(later.contains("used by 5 files"), "got: {later}");
+            assert!(!later.contains("a.rs"), "got: {later}");
+        }
+    }
+
+    #[test]
     fn ext_file_view_offset_past_end() {
         let mut engine = test_engine();
         put_indexed_source(&engine, "svc.rs", "one\ntwo\nthree\n", Language::Rust, 1);
@@ -11492,10 +11534,14 @@ mod tests {
 
     #[test]
     fn ext_dependents_summary_variants() {
-        assert!(dependents_summary(&[]).contains("no other indexed file"));
+        assert!(dependents_summary(&[], true).contains("no other indexed file"));
+        assert!(dependents_summary(&[], false).contains("no other indexed file"));
         let many: Vec<String> = (0..10).map(|i| format!("f{i}.rs")).collect();
-        let s = dependents_summary(&many);
-        assert!(s.contains("+2 more"), "got: {s}");
+        assert_eq!(
+            dependents_summary(&many, true),
+            "used by 10 files: f0.rs, f1.rs, f2.rs, f3.rs, +6 more"
+        );
+        assert_eq!(dependents_summary(&many, false), "used by 10 files");
     }
 
     #[test]

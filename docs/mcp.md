@@ -706,6 +706,13 @@ via `offset`/`limit` (files with zero indexed symbols return the first
 `.rem-graph/config.toml` to disable the threshold and restore the legacy
 2,000-line whole-file default.
 
+A symbol-map row shows at most 120 characters of a signature. In a file with
+more than 20 symbols, the map counts instead of listing the properties, fields
+and enum members declared inside a type it does list; call `rem_graph_node` on
+that type to see them. The dependents note names up to four files in path order;
+a view starting past line 1 (`offset`, or a `path:start-end` selector) gives
+only their count unless `symbolsOnly` is set.
+
 > **Breaking behavior & rollback:** `includeCode` now defaults to `true` (pass
 > `includeCode: false` for metadata-only responses), trails group entries per
 > file, and unbounded file-mode calls above 200 lines return a symbol map first.

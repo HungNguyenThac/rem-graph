@@ -8,6 +8,12 @@ use rem_graph_graph::graph::NodeEdge;
 /// `TRAIL_CAP` from `tools.ts` — max callees/callers shown in a node trail.
 const TRAIL_CAP: usize = 8;
 
+/// Longest signature a symbol-map row shows, in characters.
+const MAP_SIGNATURE_MAX_CHARS: usize = 120;
+
+/// Above this many symbols a file map folds members into their type.
+const MAP_MEMBER_FOLD_ABOVE: usize = 20;
+
 /// Maximum symbols accepted in one `rem_graph_node` `symbols: [...]` batch.
 pub(crate) const MAX_NODE_SYMBOLS: usize = 10;
 
@@ -152,6 +158,20 @@ pub(crate) fn format_trail_entries(edges: &[NodeEdge]) -> String {
     format!("{}{}", grouped.join("; "), more)
 }
 
+/// A type whose `rem_graph_node` answer is a member outline instead of a body.
+pub(crate) fn is_container(kind: NodeKind) -> bool {
+    matches!(
+        kind,
+        NodeKind::Class
+            | NodeKind::Interface
+            | NodeKind::Struct
+            | NodeKind::Union
+            | NodeKind::Trait
+            | NodeKind::Protocol
+            | NodeKind::Enum
+    )
+}
+
 pub(crate) fn top_symbol_names(nodes: &[Node], cap: usize) -> Vec<String> {
     fn push_unique(names: &mut Vec<String>, cap: usize, name: &str) {
         if names.len() < cap && !names.iter().any(|existing| existing == name) {
@@ -197,21 +217,57 @@ pub(crate) fn top_symbol_names(nodes: &[Node], cap: usize) -> Vec<String> {
     names
 }
 
+/// Drop the member rows of a large file map that `rem_graph_node` on their type
+/// still shows, returning how many were dropped. A member no listed type
+/// encloses stays: nothing else in the answer would name it.
+fn fold_members(defs: &mut Vec<&Node>) -> usize {
+    let mut types: Vec<(i64, i64)> = defs
+        .iter()
+        // A container answers with its member outline, an alias with its body.
+        .filter(|n| is_container(n.kind) || n.kind == NodeKind::TypeAlias)
+        .map(|n| (n.start_line, n.end_line))
+        .collect();
+    types.sort_unstable();
+    // Declarations nest or are disjoint, so a member is enclosed exactly when
+    // the furthest end among types starting at or before it reaches its end.
+    let mut reach = 0;
+    for (_, end) in &mut types {
+        reach = reach.max(*end);
+        *end = reach;
+    }
+    let before = defs.len();
+    defs.retain(|n| {
+        let member = matches!(
+            n.kind,
+            NodeKind::Property | NodeKind::Field | NodeKind::EnumMember
+        );
+        let opened = types.partition_point(|&(start, _)| start <= n.start_line);
+        !(member && opened > 0 && types[opened - 1].1 >= n.end_line)
+    });
+    before - defs.len()
+}
+
 pub(crate) fn file_symbol_map_section(nodes: &[Node], limit: usize) -> Vec<String> {
-    let mut defs: Vec<&Node> = Vec::with_capacity(nodes.len());
-    let mut imports: Vec<&Node> = Vec::new();
-    for n in nodes {
-        if n.kind == NodeKind::Import {
-            imports.push(n);
-        } else {
-            defs.push(n);
-        }
+    let (mut imports, mut defs): (Vec<&Node>, Vec<&Node>) =
+        nodes.iter().partition(|n| n.kind == NodeKind::Import);
+    // A file of nothing but imports lists them: there is no other row to show.
+    if defs.is_empty() {
+        std::mem::swap(&mut imports, &mut defs);
     }
-    if defs.is_empty() || imports.is_empty() {
-        let all: Vec<&Node> = nodes.iter().collect();
-        return symbol_map("### Symbols", &all, limit);
-    }
+    let folded = if nodes.len() > MAP_MEMBER_FOLD_ABOVE {
+        fold_members(&mut defs)
+    } else {
+        0
+    };
     let mut lines = symbol_map("### Symbols", &defs, limit);
+    if folded > 0 {
+        lines.push(format!(
+            "_{folded} properties/fields/enum members omitted — call rem_graph_node on the enclosing type_"
+        ));
+    }
+    if imports.is_empty() {
+        return lines;
+    }
     let min_line = imports.iter().map(|n| n.start_line).min().unwrap_or(1);
     let max_line = imports
         .iter()
@@ -320,7 +376,10 @@ pub(crate) fn symbol_map(heading: &str, nodes: &[&Node], limit: usize) -> Vec<St
         let sig = n
             .signature
             .as_deref()
-            .map(|s| format!(" {}", normalize_ws(s)))
+            .map(|s| {
+                let shown = truncate_chars_ellipsis(&normalize_ws(s), MAP_SIGNATURE_MAX_CHARS);
+                format!(" {shown}")
+            })
             .unwrap_or_default();
         let loc = if n.end_line > n.start_line {
             format!(":{}-{}", n.start_line, n.end_line)
@@ -381,5 +440,99 @@ mod tests {
             "symbol cut by newline snapback must be listed: {}",
             &boundary[boundary.len().saturating_sub(200)..]
         );
+    }
+
+    fn sym(kind: NodeKind, name: &str, lines: (i64, i64), signature: Option<&str>) -> Node {
+        Node {
+            id: format!("{}:{name}", kind.as_str()),
+            kind,
+            name: name.to_string(),
+            qualified_name: name.to_string(),
+            file_path: "src/a.ts".to_string(),
+            language: rem_graph_core::types::Language::TypeScript,
+            start_line: lines.0,
+            end_line: lines.1,
+            start_column: 0,
+            end_column: 0,
+            docstring: None,
+            signature: signature.map(str::to_string),
+            visibility: None,
+            is_exported: false,
+            is_async: false,
+            is_static: false,
+            is_abstract: false,
+            decorators: Vec::new(),
+            type_parameters: Vec::new(),
+            return_type: None,
+            updated_at: 0,
+        }
+    }
+
+    fn functions(count: i64) -> impl Iterator<Item = Node> {
+        (0..count).map(|i| {
+            sym(
+                NodeKind::Function,
+                &format!("f{i}"),
+                (100 + i, 100 + i),
+                None,
+            )
+        })
+    }
+
+    #[test]
+    fn symbol_map_caps_multibyte_signatures_at_120_chars() {
+        let long = "ế".repeat(400);
+        let node = sym(NodeKind::Function, "f", (1, 1), Some(&long));
+        let line = symbol_map("### Symbols", &[&node], 10).remove(1);
+        let shown = format!(" {}… — :1", "ế".repeat(119));
+        assert_eq!(line, format!("- `f` (function){shown}"));
+    }
+
+    #[test]
+    fn large_file_map_omits_only_members_their_type_can_still_show() {
+        let mut nodes = vec![
+            // Listed before its container: a one-line type ties on start line.
+            sym(NodeKind::Property, "oneLiner", (1, 1), None),
+            sym(NodeKind::Interface, "Tiny", (1, 1), None),
+            sym(NodeKind::Interface, "Props", (2, 9), None),
+            sym(NodeKind::Property, "title", (3, 3), None),
+            sym(NodeKind::Field, "count", (4, 4), None),
+            sym(NodeKind::Enum, "Color", (10, 13), None),
+            sym(NodeKind::EnumMember, "Red", (11, 11), None),
+            sym(NodeKind::TypeAlias, "Shape", (14, 16), None),
+            sym(NodeKind::Property, "area", (15, 15), None),
+            // No listed type encloses this one: omitting it would lose it.
+            sym(NodeKind::Field, "orphan", (50, 50), None),
+        ];
+        nodes.extend(functions(11));
+        let map = file_symbol_map_section(&nodes, 2000).join("\n");
+        for hidden in ["oneLiner", "title", "count", "Red", "area"] {
+            assert!(!map.contains(&format!("`{hidden}`")), "{hidden}: {map}");
+        }
+        for shown in ["Tiny", "Props", "Color", "Shape", "orphan", "f10"] {
+            assert!(map.contains(&format!("`{shown}`")), "{shown}: {map}");
+        }
+        assert!(
+            map.contains("_5 properties/fields/enum members omitted — call rem_graph_node on the enclosing type_"),
+            "{map}"
+        );
+    }
+
+    #[test]
+    fn small_and_member_only_maps_list_every_member() {
+        let mut small = vec![
+            sym(NodeKind::Interface, "Props", (1, 30), None),
+            sym(NodeKind::Property, "title", (2, 2), None),
+        ];
+        small.extend(functions(18));
+        assert_eq!(small.len(), 20);
+        let map = file_symbol_map_section(&small, 2000).join("\n");
+        assert!(map.contains("`title`") && !map.contains("omitted"), "{map}");
+
+        let member_only: Vec<Node> = (1..=25)
+            .map(|i| sym(NodeKind::Property, &format!("p{i}"), (i, i), None))
+            .collect();
+        let map = file_symbol_map_section(&member_only, 2000).join("\n");
+        assert!(map.contains("`p25`") && !map.contains("omitted"), "{map}");
     }
 }

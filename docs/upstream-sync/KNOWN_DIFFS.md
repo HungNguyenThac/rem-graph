@@ -139,6 +139,10 @@ confined to `codegraph_explore` and `codegraph_status`.
     symbol map with inclusive `:start-end` line ranges instead of dumping the
     whole file. The MCP goldens (`initialize.json`, `tools_list.json`,
     `rem_graph_node.json`) are intentionally updated to pin this contract.
+  - Symbol maps cap signatures at 120 characters and, above 20 symbols, count
+    the members of a listed type instead of listing them. The dependents note
+    names at most 4 files (the ported note names 8) and only counts them on a
+    view starting past line 1.
 
 - **`rem_graph_explore` source-free mode and caller-set cap.** The ported
   `codegraph_explore` always returns source under the size tier's budget.
