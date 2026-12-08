@@ -28,7 +28,7 @@ pub mod schemas;
 mod semantic;
 pub mod server;
 
-pub use engine::RemGraphEngine;
+pub use engine::{RemGraphEngine, is_markdown_target};
 pub use project_services::{
     MAX_SESSION_PROJECT_SERVICES, ProjectService, ProjectServiceBroker, ProjectServiceHandle,
     ProjectServiceStarter,

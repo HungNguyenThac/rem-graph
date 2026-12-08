@@ -729,13 +729,17 @@ impl RemGraphEngine {
     }
 
     /// Return the first target in `targets` that names a file (contains a path
-    /// separator or matches an indexed file path), loading the indexed file list
-    /// at most once for the whole batch.
+    /// separator, spells a Markdown document, or matches an indexed file path),
+    /// loading the indexed file list at most once for the whole batch. The
+    /// string-only checks run first, so they never pay for that list.
     pub fn first_indexed_file_target<'a>(
         &self,
         targets: &'a [String],
     ) -> anyhow::Result<Option<&'a str>> {
-        if let Some(path_like) = targets.iter().find(|t| t.contains(['/', '\\'])) {
+        if let Some(path_like) = targets
+            .iter()
+            .find(|t| t.contains(['/', '\\']) || is_markdown_target(t))
+        {
             return Ok(Some(path_like.as_str()));
         }
         let files = self.store.all_files()?;
@@ -1543,10 +1547,7 @@ impl RemGraphEngine {
         include_code: bool,
         has_line: bool,
     ) -> anyhow::Result<Option<ToolResult>> {
-        let Some(file) = file.filter(|file| {
-            let base = split_file_line_selector(file).map_or(*file, |(base, _)| base);
-            rem_graph_extract::markdown::is_markdown_path(base)
-        }) else {
+        let Some(file) = file.filter(|file| is_markdown_target(file)) else {
             return Ok(None);
         };
         let NodeFileDispatch::Markdown { raw_path, selector } =
@@ -6102,6 +6103,14 @@ fn resolve_file_view_target<'a>(
         shown_arg: file_arg,
         selector: None,
     }
+}
+
+/// Whether `target` spells a Markdown document, with or without a line selector
+/// (`README.md`, `docs/a.md:10-50`). A `file:` node ID stays an ID. Lexical
+/// only: admission and the index decide what is actually read.
+pub fn is_markdown_target(target: &str) -> bool {
+    let base = split_file_line_selector(target).map_or(target, |(base, _)| base);
+    !target.starts_with("file:") && rem_graph_extract::markdown::is_markdown_path(base)
 }
 
 /// Split a supported trailing line selector from a path.
