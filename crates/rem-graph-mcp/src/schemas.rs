@@ -213,6 +213,22 @@ mod tests {
         assert!(bytes <= 11_000, "tools_list.json grew to {bytes} bytes");
     }
 
+    /// No golden holds `rem_graph_flow`, so nothing else notices a dropped input.
+    #[test]
+    fn flow_advertises_the_detail_values_the_engine_accepts() {
+        let tools = tool_definitions();
+        let flow = tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == "rem_graph_flow")
+            .expect("flow tool exists");
+        assert_eq!(
+            flow["inputSchema"]["properties"]["detail"]["enum"],
+            serde_json::json!(["full", "outline"])
+        );
+    }
+
     #[test]
     fn trace_and_context_tools_do_not_exist() {
         let tools = tool_definitions();
