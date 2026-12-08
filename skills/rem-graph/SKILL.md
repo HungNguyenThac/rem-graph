@@ -60,7 +60,7 @@ read the whole flow before changing it).
      dynamic dispatch (callbacks, JSX, re-renders). `maxChars` (`--max-chars`)
      caps either mode.
    - A project may default to the skeleton. If an answer says `Skeleton view` and
-     you need source, call `node`, or repeat over MCP with `mode: "full"`.
+     you need source, call `node`, or repeat with `mode: "full"` (CLI `--full`).
    - Have 2–4 key symbols? Pass **only those names** for the direct graph path.
      Otherwise ask **one plain English question** per area — never mix
      identifiers into prose (ask names separately). Pass `maxFiles` when scope

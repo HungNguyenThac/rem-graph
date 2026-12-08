@@ -72,8 +72,8 @@ may not be listed in your session: use the matching CLI command (`rem-graph
   - `maxChars` caps either mode: raised to 2000 and lowered to the full-mode
     budget when outside that range. CLI: `--skeleton`, `--max-chars N`.
   - An omitted `mode` takes `[explore] default_mode` from
-    `.rem-graph/config.toml` (`full` when unset). The CLI has no flag for full
-    mode in a skeleton-default project: read bodies with `rem-graph node`.
+    `.rem-graph/config.toml` (`full` when unset). In a skeleton-default project,
+    ask for source with `mode: "full"` (CLI `--full`).
   - **Known endpoints (2–4 symbols from `semantic`/`search`/`flow`):** pass ONLY
     those symbol names (plus an explicit file path or `file:line` anchor if
     helpful) so `explore` takes the direct graph path, including dynamic

@@ -143,7 +143,7 @@ confined to `codegraph_explore` and `codegraph_status`.
 - **`rem_graph_explore` source-free mode and caller-set cap.** The ported
   `codegraph_explore` always returns source under the size tier's budget.
   RemGraph adds optional `mode` (`"full"` | `"skeleton"`) and `maxChars` inputs,
-  CLI `--skeleton` / `--max-chars`, and `[explore] default_mode`. With none of
+  CLI `--skeleton` / `--full` / `--max-chars`, and `[explore] default_mode`. With none of
   them set the output is unchanged. This skeleton is a whole-answer mode, not
   colby's off-spine skeletonization below, which stays deferred
   ([usage notes](../mcp.md#tool-usage-notes)).
@@ -174,7 +174,7 @@ confined to `codegraph_explore` and `codegraph_status`.
     order). Same symbols, same set.
   - The mini corpus lands in the <150-file tier (13000-char cap, files small
     enough to render whole, `includeRelationships/AdditionalFiles/Completeness/
-    BudgetNote` all off), so the budget produces output byte-identical to the
+BudgetNote` all off), so the budget produces output byte-identical to the
     pre-budget whole-file render and colby itself emits none of the gated
     sections.
   - **Off-spine skeletonization is DEFERRED (follow-up).** The budget tiers,

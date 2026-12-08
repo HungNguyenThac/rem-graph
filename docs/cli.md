@@ -43,7 +43,7 @@
 | `flows`           | Declared business flows: list, show, check, draft, import                                                                                 | `<action>` (`list`, `show`, `check`, `touched`, `draft`, `import`, `guide`), `-p`, `--dir`                                                 |
 | `terms`           | Query terms: when and how to add one, and whether every name still exists                                                                 | `<action>` (`guide`, `check`), `check` takes `-p`                                                                                          |
 | `export`          | Export the whole code graph as NetworkX node-link JSON                                                                                    | `-p/--path`, `-o/--out <file>`, `--no-centrality`                                                                                          |
-| `explore`         | Explore an area with the same deterministic engine/output as `rem_graph_explore`                                                          | `<query>`, `-p`, `--max-files <1..20>`, `--skeleton`, `--max-chars <N>`, `-j/--json`                                                       |
+| `explore`         | Explore an area with the same deterministic engine/output as `rem_graph_explore`                                                          | `<query>`, `-p`, `--max-files <1..20>`, `--skeleton`, `--full`, `--max-chars <N>`, `-j/--json`                                             |
 | `semantic`        | Locate code by meaning with the `rem_graph_semantic` engine (Semble's hybrid search; JSON locations, symbol names and snippets, no graph) | `<query>`, `-p`, `--top-k` (default 5), `--max-snippet-lines` (default 10, `0` = locations only)                                           |
 | `node`            | Read one or more symbols (up to 10), an exact node ID, or an indexed file slice with the `rem_graph_node` engine                          | `<targets...>`, `-p`, `-f/--file`, `--symbols-only`, `--offset`, `--limit`, `--no-trail`, `-j/--json`, `--strict`                          |
 | `http`            | Inspect or stop detached HTTP MCP servers                                                                                                 | `<action>` (`list`, `status`, `stop`)                                                                                                      |
@@ -613,8 +613,8 @@ Without `--skeleton` the project's `[explore] default_mode` applies:
 default_mode = "skeleton"  # "full" when absent or unreadable
 ```
 
-No flag forces full mode in a project that defaults to a skeleton. There, read the
-bodies with `rem-graph node <symbols...> -p .`, or pass `mode: "full"` over MCP.
+`--full` asks for source in a project that defaults to a skeleton (`mode: "full"`
+over MCP). It does not combine with `--skeleton`.
 
 ---
 

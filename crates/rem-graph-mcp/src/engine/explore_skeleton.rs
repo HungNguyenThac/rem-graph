@@ -39,7 +39,7 @@ impl RemGraphEngine {
                 .join(", ")
         };
         let hint = format!(
-            "> Skeleton view (source omitted). Call `rem_graph_node(symbols: [{hint_list}])` for symbol bodies, or `rem_graph_explore(..., mode: \"full\")` for full source."
+            "> Skeleton view (source omitted). Call `rem_graph_node(symbols: [{hint_list}])` for symbol bodies, or `rem_graph_explore(..., mode: \"full\")` (CLI `--full`) for full source."
         );
         let hint_reserve = hint.len() + 2; // "\n\n" + hint
         let body_ceiling = max_chars.saturating_sub(hint_reserve);

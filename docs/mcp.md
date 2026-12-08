@@ -382,8 +382,9 @@ default_mode = "skeleton"  # "full" when absent or unreadable
 `maxChars`, a positive integer, caps the answer including its business-flows
 section; the health and stale-index notices added in front of an answer are not
 counted. It is raised to 2000 and lowered to the project size's full-mode budget
-when outside that range. Skeleton mode defaults it to 6000. Any other `mode`, or
-a `maxChars` that is not a positive integer, is an error.
+when outside that range. Skeleton mode defaults it to 6000. The count is UTF-8
+bytes, so text outside ASCII fits fewer characters than the number. Any other
+`mode`, or a `maxChars` that is not a positive integer, is an error.
 
 Explicit source paths in the query are resolved before fuzzy search and pinned
 to the front of the result. Quoted/backticked paths, `./`, and Windows

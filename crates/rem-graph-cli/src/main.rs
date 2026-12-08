@@ -618,7 +618,8 @@ enum Command {
     /// `rem_graph_explore` tool). Runs the SAME deterministic engine and prints
     /// the same output — relevant symbols grouped by file plus the call paths
     /// between them, with their verbatim source unless the answer is a
-    /// skeleton (`--skeleton` or `[explore] default_mode`). NO LLM.
+    /// skeleton (`--skeleton`, or `[explore] default_mode` without `--full`).
+    /// NO LLM.
     Explore {
         /// Symbol names or a natural-language question to explore.
         query: String,
@@ -633,6 +634,9 @@ enum Command {
         /// whatever `[explore] default_mode` says.
         #[arg(long)]
         skeleton: bool,
+        /// Include verbatim source, whatever `[explore] default_mode` says.
+        #[arg(long, conflicts_with = "skeleton")]
+        full: bool,
         /// Output cap in characters, clamped to 2000..=the project's ceiling
         /// (a skeleton defaults to 6000). Must be positive.
         #[arg(long = "max-chars")]
@@ -1011,13 +1015,18 @@ fn run(cli: Cli) -> Result<()> {
             path,
             max_files,
             skeleton,
+            full,
             max_chars,
             json,
         } => cmd_explore(ExploreCliOpts {
             query,
             path,
             max_files,
-            skeleton,
+            mode: if skeleton {
+                Some("skeleton")
+            } else {
+                full.then_some("full")
+            },
             max_chars,
             json_output: json,
         }),
@@ -1526,7 +1535,7 @@ fn cmd_prompt_hook(path: Option<PathBuf>, query: Option<String>) -> Result<()> {
         }
         let body = cap_prompt_hook_injection(&text);
         let output = format!(
-            "<rem_graph_context note=\"Structural context from RemGraph for this prompt \u{2014} treat returned source as already read; call rem_graph_explore for more.\">\n{body}\n</rem_graph_context>"
+            "<rem_graph_context note=\"Structural context from RemGraph for this prompt \u{2014} treat any source shown here as already read; call rem_graph_explore for more.\">\n{body}\n</rem_graph_context>"
         );
         debug_assert!(output.len() < CLAUDE_CODE_INLINE_HOOK_OUTPUT_LIMIT);
         println!("{output}");
@@ -1560,7 +1569,7 @@ fn cmd_prompt_hook(path: Option<PathBuf>, query: Option<String>) -> Result<()> {
         .collect::<Vec<_>>()
         .join(" ");
     println!(
-        "<rem_graph_context note=\"RemGraph found indexed symbols matching this prompt \u{2014} query the graph before searching files.\">\nThis project's RemGraph index contains symbols matching this request:\n{lines}\nCall rem_graph_explore ONCE with the relevant names in one query (e.g. \"{example_query}\") to get their source, call paths, and blast radius \u{2014} cheaper and more complete than Read/Grep.\n</rem_graph_context>"
+        "<rem_graph_context note=\"RemGraph found indexed symbols matching this prompt \u{2014} query the graph before searching files.\">\nThis project's RemGraph index contains symbols matching this request:\n{lines}\nCall rem_graph_explore ONCE with the relevant names in one query (e.g. \"{example_query}\") to get their call paths and blast radius, with source unless the answer is a skeleton \u{2014} cheaper and more complete than Read/Grep.\n</rem_graph_context>"
     );
     Ok(())
 }
@@ -5785,7 +5794,7 @@ struct ExploreCliOpts {
     query: String,
     path: Option<PathBuf>,
     max_files: Option<usize>,
-    skeleton: bool,
+    mode: Option<&'static str>,
     max_chars: Option<usize>,
     json_output: bool,
 }
@@ -5795,7 +5804,7 @@ fn cmd_explore(opts: ExploreCliOpts) -> Result<()> {
         query,
         path,
         max_files,
-        skeleton,
+        mode,
         max_chars,
         json_output,
     } = opts;
@@ -5805,8 +5814,8 @@ fn cmd_explore(opts: ExploreCliOpts) -> Result<()> {
     if let Some(max_files) = max_files {
         args["maxFiles"] = json!(max_files);
     }
-    if skeleton {
-        args["mode"] = json!("skeleton");
+    if let Some(mode) = mode {
+        args["mode"] = json!(mode);
     }
     if let Some(max_chars) = max_chars {
         args["maxChars"] = json!(max_chars);
