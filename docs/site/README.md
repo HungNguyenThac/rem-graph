@@ -62,6 +62,20 @@ for unpublished maintainer documents).
   Production artifacts emit `sitemap.xml` for all indexable pages (home + translated docs + 14 EN references) with localized
   `title`, `description`, `og:locale` (`zh_CN`, `en_US`, `vi_VN`), and 1200×630 `og:image` PNG cards (`/og/rem-graph-{zh,en,vi}.png`).
 
+## Hosting & checksum-gated publishing (Cloudflare Pages)
+
+RemGraph standardizes on **Cloudflare Pages** (Direct Upload via `wrangler pages deploy` from `.github/workflows/publish-site.yml`):
+
+- **`cleanUrls` & static assets:** Cloudflare Pages resolves `/en/docs/reference/cli` → `en/docs/reference/cli.html` and serves `/404.html` natively.
+- **Bundled `_worker.js` & `_headers`:** `scripts/prepare-site.py` compiles `src/cloudflare/worker.mjs` into `_worker.js` (with `siteTarget` locked to `"preview"` or `"production"`) and emits `_headers` directly inside each immutable archive:
+  - Preview builds set `X-Robots-Tag: noindex, nofollow` in both `_worker.js` and `_headers`.
+  - Production builds cache `/assets/*` as `public, max-age=31536000, immutable` and omit global `X-Robots-Tag`.
+  - Setting `MAINTENANCE_MODE=1` (and optional `MAINTENANCE_RETRY_AFTER=300`) in Cloudflare Pages Environment Variables immediately serves a trilingual **HTTP 503** maintenance response with `Cache-Control: no-store, max-age=0` across every route without rebuilding or touching DNS.
+- **GitHub Environments & variables:**
+  - `website-preview` environment: secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`; repo vars `CF_PAGES_PREVIEW_PROJECT`, optional `CF_PAGES_PREVIEW_URL`.
+  - `website-production` environment (maintainer approval required): secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`; repo vars `CF_PAGES_PRODUCTION_PROJECT`, `SITE_ORIGIN` (must be the real canonical `https://...` origin, never `https://remgraph.example`).
+- **Zero-rebuild promotion:** `build-artifacts` packages and uploads `rem-graph-site-<sha>` with `SHA256SUMS`. `promote-production` (`workflow_dispatch`, `deploy_target=production`) downloads that exact artifact by `artifact_run_id` + `source_sha`, verifies `expected_archive_sha256` and `scripts/verify-site-release.py verify-archive --mode production`, deploys the extracted bytes, and verifies the live URL byte-for-byte with `verify-live --archive`.
+
 ## Writing rules
 
 - **Relative `.md` links.** Link pages using real repository-relative `.md` paths so both GitHub and `scripts/docs-check.py`
