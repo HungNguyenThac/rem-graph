@@ -465,11 +465,19 @@ the code is written in). The table is `terms.json` in the index directory:
 }
 ```
 
-A phrase matches when its words appear adjacent and whole in the query,
-ignoring case and Unicode composition. An identifier in the query (`load_user`,
+A phrase matches when its words appear whole and in its order in the query,
+ignoring case and Unicode composition. A word of one may be the English plural
+of the other (`-s`; `-es` after `s`, `x`, `z`, `ch`, `sh`; `y` to `-ies`) or,
+in a phrase of two or more words, its `-ing` or `-ed` form. `the`, `a`, `an`,
+`is`, `are`, `was`, `were`, `be`, `been` and `being` may stand between two words
+of a phrase, at most three in a row; with `ignore_diacritics`, `an` may not. Nothing else is read as the
+same word: irregular forms (`built`, `indices`) and other word orders need a
+phrase of their own. An identifier in the query (`load_user`,
 `UserService.save`, `Store::put`) is one word, so no phrase matches a part of
-it. Where matches overlap, even partly, the longest phrase wins (the earlier one
-if equally long) and the others are not applied there. `rem_graph_explore` and
+it. Where matches overlap, even partly, the phrase with more words wins, then
+the closer spelling (as written, then plural, then `-ing`/`-ed`), then the
+earlier one, and the others are not applied there. Flow `phrases` are matched
+as written only. `rem_graph_explore` and
 `rem_graph_semantic` (and their CLI forms) then search for the query with the
 matched names appended, and treat those names as spelled by the query. Whether
 `explore` takes the graph path or semantic seeds, whether it keeps test files,

@@ -57,8 +57,15 @@ so always check after editing. Two phrases that read the same apply neither.
 
 - Take them from what users, tickets and docs actually say. Do not invent
   translations or business behavior.
-- A phrase matches whole, adjacent words, ignoring case. `enroll` does not match
-  `enrollment`: list each form people use.
+- A phrase matches whole words in its own order, ignoring case. English plurals
+  and `-ing`/`-ed` forms match too (`refund order` takes `refunded orders`), and
+  `the`, `a`, `an` and "to be" (three at most) may stand between its words
+  (`refund the order`). A one-word phrase takes plurals only.
+- Other forms are other words: `enroll` does not match `enrollment`, `build` does
+  not match `built`, `index` does not match `indices`. The order of the words
+  counts too: `order is refunded` is not `refund order`. List each one people use.
+- `approved lesson` is read as `approve lesson`. If the two mean different code,
+  declare both: the closer spelling wins.
 - Prefer two or more words. A common single word ("data", "list") applies
   to unrelated queries and pushes noise into them. Every applied term also
   adds work to that query, so keep the table to phrases people really use.
