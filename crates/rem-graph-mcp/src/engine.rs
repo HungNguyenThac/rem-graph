@@ -69,7 +69,7 @@ const SEMANTIC_MAX_TOP_K: u64 = 100;
 const SEMANTIC_SNIPPET_LINES: usize = 10;
 
 /// `Read`-tool cap mirrored by file-mode `rem_graph_node` (`tools.ts:489`).
-const FILE_MODE_MAX_LINES: usize = 2000;
+pub(crate) const FILE_MODE_MAX_LINES: usize = 2000;
 
 /// Upstream's per-file protected-focus cap (`.slice(0, 6)`), so a 40-token query
 /// cannot pin a whole file.
@@ -1423,7 +1423,30 @@ impl RemGraphEngine {
         if symbol_val.is_none()
             && let Some(file_hint) = file_hint
         {
-            return self.handle_file_view(args, file_hint);
+            return match self.resolve_node_file_target(file_hint)? {
+                NodeFileDispatch::Indexed { file_arg, files } => {
+                    self.handle_file_view_with_files(args, &file_arg, files)
+                }
+                NodeFileDispatch::Markdown { raw_path, selector } => {
+                    if line_val.is_some() {
+                        return Ok(ToolResult::error(
+                            "`line` is not supported for Markdown files; use `path:start-end` or `offset`/`limit` instead",
+                        ));
+                    }
+                    let (node_cfg, cfg_warnings) = self.config.node_settings();
+                    for warning in cfg_warnings {
+                        tracing::warn!("{warning}");
+                    }
+                    Ok(crate::markdown::handle_markdown_file_view(
+                        &self.project_root,
+                        &self.config,
+                        node_cfg.large_file_lines,
+                        &raw_path,
+                        selector,
+                        args,
+                    ))
+                }
+            };
         }
 
         let symbol = match symbol_val.and_then(Value::as_str) {
@@ -1857,9 +1880,64 @@ impl RemGraphEngine {
 
     /// `handleFileView` (`tools.ts:2659-2799`): read an indexed file with line
     /// numbers + a dependents note, or a structural symbol map with line ranges
+    /// Route a file-mode `rem_graph_node` request: normalize an absolute path
+    /// inside `project_root` before checking the index (AD-2), and fall back to
+    /// on-disk Markdown only when the target is not indexed and has a Markdown
+    /// extension.
+    fn resolve_node_file_target(&self, file_arg: &str) -> anyhow::Result<NodeFileDispatch> {
+        let files = self.store.all_files()?;
+        let literal_norm = strip_project_root_prefix(&self.project_root, file_arg);
+        let literal_lookup = literal_norm.as_deref().unwrap_or(file_arg);
+        if !files.is_empty() && !resolve_file_candidates(&files, literal_lookup).is_empty() {
+            return Ok(NodeFileDispatch::Indexed {
+                file_arg: literal_lookup.to_string(),
+                files,
+            });
+        }
+
+        if let Some((base, selector)) = split_file_line_selector(file_arg) {
+            let base_norm = strip_project_root_prefix(&self.project_root, base);
+            let base_lookup = base_norm.as_deref().unwrap_or(base);
+            if !files.is_empty() && !resolve_file_candidates(&files, base_lookup).is_empty() {
+                let suffix = &file_arg[base.len()..];
+                return Ok(NodeFileDispatch::Indexed {
+                    file_arg: format!("{base_lookup}{suffix}"),
+                    files,
+                });
+            }
+            if rem_graph_extract::markdown::is_markdown_path(base) {
+                return Ok(NodeFileDispatch::Markdown {
+                    raw_path: base.to_string(),
+                    selector: Some(selector),
+                });
+            }
+            return Ok(NodeFileDispatch::Indexed {
+                file_arg: file_arg.to_string(),
+                files,
+            });
+        }
+
+        if rem_graph_extract::markdown::is_markdown_path(file_arg) {
+            return Ok(NodeFileDispatch::Markdown {
+                raw_path: file_arg.to_string(),
+                selector: None,
+            });
+        }
+
+        Ok(NodeFileDispatch::Indexed {
+            file_arg: file_arg.to_string(),
+            files,
+        })
+    }
+
     /// when a file exceeds `[node] large_file_lines` (default 200) and no
     /// `limit` was requested.
-    fn handle_file_view(&self, args: &Value, file_arg: &str) -> anyhow::Result<ToolResult> {
+    fn handle_file_view_with_files(
+        &self,
+        args: &Value,
+        file_arg: &str,
+        files: Vec<FileRecord>,
+    ) -> anyhow::Result<ToolResult> {
         let explicit_offset = args.get("offset").and_then(Value::as_i64);
         let explicit_limit = args.get("limit").and_then(Value::as_i64);
         let symbols_only = args
@@ -1873,7 +1951,6 @@ impl RemGraphEngine {
         }
         let large_file_limit = node_cfg.large_file_lines;
 
-        let files = self.store.all_files()?;
         if files.is_empty() {
             return Ok(ToolResult::not_found_text(
                 "No files indexed. Run `rem-graph index` first.",
@@ -1889,7 +1966,7 @@ impl RemGraphEngine {
             [one] => one.clone(),
             [] => {
                 return Ok(ToolResult::not_found_text(format!(
-                    "No indexed file matches \"{file_arg}\". RemGraph indexes source files; configs/docs it doesn't parse won't appear — Read those directly."
+                    "No indexed file matches \"{file_arg}\". RemGraph indexes source files; configs or non-Markdown files it doesn't parse won't appear — Read those directly."
                 )));
             }
             many => {
@@ -5845,6 +5922,72 @@ fn dependents_summary(dependents: &[String]) -> String {
     )
 }
 
+enum NodeFileDispatch {
+    Indexed {
+        file_arg: String,
+        files: Vec<FileRecord>,
+    },
+    Markdown {
+        raw_path: String,
+        selector: Option<FileLineSelector>,
+    },
+}
+
+/// Strip `project_root` (or its canonical / non-verbatim Windows spelling) from
+/// an absolute `arg` into a `/`-separated project-relative path without ever
+/// canonicalizing `arg` itself (AD-1 / AD-2).
+fn strip_project_root_prefix(project_root: &Path, arg: &str) -> Option<String> {
+    if arg.is_empty() || arg.contains('\0') {
+        return None;
+    }
+    if arg.split(['/', '\\']).any(|s| s == "." || s == "..") {
+        return None;
+    }
+    let arg_path = Path::new(arg);
+    if !arg_path.is_absolute() {
+        return None;
+    }
+    let rel = strip_root_prefix_path(arg_path, project_root)?;
+    let mut parts = Vec::new();
+    for component in rel.components() {
+        match component {
+            std::path::Component::Normal(part) => parts.push(part.to_str()?.to_string()),
+            _ => return None,
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("/"))
+}
+
+fn strip_root_prefix_path(arg_path: &Path, root: &Path) -> Option<PathBuf> {
+    if let Ok(rel) = arg_path.strip_prefix(root) {
+        return Some(rel.to_path_buf());
+    }
+    if let Some(unwrapped) = strip_windows_verbatim(root)
+        && let Ok(rel) = arg_path.strip_prefix(&unwrapped)
+    {
+        return Some(rel.to_path_buf());
+    }
+    let canonical_root = fs::canonicalize(root).ok()?;
+    if let Ok(rel) = arg_path.strip_prefix(&canonical_root) {
+        return Some(rel.to_path_buf());
+    }
+    if let Some(unwrapped) = strip_windows_verbatim(&canonical_root)
+        && let Ok(rel) = arg_path.strip_prefix(&unwrapped)
+    {
+        return Some(rel.to_path_buf());
+    }
+    None
+}
+
+fn strip_windows_verbatim(path: &Path) -> Option<PathBuf> {
+    let text = path.to_str()?;
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        Some(PathBuf::from(format!(r"\\{rest}")))
+    } else {
+        text.strip_prefix(r"\\?\").map(PathBuf::from)
+    }
+}
+
 fn resolve_file_candidates(files: &[FileRecord], file_arg: &str) -> Vec<String> {
     let arg = file_arg.replace('\\', "/");
     if let Some(exact) = files.iter().find(|f| f.path == arg) {
@@ -5860,9 +6003,9 @@ fn resolve_file_candidates(files: &[FileRecord], file_arg: &str) -> Vec<String> 
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct FileLineSelector {
-    start: usize,
-    end: Option<usize>,
+pub(crate) struct FileLineSelector {
+    pub(crate) start: usize,
+    pub(crate) end: Option<usize>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -5914,7 +6057,7 @@ fn resolve_file_view_target<'a>(
 /// A bare `C:42` stays literal because it is a valid Windows drive-relative
 /// spelling; the final colon in `C:\\repo\\lib.rs:42` is unambiguous and is
 /// accepted. Invalid, zero, reversed, or overflowing ranges stay literal.
-fn split_file_line_selector(input: &str) -> Option<(&str, FileLineSelector)> {
+pub(crate) fn split_file_line_selector(input: &str) -> Option<(&str, FileLineSelector)> {
     if let Some((base, suffix)) = input.rsplit_once("#L")
         && !base.is_empty()
         && !is_bare_windows_drive(base)
@@ -14487,5 +14630,320 @@ mod tests {
         assert!(out.contains("- `member_01`"), "{out}");
         assert!(!out.contains("- `member_12`"), "{out}");
         assert!(out.contains(" more"), "{out}");
+    }
+
+    fn write_project_file(root: &Path, rel: &str, content: &str) {
+        let full = root.join(rel);
+        if let Some(parent) = full.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(full, content).unwrap();
+    }
+
+    #[test]
+    fn ext_node_markdown_file_view_threshold_slices_and_config_override() {
+        let mut engine = test_engine();
+        let make_doc = |total: usize| {
+            let mut lines = vec![
+                "# Main Guide".to_string(),
+                "Overview.".to_string(),
+                "## 4.10 Save Widget".to_string(),
+                "Details.".to_string(),
+            ];
+            while lines.len() < total {
+                lines.push(format!("doc line {}", lines.len() + 1));
+            }
+            format!("{}\n", lines.join("\n"))
+        };
+        write_project_file(&engine.project_root, "docs/exact200.md", &make_doc(200));
+        write_project_file(&engine.project_root, "docs/over201.md", &make_doc(201));
+        let headingless_205: String = (1..=205).map(|i| format!("plain line {i}\n")).collect();
+        write_project_file(&engine.project_root, "docs/plain.md", &headingless_205);
+
+        // <= 200 lines returns numbered full file.
+        let ok200 = text_of(&engine.execute(
+            "rem_graph_node",
+            &serde_json::json!({"file": "docs/exact200.md"}),
+        ));
+        assert!(
+            ok200.contains(
+                "**docs/exact200.md** — Markdown, 200 lines, 2 headings (read from disk; not indexed)"
+            ),
+            "got: {ok200}"
+        );
+        assert!(ok200.contains("1\t# Main Guide"), "got: {ok200}");
+        assert!(ok200.contains("200\tdoc line 200"), "got: {ok200}");
+
+        // 201 lines returns outline with rem_graph_node hint and no body.
+        let outlined = text_of(&engine.execute(
+            "rem_graph_node",
+            &serde_json::json!({"file": "docs/over201.md"}),
+        ));
+        assert!(
+            outlined.contains("L1–L201 (201 lines) # Main Guide")
+                && outlined.contains("  L3–L201 (199 lines) ## 4.10 Save Widget")
+                && outlined.contains(
+                    "rem_graph_node({file: \"docs/over201.md\", symbols: [\"4.10 Save Widget\""
+                ),
+            "got: {outlined}"
+        );
+        assert!(!outlined.contains("1\t# Main Guide"), "got: {outlined}");
+
+        // Explicit limit: 50 returns lines 1..=50.
+        let lim = text_of(&engine.execute(
+            "rem_graph_node",
+            &serde_json::json!({"file": "docs/over201.md", "limit": 50}),
+        ));
+        assert!(
+            lim.contains("1\t# Main Guide")
+                && lim.contains("50\tdoc line 50")
+                && !lim.contains("51\tdoc line 51"),
+            "got: {lim}"
+        );
+
+        // Colon and #L selectors return exact slice 10..=60.
+        for target in ["docs/over201.md:10-60", "docs/over201.md#L10-L60"] {
+            let slice =
+                text_of(&engine.execute("rem_graph_node", &serde_json::json!({"file": target})));
+            assert!(
+                slice.contains("10\tdoc line 10")
+                    && slice.contains("60\tdoc line 60")
+                    && !slice.contains("9\tdoc line 9")
+                    && !slice.contains("61\tdoc line 61"),
+                "target={target}: {slice}"
+            );
+        }
+
+        // Headingless > 200 lines returns first 200 lines + pagination; symbolsOnly reports none.
+        let plain_slice = text_of(&engine.execute(
+            "rem_graph_node",
+            &serde_json::json!({"file": "docs/plain.md"}),
+        ));
+        assert!(
+            plain_slice.contains("1\tplain line 1")
+                && plain_slice.contains("200\tplain line 200")
+                && !plain_slice.contains("201\tplain line 201")
+                && plain_slice.contains("pass `offset`/`limit`"),
+            "got: {plain_slice}"
+        );
+        let plain_sym_only = text_of(&engine.execute(
+            "rem_graph_node",
+            &serde_json::json!({"file": "docs/plain.md", "symbolsOnly": true}),
+        ));
+        assert!(
+            plain_sym_only.contains("_No headings in this file._"),
+            "got: {plain_sym_only}"
+        );
+
+        // `line` is rejected on Markdown files with isError.
+        let line_err = engine.execute(
+            "rem_graph_node",
+            &serde_json::json!({"file": "docs/exact200.md", "line": 10}),
+        );
+        assert_eq!(line_err.is_error, Some(true));
+        assert!(
+            text_of(&line_err).contains("path:start-end"),
+            "got: {}",
+            text_of(&line_err)
+        );
+
+        // `[node] large_file_lines = 0` disables auto-outline.
+        let cfg_path = engine.project_root.join(".rem-graph-md-test.toml");
+        fs::write(&cfg_path, "[node]\nlarge_file_lines = 0\n").unwrap();
+        engine.config = Arc::new(rem_graph_core::config::Config::from_path(&cfg_path).unwrap());
+        let unblocked = text_of(&engine.execute(
+            "rem_graph_node",
+            &serde_json::json!({"file": "docs/over201.md"}),
+        ));
+        assert!(
+            unblocked.contains("1\t# Main Guide") && unblocked.contains("201\tdoc line 201"),
+            "got: {unblocked}"
+        );
+    }
+
+    #[test]
+    fn ext_node_markdown_admission_rejections_report_specific_reasons() {
+        let mut engine = test_engine();
+        // Configure an [indexing] exclude rule that must NOT block Markdown reads (AD-1).
+        let cfg_path = engine.project_root.join(".rem-graph-md-admit.toml");
+        fs::write(&cfg_path, "[indexing]\nexclude = [\".planning/**\"]\n").unwrap();
+        engine.config = Arc::new(rem_graph_core::config::Config::from_path(&cfg_path).unwrap());
+
+        write_project_file(&engine.project_root, ".planning/x/PLAN.md", "# Plan\nok\n");
+        write_project_file(&engine.project_root, ".git/notes.md", "# Git\n");
+        write_project_file(&engine.project_root, ".rem-graph/notes.md", "# Index\n");
+        write_project_file(
+            &engine.project_root,
+            "node_modules/pkg/README.md",
+            "# Dependency\n",
+        );
+        fs::create_dir_all(engine.project_root.join("docs/folder.md")).unwrap();
+
+        // Excluded from code indexing, still readable as Markdown.
+        let planned = engine.execute(
+            "rem_graph_node",
+            &serde_json::json!({"file": ".planning/x/PLAN.md"}),
+        );
+        assert_eq!(planned.is_error, None);
+        assert!(text_of(&planned).contains("1\t# Plan"));
+
+        // Missing file -> not_found.
+        let missing = engine.execute(
+            "rem_graph_node",
+            &serde_json::json!({"file": "docs/missing.md"}),
+        );
+        assert_eq!(missing.not_found, Some(true));
+        assert_eq!(missing.is_error, None);
+
+        // Policy / path rejections -> isError with specific reason.
+        for (arg, expected_fragment) in [
+            ("./.planning/x/PLAN.md", "invalid path"),
+            ("../escape.md", "invalid path"),
+            ("/etc/outside.md", "outside the project root"),
+            (".git/notes.md", "structurally excluded"),
+            (".rem-graph/notes.md", "structurally excluded"),
+            ("node_modules/pkg/README.md", "structurally excluded"),
+            ("docs/folder.md", "not a regular file"),
+        ] {
+            let tr = engine.execute("rem_graph_node", &serde_json::json!({"file": arg}));
+            assert_eq!(tr.is_error, Some(true), "arg={arg}: {}", text_of(&tr));
+            assert!(
+                text_of(&tr).contains(expected_fragment),
+                "arg={arg} expected `{expected_fragment}`, got: {}",
+                text_of(&tr)
+            );
+        }
+
+        #[cfg(unix)]
+        {
+            let target = engine.project_root.join(".planning/x/PLAN.md");
+            let link = engine.project_root.join("docs/link.md");
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            let sym_res = engine.execute(
+                "rem_graph_node",
+                &serde_json::json!({"file": "docs/link.md"}),
+            );
+            assert_eq!(sym_res.is_error, Some(true));
+            assert!(
+                text_of(&sym_res).contains("symbolic link"),
+                "got: {}",
+                text_of(&sym_res)
+            );
+        }
+    }
+
+    #[test]
+    fn ext_node_markdown_indexed_override_takes_existing_indexed_flow_relative_and_absolute() {
+        let mut engine = test_engine();
+        let src = "# Heading\nfn override_sym() {}\nline three\n";
+        put_indexed_source(&engine, "docs/override.md", src, Language::Rust, 1);
+        put_nodes(
+            &mut engine,
+            &[node_lang(
+                "override_sym",
+                "override_sym",
+                "docs/override.md",
+                2,
+                2,
+                NodeKind::Function,
+                Language::Rust,
+            )],
+        );
+
+        let rel_res = engine.execute(
+            "rem_graph_node",
+            &serde_json::json!({"file": "docs/override.md"}),
+        );
+        let rel_text = text_of(&rel_res);
+        assert!(
+            rel_text.contains("1 symbol") && !rel_text.contains("read from disk; not indexed"),
+            "indexed .md override must use indexed file view: {rel_text}"
+        );
+
+        let abs_path = engine.project_root.join("docs/override.md");
+        let abs_res = engine.execute(
+            "rem_graph_node",
+            &serde_json::json!({"file": abs_path.to_string_lossy()}),
+        );
+        assert_eq!(
+            text_of(&abs_res),
+            rel_text,
+            "absolute path to indexed .md must produce byte-identical output"
+        );
+
+        let canonical_abs = fs::canonicalize(&engine.project_root)
+            .unwrap()
+            .join("docs/override.md");
+        let canon_res = engine.execute(
+            "rem_graph_node",
+            &serde_json::json!({"file": canonical_abs.to_string_lossy()}),
+        );
+        assert_eq!(
+            text_of(&canon_res),
+            rel_text,
+            "canonical absolute path to indexed .md must produce byte-identical output"
+        );
+
+        let rel_slice = text_of(&engine.execute(
+            "rem_graph_node",
+            &serde_json::json!({"file": "docs/override.md:1-2"}),
+        ));
+        let abs_slice = text_of(&engine.execute(
+            "rem_graph_node",
+            &serde_json::json!({"file": format!("{}:1-2", abs_path.to_string_lossy())}),
+        ));
+        assert_eq!(abs_slice, rel_slice);
+    }
+
+    #[test]
+    fn ext_node_markdown_works_with_zero_indexed_files_and_unhealthy_watcher() {
+        let engine = test_engine();
+        write_project_file(
+            &engine.project_root,
+            "docs/guide.md",
+            "# Solo Doc\nWorks with zero indexed code files.\n",
+        );
+
+        let _guard = rem_graph_watch::register_watch_health_for_tests(
+            &engine.project_root,
+            rem_graph_watch::WatchHealth::Disabled {
+                reason: "test watcher disabled".to_string(),
+            },
+        );
+
+        let md = engine.execute(
+            "rem_graph_node",
+            &serde_json::json!({"file": "docs/guide.md"}),
+        );
+        assert_eq!(md.is_error, None);
+        let md_text = text_of(&md);
+        assert!(md_text.contains("1\t# Solo Doc"), "got: {md_text}");
+        assert!(
+            !md_text.contains("RemGraph cannot answer from this index"),
+            "Markdown read must not be refused when watcher is unhealthy: {md_text}"
+        );
+        assert!(
+            !md_text.contains("edited since the last index sync"),
+            "Markdown read must not emit a staleness banner: {md_text}"
+        );
+        assert!(engine.source_citations.borrow().is_empty());
+        assert!(engine.answer_files.borrow().is_empty());
+
+        // Non-Markdown with 0 indexed files still reports "No files indexed".
+        let code_empty = engine.execute("rem_graph_node", &serde_json::json!({"file": "x.rs"}));
+        assert!(text_of(&code_empty).contains("No files indexed"));
+
+        // Non-Markdown miss with indexed files uses updated "configs or non-Markdown files" message.
+        put_file(&engine, &file_rec("src/lib.rs", Language::Rust, 0));
+        let miss = engine.execute(
+            "rem_graph_node",
+            &serde_json::json!({"file": "config.toml"}),
+        );
+        assert_eq!(miss.not_found, Some(true));
+        assert!(
+            text_of(&miss).contains("configs or non-Markdown files"),
+            "got: {}",
+            text_of(&miss)
+        );
     }
 }

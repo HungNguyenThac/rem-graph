@@ -16,6 +16,7 @@ pub mod engine;
 pub mod explore_budget;
 pub mod flows;
 pub mod instructions;
+pub(crate) mod markdown;
 pub(crate) mod node;
 pub mod project_services;
 pub mod protocol;
