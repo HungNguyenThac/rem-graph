@@ -200,6 +200,56 @@ fn explore_returns_nonempty_structured_output() {
 }
 
 #[test]
+fn explore_skeleton_and_max_chars_reach_the_engine() {
+    let dir = TestDir::new("explore-skeleton");
+    let project = indexed_project(&dir);
+    let p = project.to_str().unwrap();
+
+    let help = run_in(dir.path(), &["explore", "--help"]);
+    assert!(
+        help.stdout.contains("--skeleton") && help.stdout.contains("--max-chars"),
+        "explore --help must list both flags: {}",
+        help.stdout
+    );
+
+    // Control: without the flag the same query carries source.
+    let full = run_in(dir.path(), &["explore", "Counter", "-p", p]);
+    assert!(full.stdout.contains("```"), "full mode: {}", full.stdout);
+
+    let run = run_in(
+        dir.path(),
+        &[
+            "explore",
+            "Counter",
+            "-p",
+            p,
+            "--skeleton",
+            "--max-chars",
+            "4000",
+        ],
+    );
+    assert!(run.ok, "explore --skeleton must succeed: {}", run.stderr);
+    assert!(
+        run.stdout.contains("### Relevant Files & Symbols") && !run.stdout.contains("```"),
+        "skeleton lists symbols without source: {}",
+        run.stdout
+    );
+    assert!(run.stdout.chars().count() <= 4000, "{}", run.stdout);
+
+    // The engine owns validation, so its error proves the value was forwarded.
+    let zero = run_in(
+        dir.path(),
+        &["explore", "Counter", "-p", p, "--max-chars", "0"],
+    );
+    assert!(
+        !zero.ok && zero.stderr.contains("maxChars must be a positive integer"),
+        "--max-chars 0 must fail closed: {} {}",
+        zero.stdout,
+        zero.stderr
+    );
+}
+
+#[test]
 fn explore_json_envelope_is_valid() {
     let dir = TestDir::new("explore-json");
     let project = indexed_project(&dir);

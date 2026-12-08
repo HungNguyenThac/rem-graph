@@ -616,8 +616,9 @@ enum Command {
     },
     /// Explore an area of the codebase (the shell equivalent of the MCP
     /// `rem_graph_explore` tool). Runs the SAME deterministic engine and prints
-    /// the same output — relevant symbols' verbatim source grouped by file plus
-    /// the call paths between them. NO LLM.
+    /// the same output — relevant symbols grouped by file plus the call paths
+    /// between them, with their verbatim source unless the answer is a
+    /// skeleton (`--skeleton` or `[explore] default_mode`). NO LLM.
     Explore {
         /// Symbol names or a natural-language question to explore.
         query: String,
@@ -628,6 +629,14 @@ enum Command {
         /// Max number of files to include source from (clamped 1..=20).
         #[arg(long = "max-files")]
         max_files: Option<usize>,
+        /// List symbols, line ranges and relationships without source,
+        /// whatever `[explore] default_mode` says.
+        #[arg(long)]
+        skeleton: bool,
+        /// Output cap in characters, clamped to 2000..=the project's ceiling
+        /// (a skeleton defaults to 6000). Must be positive.
+        #[arg(long = "max-chars")]
+        max_chars: Option<usize>,
         #[arg(short = 'j', long = "json")]
         json: bool,
     },
@@ -1001,8 +1010,17 @@ fn run(cli: Cli) -> Result<()> {
             query,
             path,
             max_files,
+            skeleton,
+            max_chars,
             json,
-        } => cmd_explore(query, path, max_files, json),
+        } => cmd_explore(ExploreCliOpts {
+            query,
+            path,
+            max_files,
+            skeleton,
+            max_chars,
+            json_output: json,
+        }),
         Command::Semantic {
             query,
             path,
@@ -5763,16 +5781,35 @@ fn cmd_probe(path: Option<PathBuf>, top_k: usize) -> Result<()> {
     Ok(())
 }
 
-fn cmd_explore(
+struct ExploreCliOpts {
     query: String,
     path: Option<PathBuf>,
     max_files: Option<usize>,
+    skeleton: bool,
+    max_chars: Option<usize>,
     json_output: bool,
-) -> Result<()> {
+}
+
+fn cmd_explore(opts: ExploreCliOpts) -> Result<()> {
+    let ExploreCliOpts {
+        query,
+        path,
+        max_files,
+        skeleton,
+        max_chars,
+        json_output,
+    } = opts;
     let project = resolve_required_project(path)?;
+    // Only what was given is sent: the engine owns defaults and validation.
     let mut args = json!({ "query": query });
     if let Some(max_files) = max_files {
         args["maxFiles"] = json!(max_files);
+    }
+    if skeleton {
+        args["mode"] = json!("skeleton");
+    }
+    if let Some(max_chars) = max_chars {
+        args["maxChars"] = json!(max_chars);
     }
     let result = match call_via_daemon(&project, "rem_graph_explore", &args, DAEMON_TOOL_TIMEOUT) {
         Some(result) => result,

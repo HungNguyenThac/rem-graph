@@ -1,19 +1,20 @@
 //! The MCP tool definitions (`tools/list` payload).
 //!
-//! The first 8 entries are embedded VERBATIM from the upstream live `tools/list`
-//! response (`upstream mcp/tools.ts:378-568`), captured into
-//! `tools_list.json`, so their names + input schemas are byte-identical to
-//! the upstream (`codegraph_trace`/`rem_graph_context` do NOT exist in the pinned
-//! snapshot). `rem_graph_check` is an ADDITIVE, non-upstream analysis tool (cycle
-//! detection) that runs ahead of the v1.0.1 pin; it is NOT part of the default
-//! surface. `rem_graph_semantic` (Semble's search, the locating half of
-//! explore) is additive too and IS listed by default, after the upstream four,
-//! whose definitions stay byte-equal to the golden. `rem_graph_flow` (the
-//! project's declared business flows) is additive and listed after it.
+//! The first 8 entries of `tools_list.json` take their names and order from the
+//! upstream live `tools/list` response (`upstream mcp/tools.ts:378-568`);
+//! their descriptions and some input schemas have since diverged
+//! (`docs/equivalence.md`). `codegraph_trace`/`rem_graph_context` do NOT exist
+//! in the pinned snapshot. `rem_graph_check` is an ADDITIVE, non-upstream
+//! analysis tool (cycle detection) that runs ahead of the v1.0.1 pin; it is NOT
+//! part of the default surface. `rem_graph_semantic` (Semble's search, the
+//! locating half of explore) is additive too and IS listed by default, after the
+//! upstream four, whose input schemas and annotations the golden pins.
+//! `rem_graph_flow` (the project's declared business flows) is additive and
+//! listed after it.
 
 use serde_json::Value;
 
-/// The raw tool-definition array (8 verbatim upstream tools + additive
+/// The raw tool-definition array (8 upstream tools + additive
 /// `rem_graph_check`, `rem_graph_export`, `rem_graph_semantic` and
 /// `rem_graph_flow`).
 const TOOLS_JSON: &str = include_str!("tools_list.json");
@@ -202,6 +203,14 @@ mod tests {
                 .contains("exact node ID"),
             "the public schema must advertise exact-ID lookup"
         );
+    }
+
+    /// Every session loads the listed definitions into its context, so their
+    /// size is a running cost: raise this only for a new tool or parameter.
+    #[test]
+    fn tool_definitions_stay_within_their_size_budget() {
+        let bytes = tool_definitions().to_string().len();
+        assert!(bytes <= 11_000, "tools_list.json grew to {bytes} bytes");
     }
 
     #[test]
