@@ -320,7 +320,7 @@ REM_GRAPH_MCP_TOOLS=explore,node,search,callers,impact,check rem-graph serve --m
 
 | Tool                 | Purpose                                                                                                                                                                                                                                                 |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rem_graph_explore`  | PRIMARY tool: blast radius + relationship map + dynamic-dispatch boundaries + source blocks (output is size-adaptive to project scale).                                                                                                                 |
+| `rem_graph_explore`  | PRIMARY tool: blast radius + relationship map + dynamic-dispatch boundaries + source blocks, or a source-free skeleton (output is size-adaptive to project scale).                                                                                      |
 | `rem_graph_search`   | FTS5 + multi-signal scored symbol search.                                                                                                                                                                                                               |
 | `rem_graph_node`     | Symbol-first reader (`symbol` or `symbols: [...]`, bodies by default + compact trail) or file slice (large files return a symbol map with line ranges first).                                                                                           |
 | `rem_graph_callers`  | Callers of a symbol (along calls/references/imports edges).                                                                                                                                                                                             |
@@ -356,8 +356,11 @@ plus the call/impact graph around them. Prefer it over individual `callers`/
 `mode` is `"full"` (source, as above) or `"skeleton"`: blast radius,
 relationships (at every project size), dynamic boundaries and the ranked files
 with their symbols, signatures (at most 120 characters) and `:start-end` lines,
-with no source. A file changed or missing since its last sync lists symbol names
-and kinds only. An omitted `mode` takes the project's setting:
+with no source. It lists at most 12 symbols per file, counts what it left out and
+ends with a `rem_graph_node(symbols: [...])` follow-up; `maxFiles` limits the
+files only when passed. A file changed or missing since its last sync lists symbol
+names and kinds only, without signatures or lines; the blast-radius `file:line`
+entries stay as indexed. An omitted `mode` takes the project's setting:
 
 ```toml
 [explore]
@@ -997,8 +1000,10 @@ inject context but _how much_:
   Latin, Cyrillic, Greek, CJK, Hangul, Arabic, Hebrew, Thai, and Devanagari
   scripts), OR a code-shaped token (`getUserId`, `get_user`, `Counter()`,
   `user.login`) that is verified as a real symbol in the index, runs
-  `rem_graph_explore` and injects its full output (capped at 9,000 UTF-8 bytes,
-  leaving wrapper headroom under Claude Code's 10,000-byte inline limit).
+  `rem_graph_explore` and injects its output (capped at 9,000 UTF-8 bytes,
+  leaving wrapper headroom under Claude Code's 10,000-byte inline limit). The
+  call passes no `mode`, so a project with `default_mode = "skeleton"` injects a
+  skeleton, without source.
 - **Plain words matching indexed symbols → short hint.** When the prompt has no
   structural keyword or verified token but its prose words match indexed
   symbol-name segments (e.g. `checkout state machine` → `CheckoutStateMachine`),
@@ -1058,10 +1063,11 @@ drifted file at them. Instead:
   (`FILE_MODE_MAX_LINES`, the same ceiling normal file mode uses). Over the cap,
   the body is omitted with a notice; the location and signature are still shown,
   flagged as possibly shifted.
-- **`rem_graph_explore`** flags a drifted file and disables adaptive, skeleton,
-  and cluster slicing for it. Whole-file rendering is correct by construction, so
-  a small file still comes back in full; a large one is omitted rather than
-  sliced.
+- **`rem_graph_explore`** in full mode flags a drifted file and disables adaptive,
+  skeleton, and cluster slicing for it. Whole-file rendering is correct by
+  construction, so a small file still comes back in full; a large one is omitted
+  rather than sliced. In skeleton mode the file keeps its symbol names and kinds
+  and loses its signatures and line ranges.
 
 Byte size stays gated separately by `indexing.max_file_size` (1 MiB default) —
 a file over that limit was never extracted, so its text is not served either way.

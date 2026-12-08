@@ -140,6 +140,16 @@ confined to `codegraph_explore` and `codegraph_status`.
     whole file. The MCP goldens (`initialize.json`, `tools_list.json`,
     `rem_graph_node.json`) are intentionally updated to pin this contract.
 
+- **`rem_graph_explore` source-free mode and caller-set cap.** The ported
+  `codegraph_explore` always returns source under the size tier's budget.
+  RemGraph adds optional `mode` (`"full"` | `"skeleton"`) and `maxChars` inputs,
+  CLI `--skeleton` / `--max-chars`, and `[explore] default_mode`. With none of
+  them set the output is unchanged. This skeleton is a whole-answer mode, not
+  colby's off-spine skeletonization below, which stays deferred
+  ([usage notes](../mcp.md#tool-usage-notes)).
+- **`initialize` instructions follow the listed tools.** Tools hidden by
+  `REM_GRAPH_MCP_TOOLS` are not recommended by the instructions
+  ([tool set](../mcp.md#default-vs-full-tool-set)).
 - **`codegraph_explore` relevance ranking (RWR/flow/skeletonization) is not
   ported; the size-adaptive output BUDGET is.** colby's `findRelevantContext`
   (`reference/colby/src/context/index.ts`) ranks the subgraph with
@@ -217,8 +227,8 @@ confined to `codegraph_explore` and `codegraph_status`.
   index has neither, so the port omits them (colby also omits them when there is
   nothing pending — which is the indexed-and-quiescent steady state).
 
-These are Tier-2 text-formatting differences (identical input schemas; equal
-output structure), not Tier-3 allowlist rules: they do not change a value the
+These are Tier-2 differences (additive inputs aside, identical input schemas and
+equal default output structure), not Tier-3 allowlist rules: they do not change a value the
 oracle compares on the SQLite golden surfaces.
 
 ## Kept different on purpose (KEEP-RUST)

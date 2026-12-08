@@ -43,7 +43,7 @@
 | `flows`           | Declared business flows: list, show, check, draft, import                                                                                 | `<action>` (`list`, `show`, `check`, `touched`, `draft`, `import`, `guide`), `-p`, `--dir`                                                 |
 | `terms`           | Query terms: when and how to add one, and whether every name still exists                                                                 | `<action>` (`guide`, `check`), `check` takes `-p`                                                                                          |
 | `export`          | Export the whole code graph as NetworkX node-link JSON                                                                                    | `-p/--path`, `-o/--out <file>`, `--no-centrality`                                                                                          |
-| `explore`         | Explore an area with the same deterministic engine/output as `rem_graph_explore`                                                          | `<query>`, `-p`, `--max-files <1..20>`, `-j/--json`                                                                                        |
+| `explore`         | Explore an area with the same deterministic engine/output as `rem_graph_explore`                                                          | `<query>`, `-p`, `--max-files <1..20>`, `--skeleton`, `--max-chars <N>`, `-j/--json`                                                       |
 | `semantic`        | Locate code by meaning with the `rem_graph_semantic` engine (Semble's hybrid search; JSON locations, symbol names and snippets, no graph) | `<query>`, `-p`, `--top-k` (default 5), `--max-snippet-lines` (default 10, `0` = locations only)                                           |
 | `node`            | Read one or more symbols (up to 10), an exact node ID, or an indexed file slice with the `rem_graph_node` engine                          | `<targets...>`, `-p`, `-f/--file`, `--symbols-only`, `--offset`, `--limit`, `--no-trail`, `-j/--json`, `--strict`                          |
 | `http`            | Inspect or stop detached HTTP MCP servers                                                                                                 | `<action>` (`list`, `status`, `stop`)                                                                                                      |
@@ -593,6 +593,28 @@ rem-graph skill update --target=zuno --global
 writes neither file. `--force` applies only to locally modified `SKILL.md`
 content; the instructions block is already explicitly installer-managed by its
 markers.
+
+---
+
+## `rem-graph explore` — skeleton and output cap
+
+```bash
+rem-graph explore "node lookup flow" -p . --skeleton --max-chars 4000
+```
+
+`--skeleton` and `--max-chars` are the `mode: "skeleton"` and `maxChars` inputs of
+`rem_graph_explore`; [the MCP reference](mcp.md#tool-usage-notes) defines what a
+skeleton holds and how the cap is clamped. `--max-chars 0` is an error.
+
+Without `--skeleton` the project's `[explore] default_mode` applies:
+
+```toml
+[explore]
+default_mode = "skeleton"  # "full" when absent or unreadable
+```
+
+No flag forces full mode in a project that defaults to a skeleton. There, read the
+bodies with `rem-graph node <symbols...> -p .`, or pass `mode: "full"` over MCP.
 
 ---
 
@@ -1863,7 +1885,8 @@ boundary, slow-file watchdog behavior, and the files to attach to a report.
 `rem-graph prompt-hook` is a hidden subcommand (not shown in `--help`). It accepts
 a query as an argument or reads one from stdin, runs `rem_graph_explore` against
 the nearest index (through the shared daemon, as `rem-graph explore` does), and
-prints structured context. HIGH-tier Explore text is
+prints structured context, in the project's `[explore] default_mode`. HIGH-tier
+Explore text is
 capped at 9,000 UTF-8 bytes so the complete wrapper stays below Claude Code's
 10,000-byte inline hook-output limit; truncation never splits a multi-byte
 character. A prompt that is entirely a host envelope, past leading and trailing

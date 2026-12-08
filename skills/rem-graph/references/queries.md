@@ -22,6 +22,14 @@ the worktree as a second target. A syntax or routing error is not a miss.
   Do not append an identifier to a plain question. In the comparison run that
   found a few more names but lost most of the files; ask the question and the
   name as two calls.
+- **Size of an `explore` answer:** `mode: "skeleton"` lists files, symbols,
+  signatures, line ranges and relationships with no source (6000 characters unless
+  `maxChars` says otherwise). Follow it with `rem_graph_node(symbols: [...])`; a
+  skeleton is not source you have read. `maxChars`, at least 2000, caps either
+  mode (CLI: `--skeleton`, `--max-chars N`). A project can make the skeleton its
+  default (`[explore] default_mode = "skeleton"` in `.rem-graph/config.toml`):
+  when an answer says `Skeleton view` and you need the source, call `node`, or
+  repeat over MCP with `mode: "full"` (the CLI has no flag for it).
 - **Meaning:** use `rem_graph_semantic` with `maxSnippetLines: 0` for locations,
   then inspect a symbol with `node`. Read all five results: rank 1 is often
   wrong and the right range is often missing from the top five, so when none

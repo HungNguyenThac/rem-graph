@@ -18,6 +18,9 @@ unavailable, use the configured MCP tools or state the limitation. Note
 `index.semantic.model`: when it is false, plain questions locate almost nothing,
 so work from names and declared terms.
 
+A session may list only some of the MCP tools. For one it does not list, use the
+CLI: `status`, `callees`, `impact`, `files`, `flows list` and `flows show <id>`.
+
 ## Workflow for a task
 
 1. **Known name(s):** `node` directly (`symbol` or `symbols: [...]`, up to 10 in
@@ -30,7 +33,10 @@ so work from names and declared terms.
 2. **Only the behavior is known:** one `explore` with a plain English question
    per area. If the answer opens with `Flows this question names`, those steps are
    the work area: extend them instead of writing beside them. Do not append an
-   identifier to the question; ask for the name in a second call.
+   identifier to the question; ask for the name in a second call. To locate
+   before reading, ask for a skeleton (`mode: "skeleton"`, CLI `--skeleton`):
+   symbols, line ranges and relationships without source. Then `node` the symbols
+   you need.
 3. **Still unsure where:** `semantic` with `maxSnippetLines: 0`. Read all five
    results, not just the first. If none fits, run `explore` on the same question.
 4. **Before editing:** `impact` on the symbol you change. Calls are not the whole
