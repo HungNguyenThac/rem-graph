@@ -55,6 +55,32 @@ pub struct Config {
     /// value there does not fail the whole file.
     #[serde(default)]
     pub node: Option<toml::Value>,
+    /// `[explore]` as written, read by [`Config::explore_settings`] so a wrong
+    /// value there does not fail the whole file.
+    #[serde(default)]
+    pub explore: Option<toml::Value>,
+}
+
+/// `[explore]`: default rendering mode for `rem_graph_explore` / `rem-graph explore`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct ExploreConfig {
+    /// Default output mode when the caller omits `mode` (`"full"` or `"skeleton"`).
+    pub default_mode: ExploreDefaultMode,
+    /// Keys not read here, kept so they can be warned about.
+    #[serde(flatten)]
+    pub unknown: BTreeMap<String, toml::Value>,
+}
+
+/// `[explore] default_mode`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ExploreDefaultMode {
+    /// Include verbatim source snippets up to the tier budget.
+    #[default]
+    Full,
+    /// Return structure, relationships, and ranked symbol signatures with line ranges.
+    Skeleton,
 }
 
 /// Default line threshold above which file-mode `rem_graph_node` without an
@@ -522,6 +548,30 @@ impl Config {
         }
     }
 
+    /// The `[explore]` settings, and what to warn about: a section that cannot
+    /// be read falls back to defaults (`full`) and an unknown key is warned
+    /// about and ignored.
+    #[must_use]
+    pub fn explore_settings(&self) -> (ExploreConfig, Vec<String>) {
+        let Some(written) = &self.explore else {
+            return (ExploreConfig::default(), Vec::new());
+        };
+        match written.clone().try_into::<ExploreConfig>() {
+            Ok(settings) => {
+                let warnings = settings
+                    .unknown
+                    .keys()
+                    .map(|key| format!("unknown [explore] key `{key}` ignored"))
+                    .collect();
+                (settings, warnings)
+            }
+            Err(error) => (
+                ExploreConfig::default(),
+                vec![format!("[explore] ignored, using the defaults: {error}")],
+            ),
+        }
+    }
+
     /// Load the PROCESS-BOOTSTRAP config, before any project is addressed.
     ///
     /// Precedence is exactly the project-independent prefix of
@@ -962,6 +1012,32 @@ max_file_size = 2097152
 
         let (fallback, warnings) = settings("[node]\nlarge_file_lines = \"many\"\n");
         assert_eq!(fallback, NodeConfig::default());
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+    }
+
+    #[test]
+    fn explore_settings_default_read_and_survive_a_wrong_value() {
+        let settings = |text: &str| toml::from_str::<Config>(text).unwrap().explore_settings();
+        assert_eq!(settings(""), (ExploreConfig::default(), Vec::new()));
+        assert_eq!(
+            ExploreConfig::default().default_mode,
+            ExploreDefaultMode::Full
+        );
+
+        let (skeleton, warnings) = settings("[explore]\ndefault_mode = \"skeleton\"\n");
+        assert_eq!(skeleton.default_mode, ExploreDefaultMode::Skeleton);
+        assert!(warnings.is_empty());
+
+        let (with_unknown, warnings) = settings("[explore]\ndefault_mode = \"full\"\nextra = 1\n");
+        assert_eq!(with_unknown.default_mode, ExploreDefaultMode::Full);
+        assert_eq!(warnings, ["unknown [explore] key `extra` ignored"]);
+
+        let (fallback, warnings) = settings("[explore]\ndefault_mode = \"brief\"\n");
+        assert_eq!(fallback, ExploreConfig::default());
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+
+        let (wrong_type, warnings) = settings("[explore]\ndefault_mode = 42\n");
+        assert_eq!(wrong_type, ExploreConfig::default());
         assert_eq!(warnings.len(), 1, "{warnings:?}");
     }
 

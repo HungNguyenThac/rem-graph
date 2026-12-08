@@ -14,7 +14,7 @@ use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::declarations::{Health, check_terms};
-use rem_graph_core::config::Config;
+use rem_graph_core::config::{Config, ExploreDefaultMode};
 use rem_graph_core::deprioritize::DeprioritizeMatcher;
 use rem_graph_core::file_class::{is_generated_file, is_test_file};
 use rem_graph_core::flows::Flows;
@@ -29,7 +29,9 @@ use rem_graph_store::Store;
 use serde_json::Value;
 
 use crate::dynamic_boundaries::scan_dynamic_dispatch;
-use crate::explore_budget::{ExploreOutputBudget, get_explore_output_budget};
+use crate::explore_budget::{
+    ExploreOutputBudget, get_explore_output_budget, resolve_explore_max_chars,
+};
 use crate::node::{
     HINT_SYMBOL_CAP, MAX_NODE_SYMBOLS, NodeRenderOpts, file_symbol_map_section,
     format_large_file_guidance, format_node_details, format_trail_entries, logical_line_count,
@@ -2078,11 +2080,30 @@ impl RemGraphEngine {
             Err(msg) => return Ok(ToolResult::error(msg)),
         };
 
+        let (explore_cfg, cfg_warnings) = self.config.explore_settings();
+        for warning in cfg_warnings {
+            tracing::warn!("{warning}");
+        }
+        let mode = match parse_explore_mode(args, explore_cfg.default_mode) {
+            Ok(m) => m,
+            Err(msg) => return Ok(ToolResult::error(msg)),
+        };
+        let asked_max_chars = match parse_explore_max_chars(args) {
+            Ok(n) => n,
+            Err(msg) => return Ok(ToolResult::error(msg)),
+        };
+        let is_skeleton = mode == ExploreDefaultMode::Skeleton;
+
         // Resolve the adaptive output budget from the project's indexed file
         // count (`tools.ts:2024-2029`), falling back to the largest tier if
         // stats are unavailable.
         let indexed_file_count = self.store.file_count().ok();
-        let budget = get_explore_output_budget(indexed_file_count.unwrap_or(i64::MAX));
+        let mut budget = get_explore_output_budget(indexed_file_count.unwrap_or(i64::MAX));
+        let max_chars = resolve_explore_max_chars(&budget, is_skeleton, asked_max_chars);
+        if !is_skeleton && asked_max_chars.is_some() {
+            budget.max_output_chars = max_chars;
+            budget.max_chars_per_file = budget.max_chars_per_file.min(max_chars);
+        }
         // `clamp((args.maxFiles) || budget.defaultMaxFiles, 1, 20)`
         // (`tools.ts:2030`).
         let asked_max_files = args
@@ -2129,8 +2150,9 @@ impl RemGraphEngine {
         self.answer_question.replace(Some(asked.to_string()));
         let (terms, explore_note) = self.expand_terms(asked);
         let match_query = terms.apply(asked).into_owned();
-        // A fifth of the answer at most, so that source still dominates it.
-        let flow_block = self.flow_block(asked, budget.max_output_chars / 5);
+        // A fifth of the answer at most, so that source (or skeleton symbols)
+        // still dominates it.
+        let flow_block = self.flow_block(asked, max_chars / 5);
         let exact = self.exact_targets(asked, &terms.added, &path_extraction.line_anchors);
         let semantic = self.semantic_seeds(asked, &terms);
         // A long bag of names and descriptive words is seeded by meaning, not
@@ -2272,30 +2294,6 @@ impl RemGraphEngine {
         }
         lines.push(String::new());
 
-        if let Some(blast) = self.build_blast_radius(&subgraph)? {
-            lines.push(blast);
-        }
-
-        // Relationships, gated + capped by the budget (`tools.ts:2386-2414`).
-        if budget.include_relationships
-            && let Some(rel) =
-                self.build_relationships(&subgraph, budget.max_edges_per_relationship_kind)
-        {
-            lines.push(rel);
-        }
-
-        // Ports `buildDynamicBoundaries` (#687, `tools.ts:1706-1760`). The upstream
-        // emits this inside the flow output, before the source bodies; the
-        // simplified port keeps that relative order: after relationships.
-        if let Some(boundaries) = self.build_dynamic_boundaries(&subgraph)? {
-            lines.push(boundaries);
-        }
-
-        lines.push("### Source Code".to_string());
-        lines.push(String::new());
-        lines.push("> The code below is the **verbatim, current on-disk source** of these files — re-read from disk on this call and line-numbered, byte-for-byte identical to what the Read tool returns. It is NOT a summary, outline, or stale cache. Treat each block as a Read you have already performed: do not Read a file shown here.".to_string());
-        lines.push(String::new());
-
         // Hard-drop test/spec/icon/i18n files unless the query mentions tests, and
         // only when >=2 non-low-value files remain (else tests are the only signal
         // here). Applied at EVERY size tier: the rem-graph reference removed the
@@ -2315,6 +2313,54 @@ impl RemGraphEngine {
                 file_order = non_low;
             }
         }
+
+        if is_skeleton {
+            let blast = self.build_blast_radius(&subgraph)?;
+            let relationships =
+                self.build_relationships(&subgraph, budget.max_edges_per_relationship_kind);
+            let boundaries = self.build_dynamic_boundaries(&subgraph, false)?;
+            let candidate_files: Vec<&String> = if asked_max_files.is_some() {
+                file_order.into_iter().take(max_files).collect()
+            } else {
+                file_order
+            };
+            let output = self.render_explore_skeleton(
+                SkeletonSections {
+                    header_lines: &lines,
+                    blast: blast.as_deref(),
+                    relationships: relationships.as_deref(),
+                    boundaries: boundaries.as_deref(),
+                },
+                &subgraph,
+                &candidate_files,
+                max_chars,
+            );
+            return Ok(ToolResult::text(output));
+        }
+
+        if let Some(blast) = self.build_blast_radius(&subgraph)? {
+            lines.push(blast);
+        }
+
+        // Relationships, gated + capped by the budget (`tools.ts:2386-2414`).
+        if budget.include_relationships
+            && let Some(rel) =
+                self.build_relationships(&subgraph, budget.max_edges_per_relationship_kind)
+        {
+            lines.push(rel);
+        }
+
+        // Ports `buildDynamicBoundaries` (#687, `tools.ts:1706-1760`). The upstream
+        // emits this inside the flow output, before the source bodies; the
+        // simplified port keeps that relative order: after relationships.
+        if let Some(boundaries) = self.build_dynamic_boundaries(&subgraph, true)? {
+            lines.push(boundaries);
+        }
+
+        lines.push("### Source Code".to_string());
+        lines.push(String::new());
+        lines.push("> The code below is the **verbatim, current on-disk source** of these files — re-read from disk on this call and line-numbered, byte-for-byte identical to what the Read tool returns. It is NOT a summary, outline, or stale cache. Treat each block as a Read you have already performed: do not Read a file shown here.".to_string());
+        lines.push(String::new());
 
         // Step through ranked files under the total + per-file budget. A file's
         // source is rendered WHOLE when small enough, else clustered; an
@@ -2601,7 +2647,18 @@ impl RemGraphEngine {
         // so trailing whole sections drop rather than slicing a method body
         // (`tools.ts:2954-2975`).
         let output = lines.join("\n");
-        let hard_ceiling = ((budget.max_output_chars as f64 * 1.5).round() as usize).min(25000);
+        let hard_ceiling = if asked_max_chars.is_some() {
+            if output.len() > max_chars {
+                let note_overhead = truncation_note(true)
+                    .len()
+                    .max(truncation_note(false).len());
+                max_chars.saturating_sub(note_overhead)
+            } else {
+                max_chars
+            }
+        } else {
+            ((budget.max_output_chars as f64 * 1.5).round() as usize).min(25000)
+        };
         let trimmed_paths: Vec<&str> = trimmed_shown
             .iter()
             .map(|(path, _)| path.as_str())
@@ -2629,6 +2686,168 @@ impl RemGraphEngine {
                 .extend(excluded_files.into_iter().take(shown).cloned());
         }
         Ok(ToolResult::text(output))
+    }
+
+    /// Render `rem_graph_explore` in `"skeleton"` mode: header, optional flow
+    /// block, blast radius, relationships (always on), dynamic boundaries, and
+    /// `### Relevant Files & Symbols` with 120-char signatures and `:start-end`
+    /// line ranges — capped at `max_chars`, without code fences or source
+    /// citations, ending with a `rem_graph_node(symbols: [...])` follow-up hint.
+    fn render_explore_skeleton(
+        &self,
+        sections: SkeletonSections<'_>,
+        subgraph: &ExploreSubgraph,
+        file_order: &[&String],
+        max_chars: usize,
+    ) -> String {
+        const SKELETON_SIG_MAX_CHARS: usize = 120;
+        const SKELETON_SYMBOLS_PER_FILE: usize = 12;
+
+        let hint_symbols = skeleton_hint_symbols(subgraph, file_order, 4);
+        let hint_list = if hint_symbols.is_empty() {
+            "...".to_string()
+        } else {
+            hint_symbols
+                .iter()
+                .map(|s| format!("\"{s}\""))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let hint = format!(
+            "> Skeleton view (source omitted). Call `rem_graph_node(symbols: [{hint_list}])` for symbol bodies, or `rem_graph_explore(..., mode: \"full\")` for full source."
+        );
+        let hint_reserve = hint.len() + 2; // "\n\n" + hint
+        let body_ceiling = max_chars.saturating_sub(hint_reserve);
+        let min_symbols_room = (max_chars / 3).max(600).min(body_ceiling);
+        let preamble_ceiling = body_ceiling.saturating_sub(min_symbols_room);
+
+        let mut out = sections.header_lines.join("\n");
+        while out.ends_with('\n') {
+            out.pop();
+        }
+        if out.len() > preamble_ceiling {
+            out = trim_to_line_or_char_boundary(&out, preamble_ceiling);
+        }
+
+        // Preserve full-mode section order (blast radius -> relationships ->
+        // dynamic boundaries) while ensuring blast radius never starves
+        // Relationships when tight.
+        if let Some(blast_text) = sections.blast {
+            let blast_ceiling = if sections.relationships.is_some() {
+                let remaining = preamble_ceiling.saturating_sub(out.len());
+                out.len() + remaining / 2
+            } else {
+                preamble_ceiling
+            };
+            append_trimmed_skeleton_section(&mut out, blast_text, blast_ceiling);
+        }
+        if let Some(rel_text) = sections.relationships {
+            append_trimmed_skeleton_section(&mut out, rel_text, preamble_ceiling);
+        }
+        if let Some(bound_text) = sections.boundaries {
+            append_trimmed_skeleton_section(&mut out, bound_text, preamble_ceiling);
+        }
+
+        let heading = "\n\n### Relevant Files & Symbols";
+        if out.len() + heading.len() <= body_ceiling {
+            out.push_str(heading);
+            let mut files_omitted = 0usize;
+            for (idx, file_path) in file_order.iter().enumerate() {
+                let remaining_after = file_order.len().saturating_sub(idx + 1);
+                let tail_reserve = if remaining_after > 0 {
+                    omitted_files_note(remaining_after).len() + 2
+                } else {
+                    0
+                };
+                let avail_end = body_ceiling.saturating_sub(tail_reserve);
+
+                let (symbol_lines, extra_syms) = format_skeleton_file_symbols(
+                    subgraph,
+                    file_path,
+                    SKELETON_SYMBOLS_PER_FILE,
+                    SKELETON_SIG_MAX_CHARS,
+                );
+                let file_header = format!("\n\n#### {file_path}");
+                let mut full_block = file_header.clone();
+                for line in &symbol_lines {
+                    full_block.push('\n');
+                    full_block.push_str(line);
+                }
+                if extra_syms > 0 {
+                    full_block.push_str(&format!("\n- … +{extra_syms} more"));
+                }
+
+                if out.len() + full_block.len() <= avail_end {
+                    out.push_str(&full_block);
+                    self.answer_files.borrow_mut().insert((*file_path).clone());
+                    continue;
+                }
+
+                // Partial file fit: include heading + leading symbol lines if
+                // at least one symbol line (or heading alone when empty) fits.
+                if out.len() + file_header.len() <= avail_end {
+                    if symbol_lines.is_empty() {
+                        out.push_str(&file_header);
+                        self.answer_files.borrow_mut().insert((*file_path).clone());
+                        continue;
+                    }
+                    let mut partial = file_header;
+                    let mut included_syms = 0usize;
+                    let total_syms = symbol_lines.len() + extra_syms;
+                    for line in &symbol_lines {
+                        let remaining_syms = total_syms.saturating_sub(included_syms + 1);
+                        let more_len = if remaining_syms > 0 {
+                            format!("\n- … +{remaining_syms} more").len()
+                        } else {
+                            0
+                        };
+                        if out.len() + partial.len() + 1 + line.len() + more_len <= avail_end {
+                            partial.push('\n');
+                            partial.push_str(line);
+                            included_syms += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    if included_syms > 0 {
+                        let omitted_syms = total_syms.saturating_sub(included_syms);
+                        if omitted_syms > 0 {
+                            partial.push_str(&format!("\n- … +{omitted_syms} more"));
+                        }
+                        out.push_str(&partial);
+                        self.answer_files.borrow_mut().insert((*file_path).clone());
+                        files_omitted = remaining_after;
+                        break;
+                    }
+                }
+
+                files_omitted = file_order.len() - idx;
+                break;
+            }
+            if files_omitted > 0 {
+                let note = format!("\n\n{}", omitted_files_note(files_omitted));
+                if out.len() + note.len() <= body_ceiling {
+                    out.push_str(&note);
+                }
+            }
+        }
+
+        while out.ends_with('\n') {
+            out.pop();
+        }
+        if out.len() + 2 + hint.len() <= max_chars {
+            out.push_str("\n\n");
+            out.push_str(&hint);
+        } else if hint.len() <= max_chars {
+            let prefix_limit = max_chars.saturating_sub(hint.len() + 2);
+            out = trim_to_line_or_char_boundary(&out, prefix_limit);
+            out.push_str("\n\n");
+            out.push_str(&hint);
+        }
+        if out.len() > max_chars {
+            out.truncate(out.floor_char_boundary(max_chars));
+        }
+        out
     }
 
     /// Why an explore came back empty (upstream #1904). Explore matches names
@@ -4524,6 +4743,7 @@ impl RemGraphEngine {
     fn build_dynamic_boundaries(
         &self,
         subgraph: &ExploreSubgraph,
+        include_source: bool,
     ) -> anyhow::Result<Option<String>> {
         const MAX_NOTES: usize = 4;
         const MAX_SCAN: usize = 8;
@@ -4603,7 +4823,12 @@ impl RemGraphEngine {
         ];
         out.extend(notes);
         out.push(String::new());
-        out.push("> These sites choose their call target at runtime (registry / bus / reflection) — the site shown IS where the flow continues. To follow it, run rem_graph_explore or rem_graph_node on a candidate; source for the sites above is included below.".to_string());
+        let note = if include_source {
+            "> These sites choose their call target at runtime (registry / bus / reflection) — the site shown IS where the flow continues. To follow it, run rem_graph_explore or rem_graph_node on a candidate; source for the sites above is included below."
+        } else {
+            "> These sites choose their call target at runtime (registry / bus / reflection) — the site shown IS where the flow continues. To follow it, run rem_graph_explore or rem_graph_node on a candidate."
+        };
+        out.push(note.to_string());
         out.push(String::new());
         Ok(Some(out.join("\n")))
     }
@@ -6787,7 +7012,7 @@ fn cut_at_section_boundary(
     if output.len() <= ceiling {
         return (output.to_string(), output.len());
     }
-    let cut = &output[..ceiling];
+    let cut = &output[..output.floor_char_boundary(ceiling)];
     let last_section = cut.rfind("\n#### ");
     let boundary = match last_section {
         Some(i) if (i as f64) > ceiling as f64 * 0.5 => i,
@@ -6805,11 +7030,220 @@ fn cut_at_section_boundary(
     )
 }
 
+struct SkeletonSections<'a> {
+    header_lines: &'a [String],
+    blast: Option<&'a str>,
+    relationships: Option<&'a str>,
+    boundaries: Option<&'a str>,
+}
+
 fn require_string(args: &Value, field: &str) -> Result<String, String> {
     match args.get(field).and_then(Value::as_str) {
         Some(s) if !s.is_empty() => Ok(s.to_string()),
         _ => Err(format!("{field} must be a non-empty string")),
     }
+}
+
+fn parse_explore_mode(
+    args: &Value,
+    default_mode: ExploreDefaultMode,
+) -> Result<ExploreDefaultMode, String> {
+    match args.get("mode") {
+        None | Some(Value::Null) => Ok(default_mode),
+        Some(Value::String(s)) => match s.as_str() {
+            "full" => Ok(ExploreDefaultMode::Full),
+            "skeleton" => Ok(ExploreDefaultMode::Skeleton),
+            other => Err(format!(
+                "Invalid mode \"{other}\": expected \"full\" or \"skeleton\""
+            )),
+        },
+        Some(_) => Err("mode must be \"full\" or \"skeleton\"".to_string()),
+    }
+}
+
+fn parse_explore_max_chars(args: &Value) -> Result<Option<usize>, String> {
+    match args.get("maxChars") {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => match v.as_u64() {
+            Some(n) if n > 0 => Ok(Some(usize::try_from(n).unwrap_or(usize::MAX))),
+            _ => Err("maxChars must be a positive integer".to_string()),
+        },
+    }
+}
+
+fn truncate_sig_chars(s: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    let mut chars = s.chars();
+    if chars.clone().nth(max_chars).is_none() {
+        return s.to_string();
+    }
+    let mut out: String = chars.by_ref().take(max_chars.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+fn trim_to_line_or_char_boundary(text: &str, limit: usize) -> String {
+    if text.len() <= limit {
+        return text.to_string();
+    }
+    let prefix = &text[..text.floor_char_boundary(limit)];
+    if let Some(nl) = prefix.rfind('\n')
+        && nl > 0
+    {
+        return prefix[..nl].trim_end().to_string();
+    }
+    prefix.trim_end().to_string()
+}
+
+fn append_trimmed_skeleton_section(out: &mut String, section: &str, ceiling: usize) {
+    let trimmed = section.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let sep = if out.is_empty() { "" } else { "\n\n" };
+    if out.len() + sep.len() + trimmed.len() <= ceiling {
+        out.push_str(sep);
+        out.push_str(trimmed);
+        return;
+    }
+    let avail = ceiling.saturating_sub(out.len() + sep.len());
+    const TRIM_TAIL: &str = "\n- … (trimmed)";
+    if avail <= TRIM_TAIL.len() + 32 {
+        return;
+    }
+    let budget = avail - TRIM_TAIL.len();
+    let mut kept = String::new();
+    let mut kept_lines = 0usize;
+    for line in trimmed.lines() {
+        let extra = if kept.is_empty() { 0 } else { 1 } + line.len();
+        if kept.len() + extra > budget {
+            break;
+        }
+        if !kept.is_empty() {
+            kept.push('\n');
+        }
+        kept.push_str(line);
+        kept_lines += 1;
+    }
+    if kept_lines >= 2 {
+        out.push_str(sep);
+        out.push_str(kept.trim_end());
+        out.push_str(TRIM_TAIL);
+    }
+}
+
+fn omitted_files_note(count: usize) -> String {
+    format!(
+        "_… and {count} more relevant file{} omitted_",
+        plural(count)
+    )
+}
+
+fn format_skeleton_file_symbols(
+    subgraph: &ExploreSubgraph,
+    file_path: &str,
+    per_file_cap: usize,
+    sig_max_chars: usize,
+) -> (Vec<String>, usize) {
+    let mut nodes: Vec<&Node> = subgraph
+        .nodes
+        .iter()
+        .filter(|n| {
+            n.file_path == file_path
+                && !matches!(n.kind, NodeKind::File | NodeKind::Import | NodeKind::Export)
+        })
+        .collect();
+    if nodes.is_empty() {
+        return (Vec::new(), 0);
+    }
+    let total = nodes.len();
+    if total > per_file_cap {
+        nodes.sort_by(|a, b| {
+            let rank = |n: &Node| -> u8 {
+                if subgraph.is_exact(&n.id) {
+                    0
+                } else if subgraph.roots.iter().any(|r| r == &n.id) {
+                    1
+                } else {
+                    2
+                }
+            };
+            rank(a)
+                .cmp(&rank(b))
+                .then_with(|| a.start_line.cmp(&b.start_line))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        nodes.truncate(per_file_cap);
+    }
+    nodes.sort_by(|a, b| {
+        a.start_line
+            .cmp(&b.start_line)
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    let lines = nodes
+        .into_iter()
+        .map(|n| {
+            let sig = n
+                .signature
+                .as_deref()
+                .map(crate::node::normalize_ws)
+                .filter(|s| !s.is_empty())
+                .map(|s| {
+                    let safe = s.replace("```", "` ` `");
+                    format!(" {}", truncate_sig_chars(&safe, sig_max_chars))
+                })
+                .unwrap_or_default();
+            let loc = if n.end_line > n.start_line {
+                format!(":{}-{}", n.start_line, n.end_line)
+            } else {
+                format!(":{}", n.start_line)
+            };
+            format!("- `{}` ({}){} — {}", n.name, n.kind.as_str(), sig, loc)
+        })
+        .collect();
+    let omitted = total.saturating_sub(per_file_cap);
+    (lines, omitted)
+}
+
+fn skeleton_hint_symbols(
+    subgraph: &ExploreSubgraph,
+    file_order: &[&String],
+    cap: usize,
+) -> Vec<String> {
+    fn push_node(names: &mut Vec<String>, cap: usize, n: &Node) {
+        if names.len() >= cap
+            || matches!(n.kind, NodeKind::File | NodeKind::Import | NodeKind::Export)
+            || n.name == "constructor"
+        {
+            return;
+        }
+        if !names.iter().any(|existing| existing == &n.name) {
+            names.push(n.name.clone());
+        }
+    }
+
+    let mut names = Vec::new();
+    for id in subgraph.exact_ids.iter().chain(&subgraph.roots) {
+        if let Some(n) = subgraph.node(id) {
+            push_node(&mut names, cap, n);
+        }
+    }
+    if names.len() < cap {
+        for file_path in file_order {
+            let mut in_file: Vec<&Node> = subgraph
+                .nodes
+                .iter()
+                .filter(|n| n.file_path == **file_path)
+                .collect();
+            in_file.sort_by_key(|n| n.start_line);
+            for n in in_file {
+                push_node(&mut names, cap, n);
+            }
+        }
+    }
+    names
 }
 
 #[cfg(test)]
@@ -13931,5 +14365,264 @@ mod tests {
             !sub.rescued_files.contains("src/widget.ts"),
             "a type in the seed's own file is on-screen, not rescued"
         );
+    }
+
+    #[test]
+    fn explore_invalid_mode_and_max_chars_fail_closed() {
+        let engine = test_engine();
+        for bad_args in [
+            serde_json::json!({"query": "foo", "mode": "brief"}),
+            serde_json::json!({"query": "foo", "mode": 123}),
+            serde_json::json!({"query": "foo", "maxChars": 0}),
+            serde_json::json!({"query": "foo", "maxChars": -5}),
+            serde_json::json!({"query": "foo", "maxChars": 500.5}),
+            serde_json::json!({"query": "foo", "maxChars": "4000"}),
+            serde_json::json!({"query": "foo", "maxChars": true}),
+        ] {
+            let tr = engine.execute("rem_graph_explore", &bad_args);
+            assert_eq!(
+                tr.is_error,
+                Some(true),
+                "expected ToolResult::error for {bad_args}, got: {}",
+                text_of(&tr)
+            );
+        }
+    }
+
+    #[test]
+    fn explore_skeleton_mode_emits_structure_relationships_and_no_code_fences() {
+        let mut engine = test_engine();
+        // Tiny tier (<150 files) where full mode gates Relationships off;
+        // skeleton mode must always include ### Relationships.
+        let src = (1..=40)
+            .map(|i| format!("// line {i}\nfn helper_{i}() {{}}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        put_indexed_source(&engine, "src/order.rs", &src, Language::Rust, 1);
+
+        let long_utf8_sig = format!(
+            "pub fn processOrder({}) -> Result<(), Error>",
+            "α".repeat(160)
+        );
+        let mut root = node_lang(
+            "processOrder",
+            "processOrder",
+            "src/order.rs",
+            5,
+            18,
+            NodeKind::Function,
+            Language::Rust,
+        );
+        root.signature = Some(long_utf8_sig);
+        let mut callee = node_lang(
+            "validateOrder",
+            "validateOrder",
+            "src/order.rs",
+            22,
+            34,
+            NodeKind::Function,
+            Language::Rust,
+        );
+        callee.signature = Some("fn validateOrder(order: &Order) -> bool".to_string());
+        put_nodes(&mut engine, &[root.clone(), callee.clone()]);
+        put_edges(
+            &mut engine,
+            &[mk_edge(
+                &root.id,
+                &callee.id,
+                rem_graph_core::types::EdgeKind::Calls,
+            )],
+        );
+
+        let tr = engine.execute(
+            "rem_graph_explore",
+            &serde_json::json!({"query": "processOrder", "mode": "skeleton"}),
+        );
+        assert_ne!(tr.is_error, Some(true));
+        let txt = text_of(&tr);
+
+        assert!(
+            !txt.contains("```"),
+            "skeleton must emit no code fences:\n{txt}"
+        );
+        assert!(
+            !txt.contains("### Source Code"),
+            "skeleton must not emit Source Code:\n{txt}"
+        );
+        assert!(
+            !txt.contains("Complete source"),
+            "skeleton must not emit completeness signal:\n{txt}"
+        );
+        assert!(
+            txt.contains("### Relationships"),
+            "skeleton must include Relationships even on tiny tier:\n{txt}"
+        );
+        assert!(
+            txt.contains("processOrder → validateOrder"),
+            "expected edge in Relationships:\n{txt}"
+        );
+        assert!(
+            txt.contains("### Relevant Files & Symbols"),
+            "expected Relevant Files & Symbols:\n{txt}"
+        );
+        assert!(
+            txt.contains(":5-18") && txt.contains(":22-34"),
+            "expected :start-end line ranges:\n{txt}"
+        );
+        assert!(
+            txt.contains("… — :5-18"),
+            "expected 120-char UTF-8 signature truncation:\n{txt}"
+        );
+        assert!(
+            txt.contains("rem_graph_node(symbols: ["),
+            "expected rem_graph_node(symbols: [...]) hint:\n{txt}"
+        );
+        assert!(
+            txt.len() <= crate::explore_budget::SKELETON_DEFAULT_MAX_CHARS,
+            "skeleton exceeded default 6000-char cap: {} chars",
+            txt.len()
+        );
+        assert!(
+            engine.source_citations.borrow().is_empty(),
+            "skeleton mode must not call mark_source_cited"
+        );
+    }
+
+    #[test]
+    fn explore_config_default_mode_skeleton_and_explicit_full_override() {
+        let mut engine = test_engine();
+        let cfg_path = engine.index_dir.join("config.toml");
+        std::fs::write(&cfg_path, "[explore]\ndefault_mode = \"skeleton\"\n").unwrap();
+        engine.config = Arc::new(Config::from_path(&cfg_path).unwrap());
+        put_indexed_source(
+            &engine,
+            "src/calc.rs",
+            "pub fn computeTotal(x: i32) -> i32 {\n    x + 1\n}\n",
+            Language::Rust,
+            1,
+        );
+        let f = node_lang(
+            "computeTotal",
+            "computeTotal",
+            "src/calc.rs",
+            1,
+            3,
+            NodeKind::Function,
+            Language::Rust,
+        );
+        put_nodes(&mut engine, &[f]);
+
+        // Omitting mode inherits [explore] default_mode = "skeleton".
+        let skel = text_of(&engine.execute(
+            "rem_graph_explore",
+            &serde_json::json!({"query": "computeTotal"}),
+        ));
+        assert!(skel.contains("### Relevant Files & Symbols"), "{skel}");
+        assert!(!skel.contains("```"), "{skel}");
+
+        // Explicit mode: "full" overrides config default.
+        let full = text_of(&engine.execute(
+            "rem_graph_explore",
+            &serde_json::json!({"query": "computeTotal", "mode": "full"}),
+        ));
+        assert!(full.contains("### Source Code"), "{full}");
+        assert!(full.contains("```rust"), "{full}");
+    }
+
+    #[test]
+    fn explore_max_chars_clamps_to_2000_and_caps_full_mode_at_8000() {
+        let mut engine = test_engine();
+        // Create 6 sizeable files so default full mode exceeds 8000 chars and
+        // skeleton mode exceeds 2000 chars if uncapped.
+        let mut all_nodes = Vec::new();
+        for f_idx in 0..6 {
+            let path = format!("src/mod_{f_idx}.rs");
+            let mut body = String::new();
+            let mut line = 1i64;
+            for fn_idx in 0..8 {
+                let name = format!("dispatchEvent_{f_idx}_{fn_idx}");
+                let start = line;
+                body.push_str(&format!("pub fn {name}(payload: &str) -> usize {{\n"));
+                for step in 0..14 {
+                    body.push_str(&format!(
+                        "    let step_{step} = payload.len().saturating_add({step}) + \"dispatch_event_padding_value_{f_idx}_{fn_idx}_{step}\".len();\n"
+                    ));
+                }
+                body.push_str("    step_0 + step_13\n}\n");
+                let end = start + 15;
+                line = end + 1;
+                let mut n = node_lang(
+                    &name,
+                    &name,
+                    &path,
+                    start,
+                    end,
+                    NodeKind::Function,
+                    Language::Rust,
+                );
+                n.signature = Some(format!(
+                    "pub fn {name}(payload: &str, context: &DispatchContext) -> Result<usize, DispatchError>"
+                ));
+                all_nodes.push(n);
+            }
+            put_indexed_source(&engine, &path, &body, Language::Rust, 1);
+        }
+        put_nodes(&mut engine, &all_nodes);
+
+        // Default full mode (omitted mode/maxChars) produces > 8000 chars.
+        let default_full = text_of(&engine.execute(
+            "rem_graph_explore",
+            &serde_json::json!({"query": "dispatchEvent"}),
+        ));
+        let explicit_full = text_of(&engine.execute(
+            "rem_graph_explore",
+            &serde_json::json!({"query": "dispatchEvent", "mode": "full"}),
+        ));
+        assert_eq!(
+            default_full, explicit_full,
+            "default omitted mode must be byte-identical to mode: full"
+        );
+        assert!(
+            default_full.len() > 8000,
+            "fixture must exceed 8000 chars in default full mode, got {}",
+            default_full.len()
+        );
+
+        // Full mode with maxChars: 8000 respects the 8000-char budget.
+        let capped_full = text_of(&engine.execute(
+            "rem_graph_explore",
+            &serde_json::json!({"query": "dispatchEvent", "mode": "full", "maxChars": 8000}),
+        ));
+        assert!(
+            capped_full.len() <= 8000,
+            "full mode with maxChars: 8000 exceeded budget: {} chars",
+            capped_full.len()
+        );
+        assert!(capped_full.contains("### Source Code"), "{capped_full}");
+
+        // Skeleton mode with maxChars: 500 clamps up to MIN_EXPLORE_MAX_CHARS (2000).
+        let clamped_skel = text_of(&engine.execute(
+            "rem_graph_explore",
+            &serde_json::json!({"query": "dispatchEvent", "mode": "skeleton", "maxChars": 500}),
+        ));
+        assert!(
+            clamped_skel.len() <= crate::explore_budget::MIN_EXPLORE_MAX_CHARS,
+            "skeleton with maxChars: 500 exceeded clamped 2000-char budget: {} chars",
+            clamped_skel.len()
+        );
+        assert!(
+            clamped_skel.len() > 500,
+            "maxChars: 500 should clamp UP to 2000 rather than truncating at 500, got {} chars",
+            clamped_skel.len()
+        );
+        assert!(
+            clamped_skel.contains("### Relevant Files & Symbols"),
+            "{clamped_skel}"
+        );
+        assert!(
+            clamped_skel.contains("rem_graph_node(symbols: ["),
+            "{clamped_skel}"
+        );
+        assert!(!clamped_skel.contains("```"), "{clamped_skel}");
     }
 }
