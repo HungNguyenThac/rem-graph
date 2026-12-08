@@ -200,6 +200,7 @@ jobs:
           set -euo pipefail
           test -n "$CLOUDFLARE_API_TOKEN" || { echo "Missing CLOUDFLARE_API_TOKEN secret"; exit 1; }
           test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "Missing CLOUDFLARE_ACCOUNT_ID secret"; exit 1; }
+          npx --yes wrangler@4 pages project create "$CF_PAGES_PREVIEW_PROJECT" --production-branch main || true
           npx --yes wrangler@4 pages deploy extracted-preview \
             --project-name "$CF_PAGES_PREVIEW_PROJECT" \
             --branch preview \
@@ -211,11 +212,21 @@ jobs:
           CF_PAGES_PREVIEW_URL: ${{ vars.CF_PAGES_PREVIEW_URL }}
           SOURCE_SHA: ${{ github.sha }}
         run: |
-          python3 scripts/verify-site-release.py verify-live \
-            --base-url "$CF_PAGES_PREVIEW_URL" \
-            --mode preview \
-            --archive "site-artifacts/rem-graph-site-preview-${SOURCE_SHA}.tar.gz" \
-            --json
+          set -euo pipefail
+          for attempt in 1 2 3 4 5 6; do
+            if python3 scripts/verify-site-release.py verify-live \
+              --base-url "$CF_PAGES_PREVIEW_URL" \
+              --mode preview \
+              --archive "site-artifacts/rem-graph-site-preview-${SOURCE_SHA}.tar.gz" \
+              --json; then
+              exit 0
+            fi
+            if [[ "$attempt" -eq 6 ]]; then
+              exit 1
+            fi
+            echo "Waiting 5s for Cloudflare Pages edge propagation (attempt ${attempt}/6)..."
+            sleep 5
+          done
 
   promote-production:
     name: Promote checksum-verified production artifact to Cloudflare Pages
