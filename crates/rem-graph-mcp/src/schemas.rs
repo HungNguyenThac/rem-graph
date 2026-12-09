@@ -1,19 +1,20 @@
 //! The MCP tool definitions (`tools/list` payload).
 //!
-//! The first 8 entries are embedded VERBATIM from the upstream live `tools/list`
-//! response (`upstream mcp/tools.ts:378-568`), captured into
-//! `tools_list.json`, so their names + input schemas are byte-identical to
-//! the upstream (`codegraph_trace`/`rem_graph_context` do NOT exist in the pinned
-//! snapshot). `rem_graph_check` is an ADDITIVE, non-upstream analysis tool (cycle
-//! detection) that runs ahead of the v1.0.1 pin; it is NOT part of the default
-//! surface. `rem_graph_semantic` (Semble's search, the locating half of
-//! explore) is additive too and IS listed by default, after the upstream four,
-//! whose definitions stay byte-equal to the golden. `rem_graph_flow` (the
-//! project's declared business flows) is additive and listed after it.
+//! The first 8 entries of `tools_list.json` take their names and order from the
+//! upstream live `tools/list` response (`upstream mcp/tools.ts:378-568`);
+//! their descriptions and some input schemas have since diverged
+//! (`docs/equivalence.md`). `codegraph_trace`/`rem_graph_context` do NOT exist
+//! in the pinned snapshot. `rem_graph_check` is an ADDITIVE, non-upstream
+//! analysis tool (cycle detection) that runs ahead of the v1.0.1 pin; it is NOT
+//! part of the default surface. `rem_graph_semantic` (Semble's search, the
+//! locating half of explore) is additive too and IS listed by default, after the
+//! upstream four, whose input schemas and annotations the golden pins.
+//! `rem_graph_flow` (the project's declared business flows) is additive and
+//! listed after it.
 
 use serde_json::Value;
 
-/// The raw tool-definition array (8 verbatim upstream tools + additive
+/// The raw tool-definition array (8 upstream tools + additive
 /// `rem_graph_check`, `rem_graph_export`, `rem_graph_semantic` and
 /// `rem_graph_flow`).
 const TOOLS_JSON: &str = include_str!("tools_list.json");
@@ -52,7 +53,7 @@ pub fn tool_definitions() -> Value {
 /// `REM_GRAPH_MCP_TOOLS`.
 const DEFAULT_MCP_TOOLS: [&str; 6] = ["explore", "node", "search", "callers", "semantic", "flow"];
 
-fn short_name(name: &str) -> &str {
+pub(crate) fn short_name(name: &str) -> &str {
     name.strip_prefix(rem_graph_core::brand::TOOL_PREFIX)
         .unwrap_or(name)
 }
@@ -98,6 +99,17 @@ pub fn visible_tool_definitions() -> Value {
         .cloned()
         .collect();
     Value::Array(visible)
+}
+
+/// Short names of the tools [`visible_tool_definitions`] lists.
+pub(crate) fn visible_tool_short_names() -> std::collections::HashSet<String> {
+    visible_tool_definitions()
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|tool| tool.get("name").and_then(Value::as_str))
+        .map(|name| short_name(name).to_string())
+        .collect()
 }
 
 /// True if `name` is one of the known tools. Used to reject unknown tool
@@ -190,6 +202,38 @@ mod tests {
                 .expect("node symbol description")
                 .contains("exact node ID"),
             "the public schema must advertise exact-ID lookup"
+        );
+        assert!(
+            node["description"]
+                .as_str()
+                .expect("node description")
+                .contains("take a heading or its number"),
+            "the public schema must say how to read Markdown sections"
+        );
+    }
+
+    /// Listed definitions are loaded into every session's context, and
+    /// `REM_GRAPH_MCP_TOOLS` can list any of them, so this counts all of them:
+    /// raise it only for a new tool or parameter.
+    #[test]
+    fn tool_definitions_stay_within_their_size_budget() {
+        let bytes = tool_definitions().to_string().len();
+        assert!(bytes <= 11_000, "tools_list.json grew to {bytes} bytes");
+    }
+
+    /// No golden holds `rem_graph_flow`, so nothing else notices a dropped input.
+    #[test]
+    fn flow_advertises_the_detail_values_the_engine_accepts() {
+        let tools = tool_definitions();
+        let flow = tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == "rem_graph_flow")
+            .expect("flow tool exists");
+        assert_eq!(
+            flow["inputSchema"]["properties"]["detail"]["enum"],
+            serde_json::json!(["full", "outline"])
         );
     }
 

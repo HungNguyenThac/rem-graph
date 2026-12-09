@@ -19,6 +19,7 @@ serde_json = { workspace = true }
 anyhow = { workspace = true }
 tracing = { workspace = true }
 rem-graph-core = { path = "../rem-graph-core" }
+rem-graph-extract = { path = "../rem-graph-extract" }
 rem-graph-store = { path = "../rem-graph-store" }
 rem-graph-graph = { path = "../rem-graph-graph" }
 rem-graph-resolve = { path = "../rem-graph-resolve" }
@@ -62,7 +63,6 @@ tempfile = "3"
 # Self-reference with `test-hooks` so the seams above are compiled into the lib
 # for THIS crate's test/integration builds only.
 rem-graph-mcp = { path = ".", features = ["test-hooks"] }
-rem-graph-extract = { path = "../rem-graph-extract" }
 # rmcp `client` feature: dev-only, drives the handler over duplex in parity tests.
 rmcp = { version = "3.9", features = ["server", "client", "transport-io", "transport-streamable-http-server"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "net", "sync", "time"] }

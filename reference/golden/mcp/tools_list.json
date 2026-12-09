@@ -12,7 +12,7 @@
       "tools": [
         {
           "name": "rem_graph_search",
-          "description": "Quick symbol search by name. Returns locations only (no code). Use rem_graph_explore instead to get the actual source / understand an area in one call.",
+          "description": "Find symbols by name. Returns locations only (no code); to understand an area, use rem_graph_explore.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -41,7 +41,7 @@
               },
               "projectPath": {
                 "type": "string",
-                "description": "Path to a different project with .rem-graph/ initialized. If omitted, uses current project. Use this to query other codebases."
+                "description": "Root of another indexed project (default: the current one)."
               }
             },
             "required": [
@@ -72,11 +72,11 @@
               },
               "file": {
                 "type": "string",
-                "description": "Narrow same-named definitions by exact project-relative path or path suffix. A miss is disclosed and falls back to all definitions."
+                "description": "Narrow same-named definitions by project-relative path or suffix. A miss is disclosed and falls back to all."
               },
               "projectPath": {
                 "type": "string",
-                "description": "Path to a different project with .rem-graph/ initialized. If omitted, uses current project. Use this to query other codebases."
+                "description": "Root of another indexed project (default: the current one)."
               }
             },
             "required": [
@@ -92,43 +92,57 @@
         },
         {
           "name": "rem_graph_node",
-          "description": "Two modes. (1) READ A FILE — use INSTEAD of the Read tool: pass `file` (a path or basename) with no `symbol` and it returns that file's current on-disk source with line numbers, exactly the shape Read gives you (`<n>\\t<line>`, safe to Edit from), narrowable with `offset`/`limit` just like Read — PLUS a one-line note of which files depend on it. Same bytes as Read, faster (served from the index), with the blast radius attached. Use it whenever you would Read a source file. (2) ONE SYMBOL by name or exact node ID — its location, signature, verbatim source (includeCode=true) and caller/callee trail in one call, so before changing it you see what calls it and what your edit would break. For an AMBIGUOUS name it returns EVERY matching definition's body in one call (so you never Read a file to find the right overload); pass `file`/`line` to pin one. Use rem_graph_explore for several related symbols or the full flow.",
+          "description": "Read symbols or a file. (1) SYMBOLS: `symbol` or `symbols` returns verbatim source plus a compact caller/callee trail; `file` (and `line` with `symbol`) pins overloaded names; a class/interface returns a member outline for a `symbols` follow-up. (2) FILE: `file` alone returns line-numbered source (`<n>\\t<line>`) and its dependents; without `limit`, a file longer than `[node] large_file_lines` (default 200) returns a symbol map with line ranges instead. (3) MARKDOWN (`.md`/`.mdx`/`.markdown`): path from the root; read from disk. The map lists headings; `symbol`/`symbols` take a heading or its number.",
           "inputSchema": {
             "type": "object",
             "properties": {
               "symbol": {
                 "type": "string",
-                "description": "Name or exact node ID of the symbol to read (symbol mode). CLI `rem-graph search --json` exposes node IDs. Omit it and pass `file` alone to read a whole file like Read."
+                "description": "One symbol: name or exact node ID (CLI `rem-graph search --json` shows IDs). Mutually exclusive with `symbols`."
+              },
+              "symbols": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1,
+                "maxItems": 10,
+                "description": "Up to 10 symbols in one call. Mutually exclusive with `symbol` and `line`; `file` pins every name. Edges among them are omitted from the trails."
               },
               "includeCode": {
                 "type": "boolean",
-                "description": "Symbol mode: include the symbol's full body (default: false). Ignored in file mode, which always returns source unless `symbolsOnly` is set.",
-                "default": false
+                "description": "Symbol mode: include full bodies; false gives signature, location and trail only.",
+                "default": true
+              },
+              "trail": {
+                "type": "boolean",
+                "description": "Symbol mode: include the caller/callee trail grouped by file.",
+                "default": true
               },
               "file": {
                 "type": "string",
-                "description": "A file path or basename (e.g. \"harness.rs\", \"src/auth/session.ts\"). Pass it ALONE (no symbol) to READ the file like the Read tool — its full source with line numbers + which files depend on it. Or pass it WITH a symbol to disambiguate an overloaded name to the definition in this file."
+                "description": "Path, basename (code only) or line selector (e.g. \"src/auth.ts:40-80\"). Pins `symbol`/`symbols` to this file; alone, selects file mode."
               },
               "offset": {
                 "type": "number",
-                "description": "File mode: 1-based line to start reading from, exactly like Read's offset. Defaults to the start of the file."
+                "description": "File mode: 1-based first line (default: 1)."
               },
               "limit": {
                 "type": "number",
-                "description": "File mode: maximum number of lines to return, exactly like Read's limit. Defaults to the whole file (capped at 2000 lines, like Read)."
+                "description": "File mode: maximum lines, clamped to `[node] max_slice_lines` (default 200) and 2000. Overrides the symbol-map threshold."
               },
               "symbolsOnly": {
                 "type": "boolean",
-                "description": "File mode: return just the file's symbol map + dependents (a cheap structural overview) instead of its source.",
+                "description": "File mode: only the symbol map and dependents.",
                 "default": false
               },
               "line": {
                 "type": "number",
-                "description": "Symbol mode only: disambiguate to the definition at/around this line (use with the file:line a trail showed you)."
+                "description": "With a single `symbol`: pick the definition enclosing this line."
               },
               "projectPath": {
                 "type": "string",
-                "description": "Path to a different project with .rem-graph/ initialized. If omitted, uses current project. Use this to query other codebases."
+                "description": "Root of another indexed project (default: the current one)."
               }
             },
             "required": []
@@ -142,22 +156,34 @@
         },
         {
           "name": "rem_graph_explore",
-          "description": "PRIMARY TOOL — call FIRST for almost any question OR before an edit: how does X work, architecture, a bug, where/what is X, surveying an area, or the symbols you are about to change. Returns the verbatim source of the relevant symbols grouped by file in ONE capped call (Read-equivalent — treat the shown source as already Read; do NOT re-open those files), plus the call path among them. Query can be a natural-language question OR a bag of symbol/file names. Usually the ONLY call you need — more accurate context, in far fewer tokens and round-trips than a search/Read/Grep loop.",
+          "description": "How code connects: the call path between symbols, or an overview of an area, in one capped call (relevant symbols grouped by file). For a known symbol use rem_graph_node; if you know no names, locate them with rem_graph_semantic first. `skeleton` mode omits source: read bodies with rem_graph_node `symbols`. `full` mode includes verbatim source: treat it as already Read, do NOT re-open it.",
           "inputSchema": {
             "type": "object",
             "properties": {
               "query": {
                 "type": "string",
-                "description": "Symbol names, file names, or short code terms to explore (e.g., \"AuthService loginUser session-manager\", \"GraphTraverser BFS impact traversal.ts\"). Use rem_graph_search first to find relevant names."
+                "description": "A question, or symbol/file names (e.g. \"AuthService loginUser session-manager\")."
               },
               "maxFiles": {
                 "type": "number",
-                "description": "Maximum number of files to include source code from (default: 12)",
-                "default": 12
+                "description": "Maximum files to include (default: scaled to project size)."
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "full",
+                  "skeleton"
+                ],
+                "description": "Default: the project's `[explore] default_mode`, else full."
+              },
+              "maxChars": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Output cap in characters, clamped to 2000..the project's ceiling (skeleton default: 6000)."
               },
               "projectPath": {
                 "type": "string",
-                "description": "Path to a different project with .rem-graph/ initialized. If omitted, uses current project. Use this to query other codebases."
+                "description": "Root of another indexed project (default: the current one)."
               }
             },
             "required": [

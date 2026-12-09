@@ -16,6 +16,8 @@ pub mod engine;
 pub mod explore_budget;
 pub mod flows;
 pub mod instructions;
+pub(crate) mod markdown;
+pub(crate) mod node;
 pub mod project_services;
 pub mod protocol;
 pub(crate) mod query_paths;
@@ -26,7 +28,7 @@ pub mod schemas;
 mod semantic;
 pub mod server;
 
-pub use engine::RemGraphEngine;
+pub use engine::{RemGraphEngine, is_markdown_target};
 pub use project_services::{
     MAX_SESSION_PROJECT_SERVICES, ProjectService, ProjectServiceBroker, ProjectServiceHandle,
     ProjectServiceStarter,

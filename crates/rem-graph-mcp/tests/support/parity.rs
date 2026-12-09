@@ -2,7 +2,7 @@
 //!
 //! Runs one MCP request through the rmcp transport and returns the parsed
 //! response `Value`, then structurally compares it against the GOLDEN response.
-//! This is how "rmcp reproduces the golden" is PROVEN across the 15 fixtures
+//! This is how "rmcp reproduces the golden" is PROVEN across the 16 fixtures
 //! rather than asserted:
 //! - [`run_rmcp_stdio`] drives the `RemGraphHandler` over a `tokio::io::duplex`
 //!   pair with a real rmcp client — exercising rmcp's REAL framing, NOT direct
@@ -97,6 +97,12 @@ pub fn setup_mini_project() -> TestProject {
         fs::create_dir_all(dst.parent().unwrap()).unwrap();
         copy_with_retry(&fixtures.join(rel), &dst);
     }
+    fs::create_dir_all(base.join("docs")).unwrap();
+    fs::write(
+        base.join("docs/guide.md"),
+        "# Guide\n\n## 4.1 Load\n\nload body\n\n## 4.10 Lệnh lưu theo widget\n\nsave body\n",
+    )
+    .unwrap();
     TestProject { path: base }
 }
 
@@ -376,8 +382,8 @@ pub fn load_golden(name: &str) -> (Value, Value) {
     (entry["request"].clone(), entry["response"].clone())
 }
 
-/// The 15 golden MCP fixtures (L2 invariant set).
-pub const GOLDEN_FIXTURES: [&str; 15] = [
+/// The golden MCP fixtures (L2 invariant set).
+pub const GOLDEN_FIXTURES: [&str; 16] = [
     "initialize",
     "tools_list",
     "rem_graph_search",
@@ -386,6 +392,7 @@ pub const GOLDEN_FIXTURES: [&str; 15] = [
     "rem_graph_impact",
     "rem_graph_node",
     "rem_graph_node_1",
+    "rem_graph_node_markdown",
     "rem_graph_status",
     "rem_graph_files",
     "rem_graph_files_1",

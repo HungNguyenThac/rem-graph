@@ -1,0 +1,31 @@
+{
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 16,
+    "method": "tools/call",
+    "params": {
+      "name": "rem_graph_node",
+      "arguments": {
+        "file": "docs/guide.md",
+        "symbols": [
+          "4.10",
+          "4.1",
+          "missing"
+        ],
+        "projectPath": "/tmp/cg-mcp-golden"
+      }
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 16,
+    "result": {
+      "content": [
+        {
+          "type": "text",
+          "text": "### docs/guide.md § 4.10 Lệnh lưu theo widget (L7–L9)\n\n7\t## 4.10 Lệnh lưu theo widget\n8\t\n9\tsave body\n\n---\n\n### docs/guide.md § 4.1 Load (L3–L5)\n\n3\t## 4.1 Load\n4\t\n5\tload body\n\n---\n\n> Heading \"missing\" not found in \"docs/guide.md\""
+        }
+      ]
+    }
+  }
+}

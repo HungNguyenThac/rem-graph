@@ -10,7 +10,7 @@ use rem_graph_core::config::Config;
 use rem_graph_core::flows::{Base, Flow, Flows, ROLES, directory};
 use rem_graph_core::types::Node;
 use rem_graph_mcp::flows::{
-    Resolution, Status, index_path, mention_json, mentions, render_steps, report, resolve_flow,
+    Resolution, Status, View, index_path, mention_json, mentions, render, report, resolve_flow,
     section, step_name, summary,
 };
 use rem_graph_store::Store;
@@ -27,6 +27,9 @@ pub(crate) enum FlowsAction {
     /// Print one flow's skeleton: role, place and signature of every step.
     Show {
         id: String,
+        /// Only the flow's shape: no notes, signatures or source details.
+        #[arg(long, conflicts_with = "json")]
+        outline: bool,
         #[command(flatten)]
         at: FlowsAt,
     },
@@ -122,7 +125,7 @@ impl Project {
 pub(crate) fn run(action: FlowsAction) -> Result<()> {
     match action {
         FlowsAction::List(at) => list(&at),
-        FlowsAction::Show { id, at } => show(&id, &at),
+        FlowsAction::Show { id, outline, at } => show(&id, outline, &at),
         FlowsAction::Touched { base, at } => touched(base.as_deref(), &at),
         FlowsAction::Draft {
             symbol,
@@ -217,7 +220,7 @@ fn observed_calls(store: &Store, resolutions: &[Resolution]) -> Result<Vec<(usiz
     Ok(confirmed.into_iter().collect())
 }
 
-fn show(id: &str, at: &FlowsAt) -> Result<()> {
+fn show(id: &str, outline: bool, at: &FlowsAt) -> Result<()> {
     let project = Project::open(at)?;
     project.warn();
     let Some(flow) = project.flows.get(id) else {
@@ -251,10 +254,12 @@ fn show(id: &str, at: &FlowsAt) -> Result<()> {
             .collect();
         print_json_pretty(&data)?;
     } else {
-        println!("{}", render_steps(flow, &resolutions, true));
-        for (from, to) in calls {
-            println!("Observed calls (index): {from} -> {to}");
-        }
+        let view = if outline {
+            View::Outline
+        } else {
+            View::Sources
+        };
+        println!("{}", render(flow, &resolutions, view, &calls));
     }
     Ok(())
 }

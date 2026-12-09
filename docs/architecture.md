@@ -33,6 +33,7 @@ graph TD
     graph --> core
     graph --> store
     mcp --> core
+    mcp --> extract
     mcp --> graph
     mcp --> resolve
     mcp --> store

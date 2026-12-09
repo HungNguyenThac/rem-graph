@@ -88,6 +88,16 @@ The first three are part of the 38 public code/template language count. The thre
 Godot resource-format IDs are reported separately so “38 languages” does not
 silently become “41” in another page.
 
+## Document grammars
+
+| Grammar crate / entry                 | Used by                                                |
+| ------------------------------------- | ------------------------------------------------------ |
+| `tree-sitter-md` (block grammar only) | `markdown.rs`: heading outline of a document read live |
+
+Markdown is not a language: it has no `Language` ID, is not counted in
+`LANGUAGE_STRINGS`, is never indexed and adds nothing to the graph. What the
+outline is used for is described in [`mcp.md`](mcp.md#markdown-documents).
+
 ## ABI-smoke-only grammar dependencies
 
 `tree-sitter-yaml`, `tree-sitter-properties`, and `tree-sitter-xml` are linked and
