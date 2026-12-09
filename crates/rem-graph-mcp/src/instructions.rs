@@ -6,11 +6,11 @@
 //! the byte content matches what `initialize` returned. The MCP client surfaces
 //! this in the agent's system prompt (see that file's doc comment).
 //!
-//! The body diverges from upstream in three ways: it follows the tools the session
+//! The body diverges from upstream in four ways: it follows the tools the session
 //! lists ([`render_server_instructions`]), the `rem_graph_explore` text holds in
-//! both its `full` and `skeleton` modes, and it routes to the narrowest tool
-//! first, as `skills/rem-graph/SKILL.md` does, where upstream says to call
-//! `explore` first.
+//! both its `full` and `skeleton` modes, it routes to the narrowest tool first,
+//! as `skills/rem-graph/SKILL.md` does, where upstream says to call `explore`
+//! first, and it sends Markdown reads to `rem_graph_node`.
 //!
 //! One section is NOT upstream text: "Supported languages" (#671) is GENERATED
 //! from this build's own [`Language`] registry, so it
@@ -105,7 +105,8 @@ fn render_supported_languages() -> String {
     format!(
         "\n## Supported languages\n\n\
          RemGraph extracts these {} languages ({}). A file outside this set is \
-         not indexed, so no rem-graph tool can see it — reach for Read there.\n",
+         not indexed, so no rem-graph tool can see it — reach for Read there. \
+         Markdown is the exception: `rem_graph_node` reads it from disk.\n",
         names.len(),
         names.join(", ")
     )
@@ -146,7 +147,8 @@ typically one to a few calls; a grep/read exploration is dozens.
 ## Tool selection by intent
 
 - **About to read or edit known symbol(s) (by name or exact node ID)** → `rem_graph_node` with `symbol` or `symbols: [...]` (up to 10 in one call; `includeCode` defaults to `true`, pass `trail: false` to omit trails, pass `file` to pin overloaded names): returns verbatim source PLUS a compact caller/callee trail grouped by file, so you inspect only the symbols you need instead of whole files. For a container (class/interface), it returns a member outline ready for a `symbols` follow-up
-- **Reading a specific source FILE slice (or small file)** → `rem_graph_node` with `file` alone (path, basename, or `path:start-end`). Files up to `[node] large_file_lines` (default 200) or calls with an explicit `limit` return `<n>\t<line>` source plus dependents; larger files without `limit` return a symbol map with line ranges so you can fetch specific symbols via `symbols: [...]` or slice with `offset`/`limit`. Pass `symbolsOnly: true` for just the symbol map. Fall back to `Read` for unindexed files (configs, docs) or when you must inspect an edited file before editing
+- **Reading a specific source FILE slice (or small file)** → `rem_graph_node` with `file` alone (path, basename, or `path:start-end`). Files up to `[node] large_file_lines` (default 200) or calls with an explicit `limit` return `<n>\t<line>` source plus dependents; larger files without `limit` return a symbol map with line ranges so you can fetch specific symbols via `symbols: [...]` or slice with `offset`/`limit`. Pass `symbolsOnly: true` for just the symbol map. Fall back to `Read` for unindexed non-Markdown files (configs) or when you must inspect an edited file before editing
+- **Reading Markdown docs** (`.md`, `.mdx`, `.markdown`) → `rem_graph_node` with `file` (path from the project root). Past `[node] large_file_lines` it returns a heading outline with line ranges: then pass `symbols: ["<heading or section number>"]` for just those sections. To find a literal string in docs, use `rg`
 - **"What calls this?"** → `rem_graph_callers`
 ?callees - **"What does this call?"** → `rem_graph_callees`
 ?impact - **"What would changing this break?"** → `rem_graph_impact`
@@ -172,7 +174,7 @@ typically one to a few calls; a grep/read exploration is dozens.
 - **Don't grep first** when looking up a symbol by name — `rem_graph_search` is faster and returns kind + location + signature.
 - **Don't chain `rem_graph_search` + `rem_graph_node`** to understand an area — ONE `rem_graph_explore` returns the relevant symbols together in a single round-trip.
 - **Reading several known symbols? Batch them in one `rem_graph_node` call** — pass `symbols: ["a", "b", "c"]` (with `file` if they live in one file) instead of looping single calls or reading whole files. Use `rem_graph_explore` when you need the call path across multiple files.
-- **Don't dump whole large source files for lookup** — call `rem_graph_node` with `symbol`/`symbols` for the definitions you need, or pass `file` with `offset`/`limit` (or `symbolsOnly: true`). Reach for raw `Read` for unindexed files (configs, docs) or when the staleness banner flags a file as pending re-index.
+- **Don't dump whole large source files for lookup** — call `rem_graph_node` with `symbol`/`symbols` for the definitions you need, or pass `file` with `offset`/`limit` (or `symbolsOnly: true`). Reach for raw `Read` for unindexed non-Markdown files (configs) or when the staleness banner flags a file as pending re-index.
 - **After editing, check the staleness banner.** When a tool response starts with "⚠️ Some files referenced below were edited since the last index sync…", the listed files are pending re-index — Read those specific files for accurate content. Every file NOT in that banner is fresh, so still trust rem-graph. `{status}` also lists pending files under "Pending sync".
 
 ## Limitations

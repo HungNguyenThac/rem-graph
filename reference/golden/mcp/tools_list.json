@@ -92,7 +92,7 @@
         },
         {
           "name": "rem_graph_node",
-          "description": "Read symbols or a file. (1) SYMBOLS: `symbol` or `symbols` returns verbatim source plus a compact caller/callee trail; `file` (and `line` with `symbol`) pins overloaded names; a class/interface returns a member outline for a `symbols` follow-up. (2) FILE: `file` alone returns line-numbered source (`<n>\\t<line>`) and its dependents; without `limit`, a file longer than `[node] large_file_lines` (default 200) returns a symbol map with line ranges instead.",
+          "description": "Read symbols or a file. (1) SYMBOLS: `symbol` or `symbols` returns verbatim source plus a compact caller/callee trail; `file` (and `line` with `symbol`) pins overloaded names; a class/interface returns a member outline for a `symbols` follow-up. (2) FILE: `file` alone returns line-numbered source (`<n>\\t<line>`) and its dependents; without `limit`, a file longer than `[node] large_file_lines` (default 200) returns a symbol map with line ranges instead. (3) MARKDOWN (`.md`/`.mdx`/`.markdown`): give the full path; read from disk. The map lists headings; `symbol`/`symbols` take a heading or its number.",
           "inputSchema": {
             "type": "object",
             "properties": {

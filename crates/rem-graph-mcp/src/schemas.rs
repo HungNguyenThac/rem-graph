@@ -203,6 +203,13 @@ mod tests {
                 .contains("exact node ID"),
             "the public schema must advertise exact-ID lookup"
         );
+        assert!(
+            node["description"]
+                .as_str()
+                .expect("node description")
+                .contains("MARKDOWN"),
+            "the public schema must advertise Markdown reads"
+        );
     }
 
     /// Every session loads the listed definitions into its context, so their
