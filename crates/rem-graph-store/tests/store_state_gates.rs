@@ -1986,3 +1986,75 @@ fn wait_bounded(child: &mut Child, timeout: Duration) -> std::process::ExitStatu
         std::thread::park_timeout(Duration::from_millis(5));
     }
 }
+
+/// A store write inside a sync is a part of the sync's one transaction, not
+/// a savepoint of it. A savepoint held over a batch makes SQLite walk its
+/// in-memory statement journal at the end of every statement of the batch,
+/// so each statement costs as much as the batch has touched pages: a sync of
+/// a few hundred changed files, whose edges are one call, burned a core for
+/// hours (2026-12-09). With no savepoint to return to, a write that fails
+/// takes the whole sync with it, which then publishes nothing.
+#[test]
+fn a_store_write_that_fails_inside_a_sync_fails_the_whole_sync() {
+    use rem_graph_core::types::{Language, Node, NodeKind};
+
+    let project = TempProject::new("sync-write-scope");
+    let paths = stage_current(&project, Some(&CURRENT_EXTRACTION_VERSION.to_string()));
+    let mut store = shared_sync_writer(&paths);
+    store
+        .set_project_metadata(SYNC_PROBE, "written")
+        .expect("an earlier write of the sync");
+    store
+        .connection()
+        .execute_batch(
+            "CREATE TEMP TRIGGER fail_node_writes BEFORE INSERT ON main.l_nodes
+             BEGIN SELECT RAISE(ABORT, 'probe'); END;",
+        )
+        .expect("make the next node write fail");
+    let node = Node {
+        id: "function:probe".to_string(),
+        kind: NodeKind::Function,
+        name: "probe".to_string(),
+        qualified_name: "probe".to_string(),
+        file_path: "src/probe.rs".to_string(),
+        language: Language::Rust,
+        start_line: 1,
+        end_line: 1,
+        start_column: 0,
+        end_column: 0,
+        docstring: None,
+        signature: None,
+        visibility: None,
+        is_exported: false,
+        is_async: false,
+        is_static: false,
+        is_abstract: false,
+        decorators: Vec::new(),
+        type_parameters: Vec::new(),
+        return_type: None,
+        updated_at: 0,
+    };
+    store
+        .upsert_nodes(&[node])
+        .expect_err("the node write fails");
+
+    assert!(
+        store.sync_transaction_lost(),
+        "the failed write rolled the sync's transaction back"
+    );
+    store
+        .set_project_metadata(SYNC_PROBE, "after the failure")
+        .expect_err("nothing of the sync can be written any more");
+    assert!(
+        matches!(
+            end_sync(store),
+            Err(StoreError::SyncTransactionLost { .. } | StoreError::Configure { .. })
+        ),
+        "the sync cannot end as a success"
+    );
+    assert_eq!(
+        read_sync_probe(&paths).expect("read after the sync"),
+        None,
+        "nothing of the failed sync is published"
+    );
+}

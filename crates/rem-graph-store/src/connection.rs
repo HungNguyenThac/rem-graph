@@ -1017,6 +1017,17 @@ impl Store {
         Ok(())
     }
 
+    /// The scope of one store write. A sync's writes are parts of its one
+    /// transaction (see [`TxScope`]): a write that fails takes the sync with
+    /// it. Any other Store's write is a transaction of its own.
+    pub(crate) fn write_scope(&self) -> rusqlite::Result<TxScope<'_>> {
+        if self.sync_tx.is_some() {
+            TxScope::in_sync(&self.conn)
+        } else {
+            TxScope::write(&self.conn)
+        }
+    }
+
     /// Whether SQLite rolled this sync's transaction back on its own: every
     /// write the sync still makes fails, and its end reports
     /// [`StoreError::SyncTransactionLost`], so a pass that tolerates the
@@ -2135,50 +2146,85 @@ fn write_transactions_begin_immediate(conn: &mut Connection) {
 ///
 /// Outside a transaction it is one: `BEGIN IMMEDIATE` for writes (see
 /// [`write_transactions_begin_immediate`]), `BEGIN DEFERRED` for a read
-/// snapshot. Inside one, which is where an incremental sync runs every write
-/// (see `StoreWritePurpose::IncrementalSync`), it is a savepoint of it: committing
-/// it keeps its work in the enclosing transaction, and dropping it uncommitted
-/// undoes only its own work. Every explicit transaction of the store goes
-/// through here, so a store method behaves the same whether a sync encloses it
-/// or not.
+/// snapshot. Inside one it is one of two things:
+///
+/// - a part of it ([`Self::in_sync`], and every [`Self::read`]): it opens
+///   nothing. Committing it keeps its work in the enclosing transaction; a
+///   write scope dropped uncommitted rolls the whole enclosing transaction
+///   back, since nothing smaller can undo its work. This is what a store
+///   write inside an incremental sync is (`Store::write_scope`): a sync
+///   publishes all of its writes or none, so a write that fails has nothing
+///   to keep, and `SyncTx` fails the sync whose transaction is gone.
+/// - a savepoint of it ([`Self::write`]): dropping it uncommitted undoes
+///   only its own work, for a caller that goes on after a failure.
+///
+/// A savepoint is not free. While one is open SQLite journals every page a
+/// statement changes so that it could be restored, and with an in-memory
+/// journal the end of each statement that rewrites an already-journaled page
+/// walks that journal from its head. A savepoint held over a whole batch
+/// makes each statement cost as much as the batch has touched pages
+/// (2026-12-09: a sync's edges, one savepoint, hours of CPU). So a savepoint
+/// scope must stay small (one file's chunks, one layer operation); a batch
+/// whose size the sync decides joins the transaction instead.
 pub(crate) struct TxScope<'c> {
     conn: &'c Connection,
-    nested: bool,
+    kind: ScopeKind,
     done: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ScopeKind {
+    /// A transaction of its own.
+    Transaction,
+    /// A savepoint of the enclosing transaction.
+    Savepoint,
+    /// A part of the enclosing transaction that only reads.
+    JoinedRead,
+    /// A part of the enclosing transaction that writes.
+    JoinedWrite,
+}
+
 impl<'c> TxScope<'c> {
-    /// A scope that writes.
+    /// A scope that writes: inside a transaction, a savepoint of it.
     pub(crate) fn write(conn: &'c Connection) -> rusqlite::Result<Self> {
-        Self::begin(conn, "BEGIN IMMEDIATE")
+        Self::begin(conn, "BEGIN IMMEDIATE", ScopeKind::Savepoint)
+    }
+
+    /// A scope that writes as a part of the enclosing transaction, which
+    /// its failure rolls back whole.
+    fn in_sync(conn: &'c Connection) -> rusqlite::Result<Self> {
+        Self::begin(conn, "BEGIN IMMEDIATE", ScopeKind::JoinedWrite)
     }
 
     /// A scope that only reads: one snapshot for its statements, and no write
-    /// lock taken.
+    /// lock taken. Inside a transaction that is the transaction itself.
     pub(crate) fn read(conn: &'c Connection) -> rusqlite::Result<Self> {
-        Self::begin(conn, "BEGIN DEFERRED")
+        Self::begin(conn, "BEGIN DEFERRED", ScopeKind::JoinedRead)
     }
 
-    fn begin(conn: &'c Connection, outermost: &str) -> rusqlite::Result<Self> {
-        let nested = !conn.is_autocommit();
-        conn.execute_batch(if nested {
-            "SAVEPOINT tx_scope"
+    fn begin(conn: &'c Connection, outermost: &str, nested: ScopeKind) -> rusqlite::Result<Self> {
+        let kind = if conn.is_autocommit() {
+            conn.execute_batch(outermost)?;
+            ScopeKind::Transaction
         } else {
-            outermost
-        })?;
+            if nested == ScopeKind::Savepoint {
+                conn.execute_batch("SAVEPOINT tx_scope")?;
+            }
+            nested
+        };
         Ok(Self {
             conn,
-            nested,
+            kind,
             done: false,
         })
     }
 
     pub(crate) fn commit(mut self) -> rusqlite::Result<()> {
-        self.conn.execute_batch(if self.nested {
-            "RELEASE tx_scope"
-        } else {
-            "COMMIT"
-        })?;
+        match self.kind {
+            ScopeKind::Transaction => self.conn.execute_batch("COMMIT")?,
+            ScopeKind::Savepoint => self.conn.execute_batch("RELEASE tx_scope")?,
+            ScopeKind::JoinedRead | ScopeKind::JoinedWrite => {}
+        }
         self.done = true;
         Ok(())
     }
@@ -2194,13 +2240,18 @@ impl std::ops::Deref for TxScope<'_> {
 
 impl Drop for TxScope<'_> {
     fn drop(&mut self) {
-        if !self.done {
-            let _ = self.conn.execute_batch(if self.nested {
-                "ROLLBACK TO tx_scope; RELEASE tx_scope"
-            } else {
-                "ROLLBACK"
-            });
+        if self.done {
+            return;
         }
+        let _ = match self.kind {
+            ScopeKind::Savepoint => self
+                .conn
+                .execute_batch("ROLLBACK TO tx_scope; RELEASE tx_scope"),
+            ScopeKind::JoinedRead => Ok(()),
+            // Already gone when SQLite rolled it back itself.
+            ScopeKind::Transaction | ScopeKind::JoinedWrite if self.conn.is_autocommit() => Ok(()),
+            ScopeKind::Transaction | ScopeKind::JoinedWrite => self.conn.execute_batch("ROLLBACK"),
+        };
     }
 }
 
@@ -2448,13 +2499,52 @@ mod tests {
         );
     }
 
+    /// A sync's write scope opens no savepoint: committed, its writes stay in
+    /// the sync's transaction; dropped uncommitted, it rolls the transaction
+    /// back whole, and the sync cannot commit. A read scope inside the
+    /// transaction is the transaction, and ends nothing.
+    #[test]
+    fn a_sync_write_scope_joins_the_transaction_and_its_failure_ends_it() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE t(x INTEGER)").unwrap();
+        let path = Path::new("memory");
+        let sync = SyncTx::begin(&mut conn, path).unwrap();
+        let count = |conn: &Connection| -> i64 {
+            conn.query_row("SELECT count(*) FROM t", [], |row| row.get(0))
+                .unwrap()
+        };
+
+        let scope = TxScope::in_sync(&conn).unwrap();
+        scope.execute("INSERT INTO t VALUES (1)", []).unwrap();
+        conn.execute_batch("RELEASE tx_scope")
+            .expect_err("a sync's write scope is not a savepoint");
+        scope.commit().unwrap();
+        assert!(!conn.is_autocommit(), "committing it ends nothing");
+
+        drop(TxScope::read(&conn).unwrap());
+        assert_eq!(count(&conn), 1, "a read scope ends nothing either");
+        assert!(!conn.is_autocommit());
+
+        let scope = TxScope::in_sync(&conn).unwrap();
+        scope.execute("INSERT INTO t VALUES (2)", []).unwrap();
+        drop(scope);
+        assert!(conn.is_autocommit(), "a failed write ends the transaction");
+        assert_eq!(count(&conn), 0, "with every write of the sync");
+        conn.execute("INSERT INTO t VALUES (3)", [])
+            .expect_err("the sync's guard refuses a write that would commit alone");
+        assert!(matches!(
+            sync.commit(&mut conn, path, false),
+            Err(StoreError::SyncTransactionLost { .. })
+        ));
+    }
+
     /// Two write-capable connections to one database, as two syncs of
     /// different layers have. A transaction holds SQLite's write lock from
     /// `BEGIN`: the other writer waits for it, where a `DEFERRED` transaction
     /// that read first would fail its write once the other committed. A
     /// transaction that only reads (`read_transaction`) takes no write lock.
     /// A scope is a transaction of its own outside one, and a savepoint
-    /// inside one (an incremental sync's): committed, it keeps its writes in
+    /// inside one (`TxScope::write`): committed, it keeps its writes in
     /// the enclosing transaction; dropped, it undoes only its own; and the
     /// enclosing transaction's rollback undoes every write of every scope.
     #[test]
