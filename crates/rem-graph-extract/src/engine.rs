@@ -750,6 +750,221 @@ pub fn scan_membership(
     Membership::Admitted
 }
 
+/// Reason [`document_admission`] refused a candidate Markdown document path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AdmissionError {
+    /// Empty path, NUL byte, trailing directory separator on a file path, or a
+    /// `.` / `..` path segment.
+    InvalidPath,
+    /// An absolute or platform-prefixed path outside the project root.
+    OutsideRoot,
+    /// A path component under the project root is a symbolic link.
+    Symlink { component: String },
+    /// A path component is structurally excluded (`.git`, a reserved index
+    /// root such as `.rem-graph`, or a configured `ignore_dirs` entry such as
+    /// `node_modules`).
+    Pruned { component: String },
+    /// The path does not exist on disk (or traverses through a non-directory).
+    NotFound,
+    /// The path refers to a directory or other non-regular filesystem entry.
+    NotAFile,
+    /// The file does not have a supported Markdown extension (`.md`, `.mdx`,
+    /// `.markdown`).
+    NotMarkdown,
+    /// A filesystem metadata lookup failed unexpectedly (fail closed).
+    MetadataError { component: String },
+}
+
+impl std::fmt::Display for AdmissionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidPath => {
+                write!(
+                    f,
+                    "invalid path: must be a normalized path without `.` or `..` segments"
+                )
+            }
+            Self::OutsideRoot => write!(f, "path is outside the project root"),
+            Self::Symlink { component } => {
+                write!(
+                    f,
+                    "path traverses a symbolic link at `{component}` (symlinks are not followed for Markdown reads)"
+                )
+            }
+            Self::Pruned { component } => {
+                write!(
+                    f,
+                    "path is inside structurally excluded directory `{component}`"
+                )
+            }
+            Self::NotFound => write!(f, "file not found"),
+            Self::NotAFile => write!(f, "path is a directory or not a regular file"),
+            Self::NotMarkdown => {
+                write!(
+                    f,
+                    "file is not a Markdown document (expected .md, .mdx, or .markdown)"
+                )
+            }
+            Self::MetadataError { component } => {
+                write!(f, "could not inspect filesystem metadata for `{component}`")
+            }
+        }
+    }
+}
+
+impl std::error::Error for AdmissionError {}
+
+/// Validate and normalize a Markdown document path relative to `root`.
+///
+/// Shares structural pruning with [`scan_membership`] (`.git`, reserved index
+/// roots such as `.rem-graph`, and `options.ignore_dirs`), while intentionally
+/// ignoring code-indexing scope (`exclude`, `ignore_paths`, and `.gitignore`).
+///
+/// Absolute paths inside `root` are normalized to a `/`-separated project-relative
+/// path by matching against `root` and, if needed, `fs::canonicalize(root)`
+/// (handling parent symlinks such as `/var` ↔ `/private/var` on macOS). `arg`
+/// itself is never canonicalized before per-component `symlink_metadata` checks.
+pub fn document_admission(
+    root: &Path,
+    options: &ExtractOptions,
+    arg: &str,
+) -> Result<String, AdmissionError> {
+    document_admission_with_metadata(root, options, arg, |path| fs::symlink_metadata(path))
+}
+
+fn document_admission_with_metadata<F>(
+    root: &Path,
+    options: &ExtractOptions,
+    arg: &str,
+    mut inspect: F,
+) -> Result<String, AdmissionError>
+where
+    F: FnMut(&Path) -> std::io::Result<fs::Metadata>,
+{
+    let (components, trailing_sep) = normalize_document_components(root, arg)?;
+    let ignored_dirs = options
+        .ignore_dirs
+        .iter()
+        .map(String::as_str)
+        .collect::<HashSet<_>>();
+    let reserved_roots = rem_graph_core::IndexPaths::reserved_index_roots(
+        root,
+        std::env::var(rem_graph_core::brand::ENV_DIR)
+            .ok()
+            .as_deref(),
+    );
+    let prune = StructuralPrune {
+        root,
+        ignored_dirs: &ignored_dirs,
+        reserved_roots: &reserved_roots,
+    };
+
+    let mut parent = root.to_path_buf();
+    for (index, name) in components.iter().enumerate() {
+        let path = parent.join(name);
+        let partial = components[..=index].join("/");
+        let metadata = match inspect(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(AdmissionError::NotFound);
+            }
+            Err(_) => {
+                return Err(AdmissionError::MetadataError { component: partial });
+            }
+        };
+        if metadata.file_type().is_symlink() {
+            return Err(AdmissionError::Symlink { component: partial });
+        }
+        let is_dir = metadata.is_dir();
+        if prune.prunes_by_name(&parent, &path, name, &partial, || is_dir) {
+            return Err(AdmissionError::Pruned { component: partial });
+        }
+        let last = index + 1 == components.len();
+        if last {
+            if is_dir {
+                return Err(AdmissionError::NotAFile);
+            }
+            if trailing_sep {
+                return Err(AdmissionError::InvalidPath);
+            }
+            if !metadata.is_file() {
+                return Err(AdmissionError::NotAFile);
+            }
+            if !crate::markdown::is_markdown_path(&partial) {
+                return Err(AdmissionError::NotMarkdown);
+            }
+            return Ok(partial);
+        }
+        if !is_dir {
+            return Err(AdmissionError::NotFound);
+        }
+        parent = path;
+    }
+    Err(AdmissionError::InvalidPath)
+}
+
+fn normalize_document_components(
+    root: &Path,
+    arg: &str,
+) -> Result<(Vec<String>, bool), AdmissionError> {
+    if arg.is_empty() || arg.contains('\0') {
+        return Err(AdmissionError::InvalidPath);
+    }
+    // Check raw segments before touching `Path::components()`, which silently
+    // drops interior `.` segments (e.g. `docs/./a.md`).
+    if arg
+        .split(['/', '\\'])
+        .any(|segment| segment == "." || segment == "..")
+    {
+        return Err(AdmissionError::InvalidPath);
+    }
+    let trailing_sep = arg.ends_with('/') || arg.ends_with('\\');
+    let arg_path = Path::new(arg);
+    let bytes = arg.as_bytes();
+    let has_windows_prefix =
+        (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
+            || arg.starts_with("\\\\");
+
+    if arg_path.is_absolute() || has_windows_prefix {
+        if !arg_path.is_absolute() {
+            return Err(AdmissionError::OutsideRoot);
+        }
+        let relative = if let Ok(rel) = arg_path.strip_prefix(root) {
+            rel.to_path_buf()
+        } else {
+            let canonical_root = fs::canonicalize(root).map_err(|_| AdmissionError::OutsideRoot)?;
+            arg_path
+                .strip_prefix(&canonical_root)
+                .map_err(|_| AdmissionError::OutsideRoot)?
+                .to_path_buf()
+        };
+        let mut components = Vec::new();
+        for component in relative.components() {
+            match component {
+                std::path::Component::Normal(part) => {
+                    let name = part.to_str().ok_or(AdmissionError::InvalidPath)?;
+                    components.push(name.to_string());
+                }
+                _ => return Err(AdmissionError::InvalidPath),
+            }
+        }
+        if components.is_empty() {
+            return Err(AdmissionError::NotAFile);
+        }
+        return Ok((components, trailing_sep));
+    }
+
+    let components = arg
+        .split(['/', '\\'])
+        .filter(|component| !component.is_empty())
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    if components.is_empty() {
+        return Err(AdmissionError::InvalidPath);
+    }
+    Ok((components, trailing_sep))
+}
+
 pub fn scan_project(root: &Path, options: &ExtractOptions) -> Result<Vec<String>> {
     Ok(scan_project_with_stats(root, options)?.files)
 }
@@ -837,7 +1052,15 @@ enum EntryDecision {
     },
 }
 
-impl ScanRules<'_> {
+/// Structural name-based pruning shared by the directory walk,
+/// [`scan_membership`], and [`document_admission`].
+struct StructuralPrune<'a> {
+    root: &'a Path,
+    ignored_dirs: &'a HashSet<&'a str>,
+    reserved_roots: &'a std::collections::BTreeSet<PathBuf>,
+}
+
+impl StructuralPrune<'_> {
     /// Whether the entry `name` at `path` inside `dir` is pruned before its
     /// kind is read: `.git` directly under the root, an exact reserved index
     /// root at any depth, or an `ignore_dirs` name — except a `build` that is a
@@ -862,6 +1085,28 @@ impl ScanRules<'_> {
             && rem_graph_core::config::is_jvm_source_build_dir(relative)
             && resolves_to_dir();
         is_reserved_root_here || (self.ignored_dirs.contains(name) && !jvm_package)
+    }
+}
+
+impl ScanRules<'_> {
+    /// Whether the entry `name` at `path` inside `dir` is pruned before its
+    /// kind is read: `.git` directly under the root, an exact reserved index
+    /// root at any depth, or an `ignore_dirs` name — except a `build` that is a
+    /// JVM package segment under a conventional source root (#1642).
+    fn prunes_by_name(
+        &self,
+        dir: &Path,
+        path: &Path,
+        name: &str,
+        relative: &str,
+        resolves_to_dir: impl FnOnce() -> bool,
+    ) -> bool {
+        StructuralPrune {
+            root: self.root,
+            ignored_dirs: self.ignored_dirs,
+            reserved_roots: self.reserved_roots,
+        }
+        .prunes_by_name(dir, path, name, relative, resolves_to_dir)
     }
 
     fn decide(&self, relative: &str, is_dir: bool, above: GitignoreAncestry) -> EntryDecision {
@@ -2642,5 +2887,90 @@ local.ts
                 ExtractionStage::Walk,
             ]
         );
+    }
+
+    #[test]
+    fn document_admission_calls_symlink_metadata_once_per_component() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use std::time::SystemTime;
+
+        static COUNTER: AtomicU32 = AtomicU32::new(0);
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let nanos = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "cg_doc_admission_syscalls_{}_{nanos}_{n}",
+            std::process::id()
+        ));
+        let target = root.join("a/b/c/guide.md");
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::write(&target, "# Guide\n").unwrap();
+        // Populate unrelated siblings to confirm no directory scan occurs.
+        for i in 0..20 {
+            let sibling = root.join(format!("sibling_{i}/nested/other.md"));
+            fs::create_dir_all(sibling.parent().unwrap()).unwrap();
+            fs::write(sibling, "# Other\n").unwrap();
+        }
+        let nm = root.join("node_modules/pkg/README.md");
+        fs::create_dir_all(nm.parent().unwrap()).unwrap();
+        fs::write(nm, "# Pkg\n").unwrap();
+
+        let options = ExtractOptions::default();
+
+        // Deep valid path: exactly one `symlink_metadata` call per component.
+        let mut inspected = Vec::new();
+        let result = document_admission_with_metadata(&root, &options, "a/b/c/guide.md", |path| {
+            inspected.push(path.to_path_buf());
+            fs::symlink_metadata(path)
+        });
+        assert_eq!(result, Ok("a/b/c/guide.md".to_string()));
+        assert_eq!(
+            inspected,
+            vec![
+                root.join("a"),
+                root.join("a/b"),
+                root.join("a/b/c"),
+                root.join("a/b/c/guide.md"),
+            ]
+        );
+
+        // Pruned path stops at the first pruned component.
+        inspected.clear();
+        let pruned = document_admission_with_metadata(
+            &root,
+            &options,
+            "node_modules/pkg/README.md",
+            |path| {
+                inspected.push(path.to_path_buf());
+                fs::symlink_metadata(path)
+            },
+        );
+        assert_eq!(
+            pruned,
+            Err(AdmissionError::Pruned {
+                component: "node_modules".to_string()
+            })
+        );
+        assert_eq!(inspected, vec![root.join("node_modules")]);
+
+        // Lexical escapes and outside-root paths perform zero component lookups.
+        for rejected in ["./a/b/c/guide.md", "../outside.md", "/etc/hosts"] {
+            inspected.clear();
+            assert!(
+                document_admission_with_metadata(&root, &options, rejected, |path| {
+                    inspected.push(path.to_path_buf());
+                    fs::symlink_metadata(path)
+                })
+                .is_err()
+            );
+            assert!(
+                inspected.is_empty(),
+                "expected 0 symlink_metadata calls for {rejected}, got {inspected:?}"
+            );
+        }
+
+        fs::remove_dir_all(&root).ok();
     }
 }

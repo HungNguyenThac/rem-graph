@@ -165,6 +165,11 @@ fn main() {
             tree_sitter_json::LANGUAGE.into(),
             "{\"type\":\"hero\"}",
         ),
+        smoke(
+            "markdown",
+            tree_sitter_md::LANGUAGE.into(),
+            "# Title\n\nBody paragraph.\n",
+        ),
     ];
 
     for passed in checks {

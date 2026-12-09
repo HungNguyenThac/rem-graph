@@ -200,6 +200,100 @@ fn explore_returns_nonempty_structured_output() {
 }
 
 #[test]
+fn explore_skeleton_and_max_chars_reach_the_engine() {
+    let dir = TestDir::new("explore-skeleton");
+    let project = indexed_project(&dir);
+    let p = project.to_str().unwrap();
+
+    let help = run_in(dir.path(), &["explore", "--help"]);
+    assert!(
+        help.stdout.contains("--skeleton") && help.stdout.contains("--max-chars"),
+        "explore --help must list both flags: {}",
+        help.stdout
+    );
+
+    // Control: without the flag the same query carries source.
+    let full = run_in(dir.path(), &["explore", "Counter", "-p", p]);
+    assert!(full.stdout.contains("```"), "full mode: {}", full.stdout);
+
+    let run = run_in(
+        dir.path(),
+        &[
+            "explore",
+            "Counter",
+            "-p",
+            p,
+            "--skeleton",
+            "--max-chars",
+            "4000",
+        ],
+    );
+    assert!(run.ok, "explore --skeleton must succeed: {}", run.stderr);
+    assert!(
+        run.stdout.contains("### Relevant Files & Symbols") && !run.stdout.contains("```"),
+        "skeleton lists symbols without source: {}",
+        run.stdout
+    );
+    assert!(run.stdout.chars().count() <= 4000, "{}", run.stdout);
+
+    // The engine owns validation, so its error proves the value was forwarded.
+    let zero = run_in(
+        dir.path(),
+        &["explore", "Counter", "-p", p, "--max-chars", "0"],
+    );
+    assert!(
+        !zero.ok && zero.stderr.contains("maxChars must be a positive integer"),
+        "--max-chars 0 must fail closed: {} {}",
+        zero.stdout,
+        zero.stderr
+    );
+}
+
+/// A project that defaults to a skeleton must still be able to ask for source,
+/// and the prompt hook must not claim source it did not inject.
+#[test]
+fn a_skeleton_default_project_can_still_ask_for_source() {
+    let dir = TestDir::new("explore-full");
+    let project = indexed_project(&dir);
+    let p = project.to_str().unwrap();
+    let config = project.join(".rem-graph/config.toml");
+    let mut text = std::fs::read_to_string(&config).unwrap_or_default();
+    text.push_str("\n[explore]\ndefault_mode = \"skeleton\"\n");
+    std::fs::write(&config, text).unwrap();
+
+    let by_default = run_in(dir.path(), &["explore", "Counter", "-p", p]);
+    assert!(
+        by_default.stdout.contains("(CLI `--full`)") && !by_default.stdout.contains("```"),
+        "{}",
+        by_default.stdout
+    );
+    let full = run_in(dir.path(), &["explore", "Counter", "-p", p, "--full"]);
+    assert!(full.stdout.contains("```"), "{}", full.stdout);
+    let both = run_in(
+        dir.path(),
+        &["explore", "Counter", "-p", p, "--full", "--skeleton"],
+    );
+    assert!(
+        !both.ok && both.stderr.contains("cannot be used with"),
+        "{}",
+        both.stderr
+    );
+
+    let hook = run_in(
+        dir.path(),
+        &["prompt-hook", "-p", p, "how does Counter work"],
+    );
+    assert!(
+        hook.stdout.contains("Skeleton view")
+            && hook.stdout.contains("any source shown here")
+            && !hook.stdout.contains("returned source"),
+        "{} {}",
+        hook.stdout,
+        hook.stderr
+    );
+}
+
+#[test]
 fn explore_json_envelope_is_valid() {
     let dir = TestDir::new("explore-json");
     let project = indexed_project(&dir);

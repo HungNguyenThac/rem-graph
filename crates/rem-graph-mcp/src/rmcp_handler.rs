@@ -2,7 +2,7 @@
 //! running ALONGSIDE the hand-rolled [`crate::McpServer`].
 //!
 //! Reuses the sync engine + rendering layer verbatim: [`RemGraphEngine`],
-//! [`crate::schemas`], [`crate::instructions::server_instructions`], and the
+//! [`crate::schemas`], [`crate::instructions::server_instructions_for_env`], and the
 //! `roots` project resolution. Only the transport/session shell is rmcp.
 //!
 //! ## Sync engine bridge
@@ -35,7 +35,7 @@ use rmcp::service::{NotificationContext, RequestContext, RoleServer};
 use serde_json::{Value, json};
 
 use crate::engine::RemGraphEngine;
-use crate::instructions::server_instructions;
+use crate::instructions::server_instructions_for_env;
 use crate::project_services::ProjectServiceBroker;
 use crate::protocol::ToolResult;
 use crate::roots::{
@@ -569,7 +569,7 @@ impl ServerHandler for RemGraphHandler {
         InitializeResult::new(ServerCapabilities::builder().enable_tools().build())
             .with_protocol_version(FALLBACK_PROTOCOL_VERSION)
             .with_server_info(Implementation::new(SERVER_NAME, SERVER_VERSION))
-            .with_instructions(server_instructions())
+            .with_instructions(server_instructions_for_env())
     }
 
     async fn on_initialized(&self, context: NotificationContext<RoleServer>) {

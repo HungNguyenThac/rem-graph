@@ -101,6 +101,12 @@ fn setup_mini_project() -> TestProject {
         fs::create_dir_all(dst.parent().unwrap()).unwrap();
         copy_with_retry(&fixtures.join(rel), &dst);
     }
+    fs::create_dir_all(base.join("docs")).unwrap();
+    fs::write(
+        base.join("docs/guide.md"),
+        "# Guide\n\n## 4.1 Load\n\nload body\n\n## 4.10 Lệnh lưu theo widget\n\nsave body\n",
+    )
+    .unwrap();
     TestProject { path: base }
 }
 
@@ -184,6 +190,8 @@ fn normalize_header_line(line: String) -> String {
 
 #[test]
 fn initialize_matches_golden() {
+    // `initialize` reads REM_GRAPH_MCP_TOOLS, which the allowlist test sets.
+    let _env = lock_env();
     let project = setup_mini_project();
     let (req, golden_resp) = load_golden("initialize");
     let resp = roundtrip(project.path(), req);
@@ -566,7 +574,17 @@ fn tools_list_honors_rem_graph_mcp_tools_allowlist() {
         project.path(),
         json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}),
     );
+    let init = roundtrip(
+        project.path(),
+        json!({"jsonrpc":"2.0","id":3,"method":"initialize","params":{}}),
+    );
     unsafe { std::env::remove_var("REM_GRAPH_MCP_TOOLS") };
+
+    let instructions = init["result"]["instructions"].as_str().unwrap();
+    assert!(
+        instructions.contains("`rem_graph_impact`") && !instructions.contains("`rem_graph_flow`"),
+        "initialize follows the same allowlist: {instructions}"
+    );
 
     let names: Vec<&str> = resp["result"]["tools"]
         .as_array()
@@ -609,6 +627,17 @@ fn node_symbol_mode_matches_golden() {
 #[test]
 fn node_file_mode_matches_golden() {
     run_tool_case("rem_graph_node_1");
+}
+
+#[test]
+fn rem_graph_node_markdown_matches_golden_byte_for_byte() {
+    let project = setup_mini_project();
+    let (req, golden_resp) = load_golden("rem_graph_node_markdown");
+    // Stricter than the line-set comparison: section order and bytes are ours.
+    for _ in 0..2 {
+        let resp = roundtrip(project.path(), req.clone());
+        assert_eq!(resp["result"], golden_resp["result"]);
+    }
 }
 
 #[test]

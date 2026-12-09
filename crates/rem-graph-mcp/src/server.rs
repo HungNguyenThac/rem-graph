@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use crate::engine::RemGraphEngine;
-use crate::instructions::server_instructions;
+use crate::instructions::server_instructions_for_env;
 use crate::project_services::ProjectServiceBroker;
 use crate::protocol::{JsonRpcRequest, JsonRpcResponse, ToolResult, error_codes};
 use crate::roots::{
@@ -805,7 +805,7 @@ pub fn initialize_result() -> Value {
         "protocolVersion": PROTOCOL_VERSION,
         "capabilities": { "tools": {} },
         "serverInfo": { "name": SERVER_NAME, "version": SERVER_VERSION },
-        "instructions": server_instructions(),
+        "instructions": server_instructions_for_env(),
     })
 }
 

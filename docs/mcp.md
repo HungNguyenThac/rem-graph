@@ -314,15 +314,27 @@ short names, e.g.:
 REM_GRAPH_MCP_TOOLS=explore,node,search,callers,impact,check rem-graph serve --mcp
 ```
 
+The `initialize` instructions follow the same list, read from the environment of
+the process that answers the session:
+
+- `callees`, `impact`, `flow`, `files` and `status` are named only when listed.
+  Without `status`, pending-sync checks point at `rem-graph status .`.
+- `explore`, `node`, `search`, `callers` and `semantic` are what the text is built
+  around. A list that drops one of them gets an opening notice naming the listed
+  tools and sending everything else to the CLI.
+
+Tool results can come from a shared daemon, which does not see a session's list,
+so their `rem_graph_flow` hint also names `rem-graph flows show <id>`.
+
 ---
 
 ## All 12 Tools
 
 | Tool                 | Purpose                                                                                                                                                                                                                                                 |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rem_graph_explore`  | PRIMARY tool: blast radius + relationship map + dynamic-dispatch boundaries + source blocks (output is size-adaptive to project scale).                                                                                                                 |
+| `rem_graph_explore`  | How code connects: blast radius + relationship map + dynamic-dispatch boundaries + source blocks, or a source-free skeleton (output is size-adaptive to project scale).                                                                                 |
 | `rem_graph_search`   | FTS5 + multi-signal scored symbol search.                                                                                                                                                                                                               |
-| `rem_graph_node`     | Node detail (symbol view) or file view (line-numbered source). A smarter `Read`.                                                                                                                                                                        |
+| `rem_graph_node`     | Symbol-first reader (`symbol` or `symbols: [...]`, bodies by default + compact trail) or file slice (large files return a symbol map with line ranges first).                                                                                           |
 | `rem_graph_callers`  | Callers of a symbol (along calls/references/imports edges).                                                                                                                                                                                             |
 | `rem_graph_callees`  | Targets a symbol calls.                                                                                                                                                                                                                                 |
 | `rem_graph_impact`   | Blast radius of changing a symbol (transitive incoming deps).                                                                                                                                                                                           |
@@ -348,10 +360,32 @@ an index or a change to user files, so the hint stays `true`.
 
 ## Tool Usage Notes
 
-**`rem_graph_explore`** is the primary entry point for agent queries. One call
-returns the symbols relevant to a query, their verbatim source grouped by file,
-plus the call/impact graph around them. Prefer it over individual `callers`/
-`callees` chains when surveying an unfamiliar area.
+**`rem_graph_explore`** answers how code connects. One call returns the symbols
+relevant to a query, their verbatim source grouped by file, plus the call/impact
+graph around them. Prefer it over individual `callers`/`callees` chains when
+surveying an unfamiliar area. The instructions and tool descriptions send a known
+name to `rem_graph_node` and an unknown one to `rem_graph_semantic` first.
+
+`mode` is `"full"` (source, as above) or `"skeleton"`: blast radius,
+relationships (at every project size), dynamic boundaries and the ranked files
+with their symbols, signatures (at most 120 characters) and `:start-end` lines,
+with no source. It lists at most 12 symbols per file, counts what it left out and
+ends with a `rem_graph_node(symbols: [...])` follow-up; `maxFiles` limits the
+files only when passed. A file changed or missing since its last sync lists symbol
+names and kinds only, without signatures or lines; the blast-radius `file:line`
+entries stay as indexed. An omitted `mode` takes the project's setting:
+
+```toml
+[explore]
+default_mode = "skeleton"  # "full" when absent or unreadable
+```
+
+`maxChars`, a positive integer, caps the answer including its business-flows
+section; the health and stale-index notices added in front of an answer are not
+counted. It is raised to 2000 and lowered to the project size's full-mode budget
+when outside that range. Skeleton mode defaults it to 6000. The count is UTF-8
+bytes, so text outside ASCII fits fewer characters than the number. Any other
+`mode`, or a `maxChars` that is not a positive integer, is an error.
 
 Explicit source paths in the query are resolved before fuzzy search and pinned
 to the front of the result. Quoted/backticked paths, `./`, and Windows
@@ -537,7 +571,11 @@ reach an agent through the tools it already calls, with no extra call:
   changed since its sync is named without a line number. A flow shown there is
   not repeated at the end. The search itself is unchanged;
 - `rem_graph_flow` reads them directly: without `id` the list, each flow with the
-  state of its steps; with `id` the skeleton, as `rem-graph flows show` prints it;
+  state of its steps; with `id` the skeleton, as `rem-graph flows show` prints it.
+  With `id`, `detail: "outline"` keeps the title, description, every step's role,
+  name, place or state, `via` and the related flows, leaves out notes and
+  signatures, and ends by saying how to read the whole flow. `detail` defaults to
+  `"full"`; any value other than those two is an error, and the list ignores it;
 - `rem_graph_semantic` carries them in an added `flows` field,
   `[{"id", "title", "steps": [{"step", "of", "role", "symbol"}], "phrase"}]`,
   with `moreFlows` when some are left out.
@@ -652,11 +690,62 @@ Neither not-found form carries a warning glyph any more: the note states what wa
 searched instead of implying the symbol is untested, which for anything reached
 through a helper it usually was not.
 
-**`rem_graph_node`** accepts a symbol name, qualified name, exact node ID (for
-example, `node.id` from CLI `rem-graph search --json`), or a file path. `file`
-and `line` can pin an overloaded symbol to one definition. When given a file
-path without a symbol it returns the file's source with line numbers, which is a
-more accurate alternative to a plain `Read` tool call.
+**`rem_graph_node`** is symbol-first. Pass `symbol` (name, qualified name, or
+exact node ID from CLI `rem-graph search --json`) or `symbols` (an array of 1–10
+names in one call; mutually exclusive with `symbol` and `line`). `includeCode`
+defaults to `true` (pass `includeCode: false` for location, signature, and
+trail only). `file` pins overloaded definitions for every name in the call;
+`line` pins single `symbol` lookups. Each symbol's caller/callee trail is
+grouped by file (`path: sym:line, …`), omits edges between symbols queried in
+the same batch before applying the 8-entry cap, and can be suppressed with
+`trail: false`. Containers (classes, interfaces) render a member outline whose
+footer suggests a `symbols` follow-up instead of `Read`. When multiple symbols
+in a batch live in the same drifted file, its current source is emitted once.
+
+When given `file` alone (no `symbol`/`symbols`), `rem_graph_node` enters file
+mode. Files up to `[node] large_file_lines` (default `200`, configured in
+`.rem-graph/config.toml`) or calls with an explicit `limit` return line-numbered
+source (`<n>\t<line>`) plus dependents. Files longer than `large_file_lines`
+called without `limit` return a symbol map with inclusive line ranges
+(`:start-end`) and guidance to fetch specific symbols via `symbols` or a slice
+via `offset`/`limit` (files with zero indexed symbols return the first
+`large_file_lines` lines with a pagination note; an open `offset` without
+`limit` is bounded to `large_file_lines`). Set `[node] large_file_lines = 0` in
+`.rem-graph/config.toml` to disable the threshold and restore the legacy
+2,000-line whole-file default.
+
+An explicit `limit`, or a closed `path:start-end` range, returns at most
+`[node] max_slice_lines` lines (default `200`). When that withholds lines, the
+response ends with a note naming the clamp, the `offset` to continue from, and
+up to three symbols (headings, for Markdown) to read by name. A name is offered
+only when it starts in the withheld part, or is the callable or section cut in
+two, and reading it stays within the ceiling (a type answers with its member
+list); a source file changed since its last sync gets none. A slice also stops
+at 45,000 bytes of numbered lines, with the same note; a single line longer than
+that is cut. A request that only overshoots the end of the file is not clamped.
+`max_slice_lines = 0` removes the ceiling, up to the 2,000-line cap, and the
+byte bound for source files (Markdown keeps it); a value that is not a
+non-negative integer makes the whole `[node]` section fall back to its defaults
+with a warning. The ceiling does not apply to calls without `limit`, which
+`large_file_lines` governs.
+
+Source symbol maps omit function and method signatures by default. Set
+`fullSignatures: true` to include them (up to 120 characters). Reading a symbol
+still returns its source, including call arguments. In a file with
+more than 20 symbols besides imports, the map counts instead of listing the
+properties, fields and enum members declared inside a type it does list; call
+`rem_graph_node` with that type's name and the file to see them. The rows stop
+at 2,000 or 45,000 bytes, and the map then says how many are left and the line
+they start at. The dependents note names up to four files in path order;
+a view starting past line 1 (`offset`, or a `path:start-end` selector) gives
+only their count unless `symbolsOnly` is set.
+
+> **Breaking behavior & rollback:** `includeCode` now defaults to `true` (pass
+> `includeCode: false` for metadata-only responses), trails group entries per
+> file, and unbounded file-mode calls above 200 lines return a symbol map first.
+> To restore unbounded whole-file reads up to 2,000 lines for a repository, set
+> `[node] large_file_lines = 0` in `.rem-graph/config.toml`. Explicit `limit`
+> values above 200 are clamped; `[node] max_slice_lines = 0` rolls that back.
 
 File mode also accepts pasted editor/GitHub locations: `src/app.ts:42`,
 `src/app.ts:42-80`, `src/app.ts#L42`, and `src/app.ts#L42-L80` (the final `L` is
@@ -964,8 +1053,10 @@ inject context but _how much_:
   Latin, Cyrillic, Greek, CJK, Hangul, Arabic, Hebrew, Thai, and Devanagari
   scripts), OR a code-shaped token (`getUserId`, `get_user`, `Counter()`,
   `user.login`) that is verified as a real symbol in the index, runs
-  `rem_graph_explore` and injects its full output (capped at 9,000 UTF-8 bytes,
-  leaving wrapper headroom under Claude Code's 10,000-byte inline limit).
+  `rem_graph_explore` and injects its output (capped at 9,000 UTF-8 bytes,
+  leaving wrapper headroom under Claude Code's 10,000-byte inline limit). The
+  call passes no `mode`, so a project with `default_mode = "skeleton"` injects a
+  skeleton, without source.
 - **Plain words matching indexed symbols → short hint.** When the prompt has no
   structural keyword or verified token but its prose words match indexed
   symbol-name segments (e.g. `checkout state machine` → `CheckoutStateMachine`),
@@ -1025,10 +1116,11 @@ drifted file at them. Instead:
   (`FILE_MODE_MAX_LINES`, the same ceiling normal file mode uses). Over the cap,
   the body is omitted with a notice; the location and signature are still shown,
   flagged as possibly shifted.
-- **`rem_graph_explore`** flags a drifted file and disables adaptive, skeleton,
-  and cluster slicing for it. Whole-file rendering is correct by construction, so
-  a small file still comes back in full; a large one is omitted rather than
-  sliced.
+- **`rem_graph_explore`** in full mode flags a drifted file and disables adaptive,
+  skeleton, and cluster slicing for it. Whole-file rendering is correct by
+  construction, so a small file still comes back in full; a large one is omitted
+  rather than sliced. In skeleton mode the file keeps its symbol names and kinds
+  and loses its signatures and line ranges.
 
 Byte size stays gated separately by `indexing.max_file_size` (1 MiB default) —
 a file over that limit was never extracted, so its text is not served either way.

@@ -488,8 +488,10 @@ rem-graph skill update --dry-run --diff
 <summary>Compact playbook for coding agents</summary>
 
 1. Run `rem-graph status <project> --json` before research.
-2. Start with `rem_graph_explore` for architecture questions, bug hunts, or multi-file flows.
-3. Use `rem_graph_search` to locate a name and `rem_graph_node` to read its definition with trails.
+2. Start narrow: `rem_graph_node` reads a known name with its trails; `rem_graph_search` finds a
+   partial name and `rem_graph_semantic` an unknown one.
+3. Use `rem_graph_explore` for call paths, architecture questions, or multi-file flows
+   (`mode: "skeleton"` to locate).
 4. Run `rem_graph_impact` before editing any shared symbol.
 5. When an answer opens with `Flows this question names`, extend those steps instead of writing a
    parallel implementation.
