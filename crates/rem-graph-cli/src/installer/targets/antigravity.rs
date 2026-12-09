@@ -337,7 +337,7 @@ mod tests {
         let legacy = legacy_mcp_config_path(&fx.ctx);
         assert!(legacy.exists(), "fresh install writes to legacy path");
         let entry = &fx.read(&legacy)["mcpServers"]["rem-graph"];
-        assert_eq!(entry["command"], "rem-graph");
+        assert_eq!(entry["command"], resolve_rem_graph_command());
         assert_eq!(entry["args"], serde_json::json!(["serve", "--mcp"]));
         assert!(
             entry.get("type").is_none(),
