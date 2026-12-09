@@ -27,6 +27,10 @@ pub(crate) const MAX_HEADING_TEXT_CHARS: usize = 120;
 /// Maximum characters kept in a hint heading example before trimming to a clean prefix.
 const HINT_HEADING_MAX_CHARS: usize = 60;
 
+/// Next step for a document that exists but is refused here: the instructions
+/// send Markdown to this tool, so a refusal has to say where else to go.
+const READ_FALLBACK: &str = "Use `Read` for this file.";
+
 /// Most candidates listed for one ambiguous heading query.
 const MAX_HEADING_CANDIDATES: usize = 20;
 
@@ -80,7 +84,7 @@ fn load_markdown(
     match read_source_file(&abs, &rel_path, config.indexing.max_file_size) {
         Ok((_, SourceText::Text(text))) => Ok((rel_path, text)),
         Ok((_, SourceText::Oversize(size))) => Err(ToolResult::error(format!(
-            "Markdown file \"{rel_path}\" is {size} bytes, exceeding [indexing] max_file_size ({} bytes)",
+            "Markdown file \"{rel_path}\" is {size} bytes, exceeding [indexing] max_file_size ({} bytes). {READ_FALLBACK}",
             config.indexing.max_file_size
         ))),
         Ok((_, SourceText::MpegTransportStream)) => Err(ToolResult::error(format!(
@@ -253,6 +257,11 @@ fn admission_error_result(raw_path: &str, err: AdmissionError) -> ToolResult {
         AdmissionError::NotFound => ToolResult::not_found_text(format!(
             "Markdown file \"{raw_path}\" not found. Pass a project-relative path (basename lookup is not used for Markdown files)."
         )),
+        err @ (AdmissionError::Symlink { .. } | AdmissionError::Pruned { .. }) => {
+            ToolResult::error(format!(
+                "Cannot read Markdown file \"{raw_path}\": {err}. {READ_FALLBACK}"
+            ))
+        }
         other => ToolResult::error(format!("Cannot read Markdown file \"{raw_path}\": {other}")),
     }
 }

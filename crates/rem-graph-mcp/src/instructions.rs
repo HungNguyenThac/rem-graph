@@ -298,6 +298,14 @@ mod tests {
         );
     }
 
+    /// The instructions are loaded into every session's context, like the tool
+    /// definitions: raise this only for a new tool or language.
+    #[test]
+    fn instructions_stay_within_their_size_budget() {
+        let bytes = render_server_instructions(&all_tools()).len();
+        assert!(bytes <= 10_000, "instructions grew to {bytes} bytes");
+    }
+
     #[test]
     fn instructions_name_only_listed_optional_tools() {
         let visible: HashSet<String> = [

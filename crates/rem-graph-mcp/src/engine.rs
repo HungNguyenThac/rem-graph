@@ -15058,6 +15058,13 @@ mod tests {
                 "arg={arg} expected `{expected_fragment}`, got: {}",
                 text_of(&tr)
             );
+            // Only a document that exists and is refused points at `Read`.
+            assert_eq!(
+                text_of(&tr).contains("Use `Read`"),
+                expected_fragment == "structurally excluded",
+                "arg={arg}: {}",
+                text_of(&tr)
+            );
         }
 
         #[cfg(unix)]
@@ -15071,11 +15078,26 @@ mod tests {
             );
             assert_eq!(sym_res.is_error, Some(true));
             assert!(
-                text_of(&sym_res).contains("symbolic link"),
+                text_of(&sym_res).contains("symbolic link")
+                    && text_of(&sym_res).contains("Use `Read`"),
                 "got: {}",
                 text_of(&sym_res)
             );
         }
+
+        std::sync::Arc::make_mut(&mut engine.config)
+            .indexing
+            .max_file_size = 1;
+        let big = engine.execute(
+            "rem_graph_node",
+            &serde_json::json!({"file": ".planning/x/PLAN.md"}),
+        );
+        assert_eq!(big.is_error, Some(true));
+        assert!(
+            text_of(&big).contains("max_file_size") && text_of(&big).contains("Use `Read`"),
+            "got: {}",
+            text_of(&big)
+        );
     }
 
     #[test]

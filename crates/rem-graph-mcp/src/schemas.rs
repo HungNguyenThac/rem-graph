@@ -207,13 +207,14 @@ mod tests {
             node["description"]
                 .as_str()
                 .expect("node description")
-                .contains("MARKDOWN"),
-            "the public schema must advertise Markdown reads"
+                .contains("take a heading or its number"),
+            "the public schema must say how to read Markdown sections"
         );
     }
 
-    /// Every session loads the listed definitions into its context, so their
-    /// size is a running cost: raise this only for a new tool or parameter.
+    /// Listed definitions are loaded into every session's context, and
+    /// `REM_GRAPH_MCP_TOOLS` can list any of them, so this counts all of them:
+    /// raise it only for a new tool or parameter.
     #[test]
     fn tool_definitions_stay_within_their_size_budget() {
         let bytes = tool_definitions().to_string().len();
