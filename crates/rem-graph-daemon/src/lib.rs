@@ -681,6 +681,8 @@ async fn run_accept_loop_async(
     let mut ticker = tokio::time::interval(Duration::from_millis(tick_ms));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut last_sweep = std::time::Instant::now();
+    let mut next_long_sync_warning = LONG_SYNC_WARNING;
+    let mut idle_exit_deferred = false;
     let mut last_install_check = std::time::Instant::now();
     let mut last_log_prune: Option<std::time::Instant> = None;
     let memory_check_ms = resolve_ms_env(
@@ -820,7 +822,22 @@ async fn run_accept_loop_async(
                 }
                 // Off the accept loop: taking a worktree over starts its
                 // watcher, which walks the tree.
-                worktrees.tick_in_background(Duration::from_millis(idle_timeout_ms as u64));
+                let syncing = lease_loops.active_syncs() > 0;
+                if let Some(running) =
+                    long_sync_warning(lease_loops.running_for(), &mut next_long_sync_warning)
+                {
+                    warn!(
+                        minutes = running.as_secs() / 60,
+                        project = %project_root.display(),
+                        "a sync has been running for {} min and has not finished; the index \
+                         serves its last committed state meanwhile",
+                        running.as_secs() / 60
+                    );
+                }
+                worktrees.tick_in_background(
+                    Duration::from_millis(idle_timeout_ms as u64),
+                    Duration::from_millis(max_idle_ms as u64),
+                );
                 let idle_ms = registry.millis_since_active();
                 if idle_ms > max_idle_ms {
                     sweep_dead_clients(&registry);
@@ -830,8 +847,21 @@ async fn run_accept_loop_async(
                     }
                 }
                 if registry.active_count() == 0 && idle_ms > idle_timeout_ms {
-                    info!(idle_ms, idle_timeout_ms, "daemon idle-exit: no clients");
-                    break None;
+                    // Exiting under a sync throws its work away, and the next
+                    // daemon's catch-up starts it again from nothing. Let it
+                    // finish; the max-idle cap still bounds the wait, so a
+                    // sync that never ends cannot keep the daemon up.
+                    if syncing && idle_ms <= max_idle_ms {
+                        if !idle_exit_deferred {
+                            info!(idle_ms, max_idle_ms, "daemon idle-exit deferred: a sync is running");
+                        }
+                        idle_exit_deferred = true;
+                    } else {
+                        info!(idle_ms, idle_timeout_ms, syncing, "daemon idle-exit: no clients");
+                        break None;
+                    }
+                } else {
+                    idle_exit_deferred = false;
                 }
             }
         }
@@ -994,6 +1024,27 @@ fn sweep_dead_clients(registry: &SessionRegistry) {
 /// has not queried in 30 min is never dropped to in-process mode.
 fn backstop_should_exit(registry: &SessionRegistry, is_alive: impl Fn(u32) -> bool) -> bool {
     !registry.has_provably_alive_client(is_alive)
+}
+
+/// A sync is first reported as long once it has run this long.
+const LONG_SYNC_WARNING: Duration = Duration::from_secs(300);
+
+/// Whether a sync that has run for `running` is due a warning: at
+/// [`LONG_SYNC_WARNING`], then each time that age doubles, so a sync that
+/// never ends is reported a handful of times a day, not every tick. `next`
+/// is the age the next warning is due at; no sync running resets it.
+fn long_sync_warning(running: Option<Duration>, next: &mut Duration) -> Option<Duration> {
+    match running {
+        None => {
+            *next = LONG_SYNC_WARNING;
+            None
+        }
+        Some(running) if running >= *next => {
+            *next = running.max(*next) * 2;
+            Some(running)
+        }
+        Some(_) => None,
+    }
 }
 
 fn start_project_watcher(
@@ -1166,6 +1217,27 @@ mod tests {
         unsafe { std::env::set_var(key, "500") };
         assert_eq!(resolve_ms_env(key, 100, 10, 1000), 500);
         unsafe { std::env::remove_var(key) };
+    }
+
+    /// A sync is reported at five minutes, then each time its age doubles;
+    /// once no sync runs the next one starts over at five minutes.
+    #[test]
+    fn a_long_sync_is_reported_at_five_minutes_then_each_doubling() {
+        let minutes = |n: u64| Duration::from_secs(n * 60);
+        let mut next = LONG_SYNC_WARNING;
+        let mut reported = Vec::new();
+        for minute in 0..=45 {
+            if let Some(running) = long_sync_warning(Some(minutes(minute)), &mut next) {
+                reported.push(running.as_secs() / 60);
+            }
+        }
+        assert_eq!(reported, [5, 10, 20, 40]);
+        assert_eq!(long_sync_warning(None, &mut next), None);
+        assert_eq!(long_sync_warning(Some(minutes(4)), &mut next), None);
+        assert_eq!(
+            long_sync_warning(Some(minutes(6)), &mut next),
+            Some(minutes(6))
+        );
     }
 
     #[test]

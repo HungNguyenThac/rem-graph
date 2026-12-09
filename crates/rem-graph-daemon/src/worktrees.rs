@@ -192,13 +192,13 @@ impl Worktrees {
     /// [`tick`](Self::tick) on a blocking thread, unless one still runs:
     /// taking a worktree over starts its watcher, which walks the tree, and
     /// must not hold up the accept loop.
-    pub(crate) fn tick_in_background(self: &Arc<Self>, idle: Duration) {
+    pub(crate) fn tick_in_background(self: &Arc<Self>, idle: Duration, max_idle: Duration) {
         if self.ticking.swap(true, Ordering::AcqRel) {
             return;
         }
         let worktrees = Arc::clone(self);
         tokio::task::spawn_blocking(move || {
-            worktrees.tick(idle);
+            worktrees.tick(idle, max_idle);
             worktrees.ticking.store(false, Ordering::Release);
         });
     }
@@ -207,7 +207,18 @@ impl Worktrees {
     /// branch moved them to another region (another region's daemon needs
     /// their writer slot now, not after `idle`); take over the ones without a
     /// service whose writer slot may be free now.
-    pub(crate) fn tick(&self, idle: Duration) {
+    ///
+    /// A worktree is not stopped under a running sync before `max_idle`:
+    /// stopping its watcher cancels the sync, whose work the next attach
+    /// would start again from nothing.
+    pub(crate) fn tick(&self, idle: Duration, max_idle: Duration) {
+        // ponytail: any running sync holds every idle worktree, not only its
+        // own; a per-worktree count if regions grow many idle worktrees.
+        let idle = if self.lease_loops.active_syncs() > 0 {
+            idle.max(max_idle)
+        } else {
+            idle
+        };
         let check_branches = {
             let mut last = self
                 .last_branch_check

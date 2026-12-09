@@ -147,7 +147,20 @@ impl SyncCancellation {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .0;
         }
+        // From here the entry times the sync itself, not its wait.
+        if let Some((front, since)) = queue.front_mut()
+            && *front == ticket
+        {
+            *since = Instant::now();
+        }
         SyncCancellationGuard(self, ticket)
+    }
+
+    /// How long the sync that holds the turn has been running; `None` when
+    /// no sync is. A watchdog reads it to report a sync that does not end.
+    #[must_use]
+    pub fn running_for(&self) -> Option<Duration> {
+        self.turns.lock().front().map(|(_, since)| since.elapsed())
     }
 }
 
@@ -3450,6 +3463,34 @@ pub(crate) mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+    /// The sync holding the turn is timed from the moment it got the turn,
+    /// not from its arrival, and no sync running reports none.
+    #[test]
+    fn the_running_sync_is_timed_from_its_turn() {
+        let cancel = SyncCancellation::new();
+        assert_eq!(cancel.running_for(), None);
+        let first = cancel.enter();
+        let waiter = {
+            let shared = cancel.clone();
+            std::thread::spawn(move || {
+                let _turn = shared.enter();
+                shared.running_for().expect("it holds the turn")
+            })
+        };
+        while cancel.queued().0 < 1 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(cancel.running_for().expect("the first runs") >= Duration::from_millis(200));
+        drop(first);
+        let at_its_turn = waiter.join().unwrap();
+        assert!(
+            at_its_turn < Duration::from_millis(150),
+            "the wait is not counted: {at_its_turn:?}"
+        );
+        assert_eq!(cancel.running_for(), None);
+    }
 
     /// ARCHITECT 4.5: syncs sharing one cancellation take turns in arrival
     /// order, the queue reports who waits, and a cancellation releases every
