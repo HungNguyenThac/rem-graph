@@ -69,17 +69,138 @@ pub(crate) fn number_source_lines_at(slice: &[&str], first_line_number: usize) -
         .join("\n")
 }
 
+/// Bytes of numbered lines one file view prints. The rest of
+/// [`MAX_OUTPUT_LENGTH`] is left for the header and footer.
+const SLICE_MAX_BYTES: usize = MAX_OUTPUT_LENGTH - 5_000;
+
+/// The body of a file view, and what was held back from it.
+pub(crate) struct Slice {
+    pub(crate) numbered: String,
+    /// 1-based last line printed.
+    pub(crate) end: usize,
+    pub(crate) withheld: Option<Withheld>,
+}
+
+/// Lines a call asked for and did not get.
+pub(crate) struct Withheld {
+    /// 1-based last line the call would otherwise have reached.
+    pub(crate) asked_end: usize,
+    reason: String,
+}
+
+/// Number the lines a file view serves from `offset`: at most [`slice_window`]'s
+/// count and, when `byte_bounded`, at most [`SLICE_MAX_BYTES`]. A first line
+/// that alone exceeds the bytes is cut, so paging always advances.
+pub(crate) fn serve_slice(
+    file_lines: &[&str],
+    offset: usize,
+    limit: Option<i64>,
+    logical_lines: usize,
+    settings: &NodeConfig,
+    byte_bounded: bool,
+) -> Slice {
+    let window = slice_window(offset, limit, logical_lines, settings);
+    let start = offset - 1;
+    let lines = &file_lines[start..(start + window.cap).min(file_lines.len())];
+    let fit = if byte_bounded {
+        lines_within(lines, offset, SLICE_MAX_BYTES)
+    } else {
+        lines.len()
+    };
+    let mut numbered = number_source_lines_at(&lines[..fit], offset);
+    if byte_bounded && numbered.len() > SLICE_MAX_BYTES {
+        let kept = numbered.floor_char_boundary(SLICE_MAX_BYTES);
+        let dropped = numbered.len() - kept;
+        numbered.truncate(kept);
+        numbered.push_str(&format!("… ({dropped} more bytes of line {offset})"));
+    }
+    let end = start + fit;
+    let withheld = if fit < lines.len() {
+        Some(Withheld {
+            asked_end: window
+                .clamped_from
+                .map_or(start + lines.len(), |asked| start.saturating_add(asked)),
+            reason: format!("stopped at the {SLICE_MAX_BYTES}-byte output limit"),
+        })
+    } else {
+        window.clamped_from.map(|requested| Withheld {
+            asked_end: start.saturating_add(requested),
+            reason: format!(
+                "{requested} requested, clamped to {fit} lines by [node] max_slice_lines"
+            ),
+        })
+    };
+    Slice {
+        numbered,
+        end,
+        withheld,
+    }
+}
+
+/// How many leading `lines` print within `budget` bytes once numbered; at least
+/// one when there is any.
+fn lines_within(lines: &[&str], first_line_number: usize, budget: usize) -> usize {
+    let mut used = 0;
+    let fit = lines
+        .iter()
+        .enumerate()
+        .take_while(|(i, line)| {
+            let digits = (first_line_number + i).ilog10() as usize + 1;
+            // number, tab, text, and the newline between rows
+            used += digits + line.len() + 2;
+            used <= budget + 1
+        })
+        .count();
+    fit.max(lines.len().min(1))
+}
+
+/// Names that reach what a slice withheld, lines `shown_end + 1` to
+/// `asked_end`: first the callable cut in two, then what begins in that range.
+/// Only a name whose answer stays within `[node] max_slice_lines` is offered (a
+/// type answers with its member list). `nodes` is sorted by start line, so what
+/// begins in the range is one contiguous run.
+pub(crate) fn clamped_slice_names(
+    nodes: &[Node],
+    shown_end: usize,
+    asked_end: usize,
+    settings: &NodeConfig,
+) -> Vec<String> {
+    let line = |value: i64| usize::try_from(value).unwrap_or(0);
+    let readable = |n: &Node| {
+        let span = line(n.end_line).saturating_sub(line(n.start_line)) + 1;
+        is_container(n.kind) || settings.bounded_slice(span) == span
+    };
+    let from = nodes.partition_point(|n| line(n.start_line) <= shown_end);
+    let to = nodes.partition_point(|n| line(n.start_line) <= asked_end);
+    let cut = nodes[..from].iter().rfind(|n| {
+        line(n.end_line) > shown_end
+            && matches!(
+                n.kind,
+                NodeKind::Function | NodeKind::Method | NodeKind::Component | NodeKind::Route
+            )
+            && readable(n)
+    });
+    let mut names: Vec<String> = cut.map(|n| n.name.clone()).into_iter().collect();
+    let begins = nodes[from..to].iter().filter(|n| readable(n));
+    for name in top_symbol_names(begins, HINT_SYMBOL_CAP) {
+        if names.len() < HINT_SYMBOL_CAP && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
 /// The lines a file view serves from its first line.
-pub(crate) struct SliceWindow {
-    pub(crate) cap: usize,
+struct SliceWindow {
+    cap: usize,
     /// The requested line count, when `[node] max_slice_lines` cut it.
-    pub(crate) clamped_from: Option<usize>,
+    clamped_from: Option<usize>,
 }
 
 /// Size the slice of a `logical_lines` file starting at `offset` (1-based).
 /// An explicit `limit` is clamped only when that withholds a real line, so a
 /// request that overshoots the end of a short file is served unchanged.
-pub(crate) fn slice_window(
+fn slice_window(
     offset: usize,
     limit: Option<i64>,
     logical_lines: usize,
@@ -107,14 +228,14 @@ pub(crate) fn slice_window(
     }
 }
 
-/// Footer of a clamped slice: what was cut, where to resume, and the names that
+/// Footer of a cut slice: why it was cut, where to resume, and the names that
 /// reach the withheld part without paging.
 pub(crate) fn format_clamped_slice_note(
     file_path: &str,
     offset: usize,
     end: usize,
     total: usize,
-    requested: usize,
+    withheld: &Withheld,
     names: &[String],
 ) -> String {
     let by_name = if names.is_empty() {
@@ -129,8 +250,8 @@ pub(crate) fn format_clamped_slice_note(
         )
     };
     format!(
-        "(lines {offset}–{end} of {total} — {requested} requested, clamped to {} lines by [node] max_slice_lines; continue with `offset: {}`{by_name})",
-        end + 1 - offset,
+        "(lines {offset}–{end} of {total} — {}; continue with `offset: {}`{by_name})",
+        withheld.reason,
         end + 1
     )
 }
@@ -246,7 +367,10 @@ pub(crate) fn is_container(kind: NodeKind) -> bool {
     )
 }
 
-pub(crate) fn top_symbol_names(nodes: &[Node], cap: usize) -> Vec<String> {
+pub(crate) fn top_symbol_names<'a>(
+    nodes: impl IntoIterator<Item = &'a Node> + Clone,
+    cap: usize,
+) -> Vec<String> {
     fn push_unique(names: &mut Vec<String>, cap: usize, name: &str) {
         if names.len() < cap && !names.iter().any(|existing| existing == name) {
             names.push(name.to_string());
@@ -255,7 +379,7 @@ pub(crate) fn top_symbol_names(nodes: &[Node], cap: usize) -> Vec<String> {
     let mut names = Vec::new();
     // Prefer primary callable/type definitions over imports, exports, constants,
     // and constructors so large-file hints suggest actionable symbols.
-    for n in nodes {
+    for n in nodes.clone() {
         if matches!(
             n.kind,
             NodeKind::Class
@@ -274,7 +398,7 @@ pub(crate) fn top_symbol_names(nodes: &[Node], cap: usize) -> Vec<String> {
         }
     }
     if names.len() < cap {
-        for n in nodes {
+        for n in nodes.clone() {
             if !matches!(
                 n.kind,
                 NodeKind::Import | NodeKind::Export | NodeKind::File | NodeKind::Parameter

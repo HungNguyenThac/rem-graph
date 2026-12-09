@@ -709,12 +709,17 @@ via `offset`/`limit` (files with zero indexed symbols return the first
 An explicit `limit`, or a closed `path:start-end` range, returns at most
 `[node] max_slice_lines` lines (default `200`). When that withholds lines, the
 response ends with a note naming the clamp, the `offset` to continue from, and
-up to three symbols (headings, for Markdown) to read by name, preferring those
-that begin in the withheld part. A request that only overshoots the end of the
-file is not clamped. `max_slice_lines = 0` removes the ceiling, up to the
-2,000-line cap; a value that is not a non-negative integer makes the whole
-`[node]` section fall back to its defaults with a warning. The ceiling does not
-apply to calls without `limit`, which `large_file_lines` governs.
+up to three symbols (headings, for Markdown) to read by name. A name is offered
+only when it starts in the withheld part, or is the callable or section cut in
+two, and reading it stays within the ceiling (a type answers with its member
+list); a source file changed since its last sync gets none. A slice also stops
+at 45,000 bytes of numbered lines, with the same note; a single line longer than
+that is cut. A request that only overshoots the end of the file is not clamped.
+`max_slice_lines = 0` removes the ceiling, up to the 2,000-line cap, and the
+byte bound for source files (Markdown keeps it); a value that is not a
+non-negative integer makes the whole `[node]` section fall back to its defaults
+with a warning. The ceiling does not apply to calls without `limit`, which
+`large_file_lines` governs.
 
 A symbol-map row shows at most 120 characters of a signature. In a file with
 more than 20 symbols besides imports, the map counts instead of listing the

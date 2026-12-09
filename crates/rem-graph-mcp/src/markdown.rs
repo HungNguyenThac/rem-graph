@@ -17,7 +17,7 @@ use serde_json::Value;
 use crate::engine::{FILE_MODE_MAX_LINES, FileLineSelector};
 use crate::node::{
     HINT_SYMBOL_CAP, format_clamped_slice_note, logical_line_count, number_source_lines_at, plural,
-    slice_window, truncate_batch_output, truncate_chars_ellipsis, truncate_output,
+    serve_slice, truncate_batch_output, truncate_chars_ellipsis, truncate_output,
 };
 use crate::protocol::ToolResult;
 
@@ -343,34 +343,29 @@ fn render_markdown_file_view(
         ));
     }
 
-    let window = slice_window(offset, limit, logical_lines, settings);
-    let start_idx = offset - 1;
-    let end_idx = (start_idx + window.cap).min(total);
-    let slice = &file_lines[start_idx..end_idx];
-    let numbered = number_source_lines_at(slice, offset);
-    let complete = start_idx == 0 && end_idx == total;
+    let slice = serve_slice(&file_lines, offset, limit, logical_lines, settings, true);
+    let end_idx = slice.end;
+    let complete = offset == 1 && end_idx == total;
 
-    let mut out = vec![header, String::new(), numbered];
-    if let Some(requested) = window.clamped_from {
+    let mut out = vec![header, String::new(), slice.numbered];
+    if let Some(withheld) = &slice.withheld {
         // Sections are in line order: hint the one cut in two and those that
-        // begin in the withheld part.
-        let asked_end = start_idx.saturating_add(requested);
+        // begin in the withheld part, if reading one stays within the ceiling.
         let from = sections.partition_point(|s| s.heading_line <= end_idx);
-        let to = sections.partition_point(|s| s.heading_line <= asked_end);
+        let to = sections.partition_point(|s| s.heading_line <= withheld.asked_end);
         let cut = usize::from(from > 0 && sections[from - 1].end_line > end_idx);
-        let withheld = if from - cut < to {
-            &sections[from - cut..to]
-        } else {
-            &sections[..]
-        };
+        let readable = sections[from - cut..to].iter().filter(|s| {
+            let span = s.end_line.saturating_sub(s.heading_line) + 1;
+            settings.bounded_slice(span) == span
+        });
         out.push(String::new());
         out.push(format_clamped_slice_note(
             rel_path,
             offset,
             end_idx,
             total,
-            requested,
-            &pick_hint_headings(withheld, HINT_SYMBOL_CAP),
+            withheld,
+            &pick_hint_headings(readable, HINT_SYMBOL_CAP),
         ));
     } else if !complete {
         out.push(String::new());
@@ -483,7 +478,10 @@ fn format_outline_entry(section: &MdSection) -> String {
     }
 }
 
-fn pick_hint_headings(sections: &[MdSection], cap: usize) -> Vec<String> {
+fn pick_hint_headings<'a>(
+    sections: impl IntoIterator<Item = &'a MdSection> + Clone,
+    cap: usize,
+) -> Vec<String> {
     fn push_unique(out: &mut Vec<String>, cap: usize, raw: &str) {
         let trimmed = raw.trim();
         if trimmed.is_empty() || out.len() >= cap {
@@ -505,7 +503,7 @@ fn pick_hint_headings(sections: &[MdSection], cap: usize) -> Vec<String> {
     }
 
     let mut out = Vec::new();
-    for section in sections.iter().filter(|s| s.level >= 2) {
+    for section in sections.clone().into_iter().filter(|s| s.level >= 2) {
         push_unique(&mut out, cap, &section.text);
     }
     if out.len() < cap {
@@ -572,10 +570,12 @@ mod tests {
 
     #[test]
     fn markdown_slice_clamp_names_the_withheld_sections() {
+        // `Early`, cut in two, is 250 lines: reading it would pass the ceiling.
         let mut lines = vec!["body".to_string(); 600];
         lines[0] = "# Title".to_string();
         lines[49] = "## Early".to_string();
         lines[299] = "## Late".to_string();
+        lines[449] = "## Tail".to_string();
         lines[549] = "## Past The Request".to_string();
         let doc = format!("{}\n", lines.join("\n"));
 
@@ -592,7 +592,7 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.ends_with("(lines 1–200 of 600 — 500 requested, clamped to 200 lines by [node] max_slice_lines; continue with `offset: 201`, or read by name with `symbols: [\"Early\", \"Late\"]` and `file: \"docs/guide.md\"`)"),
+            text.ends_with("(lines 1–200 of 600 — 500 requested, clamped to 200 lines by [node] max_slice_lines; continue with `offset: 201`, or read by name with `symbols: [\"Late\", \"Tail\"]` and `file: \"docs/guide.md\"`)"),
             "{text}"
         );
     }

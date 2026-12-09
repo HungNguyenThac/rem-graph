@@ -146,7 +146,8 @@ confined to `codegraph_explore` and `codegraph_status`.
     view starting past line 1.
   - An explicit `limit` or closed line range returns at most
     `[node] max_slice_lines` lines (default `200`; `0` removes the ceiling) and
-    says so, where the ported tool honors any `limit` up to 2,000.
+    says so, where the ported tool honors any `limit` up to 2,000. Under the
+    ceiling a slice also stops at 45,000 bytes.
 
 - **`rem_graph_explore` source-free mode and caller-set cap.** The ported
   `codegraph_explore` always returns source under the size tier's budget.
