@@ -164,6 +164,11 @@ confined to `codegraph_explore` and `codegraph_status`.
 - **`initialize` instructions follow the listed tools.** Tools hidden by
   `REM_GRAPH_MCP_TOOLS` are not recommended by the instructions
   ([tool set](../mcp.md#default-vs-full-tool-set)).
+- **`rem_graph_node` reads unindexed Markdown.** The ported tool answers only for
+  indexed files. RemGraph returns heading outlines and sections of Markdown read
+  from disk, under a read rule separate from the indexing scope; no node, edge or
+  stored row changes
+  ([Markdown documents](../mcp.md#markdown-documents)).
 - **`codegraph_explore` relevance ranking (RWR/flow/skeletonization) is not
   ported; the size-adaptive output BUDGET is.** colby's `findRelevantContext`
   (`reference/colby/src/context/index.ts`) ranks the subgraph with
