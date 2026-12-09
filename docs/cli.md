@@ -172,9 +172,10 @@ uses the selector directly; MCP callers can override its offset and limit as
 described in [`mcp.md`](mcp.md).
 
 A Markdown file (`.md`, `.mdx`, `.markdown`) that is not indexed is read from
-disk. It needs a project-relative path, never a basename, and returns a heading
-outline where a code file returns a symbol map. With `-f <doc.md>` the targets
-are headings or section numbers:
+disk and returns a heading outline where a code file returns a symbol map. With
+`-f <doc.md>` the targets are headings or section numbers. Which paths are read
+and how a heading is matched are defined in
+[`mcp.md`](mcp.md#markdown-documents).
 
 ```bash
 rem-graph node README.md -p .

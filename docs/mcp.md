@@ -482,6 +482,59 @@ semantic search off (`REM_GRAPH_SEMANTIC=0`) or no
 chunks, the call is an error that points to `rem_graph_explore`. The CLI
 equivalent is `rem-graph semantic "<query>" -p .`.
 
+### Markdown documents
+
+`rem_graph_node` also reads Markdown (`.md`, `.mdx`, `.markdown`) that the index
+does not hold. The file is read from disk and parsed on each call; nothing is
+stored, so there is no stale-index notice, and a project with no indexed code can
+still read its documents. A Markdown file that an extension override put in the
+index is answered as an indexed file instead.
+
+**Which files are read.** `file` is a path from the project root, or an absolute
+path inside it; there is no basename lookup. The file is refused if the path has
+a `.` or `..` segment or leaves the root, if any component is a symbolic link, if
+it lies under `.git`, a RemGraph index directory or a directory the scan never
+enters by name (such as `node_modules`), or if it is not a regular file within
+`[indexing] max_file_size`. `[indexing] exclude`, ignored paths and `.gitignore`
+do **not** apply: they decide which code enters the graph, not which documents
+may be read, and plans and skills kept out of the graph are often the documents
+an agent needs. The permission covers Markdown only.
+
+**File mode** (`file` alone) follows the [file mode](#tool-usage-notes) of code,
+with a heading outline in place of the symbol map: each heading with its
+inclusive line range and line count. `symbolsOnly`, `offset`, `limit`,
+`path:start-end`, `[node] large_file_lines` and `[node] max_slice_lines` keep
+their meaning. A long document without headings returns its first lines. When an
+outline would pass 2,000 headings it keeps the two highest levels and counts the
+rest. Heading text is shown up to 120 characters.
+
+Headings are the document's own ATX (`#` to `######`) and setext headings; lines
+inside front matter, code blocks, HTML blocks, block quotes and lists are not
+headings. A section runs to the line before the next heading of the same or a
+higher level, without trailing blank lines.
+
+**Section mode** (`file` plus `symbol` or `symbols`) reads sections in the order
+asked. Each name is tried against these rules, and the first rule with a hit
+decides:
+
+1. the heading text, exactly (outer blanks and closing `#`s ignored);
+2. the same, ignoring case (Unicode lowercase);
+3. a section number: `4.1` names `4.1 Title`, not `4.10` or `4.1.1`;
+4. a prefix of at least three characters, ignoring case; a trailing `…` is
+   dropped, so a title cut short in an outline still resolves.
+
+If all four miss, a leading `## ` marker is removed and they run once more. A
+name that matches several headings is not guessed: up to 20 candidates are listed
+with their line ranges. Names that match nothing are reported beside the sections
+found; when all miss, the result is not-found. A section already printed, whole
+or inside a larger one, is not printed again.
+
+A section longer than `large_file_lines` (unless `0`) returns the outline of its
+subsections, or, if it has none, its first lines and the range to continue from.
+`includeCode: false` returns only the heading and line range, and `trail` is
+ignored. `line` is an error on Markdown, as is a line selector combined with
+names.
+
 ### Query terms
 
 `rem-graph terms guide` says how to declare terms that work.
