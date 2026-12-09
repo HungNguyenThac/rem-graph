@@ -180,6 +180,7 @@ are headings or section numbers:
 rem-graph node README.md -p .
 rem-graph node docs/guide.md:10-50 -p .
 rem-graph node docs/guide.md --symbols-only -p .
+rem-graph node src/main.rs --symbols-only --full-signatures -p .
 rem-graph node "4.10" "API / Auth" -f docs/guide.md -p .
 ```
 

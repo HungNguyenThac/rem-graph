@@ -1977,6 +1977,11 @@ impl RemGraphEngine {
     ) -> anyhow::Result<ToolResult> {
         let explicit_offset = args.get("offset").and_then(Value::as_i64);
         let explicit_limit = args.get("limit").and_then(Value::as_i64);
+        let full_signatures = match args.get("fullSignatures") {
+            None => false,
+            Some(Value::Bool(value)) => *value,
+            Some(_) => return Ok(ToolResult::error("fullSignatures must be a boolean")),
+        };
         let symbols_only = args
             .get("symbolsOnly")
             .and_then(Value::as_bool)
@@ -2071,7 +2076,11 @@ impl RemGraphEngine {
             if nodes.is_empty() {
                 out.push("_No indexed symbols in this file._".to_string());
             } else {
-                out.extend(file_symbol_map_section(&nodes, FILE_MODE_MAX_LINES));
+                out.extend(file_symbol_map_section(
+                    &nodes,
+                    FILE_MODE_MAX_LINES,
+                    full_signatures,
+                ));
             }
             out.push(String::new());
             if exceeds_large {
@@ -2101,7 +2110,11 @@ impl RemGraphEngine {
                     String::new(),
                 ];
                 if !nodes.is_empty() {
-                    out.extend(file_symbol_map_section(&nodes, FILE_MODE_MAX_LINES));
+                    out.extend(file_symbol_map_section(
+                        &nodes,
+                        FILE_MODE_MAX_LINES,
+                        full_signatures,
+                    ));
                 }
                 out.push(String::new());
                 out.push(format!(
@@ -2133,7 +2146,11 @@ impl RemGraphEngine {
                 ),
                 String::new(),
             ];
-            out.extend(file_symbol_map_section(&nodes, FILE_MODE_MAX_LINES));
+            out.extend(file_symbol_map_section(
+                &nodes,
+                FILE_MODE_MAX_LINES,
+                full_signatures,
+            ));
             out.push(String::new());
             out.push(format_large_file_guidance(
                 &file_path,
@@ -10827,6 +10844,12 @@ mod tests {
         assert!(txt.contains("symbol"), "got: {txt}");
         assert!(txt.contains("thing"));
         assert!(txt.contains("Drop `symbolsOnly`"));
+        assert!(txt.contains("- `thing` (function) — :3-4"));
+        let full = engine.execute(
+            "rem_graph_node",
+            &serde_json::json!({"file": "svc.rs", "symbolsOnly": true, "fullSignatures": true}),
+        );
+        assert!(text_of(&full).contains("- `thing` (function) fn thing() — :3-4"));
 
         let engine2 = test_engine();
         put_file(&engine2, &file_rec("empty.rs", Language::Rust, 0));
@@ -13197,7 +13220,7 @@ mod tests {
             })
             .collect();
         let refs: Vec<&Node> = nodes.iter().collect();
-        let lines = crate::node::symbol_map("### Symbols", &refs, 2);
+        let lines = crate::node::symbol_map("### Symbols", &refs, 2, true);
         let joined = lines.join("\n");
         assert!(joined.contains("+3 more"), "got: {joined}");
         assert!(joined.contains("fn s0()"));

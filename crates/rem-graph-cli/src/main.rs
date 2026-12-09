@@ -689,6 +689,9 @@ enum Command {
         /// outline, with line ranges instead of source.
         #[arg(long = "symbols-only")]
         symbols_only: bool,
+        /// Include function and method signatures when a source symbol map is returned.
+        #[arg(long)]
+        full_signatures: bool,
         /// File mode: 1-based line to start reading from.
         #[arg(long = "offset")]
         offset: Option<usize>,
@@ -1047,6 +1050,7 @@ fn run(cli: Cli) -> Result<()> {
             path,
             file,
             symbols_only,
+            full_signatures,
             offset,
             limit,
             no_trail,
@@ -1057,6 +1061,7 @@ fn run(cli: Cli) -> Result<()> {
             path,
             file,
             symbols_only,
+            full_signatures,
             offset,
             limit,
             no_trail,
@@ -5902,6 +5907,7 @@ struct NodeCliOpts {
     path: Option<PathBuf>,
     file: Option<String>,
     symbols_only: bool,
+    full_signatures: bool,
     offset: Option<usize>,
     limit: Option<usize>,
     no_trail: bool,
@@ -5929,6 +5935,7 @@ fn cmd_node(opts: NodeCliOpts) -> Result<()> {
         path,
         file,
         symbols_only,
+        full_signatures,
         offset,
         limit,
         no_trail,
@@ -5964,7 +5971,7 @@ fn cmd_node(opts: NodeCliOpts) -> Result<()> {
 
     let project = resolve_required_project(path)?;
     let engine = rem_graph_mcp::RemGraphEngine::open(&project)?;
-    let has_file_flags = symbols_only || offset.is_some() || limit.is_some();
+    let has_file_flags = symbols_only || full_signatures || offset.is_some() || limit.is_some();
 
     let args = if targets.len() > 1 {
         if has_file_flags {
@@ -6013,6 +6020,9 @@ fn cmd_node(opts: NodeCliOpts) -> Result<()> {
             obj.insert("file".to_string(), json!(target));
             if symbols_only {
                 obj.insert("symbolsOnly".to_string(), json!(true));
+            }
+            if full_signatures {
+                obj.insert("fullSignatures".to_string(), json!(true));
             }
             if let Some(off) = offset {
                 obj.insert("offset".to_string(), json!(off));

@@ -34,7 +34,9 @@ read the whole flow before changing it).
      or a `node.id`.
    - **Files:** pass `file` alone instead of `Read`. A call without `limit` on a
      file above `[node] large_file_lines` (default 200) returns a symbol map with
-     line ranges; follow with `symbols` or `offset`/`limit`.
+     line ranges. Use the default compact map to pick a definition. To compare
+     parameter or return types across declarations, add `fullSignatures: true`
+     (CLI `--full-signatures`). If you already know the symbol, read it directly.
    - **Who calls it:** call `callers` (pass `file` to narrow overloads).
    - **Before editing/refactoring:** run `impact` for transitive dependents. Pair
      it with the declared flow and `rg` for non-call dependents (specs, config,
