@@ -32,6 +32,24 @@ may not be listed in your session: use the matching CLI command (`rem-graph
     partial name, want a `kind` filter, or need to disambiguate. When a name
     misses, verify with `rg -F` before concluding absence.
 
+- **Markdown documents (`node` with a `.md`, `.mdx` or `.markdown` `file`):**
+  - Read from disk on each call, so no sync is needed and `[indexing] exclude`
+    and `.gitignore` do not apply. `symbolsOnly: true` lists headings with line
+    ranges; slices work as for code.
+  - `symbol`/`symbols` name headings: exact text, then ignoring case, then a
+    section number (`4.1` is not `4.10`), then a prefix of three or more
+    characters. A section includes its subsections.
+  - Several matches list candidates: read one by `path:start-end`. When none
+    match, list the headings with `symbolsOnly: true`.
+  - `line`, or a line range together with headings, is an error: use one.
+  - Not found: give the path from the project root (no basename lookup); `.`,
+    `..` and paths outside the root are refused. A symlink, a directory the scan
+    never enters (`node_modules`) or a file over `max_file_size` answers with a
+    message to use `Read`.
+  - CLI: `rem-graph node docs/guide.md -p .` for the file, and
+    `rem-graph node "4.10" -f docs/guide.md -p .` for a section. Add `--strict`
+    for a non-zero exit on a miss.
+
 - **Direct edges & blast radius (`callers`, `callees`, `impact`):**
   - Use `rem_graph_callers` / `rem_graph_callees` for direct edges without
     pulling symbol bodies. Pass `file` to pin an overload and widen `limit` (up

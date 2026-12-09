@@ -35,6 +35,10 @@ read the whole flow before changing it).
    - **Files:** pass `file` alone instead of `Read`. A call without `limit` on a
      file above `[node] large_file_lines` (default 200) returns a symbol map with
      line ranges; follow with `symbols` or `offset`/`limit`.
+   - **Markdown** (`.md`, `.mdx`, `.markdown`): `node` with `file` (path from the
+     project root) instead of `Read`; a long document returns a heading outline.
+     Then pass `symbols: ["4.10", "Setup"]` for just those sections. Search
+     inside documents with `rg -F`.
    - **Who calls it:** call `callers` (pass `file` to narrow overloads).
    - **Before editing/refactoring:** run `impact` for transitive dependents. Pair
      it with the declared flow and `rg` for non-call dependents (specs, config,
@@ -81,6 +85,7 @@ read the whole flow before changing it).
 | Tool             | Best for                                         | Watch out for                                  |
 | ---------------- | ------------------------------------------------ | ---------------------------------------------- |
 | `node`           | known symbols (batch up to 10) or a file slice   | overloaded names (pass `file`); re-`Read`ing   |
+| `node` on `.md`  | outline, then sections by heading or number      | basenames; text search (use `rg -F`)           |
 | `callers`        | direct callers of a known symbol                 | manual transitive walks (use `impact`)         |
 | `impact`         | transitive blast radius                          | non-call files (specs, config, event handlers) |
 | `search`         | partial name, `kind` filter, or `node.id` lookup | meaning queries; treating a miss as absence    |
@@ -95,5 +100,6 @@ read the whole flow before changing it).
 - **Vocabulary misses, stale terms, adding/updating flows:** [terms and flows](references/vocabulary.md). Non-code languages need a `term`, not a rephrase.
 
 Prefer the graph for indexed source and edges; use the worktree for excluded
-files, exact literals, and unindexed edits. A miss is not proof of absence.
+code, exact literals, and unindexed edits (`node` reads Markdown even where
+indexing excludes it). A miss is not proof of absence.
 Respect repository instructions and request scope.
