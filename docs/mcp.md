@@ -924,7 +924,8 @@ default project.
 > `projectPath` gives that project its own daemon and watcher.
 
 The daemon exits automatically after all clients disconnect and an idle timeout
-elapses. It also exits to release memory once its footprint stays over the
+elapses; while a sync is running it waits for the sync, up to
+`REM_GRAPH_DAEMON_MAX_IDLE_MS`. It also exits to release memory once its footprint stays over the
 project's limit, and sessions start the next one. Logs are appended to
 `.rem-graph/daemons/root.log` (a buffer region's daemon: `.rem-graph/daemons/<k>.log`), whose old entries are removed; both are set in
 [`[daemon]`](cli.md#daemon-settings-daemon). A stale lock (e.g. after
