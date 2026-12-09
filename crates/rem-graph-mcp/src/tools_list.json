@@ -151,7 +151,7 @@
   },
   {
     "name": "rem_graph_node",
-    "description": "Read symbols or a file. (1) SYMBOLS: `symbol` or `symbols` returns verbatim source plus a compact caller/callee trail; `file` (and `line` with `symbol`) pins overloaded names; a class/interface returns a member outline for a `symbols` follow-up. (2) FILE: `file` alone returns line-numbered source (`<n>\\t<line>`) and its dependents; without `limit`, a file longer than `[node] large_file_lines` (default 200) returns a symbol map with line ranges instead. (3) MARKDOWN (`.md`/`.mdx`/`.markdown`): path from the root; read from disk. The map lists headings; `symbol`/`symbols` take a heading or its number.",
+    "description": "Symbols: verbatim source and caller/callee trail; classes/interfaces list members. File: numbered source and dependents, or a symbol map above `[node] large_file_lines` without `limit`. Markdown (`.md`/`.mdx`/`.markdown`): root-relative path read from disk; map lists headings; `symbol`/`symbols` take a heading or its number.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -189,6 +189,11 @@
         "limit": {
           "type": "number",
           "description": "File mode: maximum lines, clamped to `[node] max_slice_lines` (default 200) and 2000. Overrides the symbol-map threshold."
+        },
+        "fullSignatures": {
+          "type": "boolean",
+          "description": "Include function and method signatures in source symbol maps.",
+          "default": false
         },
         "symbolsOnly": {
           "type": "boolean",

@@ -28,6 +28,11 @@ may not be listed in your session: use the matching CLI command (`rem-graph
     `--offset`/`--limit`) or a pasted selector (`src/app.ts:42-80`,
     `src/app.ts#L42`). One slice returns at most `[node] max_slice_lines` lines
     (default 200): prefer the `symbols` its note names over paging.
+  - Source maps omit function and method signatures by default, including React
+    components indexed as functions. To compare declarations even in a small file,
+    use `rem-graph node src/App.tsx --symbols-only --full-signatures -p .` or
+    `rem_graph_node({file: "src/App.tsx", symbolsOnly: true, fullSignatures: true})`.
+    To see arguments or JSX props at a call site, read the caller's source instead.
   - Use `rem_graph_search` (milliseconds, locations only) when you only know a
     partial name, want a `kind` filter, or need to disambiguate. When a name
     misses, verify with `rg -F` before concluding absence.

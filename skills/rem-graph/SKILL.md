@@ -34,7 +34,9 @@ read the whole flow before changing it).
      or a `node.id`.
    - **Files:** pass `file` alone instead of `Read`. A call without `limit` on a
      file above `[node] large_file_lines` (default 200) returns a symbol map with
-     line ranges; follow with `symbols` or `offset`/`limit`.
+     line ranges; follow with `symbols` or `offset`/`limit`. To compare
+     parameter or return types across declarations, add `fullSignatures: true`
+     (CLI `--full-signatures`). If you already know the symbol, read it directly.
    - **Markdown** (`.md`, `.mdx`, `.markdown`): `node` with `file` (path from the
      project root) instead of `Read`; a long document returns a heading outline.
      Then pass `symbols: ["4.10", "Setup"]` for just those sections. Search

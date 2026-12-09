@@ -782,7 +782,9 @@ non-negative integer makes the whole `[node]` section fall back to its defaults
 with a warning. The ceiling does not apply to calls without `limit`, which
 `large_file_lines` governs.
 
-A symbol-map row shows at most 120 characters of a signature. In a file with
+Source symbol maps omit function and method signatures by default. Set
+`fullSignatures: true` to include them (up to 120 characters). Reading a symbol
+still returns its source, including call arguments. In a file with
 more than 20 symbols besides imports, the map counts instead of listing the
 properties, fields and enum members declared inside a type it does list; call
 `rem_graph_node` with that type's name and the file to see them. The rows stop
