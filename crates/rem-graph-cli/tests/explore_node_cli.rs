@@ -249,6 +249,50 @@ fn explore_skeleton_and_max_chars_reach_the_engine() {
     );
 }
 
+/// A project that defaults to a skeleton must still be able to ask for source,
+/// and the prompt hook must not claim source it did not inject.
+#[test]
+fn a_skeleton_default_project_can_still_ask_for_source() {
+    let dir = TestDir::new("explore-full");
+    let project = indexed_project(&dir);
+    let p = project.to_str().unwrap();
+    let config = project.join(".rem-graph/config.toml");
+    let mut text = std::fs::read_to_string(&config).unwrap_or_default();
+    text.push_str("\n[explore]\ndefault_mode = \"skeleton\"\n");
+    std::fs::write(&config, text).unwrap();
+
+    let by_default = run_in(dir.path(), &["explore", "Counter", "-p", p]);
+    assert!(
+        by_default.stdout.contains("(CLI `--full`)") && !by_default.stdout.contains("```"),
+        "{}",
+        by_default.stdout
+    );
+    let full = run_in(dir.path(), &["explore", "Counter", "-p", p, "--full"]);
+    assert!(full.stdout.contains("```"), "{}", full.stdout);
+    let both = run_in(
+        dir.path(),
+        &["explore", "Counter", "-p", p, "--full", "--skeleton"],
+    );
+    assert!(
+        !both.ok && both.stderr.contains("cannot be used with"),
+        "{}",
+        both.stderr
+    );
+
+    let hook = run_in(
+        dir.path(),
+        &["prompt-hook", "-p", p, "how does Counter work"],
+    );
+    assert!(
+        hook.stdout.contains("Skeleton view")
+            && hook.stdout.contains("any source shown here")
+            && !hook.stdout.contains("returned source"),
+        "{} {}",
+        hook.stdout,
+        hook.stderr
+    );
+}
+
 #[test]
 fn explore_json_envelope_is_valid() {
     let dir = TestDir::new("explore-json");

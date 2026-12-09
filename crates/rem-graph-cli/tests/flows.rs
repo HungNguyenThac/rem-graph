@@ -136,6 +136,27 @@ fn check_follows_the_code_a_flow_names() {
 }
 
 #[test]
+fn show_outline_keeps_the_shape_only() {
+    let p = Project::new();
+    p.write(".rem-graph/flows/enrollment.json", FLOW);
+    let (ok, text) = p.run(&["flows", "show", "enrollment", "--outline"]);
+    assert!(
+        ok && text.contains("1. [logic] EnrollmentService.enroll — src/service.ts:4")
+            && text.contains("Observed calls (index): 1 -> 2")
+            && text.ends_with("`rem-graph flows show enrollment`.\n"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("note:") && !text.contains("   `") && !text.contains("declared file:"),
+        "{text}"
+    );
+    let (ok, text) = p.run(&["flows", "show", "enrollment", "--outline", "--json"]);
+    assert!(!ok && text.contains("cannot be used with"), "{text}");
+    let (ok, text) = p.run(&["flows", "show", "--help"]);
+    assert!(ok && text.contains("--outline"), "{text}");
+}
+
+#[test]
 fn show_distinguishes_declarations_from_evidence() {
     let p = Project::new();
     p.write("fresh.yml", "");

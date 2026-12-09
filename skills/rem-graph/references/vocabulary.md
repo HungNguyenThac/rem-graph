@@ -1,34 +1,70 @@
-# Project words and declared behavior
+# Project words (`terms`) and declared behavior (`flows`)
 
-A **term** expands a user's phrase into code identifiers for `explore` and
-`semantic`. A **flow** names the steps of one behavior, including handoffs such
-as an event or queue. Its phrases suggest the flow without changing search.
+A **term** maps a team's phrase (domain vocabulary or a language different from
+the code's) to code identifiers for `semantic` and `explore`. A **flow** names
+the ordered steps of a business behavior, including non-call handoffs such as
+events, queues, jobs, config, and tests. A flow's `phrases` surface the flow
+without changing what is searched.
 
-Only a declared term bridges a phrase the code does not use: the model does not
-guess it, and a flow's phrases do not change what is searched. So when a question
-misses but the code is found under another name, verify the name with `search`. Propose the phrase/name pair in read-only work. For an
-authorized vocabulary edit, consult `rem-graph terms guide`, edit the table
-(`.rem-graph/terms.json` by default, or `[terms] file`) and repeat the original
-question. `terms` reports what expanded, not whether a result is correct.
+## Use `flows` and `terms` without extra round-trips
 
-Use `rem_graph_flow` without an ID to list declared behaviors and with an ID to
-read the steps, roles and handoffs. Check whether a suggested flow actually
-answers the request. Extend an existing flow before proposing a parallel one.
-For a new one use `rem-graph flows guide` and give each of its phrases a term
-on the entry step; a `flows draft` follows resolved
-calls, so verify its order and add real non-call handoffs before import.
-Declarations live under `.rem-graph/flows/` unless `[flows] dir` overrides it.
+Flows and terms ride along on the tools you already call:
+
+- `rem_graph_semantic` (even with `maxSnippetLines: 0`) includes `terms`
+  (`[{"phrase", "names", "missing"?}]`) and `flows` matching either query
+  phrases or located chunks.
+- `rem_graph_node` and `rem_graph_impact` append a `### Business flows` section
+  whenever a returned symbol belongs to a declared flow.
+- `rem_graph_explore` opens with `### Flows this question names` for multi-word
+  phrase matches (showing steps, roles, locations, `via`, and `note` ahead of
+  source) and appends `### Business flows` for remaining matches.
+
+For a task framed around a business process, list the flows (`rem_graph_flow`
+with no `id`, or `rem-graph flows list -p .`) and then read one (`rem_graph_flow`
+with `id`, or `rem-graph flows show <id> -p .`) before discovering its steps with
+`explore`.
+
+## Handling vocabulary misses and stale terms
+
+Only a declared term bridges words absent from the code: the embedding model
+does not reliably translate domain slang or another language, and flow phrases
+do not expand queries.
+
+- Watch `semantic`'s `terms[].missing` list and `explore`'s warning
+  (`Term "<phrase>" names <name>, which the index does not define.`) — a stale
+  target skews ranking immediately.
+- When a user's words miss but the code is found under another name, confirm the
+  symbol with `search`, then propose the phrase/name pair in read-only work.
+- For an authorised edit, read `rem-graph terms guide`, update
+  `.rem-graph/terms.json` (or `[terms] file` in `config.toml`), and repeat the
+  original question. `terms` reports what expanded, not whether the hit is right.
+
+## Working with declared flows
+
+- Verify that a suggested flow actually matches the request, then **extend its
+  existing steps** instead of building parallel logic beside it.
+- To declare a new flow, run `rem-graph flows guide` and add a matching `term`
+  pointing to the flow's entry symbol for each of its phrases (so `semantic` and
+  `explore` can locate it too).
+- `rem-graph flows draft` follows resolved call edges only — verify step order
+  and add real non-call handoffs (`via`, events, queues, jobs, tests) before
+  importing. Declarations live in `.rem-graph/flows/` unless `[flows] dir`
+  overrides it.
+
+## Post-edit verification
 
 After a relevant **code** change, sync the intended worktree, then run:
 
 ```bash
+rem-graph sync .
 rem-graph flows touched -p .
 rem-graph flows check -p .
 rem-graph terms check -p .
 ```
 
-`touched` identifies declarations to review by changed file, not transitive
-impact. Qualify ambiguous steps, update moved paths and replace missing term
-names. Check for new guards, jobs or tests yourself: validation cannot detect
-a step never declared. Edits to declarations alone need no sync. A body-only
-edit need not change either declaration.
+`touched` flags declarations by changed file, not transitive impact. Qualify
+ambiguous steps, update moved paths, and replace missing term targets. Inspect
+new guards, jobs, or tests yourself: validation cannot detect an undeclared
+step. Edits to `.rem-graph/terms.json` or `.rem-graph/flows/` take effect on the
+next query with no `sync`. Body-only code edits rarely require declaration
+changes.

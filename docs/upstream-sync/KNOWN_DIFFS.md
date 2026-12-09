@@ -139,14 +139,27 @@ confined to `codegraph_explore` and `codegraph_status`.
     symbol map with inclusive `:start-end` line ranges instead of dumping the
     whole file. The MCP goldens (`initialize.json`, `tools_list.json`,
     `rem_graph_node.json`) are intentionally updated to pin this contract.
+  - Symbol maps cap signatures at 120 characters and their rows at 45,000
+    bytes, and, above 20 symbols besides imports, count the members of a listed
+    type instead of listing them. The dependents note
+    names at most 4 files (the ported note names 8) and only counts them on a
+    view starting past line 1.
+  - An explicit `limit` or closed line range returns at most
+    `[node] max_slice_lines` lines (default `200`; `0` removes the ceiling) and
+    says so, where the ported tool honors any `limit` up to 2,000.
 
 - **`rem_graph_explore` source-free mode and caller-set cap.** The ported
   `codegraph_explore` always returns source under the size tier's budget.
   RemGraph adds optional `mode` (`"full"` | `"skeleton"`) and `maxChars` inputs,
-  CLI `--skeleton` / `--max-chars`, and `[explore] default_mode`. With none of
+  CLI `--skeleton` / `--full` / `--max-chars`, and `[explore] default_mode`. With none of
   them set the output is unchanged. This skeleton is a whole-answer mode, not
   colby's off-spine skeletonization below, which stays deferred
   ([usage notes](../mcp.md#tool-usage-notes)).
+- **Agent routing is narrowest-tool first.** The ported instructions and
+  `explore` description told agents to call `explore` first for almost any
+  question. RemGraph's instructions, tool description, installer block and skill
+  send known names to `node`, unknown names to `semantic`, and call paths and area
+  overviews to `explore`.
 - **`initialize` instructions follow the listed tools.** Tools hidden by
   `REM_GRAPH_MCP_TOOLS` are not recommended by the instructions
   ([tool set](../mcp.md#default-vs-full-tool-set)).
@@ -174,7 +187,7 @@ confined to `codegraph_explore` and `codegraph_status`.
     order). Same symbols, same set.
   - The mini corpus lands in the <150-file tier (13000-char cap, files small
     enough to render whole, `includeRelationships/AdditionalFiles/Completeness/
-    BudgetNote` all off), so the budget produces output byte-identical to the
+BudgetNote` all off), so the budget produces output byte-identical to the
     pre-budget whole-file render and colby itself emits none of the gated
     sections.
   - **Off-spine skeletonization is DEFERRED (follow-up).** The budget tiers,

@@ -14,7 +14,7 @@ use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::declarations::{Health, check_terms};
-use rem_graph_core::config::{Config, ExploreDefaultMode};
+use rem_graph_core::config::{Config, ExploreDefaultMode, NodeConfig};
 use rem_graph_core::deprioritize::DeprioritizeMatcher;
 use rem_graph_core::file_class::{is_generated_file, is_test_file};
 use rem_graph_core::flows::Flows;
@@ -37,8 +37,9 @@ use crate::explore_budget::{
 };
 use crate::node::{
     HINT_SYMBOL_CAP, MAX_NODE_SYMBOLS, NodeRenderOpts, file_symbol_map_section,
-    format_large_file_guidance, format_node_details, format_trail_entries, logical_line_count,
-    number_source_lines_at, plural, top_symbol_names, truncate_batch_output, truncate_output,
+    format_clamped_slice_note, format_large_file_guidance, format_node_details,
+    format_trail_entries, is_container, logical_line_count, number_source_lines_at, plural,
+    slice_window, top_symbol_names, truncate_batch_output, truncate_output,
 };
 use crate::protocol::ToolResult;
 use crate::query_paths::{
@@ -792,8 +793,12 @@ impl RemGraphEngine {
         }
     }
 
-    /// `rem_graph_flow`: the declared flows, or one flow's skeleton.
+    /// `rem_graph_flow`: the declared flows, or one flow's skeleton or outline.
     fn handle_flow(&self, args: &Value) -> anyhow::Result<ToolResult> {
+        let view = match parse_flow_detail(args) {
+            Ok(view) => view,
+            Err(message) => return Ok(ToolResult::error(message)),
+        };
         let flows = Flows::load(
             self.config.flows.as_ref(),
             &self.project_root,
@@ -827,6 +832,8 @@ impl RemGraphEngine {
             return Ok(ToolResult::text(truncate_output(&crate::flows::render(
                 flow,
                 &resolutions,
+                view,
+                &[],
             ))));
         }
         let mut lines = Vec::new();
@@ -1413,7 +1420,7 @@ impl RemGraphEngine {
                     Ok(crate::markdown::handle_markdown_file_view(
                         &self.project_root,
                         &self.config,
-                        self.large_file_lines(),
+                        &self.node_config(),
                         &raw_path,
                         selector,
                         args,
@@ -1535,19 +1542,20 @@ impl RemGraphEngine {
         Ok(Some(crate::markdown::handle_markdown_sections(
             &self.project_root,
             &self.config,
-            self.large_file_lines(),
+            self.node_config().large_file_lines,
             &raw_path,
             names,
             include_code,
         )))
     }
 
-    fn large_file_lines(&self) -> usize {
+    /// `[node]` settings, logging whatever was ignored in them.
+    fn node_config(&self) -> NodeConfig {
         let (node_cfg, warnings) = self.config.node_settings();
         for warning in warnings {
             tracing::warn!("{warning}");
         }
-        node_cfg.large_file_lines
+        node_cfg
     }
 
     fn handle_node_symbols(
@@ -2029,8 +2037,10 @@ impl RemGraphEngine {
         nodes.retain(|n| n.kind != NodeKind::File);
         nodes.sort_by_key(|n| n.start_line);
         self.note_symbols(&nodes);
-        let dependents = self.store.dependent_file_paths(&file_path)?;
-        let dep_summary = dependents_summary(&dependents);
+        let mut dependents = self.store.dependent_file_paths(&file_path)?;
+        // The query is unordered, and only the first few are named.
+        dependents.sort_unstable();
+        let dep_summary = dependents_summary(&dependents, symbols_only || offset == 1);
 
         let hint_symbols = top_symbol_names(&nodes, HINT_SYMBOL_CAP);
 
@@ -2067,7 +2077,7 @@ impl RemGraphEngine {
                 out.push(format_large_file_guidance(
                     &file_path,
                     &hint_symbols,
-                    large_file_limit,
+                    node_cfg.bounded_slice(large_file_limit),
                 ));
             } else {
                 out.push(
@@ -2126,7 +2136,7 @@ impl RemGraphEngine {
             out.push(format_large_file_guidance(
                 &file_path,
                 &hint_symbols,
-                large_file_limit,
+                node_cfg.bounded_slice(large_file_limit),
             ));
             return Ok(ToolResult::text(out.join("\n")));
         }
@@ -2138,21 +2148,9 @@ impl RemGraphEngine {
             )));
         }
 
-        let effective_limit = if let Some(l) = limit {
-            l.max(0) as usize
-        } else if large_file_limit > 0 {
-            let remaining = logical_lines.saturating_sub(offset - 1);
-            if remaining > large_file_limit {
-                large_file_limit
-            } else {
-                FILE_MODE_MAX_LINES
-            }
-        } else {
-            FILE_MODE_MAX_LINES
-        };
-        let cap = effective_limit.min(FILE_MODE_MAX_LINES);
+        let window = slice_window(offset, limit, logical_lines, &node_cfg);
         let start_idx = offset - 1;
-        let end_idx = (start_idx + cap).min(total);
+        let end_idx = (start_idx + window.cap).min(total);
         let slice = &file_lines[start_idx..end_idx];
         let numbered = number_source_lines_at(slice, offset);
         let complete = start_idx == 0 && end_idx == total;
@@ -2166,7 +2164,18 @@ impl RemGraphEngine {
             plural(nodes.len())
         );
         let mut out = vec![header, String::new(), numbered];
-        if !complete {
+        if let Some(requested) = window.clamped_from {
+            let names = clamped_slice_names(&nodes, end_idx, start_idx.saturating_add(requested));
+            let names = if names.is_empty() {
+                hint_symbols
+            } else {
+                names
+            };
+            out.push(String::new());
+            out.push(format_clamped_slice_note(
+                &file_path, offset, end_idx, total, requested, &names,
+            ));
+        } else if !complete {
             out.push(String::new());
             out.push(format!(
                 "(lines {offset}–{} of {total} — pass `offset`/`limit` for another range, or `rem_graph_node` with `symbols` for specific symbols)",
@@ -5923,27 +5932,58 @@ impl<'a> TreeDir<'a> {
 
 // === Small helpers =======================================================
 
-/// File-mode dependents note (`tools.ts:2711-2713`).
-fn dependents_summary(dependents: &[String]) -> String {
+/// Dependent paths a file view names before counting the rest.
+const DEPENDENTS_SHOWN: usize = 4;
+
+/// Names that reach what a clamped slice withheld, lines `shown_end + 1` to
+/// `asked_end`: first the callable cut in two, then what begins in that range.
+/// `nodes` is sorted by start line, so the latter are one contiguous run.
+fn clamped_slice_names(nodes: &[Node], shown_end: usize, asked_end: usize) -> Vec<String> {
+    let line = |value: i64| usize::try_from(value).unwrap_or(0);
+    let from = nodes.partition_point(|n| line(n.start_line) <= shown_end);
+    let to = nodes.partition_point(|n| line(n.start_line) <= asked_end);
+    let cut = nodes[..from].iter().rfind(|n| {
+        line(n.end_line) > shown_end
+            && matches!(
+                n.kind,
+                NodeKind::Function | NodeKind::Method | NodeKind::Component | NodeKind::Route
+            )
+    });
+    let mut names: Vec<String> = cut.map(|n| n.name.clone()).into_iter().collect();
+    for name in top_symbol_names(&nodes[from..to], HINT_SYMBOL_CAP) {
+        if names.len() < HINT_SYMBOL_CAP && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
+/// File-mode dependents note (`tools.ts:2711-2713`). A later page of the same
+/// file passes `list_paths: false`: the first one already named them.
+fn dependents_summary(dependents: &[String], list_paths: bool) -> String {
     if dependents.is_empty() {
         return "no other indexed file depends on it".to_string();
     }
+    let count = format!(
+        "used by {} file{}",
+        dependents.len(),
+        plural(dependents.len())
+    );
+    if !list_paths {
+        return count;
+    }
     let shown = dependents
         .iter()
-        .take(8)
+        .take(DEPENDENTS_SHOWN)
         .cloned()
         .collect::<Vec<_>>()
         .join(", ");
-    let more = if dependents.len() > 8 {
-        format!(", +{} more", dependents.len() - 8)
+    let more = if dependents.len() > DEPENDENTS_SHOWN {
+        format!(", +{} more", dependents.len() - DEPENDENTS_SHOWN)
     } else {
         String::new()
     };
-    format!(
-        "used by {} file{}: {shown}{more}",
-        dependents.len(),
-        plural(dependents.len())
-    )
+    format!("{count}: {shown}{more}")
 }
 
 enum NodeFileDispatch {
@@ -6300,19 +6340,6 @@ fn exact_symbol_tokens(query: &str) -> Vec<String> {
         }
     }
     out
-}
-
-fn is_container(kind: NodeKind) -> bool {
-    matches!(
-        kind,
-        NodeKind::Class
-            | NodeKind::Interface
-            | NodeKind::Struct
-            | NodeKind::Union
-            | NodeKind::Trait
-            | NodeKind::Protocol
-            | NodeKind::Enum
-    )
 }
 
 /// A symbol worth handing the agent as a root: a definition with code to read
@@ -7012,6 +7039,18 @@ fn require_string(args: &Value, field: &str) -> Result<String, String> {
     }
 }
 
+fn parse_flow_detail(args: &Value) -> Result<crate::flows::View, &'static str> {
+    use crate::flows::View;
+    match args.get("detail") {
+        None | Some(Value::Null) => Ok(View::Full),
+        Some(value) => match value.as_str() {
+            Some("full") => Ok(View::Full),
+            Some("outline") => Ok(View::Outline),
+            _ => Err("detail must be \"full\" or \"outline\""),
+        },
+    }
+}
+
 fn parse_explore_mode(
     args: &Value,
     default_mode: ExploreDefaultMode,
@@ -7451,6 +7490,31 @@ mod tests {
         assert!(one.contains("1. [logic] enroll — src/a.ts:3"), "{one}");
         let unknown = call(&engine, serde_json::json!({ "id": "leave" }));
         assert!(unknown.contains("Declared: join."), "{unknown}");
+
+        for detail in [Value::Null, "full".into()] {
+            let args = serde_json::json!({ "id": "join", "detail": detail });
+            assert_eq!(call(&engine, args), one);
+        }
+        let outline = call(
+            &engine,
+            serde_json::json!({ "id": "join", "detail": "outline" }),
+        );
+        assert!(
+            outline.contains("1. [logic] enroll — src/a.ts:3")
+                && outline.contains("rem-graph flows show join"),
+            "{outline}"
+        );
+        // The list has one form.
+        let args = serde_json::json!({ "detail": "outline" });
+        assert_eq!(call(&engine, args), list);
+        for args in [
+            serde_json::json!({ "id": "join", "detail": "brief" }),
+            serde_json::json!({ "id": "join", "detail": 1 }),
+            serde_json::json!({ "detail": "" }),
+        ] {
+            let result = engine.execute("rem_graph_flow", &args);
+            assert_eq!(result.is_error, Some(true), "{args}");
+        }
     }
 
     #[test]
@@ -10523,6 +10587,70 @@ mod tests {
     }
 
     #[test]
+    fn ext_file_view_clamps_an_explicit_slice_to_max_slice_lines() {
+        let mut engine = test_engine();
+        let source: String = (1..=600).map(|i| format!("let l{i} = {i};\n")).collect();
+        put_indexed_source(&engine, "big.rs", &source, Language::Rust, 4);
+        let function = |name: &str, start: i64, end: i64| {
+            node_lang(
+                name,
+                name,
+                "big.rs",
+                start,
+                end,
+                NodeKind::Function,
+                Language::Rust,
+            )
+        };
+        put_nodes(
+            &mut engine,
+            &[
+                function("head", 1, 20),
+                function("straddle", 190, 210),
+                function("tail", 300, 320),
+                function("beyond", 550, 560),
+            ],
+        );
+        let view = |engine: &RemGraphEngine, args: Value| {
+            text_of(&engine.execute("rem_graph_node", &args))
+        };
+
+        for args in [
+            serde_json::json!({"file": "big.rs", "offset": 1, "limit": 500}),
+            serde_json::json!({"file": "big.rs:1-500"}),
+        ] {
+            let text = view(&engine, args);
+            assert!(
+                text.contains("200\tlet l200") && !text.contains("201\tlet l201"),
+                "{text}"
+            );
+            assert!(
+                text.ends_with("(lines 1–200 of 601 — 500 requested, clamped to 200 lines by [node] max_slice_lines; continue with `offset: 201`, or read by name with `symbols: [\"straddle\", \"tail\"]` and `file: \"big.rs\"`)"),
+                "{text}"
+            );
+        }
+
+        // At the ceiling, and overshooting a tail shorter than it: no clamp note.
+        for args in [
+            serde_json::json!({"file": "big.rs", "limit": 200}),
+            serde_json::json!({"file": "big.rs", "offset": 401, "limit": 500}),
+        ] {
+            let text = view(&engine, args);
+            assert!(!text.contains("max_slice_lines"), "{text}");
+        }
+
+        let cfg_path = engine.project_root.join(".rem-graph-node-test.toml");
+        std::fs::write(&cfg_path, "[node]\nmax_slice_lines = 0\n").unwrap();
+        engine.config =
+            std::sync::Arc::new(rem_graph_core::config::Config::from_path(&cfg_path).unwrap());
+        let text = view(&engine, serde_json::json!({"file": "big.rs", "limit": 500}));
+        assert!(
+            text.contains("500\tlet l500") && !text.contains("max_slice_lines"),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn ext_file_view_no_files_indexed() {
         let engine = test_engine();
         let tr = engine.execute("rem_graph_node", &serde_json::json!({"file": "x.rs"}));
@@ -10724,6 +10852,50 @@ mod tests {
         // `node` must keep resolving it as an ID.
         for target in ["file:README.md", "file:docs/a.md", "lib.rs", "README"] {
             assert!(!is_markdown_target(target), "{target}");
+        }
+    }
+
+    #[test]
+    fn ext_file_view_later_pages_count_dependents_without_listing_them() {
+        let mut engine = test_engine();
+        let body: String = (1..=10).map(|i| format!("line {i}\n")).collect();
+        put_indexed_source(&engine, "svc.rs", &body, Language::Rust, 1);
+        let target = node_lang(
+            "thing",
+            "thing",
+            "svc.rs",
+            3,
+            4,
+            NodeKind::Function,
+            Language::Rust,
+        );
+        let mut nodes = vec![target.clone()];
+        let mut edges = Vec::new();
+        for file in ["e.rs", "b.rs", "d.rs", "a.rs", "c.rs"] {
+            let caller = node_lang(file, file, file, 1, 1, NodeKind::Function, Language::Rust);
+            edges.push(mk_edge(&caller.id, &target.id, EdgeKind::Calls));
+            nodes.push(caller);
+        }
+        put_nodes(&mut engine, &nodes);
+        put_edges(&mut engine, &edges);
+        let view = |args: Value| text_of(&engine.execute("rem_graph_node", &args));
+        let listed = "used by 5 files: a.rs, b.rs, c.rs, d.rs, +1 more";
+
+        for args in [
+            serde_json::json!({"file": "svc.rs", "offset": 1, "limit": 3}),
+            serde_json::json!({"file": "svc.rs", "offset": 4, "symbolsOnly": true}),
+        ] {
+            let first = view(args);
+            assert!(first.contains(listed), "got: {first}");
+        }
+        for args in [
+            serde_json::json!({"file": "svc.rs", "offset": 4, "limit": 3}),
+            serde_json::json!({"file": "svc.rs:4-6"}),
+            serde_json::json!({"file": "svc.rs", "offset": 999}),
+        ] {
+            let later = view(args);
+            assert!(later.contains("used by 5 files"), "got: {later}");
+            assert!(!later.contains("a.rs"), "got: {later}");
         }
     }
 
@@ -11435,10 +11607,14 @@ mod tests {
 
     #[test]
     fn ext_dependents_summary_variants() {
-        assert!(dependents_summary(&[]).contains("no other indexed file"));
+        assert!(dependents_summary(&[], true).contains("no other indexed file"));
+        assert!(dependents_summary(&[], false).contains("no other indexed file"));
         let many: Vec<String> = (0..10).map(|i| format!("f{i}.rs")).collect();
-        let s = dependents_summary(&many);
-        assert!(s.contains("+2 more"), "got: {s}");
+        assert_eq!(
+            dependents_summary(&many, true),
+            "used by 10 files: f0.rs, f1.rs, f2.rs, f3.rs, +6 more"
+        );
+        assert_eq!(dependents_summary(&many, false), "used by 10 files");
     }
 
     #[test]

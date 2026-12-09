@@ -188,7 +188,7 @@
         },
         "limit": {
           "type": "number",
-          "description": "File mode: maximum lines (capped at 2000). Overrides the symbol-map threshold."
+          "description": "File mode: maximum lines, clamped to `[node] max_slice_lines` (default 200) and 2000. Overrides the symbol-map threshold."
         },
         "symbolsOnly": {
           "type": "boolean",
@@ -215,7 +215,7 @@
   },
   {
     "name": "rem_graph_explore",
-    "description": "PRIMARY TOOL: call FIRST for almost any question or before an edit (how X works, architecture, a bug, where X is, symbols you are about to change). One capped call returns the relevant symbols grouped by file and the call path among them, usually replacing a search/Read/Grep loop. `full` mode includes their verbatim source: treat it as already Read, do NOT re-open it. `skeleton` mode omits source: read the bodies you need with rem_graph_node `symbols`.",
+    "description": "How code connects: the call path between symbols, or an overview of an area, in one capped call (relevant symbols grouped by file). For a known symbol use rem_graph_node; if you know no names, locate them with rem_graph_semantic first. `skeleton` mode omits source: read bodies with rem_graph_node `symbols`. `full` mode includes verbatim source: treat it as already Read, do NOT re-open it.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -410,6 +410,14 @@
         "id": {
           "type": "string",
           "description": "Flow id, as an answer or the list names it. Omit to list the flows."
+        },
+        "detail": {
+          "type": "string",
+          "enum": [
+            "full",
+            "outline"
+          ],
+          "description": "With `id`. `outline`: steps, locations and `via` only. Default: full."
         },
         "projectPath": {
           "type": "string",
