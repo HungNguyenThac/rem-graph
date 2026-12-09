@@ -925,7 +925,8 @@ fn normalize_document_components(
         (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
             || arg.starts_with("\\\\");
 
-    if arg_path.is_absolute() || has_windows_prefix {
+    // A Windows path may have a root without a drive; it is not project-relative.
+    if arg_path.has_root() || has_windows_prefix {
         if !arg_path.is_absolute() {
             return Err(AdmissionError::OutsideRoot);
         }
