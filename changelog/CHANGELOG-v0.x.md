@@ -1,5 +1,52 @@
 # Changelog
 
+## [0.57.0](https://github.com/HungNguyenThac/rem-graph/compare/v0.56.0...v0.57.0) (2026-12-09)
+
+
+### Features
+
+* **cli:** read Markdown outlines and sections with rem-graph node ([da5875a](https://github.com/HungNguyenThac/rem-graph/commit/da5875af41dc58be43ab487cdb33144948fa5e26))
+* **explore:** add [explore] default_mode config, skeleton mode, and maxChars ([dfc9450](https://github.com/HungNguyenThac/rem-graph/commit/dfc9450705f475cbfc371108fb9082dcf7f9eacf))
+* **explore:** add CLI skeleton flags and tighten MCP tool definitions ([50d195e](https://github.com/HungNguyenThac/rem-graph/commit/50d195e4c201e36d87cb54d808a798d96637bfc2))
+* **extract:** add document_admission and path normalization for Markdown ([846cce3](https://github.com/HungNguyenThac/rem-graph/commit/846cce3a27167838b39dd17da5791eb954d926ac))
+* **extract:** add Markdown outline parser with tree-sitter-md ([5b44a36](https://github.com/HungNguyenThac/rem-graph/commit/5b44a3697417b68dc93b50404a0e56bd24affaf6))
+* **extract:** resolve Markdown headings by name or section number ([f76b03b](https://github.com/HungNguyenThac/rem-graph/commit/f76b03b2200642f9fb3bf4eb8d9ff9c1448d1cd3))
+* **flows:** add an outline view to rem_graph_flow and flows show ([914bb9e](https://github.com/HungNguyenThac/rem-graph/commit/914bb9e822971f57a8e2b15a55a56ca63a9b53aa))
+* **mcp:** add Markdown file mode with outline and slices in rem_graph_node ([13a9ba5](https://github.com/HungNguyenThac/rem-graph/commit/13a9ba54125b1ef0e23cfd64a99b0fc81f33682f))
+* **mcp:** advertise Markdown reads in the node schema and instructions ([aba5c56](https://github.com/HungNguyenThac/rem-graph/commit/aba5c56be5b7ca0dcc580c808433ffc5f25d789e))
+* **mcp:** list only visible tools in server instructions ([9a9def5](https://github.com/HungNguyenThac/rem-graph/commit/9a9def5118ab4f77cbd14b442e4f0b2cdf9f3be2))
+* **mcp:** read Markdown sections by heading in rem_graph_node ([39b29f0](https://github.com/HungNguyenThac/rem-graph/commit/39b29f058d74ca1ceadc839d1413d26d2296e284))
+* **mcp:** route agents to the narrowest tool first ([81fcc1b](https://github.com/HungNguyenThac/rem-graph/commit/81fcc1b3f4539c72c76b4aecb7606ff6297c7b26))
+* **node:** batch symbol lookup, compact trails, and large-file symbol map ([bc8c8d8](https://github.com/HungNguyenThac/rem-graph/commit/bc8c8d8843e07af10c4922192e90cbb644c03e11))
+* **node:** clamp explicit file slices to [node] max_slice_lines ([09e263c](https://github.com/HungNguyenThac/rem-graph/commit/09e263c7f6064cddadeeb15943e5c3f7f93a0b09))
+* **node:** compact large file symbol maps and later-page headers ([097782c](https://github.com/HungNguyenThac/rem-graph/commit/097782c95f7b68c921005a9d8e3b601ff4d1a090))
+* **node:** default source maps to compact callable declarations ([d2ded14](https://github.com/HungNguyenThac/rem-graph/commit/d2ded144f48fea088bf2d2d582b9eaecd693ee72))
+* **node:** read Markdown outlines and sections through CLI and MCP ([1b55233](https://github.com/HungNguyenThac/rem-graph/commit/1b55233f3712b25ad4bc009abc29535c7b796c01))
+* **skill:** install reference guides alongside SKILL.md ([bb5f544](https://github.com/HungNguyenThac/rem-graph/commit/bb5f544c8132b82e9ff9771906eb1f3a3b0d857f))
+* **terms:** match plurals, -ing/-ed forms and articles in phrases ([68419d6](https://github.com/HungNguyenThac/rem-graph/commit/68419d68e247d3328032229e2fb23eb9377a9df7))
+
+
+### Bug Fixes
+
+* **cli:** let a skeleton-default project ask explore for source ([825f2d5](https://github.com/HungNguyenThac/rem-graph/commit/825f2d57556a8a4627669b7ff013bb40bf3943da))
+* **cli:** route node targets through one file-or-symbol rule ([540d170](https://github.com/HungNguyenThac/rem-graph/commit/540d1705f464a7bbbb14e3c538bbff7465d0b6a1))
+* **daemon:** let a running sync finish before idle exit and report long syncs ([a0bfb9d](https://github.com/HungNguyenThac/rem-graph/commit/a0bfb9d5399ac03309839da2c4369eb32427b62b))
+* **deps:** update serde_json to 1.0.157 for RUSTSEC-2026-0649, -0650 and -0659 ([5d2b254](https://github.com/HungNguyenThac/rem-graph/commit/5d2b254f076a29c732d714d4a006fb93a9e7c9df))
+* **explore:** keep skeleton answers current and within maxChars ([9b84177](https://github.com/HungNguyenThac/rem-graph/commit/9b841775bcc3fb975db29a365dcaf09829ffec0d))
+* **extract:** reject rooted Windows paths before document lookup ([63afa59](https://github.com/HungNguyenThac/rem-graph/commit/63afa59009bf695b4f75e25abf94da651d06790d))
+* **extract:** reject rooted Windows paths before document lookup ([669eb5e](https://github.com/HungNguyenThac/rem-graph/commit/669eb5e4b6c6b25b0135a2832b84f9b62b2259a5))
+* **mcp:** announce restricted tool lists and keep flow hints valid without rem_graph_flow ([cee6ab4](https://github.com/HungNguyenThac/rem-graph/commit/cee6ab48572df2d39ebbdd6c7411fcf53e41f786))
+* **mcp:** give refused Markdown reads a next step and pin the contract ([2c8e21e](https://github.com/HungNguyenThac/rem-graph/commit/2c8e21e21e9df4d8bed794eb9f2cc19d97b4ebd1))
+* **mcp:** keep Markdown section reads complete and non-repeating ([5cbde97](https://github.com/HungNguyenThac/rem-graph/commit/5cbde973d1d3e46ef79926730c636ae94f004657))
+* **node:** bound cut slices by bytes and offer only readable names ([4c55440](https://github.com/HungNguyenThac/rem-graph/commit/4c554402a4cb9985f890ad8705818538e40c876c))
+* **node:** pin the folded-member hint to its file and bound map size ([7eecbe2](https://github.com/HungNguyenThac/rem-graph/commit/7eecbe25a738322cfe316ca6fc3b8d5c9acfb167))
+* **store:** join the sync transaction instead of a savepoint per store write ([5f6f4cc](https://github.com/HungNguyenThac/rem-graph/commit/5f6f4cc47685d6ee49d7fb1bd9008c268770ff02))
+
+
+### Performance Improvements
+
+* **mcp:** ask the store which indexed paths a file argument names ([e562209](https://github.com/HungNguyenThac/rem-graph/commit/e56220956fba1e3b26a853c4aa6d51d8e42bf8a6))
+
 ## [0.56.0](https://github.com/HungNguyenThac/rem-graph/compare/v0.55.2...v0.56.0) (2026-12-06)
 
 
