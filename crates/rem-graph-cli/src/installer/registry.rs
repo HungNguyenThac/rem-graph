@@ -47,7 +47,13 @@ pub fn all_targets() -> Vec<&'static dyn AgentTarget> {
 }
 
 pub fn get_target(id: &str) -> Option<&'static dyn AgentTarget> {
-    all_targets().into_iter().find(|t| t.id().as_str() == id)
+    let canonical = match id {
+        "grok" | "grok-build" => "cursor",
+        other => other,
+    };
+    all_targets()
+        .into_iter()
+        .find(|t| t.id().as_str() == canonical)
 }
 
 pub fn list_target_ids() -> Vec<&'static str> {
@@ -164,6 +170,12 @@ mod tests {
             assert!(target.is_some(), "get_target({id:?}) should resolve");
             assert_eq!(target.unwrap().id().as_str(), *id);
         }
+    }
+
+    #[test]
+    fn grok_build_aliases_resolve_to_cursor() {
+        assert_eq!(get_target("grok").unwrap().id().as_str(), "cursor");
+        assert_eq!(get_target("grok-build").unwrap().id().as_str(), "cursor");
     }
 
     #[test]

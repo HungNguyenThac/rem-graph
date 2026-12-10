@@ -728,6 +728,9 @@ enum Command {
         no_permissions: bool,
         #[arg(long = "prompt-hook")]
         prompt_hook: bool,
+        /// Skip installing project-local agent hooks (search guard, read guard, ponytail).
+        #[arg(long = "no-hooks")]
+        no_hooks: bool,
         #[arg(long = "print-config")]
         print_config: Option<String>,
     },
@@ -743,6 +746,9 @@ enum Command {
         local: bool,
         #[arg(short, long)]
         yes: bool,
+        /// Keep project-local agent hooks when uninstalling.
+        #[arg(long = "no-hooks")]
+        no_hooks: bool,
     },
     /// Manage the embedded RemGraph agent skill (install/update/uninstall/status).
     Skill {
@@ -1077,6 +1083,7 @@ fn run(cli: Cli) -> Result<()> {
             init,
             no_permissions,
             prompt_hook,
+            no_hooks,
             print_config,
         } => {
             let print_only = print_config.is_some();
@@ -1086,6 +1093,7 @@ fn run(cli: Cli) -> Result<()> {
                 yes,
                 permissions: if no_permissions { Some(false) } else { None },
                 front_load_hook: prompt_hook,
+                with_hooks: !no_hooks,
                 print_config,
             })?;
             if init && !print_only {
@@ -1099,10 +1107,12 @@ fn run(cli: Cli) -> Result<()> {
             global,
             local,
             yes,
+            no_hooks,
         } => installer::run_uninstall(installer::UninstallArgs {
             target,
             location: location_flag(location, global, local),
             yes,
+            with_hooks: !no_hooks,
         }),
         Command::Skill { action } => match action {
             SkillAction::Install {
