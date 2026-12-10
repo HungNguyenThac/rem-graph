@@ -3169,7 +3169,7 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool, verbose: bool) -> Result
             || !missing_symbols.is_empty()
             || resolution_incomplete;
         if !has_issues {
-            println!("OK");
+            println!("OK (details: status -v | commands: --help)");
             return Ok(());
         }
         for (branch, pin, epoch) in stale_pins {

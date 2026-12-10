@@ -196,7 +196,7 @@ fn index_then_query_status_check_roundtrip() {
     assert!(st.ok, "status must succeed: {}", st.stderr);
     assert_eq!(
         st.stdout.trim(),
-        "OK",
+        "OK (details: status -v | commands: --help)",
         "compact status expected: {}",
         st.stdout
     );

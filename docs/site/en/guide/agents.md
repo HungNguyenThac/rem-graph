@@ -166,20 +166,20 @@ server never guesses between several indexed projects. [MCP reference](../../../
 
 ## What the agent can ask
 
-| Question                     | MCP tool             | Same thing on the command line    |
-| ---------------------------- | -------------------- | --------------------------------- |
-| How does this area work?     | `rem_graph_explore`  | `rem-graph explore "<question>"`  |
-| Show me this symbol or file  | `rem_graph_node`     | `rem-graph node <name>`           |
-| Where is it defined?         | `rem_graph_search`   | `rem-graph search <name>`         |
-| Who calls it?                | `rem_graph_callers`  | `rem-graph callers <name>`        |
-| What does it call?           | `rem_graph_callees`  | `rem-graph callees <name>`        |
-| What does changing it reach? | `rem_graph_impact`   | `rem-graph impact <name>`         |
-| Which code does this?        | `rem_graph_semantic` | `rem-graph semantic "<question>"` |
-| What makes up this behavior? | `rem_graph_flow`     | `rem-graph flows show <id>`       |
-| Is the index current?        | `rem_graph_status`   | `rem-graph status`                |
-| Which files are indexed?     | `rem_graph_files`    | `rem-graph files`                 |
-| Are there import cycles?     | `rem_graph_check`    | `rem-graph check`                 |
-| Give me the whole graph      | `rem_graph_export`   | `rem-graph export`                |
+| Question                     | MCP tool             | Same thing on the command line        |
+| ---------------------------- | -------------------- | ------------------------------------- |
+| How does this area work?     | `rem_graph_explore`  | `rem-graph explore "<question>"`      |
+| Show me this symbol or file  | `rem_graph_node`     | `rem-graph node <name>`               |
+| Where is it defined?         | `rem_graph_search`   | `rem-graph search <name>`             |
+| Who calls it?                | `rem_graph_callers`  | `rem-graph callers <name>`            |
+| What does it call?           | `rem_graph_callees`  | `rem-graph callees <name>`            |
+| What does changing it reach? | `rem_graph_impact`   | `rem-graph impact <name>`             |
+| Which code does this?        | `rem_graph_semantic` | `rem-graph semantic "<question>"`     |
+| What makes up this behavior? | `rem_graph_flow`     | `rem-graph flows show <id>`           |
+| Is the index current?        | `rem_graph_status`   | `rem-graph status` (`-v` for details) |
+| Which files are indexed?     | `rem_graph_files`    | `rem-graph files`                     |
+| Are there import cycles?     | `rem_graph_check`    | `rem-graph check`                     |
+| Give me the whole graph      | `rem_graph_export`   | `rem-graph export`                    |
 
 An agent sees six tools in its tool list (`explore`, `node`, `search`, `callers`, `semantic` and `flow`); the others
 can still be called. Set `REM_GRAPH_MCP_TOOLS` to choose the list yourself, for example

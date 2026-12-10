@@ -133,20 +133,20 @@ rem-graph skill update
 
 ## Agent 可以问什么
 
-| 问题                         | MCP 工具             | 对应的命令行                  |
-| ---------------------------- | -------------------- | ----------------------------- |
-| 这块代码是怎么工作的？       | `rem_graph_explore`  | `rem-graph explore "<问题>"`  |
-| 查看这个符号或文件           | `rem_graph_node`     | `rem-graph node <名称>`       |
-| 它在哪里定义？               | `rem_graph_search`   | `rem-graph search <名称>`     |
-| 谁调用了它？                 | `rem_graph_callers`  | `rem-graph callers <名称>`    |
-| 它调用了什么？               | `rem_graph_callees`  | `rem-graph callees <名称>`    |
-| 改动它会影响哪里？           | `rem_graph_impact`   | `rem-graph impact <名称>`     |
-| 哪段代码做这件事？           | `rem_graph_semantic` | `rem-graph semantic "<问题>"` |
-| 这个业务流程由哪些部分组成？ | `rem_graph_flow`     | `rem-graph flows show <id>`   |
-| 索引是否最新？               | `rem_graph_status`   | `rem-graph status`            |
-| 哪些文件已建立索引？         | `rem_graph_files`    | `rem-graph files`             |
-| 有没有循环导入？             | `rem_graph_check`    | `rem-graph check`             |
-| 导出整张图                   | `rem_graph_export`   | `rem-graph export`            |
+| 问题                         | MCP 工具             | 对应的命令行                        |
+| ---------------------------- | -------------------- | ----------------------------------- |
+| 这块代码是怎么工作的？       | `rem_graph_explore`  | `rem-graph explore "<问题>"`        |
+| 查看这个符号或文件           | `rem_graph_node`     | `rem-graph node <名称>`             |
+| 它在哪里定义？               | `rem_graph_search`   | `rem-graph search <名称>`           |
+| 谁调用了它？                 | `rem_graph_callers`  | `rem-graph callers <名称>`          |
+| 它调用了什么？               | `rem_graph_callees`  | `rem-graph callees <名称>`          |
+| 改动它会影响哪里？           | `rem_graph_impact`   | `rem-graph impact <名称>`           |
+| 哪段代码做这件事？           | `rem_graph_semantic` | `rem-graph semantic "<问题>"`       |
+| 这个业务流程由哪些部分组成？ | `rem_graph_flow`     | `rem-graph flows show <id>`         |
+| 索引是否最新？               | `rem_graph_status`   | `rem-graph status`（`-v` 查看详情） |
+| 哪些文件已建立索引？         | `rem_graph_files`    | `rem-graph files`                   |
+| 有没有循环导入？             | `rem_graph_check`    | `rem-graph check`                   |
+| 导出整张图                   | `rem_graph_export`   | `rem-graph export`                  |
 
 Agent 的工具列表中默认显示六个工具（`explore`、`node`、`search`、`callers`、`semantic` 和 `flow`），其余工具仍然可以调用。设置 `REM_GRAPH_MCP_TOOLS` 可以自行指定列表，例如 `REM_GRAPH_MCP_TOOLS=explore,node,search,callers,semantic,flow,impact`。所有工具都是只读的，并按 MCP 的约定做了标注，遵循这些标注的 Agent 不会为调用请求确认。
 
