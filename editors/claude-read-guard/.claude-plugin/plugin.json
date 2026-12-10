@@ -1,0 +1,5 @@
+{
+  "name": "large-read-guard",
+  "version": "1.0.0",
+  "description": "Keep Claude Code reads of Markdown and source files within a focused range."
+}
