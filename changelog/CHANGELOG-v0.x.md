@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.58.0](https://github.com/HungNguyenThac/rem-graph/compare/v0.57.0...v0.58.0) (2026-12-10)
+
+
+### Features
+
+* **claude:** add indexed search guard and refine agent skill ([62b2ef3](https://github.com/HungNguyenThac/rem-graph/commit/62b2ef367c82bd18680ae50f77dcf3b474953ec3))
+* **claude:** add project-aware read and search guards and update agent guidance ([b60cc4e](https://github.com/HungNguyenThac/rem-graph/commit/b60cc4ebe66e492349556429078efd16e1a8e5fb))
+* **claude:** distribute an opt-in large Read guard as a plugin ([98c9cf7](https://github.com/HungNguyenThac/rem-graph/commit/98c9cf7906cb50e5c9c27ce5e16f60089187c826))
+
+
+### Bug Fixes
+
+* **claude:** resolve PR checks for read guard ([08e9df2](https://github.com/HungNguyenThac/rem-graph/commit/08e9df2b9287a1e25867207c927678ccfb4f7d77))
+
 ## [0.57.0](https://github.com/HungNguyenThac/rem-graph/compare/v0.56.0...v0.57.0) (2026-12-09)
 
 
