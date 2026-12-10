@@ -2,6 +2,10 @@
   "name": "rem-graph-tools",
   "owner": { "name": "RemGraph" },
   "plugins": [
-    { "name": "large-read-guard", "source": "./editors/claude-read-guard", "description": "Bound Claude Code reads of large project files." }
+    {
+      "name": "large-read-guard",
+      "source": "./editors/claude-read-guard",
+      "description": "Bound Claude Code reads of large project files."
+    }
   ]
 }

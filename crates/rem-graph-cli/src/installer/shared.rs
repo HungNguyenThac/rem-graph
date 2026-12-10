@@ -1222,8 +1222,7 @@ mod tests {
         assert!(text.contains("`rem-graph <command> --help`"));
         assert!(text.contains("caller/callee trail"));
         assert!(text.contains("do not create one unless the user asks"));
-        assert!(!text.contains("deferred"));
-        assert!(!text.contains("tool search"));
+        assert!(text.contains("If a tool is deferred, load it by name via tool search"));
     }
 
     #[test]
