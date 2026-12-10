@@ -1,7 +1,7 @@
 ---
 name: rem-graph
 description: >
-  Use RemGraph before grep or raw file reads in an indexed repository: inspect
+  Use RemGraph for structural questions in an indexed repository: inspect
   known symbols, callers or blast radius; locate unknown behavior cheaply by
   meaning before drilling down; trace cross-file call flows; inspect declared
   business flows (entries, events, jobs, tests) and query terms; or diagnose
@@ -9,6 +9,10 @@ description: >
 ---
 
 # RemGraph
+
+For “who calls this symbol?”, use `callers`. For “where does this exact text
+still occur?”, use `rg -F -- 'OldName'` directly in the intended worktree,
+including for strings, comments and config after a rename.
 
 Start with the narrowest, lowest-token tool and escalate only when needed. Check
 index health once per worktree/session — or on errors, unexpected misses, or a
@@ -19,7 +23,8 @@ index for research. If `index.semantic.model` is `false`, semantic queries use
 BM25 only, so rely on names, `terms`, and declared flows.
 
 A session lists only some MCP tools, and which ones depends on its
-configuration. For a tool it does not list, use the CLI: `status`, `callers`,
+configuration. If a tool is deferred, load it by name with the client's tool
+search (for example, `rem_graph_node`). If unavailable, use the CLI: `status`, `callers`,
 `callees`, `impact`, `files`, `flows list` and `flows show <id>`
 (`--outline`, or `rem_graph_flow` with `detail: "outline"`, for the shape only;
 read the whole flow before changing it).
@@ -42,9 +47,10 @@ read the whole flow before changing it).
      Then pass `symbols: ["4.10", "Setup"]` for just those sections. Search
      inside documents with `rg -F`.
    - **Who calls it:** call `callers` (pass `file` to narrow overloads).
-   - **Before editing/refactoring:** run `impact` for transitive dependents. Pair
-     it with the declared flow and `rg` for non-call dependents (specs, config,
-     exports, event handlers).
+   - **Before editing/refactoring:** run `impact` for transitive dependents. If MCP
+     does not expose `impact`, use `rem-graph impact <symbol> -p .`. Do not
+     substitute `callers`: it reports direct callers only. Pair `impact` with the
+     declared flow and `rg` for non-call dependents (specs, config, exports, event handlers).
    - **Partial name only:** `search` first (milliseconds, locations only), then
      `node` / `callers` / `impact`. Verify misses with `rg -F`.
 2. **Unknown name -> `semantic` with `maxSnippetLines: 0` first:**
@@ -73,16 +79,18 @@ read the whole flow before changing it).
      is narrow.
    - If the answer opens with `Flows this question names`, extend those steps
      instead of writing beside them.
-   - Treat verbatim source from `node` or `explore` as already read; do not
-     re-open those files with `Read` unless a stale banner names them. A skeleton
-     is not source you have read.
+   - For research, do not re-read fresh verbatim source from `node` or `explore`.
+     A skeleton is not source. If the client requires `Read` before `Edit`, use
+     `Read` with `offset` and `limit` for just the lines you will edit.
 4. **Maintain `terms` and `flows`:**
    - Read the flows that `semantic`, `node`, `impact` and `explore` name, and
      the `terms` (with `missing` targets) that `semantic` reports. When user words
      miss but code exists under another name, confirm with `search` and propose a
      term (edit only when authorised). Flow phrases do not change search.
-   - After code edits: `rem-graph sync .`, then `rem-graph flows touched -p .`,
-     `rem-graph flows check -p .`, and `rem-graph terms check -p .`.
+   - Refresh only if the next step needs the edited graph. Let an active watcher
+     catch up; otherwise sync the intended worktree if it can sync. If blocked
+     (for example, a dirty root with child layers), verify the edits on disk.
+     Run flow or term checks only for relevant changes or when CI requires them.
 
 | Tool             | Best for                                         | Watch out for                                  |
 | ---------------- | ------------------------------------------------ | ---------------------------------------------- |

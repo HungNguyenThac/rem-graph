@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const hook = fileURLToPath(new URL('../hooks/read.mjs', import.meta.url));
 
-test('Read hook enforces range and character bounds without an index', t => {
+test('Read hook enforces bounds only in initialized projects and linked worktrees', t => {
   const cwd = mkdtempSync(join(tmpdir(), 'read-guard-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   function read(file_path, options = {}) {
@@ -23,8 +23,17 @@ test('Read hook enforces range and character bounds without an index', t => {
     return output.permissionDecisionReason;
   }
   writeFileSync(join(cwd, 'guide.md'), '# Guide\n' + 'line\n'.repeat(250));
-  assert.match(read('guide.md'), /200/);
-  assert.doesNotMatch(read('guide.md'), /rem_graph_node/);
+  assert.equal(read('guide.md'), '');
+  const index = join(cwd, '.rem-graph');
+  mkdirSync(index);
+  assert.equal(read('guide.md'), '');
+  for (const marker of ['rem-graph.db', 'layer.json']) {
+    writeFileSync(join(index, marker), '');
+    assert.match(read('guide.md'), /200/);
+    rmSync(join(index, marker));
+    assert.equal(read('guide.md'), '');
+  }
+  writeFileSync(join(index, 'rem-graph.db'), '');
   assert.equal(read('guide.md', { offset: 1, limit: 200 }), '');
   assert.equal(read('guide.md', { offset: 250 }), '');
   writeFileSync(join(cwd, 'dense.ts'), 'x'.repeat(25001));
