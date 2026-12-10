@@ -53,10 +53,12 @@ do not expand queries.
 
 ## Post-edit verification
 
-After a relevant **code** change, sync the intended worktree, then run:
+Run the relevant checks when a change affects a flow or term, or when CI
+requires them. If a check needs updated code, let the watcher catch up or sync
+the intended worktree. If sync is blocked, verify the change on disk and note
+that checks against the old index cannot confirm it.
 
 ```bash
-rem-graph sync .
 rem-graph flows touched -p .
 rem-graph flows check -p .
 rem-graph terms check -p .

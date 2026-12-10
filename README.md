@@ -469,6 +469,23 @@ Or register the stdio server manually in any MCP client:
 
 ## Agents and IDEs
 
+**Optional Claude Code large-read guard.** With Node.js on `PATH`, run these commands in Claude Code:
+
+```text
+/plugin marketplace add HungNguyenThac/rem-graph
+/plugin install large-read-guard@rem-graph-tools
+/reload-plugins
+```
+
+The plugin limits `Read` requests for project Markdown and source files to 200 lines when the file
+exceeds 250 lines, and to 25,000 characters regardless of file length. Smaller ranges still work.
+It activates only when the project root contains `.rem-graph/rem-graph.db` or, for linked worktrees,
+`.rem-graph/layer.json`. Otherwise both guards pass through. In initialized projects the search guard
+also redirects simple, unfiltered directory lookups for a single identifier (`Grep`, `rg`, recursive
+`grep`/`egrep`, or `git grep`) to `rem-graph search`. For every textual occurrence, including strings
+and comments, use `rg -F`. Named files, filtered queries, pipes and compound shell commands pass through.
+To remove it, run `/plugin uninstall large-read-guard@rem-graph-tools` and reload plugins.
+
 ```bash
 rem-graph install --target=auto --global --yes
 rem-graph install --target=auto --local --yes

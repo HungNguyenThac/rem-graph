@@ -106,17 +106,18 @@ may not be listed in your session: use the matching CLI command (`rem-graph
     an identifier: six or more words mixing two or more symbol names with prose
     are seeded by meaning (`Seeded by meaning: …`), not traced between the names.
     Ask the prose question and the symbol name in separate calls.
-  - Treat returned verbatim source as already read (do not re-`Read` those
-    files). Follow up on relevant `Not shown above` entries with `node`; a
+  - Fresh verbatim source is enough for research. If the client requires `Read`
+    before `Edit`, read just the target range with `offset` and `limit`.
+    Follow up on relevant `Not shown above` entries with `node`; a
     capped answer is not an exhaustive call graph. A skeleton is not source you
     have read.
 
 ## Freshness and stale banners
 
 If a stale banner names edited files, read only those listed files from the
-selected worktree; unlisted files remain fresh. After your own edits,
-`rem-graph sync .` takes seconds and updates the graph — sync instead of reading
-around the gap. A stale semantic hit keeps its location and omits `content` and
+selected worktree; unlisted files remain fresh. If your next query needs the
+edited graph, let the watcher catch up or sync the intended worktree. If sync
+is blocked, verify changed lines on disk. A stale semantic hit keeps its location and omits `content` and
 `matched` (omission differs from an empty `matched: []`). A `RECOVERING` banner
 without paths qualifies the whole answer: wait for catch-up or verify key files
 directly.

@@ -26,7 +26,7 @@ pub const REM_GRAPH_SECTION_END: &str = "<!-- REM_GRAPH_END -->";
 pub const REM_GRAPH_INSTRUCTIONS_BLOCK: &str = "<!-- REM_GRAPH_START -->
 ## RemGraph
 
-When a repository contains a `.rem-graph/` directory, use RemGraph before grep/find or reading source files when you need to understand or locate code.
+In an indexed repository, use RemGraph to locate symbols and trace code relationships. To find every occurrence of literal text after a rename, use `rg -F -- 'OldName'` directly in the intended worktree.
 
 Before the first query in a repository, verify that the index is usable:
 
@@ -48,7 +48,7 @@ For code research, start with the narrowest tool that answers:
 - Use `rem_graph_search` to locate a partial name.
 - Use `rem_graph_semantic` with `maxSnippetLines: 0` when you know no names.
 - Use `rem_graph_explore` for call paths between symbols or an area overview (`mode: \"skeleton\"` to locate).
-- For a tool the session does not list, use `rem-graph node`, `rem-graph search`, `rem-graph semantic`, or `rem-graph explore`.
+- If a tool is deferred, load it by name via tool search (for example, `rem_graph_node`). If MCP or the tool is unavailable, use the CLI, e.g. `rem-graph node <symbol> -p .`.
 
 If there is no `.rem-graph/` directory, do not create one unless the user asks.
 <!-- REM_GRAPH_END -->";
@@ -1222,8 +1222,7 @@ mod tests {
         assert!(text.contains("`rem-graph <command> --help`"));
         assert!(text.contains("caller/callee trail"));
         assert!(text.contains("do not create one unless the user asks"));
-        assert!(!text.contains("deferred"));
-        assert!(!text.contains("tool search"));
+        assert!(text.contains("If a tool is deferred, load it by name via tool search"));
     }
 
     #[test]
