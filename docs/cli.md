@@ -1345,7 +1345,11 @@ under `index.semantic`:
   since, is retried by the next `sync`. A daemon keeps a loaded model for its
   lifetime and looks for a missing or broken one again on each sync.
 
-Human output adds one `Semantic:` line after `DB Size`.
+Human output prints `OK` when the index is initialized and up to date (minimizing
+token usage for coding agents), or only actionable warnings/pending counts when
+attention is needed. Pass `-v`/`--verbose` for full `Index Statistics`,
+`Nodes by Kind`, `Files by Language`, and pending file lists (including the
+`Semantic:` line after `DB Size`).
 
 ## `rem-graph status` — terms and flows
 

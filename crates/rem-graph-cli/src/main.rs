@@ -394,6 +394,9 @@ enum Command {
         path: Option<PathBuf>,
         #[arg(short = 'j', long = "json")]
         json: bool,
+        /// Show full statistics, node/language breakdowns, and pending file lists.
+        #[arg(short = 'v', long = "verbose")]
+        verbose: bool,
     },
     // Upstream `query` flags/output shape: upstream bin/codegraph.ts:831-837,
     // 849-887. `search` is the canonical CLI name; `query` stays compatible.
@@ -932,7 +935,11 @@ fn run(cli: Cli) -> Result<()> {
             reanchor,
             diagnostics,
         } => cmd_sync(path, quiet, reanchor, diagnostics),
-        Command::Status { path, json } => cmd_status(path, json),
+        Command::Status {
+            path,
+            json,
+            verbose,
+        } => cmd_status(path, json, verbose),
         Command::Search {
             search,
             path,
@@ -2729,7 +2736,7 @@ fn cmd_sync(
     Ok(())
 }
 
-fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
+fn cmd_status(path: Option<PathBuf>, json_output: bool, verbose: bool) -> Result<()> {
     let start = absolute_path(path.unwrap_or_else(|| PathBuf::from(".")));
     let project = resolve_project_path_optional(&start);
     // Fail closed on an unsafe/aliased/overlapping configured root: status must
@@ -3147,6 +3154,61 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
         return Ok(());
     }
 
+    let missing_symbols = health.warnings();
+    if !verbose {
+        let stale_pins: Vec<_> = layers
+            .pins
+            .iter()
+            .filter(|(_, pin, epoch)| pin < epoch)
+            .collect();
+        let has_issues = !stale_pins.is_empty()
+            || reanchor_due
+            || root_not_clean.is_some()
+            || declared.is_broken()
+            || !pending.is_empty()
+            || !missing_symbols.is_empty()
+            || resolution_incomplete;
+        if !has_issues {
+            println!("OK");
+            return Ok(());
+        }
+        for (branch, pin, epoch) in stale_pins {
+            println!(
+                "Layer:   reads {} at epoch {pin}; it has moved {} epoch(s) since",
+                branch.as_deref().map_or("the main branch", short_branch),
+                epoch - pin
+            );
+        }
+        if reanchor_due {
+            println!(
+                "Layer:   this branch holds what its parent last indexed; run `rem-graph sync --reanchor` to keep only its own changes"
+            );
+        }
+        if let Some(reason) = &root_not_clean {
+            println!(
+                "Root:    the worktree {reason}; the index stays at its last clean sync while child layers build on it"
+            );
+        }
+        if declared.is_broken() {
+            print_declaration_health(&declared);
+        }
+        for line in &missing_symbols {
+            println!("⚠ {line}");
+        }
+        if resolution_incomplete {
+            println!("⚠ Index is PARTIAL: run `rem-graph sync` to heal it.");
+        }
+        if !pending.is_empty() {
+            println!(
+                "Pending sync: {} added, {} modified, {} removed (run `rem-graph sync`; use `--verbose` to list files)",
+                pending.added.len(),
+                pending.modified.len(),
+                pending.removed.len()
+            );
+        }
+        return Ok(());
+    }
+
     println!("\nRemGraph Status\n");
     println!("Project: {}\n", project.display());
     for (branch, pin, epoch) in layers.pins.iter().filter(|(_, pin, epoch)| pin < epoch) {
@@ -3219,7 +3281,6 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
             }
         }
     }
-    let missing_symbols = health.warnings();
     if !missing_symbols.is_empty() {
         println!();
         for line in &missing_symbols {

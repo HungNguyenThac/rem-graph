@@ -191,13 +191,27 @@ fn index_then_query_status_check_roundtrip() {
         none.stdout
     );
 
-    // status (text) shows the initialized banner.
+    // status (text) defaults to compact OK when clean; --verbose prints the full banner.
     let st = run_in(dir.path(), &["status", p]);
     assert!(st.ok, "status must succeed: {}", st.stderr);
-    assert!(
-        st.stdout.contains("RemGraph Status") && st.stdout.contains("Index Statistics"),
-        "status banner missing: {}",
+    assert_eq!(
+        st.stdout.trim(),
+        "OK",
+        "compact status expected: {}",
         st.stdout
+    );
+
+    let st_verbose = run_in(dir.path(), &["status", p, "--verbose"]);
+    assert!(
+        st_verbose.ok,
+        "status --verbose must succeed: {}",
+        st_verbose.stderr
+    );
+    assert!(
+        st_verbose.stdout.contains("RemGraph Status")
+            && st_verbose.stdout.contains("Index Statistics"),
+        "verbose status banner missing: {}",
+        st_verbose.stdout
     );
 
     // status (json) reports initialized true with counts.
