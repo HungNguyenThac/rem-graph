@@ -1517,21 +1517,40 @@ fn cmd_prompt_hook(path: Option<PathBuf>, query: Option<String>) -> Result<()> {
         return Ok(());
     }
 
-    let engine = match rem_graph_mcp::RemGraphEngine::open(&project) {
-        Ok(engine) => engine,
-        Err(_) => return Ok(()),
+    let mut engine = if keyworded {
+        None
+    } else {
+        match rem_graph_mcp::RemGraphEngine::open(&project) {
+            Ok(engine) => Some(engine),
+            Err(_) => return Ok(()),
+        }
     };
 
     // HIGH: structural keyword, or a code token verified as a real symbol here.
     let token_verified = !keyworded
-        && code_tokens
-            .iter()
-            .any(|t| matches!(engine.store_nodes_by_name(t), Ok(nodes) if !nodes.is_empty()));
+        && engine.as_ref().is_some_and(|engine| {
+            code_tokens
+                .iter()
+                .any(|t| matches!(engine.store_nodes_by_name(t), Ok(nodes) if !nodes.is_empty()))
+        });
 
     if keyworded || token_verified {
+        // Release any local read lease before waiting on the daemon over IPC.
+        drop(engine.take());
         let args = json!({ "query": query });
-        let result = call_via_daemon(&project, "rem_graph_explore", &args, DAEMON_HOOK_TIMEOUT)
-            .unwrap_or_else(|| engine.execute("rem_graph_explore", &args));
+        let result = match call_via_daemon(
+            &project,
+            "rem_graph_explore",
+            &args,
+            DAEMON_HOOK_TIMEOUT,
+            std::time::Duration::ZERO,
+        ) {
+            Some(result) => result,
+            None => match rem_graph_mcp::RemGraphEngine::open(&project) {
+                Ok(engine) => engine.execute("rem_graph_explore", &args),
+                Err(_) => return Ok(()),
+            },
+        };
         if result.is_error == Some(true) {
             return Ok(());
         }
@@ -1552,6 +1571,10 @@ fn cmd_prompt_hook(path: Option<PathBuf>, query: Option<String>) -> Result<()> {
         println!("{output}");
         return Ok(());
     }
+
+    let Some(engine) = engine else {
+        return Ok(());
+    };
 
     // MEDIUM: prose words → indexed symbol-name segments. Name the matching
     // symbols and let the agent write the explore query — never run explore, so
@@ -5121,20 +5144,29 @@ fn replace_older_daemon(project_root: &Path) -> DaemonReplacement {
 /// N concurrent cold starts do not produce N daemons. Does NOT block on socket
 /// readiness — that would reintroduce the handshake stall this fix removes.
 fn spawn_shared_daemon_best_effort(project_root: &Path, no_watch: bool) -> bool {
+    spawn_shared_daemon_observed_best_effort(project_root, no_watch).is_some()
+}
+
+fn spawn_shared_daemon_observed_best_effort(
+    project_root: &Path,
+    no_watch: bool,
+) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
     match std::env::current_exe() {
-        Ok(exe) => match rem_graph_daemon::spawn_detached_daemon(&exe, project_root, no_watch) {
-            Ok(()) => {
-                tracing::debug!("serve_spawn_or_proxy: spawned shared daemon (fire-and-forget)");
-                true
+        Ok(exe) => {
+            match rem_graph_daemon::spawn_detached_daemon_observed(&exe, project_root, no_watch) {
+                Ok(exited) => {
+                    tracing::debug!("spawned shared daemon");
+                    Some(exited)
+                }
+                Err(err) => {
+                    tracing::debug!(error = %err, "daemon spawn failed; serving direct only");
+                    None
+                }
             }
-            Err(err) => {
-                tracing::debug!(error = %err, "serve_spawn_or_proxy: daemon spawn failed; serving direct only");
-                false
-            }
-        },
+        }
         Err(err) => {
-            tracing::debug!(error = %err, "serve_spawn_or_proxy: current_exe unavailable; serving direct only");
-            false
+            tracing::debug!(error = %err, "current_exe unavailable; serving direct only");
+            None
         }
     }
 }
@@ -5831,7 +5863,13 @@ fn cmd_explore(opts: ExploreCliOpts) -> Result<()> {
     if let Some(max_chars) = max_chars {
         args["maxChars"] = json!(max_chars);
     }
-    let result = match call_via_daemon(&project, "rem_graph_explore", &args, DAEMON_TOOL_TIMEOUT) {
+    let result = match call_via_daemon(
+        &project,
+        "rem_graph_explore",
+        &args,
+        DAEMON_TOOL_TIMEOUT,
+        DAEMON_SPAWN_WAIT,
+    ) {
         Some(result) => result,
         None => rem_graph_mcp::RemGraphEngine::open(&project)?.execute("rem_graph_explore", &args),
     };
@@ -5849,9 +5887,20 @@ fn cmd_semantic(
     if let Some(lines) = max_snippet_lines {
         args["maxSnippetLines"] = json!(lines);
     }
-    let result = match call_via_daemon(&project, "rem_graph_semantic", &args, DAEMON_TOOL_TIMEOUT) {
+    let result = match call_via_daemon(
+        &project,
+        "rem_graph_semantic",
+        &args,
+        DAEMON_TOOL_TIMEOUT,
+        DAEMON_SPAWN_WAIT,
+    ) {
         Some(result) => result,
-        None => rem_graph_mcp::RemGraphEngine::open(&project)?.execute("rem_graph_semantic", &args),
+        None => {
+            // Load the embedding model before taking `IndexLease` so cold model
+            // initialization never extends the shared lease hold.
+            let _ = rem_graph_watch::chunks::semantic_model();
+            rem_graph_mcp::RemGraphEngine::open(&project)?.execute("rem_graph_semantic", &args)
+        }
     };
     print_engine_result("semantic", &query, &result, false, false)
 }
@@ -5862,6 +5911,64 @@ const DAEMON_TOOL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(
 /// The same wait for the prompt hook, which runs before every prompt and must
 /// stay cheap: a daemon slower than this is skipped, not waited for.
 const DAEMON_HOOK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
+/// Bounded ceiling CLI `explore`/`semantic` waits for a freshly spawned (or
+/// newly replaced) daemon to bind its socket so parallel cold CLI calls share
+/// one warm daemon instead of each scanning the DB in-process.
+const DAEMON_SPAWN_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+const DAEMON_READY_POLL: std::time::Duration = std::time::Duration::from_millis(25);
+const MAX_CLI_DAEMON_ATTEMPTS: usize = 3;
+
+fn has_permission_denied(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|io_err| io_err.kind() == std::io::ErrorKind::PermissionDenied)
+    })
+}
+
+/// Poll until the project's daemon is live and its recorded socket accepts,
+/// bounded by `deadline`. When `child_exited` is provided and flips to `true`
+/// while no live daemon holds the pid lock across one confirmation poll
+/// (`DAEMON_READY_POLL`), bail early so sandboxed bind failures do not burn
+/// the full `DAEMON_SPAWN_WAIT`.
+fn wait_for_daemon_socket(
+    project: &Path,
+    deadline: std::time::Instant,
+    child_exited: Option<&std::sync::atomic::AtomicBool>,
+) -> Option<PathBuf> {
+    let mut confirm_exit = false;
+    loop {
+        if daemon_already_running(project)
+            && let Ok(socket) = rem_graph_daemon::recorded_socket_path(project)
+            && rem_graph_daemon::rendezvous_accepts(&socket)
+        {
+            return Some(socket);
+        }
+        if child_exited.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire))
+            && !daemon_already_running(project)
+        {
+            if confirm_exit {
+                tracing::debug!(
+                    reason = "spawn_exited",
+                    "spawned daemon exited without publishing a live daemon; answering in-process"
+                );
+                return None;
+            }
+            confirm_exit = true;
+        } else {
+            confirm_exit = false;
+        }
+        let now = std::time::Instant::now();
+        if now >= deadline {
+            tracing::debug!(
+                reason = "spawn_timeout",
+                "daemon socket did not become ready before deadline; answering in-process"
+            );
+            return None;
+        }
+        std::thread::sleep(DAEMON_READY_POLL.min(deadline.saturating_duration_since(now)));
+    }
+}
 
 /// Run `tool` on the project's shared daemon, which keeps the semantic model
 /// and chunk index loaded across calls, so a short-lived caller does not load
@@ -5869,13 +5976,14 @@ const DAEMON_HOOK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(
 /// (`REM_GRAPH_NO_DAEMON=1`); semantic search is off or has no model for this
 /// caller (there is nothing to keep loaded, and the daemon reads its own
 /// environment, not ours, so `REM_GRAPH_SEMANTIC=0` must not reach it); the
-/// root is too broad for a daemon; the call failed; or no daemon runs yet, in
-/// which case one is started, best effort, for the next call.
+/// root is too broad for a daemon; the call failed; or no daemon came up within
+/// `spawn_wait` (zero for the prompt hook, which stays fire-and-forget).
 fn call_via_daemon(
     project: &Path,
     tool: &str,
     args: &serde_json::Value,
     timeout: std::time::Duration,
+    spawn_wait: std::time::Duration,
 ) -> Option<rem_graph_mcp::protocol::ToolResult> {
     if daemon_opt_out()
         || rem_graph_watch::chunks::semantic_model_dir().is_err()
@@ -5883,23 +5991,128 @@ fn call_via_daemon(
     {
         return None;
     }
-    if !daemon_already_running(project) {
-        spawn_shared_daemon_best_effort(project, false);
-        return None;
+    let spawn_deadline = std::time::Instant::now() + spawn_wait;
+    let mut next_socket = if !daemon_already_running(project) {
+        heal_stale_daemon_if_dead(project);
+        let child_exited = spawn_shared_daemon_observed_best_effort(project, false)?;
+        if spawn_wait.is_zero() {
+            return None;
+        }
+        Some(wait_for_daemon_socket(
+            project,
+            spawn_deadline,
+            Some(&child_exited),
+        )?)
+    } else {
+        None
+    };
+    let mut replaced_older = false;
+    for _ in 0..MAX_CLI_DAEMON_ATTEMPTS {
+        let socket = match next_socket.take() {
+            Some(socket) => socket,
+            None => match rem_graph_daemon::recorded_socket_path(project).ok() {
+                Some(socket) if rem_graph_daemon::rendezvous_accepts(&socket) => socket,
+                _ if !spawn_wait.is_zero() => {
+                    wait_for_daemon_socket(project, spawn_deadline, None)?
+                }
+                _ => return None,
+            },
+        };
+        match rem_graph_daemon::call_tool(&socket, project, tool, args.clone(), timeout) {
+            Ok(reply) => {
+                let text = reply["content"]
+                    .as_array()?
+                    .iter()
+                    .filter_map(|c| c["text"].as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let mut result = rem_graph_mcp::protocol::ToolResult::text(text);
+                result.is_error = reply["isError"].as_bool().filter(|e| *e);
+                return Some(result);
+            }
+            Err(error) if error.is::<rem_graph_daemon::ForeignDaemon>() => {
+                tracing::debug!(
+                    reason = "foreign_daemon",
+                    %error,
+                    "foreign daemon running; answering in-process"
+                );
+                return None;
+            }
+            Err(error) if has_permission_denied(&error) => {
+                tracing::debug!(
+                    reason = "permission_denied",
+                    error = %format!("{error:#}"),
+                    "daemon socket permission denied; answering in-process"
+                );
+                return None;
+            }
+            Err(error) if error.is::<rem_graph_daemon::OlderDaemon>() => {
+                if replaced_older {
+                    tracing::debug!(
+                        %error,
+                        "older daemon still running after replacement; answering in-process"
+                    );
+                    return None;
+                }
+                replaced_older = true;
+                if matches!(replace_older_daemon(project), DaemonReplacement::Drained)
+                    && let Some(child_exited) =
+                        spawn_shared_daemon_observed_best_effort(project, false)
+                    && !spawn_wait.is_zero()
+                    && let Some(socket) = wait_for_daemon_socket(
+                        project,
+                        std::time::Instant::now() + spawn_wait,
+                        Some(&child_exited),
+                    )
+                {
+                    next_socket = Some(socket);
+                    continue;
+                }
+                tracing::debug!(%error, "older daemon not replaced; answering in-process");
+                return None;
+            }
+            Err(error) if error.is::<rem_graph_daemon::WrongRegion>() => {
+                if !daemon_already_running(project)
+                    && !spawn_wait.is_zero()
+                    && std::time::Instant::now() < spawn_deadline
+                {
+                    heal_stale_daemon_if_dead(project);
+                    if let Some(child_exited) =
+                        spawn_shared_daemon_observed_best_effort(project, false)
+                    {
+                        next_socket =
+                            wait_for_daemon_socket(project, spawn_deadline, Some(&child_exited));
+                    }
+                }
+                continue;
+            }
+            Err(error) => {
+                // Handle a stale socket or a daemon still binding its socket
+                // during a concurrent cold start.
+                if !spawn_wait.is_zero() && std::time::Instant::now() < spawn_deadline {
+                    let mut child_exited = None;
+                    if !daemon_already_running(project) {
+                        heal_stale_daemon_if_dead(project);
+                        let Some(exited) = spawn_shared_daemon_observed_best_effort(project, false)
+                        else {
+                            tracing::debug!(%error, "daemon tool call failed; answering in-process");
+                            return None;
+                        };
+                        child_exited = Some(exited);
+                    }
+                    if let Some(socket) =
+                        wait_for_daemon_socket(project, spawn_deadline, child_exited.as_deref())
+                    {
+                        next_socket = Some(socket);
+                        continue;
+                    }
+                }
+                tracing::debug!(%error, "daemon tool call failed; answering in-process");
+                return None;
+            }
+        }
     }
-    let socket = rem_graph_daemon::recorded_socket_path(project).ok()?;
-    let reply = rem_graph_daemon::call_tool(&socket, project, tool, args.clone(), timeout)
-        .map_err(|error| tracing::debug!(%error, "daemon tool call failed; answering in-process"))
-        .ok()?;
-    let text = reply["content"]
-        .as_array()?
-        .iter()
-        .filter_map(|c| c["text"].as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    let mut result = rem_graph_mcp::protocol::ToolResult::text(text);
-    result.is_error = reply["isError"].as_bool().filter(|e| *e);
-    Some(result)
+    None
 }
 
 struct NodeCliOpts {
@@ -10558,6 +10771,48 @@ mod formatter_and_env_tests {
         let line = format!(". \"{}\"", script.display());
         let body = fs::read_to_string(&profile).unwrap();
         assert_eq!(body.lines().filter(|l| l.trim() == line).count(), 1);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn has_permission_denied_detects_nested_io_error() {
+        let eperm = anyhow::Error::new(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "Operation not permitted",
+        ))
+        .context("connecting to daemon socket");
+        assert!(has_permission_denied(&eperm));
+
+        let refused = anyhow::Error::new(std::io::Error::new(
+            std::io::ErrorKind::ConnectionRefused,
+            "connection refused",
+        ))
+        .context("connecting to daemon socket");
+        assert!(!has_permission_denied(&refused));
+    }
+
+    #[test]
+    fn wait_for_daemon_socket_exits_early_when_spawned_child_exits() {
+        let dir = tmp("wait-early-exit");
+        let exited = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let signal = std::sync::Arc::clone(&exited);
+        let flipper = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            signal.store(true, std::sync::atomic::Ordering::Release);
+        });
+
+        let started = std::time::Instant::now();
+        let socket =
+            wait_for_daemon_socket(&dir, started + DAEMON_SPAWN_WAIT, Some(exited.as_ref()));
+        let elapsed = started.elapsed();
+        flipper.join().unwrap();
+
+        assert!(socket.is_none());
+        assert!(
+            elapsed < std::time::Duration::from_millis(500),
+            "expected early exit well before 2s DAEMON_SPAWN_WAIT, took {elapsed:?}"
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

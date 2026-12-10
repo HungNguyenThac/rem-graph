@@ -62,9 +62,9 @@ use rem_graph_core::config::{Config, DaemonConfig};
 pub use session::{SessionRegistry, read_daemon_hello, run_session_recv};
 pub use spawn::{
     REM_GRAPH_HTTP_DETACH_INTERNAL, REM_GRAPH_SKIP_STARTUP_CATCHUP, spawn_detached_daemon,
-    spawn_detached_daemon_for_project_service, spawn_detached_http,
+    spawn_detached_daemon_for_project_service, spawn_detached_daemon_observed, spawn_detached_http,
 };
-pub use tool_client::{WrongRegion, call_tool, session_tool_forwarder};
+pub use tool_client::{ForeignDaemon, OlderDaemon, WrongRegion, call_tool, session_tool_forwarder};
 use tracing::{debug, info, warn};
 pub use writer_lock::{
     WriterAcquireResult, WriterLockGuard, WriterLockInfo, clear_stale_writer_lock,
