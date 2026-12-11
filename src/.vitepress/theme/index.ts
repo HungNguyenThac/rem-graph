@@ -19,6 +19,7 @@ import FaqAccordion from "./components/home/primitives/FaqAccordion.vue";
 const DownloadPage = defineAsyncComponent(() => import("./components/home/pages/DownloadPage.vue"));
 const ProductPage = defineAsyncComponent(() => import("./components/home/pages/ProductPage.vue"));
 const UseCasePage = defineAsyncComponent(() => import("./components/home/pages/UseCasePage.vue"));
+const UseCasesListPage = defineAsyncComponent(() => import("./components/home/pages/UseCasesListPage.vue"));
 
 const theme: Theme = {
   extends: DefaultTheme,
@@ -35,6 +36,7 @@ const theme: Theme = {
     app.component("DownloadPage", DownloadPage);
     app.component("ProductPage", ProductPage);
     app.component("UseCasePage", UseCasePage);
+    app.component("UseCasesListPage", UseCasesListPage);
   },
 };
 

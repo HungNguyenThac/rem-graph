@@ -12,6 +12,8 @@ const MARKETING_SLUGS = [
   "/graphrag",
   "/ai-memory",
   "/agentic-ai",
+  "/knowledge-graph",
+  "/use-cases",
 ];
 
 test("localizePath prefixes marketing routes and /docs/* for en and vi while preserving zh", () => {

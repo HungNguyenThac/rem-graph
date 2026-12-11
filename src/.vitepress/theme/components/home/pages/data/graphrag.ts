@@ -164,8 +164,8 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
     related: {
       eyebrow: "EXPLORE MORE USE CASES",
       title: "Pair Code GraphRAG with project memory and MCP",
-      allCta: "Browse all documentation →",
-      allHref: "/docs/",
+      allCta: "Browse all use cases →",
+      allHref: "/use-cases",
       items: [
         {
           tag: "AI MEMORY",
@@ -366,8 +366,8 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
     related: {
       eyebrow: "探索更多场景",
       title: "将代码 GraphRAG 与本机项目记忆和 MCP 结合",
-      allCta: "浏览全部文档 →",
-      allHref: "/docs/",
+      allCta: "浏览全部应用场景 →",
+      allHref: "/use-cases",
       items: [
         {
           tag: "AI 记忆",
@@ -568,8 +568,8 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
     related: {
       eyebrow: "KHÁM PHÁ THÊM TÌNH HUỐNG",
       title: "Kết hợp Code GraphRAG với bộ nhớ dự án và MCP",
-      allCta: "Xem toàn bộ tài liệu →",
-      allHref: "/docs/",
+      allCta: "Xem tất cả trường hợp sử dụng →",
+      allHref: "/use-cases",
       items: [
         {
           tag: "AI MEMORY",

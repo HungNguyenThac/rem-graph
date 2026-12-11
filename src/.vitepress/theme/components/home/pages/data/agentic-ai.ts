@@ -173,8 +173,8 @@ export const AGENTIC_AI_DATA: LocalizedUseCasePage = {
     related: {
       eyebrow: "EXPLORE MORE USE CASES",
       title: "Strengthen your agent stack with GraphRAG and Repo Memory",
-      allCta: "Browse all documentation →",
-      allHref: "/docs/",
+      allCta: "Browse all use cases →",
+      allHref: "/use-cases",
       items: [
         {
           tag: "GRAPHRAG",
@@ -377,8 +377,8 @@ export const AGENTIC_AI_DATA: LocalizedUseCasePage = {
     related: {
       eyebrow: "探索更多场景",
       title: "结合代码 GraphRAG 与仓库记忆完善智能体栈",
-      allCta: "浏览全部文档 →",
-      allHref: "/docs/",
+      allCta: "浏览全部应用场景 →",
+      allHref: "/use-cases",
       items: [
         {
           tag: "GRAPHRAG",
@@ -581,8 +581,8 @@ export const AGENTIC_AI_DATA: LocalizedUseCasePage = {
     related: {
       eyebrow: "KHÁM PHÁ THÊM TÌNH HUỐNG",
       title: "Hoàn thiện hệ sinh thái agent với GraphRAG và Bộ nhớ dự án",
-      allCta: "Xem toàn bộ tài liệu →",
-      allHref: "/docs/",
+      allCta: "Xem tất cả trường hợp sử dụng →",
+      allHref: "/use-cases",
       items: [
         {
           tag: "GRAPHRAG",

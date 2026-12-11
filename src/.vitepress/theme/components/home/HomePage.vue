@@ -369,7 +369,7 @@ onUnmounted(() => {
           </div>
 
           <div class="rgh-browse-row">
-            <a :href="link('/docs/')" class="rgh-inline-link">
+            <a :href="link('/use-cases')" class="rgh-inline-link">
               {{ copy.workflows.browseDocs }}
             </a>
           </div>

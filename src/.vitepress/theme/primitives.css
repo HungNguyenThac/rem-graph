@@ -878,11 +878,118 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .rgh-root .rgh-uc-rel-card {
+  .rgh-root .rgh-uc-rel-card,
+  .rgh-root .rgh-hub-card {
     transition: none;
   }
 
-  .rgh-root .rgh-uc-rel-card:hover {
+  .rgh-root .rgh-uc-rel-card:hover,
+  .rgh-root .rgh-hub-card:hover {
     transform: none;
   }
+}
+
+/* Use Cases Hub Filter Bar & Cards (scoped under .rgh-root) */
+.rgh-root .rgh-hub-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 28px;
+  padding: 16px 18px;
+  border-radius: 14px;
+  border: 1px solid var(--rgh-border);
+  background: var(--rgh-surface);
+}
+
+.rgh-root .rgh-hub-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rgh-root .rgh-hub-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rgh-root .rgh-hub-filter-count {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--rgh-surface-alt);
+  color: var(--rgh-ink-soft);
+}
+
+.rgh-root .rgh-hub-filter-btn.is-active .rgh-hub-filter-count {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.rgh-root .rgh-hub-count {
+  font-size: 12px;
+  color: var(--rgh-ink-soft);
+}
+
+.rgh-root .rgh-hub-card {
+  text-decoration: none !important;
+  transition: border-color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.rgh-root .rgh-hub-card:hover {
+  border-color: var(--rgh-pill-border);
+  transform: translateY(-2px);
+  box-shadow: 0 10px 26px rgba(35, 31, 32, 0.08);
+}
+
+.rgh-root .rgh-hub-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+
+.rgh-root .rgh-hub-icon-wrap {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  border: 1px solid var(--rgh-border-subtle);
+  background: var(--rgh-surface);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.rgh-root .rgh-hub-icon-wrap .rgh-uc-icon {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+}
+
+.rgh-root .rgh-hub-num {
+  font-size: 12px;
+  color: var(--rgh-ink-soft);
+}
+
+.rgh-root .rgh-hub-card-foot {
+  margin-top: auto;
+  padding-top: 14px;
+  border-top: 1px solid var(--rgh-border-subtle);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.rgh-root .rgh-hub-metric {
+  font-size: 11.5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--rgh-border);
+  background: var(--rgh-surface);
+  color: var(--rgh-ink-muted);
 }

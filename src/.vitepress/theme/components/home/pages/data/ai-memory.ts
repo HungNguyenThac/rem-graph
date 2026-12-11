@@ -164,8 +164,8 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
     related: {
       eyebrow: "EXPLORE MORE USE CASES",
       title: "Connect Local Project Memory to GraphRAG and MCP Agents",
-      allCta: "Browse all documentation →",
-      allHref: "/docs/",
+      allCta: "Browse all use cases →",
+      allHref: "/use-cases",
       items: [
         {
           tag: "GRAPHRAG",
@@ -359,8 +359,8 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
     related: {
       eyebrow: "探索更多场景",
       title: "将本机项目记忆与代码 GraphRAG 和 MCP 助手联动",
-      allCta: "浏览全部文档 →",
-      allHref: "/docs/",
+      allCta: "浏览全部应用场景 →",
+      allHref: "/use-cases",
       items: [
         {
           tag: "GRAPHRAG",
@@ -554,8 +554,8 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
     related: {
       eyebrow: "KHÁM PHÁ THÊM TÌNH HUỐNG",
       title: "Kết nối Bộ nhớ dự án với Code GraphRAG và MCP Agents",
-      allCta: "Xem toàn bộ tài liệu →",
-      allHref: "/docs/",
+      allCta: "Xem tất cả trường hợp sử dụng →",
+      allHref: "/use-cases",
       items: [
         {
           tag: "GRAPHRAG",
