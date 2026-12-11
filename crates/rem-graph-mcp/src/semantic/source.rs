@@ -25,7 +25,8 @@ use rem_graph_store::{ChunkLocation, ChunkRevision, ChunkView, Store};
 
 use super::or_empty;
 use super::segment_cache::{
-    Fallback, LayerView, layer_view, read_only_layer_view, release_held_views, vectors,
+    BoundedLruMap, Fallback, LayerView, layer_view, read_only_layer_view, release_held_views,
+    vectors,
 };
 use super::single_flight::{
     FlightSlot, SingleFlight, mark_cold_semantic_loaded, reset_cold_semantic_gate,
@@ -34,24 +35,106 @@ use super::single_flight::{
 /// Whether this process keeps a project's embeddings between queries.
 static SHARE_EMBEDDINGS: AtomicBool = AtomicBool::new(false);
 
-/// The embeddings this process holds for a store without child layers, or
-/// when a layered store's segment cannot be used: those of the project
-/// searched last.
+/// Maximum number of `(db_path, layer)` stores retained in the heap-fallback
+/// embeddings cache.
+const MAX_HELD_EMBEDDING_STORES: usize = 4;
+
+/// Soft byte budget across cached heap-fallback stores (`256 MiB`). The most
+/// recently inserted store is always retained even when it alone exceeds this
+/// budget so single large repos preserve existing behavior.
+const MAX_HELD_EMBEDDINGS_BYTES: usize = 256 * 1024 * 1024;
+
+struct HeldEntry {
+    embeddings: Arc<Embeddings>,
+    bytes: usize,
+}
+
+/// Byte- and count-bounded exact-LRU heap fallback cache for stores when their
+/// shared vector segment cannot be used.
 ///
-/// `state` is locked only briefly to read/update `entry` or handle
-/// [`release_held_vectors`]; SQLite reads and incremental advances run outside
-/// `state` under the keyed `flights` single-flight coordinator so concurrent
-/// callers for the same `(db_path, layer)` coalesce to one SQLite read while
-/// distinct keys and memory-pressure releases never block.
-// ponytail: one cached project per process, read whole again when another
-// project is searched. Hold more projects if a server searches several.
-#[derive(Default)]
+/// `state` is locked only briefly to read/update `entries` or handle
+/// [`release_held_vectors`]; SQLite reads, incremental advances, and byte-size
+/// accounting run outside `state` under the keyed `flights` single-flight
+/// coordinator so concurrent callers for the same `(db_path, layer)` coalesce
+/// to one SQLite read while distinct keys and memory-pressure releases never
+/// block.
 struct HeldEmbeddingsState {
-    entry: Option<Arc<Embeddings>>,
+    entries: BoundedLruMap<(PathBuf, i64), HeldEntry>,
+    total_bytes: usize,
+    max_bytes: usize,
     /// Incremented by [`HeldEmbeddingsCache::release`] so an in-flight load
     /// started before a release still serves its caller without repopulating
-    /// `entry`.
+    /// `entries`.
     generation: u64,
+}
+
+impl HeldEmbeddingsState {
+    fn new(max_stores: usize, max_bytes: usize) -> Self {
+        Self {
+            entries: BoundedLruMap::new(max_stores),
+            total_bytes: 0,
+            max_bytes,
+            generation: 0,
+        }
+    }
+
+    fn get_matching(
+        &mut self,
+        key: &(PathBuf, i64),
+        revision: &ChunkRevision,
+    ) -> Option<Arc<Embeddings>> {
+        let hit = self
+            .entries
+            .peek(key)
+            .filter(|entry| entry.embeddings.revision == *revision)
+            .map(|entry| Arc::clone(&entry.embeddings))?;
+        self.entries.touch(key);
+        Some(hit)
+    }
+
+    fn take_for_upgrade(
+        &mut self,
+        key: &(PathBuf, i64),
+        revision: &ChunkRevision,
+    ) -> Option<Arc<Embeddings>> {
+        let can_upgrade = self
+            .entries
+            .peek(key)
+            .is_some_and(|existing| !existing.embeddings.revision.is_newer_than(revision));
+        if !can_upgrade {
+            return None;
+        }
+        let removed = self.entries.remove(key)?;
+        self.total_bytes = self.total_bytes.saturating_sub(removed.bytes);
+        Some(removed.embeddings)
+    }
+
+    fn insert(&mut self, key: (PathBuf, i64), embeddings: Arc<Embeddings>, bytes: usize) {
+        debug_assert_eq!(embeddings.db, key.0);
+        debug_assert_eq!(embeddings.layer, key.1);
+        if let Some(prev) = self.entries.remove(&key) {
+            self.total_bytes = self.total_bytes.saturating_sub(prev.bytes);
+        }
+        while !self.entries.is_empty()
+            && (self.entries.len() >= self.entries.max_entries()
+                || self.total_bytes.saturating_add(bytes) > self.max_bytes)
+        {
+            if let Some((_, evicted)) = self.entries.evict_lru() {
+                self.total_bytes = self.total_bytes.saturating_sub(evicted.bytes);
+            } else {
+                break;
+            }
+        }
+        let evicted = self.entries.insert(key, HeldEntry { embeddings, bytes });
+        debug_assert!(evicted.is_none(), "capacity already enforced above");
+        self.total_bytes = self.total_bytes.saturating_add(bytes);
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.total_bytes = 0;
+        self.generation = self.generation.wrapping_add(1);
+    }
 }
 
 /// Maximum single-flight follower coalescing rounds when a leader exits
@@ -67,16 +150,21 @@ struct HeldEmbeddingsCache {
 
 impl HeldEmbeddingsCache {
     fn new() -> Self {
+        Self::with_limits(MAX_HELD_EMBEDDING_STORES, MAX_HELD_EMBEDDINGS_BYTES)
+    }
+
+    fn with_limits(max_stores: usize, max_bytes: usize) -> Self {
         Self {
-            state: Mutex::new(HeldEmbeddingsState::default()),
+            state: Mutex::new(HeldEmbeddingsState::new(max_stores, max_bytes)),
             flights: SingleFlight::new(),
         }
     }
 
     fn release(&self) {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        state.entry = None;
-        state.generation = state.generation.wrapping_add(1);
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
     }
 
     #[cfg(test)]
@@ -84,9 +172,36 @@ impl HeldEmbeddingsCache {
         self.state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .entry
-            .as_ref()
-            .map(Arc::clone)
+            .entries
+            .most_recent()
+            .map(|entry| Arc::clone(&entry.embeddings))
+    }
+
+    #[cfg(test)]
+    fn cached_for(&self, db: &std::path::Path, layer: i64) -> Option<Arc<Embeddings>> {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entries
+            .peek(&(db.to_path_buf(), layer))
+            .map(|entry| Arc::clone(&entry.embeddings))
+    }
+
+    #[cfg(test)]
+    fn cached_len(&self) -> usize {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entries
+            .len()
+    }
+
+    #[cfg(test)]
+    fn cached_bytes(&self) -> usize {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .total_bytes
     }
 }
 
@@ -233,6 +348,32 @@ impl Rows {
             .filter_map(|(id, tf)| self.posting(view, id, tf))
             .collect()
     }
+
+    fn estimated_bytes(&self) -> usize {
+        use std::mem::size_of;
+        let paths_bytes = self
+            .paths
+            .iter()
+            .fold(0usize, |acc, p| acc.saturating_add(p.capacity()));
+        self.ids
+            .capacity()
+            .saturating_mul(size_of::<i64>())
+            .saturating_add(
+                self.token_counts
+                    .capacity()
+                    .saturating_mul(size_of::<u32>()),
+            )
+            .saturating_add(self.files.capacity().saturating_mul(size_of::<u32>()))
+            .saturating_add(
+                self.embedded
+                    .capacity()
+                    .saturating_mul(size_of::<Option<u32>>()),
+            )
+            .saturating_add(self.vecs.capacity().saturating_mul(size_of::<f32>()))
+            .saturating_add(self.norms.capacity().saturating_mul(size_of::<f64>()))
+            .saturating_add(self.paths.capacity().saturating_mul(size_of::<String>()))
+            .saturating_add(paths_bytes)
+    }
 }
 
 pub(super) fn workers() -> usize {
@@ -351,6 +492,23 @@ impl Embeddings {
         self.revision = changes.revision;
         Ok(Some(self))
     }
+
+    fn estimated_bytes(&self) -> usize {
+        use std::mem::size_of;
+        let hashes_bytes = self.hashes.iter().fold(0usize, |acc, (k, v)| {
+            acc.saturating_add(k.capacity())
+                .saturating_add(v.capacity())
+        });
+        size_of::<Self>()
+            .saturating_add(self.db.as_os_str().len())
+            .saturating_add(
+                self.hashes
+                    .capacity()
+                    .saturating_mul(size_of::<String>() * 2 + 1),
+            )
+            .saturating_add(hashes_bytes)
+            .saturating_add(self.rows.estimated_bytes())
+    }
 }
 
 /// The held embeddings of `store` at its current revision. `None` unless
@@ -399,15 +557,11 @@ fn hold_embeddings_with_hook(
 
     let revision = view.revision()?;
     let key = (store.path().to_path_buf(), store.layer());
-    let matches_key = |held: &Embeddings| held.db == key.0 && held.layer == key.1;
     for _ in 0..MAX_HOLD_FLIGHT_ATTEMPTS {
         {
-            let state = cache.state.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(current) = state.entry.as_ref()
-                && matches_key(current)
-                && current.revision == revision
-            {
-                return Ok((Arc::clone(current), false));
+            let mut state = cache.state.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(current) = state.get_matching(&key, &revision) {
+                return Ok((current, false));
             }
         }
         let guard = match cache.flights.enter_or_wait(key.clone()) {
@@ -421,25 +575,15 @@ fn hold_embeddings_with_hook(
         };
         let slot = {
             let mut state = cache.state.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(current) = state.entry.as_ref()
-                && matches_key(current)
-                && current.revision == revision
-            {
-                CacheSlot::Hit(Arc::clone(current))
+            if let Some(current) = state.get_matching(&key, &revision) {
+                CacheSlot::Hit(current)
             } else {
-                // Only take `state.entry` when it belongs to this same
-                // `(db, layer)` key and is not strictly newer than our snapshot:
-                // enables in-place `Arc::try_unwrap` upgrade without destroying
-                // an unrelated cached key before I/O succeeds or evicting a
-                // newer revision for an older WAL reader.
-                let take_for_upgrade = state.entry.as_ref().is_some_and(|existing| {
-                    matches_key(existing) && !existing.revision.is_newer_than(&revision)
-                });
-                let older = if take_for_upgrade {
-                    state.entry.take()
-                } else {
-                    None
-                };
+                // Only take the existing entry for this exact `(db, layer)` key
+                // when it is not strictly newer than our snapshot: enables
+                // in-place `Arc::try_unwrap` upgrade without disturbing other
+                // cached stores or evicting a newer revision for an older WAL
+                // reader.
+                let older = state.take_for_upgrade(&key, &revision);
                 CacheSlot::Load {
                     start_gen: state.generation,
                     older,
@@ -472,10 +616,12 @@ fn hold_embeddings_with_hook(
             Some(current) => current,
             None => Embeddings::read(store, view)?,
         });
+        let bytes = current.estimated_bytes();
         tracing::debug!(
             brought_forward,
             copied,
             chunks = current.rows.ids.len(),
+            bytes,
             ms = started.elapsed().as_millis() as u64,
             "semantic search: held embeddings follow the stored chunks"
         );
@@ -483,11 +629,14 @@ fn hold_embeddings_with_hook(
             let mut state = cache.state.lock().unwrap_or_else(PoisonError::into_inner);
             // Respect the `release_held_vectors()` fence and never let an older
             // WAL snapshot downgrade a newer cached revision of the same key.
-            let would_downgrade = state.entry.as_ref().is_some_and(|existing| {
-                matches_key(existing) && existing.revision.is_newer_than(&current.revision)
+            let would_downgrade = state.entries.peek(&key).is_some_and(|existing| {
+                existing
+                    .embeddings
+                    .revision
+                    .is_newer_than(&current.revision)
             });
             if state.generation == start_gen && !would_downgrade {
-                state.entry = Some(Arc::clone(&current));
+                state.insert(key, Arc::clone(&current), bytes);
             }
         }
         guard.complete(Arc::clone(&current));
@@ -2770,5 +2919,256 @@ mod tests {
 
         drop(guard);
         let _ = std::fs::remove_dir_all(&project);
+    }
+
+    #[test]
+    fn hold_embeddings_caches_multiple_stores_without_rereading_sqlite() {
+        let mut dbs: Vec<Db> = (0..5)
+            .map(|i| {
+                let mut d = db(&format!("multi-store-{i}"));
+                put(&mut d.store, &format!("f{i}.rs"), "h1", &[(1, i + 1)]);
+                d
+            })
+            .collect();
+        let cache = HeldEmbeddingsCache::new();
+
+        // Populate 4 distinct stores (exact capacity `MAX_HELD_EMBEDDING_STORES`).
+        let mut held_arcs = Vec::new();
+        for d in dbs.iter().take(MAX_HELD_EMBEDDING_STORES) {
+            let view = d.store.chunk_view(rem_graph_embed::DIM).unwrap().unwrap();
+            let arc = hold_embeddings(&cache, &d.store, &view).unwrap();
+            held_arcs.push(arc);
+        }
+        assert_eq!(cache.cached_len(), MAX_HELD_EMBEDDING_STORES);
+
+        // Interleaved queries across all 4 stores must hit cache with 0 SQLite
+        // re-reads. Touch store 0 last so store 1 is the true LRU entry.
+        for idx in [2, 3, 1, 0, 2, 3, 0] {
+            let d = &dbs[idx];
+            let view = d.store.chunk_view(rem_graph_embed::DIM).unwrap().unwrap();
+            let (got, copied) = hold_embeddings_with_hook(&cache, &d.store, &view, || {
+                anyhow::bail!("cached store {idx} must not re-read SQLite")
+            })
+            .unwrap();
+            assert!(!copied);
+            assert!(Arc::ptr_eq(&got, &held_arcs[idx]));
+        }
+
+        // Loading a 5th store evicts LRU store 1 while keeping hot stores 0, 2, 3, 4.
+        {
+            let d4 = &dbs[4];
+            let view4 = d4.store.chunk_view(rem_graph_embed::DIM).unwrap().unwrap();
+            let arc4 = hold_embeddings(&cache, &d4.store, &view4).unwrap();
+            held_arcs.push(arc4);
+        }
+        assert_eq!(cache.cached_len(), MAX_HELD_EMBEDDING_STORES);
+        assert!(
+            cache
+                .cached_for(&dbs[1].path, dbs[1].store.layer())
+                .is_none(),
+            "least-recently-used store 1 must be evicted"
+        );
+        for idx in [0, 2, 3, 4] {
+            let d = &dbs[idx];
+            let view = d.store.chunk_view(rem_graph_embed::DIM).unwrap().unwrap();
+            let (got, _) = hold_embeddings_with_hook(&cache, &d.store, &view, || {
+                anyhow::bail!("hot store {idx} must remain cached")
+            })
+            .unwrap();
+            assert!(Arc::ptr_eq(&got, &held_arcs[idx]));
+        }
+        // Keep dbs mutable reference silence clean if needed.
+        dbs.clear();
+    }
+
+    #[test]
+    fn hold_embeddings_enforces_byte_budget_with_lru_and_keeps_single_oversized_store() {
+        let make_db = |name: &str, chunks: usize| {
+            let mut d = db(name);
+            let spec: Vec<(usize, usize)> = (0..chunks).map(|i| (i * 4 + 1, (i % 7) + 1)).collect();
+            put(&mut d.store, "main.rs", "h1", &spec);
+            d
+        };
+
+        let db_a = make_db("byte-cap-a", 4);
+        let db_b = make_db("byte-cap-b", 4);
+        let db_c = make_db("byte-cap-c", 4);
+        let db_big = make_db("byte-cap-big", 40);
+
+        // Measure one small store's exact estimated footprint, then pick a byte
+        // budget that fits 2 small stores comfortably but NOT 3, and is strictly
+        // smaller than `db_big`.
+        let probe_cache = HeldEmbeddingsCache::new();
+        let small_bytes = {
+            let view = db_a
+                .store
+                .chunk_view(rem_graph_embed::DIM)
+                .unwrap()
+                .unwrap();
+            hold_embeddings(&probe_cache, &db_a.store, &view)
+                .unwrap()
+                .estimated_bytes()
+        };
+        let big_bytes = {
+            let view = db_big
+                .store
+                .chunk_view(rem_graph_embed::DIM)
+                .unwrap()
+                .unwrap();
+            hold_embeddings(&probe_cache, &db_big.store, &view)
+                .unwrap()
+                .estimated_bytes()
+        };
+        let budget = small_bytes * 2 + small_bytes / 2;
+        assert!(
+            big_bytes > budget,
+            "oversized fixture ({big_bytes} B) must exceed budget ({budget} B)"
+        );
+
+        let cache = HeldEmbeddingsCache::with_limits(MAX_HELD_EMBEDDING_STORES, budget);
+        let arc_a = {
+            let view = db_a
+                .store
+                .chunk_view(rem_graph_embed::DIM)
+                .unwrap()
+                .unwrap();
+            hold_embeddings(&cache, &db_a.store, &view).unwrap()
+        };
+        let _arc_b = {
+            let view = db_b
+                .store
+                .chunk_view(rem_graph_embed::DIM)
+                .unwrap()
+                .unwrap();
+            hold_embeddings(&cache, &db_b.store, &view).unwrap()
+        };
+        assert_eq!(cache.cached_len(), 2);
+        assert!(cache.cached_bytes() <= budget);
+
+        // Touch store A so store B becomes the LRU entry.
+        {
+            let view = db_a
+                .store
+                .chunk_view(rem_graph_embed::DIM)
+                .unwrap()
+                .unwrap();
+            let (hit, _) = hold_embeddings_with_hook(&cache, &db_a.store, &view, || {
+                anyhow::bail!("store A must hit cache")
+            })
+            .unwrap();
+            assert!(Arc::ptr_eq(&hit, &arc_a));
+        }
+
+        // Loading store C exceeds byte cap (3 * small > 2.5 * small): evicts LRU B,
+        // keeps hot A and newly loaded C within budget.
+        let arc_c = {
+            let view = db_c
+                .store
+                .chunk_view(rem_graph_embed::DIM)
+                .unwrap()
+                .unwrap();
+            hold_embeddings(&cache, &db_c.store, &view).unwrap()
+        };
+        assert_eq!(cache.cached_len(), 2);
+        assert!(cache.cached_bytes() <= budget);
+        assert!(cache.cached_for(&db_b.path, db_b.store.layer()).is_none());
+        assert!(Arc::ptr_eq(
+            &cache.cached_for(&db_a.path, db_a.store.layer()).unwrap(),
+            &arc_a
+        ));
+        assert!(Arc::ptr_eq(
+            &cache.cached_for(&db_c.path, db_c.store.layer()).unwrap(),
+            &arc_c
+        ));
+
+        // Loading a single store larger than `budget` evicts all older entries
+        // and retains itself as the sole cached entry so single large repos
+        // never regress.
+        let arc_big = {
+            let view = db_big
+                .store
+                .chunk_view(rem_graph_embed::DIM)
+                .unwrap()
+                .unwrap();
+            hold_embeddings(&cache, &db_big.store, &view).unwrap()
+        };
+        assert_eq!(cache.cached_len(), 1);
+        assert_eq!(cache.cached_bytes(), big_bytes);
+        let (big_hit, _) = {
+            let view = db_big
+                .store
+                .chunk_view(rem_graph_embed::DIM)
+                .unwrap()
+                .unwrap();
+            hold_embeddings_with_hook(&cache, &db_big.store, &view, || {
+                anyhow::bail!("oversized sole store must hit cache")
+            })
+            .unwrap()
+        };
+        assert!(Arc::ptr_eq(&big_hit, &arc_big));
+    }
+
+    #[test]
+    fn hold_embeddings_in_place_upgrade_and_release_fence_in_multi_store_cache() {
+        let mut db_a = db("multi-upgrade-a");
+        put(&mut db_a.store, "a.rs", "h1", &[(1, 1), (5, 2)]);
+        let mut db_b = db("multi-upgrade-b");
+        put(&mut db_b.store, "b.rs", "h1", &[(1, 3)]);
+
+        let cache = HeldEmbeddingsCache::new();
+        {
+            let view_a = db_a
+                .store
+                .chunk_view(rem_graph_embed::DIM)
+                .unwrap()
+                .unwrap();
+            let _ = hold_embeddings(&cache, &db_a.store, &view_a).unwrap();
+        }
+        let arc_b = {
+            let view_b = db_b
+                .store
+                .chunk_view(rem_graph_embed::DIM)
+                .unwrap()
+                .unwrap();
+            hold_embeddings(&cache, &db_b.store, &view_b).unwrap()
+        };
+        assert_eq!(cache.cached_len(), 2);
+
+        // Advance store A with no external Arc holder: upgrades in-place
+        // (`copied == false`) without evicting or disturbing store B.
+        put(&mut db_a.store, "a2.rs", "h1", &[(1, 4)]);
+        let (upgraded_a, copied) = {
+            let view_a = db_a
+                .store
+                .chunk_view(rem_graph_embed::DIM)
+                .unwrap()
+                .unwrap();
+            hold_embeddings_with_hook(&cache, &db_a.store, &view_a, || Ok(())).unwrap()
+        };
+        assert!(!copied, "sole-owned store A must upgrade in place");
+        assert_eq!(upgraded_a.rows.ids.len(), 3);
+        assert_eq!(cache.cached_len(), 2);
+        assert!(Arc::ptr_eq(
+            &cache.cached_for(&db_b.path, db_b.store.layer()).unwrap(),
+            &arc_b
+        ));
+
+        // Calling `release()` mid-load empties all stores, resets byte count to
+        // 0, and blocks the in-flight load from repopulating the cache.
+        let mut db_c = db("multi-upgrade-c");
+        put(&mut db_c.store, "c.rs", "h1", &[(1, 5)]);
+        let view_c = db_c
+            .store
+            .chunk_view(rem_graph_embed::DIM)
+            .unwrap()
+            .unwrap();
+        let (loaded_c, _) = hold_embeddings_with_hook(&cache, &db_c.store, &view_c, || {
+            cache.release();
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(loaded_c.rows.ids.len(), 1);
+        assert_eq!(cache.cached_len(), 0);
+        assert_eq!(cache.cached_bytes(), 0);
     }
 }

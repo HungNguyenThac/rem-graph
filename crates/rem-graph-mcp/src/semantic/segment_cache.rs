@@ -95,6 +95,18 @@ where
         self.entries.len()
     }
 
+    pub(super) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    #[cfg(test)]
+    pub(super) fn most_recent(&self) -> Option<&V> {
+        self.entries
+            .values()
+            .max_by_key(|(_, tick)| *tick)
+            .map(|(value, _)| value)
+    }
+
     pub(super) fn contains_key<Q>(&self, key: &Q) -> bool
     where
         K: Borrow<Q>,
