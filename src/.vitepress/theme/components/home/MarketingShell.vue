@@ -94,6 +94,9 @@ const localeHref = (targetLocale: HomeLocale) => {
 };
 
 const resolvedBrandHref = computed(() => (props.isHome ? "#top" : localeHomeHref(props.locale)));
+const currentLocaleItem = computed(
+  () => LOCALE_LINKS.find((loc) => loc.locale === props.locale) ?? LOCALE_LINKS[0],
+);
 const resolvedInstallHref = computed(() => {
   if (props.installHref) return props.installHref;
   return link("/download");
@@ -102,6 +105,38 @@ const resolvedInstallHref = computed(() => {
 const setDropdownTrigger = (id: string, el: unknown) => {
   if (el instanceof HTMLButtonElement) dropdownTriggerRefs.set(id, el);
   else dropdownTriggerRefs.delete(id);
+};
+
+let closeMenuTimer: ReturnType<typeof setTimeout> | null = null;
+
+const cancelCloseMenu = () => {
+  if (closeMenuTimer !== null) {
+    clearTimeout(closeMenuTimer);
+    closeMenuTimer = null;
+  }
+};
+
+const openMenuOnHover = (id: string) => {
+  cancelCloseMenu();
+  openMenu.value = id;
+};
+
+const scheduleCloseMenu = () => {
+  cancelCloseMenu();
+  closeMenuTimer = setTimeout(() => {
+    openMenu.value = null;
+    closeMenuTimer = null;
+  }, 140);
+};
+
+const toggleMenuOnClick = (id: string) => {
+  cancelCloseMenu();
+  openMenu.value = openMenu.value === id ? null : id;
+};
+
+const closeMenuNow = () => {
+  cancelCloseMenu();
+  openMenu.value = null;
 };
 
 const toggleTheme = () => {
@@ -218,6 +253,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  cancelCloseMenu();
   shellGsapCtx?.revert();
   shellGsapCtx = null;
   window.removeEventListener("scroll", checkNavTheme);
@@ -250,65 +286,100 @@ defineExpose({ rootRef });
             </a>
 
             <nav class="rgh-nav-links" :aria-label="copy.nav.primaryAria">
-              <div v-for="group in copy.nav.dropdowns.slice(0, 3)" :key="group.id" class="rgh-nav-item">
+              <div
+                v-for="group in copy.nav.dropdowns"
+                :key="group.id"
+                class="rgh-nav-item"
+                @mouseenter="openMenuOnHover(group.id)"
+                @mouseleave="scheduleCloseMenu"
+              >
                 <button
                   :ref="(el) => setDropdownTrigger(group.id, el)"
                   type="button"
                   class="rgh-nav-btn"
+                  :class="{ 'is-open': openMenu === group.id }"
                   aria-haspopup="true"
                   :aria-expanded="openMenu === group.id ? 'true' : 'false'"
                   :aria-controls="`rgh-dd-${group.id}`"
-                  @click="openMenu = openMenu === group.id ? null : group.id"
+                  @click="toggleMenuOnClick(group.id)"
                 >
                   <span>{{ group.label }}</span>
                   <span class="rgh-chevron" aria-hidden="true">▾</span>
                 </button>
-                <div v-if="openMenu === group.id" :id="`rgh-dd-${group.id}`" class="rgh-dropdown">
-                  <a
-                    v-for="item in group.items"
-                    :key="item.title"
-                    :href="link(item.href)"
-                    class="rgh-dropdown-item"
-                    @click="openMenu = null"
-                  >
-                    <div class="rgh-dropdown-title">
-                      <span>{{ item.title }}</span>
-                      <span v-if="item.badge" class="rgh-badge rgh-badge-layers">{{ item.badge }}</span>
-                    </div>
-                    <p class="rgh-dropdown-desc">{{ item.desc }}</p>
-                  </a>
-                </div>
-              </div>
-
-              <a href="/en/docs/dev/benchmark-results" class="rgh-nav-link">{{ copy.nav.benchmarks }}</a>
-
-              <div v-for="group in copy.nav.dropdowns.slice(3)" :key="group.id" class="rgh-nav-item">
-                <button
-                  :ref="(el) => setDropdownTrigger(group.id, el)"
-                  type="button"
-                  class="rgh-nav-btn"
-                  aria-haspopup="true"
-                  :aria-expanded="openMenu === group.id ? 'true' : 'false'"
-                  :aria-controls="`rgh-dd-${group.id}`"
-                  @click="openMenu = openMenu === group.id ? null : group.id"
+                <div
+                  v-if="openMenu === group.id"
+                  :id="`rgh-dd-${group.id}`"
+                  class="rgh-dropdown"
+                  :class="group.layout === 'wide' ? 'is-wide' : 'is-compact'"
+                  @mouseenter="cancelCloseMenu"
+                  @mouseleave="scheduleCloseMenu"
                 >
-                  <span>{{ group.label }}</span>
-                  <span class="rgh-chevron" aria-hidden="true">▾</span>
-                </button>
-                <div v-if="openMenu === group.id" :id="`rgh-dd-${group.id}`" class="rgh-dropdown">
-                  <a
-                    v-for="item in group.items"
-                    :key="item.title"
-                    :href="link(item.href)"
-                    class="rgh-dropdown-item"
-                    @click="openMenu = null"
+                  <div
+                    class="rgh-mega-grid"
+                    :class="{ 'is-two-col': group.sections.length > 1 }"
                   >
-                    <div class="rgh-dropdown-title">
-                      <span>{{ item.title }}</span>
-                      <span v-if="item.badge" class="rgh-badge rgh-badge-layers">{{ item.badge }}</span>
+                    <div
+                      v-for="(section, sIdx) in group.sections"
+                      :key="section.heading ?? sIdx"
+                      class="rgh-mega-col"
+                    >
+                      <div v-if="section.heading" class="rgh-mono rgh-mega-heading">
+                        {{ section.heading }}
+                      </div>
+                      <a
+                        v-for="item in section.items"
+                        :key="item.title"
+                        :href="link(item.href)"
+                        class="rgh-dropdown-item"
+                        @click="closeMenuNow"
+                      >
+                        <div class="rgh-dropdown-title">
+                          <span class="rgh-dropdown-title-text">{{ item.title }}</span>
+                          <span v-if="item.badge" class="rgh-badge rgh-badge-layers">{{ item.badge }}</span>
+                        </div>
+                        <p class="rgh-dropdown-desc">{{ item.desc }}</p>
+                      </a>
+                      <a
+                        v-if="section.moreLink"
+                        :href="link(section.moreLink.href)"
+                        class="rgh-mega-more"
+                        @click="closeMenuNow"
+                      >
+                        {{ section.moreLink.label }}
+                      </a>
                     </div>
-                    <p class="rgh-dropdown-desc">{{ item.desc }}</p>
-                  </a>
+                  </div>
+
+                  <div v-if="group.highlight" class="rgh-mega-highlight">
+                    <a
+                      :href="link(group.highlight.href)"
+                      class="rgh-dropdown-item"
+                      @click="closeMenuNow"
+                    >
+                      <div class="rgh-dropdown-title">
+                        <span class="rgh-dropdown-title-text">{{ group.highlight.title }}</span>
+                      </div>
+                      <p class="rgh-dropdown-desc">{{ group.highlight.desc }}</p>
+                    </a>
+                  </div>
+
+                  <div v-if="group.footer" class="rgh-mega-footer">
+                    <span v-if="group.footer.label" class="rgh-mono rgh-mega-footer-label">
+                      {{ group.footer.label }}
+                    </span>
+                    <div class="rgh-mega-footer-links">
+                      <a
+                        v-for="fl in group.footer.links"
+                        :key="fl.href"
+                        :href="link(fl.href)"
+                        class="rgh-mega-footer-link"
+                        :class="{ 'is-compare': Boolean(group.footer.label) }"
+                        @click="closeMenuNow"
+                      >
+                        {{ fl.label }}
+                      </a>
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -317,19 +388,48 @@ defineExpose({ rootRef });
           </div>
 
           <div class="rgh-nav-right">
-            <nav class="rgh-lang-group" :aria-label="copy.nav.langAria">
-              <a
-                v-for="loc in LOCALE_LINKS"
-                :key="loc.locale"
-                :href="localeHref(loc.locale)"
-                :hreflang="loc.locale === 'zh' ? 'zh-CN' : loc.locale"
-                :aria-current="loc.locale === props.locale ? 'page' : undefined"
-                class="rgh-lang-link"
-                :class="{ 'is-active': loc.locale === props.locale }"
+            <div
+              class="rgh-nav-item rgh-lang-dropdown"
+              @mouseenter="openMenuOnHover('lang')"
+              @mouseleave="scheduleCloseMenu"
+            >
+              <button
+                :ref="(el) => setDropdownTrigger('lang', el)"
+                type="button"
+                class="rgh-lang-trigger"
+                :class="{ 'is-open': openMenu === 'lang' }"
+                :aria-label="copy.nav.langAria"
+                aria-haspopup="true"
+                :aria-expanded="openMenu === 'lang' ? 'true' : 'false'"
+                aria-controls="rgh-dd-lang"
+                @click="toggleMenuOnClick('lang')"
               >
-                {{ loc.short }}
-              </a>
-            </nav>
+                <span class="rgh-lang-current">{{ currentLocaleItem.short }}</span>
+                <span class="rgh-chevron" aria-hidden="true">▾</span>
+              </button>
+              <nav
+                id="rgh-dd-lang"
+                class="rgh-lang-menu"
+                :class="{ 'is-open': openMenu === 'lang' }"
+                :aria-label="copy.nav.langAria"
+                @mouseenter="cancelCloseMenu"
+                @mouseleave="scheduleCloseMenu"
+              >
+                <a
+                  v-for="loc in LOCALE_LINKS"
+                  :key="loc.locale"
+                  :href="localeHref(loc.locale)"
+                  :hreflang="loc.locale === 'zh' ? 'zh-CN' : loc.locale"
+                  :aria-current="loc.locale === props.locale ? 'page' : undefined"
+                  class="rgh-lang-option"
+                  :class="{ 'is-active': loc.locale === props.locale }"
+                  @click="closeMenuNow"
+                >
+                  <span>{{ loc.label }}</span>
+                  <span class="rgh-mono rgh-lang-option-code">{{ loc.short }}</span>
+                </a>
+              </nav>
+            </div>
 
             <button
               type="button"
@@ -346,8 +446,20 @@ defineExpose({ rootRef });
               target="_blank"
               rel="noopener noreferrer"
               class="rgh-github-link"
+              :aria-label="copy.nav.github"
+              :title="copy.nav.github"
             >
-              {{ copy.nav.github }}
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <path
+                  d="M12 1.5C6.2 1.5 1.5 6.2 1.5 12c0 4.64 3.01 8.58 7.18 9.97.53.1.72-.23.72-.51 0-.25-.01-.92-.01-1.8-2.92.63-3.54-1.41-3.54-1.41-.48-1.21-1.17-1.54-1.17-1.54-.95-.65.07-.64.07-.64 1.06.07 1.61 1.09 1.61 1.09.94 1.6 2.46 1.14 3.06.87.09-.68.37-1.14.67-1.4-2.33-.27-4.78-1.17-4.78-5.19 0-1.15.41-2.08 1.08-2.82-.11-.26-.47-1.33.1-2.78 0 0 .88-.28 2.89 1.08a10.03 10.03 0 0 1 5.26 0c2.01-1.36 2.89-1.08 2.89-1.08.57 1.45.21 2.52.1 2.78.67.74 1.08 1.67 1.08 2.82 0 4.03-2.46 4.92-4.8 5.18.38.33.72.97.72 1.95 0 1.41-.01 2.55-.01 2.9 0 .28.19.61.73.51A10.5 10.5 0 0 0 22.5 12C22.5 6.2 17.8 1.5 12 1.5Z"
+                />
+              </svg>
             </a>
             <a :href="resolvedInstallHref" class="rgh-download-btn">
               {{ copy.nav.install }}
@@ -382,13 +494,25 @@ defineExpose({ rootRef });
             <div class="rgh-mobile-group-title">{{ group.label }}</div>
             <div class="rgh-mobile-links">
               <a
-                v-for="item in group.items"
+                v-for="item in [
+                  ...group.sections.flatMap((s) => s.items),
+                  ...(group.highlight ? [group.highlight] : []),
+                ]"
                 :key="item.title"
                 :href="link(item.href)"
                 class="rgh-mobile-link"
                 @click="mobileOpen = false"
               >
                 {{ item.title }}
+              </a>
+              <a
+                v-for="fl in group.footer?.links ?? []"
+                :key="fl.href"
+                :href="link(fl.href)"
+                class="rgh-mobile-link"
+                @click="mobileOpen = false"
+              >
+                {{ fl.label }}
               </a>
             </div>
           </div>

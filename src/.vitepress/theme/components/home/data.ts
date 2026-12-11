@@ -4,9 +4,9 @@ export type WorkloadId = "terms-gate" | "business-flows" | "layer-lens" | "local
 export const REPO_URL = "https://github.com/HungNguyenThac/rem-graph";
 
 export const LOCALE_LINKS: ReadonlyArray<{ locale: HomeLocale; label: string; short: string; href: string }> = [
-  { locale: "zh", label: "简体中文", short: "中文", href: "/" },
   { locale: "en", label: "English", short: "EN", href: "/en/" },
   { locale: "vi", label: "Tiếng Việt", short: "VI", href: "/vi/" },
+  { locale: "zh", label: "简体中文", short: "中文", href: "/" },
 ];
 
 const MARKETING_PATHS = new Set([
@@ -78,10 +78,24 @@ export interface NavDropdownItem {
   badge?: string;
 }
 
+export interface NavMegaSection {
+  heading?: string;
+  items: NavDropdownItem[];
+  moreLink?: { label: string; href: string };
+}
+
+export interface NavDropdownFooter {
+  label?: string;
+  links: Array<{ label: string; href: string }>;
+}
+
 export interface NavDropdownGroup {
   id: string;
   label: string;
-  items: NavDropdownItem[];
+  layout?: "wide" | "compact";
+  sections: NavMegaSection[];
+  highlight?: NavDropdownItem;
+  footer?: NavDropdownFooter;
 }
 
 export interface ProductTrioItem {
@@ -162,6 +176,9 @@ export interface HomeCopy {
     themeLight: string;
     themeDark: string;
     benchmarks: string;
+    enterprise: string;
+    blog: string;
+    contact: string;
     docs: string;
     github: string;
     install: string;
@@ -266,6 +283,9 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
       themeLight: "Switch to light mode",
       themeDark: "Switch to dark mode",
       benchmarks: "Benchmarks",
+      enterprise: "Enterprise",
+      blog: "Blog",
+      contact: "Contact",
       docs: "Docs",
       github: "GitHub",
       install: "Install",
@@ -274,51 +294,111 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
         {
           id: "product",
           label: "Product",
-          items: [
-            { title: "RemGraph Engine", desc: "Local Rust + tree-sitter + SQLite/FTS5 code graph", href: "/engine" },
-            { title: "Layer-Lens", desc: "Branch-isolated multi-worktree overlays", href: "/layer-lens", badge: "LAYERS" },
-            { title: "RemGraph Viewer", desc: "Interactive Symbol, Flow & Architecture Map UI", href: "/viewer", badge: "UI" },
-            { title: "CLI & MCP Tools", desc: "explore, impact, callers, flows, terms & 15+ agents", href: "/tools" },
-            { title: "Terms Gate & Search", desc: "17% → 96% hit rate + BM25/FTS5 + 32 MB embeddings", href: "/search" },
-            { title: "AI Platform", desc: "Deterministic code intelligence layer for 15+ agents", href: "/ai-platform" },
-            { title: "Enterprise & Teams", desc: "Flagship Layer-Lens, air-gapped privacy & CI flow gates", href: "/enterprise", badge: "TEAMS" },
-            { title: "Download & Install", desc: "SHA-256 verified binary for Linux, macOS & Windows", href: "/download" },
+          layout: "wide",
+          sections: [
+            {
+              heading: "CORE ENGINE",
+              items: [
+                { title: "RemGraph Engine", desc: "Local Rust + tree-sitter + SQLite/FTS5 code graph", href: "/engine" },
+                { title: "Layer-Lens", desc: "Branch-isolated 3.0 MiB overlays for parallel worktrees", href: "/layer-lens", badge: "LAYERS" },
+              ],
+            },
+            {
+              heading: "ECOSYSTEM",
+              items: [
+                { title: "RemGraph Viewer", desc: "Interactive Symbol, Flow & Architecture Map UI", href: "/viewer", badge: "UI" },
+                { title: "CLI & MCP Tools", desc: "explore, impact, callers, flows, terms & 15+ agents", href: "/tools" },
+                { title: "Terms Gate & Search", desc: "17% → 96% hit rate + BM25/FTS5 + 32 MB embeddings", href: "/search" },
+              ],
+            },
           ],
+          footer: {
+            label: "COMPARE REMGRAPH WITH",
+            links: [
+              { label: "Grep & LSP", href: "/compare/grep-lsp" },
+              { label: "Vector RAG", href: "/compare/vector-rag" },
+              { label: "Cloud Indexers", href: "/compare/cloud-indexers" },
+              { label: "SCIP / LSIF", href: "/compare/scip" },
+            ],
+          },
         },
         {
           id: "workflows",
-          label: "Workflows",
-          items: [
-            { title: "Deterministic Code GraphRAG", desc: "Terms Gate + 32 MB offline vec + 9 ms p50 traversal", href: "/graphrag" },
-            { title: "Local Project Memory", desc: "Git-tracked Terms & Business Flows with zero egress", href: "/ai-memory", badge: "NEW" },
-            { title: "Agentic Code Navigation (MCP)", desc: "Deterministic MCP tools for 15+ agents & worktrees", href: "/agentic-ai" },
-            { title: "Codebase Knowledge Graph", desc: "38 extractors, MVCC SQLite/FTS5 & Godot audit", href: "/knowledge-graph" },
-            { title: "All Use Cases Hub", desc: "Filter RemGraph workflows by AI, architecture & CI", href: "/use-cases" },
-            { title: "Case Studies & Benchmarks", desc: "Click 8.1.7, 39k-file monorepo & Terms Gate proof", href: "/customer-stories" },
+          label: "Use cases",
+          layout: "wide",
+          sections: [
+            {
+              heading: "AI WORKLOADS",
+              items: [
+                { title: "Deterministic Code GraphRAG", desc: "Terms Gate + 32 MB embeddings + 9 ms p50 traversal", href: "/graphrag" },
+                { title: "Local AI Memory", desc: "Git-tracked Terms & Business Flows with zero egress", href: "/ai-memory", badge: "NEW" },
+                { title: "Agentic AI (MCP)", desc: "Deterministic MCP tools for 15+ agents & worktrees", href: "/agentic-ai" },
+              ],
+            },
+            {
+              heading: "CODE ANALYSIS",
+              items: [
+                { title: "Risk & Dead Code", desc: "Blast radius, circular deps & orphan Godot assets", href: "/risk-and-dead-code" },
+                { title: "Architecture Exploration", desc: "Interactive symbol maps & cross-module dependencies", href: "/architecture-exploration" },
+                { title: "Execution Flow Tracing", desc: "Declared business flows, observed calls & CI checks", href: "/execution-flow-tracing" },
+              ],
+              moreLink: { label: "See all →", href: "/use-cases" },
+            },
           ],
+          highlight: {
+            title: "Codebase Knowledge Graph",
+            desc: "38 tree-sitter extractors, MVCC SQLite/FTS5 & Godot resource audit",
+            href: "/knowledge-graph",
+          },
+          footer: {
+            links: [{ label: "Case Studies & Benchmarks →", href: "/customer-stories" }],
+          },
         },
         {
-          id: "architecture",
-          label: "Architecture",
-          items: [
-            { title: "System Architecture", desc: "Storage layout, daemon & query pipeline", href: "/en/docs/dev/architecture" },
-            { title: "Data Model", desc: "MVCC layered tables, nodes, edges & FTS5", href: "/en/docs/dev/data-model" },
-            { title: "Benchmarks", desc: "Latency, RAM & worktree delta measurements", href: "/en/docs/dev/benchmark-results" },
-            { title: "Privacy & Local-First", desc: "Zero telemetry, zero cloud, zero LLM calls", href: "/docs/privacy" },
+          id: "enterprise",
+          label: "Enterprise",
+          layout: "wide",
+          sections: [
+            {
+              heading: "WHAT YOU GET",
+              items: [
+                { title: "Enterprise Overview", desc: "Flagship Layer-Lens, air-gapped privacy & CI flow gates", href: "/enterprise", badge: "TEAMS" },
+                { title: "AI Platform", desc: "Deterministic code intelligence layer for 15+ agents", href: "/ai-platform" },
+              ],
+            },
+            {
+              heading: "HOW TO GET YOU THERE",
+              items: [
+                { title: "Support & Diagnostics", desc: "Local --debug-log playbooks, issues & maintainer help", href: "/support" },
+                { title: "Privacy & Local-First", desc: "Zero telemetry, zero cloud egress, zero LLM calls", href: "/docs/privacy" },
+              ],
+            },
           ],
+          footer: {
+            links: [
+              { label: "Install RemGraph →", href: "/download" },
+              { label: "Contact us →", href: "/contact-us" },
+            ],
+          },
         },
         {
           id: "resources",
           label: "Resources",
-          items: [
-            { title: "Engineering Blog", desc: "Release notes, architecture deep dives & benchmarks", href: "/blog" },
-            { title: "Quick Start", desc: "Index your first repo and run explore in 2 minutes", href: "/docs/guide/quick-start" },
-            { title: "Install Guide", desc: "Verified SHA-256 releases for Linux, macOS & Windows", href: "/docs/guide/install" },
-            { title: "Configuration", desc: "Tune daemon memory, excludes & semantic search", href: "/docs/guide/configuration" },
-            { title: "FAQ", desc: "Common questions about indexing & agents", href: "/docs/reference/faq" },
-            { title: "Support & Diagnostics", desc: "Local --debug-log playbooks, issues & maintainer help", href: "/support" },
-            { title: "Contact Maintainers", desc: "Rollout guidance, issues & open-source community", href: "/contact-us" },
+          layout: "compact",
+          sections: [
+            {
+              items: [
+                { title: "Engineering Blog", desc: "Release notes, architecture deep dives & benchmarks", href: "/blog" },
+                { title: "Quick Start", desc: "Index your first repo and run explore in 2 minutes", href: "/docs/guide/quick-start" },
+                { title: "System Architecture", desc: "Storage layout, daemon & MVCC query pipeline", href: "/en/docs/dev/architecture" },
+                { title: "Benchmarks", desc: "Click 8.1.7 & 39k-file monorepo measurements", href: "/en/docs/dev/benchmark-results" },
+                { title: "FAQ", desc: "Common questions about indexing & agents", href: "/docs/reference/faq" },
+              ],
+            },
           ],
+          footer: {
+            links: [{ label: "Contact Maintainers →", href: "/contact-us" }],
+          },
         },
       ],
     },
@@ -713,6 +793,9 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
       themeLight: "切换为浅色模式",
       themeDark: "切换为深色模式",
       benchmarks: "基准测试",
+      enterprise: "企业方案",
+      blog: "博客",
+      contact: "联系",
       docs: "文档",
       github: "GitHub",
       install: "安装",
@@ -721,51 +804,111 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
         {
           id: "product",
           label: "产品",
-          items: [
-            { title: "RemGraph 引擎", desc: "本机 Rust + tree-sitter + SQLite/FTS5 代码图谱", href: "/engine" },
-            { title: "Layer-Lens 分层视图", desc: "按分支隔离的多工作树轻量增量层", href: "/layer-lens", badge: "LAYERS" },
-            { title: "RemGraph 浏览器查看器", desc: "交互式符号调用链、业务流程与架构地图", href: "/viewer", badge: "UI" },
-            { title: "CLI 与 MCP 工具", desc: "explore、impact、flows、terms 与 15+ 编码助手", href: "/tools" },
-            { title: "Terms 网关与混合检索", desc: "17% → 96% 命中率 + BM25/FTS5 + 32 MB 离线模型", href: "/search" },
-            { title: "AI 智能平台", desc: "面向 15+ AI 编码助手的确定性代码智能底座", href: "/ai-platform" },
-            { title: "团队与企业方案", desc: "旗舰 Layer-Lens、离线零外发隐私与 CI 流程门禁", href: "/enterprise", badge: "TEAMS" },
-            { title: "下载与安装", desc: "带 SHA-256 校验的 Linux、macOS 与 Windows 安装包", href: "/download" },
+          layout: "wide",
+          sections: [
+            {
+              heading: "核心引擎",
+              items: [
+                { title: "RemGraph 引擎", desc: "本机 Rust + tree-sitter + SQLite/FTS5 代码图谱", href: "/engine" },
+                { title: "Layer-Lens 分层视图", desc: "按分支隔离的 3.0 MiB 多工作树增量层", href: "/layer-lens", badge: "LAYERS" },
+              ],
+            },
+            {
+              heading: "生态工具",
+              items: [
+                { title: "RemGraph 浏览器查看器", desc: "交互式符号调用链、业务流程与架构地图", href: "/viewer", badge: "UI" },
+                { title: "CLI 与 MCP 工具", desc: "explore、impact、flows、terms 与 15+ 编码助手", href: "/tools" },
+                { title: "Terms 网关与混合检索", desc: "17% → 96% 命中率 + BM25/FTS5 + 32 MB 离线模型", href: "/search" },
+              ],
+            },
           ],
+          footer: {
+            label: "横向对比",
+            links: [
+              { label: "Grep & LSP", href: "/compare/grep-lsp" },
+              { label: "Vector RAG", href: "/compare/vector-rag" },
+              { label: "云端索引", href: "/compare/cloud-indexers" },
+              { label: "SCIP / LSIF", href: "/compare/scip" },
+            ],
+          },
         },
         {
           id: "workflows",
-          label: "工作流",
-          items: [
-            { title: "确定性代码 GraphRAG", desc: "Terms Gate + 32 MB 离线词向量 + 9 ms p50 图遍历", href: "/graphrag" },
-            { title: "本机项目记忆", desc: "Git 追踪 Terms 与 Business Flows，零外传", href: "/ai-memory", badge: "NEW" },
-            { title: "智能体代码导航 (MCP)", desc: "为 15+ 编码助手与并行工作树提供确定性 MCP", href: "/agentic-ai" },
-            { title: "代码库知识图谱", desc: "38 种解析器、MVCC SQLite/FTS5 与 Godot 审计", href: "/knowledge-graph" },
-            { title: "全部应用场景", desc: "按 AI 助手、架构、多工作树与 CI 筛选场景", href: "/use-cases" },
-            { title: "实践案例与基准", desc: "Click 8.1.7、39k 单仓与 Terms Gate 实测验证", href: "/customer-stories" },
+          label: "应用场景",
+          layout: "wide",
+          sections: [
+            {
+              heading: "AI 编码工作负载",
+              items: [
+                { title: "确定性代码 GraphRAG", desc: "Terms Gate + 32 MB 离线词向量 + 9 ms p50 图遍历", href: "/graphrag" },
+                { title: "本机项目记忆", desc: "Git 追踪 Terms 与 Business Flows，零外传", href: "/ai-memory", badge: "NEW" },
+                { title: "智能体代码导航 (MCP)", desc: "为 15+ 编码助手与并行工作树提供确定性 MCP", href: "/agentic-ai" },
+              ],
+            },
+            {
+              heading: "代码架构与分析",
+              items: [
+                { title: "风险与死代码分析", desc: "影响半径、循环依赖与 Godot 孤立资源审计", href: "/risk-and-dead-code" },
+                { title: "架构探索与映射", desc: "交互式符号视图与跨模块依赖梳理", href: "/architecture-exploration" },
+                { title: "执行流追踪与 CI 门禁", desc: "业务流声明、实测调用证据与 CI 校验", href: "/execution-flow-tracing" },
+              ],
+              moreLink: { label: "查看全部 →", href: "/use-cases" },
+            },
           ],
+          highlight: {
+            title: "代码库知识图谱",
+            desc: "38 种 tree-sitter 提取器、MVCC SQLite/FTS5 与 Godot 资源审计",
+            href: "/knowledge-graph",
+          },
+          footer: {
+            links: [{ label: "实践案例与基准实测 →", href: "/customer-stories" }],
+          },
         },
         {
-          id: "architecture",
-          label: "架构",
-          items: [
-            { title: "系统架构 (English)", desc: "存储布局、共享守护进程与查询流水线", href: "/en/docs/dev/architecture" },
-            { title: "数据模型 (English)", desc: "MVCC 分层表、节点、调用边与 FTS5 索引", href: "/en/docs/dev/data-model" },
-            { title: "基准测试结果 (English)", desc: "延迟、内存占用与多工作树增量实测", href: "/en/docs/dev/benchmark-results" },
-            { title: "本机优先与隐私", desc: "零遥测、零云端上传、零 LLM 调用", href: "/docs/privacy" },
+          id: "enterprise",
+          label: "企业方案",
+          layout: "wide",
+          sections: [
+            {
+              heading: "核心能力",
+              items: [
+                { title: "企业与团队概览", desc: "旗舰 Layer-Lens、离线零外发隐私与 CI 流程门禁", href: "/enterprise", badge: "TEAMS" },
+                { title: "AI 智能平台", desc: "面向 15+ AI 编码助手的确定性代码智能底座", href: "/ai-platform" },
+              ],
+            },
+            {
+              heading: "落地与保障",
+              items: [
+                { title: "技术支持与诊断", desc: "本机 --debug-log 排障手册与 GitHub 开源支持", href: "/support" },
+                { title: "本机优先与隐私", desc: "零遥测、零云端上传、零 LLM 调用", href: "/docs/privacy" },
+              ],
+            },
           ],
+          footer: {
+            links: [
+              { label: "安装 RemGraph →", href: "/download" },
+              { label: "联系我们 →", href: "/contact-us" },
+            ],
+          },
         },
         {
           id: "resources",
           label: "资源",
-          items: [
-            { title: "工程博客", desc: "版本发布说明、架构深潜与可复现基准测试", href: "/blog" },
-            { title: "快速上手", desc: "两分钟完成首个仓库索引与 explore 查询", href: "/docs/guide/quick-start" },
-            { title: "安装指南", desc: "带 SHA-256 校验的 Linux、macOS 与 Windows 发布包", href: "/docs/guide/install" },
-            { title: "配置说明", desc: "调整守护进程内存、排除规则与语义检索", href: "/docs/guide/configuration" },
-            { title: "常见问题", desc: "关于索引、分支隔离与编码助手的常见疑问", href: "/docs/reference/faq" },
-            { title: "技术支持与诊断", desc: "本机 --debug-log 排障手册与 GitHub 开源支持", href: "/support" },
-            { title: "联系维护者", desc: "团队部署咨询、问题反馈与开源社区渠道", href: "/contact-us" },
+          layout: "compact",
+          sections: [
+            {
+              items: [
+                { title: "工程博客", desc: "版本发布说明、架构深潜与可复现基准测试", href: "/blog" },
+                { title: "快速上手", desc: "两分钟完成首个仓库索引与 explore 查询", href: "/docs/guide/quick-start" },
+                { title: "系统架构 (English)", desc: "存储布局、共享守护进程与 MVCC 查询流水线", href: "/en/docs/dev/architecture" },
+                { title: "基准测试结果 (English)", desc: "Click 8.1.7 与 39k 单仓实测数据", href: "/en/docs/dev/benchmark-results" },
+                { title: "常见问题", desc: "关于索引、分支隔离与编码助手的常见疑问", href: "/docs/reference/faq" },
+              ],
+            },
           ],
+          footer: {
+            links: [{ label: "联系维护者 →", href: "/contact-us" }],
+          },
         },
       ],
     },
@@ -1160,6 +1303,9 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
       themeLight: "Chuyển sang giao diện sáng",
       themeDark: "Chuyển sang giao diện tối",
       benchmarks: "Benchmark",
+      enterprise: "Enterprise",
+      blog: "Blog",
+      contact: "Liên hệ",
       docs: "Tài liệu",
       github: "GitHub",
       install: "Cài đặt",
@@ -1168,51 +1314,111 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
         {
           id: "product",
           label: "Sản phẩm",
-          items: [
-            { title: "RemGraph Engine", desc: "Đồ thị mã cục bộ Rust + tree-sitter + SQLite/FTS5", href: "/engine" },
-            { title: "Layer-Lens", desc: "Lớp delta tách nhánh cho nhiều git worktree", href: "/layer-lens", badge: "LAYERS" },
-            { title: "RemGraph Viewer", desc: "Giao diện xem Symbol, Flow & Bản đồ kiến trúc", href: "/viewer", badge: "UI" },
-            { title: "CLI & Công cụ MCP", desc: "explore, impact, callers, flows, terms & 15+ agent", href: "/tools" },
-            { title: "Terms Gate & Tìm kiếm", desc: "Tỉ lệ trúng 17% → 96% + BM25/FTS5 + 32 MB offline", href: "/search" },
-            { title: "Nền tảng AI", desc: "Lớp code intelligence xác định cho 15+ coding agent", href: "/ai-platform" },
-            { title: "Enterprise & Đội ngũ", desc: "Flagship Layer-Lens, air-gapped & cổng kiểm tra CI flow", href: "/enterprise", badge: "TEAMS" },
-            { title: "Tải xuống & Cài đặt", desc: "Binary kiểm SHA-256 cho Linux, macOS & Windows", href: "/download" },
+          layout: "wide",
+          sections: [
+            {
+              heading: "ĐỘNG CƠ CỐT LÕI",
+              items: [
+                { title: "RemGraph Engine", desc: "Đồ thị mã cục bộ Rust + tree-sitter + SQLite/FTS5", href: "/engine" },
+                { title: "Layer-Lens", desc: "Lớp delta 3.0 MiB tách nhánh cho nhiều git worktree", href: "/layer-lens", badge: "LAYERS" },
+              ],
+            },
+            {
+              heading: "HỆ SINH THÁI",
+              items: [
+                { title: "RemGraph Viewer", desc: "Giao diện xem Symbol, Flow & Bản đồ kiến trúc", href: "/viewer", badge: "UI" },
+                { title: "CLI & Công cụ MCP", desc: "explore, impact, callers, flows, terms & 15+ agent", href: "/tools" },
+                { title: "Terms Gate & Tìm kiếm", desc: "Tỉ lệ trúng 17% → 96% + BM25/FTS5 + 32 MB offline", href: "/search" },
+              ],
+            },
           ],
+          footer: {
+            label: "SO SÁNH REMGRAPH VỚI",
+            links: [
+              { label: "Grep & LSP", href: "/compare/grep-lsp" },
+              { label: "Vector RAG", href: "/compare/vector-rag" },
+              { label: "Cloud Indexers", href: "/compare/cloud-indexers" },
+              { label: "SCIP / LSIF", href: "/compare/scip" },
+            ],
+          },
         },
         {
           id: "workflows",
-          label: "Luồng làm việc",
-          items: [
-            { title: "Code GraphRAG xác định", desc: "Terms Gate + embedding 32 MB + duyệt đồ thị 9 ms p50", href: "/graphrag" },
-            { title: "Bộ nhớ dự án cục bộ", desc: "Terms & Business Flows lưu trong Git, zero-egress", href: "/ai-memory", badge: "NEW" },
-            { title: "Điều hướng mã Agents (MCP)", desc: "Công cụ MCP xác định cho 15+ agent & đa worktree", href: "/agentic-ai" },
-            { title: "Đồ thị tri thức Codebase", desc: "38 ngôn ngữ, MVCC SQLite/FTS5 & kiểm toán Godot", href: "/knowledge-graph" },
-            { title: "Trung tâm Use Cases", desc: "Lọc tình huống theo AI Agents, Kiến trúc & CI", href: "/use-cases" },
-            { title: "Case Study & Benchmark", desc: "Kiểm chứng Click 8.1.7, monorepo 39k & Terms Gate", href: "/customer-stories" },
+          label: "Ứng dụng",
+          layout: "wide",
+          sections: [
+            {
+              heading: "TÁC VỤ AI",
+              items: [
+                { title: "Code GraphRAG xác định", desc: "Terms Gate + embedding 32 MB + duyệt đồ thị 9 ms p50", href: "/graphrag" },
+                { title: "Bộ nhớ dự án cục bộ", desc: "Terms & Business Flows lưu trong Git, zero-egress", href: "/ai-memory", badge: "NEW" },
+                { title: "Agentic AI (MCP)", desc: "Công cụ MCP xác định cho 15+ agent & đa worktree", href: "/agentic-ai" },
+              ],
+            },
+            {
+              heading: "PHÂN TÍCH MÃ NGUỒN",
+              items: [
+                { title: "Rủi ro & Mã thừa", desc: "Phạm vi ảnh hưởng, phụ thuộc vòng & kiểm toán Godot", href: "/risk-and-dead-code" },
+                { title: "Khám phá Kiến trúc", desc: "Bản đồ symbol trực quan & phụ thuộc liên mô-đun", href: "/architecture-exploration" },
+                { title: "Truy vết Luồng thực thi", desc: "Khai báo luồng nghiệp vụ, cạnh gọi & kiểm tra CI", href: "/execution-flow-tracing" },
+              ],
+              moreLink: { label: "Xem tất cả →", href: "/use-cases" },
+            },
           ],
+          highlight: {
+            title: "Đồ thị tri thức Codebase",
+            desc: "38 ngôn ngữ tree-sitter, MVCC SQLite/FTS5 & kiểm toán tài nguyên Godot",
+            href: "/knowledge-graph",
+          },
+          footer: {
+            links: [{ label: "Case Study & Benchmark →", href: "/customer-stories" }],
+          },
         },
         {
-          id: "architecture",
-          label: "Kiến trúc",
-          items: [
-            { title: "Kiến trúc hệ thống (English)", desc: "Bố cục lưu trữ, daemon & đường ống truy vấn", href: "/en/docs/dev/architecture" },
-            { title: "Mô hình dữ liệu (English)", desc: "Bảng phân lớp MVCC, node, cạnh gọi & FTS5", href: "/en/docs/dev/data-model" },
-            { title: "Kết quả benchmark (English)", desc: "Đo độ trễ, RAM & dung lượng delta theo worktree", href: "/en/docs/dev/benchmark-results" },
-            { title: "Quyền riêng tư cục bộ", desc: "Không telemetry, không đám mây, không gọi LLM", href: "/docs/privacy" },
+          id: "enterprise",
+          label: "Enterprise",
+          layout: "wide",
+          sections: [
+            {
+              heading: "GIÁ TRỊ CỐT LÕI",
+              items: [
+                { title: "Tổng quan Enterprise", desc: "Flagship Layer-Lens, air-gapped & cổng kiểm tra CI flow", href: "/enterprise", badge: "TEAMS" },
+                { title: "Nền tảng AI", desc: "Lớp code intelligence xác định cho 15+ coding agent", href: "/ai-platform" },
+              ],
+            },
+            {
+              heading: "TRIỂN KHAI & HỖ TRỢ",
+              items: [
+                { title: "Hỗ trợ & Chẩn đoán", desc: "Lệnh --debug-log cục bộ, issues & kênh bảo trì", href: "/support" },
+                { title: "Quyền riêng tư cục bộ", desc: "Không telemetry, không đám mây, không gọi LLM", href: "/docs/privacy" },
+              ],
+            },
           ],
+          footer: {
+            links: [
+              { label: "Cài đặt RemGraph →", href: "/download" },
+              { label: "Liên hệ →", href: "/contact-us" },
+            ],
+          },
         },
         {
           id: "resources",
           label: "Tài nguyên",
-          items: [
-            { title: "Blog kỹ thuật", desc: "Ghi chú phát hành, kiến trúc & benchmark tái lập", href: "/blog" },
-            { title: "Bắt đầu nhanh", desc: "Lập index dự án đầu tiên và chạy explore trong 2 phút", href: "/docs/guide/quick-start" },
-            { title: "Hướng dẫn cài đặt", desc: "Bản phát hành kiểm SHA-256 cho Linux, macOS & Windows", href: "/docs/guide/install" },
-            { title: "Cấu hình", desc: "Tinh chỉnh RAM daemon, loại trừ & tìm kiếm ngữ nghĩa", href: "/docs/guide/configuration" },
-            { title: "Câu hỏi thường gặp", desc: "Giải đáp về lập index và tích hợp coding agent", href: "/docs/reference/faq" },
-            { title: "Hỗ trợ & Chẩn đoán", desc: "Lệnh --debug-log cục bộ, issues & kênh bảo trì", href: "/support" },
-            { title: "Liên hệ nhóm bảo trì", desc: "Trao đổi triển khai, báo lỗi & cộng đồng mã nguồn mở", href: "/contact-us" },
+          layout: "compact",
+          sections: [
+            {
+              items: [
+                { title: "Blog kỹ thuật", desc: "Ghi chú phát hành, kiến trúc & benchmark tái lập", href: "/blog" },
+                { title: "Bắt đầu nhanh", desc: "Lập index dự án đầu tiên và chạy explore trong 2 phút", href: "/docs/guide/quick-start" },
+                { title: "Kiến trúc hệ thống (English)", desc: "Bố cục lưu trữ, daemon & đường ống truy vấn MVCC", href: "/en/docs/dev/architecture" },
+                { title: "Kết quả benchmark (English)", desc: "Số liệu thực tế trên Click 8.1.7 & monorepo 39k tệp", href: "/en/docs/dev/benchmark-results" },
+                { title: "Câu hỏi thường gặp", desc: "Giải đáp về lập index và tích hợp coding agent", href: "/docs/reference/faq" },
+              ],
+            },
           ],
+          footer: {
+            links: [{ label: "Liên hệ nhóm bảo trì →", href: "/contact-us" }],
+          },
         },
       ],
     },
