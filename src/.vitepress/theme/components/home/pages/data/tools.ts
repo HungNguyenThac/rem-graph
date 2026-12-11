@@ -113,7 +113,7 @@ export const TOOLS_DATA: LocalizedProductPage = {
         eyebrow: "BUSINESS FLOWS & CI GATES",
         title: "Catch drifted call chains, circular imports, and affected tests in CI",
         description:
-          "Run foreground graph checks in GitHub Actions or local hooks with REM_GRAPH_NO_DAEMON=1: verify declared Business Flows, validate .rem-graph/terms.toml, detect import cycles, and list only tests reachable from changed files.",
+          "Run foreground graph checks in GitHub Actions or local hooks with REM_GRAPH_NO_DAEMON=1: verify declared Business Flows, validate .rem-graph/terms.json, detect import cycles, and list only tests reachable from changed files.",
         bullets: [
           "rem-graph flows check verifies every declared [entry] → [logic] → [store] call chain against the live tree-sitter graph.",
           "rem-graph terms check fails CI if a mapped symbol is renamed or deleted.",
@@ -383,7 +383,7 @@ export const TOOLS_DATA: LocalizedProductPage = {
         eyebrow: "BUSINESS FLOWS & CỔNG KIỂM TRA CI",
         title: "Bắt lỗi lệch chuỗi gọi hàm, vòng lặp import và lọc test bị ảnh hưởng trong CI",
         description:
-          "Đặt REM_GRAPH_NO_DAEMON=1 để chạy kiểm tra đồ thị ở foreground trên CI: đối chiếu Business Flows, kiểm tra .rem-graph/terms.toml, phát hiện chu trình import và chỉ chạy những test bị chạm tới.",
+          "Đặt REM_GRAPH_NO_DAEMON=1 để chạy kiểm tra đồ thị ở foreground trên CI: đối chiếu Business Flows, kiểm tra .rem-graph/terms.json, phát hiện chu trình import và chỉ chạy những test bị chạm tới.",
         bullets: [
           "rem-graph flows check đối chiếu từng luồng [entry] → [logic] → [store] khai báo với đồ thị gọi tree-sitter thực tế.",
           "rem-graph terms check báo lỗi CI ngay khi symbol được ánh xạ bị đổi tên hoặc xóa.",

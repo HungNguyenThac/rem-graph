@@ -7,7 +7,7 @@ import FaqAccordion from "../primitives/FaqAccordion.vue";
 import CtaBanner from "../primitives/CtaBanner.vue";
 import ProductVisualBlock from "./ProductVisualBlock.vue";
 import { type HomeLocale, localizePath } from "../data";
-import { useCopyToClipboard } from "../useCopyToClipboard";
+import { COPY_LABELS, useCopyToClipboard } from "../useCopyToClipboard";
 import type { LocalizedProductPage, ProductPageCopy } from "./product-types";
 
 const props = withDefaults(
@@ -19,12 +19,6 @@ const props = withDefaults(
     locale: "en",
   },
 );
-
-const COPY_LABELS: Record<HomeLocale, { copy: string; copied: string; announced: string }> = {
-  en: { copy: "Copy", copied: "Copied", announced: "Command copied to clipboard" },
-  zh: { copy: "复制", copied: "已复制", announced: "命令已复制到剪贴板" },
-  vi: { copy: "Sao chép", copied: "Đã chép", announced: "Đã sao chép lệnh vào bộ nhớ tạm" },
-};
 
 const copy = computed<ProductPageCopy>(() => props.data[props.locale]);
 const labels = computed(() => COPY_LABELS[props.locale]);

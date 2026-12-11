@@ -8,6 +8,8 @@ import CtaBanner from "../primitives/CtaBanner.vue";
 import { type HomeLocale, localizePath } from "../data";
 import {
   USE_CASES_HUB_DATA,
+  countUseCaseCategory,
+  filterUseCaseCards,
   type UseCaseCategoryId,
   type UseCaseHubCard,
 } from "./data/use-cases";
@@ -32,17 +34,12 @@ const validCategoryIds = computed<Set<UseCaseCategoryId>>(
   () => new Set(copy.value.directory.categories.map((c) => c.id)),
 );
 
-const categoryCount = (catId: UseCaseCategoryId): number => {
-  const all = copy.value.directory.cards;
-  if (catId === "all") return all.length;
-  return all.filter((card) => card.categories.includes(catId)).length;
-};
+const categoryCount = (catId: UseCaseCategoryId): number =>
+  countUseCaseCategory(copy.value.directory.cards, catId);
 
-const filteredCards = computed<UseCaseHubCard[]>(() => {
-  const all = copy.value.directory.cards;
-  if (activeCategory.value === "all") return all;
-  return all.filter((card) => card.categories.includes(activeCategory.value));
-});
+const filteredCards = computed<UseCaseHubCard[]>(() =>
+  filterUseCaseCards(copy.value.directory.cards, activeCategory.value),
+);
 
 const countSummary = computed(() =>
   copy.value.directory.countTemplate

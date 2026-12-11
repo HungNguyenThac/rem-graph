@@ -1,7 +1,7 @@
 ---
 layout: page
 title: Bộ nhớ dự án cục bộ (Terms & Flows) — RemGraph
-description: Lưu từ điển dự án (.rem-graph/terms.toml nâng explore 17% → 96%) và luồng nghiệp vụ (.rem-graph/flows/*.toml) ngay trong Git — 100% trên máy, zero-egress và kiểm chứng trong CI.
+description: Lưu từ điển dự án (.rem-graph/terms.json nâng explore 17% → 96%) và luồng nghiệp vụ (.rem-graph/flows/*.json) ngay trong Git — 100% trên máy, zero-egress và kiểm chứng trong CI.
 pageClass: rg-home-page
 aside: false
 ---

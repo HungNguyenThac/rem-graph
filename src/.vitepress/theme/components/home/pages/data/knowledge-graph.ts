@@ -11,7 +11,7 @@ rem-graph check -p .`;
 const KG_GODOT_SAMPLE = `# Godot static analysis activates automatically when project.godot is present
 rem-graph index /path/to/godot-game
 rem-graph callers GameState -p /path/to/godot-game
-rem-graph dead -p /path/to/godot-game        # surface unreferenced scripts & orphan resources`;
+rem-graph audit --orphans --dangling -p /path/to/godot-game # surface orphan resources & dangling refs`;
 
 export const KNOWLEDGE_GRAPH_DATA: LocalizedUseCasePage = {
   en: {
@@ -73,7 +73,7 @@ export const KNOWLEDGE_GRAPH_DATA: LocalizedUseCasePage = {
         description:
           "RemGraph ships 38 code and template language IDs (29 Tier-1 full symbol extractors plus embedded template extractors) and 3 additional Godot project/resource formats inside a single native Rust binary — no compilers or language servers required.",
         bullets: [
-          "TypeScript/TSX, JavaScript/JSX, Rust, Python, Go, Java, C#, C/C++, PHP, Ruby, Swift, Kotlin, Dart, Scala, GDScript, Vue, Svelte, Astro, Blade, ERB, EJS, and more.",
+          "TypeScript/TSX, JavaScript/JSX, Rust, Python, Go, Java, C#, C/C++, PHP, Ruby, Swift, Kotlin, Dart, Scala, GDScript, Vue, Svelte, Astro, Razor, Liquid, MyBatis XML, and more.",
           "Extracts functions, classes, structs, traits, interfaces, methods, constants, variables, calls, imports, inheritance, and receiver-typed member references.",
           "Preserves unresolved references explicitly with provenance so the graph stays honest about dynamic dispatch.",
         ],
@@ -88,7 +88,7 @@ export const KNOWLEDGE_GRAPH_DATA: LocalizedUseCasePage = {
             [{ text: "Calls & References", strong: true }, { text: "Direct calls, receiver-typed methods, value/type refs" }, { code: "callers · callees · impact" }],
             [{ text: "Imports & Cycles", strong: true }, { text: "Relative/alias module edges (tsconfig/jsconfig aware)" }, { code: "check · affected" }],
             [{ text: "Inheritance & Types", strong: true }, { text: "Extends, implements, return types, trait hierarchies" }, { code: "node · Viewer Hierarchy" }],
-            [{ text: "Godot Resources", strong: true }, { text: "Autoloads, .tscn nodes/signals, .tres ExtResource" }, { code: "dead · callers · impact" }],
+            [{ text: "Godot Resources", strong: true }, { text: "Autoloads, .tscn nodes/signals, .tres ExtResource" }, { code: "audit · callers · impact" }],
           ],
           note: "Deterministic tree-sitter parsing with byte-stable output — zero AI guessing during extraction.",
         },
@@ -294,7 +294,7 @@ export const KNOWLEDGE_GRAPH_DATA: LocalizedUseCasePage = {
             [{ text: "调用与引用 (Calls)", strong: true }, { text: "直接调用、类型推断方法调用、值/类型引用" }, { code: "callers · callees · impact" }],
             [{ text: "导入与环 (Imports)", strong: true }, { text: "相对路径与 tsconfig/jsconfig 别名解析" }, { code: "check · affected" }],
             [{ text: "继承与类型", strong: true }, { text: "extends、implements、返回类型、Trait 层级" }, { code: "node · Viewer Hierarchy" }],
-            [{ text: "Godot 资源", strong: true }, { text: "Autoload、.tscn 节点/信号、.tres ExtResource" }, { code: "dead · callers · impact" }],
+            [{ text: "Godot 资源", strong: true }, { text: "Autoload、.tscn 节点/信号、.tres ExtResource" }, { code: "audit · callers · impact" }],
           ],
           note: "基于 tree-sitter 确定性解析，输出字节稳定——提取阶段零 AI 猜测。",
         },
@@ -485,7 +485,7 @@ export const KNOWLEDGE_GRAPH_DATA: LocalizedUseCasePage = {
         description:
           "RemGraph tích hợp sẵn 38 mã ngôn ngữ code và template (29 trình trích xuất Tier-1 đầy đủ cộng bộ trích xuất template nhúng) cùng 3 định dạng dự án/tài nguyên Godot ngay trong một binary Rust — không cần cài compiler hay language server.",
         bullets: [
-          "Hỗ trợ TypeScript/TSX, JavaScript/JSX, Rust, Python, Go, Java, C#, C/C++, PHP, Ruby, Swift, Kotlin, Dart, Scala, GDScript, Vue, Svelte, Astro, Blade, ERB, EJS và nhiều ngôn ngữ khác.",
+          "Hỗ trợ TypeScript/TSX, JavaScript/JSX, Rust, Python, Go, Java, C#, C/C++, PHP, Ruby, Swift, Kotlin, Dart, Scala, GDScript, Vue, Svelte, Astro, Razor, Liquid, MyBatis XML và nhiều ngôn ngữ khác.",
           "Trích xuất hàm, lớp, struct, trait, interface, phương thức, hằng số, biến, cạnh gọi, import, kế thừa và tham chiếu thành viên theo kiểu receiver.",
           "Ghi nhận rõ ràng tham chiếu chưa phân giải kèm nguồn gốc để đồ thị luôn trung thực trước dynamic dispatch.",
         ],
@@ -500,7 +500,7 @@ export const KNOWLEDGE_GRAPH_DATA: LocalizedUseCasePage = {
             [{ text: "Calls & References", strong: true }, { text: "Lời gọi trực tiếp, phương thức theo kiểu, tham chiếu giá trị/kiểu" }, { code: "callers · callees · impact" }],
             [{ text: "Imports & Cycles", strong: true }, { text: "Cạnh module tương đối & alias (hiểu tsconfig/jsconfig)" }, { code: "check · affected" }],
             [{ text: "Inheritance & Types", strong: true }, { text: "Extends, implements, kiểu trả về, phân cấp trait" }, { code: "node · Viewer Hierarchy" }],
-            [{ text: "Tài nguyên Godot", strong: true }, { text: "Autoload, node/signal .tscn, ExtResource .tres" }, { code: "dead · callers · impact" }],
+            [{ text: "Tài nguyên Godot", strong: true }, { text: "Autoload, node/signal .tscn, ExtResource .tres" }, { code: "audit · callers · impact" }],
           ],
           note: "Phân tích tree-sitter xác định, ổn định theo byte — không đoán bằng AI khi trích xuất.",
         },

@@ -13,7 +13,7 @@ const GRAPHRAG_MCP_SAMPLE = `{
   "tool": "rem_graph_explore",
   "arguments": {
     "query": "how does checkout compute tax and discounts",
-    "maxTokens": 4000
+    "maxFiles": 8
   }
 }`;
 
@@ -75,7 +75,7 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
         eyebrow: "STAGE 1 · ENTRY ANCHOR RECALL",
         title: "Terms Gate + FTS5 + 32 MB static embeddings — zero API keys",
         description:
-          "RemGraph never asks an LLM to summarize your repository or guess entry files. It combines declared mappings in .rem-graph/terms.toml with SQLite BM25/FTS5 lexical scoring and the optional 32 MB MIT-licensed potion-code-16M-v2 static embedding table.",
+          "RemGraph never asks an LLM to summarize your repository or guess entry files. It combines declared mappings in .rem-graph/terms.json with SQLite BM25/FTS5 lexical scoring and the optional 32 MB MIT-licensed potion-code-16M-v2 static embedding table.",
         bullets: [
           "Lifts explore hit rate on declared domain phrases from 17.3% to 96.4% and semantic top-5 hit rate from 4.2% to 71.4%.",
           "Held-out non-matching queries stay completely untouched (23.7% vs 23.7%) — zero distortion.",
@@ -147,7 +147,7 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
         {
           tag: "TERMS GATE",
           title: "Domain-aware routing",
-          desc: "Map multilingual product phrases in .rem-graph/terms.toml straight to exact symbols before graph expansion.",
+          desc: "Map multilingual product phrases in .rem-graph/terms.json straight to exact symbols before graph expansion.",
         },
         {
           tag: "OFFLINE VECTORS",
@@ -277,7 +277,7 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
         eyebrow: "阶段 1 · 入口锚点召回",
         title: "Terms Gate + FTS5 + 32 MB 静态词向量——无需任何 API Key",
         description:
-          "RemGraph 从不调用 LLM 去总结仓库或猜入口文件，而是将 .rem-graph/terms.toml 中的团队声明映射、SQLite BM25/FTS5 词法排序与可选 32 MB MIT 协议静态模型 potion-code-16M-v2 融合在一起。",
+          "RemGraph 从不调用 LLM 去总结仓库或猜入口文件，而是将 .rem-graph/terms.json 中的团队声明映射、SQLite BM25/FTS5 词法排序与可选 32 MB MIT 协议静态模型 potion-code-16M-v2 融合在一起。",
         bullets: [
           "在已声明业务短语集上，explore 命中率从 17.3% 跃升至 96.4%，semantic Top-5 从 4.2% 跃升至 71.4%。",
           "未声明的保留测试短语结果完全保持一致（23.7% vs 23.7%），绝不扭曲普通查询。",
@@ -349,7 +349,7 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
         {
           tag: "TERMS 网关",
           title: "面向业务的确定性路由",
-          desc: "通过 .rem-graph/terms.toml 在图遍历前将多语言产品短语直接锚定到真实代码符号。",
+          desc: "通过 .rem-graph/terms.json 在图遍历前将多语言产品短语直接锚定到真实代码符号。",
         },
         {
           tag: "离线词向量",
@@ -479,7 +479,7 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
         eyebrow: "BƯỚC 1 · ĐỊNH VỊ ĐIỂM VÀO",
         title: "Terms Gate + FTS5 + embedding tĩnh 32 MB — không cần API key",
         description:
-          "RemGraph không bao giờ gọi LLM để tóm tắt repo hay đoán tệp. Động cơ kết hợp ánh xạ khai báo trong .rem-graph/terms.toml với chấm điểm từ vựng SQLite BM25/FTS5 và bảng embedding tĩnh 32 MB giấy phép MIT potion-code-16M-v2.",
+          "RemGraph không bao giờ gọi LLM để tóm tắt repo hay đoán tệp. Động cơ kết hợp ánh xạ khai báo trong .rem-graph/terms.json với chấm điểm từ vựng SQLite BM25/FTS5 và bảng embedding tĩnh 32 MB giấy phép MIT potion-code-16M-v2.",
         bullets: [
           "Nâng tỉ lệ trúng explore trên cụm từ khai báo từ 17.3% lên 96.4% và semantic top-5 từ 4.2% lên 71.4%.",
           "Các truy vấn ngoài từ điển giữ nguyên độ chính xác (23.7% vs 23.7%), không bị nhiễu.",
@@ -551,7 +551,7 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
         {
           tag: "TERMS GATE",
           title: "Định tuyến theo từ vựng nghiệp vụ",
-          desc: "Ánh xạ cụm từ sản phẩm đa ngôn ngữ trong .rem-graph/terms.toml thẳng tới đúng symbol trước khi duyệt đồ thị.",
+          desc: "Ánh xạ cụm từ sản phẩm đa ngôn ngữ trong .rem-graph/terms.json thẳng tới đúng symbol trước khi duyệt đồ thị.",
         },
         {
           tag: "VECTOR NGOẠI TUYẾN",

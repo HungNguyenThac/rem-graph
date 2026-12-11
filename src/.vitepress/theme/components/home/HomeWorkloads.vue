@@ -265,7 +265,7 @@ onUnmounted(() => {
                 <g class="rg-stage-anim">
                   <rect x="172" y="102" width="102" height="66" rx="10" fill="#2B2728" stroke="rgba(245,158,11,0.65)" />
                   <text x="223" y="129" text-anchor="middle" fill="#FFC500" font-size="11.5" font-weight="600">Terms Gate</text>
-                  <text x="223" y="147" text-anchor="middle" fill="rgba(255,255,255,0.7)" font-size="9.5" font-family="DM Mono, monospace">terms.toml</text>
+                  <text x="223" y="147" text-anchor="middle" fill="rgba(255,255,255,0.7)" font-size="9.5" font-family="DM Mono, monospace">terms.json</text>
                 </g>
 
                 <g class="rg-stage-anim">
@@ -298,11 +298,11 @@ onUnmounted(() => {
                   <text x="582" y="230" text-anchor="middle" fill="rgba(255,255,255,0.82)" font-size="9.5" font-family="DM Mono, monospace">SOURCE SLICE</text>
                   <circle class="rg-pulse-node" cx="582" cy="245" r="6.5" fill="url(#tg-amber)" filter="url(#tg-glow)" />
 
-                  <circle class="rg-packet" data-path="tg-s3" data-dur="1.4" data-delay="0.2" r="3.5" fill="#FFC500" filter="url(#tg-glow)" />
-                  <circle class="rg-packet" data-path="tg-s4" data-dur="1.4" data-delay="0.55" r="3.5" fill="#FFC500" filter="url(#tg-glow)" />
-                  <circle class="rg-packet" data-path="tg-s5" data-dur="2.1" data-delay="0.85" r="3.5" fill="#FB6E00" filter="url(#tg-glow)" />
-                  <circle class="rg-packet" data-path="tg-s6" data-dur="1.4" data-delay="1.25" r="3.5" fill="#FFC500" filter="url(#tg-glow)" />
-                  <circle class="rg-packet" data-path="tg-s7" data-dur="1.4" data-delay="1.6" r="3.5" fill="#FFC500" filter="url(#tg-glow)" />
+                  <circle class="rg-packet" opacity="0" data-path="tg-s3" data-dur="1.4" data-delay="0.2" r="3.5" fill="#FFC500" filter="url(#tg-glow)" />
+                  <circle class="rg-packet" opacity="0" data-path="tg-s4" data-dur="1.4" data-delay="0.55" r="3.5" fill="#FFC500" filter="url(#tg-glow)" />
+                  <circle class="rg-packet" opacity="0" data-path="tg-s5" data-dur="2.1" data-delay="0.85" r="3.5" fill="#FB6E00" filter="url(#tg-glow)" />
+                  <circle class="rg-packet" opacity="0" data-path="tg-s6" data-dur="1.4" data-delay="1.25" r="3.5" fill="#FFC500" filter="url(#tg-glow)" />
+                  <circle class="rg-packet" opacity="0" data-path="tg-s7" data-dur="1.4" data-delay="1.6" r="3.5" fill="#FFC500" filter="url(#tg-glow)" />
                 </g>
 
                 <g class="rg-stage-anim">
@@ -313,10 +313,10 @@ onUnmounted(() => {
                   <text x="816" y="211" text-anchor="middle" fill="rgba(255,255,255,0.6)" font-size="9" font-family="DM Mono, monospace">+ verbatim caller trail</text>
                 </g>
 
-                <circle class="rg-packet" data-path="tg-s1" data-dur="1.2" data-delay="0" r="3.6" fill="#FFC500" filter="url(#tg-glow)" />
-                <circle class="rg-packet" data-path="tg-s2" data-dur="1.1" data-delay="0.4" r="3.6" fill="#FFC500" filter="url(#tg-glow)" />
-                <circle class="rg-packet" data-path="tg-s8" data-dur="1.5" data-delay="0.9" r="3.8" fill="#34D399" filter="url(#tg-glow)" />
-                <circle class="rg-packet" data-path="tg-ret" data-dur="3.4" data-delay="1.4" r="3.5" fill="#FFC500" filter="url(#tg-glow)" />
+                <circle class="rg-packet" opacity="0" data-path="tg-s1" data-dur="1.2" data-delay="0" r="3.6" fill="#FFC500" filter="url(#tg-glow)" />
+                <circle class="rg-packet" opacity="0" data-path="tg-s2" data-dur="1.1" data-delay="0.4" r="3.6" fill="#FFC500" filter="url(#tg-glow)" />
+                <circle class="rg-packet" opacity="0" data-path="tg-s8" data-dur="1.5" data-delay="0.9" r="3.8" fill="#34D399" filter="url(#tg-glow)" />
+                <circle class="rg-packet" opacity="0" data-path="tg-ret" data-dur="3.4" data-delay="1.4" r="3.5" fill="#FFC500" filter="url(#tg-glow)" />
               </svg>
             </div>
 
@@ -398,14 +398,14 @@ onUnmounted(() => {
                 />
                 <path id="bf-out-3" d="M 690 225 L 724 225 L 724 138 L 764 138" stroke="rgba(255,255,255,0.2)" stroke-width="1.1" stroke-dasharray="4 5" />
 
-                <circle class="rg-packet" data-path="bf-in-1" data-dur="1.4" data-delay="0" r="3.6" fill="#FFC500" filter="url(#bf-glow)" />
-                <circle class="rg-packet" data-path="bf-in-1" data-dur="1.4" data-delay="0.7" r="3.2" fill="#F59E0B" filter="url(#bf-glow)" />
-                <circle class="rg-packet" data-path="bf-br-1" data-dur="1.8" data-delay="0.2" :data-alpha="flowWorktree === 'A' ? 1 : 0.45" r="3.8" :fill="flowWorktree === 'A' ? '#34D399' : '#9A9596'" filter="url(#bf-glow)" />
-                <circle class="rg-packet" data-path="bf-br-2" data-dur="1.8" data-delay="0.55" :data-alpha="flowWorktree === 'B' ? 1 : 0.45" r="3.8" :fill="flowWorktree === 'B' ? '#FB7185' : '#9A9596'" filter="url(#bf-glow)" />
-                <circle class="rg-packet" data-path="bf-br-3" data-dur="2.1" data-delay="0.9" data-alpha="0.4" r="3.2" fill="#9A9596" />
-                <circle class="rg-packet" data-path="bf-out-1" data-dur="1.6" data-delay="0.6" :data-alpha="flowWorktree === 'A' ? 1 : 0.4" r="3.8" :fill="flowWorktree === 'A' ? '#34D399' : '#9A9596'" filter="url(#bf-glow)" />
-                <circle class="rg-packet" data-path="bf-out-2" data-dur="1.6" data-delay="0.95" :data-alpha="flowWorktree === 'B' ? 1 : 0.4" r="3.8" :fill="flowWorktree === 'B' ? '#FB7185' : '#9A9596'" filter="url(#bf-glow)" />
-                <circle class="rg-packet" data-path="bf-out-3" data-dur="1.9" data-delay="1.25" data-alpha="0.35" r="3.0" fill="#9A9596" />
+                <circle class="rg-packet" opacity="0" data-path="bf-in-1" data-dur="1.4" data-delay="0" r="3.6" fill="#FFC500" filter="url(#bf-glow)" />
+                <circle class="rg-packet" opacity="0" data-path="bf-in-1" data-dur="1.4" data-delay="0.7" r="3.2" fill="#F59E0B" filter="url(#bf-glow)" />
+                <circle class="rg-packet" opacity="0" data-path="bf-br-1" data-dur="1.8" data-delay="0.2" :data-alpha="flowWorktree === 'A' ? 1 : 0.45" r="3.8" :fill="flowWorktree === 'A' ? '#34D399' : '#9A9596'" filter="url(#bf-glow)" />
+                <circle class="rg-packet" opacity="0" data-path="bf-br-2" data-dur="1.8" data-delay="0.55" :data-alpha="flowWorktree === 'B' ? 1 : 0.45" r="3.8" :fill="flowWorktree === 'B' ? '#FB7185' : '#9A9596'" filter="url(#bf-glow)" />
+                <circle class="rg-packet" opacity="0" data-path="bf-br-3" data-dur="2.1" data-delay="0.9" data-alpha="0.4" r="3.2" fill="#9A9596" />
+                <circle class="rg-packet" opacity="0" data-path="bf-out-1" data-dur="1.6" data-delay="0.6" :data-alpha="flowWorktree === 'A' ? 1 : 0.4" r="3.8" :fill="flowWorktree === 'A' ? '#34D399' : '#9A9596'" filter="url(#bf-glow)" />
+                <circle class="rg-packet" opacity="0" data-path="bf-out-2" data-dur="1.6" data-delay="0.95" :data-alpha="flowWorktree === 'B' ? 1 : 0.4" r="3.8" :fill="flowWorktree === 'B' ? '#FB7185' : '#9A9596'" filter="url(#bf-glow)" />
+                <circle class="rg-packet" opacity="0" data-path="bf-out-3" data-dur="1.9" data-delay="1.25" data-alpha="0.35" r="3.0" fill="#9A9596" />
 
                 <circle class="rg-pulse-node" cx="418" cy="138" r="5" fill="#231F20" :stroke="flowWorktree === 'A' ? '#34D399' : '#FB7185'" stroke-width="1.6" />
                 <circle class="rg-pulse-node" cx="724" cy="138" r="5" fill="#231F20" :stroke="flowWorktree === 'A' ? '#34D399' : '#FB7185'" stroke-width="1.6" />
@@ -500,13 +500,13 @@ onUnmounted(() => {
                 <path id="ll-out-a" d="M 656 168 L 708 168" class="rg-flow-dash" stroke="#FFC500" stroke-width="1.4" stroke-dasharray="4 6" />
                 <path id="ll-out-b" d="M 656 212 L 708 212" class="rg-flow-dash" stroke="#FB7185" stroke-width="1.4" stroke-dasharray="4 6" />
 
-                <circle class="rg-packet" data-path="ll-in-a" data-dur="1.3" data-delay="0" r="3.5" fill="#FFC500" filter="url(#ll-glow)" />
-                <circle class="rg-packet" data-path="ll-in-b" data-dur="1.3" data-delay="0.45" r="3.5" fill="#FB7185" filter="url(#ll-glow)" />
-                <circle class="rg-packet" data-path="ll-mid" data-dur="1.2" data-delay="0.7" r="3.8" fill="#F59E0B" filter="url(#ll-glow)" />
-                <circle class="rg-packet" data-path="ll-out-a" data-dur="1.3" data-delay="1.0" r="3.5" fill="#FFC500" filter="url(#ll-glow)" />
-                <circle class="rg-packet" data-path="ll-out-b" data-dur="1.3" data-delay="1.35" r="3.5" fill="#FB7185" filter="url(#ll-glow)" />
-                <circle class="rg-packet" data-path="ll-top-r" data-dur="1.7" data-delay="0.3" r="3.6" fill="#FFC500" filter="url(#ll-glow)" />
-                <circle class="rg-packet" data-path="ll-top-l" data-dur="1.7" data-delay="1.15" r="3.6" fill="#EA7C1B" filter="url(#ll-glow)" />
+                <circle class="rg-packet" opacity="0" data-path="ll-in-a" data-dur="1.3" data-delay="0" r="3.5" fill="#FFC500" filter="url(#ll-glow)" />
+                <circle class="rg-packet" opacity="0" data-path="ll-in-b" data-dur="1.3" data-delay="0.45" r="3.5" fill="#FB7185" filter="url(#ll-glow)" />
+                <circle class="rg-packet" opacity="0" data-path="ll-mid" data-dur="1.2" data-delay="0.7" r="3.8" fill="#F59E0B" filter="url(#ll-glow)" />
+                <circle class="rg-packet" opacity="0" data-path="ll-out-a" data-dur="1.3" data-delay="1.0" r="3.5" fill="#FFC500" filter="url(#ll-glow)" />
+                <circle class="rg-packet" opacity="0" data-path="ll-out-b" data-dur="1.3" data-delay="1.35" r="3.5" fill="#FB7185" filter="url(#ll-glow)" />
+                <circle class="rg-packet" opacity="0" data-path="ll-top-r" data-dur="1.7" data-delay="0.3" r="3.6" fill="#FFC500" filter="url(#ll-glow)" />
+                <circle class="rg-packet" opacity="0" data-path="ll-top-l" data-dur="1.7" data-delay="1.15" r="3.6" fill="#EA7C1B" filter="url(#ll-glow)" />
 
                 <g class="rg-stage-anim">
                   <rect x="190" y="18" width="250" height="30" rx="15" fill="#2E2A2B" stroke="rgba(255,255,255,0.16)" />
@@ -626,13 +626,13 @@ onUnmounted(() => {
                 <path id="mcp-s4" d="M 656 152 L 708 152" class="rg-flow-dash" stroke="#EA7C1B" stroke-width="1.4" stroke-dasharray="4 6" />
                 <path id="mcp-s5" d="M 708 202 L 656 202" class="rg-flow-dash" stroke="#34D399" stroke-width="1.4" stroke-dasharray="4 6" />
 
-                <circle class="rg-packet" data-path="mcp-s1" data-dur="1.3" data-delay="0" r="3.6" fill="#FFC500" filter="url(#mcp-glow)" />
-                <circle class="rg-packet" data-path="mcp-s2" data-dur="1.2" data-delay="0.35" r="3.6" fill="#FFC500" filter="url(#mcp-glow)" />
-                <circle class="rg-packet" data-path="mcp-s3" data-dur="1.4" data-delay="0.75" r="3.5" fill="#F59E0B" filter="url(#mcp-glow)" />
-                <circle class="rg-packet" data-path="mcp-s4" data-dur="1.3" data-delay="0.5" r="3.5" fill="#EA7C1B" filter="url(#mcp-glow)" />
-                <circle class="rg-packet" data-path="mcp-s5" data-dur="1.3" data-delay="1.05" r="3.6" fill="#34D399" filter="url(#mcp-glow)" />
-                <circle class="rg-packet" data-path="mcp-top-r" data-dur="1.6" data-delay="0.2" r="3.6" fill="#FFC500" filter="url(#mcp-glow)" />
-                <circle class="rg-packet" data-path="mcp-top-l" data-dur="1.6" data-delay="1.0" r="3.6" fill="#EA7C1B" filter="url(#mcp-glow)" />
+                <circle class="rg-packet" opacity="0" data-path="mcp-s1" data-dur="1.3" data-delay="0" r="3.6" fill="#FFC500" filter="url(#mcp-glow)" />
+                <circle class="rg-packet" opacity="0" data-path="mcp-s2" data-dur="1.2" data-delay="0.35" r="3.6" fill="#FFC500" filter="url(#mcp-glow)" />
+                <circle class="rg-packet" opacity="0" data-path="mcp-s3" data-dur="1.4" data-delay="0.75" r="3.5" fill="#F59E0B" filter="url(#mcp-glow)" />
+                <circle class="rg-packet" opacity="0" data-path="mcp-s4" data-dur="1.3" data-delay="0.5" r="3.5" fill="#EA7C1B" filter="url(#mcp-glow)" />
+                <circle class="rg-packet" opacity="0" data-path="mcp-s5" data-dur="1.3" data-delay="1.05" r="3.6" fill="#34D399" filter="url(#mcp-glow)" />
+                <circle class="rg-packet" opacity="0" data-path="mcp-top-r" data-dur="1.6" data-delay="0.2" r="3.6" fill="#FFC500" filter="url(#mcp-glow)" />
+                <circle class="rg-packet" opacity="0" data-path="mcp-top-l" data-dur="1.6" data-delay="1.0" r="3.6" fill="#EA7C1B" filter="url(#mcp-glow)" />
 
                 <g class="rg-stage-anim">
                   <rect x="164" y="18" width="280" height="30" rx="15" fill="#2E2A2B" stroke="rgba(255,255,255,0.16)" />

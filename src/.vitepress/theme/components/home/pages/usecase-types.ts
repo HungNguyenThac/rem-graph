@@ -12,7 +12,10 @@ export type UseCasePageSlug =
   | "graphrag"
   | "ai-memory"
   | "agentic-ai"
-  | "knowledge-graph";
+  | "knowledge-graph"
+  | "risk-and-dead-code"
+  | "architecture-exploration"
+  | "execution-flow-tracing";
 
 export interface UseCaseCompareColumn {
   badge: string;

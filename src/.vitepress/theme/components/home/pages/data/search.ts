@@ -1,10 +1,12 @@
 import type { LocalizedProductPage } from "../product-types";
 
-const TERMS_TOML_SAMPLE = `# .rem-graph/terms.toml
-[terms]
-"ansi escape stripping" = ["strip_ansi", "unstyle"]
-"terminal color removal" = ["strip_ansi"]
-"checkout total" = ["checkout", "applyDiscount", "tax"]`;
+const TERMS_JSON_SAMPLE = `{
+  "terms": {
+    "ansi escape stripping": ["strip_ansi", "unstyle"],
+    "terminal color removal": ["strip_ansi"],
+    "checkout total": ["checkout", "applyDiscount", "tax"]
+  }
+}`;
 
 const SEARCH_CLI_SAMPLE = `# Verify every declared term still resolves in the index
 rem-graph sync . && rem-graph terms check -p .
@@ -36,7 +38,7 @@ export const SEARCH_DATA: LocalizedProductPage = {
       visual: {
         kind: "flow",
         diagram: "terms-hybrid",
-        alt: "RemGraph Terms Gate and hybrid search pipeline mapping domain phrases through terms.toml, FTS5, and offline embeddings to exact symbols",
+        alt: "RemGraph Terms Gate and hybrid search pipeline mapping domain phrases through terms.json, FTS5, and offline embeddings to exact symbols",
         caption: "Terms Gate resolves multilingual product vocabulary straight to exact symbol anchors before graph traversal.",
       },
     },
@@ -51,7 +53,7 @@ export const SEARCH_DATA: LocalizedProductPage = {
         eyebrow: "DETERMINISTIC TERMS GATE",
         title: "Bridge multilingual product language to exact code symbols",
         description:
-          "Product tickets talk about \"course stage\" or \"ansi escape stripping\", while source files hold opaque identifiers. Declare one-line mappings in .rem-graph/terms.toml so both developers and coding agents jump straight to the verified symbols.",
+          "Product tickets talk about \"course stage\" or \"ansi escape stripping\", while source files hold opaque identifiers. Declare one-line mappings in .rem-graph/terms.json so both developers and coding agents jump straight to the verified symbols.",
         bullets: [
           "Supports multilingual and diacritic-tolerant business phrases with zero LLM inference.",
           "CI-verified with rem-graph terms check -p .: exits non-zero whenever any mapped symbol goes missing or two phrases collide.",
@@ -63,7 +65,7 @@ export const SEARCH_DATA: LocalizedProductPage = {
         visual: {
           kind: "code",
           blocks: [
-            { id: "search-terms-toml", title: ".rem-graph/terms.toml", code: TERMS_TOML_SAMPLE },
+            { id: "search-terms-json", title: ".rem-graph/terms.json", code: TERMS_JSON_SAMPLE },
             { id: "search-terms-cli", title: "verify & explore locally", code: SEARCH_CLI_SAMPLE },
           ],
         },
@@ -127,7 +129,7 @@ export const SEARCH_DATA: LocalizedProductPage = {
             "Pass REM_GRAPH_NO_MODEL=1 during install or REM_GRAPH_SEMANTIC=0 at runtime. RemGraph runs seamlessly on Terms Gate + BM25/FTS5 + deterministic call-graph traversal.",
         },
         {
-          question: "How do teams keep terms.toml from going stale?",
+          question: "How do teams keep terms.json from going stale?",
           answer:
             "Run rem-graph terms check -p . in CI. It checks every mapped symbol against the live index and exits non-zero if any symbol is missing or two phrases conflict.",
         },
@@ -136,7 +138,7 @@ export const SEARCH_DATA: LocalizedProductPage = {
     cta: {
       eyebrow: "DETERMINISTIC DISCOVERY",
       title: "Lift explore hit rate from 17% to 96% in your team's words",
-      subtitle: "Install RemGraph with the verified 32 MB offline model, add your first terms.toml entries, and verify in CI.",
+      subtitle: "Install RemGraph with the verified 32 MB offline model, add your first terms.json entries, and verify in CI.",
       primaryCta: { label: "Download RemGraph →", href: "/download" },
       secondaryCta: { label: "Explore CLI & MCP Tools", href: "/tools" },
     },
@@ -155,7 +157,7 @@ export const SEARCH_DATA: LocalizedProductPage = {
       visual: {
         kind: "flow",
         diagram: "terms-hybrid",
-        alt: "RemGraph Terms Gate 与混合检索流水线：经由 terms.toml、FTS5 与离线词向量将业务短语映射到精确符号",
+        alt: "RemGraph Terms Gate 与混合检索流水线：经由 terms.json、FTS5 与离线词向量将业务短语映射到精确符号",
         caption: "Terms Gate 在图遍历之前将多语言业务短语直接对齐到真实符号锚点。",
       },
     },
@@ -170,7 +172,7 @@ export const SEARCH_DATA: LocalizedProductPage = {
         eyebrow: "确定性术语网关 TERMS GATE",
         title: "将多语言产品术语直接映射到真实代码符号",
         description:
-          "需求文档写的是业务词汇，源码里却是技术标识符。在 .rem-graph/terms.toml 中写一行映射，开发者与 AI 编码助手就能零猜测直达对应代码符号。",
+          "需求文档写的是业务词汇，源码里却是技术标识符。在 .rem-graph/terms.json 中写一行映射，开发者与 AI 编码助手就能零猜测直达对应代码符号。",
         bullets: [
           "支持多语言与拼写/变音容错短语，全程零 LLM 推理。",
           "在 CI 中运行 rem-graph terms check -p .：只要有映射符号失效或短语冲突即返回非零退出码。",
@@ -182,7 +184,7 @@ export const SEARCH_DATA: LocalizedProductPage = {
         visual: {
           kind: "code",
           blocks: [
-            { id: "search-terms-toml", title: ".rem-graph/terms.toml", code: TERMS_TOML_SAMPLE },
+            { id: "search-terms-json", title: ".rem-graph/terms.json", code: TERMS_JSON_SAMPLE },
             { id: "search-terms-cli", title: "本机校验与探索查询", code: SEARCH_CLI_SAMPLE },
           ],
         },
@@ -246,7 +248,7 @@ export const SEARCH_DATA: LocalizedProductPage = {
             "安装时传 REM_GRAPH_NO_MODEL=1 或运行时设 REM_GRAPH_SEMANTIC=0，RemGraph 会完全通过 Terms Gate + BM25/FTS5 + 确定性调用图正常回答。",
         },
         {
-          question: "如何避免 terms.toml 随代码演进过期？",
+          question: "如何避免 terms.json 随代码演进过期？",
           answer:
             "在 CI 中加入 rem-graph terms check -p .。它会核验每条映射的目标符号是否仍存在于实时索引中，缺失或冲突时立刻报错。",
         },
@@ -255,7 +257,7 @@ export const SEARCH_DATA: LocalizedProductPage = {
     cta: {
       eyebrow: "确定性语义定位",
       title: "用团队自己的术语，把命中率从 17% 提到 96%",
-      subtitle: "安装带校验的 RemGraph 与 32 MB 离线模型，写下首批 terms.toml 并在 CI 中自动守护。",
+      subtitle: "安装带校验的 RemGraph 与 32 MB 离线模型，写下首批 terms.json 并在 CI 中自动守护。",
       primaryCta: { label: "前往安装页面 →", href: "/download" },
       secondaryCta: { label: "了解 CLI 与 MCP 工具", href: "/tools" },
     },
@@ -274,7 +276,7 @@ export const SEARCH_DATA: LocalizedProductPage = {
       visual: {
         kind: "flow",
         diagram: "terms-hybrid",
-        alt: "Đường ống Terms Gate và tìm kiếm lai của RemGraph ánh xạ cụm từ nghiệp vụ qua terms.toml, FTS5 và embedding ngoại tuyến tới đúng symbol",
+        alt: "Đường ống Terms Gate và tìm kiếm lai của RemGraph ánh xạ cụm từ nghiệp vụ qua terms.json, FTS5 và embedding ngoại tuyến tới đúng symbol",
         caption: "Terms Gate phân giải cụm từ sản phẩm đa ngôn ngữ thẳng tới neo symbol chính xác trước khi duyệt đồ thị.",
       },
     },
@@ -289,7 +291,7 @@ export const SEARCH_DATA: LocalizedProductPage = {
         eyebrow: "TERMS GATE XÁC ĐỊNH",
         title: "Nối ngôn ngữ sản phẩm đa ngôn ngữ thẳng tới symbol mã nguồn",
         description:
-          "Yêu cầu sản phẩm dùng thuật ngữ nghiệp vụ, còn mã nguồn lại đặt tên kỹ thuật khác hẳn. Khai báo ánh xạ một dòng trong .rem-graph/terms.toml để cả lập trình viên lẫn coding agent nhảy thẳng tới đúng symbol.",
+          "Yêu cầu sản phẩm dùng thuật ngữ nghiệp vụ, còn mã nguồn lại đặt tên kỹ thuật khác hẳn. Khai báo ánh xạ một dòng trong .rem-graph/terms.json để cả lập trình viên lẫn coding agent nhảy thẳng tới đúng symbol.",
         bullets: [
           "Hỗ trợ cụm từ đa ngôn ngữ, chịu sai dấu, hoàn toàn không gọi LLM.",
           "Kiểm tra tự động trên CI với rem-graph terms check -p .: trả mã lỗi nếu symbol ánh xạ bị xóa hoặc hai cụm từ trùng nhau.",
@@ -301,7 +303,7 @@ export const SEARCH_DATA: LocalizedProductPage = {
         visual: {
           kind: "code",
           blocks: [
-            { id: "search-terms-toml", title: ".rem-graph/terms.toml", code: TERMS_TOML_SAMPLE },
+            { id: "search-terms-json", title: ".rem-graph/terms.json", code: TERMS_JSON_SAMPLE },
             { id: "search-terms-cli", title: "kiểm tra & truy vấn trên máy", code: SEARCH_CLI_SAMPLE },
           ],
         },
@@ -365,7 +367,7 @@ export const SEARCH_DATA: LocalizedProductPage = {
             "Truyền REM_GRAPH_NO_MODEL=1 lúc cài hoặc REM_GRAPH_SEMANTIC=0 lúc chạy. RemGraph vẫn hoạt động trơn tru bằng Terms Gate + BM25/FTS5 + duyệt đồ thị xác định.",
         },
         {
-          question: "Làm sao tránh để terms.toml bị cũ khi refactor?",
+          question: "Làm sao tránh để terms.json bị cũ khi refactor?",
           answer:
             "Chạy rem-graph terms check -p . trong CI. Lệnh sẽ đối chiếu mọi symbol đã khai báo với index hiện tại và báo lỗi ngay nếu thiếu hoặc trùng cụm từ.",
         },
@@ -374,7 +376,7 @@ export const SEARCH_DATA: LocalizedProductPage = {
     cta: {
       eyebrow: "ĐỊNH VỊ MÃ XÁC ĐỊNH",
       title: "Nâng tỉ lệ trúng explore từ 17% lên 96% bằng từ vựng dự án",
-      subtitle: "Cài RemGraph cùng mô hình ngoại tuyến 32 MB đã kiểm SHA-256, khai báo terms.toml và kiểm chứng ngay trên CI.",
+      subtitle: "Cài RemGraph cùng mô hình ngoại tuyến 32 MB đã kiểm SHA-256, khai báo terms.json và kiểm chứng ngay trên CI.",
       primaryCta: { label: "Tải xuống RemGraph →", href: "/download" },
       secondaryCta: { label: "Xem CLI & Công cụ MCP", href: "/tools" },
     },

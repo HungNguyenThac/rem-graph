@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { localizePath } from "../../src/.vitepress/theme/components/home/data.ts";
+import {
+  USE_CASES_HUB_DATA,
+  countUseCaseCategory,
+  filterUseCaseCards,
+} from "../../src/.vitepress/theme/components/home/pages/data/use-cases.ts";
 
 const MARKETING_SLUGS = [
   "/download",
@@ -14,6 +19,9 @@ const MARKETING_SLUGS = [
   "/agentic-ai",
   "/knowledge-graph",
   "/use-cases",
+  "/risk-and-dead-code",
+  "/architecture-exploration",
+  "/execution-flow-tracing",
 ];
 
 test("localizePath prefixes marketing routes and /docs/* for en and vi while preserving zh", () => {
@@ -34,4 +42,38 @@ test("localizePath leaves external URLs, already-prefixed EN refs, and anchors u
   assert.equal(localizePath("https://github.com/HungNguyenThac/rem-graph", "en"), "https://github.com/HungNguyenThac/rem-graph");
   assert.equal(localizePath("/en/docs/reference/cli", "vi"), "/en/docs/reference/cli");
   assert.equal(localizePath("#top", "en"), "#top");
+});
+
+test("Use Cases Hub filters cards by category and keeps locale parity + valid localized hrefs", () => {
+  const enCards = USE_CASES_HUB_DATA.en.directory.cards;
+  assert.equal(countUseCaseCategory(enCards, "all"), enCards.length);
+  assert.deepEqual(
+    filterUseCaseCards(enCards, "all").map((c) => c.id),
+    enCards.map((c) => c.id),
+  );
+
+  const multiWorktree = filterUseCaseCards(enCards, "multi-worktree");
+  assert.deepEqual(
+    multiWorktree.map((c) => c.id),
+    ["agentic-ai", "layer-lens"],
+  );
+  assert.equal(countUseCaseCategory(enCards, "multi-worktree"), 2);
+
+  const ciAudits = filterUseCaseCards(enCards, "ci-audits");
+  assert.ok(ciAudits.length > 0);
+  for (const card of ciAudits) {
+    assert.ok(card.categories.includes("ci-audits"));
+  }
+
+  for (const locale of ["zh", "en", "vi"]) {
+    const cards = USE_CASES_HUB_DATA[locale].directory.cards;
+    assert.deepEqual(
+      cards.map((c) => c.id),
+      enCards.map((c) => c.id),
+    );
+    for (const card of cards) {
+      const expected = locale === "zh" ? card.href : `/${locale}${card.href}`;
+      assert.equal(localizePath(card.href, locale), expected);
+    }
+  }
 });

@@ -1,28 +1,28 @@
 import type { LocalizedUseCasePage } from "../usecase-types";
 
-const TERMS_MEMORY_SAMPLE = `# .rem-graph/terms.toml — committed right beside your source code
-[terms]
-"ansi escape stripping" = ["strip_ansi", "unstyle"]
-"terminal color removal" = ["strip_ansi"]
-"checkout total" = ["checkout", "applyDiscount", "tax"]`;
+const TERMS_MEMORY_SAMPLE = `{
+  "terms": {
+    "ansi escape stripping": ["strip_ansi", "unstyle"],
+    "terminal color removal": ["strip_ansi"],
+    "checkout total": ["checkout", "applyDiscount", "tax"]
+  }
+}`;
 
-const FLOWS_MEMORY_SAMPLE = `# .rem-graph/flows/plain-output.toml — live-verified call chain
-id = "plain-output"
-title = "Strip ANSI escape sequences before plain terminal rendering"
+const FLOWS_MEMORY_SAMPLE = `{
+  "id": "plain-output",
+  "title": "Plain terminal output",
+  "description": "Strip ANSI escape sequences before plain terminal rendering.",
+  "steps": [
+    { "role": "entry", "symbol": "unstyle" },
+    { "role": "logic", "symbol": "strip_ansi" }
+  ]
+}`;
 
-[[steps]]
-role = "entry"
-symbol = "unstyle"
-
-[[steps]]
-role = "logic"
-symbol = "strip_ansi"`;
-
-const MEMORY_CI_SAMPLE = `# Verify project memory against the live tree-sitter call graph in CI
+const MEMORY_CI_SAMPLE = `# Verify project memory against the live tree-sitter index in CI
 export REM_GRAPH_NO_DAEMON=1
 rem-graph sync .
-rem-graph terms check -p .   # fails if any mapped symbol disappears or collides
-rem-graph flows check -p .   # fails when a refactor breaks a declared call edge`;
+rem-graph terms check -p .                   # fails if a mapped symbol is missing or phrases collide
+rem-graph flows check -p . --dir docs/flows  # fails if any declared step is missing or ambiguous`;
 
 export const AI_MEMORY_DATA: LocalizedUseCasePage = {
   en: {
@@ -31,19 +31,19 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
       eyebrow: "LOCAL PROJECT MEMORY · TERMS & FLOWS",
       title: "Your project memory. Inside your repo. Verified on every commit.",
       subtitle:
-        "Store domain vocabulary (.rem-graph/terms.toml lifting explore hit rate from 17% to 96%) and architectural call chains (.rem-graph/flows/*.toml) directly in Git — PR-reviewable, CI-checked against live code, and 100% zero-egress on-device.",
+        "Store domain vocabulary (.rem-graph/terms.json lifting explore hit rate from 17% to 96%) and architectural call chains (.rem-graph/flows/*.json) directly in Git — PR-reviewable, CI-checked against live code, and 100% zero-egress on-device.",
       primaryCta: { label: "Install RemGraph", href: "/download" },
       secondaryCta: { label: "Read Quick Start Guide", href: "/docs/guide/quick-start" },
       theme: "light",
       visual: {
         kind: "flow",
         diagram: "ai-memory-repo",
-        alt: "Local Project Memory architecture where git-tracked terms.toml and flows/*.toml feed RemGraph MVCC SQLite/FTS5 index for explore, CI drift gates, and 15+ MCP agents with zero egress",
-        caption: "Project memory lives in plain TOML inside Git and runs 100% on-device — zero external memory cloud.",
+        alt: "Local Project Memory architecture where git-tracked terms.json and flows/*.json feed RemGraph MVCC SQLite/FTS5 index for explore, CI drift gates, and 15+ MCP agents with zero egress",
+        caption: "Project memory lives in plain JSON inside Git and runs 100% on-device — zero external memory cloud.",
       },
     },
     stats: [
-      { value: "17% → 96%", label: "explore hit rate with .rem-graph/terms.toml" },
+      { value: "17% → 96%", label: "explore hit rate with .rem-graph/terms.json" },
       { value: "Live CI Gate", label: "flows check catches drifted call chains" },
       { value: "0 bytes out", label: "100% on-device · zero cloud memory sync" },
       { value: "Git-native", label: "Versioned, diffed & reviewed in every PR" },
@@ -70,9 +70,9 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
         title: "Deterministic, Git-tracked & CI-verified memory",
         tone: "accent",
         points: [
-          "Declared in plain .rem-graph/terms.toml and .rem-graph/flows/*.toml files right in Git.",
+          "Declared in plain .rem-graph/terms.json and .rem-graph/flows/*.json files right in Git.",
           "Every coding agent (Claude Code, Cursor, Codex, OpenCode, Zed) reads the exact same memory via MCP.",
-          "rem-graph terms check and flows check exit non-zero in CI if symbols vanish or edges drift.",
+          "rem-graph terms check and flows check exit non-zero in CI if declared symbols go missing or become ambiguous.",
           "100% on-device inside bundled SQLite/FTS5 — zero telemetry, zero cloud accounts, zero egress.",
         ],
       },
@@ -82,7 +82,7 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
         eyebrow: "MEMORY LAYER 1 · TERMS GLOSSARY",
         title: "Commit your team's vocabulary once — lift explore hit rate 17% → 96%",
         description:
-          "Product specs use business terms while source files hold terse identifiers. Putting one-line mappings in .rem-graph/terms.toml teaches both human teammates and every MCP agent the exact symbols behind your team's words — supporting multilingual and diacritic-tolerant phrases with zero LLM calls.",
+          "Product specs use business terms while source files hold terse identifiers. Putting one-line mappings in .rem-graph/terms.json teaches both human teammates and every MCP agent the exact symbols behind your team's words — supporting multilingual and diacritic-tolerant phrases with zero LLM calls.",
         bullets: [
           "Measured across 84 declared phrases: explore hit rate rises from 17.3% to 96.4%.",
           "Unambiguous term labels surface automatically when reading any symbol via rem-graph node or rem_graph_node.",
@@ -93,17 +93,17 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
         visual: {
           kind: "code",
           blocks: [
-            { id: "memory-terms-toml", title: ".rem-graph/terms.toml", code: TERMS_MEMORY_SAMPLE },
-            { id: "memory-flows-toml", title: ".rem-graph/flows/plain-output.toml", code: FLOWS_MEMORY_SAMPLE },
+            { id: "memory-terms-json", title: "docs/rem-graph-terms.json (terms.json)", code: TERMS_MEMORY_SAMPLE },
+            { id: "memory-flows-json", title: "docs/flows/plain-output.json", code: FLOWS_MEMORY_SAMPLE },
           ],
-          note: "Plain TOML files travel with branches, worktrees, and pull requests just like source code.",
+          note: "Plain JSON files travel with branches, worktrees, and pull requests (configure [terms] file / [flows] dir in config.toml or pass --dir in CI).",
         },
       },
       {
         eyebrow: "MEMORY LAYER 2 · BUSINESS FLOWS",
         title: "Stop architecture drift before it merges",
         description:
-          "Declare critical multi-step execution chains ([entry] → [logic] → [store]) in .rem-graph/flows/*.toml. RemGraph continuously checks every declared hop against the live tree-sitter call graph and flags shifted callers or broken links immediately.",
+          "Declare critical multi-step execution chains ([entry] → [logic] → [store]) in .rem-graph/flows/*.json. RemGraph continuously checks every declared hop against the live tree-sitter call graph and flags shifted callers or broken links immediately.",
         bullets: [
           "Toggle between main (verified) and refactor (drifted) to see live edge verification on Click 8.1.7.",
           "Agents call rem_graph_flow to understand end-to-end responsibilities without reading dozens of files.",
@@ -145,12 +145,12 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
       cols: 3,
       items: [
         {
-          tag: "TERMS.TOML",
+          tag: "TERMS.JSON",
           title: "Multilingual & diacritic-tolerant",
           desc: "Write business phrases in English, Vietnamese, Chinese, or mixed team jargon — matched deterministically without LLMs.",
         },
         {
-          tag: "FLOWS/*.TOML",
+          tag: "FLOWS/*.JSON",
           title: "Executable architecture specs",
           desc: "Every declared flow step resolves to real indexed symbols and observed call evidence across refactors.",
         },
@@ -195,9 +195,9 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
       title: "Questions about Terms, Flows & local-first memory",
       items: [
         {
-          question: "Should we commit .rem-graph/terms.toml and .rem-graph/flows/*.toml to Git?",
+          question: "Should we commit terms.json and flows/*.json to Git?",
           answer:
-            "Yes. Commit terms.toml and flows/*.toml so every developer, CI runner, and coding agent shares the exact same verified vocabulary and flow specs. Keep the generated SQLite binary (.rem-graph/rem-graph.db) gitignored.",
+            "Yes. Keep the generated .rem-graph/ index directory gitignored, commit your JSON files in the repo (for example docs/rem-graph-terms.json and docs/flows/*.json), and point config.toml ([terms] file / [flows] dir) or CI --dir at them so every developer and agent shares the exact same verified memory.",
         },
         {
           question: "Does Local Project Memory work across different coding agents?",
@@ -205,7 +205,7 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
             "Yes. Because Terms and Flows are stored in the repo and served by the local RemGraph binary, Claude Code, Cursor, Codex, OpenCode, Zed, and CLI users all receive identical verified context.",
         },
         {
-          question: "What happens when someone renames a symbol referenced in terms.toml or flows/*.toml?",
+          question: "What happens when someone renames a symbol referenced in terms.json or flows/*.json?",
           answer:
             "Running rem-graph terms check -p . and rem-graph flows check -p . immediately flags the missing symbol or shifted edge with a non-zero exit code so the PR author updates the mapping alongside the refactor.",
         },
@@ -214,7 +214,7 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
     cta: {
       eyebrow: "COMMIT MEMORY WITH CODE",
       title: "Stop re-explaining your codebase to every new agent session",
-      subtitle: "Add .rem-graph/terms.toml and .rem-graph/flows/*.toml to your repository and verify them locally in seconds.",
+      subtitle: "Add .rem-graph/terms.json and .rem-graph/flows/*.json to your repository and verify them locally in seconds.",
       primaryCta: { label: "Install RemGraph →", href: "/download" },
       secondaryCta: { label: "Explore Viewer UI", href: "/viewer" },
     },
@@ -226,19 +226,19 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
       eyebrow: "本机项目记忆 · TERMS 与 FLOWS",
       title: "你的项目记忆，就在仓库里，每次提交自动核验。",
       subtitle:
-        "将业务词表（.rem-graph/terms.toml 将 explore 命中率从 17% 提至 96%）与核心业务调用链（.rem-graph/flows/*.toml）直接提交进 Git——可在 PR 中评审、在 CI 中对齐实时代码，100% 本机零外传。",
+        "将业务词表（.rem-graph/terms.json 将 explore 命中率从 17% 提至 96%）与核心业务调用链（.rem-graph/flows/*.json）直接提交进 Git——可在 PR 中评审、在 CI 中对齐实时代码，100% 本机零外传。",
       primaryCta: { label: "安装 RemGraph", href: "/download" },
       secondaryCta: { label: "阅读快速上手", href: "/docs/guide/quick-start" },
       theme: "light",
       visual: {
         kind: "flow",
         diagram: "ai-memory-repo",
-        alt: "本机项目记忆架构：Git 追踪的 terms.toml 与 flows/*.toml 注入 RemGraph MVCC SQLite/FTS5 索引，零外传服务 explore、CI 漂移门禁与 15+ MCP 编码助手",
-        caption: "项目记忆以纯文本 TOML 随代码版本化，100% 本机运行——零云端记忆服务。",
+        alt: "本机项目记忆架构：Git 追踪的 terms.json 与 flows/*.json 注入 RemGraph MVCC SQLite/FTS5 索引，零外传服务 explore、CI 漂移门禁与 15+ MCP 编码助手",
+        caption: "项目记忆以纯文本 JSON 随代码版本化，100% 本机运行——零云端记忆服务。",
       },
     },
     stats: [
-      { value: "17% → 96%", label: "启用 .rem-graph/terms.toml 后 explore 命中率" },
+      { value: "17% → 96%", label: "启用 .rem-graph/terms.json 后 explore 命中率" },
       { value: "实时 CI 门禁", label: "flows check 自动捕获漂移调用链" },
       { value: "0 字节外传", label: "100% 本机运行 · 零云端同步" },
       { value: "Git 原生", label: "随 PR 评审、随分支切换与演进" },
@@ -265,9 +265,9 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
         title: "确定性、Git 版本化、CI 持续校验",
         tone: "accent",
         points: [
-          "直接保存在仓库的 .rem-graph/terms.toml 与 .rem-graph/flows/*.toml 中。",
+          "直接保存在仓库的 .rem-graph/terms.json 与 .rem-graph/flows/*.json 中。",
           "Claude Code、Cursor、Codex、OpenCode、Zed 通过 MCP 共享同一份权威项目记忆。",
-          "CI 中运行 rem-graph terms check 与 flows check，符号缺失或链路漂移立即报错。",
+          "CI 中运行 rem-graph terms check 与 flows check，声明的符号缺失或产生歧义立即返回非零退出码。",
           "100% 运行在本机内置 SQLite/FTS5 中——零遥测、零云端账号、零数据流出。",
         ],
       },
@@ -277,7 +277,7 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
         eyebrow: "记忆层 1 · TERMS 业务术语表",
         title: "提交一次团队词表，把 explore 命中率从 17% 提到 96%",
         description:
-          "产品需求说的是业务短语，源码里是缩写或抽象符号名。只需在 .rem-graph/terms.toml 写下一行映射，团队成员与所有 MCP 编码助手就能立刻命中准确符号——原生支持多语言和拼写容错，零 LLM 调用。",
+          "产品需求说的是业务短语，源码里是缩写或抽象符号名。只需在 .rem-graph/terms.json 写下一行映射，团队成员与所有 MCP 编码助手就能立刻命中准确符号——原生支持多语言和拼写容错，零 LLM 调用。",
         bullets: [
           "在 84 条已声明短语实测中，explore 命中率从 17.3% 跃升至 96.4%。",
           "使用 rem-graph node 或 rem_graph_node 查看符号时，会自动附带无歧义的业务术语标签。",
@@ -288,17 +288,17 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
         visual: {
           kind: "code",
           blocks: [
-            { id: "memory-terms-toml-zh", title: ".rem-graph/terms.toml", code: TERMS_MEMORY_SAMPLE },
-            { id: "memory-flows-toml-zh", title: ".rem-graph/flows/plain-output.toml", code: FLOWS_MEMORY_SAMPLE },
+            { id: "memory-terms-json-zh", title: "docs/rem-graph-terms.json (terms.json)", code: TERMS_MEMORY_SAMPLE },
+            { id: "memory-flows-json-zh", title: "docs/flows/plain-output.json", code: FLOWS_MEMORY_SAMPLE },
           ],
-          note: "纯 TOML 文件像源码一样随 Git 分支、工作树和 Pull Request 同步流转。",
+          note: "纯 JSON 文件像源码一样随 Git 分支、工作树和 Pull Request 同步流转（在 config.toml 配置 [terms] file / [flows] dir 或在 CI 传入 --dir）。",
         },
       },
       {
         eyebrow: "记忆层 2 · BUSINESS FLOWS 业务流程",
         title: "在合并之前拦截架构漂移",
         description:
-          "在 .rem-graph/flows/*.toml 中声明关键多步执行链（[entry] → [logic] → [store]）。RemGraph 会基于实时 tree-sitter 调用图持续核验每一步边关系，一旦重构改动了调用方或断链便立即告警。",
+          "在 .rem-graph/flows/*.json 中声明关键多步执行链（[entry] → [logic] → [store]）。RemGraph 会基于实时 tree-sitter 调用图持续核验每一步边关系，一旦重构改动了调用方或断链便立即告警。",
         bullets: [
           "切换上方 main（已校验）与重构分支（漂移），直观查看 Click 8.1.7 实测边核验。",
           "编码助手调用 rem_graph_flow 即可理解端到端职责，无需翻阅数十个文件。",
@@ -340,12 +340,12 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
       cols: 3,
       items: [
         {
-          tag: "TERMS.TOML",
+          tag: "TERMS.JSON",
           title: "多语言与拼写容错",
           desc: "支持中文、英文、越南语及团队混合黑话，无需 LLM 即可确定性对齐到精确符号。",
         },
         {
-          tag: "FLOWS/*.TOML",
+          tag: "FLOWS/*.JSON",
           title: "可执行架构规约",
           desc: "每个声明的流程步骤都绑定到真实索引符号与可观测调用证据，重构不再静默偏离。",
         },
@@ -390,9 +390,9 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
       title: "关于 Terms、Flows 与本机记忆的常见疑问",
       items: [
         {
-          question: ".rem-graph/terms.toml 与 .rem-graph/flows/*.toml 应该提交到 Git 吗？",
+          question: "应该把 terms.json 与 flows/*.json 提交到 Git 吗？",
           answer:
-            "是的。提交 terms.toml 与 flows/*.toml 可以让所有开发者、CI 与编码助手共享同一份可验证的业务词表和流程规约；只需把生成的 SQLite 索引文件（.rem-graph/rem-graph.db）放入 .gitignore。",
+            "是的。把生成的 .rem-graph/ 索引目录保持在 .gitignore 中，将 JSON 记忆文件提交在仓库目录（如 docs/rem-graph-terms.json 与 docs/flows/*.json），并通过 config.toml（[terms] file / [flows] dir）或 CI 的 --dir 指向它们即可全员共享。",
         },
         {
           question: "不同编码助手之间可以共享同一份项目记忆吗？",
@@ -400,7 +400,7 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
             "可以。因为 Terms 与 Flows 保存在仓库内并由本机 RemGraph 二进制统一提供服务，Claude Code、Cursor、Codex、OpenCode、Zed 以及终端 CLI 用户拿到的结果完全一致。",
         },
         {
-          question: "重构重命名了 terms.toml 或 flows/*.toml 引用的符号会怎样？",
+          question: "重构重命名了 terms.json 或 flows/*.json 引用的符号会怎样？",
           answer:
             "运行 rem-graph terms check -p . 与 rem-graph flows check -p . 会立即返回非零退出码并精确定位失效符号或偏移边，促使 PR 作者同步更新映射。",
         },
@@ -409,7 +409,7 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
     cta: {
       eyebrow: "让记忆随代码同行",
       title: "不再在每次新对话里重复解释整个代码库",
-      subtitle: "在仓库中加入 .rem-graph/terms.toml 与 .rem-graph/flows/*.toml，几秒内完成本机校验。",
+      subtitle: "在仓库中加入 .rem-graph/terms.json 与 .rem-graph/flows/*.json，几秒内完成本机校验。",
       primaryCta: { label: "下载安装 RemGraph →", href: "/download" },
       secondaryCta: { label: "体验浏览器查看器", href: "/viewer" },
     },
@@ -421,19 +421,19 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
       eyebrow: "BỘ NHỚ DỰ ÁN CỤC BỘ · TERMS & FLOWS",
       title: "Bộ nhớ dự án của bạn. Nằm ngay trong repo. Kiểm chứng trên từng commit.",
       subtitle:
-        "Lưu từ điển nghiệp vụ (.rem-graph/terms.toml nâng tỉ lệ trúng explore từ 17% lên 96%) và chuỗi gọi kiến trúc (.rem-graph/flows/*.toml) trực tiếp trong Git — review ngay trên PR, kiểm tra tự động trong CI và 100% zero-egress trên máy.",
+        "Lưu từ điển nghiệp vụ (.rem-graph/terms.json nâng tỉ lệ trúng explore từ 17% lên 96%) và chuỗi gọi kiến trúc (.rem-graph/flows/*.json) trực tiếp trong Git — review ngay trên PR, kiểm tra tự động trong CI và 100% zero-egress trên máy.",
       primaryCta: { label: "Cài đặt RemGraph", href: "/download" },
       secondaryCta: { label: "Đọc hướng dẫn Bắt đầu nhanh", href: "/docs/guide/quick-start" },
       theme: "light",
       visual: {
         kind: "flow",
         diagram: "ai-memory-repo",
-        alt: "Kiến trúc Bộ nhớ dự án cục bộ: tệp terms.toml và flows/*.toml trong Git cấp dữ liệu cho index MVCC SQLite/FTS5 phục vụ explore, cổng CI và 15+ MCP agent không gửi dữ liệu ra ngoài",
-        caption: "Bộ nhớ dự án lưu bằng TOML thuần ngay trong Git và chạy 100% trên máy — không đám mây bộ nhớ bên ngoài.",
+        alt: "Kiến trúc Bộ nhớ dự án cục bộ: tệp terms.json và flows/*.json trong Git cấp dữ liệu cho index MVCC SQLite/FTS5 phục vụ explore, cổng CI và 15+ MCP agent không gửi dữ liệu ra ngoài",
+        caption: "Bộ nhớ dự án lưu bằng JSON thuần ngay trong Git và chạy 100% trên máy — không đám mây bộ nhớ bên ngoài.",
       },
     },
     stats: [
-      { value: "17% → 96%", label: "Tỉ lệ trúng explore với .rem-graph/terms.toml" },
+      { value: "17% → 96%", label: "Tỉ lệ trúng explore với .rem-graph/terms.json" },
       { value: "Cổng CI trực tiếp", label: "flows check bắt ngay chuỗi gọi bị trôi" },
       { value: "0 byte ra ngoài", label: "100% trên máy · không đồng bộ đám mây" },
       { value: "Chuẩn Git", label: "Quản lý phiên bản & review trong từng PR" },
@@ -460,9 +460,9 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
         title: "Xác định, lưu trong Git & kiểm chứng tự động trên CI",
         tone: "accent",
         points: [
-          "Khai báo bằng tệp thuần .rem-graph/terms.toml và .rem-graph/flows/*.toml ngay trong Git.",
+          "Khai báo bằng tệp thuần .rem-graph/terms.json và .rem-graph/flows/*.json ngay trong Git.",
           "Mọi coding agent (Claude Code, Cursor, Codex, OpenCode, Zed) đọc chung một bộ nhớ qua MCP.",
-          "rem-graph terms check và flows check trả mã lỗi khác 0 trong CI nếu mất symbol hoặc lệch cạnh gọi.",
+          "rem-graph terms check và flows check trả mã lỗi khác 0 trong CI nếu symbol khai báo bị thiếu hoặc mơ hồ.",
           "100% trên máy trong SQLite/FTS5 nhúng — không telemetry, không tài khoản đám mây, zero-egress.",
         ],
       },
@@ -472,7 +472,7 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
         eyebrow: "LỚP BỘ NHỚ 1 · TỪ ĐIỂN TERMS",
         title: "Commit từ vựng đội ngũ một lần — nâng tỉ lệ trúng explore 17% → 96%",
         description:
-          "Ticket sản phẩm dùng ngôn ngữ nghiệp vụ trong khi mã nguồn chứa tên symbol viết tắt. Chỉ cần khai báo ánh xạ một dòng trong .rem-graph/terms.toml để cả đồng đội lẫn mọi MCP agent chạm thẳng vào đúng symbol — hỗ trợ đa ngôn ngữ, chịu sai dấu, 0 lần gọi LLM.",
+          "Ticket sản phẩm dùng ngôn ngữ nghiệp vụ trong khi mã nguồn chứa tên symbol viết tắt. Chỉ cần khai báo ánh xạ một dòng trong .rem-graph/terms.json để cả đồng đội lẫn mọi MCP agent chạm thẳng vào đúng symbol — hỗ trợ đa ngôn ngữ, chịu sai dấu, 0 lần gọi LLM.",
         bullets: [
           "Đo thực tế trên 84 cụm từ khai báo: tỉ lệ trúng explore tăng từ 17.3% lên 96.4%.",
           "Nhãn thuật ngữ rõ ràng tự động hiển thị khi đọc symbol bằng rem-graph node hoặc rem_graph_node.",
@@ -483,17 +483,17 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
         visual: {
           kind: "code",
           blocks: [
-            { id: "memory-terms-toml-vi", title: ".rem-graph/terms.toml", code: TERMS_MEMORY_SAMPLE },
-            { id: "memory-flows-toml-vi", title: ".rem-graph/flows/plain-output.toml", code: FLOWS_MEMORY_SAMPLE },
+            { id: "memory-terms-json-vi", title: "docs/rem-graph-terms.json (terms.json)", code: TERMS_MEMORY_SAMPLE },
+            { id: "memory-flows-json-vi", title: "docs/flows/plain-output.json", code: FLOWS_MEMORY_SAMPLE },
           ],
-          note: "Các tệp TOML thuần đi theo nhánh, worktree và pull request hệt như mã nguồn.",
+          note: "Các tệp JSON thuần đi theo nhánh, worktree và pull request hệt như mã nguồn (cấu hình [terms] file / [flows] dir trong config.toml hoặc truyền --dir trong CI).",
         },
       },
       {
         eyebrow: "LỚP BỘ NHỚ 2 · BUSINESS FLOWS",
         title: "Chặn trôi kiến trúc trước khi kịp merge",
         description:
-          "Khai báo các chuỗi thực thi trọng yếu nhiều bước ([entry] → [logic] → [store]) trong .rem-graph/flows/*.toml. RemGraph liên tục đối chiếu từng bước với đồ thị gọi tree-sitter thực tế và báo ngay khi caller đổi hoặc liên kết gãy.",
+          "Khai báo các chuỗi thực thi trọng yếu nhiều bước ([entry] → [logic] → [store]) trong .rem-graph/flows/*.json. RemGraph liên tục đối chiếu từng bước với đồ thị gọi tree-sitter thực tế và báo ngay khi caller đổi hoặc liên kết gãy.",
         bullets: [
           "Chuyển qua lại giữa main (Hợp lệ) và refactor (Lệch) để xem kiểm chứng cạnh trực tiếp trên Click 8.1.7.",
           "Agent gọi rem_graph_flow để nắm rõ trách nhiệm đầu-cuối mà không phải mở hàng chục tệp.",
@@ -535,12 +535,12 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
       cols: 3,
       items: [
         {
-          tag: "TERMS.TOML",
+          tag: "TERMS.JSON",
           title: "Đa ngôn ngữ & chịu sai dấu",
           desc: "Viết cụm từ nghiệp vụ bằng tiếng Việt, tiếng Anh, tiếng Trung hoặc thuật ngữ nội bộ — khớp xác định không cần LLM.",
         },
         {
-          tag: "FLOWS/*.TOML",
+          tag: "FLOWS/*.JSON",
           title: "Đặc tả kiến trúc kiểm chứng được",
           desc: "Mọi bước luồng khai báo đều trỏ tới symbol thật trong index và bằng chứng gọi hàm quan sát qua mỗi lần refactor.",
         },
@@ -585,9 +585,9 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
       title: "Giải đáp về Terms, Flows và bộ nhớ cục bộ",
       items: [
         {
-          question: "Có nên commit .rem-graph/terms.toml và .rem-graph/flows/*.toml lên Git không?",
+          question: "Có nên commit terms.json và flows/*.json lên Git không?",
           answer:
-            "Có. Commit terms.toml và flows/*.toml để mọi lập trình viên, CI runner và coding agent dùng chung một từ điển và đặc tả luồng đã kiểm chứng. Chỉ cần đưa tệp SQLite sinh ra (.rem-graph/rem-graph.db) vào .gitignore.",
+            "Có. Giữ thư mục chỉ mục .rem-graph/ trong .gitignore, commit các tệp JSON vào kho mã (ví dụ docs/rem-graph-terms.json và docs/flows/*.json) rồi trỏ config.toml ([terms] file / [flows] dir) hoặc cờ --dir trong CI tới đó để cả đội và agent dùng chung.",
         },
         {
           question: "Bộ nhớ dự án cục bộ có dùng chung giữa các coding agent khác nhau không?",
@@ -595,7 +595,7 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
             "Có. Vì Terms và Flows nằm trong kho mã và được phục vụ bởi cùng binary RemGraph cục bộ, Claude Code, Cursor, Codex, OpenCode, Zed và người dùng CLI đều nhận cùng một ngữ cảnh đã xác thực.",
         },
         {
-          question: "Chuyện gì xảy ra khi có người đổi tên symbol đang được tham chiếu trong terms.toml hoặc flows/*.toml?",
+          question: "Chuyện gì xảy ra khi có người đổi tên symbol đang được tham chiếu trong terms.json hoặc flows/*.json?",
           answer:
             "Lệnh rem-graph terms check -p . và rem-graph flows check -p . lập tức báo lỗi mã thoát khác 0, chỉ rõ symbol bị thiếu hoặc cạnh bị lệch để tác giả PR cập nhật ngay cùng bản refactor.",
         },
@@ -604,7 +604,7 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
     cta: {
       eyebrow: "LƯU BỘ NHỚ CÙNG MÃ NGUỒN",
       title: "Ngừng giải thích lại codebase cho từng phiên agent mới",
-      subtitle: "Thêm .rem-graph/terms.toml và .rem-graph/flows/*.toml vào kho mã và kiểm chứng cục bộ trong vài giây.",
+      subtitle: "Thêm .rem-graph/terms.json và .rem-graph/flows/*.json vào kho mã và kiểm chứng cục bộ trong vài giây.",
       primaryCta: { label: "Cài đặt RemGraph →", href: "/download" },
       secondaryCta: { label: "Khám phá Viewer UI", href: "/viewer" },
     },
