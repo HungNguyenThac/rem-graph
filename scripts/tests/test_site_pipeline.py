@@ -547,6 +547,10 @@ class CheckSiteDistTests(unittest.TestCase):
             (fake_repo / "src" / "en" / "compare" / "grep-lsp.md").write_text("# Compare EN\n", encoding="utf-8")
             (fake_repo / "src" / "vi" / "compare" / "grep-lsp.md").write_text("# Compare VI\n", encoding="utf-8")
             (fake_repo / "src" / "compare" / "_notes.md").write_text("# Draft\n", encoding="utf-8")
+            (fake_repo / "src" / "_drafts").mkdir(parents=True)
+            (fake_repo / "src" / "_drafts" / "wip.md").write_text("# Draft dir\n", encoding="utf-8")
+            (fake_repo / "src" / ".vitepress").mkdir(parents=True)
+            (fake_repo / "src" / ".vitepress" / "notes.md").write_text("# Hidden dir\n", encoding="utf-8")
 
             found = site_manifest.discover_marketing_pages(fake_repo)
             self.assertEqual(
@@ -570,6 +574,8 @@ class CheckSiteDistTests(unittest.TestCase):
             self.assertEqual(url_map["src/vi/compare/grep-lsp.md"], "/vi/compare/grep-lsp")
             self.assertNotIn("src/_draft.md", url_map)
             self.assertNotIn("src/compare/_notes.md", url_map)
+            self.assertNotIn("src/_drafts/wip.md", url_map)
+            self.assertNotIn("src/.vitepress/notes.md", url_map)
 
             routes = check_site_dist.expected_routes(fake_repo)
             seo_map = check_site_dist.build_expected_seo_map(routes)

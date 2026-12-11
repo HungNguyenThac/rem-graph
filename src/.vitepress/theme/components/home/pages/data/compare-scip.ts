@@ -101,7 +101,7 @@ export const COMPARE_SCIP_DATA: LocalizedComparePage = {
             status: "yes",
             summary: "Native flows show / check / touched",
             detail:
-              "Declare business flows once and verify every step against live call edges on localhost and in CI.",
+              "Declare business flows once: inspect observed call evidence via flows show, track impacted flows with touched, and gate missing or ambiguous steps in CI via flows check.",
           },
           alternative: {
             status: "no",
@@ -360,7 +360,7 @@ export const COMPARE_SCIP_DATA: LocalizedComparePage = {
           remgraph: {
             status: "yes",
             summary: "原生支持 flows show / check / touched",
-            detail: "声明一次多步业务流程，即可在本机与 CI 中自动对照实时调用边拦截漂移。",
+            detail: "声明一次多步业务流程：用 flows show 查看实测调用证据、touched 定位受影响流程，并在 CI 中用 flows check 拦截缺失或歧义步骤。",
           },
           alternative: {
             status: "no",
@@ -620,7 +620,7 @@ export const COMPARE_SCIP_DATA: LocalizedComparePage = {
             status: "yes",
             summary: "Hỗ trợ gốc flows show / check / touched",
             detail:
-              "Khai báo luồng nghiệp vụ một lần và kiểm chứng từng bước với cạnh gọi thực tế cả trên máy dev lẫn CI.",
+              "Khai báo luồng nghiệp vụ một lần: xem bằng chứng gọi thực tế bằng flows show, tìm luồng bị ảnh hưởng với touched và chặn bước thiếu/nhập nhằng trong CI qua flows check.",
           },
           alternative: {
             status: "no",

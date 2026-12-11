@@ -99,9 +99,9 @@ export const COMPARE_VECTOR_RAG_DATA: LocalizedComparePage = {
           criterionHint: "CI verification of multi-step execution chains",
           remgraph: {
             status: "yes",
-            summary: "Built-in flows check & drift alerts",
+            summary: "Built-in flows show & flows check CI gate",
             detail:
-              "Validates declared [entry] → [logic] → [store] flows against live call edges in CI with deterministic exit codes.",
+              "Surface observed call evidence across declared [entry] → [logic] → [store] flows with flows show, and gate missing or ambiguous steps in CI with flows check.",
           },
           alternative: {
             status: "no",
@@ -360,8 +360,8 @@ export const COMPARE_VECTOR_RAG_DATA: LocalizedComparePage = {
           criterionHint: "CI 自动核验多步执行链",
           remgraph: {
             status: "yes",
-            summary: "内置 flows check 与漂移拦截",
-            detail: "把声明的 [entry] → [logic] → [store] 流程与实时调用边比对，重构断链即刻报错。",
+            summary: "内置 flows show 证据与 flows check 门禁",
+            detail: "通过 flows show 查看声明的 [entry] → [logic] → [store] 流程实测调用证据，并在 CI 用 flows check 拦截缺失或歧义步骤。",
           },
           alternative: {
             status: "no",
@@ -619,9 +619,9 @@ export const COMPARE_VECTOR_RAG_DATA: LocalizedComparePage = {
           criterionHint: "Kiểm tra chuỗi thực thi nhiều bước trên CI",
           remgraph: {
             status: "yes",
-            summary: "Tích hợp flows check & cảnh báo lệch luồng",
+            summary: "Tích hợp flows show & cổng CI flows check",
             detail:
-              "Đối chiếu luồng [entry] → [logic] → [store] đã khai báo với cạnh gọi thực tế ngay trong CI bằng mã thoát xác định.",
+              "Hiển thị bằng chứng gọi thực tế giữa các bước [entry] → [logic] → [store] bằng flows show và chặn bước thiếu hoặc nhập nhằng trong CI với flows check.",
           },
           alternative: {
             status: "no",

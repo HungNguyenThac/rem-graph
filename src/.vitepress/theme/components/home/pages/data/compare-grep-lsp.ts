@@ -99,9 +99,9 @@ export const COMPARE_GREP_LSP_DATA: LocalizedComparePage = {
           criterionHint: "Detecting broken [entry] → [logic] → [store] chains",
           remgraph: {
             status: "yes",
-            summary: "Built-in flows check & CI exit codes",
+            summary: "Built-in flows show & flows check CI gate",
             detail:
-              "Verify declared multi-step business flows against live tree-sitter call edges with rem-graph flows check -p . and catch drift on every PR.",
+              "Inspect observed call evidence between declared [entry] → [logic] → [store] steps with flows show, and fail CI on missing or ambiguous steps with rem-graph flows check -p ..",
           },
           alternative: {
             status: "no",
@@ -370,9 +370,9 @@ export const COMPARE_GREP_LSP_DATA: LocalizedComparePage = {
           criterionHint: "验证 [entry] → [logic] → [store] 链路",
           remgraph: {
             status: "yes",
-            summary: "内置 flows check 与 CI 退出码",
+            summary: "内置 flows show 证据与 flows check CI 门禁",
             detail:
-              "用 rem-graph flows check -p . 持续核验声明的多步业务流程与实时调用图是否一致，重构断链即刻告警。",
+              "通过 flows show 查看声明的多步业务流程各环节实测调用证据，并用 rem-graph flows check -p . 在 CI 中拦截缺失或歧义步骤。",
           },
           alternative: {
             status: "no",
@@ -635,9 +635,9 @@ export const COMPARE_GREP_LSP_DATA: LocalizedComparePage = {
           criterionHint: "Phát hiện gãy chuỗi [entry] → [logic] → [store]",
           remgraph: {
             status: "yes",
-            summary: "Tích hợp flows check & mã thoát CI",
+            summary: "Tích hợp flows show & cổng CI flows check",
             detail:
-              "Đối chiếu các bước luồng nghiệp vụ đã khai báo với đồ thị gọi thực tế bằng rem-graph flows check -p . để chặn lệch luồng ngay trên PR.",
+              "Xem bằng chứng cạnh gọi thực tế giữa các bước đã khai báo qua flows show, và chặn bước bị thiếu hoặc nhập nhằng trong CI bằng rem-graph flows check -p ..",
           },
           alternative: {
             status: "no",

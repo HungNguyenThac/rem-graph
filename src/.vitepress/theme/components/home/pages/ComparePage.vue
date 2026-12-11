@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import "../../../compare.css";
 import MarketingShell from "../MarketingShell.vue";
 import PageHero from "../primitives/PageHero.vue";
 import FeatureSplit from "../primitives/FeatureSplit.vue";
@@ -104,7 +105,12 @@ const statusAria = (status: CompareStatus) => STATUS_BADGE[status].label[props.l
           {{ copy.matrix.scrollHint }}
         </p>
 
-        <div class="rgh-cmp-table-wrap js-reveal-up" tabindex="0">
+        <div
+          class="rgh-cmp-table-wrap js-reveal-up"
+          role="region"
+          :aria-label="copy.matrix.title"
+          tabindex="0"
+        >
           <table class="rgh-cmp-table">
             <thead>
               <tr>
@@ -126,6 +132,7 @@ const statusAria = (status: CompareStatus) => STATUS_BADGE[status].label[props.l
                     <span
                       class="rgh-cmp-badge"
                       :class="`is-${row.remgraph.status}`"
+                      role="img"
                       :aria-label="statusAria(row.remgraph.status)"
                     >
                       {{ statusGlyph(row.remgraph.status) }}
@@ -141,6 +148,7 @@ const statusAria = (status: CompareStatus) => STATUS_BADGE[status].label[props.l
                     <span
                       class="rgh-cmp-badge"
                       :class="`is-${row.alternative.status}`"
+                      role="img"
                       :aria-label="statusAria(row.alternative.status)"
                     >
                       {{ statusGlyph(row.alternative.status) }}
