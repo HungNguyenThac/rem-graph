@@ -9,8 +9,18 @@ export const LOCALE_LINKS: ReadonlyArray<{ locale: HomeLocale; label: string; sh
   { locale: "vi", label: "Tiếng Việt", short: "VI", href: "/vi/" },
 ];
 
+const MARKETING_PATHS = new Set([
+  "/download",
+  "/engine",
+  "/layer-lens",
+  "/viewer",
+  "/tools",
+  "/search",
+]);
+
 export function localizePath(href: string, locale: HomeLocale): string {
-  if (!href.startsWith("/docs/")) return href;
+  const basePath = href.split("#")[0].split("?")[0];
+  if (!href.startsWith("/docs/") && !MARKETING_PATHS.has(basePath)) return href;
   const prefix = locale === "zh" ? "" : `/${locale}`;
   return `${prefix}${href}`;
 }

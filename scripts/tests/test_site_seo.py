@@ -168,11 +168,17 @@ class CheckSiteDistSeoTests(unittest.TestCase):
     def setUp(self) -> None:
         self._helper = test_site_pipeline.CheckSiteDistTests()
 
-    def _build_minimal_dist(self, dist: Path, mode: str = "production", origin: str | None = None) -> None:
+    def _build_minimal_dist(
+        self,
+        dist: Path,
+        mode: str = "production",
+        origin: str | None = None,
+        repo_root: Path | None = None,
+    ) -> None:
         if origin is None:
-            self._helper._build_minimal_dist(dist, mode=mode)
+            self._helper._build_minimal_dist(dist, mode=mode, repo_root=repo_root)
         else:
-            self._helper._build_minimal_dist(dist, mode=mode, origin=origin)
+            self._helper._build_minimal_dist(dist, mode=mode, origin=origin, repo_root=repo_root)
 
     def _run_checker(
         self,
@@ -336,48 +342,14 @@ class CheckSiteDistSeoTests(unittest.TestCase):
 
             dist = root / "dist"
             dist.mkdir()
-            self._build_minimal_dist(dist, mode="production")
-
-            # Transform /vi/docs/privacy into a Tier-2 EN pointer and update ZH/EN alternates + sitemap
-            vi_priv = dist / "vi" / "docs" / "privacy.html"
-            vi_priv.write_text(
-                vi_priv.read_text(encoding="utf-8")
-                .replace("</head>", '<meta name="robots" content="noindex, follow"></head>')
-                .replace('<link rel="alternate" hreflang="zh-CN" href="https://remgraph.example/docs/privacy">', "")
-                .replace('<link rel="alternate" hreflang="en" href="https://remgraph.example/en/docs/privacy">', "")
-                .replace('<link rel="alternate" hreflang="vi" href="https://remgraph.example/vi/docs/privacy">', "")
-                .replace('<link rel="alternate" hreflang="x-default" href="https://remgraph.example/en/docs/privacy">', "")
-                .replace('<meta property="og:locale:alternate" content="zh_CN">', "")
-                .replace('<meta property="og:locale:alternate" content="en_US">', ""),
-                encoding="utf-8",
-            )
-            for sibling in (dist / "docs" / "privacy.html", dist / "en" / "docs" / "privacy.html"):
-                sibling.write_text(
-                    sibling.read_text(encoding="utf-8")
-                    .replace('<link rel="alternate" hreflang="vi" href="https://remgraph.example/vi/docs/privacy">', "")
-                    .replace('<meta property="og:locale:alternate" content="vi_VN">', ""),
-                    encoding="utf-8",
-                )
-            sm = dist / "sitemap.xml"
-            sm_text = sm.read_text(encoding="utf-8")
-            sm_text = sm_text.replace(
-                '<url><loc>https://remgraph.example/vi/docs/privacy</loc>'
-                '<xhtml:link rel="alternate" hreflang="zh-CN" href="https://remgraph.example/docs/privacy"/>'
-                '<xhtml:link rel="alternate" hreflang="en" href="https://remgraph.example/en/docs/privacy"/>'
-                '<xhtml:link rel="alternate" hreflang="vi" href="https://remgraph.example/vi/docs/privacy"/>'
-                '<xhtml:link rel="alternate" hreflang="x-default" href="https://remgraph.example/en/docs/privacy"/></url>',
-                "",
-            ).replace(
-                '<xhtml:link rel="alternate" hreflang="vi" href="https://remgraph.example/vi/docs/privacy"/>',
-                "",
-            )
-            sm.write_text(sm_text, encoding="utf-8")
+            self._build_minimal_dist(dist, mode="production", repo_root=fake_repo)
 
             rc, stdout, stderr = self._run_checker(dist, "production", repo_root=fake_repo)
             self.assertEqual(rc, 0, msg=stderr)
             self.assertIn("check-site-dist: OK", stdout)
 
             # Mutate: leaking the Tier-2 VI pointer back into sitemap must fail
+            sm = dist / "sitemap.xml"
             sm.write_text(
                 sm.read_text(encoding="utf-8").replace(
                     "</urlset>",

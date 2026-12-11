@@ -94,7 +94,7 @@ const localeHref = (targetLocale: HomeLocale) => {
 const resolvedBrandHref = computed(() => (props.isHome ? "#top" : localeHomeHref(props.locale)));
 const resolvedInstallHref = computed(() => {
   if (props.installHref) return props.installHref;
-  return props.isHome ? "#install" : `${localeHomeHref(props.locale)}#install`;
+  return link("/download");
 });
 
 const setDropdownTrigger = (id: string, el: unknown) => {
