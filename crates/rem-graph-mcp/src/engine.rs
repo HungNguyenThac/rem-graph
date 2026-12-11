@@ -310,6 +310,7 @@ impl RemGraphEngine {
                 &|path, start, end| self.project_source(path).verified_span(start, end),
             )
         } else {
+            crate::semantic::release_cold_semantic_flight();
             Vec::new()
         };
         crate::semantic::log_route(

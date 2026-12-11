@@ -130,8 +130,10 @@ pub(crate) fn classify(query: &str, defines: &dyn Fn(&str) -> bool) -> Classifie
     }
 }
 
+mod single_flight;
 mod source;
 
+pub(crate) use single_flight::{enter_cold_semantic_gate, release_cold_semantic_flight};
 pub(crate) use source::chunk_source;
 pub use source::{VectorStatus, release_held_vectors, share_embeddings_in_memory, vector_status};
 

@@ -608,6 +608,10 @@ impl McpServer {
             );
         }
 
+        let semantic_root = self.default_project.as_ref() == Some(&project_path);
+        let _cold_gate =
+            crate::semantic::enter_cold_semantic_gate(&project_path, &tool_name, semantic_root);
+
         let mut engine = match self.engine_for(&project_path) {
             Ok(e) => e,
             Err(e) => {
@@ -623,7 +627,7 @@ impl McpServer {
             }
         };
 
-        engine.set_semantic_root(self.default_project.as_ref() == Some(&project_path));
+        engine.set_semantic_root(semantic_root);
         let result = engine.execute(&tool_name, &args);
         let reply = serde_json::to_value(result).expect("ToolResult serializes");
         adopted.map_or(Dispatch::Reply(reply.clone()), |adopted| {

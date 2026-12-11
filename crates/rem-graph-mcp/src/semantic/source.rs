@@ -13,7 +13,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use rem_graph_core::index_paths::VECTORS_DIR;
 use rem_graph_embed::bm25::Posting;
@@ -24,6 +24,9 @@ use rem_graph_embed::segment::{self, Segment, SegmentMeta, SegmentWriter};
 use rem_graph_store::{ChunkLocation, ChunkRevision, ChunkView, Store, VectorViewKey};
 
 use super::or_empty;
+use super::single_flight::{
+    FlightSlot, SingleFlight, mark_cold_semantic_loaded, reset_cold_semantic_gate,
+};
 
 /// Whether this process keeps a project's embeddings between queries.
 static SHARE_EMBEDDINGS: AtomicBool = AtomicBool::new(false);
@@ -31,9 +34,54 @@ static SHARE_EMBEDDINGS: AtomicBool = AtomicBool::new(false);
 /// The embeddings this process holds for a store without child layers, or
 /// when a layered store's segment cannot be used: those of the project
 /// searched last.
-// ponytail: one project per process, read whole again when another project
-// is searched. Hold more projects if a server searches several.
-static HELD_EMBEDDINGS: Mutex<Option<Arc<Embeddings>>> = Mutex::new(None);
+///
+/// `state` is locked only briefly to read/update `entry` or handle
+/// [`release_held_vectors`]; SQLite reads and incremental advances run outside
+/// `state` under the keyed `flights` single-flight coordinator so concurrent
+/// callers for the same `(db_path, layer)` coalesce to one SQLite read while
+/// distinct keys and memory-pressure releases never block.
+// ponytail: one cached project per process, read whole again when another
+// project is searched. Hold more projects if a server searches several.
+#[derive(Default)]
+struct HeldEmbeddingsState {
+    entry: Option<Arc<Embeddings>>,
+    /// Incremented by [`HeldEmbeddingsCache::release`] so an in-flight load
+    /// started before a release still serves its caller without repopulating
+    /// `entry`.
+    generation: u64,
+}
+
+struct HeldEmbeddingsCache {
+    state: Mutex<HeldEmbeddingsState>,
+    flights: SingleFlight<(PathBuf, i64)>,
+}
+
+impl HeldEmbeddingsCache {
+    fn new() -> Self {
+        Self {
+            state: Mutex::new(HeldEmbeddingsState::default()),
+            flights: SingleFlight::new(),
+        }
+    }
+
+    fn release(&self) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.entry = None;
+        state.generation = state.generation.wrapping_add(1);
+    }
+
+    #[cfg(test)]
+    fn cached(&self) -> Option<Arc<Embeddings>> {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry
+            .as_ref()
+            .map(Arc::clone)
+    }
+}
+
+static HELD_EMBEDDINGS: LazyLock<HeldEmbeddingsCache> = LazyLock::new(HeldEmbeddingsCache::new);
 
 /// Keep a project's embeddings in memory between this process's queries, about
 /// 1 KB a chunk. For the one server that sessions share (the project daemon,
@@ -48,6 +96,10 @@ pub fn share_embeddings_in_memory() {
     SHARE_EMBEDDINGS.store(true, Ordering::Relaxed);
 }
 
+pub(super) fn embeddings_shared_in_memory() -> bool {
+    SHARE_EMBEDDINGS.load(Ordering::Relaxed)
+}
+
 /// Drop the vectors this process holds in its own memory, the heap copy of
 /// a store and every layer view, so a daemon over its memory limit gives them
 /// back before it would restart (ARCHITECT 4.4). Mapped segments stay: their
@@ -55,10 +107,9 @@ pub fn share_embeddings_in_memory() {
 /// builds what it needs again; one running now keeps what it holds until it
 /// ends.
 pub fn release_held_vectors() {
-    *HELD_EMBEDDINGS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    HELD_EMBEDDINGS.release();
     vectors().views.clear();
+    reset_cold_semantic_gate();
 }
 
 /// Chunk rows held in memory, in ascending id, with the embeddings decoded
@@ -292,64 +343,131 @@ impl Embeddings {
 /// The held embeddings of `store` at its current revision. `None` unless
 /// this process shares them, or when they cannot be read: the query then
 /// reads the store as any other.
-fn held_embeddings(store: &Store, view: &ChunkView<'_>) -> Option<Arc<Embeddings>> {
-    if !SHARE_EMBEDDINGS.load(Ordering::Relaxed) {
+fn held_embeddings_in(
+    store: &Store,
+    view: &ChunkView<'_>,
+    share_embeddings: bool,
+    cache: &HeldEmbeddingsCache,
+) -> Option<Arc<Embeddings>> {
+    if !share_embeddings {
         return None;
     }
-    hold_embeddings(&HELD_EMBEDDINGS, store, view)
+    hold_embeddings(cache, store, view)
         .inspect_err(|error| tracing::warn!(%error, "semantic search: cannot hold embeddings"))
         .ok()
 }
 
-/// The embeddings `held` keeps when they are `store`'s at its current
+/// The embeddings `cache` keeps when they are `store`'s at its current
 /// revision. An older revision's are brought to it by the chunks written
 /// since ([`Embeddings::advanced`]); otherwise (it held none, another
 /// project's, or ones that cannot be brought forward) they are read now and
 /// kept in their place.
 fn hold_embeddings(
-    held: &Mutex<Option<Arc<Embeddings>>>,
+    cache: &HeldEmbeddingsCache,
     store: &Store,
     view: &ChunkView<'_>,
 ) -> anyhow::Result<Arc<Embeddings>> {
-    let revision = view.revision()?;
-    let mut held = held.lock().unwrap_or_else(PoisonError::into_inner);
-    let ours = |held: &Embeddings| held.db == store.path() && held.layer == store.layer();
-    if let Some(current) = held.as_ref()
-        && ours(current)
-        && current.revision == revision
-    {
-        return Ok(Arc::clone(current));
+    hold_embeddings_with_hook(cache, store, view, || Ok(())).map(|(embeddings, _)| embeddings)
+}
+
+fn hold_embeddings_with_hook(
+    cache: &HeldEmbeddingsCache,
+    store: &Store,
+    view: &ChunkView<'_>,
+    mut before_load: impl FnMut() -> anyhow::Result<()>,
+) -> anyhow::Result<(Arc<Embeddings>, bool)> {
+    enum CacheSlot {
+        Hit(Arc<Embeddings>),
+        Load {
+            start_gen: u64,
+            older: Option<Arc<Embeddings>>,
+        },
     }
-    // Taken out before anything is read, so two revisions are not held at
-    // once. A query still scanning the older one keeps it until it is done:
-    // only then is a copy brought forward, in place of the rows themselves.
-    let started = std::time::Instant::now();
-    let mut copied = false;
-    // Only this layer's own rows are brought forward: another layer's differ
-    // in files cut on one side only, which no revision of this one names.
-    let advanced = match held.take().filter(|older| ours(older)) {
-        Some(older) => Arc::try_unwrap(older)
-            .unwrap_or_else(|shared| {
-                copied = true;
-                (*shared).clone()
-            })
-            .advanced(view)?,
-        None => None,
-    };
-    let brought_forward = advanced.is_some();
-    let current = Arc::new(match advanced {
-        Some(current) => current,
-        None => Embeddings::read(store, view)?,
-    });
-    tracing::debug!(
-        brought_forward,
-        copied,
-        chunks = current.rows.ids.len(),
-        ms = started.elapsed().as_millis() as u64,
-        "semantic search: held embeddings follow the stored chunks"
-    );
-    *held = Some(Arc::clone(&current));
-    Ok(current)
+
+    let revision = view.revision()?;
+    let key = (store.path().to_path_buf(), store.layer());
+    let matches_key = |held: &Embeddings| held.db == key.0 && held.layer == key.1;
+    loop {
+        {
+            let state = cache.state.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(current) = state.entry.as_ref()
+                && matches_key(current)
+                && current.revision == revision
+            {
+                return Ok((Arc::clone(current), false));
+            }
+        }
+        let guard = match cache.flights.enter_or_wait(key.clone()) {
+            FlightSlot::Waited => continue,
+            FlightSlot::Leader(guard) => guard,
+        };
+        let slot = {
+            let mut state = cache.state.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(current) = state.entry.as_ref()
+                && matches_key(current)
+                && current.revision == revision
+            {
+                CacheSlot::Hit(Arc::clone(current))
+            } else {
+                // Taken out before SQLite I/O so two full projects or two
+                // revisions are not held on the heap at once (intentional
+                // 1-slot RAM cap) and `Arc::try_unwrap` can upgrade in place
+                // when no reader still scans the older revision. Only this
+                // layer's own rows are brought forward: another layer's differ
+                // in files cut on one side only, which no revision of this one
+                // names.
+                let older = state.entry.take().filter(|older| matches_key(older));
+                CacheSlot::Load {
+                    start_gen: state.generation,
+                    older,
+                }
+            }
+        };
+        let (start_gen, older) = match slot {
+            CacheSlot::Hit(hit) => {
+                drop(guard);
+                return Ok((hit, false));
+            }
+            CacheSlot::Load { start_gen, older } => (start_gen, older),
+        };
+        // All SQLite I/O runs outside `cache.state` so fast-path hits, other
+        // `(db, layer)` keys, and `release_held_vectors()` never block on I/O.
+        let started = std::time::Instant::now();
+        before_load()?;
+        let mut copied = false;
+        let advanced = match older {
+            Some(older) => Arc::try_unwrap(older)
+                .unwrap_or_else(|shared| {
+                    copied = true;
+                    (*shared).clone()
+                })
+                .advanced(view)?,
+            None => None,
+        };
+        let brought_forward = advanced.is_some();
+        let current = Arc::new(match advanced {
+            Some(current) => current,
+            None => Embeddings::read(store, view)?,
+        });
+        tracing::debug!(
+            brought_forward,
+            copied,
+            chunks = current.rows.ids.len(),
+            ms = started.elapsed().as_millis() as u64,
+            "semantic search: held embeddings follow the stored chunks"
+        );
+        {
+            let mut state = cache.state.lock().unwrap_or_else(PoisonError::into_inner);
+            // Respect the `release_held_vectors()` fence: the caller still gets
+            // its own `Arc`, but a load started before release cannot
+            // repopulate the cache.
+            if state.generation == start_gen {
+                state.entry = Some(Arc::clone(&current));
+            }
+        }
+        drop(guard);
+        return Ok((current, copied));
+    }
 }
 
 /// One layer's chunks over the root's shared segment (design AD-2, 3.5): the
@@ -511,7 +629,7 @@ fn merge_by_id(a: Vec<(i64, f64)>, b: Vec<(i64, f64)>) -> Vec<(i64, f64)> {
 
 /// Layer views a process keeps at most; one evicted is built again by its
 /// layer's next query.
-const HELD_VIEWS: usize = 64;
+pub(super) const HELD_VIEWS: usize = 64;
 /// How long a process waits for another one building the segment it needs.
 const BUILD_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -604,8 +722,13 @@ impl std::fmt::Display for Fallback {
 /// child layers uses the layer's view over the shared segment, built on
 /// demand ([`layer_view`]); otherwise, or when that fails, the whole store
 /// is held, and the reason is logged once.
-fn held_for(store: &Store, view: &ChunkView<'_>) -> Held {
-    if !SHARE_EMBEDDINGS.load(Ordering::Relaxed) {
+fn held_for_in(
+    store: &Store,
+    view: &ChunkView<'_>,
+    share_embeddings: bool,
+    cache: &HeldEmbeddingsCache,
+) -> Held {
+    if !share_embeddings {
         return Held::None;
     }
     match layer_view(store, view) {
@@ -626,7 +749,7 @@ fn held_for(store: &Store, view: &ChunkView<'_>) -> Held {
             }
         }
     }
-    held_embeddings(store, view).map_or(Held::None, Held::Heap)
+    held_embeddings_in(store, view, share_embeddings, cache).map_or(Held::None, Held::Heap)
 }
 
 /// The view of `store`'s layer over the root's shared segment, from this
@@ -992,11 +1115,38 @@ pub(crate) struct StoreSource<'a> {
 
 /// `None` before any chunk was written, or when the chunks cannot be read.
 pub(crate) fn chunk_source(store: &Store) -> Option<StoreSource<'_>> {
+    chunk_source_with(
+        store,
+        SHARE_EMBEDDINGS.load(Ordering::Relaxed),
+        &HELD_EMBEDDINGS,
+        mark_cold_semantic_loaded,
+    )
+}
+
+fn chunk_source_with<'a>(
+    store: &'a Store,
+    share_embeddings: bool,
+    cache: &HeldEmbeddingsCache,
+    on_cold_loaded: impl FnOnce(),
+) -> Option<StoreSource<'a>> {
     match store.chunk_view(rem_graph_embed::DIM) {
-        Ok(view) => view.map(|view| StoreSource {
-            held: held_for(store, &view),
-            view,
-        }),
+        Ok(Some(view)) => {
+            let held = held_for_in(store, &view, share_embeddings, cache);
+            if !matches!(held, Held::None) {
+                on_cold_loaded();
+            }
+            Some(StoreSource { held, view })
+        }
+        Ok(None) => {
+            // Mark warm even when no chunks exist yet so repos without chunks
+            // do not serialize every semantic/explore call forever; if chunks
+            // are written later, `HELD_EMBEDDINGS.flights` still coalesces
+            // concurrent SQLite reads.
+            if share_embeddings {
+                on_cold_loaded();
+            }
+            None
+        }
         Err(error) => {
             tracing::warn!(%error, "semantic search skipped: cannot read chunks");
             None
@@ -1261,7 +1411,7 @@ mod tests {
             "h",
             &[chunk(1, vec_of(4), 3), chunk(9, Vec::new(), 6)],
         );
-        let held = Mutex::new(None);
+        let held = HeldEmbeddingsCache::new();
         // Both passes for one query; the embeddings the second one read from.
         let compare = |db: &Db, context: &str| -> (Arc<Embeddings>, Corpus, usize) {
             let view = || db.store.chunk_view(rem_graph_embed::DIM).unwrap().unwrap();
@@ -1411,19 +1561,29 @@ mod tests {
 
         // The process holding them brings them forward too, for the queries
         // to come; a query still reading the older rows keeps them as read.
-        let mutex = Mutex::new(None);
+        let cache = HeldEmbeddingsCache::new();
         let view = || db.store.chunk_view(rem_graph_embed::DIM).unwrap().unwrap();
-        let older = hold_embeddings(&mutex, &db.store, &view()).unwrap();
+        let older = hold_embeddings(&cache, &db.store, &view()).unwrap();
         same(&older, &held, "held by the process");
         write(&mut db, "t.rs", "h5", &[80]);
         let view = || db.store.chunk_view(rem_graph_embed::DIM).unwrap().unwrap();
-        let newer = hold_embeddings(&mutex, &db.store, &view()).unwrap();
+        let (newer, copied_while_shared) =
+            hold_embeddings_with_hook(&cache, &db.store, &view(), || Ok(())).unwrap();
+        assert!(
+            copied_while_shared,
+            "an active reader forces a copy instead of mutating its Arc"
+        );
         same(&older, &held, "the rows a query was reading");
         same(&newer, &read(&db), "held by the process, a file edited");
         drop((older, newer));
         write(&mut db, "t.rs", "h6", &[81, 82]);
         let view = || db.store.chunk_view(rem_graph_embed::DIM).unwrap().unwrap();
-        let alone = hold_embeddings(&mutex, &db.store, &view()).unwrap();
+        let (alone, copied_when_alone) =
+            hold_embeddings_with_hook(&cache, &db.store, &view(), || Ok(())).unwrap();
+        assert!(
+            !copied_when_alone,
+            "upgrading without external readers must mutate in place without copying"
+        );
         same(&alone, &read(&db), "held by the process alone");
         let mut held = read(&db);
 
@@ -1607,7 +1767,7 @@ mod tests {
         let a = l.child("refs/heads/ticket/x/a", 1);
         let b = l.child("refs/heads/ticket/x/b", 1);
         l.sync(a, |s| put(s, "a.rs", "h2", &[(2, 4)]));
-        let slot: Mutex<Option<Arc<Embeddings>>> = Mutex::new(None);
+        let slot = HeldEmbeddingsCache::new();
         for layer in [a, b, a] {
             let store = l.open(layer, Read);
             let view = store.chunk_view(rem_graph_embed::DIM).unwrap().unwrap();
@@ -2036,5 +2196,406 @@ mod tests {
         empty.sync(ticket, |s| put(s, "a.rs", "h1", &[(1, 1), (2, 0)]));
         let view = assert_layer_matches_lens(&empty, ticket, "an empty root");
         assert!(view.segment.ids().is_empty());
+    }
+
+    #[test]
+    fn hold_embeddings_coalesces_concurrent_same_revision_loads_outside_mutex() {
+        use rem_graph_store::LensMode::{Read, Write};
+        let l = layered("hold-coalesce");
+        {
+            let mut root = l.open(1, Write);
+            put(&mut root, "a.rs", "h1", &[(1, 1), (5, 2)]);
+        }
+        let cache = Arc::new(HeldEmbeddingsCache::new());
+        // Seed revision 1, then advance the store to revision 2 so the
+        // concurrent reload exercises the `advanced()` path.
+        {
+            let store = l.open(1, Read);
+            let view = store.chunk_view(rem_graph_embed::DIM).unwrap().unwrap();
+            let first = hold_embeddings(&cache, &store, &view).unwrap();
+            assert_eq!(first.rows.ids.len(), 2);
+        }
+        l.sync(1, |s| put(s, "b.rs", "h1", &[(1, 3)]));
+
+        let loads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (proceed_tx, proceed_rx) = std::sync::mpsc::channel();
+
+        let (e1, e2) = std::thread::scope(|scope| {
+            let db = &l;
+            let cache_1 = Arc::clone(&cache);
+            let loads_1 = Arc::clone(&loads);
+            let t1 = scope.spawn(move || {
+                let store = db.open(1, Read);
+                let view = store.chunk_view(rem_graph_embed::DIM).unwrap().unwrap();
+                hold_embeddings_with_hook(&cache_1, &store, &view, || {
+                    loads_1.fetch_add(1, Ordering::SeqCst);
+                    entered_tx.send(()).unwrap();
+                    proceed_rx.recv().unwrap();
+                    Ok(())
+                })
+                .unwrap()
+            });
+
+            entered_rx.recv().unwrap();
+            // `HELD_EMBEDDINGS` state mutex must NOT be held during SQLite I/O.
+            assert!(
+                cache.state.try_lock().is_ok(),
+                "HELD_EMBEDDINGS mutex must stay unlocked during SQLite I/O"
+            );
+
+            let cache_2 = Arc::clone(&cache);
+            let loads_2 = Arc::clone(&loads);
+            let (t2_done_tx, t2_done_rx) = std::sync::mpsc::channel();
+            let t2 = scope.spawn(move || {
+                let store = db.open(1, Read);
+                let view = store.chunk_view(rem_graph_embed::DIM).unwrap().unwrap();
+                let res = hold_embeddings_with_hook(&cache_2, &store, &view, || {
+                    loads_2.fetch_add(1, Ordering::SeqCst);
+                    Ok(())
+                })
+                .unwrap();
+                t2_done_tx.send(()).unwrap();
+                res
+            });
+
+            // Follower waits on SingleFlight while leader is reading SQLite.
+            assert!(
+                t2_done_rx
+                    .recv_timeout(std::time::Duration::from_millis(30))
+                    .is_err(),
+                "follower must coalesce behind the in-flight leader for the same (db, layer)"
+            );
+            proceed_tx.send(()).unwrap();
+            (t1.join().unwrap(), t2.join().unwrap())
+        });
+
+        assert_eq!(
+            loads.load(Ordering::SeqCst),
+            1,
+            "concurrent loads of the same (db, layer) revision must read SQLite exactly once"
+        );
+        assert!(
+            Arc::ptr_eq(&e1.0, &e2.0),
+            "follower must reuse the leader's Arc<Embeddings>"
+        );
+        assert!(!e1.1, "unshared upgrade must run in place without copying");
+        assert_eq!(e1.0.rows.ids.len(), 3);
+        assert_eq!(cache.flights.in_flight_len(), 0);
+    }
+
+    #[test]
+    fn hold_embeddings_release_during_load_does_not_repopulate_cache() {
+        use rem_graph_store::LensMode::{Read, Write};
+        let l = layered("hold-release-fence");
+        {
+            let mut root = l.open(1, Write);
+            put(&mut root, "a.rs", "h1", &[(1, 1), (5, 2)]);
+        }
+        let cache = Arc::new(HeldEmbeddingsCache::new());
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (proceed_tx, proceed_rx) = std::sync::mpsc::channel();
+
+        let loaded = std::thread::scope(|scope| {
+            let db = &l;
+            let cache_1 = Arc::clone(&cache);
+            let reader = scope.spawn(move || {
+                let store = db.open(1, Read);
+                let view = store.chunk_view(rem_graph_embed::DIM).unwrap().unwrap();
+                hold_embeddings_with_hook(&cache_1, &store, &view, || {
+                    entered_tx.send(()).unwrap();
+                    proceed_rx.recv().unwrap();
+                    Ok(())
+                })
+                .unwrap()
+                .0
+            });
+
+            entered_rx.recv().unwrap();
+            // `release()` runs immediately without blocking on the in-flight SQLite read.
+            cache.release();
+            proceed_tx.send(()).unwrap();
+            reader.join().unwrap()
+        });
+
+        assert_eq!(
+            loaded.rows.ids.len(),
+            2,
+            "in-flight caller still receives the embeddings it loaded"
+        );
+        assert!(
+            cache.cached().is_none(),
+            "release_held_vectors() mid-load must prevent stale repopulation"
+        );
+        assert_eq!(cache.flights.in_flight_len(), 0);
+    }
+
+    #[test]
+    fn hold_embeddings_distinct_keys_load_in_parallel() {
+        use rem_graph_store::LensMode::{Read, Write};
+        let l = layered("hold-parallel-layers");
+        {
+            let mut root = l.open(1, Write);
+            put(&mut root, "a.rs", "h1", &[(1, 1)]);
+        }
+        let layer_a = l.child("refs/heads/ticket/x/a", 1);
+        let layer_b = l.child("refs/heads/ticket/x/b", 1);
+        l.sync(layer_a, |s| put(s, "a.rs", "h2", &[(1, 2)]));
+        l.sync(layer_b, |s| put(s, "b.rs", "h1", &[(1, 3)]));
+
+        let cache = Arc::new(HeldEmbeddingsCache::new());
+        let (a_entered_tx, a_entered_rx) = std::sync::mpsc::channel();
+        let (a_proceed_tx, a_proceed_rx) = std::sync::mpsc::channel();
+
+        std::thread::scope(|scope| {
+            let db = &l;
+            let cache_a = Arc::clone(&cache);
+            let thread_a = scope.spawn(move || {
+                let store = db.open(layer_a, Read);
+                let view = store.chunk_view(rem_graph_embed::DIM).unwrap().unwrap();
+                hold_embeddings_with_hook(&cache_a, &store, &view, || {
+                    a_entered_tx.send(()).unwrap();
+                    a_proceed_rx.recv().unwrap();
+                    Ok(())
+                })
+                .unwrap()
+                .0
+            });
+
+            a_entered_rx.recv().unwrap();
+            // Layer B must complete immediately while layer A is paused in SQLite I/O.
+            let (b_done_tx, b_done_rx) = std::sync::mpsc::channel();
+            let cache_b = Arc::clone(&cache);
+            let thread_b = scope.spawn(move || {
+                let store = db.open(layer_b, Read);
+                let view = store.chunk_view(rem_graph_embed::DIM).unwrap().unwrap();
+                let res = hold_embeddings(&cache_b, &store, &view).unwrap();
+                b_done_tx.send(res.layer).unwrap();
+            });
+
+            assert_eq!(
+                b_done_rx
+                    .recv_timeout(std::time::Duration::from_secs(2))
+                    .expect("distinct (db, layer) must not block behind layer A"),
+                layer_b
+            );
+            thread_b.join().unwrap();
+
+            a_proceed_tx.send(()).unwrap();
+            assert_eq!(thread_a.join().unwrap().layer, layer_a);
+        });
+        assert_eq!(cache.flights.in_flight_len(), 0);
+    }
+
+    #[test]
+    fn hold_embeddings_error_during_load_releases_waiter_and_cleans_flight() {
+        use rem_graph_store::LensMode::{Read, Write};
+        let l = layered("hold-error-recovery");
+        {
+            let mut root = l.open(1, Write);
+            put(&mut root, "a.rs", "h1", &[(1, 1), (5, 2)]);
+        }
+        let cache = Arc::new(HeldEmbeddingsCache::new());
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (fail_tx, fail_rx) = std::sync::mpsc::channel();
+
+        let recovered = std::thread::scope(|scope| {
+            let db = &l;
+            let cache_1 = Arc::clone(&cache);
+            let leader = scope.spawn(move || {
+                let store = db.open(1, Read);
+                let view = store.chunk_view(rem_graph_embed::DIM).unwrap().unwrap();
+                hold_embeddings_with_hook(&cache_1, &store, &view, || {
+                    entered_tx.send(()).unwrap();
+                    fail_rx.recv().unwrap();
+                    anyhow::bail!("simulated sqlite error")
+                })
+            });
+
+            entered_rx.recv().unwrap();
+
+            let cache_2 = Arc::clone(&cache);
+            let (follower_done_tx, follower_done_rx) = std::sync::mpsc::channel();
+            let follower = scope.spawn(move || {
+                let store = db.open(1, Read);
+                let view = store.chunk_view(rem_graph_embed::DIM).unwrap().unwrap();
+                let res = hold_embeddings(&cache_2, &store, &view).unwrap();
+                follower_done_tx.send(()).unwrap();
+                res
+            });
+
+            assert!(
+                follower_done_rx
+                    .recv_timeout(std::time::Duration::from_millis(30))
+                    .is_err(),
+                "follower waits while failing leader is in flight"
+            );
+            fail_tx.send(()).unwrap();
+            assert!(leader.join().unwrap().is_err(), "leader surfaces error");
+
+            follower_done_rx
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .expect("follower must wake up and take over after leader error");
+            follower.join().unwrap()
+        });
+
+        assert_eq!(recovered.rows.ids.len(), 2);
+        assert!(cache.cached().is_some(), "follower populated cache");
+        assert_eq!(cache.flights.in_flight_len(), 0);
+    }
+
+    #[test]
+    fn chunk_source_warms_active_cold_gate_only_when_embeddings_are_held() {
+        use super::super::single_flight::{
+            enter_cold_semantic_gate_on, mark_cold_semantic_loaded_on,
+        };
+        let mut d = db("chunk-source-cold-gate");
+        let project = d.store.path().parent().unwrap().to_path_buf();
+
+        // Empty-chunk store: marks warm iff sharing is enabled.
+        let gate_empty: SingleFlight<PathBuf> = SingleFlight::new();
+        let cache_empty = HeldEmbeddingsCache::new();
+        {
+            let _guard = enter_cold_semantic_gate_on(
+                &gate_empty,
+                true,
+                true,
+                &project,
+                "rem_graph_semantic",
+                true,
+            )
+            .expect("cold leader");
+            assert!(
+                chunk_source_with(&d.store, false, &cache_empty, || {
+                    mark_cold_semantic_loaded_on(&gate_empty)
+                })
+                .is_none()
+            );
+        }
+        assert!(
+            enter_cold_semantic_gate_on(
+                &gate_empty,
+                true,
+                true,
+                &project,
+                "rem_graph_semantic",
+                true,
+            )
+            .is_some(),
+            "Ok(None) with share_embeddings=false must not warm the gate"
+        );
+        {
+            let _guard = enter_cold_semantic_gate_on(
+                &gate_empty,
+                true,
+                true,
+                &project,
+                "rem_graph_semantic",
+                true,
+            )
+            .expect("cold leader");
+            assert!(
+                chunk_source_with(&d.store, true, &cache_empty, || {
+                    mark_cold_semantic_loaded_on(&gate_empty)
+                })
+                .is_none()
+            );
+        }
+        assert!(
+            enter_cold_semantic_gate_on(
+                &gate_empty,
+                true,
+                true,
+                &project,
+                "rem_graph_semantic",
+                true,
+            )
+            .is_none(),
+            "Ok(None) with share_embeddings=true warms the gate so chunkless repos do not serialize"
+        );
+
+        // Populated store: share_embeddings=false yields Held::None -> stays cold.
+        d.store.upsert_file(&record("a.rs", "h1")).unwrap();
+        d.store
+            .replace_file_chunks(
+                "a.rs",
+                "h1",
+                &[ChunkRow {
+                    start_line: 1,
+                    end_line: 3,
+                    vec: vec![1.0; rem_graph_embed::DIM],
+                    token_count: 5,
+                    terms: vec![("alpha".into(), 1)],
+                }],
+            )
+            .unwrap();
+
+        let gate_non_sharing: SingleFlight<PathBuf> = SingleFlight::new();
+        let cache = HeldEmbeddingsCache::new();
+        {
+            let _guard = enter_cold_semantic_gate_on(
+                &gate_non_sharing,
+                true,
+                true,
+                &project,
+                "rem_graph_semantic",
+                true,
+            )
+            .expect("cold leader");
+            let source = chunk_source_with(&d.store, false, &cache, || {
+                mark_cold_semantic_loaded_on(&gate_non_sharing)
+            })
+            .expect("store has chunks");
+            assert!(matches!(source.held, Held::None));
+        }
+        assert!(
+            enter_cold_semantic_gate_on(
+                &gate_non_sharing,
+                true,
+                true,
+                &project,
+                "rem_graph_semantic",
+                true,
+            )
+            .is_some(),
+            "Held::None must NOT mark the cold gate warm"
+        );
+        assert_eq!(gate_non_sharing.in_flight_len(), 0);
+
+        // Populated store with share_embeddings=true yields Held::Heap -> warms gate.
+        let gate_sharing: SingleFlight<PathBuf> = SingleFlight::new();
+        {
+            let _guard = enter_cold_semantic_gate_on(
+                &gate_sharing,
+                true,
+                true,
+                &project,
+                "rem_graph_semantic",
+                true,
+            )
+            .expect("cold leader");
+            let source = chunk_source_with(&d.store, true, &cache, || {
+                mark_cold_semantic_loaded_on(&gate_sharing)
+            })
+            .expect("store has chunks");
+            assert!(matches!(source.held, Held::Heap(_)));
+            assert_eq!(
+                gate_sharing.in_flight_len(),
+                0,
+                "mark_cold_semantic_loaded releases waiters immediately after load"
+            );
+        }
+        assert!(
+            enter_cold_semantic_gate_on(
+                &gate_sharing,
+                true,
+                true,
+                &project,
+                "rem_graph_semantic",
+                true,
+            )
+            .is_none(),
+            "Held::Heap must mark the cold gate warm"
+        );
     }
 }
