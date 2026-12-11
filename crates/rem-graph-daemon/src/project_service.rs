@@ -19,6 +19,8 @@ use serde_json::json;
 
 use crate::peer::{DaemonPeer, classify_daemon_hello};
 use crate::session::read_daemon_hello;
+use crate::sync_control::{DaemonSyncOutcome, request_daemon_sync};
+use crate::sync_queue::SyncErrorCode;
 use crate::transport::{Rendezvous, Stream, connect};
 
 const CONNECT_RETRY_INTERVAL: Duration = Duration::from_millis(25);
@@ -78,10 +80,11 @@ pub fn project_service_broker(no_watch: bool) -> rem_graph_mcp::ProjectServiceBr
 /// The existing-index check precedes every process or sync action, so this path
 /// never creates `.rem-graph` and never turns an arbitrary `projectPath` into a
 /// default project. The daemon starts first: its watcher is already subscribed
-/// while the synchronous catch-up runs, closing the scan-to-watch gap. A
-/// concurrent daemon startup catch-up is harmless because the permanent index
-/// lease serializes writers; this final catch-up runs after whichever pass won
-/// the lease and therefore observes its result before the tool query executes.
+/// while the catch-up runs, closing the scan-to-watch gap. The catch-up routes
+/// through the daemon's coalesced `SyncCoordinator` (`request_daemon_sync`) so
+/// concurrent `projectPath` calls or an active watcher never contend on a
+/// 30-second `sync.lock` timeout, falling back to direct `sync_project_once`
+/// only when the attached daemon does not support streaming control sync.
 pub fn retain_project_daemon(project_root: &Path, no_watch: bool) -> Result<ProjectDaemonLease> {
     let project_root = live_service_root(project_root)?;
 
@@ -96,25 +99,68 @@ pub fn retain_project_daemon(project_root: &Path, no_watch: bool) -> Result<Proj
     }
 
     let lease = connect_project_daemon_bounded(project_root.clone())?;
-    match rem_graph_watch::sync_project_once(&project_root) {
-        Ok(_) => {}
+    catch_up_project_daemon_with(
+        &project_root,
+        |root| request_daemon_sync(root, false, |_| {}),
+        |root| rem_graph_watch::sync_project_once(root).map(|_| ()),
+    )?;
+    Ok(lease)
+}
+
+fn catch_up_project_daemon_with(
+    project_root: &Path,
+    request_sync: impl FnOnce(&Path) -> Result<DaemonSyncOutcome>,
+    fallback_sync: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
+    let catchup_context = || {
+        format!(
+            "catching up explicit projectPath {} before its first result",
+            project_root.display()
+        )
+    };
+    match request_sync(project_root).with_context(catchup_context)? {
+        DaemonSyncOutcome::Done(_) => Ok(()),
         // The worktree is not what its layer holds yet (a dirty root with
         // children, a branch mid-rebase): the index stays at its last
         // consistent state and answers from it, as it does behind a lagging
         // daemon; the daemon's watcher owes the sync and reports it.
-        Err(err) if rem_graph_watch::is_sync_paused(&err) => {
-            tracing::warn!(error = %err, "projectPath catch-up paused; answering from the index as it is");
+        DaemonSyncOutcome::Failed {
+            code: SyncErrorCode::Paused,
+            message,
+        } => {
+            tracing::warn!(
+                error = %message,
+                "projectPath catch-up paused; answering from the index as it is"
+            );
+            Ok(())
         }
-        Err(err) => {
-            return Err(err).with_context(|| {
-                format!(
-                    "catching up explicit projectPath {} before its first result",
-                    project_root.display()
-                )
-            });
+        DaemonSyncOutcome::Unsupported { detail }
+        | DaemonSyncOutcome::OlderDaemon { version: detail }
+        | DaemonSyncOutcome::ForeignDaemon { detail }
+        | DaemonSyncOutcome::Unavailable { detail, .. }
+        | DaemonSyncOutcome::WrongRegion {
+            message: detail, ..
+        } => {
+            tracing::debug!(
+                detail = %detail,
+                "daemon sync unavailable for explicit projectPath; falling back to direct catch-up"
+            );
+            match fallback_sync(project_root) {
+                Ok(()) => Ok(()),
+                Err(err) if rem_graph_watch::is_sync_paused(&err) => {
+                    tracing::warn!(
+                        error = %err,
+                        "projectPath catch-up paused; answering from the index as it is"
+                    );
+                    Ok(())
+                }
+                Err(err) => Err(err).with_context(catchup_context),
+            }
+        }
+        DaemonSyncOutcome::Failed { message, .. } => {
+            Err(anyhow::anyhow!("{message}")).with_context(catchup_context)
         }
     }
-    Ok(lease)
 }
 
 /// Start/attach the existing project's shared daemon and retain a passive
@@ -297,5 +343,102 @@ mod tests {
         assert!(error.to_string().contains("unindexed project"));
         assert!(!root.join(".rem-graph").exists());
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn catch_up_uses_daemon_sync_without_fallback_on_done_and_paused() {
+        let root = Path::new("/tmp/project");
+        let mut fallback_calls = 0usize;
+        catch_up_project_daemon_with(
+            root,
+            |_| {
+                Ok(DaemonSyncOutcome::Done(
+                    rem_graph_watch::SyncOutcome::default(),
+                ))
+            },
+            |_| {
+                fallback_calls += 1;
+                Ok(())
+            },
+        )
+        .expect("Done should succeed");
+        assert_eq!(fallback_calls, 0);
+
+        catch_up_project_daemon_with(
+            root,
+            |_| {
+                Ok(DaemonSyncOutcome::Failed {
+                    code: SyncErrorCode::Paused,
+                    message: "root worktree is dirty".into(),
+                })
+            },
+            |_| {
+                fallback_calls += 1;
+                Ok(())
+            },
+        )
+        .expect("Paused should warn and allow answering from existing index");
+        assert_eq!(fallback_calls, 0);
+    }
+
+    #[test]
+    fn catch_up_falls_back_on_unsupported_and_unavailable_and_fails_closed_on_errors() {
+        let root = Path::new("/tmp/project");
+        for outcome in [
+            DaemonSyncOutcome::Unsupported {
+                detail: "older build".into(),
+            },
+            DaemonSyncOutcome::OlderDaemon {
+                version: "0.57.0".into(),
+            },
+            DaemonSyncOutcome::ForeignDaemon {
+                detail: "99.0.0".into(),
+            },
+            DaemonSyncOutcome::Unavailable {
+                detail: "no socket".into(),
+                permission_denied: true,
+            },
+            DaemonSyncOutcome::WrongRegion {
+                message: "wrong region".into(),
+                branch: Some("feat".into()),
+                region: Some("buf".into()),
+            },
+        ] {
+            let mut fallback_calls = 0usize;
+            catch_up_project_daemon_with(
+                root,
+                |_| Ok(outcome.clone()),
+                |_| {
+                    fallback_calls += 1;
+                    Ok(())
+                },
+            )
+            .expect("fallback should succeed");
+            assert_eq!(fallback_calls, 1, "expected fallback for {outcome:?}");
+        }
+
+        for code in [
+            SyncErrorCode::QueueFull,
+            SyncErrorCode::Cancelled,
+            SyncErrorCode::Failed,
+        ] {
+            let mut fallback_calls = 0usize;
+            let err = catch_up_project_daemon_with(
+                root,
+                |_| {
+                    Ok(DaemonSyncOutcome::Failed {
+                        code,
+                        message: "sync refused".into(),
+                    })
+                },
+                |_| {
+                    fallback_calls += 1;
+                    Ok(())
+                },
+            )
+            .expect_err("non-paused daemon failure must fail closed");
+            assert_eq!(fallback_calls, 0, "must not fallback on {code:?}");
+            assert!(format!("{err:#}").contains("sync refused"), "{err:#}");
+        }
     }
 }

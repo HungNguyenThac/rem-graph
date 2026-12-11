@@ -555,7 +555,18 @@ fn worker_loop(coordinator: Arc<SyncCoordinator>, key: PathBuf) {
         );
 
         let terminal = match result {
-            Ok(outcome) => SyncBatchState::Done(Arc::new(outcome)),
+            Ok(outcome) => {
+                tracing::info!(
+                    worktree = %key.display(),
+                    waiters = batch_tx.receiver_count(),
+                    reanchor,
+                    files_reindexed = outcome.files_reindexed,
+                    files_removed = outcome.files_removed,
+                    duration_ms = outcome.duration_ms,
+                    "daemon sync batch completed"
+                );
+                SyncBatchState::Done(Arc::new(outcome))
+            }
             Err(err) => SyncBatchState::Failed(err),
         };
 
