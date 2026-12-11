@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import "../../../resources.css";
 import MarketingShell from "../MarketingShell.vue";
 import PageHero from "../primitives/PageHero.vue";
 import CtaBanner from "../primitives/CtaBanner.vue";
@@ -72,6 +73,8 @@ const selectCategory = (catId: string) => {
       <div class="rgh-container">
         <a
           :href="link(copy.featured.post.href)"
+          :target="copy.featured.post.external ? '_blank' : undefined"
+          :rel="copy.featured.post.external ? 'noopener noreferrer' : undefined"
           class="rgh-blog-featured js-reveal-up"
         >
           <div class="rgh-blog-featured-media">

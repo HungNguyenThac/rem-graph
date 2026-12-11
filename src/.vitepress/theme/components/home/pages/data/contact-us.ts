@@ -59,6 +59,8 @@ export interface ContactPageCopy {
     successTitle: string;
     successBody: string;
     successIssueCta: string;
+    successSecurityBody: string;
+    successSecurityCta: string;
     resetCta: string;
     validation: ContactValidationMessages;
   };
@@ -102,18 +104,19 @@ export function validateContactForm(
   };
 }
 
+export const SECURITY_POLICY_URL = `${REPO_URL}/blob/main/SECURITY.md`;
+
 export function buildGitHubIssueHref(values: ContactFormValues): string {
+  if (values.topic.trim() === "security-disclosure") {
+    return SECURITY_POLICY_URL;
+  }
   const title = `[${values.topic || "inquiry"}] ${values.organization.trim() || values.name.trim()}`;
-  const body = [
-    `Name: ${values.name.trim()}`,
-    values.organization.trim() ? `Organization: ${values.organization.trim()}` : "",
-    `Topic: ${values.topic.trim()}`,
-    "",
-    values.message.trim(),
-  ]
-    .filter(Boolean)
-    .join("\n");
-  const params = new URLSearchParams({ title, body });
+  const lines = [`Name: ${values.name.trim()}`];
+  if (values.organization.trim()) {
+    lines.push(`Organization: ${values.organization.trim()}`);
+  }
+  lines.push(`Topic: ${values.topic.trim()}`, "", values.message.trim());
+  const params = new URLSearchParams({ title, body: lines.join("\n") });
   return `${REPO_URL}/issues/new?${params.toString()}`;
 }
 
@@ -143,7 +146,8 @@ export const CONTACT_PAGE_DATA: Record<HomeLocale, ContactPageCopy> = {
         { value: "enterprise-layer-lens", label: "Enterprise / Layer-Lens monorepo rollout" },
         { value: "agent-mcp", label: "AI coding agent & MCP integration" },
         { value: "language-extractor", label: "Language extractor or grammar request" },
-        { value: "bug-security", label: "Bug report or security disclosure" },
+        { value: "bug-report", label: "Bug report or parser edge case" },
+        { value: "security-disclosure", label: "Security disclosure (private via SECURITY.md)" },
       ],
       messageLabel: "How can we help? *",
       messagePlaceholder: "Share repository size, primary languages, or the workflow you want to verify...",
@@ -154,6 +158,9 @@ export const CONTACT_PAGE_DATA: Record<HomeLocale, ContactPageCopy> = {
       successBody:
         "Your inquiry passed client-side validation. Because RemGraph's site runs 100% statically with zero tracking, continue via the prefilled GitHub issue link below so maintainers can respond publicly.",
       successIssueCta: "Open Prefilled GitHub Issue →",
+      successSecurityBody:
+        "Security reports must not be posted in public GitHub Issues. Follow the private disclosure instructions in SECURITY.md so maintainers can triage safely.",
+      successSecurityCta: "Open SECURITY.md Policy →",
       resetCta: "Edit or send another message",
       validation: {
         nameRequired: "Please enter your name.",
@@ -233,7 +240,8 @@ export const CONTACT_PAGE_DATA: Record<HomeLocale, ContactPageCopy> = {
         { value: "enterprise-layer-lens", label: "团队 / Layer-Lens 单仓部署" },
         { value: "agent-mcp", label: "AI 编码助手与 MCP 集成" },
         { value: "language-extractor", label: "新语言提取器或语法支持" },
-        { value: "bug-security", label: "缺陷反馈或安全问题报告" },
+        { value: "bug-report", label: "缺陷反馈或解析边界问题" },
+        { value: "security-disclosure", label: "安全漏洞披露（按 SECURITY.md 私密通道）" },
       ],
       messageLabel: "请描述你的需求 *",
       messagePlaceholder: "请填写仓库文件规模、语言栈或希望验证的工作流……",
@@ -244,6 +252,9 @@ export const CONTACT_PAGE_DATA: Record<HomeLocale, ContactPageCopy> = {
       successBody:
         "你的内容已通过客户端校验。由于 RemGraph 站点 100% 静态部署且零追踪，请点击下方按钮前往预填好的 GitHub Issue 页面，以便维护者及时回复。",
       successIssueCta: "打开预填的 GitHub Issue →",
+      successSecurityBody:
+        "请勿在公开 GitHub Issue 中披露安全漏洞。请按照 SECURITY.md 中的负责任披露流程私下联系维护者。",
+      successSecurityCta: "查看 SECURITY.md 安全策略 →",
       resetCta: "修改或重新填写",
       validation: {
         nameRequired: "请输入你的姓名。",
@@ -323,7 +334,8 @@ export const CONTACT_PAGE_DATA: Record<HomeLocale, ContactPageCopy> = {
         { value: "enterprise-layer-lens", label: "Triển khai Enterprise / Layer-Lens cho monorepo" },
         { value: "agent-mcp", label: "Tích hợp AI coding agent & MCP" },
         { value: "language-extractor", label: "Yêu cầu bộ trích xuất ngôn ngữ mới" },
-        { value: "bug-security", label: "Báo lỗi hoặc phản hồi bảo mật" },
+        { value: "bug-report", label: "Báo lỗi hoặc trường hợp biên parser" },
+        { value: "security-disclosure", label: "Báo cáo lỗ hổng bảo mật (kênh riêng qua SECURITY.md)" },
       ],
       messageLabel: "Chúng tôi có thể hỗ trợ gì? *",
       messagePlaceholder: "Mô tả quy mô kho mã, ngôn ngữ chính hoặc quy trình bạn muốn kiểm chứng...",
@@ -334,6 +346,9 @@ export const CONTACT_PAGE_DATA: Record<HomeLocale, ContactPageCopy> = {
       successBody:
         "Yêu cầu của bạn đã qua kiểm tra hợp lệ phía trình duyệt. Vì trang RemGraph chạy tĩnh 100% không theo dõi, hãy tiếp tục qua liên kết GitHub Issue điền sẵn bên dưới để nhóm bảo trì phản hồi.",
       successIssueCta: "Mở GitHub Issue đã điền sẵn →",
+      successSecurityBody:
+        "Không đăng chi tiết lỗ hổng bảo mật lên GitHub Issue công khai. Vui lòng làm theo hướng dẫn báo cáo riêng tư trong SECURITY.md để nhóm bảo trì xử lý an toàn.",
+      successSecurityCta: "Mở chính sách SECURITY.md →",
       resetCta: "Chỉnh sửa hoặc gửi tin nhắn khác",
       validation: {
         nameRequired: "Vui lòng nhập họ và tên.",

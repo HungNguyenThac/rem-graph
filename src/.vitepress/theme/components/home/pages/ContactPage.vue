@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from "vue";
+import "../../../resources.css";
 import MarketingShell from "../MarketingShell.vue";
 import PageHero from "../primitives/PageHero.vue";
 import CtaBanner from "../primitives/CtaBanner.vue";
@@ -34,6 +35,7 @@ const form = reactive<ContactFormValues>({
 const errors = ref<Partial<Record<keyof ContactFormValues, string>>>({});
 const submitted = ref(false);
 const issueHref = ref("");
+const isSecurityTopic = computed(() => form.topic.trim() === "security-disclosure");
 
 const handleSubmit = () => {
   const result = validateContactForm(form, copy.value.form.validation);
@@ -88,7 +90,9 @@ const handleReset = () => {
               data-contact-status="success"
             >
               <h3 class="rgh-sub-card-title">{{ copy.form.successTitle }}</h3>
-              <p class="rgh-sub-card-desc">{{ copy.form.successBody }}</p>
+              <p class="rgh-sub-card-desc">
+                {{ isSecurityTopic ? copy.form.successSecurityBody : copy.form.successBody }}
+              </p>
               <div class="rgh-contact-success-actions">
                 <a
                   :href="issueHref"
@@ -96,7 +100,7 @@ const handleReset = () => {
                   rel="noopener noreferrer"
                   class="rgh-btn rgh-btn-orange"
                 >
-                  {{ copy.form.successIssueCta }}
+                  {{ isSecurityTopic ? copy.form.successSecurityCta : copy.form.successIssueCta }}
                 </a>
                 <button
                   type="button"

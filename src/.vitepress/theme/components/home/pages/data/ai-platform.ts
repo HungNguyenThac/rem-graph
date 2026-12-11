@@ -1,15 +1,15 @@
 import type { LocalizedProductPage } from "../product-types";
 
-const AI_PLATFORM_MCP_CLI = `# 1. Index repository & initialize domain memory
+const AI_PLATFORM_MCP_CLI = `# 1. Index repository & inspect domain term conventions
 rem-graph init .
-rem-graph terms init
+rem-graph terms guide
 
-# 2. Configure MCP for Claude Code, Cursor, Codex, or OpenCode
-rem-graph setup
+# 2. Wire MCP for Claude Code, Cursor, Codex, or OpenCode
+rem-graph install
 
 # 3. Deterministic agent queries (same graph in CLI & MCP)
-rem-graph explore "checkout validation" --limit 8
-rem-graph callers apply_discount --depth 2
+rem-graph explore "checkout validation" --max-files 8
+rem-graph callers apply_discount --limit 20
 rem-graph impact apply_discount --depth 2`;
 
 export const AI_PLATFORM_DATA: LocalizedProductPage = {

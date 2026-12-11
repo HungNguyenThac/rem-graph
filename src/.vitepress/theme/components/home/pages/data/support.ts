@@ -2,9 +2,10 @@ import type { LocalizedProductPage } from "../product-types";
 
 const REPO_URL = "https://github.com/HungNguyenThac/rem-graph";
 
-const SUPPORT_DIAG_CLI = `# 1. Check installed version & local daemon state
+const SUPPORT_DIAG_CLI = `# 1. Check installed version, index/WAL state & running MCP servers
 rem-graph --version
-rem-graph daemon status
+rem-graph status .
+rem-graph mcp list
 
 # 2. Inspect Layer-Lens worktree hierarchy & sync with debug trace
 rem-graph layers .
@@ -46,7 +47,7 @@ export const SUPPORT_DATA: LocalizedProductPage = {
           "Because CLI and MCP share the exact same deterministic SQLite/FTS5 query engine, every agent issue can be reproduced directly in your shell without waiting on a hosted SaaS support queue.",
         bullets: [
           "Run rem-graph sync . --debug or rem-graph index . --debug-log /tmp/rem-graph-index.jsonl to capture structured parser timings and skipped files.",
-          "Inspect daemon health and shared memory state with rem-graph daemon status.",
+          "Inspect index/WAL health with rem-graph status . and active MCP servers with rem-graph mcp list (or rem-graph http status).",
           "Verify Layer-Lens parent/child branch mappings with rem-graph layers <project>.",
           "Check MCP configuration paths for Claude Code, Cursor, Codex, and OpenCode in the Agents Guide.",
         ],
@@ -56,7 +57,7 @@ export const SUPPORT_DATA: LocalizedProductPage = {
           kind: "table",
           columns: ["Symptom", "First Local Check", "Reference Doc"],
           rows: [
-            [{ text: "Agent cannot see MCP tools", strong: true }, { code: "rem-graph setup" }, { text: "Agents Guide" }],
+            [{ text: "Agent cannot see MCP tools", strong: true }, { code: "rem-graph install" }, { text: "Agents Guide" }],
             [{ text: "Missing symbols or parser edge case", strong: true }, { code: "rem-graph index . --debug" }, { text: "Troubleshooting" }],
             [{ text: "Child worktree out of sync", strong: true }, { code: "rem-graph layers ." }, { text: "Layer-Lens" }],
             [{ text: "Stale flows in pull request", strong: true }, { code: "rem-graph flows check" }, { text: "CLI Reference" }],
@@ -172,7 +173,7 @@ export const SUPPORT_DATA: LocalizedProductPage = {
           "由于 CLI 与 MCP 共用同一套确定性 SQLite/FTS5 查询引擎，任何编码助手遇到的问题都可以在终端直接复现，无需等待云端工单排队。",
         bullets: [
           "运行 rem-graph sync . --debug 或 rem-graph index . --debug-log /tmp/rem-graph-index.jsonl 记录解析耗时与跳过文件。",
-          "使用 rem-graph daemon status 检查共享守护进程状态与内存。",
+          "使用 rem-graph status . 检查索引与 WAL 状态，并用 rem-graph mcp list（或 rem-graph http status）查看运行中的 MCP 服务。",
           "使用 rem-graph layers <project> 检查 Layer-Lens 父子分支挂载关系。",
           "在编码助手接入指南中核对 Claude Code、Cursor、Codex 与 OpenCode 的 MCP 配置路径。",
         ],
@@ -182,7 +183,7 @@ export const SUPPORT_DATA: LocalizedProductPage = {
           kind: "table",
           columns: ["常见现象", "首选本机检查", "参考文档"],
           rows: [
-            [{ text: "Agent 看不到 MCP 工具", strong: true }, { code: "rem-graph setup" }, { text: "接入编码助手" }],
+            [{ text: "Agent 看不到 MCP 工具", strong: true }, { code: "rem-graph install" }, { text: "接入编码助手" }],
             [{ text: "缺少符号或语法边界问题", strong: true }, { code: "rem-graph index . --debug" }, { text: "故障排查" }],
             [{ text: "子工作树视图未同步", strong: true }, { code: "rem-graph layers ." }, { text: "Layer-Lens" }],
             [{ text: "PR 业务流校验失败", strong: true }, { code: "rem-graph flows check" }, { text: "CLI 参考" }],
@@ -298,7 +299,7 @@ export const SUPPORT_DATA: LocalizedProductPage = {
           "Vì CLI và MCP dùng chung một động cơ truy vấn SQLite/FTS5 xác định, mọi sự cố của coding agent đều có thể tái lập trực tiếp trong shell mà không cần chờ hàng đợi ticket SaaS.",
         bullets: [
           "Chạy rem-graph sync . --debug hoặc rem-graph index . --debug-log /tmp/rem-graph-index.jsonl để ghi thời gian phân tích và tệp bị bỏ qua.",
-          "Kiểm tra trạng thái daemon cục bộ bằng rem-graph daemon status.",
+          "Kiểm tra trạng thái index/WAL bằng rem-graph status . và các tiến trình MCP đang chạy bằng rem-graph mcp list (hoặc rem-graph http status).",
           "Kiểm tra cấu trúc nhánh cha/con Layer-Lens bằng rem-graph layers <project>.",
           "Đối chiếu đường dẫn cấu hình MCP cho Claude Code, Cursor, Codex và OpenCode trong Hướng dẫn Agents.",
         ],
@@ -308,7 +309,7 @@ export const SUPPORT_DATA: LocalizedProductPage = {
           kind: "table",
           columns: ["Triệu chứng", "Lệnh kiểm tra đầu tiên", "Tài liệu tham khảo"],
           rows: [
-            [{ text: "Agent không thấy công cụ MCP", strong: true }, { code: "rem-graph setup" }, { text: "Hướng dẫn Agents" }],
+            [{ text: "Agent không thấy công cụ MCP", strong: true }, { code: "rem-graph install" }, { text: "Hướng dẫn Agents" }],
             [{ text: "Thiếu symbol hoặc biên cú pháp", strong: true }, { code: "rem-graph index . --debug" }, { text: "Xử lý sự cố" }],
             [{ text: "Worktree con chưa đồng bộ", strong: true }, { code: "rem-graph layers ." }, { text: "Layer-Lens" }],
             [{ text: "Flow bị lệch trên pull request", strong: true }, { code: "rem-graph flows check" }, { text: "Tham chiếu CLI" }],

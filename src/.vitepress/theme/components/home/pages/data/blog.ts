@@ -145,7 +145,7 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
           readTime: "5 min read",
           title: "Deterministic Business Flows: Catching Call-Chain Drift in CI",
           excerpt:
-            "Store critical execution flows in git under .rem-graph/ and validate live symbol reachability on every PR with rem-graph flows check.",
+            "Store declared business flows in git, inspect observed call evidence with rem-graph flows show, and fail CI on missing or ambiguous step symbols with rem-graph flows check.",
           metric: "Zero-network CI gate",
           img: "/rem-graph-flows-dark.webp",
           imgAlt: "RemGraph Business Flows verification diagram",
@@ -286,7 +286,7 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
           readTime: "约 5 分钟",
           title: "确定性业务流：在 CI 中拦截关键调用链漂移",
           excerpt:
-            "将核心执行链以文件保存在 .rem-graph/，每次 PR 自动运行 rem-graph flows check 校验实时符号可达性。",
+            "将核心业务流声明纳入 Git 管理，通过 rem-graph flows show 查看步骤间的实测调用证据，并在每次 PR 用 rem-graph flows check 拦截缺失或歧义步骤。",
           metric: "零网络 CI 门禁",
           img: "/rem-graph-flows-dark.webp",
           imgAlt: "RemGraph 业务流校验示意图",
@@ -427,7 +427,7 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
           readTime: "5 phút đọc",
           title: "Business Flows xác định: Chặn lệch chuỗi gọi nghiệp vụ ngay trong CI",
           excerpt:
-            "Lưu luồng thực thi trọng yếu trong git dưới .rem-graph/ và xác minh tính liên kết symbol trên từng PR bằng rem-graph flows check.",
+            "Lưu các luồng nghiệp vụ đã khai báo trong git, xem bằng chứng cạnh gọi thực tế bằng rem-graph flows show và chặn bước thiếu hoặc nhập nhằng trên mỗi PR với rem-graph flows check.",
           metric: "Cổng CI không mạng",
           img: "/rem-graph-flows-dark.webp",
           imgAlt: "Sơ đồ xác minh Business Flows của RemGraph",

@@ -13,6 +13,7 @@ import {
 } from "../../src/.vitepress/theme/components/home/pages/data/blog.ts";
 import {
   CONTACT_PAGE_DATA,
+  SECURITY_POLICY_URL,
   buildGitHubIssueHref,
   validateContactForm,
 } from "../../src/.vitepress/theme/components/home/pages/data/contact-us.ts";
@@ -138,6 +139,16 @@ test("Contact form validates required fields and builds a prefilled GitHub issue
   assert.equal(empty.errors.topic, msgs.topicRequired);
   assert.equal(empty.errors.message, msgs.messageTooShort);
 
+  const whitespace = validateContactForm(
+    { name: "   ", email: "   ", organization: "", topic: "   ", message: "         " },
+    msgs,
+  );
+  assert.equal(whitespace.valid, false);
+  assert.equal(whitespace.errors.name, msgs.nameRequired);
+  assert.equal(whitespace.errors.email, msgs.emailInvalid);
+  assert.equal(whitespace.errors.topic, msgs.topicRequired);
+  assert.equal(whitespace.errors.message, msgs.messageTooShort);
+
   const validValues = {
     name: "Ada Lovelace",
     email: "ada@example.com",
@@ -149,11 +160,21 @@ test("Contact form validates required fields and builds a prefilled GitHub issue
   assert.equal(ok.valid, true);
   assert.deepEqual(ok.errors, {});
 
-  const url = new URL(buildGitHubIssueHref(validValues));
+  const href = buildGitHubIssueHref(validValues);
+  const url = new URL(href);
   assert.equal(url.origin, "https://github.com");
   assert.equal(url.pathname, "/HungNguyenThac/rem-graph/issues/new");
   assert.match(url.searchParams.get("title") ?? "", /enterprise-layer-lens/);
-  assert.match(url.searchParams.get("body") ?? "", /Ada Lovelace/);
+  const body = url.searchParams.get("body") ?? "";
+  assert.match(body, /Ada Lovelace/);
+  assert.ok(!href.includes("ada@example.com"), "public issue URL must not include email");
+  assert.ok(body.includes("\n\nWe run 8 parallel agent worktrees"), "blank line before message");
+
+  const securityHref = buildGitHubIssueHref({
+    ...validValues,
+    topic: "security-disclosure",
+  });
+  assert.equal(securityHref, SECURITY_POLICY_URL);
 });
 
 test("Customer Stories Hub filters stories by scenario and preserves locale parity", () => {

@@ -97,7 +97,7 @@ export const CUSTOMER_STORIES_DATA: Record<HomeLocale, BlogHubCopy<CaseStudyCate
           readTime: "flows check",
           title: "Catching Broken Checkout & Auth Call Chains Before Merge in CI",
           excerpt:
-            "Encoding critical business flows in git and running rem-graph flows check in CI flags renamed or disconnected handlers deterministically with zero network calls.",
+            "Encoding critical business flows in git and running rem-graph flows check in CI flags missing or ambiguous step symbols deterministically (while flows show surfaces observed calls) with zero network calls.",
           metric: "Zero-egress CI gate",
           img: "/rem-graph-flows-dark.webp",
           imgAlt: "Business Flows CI verification gate diagram",
@@ -238,7 +238,7 @@ export const CUSTOMER_STORIES_DATA: Record<HomeLocale, BlogHubCopy<CaseStudyCate
           readTime: "flows check",
           title: "在 CI 合并前自动拦截核心业务调用链断裂",
           excerpt:
-            "将关键业务执行流随代码提交至 Git，并在 CI 中离线运行 rem-graph flows check，自动发现被重命名或断开的处理函数。",
+            "将关键业务流随代码提交至 Git，在 CI 中离线运行 rem-graph flows check 确定性拦截缺失或歧义的步骤符号（并可用 flows show 查看实测调用证据）。",
           metric: "零外发 CI 门禁",
           img: "/rem-graph-flows-dark.webp",
           imgAlt: "Business Flows CI 校验门禁示意图",
@@ -379,7 +379,7 @@ export const CUSTOMER_STORIES_DATA: Record<HomeLocale, BlogHubCopy<CaseStudyCate
           readTime: "flows check",
           title: "Phát Hiện Đứt Gãy Chuỗi Gọi Nghiệp Vụ Trước Khi Merge Trong CI",
           excerpt:
-            "Lưu các luồng nghiệp vụ trọng yếu trong git và chạy rem-graph flows check trong CI để phát hiện hàm bị đổi tên hoặc đứt liên kết mà không cần mạng.",
+            "Lưu các luồng nghiệp vụ trọng yếu trong git và chạy rem-graph flows check trong CI để chặn xác định các bước bị thiếu hoặc nhập nhằng (còn flows show hiển thị cạnh gọi thực tế) mà không cần mạng.",
           metric: "Cổng CI không egress",
           img: "/rem-graph-flows-dark.webp",
           imgAlt: "Sơ đồ cổng kiểm tra CI Business Flows",

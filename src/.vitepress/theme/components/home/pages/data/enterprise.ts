@@ -15,8 +15,8 @@ const ENTERPRISE_CI_GATE_CLI = `# Verify git-tracked business flows in CI (zero 
 rem-graph sync ~/src/monorepo
 rem-graph flows check -p ~/src/monorepo
 
-# Run local MCP + viewer daemon with deterministic SQLite/FTS5 storage
-rem-graph daemon status
+# Inspect index status & transitive impact on local SQLite/FTS5 storage
+rem-graph status ~/src/monorepo
 rem-graph impact checkout_order -p ~/src/monorepo-agent-a --depth 2`;
 
 export const ENTERPRISE_DATA: LocalizedProductPage = {
@@ -96,7 +96,7 @@ export const ENTERPRISE_DATA: LocalizedProductPage = {
         eyebrow: "CI FLOW GATES & GOVERNANCE",
         title: "Catch architectural drift and broken business flows before merge",
         description:
-          "Store domain terms and critical business flows in git under .rem-graph/. Run rem-graph flows check in CI to verify every documented execution chain still resolves against live symbols and call edges.",
+          "Store domain terms and critical business flows in git. Inspect observed call evidence between steps with rem-graph flows show, and run rem-graph flows check in CI to fail on missing or ambiguous declared step symbols.",
         bullets: [
           "Deterministic verification: identical inputs produce identical graph edges and CI pass/fail results.",
           "Git-tracked Terms & Flows review cleanly in pull requests alongside code changes.",
@@ -249,7 +249,7 @@ export const ENTERPRISE_DATA: LocalizedProductPage = {
         eyebrow: "CI 流程门禁与架构治理",
         title: "在合并前拦截架构漂移与业务链路断裂",
         description:
-          "将领域术语与核心业务流程以 git 文件保存在 .rem-graph/ 下。在 CI 中运行 rem-graph flows check，自动校验每条关键执行链是否仍与真实符号和调用边一致。",
+          "将领域术语与核心业务流程以 git 文件纳入版本控制。用 rem-graph flows show 查看步骤间的实测调用证据，并在 CI 中运行 rem-graph flows check，自动拦截缺失或歧义的声明步骤。",
         bullets: [
           "确定性校验：相同代码输入始终产出一致的图谱边与 CI 通过/失败结果。",
           "Terms 与 Flows 随代码 PR 一起评审，避免文档与实现长期脱节。",
@@ -402,7 +402,7 @@ export const ENTERPRISE_DATA: LocalizedProductPage = {
         eyebrow: "CỔNG KIỂM TRA CI FLOW & QUẢN TRỊ",
         title: "Phát hiện lệch kiến trúc và đứt gãy luồng nghiệp vụ trước khi merge",
         description:
-          "Lưu thuật ngữ miền và luồng nghiệp vụ trọng yếu trực tiếp trong git dưới .rem-graph/. Chạy rem-graph flows check trong CI để xác minh mọi chuỗi thực thi vẫn khớp với symbol và cạnh gọi thực tế.",
+          "Lưu thuật ngữ miền và luồng nghiệp vụ trọng yếu trực tiếp trong git. Xem bằng chứng cạnh gọi thực tế giữa các bước bằng rem-graph flows show và chạy rem-graph flows check trong CI để chặn các bước bị thiếu hoặc nhập nhằng.",
         bullets: [
           "Xác minh xác định: cùng mã nguồn luôn cho cùng cạnh đồ thị và kết quả CI pass/fail.",
           "Terms & Flows theo dõi bằng git giúp review trực tiếp trong pull request cùng thay đổi mã.",

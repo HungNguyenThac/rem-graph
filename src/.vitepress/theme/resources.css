@@ -1,0 +1,203 @@
+/* Blog Hub Featured & Thumbnails (scoped under .rgh-root) */
+.rgh-root .rgh-blog-featured {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+  padding: 20px;
+  border-radius: 16px;
+  border: 1px solid var(--rgh-border);
+  background: var(--rgh-surface-card);
+  text-decoration: none !important;
+  transition: border-color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.rgh-root .rgh-blog-featured:hover {
+  border-color: var(--rgh-pill-border);
+  transform: translateY(-2px);
+  box-shadow: 0 12px 30px rgba(35, 31, 32, 0.08);
+}
+
+@media (min-width: 900px) {
+  .rgh-root .rgh-blog-featured {
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+    align-items: center;
+    padding: 28px;
+    gap: 32px;
+  }
+}
+
+.rgh-root .rgh-blog-featured-media,
+.rgh-root .rgh-blog-thumb {
+  overflow: hidden;
+  border-radius: 12px;
+  border: 1px solid var(--rgh-border-subtle);
+  background: #1a1718;
+  aspect-ratio: 16 / 9;
+}
+
+.rgh-root .rgh-blog-featured-media img,
+.rgh-root .rgh-blog-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.rgh-root .rgh-blog-featured-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rgh-root .rgh-blog-featured-title {
+  margin: 0;
+  font-size: clamp(22px, 2.4vw, 30px);
+  line-height: 1.22;
+  letter-spacing: -0.02em;
+  color: var(--rgh-ink);
+}
+
+.rgh-root .rgh-blog-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.rgh-root .rgh-blog-date {
+  font-size: 12px;
+  color: var(--rgh-ink-soft);
+}
+
+.rgh-root .rgh-blog-card .rgh-blog-thumb {
+  margin-bottom: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rgh-root .rgh-blog-featured {
+    transition: none;
+  }
+
+  .rgh-root .rgh-blog-featured:hover {
+    transform: none;
+  }
+}
+
+/* Contact Page Form & Channels (scoped under .rgh-root) */
+.rgh-root .rgh-contact-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 32px;
+}
+
+@media (min-width: 960px) {
+  .rgh-root .rgh-contact-grid {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+    gap: 44px;
+    align-items: start;
+  }
+}
+
+.rgh-root .rgh-contact-panel {
+  border-radius: 16px;
+  border: 1px solid var(--rgh-border);
+  background: var(--rgh-surface-card);
+  padding: 24px 20px;
+}
+
+@media (min-width: 640px) {
+  .rgh-root .rgh-contact-panel {
+    padding: 32px;
+  }
+}
+
+.rgh-root .rgh-contact-form {
+  margin-top: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.rgh-root .rgh-contact-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rgh-root .rgh-contact-label {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--rgh-ink);
+}
+
+.rgh-root .rgh-contact-input {
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: 10px;
+  border: 1px solid var(--rgh-border);
+  background: var(--rgh-surface);
+  color: var(--rgh-ink);
+  font-family: inherit;
+  font-size: 14.5px;
+  padding: 11px 13px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.rgh-root .rgh-contact-input:focus {
+  outline: none;
+  border-color: #d86c00;
+  box-shadow: 0 0 0 3px rgba(216, 108, 0, 0.16);
+}
+
+.rgh-root .rgh-contact-input[aria-invalid="true"] {
+  border-color: var(--rgh-eyebrow-crimson);
+}
+
+.rgh-root .rgh-contact-textarea {
+  resize: vertical;
+  min-height: 116px;
+}
+
+.rgh-root .rgh-contact-error {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--rgh-eyebrow-crimson);
+}
+
+.rgh-root .rgh-contact-submit {
+  align-self: flex-start;
+  margin-top: 4px;
+}
+
+.rgh-root .rgh-contact-note {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--rgh-ink-soft);
+}
+
+.rgh-root .rgh-contact-success {
+  margin-top: 22px;
+  padding: 22px;
+  border-radius: 14px;
+  border: 1px solid rgba(216, 108, 0, 0.45);
+  background: var(--rgh-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rgh-root .rgh-contact-success-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.rgh-root .rgh-contact-channel-list {
+  margin-top: 20px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
