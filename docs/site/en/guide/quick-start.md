@@ -105,6 +105,17 @@ rem-graph status .
 ```
 
 ```text
+OK (details: status -v | commands: --help)
+```
+
+`status` stays compact by default to save tokens for coding agents. Pass `-v` (`--verbose`) to see full index
+statistics, node/language breakdowns, and pending file lists:
+
+```sh
+rem-graph status . -v
+```
+
+```text
 RemGraph Status
 
 Project: /tmp/shop

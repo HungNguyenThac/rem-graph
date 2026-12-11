@@ -9,38 +9,130 @@ searching and reading files one by one, and gets back the relevant source togeth
 ## Write the configuration for you
 
 ```sh
-rem-graph install --yes
+rem-graph install --yes --init
 ```
 
-`install` finds the agents installed on this computer and adds a `rem-graph` entry to each one's MCP configuration.
-The entry starts `rem-graph serve --mcp`. Running it again updates the entry in place, and other MCP servers in the
-same file are left alone.
+`install` is **project-local only** (it never touches user-wide configs such as `~/.claude.json` or
+`~/.gemini/config/mcp_config.json`; `--global` is rejected). In one step it detects installed agents
+and writes:
 
-Supported agents and editors: Claude Code, Cursor, Codex CLI, opencode, Hermes Agent, Gemini CLI, Antigravity IDE,
-Kiro, Trae, Qoder, Zed, Zuno, VS Code (GitHub Copilot), GitHub Copilot CLI and JetBrains IDEs (GitHub Copilot).
+1. **MCP configuration** (`rem-graph serve --mcp`) for each target that supports project-local MCP.
+2. **Project-local hooks** (on by default; pass `--no-hooks` to skip): `search-method-guard`,
+   `large-read-guard`, and `ponytail` (self-contained, auto-dedupes if Ponytail is already installed
+   globally) for **Claude Code** (`.claude/`), **Antigravity** (`.agents/`), **Codex** (`.codex/`),
+   and **Cursor / Grok Build** (`.cursor/`, `--target=cursor` or `--target=grok-build`).
+3. **Embedded RemGraph skill** (`SKILL.md` + `.rem-graph-skill.json`) into each target's project
+   skill directory.
+4. **Root project instructions**: creates or updates the marker-fenced RemGraph block in both
+   `<project>/AGENTS.md` and `<project>/CLAUDE.md` while preserving all existing user text.
+5. **Project index** (when `--init` is passed): builds `.rem-graph/` so queries and hooks activate
+   immediately.
 
-| You want to                                              | Run                                              |
-| -------------------------------------------------------- | ------------------------------------------------ |
-| choose the agents                                        | `rem-graph install --target=claude,cursor --yes` |
-| write the project's own config instead of the global one | `rem-graph install --target=auto --local`        |
-| see the entry without writing anything                   | `rem-graph install --print-config cursor`        |
-| install and index the current project in one step        | `rem-graph install --yes --init`                 |
-| remove the entries again                                 | `rem-graph uninstall`                            |
+Supported agents and editors: Claude Code, Cursor / Grok Build (`cursor`, `grok-build`, `grokbuild`,
+`grok`), Codex CLI, opencode, Hermes Agent, Gemini CLI, Antigravity IDE, Kiro, Trae, Qoder, Zed,
+Zuno, VS Code (GitHub Copilot), GitHub Copilot CLI and JetBrains IDEs (GitHub Copilot).
 
-Some editors start the server outside the project and do not tell it which project is open. Kiro, Zed and VS Code
-read a global entry that cannot name a project, so it can only answer for indexes passed in each call. For those,
-`rem-graph init --target=<editor>` inside a project writes a project-level entry that names the project, which also
-turns on live updates for it. Cursor's global entry names the open folder itself. The
-[CLI reference](../../../cli.md#rem-graph-install--uninstall--wire-up-ai-agents) lists the file each agent uses.
+| You want to                                               | Run                                                                           |
+| --------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| install MCP, hooks, skill, root docs and index in 1 step  | `rem-graph install --target=auto --yes --init`                                |
+| choose specific agents                                    | `rem-graph install --target=claude,antigravity,codex,grok-build --yes --init` |
+| skip hook installation                                    | `rem-graph install --target=auto --no-hooks --yes`                            |
+| see the MCP snippet without writing anything              | `rem-graph install --print-config cursor`                                     |
+| remove the project setup (MCP, hooks, skill, root blocks) | `rem-graph uninstall --target=auto --yes`                                     |
 
-## Add the agent skill
+Running `install` again updates entries in place and leaves sibling MCP servers and user-authored
+hooks intact. For editors that start the MCP server outside the project (Kiro, Zed, VS Code,
+Cursor / Grok Build), local installs pin `--path <project>` automatically. See the
+[CLI reference](../../../cli.md#rem-graph-install--uninstall--wire-up-ai-agents) for per-agent file
+paths.
+
+## Step-by-step install runbook for AI agents
+
+Follow this exact sequence when asked to install and configure RemGraph in a repository:
+
+### Step 1 — Verify or install the `rem-graph` binary
 
 ```sh
-rem-graph skill install
+rem-graph --version
 ```
 
-The skill is a short instruction file that tells an agent when to use which RemGraph tool. `rem-graph skill status`
-shows which agents have it and whether it is current; `rem-graph skill update` refreshes it after an upgrade.
+If `rem-graph` is not on `PATH`, install it first (see [Install](install.md)):
+
+- **macOS / Linux:** `curl -fsSL https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/install.sh | sh`
+- **Windows (PowerShell):** `irm https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/install.ps1 | iex`
+
+Confirm `rem-graph --version` prints a semver version and `node --version` succeeds (Node.js is
+required for the project-local hooks).
+
+### Step 2 — Run the one-shot project setup from the repository root
+
+```sh
+rem-graph install --target=auto --yes --init
+```
+
+To target specific clients explicitly (for example when setting up a team repo before every agent
+has been opened locally):
+
+```sh
+rem-graph install --target=claude,antigravity,codex,grok-build --yes --init
+```
+
+### Step 3 — Verify index, hooks, skill, and root instructions
+
+1. **Index health:**
+   ```sh
+   rem-graph status . --json
+   ```
+   Confirm `"initialized": true` and non-zero `files` / `nodes` / `edges`. (The read and search
+   guard hooks only enforce once `.rem-graph/rem-graph.db` or `.rem-graph/layer.json` exists.)
+2. **Skill status:**
+   ```sh
+   rem-graph skill status
+   ```
+   Confirm the installed skill is `current` for each target.
+3. **Hooks on disk:**
+   - **Claude Code:** `.claude/settings.json` has `PreToolUse`, `SessionStart`, `UserPromptSubmit`,
+     `SubagentStart` entries pointing to `.claude/hooks/rem-graph/`.
+   - **Antigravity:** `.agents/hooks.json` has `rem-graph-search-guard`, `rem-graph-read-guard`,
+     `rem-graph-ponytail` pointing to `./hooks/rem-graph/`.
+   - **Codex:** `.codex/hooks.json` has `PreToolUse`, `SessionStart`, `UserPromptSubmit` pointing
+     to `.codex/hooks/rem-graph/`.
+   - **Cursor / Grok Build:** `.cursor/hooks.json` (`version: 1`) has `sessionStart`,
+     `beforeSubmitPrompt`, `preToolUse` pointing to `.cursor/hooks/rem-graph/`.
+4. **Root instructions:** Confirm both `<project>/AGENTS.md` and `<project>/CLAUDE.md` contain the
+   `<!-- REM_GRAPH_START -->` … `<!-- REM_GRAPH_END -->` block.
+
+### Step 4 — Complete client-specific one-time activation
+
+- **Codex CLI:** Trust the project and run `/hooks` inside Codex to approve the hashes in
+  `.codex/hooks.json`.
+- **Antigravity IDE / CLI:** Antigravity reads MCP servers from the machine-local config only
+  (`~/.gemini/config/mcp_config.json`, or legacy `~/.gemini/antigravity/mcp_config.json`), so
+  `rem-graph install` intentionally leaves that file untouched and installs only project-local
+  `.agents/skills/` and `.agents/hooks.json`. If `rem-graph` is not yet registered globally for
+  Antigravity, add this once under `mcpServers` in `~/.gemini/config/mcp_config.json` (omit `type`):
+  ```json
+  {
+    "mcpServers": {
+      "rem-graph": {
+        "command": "rem-graph",
+        "args": ["serve", "--mcp"]
+      }
+    }
+  }
+  ```
+- **All clients:** Restart the agent/IDE session so the new MCP server and hooks are loaded.
+
+## Manage the agent skill separately
+
+`rem-graph install` already installs the embedded skill. Use the standalone `skill` subcommands to
+inspect or refresh it after upgrading `rem-graph`:
+
+```sh
+rem-graph skill status
+rem-graph skill update --dry-run --diff
+rem-graph skill update
+```
 
 ## Configure it by hand
 
@@ -74,20 +166,20 @@ server never guesses between several indexed projects. [MCP reference](../../../
 
 ## What the agent can ask
 
-| Question                     | MCP tool             | Same thing on the command line    |
-| ---------------------------- | -------------------- | --------------------------------- |
-| How does this area work?     | `rem_graph_explore`  | `rem-graph explore "<question>"`  |
-| Show me this symbol or file  | `rem_graph_node`     | `rem-graph node <name>`           |
-| Where is it defined?         | `rem_graph_search`   | `rem-graph search <name>`         |
-| Who calls it?                | `rem_graph_callers`  | `rem-graph callers <name>`        |
-| What does it call?           | `rem_graph_callees`  | `rem-graph callees <name>`        |
-| What does changing it reach? | `rem_graph_impact`   | `rem-graph impact <name>`         |
-| Which code does this?        | `rem_graph_semantic` | `rem-graph semantic "<question>"` |
-| What makes up this behavior? | `rem_graph_flow`     | `rem-graph flows show <id>`       |
-| Is the index current?        | `rem_graph_status`   | `rem-graph status`                |
-| Which files are indexed?     | `rem_graph_files`    | `rem-graph files`                 |
-| Are there import cycles?     | `rem_graph_check`    | `rem-graph check`                 |
-| Give me the whole graph      | `rem_graph_export`   | `rem-graph export`                |
+| Question                     | MCP tool             | Same thing on the command line        |
+| ---------------------------- | -------------------- | ------------------------------------- |
+| How does this area work?     | `rem_graph_explore`  | `rem-graph explore "<question>"`      |
+| Show me this symbol or file  | `rem_graph_node`     | `rem-graph node <name>`               |
+| Where is it defined?         | `rem_graph_search`   | `rem-graph search <name>`             |
+| Who calls it?                | `rem_graph_callers`  | `rem-graph callers <name>`            |
+| What does it call?           | `rem_graph_callees`  | `rem-graph callees <name>`            |
+| What does changing it reach? | `rem_graph_impact`   | `rem-graph impact <name>`             |
+| Which code does this?        | `rem_graph_semantic` | `rem-graph semantic "<question>"`     |
+| What makes up this behavior? | `rem_graph_flow`     | `rem-graph flows show <id>`           |
+| Is the index current?        | `rem_graph_status`   | `rem-graph status` (`-v` for details) |
+| Which files are indexed?     | `rem_graph_files`    | `rem-graph files`                     |
+| Are there import cycles?     | `rem_graph_check`    | `rem-graph check`                     |
+| Give me the whole graph      | `rem_graph_export`   | `rem-graph export`                    |
 
 An agent sees six tools in its tool list (`explore`, `node`, `search`, `callers`, `semantic` and `flow`); the others
 can still be called. Set `REM_GRAPH_MCP_TOOLS` to choose the list yourself, for example

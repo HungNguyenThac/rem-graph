@@ -11,6 +11,7 @@ use std::path::PathBuf;
 
 use serde_json::{Map, Value, json};
 
+use super::super::hooks;
 use super::super::shared::{
     self, ConfigRead, REM_GRAPH_SECTION_END, REM_GRAPH_SECTION_START, mcp_server_config,
     read_config_file, read_json_file, rem_graph_permissions, remove_rem_graph_from_mcp_servers,
@@ -169,6 +170,30 @@ impl AgentTarget for ClaudeCodeTarget {
 
     fn skill_dir(&self, ctx: &InstallContext, loc: Location) -> Option<PathBuf> {
         Some(config_dir(ctx, loc).join("skills"))
+    }
+
+    fn supports_hooks(&self, loc: Location) -> bool {
+        loc == Location::Local
+    }
+
+    fn install_hooks(&self, ctx: &InstallContext, loc: Location) -> WriteResult {
+        if loc != Location::Local {
+            return WriteResult::default();
+        }
+        WriteResult {
+            files: hooks::install_claude_hooks(ctx, settings_json_path(ctx, Location::Local)),
+            notes: Vec::new(),
+        }
+    }
+
+    fn uninstall_hooks(&self, ctx: &InstallContext, loc: Location) -> WriteResult {
+        if loc != Location::Local {
+            return WriteResult::default();
+        }
+        WriteResult {
+            files: hooks::uninstall_claude_hooks(ctx, settings_json_path(ctx, Location::Local)),
+            notes: Vec::new(),
+        }
     }
 }
 
@@ -544,6 +569,70 @@ mod tests {
         let after = target.detect(&fx.ctx, Location::Local);
         assert!(after.installed);
         assert!(after.already_configured);
+    }
+
+    #[test]
+    fn guard_hooks_install_idempotently_and_uninstall_preserves_user_hooks() {
+        let fx = TempClaude::new("guard-hooks");
+        let target = ClaudeCodeTarget;
+        assert!(target.supports_hooks(Location::Local));
+        assert!(!target.supports_hooks(Location::Global));
+
+        let first = target.install_hooks(&fx.ctx, Location::Local);
+        assert_eq!(first.files.len(), 6);
+        assert!(first.files.iter().all(|f| f.action == FileAction::Created));
+        for name in [
+            "project.mjs",
+            "shell-parse.mjs",
+            "read.mjs",
+            "search-method-guard.mjs",
+            "ponytail.mjs",
+        ] {
+            assert!(hooks::claude_hook_dir(&fx.ctx).join(name).is_file());
+        }
+        let settings = settings_json_path(&fx.ctx, Location::Local);
+        let mut value = fx.read(&settings);
+        assert_eq!(value["hooks"]["PreToolUse"].as_array().unwrap().len(), 2);
+        assert_eq!(value["hooks"]["SessionStart"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            value["hooks"]["UserPromptSubmit"].as_array().unwrap().len(),
+            1
+        );
+        assert_eq!(value["hooks"]["SubagentStart"].as_array().unwrap().len(), 1);
+
+        value["hooks"]["PreToolUse"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "matcher": "Read", "hooks": [{"type": "command", "command": "user-hook"}]
+            }));
+        write_json_file(&settings, value.as_object().unwrap()).unwrap();
+
+        let second = target.install_hooks(&fx.ctx, Location::Local);
+        assert_eq!(second.files.len(), 6);
+        assert!(
+            second
+                .files
+                .iter()
+                .all(|f| f.action == FileAction::Unchanged)
+        );
+
+        let removed = target.uninstall_hooks(&fx.ctx, Location::Local);
+        assert!(!removed.files.is_empty());
+        assert!(!hooks::claude_hook_dir(&fx.ctx).exists());
+        let after = fx.read(&settings);
+        assert_eq!(after["hooks"]["PreToolUse"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            after["hooks"]["PreToolUse"][0]["hooks"][0]["command"],
+            "user-hook"
+        );
+        assert!(after["hooks"].get("SessionStart").is_none());
+        assert!(after["hooks"].get("UserPromptSubmit").is_none());
+        assert!(after["hooks"].get("SubagentStart").is_none());
+
+        // Second uninstall is a clean no-op
+        let again = target.uninstall_hooks(&fx.ctx, Location::Local);
+        assert!(again.files.is_empty());
     }
 
     #[test]

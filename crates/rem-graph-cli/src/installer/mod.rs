@@ -8,6 +8,7 @@
 //! agents, claude fallback), since the TUI is a nicety and the file writes are
 //! what users depend on.
 
+mod hooks;
 mod registry;
 mod shared;
 pub mod skill;
@@ -78,6 +79,7 @@ pub struct InstallArgs {
     pub permissions: Option<bool>,
     /// `--prompt-hook` → true; opt-in front-load hook, off by default.
     pub front_load_hook: bool,
+    pub with_hooks: bool,
     pub print_config: Option<String>,
 }
 
@@ -86,6 +88,7 @@ pub struct UninstallArgs {
     pub target: Option<String>,
     pub location: Option<String>,
     pub yes: bool,
+    pub with_hooks: bool,
 }
 
 /// `rem-graph install`. Ports the bin action (codegraph.ts:1871) + the
@@ -136,7 +139,10 @@ fn run_install_with_ctx(ctx: InstallContext, args: InstallArgs) -> Result<()> {
     };
     let mut installed_ids: Vec<TargetId> = Vec::new();
     for target in &targets {
-        if !target.supports_location(location) {
+        let supports_mcp = target.supports_location(location);
+        let supports_skills = target.supports_skills(location);
+        let supports_hooks = args.with_hooks && target.supports_hooks(location);
+        if !supports_mcp && !supports_skills && !supports_hooks {
             println!(
                 "{}: skipped — does not support --location={}.",
                 target.display_name(),
@@ -144,20 +150,47 @@ fn run_install_with_ctx(ctx: InstallContext, args: InstallArgs) -> Result<()> {
             );
             continue;
         }
-        if target.detect(&ctx, location).already_configured {
-            println!("{}: already configured — updating.", target.display_name());
+        if supports_mcp {
+            if target.detect(&ctx, location).already_configured {
+                println!("{}: already configured — updating.", target.display_name());
+            }
+            let result = target.install(&ctx, location, opts);
+            report_write_result(target.display_name(), &ctx, &result);
+        } else {
+            println!(
+                "{}: MCP config is global-only — installing project-local skills and hooks.",
+                target.display_name()
+            );
         }
-        let result = target.install(&ctx, location, opts);
         installed_ids.push(target.id());
-        report_write_result(target.display_name(), &ctx, &result);
-        if target.supports_skills(location) {
+        if args.with_hooks {
+            if target.supports_hooks(location) {
+                let hooks = target.install_hooks(&ctx, location);
+                report_write_result(target.display_name(), &ctx, &hooks);
+            } else {
+                println!(
+                    "{}: hooks skipped — this client has no compatible hook contract.",
+                    target.display_name()
+                );
+            }
+        }
+        if supports_skills {
             let skill_result = target.install_skill(&ctx, location, false);
             report_write_result(target.display_name(), &ctx, &skill_result);
         }
     }
 
+    if location == Location::Local && !installed_ids.is_empty() {
+        let root_instructions = upsert_root_instructions(&ctx);
+        report_write_result("Project instructions", &ctx, &root_instructions);
+    }
+
     if !installed_ids.is_empty() {
-        let names: Vec<&str> = targets.iter().map(|t| t.display_name()).collect();
+        let names: Vec<&str> = targets
+            .iter()
+            .filter(|t| installed_ids.contains(&t.id()))
+            .map(|t| t.display_name())
+            .collect();
         println!(
             "\nDone! Restart your agent{} to use RemGraph: {}",
             if installed_ids.len() > 1 { "s" } else { "" },
@@ -165,6 +198,36 @@ fn run_install_with_ctx(ctx: InstallContext, args: InstallArgs) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// Always create/update `<cwd>/AGENTS.md` and `<cwd>/CLAUDE.md` with the
+/// marker-fenced RemGraph instructions block during local project install.
+fn upsert_root_instructions(ctx: &InstallContext) -> WriteResult {
+    let files = ["AGENTS.md", "CLAUDE.md"]
+        .into_iter()
+        .map(|name| shared::upsert_instructions_entry(&ctx.cwd.join(name)))
+        .collect();
+    WriteResult {
+        files,
+        notes: Vec::new(),
+    }
+}
+
+/// Remove the marker-fenced RemGraph instructions block from root
+/// `<cwd>/AGENTS.md` and `<cwd>/CLAUDE.md` on local uninstall.
+fn remove_root_instructions(ctx: &InstallContext) -> Vec<PathBuf> {
+    ["AGENTS.md", "CLAUDE.md"]
+        .into_iter()
+        .filter_map(|name| {
+            let path = ctx.cwd.join(name);
+            let action = shared::remove_marked_section(
+                &path,
+                shared::REM_GRAPH_SECTION_START,
+                shared::REM_GRAPH_SECTION_END,
+            );
+            (action == FileAction::Removed).then_some(path)
+        })
+        .collect()
 }
 
 /// Install project-level (`Location::Local`) MCP config for the given target
@@ -190,6 +253,7 @@ pub fn run_install_local_targets(project_root: PathBuf, target_flag: &str) -> Re
             yes: true,
             permissions: None,
             front_load_hook: false,
+            with_hooks: true,
             print_config: None,
         },
     )
@@ -212,7 +276,7 @@ pub fn run_uninstall(args: UninstallArgs) -> Result<()> {
         return Ok(());
     }
 
-    let reports = uninstall_targets(&ctx, &targets, location);
+    let reports = uninstall_targets(&ctx, &targets, location, args.with_hooks);
     let mut removed_names: Vec<&str> = Vec::new();
     for report in &reports {
         match report.status {
@@ -239,7 +303,16 @@ pub fn run_uninstall(args: UninstallArgs) -> Result<()> {
         }
     }
 
-    if removed_names.is_empty() {
+    let removed_root = if location == Location::Local {
+        remove_root_instructions(&ctx)
+    } else {
+        Vec::new()
+    };
+    for path in &removed_root {
+        println!("Project instructions: removed {}", tildify(&ctx, path));
+    }
+
+    if removed_names.is_empty() && removed_root.is_empty() {
         println!(
             "\nRemGraph was not configured in any {} agent — nothing to remove.",
             location.as_str()
@@ -278,11 +351,15 @@ fn uninstall_targets(
     ctx: &InstallContext,
     targets: &[&'static dyn AgentTarget],
     location: Location,
+    with_hooks: bool,
 ) -> Vec<UninstallReport> {
     targets
         .iter()
         .map(|target| {
-            if !target.supports_location(location) {
+            let supports_mcp = target.supports_location(location);
+            let supports_skills = target.supports_skills(location);
+            let supports_hooks = with_hooks && target.supports_hooks(location);
+            if !supports_mcp && !supports_skills && !supports_hooks {
                 let only = match location {
                     Location::Local => "global",
                     Location::Global => "local",
@@ -297,15 +374,33 @@ fn uninstall_targets(
                     )],
                 };
             }
-            let result = target.uninstall(ctx, location);
-            let skill_result = target.uninstall_skill(ctx, location);
-            let removed_paths: Vec<PathBuf> = result
+            let result = if supports_mcp {
+                target.uninstall(ctx, location)
+            } else {
+                WriteResult::default()
+            };
+            let skill_result = if supports_skills {
+                target.uninstall_skill(ctx, location)
+            } else {
+                WriteResult::default()
+            };
+            let hook_result = if supports_hooks {
+                target.uninstall_hooks(ctx, location)
+            } else {
+                WriteResult::default()
+            };
+            let mut removed_paths: Vec<PathBuf> = Vec::new();
+            for file in result
                 .files
                 .iter()
                 .chain(skill_result.files.iter())
+                .chain(hook_result.files.iter())
                 .filter(|f| f.action == FileAction::Removed)
-                .map(|f| f.path.clone())
-                .collect();
+            {
+                if !removed_paths.contains(&file.path) {
+                    removed_paths.push(file.path.clone());
+                }
+            }
             let status = if removed_paths.is_empty() {
                 UninstallStatus::NotConfigured
             } else {
@@ -898,6 +993,7 @@ mod tests {
             yes: true,
             permissions: None,
             front_load_hook: false,
+            with_hooks: true,
             print_config: None,
         }
     }
@@ -926,7 +1022,87 @@ mod tests {
         run_install_with_ctx(ctx.clone(), install_args("codex", "local")).unwrap();
         assert!(!ctx.home.join(".codex").exists());
         assert!(cwd.join(".codex/config.toml").exists());
+        assert!(cwd.join(".codex/hooks.json").exists());
+        assert!(cwd.join(".codex/hooks/rem-graph/ponytail.mjs").exists());
         assert!(cwd.join("AGENTS.md").exists());
+        assert!(cwd.join("CLAUDE.md").exists());
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn run_install_with_ctx_installs_claude_antigravity_codex_cursor_hooks_and_root_docs() {
+        let (ctx, base) = temp_ctx("run-hooks-all-four");
+        let cwd = ctx.cwd.clone();
+        run_install_with_ctx(
+            ctx.clone(),
+            install_args("claude,antigravity,codex,grok-build", "local"),
+        )
+        .unwrap();
+
+        // Root instructions always created/updated
+        assert!(cwd.join("AGENTS.md").is_file());
+        assert!(cwd.join("CLAUDE.md").is_file());
+
+        // Claude hooks + skill + MCP
+        assert!(cwd.join(".mcp.json").is_file());
+        assert!(cwd.join(".claude/settings.json").is_file());
+        assert!(cwd.join(".claude/hooks/rem-graph/read.mjs").is_file());
+        assert!(
+            cwd.join(".claude/hooks/rem-graph/search-method-guard.mjs")
+                .is_file()
+        );
+        assert!(cwd.join(".claude/hooks/rem-graph/ponytail.mjs").is_file());
+
+        // Antigravity local hooks + skill (global MCP untouched)
+        assert!(cwd.join(".agents/hooks.json").is_file());
+        assert!(
+            cwd.join(".agents/hooks/rem-graph/antigravity-adapter.mjs")
+                .is_file()
+        );
+        assert!(cwd.join(".agents/hooks/rem-graph/ponytail.mjs").is_file());
+        assert!(cwd.join(".agents/skills/rem-graph/SKILL.md").is_file());
+        assert!(!ctx.home.join(".gemini").exists());
+
+        // Codex local hooks + MCP
+        assert!(cwd.join(".codex/config.toml").is_file());
+        assert!(cwd.join(".codex/hooks.json").is_file());
+        assert!(cwd.join(".codex/hooks/rem-graph/ponytail.mjs").is_file());
+
+        // Cursor / Grok Build local hooks + skill + MCP
+        assert!(cwd.join(".cursor/mcp.json").is_file());
+        assert!(cwd.join(".cursor/hooks.json").is_file());
+        assert!(
+            cwd.join(".cursor/hooks/rem-graph/cursor-adapter.mjs")
+                .is_file()
+        );
+        assert!(cwd.join(".cursor/hooks/rem-graph/ponytail.mjs").is_file());
+        assert!(cwd.join(".cursor/skills/rem-graph/SKILL.md").is_file());
+
+        // Uninstall removes everything cleanly
+        let claude = registry::get_target("claude").unwrap();
+        let agy = registry::get_target("antigravity").unwrap();
+        let codex = registry::get_target("codex").unwrap();
+        let cursor = registry::get_target("grok-build").unwrap();
+        let reports = uninstall_targets(&ctx, &[claude, agy, codex, cursor], Location::Local, true);
+        assert!(
+            reports
+                .iter()
+                .all(|r| matches!(r.status, UninstallStatus::Removed))
+        );
+        // Codex uninstall already removed AGENTS.md; remove_root_instructions removes CLAUDE.md.
+        let removed_root = remove_root_instructions(&ctx);
+        assert_eq!(removed_root, vec![cwd.join("CLAUDE.md")]);
+        assert!(!cwd.join("AGENTS.md").exists());
+        assert!(!cwd.join("CLAUDE.md").exists());
+
+        // Second uninstall reports NotConfigured for all four
+        let again = uninstall_targets(&ctx, &[claude, agy, codex, cursor], Location::Local, true);
+        assert!(
+            again
+                .iter()
+                .all(|r| matches!(r.status, UninstallStatus::NotConfigured))
+        );
+
         let _ = fs::remove_dir_all(base);
     }
 
@@ -947,6 +1123,7 @@ mod tests {
             yes: false,
             permissions: None,
             front_load_hook: false,
+            with_hooks: false,
             print_config: Some("codex".to_string()),
         };
         run_install_with_ctx(ctx, args).unwrap();
@@ -963,6 +1140,7 @@ mod tests {
             yes: false,
             permissions: None,
             front_load_hook: false,
+            with_hooks: false,
             print_config: Some("bogus".to_string()),
         };
         let result = run_install_with_ctx(ctx, args);
@@ -985,12 +1163,12 @@ mod tests {
             },
         );
 
-        let reports = uninstall_targets(&ctx, &[gemini, codex], Location::Local);
+        let reports = uninstall_targets(&ctx, &[gemini, codex], Location::Local, false);
         assert!(matches!(reports[0].status, UninstallStatus::Removed));
         assert!(!reports[0].removed_paths.is_empty());
         assert!(matches!(reports[1].status, UninstallStatus::NotConfigured));
 
-        let again = uninstall_targets(&ctx, &[gemini], Location::Local);
+        let again = uninstall_targets(&ctx, &[gemini], Location::Local, false);
         assert!(matches!(again[0].status, UninstallStatus::NotConfigured));
         let _ = fs::remove_dir_all(base);
     }
@@ -1033,6 +1211,7 @@ mod tests {
             target: Some("gemini".to_string()),
             location: Some("global".to_string()),
             yes: true,
+            with_hooks: false,
         })
         .unwrap_err();
         assert!(err.to_string().contains("never writes user-wide"), "{err}");

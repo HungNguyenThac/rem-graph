@@ -38,7 +38,7 @@ test("Read hook enforces bounds only in initialized projects and linked worktree
   assert.equal(read("guide.md", { offset: 1, limit: 200 }), "");
   assert.equal(read("guide.md", { offset: 250 }), "");
   writeFileSync(join(cwd, "dense.ts"), "x".repeat(25001));
-  assert.match(read("dense.ts", { limit: 1 }), /25,000/);
+  assert.match(read("dense.ts", { limit: 1 }), /25000/);
   assert.equal(read("absent.ts"), "");
   assert.equal(read(hook), "");
 });

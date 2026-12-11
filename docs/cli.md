@@ -251,13 +251,35 @@ the query, and absolute, `..`, or symlink-escaping paths are never followed.
 `install` writes the rem-graph MCP server entry into each supported agent's
 config file; `uninstall` reverses it. No hand-editing of JSON/TOML required.
 
-Supported agents (`ALL_TARGETS` order): **Claude Code, Cursor, Codex CLI,
-opencode, Hermes Agent, Gemini CLI, Antigravity IDE, Kiro, Trae, Qoder, Zed,
-Zuno, VS Code (`vscode`), GitHub Copilot CLI (`copilot-cli`), JetBrains
-(`jetbrains`).**
+Supported agents (`ALL_TARGETS` order): **Claude Code, Cursor / Grok Build
+(`cursor`, aliases `grok-build` / `grokbuild` / `grok`), Codex CLI, opencode,
+Hermes Agent, Gemini CLI, Antigravity IDE, Kiro, Trae, Qoder, Zed, Zuno, VS Code
+(`vscode`), GitHub Copilot CLI (`copilot-cli`), JetBrains (`jetbrains`).**
 The written MCP command launches the Rust binary: `command: "rem-graph"`, `args: ["serve",
-"--mcp"]` (Cursor injects `--path`; Kiro injects `--path` only on a project-local
-install).
+"--mcp"]` (Cursor / Grok Build and Kiro inject `--path <project>` on project-local
+installs). `install` and `uninstall` are **project-local only** (`--global` is
+rejected so user-wide configs are never modified).
+
+**Default project-local hooks & root instructions.** `rem-graph install` installs
+the embedded RemGraph skill, always creates/updates the marker-fenced RemGraph
+block in both `<project>/AGENTS.md` and `<project>/CLAUDE.md`, and installs three
+project-local hooks by default (pass `--no-hooks` to skip):
+
+1. `search-method-guard` — redirects structural `rg`/`grep`/`find`/`ls`/`git diff`
+   and un-bounded `rem_graph_explore`/`rem_graph_semantic` calls to RemGraph.
+2. `large-read-guard` — bounds oversized file reads (>250/200 lines or >25,000 chars)
+   and attaches markdown outlines.
+3. `ponytail` — self-contained lazy-senior-dev discipline hook (`lite`/`full`/`ultra`/`off`),
+   with automatic global-install deduplication so it never double-injects.
+
+Hook config targets:
+
+| Client              | Hook scripts               | Hook config file        | Activation note                                                                |
+| ------------------- | -------------------------- | ----------------------- | ------------------------------------------------------------------------------ |
+| Claude Code         | `.claude/hooks/rem-graph/` | `.claude/settings.json` | Active after restart                                                           |
+| Antigravity         | `.agents/hooks/rem-graph/` | `.agents/hooks.json`    | Local skill + hooks installed; MCP stays in `~/.gemini/config/mcp_config.json` |
+| Codex CLI           | `.codex/hooks/rem-graph/`  | `.codex/hooks.json`     | Trust project and approve hooks via `/hooks`                                   |
+| Cursor / Grok Build | `.cursor/hooks/rem-graph/` | `.cursor/hooks.json`    | Active after restart (`--target=cursor` or `--target=grok-build`)              |
 
 > **Kiro global versus project-local.** A global Kiro install writes a bare
 > `serve --mcp` entry with no `--path`. It can list tools and query any existing
@@ -297,19 +319,19 @@ install).
 > `"deferTools": "never"` so Explore is not hidden behind tool search.
 
 ```bash
-rem-graph install --yes                          # auto-detect installed agents, global
-rem-graph install --yes --init                   # install, then initialize cwd
-rem-graph install --target=claude,cursor --yes   # explicit list
-rem-graph install --target=auto --local          # detected agents, project-local
-rem-graph install --target=codex --local --yes   # project .codex/config.toml + AGENTS.md + skill
-rem-graph install --print-config cursor          # print the snippet only, no write
-rem-graph install --prompt-hook                  # also add the Claude UserPromptSubmit hook (opt-in)
-rem-graph uninstall --target=claude --local      # remove one agent's local config
+rem-graph install --yes                                              # auto-detect project agents (local only)
+rem-graph install --yes --init                                       # install MCP + hooks + skill + root docs, then init index
+rem-graph install --target=claude,antigravity,codex,grok-build --yes # explicit list
+rem-graph install --target=auto --no-hooks --yes                     # skip installing project-local hooks
+rem-graph install --print-config cursor                              # print the snippet only, no write
+rem-graph install --prompt-hook                                      # also add the Claude UserPromptSubmit front-load hook (opt-in)
+rem-graph uninstall --target=auto --yes                              # remove project MCP, hooks, skill, and root blocks
+rem-graph uninstall --target=claude --no-hooks --yes                 # remove MCP/skill but keep project hooks
 ```
 
 Behavior is idempotent (upsert by the `rem-graph` key). `uninstall` removes only
-rem-graph's own entry and leaves other MCP servers intact. Instruction files are
-delimited by `<!-- REM_GRAPH_START -->`/`<!-- REM_GRAPH_END -->` markers.
+rem-graph's own MCP entry, hooks, skill, and `<!-- REM_GRAPH_START -->`/`<!-- REM_GRAPH_END -->`
+instruction blocks, leaving sibling MCP servers and user-authored hooks intact.
 
 **One-shot bootstrap.** `install -i/--init` runs the normal `init` flow in the
 current directory only after the installer succeeds. It still runs when no
@@ -1340,7 +1362,11 @@ under `index.semantic`:
   since, is retried by the next `sync`. A daemon keeps a loaded model for its
   lifetime and looks for a missing or broken one again on each sync.
 
-Human output adds one `Semantic:` line after `DB Size`.
+Human output prints `OK (details: status -v | commands: --help)` when the index is
+initialized and up to date (minimizing token usage for coding agents), or only
+actionable warnings/pending counts when attention is needed. Pass `-v`/`--verbose`
+for full `Index Statistics`, `Nodes by Kind`, `Files by Language`, and pending file
+lists (including the `Semantic:` line after `DB Size`).
 
 ## `rem-graph status` — terms and flows
 
