@@ -33,14 +33,17 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use anyhow::Result;
+use rem_graph_mcp::RequestRefusal;
 use rem_graph_watch::{SyncCancellation, SyncOutcome, SyncTurnGuard, sync_project_with_turn};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
+
+use crate::region::RegionGate;
 
 /// Hard upper bound on concurrent live waiters coalesced into a single
 /// worktree's `pending` batch (`CONSTRAINTS.md` bounded queue).
@@ -71,6 +74,8 @@ pub enum SyncErrorCode {
 pub struct SyncErrorInfo {
     pub code: SyncErrorCode,
     pub message: String,
+    pub branch: Option<String>,
+    pub region: Option<String>,
 }
 
 impl SyncErrorInfo {
@@ -79,6 +84,8 @@ impl SyncErrorInfo {
         Self {
             code: SyncErrorCode::Cancelled,
             message: "daemon sync cancelled by shutdown".to_string(),
+            branch: None,
+            region: None,
         }
     }
 
@@ -87,26 +94,49 @@ impl SyncErrorInfo {
         Self {
             code: SyncErrorCode::Failed,
             message: message.into(),
+            branch: None,
+            region: None,
+        }
+    }
+
+    #[must_use]
+    pub fn invalid_request(message: impl Into<String>) -> Self {
+        Self {
+            code: SyncErrorCode::InvalidRequest,
+            message: message.into(),
+            branch: None,
+            region: None,
+        }
+    }
+
+    #[must_use]
+    pub fn from_refusal(refusal: RequestRefusal) -> Self {
+        let (code, branch, region) = match refusal.wrong_region {
+            Some((branch, region)) => (SyncErrorCode::WrongRegion, Some(branch), region),
+            None => (SyncErrorCode::NotServed, None, None),
+        };
+        Self {
+            code,
+            message: refusal.message,
+            branch,
+            region,
         }
     }
 
     #[must_use]
     pub fn from_anyhow(err: &anyhow::Error, cancel: &SyncCancellation) -> Self {
-        if cancel.is_cancelled() {
-            Self {
-                code: SyncErrorCode::Cancelled,
-                message: format!("{err:#}"),
-            }
+        let code = if cancel.is_cancelled() {
+            SyncErrorCode::Cancelled
         } else if rem_graph_watch::is_sync_paused(err) {
-            Self {
-                code: SyncErrorCode::Paused,
-                message: format!("{err:#}"),
-            }
+            SyncErrorCode::Paused
         } else {
-            Self {
-                code: SyncErrorCode::Failed,
-                message: format!("{err:#}"),
-            }
+            SyncErrorCode::Failed
+        };
+        Self {
+            code,
+            message: format!("{err:#}"),
+            branch: None,
+            region: None,
         }
     }
 }
@@ -126,6 +156,7 @@ pub enum SyncBatchState {
 pub enum SyncSubmitError {
     Cancelled,
     QueueFull { limit: usize },
+    WorkerSpawnFailed(String),
 }
 
 impl std::fmt::Display for SyncSubmitError {
@@ -134,6 +165,9 @@ impl std::fmt::Display for SyncSubmitError {
             Self::Cancelled => write!(f, "daemon is shutting down; sync request cancelled"),
             Self::QueueFull { limit } => {
                 write!(f, "daemon sync queue reached its {limit}-waiter limit")
+            }
+            Self::WorkerSpawnFailed(detail) => {
+                write!(f, "failed to spawn daemon sync worker: {detail}")
             }
         }
     }
@@ -186,16 +220,17 @@ impl SyncSubscription {
 }
 
 /// Strategy hook for executing one sync under a held [`SyncTurnGuard`].
-/// Production uses [`sync_project_with_turn`]; tests inject deterministic
-/// barriers and progress emitters.
-type SyncRunner = Arc<
+/// Production re-checks [`RegionGate`] (closing `git switch` TOCTOU while
+/// queued) and invokes [`sync_project_with_turn`]; tests inject deterministic
+/// barriers, failures, and progress emitters.
+pub(crate) type SyncRunner = Arc<
     dyn Fn(
             &Path,
             &SyncCancellation,
             &SyncTurnGuard<'_>,
             bool,
             &dyn Fn(usize, usize),
-        ) -> Result<SyncOutcome>
+        ) -> std::result::Result<SyncOutcome, SyncErrorInfo>
         + Send
         + Sync,
 >;
@@ -218,16 +253,32 @@ struct WorktreeSlot {
 pub(crate) struct SyncCoordinator {
     lease_loops: SyncCancellation,
     state: Mutex<HashMap<PathBuf, WorktreeSlot>>,
+    /// Mirrors `state.len()` under the `state` lock so the accept loop can test
+    /// [`Self::has_active_work`] in O(1) without contending on the mutex.
+    active_slots: AtomicUsize,
     max_waiters: usize,
     runner: SyncRunner,
 }
 
 impl SyncCoordinator {
-    pub(crate) fn new(lease_loops: SyncCancellation) -> Arc<Self> {
-        let runner: SyncRunner = Arc::new(|worktree, cancel, turn, reanchor, on_progress| {
+    pub(crate) fn new(lease_loops: SyncCancellation, gate: RegionGate) -> Arc<Self> {
+        let runner: SyncRunner = Arc::new(move |worktree, cancel, turn, reanchor, on_progress| {
+            // Re-verify the region gate AFTER acquiring the FIFO turn so a
+            // `git switch` while queued fails closed with `WrongRegion` instead
+            // of writing into another region's layer.
+            let is_child_layer = gate
+                .check_with_layer(worktree)
+                .map_err(SyncErrorInfo::from_refusal)?;
+            if reanchor && !is_child_layer {
+                return Err(SyncErrorInfo::invalid_request(format!(
+                    "{} is the root of its index, which has no parent to re-anchor on; `rem-graph sync --reanchor` runs in a child layer's worktree",
+                    worktree.display()
+                )));
+            }
             sync_project_with_turn(worktree, cancel, turn, reanchor, |done, total| {
                 on_progress(done, total);
             })
+            .map_err(|err| SyncErrorInfo::from_anyhow(&err, cancel))
         });
         Self::with_runner(lease_loops, MAX_SYNC_WAITERS, runner)
     }
@@ -240,6 +291,7 @@ impl SyncCoordinator {
         Arc::new(Self {
             lease_loops,
             state: Mutex::new(HashMap::new()),
+            active_slots: AtomicUsize::new(0),
             max_waiters: max_waiters.max(1),
             runner,
         })
@@ -247,6 +299,19 @@ impl SyncCoordinator {
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<PathBuf, WorktreeSlot>> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn sync_active_slots(&self, state: &HashMap<PathBuf, WorktreeSlot>) {
+        self.active_slots.store(state.len(), Ordering::Release);
+    }
+
+    /// Whether any worktree currently has a running or pending coordinated sync
+    /// (including the brief handoff between `drop(turn)` and re-entering
+    /// `SyncTurns`), so daemon idle-exit and memory-limit checks never abort a
+    /// live waiter.
+    #[must_use]
+    pub(crate) fn has_active_work(&self) -> bool {
+        self.active_slots.load(Ordering::Acquire) > 0
     }
 
     /// Submit a sync request for `worktree`.
@@ -258,7 +323,7 @@ impl SyncCoordinator {
         self: &Arc<Self>,
         worktree: &Path,
         reanchor: bool,
-    ) -> Result<SyncSubscription, SyncSubmitError> {
+    ) -> std::result::Result<SyncSubscription, SyncSubmitError> {
         if self.lease_loops.is_cancelled() {
             return Err(SyncSubmitError::Cancelled);
         }
@@ -277,12 +342,20 @@ impl SyncCoordinator {
                 worker_active: false,
             });
             let rx = if let Some(pending) = slot.pending.as_mut() {
-                if pending.tx.receiver_count() >= self.max_waiters {
+                let live_waiters = pending.tx.receiver_count();
+                if live_waiters >= self.max_waiters {
                     return Err(SyncSubmitError::QueueFull {
                         limit: self.max_waiters,
                     });
                 }
-                pending.reanchor |= reanchor;
+                if live_waiters == 0 {
+                    // All prior waiters disconnected before turn promotion: do
+                    // not let an abandoned caller's `reanchor = true` taint a
+                    // fresh `reanchor = false` caller.
+                    pending.reanchor = reanchor;
+                } else {
+                    pending.reanchor |= reanchor;
+                }
                 pending.tx.subscribe()
             } else {
                 // Reading `active_syncs()` is a lock-free atomic load, so no
@@ -301,11 +374,36 @@ impl SyncCoordinator {
                 slot.worker_active = true;
                 spawn_worker = true;
             }
+            self.sync_active_slots(&state);
             rx
         };
         if spawn_worker {
+            // ponytail: one OS thread per actively syncing worktree preserves
+            // exact per-worktree FIFO interleaving with watchers on `SyncTurns`;
+            // switch to a single dispatcher + VecDeque if a region ever syncs
+            // dozens of worktrees concurrently.
             let coordinator = Arc::clone(self);
-            thread::spawn(move || worker_loop(coordinator, key));
+            let worker_key = key.clone();
+            if let Err(err) = thread::Builder::new()
+                .name("rem-graph-sync-worker".to_string())
+                .spawn(move || worker_loop(coordinator, worker_key))
+            {
+                let detail = err.to_string();
+                let failed = SyncBatchState::Failed(SyncErrorInfo::failed(format!(
+                    "failed to spawn daemon sync worker: {detail}"
+                )));
+                let mut state = self.lock();
+                if let Some(slot) = state.remove(&key) {
+                    if let Some(running) = slot.running {
+                        let _ = running.send_replace(failed.clone());
+                    }
+                    if let Some(pending) = slot.pending {
+                        let _ = pending.tx.send_replace(failed);
+                    }
+                }
+                self.sync_active_slots(&state);
+                return Err(SyncSubmitError::WorkerSpawnFailed(detail));
+            }
         }
         Ok(SyncSubscription { rx })
     }
@@ -335,6 +433,7 @@ impl SyncCoordinator {
                 let _ = pending.tx.send_replace(cancelled);
             }
         }
+        self.sync_active_slots(&state);
     }
 
     #[cfg(test)]
@@ -357,6 +456,8 @@ impl Drop for WorkerCleanupGuard {
         let panicked = SyncBatchState::Failed(SyncErrorInfo::failed("daemon sync worker panicked"));
         let mut state = self.coordinator.lock();
         if let Some(slot) = state.remove(&self.key) {
+            self.coordinator.sync_active_slots(&state);
+            drop(state);
             if let Some(running) = slot.running {
                 let _ = running.send_replace(panicked.clone());
             }
@@ -397,6 +498,7 @@ fn worker_loop(coordinator: Arc<SyncCoordinator>, key: PathBuf) {
                 slot.worker_active = false;
                 if slot.running.is_none() {
                     state.remove(&key);
+                    coordinator.sync_active_slots(&state);
                 }
                 cleanup.finished_cleanly = true;
                 return;
@@ -406,6 +508,7 @@ fn worker_loop(coordinator: Arc<SyncCoordinator>, key: PathBuf) {
                 slot.worker_active = false;
                 if slot.running.is_none() {
                     state.remove(&key);
+                    coordinator.sync_active_slots(&state);
                 }
                 cleanup.finished_cleanly = true;
                 return;
@@ -421,9 +524,14 @@ fn worker_loop(coordinator: Arc<SyncCoordinator>, key: PathBuf) {
         let last_progress = Mutex::new(None::<Instant>);
         let progress_tx = batch_tx.clone();
         let on_progress = move |done: usize, total: usize| {
-            let should_emit =
-                total <= PROGRESS_UNTHROTTLED_LIMIT || done == 0 || done >= total || {
-                    let mut last = last_progress.lock().unwrap_or_else(PoisonError::into_inner);
+            let should_emit = if total <= PROGRESS_UNTHROTTLED_LIMIT || done >= total {
+                true
+            } else {
+                let mut last = last_progress.lock().unwrap_or_else(PoisonError::into_inner);
+                if done == 0 {
+                    *last = Some(Instant::now());
+                    true
+                } else {
                     match *last {
                         Some(prev) if prev.elapsed() < PROGRESS_MIN_INTERVAL => false,
                         _ => {
@@ -431,7 +539,8 @@ fn worker_loop(coordinator: Arc<SyncCoordinator>, key: PathBuf) {
                             true
                         }
                     }
-                };
+                }
+            };
             if should_emit {
                 let _ = progress_tx.send_replace(SyncBatchState::Running { done, total });
             }
@@ -447,47 +556,51 @@ fn worker_loop(coordinator: Arc<SyncCoordinator>, key: PathBuf) {
 
         let terminal = match result {
             Ok(outcome) => SyncBatchState::Done(Arc::new(outcome)),
-            Err(err) => {
-                SyncBatchState::Failed(SyncErrorInfo::from_anyhow(&err, &coordinator.lease_loops))
-            }
+            Err(err) => SyncBatchState::Failed(err),
         };
-        let _ = batch_tx.send_replace(terminal);
 
-        // Drop the `SyncTurns` turn BEFORE re-checking `pending` so other
-        // worktrees waiting in FIFO order get fair round-robin service.
+        // Release `SyncTurns` and update coordinator state BEFORE broadcasting
+        // the terminal state, so any waiter waking on `Done`/`Failed` observes
+        // `active_syncs()` already decremented and idle slots already cleaned up.
         drop(turn);
 
-        let continue_loop = {
+        let (continue_loop, cancelled_pending) = {
             let mut state = coordinator.lock();
             if let Some(slot) = state.get_mut(&key) {
                 slot.running = None;
                 if coordinator.lease_loops.is_cancelled() {
-                    if let Some(pending) = slot.pending.take() {
-                        let _ = pending
-                            .tx
-                            .send_replace(SyncBatchState::Failed(SyncErrorInfo::cancelled()));
-                    }
+                    let pending = slot.pending.take();
                     slot.worker_active = false;
                     state.remove(&key);
-                    false
+                    coordinator.sync_active_slots(&state);
+                    (false, pending)
                 } else if let Some(pending) = slot.pending.as_ref() {
                     if pending.tx.receiver_count() == 0 {
                         slot.pending = None;
                         slot.worker_active = false;
                         state.remove(&key);
-                        false
+                        coordinator.sync_active_slots(&state);
+                        (false, None)
                     } else {
-                        true
+                        (true, None)
                     }
                 } else {
                     slot.worker_active = false;
                     state.remove(&key);
-                    false
+                    coordinator.sync_active_slots(&state);
+                    (false, None)
                 }
             } else {
-                false
+                (false, None)
             }
         };
+
+        if let Some(pending) = cancelled_pending {
+            let _ = pending
+                .tx
+                .send_replace(SyncBatchState::Failed(SyncErrorInfo::cancelled()));
+        }
+        let _ = batch_tx.send_replace(terminal);
 
         if !continue_loop {
             cleanup.finished_cleanly = true;
@@ -909,5 +1022,207 @@ mod tests {
             "worktree B waiting in FIFO must run before worktree A's follow-up pending pass"
         );
         assert_eq!(coord.tracked_worktrees(), 0);
+        assert!(!coord.has_active_work());
+    }
+
+    #[tokio::test]
+    async fn error_classification_maps_paused_cancelled_and_failed_errors() {
+        let cancel = SyncCancellation::new();
+        let paused_git = anyhow::Error::new(rem_graph_watch::GitOperationInProgress {
+            operation: "rebase",
+            worktree: PathBuf::from("/tmp/wt"),
+        });
+        assert_eq!(
+            SyncErrorInfo::from_anyhow(&paused_git, &cancel).code,
+            SyncErrorCode::Paused
+        );
+
+        let paused_root = anyhow::Error::new(rem_graph_watch::RootNotClean {
+            worktree: PathBuf::from("/tmp/wt"),
+            reason: "dirty".to_string(),
+        });
+        assert_eq!(
+            SyncErrorInfo::from_anyhow(&paused_root, &cancel).code,
+            SyncErrorCode::Paused
+        );
+
+        let generic = anyhow::anyhow!("io error");
+        assert_eq!(
+            SyncErrorInfo::from_anyhow(&generic, &cancel).code,
+            SyncErrorCode::Failed
+        );
+
+        // End-to-end: runner returning a paused error surfaces SyncErrorCode::Paused.
+        let runner: SyncRunner = Arc::new(|wt, cancel, _turn, _reanchor, _| {
+            let err = anyhow::Error::new(rem_graph_watch::GitOperationInProgress {
+                operation: "merge",
+                worktree: wt.to_path_buf(),
+            });
+            Err(SyncErrorInfo::from_anyhow(&err, cancel))
+        });
+        let coord = SyncCoordinator::with_runner(cancel.clone(), MAX_SYNC_WAITERS, runner);
+        let err = coord
+            .submit(Path::new("/tmp/rem-graph-sync-queue-paused"), false)
+            .unwrap()
+            .wait_outcome()
+            .await
+            .expect_err("paused runner must surface error");
+        assert_eq!(err.code, SyncErrorCode::Paused);
+        assert_eq!(coord.tracked_worktrees(), 0);
+        assert!(!coord.has_active_work());
+
+        // Once cancelled, any error maps to Cancelled.
+        cancel.cancel();
+        assert_eq!(
+            SyncErrorInfo::from_anyhow(&paused_git, &cancel).code,
+            SyncErrorCode::Cancelled
+        );
+        assert_eq!(
+            SyncErrorInfo::from_anyhow(&generic, &cancel).code,
+            SyncErrorCode::Cancelled
+        );
+    }
+
+    #[tokio::test]
+    async fn abandoned_pending_behind_running_is_skipped_without_second_run() {
+        let cancel = SyncCancellation::new();
+        let started_run_1 = Arc::new(Barrier::new(2));
+        let release_run_1 = Arc::new(Barrier::new(2));
+        let run_count = Arc::new(AtomicUsize::new(0));
+
+        let runner: SyncRunner = {
+            let started = Arc::clone(&started_run_1);
+            let release = Arc::clone(&release_run_1);
+            let runs = Arc::clone(&run_count);
+            Arc::new(move |_wt, _cancel, _turn, _reanchor, _| {
+                let run = runs.fetch_add(1, Ordering::SeqCst) + 1;
+                if run == 1 {
+                    started.wait();
+                    release.wait();
+                }
+                Ok(outcome_with_reindexed(run))
+            })
+        };
+
+        let coord = SyncCoordinator::with_runner(cancel.clone(), MAX_SYNC_WAITERS, runner);
+        let wt = PathBuf::from("/tmp/rem-graph-sync-queue-abandoned-after-running");
+
+        let sub1 = coord.submit(&wt, false).unwrap();
+        started_run_1.wait();
+        assert!(coord.has_active_work());
+
+        // Caller 2 joins `pending` behind running, then disconnects before run 1 ends.
+        let sub2 = coord.submit(&wt, true).unwrap();
+        drop(sub2);
+
+        release_run_1.wait();
+        let out1 = sub1.wait_outcome().await.unwrap();
+        assert_eq!(out1.files_reindexed, 1);
+        // Terminal state is broadcast only AFTER turn drop + slot cleanup.
+        assert_eq!(run_count.load(Ordering::SeqCst), 1);
+        assert_eq!(cancel.active_syncs(), 0);
+        assert_eq!(coord.tracked_worktrees(), 0);
+        assert!(!coord.has_active_work());
+    }
+
+    #[tokio::test]
+    async fn abandoned_reanchor_waiter_does_not_taint_subsequent_caller() {
+        let cancel = SyncCancellation::new();
+        let held_turn = cancel.acquire_turn();
+        let seen_reanchor = Arc::new(Mutex::new(Vec::<bool>::new()));
+        let runner: SyncRunner = {
+            let seen = Arc::clone(&seen_reanchor);
+            Arc::new(move |_wt, _cancel, _turn, reanchor, _| {
+                seen.lock().unwrap().push(reanchor);
+                Ok(outcome_with_reindexed(1))
+            })
+        };
+
+        let coord = SyncCoordinator::with_runner(cancel.clone(), MAX_SYNC_WAITERS, runner);
+        let wt = PathBuf::from("/tmp/rem-graph-sync-queue-reanchor-reset");
+
+        // Caller 1 asks for reanchor=true, then disconnects while queued.
+        let sub1 = coord.submit(&wt, true).unwrap();
+        while cancel.queued().0 < 1 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        drop(sub1);
+
+        // Caller 2 arrives with reanchor=false before the turn starts; it must
+        // NOT inherit reanchor=true from the disconnected caller.
+        let sub2 = coord.submit(&wt, false).unwrap();
+        drop(held_turn);
+
+        sub2.wait_outcome().await.unwrap();
+        assert_eq!(*seen_reanchor.lock().unwrap(), vec![false]);
+        assert_eq!(coord.tracked_worktrees(), 0);
+        assert!(!coord.has_active_work());
+    }
+
+    #[tokio::test]
+    async fn large_repo_progress_is_throttled_while_emitting_start_and_end() {
+        let cancel = SyncCancellation::new();
+        let observed = Arc::new(Mutex::new(Vec::<(usize, usize)>::new()));
+        let total = PROGRESS_UNTHROTTLED_LIMIT + 100;
+        let runner: SyncRunner = Arc::new(move |_wt, _cancel, _turn, _reanchor, on_progress| {
+            for done in 0..=total {
+                on_progress(done, total);
+            }
+            Ok(outcome_with_reindexed(total))
+        });
+
+        let coord = SyncCoordinator::with_runner(cancel, MAX_SYNC_WAITERS, runner);
+        let wt = PathBuf::from("/tmp/rem-graph-sync-queue-throttle");
+        let mut sub = coord.submit(&wt, false).unwrap();
+
+        let mut state = sub.current();
+        loop {
+            match state {
+                SyncBatchState::Running { done, total } if total > 0 => {
+                    observed.lock().unwrap().push((done, total));
+                }
+                SyncBatchState::Done(out) => {
+                    assert_eq!(out.files_reindexed, total);
+                    break;
+                }
+                SyncBatchState::Failed(err) => panic!("unexpected failure: {err:?}"),
+                _ => {}
+            }
+            state = sub.changed().await.expect("channel open");
+        }
+        assert!(
+            observed.lock().unwrap().len() < total / 2,
+            "large-repo tight progress loop must be throttled, saw {} updates",
+            observed.lock().unwrap().len()
+        );
+        assert_eq!(coord.tracked_worktrees(), 0);
+        assert!(!coord.has_active_work());
+    }
+
+    #[tokio::test]
+    async fn production_runner_rechecks_region_gate_after_turn_acquisition() {
+        let dir = PathBuf::from("/tmp").join(format!("rgsq-toctou-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let project = dir.canonicalize().unwrap_or(dir);
+        let home = crate::paths::DaemonHome::resolve(&project).unwrap();
+        // Daemon serves buffer region `refs/heads/feat`, while `project` is the root worktree.
+        let gate = RegionGate::of(&home).with_region(Some("refs/heads/feat".to_string()));
+        let cancel = SyncCancellation::new();
+        let coord = SyncCoordinator::new(cancel.clone(), gate);
+
+        let err = coord
+            .submit(&project, false)
+            .unwrap()
+            .wait_outcome()
+            .await
+            .expect_err("post-turn RegionGate recheck must reject wrong region fail-closed");
+        assert_eq!(err.code, SyncErrorCode::WrongRegion);
+        assert!(err.branch.is_some());
+        assert_eq!(cancel.active_syncs(), 0);
+        assert_eq!(coord.tracked_worktrees(), 0);
+        assert!(!coord.has_active_work());
+
+        let _ = std::fs::remove_dir_all(&project);
     }
 }

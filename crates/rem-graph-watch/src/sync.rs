@@ -71,9 +71,6 @@ struct SyncTurns {
     turn: std::sync::Condvar,
 }
 
-/// How long a waiting sync sleeps between looks at cancellation.
-const TURN_POLL: Duration = Duration::from_millis(50);
-
 impl SyncCancellation {
     #[must_use]
     pub fn new() -> Self {
@@ -84,6 +81,9 @@ impl SyncCancellation {
     pub fn cancel(&self) {
         self.cancelled
             .store(true, std::sync::atomic::Ordering::SeqCst);
+        // Synchronize with `enter()`'s condition check under the turns mutex so
+        // no waiter can miss the wakeup edge and park forever.
+        let _queue = self.turns.lock();
         self.turns.turn.notify_all();
     }
 
@@ -151,9 +151,8 @@ impl SyncCancellation {
             queue = self
                 .turns
                 .turn
-                .wait_timeout(queue, TURN_POLL)
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .0;
+                .wait(queue)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
         }
         // From here the entry times the sync itself, not its wait.
         if let Some((front, since)) = queue.front_mut()

@@ -20,6 +20,7 @@ mod project_service;
 mod region;
 mod session;
 pub mod spawn;
+mod sync_control;
 mod sync_queue;
 mod tool_client;
 mod transport;
@@ -35,11 +36,9 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 pub use control::{
-    CONTROL_PROTOCOL, ControlAck, ControlFrame, DaemonSyncOutcome, SYNC_HEARTBEAT_TIMEOUT,
-    SYNC_MAX_WALL_TIME, ShutdownOutcome, SyncClientEvent, SyncPhase, SyncStreamFrame,
-    SyncWireOutcome, parse_control_frame, query_daemon_status, request_daemon_shutdown,
-    request_daemon_shutdown_of, request_daemon_sync, request_store_daemons_shutdown,
-    store_client_branches,
+    CONTROL_PROTOCOL, ControlAck, ControlFrame, ShutdownOutcome, parse_control_frame,
+    query_daemon_status, request_daemon_shutdown, request_daemon_shutdown_of,
+    request_store_daemons_shutdown, store_client_branches,
 };
 pub use install::{InstallIdentity, REM_GRAPH_DAEMON_INSTALL_CHECK_MS, install_check_interval};
 pub use lease_keeper::{
@@ -66,6 +65,10 @@ pub use session::{SessionRegistry, read_daemon_hello, run_session_recv};
 pub use spawn::{
     REM_GRAPH_HTTP_DETACH_INTERNAL, REM_GRAPH_SKIP_STARTUP_CATCHUP, spawn_detached_daemon,
     spawn_detached_daemon_for_project_service, spawn_detached_daemon_observed, spawn_detached_http,
+};
+pub use sync_control::{
+    DaemonSyncOutcome, SYNC_HEARTBEAT_TIMEOUT, SYNC_MAX_WALL_TIME, SyncClientEvent, SyncPhase,
+    SyncStreamFrame, SyncWireOutcome, request_daemon_sync,
 };
 pub use sync_queue::{MAX_SYNC_WAITERS, SyncErrorCode};
 pub use tool_client::{
@@ -637,7 +640,8 @@ async fn run_accept_loop_async(
     // shutdown control frame refuses queued turns and interrupts running ones
     // instead of waiting out their lease budgets.
     let lease_loops = rem_graph_watch::SyncCancellation::new();
-    let sync_coordinator = sync_queue::SyncCoordinator::new(lease_loops.clone());
+    let sync_coordinator =
+        sync_queue::SyncCoordinator::new(lease_loops.clone(), region_gate.clone());
 
     // The worktrees this daemon keeps live: the one it was started for now,
     // each other one of its region when a session names it. NEVER per
@@ -792,6 +796,7 @@ async fn run_accept_loop_async(
                     last_memory_check = std::time::Instant::now();
                     let settled = worktrees.caught_up()
                         && lease_loops.active_syncs() == 0
+                        && !sync_coordinator.has_active_work()
                         && accept_loop_started.elapsed().as_millis() >= memory_min_uptime_ms;
                     if settled
                         && over_memory_limit(&project_root).is_some()
@@ -832,7 +837,8 @@ async fn run_accept_loop_async(
                 }
                 // Off the accept loop: taking a worktree over starts its
                 // watcher, which walks the tree.
-                let syncing = lease_loops.active_syncs() > 0;
+                let syncing =
+                    lease_loops.active_syncs() > 0 || sync_coordinator.has_active_work();
                 if let Some(running) =
                     long_sync_warning(lease_loops.running_for(), &mut next_long_sync_warning)
                 {
