@@ -683,7 +683,7 @@ impl SyncLock {
     /// that a sync starting as the last one ended would pass it, and syncs
     /// back to back would keep it out until its deadline; with it, once the
     /// writer queues the next sync waits for the writer.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn acquire_waiting(
         paths: &IndexPaths,
         deadline: Instant,
@@ -692,7 +692,8 @@ impl SyncLock {
         Self::acquire_waiting_with_notify(paths, deadline, cancelled, || {})
     }
 
-    /// Like [`Self::acquire_waiting`], invoking `on_wait` once on the first
+    /// Take the sync lock, waiting for a running sync to release it until
+    /// `deadline` or cancellation, and invoking `on_wait` once on the first
     /// observed contention before parking so callers can update a spinner.
     pub(crate) fn acquire_waiting_with_notify(
         paths: &IndexPaths,
