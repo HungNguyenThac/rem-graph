@@ -54,6 +54,11 @@ pub(super) const MAX_WARNED_ENTRIES: usize = HELD_SEGMENTS * 4;
 /// into the monotonic [`Vectors::floor_generation`] fail-closed watermark.
 pub(super) const MAX_TRACKED_GENERATIONS: usize = 256;
 
+/// Maximum `SingleFlight` coalescing rounds in [`layer_view_with_hooks`] and
+/// [`root_segment`] before failing closed instead of looping without bound
+/// under sustained concurrent build failures or eviction churn.
+const MAX_CACHE_FLIGHT_ATTEMPTS: usize = 3;
+
 /// Heavy values displaced by [`Vectors::insert_segment`] so callers always drop
 /// `Arc<Segment>` (`munmap`) and `Arc<LayerView>` (`delta: Arc<Rows>`) outside
 /// the global `VECTORS` mutex.
@@ -793,10 +798,9 @@ fn layer_view_with_hooks(
     let root = store.root_vectors().map_err(|e| failed(&e))?;
     let key = store.vector_view_key().map_err(|e| failed(&e))?;
     let at = (store.path().to_path_buf(), key.layer);
-    let mut waited = false;
     let mut before_publish = Some(before_publish);
 
-    loop {
+    for _ in 0..MAX_CACHE_FLIGHT_ATTEMPTS {
         // Fast path: single lock acquisition checks snapshot fence, O(1) view
         // hit, and promotes both view and segment recency together so hot repos
         // never have their segment evicted while serving view hits.
@@ -826,25 +830,14 @@ fn layer_view_with_hooks(
 
         // Coalesce concurrent rebuilds for the same `(db, layer)` so warm
         // parallel queries never run duplicate compaction/mask/delta work.
-        let _view_flight = match VIEW_FLIGHTS.enter_or_wait(at.clone()) {
-            FlightSlot::Shared(()) | FlightSlot::Aborted if !waited => {
-                waited = true;
-                continue;
-            }
-            FlightSlot::Shared(()) | FlightSlot::Aborted => {
-                // Leader finished without populating a hit (e.g. failed);
-                // re-enter once so we can claim leadership if needed.
-                match VIEW_FLIGHTS.enter_or_wait(at.clone()) {
-                    FlightSlot::Leader(guard) => guard,
-                    FlightSlot::Shared(()) | FlightSlot::Aborted => continue,
-                }
-            }
+        let view_flight = match VIEW_FLIGHTS.enter_or_wait(at.clone()) {
+            FlightSlot::Shared(()) | FlightSlot::Aborted => continue,
             FlightSlot::Leader(guard) => guard,
         };
 
         // Re-check cache after claiming leadership in case a previous leader
         // just published a fresh view for this exact `(key, root.epoch)`.
-        let (generation, views_gen, cached) = {
+        let hit_or_state = {
             let mut held = vectors();
             let generation = held.check_snapshot(&dir, store.snapshot_generation())?;
             let views_gen = held.views_fence(store.path());
@@ -865,13 +858,21 @@ fn layer_view_with_hooks(
             {
                 segments.touch(&dir);
                 generations.touch(&dir);
+                Ok(layer)
+            } else {
+                let cached = views
+                    .peek(&at)
+                    .filter(|layer| layer.key == key)
+                    .map(Arc::clone);
+                Err((generation, views_gen, cached))
+            }
+        };
+        let (generation, views_gen, cached) = match hit_or_state {
+            Ok(layer) => {
+                view_flight.complete(());
                 return Ok(layer);
             }
-            let cached = views
-                .peek(&at)
-                .filter(|layer| layer.key == key)
-                .map(Arc::clone);
-            (generation, views_gen, cached)
+            Err(state) => state,
         };
 
         // Past here the view is missing, stale, or root has moved since the
@@ -974,8 +975,34 @@ fn layer_view_with_hooks(
             displaced
         };
         drop(displaced);
+        view_flight.complete(());
         return Ok(layer);
     }
+
+    // Final fast-path check after exhausting bounded flight coalescing rounds;
+    // fail closed to `BuildFailed` so `held_for_in` falls back cleanly to heap.
+    let mut held = vectors();
+    let _ = held.check_snapshot(&dir, store.snapshot_generation())?;
+    let Vectors {
+        segments,
+        views,
+        generations,
+        ..
+    } = &mut *held;
+    let mapped = segments.peek(&dir);
+    if let Some(layer) = views
+        .get_if(&at, |layer| {
+            layer.key == key
+                && layer.checked_root_epoch == root.epoch
+                && mapped.is_some_and(|seg| Arc::ptr_eq(seg, &layer.segment))
+        })
+        .map(Arc::clone)
+    {
+        segments.touch(&dir);
+        generations.touch(&dir);
+        return Ok(layer);
+    }
+    Err(Fallback::BuildFailed)
 }
 
 /// Open the highest-epoch valid segment already present on disk in `dir` that
@@ -1087,11 +1114,9 @@ fn root_segment(
 
     // Coalesce concurrent compaction/open/build across layers of the same
     // store so only one leader verifies or builds the segment file at a time.
-    let mut waited = false;
-    loop {
-        let _seg_flight = match SEGMENT_FLIGHTS.enter_or_wait(dir.to_path_buf()) {
-            FlightSlot::Shared(()) | FlightSlot::Aborted if !waited => {
-                waited = true;
+    for _ in 0..MAX_CACHE_FLIGHT_ATTEMPTS {
+        let seg_flight = match SEGMENT_FLIGHTS.enter_or_wait(dir.to_path_buf()) {
+            FlightSlot::Shared(()) | FlightSlot::Aborted => {
                 let mut held = vectors();
                 if let Some(seg) = held
                     .segments
@@ -1101,12 +1126,6 @@ fn root_segment(
                     return Ok((seg, None));
                 }
                 continue;
-            }
-            FlightSlot::Shared(()) | FlightSlot::Aborted => {
-                match SEGMENT_FLIGHTS.enter_or_wait(dir.to_path_buf()) {
-                    FlightSlot::Leader(guard) => guard,
-                    FlightSlot::Shared(()) | FlightSlot::Aborted => continue,
-                }
             }
             FlightSlot::Leader(guard) => guard,
         };
@@ -1120,6 +1139,7 @@ fn root_segment(
         if let Some(seg) = cached.filter(|s| valid_for_pin(s)) {
             let (reusable, deaths) = evaluate_segment_reuse(&seg, meta.epoch, view)?;
             if reusable {
+                seg_flight.complete(());
                 return Ok((seg, deaths));
             }
             // Never re-open / re-SHA256 the exact segment we already hold in
@@ -1151,6 +1171,7 @@ fn root_segment(
                         }
                     };
                     drop(evicted);
+                    seg_flight.complete(());
                     return Ok((seg, deaths));
                 }
                 fallback_existing = Some((seg, deaths));
@@ -1181,6 +1202,7 @@ fn root_segment(
                         }
                     };
                     drop(evicted);
+                    seg_flight.complete(());
                     return Ok((existing, deaths));
                 }
                 return Err(disk_invalid.unwrap_or(err));
@@ -1189,14 +1211,31 @@ fn root_segment(
         let evicted = {
             let mut held = vectors();
             if held.generation(dir) != generation {
+                drop(held);
+                seg_flight.complete(());
                 return Ok((segment, None));
             }
             held.refused.remove(dir);
             held.insert_segment(dir.to_owned(), Arc::clone(&segment))
         };
         drop(evicted);
+        seg_flight.complete(());
         return Ok((segment, None));
     }
+
+    // Bounded coalescing rounds exhausted without claiming leadership; check
+    // once whether a valid cached segment is reusable before failing closed.
+    let cached = {
+        let mut held = vectors();
+        held.segments.get(dir).map(Arc::clone)
+    };
+    if let Some(seg) = cached.filter(|s| valid_for_pin(s)) {
+        let (reusable, deaths) = evaluate_segment_reuse(&seg, meta.epoch, view)?;
+        if reusable {
+            return Ok((seg, deaths));
+        }
+    }
+    Err(Fallback::BuildFailed)
 }
 
 fn refuse(dir: &Path, meta: &SegmentMeta, reason: &Fallback) {
