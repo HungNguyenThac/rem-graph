@@ -200,7 +200,7 @@ export const ARCHITECTURE_EXPLORATION_DATA: LocalizedUseCasePage = {
         {
           question: "Can I use saved trails for team onboarding?",
           answer:
-            "Yes. Trails are saved under .rem-graph/ui/trails/ and can be committed or shared alongside .rem-graph/terms.toml and .rem-graph/flows/*.toml.",
+            "Yes. Trails are saved under .rem-graph/ui/trails/ and can be committed or shared alongside .rem-graph/terms.json and .rem-graph/flows/*.json.",
         },
       ],
     },
@@ -401,7 +401,7 @@ export const ARCHITECTURE_EXPLORATION_DATA: LocalizedUseCasePage = {
         {
           question: "保存的轨迹可以用于团队新人 Onboarding 吗？",
           answer:
-            "可以。轨迹保存在 .rem-graph/ui/trails/ 目录下，可与 .rem-graph/terms.toml、.rem-graph/flows/*.toml 一起随仓库共享。",
+            "可以。轨迹保存在 .rem-graph/ui/trails/ 目录下，可与 .rem-graph/terms.json、.rem-graph/flows/*.json 一起随仓库共享。",
         },
       ],
     },
@@ -602,7 +602,7 @@ export const ARCHITECTURE_EXPLORATION_DATA: LocalizedUseCasePage = {
         {
           question: "Có thể dùng saved trails cho tài liệu onboarding đội ngũ không?",
           answer:
-            "Có. Các trail lưu trong .rem-graph/ui/trails/ có thể commit hoặc chia sẻ cùng .rem-graph/terms.toml và .rem-graph/flows/*.toml.",
+            "Có. Các trail lưu trong .rem-graph/ui/trails/ có thể commit hoặc chia sẻ cùng .rem-graph/terms.json và .rem-graph/flows/*.json.",
         },
       ],
     },

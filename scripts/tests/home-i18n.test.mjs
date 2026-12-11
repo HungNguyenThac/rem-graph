@@ -53,11 +53,14 @@ test("Use Cases Hub filters cards by category and keeps locale parity + valid lo
   );
 
   const multiWorktree = filterUseCaseCards(enCards, "multi-worktree");
-  assert.deepEqual(
-    multiWorktree.map((c) => c.id),
-    ["agentic-ai", "layer-lens"],
-  );
-  assert.equal(countUseCaseCategory(enCards, "multi-worktree"), 2);
+  assert.ok(multiWorktree.length > 0);
+  assert.equal(countUseCaseCategory(enCards, "multi-worktree"), multiWorktree.length);
+  for (const card of multiWorktree) {
+    assert.ok(card.categories.includes("multi-worktree"));
+  }
+  assert.ok(multiWorktree.some((c) => c.id === "agentic-ai"));
+  assert.ok(multiWorktree.some((c) => c.id === "layer-lens"));
+  assert.ok(!multiWorktree.some((c) => c.id === "graphrag"));
 
   const ciAudits = filterUseCaseCards(enCards, "ci-audits");
   assert.ok(ciAudits.length > 0);

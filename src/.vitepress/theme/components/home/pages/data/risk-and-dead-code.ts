@@ -4,7 +4,7 @@ const RISK_CI_PIPELINE = `# Deterministic CI risk & regression gate (no backgrou
 export REM_GRAPH_NO_DAEMON=1
 rem-graph sync .
 rem-graph check -p .                                 # fail on import cycles
-rem-graph dead -p .                                  # surface unreferenced symbols & Godot orphans
+rem-graph audit --orphans --dangling -p .            # audit orphan Godot resources & dangling refs
 rem-graph affected src/pricing.ts -p . --filter 'tests/*'`;
 
 const RISK_BLAST_RADIUS = `# Measure direct and multi-hop blast radius before editing shared symbols
@@ -25,13 +25,13 @@ export const RISK_DEAD_CODE_DATA: LocalizedUseCasePage = {
       visual: {
         kind: "flow",
         diagram: "risk-dead-code",
-        alt: "Static risk detection pipeline analyzing pull request diffs and Godot files through impact, check, dead, and affected to surface blast radius, cycles, and targeted CI tests",
+        alt: "Static risk detection pipeline analyzing pull request diffs and Godot files through impact, check, audit, and affected to surface blast radius, cycles, and targeted CI tests",
         caption: "One local index drives pre-edit blast radius, cycle/dead-code audits, and targeted CI test selection.",
       },
     },
     stats: [
       { value: "9 ms p50", label: "Multi-hop callers & impact latency" },
-      { value: "check + dead", label: "Deterministic cycles & dead-code audit" },
+      { value: "check + audit", label: "Deterministic cycles & Godot resource audit" },
       { value: "affected", label: "Exact test files touched by a PR diff" },
       { value: "Godot Orphans", label: "Static .tscn / .tres / .gd leak detection" },
     ],
@@ -59,7 +59,7 @@ export const RISK_DEAD_CODE_DATA: LocalizedUseCasePage = {
         points: [
           "rem-graph impact --depth 3 traces multi-hop production and test callers in 9 ms p50.",
           "rem-graph check flags circular imports deterministically before merge.",
-          "rem-graph dead surfaces unreferenced symbols and orphan Godot .tres/.tscn resources.",
+          "rem-graph audit flags orphan Godot .tres/.tscn resources & dangling refs, while Viewer Dead Code surfaces unreferenced symbols.",
           "rem-graph affected --filter 'tests/*' isolates the exact test targets impacted by changed files.",
         ],
       },
@@ -196,7 +196,7 @@ export const RISK_DEAD_CODE_DATA: LocalizedUseCasePage = {
             "It resolves symbols defined in your modified files, traverses reverse call and import edges in the MVCC SQLite graph, and filters reachable files with your glob pattern (such as --filter 'tests/*').",
         },
         {
-          question: "Will rem-graph dead flag TypeScript ambient declarations or Godot autoloads?",
+          question: "Will Viewer Dead Code or rem-graph audit flag TypeScript ambient declarations or Godot autoloads?",
           answer:
             "RemGraph accounts for TypeScript declare module / declare global exports and parses project.godot [AutoLoad], main_scene, and .tscn/.tres references so framework entry points are modeled accurately.",
         },
@@ -235,7 +235,7 @@ export const RISK_DEAD_CODE_DATA: LocalizedUseCasePage = {
     },
     stats: [
       { value: "9 ms p50", label: "多跳 callers 与 impact 查询延迟" },
-      { value: "check + dead", label: "确定性循环依赖与死代码审计" },
+      { value: "check + audit", label: "确定性循环依赖与 Godot 资源审计" },
       { value: "affected", label: "精准定位 PR 改动触达的测试文件" },
       { value: "Godot 孤立审计", label: "静态识别 .tscn / .tres / .gd 悬空与孤立资源" },
     ],
@@ -263,7 +263,7 @@ export const RISK_DEAD_CODE_DATA: LocalizedUseCasePage = {
         points: [
           "rem-graph impact --depth 3 在 9 ms p50 内列出生产代码与测试代码的多跳调用方。",
           "rem-graph check 在合并前确定性拦截循环依赖。",
-          "rem-graph dead 暴露未引用符号以及孤立的 Godot .tres/.tscn 资源。",
+          "rem-graph audit 暴露孤立 Godot .tres/.tscn 资源与悬空引用，浏览器查看器 Dead Code 视图定位未引用符号。",
           "rem-graph affected --filter 'tests/*' 精准圈定受改动文件影响的测试目标。",
         ],
       },
@@ -400,7 +400,7 @@ export const RISK_DEAD_CODE_DATA: LocalizedUseCasePage = {
             "它会解析改动文件中定义的符号，在 MVCC SQLite 图谱中反向遍历调用与导入边，并按你传入的 glob 模式（如 --filter 'tests/*'）过滤出受影响的测试文件。",
         },
         {
-          question: "rem-graph dead 会把 TypeScript 环境声明或 Godot autoload 误判为死代码吗？",
+          question: "查看器 Dead Code 或 rem-graph audit 会把 TypeScript 环境声明或 Godot autoload 误判为死代码吗？",
           answer:
             "RemGraph 理解 TypeScript 的 declare module / declare global 导出语义，也会静态解析 project.godot 中的 [AutoLoad]、main_scene 与 .tscn/.tres 引用，确保框架入口得到准确建模。",
         },
@@ -439,7 +439,7 @@ export const RISK_DEAD_CODE_DATA: LocalizedUseCasePage = {
     },
     stats: [
       { value: "9 ms p50", label: "Độ trễ callers & impact đa bậc" },
-      { value: "check + dead", label: "Kiểm toán vòng import & mã chết xác định" },
+      { value: "check + audit", label: "Kiểm toán vòng import & tài nguyên Godot xác định" },
       { value: "affected", label: "Lọc đúng tệp test chịu ảnh hưởng từ PR diff" },
       { value: "Godot Orphans", label: "Phát hiện rò rỉ .tscn / .tres / .gd tĩnh" },
     ],
@@ -467,7 +467,7 @@ export const RISK_DEAD_CODE_DATA: LocalizedUseCasePage = {
         points: [
           "rem-graph impact --depth 3 truy vết caller đa bậc cả production lẫn test trong 9 ms p50.",
           "rem-graph check chặn vòng lặp import xác định trước khi merge.",
-          "rem-graph dead chỉ thẳng symbol không có tham chiếu và tài nguyên Godot .tres/.tscn mồ côi.",
+          "rem-graph audit chỉ rõ tài nguyên Godot .tres/.tscn mồ côi & liên kết gãy, còn Viewer Dead Code liệt kê symbol không có tham chiếu.",
           "rem-graph affected --filter 'tests/*' khoanh đúng bộ test chịu tác động từ các tệp thay đổi.",
         ],
       },
@@ -604,7 +604,7 @@ export const RISK_DEAD_CODE_DATA: LocalizedUseCasePage = {
             "Lệnh phân giải các symbol nằm trong tệp bạn sửa, duyệt ngược cạnh gọi và import trong đồ thị MVCC SQLite rồi lọc các tệp chịu ảnh hưởng theo mẫu glob (như --filter 'tests/*').",
         },
         {
-          question: "rem-graph dead có báo nhầm ambient declaration của TypeScript hay autoload Godot không?",
+          question: "Viewer Dead Code hoặc rem-graph audit có báo nhầm ambient declaration của TypeScript hay autoload Godot không?",
           answer:
             "RemGraph hiểu ngữ nghĩa export của declare module / declare global trong TypeScript và phân tích tĩnh [AutoLoad], main_scene cùng tham chiếu .tscn/.tres của Godot để mô hình hóa đúng điểm vào.",
         },

@@ -26,7 +26,7 @@ export const EXECUTION_FLOW_TRACING_DATA: LocalizedUseCasePage = {
       visual: {
         kind: "flow",
         diagram: "execution-flow-trace",
-        alt: "Execution flow tracing pipeline from entry symbols and flows/*.toml through confidence-aware call-graph tracer outputting verified trails, dynamic dispatch flags, and worktree diffs",
+        alt: "Execution flow tracing pipeline from entry symbols and flows/*.json through confidence-aware call-graph tracer outputting verified trails, dynamic dispatch flags, and worktree diffs",
         caption: "Confidence-aware call-graph tracing pairs verified edges with honest unresolved/dynamic dispatch signals and Layer-Lens branch diffs.",
       },
     },
@@ -60,7 +60,7 @@ export const EXECUTION_FLOW_TRACING_DATA: LocalizedUseCasePage = {
         points: [
           "Every hop is backed by exact tree-sitter AST extraction and SQLite resolved_refs provenance.",
           "Unresolved references and multi-implementation dynamic dispatch sites are flagged explicitly.",
-          "Declared .rem-graph/flows/*.toml chains verify observed call evidence (1 → 2 → 3) in CI.",
+          "Declared .rem-graph/flows/*.json chains verify observed call evidence (1 → 2 → 3) in CI.",
           "Layer-Lens compares Worktree A (main) vs. Worktree B (refactored) in milliseconds without copying indexes.",
         ],
       },
@@ -224,7 +224,7 @@ export const EXECUTION_FLOW_TRACING_DATA: LocalizedUseCasePage = {
       visual: {
         kind: "flow",
         diagram: "execution-flow-trace",
-        alt: "执行流追踪流水线：入口符号与 flows/*.toml 经由带置信度的调用图追踪器输出已验证链路、动态分发标记与多工作树分支差异",
+        alt: "执行流追踪流水线：入口符号与 flows/*.json 经由带置信度的调用图追踪器输出已验证链路、动态分发标记与多工作树分支差异",
         caption: "带置信度的调用图追踪将已验证边、诚实的未解析/动态分发信号与 Layer-Lens 分支差异结合在一起。",
       },
     },
@@ -258,7 +258,7 @@ export const EXECUTION_FLOW_TRACING_DATA: LocalizedUseCasePage = {
         points: [
           "每一跳均有 tree-sitter AST 与 SQLite resolved_refs 来源证据支撑。",
           "未解析引用与多实现动态分发位点会被显式标出，绝不默默伪造。",
-          "在 CI 中通过 .rem-graph/flows/*.toml 自动核验观测调用证据（1 → 2 → 3）。",
+          "在 CI 中通过 .rem-graph/flows/*.json 自动核验观测调用证据（1 → 2 → 3）。",
           "Layer-Lens 毫秒级对比工作树 A（main）与工作树 B（重构分支），无需复制索引。",
         ],
       },
@@ -422,7 +422,7 @@ export const EXECUTION_FLOW_TRACING_DATA: LocalizedUseCasePage = {
       visual: {
         kind: "flow",
         diagram: "execution-flow-trace",
-        alt: "Đường ống truy vết luồng thực thi từ symbol đầu vào và flows/*.toml qua bộ truy vết đồ thị gọi có độ tin cậy, xuất chuỗi đã kiểm chứng, cờ dynamic dispatch và khác biệt worktree",
+        alt: "Đường ống truy vết luồng thực thi từ symbol đầu vào và flows/*.json qua bộ truy vết đồ thị gọi có độ tin cậy, xuất chuỗi đã kiểm chứng, cờ dynamic dispatch và khác biệt worktree",
         caption: "Truy vết đồ thị gọi có độ tin cậy kết hợp cạnh đã xác thực, tín hiệu trung thực cho dynamic dispatch và đối chiếu nhánh Layer-Lens.",
       },
     },
@@ -456,7 +456,7 @@ export const EXECUTION_FLOW_TRACING_DATA: LocalizedUseCasePage = {
         points: [
           "Mỗi bước nhảy được hậu thuẫn bởi tree-sitter AST chính xác và nguồn gốc resolved_refs trong SQLite.",
           "Tham chiếu chưa phân giải và điểm dynamic dispatch đa cài đặt được đánh dấu minh bạch.",
-          "Tệp .rem-graph/flows/*.toml tự động đối chiếu bằng chứng gọi quan sát (1 → 2 → 3) ngay trên CI.",
+          "Tệp .rem-graph/flows/*.json tự động đối chiếu bằng chứng gọi quan sát (1 → 2 → 3) ngay trên CI.",
           "Layer-Lens so sánh Worktree A (main) và Worktree B (refactor) trong vài mili-giây không sao chép index.",
         ],
       },
