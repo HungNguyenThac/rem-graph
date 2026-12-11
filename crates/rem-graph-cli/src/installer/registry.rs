@@ -48,7 +48,7 @@ pub fn all_targets() -> Vec<&'static dyn AgentTarget> {
 
 pub fn get_target(id: &str) -> Option<&'static dyn AgentTarget> {
     let canonical = match id {
-        "grok" | "grok-build" => "cursor",
+        "grok" | "grok-build" | "grokbuild" => "cursor",
         other => other,
     };
     all_targets()
@@ -76,6 +76,8 @@ pub fn detect_all(
 
 /// Resolve a `--target=` flag value. Ports resolveTargetFlag (registry.ts:66):
 /// `auto` | `all` | `none` | csv. `auto` falls back to claude when none detected.
+/// For `Location::Local`, `auto` also includes local-capable targets installed
+/// globally so fresh projects detect agents already installed on the machine.
 pub fn resolve_target_flag(
     ctx: &InstallContext,
     value: &str,
@@ -90,7 +92,12 @@ pub fn resolve_target_flag(
     if value == "auto" {
         let detected: Vec<_> = detect_all(ctx, loc)
             .into_iter()
-            .filter(|(_, d)| d.installed)
+            .filter(|(t, d)| {
+                d.installed
+                    || (loc == Location::Local
+                        && t.supports_location(loc)
+                        && t.detect(ctx, Location::Global).installed)
+            })
             .map(|(t, _)| t)
             .collect();
         if !detected.is_empty() {
@@ -104,11 +111,15 @@ pub fn resolve_target_flag(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .collect();
-    let mut resolved = Vec::new();
+    let mut resolved: Vec<&'static dyn AgentTarget> = Vec::new();
     let mut unknown = Vec::new();
     for id in ids {
         match get_target(id) {
-            Some(t) => resolved.push(t),
+            Some(t) => {
+                if !resolved.iter().any(|existing| existing.id() == t.id()) {
+                    resolved.push(t);
+                }
+            }
             None => unknown.push(id.to_string()),
         }
     }
@@ -174,8 +185,10 @@ mod tests {
 
     #[test]
     fn grok_build_aliases_resolve_to_cursor() {
-        assert_eq!(get_target("grok").unwrap().id().as_str(), "cursor");
-        assert_eq!(get_target("grok-build").unwrap().id().as_str(), "cursor");
+        for alias in ["grok", "grok-build", "grokbuild"] {
+            let target = get_target(alias).expect("alias should resolve");
+            assert_eq!(target.id().as_str(), "cursor");
+        }
     }
 
     #[test]
@@ -253,5 +266,44 @@ mod tests {
         let detections = detect_all(&ctx, Location::Global);
         assert_eq!(detections.len(), ALL_IDS.len());
         assert!(detections.iter().all(|(_, d)| !d.installed));
+    }
+
+    #[test]
+    fn resolve_csv_deduplicates_canonical_and_alias_targets_preserving_order() {
+        let ctx = temp_ctx();
+        let resolved = resolve_target_flag(
+            &ctx,
+            "claude,cursor,grokbuild,grok,codex,claude",
+            Location::Global,
+        )
+        .unwrap();
+        let ids: Vec<&str> = resolved.iter().map(|t| t.id().as_str()).collect();
+        assert_eq!(ids, vec!["claude", "cursor", "codex"]);
+    }
+
+    #[test]
+    fn resolve_auto_local_detects_cursor_from_home_cursor_or_home_grok() {
+        for dir_name in [".cursor", ".grok"] {
+            let ctx = temp_ctx();
+            let base = ctx.home.parent().unwrap().to_path_buf();
+            std::fs::create_dir_all(ctx.home.join(dir_name)).unwrap();
+            let resolved = resolve_target_flag(&ctx, "auto", Location::Local);
+            let _ = std::fs::remove_dir_all(&base);
+            let ids: Vec<&str> = resolved.unwrap().iter().map(|t| t.id().as_str()).collect();
+            assert_eq!(ids, vec!["cursor"], "expected cursor for ~/{dir_name}");
+        }
+    }
+
+    #[test]
+    fn resolve_auto_local_detects_all_local_capable_home_agents_and_skips_global_only() {
+        let ctx = temp_ctx();
+        let base = ctx.home.parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(ctx.home.join(".claude")).unwrap();
+        std::fs::create_dir_all(ctx.home.join(".grok")).unwrap();
+        std::fs::create_dir_all(ctx.home.join(".hermes")).unwrap();
+        let resolved = resolve_target_flag(&ctx, "auto", Location::Local);
+        let _ = std::fs::remove_dir_all(&base);
+        let ids: Vec<&str> = resolved.unwrap().iter().map(|t| t.id().as_str()).collect();
+        assert_eq!(ids, vec!["claude", "cursor"]);
     }
 }

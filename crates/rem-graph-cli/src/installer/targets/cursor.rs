@@ -72,8 +72,10 @@ impl AgentTarget for CursorTarget {
             .and_then(|s| s.get("rem-graph"))
             .is_some();
         let installed = match loc {
-            Location::Global => ctx.home.join(".cursor").exists(),
-            Location::Local => ctx.cwd.join(".cursor").exists(),
+            Location::Global => {
+                ctx.home.join(".cursor").exists() || ctx.home.join(".grok").exists()
+            }
+            Location::Local => ctx.cwd.join(".cursor").exists() || ctx.cwd.join(".grok").exists(),
         };
         DetectionResult {
             installed,
@@ -556,5 +558,49 @@ mod tests {
 
         let again = target.uninstall_hooks(&fx.ctx, Location::Local);
         assert!(again.files.is_empty());
+    }
+
+    #[test]
+    fn detect_local_and_global_recognizes_cursor_and_grok_dirs() {
+        let target = CursorTarget;
+
+        // None of the four directories exist.
+        let fx = TempCursor::new("detect-none");
+        let local = target.detect(&fx.ctx, Location::Local);
+        assert!(!local.installed);
+        assert!(!local.already_configured);
+        assert!(!target.detect(&fx.ctx, Location::Global).installed);
+
+        // Only ~/.cursor exists.
+        let fx = TempCursor::new("detect-home-cursor");
+        fs::create_dir_all(fx.ctx.home.join(".cursor")).unwrap();
+        let local = target.detect(&fx.ctx, Location::Local);
+        assert!(!local.installed);
+        assert!(!local.already_configured);
+        assert!(target.detect(&fx.ctx, Location::Global).installed);
+
+        // Only ./.cursor exists.
+        let fx = TempCursor::new("detect-cwd-cursor");
+        fs::create_dir_all(fx.ctx.cwd.join(".cursor")).unwrap();
+        let local = target.detect(&fx.ctx, Location::Local);
+        assert!(local.installed);
+        assert!(!local.already_configured);
+        assert!(!target.detect(&fx.ctx, Location::Global).installed);
+
+        // Only ./.grok exists.
+        let fx = TempCursor::new("detect-cwd-grok");
+        fs::create_dir_all(fx.ctx.cwd.join(".grok")).unwrap();
+        let local = target.detect(&fx.ctx, Location::Local);
+        assert!(local.installed);
+        assert!(!local.already_configured);
+        assert!(!target.detect(&fx.ctx, Location::Global).installed);
+
+        // Only ~/.grok exists.
+        let fx = TempCursor::new("detect-home-grok");
+        fs::create_dir_all(fx.ctx.home.join(".grok")).unwrap();
+        let local = target.detect(&fx.ctx, Location::Local);
+        assert!(!local.installed);
+        assert!(!local.already_configured);
+        assert!(target.detect(&fx.ctx, Location::Global).installed);
     }
 }

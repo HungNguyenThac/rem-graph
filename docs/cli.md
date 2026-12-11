@@ -235,9 +235,9 @@ the query, and absolute, `..`, or symlink-escaping paths are never followed.
 config file; `uninstall` reverses it. No hand-editing of JSON/TOML required.
 
 Supported agents (`ALL_TARGETS` order): **Claude Code, Cursor / Grok Build
-(`cursor`, aliases `grok-build` / `grok`), Codex CLI, opencode, Hermes Agent,
-Gemini CLI, Antigravity IDE, Kiro, Trae, Qoder, Zed, Zuno, VS Code (`vscode`),
-GitHub Copilot CLI (`copilot-cli`), JetBrains (`jetbrains`).**
+(`cursor`, aliases `grok-build` / `grokbuild` / `grok`), Codex CLI, opencode,
+Hermes Agent, Gemini CLI, Antigravity IDE, Kiro, Trae, Qoder, Zed, Zuno, VS Code
+(`vscode`), GitHub Copilot CLI (`copilot-cli`), JetBrains (`jetbrains`).**
 The written MCP command launches the Rust binary: `command: "rem-graph"`, `args: ["serve",
 "--mcp"]` (Cursor / Grok Build and Kiro inject `--path <project>` on project-local
 installs). `install` and `uninstall` are **project-local only** (`--global` is
