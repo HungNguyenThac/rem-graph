@@ -11,6 +11,11 @@ import {
   countBlogCategory,
   filterBlogPosts,
 } from "../../src/.vitepress/theme/components/home/pages/data/blog.ts";
+import {
+  CONTACT_PAGE_DATA,
+  buildGitHubIssueHref,
+  validateContactForm,
+} from "../../src/.vitepress/theme/components/home/pages/data/contact-us.ts";
 
 const MARKETING_SLUGS = [
   "/download",
@@ -34,6 +39,7 @@ const MARKETING_SLUGS = [
   "/ai-platform",
   "/enterprise",
   "/blog",
+  "/contact-us",
 ];
 
 test("localizePath prefixes marketing routes and /docs/* for en and vi while preserving zh", () => {
@@ -114,4 +120,35 @@ test("Blog Hub filters posts by category and preserves locale parity", () => {
       enPosts.map((p) => p.id),
     );
   }
+});
+
+test("Contact form validates required fields and builds a prefilled GitHub issue URL", () => {
+  const msgs = CONTACT_PAGE_DATA.en.form.validation;
+
+  const empty = validateContactForm(
+    { name: "", email: "not-an-email", organization: "", topic: "", message: "short" },
+    msgs,
+  );
+  assert.equal(empty.valid, false);
+  assert.equal(empty.errors.name, msgs.nameRequired);
+  assert.equal(empty.errors.email, msgs.emailInvalid);
+  assert.equal(empty.errors.topic, msgs.topicRequired);
+  assert.equal(empty.errors.message, msgs.messageTooShort);
+
+  const validValues = {
+    name: "Ada Lovelace",
+    email: "ada@example.com",
+    organization: "Platform Eng",
+    topic: "enterprise-layer-lens",
+    message: "We run 8 parallel agent worktrees on a 40k-file monorepo.",
+  };
+  const ok = validateContactForm(validValues, msgs);
+  assert.equal(ok.valid, true);
+  assert.deepEqual(ok.errors, {});
+
+  const url = new URL(buildGitHubIssueHref(validValues));
+  assert.equal(url.origin, "https://github.com");
+  assert.equal(url.pathname, "/HungNguyenThac/rem-graph/issues/new");
+  assert.match(url.searchParams.get("title") ?? "", /enterprise-layer-lens/);
+  assert.match(url.searchParams.get("body") ?? "", /Ada Lovelace/);
 });

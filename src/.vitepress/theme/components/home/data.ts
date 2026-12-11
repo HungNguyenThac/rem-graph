@@ -31,6 +31,7 @@ const MARKETING_PATHS = new Set([
   "/ai-platform",
   "/enterprise",
   "/blog",
+  "/contact-us",
 ]);
 
 export function localizePath(href: string, locale: HomeLocale): string {

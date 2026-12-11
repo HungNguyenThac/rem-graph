@@ -22,6 +22,7 @@ const UseCasePage = defineAsyncComponent(() => import("./components/home/pages/U
 const UseCasesListPage = defineAsyncComponent(() => import("./components/home/pages/UseCasesListPage.vue"));
 const ComparePage = defineAsyncComponent(() => import("./components/home/pages/ComparePage.vue"));
 const BlogHubPage = defineAsyncComponent(() => import("./components/home/pages/BlogHubPage.vue"));
+const ContactPage = defineAsyncComponent(() => import("./components/home/pages/ContactPage.vue"));
 
 const theme: Theme = {
   extends: DefaultTheme,
@@ -41,6 +42,7 @@ const theme: Theme = {
     app.component("UseCasesListPage", UseCasesListPage);
     app.component("ComparePage", ComparePage);
     app.component("BlogHubPage", BlogHubPage);
+    app.component("ContactPage", ContactPage);
   },
 };
 
