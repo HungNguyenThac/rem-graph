@@ -2119,3 +2119,253 @@
   text-decoration: underline;
   text-underline-offset: 4px;
 }
+
+/* Marketing Subpage Primitives (scoped under .rgh-root; never leaks to /docs/*) */
+.rgh-root .rgh-prim-band {
+  padding: 64px 0;
+  background: var(--rgh-bg);
+  color: var(--rgh-ink);
+}
+
+.rgh-root .rgh-prim-band.is-surface {
+  background: var(--rgh-surface);
+}
+
+.rgh-root .rgh-prim-band.is-dark {
+  background: var(--rgh-dark-band);
+  color: #ffffff;
+}
+
+.rgh-root .rgh-prim-band.is-dark .rgh-prim-h1,
+.rgh-root .rgh-prim-band.is-dark .rgh-prim-h2 {
+  color: #ffffff;
+}
+
+.rgh-root .rgh-prim-band.is-dark .rgh-prim-sub,
+.rgh-root .rgh-prim-band.is-dark .rgh-prim-desc,
+.rgh-root .rgh-prim-band.is-dark .rgh-prim-bullets,
+.rgh-root .rgh-prim-band.is-dark .rgh-prim-faq-a {
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.rgh-root .rgh-prim-band.is-dark .rgh-btn-outline {
+  color: #ffffff !important;
+  border-color: rgba(255, 255, 255, 0.36);
+}
+
+.rgh-root .rgh-prim-band.is-dark .rgh-btn-outline:hover {
+  background: #ffffff;
+  color: #231f20 !important;
+}
+
+.rgh-root .rgh-prim-band.is-dark .rgh-prim-pill {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+
+.rgh-root .rgh-prim-eyebrow {
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--rgh-eyebrow-crimson);
+  margin-bottom: 12px;
+}
+
+.rgh-root .rgh-prim-band.is-dark .rgh-prim-eyebrow {
+  color: #f48fb1;
+}
+
+.rgh-root .rgh-prim-h2 {
+  margin: 0;
+  font-size: clamp(26px, 3.2vw, 40px);
+  font-weight: 800;
+  line-height: 1.14;
+  letter-spacing: -0.025em;
+  color: var(--rgh-ink);
+}
+
+.rgh-root .rgh-prim-desc {
+  margin: 16px 0 0;
+  font-size: 16px;
+  line-height: 1.65;
+  color: var(--rgh-ink-muted);
+}
+
+/* PageHero */
+.rgh-root .rgh-prim-hero {
+  padding: 56px 0 64px;
+}
+
+.rgh-root .rgh-prim-hero-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 36px;
+  align-items: center;
+}
+
+.rgh-root .rgh-prim-hero.is-center .rgh-prim-hero-copy {
+  max-width: 720px;
+  margin: 0 auto;
+  text-align: center;
+}
+
+.rgh-root .rgh-prim-hero.is-center .rgh-prim-sub {
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.rgh-root .rgh-prim-hero.is-center .rgh-btn-row {
+  justify-content: center;
+}
+
+.rgh-root .rgh-prim-hero-visual {
+  min-width: 0;
+}
+
+/* FeatureSplit */
+.rgh-root .rgh-prim-split-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 36px;
+  align-items: center;
+}
+
+.rgh-root .rgh-prim-split-copy,
+.rgh-root .rgh-prim-split-visual {
+  min-width: 0;
+}
+
+.rgh-root .rgh-prim-bullets {
+  margin: 18px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--rgh-ink-muted);
+}
+
+.rgh-root .rgh-prim-cta-wrap {
+  margin-top: 24px;
+}
+
+/* CtaBanner */
+.rgh-root .rgh-prim-banner-card {
+  border-radius: 16px;
+  border: 1px solid var(--rgh-border);
+  background: var(--rgh-surface-card);
+  padding: 40px 28px;
+  text-align: center;
+}
+
+.rgh-root .rgh-prim-band.is-dark .rgh-prim-banner-card {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: var(--rgh-dark-elev);
+}
+
+.rgh-root .rgh-prim-banner-card .rgh-prim-desc {
+  max-width: 600px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.rgh-root .rgh-prim-banner-actions {
+  justify-content: center;
+}
+
+/* FaqAccordion */
+.rgh-root .rgh-prim-faq-head {
+  margin-bottom: 28px;
+  max-width: 680px;
+}
+
+.rgh-root .rgh-prim-faq-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 820px;
+}
+
+.rgh-root .rgh-prim-faq-item {
+  border: 1px solid var(--rgh-border);
+  border-radius: 12px;
+  background: var(--rgh-surface-card);
+  padding: 0 20px;
+}
+
+.rgh-root .rgh-prim-band.is-dark .rgh-prim-faq-item {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: var(--rgh-dark-panel);
+}
+
+.rgh-root .rgh-prim-faq-q {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.rgh-root .rgh-prim-faq-q::-webkit-details-marker {
+  display: none;
+}
+
+.rgh-root .rgh-prim-faq-icon {
+  flex: none;
+  font-family: var(--rgh-font-mono);
+  font-size: 18px;
+  line-height: 1;
+  transition: transform 0.2s ease;
+}
+
+.rgh-root .rgh-prim-faq-item[open] .rgh-prim-faq-icon {
+  transform: rotate(45deg);
+}
+
+.rgh-root .rgh-prim-faq-a {
+  margin: 0;
+  padding: 0 0 18px;
+  font-size: 15px;
+  line-height: 1.65;
+  color: var(--rgh-ink-muted);
+}
+
+@media (min-width: 768px) {
+  .rgh-root .rgh-prim-band {
+    padding: 84px 0;
+  }
+
+  .rgh-root .rgh-prim-hero {
+    padding: 72px 0 80px;
+  }
+
+  .rgh-root .rgh-prim-hero-grid.has-visual {
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+    gap: 48px;
+  }
+
+  .rgh-root .rgh-prim-split-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 56px;
+  }
+
+  .rgh-root .rgh-prim-split-grid.is-reverse .rgh-prim-split-copy {
+    order: 2;
+  }
+
+  .rgh-root .rgh-prim-split-grid.is-reverse .rgh-prim-split-visual {
+    order: 1;
+  }
+
+  .rgh-root .rgh-prim-banner-card {
+    padding: 56px 48px;
+  }
+}
