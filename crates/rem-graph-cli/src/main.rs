@@ -2607,36 +2607,83 @@ fn cmd_sync(
     if !quiet {
         eprintln!("Scanning files…");
     }
-    let bar = spinner(
-        quiet,
-        "{spinner:.green} Syncing {pos}/{len} files ({elapsed})",
-    );
-    let mut bar_len_set = false;
-    let progress = |done: usize, total: usize| {
-        if !bar_len_set {
-            bar.set_length(total as u64);
-            bar_len_set = true;
+    let bar = spinner(quiet, "{spinner:.green} {msg} ({elapsed})");
+    bar.set_message("Syncing…");
+    let daemon_outcome = if !diagnostics.enabled() {
+        let mut saw_progress = false;
+        let mut on_event = |event: rem_graph_daemon::SyncClientEvent| match event {
+            rem_graph_daemon::SyncClientEvent::Queued { position } => {
+                bar.set_message(format!("Waiting in daemon sync queue (pos {position})…"));
+            }
+            rem_graph_daemon::SyncClientEvent::Heartbeat {
+                phase: rem_graph_daemon::SyncPhase::Queued,
+                position: Some(position),
+            } => {
+                bar.set_message(format!("Waiting in daemon sync queue (pos {position})…"));
+            }
+            rem_graph_daemon::SyncClientEvent::Heartbeat {
+                phase: rem_graph_daemon::SyncPhase::Queued,
+                position: None,
+            } => {
+                bar.set_message("Waiting in daemon sync queue…");
+            }
+            rem_graph_daemon::SyncClientEvent::Heartbeat {
+                phase: rem_graph_daemon::SyncPhase::Running,
+                ..
+            } => {
+                if !saw_progress {
+                    bar.set_message("Syncing via daemon…");
+                }
+            }
+            rem_graph_daemon::SyncClientEvent::Progress { done, total } => {
+                saw_progress = true;
+                bar.set_message(format!("Syncing {done}/{total} files"));
+            }
+        };
+        match daemon_dispatch::sync_via_daemon(&project, reanchor, &mut on_event) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                bar.finish_and_clear();
+                return Err(err);
+            }
         }
-        bar.set_position(done as u64);
-        if let Some(sink) = &diagnostic_sink {
-            sink.emit(
-                "heartbeat",
-                json!({
-                    "scheduled": total,
-                    "active": usize::from(done < total),
-                    "parsed": done,
-                    "buffered": 0,
-                    "persisted": done,
-                    "nextExpected": done,
-                }),
-            );
+    } else {
+        None
+    };
+    let outcome = match daemon_outcome {
+        Some(outcome) => outcome,
+        None => {
+            bar.set_message("Syncing…");
+            let progress = |done: usize, total: usize| {
+                bar.set_message(format!("Syncing {done}/{total} files"));
+                if let Some(sink) = &diagnostic_sink {
+                    sink.emit(
+                        "heartbeat",
+                        json!({
+                            "scheduled": total,
+                            "active": usize::from(done < total),
+                            "parsed": done,
+                            "buffered": 0,
+                            "persisted": done,
+                            "nextExpected": done,
+                        }),
+                    );
+                }
+            };
+            let direct = if reanchor {
+                rem_graph_watch::sync_project_reanchor_with_progress(&project, progress)
+            } else {
+                rem_graph_watch::sync_project_once_with_progress(&project, progress)
+            };
+            match direct {
+                Ok(outcome) => outcome,
+                Err(err) => {
+                    bar.finish_and_clear();
+                    return Err(err);
+                }
+            }
         }
     };
-    let outcome = if reanchor {
-        rem_graph_watch::sync_project_reanchor_with_progress(&project, progress)
-    } else {
-        rem_graph_watch::sync_project_once_with_progress(&project, progress)
-    }?;
     finish_phase(&bar, "Synced files");
     diagnostic_run.relocate_to_index_root(paths.current_root());
     let emit_file_complete =

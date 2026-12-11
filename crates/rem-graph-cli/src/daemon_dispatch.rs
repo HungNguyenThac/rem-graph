@@ -257,6 +257,12 @@ trait DispatchOps {
         args: Value,
         timeout: Duration,
     ) -> anyhow::Result<Value>;
+    fn request_sync(
+        &mut self,
+        project: &Path,
+        reanchor: bool,
+        on_event: &mut dyn FnMut(rem_graph_daemon::SyncClientEvent),
+    ) -> anyhow::Result<rem_graph_daemon::DaemonSyncOutcome>;
     fn now(&mut self) -> Instant {
         Instant::now()
     }
@@ -303,6 +309,15 @@ impl DispatchOps for SystemDispatchOps {
         timeout: Duration,
     ) -> anyhow::Result<Value> {
         rem_graph_daemon::call_tool(socket, project, tool, args, timeout)
+    }
+
+    fn request_sync(
+        &mut self,
+        project: &Path,
+        reanchor: bool,
+        on_event: &mut dyn FnMut(rem_graph_daemon::SyncClientEvent),
+    ) -> anyhow::Result<rem_graph_daemon::DaemonSyncOutcome> {
+        rem_graph_daemon::request_daemon_sync(project, reanchor, on_event)
     }
 }
 
@@ -556,6 +571,153 @@ fn call_via_daemon_with(
     None
 }
 
+/// Route `rem-graph sync` through the project's already-running daemon so
+/// concurrent callers and watcher batches coalesce on the daemon's 2-slot
+/// `SyncCoordinator` instead of contending on `sync.lock`.
+///
+/// Returns:
+/// - `Ok(Some(outcome))` when the daemon ran (or coalesced) the sync.
+/// - `Ok(None)` when the caller should fall back to a direct local sync
+///   (no live daemon, `REM_GRAPH_NO_DAEMON=1`, broad root, `PermissionDenied`,
+///   `ForeignDaemon`, `Unsupported`, `Unavailable`, or an older daemon that
+///   could not be replaced).
+/// - `Err(err)` when the daemon rejected or failed the sync closed
+///   (`Paused`, `InvalidRequest`, `NotServed`, `QueueFull`, `Cancelled`, or a
+///   sync/heartbeat failure).
+pub(crate) fn sync_via_daemon(
+    project: &Path,
+    reanchor: bool,
+    on_event: &mut dyn FnMut(rem_graph_daemon::SyncClientEvent),
+) -> anyhow::Result<Option<rem_graph_watch::SyncOutcome>> {
+    if daemon_opt_out() || rem_graph_watch::too_broad_root_reason(project).is_some() {
+        return Ok(None);
+    }
+    let mut ops = SystemDispatchOps;
+    sync_via_daemon_with(&mut ops, project, reanchor, DAEMON_SPAWN_WAIT, on_event)
+}
+
+fn sync_via_daemon_with(
+    ops: &mut impl DispatchOps,
+    project: &Path,
+    reanchor: bool,
+    spawn_wait: Duration,
+    on_event: &mut dyn FnMut(rem_graph_daemon::SyncClientEvent),
+) -> anyhow::Result<Option<rem_graph_watch::SyncOutcome>> {
+    use rem_graph_daemon::DaemonSyncOutcome;
+
+    if !ops.is_running(project) {
+        return Ok(None);
+    }
+
+    let mut replaced_older = false;
+    for _attempt in 0..MAX_CLI_DAEMON_ATTEMPTS {
+        match ops.request_sync(project, reanchor, on_event)? {
+            DaemonSyncOutcome::Done(outcome) => return Ok(Some(outcome)),
+            DaemonSyncOutcome::ForeignDaemon { detail } => {
+                tracing::debug!(
+                    reason = "foreign_daemon",
+                    %detail,
+                    "foreign daemon running; falling back to direct sync"
+                );
+                return Ok(None);
+            }
+            DaemonSyncOutcome::Unsupported { detail } => {
+                tracing::debug!(
+                    reason = "unsupported_sync_control",
+                    %detail,
+                    "daemon does not support streaming sync; falling back to direct sync"
+                );
+                return Ok(None);
+            }
+            DaemonSyncOutcome::Unavailable {
+                detail,
+                permission_denied: true,
+            } => {
+                tracing::debug!(
+                    reason = "permission_denied",
+                    %detail,
+                    "daemon socket permission denied; falling back to direct sync"
+                );
+                return Ok(None);
+            }
+            DaemonSyncOutcome::Unavailable {
+                detail,
+                permission_denied: false,
+            } => {
+                if !ops.is_running(project) {
+                    ops.heal_stale(project);
+                }
+                tracing::debug!(
+                    reason = "daemon_unavailable",
+                    %detail,
+                    "daemon unavailable for sync; falling back to direct sync"
+                );
+                return Ok(None);
+            }
+            DaemonSyncOutcome::OlderDaemon { version } => {
+                if replaced_older {
+                    tracing::debug!(
+                        reason = "older_daemon_persisted",
+                        %version,
+                        "older daemon still running after replacement; falling back to direct sync"
+                    );
+                    return Ok(None);
+                }
+                replaced_older = true;
+                if matches!(ops.replace_older(project), DaemonReplacement::Drained)
+                    && let Some(child_exited) = ops.spawn_observed(project)
+                {
+                    let replace_deadline = ops.now() + spawn_wait;
+                    if wait_for_daemon_socket_with(
+                        ops,
+                        project,
+                        replace_deadline,
+                        Some(&child_exited),
+                    )
+                    .is_some()
+                    {
+                        continue;
+                    }
+                }
+                tracing::debug!(
+                    reason = "older_daemon_not_replaced",
+                    %version,
+                    "older daemon not replaced; falling back to direct sync"
+                );
+                return Ok(None);
+            }
+            DaemonSyncOutcome::WrongRegion {
+                message,
+                branch,
+                region,
+            } => {
+                tracing::debug!(
+                    reason = "wrong_region",
+                    %message,
+                    ?branch,
+                    ?region,
+                    "daemon reported wrong region for sync; re-resolving"
+                );
+                continue;
+            }
+            DaemonSyncOutcome::Failed { code, message } => {
+                tracing::debug!(
+                    reason = "daemon_sync_failed",
+                    ?code,
+                    %message,
+                    "daemon sync failed closed"
+                );
+                anyhow::bail!("{message}");
+            }
+        }
+    }
+    tracing::debug!(
+        reason = "wrong_region_exhausted",
+        "daemon sync exhausted region retries; falling back to direct sync"
+    );
+    Ok(None)
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
@@ -572,10 +734,12 @@ mod tests {
         socket: Option<PathBuf>,
         replace_result: fn() -> DaemonReplacement,
         call_results: VecDeque<anyhow::Result<Value>>,
+        sync_results: VecDeque<anyhow::Result<rem_graph_daemon::DaemonSyncOutcome>>,
         spawn_exited: Option<Arc<AtomicBool>>,
         now: Instant,
         polls: usize,
         call_count: usize,
+        sync_count: usize,
         replace_count: usize,
         spawn_count: usize,
         sleeps: Vec<Duration>,
@@ -591,10 +755,12 @@ mod tests {
                 socket: Some(PathBuf::from("/tmp/fake-rem-graph.sock")),
                 replace_result: || DaemonReplacement::Drained,
                 call_results: VecDeque::new(),
+                sync_results: VecDeque::new(),
                 spawn_exited: Some(Arc::new(AtomicBool::new(false))),
                 now: Instant::now(),
                 polls: 0,
                 call_count: 0,
+                sync_count: 0,
                 replace_count: 0,
                 spawn_count: 0,
                 sleeps: Vec::new(),
@@ -650,6 +816,18 @@ mod tests {
             self.call_results
                 .pop_front()
                 .unwrap_or_else(|| anyhow::bail!("unexpected extra call_tool attempt"))
+        }
+
+        fn request_sync(
+            &mut self,
+            _project: &Path,
+            _reanchor: bool,
+            _on_event: &mut dyn FnMut(rem_graph_daemon::SyncClientEvent),
+        ) -> anyhow::Result<rem_graph_daemon::DaemonSyncOutcome> {
+            self.sync_count += 1;
+            self.sync_results
+                .pop_front()
+                .unwrap_or_else(|| anyhow::bail!("unexpected extra request_sync attempt"))
         }
 
         fn now(&mut self) -> Instant {
@@ -889,5 +1067,165 @@ mod tests {
             "expected early exit well before 2s DAEMON_SPAWN_WAIT, took {elapsed:?}"
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sync_via_daemon_skips_without_spawning_when_no_daemon_runs() {
+        let mut ops = FakeOps::new();
+        ops.running = false;
+        let res = sync_via_daemon_with(
+            &mut ops,
+            Path::new("/tmp/project"),
+            false,
+            DAEMON_SPAWN_WAIT,
+            &mut |_| {},
+        )
+        .expect("no daemon falls back cleanly");
+        assert!(res.is_none());
+        assert_eq!(ops.sync_count, 0);
+        assert_eq!(ops.spawn_count, 0);
+        assert!(ops.sleeps.is_empty());
+    }
+
+    #[test]
+    fn sync_via_daemon_fails_fast_on_permission_denied_foreign_and_unsupported() {
+        use rem_graph_daemon::DaemonSyncOutcome;
+
+        for outcome in [
+            DaemonSyncOutcome::Unavailable {
+                detail: "EPERM".into(),
+                permission_denied: true,
+            },
+            DaemonSyncOutcome::ForeignDaemon {
+                detail: "99.0.0".into(),
+            },
+            DaemonSyncOutcome::Unsupported {
+                detail: "legacy ack".into(),
+            },
+            DaemonSyncOutcome::Unavailable {
+                detail: "gone".into(),
+                permission_denied: false,
+            },
+        ] {
+            let mut ops = FakeOps::new();
+            ops.sync_results.push_back(Ok(outcome));
+            let res = sync_via_daemon_with(
+                &mut ops,
+                Path::new("/tmp/project"),
+                false,
+                DAEMON_SPAWN_WAIT,
+                &mut |_| {},
+            )
+            .expect("fallback should return Ok(None)");
+            assert!(res.is_none());
+            assert_eq!(ops.sync_count, 1, "must not retry non-retryable fallback");
+            assert_eq!(ops.replace_count, 0);
+            assert_eq!(ops.spawn_count, 0);
+            assert!(ops.sleeps.is_empty());
+        }
+    }
+
+    #[test]
+    fn sync_via_daemon_replaces_older_daemon_once_and_recovers() {
+        use rem_graph_daemon::DaemonSyncOutcome;
+
+        let mut ops = FakeOps::new();
+        ops.sync_results
+            .push_back(Ok(DaemonSyncOutcome::OlderDaemon {
+                version: "0.1.0".into(),
+            }));
+        let expected = rem_graph_watch::SyncOutcome {
+            files_checked: 3,
+            files_reindexed: 1,
+            ..Default::default()
+        };
+        ops.sync_results
+            .push_back(Ok(DaemonSyncOutcome::Done(expected.clone())));
+
+        let res = sync_via_daemon_with(
+            &mut ops,
+            Path::new("/tmp/project"),
+            false,
+            DAEMON_SPAWN_WAIT,
+            &mut |_| {},
+        )
+        .expect("replacement should succeed")
+        .expect("should return daemon outcome");
+        assert_eq!(res, expected);
+        assert_eq!(ops.replace_count, 1);
+        assert_eq!(ops.spawn_count, 1);
+        assert_eq!(ops.sync_count, 2);
+
+        // If the replacement daemon still reports OlderDaemon, stop after 1 replacement.
+        let mut ops2 = FakeOps::new();
+        ops2.sync_results
+            .push_back(Ok(DaemonSyncOutcome::OlderDaemon {
+                version: "0.1.0".into(),
+            }));
+        ops2.sync_results
+            .push_back(Ok(DaemonSyncOutcome::OlderDaemon {
+                version: "0.1.0".into(),
+            }));
+        let res2 = sync_via_daemon_with(
+            &mut ops2,
+            Path::new("/tmp/project"),
+            false,
+            DAEMON_SPAWN_WAIT,
+            &mut |_| {},
+        )
+        .expect("persistent older daemon falls back");
+        assert!(res2.is_none());
+        assert_eq!(ops2.replace_count, 1);
+        assert_eq!(ops2.sync_count, 2);
+    }
+
+    #[test]
+    fn sync_via_daemon_retries_wrong_region_bounded_and_fails_closed_on_errors() {
+        use rem_graph_daemon::{DaemonSyncOutcome, SyncErrorCode};
+
+        let mut ops = FakeOps::new();
+        for _ in 0..MAX_CLI_DAEMON_ATTEMPTS {
+            ops.sync_results
+                .push_back(Ok(DaemonSyncOutcome::WrongRegion {
+                    message: "wrong region".into(),
+                    branch: Some("feat".into()),
+                    region: Some("buf".into()),
+                }));
+        }
+        let res = sync_via_daemon_with(
+            &mut ops,
+            Path::new("/tmp/project"),
+            false,
+            DAEMON_SPAWN_WAIT,
+            &mut |_| {},
+        )
+        .expect("exhausted wrong region falls back");
+        assert!(res.is_none());
+        assert_eq!(ops.sync_count, MAX_CLI_DAEMON_ATTEMPTS);
+
+        for code in [
+            SyncErrorCode::Paused,
+            SyncErrorCode::InvalidRequest,
+            SyncErrorCode::NotServed,
+            SyncErrorCode::QueueFull,
+            SyncErrorCode::Cancelled,
+            SyncErrorCode::Failed,
+        ] {
+            let mut ops = FakeOps::new();
+            ops.sync_results.push_back(Ok(DaemonSyncOutcome::Failed {
+                code,
+                message: format!("refused {code:?}"),
+            }));
+            let err = sync_via_daemon_with(
+                &mut ops,
+                Path::new("/tmp/project"),
+                false,
+                DAEMON_SPAWN_WAIT,
+                &mut |_| {},
+            )
+            .expect_err("daemon error must fail closed");
+            assert_eq!(ops.sync_count, 1, "must not retry failed sync");
+            assert!(err.to_string().contains("refused"), "{err}");
+        }
     }
 }
