@@ -23,6 +23,9 @@ const MARKETING_SLUGS = [
   "/architecture-exploration",
   "/execution-flow-tracing",
   "/compare/grep-lsp",
+  "/compare/vector-rag",
+  "/compare/cloud-indexers",
+  "/compare/scip",
 ];
 
 test("localizePath prefixes marketing routes and /docs/* for en and vi while preserving zh", () => {

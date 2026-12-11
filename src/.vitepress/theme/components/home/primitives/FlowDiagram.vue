@@ -35,6 +35,9 @@ const EXTRA_USE_CASE_KINDS = new Set<FlowDiagramKind>([
 ]);
 const COMPARE_KINDS = new Set<FlowDiagramKind>([
   "compare-grep-lsp",
+  "compare-vector-rag",
+  "compare-cloud-indexers",
+  "compare-scip",
 ]);
 
 const props = withDefaults(

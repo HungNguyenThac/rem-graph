@@ -25,6 +25,9 @@ const MARKETING_PATHS = new Set([
   "/architecture-exploration",
   "/execution-flow-tracing",
   "/compare/grep-lsp",
+  "/compare/vector-rag",
+  "/compare/cloud-indexers",
+  "/compare/scip",
 ]);
 
 export function localizePath(href: string, locale: HomeLocale): string {
@@ -491,8 +494,9 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
       compareLabel: "COMPARE REMGRAPH APPROACH WITH",
       compareLinks: [
         { label: "ripgrep / grep & LSP", href: "/compare/grep-lsp" },
-        { label: "Vector-only RAG", href: "/docs/guide/what-is-rem-graph" },
-        { label: "Cloud Code Indexers", href: "/docs/privacy" },
+        { label: "Vector-only RAG", href: "/compare/vector-rag" },
+        { label: "Cloud Code Indexers", href: "/compare/cloud-indexers" },
+        { label: "Sourcegraph / SCIP", href: "/compare/scip" },
       ],
     },
     benchmarks: {
@@ -629,6 +633,15 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
             { label: "CLI & MCP Tools", href: "/tools" },
             { label: "Terms Gate & Search", href: "/search" },
             { label: "Download & Install", href: "/download" },
+          ],
+        },
+        {
+          heading: "Compare",
+          links: [
+            { label: "vs grep / ripgrep & LSP", href: "/compare/grep-lsp" },
+            { label: "vs Vector-only RAG", href: "/compare/vector-rag" },
+            { label: "vs Cloud Indexers", href: "/compare/cloud-indexers" },
+            { label: "vs Sourcegraph / SCIP", href: "/compare/scip" },
           ],
         },
         {
@@ -918,8 +931,9 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
       compareLabel: "将 REMGRAPH 方案对比",
       compareLinks: [
         { label: "ripgrep / grep & LSP", href: "/compare/grep-lsp" },
-        { label: "纯向量 RAG", href: "/docs/guide/what-is-rem-graph" },
-        { label: "云端代码索引", href: "/docs/privacy" },
+        { label: "纯向量 RAG", href: "/compare/vector-rag" },
+        { label: "云端代码索引", href: "/compare/cloud-indexers" },
+        { label: "Sourcegraph / SCIP", href: "/compare/scip" },
       ],
     },
     benchmarks: {
@@ -1056,6 +1070,15 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
             { label: "CLI 与 MCP 工具", href: "/tools" },
             { label: "Terms 网关与检索", href: "/search" },
             { label: "下载与安装", href: "/download" },
+          ],
+        },
+        {
+          heading: "方案对比",
+          links: [
+            { label: "对比 grep / LSP", href: "/compare/grep-lsp" },
+            { label: "对比纯向量 RAG", href: "/compare/vector-rag" },
+            { label: "对比云端索引", href: "/compare/cloud-indexers" },
+            { label: "对比 Sourcegraph / SCIP", href: "/compare/scip" },
           ],
         },
         {
@@ -1345,8 +1368,9 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
       compareLabel: "SO SÁNH CÁCH TIẾP CẬN CỦA REMGRAPH VỚI",
       compareLinks: [
         { label: "ripgrep / grep & LSP", href: "/compare/grep-lsp" },
-        { label: "RAG chỉ dùng vector", href: "/docs/guide/what-is-rem-graph" },
-        { label: "Công cụ index đám mây", href: "/docs/privacy" },
+        { label: "RAG chỉ dùng vector", href: "/compare/vector-rag" },
+        { label: "Công cụ index đám mây", href: "/compare/cloud-indexers" },
+        { label: "Sourcegraph / SCIP", href: "/compare/scip" },
       ],
     },
     benchmarks: {
@@ -1483,6 +1507,15 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
             { label: "CLI & Công cụ MCP", href: "/tools" },
             { label: "Terms Gate & Tìm kiếm", href: "/search" },
             { label: "Tải xuống & Cài đặt", href: "/download" },
+          ],
+        },
+        {
+          heading: "So sánh",
+          links: [
+            { label: "vs grep / LSP", href: "/compare/grep-lsp" },
+            { label: "vs Vector-only RAG", href: "/compare/vector-rag" },
+            { label: "vs Cloud Indexers", href: "/compare/cloud-indexers" },
+            { label: "vs Sourcegraph / SCIP", href: "/compare/scip" },
           ],
         },
         {
