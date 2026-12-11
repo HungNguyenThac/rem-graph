@@ -30,11 +30,14 @@ from site_manifest import (
     REPO_BLOB_BASE,
     TIER1_GUIDES,
     ReferenceDoc,
+    discover_marketing_pages,
     guide_source_rel,
     guide_stage_rel,
     guide_url,
     hand_source_rel,
     hand_url,
+    marketing_source_rel,
+    marketing_url,
     source_to_site_url_map,
 )
 from site_seo import OG_LOCALES, build_route_seo_manifest
@@ -538,7 +541,7 @@ def main() -> int:
         encoding="utf-8",
     )
 
-    url_map = source_to_site_url_map()
+    url_map = source_to_site_url_map(ROOT)
     staged_pages: list[dict[str, object]] = []
 
     # 3. Stage hand-authored homes and docs indexes from src/
@@ -562,6 +565,25 @@ def main() -> int:
                     "pointer": False,
                 }
             )
+
+    # 3b. Stage auto-discovered marketing subpages from src/<slug>.md and src/<locale>/<slug>.md
+    marketing_pages = discover_marketing_pages(ROOT)
+    for locale, slug in marketing_pages:
+        src_rel = marketing_source_rel(locale, slug)
+        src_path = ROOT / src_rel
+        raw = src_path.read_text(encoding="utf-8")
+        transformed = transform_markdown(raw, src_path, url_map)
+        transformed = ensure_frontmatter_description(transformed, DEFAULT_LOCALE_DESCRIPTIONS[locale])
+        stage_rel = src_rel.removeprefix("src/")
+        write_staged(stage_rel, transformed)
+        staged_pages.append(
+            {
+                "url": marketing_url(locale, slug),
+                "locale": locale,
+                "group": f"/{slug}",
+                "pointer": False,
+            }
+        )
 
     # 4. Stage translated guide and info pages from docs/site/
     for locale in LOCALES:

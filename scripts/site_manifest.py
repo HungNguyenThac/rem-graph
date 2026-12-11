@@ -8,6 +8,7 @@ Shared by scripts/prepare-site.py (staging/build) and scripts/check-site-dist.py
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
 REPO_BLOB_BASE = "https://github.com/HungNguyenThac/rem-graph/blob/main/"
 
@@ -92,6 +93,11 @@ ALLOWED_CUSTOM_COMPONENTS: frozenset[str] = frozenset(
         "QrCode",
         "Badge",
         "HomePage",
+        "MarketingShell",
+        "PageHero",
+        "FeatureSplit",
+        "CtaBanner",
+        "FaqAccordion",
     }
 )
 REQUIRED_HOME_INSTALL_SNIPPETS: tuple[str, ...] = (
@@ -169,7 +175,33 @@ def hand_url(locale: str, route_rel: str) -> str:
     raise ValueError(f"Unsupported hand-authored route: {route_rel}")
 
 
-def source_to_site_url_map() -> dict[str, str]:
+def marketing_source_rel(locale: str, slug: str) -> str:
+    prefix = LOCALES[locale]["prefix"].lstrip("/")
+    return f"src/{prefix}/{slug}.md" if prefix else f"src/{slug}.md"
+
+
+def marketing_url(locale: str, slug: str) -> str:
+    prefix = LOCALES[locale]["prefix"]
+    return f"{prefix}/{slug}" if prefix else f"/{slug}"
+
+
+def discover_marketing_pages(repo_root: Path | None = None) -> list[tuple[str, str]]:
+    """Discover hand-authored marketing subpages under src/<slug>.md and src/<locale>/<slug>.md."""
+    root = repo_root if repo_root is not None else Path(__file__).resolve().parent.parent
+    found: list[tuple[str, str]] = []
+    for locale in LOCALES:
+        prefix = LOCALES[locale]["prefix"].lstrip("/")
+        base_dir = root / "src" / prefix if prefix else root / "src"
+        if not base_dir.is_dir():
+            continue
+        for md_file in sorted(base_dir.glob("*.md")):
+            if md_file.name == "index.md":
+                continue
+            found.append((locale, md_file.stem))
+    return found
+
+
+def source_to_site_url_map(repo_root: Path | None = None) -> dict[str, str]:
     """Map every published repo-relative source file path to its canonical site URL."""
     mapping: dict[str, str] = {}
     for locale in LOCALES:
@@ -177,6 +209,8 @@ def source_to_site_url_map() -> dict[str, str]:
             mapping[hand_source_rel(locale, route_rel)] = hand_url(locale, route_rel)
         for page_rel in ALL_TRANSLATED_PAGES:
             mapping[guide_source_rel(locale, page_rel)] = guide_url(locale, page_rel)
+    for locale, slug in discover_marketing_pages(repo_root):
+        mapping[marketing_source_rel(locale, slug)] = marketing_url(locale, slug)
     for ref in REFERENCE_DOCS:
         mapping[ref.source] = ref.en_url
     # Legacy docs/site home pages map to the new locale homes if ever linked

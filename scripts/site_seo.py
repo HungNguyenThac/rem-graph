@@ -20,9 +20,11 @@ from site_manifest import (
     LOCALES,
     REFERENCE_DOCS,
     TIER1_GUIDES,
+    discover_marketing_pages,
     guide_source_rel,
     guide_url,
     hand_url,
+    marketing_url,
 )
 
 DEFAULT_SITE_ORIGIN = "https://remgraph.example"
@@ -156,6 +158,8 @@ def expected_routes_for_repo(repo_root: Path | None = None) -> list[tuple[str, s
         for ref in REFERENCE_DOCS:
             kind = f"ref-en:{ref.slug}" if locale == "en" else f"ref-pointer:{ref.slug}:{ref.en_url}"
             routes.append((ref.locale_url(locale), locale, kind))
+    for locale, slug in discover_marketing_pages(repo_root):
+        routes.append((marketing_url(locale, slug), locale, f"marketing:{slug}"))
     return routes
 
 

@@ -517,6 +517,37 @@ class CheckSiteDistTests(unittest.TestCase):
             self.assertIn("_worker.js missing expected siteTarget: 'production'", stderr)
             self.assertIn("production _headers must not set global X-Robots-Tag: noindex", stderr)
 
+    def test_marketing_subpage_discovery_and_seo_manifest(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_repo = Path(tmp)
+            (fake_repo / "src" / "docs").mkdir(parents=True)
+            (fake_repo / "src" / "en").mkdir(parents=True)
+            (fake_repo / "src" / "vi").mkdir(parents=True)
+            (fake_repo / "src" / "index.md").write_text("# Home\n", encoding="utf-8")
+            (fake_repo / "src" / "docs" / "index.md").write_text("# Docs\n", encoding="utf-8")
+            (fake_repo / "src" / "download.md").write_text("# Download\n", encoding="utf-8")
+            (fake_repo / "src" / "en" / "download.md").write_text("# Download\n", encoding="utf-8")
+            (fake_repo / "src" / "en" / "solo.md").write_text("# Solo\n", encoding="utf-8")
+
+            found = site_manifest.discover_marketing_pages(fake_repo)
+            self.assertEqual(found, [("zh", "download"), ("en", "download"), ("en", "solo")])
+
+            url_map = site_manifest.source_to_site_url_map(fake_repo)
+            self.assertEqual(url_map["src/download.md"], "/download")
+            self.assertEqual(url_map["src/en/download.md"], "/en/download")
+            self.assertEqual(url_map["src/en/solo.md"], "/en/solo")
+
+            routes = check_site_dist.expected_routes(fake_repo)
+            seo_map = check_site_dist.build_expected_seo_map(routes)
+            self.assertIn("/download", seo_map)
+            self.assertEqual(
+                seo_map["/download"]["alternates"],
+                {"zh-CN": "/download", "en": "/en/download"},
+            )
+            self.assertEqual(seo_map["/download"]["xDefault"], "/en/download")
+            self.assertEqual(seo_map["/en/solo"]["alternates"], {})
+            self.assertIsNone(seo_map["/en/solo"]["xDefault"])
+
 
 if __name__ == "__main__":
     unittest.main()

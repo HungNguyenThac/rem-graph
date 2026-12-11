@@ -348,6 +348,7 @@ def main() -> int:
     errors: list[str] = []
     parsed_by_file: dict[Path, DistPageParser] = {}
     routes = expected_routes(args.repo_root.resolve())
+    manifest_urls = {url for url, _, _ in routes}
     seo_map = build_expected_seo_map(routes)
 
     # 1. Parse and check all manifest routes
@@ -403,6 +404,8 @@ def main() -> int:
             for other in LOCALES
             if other != locale
         }
+        if kind.startswith("marketing:"):
+            expected_peers &= manifest_urls
         link_set = set(page.links)
         missing_peers = expected_peers - link_set
         if missing_peers:
@@ -490,6 +493,10 @@ def main() -> int:
                 errors.append(f"{url}: missing rendered QrCode block")
             if not any(cap for cap in page.figcaptions):
                 errors.append(f"{url}: missing non-empty figcaption for QrCode")
+
+        elif kind.startswith("marketing:"):
+            if not page.has_landing_root:
+                errors.append(f"{url}: missing rendered MarketingShell container <div class='rgh-root'>")
 
         elif kind.startswith(("ref-pointer:", "tier2-pointer:")):
             _, _, target_en = kind.split(":", 2)
