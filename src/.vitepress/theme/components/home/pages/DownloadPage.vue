@@ -213,7 +213,7 @@ onUnmounted(() => {
       :title="copy.model.title"
       :description="copy.model.description"
       :bullets="copy.model.bullets"
-      :cta="{ label: copy.model.ctaLabel, href: link('/docs/guide/install') }"
+      :cta="{ label: copy.model.ctaLabel, href: link('/search') }"
       theme="dark"
     >
       <template #visual>
@@ -282,7 +282,7 @@ onUnmounted(() => {
       :title="copy.cta.title"
       :subtitle="copy.cta.subtitle"
       :primary-cta="{ label: copy.cta.primaryLabel, href: link('/docs/guide/quick-start') }"
-      :secondary-cta="{ label: copy.cta.secondaryLabel, href: link('/docs/guide/agents') }"
+      :secondary-cta="{ label: copy.cta.secondaryLabel, href: link('/tools') }"
       theme="dark"
     />
   </MarketingShell>

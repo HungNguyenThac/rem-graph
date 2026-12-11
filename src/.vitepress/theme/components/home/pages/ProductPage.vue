@@ -9,6 +9,7 @@ import ScreenFigure from "../../ScreenFigure.vue";
 import { type HomeLocale, localizePath } from "../data";
 import type { ProductPageCopy, ProductPageSlug } from "./product-types";
 import { PRODUCT_CORE_DATA } from "./product-core-data";
+import { PRODUCT_SUITE_DATA } from "./product-suite-data";
 
 const props = withDefaults(
   defineProps<{
@@ -26,17 +27,12 @@ const COPY_LABELS: Record<HomeLocale, { copy: string; copied: string; announced:
   vi: { copy: "Sao chép", copied: "Đã chép", announced: "Đã sao chép lệnh vào bộ nhớ tạm" },
 };
 
-const ALL_PRODUCT_DATA = computed<Partial<Record<ProductPageSlug, Record<HomeLocale, ProductPageCopy>>>>(() => ({
+const ALL_PRODUCT_DATA: Record<ProductPageSlug, Record<HomeLocale, ProductPageCopy>> = {
   ...PRODUCT_CORE_DATA,
-}));
+  ...PRODUCT_SUITE_DATA,
+};
 
-const copy = computed<ProductPageCopy>(() => {
-  const entry = ALL_PRODUCT_DATA.value[props.page];
-  if (!entry) {
-    throw new Error(`Unknown product page: ${props.page}`);
-  }
-  return entry[props.locale];
-});
+const copy = computed<ProductPageCopy>(() => ALL_PRODUCT_DATA[props.page][props.locale]);
 
 const labels = computed(() => COPY_LABELS[props.locale]);
 const link = (href: string) => localizePath(href, props.locale);

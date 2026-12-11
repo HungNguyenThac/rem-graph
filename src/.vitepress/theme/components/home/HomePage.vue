@@ -418,7 +418,7 @@ onUnmounted(() => {
                 <p class="rgh-viewer-callout-desc">{{ copy.workflows.viewerDesc }}</p>
               </div>
             </div>
-            <a :href="link('/docs/guide/viewer')" class="rgh-btn-orange">
+            <a :href="link('/viewer')" class="rgh-btn-orange">
               {{ copy.workflows.viewerCta }}
             </a>
           </div>
