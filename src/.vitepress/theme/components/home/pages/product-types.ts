@@ -2,7 +2,14 @@ import type { HomeLocale } from "../data";
 import type { FaqItem } from "../primitives/FaqAccordion.vue";
 import type { FlowDiagramKind } from "../primitives/FlowDiagram.vue";
 
-export type ProductPageSlug = "engine" | "layer-lens" | "viewer" | "tools" | "search";
+export type ProductPageSlug =
+  | "engine"
+  | "layer-lens"
+  | "viewer"
+  | "tools"
+  | "search"
+  | "ai-platform"
+  | "enterprise";
 
 export type BandTheme = "light" | "surface" | "dark";
 

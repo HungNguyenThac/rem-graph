@@ -28,6 +28,8 @@ const MARKETING_PATHS = new Set([
   "/compare/vector-rag",
   "/compare/cloud-indexers",
   "/compare/scip",
+  "/ai-platform",
+  "/enterprise",
 ]);
 
 export function localizePath(href: string, locale: HomeLocale): string {
