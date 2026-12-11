@@ -140,6 +140,26 @@ fn daemon_log(root: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// Wait for the CLI process itself instead of EOF on stdout/stderr pipes
+/// inherited by a detached replacement daemon (which blocks `.output()` on
+/// Windows until the replacement daemon idle-exits).
+fn run_cli_capture(cmd: &mut Command) -> (std::process::ExitStatus, String, String) {
+    let capture = test_dir("cli-capture");
+    let stdout = capture.0.join("stdout");
+    let stderr = capture.0.join("stderr");
+    let status = cmd
+        .stdin(Stdio::null())
+        .stdout(fs::File::create(&stdout).expect("create stdout capture"))
+        .stderr(fs::File::create(&stderr).expect("create stderr capture"))
+        .status()
+        .expect("run rem-graph binary");
+    (
+        status,
+        fs::read_to_string(&stdout).unwrap_or_default(),
+        fs::read_to_string(&stderr).unwrap_or_default(),
+    )
+}
+
 fn strip_ansi(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut chars = input.chars();
@@ -428,17 +448,14 @@ fn cli_sync_replaces_older_release_daemon() {
     )
     .expect("edit");
 
-    let out = Command::new(env!("CARGO_BIN_EXE_rem-graph"))
-        .args(["sync", root.to_str().unwrap()])
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_rem-graph"));
+    cmd.args(["sync", root.to_str().unwrap()])
         .env("REM_GRAPH_SEMANTIC", "0")
-        .env_remove("REM_GRAPH_NO_DAEMON")
-        .output()
-        .expect("run sync against older daemon");
+        .env_remove("REM_GRAPH_NO_DAEMON");
+    let (status, stdout, stderr) = run_cli_capture(&mut cmd);
     assert!(
-        out.status.success(),
-        "sync against older daemon must succeed:\nstdout={}\nstderr={}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
+        status.success(),
+        "sync against older daemon must succeed:\nstdout={stdout}\nstderr={stderr}"
     );
     let new_pid = wait_for_running_daemon(&root).expect("replacement daemon should be live");
     let _new_kill = KillOnDrop(new_pid);
