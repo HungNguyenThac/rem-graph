@@ -572,7 +572,8 @@ defineExpose({ rootRef });
                 :href="link(s.href)"
                 :target="s.href.startsWith('/') ? undefined : '_blank'"
                 :rel="s.href.startsWith('/') ? undefined : 'noopener noreferrer'"
-                :aria-label="s.label"
+                :aria-label="`${s.short} — ${s.label}`"
+                :title="s.label"
                 class="rgh-mono rgh-social-pill"
               >
                 {{ s.short }}
