@@ -409,7 +409,7 @@ defineExpose({ rootRef });
                 type="button"
                 class="rgh-lang-trigger"
                 :class="{ 'is-open': openMenu === 'lang' }"
-                :aria-label="copy.nav.langAria"
+                :aria-label="`${currentLocaleItem.short} — ${copy.nav.langAria}`"
                 aria-haspopup="true"
                 :aria-expanded="openMenu === 'lang' ? 'true' : 'false'"
                 aria-controls="rgh-dd-lang"
@@ -508,6 +508,9 @@ defineExpose({ rootRef });
                 v-for="item in [
                   ...group.sections.flatMap((s) => s.items),
                   ...(group.highlight ? [group.highlight] : []),
+                  ...group.sections.flatMap((s) =>
+                    s.moreLink ? [{ title: s.moreLink.label, href: s.moreLink.href }] : [],
+                  ),
                 ]"
                 :key="item.title"
                 :href="link(item.href)"

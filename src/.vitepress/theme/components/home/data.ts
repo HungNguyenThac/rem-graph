@@ -172,13 +172,8 @@ export interface HomeCopy {
     homeAria: string;
     primaryAria: string;
     langAria: string;
-    themeAria: string;
     themeLight: string;
     themeDark: string;
-    benchmarks: string;
-    enterprise: string;
-    blog: string;
-    contact: string;
     docs: string;
     github: string;
     install: string;
@@ -279,13 +274,8 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
       homeAria: "RemGraph home",
       primaryAria: "Primary navigation",
       langAria: "Language switcher",
-      themeAria: "Toggle color theme",
       themeLight: "Switch to light mode",
       themeDark: "Switch to dark mode",
-      benchmarks: "Benchmarks",
-      enterprise: "Enterprise",
-      blog: "Blog",
-      contact: "Contact",
       docs: "Docs",
       github: "GitHub",
       install: "Install",
@@ -789,13 +779,8 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
       homeAria: "RemGraph 首页",
       primaryAria: "主导航",
       langAria: "切换语言",
-      themeAria: "切换明暗主题",
       themeLight: "切换为浅色模式",
       themeDark: "切换为深色模式",
-      benchmarks: "基准测试",
-      enterprise: "企业方案",
-      blog: "博客",
-      contact: "联系",
       docs: "文档",
       github: "GitHub",
       install: "安装",
@@ -1299,13 +1284,8 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
       homeAria: "Trang chủ RemGraph",
       primaryAria: "Điều hướng chính",
       langAria: "Chuyển ngôn ngữ",
-      themeAria: "Đổi giao diện sáng/tối",
       themeLight: "Chuyển sang giao diện sáng",
       themeDark: "Chuyển sang giao diện tối",
-      benchmarks: "Benchmark",
-      enterprise: "Enterprise",
-      blog: "Blog",
-      contact: "Liên hệ",
       docs: "Tài liệu",
       github: "GitHub",
       install: "Cài đặt",
