@@ -1,16 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
-import { useData } from "vitepress";
 import { gsap } from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import HeroGraphCanvases from "./HeroGraphCanvases.vue";
 import HomeWorkloads from "./HomeWorkloads.vue";
+import MarketingShell from "./MarketingShell.vue";
 import {
   ECOSYSTEM_ROW_1,
   ECOSYSTEM_ROW_2,
   HOME_COPY,
   type HomeLocale,
-  LOCALE_LINKS,
   REPO_URL,
   localizePath,
 } from "./data";
@@ -24,19 +23,12 @@ const props = withDefaults(
   },
 );
 
-const { isDark } = useData();
-
-const rootRef = ref<HTMLElement | null>(null);
+const shellRef = ref<InstanceType<typeof MarketingShell> | null>(null);
 const quoteBodyRef = ref<HTMLElement | null>(null);
-const navRef = ref<HTMLElement | null>(null);
 const trackRef = ref<HTMLElement | null>(null);
-const isOverDarkBand = ref(false);
-const openMenu = ref<string | null>(null);
-const mobileOpen = ref(false);
 const activeCaseIdx = ref(0);
 const copiedId = ref<string | null>(null);
 const liveAnnouncement = ref("");
-const dropdownTriggerRefs = new Map<string, HTMLButtonElement>();
 const caseTabRefs = ref<Array<HTMLButtonElement | null>>([]);
 
 let homeGsapCtx: gsap.Context | null = null;
@@ -44,47 +36,10 @@ let copyTimer: ReturnType<typeof setTimeout> | null = null;
 
 const copy = computed(() => HOME_COPY[props.locale]);
 const activeCase = computed(() => copy.value.benchmarks.items[activeCaseIdx.value]);
-const isDarkNav = computed(() => isDark.value || isOverDarkBand.value);
 const link = (href: string) => localizePath(href, props.locale);
-
-const setDropdownTrigger = (id: string, el: unknown) => {
-  if (el instanceof HTMLButtonElement) dropdownTriggerRefs.set(id, el);
-  else dropdownTriggerRefs.delete(id);
-};
 
 const setCaseTabRef = (el: unknown, idx: number) => {
   caseTabRefs.value[idx] = el instanceof HTMLButtonElement ? el : null;
-};
-
-const toggleTheme = () => {
-  isDark.value = !isDark.value;
-};
-
-const checkNavTheme = () => {
-  const darkSections = document.querySelectorAll<HTMLElement>('[data-nav-theme="dark"]');
-  let overDark = false;
-  darkSections.forEach((sec) => {
-    const r = sec.getBoundingClientRect();
-    if (r.top <= 52 && r.bottom >= 52) overDark = true;
-  });
-  isOverDarkBand.value = overDark;
-};
-
-const onDocClick = (e: MouseEvent) => {
-  if (navRef.value && !navRef.value.contains(e.target as Node)) {
-    openMenu.value = null;
-  }
-};
-
-const onDocKeydown = (e: KeyboardEvent) => {
-  if (e.key !== "Escape") return;
-  if (openMenu.value) {
-    const prev = openMenu.value;
-    openMenu.value = null;
-    dropdownTriggerRefs.get(prev)?.focus();
-  } else if (mobileOpen.value) {
-    mobileOpen.value = false;
-  }
 };
 
 const onCaseTabKeydown = (e: KeyboardEvent, idx: number) => {
@@ -139,14 +94,9 @@ watch(activeCaseIdx, async () => {
 });
 
 onMounted(() => {
-  checkNavTheme();
-  window.addEventListener("scroll", checkNavTheme, { passive: true });
-  window.addEventListener("resize", checkNavTheme, { passive: true });
-  document.addEventListener("mousedown", onDocClick);
-  document.addEventListener("keydown", onDocKeydown);
-
   gsap.registerPlugin(ScrollTrigger);
-  if (rootRef.value) {
+  const rootEl = shellRef.value?.rootRef;
+  if (rootEl) {
     homeGsapCtx = gsap.context(() => {
       const mm = gsap.matchMedia();
       mm.add("(prefers-reduced-motion: no-preference)", () => {
@@ -297,7 +247,7 @@ onMounted(() => {
           },
         });
       });
-    }, rootRef.value);
+    }, rootEl);
   }
 });
 
@@ -306,201 +256,11 @@ onUnmounted(() => {
   copyTimer = null;
   homeGsapCtx?.revert();
   homeGsapCtx = null;
-  window.removeEventListener("scroll", checkNavTheme);
-  window.removeEventListener("resize", checkNavTheme);
-  document.removeEventListener("mousedown", onDocClick);
-  document.removeEventListener("keydown", onDocKeydown);
 });
 </script>
 
 <template>
-  <div ref="rootRef" class="rgh-root">
-    <!-- Top Announcement Bar -->
-    <div class="rgh-announcement">
-      <span class="rgh-announcement-label">{{ copy.announcementLabel }}</span>
-      <a :href="link('/docs/guide/keeping-current')">
-        {{ copy.announcementLink }}
-      </a>
-    </div>
-
-    <!-- Floating Sticky Navbar -->
-    <div ref="navRef" class="rgh-nav-wrap">
-      <header class="rgh-nav" :class="{ 'is-dark': isDarkNav }">
-        <div class="rgh-nav-inner">
-          <div class="rgh-nav-left">
-            <a href="#top" :aria-label="copy.nav.homeAria" class="rgh-brand">
-              <img src="/rem-graph-logo.svg" alt="" aria-hidden="true" />
-              <span class="rgh-brand-text">RemGraph</span>
-            </a>
-
-            <nav class="rgh-nav-links" :aria-label="copy.nav.primaryAria">
-              <div v-for="group in copy.nav.dropdowns.slice(0, 3)" :key="group.id" class="rgh-nav-item">
-                <button
-                  :ref="(el) => setDropdownTrigger(group.id, el)"
-                  type="button"
-                  class="rgh-nav-btn"
-                  aria-haspopup="true"
-                  :aria-expanded="openMenu === group.id ? 'true' : 'false'"
-                  :aria-controls="`rgh-dd-${group.id}`"
-                  @click="openMenu = openMenu === group.id ? null : group.id"
-                >
-                  <span>{{ group.label }}</span>
-                  <span class="rgh-chevron" aria-hidden="true">▾</span>
-                </button>
-                <div v-if="openMenu === group.id" :id="`rgh-dd-${group.id}`" class="rgh-dropdown">
-                  <a
-                    v-for="item in group.items"
-                    :key="item.title"
-                    :href="link(item.href)"
-                    class="rgh-dropdown-item"
-                    @click="openMenu = null"
-                  >
-                    <div class="rgh-dropdown-title">
-                      <span>{{ item.title }}</span>
-                      <span v-if="item.badge" class="rgh-badge rgh-badge-layers">{{ item.badge }}</span>
-                    </div>
-                    <p class="rgh-dropdown-desc">{{ item.desc }}</p>
-                  </a>
-                </div>
-              </div>
-
-              <a href="/en/docs/dev/benchmark-results" class="rgh-nav-link">{{ copy.nav.benchmarks }}</a>
-
-              <div v-for="group in copy.nav.dropdowns.slice(3)" :key="group.id" class="rgh-nav-item">
-                <button
-                  :ref="(el) => setDropdownTrigger(group.id, el)"
-                  type="button"
-                  class="rgh-nav-btn"
-                  aria-haspopup="true"
-                  :aria-expanded="openMenu === group.id ? 'true' : 'false'"
-                  :aria-controls="`rgh-dd-${group.id}`"
-                  @click="openMenu = openMenu === group.id ? null : group.id"
-                >
-                  <span>{{ group.label }}</span>
-                  <span class="rgh-chevron" aria-hidden="true">▾</span>
-                </button>
-                <div v-if="openMenu === group.id" :id="`rgh-dd-${group.id}`" class="rgh-dropdown">
-                  <a
-                    v-for="item in group.items"
-                    :key="item.title"
-                    :href="link(item.href)"
-                    class="rgh-dropdown-item"
-                    @click="openMenu = null"
-                  >
-                    <div class="rgh-dropdown-title">
-                      <span>{{ item.title }}</span>
-                      <span v-if="item.badge" class="rgh-badge rgh-badge-layers">{{ item.badge }}</span>
-                    </div>
-                    <p class="rgh-dropdown-desc">{{ item.desc }}</p>
-                  </a>
-                </div>
-              </div>
-
-              <a :href="link('/docs/')" class="rgh-nav-link">{{ copy.nav.docs }}</a>
-            </nav>
-          </div>
-
-          <div class="rgh-nav-right">
-            <nav class="rgh-lang-group" :aria-label="copy.nav.langAria">
-              <a
-                v-for="loc in LOCALE_LINKS"
-                :key="loc.locale"
-                :href="loc.href"
-                :hreflang="loc.locale === 'zh' ? 'zh-CN' : loc.locale"
-                :aria-current="loc.locale === props.locale ? 'page' : undefined"
-                class="rgh-lang-link"
-                :class="{ 'is-active': loc.locale === props.locale }"
-              >
-                {{ loc.short }}
-              </a>
-            </nav>
-
-            <button
-              type="button"
-              class="rgh-theme-btn"
-              :aria-label="isDark ? copy.nav.themeLight : copy.nav.themeDark"
-              :title="isDark ? copy.nav.themeLight : copy.nav.themeDark"
-              @click="toggleTheme"
-            >
-              <span aria-hidden="true">{{ isDark ? "☀" : "☾" }}</span>
-            </button>
-
-            <a
-              :href="REPO_URL"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="rgh-github-link"
-            >
-              {{ copy.nav.github }}
-            </a>
-            <a href="#install" class="rgh-download-btn">
-              {{ copy.nav.install }}
-            </a>
-          </div>
-
-          <div class="rgh-mobile-actions">
-            <button
-              type="button"
-              class="rgh-theme-btn"
-              :aria-label="isDark ? copy.nav.themeLight : copy.nav.themeDark"
-              @click="toggleTheme"
-            >
-              <span aria-hidden="true">{{ isDark ? "☀" : "☾" }}</span>
-            </button>
-
-            <button
-              type="button"
-              class="rgh-mobile-toggle"
-              :aria-label="copy.nav.menuToggleAria"
-              :aria-expanded="mobileOpen ? 'true' : 'false'"
-              aria-controls="rgh-mobile-drawer"
-              @click="mobileOpen = !mobileOpen"
-            >
-              <span aria-hidden="true">{{ mobileOpen ? "✕" : "☰" }}</span>
-            </button>
-          </div>
-        </div>
-
-        <div v-if="mobileOpen" id="rgh-mobile-drawer" class="rgh-mobile-drawer">
-          <div v-for="group in copy.nav.dropdowns" :key="group.id">
-            <div class="rgh-mobile-group-title">{{ group.label }}</div>
-            <div class="rgh-mobile-links">
-              <a
-                v-for="item in group.items"
-                :key="item.title"
-                :href="link(item.href)"
-                class="rgh-mobile-link"
-                @click="mobileOpen = false"
-              >
-                {{ item.title }}
-              </a>
-            </div>
-          </div>
-
-          <div class="rgh-mobile-footer">
-            <nav class="rgh-lang-group" :aria-label="copy.nav.langAria">
-              <a
-                v-for="loc in LOCALE_LINKS"
-                :key="loc.locale"
-                :href="loc.href"
-                :aria-current="loc.locale === props.locale ? 'page' : undefined"
-                class="rgh-lang-link"
-                :class="{ 'is-active': loc.locale === props.locale }"
-                @click="mobileOpen = false"
-              >
-                {{ loc.label }}
-              </a>
-            </nav>
-            <div style="display: flex; gap: 10px; align-items: center">
-              <a :href="link('/docs/')" class="rgh-btn-outline" @click="mobileOpen = false">{{ copy.nav.docs }}</a>
-              <a href="#install" class="rgh-download-btn" @click="mobileOpen = false">{{ copy.nav.install }}</a>
-            </div>
-          </div>
-        </div>
-      </header>
-    </div>
-
-    <main>
+  <MarketingShell ref="shellRef" :locale="props.locale" is-home>
       <!-- 1. Hero Section -->
       <section id="top" class="rgh-hero">
         <HeroGraphCanvases />
@@ -855,67 +615,5 @@ onUnmounted(() => {
           </div>
         </section>
       </div>
-    </main>
-
-    <!-- 8. Footer -->
-    <footer data-nav-theme="dark" class="rgh-footer">
-      <div class="rgh-container">
-        <div class="rgh-footer-grid">
-          <div>
-            <a href="#top" :aria-label="copy.nav.homeAria" class="rgh-footer-brand">
-              <img src="/rem-graph-logo.svg" alt="" aria-hidden="true" />
-              <span class="rgh-footer-brand-text">RemGraph</span>
-            </a>
-            <p class="rgh-footer-tagline">{{ copy.footer.tagline }}</p>
-            <div class="rgh-footer-socials">
-              <a
-                v-for="s in copy.footer.socials"
-                :key="s.label"
-                :href="link(s.href)"
-                :target="s.href.startsWith('/') ? undefined : '_blank'"
-                :rel="s.href.startsWith('/') ? undefined : 'noopener noreferrer'"
-                :aria-label="s.label"
-                class="rgh-mono rgh-social-pill"
-              >
-                {{ s.short }}
-              </a>
-            </div>
-            <nav class="rgh-footer-locales" :aria-label="copy.nav.langAria">
-              <a
-                v-for="loc in LOCALE_LINKS"
-                :key="loc.locale"
-                :href="loc.href"
-                :hreflang="loc.locale === 'zh' ? 'zh-CN' : loc.locale"
-                :class="{ 'is-active': loc.locale === props.locale }"
-              >
-                {{ loc.label }}
-              </a>
-            </nav>
-          </div>
-
-          <div class="rgh-footer-cols">
-            <div v-for="col in copy.footer.columns" :key="col.heading">
-              <h2 class="rgh-footer-heading">{{ col.heading }}</h2>
-              <ul class="rgh-footer-list">
-                <li v-for="item in col.links" :key="item.label">
-                  <a
-                    :href="link(item.href)"
-                    :target="item.href.startsWith('/') ? undefined : '_blank'"
-                    :rel="item.href.startsWith('/') ? undefined : 'noopener noreferrer'"
-                  >
-                    {{ item.label }}
-                  </a>
-                </li>
-              </ul>
-            </div>
-          </div>
-        </div>
-
-        <div class="rgh-footer-bottom">
-          <span>{{ copy.footer.copyright }}</span>
-          <a :href="link('/docs/privacy')">{{ copy.footer.privacyLink }}</a>
-        </div>
-      </div>
-    </footer>
-  </div>
+  </MarketingShell>
 </template>
