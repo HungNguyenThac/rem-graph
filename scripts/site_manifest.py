@@ -100,6 +100,7 @@ ALLOWED_CUSTOM_COMPONENTS: frozenset[str] = frozenset(
         "FaqAccordion",
         "DownloadPage",
         "ProductPage",
+        "UseCasePage",
     }
 )
 REQUIRED_HOME_INSTALL_SNIPPETS: tuple[str, ...] = (

@@ -2,7 +2,17 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { localizePath } from "../../src/.vitepress/theme/components/home/data.ts";
 
-const MARKETING_SLUGS = ["/download", "/engine", "/layer-lens", "/viewer", "/tools", "/search"];
+const MARKETING_SLUGS = [
+  "/download",
+  "/engine",
+  "/layer-lens",
+  "/viewer",
+  "/tools",
+  "/search",
+  "/graphrag",
+  "/ai-memory",
+  "/agentic-ai",
+];
 
 test("localizePath prefixes marketing routes and /docs/* for en and vi while preserving zh", () => {
   for (const slug of MARKETING_SLUGS) {

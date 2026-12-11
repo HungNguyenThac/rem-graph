@@ -759,3 +759,130 @@
   line-height: 1.45;
   color: rgba(255, 255, 255, 0.74);
 }
+
+/* Use Case Comparison Band & Related Cards (scoped under .rgh-root) */
+.rgh-root .rgh-uc-cmp-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 20px;
+}
+
+@media (min-width: 768px) {
+  .rgh-root .rgh-uc-cmp-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 24px;
+  }
+}
+
+.rgh-root .rgh-uc-cmp-card {
+  border-radius: 16px;
+  border: 1px solid var(--rgh-border);
+  background: var(--rgh-surface-card);
+  padding: 26px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.rgh-root .rgh-uc-cmp-card.is-accent {
+  border-color: rgba(216, 108, 0, 0.45);
+  box-shadow: 0 12px 32px rgba(216, 108, 0, 0.08);
+}
+
+.rgh-root .rgh-prim-band.is-dark .rgh-uc-cmp-card {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: var(--rgh-dark-panel);
+}
+
+.rgh-root .rgh-prim-band.is-dark .rgh-uc-cmp-card.is-accent {
+  border-color: rgba(255, 197, 0, 0.55);
+  background: linear-gradient(180deg, rgba(255, 197, 0, 0.06), rgba(35, 31, 32, 0.95));
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.28);
+}
+
+.rgh-root .rgh-uc-cmp-badge {
+  display: inline-flex;
+  align-self: flex-start;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  border: 1px solid var(--rgh-border);
+  color: var(--rgh-ink-soft);
+  background: var(--rgh-surface);
+}
+
+.rgh-root .rgh-uc-cmp-card.is-accent .rgh-uc-cmp-badge {
+  border-color: transparent;
+  background: linear-gradient(90deg, #d86c00 0%, #cf0936 55%, #98007f 100%);
+  color: #ffffff;
+}
+
+.rgh-root .rgh-prim-band.is-dark .rgh-uc-cmp-card.is-muted .rgh-uc-cmp-badge {
+  border-color: rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.rgh-root .rgh-uc-cmp-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--rgh-ink);
+}
+
+.rgh-root .rgh-prim-band.is-dark .rgh-uc-cmp-title {
+  color: #ffffff;
+}
+
+.rgh-root .rgh-uc-cmp-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 14.5px;
+  line-height: 1.58;
+  color: var(--rgh-ink-muted);
+}
+
+.rgh-root .rgh-prim-band.is-dark .rgh-uc-cmp-list {
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.rgh-root .rgh-uc-rel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 28px;
+}
+
+.rgh-root .rgh-uc-rel-card {
+  text-decoration: none !important;
+  transition: border-color 0.16s ease, transform 0.16s ease;
+}
+
+.rgh-root .rgh-uc-rel-card:hover {
+  border-color: var(--rgh-pill-border);
+  transform: translateY(-2px);
+}
+
+.rgh-root .rgh-uc-rel-cta {
+  margin-top: auto;
+  padding-top: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rgh-root .rgh-uc-rel-card {
+    transition: none;
+  }
+
+  .rgh-root .rgh-uc-rel-card:hover {
+    transform: none;
+  }
+}

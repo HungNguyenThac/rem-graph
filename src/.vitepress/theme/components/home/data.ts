@@ -16,6 +16,9 @@ const MARKETING_PATHS = new Set([
   "/viewer",
   "/tools",
   "/search",
+  "/graphrag",
+  "/ai-memory",
+  "/agentic-ai",
 ]);
 
 export function localizePath(href: string, locale: HomeLocale): string {
