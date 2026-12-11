@@ -1,5 +1,6 @@
 import type { HomeLocale } from "../data";
 import type { FaqItem } from "../primitives/FaqAccordion.vue";
+import type { FlowDiagramKind } from "../primitives/FlowDiagram.vue";
 
 export type ProductPageSlug = "engine" | "layer-lens" | "viewer" | "tools" | "search";
 
@@ -17,6 +18,13 @@ export interface ProductImageVisual {
   darkSrc: string;
   width: number;
   height: number;
+  alt: string;
+  caption?: string;
+}
+
+export interface ProductFlowVisual {
+  kind: "flow";
+  diagram: FlowDiagramKind;
   alt: string;
   caption?: string;
 }
@@ -40,7 +48,11 @@ export interface ProductTableVisual {
   note?: string;
 }
 
-export type ProductVisual = ProductImageVisual | ProductCodeVisual | ProductTableVisual;
+export type ProductVisual =
+  | ProductImageVisual
+  | ProductFlowVisual
+  | ProductCodeVisual
+  | ProductTableVisual;
 
 export interface ProductSplitSection {
   eyebrow?: string;
@@ -91,4 +103,5 @@ export interface ProductPageCopy {
   };
 }
 
-export type LocalizedProductMap<K extends ProductPageSlug> = Record<K, Record<HomeLocale, ProductPageCopy>>;
+export type LocalizedProductPage = Record<HomeLocale, ProductPageCopy>;
+export type LocalizedProductMap<K extends ProductPageSlug> = Record<K, LocalizedProductPage>;

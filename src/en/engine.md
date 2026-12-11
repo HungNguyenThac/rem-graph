@@ -6,4 +6,8 @@ pageClass: rg-home-page
 aside: false
 ---
 
-<ProductPage page="engine" locale="en" />
+<script setup>
+import { ENGINE_DATA } from "../.vitepress/theme/components/home/pages/data/engine";
+</script>
+
+<ProductPage :data="ENGINE_DATA" locale="en" />

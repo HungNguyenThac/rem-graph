@@ -6,4 +6,8 @@ pageClass: rg-home-page
 aside: false
 ---
 
-<ProductPage page="tools" locale="en" />
+<script setup>
+import { TOOLS_DATA } from "../.vitepress/theme/components/home/pages/data/tools";
+</script>
+
+<ProductPage :data="TOOLS_DATA" locale="en" />

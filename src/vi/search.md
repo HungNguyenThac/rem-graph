@@ -6,4 +6,8 @@ pageClass: rg-home-page
 aside: false
 ---
 
-<ProductPage page="search" locale="vi" />
+<script setup>
+import { SEARCH_DATA } from "../.vitepress/theme/components/home/pages/data/search";
+</script>
+
+<ProductPage :data="SEARCH_DATA" locale="vi" />

@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from "vue";
+import { computed, ref } from "vue";
 import MarketingShell from "../MarketingShell.vue";
 import PageHero from "../primitives/PageHero.vue";
 import FeatureSplit from "../primitives/FeatureSplit.vue";
 import FaqAccordion from "../primitives/FaqAccordion.vue";
 import CtaBanner from "../primitives/CtaBanner.vue";
 import { type HomeLocale, REPO_URL, localizePath } from "../data";
+import { useCopyToClipboard } from "../useCopyToClipboard";
 import { DOWNLOAD_COPY, type InstallTabId } from "./download-data";
 
 const props = withDefaults(
@@ -22,9 +23,9 @@ const link = (href: string) => localizePath(href, props.locale);
 
 const activeTab = ref<InstallTabId>("unix");
 const tabRefs = ref<Array<HTMLButtonElement | null>>([]);
-const copiedId = ref<string | null>(null);
-const liveAnnouncement = ref("");
-let copyTimer: ReturnType<typeof setTimeout> | null = null;
+const { copiedId, liveAnnouncement, handleCopy } = useCopyToClipboard(
+  () => copy.value.tabs.copiedAnnouncement,
+);
 
 const activeTabContent = computed(
   () => copy.value.tabs.items.find((item) => item.id === activeTab.value) ?? copy.value.tabs.items[0],
@@ -47,46 +48,6 @@ const onTabKeydown = (e: KeyboardEvent, idx: number) => {
     tabRefs.value[nextIdx]?.focus();
   }
 };
-
-const handleCopy = async (id: string, text: string) => {
-  let ok = false;
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      ok = true;
-    }
-  } catch {
-    ok = false;
-  }
-  if (!ok && typeof document !== "undefined") {
-    try {
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      ta.setAttribute("readonly", "");
-      ta.style.position = "fixed";
-      ta.style.opacity = "0";
-      document.body.appendChild(ta);
-      ta.select();
-      ok = document.execCommand("copy");
-      document.body.removeChild(ta);
-    } catch {
-      ok = false;
-    }
-  }
-  copiedId.value = id;
-  liveAnnouncement.value = copy.value.tabs.copiedAnnouncement;
-  if (copyTimer) clearTimeout(copyTimer);
-  copyTimer = setTimeout(() => {
-    if (copiedId.value === id) copiedId.value = null;
-    liveAnnouncement.value = "";
-    copyTimer = null;
-  }, 2000);
-};
-
-onUnmounted(() => {
-  if (copyTimer) clearTimeout(copyTimer);
-  copyTimer = null;
-});
 </script>
 
 <template>

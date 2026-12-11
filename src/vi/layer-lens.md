@@ -6,4 +6,8 @@ pageClass: rg-home-page
 aside: false
 ---
 
-<ProductPage page="layer-lens" locale="vi" />
+<script setup>
+import { LAYER_LENS_DATA } from "../.vitepress/theme/components/home/pages/data/layer-lens";
+</script>
+
+<ProductPage :data="LAYER_LENS_DATA" locale="vi" />

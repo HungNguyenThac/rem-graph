@@ -5,6 +5,7 @@ import { ScrollTrigger } from "gsap/ScrollTrigger";
 import HeroGraphCanvases from "./HeroGraphCanvases.vue";
 import HomeWorkloads from "./HomeWorkloads.vue";
 import MarketingShell from "./MarketingShell.vue";
+import { useCopyToClipboard } from "./useCopyToClipboard";
 import {
   ECOSYSTEM_ROW_1,
   ECOSYSTEM_ROW_2,
@@ -26,16 +27,16 @@ const shellRef = ref<InstanceType<typeof MarketingShell> | null>(null);
 const quoteBodyRef = ref<HTMLElement | null>(null);
 const trackRef = ref<HTMLElement | null>(null);
 const activeCaseIdx = ref(0);
-const copiedId = ref<string | null>(null);
-const liveAnnouncement = ref("");
 const caseTabRefs = ref<Array<HTMLButtonElement | null>>([]);
 
 let homeGsapCtx: gsap.Context | null = null;
-let copyTimer: ReturnType<typeof setTimeout> | null = null;
 
 const copy = computed(() => HOME_COPY[props.locale]);
 const activeCase = computed(() => copy.value.benchmarks.items[activeCaseIdx.value]);
 const link = (href: string) => localizePath(href, props.locale);
+const { copiedId, liveAnnouncement, handleCopy } = useCopyToClipboard(
+  () => copy.value.developers.copiedAnnouncement,
+);
 
 const setCaseTabRef = (el: unknown, idx: number) => {
   caseTabRefs.value[idx] = el instanceof HTMLButtonElement ? el : null;
@@ -52,22 +53,6 @@ const onCaseTabKeydown = (e: KeyboardEvent, idx: number) => {
     e.preventDefault();
     activeCaseIdx.value = nextIdx;
     caseTabRefs.value[nextIdx]?.focus();
-  }
-};
-
-const handleCopy = async (id: string, cmd: string) => {
-  try {
-    await navigator.clipboard.writeText(cmd);
-    copiedId.value = id;
-    liveAnnouncement.value = copy.value.developers.copiedAnnouncement;
-    if (copyTimer) clearTimeout(copyTimer);
-    copyTimer = setTimeout(() => {
-      if (copiedId.value === id) copiedId.value = null;
-      liveAnnouncement.value = "";
-      copyTimer = null;
-    }, 2000);
-  } catch {
-    // Ignore clipboard restrictions
   }
 };
 
@@ -251,8 +236,6 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
-  if (copyTimer) clearTimeout(copyTimer);
-  copyTimer = null;
   homeGsapCtx?.revert();
   homeGsapCtx = null;
 });

@@ -1,3 +1,4 @@
+import { defineAsyncComponent } from "vue";
 import DefaultTheme from "vitepress/theme";
 import type { Theme } from "vitepress";
 import "@fontsource-variable/inter";
@@ -14,8 +15,9 @@ import PageHero from "./components/home/primitives/PageHero.vue";
 import FeatureSplit from "./components/home/primitives/FeatureSplit.vue";
 import CtaBanner from "./components/home/primitives/CtaBanner.vue";
 import FaqAccordion from "./components/home/primitives/FaqAccordion.vue";
-import DownloadPage from "./components/home/pages/DownloadPage.vue";
-import ProductPage from "./components/home/pages/ProductPage.vue";
+
+const DownloadPage = defineAsyncComponent(() => import("./components/home/pages/DownloadPage.vue"));
+const ProductPage = defineAsyncComponent(() => import("./components/home/pages/ProductPage.vue"));
 
 const theme: Theme = {
   extends: DefaultTheme,

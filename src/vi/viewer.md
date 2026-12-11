@@ -6,4 +6,8 @@ pageClass: rg-home-page
 aside: false
 ---
 
-<ProductPage page="viewer" locale="vi" />
+<script setup>
+import { VIEWER_DATA } from "../.vitepress/theme/components/home/pages/data/viewer";
+</script>
+
+<ProductPage :data="VIEWER_DATA" locale="vi" />

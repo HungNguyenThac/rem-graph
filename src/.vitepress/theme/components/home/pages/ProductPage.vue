@@ -1,19 +1,18 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from "vue";
+import { computed } from "vue";
 import MarketingShell from "../MarketingShell.vue";
 import PageHero from "../primitives/PageHero.vue";
 import FeatureSplit from "../primitives/FeatureSplit.vue";
 import FaqAccordion from "../primitives/FaqAccordion.vue";
 import CtaBanner from "../primitives/CtaBanner.vue";
-import ScreenFigure from "../../ScreenFigure.vue";
+import ProductVisualBlock from "./ProductVisualBlock.vue";
 import { type HomeLocale, localizePath } from "../data";
-import type { ProductPageCopy, ProductPageSlug } from "./product-types";
-import { PRODUCT_CORE_DATA } from "./product-core-data";
-import { PRODUCT_SUITE_DATA } from "./product-suite-data";
+import { useCopyToClipboard } from "../useCopyToClipboard";
+import type { LocalizedProductPage, ProductPageCopy } from "./product-types";
 
 const props = withDefaults(
   defineProps<{
-    page: ProductPageSlug;
+    data: LocalizedProductPage;
     locale?: HomeLocale;
   }>(),
   {
@@ -27,63 +26,16 @@ const COPY_LABELS: Record<HomeLocale, { copy: string; copied: string; announced:
   vi: { copy: "Sao chép", copied: "Đã chép", announced: "Đã sao chép lệnh vào bộ nhớ tạm" },
 };
 
-const ALL_PRODUCT_DATA: Record<ProductPageSlug, Record<HomeLocale, ProductPageCopy>> = {
-  ...PRODUCT_CORE_DATA,
-  ...PRODUCT_SUITE_DATA,
-};
-
-const copy = computed<ProductPageCopy>(() => ALL_PRODUCT_DATA[props.page][props.locale]);
-
+const copy = computed<ProductPageCopy>(() => props.data[props.locale]);
 const labels = computed(() => COPY_LABELS[props.locale]);
 const link = (href: string) => localizePath(href, props.locale);
-
-const copiedId = ref<string | null>(null);
-const liveAnnouncement = ref("");
-let copyTimer: ReturnType<typeof setTimeout> | null = null;
-
-const handleCopy = async (id: string, text: string) => {
-  let ok = false;
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      ok = true;
-    }
-  } catch {
-    ok = false;
-  }
-  if (!ok && typeof document !== "undefined") {
-    try {
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      ta.setAttribute("readonly", "");
-      ta.style.position = "fixed";
-      ta.style.opacity = "0";
-      document.body.appendChild(ta);
-      ta.select();
-      ok = document.execCommand("copy");
-      document.body.removeChild(ta);
-    } catch {
-      ok = false;
-    }
-  }
-  copiedId.value = id;
-  liveAnnouncement.value = labels.value.announced;
-  if (copyTimer) clearTimeout(copyTimer);
-  copyTimer = setTimeout(() => {
-    if (copiedId.value === id) copiedId.value = null;
-    liveAnnouncement.value = "";
-    copyTimer = null;
-  }, 2000);
-};
-
-onUnmounted(() => {
-  if (copyTimer) clearTimeout(copyTimer);
-  copyTimer = null;
-});
+const { copiedId, liveAnnouncement, handleCopy } = useCopyToClipboard(
+  () => labels.value.announced,
+);
 </script>
 
 <template>
-  <MarketingShell :locale="props.locale" :page-path="`/${props.page}`">
+  <MarketingShell :locale="props.locale" :page-path="`/${copy.slug}`">
     <PageHero
       :eyebrow="copy.hero.eyebrow"
       :title="copy.hero.title"
@@ -101,46 +53,17 @@ onUnmounted(() => {
       :theme="copy.hero.theme"
     >
       <template v-if="copy.hero.visual" #visual>
-        <div v-if="copy.hero.visual.kind === 'image'" class="rgh-sub-media">
-          <img
-            v-if="copy.hero.theme === 'dark'"
-            :src="copy.hero.visual.darkSrc"
-            :width="copy.hero.visual.width"
-            :height="copy.hero.visual.height"
-            :alt="copy.hero.visual.alt"
-            decoding="async"
-          />
-          <ScreenFigure
-            v-else
-            :src="copy.hero.visual.lightSrc"
-            :dark="copy.hero.visual.darkSrc"
-            :width="copy.hero.visual.width"
-            :height="copy.hero.visual.height"
-            :alt="copy.hero.visual.alt"
-          />
-          <div v-if="copy.hero.visual.caption" class="rgh-sub-media-cap">
-            {{ copy.hero.visual.caption }}
-          </div>
-        </div>
-
-        <div v-else-if="copy.hero.visual.kind === 'code'" class="rgh-sub-code-stack">
-          <div v-for="blk in copy.hero.visual.blocks" :key="blk.id" class="rgh-sub-code-card">
-            <div class="rgh-sub-code-head">
-              <span class="rgh-sub-code-title">{{ blk.title }}</span>
-              <button
-                type="button"
-                class="rgh-sub-copy-btn"
-                :class="{ 'is-copied': copiedId === blk.id }"
-                :aria-label="`${labels.copy} ${blk.title}`"
-                @click="handleCopy(blk.id, blk.code)"
-              >
-                <span>{{ copiedId === blk.id ? labels.copied : labels.copy }}</span>
-              </button>
-            </div>
-            <pre class="rgh-sub-pre"><code>{{ blk.code }}</code></pre>
-          </div>
-          <p v-if="copy.hero.visual.note" class="rgh-sub-note">{{ copy.hero.visual.note }}</p>
-        </div>
+        <ProductVisualBlock
+          :visual="copy.hero.visual"
+          :locale="props.locale"
+          :theme="copy.hero.theme"
+          :page-key="`${copy.slug}-hero`"
+          eager
+          :copied-id="copiedId"
+          :copy-label="labels.copy"
+          :copied-label="labels.copied"
+          @copy="handleCopy"
+        />
       </template>
     </PageHero>
 
@@ -159,7 +82,7 @@ onUnmounted(() => {
     <!-- FeatureSplit Bands -->
     <FeatureSplit
       v-for="(split, idx) in copy.splits"
-      :key="`${props.page}-split-${idx}`"
+      :key="`${copy.slug}-split-${idx}`"
       :eyebrow="split.eyebrow"
       :title="split.title"
       :description="split.description"
@@ -181,69 +104,16 @@ onUnmounted(() => {
       </div>
 
       <template #visual>
-        <div v-if="split.visual.kind === 'image'" class="rgh-sub-media">
-          <img
-            v-if="split.theme === 'dark'"
-            :src="split.visual.darkSrc"
-            :width="split.visual.width"
-            :height="split.visual.height"
-            :alt="split.visual.alt"
-            loading="lazy"
-            decoding="async"
-          />
-          <ScreenFigure
-            v-else
-            :src="split.visual.lightSrc"
-            :dark="split.visual.darkSrc"
-            :width="split.visual.width"
-            :height="split.visual.height"
-            :alt="split.visual.alt"
-          />
-          <div v-if="split.visual.caption" class="rgh-sub-media-cap">
-            {{ split.visual.caption }}
-          </div>
-        </div>
-
-        <div v-else-if="split.visual.kind === 'code'" class="rgh-sub-code-stack">
-          <div v-for="blk in split.visual.blocks" :key="blk.id" class="rgh-sub-code-card">
-            <div class="rgh-sub-code-head">
-              <span class="rgh-sub-code-title">{{ blk.title }}</span>
-              <button
-                type="button"
-                class="rgh-sub-copy-btn"
-                :class="{ 'is-copied': copiedId === blk.id }"
-                :aria-label="`${labels.copy} ${blk.title}`"
-                @click="handleCopy(blk.id, blk.code)"
-              >
-                <span>{{ copiedId === blk.id ? labels.copied : labels.copy }}</span>
-              </button>
-            </div>
-            <pre class="rgh-sub-pre"><code>{{ blk.code }}</code></pre>
-          </div>
-          <p v-if="split.visual.note" class="rgh-sub-note">{{ split.visual.note }}</p>
-        </div>
-
-        <div v-else-if="split.visual.kind === 'table'">
-          <div class="rgh-sub-table-wrap">
-            <table class="rgh-sub-table">
-              <thead>
-                <tr>
-                  <th v-for="col in split.visual.columns" :key="col" scope="col">{{ col }}</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="(row, rIdx) in split.visual.rows" :key="`${props.page}-row-${rIdx}`">
-                  <td v-for="(cell, cIdx) in row" :key="`${props.page}-cell-${rIdx}-${cIdx}`">
-                    <code v-if="cell.code">{{ cell.code }}</code>
-                    <strong v-else-if="cell.strong">{{ cell.text }}</strong>
-                    <span v-else>{{ cell.text }}</span>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <p v-if="split.visual.note" class="rgh-sub-note">{{ split.visual.note }}</p>
-        </div>
+        <ProductVisualBlock
+          :visual="split.visual"
+          :locale="props.locale"
+          :theme="split.theme"
+          :page-key="`${copy.slug}-split-${idx}`"
+          :copied-id="copiedId"
+          :copy-label="labels.copy"
+          :copied-label="labels.copied"
+          @copy="handleCopy"
+        />
       </template>
     </FeatureSplit>
 

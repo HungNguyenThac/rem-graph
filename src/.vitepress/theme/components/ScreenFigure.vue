@@ -6,6 +6,7 @@ defineProps<{
   height?: string | number;
   alt: string;
   caption?: string;
+  eager?: boolean;
 }>();
 </script>
 
@@ -17,7 +18,8 @@ defineProps<{
       :width="width"
       :height="height"
       :alt="alt"
-      loading="lazy"
+      :loading="eager ? 'eager' : 'lazy'"
+      :fetchpriority="eager ? 'high' : undefined"
       decoding="async" />
     <img
       v-if="dark"
@@ -26,7 +28,8 @@ defineProps<{
       :width="width"
       :height="height"
       :alt="alt"
-      loading="lazy"
+      :loading="eager ? 'eager' : 'lazy'"
+      :fetchpriority="eager ? 'high' : undefined"
       decoding="async" />
     <figcaption v-if="caption">{{ caption }}</figcaption>
   </figure>

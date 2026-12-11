@@ -698,3 +698,64 @@
     transition: none;
   }
 }
+
+/* Animated Flow Diagram Frame (mirrors HomeWorkloads dark architectural stage) */
+.rgh-root .rgh-flow-frame {
+  margin: 0;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: var(--rgh-dark-stage);
+  box-shadow: 0 14px 36px rgba(35, 31, 32, 0.18);
+  min-width: 0;
+}
+
+.rgh-root .rgh-flow-stage {
+  padding: 16px 14px;
+  background:
+    radial-gradient(circle at 50% 0%, rgba(245, 158, 11, 0.08), transparent 62%),
+    var(--rgh-dark-stage);
+  overflow: hidden;
+}
+
+@media (min-width: 640px) {
+  .rgh-root .rgh-flow-stage {
+    padding: 20px 18px;
+  }
+}
+
+.rgh-root .rgh-flow-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.rgh-root .rgh-flow-interactive {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rgh-root .rgh-flow-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 4px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.rgh-root .rgh-flow-toolbar-meta {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.rgh-root .rgh-flow-cap {
+  padding: 10px 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--rgh-dark-elev);
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.74);
+}

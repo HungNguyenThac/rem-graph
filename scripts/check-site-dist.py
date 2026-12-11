@@ -349,6 +349,9 @@ def main() -> int:
     parsed_by_file: dict[Path, DistPageParser] = {}
     routes = expected_routes(args.repo_root.resolve())
     manifest_urls = {url for url, _, _ in routes}
+    zh_marketing_paths = {
+        url for url, loc, kind in routes if loc == "zh" and kind.startswith("marketing:")
+    }
     seo_map = build_expected_seo_map(routes)
 
     # 1. Parse and check all manifest routes
@@ -429,6 +432,14 @@ def main() -> int:
                 errors.append(
                     f"{url}: missing visible locale switcher link(s) inside .rgh-root: {sorted(missing_visible_peers)}"
                 )
+            if locale != "zh":
+                for href in sorted(landing_link_set):
+                    base_href = href.split("#", 1)[0].split("?", 1)[0]
+                    if base_href in zh_marketing_paths and base_href not in expected_peers:
+                        errors.append(
+                            f"{url}: cross-locale marketing link leaks to ZH route {base_href!r} "
+                            f"(expected {prefix}{base_href})"
+                        )
 
             # Verify localized 4-tab workloads ARIA contract
             want_tablist_token = {"zh": "工作流", "en": "Workflows", "vi": "luồng làm việc"}[locale]
@@ -509,6 +520,14 @@ def main() -> int:
                 errors.append(
                     f"{url}: missing visible locale switcher link(s) inside .rgh-root: {sorted(missing_visible_peers)}"
                 )
+            if locale != "zh":
+                for href in sorted(landing_link_set):
+                    base_href = href.split("#", 1)[0].split("?", 1)[0]
+                    if base_href in zh_marketing_paths and base_href not in expected_peers:
+                        errors.append(
+                            f"{url}: cross-locale marketing link leaks to ZH route {base_href!r} "
+                            f"(expected {prefix}{base_href})"
+                        )
 
         elif kind.startswith(("ref-pointer:", "tier2-pointer:")):
             _, _, target_en = kind.split(":", 2)
