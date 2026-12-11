@@ -28,7 +28,7 @@
 | `uninit`          | Delete the project's `.rem-graph/` index; in a child layer's worktree, remove only its layer                                              | `[path]`, `-f/--force`                                                                                                                     |
 | `layers`          | List the layers of the repository's shared index; `rm` removes one, `prune` removes what no branch needs                                  | `[path]`, `-j/--json`; `rm <branch>`, `prune` (`--merged`, `--dry-run`), `-p/--path`                                                       |
 | `index`           | (Re-)index in full                                                                                                                        | `[path]`, `-f/--force`, `-q/--quiet`, `-v/--verbose`                                                                                       |
-| `sync`            | Incremental sync: re-index only changed files, drop deleted ones, re-resolve                                                              | `[path]`, `-q/--quiet`, `--reanchor`                                                                                                       |
+| `sync`            | Incremental sync: re-index only changed files, drop deleted ones, re-resolve                                                              | `[path]`, `-q/--quiet`, `--reanchor`, `--wait-timeout <SECS>`                                                                              |
 | `status`          | Print index stats (files/nodes/edges/DB size/journal)                                                                                     | `[path]`, `-j/--json`                                                                                                                      |
 | `search`          | FTS5 + multi-signal scored symbol search                                                                                                  | `<search>`, `-p`, `-l/--limit`, `-k/--kind`, `-j/--json`, `--strict`                                                                       |
 | `files`           | List indexed files (tree/flat/grouped)                                                                                                    | `-p`, `--filter <DIR>`, `--language <LANG>`, `--pattern`, `--format`, `--max-depth`, `-j`                                                  |
@@ -121,6 +121,23 @@ Do not append `.` as a positional argument to `search`, `explore`, or `node`
 and fails closed if a positional target looks like a project directory such as
 `.`). On an argument error, use `rem-graph <command> --help`; a CLI-shape
 mismatch is not a reason to abandon the index for grep.
+
+`rem-graph sync` routes through the project's already-running shared daemon when
+one is live (and neither `REM_GRAPH_NO_DAEMON=1` nor `--debug`/`--debug-log` is
+set). The daemon queues worktree syncs on its FIFO turn order with 2-slot
+freshness-preserving coalescing: callers arriving while a sync is already
+scanning coalesce into one next pending pass (up to 64 live waiters) so every
+caller observes edits present before its request without contending on a 30 s
+`sync.lock` timeout or running duplicate passes. While queued or running, the
+daemon streams queue/progress updates and 1 s heartbeats to the CLI spinner;
+silence past 15 s (or the 30-minute hard wall cap) fails closed. An older
+release daemon is drained and replaced once; a foreign daemon, `EPERM` sandbox
+socket refusal, or unsupported build fails fast with zero retries and falls back
+to a direct local sync. Direct `rem-graph sync` (no live daemon,
+`REM_GRAPH_NO_DAEMON=1`, `--debug`/`--debug-log`, or fallback) waits on
+`sync.lock` up to `--wait-timeout <SECS>` (default `300`, range `1..=3600`),
+shows a waiting spinner when contended, reports `sync.lock` contention
+separately from `index.lock`, and cancels immediately on Ctrl-C.
 
 `explore` and `semantic` (and the prompt hook) ask the project's shared daemon when one is
 running, so the semantic model it keeps loaded is not loaded again by every

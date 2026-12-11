@@ -990,7 +990,12 @@ large launch directory delays the handshake by at most the backstop.
 Multiple indexed children do not need duplicate MCP registrations. On the first
 tool call that supplies an explicit `projectPath`, RemGraph starts or attaches
 that **existing** project's shared daemon, retains one connection for the MCP
-session, and waits for a whole-project catch-up before executing the tool. Later
+session, and waits for a whole-project catch-up before executing the tool. That
+catch-up routes through the attached daemon's coalesced sync queue (streaming
+with 1 s heartbeats / 15 s liveness timeout so concurrent `projectPath` calls
+and an active watcher do not contend on a 30 s `sync.lock` timeout), falling
+back to a direct sync only when an older daemon does not support streaming
+control sync. Later
 saves are handled by that daemon's single watcher. A second MCP session reuses
 the same daemon; closing either session drops only its retained connection, so
 the other keeps live sync active. Each session retains at most 32 explicit
