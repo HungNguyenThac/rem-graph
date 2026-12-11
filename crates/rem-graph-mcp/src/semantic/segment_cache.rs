@@ -638,16 +638,16 @@ fn layer_view_with_hooks(
         // Coalesce concurrent rebuilds for the same `(db, layer)` so warm
         // parallel queries never run duplicate compaction/mask/delta work.
         let _view_flight = match VIEW_FLIGHTS.enter_or_wait(at.clone()) {
-            FlightSlot::Waited if !waited => {
+            FlightSlot::Shared(()) | FlightSlot::Aborted if !waited => {
                 waited = true;
                 continue;
             }
-            FlightSlot::Waited => {
+            FlightSlot::Shared(()) | FlightSlot::Aborted => {
                 // Leader finished without populating a hit (e.g. failed);
                 // re-enter once so we can claim leadership if needed.
                 match VIEW_FLIGHTS.enter_or_wait(at.clone()) {
                     FlightSlot::Leader(guard) => guard,
-                    FlightSlot::Waited => continue,
+                    FlightSlot::Shared(()) | FlightSlot::Aborted => continue,
                 }
             }
             FlightSlot::Leader(guard) => guard,
@@ -894,7 +894,7 @@ fn root_segment(
     let mut waited = false;
     loop {
         let _seg_flight = match SEGMENT_FLIGHTS.enter_or_wait(dir.to_path_buf()) {
-            FlightSlot::Waited if !waited => {
+            FlightSlot::Shared(()) | FlightSlot::Aborted if !waited => {
                 waited = true;
                 if let Some(seg) = vectors()
                     .segments
@@ -906,10 +906,12 @@ fn root_segment(
                 }
                 continue;
             }
-            FlightSlot::Waited => match SEGMENT_FLIGHTS.enter_or_wait(dir.to_path_buf()) {
-                FlightSlot::Leader(guard) => guard,
-                FlightSlot::Waited => continue,
-            },
+            FlightSlot::Shared(()) | FlightSlot::Aborted => {
+                match SEGMENT_FLIGHTS.enter_or_wait(dir.to_path_buf()) {
+                    FlightSlot::Leader(guard) => guard,
+                    FlightSlot::Shared(()) | FlightSlot::Aborted => continue,
+                }
+            }
             FlightSlot::Leader(guard) => guard,
         };
 

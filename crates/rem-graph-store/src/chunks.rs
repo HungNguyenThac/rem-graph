@@ -220,6 +220,15 @@ pub struct ChunkRevision {
     built: Option<i64>,
 }
 
+impl ChunkRevision {
+    /// Whether `self` is strictly newer than `other` within the same database
+    /// build (same non-empty `built` stamp and strictly greater `sequence`).
+    #[must_use]
+    pub fn is_newer_than(&self, other: &Self) -> bool {
+        self.built.is_some() && self.built == other.built && self.sequence > other.sequence
+    }
+}
+
 /// The root layer's state a shared vector segment depends on (see
 /// [`Store::root_vectors`]).
 #[derive(Debug, Clone, PartialEq, Eq)]

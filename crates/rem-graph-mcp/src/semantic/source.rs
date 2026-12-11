@@ -54,9 +54,15 @@ struct HeldEmbeddingsState {
     generation: u64,
 }
 
+/// Maximum single-flight follower coalescing rounds when a leader exits
+/// without a matching revision (error, panic, or concurrent revision advance).
+/// After this bound, the caller reads SQLite directly so retries never loop
+/// without bound.
+const MAX_HOLD_FLIGHT_ATTEMPTS: usize = 2;
+
 struct HeldEmbeddingsCache {
     state: Mutex<HeldEmbeddingsState>,
-    flights: SingleFlight<(PathBuf, i64)>,
+    flights: SingleFlight<(PathBuf, i64), Arc<Embeddings>>,
 }
 
 impl HeldEmbeddingsCache {
@@ -394,7 +400,7 @@ fn hold_embeddings_with_hook(
     let revision = view.revision()?;
     let key = (store.path().to_path_buf(), store.layer());
     let matches_key = |held: &Embeddings| held.db == key.0 && held.layer == key.1;
-    loop {
+    for _ in 0..MAX_HOLD_FLIGHT_ATTEMPTS {
         {
             let state = cache.state.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(current) = state.entry.as_ref()
@@ -405,7 +411,12 @@ fn hold_embeddings_with_hook(
             }
         }
         let guard = match cache.flights.enter_or_wait(key.clone()) {
-            FlightSlot::Waited => continue,
+            FlightSlot::Shared(shared) if shared.revision == revision => {
+                // Direct O(1) result handoff from the leader: survives
+                // concurrent eviction by another key or `release_held_vectors`.
+                return Ok((shared, false));
+            }
+            FlightSlot::Shared(_) | FlightSlot::Aborted => continue,
             FlightSlot::Leader(guard) => guard,
         };
         let slot = {
@@ -416,14 +427,19 @@ fn hold_embeddings_with_hook(
             {
                 CacheSlot::Hit(Arc::clone(current))
             } else {
-                // Taken out before SQLite I/O so two full projects or two
-                // revisions are not held on the heap at once (intentional
-                // 1-slot RAM cap) and `Arc::try_unwrap` can upgrade in place
-                // when no reader still scans the older revision. Only this
-                // layer's own rows are brought forward: another layer's differ
-                // in files cut on one side only, which no revision of this one
-                // names.
-                let older = state.entry.take().filter(|older| matches_key(older));
+                // Only take `state.entry` when it belongs to this same
+                // `(db, layer)` key and is not strictly newer than our snapshot:
+                // enables in-place `Arc::try_unwrap` upgrade without destroying
+                // an unrelated cached key before I/O succeeds or evicting a
+                // newer revision for an older WAL reader.
+                let take_for_upgrade = state.entry.as_ref().is_some_and(|existing| {
+                    matches_key(existing) && !existing.revision.is_newer_than(&revision)
+                });
+                let older = if take_for_upgrade {
+                    state.entry.take()
+                } else {
+                    None
+                };
                 CacheSlot::Load {
                     start_gen: state.generation,
                     older,
@@ -432,7 +448,7 @@ fn hold_embeddings_with_hook(
         };
         let (start_gen, older) = match slot {
             CacheSlot::Hit(hit) => {
-                drop(guard);
+                guard.complete(Arc::clone(&hit));
                 return Ok((hit, false));
             }
             CacheSlot::Load { start_gen, older } => (start_gen, older),
@@ -465,16 +481,21 @@ fn hold_embeddings_with_hook(
         );
         {
             let mut state = cache.state.lock().unwrap_or_else(PoisonError::into_inner);
-            // Respect the `release_held_vectors()` fence: the caller still gets
-            // its own `Arc`, but a load started before release cannot
-            // repopulate the cache.
-            if state.generation == start_gen {
+            // Respect the `release_held_vectors()` fence and never let an older
+            // WAL snapshot downgrade a newer cached revision of the same key.
+            let would_downgrade = state.entry.as_ref().is_some_and(|existing| {
+                matches_key(existing) && existing.revision.is_newer_than(&current.revision)
+            });
+            if state.generation == start_gen && !would_downgrade {
                 state.entry = Some(Arc::clone(&current));
             }
         }
-        drop(guard);
+        guard.complete(Arc::clone(&current));
         return Ok((current, copied));
     }
+
+    before_load()?;
+    Ok((Arc::new(Embeddings::read(store, view)?), false))
 }
 
 /// How a query reads the chunk vectors.
@@ -2137,14 +2158,14 @@ mod tests {
     #[test]
     fn chunk_source_warms_active_cold_gate_only_when_embeddings_are_held() {
         use super::super::single_flight::{
-            enter_cold_semantic_gate_on, mark_cold_semantic_loaded_on,
+            ColdGate, enter_cold_semantic_gate_on, mark_cold_semantic_loaded_on,
         };
         let l = layered("chunk-source-cold-gate");
         let project = l.db.parent().unwrap().to_path_buf();
         let store_empty = l.open(1, rem_graph_store::LensMode::Read);
 
         // Empty-chunk store: marks warm iff sharing is enabled.
-        let gate_empty: SingleFlight<PathBuf> = SingleFlight::new();
+        let gate_empty: ColdGate<PathBuf> = ColdGate::new();
         let cache_empty = HeldEmbeddingsCache::new();
         {
             let _guard = enter_cold_semantic_gate_on(
@@ -2225,7 +2246,7 @@ mod tests {
         }
         let store = l.open(1, rem_graph_store::LensMode::Read);
 
-        let gate_non_sharing: SingleFlight<PathBuf> = SingleFlight::new();
+        let gate_non_sharing: ColdGate<PathBuf> = ColdGate::new();
         let cache = HeldEmbeddingsCache::new();
         {
             let _guard = enter_cold_semantic_gate_on(
@@ -2258,7 +2279,7 @@ mod tests {
         assert_eq!(gate_non_sharing.in_flight_len(), 0);
 
         // Populated store with share_embeddings=true builds/maps the segment (Held::Layer) -> warms gate.
-        let gate_sharing: SingleFlight<PathBuf> = SingleFlight::new();
+        let gate_sharing: ColdGate<PathBuf> = ColdGate::new();
         {
             let _guard = enter_cold_semantic_gate_on(
                 &gate_sharing,
@@ -2521,5 +2542,236 @@ mod tests {
                 .iter()
                 .any(|((db, _), v)| *db == l.db && Arc::ptr_eq(v, &fresh))
         );
+    }
+
+    #[test]
+    fn hold_embeddings_preserves_unrelated_cached_key_during_io_and_on_error() {
+        use rem_graph_store::LensMode::{Read, Write};
+        let l = layered("hold-preserve-unrelated");
+        {
+            let mut root = l.open(1, Write);
+            put(&mut root, "a.rs", "h1", &[(1, 1)]);
+        }
+        let layer_a = l.child("refs/heads/ticket/keep/a", 1);
+        let layer_b = l.child("refs/heads/ticket/keep/b", 1);
+        l.sync(layer_a, |s| put(s, "a.rs", "h2", &[(1, 2)]));
+        l.sync(layer_b, |s| put(s, "b.rs", "h1", &[(1, 3)]));
+
+        let cache = Arc::new(HeldEmbeddingsCache::new());
+        let cached_a = {
+            let store_a = l.open(layer_a, Read);
+            let view_a = store_a.chunk_view(rem_graph_embed::DIM).unwrap().unwrap();
+            hold_embeddings(&cache, &store_a, &view_a).unwrap()
+        };
+
+        // Start loading unrelated layer B and fail before completion: layer A
+        // must remain cached both during B's I/O and after B's error.
+        let store_b = l.open(layer_b, Read);
+        let view_b = store_b.chunk_view(rem_graph_embed::DIM).unwrap().unwrap();
+        let err = hold_embeddings_with_hook(&cache, &store_b, &view_b, || {
+            let mid = cache
+                .cached()
+                .expect("unrelated key A must remain cached during B's SQLite I/O");
+            assert!(Arc::ptr_eq(&mid, &cached_a));
+            anyhow::bail!("simulated B failure")
+        });
+        assert!(err.is_err());
+        let after = cache
+            .cached()
+            .expect("unrelated key A must survive B's load failure");
+        assert!(Arc::ptr_eq(&after, &cached_a));
+    }
+
+    #[test]
+    fn hold_embeddings_follower_gets_leader_arc_directly_even_after_release() {
+        use rem_graph_store::LensMode::{Read, Write};
+        use std::sync::atomic::AtomicUsize;
+
+        let l = layered("hold-direct-handoff");
+        {
+            let mut root = l.open(1, Write);
+            put(&mut root, "a.rs", "h1", &[(1, 1), (5, 2)]);
+        }
+        let cache = Arc::new(HeldEmbeddingsCache::new());
+        let loads = Arc::new(AtomicUsize::new(0));
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (proceed_tx, proceed_rx) = std::sync::mpsc::channel();
+
+        let (e1, e2) = std::thread::scope(|scope| {
+            let db = &l;
+            let c1 = Arc::clone(&cache);
+            let l1 = Arc::clone(&loads);
+            let t1 = scope.spawn(move || {
+                let store = db.open(1, Read);
+                let view = store.chunk_view(rem_graph_embed::DIM).unwrap().unwrap();
+                hold_embeddings_with_hook(&c1, &store, &view, || {
+                    l1.fetch_add(1, Ordering::SeqCst);
+                    entered_tx.send(()).unwrap();
+                    proceed_rx.recv().unwrap();
+                    Ok(())
+                })
+                .unwrap()
+                .0
+            });
+
+            entered_rx.recv().unwrap();
+
+            let c2 = Arc::clone(&cache);
+            let l2 = Arc::clone(&loads);
+            let (t2_done_tx, t2_done_rx) = std::sync::mpsc::channel();
+            let t2 = scope.spawn(move || {
+                let store = db.open(1, Read);
+                let view = store.chunk_view(rem_graph_embed::DIM).unwrap().unwrap();
+                let res = hold_embeddings_with_hook(&c2, &store, &view, || {
+                    l2.fetch_add(1, Ordering::SeqCst);
+                    Ok(())
+                })
+                .unwrap()
+                .0;
+                t2_done_tx.send(()).unwrap();
+                res
+            });
+
+            assert!(
+                t2_done_rx
+                    .recv_timeout(std::time::Duration::from_millis(30))
+                    .is_err(),
+                "follower waits on SingleFlight"
+            );
+            // Release mid-flight so `state.entry` stays `None` after leader finishes.
+            cache.release();
+            proceed_tx.send(()).unwrap();
+            (t1.join().unwrap(), t2.join().unwrap())
+        });
+
+        assert_eq!(
+            loads.load(Ordering::SeqCst),
+            1,
+            "follower must receive leader's Arc directly without a second SQLite read"
+        );
+        assert!(Arc::ptr_eq(&e1, &e2));
+        assert!(
+            cache.cached().is_none(),
+            "release fence kept cache empty while both in-flight callers were served"
+        );
+    }
+
+    #[test]
+    fn hold_embeddings_older_snapshot_does_not_downgrade_newer_cached_revision() {
+        use rem_graph_store::LensMode::{Read, Write};
+        let l = layered("hold-no-downgrade");
+        {
+            let mut root = l.open(1, Write);
+            put(&mut root, "a.rs", "h1", &[(1, 1)]);
+        }
+        // Pin an open SQLite WAL read snapshot at revision 1 BEFORE revision 2 commits.
+        let store_rev1 = l.open(1, Read);
+        store_rev1
+            .connection()
+            .execute_batch("BEGIN DEFERRED")
+            .unwrap();
+        let view_rev1 = store_rev1
+            .chunk_view(rem_graph_embed::DIM)
+            .unwrap()
+            .unwrap();
+        let rev1 = view_rev1.revision().unwrap();
+
+        l.sync(1, |s| put(s, "b.rs", "h1", &[(1, 2), (5, 3)]));
+        let store_rev2 = l.open(1, Read);
+        let view_rev2 = store_rev2
+            .chunk_view(rem_graph_embed::DIM)
+            .unwrap()
+            .unwrap();
+        let rev2 = view_rev2.revision().unwrap();
+        assert!(
+            rev2.is_newer_than(&rev1),
+            "rev2 must be strictly newer than rev1 within the same build"
+        );
+
+        let cache = HeldEmbeddingsCache::new();
+        let newer = hold_embeddings(&cache, &store_rev2, &view_rev2).unwrap();
+        assert_eq!(newer.rows.ids.len(), 3);
+
+        // Older WAL snapshot must still receive its own rev1 rows, without
+        // evicting or downgrading the newer rev2 entry in `cache`.
+        let older = hold_embeddings(&cache, &store_rev1, &view_rev1).unwrap();
+        assert_eq!(older.rows.ids.len(), 1);
+        store_rev1.connection().execute_batch("COMMIT").unwrap();
+        let cached = cache.cached().expect("rev2 must remain cached");
+        assert!(
+            Arc::ptr_eq(&cached, &newer),
+            "older snapshot must never downgrade a newer cached revision"
+        );
+    }
+
+    #[test]
+    fn explore_symbol_route_releases_active_cold_semantic_flight_before_guard_drop() {
+        use super::super::single_flight::{enter_cold_semantic_gate_on, global_cold_gate};
+        use rem_graph_core::types::NodeKind;
+
+        let project = std::env::temp_dir().join(format!(
+            "rem-graph-symbol-flight-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let index_dir = project.join(".rem-graph");
+        std::fs::create_dir_all(&index_dir).unwrap();
+        std::fs::write(
+            project.join("lib.rs"),
+            "pub fn UniqueSymbolRouteTarget() {}\n",
+        )
+        .unwrap();
+
+        {
+            let mut store = Store::open(&index_dir.join("rem-graph.db")).unwrap();
+            store.upsert_file(&record("lib.rs", "h1")).unwrap();
+            store
+                .upsert_nodes(&[super::super::tests::node(
+                    "UniqueSymbolRouteTarget",
+                    "lib.rs",
+                    1,
+                    1,
+                    NodeKind::Function,
+                )])
+                .unwrap();
+        }
+        let paths = rem_graph_core::IndexPaths::resolve(&project, None).unwrap();
+        rem_graph_store::test_support::finalize_current_test_fixture(&paths).unwrap();
+
+        let gate = global_cold_gate();
+        let canonical = std::fs::canonicalize(&project).unwrap();
+        let guard =
+            enter_cold_semantic_gate_on(gate, true, true, &project, "rem_graph_explore", true)
+                .expect("cold explore leader claims flight");
+        assert!(
+            gate.is_key_in_flight(&canonical),
+            "key must be in flight before explore runs"
+        );
+
+        let mut engine = crate::RemGraphEngine::open(&project).unwrap();
+        engine.set_semantic_root(true);
+        let result = engine.execute(
+            "rem_graph_explore",
+            &serde_json::json!({ "query": "UniqueSymbolRouteTarget" }),
+        );
+        assert_ne!(result.is_error, Some(true));
+
+        // Checked BEFORE dropping `guard`: `RemGraphEngine::semantic_seeds`
+        // must have called `release_cold_semantic_flight()` on `Route::Symbol`
+        // without marking the project warm.
+        assert!(
+            !gate.is_key_in_flight(&canonical),
+            "symbol-route explore must release the active cold flight before guard drop"
+        );
+        assert!(
+            !gate.is_warm(&canonical),
+            "symbol-route explore must NOT mark the project warm"
+        );
+
+        drop(guard);
+        let _ = std::fs::remove_dir_all(&project);
     }
 }
