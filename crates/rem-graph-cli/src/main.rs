@@ -3154,6 +3154,7 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool, verbose: bool) -> Result
         return Ok(());
     }
 
+    let wal_warning = wal_size > rem_graph_store::wal_valve_threshold_bytes().max(db_size);
     let missing_symbols = health.warnings();
     if !verbose {
         let stale_pins: Vec<_> = layers
@@ -3164,6 +3165,7 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool, verbose: bool) -> Result
         let has_issues = !stale_pins.is_empty()
             || reanchor_due
             || root_not_clean.is_some()
+            || wal_warning
             || declared.is_broken()
             || !pending.is_empty()
             || !missing_symbols.is_empty()
@@ -3188,6 +3190,9 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool, verbose: bool) -> Result
             println!(
                 "Root:    the worktree {reason}; the index stays at its last clean sync while child layers build on it"
             );
+        }
+        if wal_warning {
+            print_wal_status(wal_size, db_size);
         }
         if declared.is_broken() {
             print_declaration_health(&declared);
