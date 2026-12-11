@@ -94,7 +94,7 @@ export const RISK_DEAD_CODE_DATA: LocalizedUseCasePage = {
         bullets: [
           "Dedicated Dead Code view inside RemGraph Viewer lets you click straight from any candidate to its file and references.",
           "Automatically detects Godot orphan .tres/.tscn resources and dangling [connection signal] handlers when project.godot is present.",
-          "Exports deterministic reports from CLI for periodic tech-debt cleanup sprints.",
+          "Exports deterministic JSON reports via rem-graph audit --orphans --dangling --json and rem-graph check --json for periodic tech-debt cleanup sprints.",
         ],
         cta: { label: "Explore Viewer Dead-Code View →", href: "/viewer" },
         reverse: true,
@@ -203,7 +203,7 @@ export const RISK_DEAD_CODE_DATA: LocalizedUseCasePage = {
         {
           question: "Can we run all risk checks in air-gapped CI without a background daemon?",
           answer:
-            "Yes. Set REM_GRAPH_NO_DAEMON=1 and run rem-graph sync, check, dead, flows check, and terms check as fast one-shot CLI commands with zero network access.",
+            "Yes. Set REM_GRAPH_NO_DAEMON=1 and run rem-graph sync, check, audit, flows check, and terms check as fast one-shot CLI commands with zero network access.",
         },
       ],
     },
@@ -229,7 +229,7 @@ export const RISK_DEAD_CODE_DATA: LocalizedUseCasePage = {
       visual: {
         kind: "flow",
         diagram: "risk-dead-code",
-        alt: "静态风险检测流水线：将 PR 变更文件与 Godot 资源送入 impact、check、dead 与 affected，输出爆炸半径、循环依赖与精准 CI 测试集",
+        alt: "静态风险检测流水线：将 PR 变更文件与 Godot 资源送入 impact、check、audit 与 affected，输出爆炸半径、循环依赖与精准 CI 测试集",
         caption: "一份本机索引同时驱动改前爆炸半径评估、循环/死代码审计与精准 CI 测试筛选。",
       },
     },
@@ -298,7 +298,7 @@ export const RISK_DEAD_CODE_DATA: LocalizedUseCasePage = {
         bullets: [
           "RemGraph 查看器内置 Dead Code 视图，点击候选符号即可直达源码与引用详情。",
           "检测到 project.godot 时自动审计孤立 .tres/.tscn 资源与悬空信号回调。",
-          "支持 CLI 导出确定性清单，便于定期技术债清理。",
+          "支持通过 rem-graph audit --orphans --dangling --json 与 rem-graph check --json 导出确定性 JSON 报告，便于定期技术债清理。",
         ],
         cta: { label: "体验查看器死代码视图 →", href: "/viewer" },
         reverse: true,
@@ -407,7 +407,7 @@ export const RISK_DEAD_CODE_DATA: LocalizedUseCasePage = {
         {
           question: "能否在完全离线无守护进程的 CI 里跑完所有检查？",
           answer:
-            "可以。设置 REM_GRAPH_NO_DAEMON=1 后依次执行 rem-graph sync、check、dead、flows check 与 terms check 即可，全程零外网访问。",
+            "可以。设置 REM_GRAPH_NO_DAEMON=1 后依次执行 rem-graph sync、check、audit、flows check 与 terms check 即可，全程零外网访问。",
         },
       ],
     },
@@ -433,7 +433,7 @@ export const RISK_DEAD_CODE_DATA: LocalizedUseCasePage = {
       visual: {
         kind: "flow",
         diagram: "risk-dead-code",
-        alt: "Đường ống phát hiện rủi ro tĩnh phân tích PR diff và tệp Godot qua impact, check, dead và affected để xuất vùng ảnh hưởng, vòng import và bộ test CI trúng đích",
+        alt: "Đường ống phát hiện rủi ro tĩnh phân tích PR diff và tệp Godot qua impact, check, audit và affected để xuất vùng ảnh hưởng, vòng import và bộ test CI trúng đích",
         caption: "Một index cục bộ vận hành phân tích blast radius trước khi sửa, kiểm toán dead-code/vòng lặp và chọn test CI chính xác.",
       },
     },
@@ -502,7 +502,7 @@ export const RISK_DEAD_CODE_DATA: LocalizedUseCasePage = {
         bullets: [
           "Chế độ Dead Code trong RemGraph Viewer cho phép bấm thẳng từ ứng viên tới tệp nguồn và tham chiếu.",
           "Tự phát hiện tài nguyên .tres/.tscn mồ côi và [connection signal] gãy khi có project.godot.",
-          "Xuất báo cáo xác định qua CLI cho các đợt dọn nợ kỹ thuật định kỳ.",
+          "Xuất báo cáo JSON xác định qua rem-graph audit --orphans --dangling --json và rem-graph check --json cho các đợt dọn nợ kỹ thuật định kỳ.",
         ],
         cta: { label: "Khám phá chế độ Dead Code trên Viewer →", href: "/viewer" },
         reverse: true,
@@ -611,7 +611,7 @@ export const RISK_DEAD_CODE_DATA: LocalizedUseCasePage = {
         {
           question: "Có thể chạy toàn bộ kiểm tra rủi ro trong CI air-gapped không cần daemon không?",
           answer:
-            "Có. Đặt REM_GRAPH_NO_DAEMON=1 và chạy rem-graph sync, check, dead, flows check, terms check như các lệnh CLI đơn lẻ với 0 kết nối mạng.",
+            "Có. Đặt REM_GRAPH_NO_DAEMON=1 và chạy rem-graph sync, check, audit, flows check, terms check như các lệnh CLI đơn lẻ với 0 kết nối mạng.",
         },
       ],
     },

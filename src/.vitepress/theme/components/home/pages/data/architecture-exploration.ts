@@ -200,7 +200,7 @@ export const ARCHITECTURE_EXPLORATION_DATA: LocalizedUseCasePage = {
         {
           question: "Can I use saved trails for team onboarding?",
           answer:
-            "Yes. Trails are saved under .rem-graph/ui/trails/ and can be committed or shared alongside .rem-graph/terms.json and .rem-graph/flows/*.json.",
+            "Yes. Trails are saved as plain JSON files under .rem-graph/ui/trails/ — you can share or selectively un-ignore trail files alongside your Git-tracked terms.json and flows/*.json (while keeping rem-graph.db gitignored).",
         },
       ],
     },
@@ -401,7 +401,7 @@ export const ARCHITECTURE_EXPLORATION_DATA: LocalizedUseCasePage = {
         {
           question: "保存的轨迹可以用于团队新人 Onboarding 吗？",
           answer:
-            "可以。轨迹保存在 .rem-graph/ui/trails/ 目录下，可与 .rem-graph/terms.json、.rem-graph/flows/*.json 一起随仓库共享。",
+            "可以。轨迹以纯 JSON 保存于 .rem-graph/ui/trails/ 下，可按需分享或单独取消忽略，与仓库中版本化的 terms.json、flows/*.json 配合使用（同时保持 rem-graph.db 在 .gitignore 中）。",
         },
       ],
     },
@@ -602,7 +602,7 @@ export const ARCHITECTURE_EXPLORATION_DATA: LocalizedUseCasePage = {
         {
           question: "Có thể dùng saved trails cho tài liệu onboarding đội ngũ không?",
           answer:
-            "Có. Các trail lưu trong .rem-graph/ui/trails/ có thể commit hoặc chia sẻ cùng .rem-graph/terms.json và .rem-graph/flows/*.json.",
+            "Có. Các trail được lưu dưới dạng tệp JSON thuần trong .rem-graph/ui/trails/ — bạn có thể chia sẻ hoặc bỏ ignore riêng các tệp trail song song với terms.json và flows/*.json trong Git (trong khi vẫn giữ rem-graph.db trong .gitignore).",
         },
       ],
     },

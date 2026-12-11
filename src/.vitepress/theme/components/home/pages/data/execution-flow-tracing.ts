@@ -60,7 +60,7 @@ export const EXECUTION_FLOW_TRACING_DATA: LocalizedUseCasePage = {
         points: [
           "Every hop is backed by exact tree-sitter AST extraction and SQLite resolved_refs provenance.",
           "Unresolved references and multi-implementation dynamic dispatch sites are flagged explicitly.",
-          "Declared .rem-graph/flows/*.json chains verify observed call evidence (1 → 2 → 3) in CI.",
+          "Declared flows/*.json specs surface observed call evidence (1 → 2 → 3) via flows show and gate missing/ambiguous steps in CI with flows check.",
           "Layer-Lens compares Worktree A (main) vs. Worktree B (refactored) in milliseconds without copying indexes.",
         ],
       },
@@ -92,7 +92,7 @@ export const EXECUTION_FLOW_TRACING_DATA: LocalizedUseCasePage = {
         eyebrow: "LIVE FLOW DRIFT VERIFICATION",
         title: "Catch shifted callers the moment a refactor drifts from spec",
         description:
-          "As verified on Click 8.1.7, when a refactor moves a call from unstyle:591 to plain_terminal_text:603, rem-graph flows check surfaces the exact shifted edge immediately so architecture specs stay truthful.",
+          "As verified on Click 8.1.7, when a refactor moves a call from unstyle:591 to plain_terminal_text:603, rem-graph callers and flows show surface the shifted caller and observed call evidence immediately, while rem-graph flows check fails CI whenever a declared step goes missing or becomes ambiguous.",
         bullets: [
           "Toggle main (Verified) vs. refactor (Drift) to inspect live edge verification and CI exit codes.",
           "Pair with rem-graph callers and rem-graph callees to trace upstream and downstream neighbors.",
@@ -193,12 +193,12 @@ export const EXECUTION_FLOW_TRACING_DATA: LocalizedUseCasePage = {
         {
           question: "Can coding agents trace business flows automatically?",
           answer:
-            "Yes. Agents call rem_graph_flow over MCP to read declared steps and observed call evidence, and rem_graph_callers / rem_graph_callees to expand upstream and downstream hops in 9 ms p50.",
+            "Yes. Agents call rem_graph_flow over MCP to read declared steps and observed call evidence, and rem_graph_callers (plus optional rem_graph_callees via REM_GRAPH_MCP_TOOLS) to expand upstream and downstream hops in 9 ms p50.",
         },
         {
           question: "How do I compare a flow before and after a refactor?",
           answer:
-            "Keep main indexed as the root Layer-Lens store and initialize your refactor worktree with rem-graph init <wt> --parent .. Running impact or flows check on each path yields isolated, branch-exact traces.",
+            "Keep main indexed as the root Layer-Lens store and initialize your refactor worktree with rem-graph init <wt> --parent <main-repo>. Running impact, callers, or flows show on each path yields isolated, branch-exact traces.",
         },
       ],
     },
@@ -258,7 +258,7 @@ export const EXECUTION_FLOW_TRACING_DATA: LocalizedUseCasePage = {
         points: [
           "每一跳均有 tree-sitter AST 与 SQLite resolved_refs 来源证据支撑。",
           "未解析引用与多实现动态分发位点会被显式标出，绝不默默伪造。",
-          "在 CI 中通过 .rem-graph/flows/*.json 自动核验观测调用证据（1 → 2 → 3）。",
+          "声明的 flows/*.json 规约通过 flows show 呈现观测调用证据（1 → 2 → 3），并用 flows check 在 CI 中拦截缺失或歧义步骤。",
           "Layer-Lens 毫秒级对比工作树 A（main）与工作树 B（重构分支），无需复制索引。",
         ],
       },
@@ -290,7 +290,7 @@ export const EXECUTION_FLOW_TRACING_DATA: LocalizedUseCasePage = {
         eyebrow: "实时流程漂移核验",
         title: "重构刚偏离规约，第一时间捕获调用方偏移",
         description:
-          "正如 Click 8.1.7 实测演练所示：当重构把调用点从 unstyle:591 移到 plain_terminal_text:603 时，rem-graph flows check 会立刻暴露偏移边，守住架构规约真实性。",
+          "正如 Click 8.1.7 实测演练所示：当重构把调用点从 unstyle:591 移到 plain_terminal_text:603 时，rem-graph callers 与 flows show 会立刻呈现调用方偏移与实测调用证据，而 rem-graph flows check 在声明步骤缺失或出现歧义时直接阻断 CI。",
         bullets: [
           "切换上方 main（已校验）与重构分支（漂移），查看实时边校验与 CI 退出码。",
           "配合 rem-graph callers 与 rem-graph callees 自由展开上下游邻接节点。",
@@ -391,12 +391,12 @@ export const EXECUTION_FLOW_TRACING_DATA: LocalizedUseCasePage = {
         {
           question: "编码助手能自动追踪业务流程吗？",
           answer:
-            "可以。助手通过 MCP 调用 rem_graph_flow 获取已声明步骤与实测调用证据，并用 rem_graph_callers / rem_graph_callees 在 9 ms p50 内扩展上下游链路。",
+            "可以。助手通过 MCP 调用 rem_graph_flow 获取已声明步骤与实测调用证据，并用 rem_graph_callers（以及可通过 REM_GRAPH_MCP_TOOLS 启用的 rem_graph_callees）在 9 ms p50 内扩展上下游链路。",
         },
         {
           question: "如何对比重构前后的执行调用链？",
           answer:
-            "将 main 保持为 Layer-Lens 根索引，并用 rem-graph init <wt> --parent . 初始化重构工作树，随后在两个路径分别运行 impact 或 flows check 即可得到完全隔离的精准对比。",
+            "将 main 保持为 Layer-Lens 根索引，并用 rem-graph init <wt> --parent <main-repo> 初始化重构工作树，随后在两个路径分别运行 impact、callers 或 flows show 即可得到完全隔离的精准对比。",
         },
       ],
     },
@@ -456,7 +456,7 @@ export const EXECUTION_FLOW_TRACING_DATA: LocalizedUseCasePage = {
         points: [
           "Mỗi bước nhảy được hậu thuẫn bởi tree-sitter AST chính xác và nguồn gốc resolved_refs trong SQLite.",
           "Tham chiếu chưa phân giải và điểm dynamic dispatch đa cài đặt được đánh dấu minh bạch.",
-          "Tệp .rem-graph/flows/*.json tự động đối chiếu bằng chứng gọi quan sát (1 → 2 → 3) ngay trên CI.",
+          "Đặc tả flows/*.json hiển thị bằng chứng gọi quan sát (1 → 2 → 3) qua flows show và chặn bước bị thiếu/mơ hồ trên CI bằng flows check.",
           "Layer-Lens so sánh Worktree A (main) và Worktree B (refactor) trong vài mili-giây không sao chép index.",
         ],
       },
@@ -488,7 +488,7 @@ export const EXECUTION_FLOW_TRACING_DATA: LocalizedUseCasePage = {
         eyebrow: "KIỂM CHỨNG LỆCH LUỒNG TRỰC TIẾP",
         title: "Bắt ngay caller dịch chuyển khi bản refactor trôi khỏi đặc tả",
         description:
-          "Như đã kiểm chứng trên Click 8.1.7, khi bản refactor chuyển lời gọi từ unstyle:591 sang plain_terminal_text:603, rem-graph flows check lập tức chỉ ra đúng cạnh lệch để đặc tả kiến trúc luôn khớp mã thật.",
+          "Như đã kiểm chứng trên Click 8.1.7, khi bản refactor chuyển lời gọi từ unstyle:591 sang plain_terminal_text:603, rem-graph callers và flows show lập tức chỉ rõ caller dịch chuyển cùng bằng chứng gọi quan sát, còn rem-graph flows check chặn CI khi bước khai báo bị thiếu hoặc mơ hồ.",
         bullets: [
           "Chuyển qua lại main (Hợp lệ) và refactor (Lệch) để xem kiểm chứng cạnh trực tiếp và mã thoát CI.",
           "Kết hợp rem-graph callers và rem-graph callees để mở rộng nhanh thượng nguồn và hạ nguồn.",
@@ -589,12 +589,12 @@ export const EXECUTION_FLOW_TRACING_DATA: LocalizedUseCasePage = {
         {
           question: "Coding agent có thể tự động truy vết luồng nghiệp vụ không?",
           answer:
-            "Có. Agent gọi rem_graph_flow qua MCP để đọc các bước khai báo cùng bằng chứng gọi quan sát, và gọi rem_graph_callers / rem_graph_callees để mở rộng thượng/hạ nguồn trong 9 ms p50.",
+            "Có. Agent gọi rem_graph_flow qua MCP để đọc các bước khai báo cùng bằng chứng gọi quan sát, và gọi rem_graph_callers (cùng rem_graph_callees tùy chọn qua REM_GRAPH_MCP_TOOLS) để mở rộng thượng/hạ nguồn trong 9 ms p50.",
         },
         {
           question: "Làm sao so sánh một luồng trước và sau khi refactor?",
           answer:
-            "Giữ main làm kho gốc Layer-Lens và khởi tạo worktree refactor bằng rem-graph init <wt> --parent .. Chạy impact hoặc flows check trên từng đường dẫn sẽ trả về kết quả tách biệt tuyệt đối.",
+            "Giữ main làm kho gốc Layer-Lens và khởi tạo worktree refactor bằng rem-graph init <wt> --parent <main-repo>. Chạy impact, callers hoặc flows show trên từng đường dẫn sẽ trả về kết quả tách biệt tuyệt đối.",
         },
       ],
     },
