@@ -386,6 +386,10 @@ fn exchange_sync_stream(
             return;
         }
     }
+    // Non-Unix local sockets have no per-stream timeout API; `heartbeat_timeout`
+    // is enforced by the caller's `rx.recv_timeout(wait)` loop in `request_daemon_sync_at`.
+    #[cfg(not(unix))]
+    let _ = heartbeat_timeout;
 
     let mut reader = BufReader::new(&stream);
     let mut hello_line = String::new();
