@@ -23,10 +23,10 @@ use rem_graph_embed::search::{
 };
 use rem_graph_store::{ChunkLocation, ChunkRevision, ChunkView, Store};
 
+use super::lru::BoundedLruMap;
 use super::or_empty;
 use super::segment_cache::{
-    BoundedLruMap, Fallback, LayerView, layer_view, read_only_layer_view, release_held_views,
-    vectors,
+    Fallback, LayerView, layer_view, read_only_layer_view, release_held_views, vectors,
 };
 use super::single_flight::{
     FlightSlot, SingleFlight, mark_cold_semantic_loaded, reset_cold_semantic_gate,
@@ -83,13 +83,9 @@ impl HeldEmbeddingsState {
         key: &(PathBuf, i64),
         revision: &ChunkRevision,
     ) -> Option<Arc<Embeddings>> {
-        let hit = self
-            .entries
-            .peek(key)
-            .filter(|entry| entry.embeddings.revision == *revision)
-            .map(|entry| Arc::clone(&entry.embeddings))?;
-        self.entries.touch(key);
-        Some(hit)
+        self.entries
+            .get_if(key, |entry| entry.embeddings.revision == *revision)
+            .map(|entry| Arc::clone(&entry.embeddings))
     }
 
     fn take_for_upgrade(
@@ -109,11 +105,23 @@ impl HeldEmbeddingsState {
         Some(removed.embeddings)
     }
 
-    fn insert(&mut self, key: (PathBuf, i64), embeddings: Arc<Embeddings>, bytes: usize) {
+    /// Insert `embeddings` under `key`, enforcing both store-count and byte
+    /// bounds while always retaining at least this newest entry. Returns all
+    /// displaced entries so the caller drops heavy `Arc<Embeddings>` outside
+    /// `HeldEmbeddingsCache::state`.
+    #[must_use = "drop displaced embeddings outside the HELD_EMBEDDINGS mutex"]
+    fn insert(
+        &mut self,
+        key: (PathBuf, i64),
+        embeddings: Arc<Embeddings>,
+        bytes: usize,
+    ) -> Vec<HeldEntry> {
         debug_assert_eq!(embeddings.db, key.0);
         debug_assert_eq!(embeddings.layer, key.1);
+        let mut displaced = Vec::new();
         if let Some(prev) = self.entries.remove(&key) {
             self.total_bytes = self.total_bytes.saturating_sub(prev.bytes);
+            displaced.push(prev);
         }
         while !self.entries.is_empty()
             && (self.entries.len() >= self.entries.max_entries()
@@ -121,19 +129,23 @@ impl HeldEmbeddingsState {
         {
             if let Some((_, evicted)) = self.entries.evict_lru() {
                 self.total_bytes = self.total_bytes.saturating_sub(evicted.bytes);
+                displaced.push(evicted);
             } else {
                 break;
             }
         }
-        let evicted = self.entries.insert(key, HeldEntry { embeddings, bytes });
-        debug_assert!(evicted.is_none(), "capacity already enforced above");
+        let res = self.entries.insert(key, HeldEntry { embeddings, bytes });
+        debug_assert!(res.replaced.is_none(), "existing key already removed above");
+        debug_assert!(res.evicted.is_none(), "capacity already enforced above");
         self.total_bytes = self.total_bytes.saturating_add(bytes);
+        displaced
     }
 
-    fn clear(&mut self) {
-        self.entries.clear();
+    #[must_use = "drop drained embeddings outside the HELD_EMBEDDINGS mutex"]
+    fn clear(&mut self) -> Vec<HeldEntry> {
         self.total_bytes = 0;
         self.generation = self.generation.wrapping_add(1);
+        self.entries.drain_values()
     }
 }
 
@@ -161,10 +173,12 @@ impl HeldEmbeddingsCache {
     }
 
     fn release(&self) {
-        self.state
+        let dropped = self
+            .state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clear();
+        drop(dropped);
     }
 
     #[cfg(test)]
@@ -625,7 +639,7 @@ fn hold_embeddings_with_hook(
             ms = started.elapsed().as_millis() as u64,
             "semantic search: held embeddings follow the stored chunks"
         );
-        {
+        let displaced = {
             let mut state = cache.state.lock().unwrap_or_else(PoisonError::into_inner);
             // Respect the `release_held_vectors()` fence and never let an older
             // WAL snapshot downgrade a newer cached revision of the same key.
@@ -636,9 +650,12 @@ fn hold_embeddings_with_hook(
                     .is_newer_than(&current.revision)
             });
             if state.generation == start_gen && !would_downgrade {
-                state.insert(key, Arc::clone(&current), bytes);
+                state.insert(key, Arc::clone(&current), bytes)
+            } else {
+                Vec::new()
             }
-        }
+        };
+        drop(displaced);
         guard.complete(Arc::clone(&current));
         return Ok((current, copied));
     }
@@ -2778,13 +2795,23 @@ mod tests {
                 res
             });
 
+            // Deterministically wait until follower `t2` is registered on `t1`'s
+            // `SingleFlight` `Condvar` (avoids sleep-based timing races under
+            // heavy parallel test load).
+            let key = (l.db.clone(), 1);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while cache.flights.waiter_count(&key) == 0 {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "timed out waiting for follower to enter SingleFlight"
+                );
+                std::thread::yield_now();
+            }
             assert!(
-                t2_done_rx
-                    .recv_timeout(std::time::Duration::from_millis(30))
-                    .is_err(),
-                "follower waits on SingleFlight"
+                t2_done_rx.try_recv().is_err(),
+                "follower must still be waiting on SingleFlight before leader finishes"
             );
-            // Release mid-flight so `state.entry` stays `None` after leader finishes.
+            // Release mid-flight so `state.entries` stays empty after leader finishes.
             cache.release();
             proceed_tx.send(()).unwrap();
             (t1.join().unwrap(), t2.join().unwrap())
@@ -3170,5 +3197,37 @@ mod tests {
         assert_eq!(loaded_c.rows.ids.len(), 1);
         assert_eq!(cache.cached_len(), 0);
         assert_eq!(cache.cached_bytes(), 0);
+    }
+
+    #[test]
+    fn layer_view_publish_skips_orphan_view_after_segment_eviction() {
+        use rem_graph_store::LensMode::{Read, Write};
+        let l = layered("publish-race-orphan");
+        put(&mut l.open(1, Write), "a.rs", "h1", &[(1, 1), (5, 2)]);
+        let dir = l.db.parent().unwrap().join(VECTORS_DIR);
+
+        let store = l.open(1, Read);
+        let view = store.chunk_view(rem_graph_embed::DIM).unwrap().unwrap();
+        let served = layer_view_before_publish(&store, &view, || {
+            // Simulate another repo evicting this directory from `VECTORS.segments`
+            // while `LayerView::build` was running outside the mutex.
+            let evicted = vectors().segments.remove(&dir);
+            assert!(
+                evicted.is_some(),
+                "segment must be present before simulated eviction"
+            );
+        })
+        .unwrap();
+
+        assert_eq!(served.segment.meta().epoch, 1);
+        assert!(
+            !vectors().views.contains_key(&(l.db.clone(), 1)),
+            "publish after segment eviction must not leave an orphan view in VECTORS.views"
+        );
+        assert_eq!(
+            Arc::strong_count(&served.segment),
+            1,
+            "caller holds the only remaining Arc<Segment> after eviction"
+        );
     }
 }

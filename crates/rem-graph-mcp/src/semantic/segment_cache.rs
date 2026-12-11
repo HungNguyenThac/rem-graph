@@ -14,9 +14,7 @@
 //! Neither `VECTORS` nor any SQLite/filesystem I/O is ever held while entering
 //! or waiting on a `SingleFlight`.
 
-use std::borrow::Borrow;
 use std::collections::HashMap;
-use std::hash::Hash;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
@@ -26,6 +24,7 @@ use rem_graph_embed::search::{Corpus, cosine_with_norm, norm};
 use rem_graph_embed::segment::{self, Segment, SegmentMeta, SegmentWriter};
 use rem_graph_store::{ChunkView, Store, VectorViewKey};
 
+use super::lru::BoundedLruMap;
 use super::single_flight::{FlightSlot, SingleFlight};
 use super::source::{Rows, workers};
 
@@ -55,150 +54,14 @@ pub(super) const MAX_WARNED_ENTRIES: usize = HELD_SEGMENTS * 4;
 /// into the monotonic [`Vectors::floor_generation`] fail-closed watermark.
 pub(super) const MAX_TRACKED_GENERATIONS: usize = 256;
 
-/// Exact-LRU map with a hard entry cap, backed by `HashMap<K, (V, u64)>` and a
-/// monotonic `u64` clock (zero external crates, zero `unsafe`).
-///
-/// - `get`, `peek`, `touch`, `contains_key`, `remove`: `O(1)`.
-/// - `insert` updating an existing key: `O(1)`, updates recency, returns `None`.
-/// - `insert` of a new key at capacity: `O(C)` scan over at most `max_entries`
-///   (`<= 256`) entries to evict the exact least-recently-used entry, returning
-///   `Some((evicted_key, evicted_value))`.
-pub(super) struct BoundedLruMap<K, V> {
-    entries: HashMap<K, (V, u64)>,
-    clock: u64,
-    max_entries: usize,
-}
-
-impl<K, V> BoundedLruMap<K, V>
-where
-    K: Eq + Hash + Clone,
-{
-    pub(super) fn new(max_entries: usize) -> Self {
-        assert!(max_entries > 0, "BoundedLruMap capacity must be non-zero");
-        Self {
-            entries: HashMap::new(),
-            clock: 0,
-            max_entries,
-        }
-    }
-
-    fn next_tick(&mut self) -> u64 {
-        self.clock = self.clock.saturating_add(1);
-        self.clock
-    }
-
-    pub(super) fn max_entries(&self) -> usize {
-        self.max_entries
-    }
-
-    pub(super) fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    pub(super) fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    #[cfg(test)]
-    pub(super) fn most_recent(&self) -> Option<&V> {
-        self.entries
-            .values()
-            .max_by_key(|(_, tick)| *tick)
-            .map(|(value, _)| value)
-    }
-
-    pub(super) fn contains_key<Q>(&self, key: &Q) -> bool
-    where
-        K: Borrow<Q>,
-        Q: Hash + Eq + ?Sized,
-    {
-        self.entries.contains_key(key)
-    }
-
-    pub(super) fn peek<Q>(&self, key: &Q) -> Option<&V>
-    where
-        K: Borrow<Q>,
-        Q: Hash + Eq + ?Sized,
-    {
-        self.entries.get(key).map(|(value, _)| value)
-    }
-
-    pub(super) fn get<Q>(&mut self, key: &Q) -> Option<&V>
-    where
-        K: Borrow<Q>,
-        Q: Hash + Eq + ?Sized,
-    {
-        if let Some((value, last_used)) = self.entries.get_mut(key) {
-            self.clock = self.clock.saturating_add(1);
-            *last_used = self.clock;
-            Some(value)
-        } else {
-            None
-        }
-    }
-
-    pub(super) fn touch<Q>(&mut self, key: &Q) -> bool
-    where
-        K: Borrow<Q>,
-        Q: Hash + Eq + ?Sized,
-    {
-        if let Some((_, last_used)) = self.entries.get_mut(key) {
-            self.clock = self.clock.saturating_add(1);
-            *last_used = self.clock;
-            true
-        } else {
-            false
-        }
-    }
-
-    pub(super) fn evict_lru(&mut self) -> Option<(K, V)> {
-        let lru_key = self
-            .entries
-            .iter()
-            .min_by_key(|(_, (_, tick))| *tick)
-            .map(|(k, _)| k.clone())?;
-        self.entries.remove(&lru_key).map(|(v, _)| (lru_key, v))
-    }
-
-    /// Insert or update `key`. Returns `Some((evicted_key, evicted_value))`
-    /// only when inserting a new key caused another entry to be evicted to stay
-    /// within `max_entries`.
-    pub(super) fn insert(&mut self, key: K, value: V) -> Option<(K, V)> {
-        let tick = self.next_tick();
-        if let Some((slot, last_used)) = self.entries.get_mut(&key) {
-            *slot = value;
-            *last_used = tick;
-            return None;
-        }
-        let evicted = if self.entries.len() >= self.max_entries {
-            self.evict_lru()
-        } else {
-            None
-        };
-        self.entries.insert(key, (value, tick));
-        evicted
-    }
-
-    pub(super) fn remove<Q>(&mut self, key: &Q) -> Option<V>
-    where
-        K: Borrow<Q>,
-        Q: Hash + Eq + ?Sized,
-    {
-        self.entries.remove(key).map(|(value, _)| value)
-    }
-
-    pub(super) fn retain(&mut self, mut keep: impl FnMut(&K, &mut V) -> bool) {
-        self.entries.retain(|k, (v, _)| keep(k, v));
-    }
-
-    pub(super) fn clear(&mut self) {
-        self.entries.clear();
-    }
-
-    #[cfg(test)]
-    pub(super) fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
-        self.entries.iter().map(|(k, (v, _))| (k, v))
-    }
+/// Heavy values displaced by [`Vectors::insert_segment`] so callers always drop
+/// `Arc<Segment>` (`munmap`) and `Arc<LayerView>` (`delta: Arc<Rows>`) outside
+/// the global `VECTORS` mutex.
+#[must_use = "drop evicted segments and views outside the VECTORS mutex"]
+pub(super) struct EvictedSegment {
+    _replaced: Option<Arc<Segment>>,
+    _evicted: Option<Arc<Segment>>,
+    _views: Vec<Arc<LayerView>>,
 }
 
 /// How long a process waits for another one building the segment it needs.
@@ -616,6 +479,11 @@ impl Vectors {
             .unwrap_or(self.floor_generation)
     }
 
+    #[cfg(test)]
+    fn explicit_generation(&self, dir: &Path) -> u64 {
+        self.generations.peek(dir).copied().unwrap_or(0)
+    }
+
     fn check_snapshot(&self, dir: &Path, snapshot_generation: u64) -> Result<u64, Fallback> {
         let generation = self.generation(dir);
         if snapshot_generation < generation {
@@ -628,18 +496,67 @@ impl Vectors {
     #[cfg(test)]
     fn record_generation(&mut self, dir: PathBuf, fence: u64) {
         let effective = fence.max(self.generation(&dir));
-        if let Some((_, evicted_gen)) = self.generations.insert(dir, effective) {
+        if let Some((_, evicted_gen)) = self.generations.insert(dir, effective).evicted {
             self.floor_generation = self.floor_generation.max(evicted_gen);
         }
     }
 
-    fn insert_segment(&mut self, dir: PathBuf, segment: Arc<Segment>) {
-        if let Some((evicted_dir, _)) = self.segments.insert(dir, segment) {
+    #[cfg(test)]
+    fn invalidate_dir(
+        &mut self,
+        dir: &Path,
+        db: &Path,
+        snapshot_generation: u64,
+        next_fence: impl FnOnce() -> u64,
+    ) -> EvictedSegment {
+        // Only skip when THIS directory has an explicit newer invalidation
+        // fence. Never skip based on global `floor_generation`, which may have
+        // been advanced by unrelated directories while `dir` still has stale
+        // cached segments/views.
+        if snapshot_generation < self.explicit_generation(dir) {
+            return EvictedSegment {
+                _replaced: None,
+                _evicted: None,
+                _views: Vec::new(),
+            };
+        }
+        let fence = next_fence();
+        self.record_generation(dir.to_path_buf(), fence);
+        let views = self
+            .views
+            .retain_collect(|(path, _), _| path != db)
+            .into_iter()
+            .map(|(_, view)| view)
+            .collect();
+        let evicted = self.segments.remove(dir);
+        self.refused.remove(dir);
+        EvictedSegment {
+            _replaced: None,
+            _evicted: evicted,
+            _views: views,
+        }
+    }
+
+    fn insert_segment(&mut self, dir: PathBuf, segment: Arc<Segment>) -> EvictedSegment {
+        let res = self.segments.insert(dir, segment);
+        let (evicted, views) = if let Some((evicted_dir, evicted_seg)) = res.evicted {
             self.refused.remove(&evicted_dir);
             self.warned
-                .retain(|(db, _), _| vectors_dir_for_db(db) != evicted_dir);
-            self.views
-                .retain(|(db, _), _| vectors_dir_for_db(db) != evicted_dir);
+                .retain(|(db, _), _| !db_belongs_to_vectors_dir(db, &evicted_dir));
+            let views = self
+                .views
+                .retain_collect(|(db, _), _| !db_belongs_to_vectors_dir(db, &evicted_dir))
+                .into_iter()
+                .map(|(_, view)| view)
+                .collect();
+            (Some(evicted_seg), views)
+        } else {
+            (None, Vec::new())
+        };
+        EvictedSegment {
+            _replaced: res.replaced,
+            _evicted: evicted,
+            _views: views,
         }
     }
 
@@ -654,7 +571,7 @@ impl Vectors {
             self.refused
                 .retain(|_, (_, since, _)| now.saturating_duration_since(*since) < BUILD_WAIT);
         }
-        self.refused.insert(dir, (path, now, reason));
+        let _ = self.refused.insert(dir, (path, now, reason));
     }
 
     fn check_refused(
@@ -672,8 +589,7 @@ impl Vectors {
             return None;
         }
         self.refused
-            .get(dir)
-            .filter(|(failed, _, _)| failed == path)
+            .get_if(dir, |(failed, _, _)| failed == path)
             .map(|(_, _, reason)| reason.clone())
     }
 
@@ -684,7 +600,7 @@ impl Vectors {
         if self.warned.touch(&key) {
             return false;
         }
-        self.warned.insert(key, ());
+        let _ = self.warned.insert(key, ());
         true
     }
 
@@ -708,20 +624,31 @@ impl Vectors {
 /// mmap segments, and bump the views generation fence so in-flight view builds
 /// do not repopulate `views`.
 pub(super) fn release_held_views() {
-    let mut held = vectors();
-    held.views.clear();
-    held.views_generation = held.views_generation.wrapping_add(1);
+    let evicted = {
+        let mut held = vectors();
+        held.views_generation = held.views_generation.wrapping_add(1);
+        held.views.drain_values()
+    };
+    drop(evicted);
 }
 
 #[cfg(test)]
 pub(super) fn release_held_views_for_store(db: &Path) {
-    let mut held = vectors();
-    held.views.retain(|(path, _), _| path != db);
-    let entry = held
-        .store_views_generations
-        .entry(db.to_path_buf())
-        .or_default();
-    *entry = entry.wrapping_add(1);
+    let evicted = {
+        let mut held = vectors();
+        let entry = held
+            .store_views_generations
+            .entry(db.to_path_buf())
+            .or_default();
+        *entry = entry.wrapping_add(1);
+        held.views.retain_collect(|(path, _), _| path != db)
+    };
+    drop(evicted);
+}
+
+fn db_belongs_to_vectors_dir(db: &Path, dir: &Path) -> bool {
+    dir.file_name() == Some(std::ffi::OsStr::new(VECTORS_DIR))
+        && db.parent().unwrap_or(Path::new(".")) == dir.parent().unwrap_or(Path::new("."))
 }
 
 fn vectors_dir_for_db(db: &Path) -> PathBuf {
@@ -876,22 +803,23 @@ fn layer_view_with_hooks(
         {
             let mut held = vectors();
             let _ = held.check_snapshot(&dir, store.snapshot_generation())?;
-            let mapped = held.segments.peek(&dir).map(Arc::clone);
-            if let Some(layer) = held
-                .views
-                .peek(&at)
-                .filter(|layer| {
+            let Vectors {
+                segments,
+                views,
+                generations,
+                ..
+            } = &mut *held;
+            let mapped = segments.peek(&dir);
+            if let Some(layer) = views
+                .get_if(&at, |layer| {
                     layer.key == key
                         && layer.checked_root_epoch == root.epoch
-                        && mapped
-                            .as_ref()
-                            .is_none_or(|seg| Arc::ptr_eq(seg, &layer.segment))
+                        && mapped.is_some_and(|seg| Arc::ptr_eq(seg, &layer.segment))
                 })
                 .map(Arc::clone)
             {
-                held.views.touch(&at);
-                held.segments.touch(&dir);
-                held.generations.touch(&dir);
+                segments.touch(&dir);
+                generations.touch(&dir);
                 return Ok(layer);
             }
         }
@@ -920,23 +848,29 @@ fn layer_view_with_hooks(
             let mut held = vectors();
             let generation = held.check_snapshot(&dir, store.snapshot_generation())?;
             let views_gen = held.views_fence(store.path());
-            let mapped = held.segments.peek(&dir).map(Arc::clone);
-            let cached = held
-                .views
+            let Vectors {
+                segments,
+                views,
+                generations,
+                ..
+            } = &mut *held;
+            let mapped = segments.peek(&dir);
+            if let Some(layer) = views
+                .get_if(&at, |layer| {
+                    layer.key == key
+                        && layer.checked_root_epoch == root.epoch
+                        && mapped.is_some_and(|seg| Arc::ptr_eq(seg, &layer.segment))
+                })
+                .map(Arc::clone)
+            {
+                segments.touch(&dir);
+                generations.touch(&dir);
+                return Ok(layer);
+            }
+            let cached = views
                 .peek(&at)
                 .filter(|layer| layer.key == key)
                 .map(Arc::clone);
-            if let Some(layer) = cached.as_ref().filter(|layer| {
-                layer.checked_root_epoch == root.epoch
-                    && mapped
-                        .as_ref()
-                        .is_none_or(|seg| Arc::ptr_eq(seg, &layer.segment))
-            }) {
-                held.views.touch(&at);
-                held.segments.touch(&dir);
-                held.generations.touch(&dir);
-                return Ok(Arc::clone(layer));
-            }
             (generation, views_gen, cached)
         };
 
@@ -1021,12 +955,25 @@ fn layer_view_with_hooks(
         if let Some(hook) = before_publish.take() {
             hook();
         }
-        let mut held = vectors();
-        if held.generation(&dir) != generation || held.views_fence(store.path()) != views_gen {
-            return Ok(layer);
-        }
-        held.views.insert(at, Arc::clone(&layer));
-        held.segments.touch(&dir);
+        let displaced = {
+            let mut held = vectors();
+            // Enforce both invalidation fences AND `views ⊆ segments` so an
+            // in-flight view build whose segment was evicted or superseded
+            // outside the mutex never pins an untracked mmap in `views`.
+            if held.generation(&dir) != generation
+                || held.views_fence(store.path()) != views_gen
+                || !held
+                    .segments
+                    .peek(&dir)
+                    .is_some_and(|seg| Arc::ptr_eq(seg, &layer.segment))
+            {
+                return Ok(layer);
+            }
+            let displaced = held.views.insert(at, Arc::clone(&layer));
+            held.segments.touch(&dir);
+            displaced
+        };
+        drop(displaced);
         return Ok(layer);
     }
 }
@@ -1131,11 +1078,9 @@ fn root_segment(
         let mut held = vectors();
         if let Some(seg) = held
             .segments
-            .peek(dir)
-            .filter(|s| valid_for_pin(s) && s.meta().epoch == meta.epoch)
+            .get_if(dir, |s| valid_for_pin(s) && s.meta().epoch == meta.epoch)
             .map(Arc::clone)
         {
-            held.segments.touch(dir);
             return Ok((seg, None));
         }
     }
@@ -1150,11 +1095,9 @@ fn root_segment(
                 let mut held = vectors();
                 if let Some(seg) = held
                     .segments
-                    .peek(dir)
-                    .filter(|s| valid_for_pin(s) && s.meta().epoch == meta.epoch)
+                    .get_if(dir, |s| valid_for_pin(s) && s.meta().epoch == meta.epoch)
                     .map(Arc::clone)
                 {
-                    held.segments.touch(dir);
                     return Ok((seg, None));
                 }
                 continue;
@@ -1198,11 +1141,16 @@ fn root_segment(
                 let seg = Arc::new(seg);
                 let (reusable, deaths) = evaluate_segment_reuse(&seg, meta.epoch, view)?;
                 if reusable {
-                    let mut held = vectors();
-                    if held.generation(dir) == generation {
-                        held.refused.remove(dir);
-                        held.insert_segment(dir.to_owned(), Arc::clone(&seg));
-                    }
+                    let evicted = {
+                        let mut held = vectors();
+                        if held.generation(dir) == generation {
+                            held.refused.remove(dir);
+                            Some(held.insert_segment(dir.to_owned(), Arc::clone(&seg)))
+                        } else {
+                            None
+                        }
+                    };
+                    drop(evicted);
                     return Ok((seg, deaths));
                 }
                 fallback_existing = Some((seg, deaths));
@@ -1224,21 +1172,29 @@ fn root_segment(
             Err(Fallback::OlderSnapshot) => return Err(Fallback::OlderSnapshot),
             Err(err) => {
                 if let Some((existing, deaths)) = fallback_existing {
-                    let mut held = vectors();
-                    if held.generation(dir) == generation {
-                        held.insert_segment(dir.to_owned(), Arc::clone(&existing));
-                    }
+                    let evicted = {
+                        let mut held = vectors();
+                        if held.generation(dir) == generation {
+                            Some(held.insert_segment(dir.to_owned(), Arc::clone(&existing)))
+                        } else {
+                            None
+                        }
+                    };
+                    drop(evicted);
                     return Ok((existing, deaths));
                 }
                 return Err(disk_invalid.unwrap_or(err));
             }
         };
-        let mut held = vectors();
-        if held.generation(dir) != generation {
-            return Ok((segment, None));
-        }
-        held.refused.remove(dir);
-        held.insert_segment(dir.to_owned(), Arc::clone(&segment));
+        let evicted = {
+            let mut held = vectors();
+            if held.generation(dir) != generation {
+                return Ok((segment, None));
+            }
+            held.refused.remove(dir);
+            held.insert_segment(dir.to_owned(), Arc::clone(&segment))
+        };
+        drop(evicted);
         return Ok((segment, None));
     }
 }
@@ -1326,15 +1282,16 @@ fn build_segment(
 #[cfg(test)]
 pub(super) fn invalidate_store_vectors(store: &Store) {
     let dir = vectors_dir(store);
-    let mut held = vectors();
-    if store.snapshot_generation() < held.generation(&dir) {
-        return;
-    }
-    let fence = Store::advance_snapshot_generation();
-    held.record_generation(dir.clone(), fence);
-    held.views.retain(|(db, _), _| db != store.path());
-    held.segments.remove(&dir);
-    held.refused.remove(&dir);
+    let evicted = {
+        let mut held = vectors();
+        held.invalidate_dir(
+            &dir,
+            store.path(),
+            store.snapshot_generation(),
+            Store::advance_snapshot_generation,
+        )
+    };
+    drop(evicted);
 }
 
 /// What `status --json` reports of how a server or read-only CLI reads a
@@ -1489,29 +1446,6 @@ mod tests {
     }
 
     #[test]
-    fn bounded_lru_evicts_least_recently_used_and_keeps_hot_entries() {
-        let mut map = BoundedLruMap::new(3);
-        assert!(map.insert("a".to_string(), 1).is_none());
-        assert!(map.insert("b".to_string(), 2).is_none());
-        assert!(map.insert("c".to_string(), 3).is_none());
-
-        // Touch "a" via `get` so "b" becomes the true LRU entry.
-        assert_eq!(map.get("a"), Some(&1));
-
-        // Updating an existing key must NOT evict anything.
-        assert!(map.insert("c".to_string(), 30).is_none());
-        assert_eq!(map.len(), 3);
-
-        // Inserting "d" past capacity must evict "b", retaining hot "a", "c", "d".
-        assert_eq!(map.insert("d".to_string(), 4), Some(("b".to_string(), 2)));
-        assert_eq!(map.len(), 3);
-        assert_eq!(map.peek("a"), Some(&1));
-        assert_eq!(map.peek("b"), None);
-        assert_eq!(map.peek("c"), Some(&30));
-        assert_eq!(map.peek("d"), Some(&4));
-    }
-
-    #[test]
     fn vectors_bounds_all_maps_across_many_repos_keeps_readers_safe_and_cleans_evicted_dir() {
         let (_tmp, base_seg) = test_segment("shared", 7);
         let mut state = Vectors::new();
@@ -1526,8 +1460,8 @@ mod tests {
         let dir0 = repo_dir(0);
         let db0 = repo_db(0);
         let seg0 = Arc::clone(&base_seg);
-        state.insert_segment(dir0.clone(), Arc::clone(&seg0));
-        state
+        let _ = state.insert_segment(dir0.clone(), Arc::clone(&seg0));
+        let _ = state
             .views
             .insert((db0.clone(), 1), test_layer_view(Arc::clone(&seg0), 1));
         state.record_refused(
@@ -1540,7 +1474,7 @@ mod tests {
 
         // Insert repo 1 and keep it hot by touching it later.
         let dir1 = repo_dir(1);
-        state.insert_segment(dir1.clone(), Arc::clone(&base_seg));
+        let _ = state.insert_segment(dir1.clone(), Arc::clone(&base_seg));
 
         // Sweep across 300 distinct repos (> MAX_TRACKED_GENERATIONS = 256 and
         // > HELD_SEGMENTS = 64), periodically touching hot repo 1.
@@ -1550,8 +1484,8 @@ mod tests {
             }
             let dir = repo_dir(i);
             let db = repo_db(i);
-            state.insert_segment(dir.clone(), Arc::clone(&base_seg));
-            state
+            let _ = state.insert_segment(dir.clone(), Arc::clone(&base_seg));
+            let _ = state
                 .views
                 .insert((db.clone(), 1), test_layer_view(Arc::clone(&base_seg), 1));
             state.record_refused(
@@ -1748,5 +1682,77 @@ mod tests {
             Err(Fallback::OlderSnapshot)
         );
         assert_eq!(state.check_snapshot(&dir_of(10), 11), Ok(11));
+
+        // Recording a smaller fence for an evicted or tracked dir must NEVER
+        // weaken its effective generation below `floor_generation` or its
+        // existing generation (monotonicity invariant).
+        state.record_generation(dir_of(5), 10);
+        assert_eq!(
+            state.generation(&dir_of(5)),
+            45,
+            "re-recording evicted dir with lower fence must clamp to floor_generation"
+        );
+        assert_eq!(
+            state.check_snapshot(&dir_of(5), 44),
+            Err(Fallback::OlderSnapshot)
+        );
+        state.record_generation(dir_of(10), 3);
+        assert_eq!(
+            state.generation(&dir_of(10)),
+            11,
+            "recording lower fence for tracked dir must not lower its generation"
+        );
+
+        // An untracked directory has `explicit_generation == 0` even while
+        // `floor_generation > 0`, so invalidation never falsely skips it.
+        let never_invalidated = PathBuf::from("/tmp/rem-graph-gen-fresh/vectors");
+        assert_eq!(state.explicit_generation(&never_invalidated), 0);
+        assert_eq!(state.generation(&never_invalidated), state.floor_generation);
+    }
+
+    #[test]
+    fn invalidate_dir_clears_untracked_repo_even_after_floor_generation_advances() {
+        let (_tmp, base_seg) = test_segment("floor-invalidate", 11);
+        let mut state = Vectors::new();
+
+        // Repo A caches its segment and view while `floor_generation == 0`
+        // (opened at `snapshot_generation = 5`, never invalidated yet).
+        let db_a = PathBuf::from("/tmp/rem-graph-floor-a/rem-graph.db");
+        let dir_a = vectors_dir_for_db(&db_a);
+        let _ = state.insert_segment(dir_a.clone(), Arc::clone(&base_seg));
+        let _ = state
+            .views
+            .insert((db_a.clone(), 1), test_layer_view(Arc::clone(&base_seg), 1));
+
+        // 260 unrelated directories invalidate, pushing `floor_generation` to 40
+        // (> Repo A's `snapshot_generation = 5`).
+        for i in 0..(MAX_TRACKED_GENERATIONS + 40) {
+            let dir = PathBuf::from(format!("/tmp/rem-graph-floor-other-{i}/vectors"));
+            state.record_generation(dir, (i as u64) + 1);
+        }
+        assert!(state.floor_generation > 5);
+        assert!(state.segments.contains_key(&dir_a));
+        assert!(state.views.contains_key(&(db_a.clone(), 1)));
+
+        // Invalidating Repo A with its older `snapshot_generation = 5` MUST NOT
+        // silently skip because `dir_a` has no explicit invalidation fence yet.
+        let evicted = state.invalidate_dir(&dir_a, &db_a, 5, || 500);
+        assert_eq!(evicted._views.len(), 1);
+        assert!(evicted._evicted.is_some());
+        assert!(!state.segments.contains_key(&dir_a));
+        assert!(!state.views.contains_key(&(db_a.clone(), 1)));
+        assert_eq!(state.generation(&dir_a), 500);
+
+        // Now that Repo A HAS an explicit fence of 500, an older snapshot (400)
+        // must be skipped as already invalidated.
+        let mut called = false;
+        let skipped = state.invalidate_dir(&dir_a, &db_a, 400, || {
+            called = true;
+            501
+        });
+        assert!(!called);
+        assert!(skipped._views.is_empty());
+        assert!(skipped._evicted.is_none());
+        assert_eq!(state.generation(&dir_a), 500);
     }
 }

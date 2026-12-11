@@ -130,6 +130,7 @@ pub(crate) fn classify(query: &str, defines: &dyn Fn(&str) -> bool) -> Classifie
     }
 }
 
+mod lru;
 mod segment_cache;
 mod single_flight;
 mod source;

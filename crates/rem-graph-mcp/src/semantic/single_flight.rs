@@ -41,6 +41,8 @@ enum FlightOutcome<V> {
 struct FlightCell<V> {
     outcome: Mutex<FlightOutcome<V>>,
     done: Condvar,
+    #[cfg(test)]
+    waiters: std::sync::atomic::AtomicUsize,
 }
 
 impl<V> FlightCell<V> {
@@ -48,6 +50,8 @@ impl<V> FlightCell<V> {
         Self {
             outcome: Mutex::new(FlightOutcome::Running),
             done: Condvar::new(),
+            #[cfg(test)]
+            waiters: std::sync::atomic::AtomicUsize::new(0),
         }
     }
 }
@@ -133,16 +137,35 @@ impl<K: Eq + Hash + Clone, V: Clone> SingleFlight<K, V> {
 
         let cell = existing.expect("branch only runs when an active cell exists");
         let mut outcome = cell.outcome.lock().unwrap_or_else(PoisonError::into_inner);
+        #[cfg(test)]
+        let mut registered_waiter = false;
         loop {
             match &*outcome {
                 FlightOutcome::Running | FlightOutcome::Completing => {
+                    #[cfg(test)]
+                    if !registered_waiter {
+                        cell.waiters.fetch_add(1, Ordering::SeqCst);
+                        registered_waiter = true;
+                    }
                     outcome = cell
                         .done
                         .wait(outcome)
                         .unwrap_or_else(PoisonError::into_inner);
                 }
-                FlightOutcome::Ready(value) => return FlightSlot::Shared(value.clone()),
-                FlightOutcome::Aborted => return FlightSlot::Aborted,
+                FlightOutcome::Ready(value) => {
+                    #[cfg(test)]
+                    if registered_waiter {
+                        cell.waiters.fetch_sub(1, Ordering::SeqCst);
+                    }
+                    return FlightSlot::Shared(value.clone());
+                }
+                FlightOutcome::Aborted => {
+                    #[cfg(test)]
+                    if registered_waiter {
+                        cell.waiters.fetch_sub(1, Ordering::SeqCst);
+                    }
+                    return FlightSlot::Aborted;
+                }
             }
         }
     }
@@ -195,6 +218,17 @@ impl<K: Eq + Hash + Clone, V: Clone> SingleFlight<K, V> {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .len()
+    }
+
+    #[cfg(test)]
+    pub(super) fn waiter_count(&self, key: &K) -> usize {
+        let cell = self
+            .in_flight
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(key)
+            .map(Arc::clone);
+        cell.map_or(0, |c| c.waiters.load(Ordering::SeqCst))
     }
 }
 
