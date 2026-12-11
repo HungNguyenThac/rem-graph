@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.59.2](https://github.com/HungNguyenThac/rem-graph/compare/v0.59.1...v0.59.2) (2026-12-11)
+
+
+### Bug Fixes
+
+* **daemon,mcp,cli:** coalesce daemon sync, serve base mmap vector segments, and bound multi-repo caches ([500b86c](https://github.com/HungNguyenThac/rem-graph/commit/500b86ca7a46ace051b19b7e7adc1a0a7801a19d))
+* **daemon:** fix Windows-only clippy warnings in sync_control and session ([4b035e0](https://github.com/HungNguyenThac/rem-graph/commit/4b035e001cb2f5e73b6a024ee4cc0fc6817c1327))
+* **mcp:** bound SingleFlight retry loops in segment_cache ([5b301af](https://github.com/HungNguyenThac/rem-graph/commit/5b301aff8d8cbb4d8beccb02560e6bd6076d9c79))
+* **mcp:** extract O(1) BoundedLruMap, drop evicted arcs outside locks, and close publish/invalidation races ([d54b8ac](https://github.com/HungNguyenThac/rem-graph/commit/d54b8ac6c3fc4beab22fddba9aba57fc3b14d88d))
+* **store:** gate test-only SyncLock::acquire_waiting to cfg(all(test, unix)) ([ffda04e](https://github.com/HungNguyenThac/rem-graph/commit/ffda04ec80c8467f651e1c899926ee1c9f24d16c))
+
 ## [0.59.1](https://github.com/HungNguyenThac/rem-graph/compare/v0.59.0...v0.59.1) (2026-12-11)
 
 
