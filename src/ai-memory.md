@@ -1,7 +1,7 @@
 ---
 layout: page
-title: 本机项目记忆（Terms 与 Flows）— RemGraph
-description: 将业务词表（.rem-graph/terms.json，explore 命中率 17% → 96%）与业务流程（.rem-graph/flows/*.json）直接存入 Git，100% 本机零外传并在 CI 持续核验。
+title: Local Project Memory (Terms & Flows) — RemGraph
+description: Commit domain vocabulary (.rem-graph/terms.json lifting explore hit rate 17% → 96%) and architectural flows (.rem-graph/flows/*.json) straight into Git — 100% zero-egress on-device.
 pageClass: rg-home-page
 aside: false
 ---
@@ -10,4 +10,4 @@ aside: false
 import { AI_MEMORY_DATA } from "./.vitepress/theme/components/home/pages/data/ai-memory";
 </script>
 
-<UseCasePage :data="AI_MEMORY_DATA" locale="zh" />
+<UseCasePage :data="AI_MEMORY_DATA" locale="en" />

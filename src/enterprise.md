@@ -1,7 +1,7 @@
 ---
 layout: page
-title: RemGraph 企业与团队方案 — Layer-Lens 多 Agent 单仓隔离
-description: 以 Layer-Lens 为旗舰（3.0 MiB、8.1 s、缩小 980× 分支增量层），支持离线零外发隐私、共享本机守护进程与确定性 CI 业务流门禁。
+title: RemGraph Enterprise — Layer-Lens Multi-Agent Monorepo Isolation
+description: Flagship Layer-Lens 3.0 MiB branch overlays (8.1 s, 980× smaller) for multi-agent monorepos, air-gapped zero-egress privacy, and deterministic CI flow gates.
 pageClass: rg-home-page
 aside: false
 ---
@@ -10,4 +10,4 @@ aside: false
 import { ENTERPRISE_DATA } from "./.vitepress/theme/components/home/pages/data/enterprise";
 </script>
 
-<ProductPage :data="ENTERPRISE_DATA" locale="zh" />
+<ProductPage :data="ENTERPRISE_DATA" locale="en" />

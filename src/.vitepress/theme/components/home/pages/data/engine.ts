@@ -14,7 +14,7 @@ export const ENGINE_DATA: LocalizedProductPage = {
       subtitle:
         "Parse 38 languages with tree-sitter, store symbols and resolved call edges in bundled SQLite/FTS5, and answer callers, impact, and explore queries in 9 ms p50 — zero LLM calls, zero cloud upload.",
       primaryCta: { label: "Download RemGraph", href: "/download" },
-      secondaryCta: { label: "Read Architecture Docs", href: "/en/docs/dev/architecture" },
+      secondaryCta: { label: "Read Architecture Docs", href: "/docs/dev/architecture" },
       theme: "light",
       visual: {
         kind: "flow",
@@ -41,7 +41,7 @@ export const ENGINE_DATA: LocalizedProductPage = {
           "Store: bundled rusqlite (SQLite WAL + FTS5) inside .rem-graph/rem-graph.db — no external database process to install.",
           "Query: CLI and MCP run the exact same graph engine, returning identical verbatim source and call trails.",
         ],
-        cta: { label: "Inspect Data Model →", href: "/en/docs/dev/data-model" },
+        cta: { label: "Inspect Data Model →", href: "/docs/dev/data-model" },
         theme: "light",
         visual: {
           kind: "table",
@@ -100,7 +100,7 @@ export const ENGINE_DATA: LocalizedProductPage = {
           "Vue / Svelte / Astro",
           "GDScript / Godot",
         ],
-        cta: { label: "View Full Language Matrix →", href: "/en/docs/reference/languages" },
+        cta: { label: "View Full Language Matrix →", href: "/docs/reference/languages" },
         theme: "dark",
         visual: {
           kind: "code",
@@ -147,7 +147,7 @@ export const ENGINE_DATA: LocalizedProductPage = {
       subtitle:
         "内置 tree-sitter 38 种语言解析器与 SQLite/FTS5 存储，9 ms p50 返回 callers、impact 与 explore 上下文——零 LLM 调用、零云端上传，共享守护进程内存仅 70–525 MiB。",
       primaryCta: { label: "下载安装 RemGraph", href: "/download" },
-      secondaryCta: { label: "阅读架构文档 (English)", href: "/en/docs/dev/architecture" },
+      secondaryCta: { label: "阅读架构文档 (English)", href: "/docs/dev/architecture" },
       theme: "light",
       visual: {
         kind: "flow",
@@ -174,7 +174,7 @@ export const ENGINE_DATA: LocalizedProductPage = {
           "存储：内置 rusqlite（SQLite WAL + FTS5）写入 .rem-graph/rem-graph.db，无需额外安装数据库服务。",
           "查询：CLI 与 MCP 运行完全一致的图引擎，开发者在终端看到的结果与编码助手收到的完全相同。",
         ],
-        cta: { label: "查看数据模型 (English) →", href: "/en/docs/dev/data-model" },
+        cta: { label: "查看数据模型 (English) →", href: "/docs/dev/data-model" },
         theme: "light",
         visual: {
           kind: "table",
@@ -233,7 +233,7 @@ export const ENGINE_DATA: LocalizedProductPage = {
           "Vue / Svelte / Astro",
           "GDScript / Godot",
         ],
-        cta: { label: "查看支持语言清单 (English) →", href: "/en/docs/reference/languages" },
+        cta: { label: "查看支持语言清单 (English) →", href: "/docs/reference/languages" },
         theme: "dark",
         visual: {
           kind: "code",
@@ -280,7 +280,7 @@ export const ENGINE_DATA: LocalizedProductPage = {
       subtitle:
         "Phân tích 38 ngôn ngữ bằng tree-sitter, lưu symbol và cạnh gọi vào SQLite/FTS5 nhúng sẵn, trả lời callers, impact và explore trong 9 ms p50 — không gọi LLM, không tải mã lên đám mây.",
       primaryCta: { label: "Tải xuống RemGraph", href: "/download" },
-      secondaryCta: { label: "Đọc tài liệu Kiến trúc (English)", href: "/en/docs/dev/architecture" },
+      secondaryCta: { label: "Đọc tài liệu Kiến trúc (English)", href: "/docs/dev/architecture" },
       theme: "light",
       visual: {
         kind: "flow",
@@ -307,7 +307,7 @@ export const ENGINE_DATA: LocalizedProductPage = {
           "Store: rusqlite nhúng sẵn (SQLite WAL + FTS5) trong .rem-graph/rem-graph.db — không phải cài dịch vụ CSDL rời.",
           "Query: CLI và MCP chạy chung đúng một engine đồ thị, trả mã nguồn nguyên văn và chuỗi gọi hàm giống hệt nhau.",
         ],
-        cta: { label: "Xem Mô hình dữ liệu (English) →", href: "/en/docs/dev/data-model" },
+        cta: { label: "Xem Mô hình dữ liệu (English) →", href: "/docs/dev/data-model" },
         theme: "light",
         visual: {
           kind: "table",
@@ -366,7 +366,7 @@ export const ENGINE_DATA: LocalizedProductPage = {
           "Vue / Svelte / Astro",
           "GDScript / Godot",
         ],
-        cta: { label: "Xem bảng ngôn ngữ hỗ trợ (English) →", href: "/en/docs/reference/languages" },
+        cta: { label: "Xem bảng ngôn ngữ hỗ trợ (English) →", href: "/docs/reference/languages" },
         theme: "dark",
         visual: {
           kind: "code",

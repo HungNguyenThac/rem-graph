@@ -46,23 +46,24 @@ const MARKETING_SLUGS = [
   "/customer-stories",
 ];
 
-test("localizePath prefixes marketing routes and /docs/* for en and vi while preserving zh", () => {
+test("localizePath prefixes marketing routes and /docs/* for zh and vi while preserving en", () => {
   for (const slug of MARKETING_SLUGS) {
-    assert.equal(localizePath(slug, "zh"), slug);
-    assert.equal(localizePath(slug, "en"), `/en${slug}`);
+    assert.equal(localizePath(slug, "en"), slug);
+    assert.equal(localizePath(slug, "zh"), `/zh${slug}`);
     assert.equal(localizePath(slug, "vi"), `/vi${slug}`);
-    assert.equal(localizePath(`${slug}#install`, "en"), `/en${slug}#install`);
+    assert.equal(localizePath(`${slug}#install`, "zh"), `/zh${slug}#install`);
     assert.equal(localizePath(`${slug}?tab=unix`, "vi"), `/vi${slug}?tab=unix`);
   }
 
-  assert.equal(localizePath("/docs/guide/quick-start", "zh"), "/docs/guide/quick-start");
-  assert.equal(localizePath("/docs/guide/quick-start", "en"), "/en/docs/guide/quick-start");
+  assert.equal(localizePath("/docs/guide/quick-start", "en"), "/docs/guide/quick-start");
+  assert.equal(localizePath("/docs/guide/quick-start", "zh"), "/zh/docs/guide/quick-start");
   assert.equal(localizePath("/docs/guide/quick-start", "vi"), "/vi/docs/guide/quick-start");
 });
 
-test("localizePath leaves external URLs, already-prefixed EN refs, and anchors untouched", () => {
+test("localizePath leaves external URLs, EN-only refs, and anchors untouched", () => {
   assert.equal(localizePath("https://github.com/HungNguyenThac/rem-graph", "en"), "https://github.com/HungNguyenThac/rem-graph");
-  assert.equal(localizePath("/en/docs/reference/cli", "vi"), "/en/docs/reference/cli");
+  assert.equal(localizePath("/docs/reference/cli", "vi"), "/docs/reference/cli");
+  assert.equal(localizePath("/docs/dev/architecture", "zh"), "/docs/dev/architecture");
   assert.equal(localizePath("#top", "en"), "#top");
 });
 
@@ -97,7 +98,7 @@ test("Use Cases Hub filters cards by category and keeps locale parity + valid lo
       enCards.map((c) => c.id),
     );
     for (const card of cards) {
-      const expected = locale === "zh" ? card.href : `/${locale}${card.href}`;
+      const expected = locale === "en" ? card.href : `/${locale}${card.href}`;
       assert.equal(localizePath(card.href, locale), expected);
     }
   }

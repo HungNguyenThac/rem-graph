@@ -33,7 +33,7 @@ export const SEARCH_DATA: LocalizedProductPage = {
       subtitle:
         "Combine deterministic Terms Gate (17% → 96% declared-phrase explore hit rate) with SQLite BM25/FTS5 lexical scoring and optional 32 MB CPU-only static embeddings (minishlab/potion-code-16M-v2) — zero API keys, zero LLM calls.",
       primaryCta: { label: "Download RemGraph", href: "/download" },
-      secondaryCta: { label: "Read Benchmark Evidence", href: "/en/docs/dev/benchmark-comparison" },
+      secondaryCta: { label: "Read Benchmark Evidence", href: "/docs/dev/benchmark-comparison" },
       theme: "light",
       visual: {
         kind: "flow",
@@ -60,7 +60,7 @@ export const SEARCH_DATA: LocalizedProductPage = {
           "Unambiguous term labels also appear automatically when reading a symbol via rem-graph node.",
           "Applies cleanly only when a declared phrase occurs — never distorts unrelated commit or identifier queries.",
         ],
-        cta: { label: "Read Terms Reference →", href: "/en/docs/reference/cli" },
+        cta: { label: "Read Terms Reference →", href: "/docs/reference/cli" },
         theme: "light",
         visual: {
           kind: "code",
@@ -80,7 +80,7 @@ export const SEARCH_DATA: LocalizedProductPage = {
           "Without the 32 MB model (REM_GRAPH_NO_MODEL=1) or with REM_GRAPH_SEMANTIC=0, search degrades cleanly to BM25/FTS5 + graph traversal.",
           "Graph-expanded answers: rem-graph explore follows callers and callees from matched anchors and returns verbatim disk source plus 3-hop blast radius.",
         ],
-        cta: { label: "Inspect Benchmark Methodology →", href: "/en/docs/dev/benchmark-comparison" },
+        cta: { label: "Inspect Benchmark Methodology →", href: "/docs/dev/benchmark-comparison" },
         reverse: true,
         theme: "surface",
         visual: {
@@ -152,7 +152,7 @@ export const SEARCH_DATA: LocalizedProductPage = {
       subtitle:
         "融合确定性 Terms Gate（已声明短语 explore 命中率 17% → 96%）、SQLite BM25/FTS5 词法排序与可选 32 MB 纯 CPU 静态模型（minishlab/potion-code-16M-v2）——零 API Key、零 LLM 调用。",
       primaryCta: { label: "下载安装 RemGraph", href: "/download" },
-      secondaryCta: { label: "查看实测基准 (English)", href: "/en/docs/dev/benchmark-comparison" },
+      secondaryCta: { label: "查看实测基准 (English)", href: "/docs/dev/benchmark-comparison" },
       theme: "light",
       visual: {
         kind: "flow",
@@ -179,7 +179,7 @@ export const SEARCH_DATA: LocalizedProductPage = {
           "用 rem-graph node 查看符号时，无歧义的业务术语标签也会自动展示。",
           "仅在命中已声明短语时生效，绝不干扰其他提交或精确符号查询。",
         ],
-        cta: { label: "查看 Terms 命令文档 (English) →", href: "/en/docs/reference/cli" },
+        cta: { label: "查看 Terms 命令文档 (English) →", href: "/docs/reference/cli" },
         theme: "light",
         visual: {
           kind: "code",
@@ -199,7 +199,7 @@ export const SEARCH_DATA: LocalizedProductPage = {
           "跳过 32 MB 模型（REM_GRAPH_NO_MODEL=1）或设 REM_GRAPH_SEMANTIC=0 时，无缝回退到 BM25/FTS5 + 调用图。",
           "基于锚点自动展开调用链：rem-graph explore 返回原文磁盘源码及 3 跳爆炸半径。",
         ],
-        cta: { label: "阅读基准评测方法 (English) →", href: "/en/docs/dev/benchmark-comparison" },
+        cta: { label: "阅读基准评测方法 (English) →", href: "/docs/dev/benchmark-comparison" },
         reverse: true,
         theme: "surface",
         visual: {
@@ -271,7 +271,7 @@ export const SEARCH_DATA: LocalizedProductPage = {
       subtitle:
         "Kết hợp Terms Gate xác định (nâng tỉ lệ trúng explore từ 17% → 96%) với xếp hạng từ vựng SQLite BM25/FTS5 và mô hình embedding tĩnh 32 MB thuần CPU tùy chọn (minishlab/potion-code-16M-v2) — không API key, không gọi LLM.",
       primaryCta: { label: "Tải xuống RemGraph", href: "/download" },
-      secondaryCta: { label: "Xem số liệu Benchmark (English)", href: "/en/docs/dev/benchmark-comparison" },
+      secondaryCta: { label: "Xem số liệu Benchmark (English)", href: "/docs/dev/benchmark-comparison" },
       theme: "light",
       visual: {
         kind: "flow",
@@ -298,7 +298,7 @@ export const SEARCH_DATA: LocalizedProductPage = {
           "Nhãn thuật ngữ rõ nghĩa cũng tự hiển thị khi đọc symbol bằng rem-graph node.",
           "Chỉ áp dụng khi xuất hiện cụm từ đã khai báo — không làm lệch các truy vấn tên hàm thông thường.",
         ],
-        cta: { label: "Xem Tham chiếu Terms (English) →", href: "/en/docs/reference/cli" },
+        cta: { label: "Xem Tham chiếu Terms (English) →", href: "/docs/reference/cli" },
         theme: "light",
         visual: {
           kind: "code",
@@ -318,7 +318,7 @@ export const SEARCH_DATA: LocalizedProductPage = {
           "Khi bỏ qua mô hình 32 MB (REM_GRAPH_NO_MODEL=1) hoặc đặt REM_GRAPH_SEMANTIC=0, truy vấn tự hạ cấp mượt sang BM25/FTS5 + đồ thị.",
           "Mở rộng theo đồ thị: rem-graph explore lần theo callers/callees từ điểm neo để trả mã nguồn thực trên đĩa cùng vùng ảnh hưởng 3 bậc.",
         ],
-        cta: { label: "Xem phương pháp đo Benchmark (English) →", href: "/en/docs/dev/benchmark-comparison" },
+        cta: { label: "Xem phương pháp đo Benchmark (English) →", href: "/docs/dev/benchmark-comparison" },
         reverse: true,
         theme: "surface",
         visual: {

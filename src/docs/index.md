@@ -1,34 +1,34 @@
 ---
-description: "RemGraph 使用指南与参考文档目录：本地安装、快速上手、MCP 接入、配置、浏览器查看器与 CLI/MCP 参考。"
+description: "RemGraph guides and reference directory covering local installation, quick start, MCP agent setup, configuration, browser viewer, and CLI/MCP references."
 ---
 
-# RemGraph 文档
+# RemGraph documentation
 
-[安装并检查版本](../../docs/site/guide/install.md)后，按[快速上手](../../docs/site/guide/quick-start.md)在项目根目录运行：
+[Install and check your version](../../docs/site/en/guide/install.md), then follow the [quick start](../../docs/site/en/guide/quick-start.md) at the root of your project:
 
 ```sh
 rem-graph init .
 rem-graph status . --json
 ```
 
-索引保存在项目的 `.rem-graph/` 目录。用 `rem-graph search` 按名称查找符号，再用 `rem-graph callers` 查询调用方。
+The index lives in `.rem-graph/` inside your project. Use `rem-graph search` to find a symbol by name, then `rem-graph callers` to find what calls it.
 
-## 使用指南
+## Guide
 
-- [什么是 RemGraph](../../docs/site/guide/what-is-rem-graph.md)
-- [安装](../../docs/site/guide/install.md)
-- [快速上手](../../docs/site/guide/quick-start.md)
-- [接入编码助手](../../docs/site/guide/agents.md)
-- [配置](../../docs/site/guide/configuration.md)
-- [浏览器查看器](../../docs/site/guide/viewer.md)
-- [保持索引同步](../../docs/site/guide/keeping-current.md)
+- [What is RemGraph](../../docs/site/en/guide/what-is-rem-graph.md)
+- [Install](../../docs/site/en/guide/install.md)
+- [Quick start](../../docs/site/en/guide/quick-start.md)
+- [Coding agents](../../docs/site/en/guide/agents.md)
+- [Configuration](../../docs/site/en/guide/configuration.md)
+- [Browser viewer](../../docs/site/en/guide/viewer.md)
+- [Keeping current](../../docs/site/en/guide/keeping-current.md)
 
-## 参考文档（English）
+## Reference
 
-- [CLI 参考（English）](../../docs/cli.md) · [MCP 参考（English）](../../docs/mcp.md)
-- [浏览器查看器参考（English）](../../docs/ui.md) · [支持的语言（English）](../../docs/languages.md) · [Godot 支持（English）](../../docs/godot.md) · [故障排查（English）](../../docs/troubleshooting.md)
-- [架构设计（English）](../../docs/architecture.md) · [数据模型（English）](../../docs/data-model.md) · [基准测试（English）](../../docs/benchmark.md) · [基准结果（English）](../../docs/benchmark-results.md) · [基准对比（English）](../../docs/benchmark-comparison.md)
+- [CLI reference](../../docs/cli.md) · [MCP reference](../../docs/mcp.md)
+- [Browser viewer reference](../../docs/ui.md) · [Supported languages](../../docs/languages.md) · [Godot support](../../docs/godot.md) · [Troubleshooting](../../docs/troubleshooting.md)
+- [Architecture](../../docs/architecture.md) · [Data model](../../docs/data-model.md) · [Benchmark](../../docs/benchmark.md) · [Benchmark results](../../docs/benchmark-results.md) · [Benchmark comparison](../../docs/benchmark-comparison.md)
 
-## 更多
+## More
 
-- [常见问题](../../docs/site/reference/faq.md) · [社区](../../docs/site/reference/community.md) · [隐私](../../docs/site/privacy.md) · [开发者](../../docs/site/developers.md)
+- [FAQ](../../docs/site/en/reference/faq.md) · [Community](../../docs/site/en/reference/community.md) · [Privacy](../../docs/site/en/privacy.md) · [Developers](../../docs/site/en/developers.md)

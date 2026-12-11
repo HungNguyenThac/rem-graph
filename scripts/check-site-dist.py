@@ -478,14 +478,14 @@ def main() -> int:
             for required_home_link in (
                 guide_url(locale, "guide/install.md"),
                 hand_url(locale, "docs/index.md"),
-                "/en/docs/reference/cli",
-                "/en/docs/reference/mcp",
+                "/docs/reference/cli",
+                "/docs/reference/mcp",
             ):
                 if required_home_link not in landing_link_set:
                     errors.append(f"{url}: home missing visible same-origin link to {required_home_link}")
 
         elif kind == "docs-index":
-            for required_ref in ("/en/docs/reference/cli", "/en/docs/reference/mcp"):
+            for required_ref in ("/docs/reference/cli", "/docs/reference/mcp"):
                 if required_ref not in link_set:
                     errors.append(f"{url}: docs index missing same-origin link to {required_ref}")
             for href in page.links:

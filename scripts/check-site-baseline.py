@@ -26,7 +26,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('dist', type=Path)
 parser.add_argument('mode', choices=['preview', 'production'])
 args = parser.parse_args()
-locales = {'': 'zh-CN', '/en': 'en', '/vi': 'vi'}
+locales = {'': 'en', '/zh': 'zh-CN', '/vi': 'vi'}
 for prefix, lang in locales.items():
     for route in ['/', '/docs/', '/docs/guide/install']:
         path = prefix + route

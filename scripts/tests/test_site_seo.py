@@ -39,7 +39,7 @@ class PrepareSiteSeoTests(unittest.TestCase):
     def test_extract_lead_description_strips_markdown_and_component_tags(self) -> None:
         md = (
             '# The browser viewer <StatusTag status="preview" />\n\n'
-            "This page shows how to open **RemGraph** via [`rem-graph ui`](/en/docs/reference/ui).\n\n"
+            "This page shows how to open **RemGraph** via [`rem-graph ui`](/docs/reference/ui).\n\n"
             "Second paragraph ignored.\n"
         )
         desc = prepare_site.extract_lead_description(md)
@@ -110,8 +110,8 @@ class PrepareSiteSeoTests(unittest.TestCase):
         self.assertIn("aside: false", updated)
 
     def test_pointer_page_content_includes_localized_description_and_pointer_flag(self) -> None:
-        zh = prepare_site.pointer_page_content("zh", "CLI 参考", "/en/docs/reference/cli")
-        vi = prepare_site.pointer_page_content("vi", "Tham chiếu CLI", "/en/docs/reference/cli")
+        zh = prepare_site.pointer_page_content("zh", "CLI 参考", "/docs/reference/cli")
+        vi = prepare_site.pointer_page_content("vi", "Tham chiếu CLI", "/docs/reference/cli")
         self.assertIn("pointer: true", zh)
         self.assertIn("description:", zh)
         self.assertIn("CLI 参考", zh)
@@ -121,16 +121,16 @@ class PrepareSiteSeoTests(unittest.TestCase):
 
     def test_build_route_seo_manifest_excludes_pointers_and_sets_x_default_to_en(self) -> None:
         staged = [
-            {"url": "/", "locale": "zh", "group": "/", "pointer": False},
-            {"url": "/en/", "locale": "en", "group": "/", "pointer": False},
+            {"url": "/", "locale": "en", "group": "/", "pointer": False},
+            {"url": "/zh/", "locale": "zh", "group": "/", "pointer": False},
             {"url": "/vi/", "locale": "vi", "group": "/", "pointer": False},
-            # Tier 2 fallback: VI is a pointer, ZH & EN are translated
-            {"url": "/docs/privacy", "locale": "zh", "group": "/docs/privacy", "pointer": False},
-            {"url": "/en/docs/privacy", "locale": "en", "group": "/docs/privacy", "pointer": False},
+            # Tier 2 fallback: VI is a pointer, EN & ZH are translated
+            {"url": "/docs/privacy", "locale": "en", "group": "/docs/privacy", "pointer": False},
+            {"url": "/zh/docs/privacy", "locale": "zh", "group": "/docs/privacy", "pointer": False},
             {"url": "/vi/docs/privacy", "locale": "vi", "group": "/docs/privacy", "pointer": True},
             # EN-only canonical reference: ZH & VI are pointers
-            {"url": "/en/docs/reference/cli", "locale": "en", "group": "/docs/reference/cli", "pointer": False},
-            {"url": "/docs/reference/cli", "locale": "zh", "group": "/docs/reference/cli", "pointer": True},
+            {"url": "/docs/reference/cli", "locale": "en", "group": "/docs/reference/cli", "pointer": False},
+            {"url": "/zh/docs/reference/cli", "locale": "zh", "group": "/docs/reference/cli", "pointer": True},
             {"url": "/vi/docs/reference/cli", "locale": "vi", "group": "/docs/reference/cli", "pointer": True},
         ]
         manifest = prepare_site.build_route_seo_manifest(staged)
@@ -140,27 +140,27 @@ class PrepareSiteSeoTests(unittest.TestCase):
         # 3-locale translated home
         self.assertEqual(
             routes["/"]["alternates"],
-            {"zh-CN": "/", "en": "/en/", "vi": "/vi/"},
+            {"en": "/", "zh-CN": "/zh/", "vi": "/vi/"},
         )
-        self.assertEqual(routes["/"]["xDefault"], "/en/")
+        self.assertEqual(routes["/"]["xDefault"], "/")
         self.assertEqual(routes["/vi/"]["ogLocale"], "vi_VN")
         self.assertFalse(routes["/"]["pointer"])
 
-        # Tier 2 fallback: VI pointer excluded from ZH & EN alternates, and VI itself has no alternates
+        # Tier 2 fallback: VI pointer excluded from EN & ZH alternates, and VI itself has no alternates
         self.assertEqual(
             routes["/docs/privacy"]["alternates"],
-            {"zh-CN": "/docs/privacy", "en": "/en/docs/privacy"},
+            {"en": "/docs/privacy", "zh-CN": "/zh/docs/privacy"},
         )
-        self.assertEqual(routes["/docs/privacy"]["xDefault"], "/en/docs/privacy")
+        self.assertEqual(routes["/docs/privacy"]["xDefault"], "/docs/privacy")
         self.assertTrue(routes["/vi/docs/privacy"]["pointer"])
         self.assertEqual(routes["/vi/docs/privacy"]["alternates"], {})
         self.assertIsNone(routes["/vi/docs/privacy"]["xDefault"])
 
         # EN-only reference: no alternates, pointers marked pointer=True
-        self.assertFalse(routes["/en/docs/reference/cli"]["pointer"])
-        self.assertEqual(routes["/en/docs/reference/cli"]["alternates"], {})
-        self.assertIsNone(routes["/en/docs/reference/cli"]["xDefault"])
-        self.assertTrue(routes["/docs/reference/cli"]["pointer"])
+        self.assertFalse(routes["/docs/reference/cli"]["pointer"])
+        self.assertEqual(routes["/docs/reference/cli"]["alternates"], {})
+        self.assertIsNone(routes["/docs/reference/cli"]["xDefault"])
+        self.assertTrue(routes["/zh/docs/reference/cli"]["pointer"])
         self.assertTrue(routes["/vi/docs/reference/cli"]["pointer"])
 
 
@@ -247,7 +247,7 @@ class CheckSiteDistSeoTests(unittest.TestCase):
             vi_home.write_text(
                 vi_home.read_text(encoding="utf-8")
                 .replace('<meta property="og:locale" content="vi_VN">', '<meta property="og:locale" content="en_US">')
-                .replace('<link rel="alternate" hreflang="x-default" href="https://remgraph.example/en/">', ""),
+                .replace('<link rel="alternate" hreflang="x-default" href="https://remgraph.example/">', ""),
                 encoding="utf-8",
             )
             (dist / "og" / "rem-graph-vi.png").write_bytes(self._minimal_png_bytes(800, 400))
@@ -261,16 +261,16 @@ class CheckSiteDistSeoTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             dist = Path(tmp)
             self._build_minimal_dist(dist, mode="production")
-            zh_ptr = dist / "docs" / "reference" / "cli.html"
+            zh_ptr = dist / "zh" / "docs" / "reference" / "cli.html"
             zh_ptr.write_text(
                 zh_ptr.read_text(encoding="utf-8").replace('<meta name="robots" content="noindex, follow">', ""),
                 encoding="utf-8",
             )
-            en_ref = dist / "en" / "docs" / "reference" / "cli.html"
+            en_ref = dist / "docs" / "reference" / "cli.html"
             en_ref.write_text(
                 en_ref.read_text(encoding="utf-8").replace(
                     "</head>",
-                    '<link rel="alternate" hreflang="zh-CN" href="https://remgraph.example/docs/reference/cli"></head>',
+                    '<link rel="alternate" hreflang="zh-CN" href="https://remgraph.example/zh/docs/reference/cli"></head>',
                 ),
                 encoding="utf-8",
             )
@@ -278,26 +278,26 @@ class CheckSiteDistSeoTests(unittest.TestCase):
             sm.write_text(
                 sm.read_text(encoding="utf-8").replace(
                     "</urlset>",
-                    "<url><loc>https://remgraph.example/docs/reference/cli</loc></url></urlset>",
+                    "<url><loc>https://remgraph.example/zh/docs/reference/cli</loc></url></urlset>",
                 ),
                 encoding="utf-8",
             )
             rc, _, stderr = self._run_checker(dist, "production")
             self.assertEqual(rc, 1)
-            self.assertIn("/docs/reference/cli: noindex=False, expected True", stderr)
-            self.assertIn("/en/docs/reference/cli: hreflang=", stderr)
-            self.assertIn("sitemap.xml contains unexpected/pointer URL(s): ['https://remgraph.example/docs/reference/cli']", stderr)
+            self.assertIn("/zh/docs/reference/cli: noindex=False, expected True", stderr)
+            self.assertIn("/docs/reference/cli: hreflang=", stderr)
+            self.assertIn("sitemap.xml contains unexpected/pointer URL(s): ['https://remgraph.example/zh/docs/reference/cli']", stderr)
 
     def test_rejects_wrong_canonical_wrong_og_image_and_mutated_sitemap_xhtml_links(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             dist = Path(tmp)
             self._build_minimal_dist(dist, mode="production")
-            en_install = dist / "en" / "docs" / "guide" / "install.html"
+            en_install = dist / "docs" / "guide" / "install.html"
             en_install.write_text(
                 en_install.read_text(encoding="utf-8")
                 .replace(
-                    '<link rel="canonical" href="https://remgraph.example/en/docs/guide/install">',
                     '<link rel="canonical" href="https://remgraph.example/docs/guide/install">',
+                    '<link rel="canonical" href="https://remgraph.example/zh/docs/guide/install">',
                 )
                 .replace(
                     '<meta property="og:image" content="https://remgraph.example/og/rem-graph-en.png">',
@@ -308,16 +308,16 @@ class CheckSiteDistSeoTests(unittest.TestCase):
             sm = dist / "sitemap.xml"
             sm.write_text(
                 sm.read_text(encoding="utf-8").replace(
-                    '<xhtml:link rel="alternate" hreflang="x-default" href="https://remgraph.example/en/docs/guide/install"/>',
                     '<xhtml:link rel="alternate" hreflang="x-default" href="https://remgraph.example/docs/guide/install"/>',
+                    '<xhtml:link rel="alternate" hreflang="x-default" href="https://remgraph.example/zh/docs/guide/install"/>',
                     1,
                 ),
                 encoding="utf-8",
             )
             rc, _, stderr = self._run_checker(dist, "production")
             self.assertEqual(rc, 1)
-            self.assertIn("/en/docs/guide/install: canonical=", stderr)
-            self.assertIn("/en/docs/guide/install: og:image=", stderr)
+            self.assertIn("/docs/guide/install: canonical=", stderr)
+            self.assertIn("/docs/guide/install: og:image=", stderr)
             self.assertIn("sitemap.xml https://remgraph.example/docs/guide/install: xhtml:link=", stderr)
 
     def test_accepts_uppercase_origin_and_default_443_port_matching_url_origin(self) -> None:

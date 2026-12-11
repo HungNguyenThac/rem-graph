@@ -42,7 +42,7 @@ class PrepareSiteTests(unittest.TestCase):
             self.src_doc,
             self.url_map,
         )
-        self.assertEqual(rewritten, "/en/docs/reference/cli?tab=1#rem-graph-init")
+        self.assertEqual(rewritten, "/docs/reference/cli?tab=1#rem-graph-init")
 
     def test_rewrite_href_unquotes_percent_encoded_path(self) -> None:
         rewritten = prepare_site.rewrite_href(
@@ -50,7 +50,7 @@ class PrepareSiteTests(unittest.TestCase):
             self.src_doc,
             self.url_map,
         )
-        self.assertEqual(rewritten, "/en/docs/reference/cli#usage")
+        self.assertEqual(rewritten, "/docs/reference/cli#usage")
 
     def test_rewrite_href_public_asset_maps_to_site_root(self) -> None:
         rewritten = prepare_site.rewrite_href(
@@ -84,7 +84,7 @@ class PrepareSiteTests(unittest.TestCase):
         out = prepare_site.transform_markdown(text, self.src_doc, self.url_map)
         self.assertEqual(
             out,
-            "Use ``foo `bar` [no](missing.md)`` then see [CLI](/en/docs/reference/cli).\n",
+            "Use ``foo `bar` [no](missing.md)`` then see [CLI](/docs/reference/cli).\n",
         )
 
     def test_transform_markdown_escapes_mustache_in_prose_and_link_labels_only(self) -> None:
@@ -97,7 +97,7 @@ class PrepareSiteTests(unittest.TestCase):
         out = prepare_site.transform_markdown(text, self.src_doc, self.url_map, escape_mustache=True)
         expected = (
             "Prose &#123;&#123;x&#125;&#125; and `code {{y}}` and "
-            "[label &#123;&#123;z&#125;&#125; `{{k}}`](/en/docs/reference/cli)\n"
+            "[label &#123;&#123;z&#125;&#125; `{{k}}`](/docs/reference/cli)\n"
             "```txt\n"
             "{{fenced}} [not-a-link](missing.md)\n"
             "```\n"
@@ -207,16 +207,16 @@ class CheckSiteDistTests(unittest.TestCase):
                     f"{workloads}"
                     f'<a href="{install_url}">Install</a>'
                     f'<a href="{docs_url}">Docs</a>'
-                    '<a href="/en/docs/reference/cli">CLI</a>'
-                    '<a href="/en/docs/reference/mcp">MCP</a>'
+                    '<a href="/docs/reference/cli">CLI</a>'
+                    '<a href="/docs/reference/mcp">MCP</a>'
                     "<pre>scripts/install.sh scripts/install.ps1 cargo install --locked --git</pre>"
                     "</div>"
                 )
             elif kind == "docs-index":
                 extra = (
-                    '<a href="/en/docs/reference/cli">CLI</a>'
-                    '<a href="/en/docs/reference/cli?v=1#top">CLI section</a>'
-                    '<a href="/en/docs/reference/mcp">MCP</a>'
+                    '<a href="/docs/reference/cli">CLI</a>'
+                    '<a href="/docs/reference/cli?v=1#top">CLI section</a>'
+                    '<a href="/docs/reference/mcp">MCP</a>'
                 )
             elif kind == "guide:guide/viewer.md":
                 status_label = {"zh": "预览", "en": "Preview", "vi": "Bản xem trước"}[locale]
@@ -240,7 +240,7 @@ class CheckSiteDistTests(unittest.TestCase):
             elif kind.startswith(("ref-pointer:", "tier2-pointer:")):
                 _, _, target_en = kind.split(":", 2)
                 extra = f'<a href="{target_en}">EN</a>'
-            elif url in {"/en/docs/dev/benchmark-comparison", "/en/docs/dev/equivalence"}:
+            elif url in {"/docs/dev/benchmark-comparison", "/docs/dev/equivalence"}:
                 extra = "<p>Benchmarked against sunerpy/codegraph-rust.</p>"
 
             is_pointer = kind.startswith(("ref-pointer:", "tier2-pointer:"))
@@ -368,20 +368,20 @@ class CheckSiteDistTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             dist = Path(tmp)
             self._build_minimal_dist(dist, mode="production")
-            install_html = dist / "en" / "docs" / "guide" / "install.html"
+            install_html = dist / "docs" / "guide" / "install.html"
             install_html.write_text(
                 install_html.read_text(encoding="utf-8").replace("</body>", "<p>codegraph-rust</p></body>"),
                 encoding="utf-8",
             )
             rc, _, stderr = self._run_checker(dist, "production")
             self.assertEqual(rc, 1)
-            self.assertIn("/en/docs/guide/install: contains forbidden string 'codegraph-rust'", stderr)
+            self.assertIn("/docs/guide/install: contains forbidden string 'codegraph-rust'", stderr)
 
     def test_rejects_forbidden_sub_ms_and_memgraph_asset_paths(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             dist = Path(tmp)
             self._build_minimal_dist(dist, mode="production")
-            home_html = dist / "en" / "index.html"
+            home_html = dist / "index.html"
             home_html.write_text(
                 home_html.read_text(encoding="utf-8").replace(
                     "Panel", "Sub-ms local queries /sites/memgraph/media/foo.svg"
@@ -432,7 +432,7 @@ class CheckSiteDistTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             dist = Path(tmp)
             self._build_minimal_dist(dist, mode="production")
-            home_html = dist / "en" / "index.html"
+            home_html = dist / "index.html"
             home_html.write_text(
                 home_html.read_text(encoding="utf-8").replace(
                     '<meta name="color-scheme" content="light dark">',
@@ -474,7 +474,7 @@ class CheckSiteDistTests(unittest.TestCase):
             home_html.write_text(
                 home_html.read_text(encoding="utf-8")
                 .replace('aria-controls="rgh-wl-panel"', "")
-                .replace('href="/en/"', 'href="/vi/"'),
+                .replace('href="/zh/"', 'href="/vi/"'),
                 encoding="utf-8",
             )
             rc, _, stderr = self._run_checker(dist, "production")
@@ -486,7 +486,7 @@ class CheckSiteDistTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             dist = Path(tmp)
             self._build_minimal_dist(dist, mode="production")
-            home_html = dist / "en" / "index.html"
+            home_html = dist / "index.html"
             home_html.write_text(
                 home_html.read_text(encoding="utf-8").replace(
                     '<img src="/icons/shield.svg" alt="" aria-hidden="true">',
@@ -496,7 +496,7 @@ class CheckSiteDistTests(unittest.TestCase):
             )
             rc, _, stderr = self._run_checker(dist, "production")
             self.assertEqual(rc, 1)
-            self.assertIn("en/index.html: image /icons/shield.svg missing alt text", stderr)
+            self.assertIn("index.html: image /icons/shield.svg missing alt text", stderr)
 
     def test_rejects_legacy_video_and_video_tag(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -504,7 +504,7 @@ class CheckSiteDistTests(unittest.TestCase):
             self._build_minimal_dist(dist, mode="production")
             (dist / "media").mkdir(parents=True, exist_ok=True)
             (dist / "media" / "usecase-demo-light.mp4").write_bytes(b"mp4")
-            home_html = dist / "en" / "index.html"
+            home_html = dist / "index.html"
             home_html.write_text(
                 home_html.read_text(encoding="utf-8").replace("</div></body>", "<video></video></div></body>"),
                 encoding="utf-8",
@@ -532,19 +532,19 @@ class CheckSiteDistTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             fake_repo = Path(tmp)
             (fake_repo / "src" / "docs").mkdir(parents=True)
-            (fake_repo / "src" / "en").mkdir(parents=True)
+            (fake_repo / "src" / "zh").mkdir(parents=True)
             (fake_repo / "src" / "vi").mkdir(parents=True)
             (fake_repo / "src" / "index.md").write_text("# Home\n", encoding="utf-8")
             (fake_repo / "src" / "docs" / "index.md").write_text("# Docs\n", encoding="utf-8")
             (fake_repo / "src" / "_draft.md").write_text("# Draft\n", encoding="utf-8")
             (fake_repo / "src" / "download.md").write_text("# Download\n", encoding="utf-8")
-            (fake_repo / "src" / "en" / "download.md").write_text("# Download\n", encoding="utf-8")
-            (fake_repo / "src" / "en" / "solo.md").write_text("# Solo\n", encoding="utf-8")
+            (fake_repo / "src" / "zh" / "download.md").write_text("# Download\n", encoding="utf-8")
+            (fake_repo / "src" / "zh" / "solo.md").write_text("# Solo\n", encoding="utf-8")
             (fake_repo / "src" / "compare").mkdir(parents=True)
-            (fake_repo / "src" / "en" / "compare").mkdir(parents=True)
+            (fake_repo / "src" / "zh" / "compare").mkdir(parents=True)
             (fake_repo / "src" / "vi" / "compare").mkdir(parents=True)
-            (fake_repo / "src" / "compare" / "grep-lsp.md").write_text("# Compare ZH\n", encoding="utf-8")
-            (fake_repo / "src" / "en" / "compare" / "grep-lsp.md").write_text("# Compare EN\n", encoding="utf-8")
+            (fake_repo / "src" / "compare" / "grep-lsp.md").write_text("# Compare EN\n", encoding="utf-8")
+            (fake_repo / "src" / "zh" / "compare" / "grep-lsp.md").write_text("# Compare ZH\n", encoding="utf-8")
             (fake_repo / "src" / "vi" / "compare" / "grep-lsp.md").write_text("# Compare VI\n", encoding="utf-8")
             (fake_repo / "src" / "compare" / "_notes.md").write_text("# Draft\n", encoding="utf-8")
             (fake_repo / "src" / "_drafts").mkdir(parents=True)
@@ -556,21 +556,21 @@ class CheckSiteDistTests(unittest.TestCase):
             self.assertEqual(
                 found,
                 [
-                    ("zh", "compare/grep-lsp"),
-                    ("zh", "download"),
                     ("en", "compare/grep-lsp"),
                     ("en", "download"),
-                    ("en", "solo"),
+                    ("zh", "compare/grep-lsp"),
+                    ("zh", "download"),
+                    ("zh", "solo"),
                     ("vi", "compare/grep-lsp"),
                 ],
             )
 
             url_map = site_manifest.source_to_site_url_map(fake_repo)
             self.assertEqual(url_map["src/download.md"], "/download")
-            self.assertEqual(url_map["src/en/download.md"], "/en/download")
-            self.assertEqual(url_map["src/en/solo.md"], "/en/solo")
+            self.assertEqual(url_map["src/zh/download.md"], "/zh/download")
+            self.assertEqual(url_map["src/zh/solo.md"], "/zh/solo")
             self.assertEqual(url_map["src/compare/grep-lsp.md"], "/compare/grep-lsp")
-            self.assertEqual(url_map["src/en/compare/grep-lsp.md"], "/en/compare/grep-lsp")
+            self.assertEqual(url_map["src/zh/compare/grep-lsp.md"], "/zh/compare/grep-lsp")
             self.assertEqual(url_map["src/vi/compare/grep-lsp.md"], "/vi/compare/grep-lsp")
             self.assertNotIn("src/_draft.md", url_map)
             self.assertNotIn("src/compare/_notes.md", url_map)
@@ -582,22 +582,22 @@ class CheckSiteDistTests(unittest.TestCase):
             self.assertIn("/download", seo_map)
             self.assertEqual(
                 seo_map["/download"]["alternates"],
-                {"zh-CN": "/download", "en": "/en/download"},
+                {"en": "/download", "zh-CN": "/zh/download"},
             )
-            self.assertEqual(seo_map["/download"]["xDefault"], "/en/download")
+            self.assertEqual(seo_map["/download"]["xDefault"], "/download")
             self.assertEqual(
                 seo_map["/compare/grep-lsp"]["alternates"],
                 {
-                    "zh-CN": "/compare/grep-lsp",
-                    "en": "/en/compare/grep-lsp",
+                    "en": "/compare/grep-lsp",
+                    "zh-CN": "/zh/compare/grep-lsp",
                     "vi": "/vi/compare/grep-lsp",
                 },
             )
-            self.assertEqual(seo_map["/compare/grep-lsp"]["xDefault"], "/en/compare/grep-lsp")
-            self.assertEqual(seo_map["/en/solo"]["alternates"], {})
-            self.assertIsNone(seo_map["/en/solo"]["xDefault"])
+            self.assertEqual(seo_map["/compare/grep-lsp"]["xDefault"], "/compare/grep-lsp")
+            self.assertEqual(seo_map["/zh/solo"]["alternates"], {})
+            self.assertIsNone(seo_map["/zh/solo"]["xDefault"])
 
-            # Reserved slug collision must fail fast instead of shadowing /docs/ or /en/
+            # Reserved slug collision must fail fast instead of shadowing /docs/ or /zh/
             (fake_repo / "src" / "docs.md").write_text("# Collision\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "reserved slug 'docs'"):
                 site_manifest.discover_marketing_pages(fake_repo)
@@ -607,10 +607,10 @@ class CheckSiteDistTests(unittest.TestCase):
             fake_repo = Path(tmp) / "repo"
             dist = Path(tmp) / "dist"
             dist.mkdir(parents=True)
-            (fake_repo / "src" / "en").mkdir(parents=True)
+            (fake_repo / "src" / "zh").mkdir(parents=True)
             (fake_repo / "src" / "download.md").write_text("# Download\n", encoding="utf-8")
-            (fake_repo / "src" / "en" / "download.md").write_text("# Download\n", encoding="utf-8")
-            (fake_repo / "src" / "en" / "solo.md").write_text("# Solo\n", encoding="utf-8")
+            (fake_repo / "src" / "zh" / "download.md").write_text("# Download\n", encoding="utf-8")
+            (fake_repo / "src" / "zh" / "solo.md").write_text("# Solo\n", encoding="utf-8")
 
             # 1. Valid partial-locale marketing dist passes in production (SEO hreflang, sitemap, .rgh-root, peer links)
             self._build_minimal_dist(dist, mode="production", repo_root=fake_repo)
@@ -619,25 +619,25 @@ class CheckSiteDistTests(unittest.TestCase):
             self.assertIn("check-site-dist: OK", stdout)
 
             # 2. Missing <div class="rgh-root"> MarketingShell container must fail
-            solo_html = dist / "en" / "solo.html"
+            solo_html = dist / "zh" / "solo.html"
             solo_orig = solo_html.read_text(encoding="utf-8")
             solo_html.write_text(solo_orig.replace('class="rgh-root"', 'class="plain"'), encoding="utf-8")
             rc, _, stderr = self._run_checker(dist, "production", repo_root=fake_repo)
             self.assertEqual(rc, 1)
-            self.assertIn("/en/solo: missing rendered MarketingShell container <div class='rgh-root'>", stderr)
+            self.assertIn("/zh/solo: missing rendered MarketingShell container <div class='rgh-root'>", stderr)
             solo_html.write_text(solo_orig, encoding="utf-8")
 
             # 3. Missing reciprocal peer link inside .rgh-root OR broken link to absent /vi/download must fail
             dl_html = dist / "download.html"
             dl_orig = dl_html.read_text(encoding="utf-8")
             dl_html.write_text(
-                dl_orig.replace('href="/en/download"', 'href="/en/"').replace('href="/vi/"', 'href="/vi/download"'),
+                dl_orig.replace('href="/zh/download"', 'href="/zh/"').replace('href="/vi/"', 'href="/vi/download"'),
                 encoding="utf-8",
             )
             rc, _, stderr = self._run_checker(dist, "production", repo_root=fake_repo)
             self.assertEqual(rc, 1)
-            self.assertIn("/download: missing reciprocal locale link(s): ['/en/download']", stderr)
-            self.assertIn("/download: missing visible locale switcher link(s) inside .rgh-root: ['/en/download']", stderr)
+            self.assertIn("/download: missing reciprocal locale link(s): ['/zh/download']", stderr)
+            self.assertIn("/download: missing visible locale switcher link(s) inside .rgh-root: ['/zh/download']", stderr)
             self.assertIn("download.html: broken internal link '/vi/download'", stderr)
 
 

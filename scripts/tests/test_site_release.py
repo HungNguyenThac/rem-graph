@@ -204,9 +204,9 @@ class ReleaseVerificationTests(unittest.TestCase):
                 dist_dir,
                 redirects={
                     "http://remgraph.example/": (301, f"{origin}/"),
-                    "https://www.remgraph.example/en/docs/guide/install": (
+                    "https://www.remgraph.example/docs/guide/install": (
                         308,
-                        f"{origin}/en/docs/guide/install",
+                        f"{origin}/docs/guide/install",
                     ),
                 },
             )
@@ -217,7 +217,7 @@ class ReleaseVerificationTests(unittest.TestCase):
                 archive_path=archive,
                 redirect_from=(
                     "http://remgraph.example/",
-                    "https://www.remgraph.example/en/docs/guide/install",
+                    "https://www.remgraph.example/docs/guide/install",
                 ),
                 fetcher=fetcher,
             )
@@ -237,8 +237,8 @@ class ReleaseVerificationTests(unittest.TestCase):
             _build_fixture_dist(dist_v1, origin=origin, mode="production")
             _build_fixture_dist(dist_v2, origin=origin, mode="production")
             # Simulate live serving v2 while operator expects verified v1
-            (dist_v2 / "en" / "index.html").write_bytes(
-                (dist_v2 / "en" / "index.html").read_bytes() + b"<!-- drifted -->"
+            (dist_v2 / "zh" / "index.html").write_bytes(
+                (dist_v2 / "zh" / "index.html").read_bytes() + b"<!-- drifted -->"
             )
             with self.assertRaisesRegex(MOD.ReleaseError, "SHA-256 mismatch"):
                 MOD.verify_live(

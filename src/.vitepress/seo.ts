@@ -78,7 +78,7 @@ const LANG_TO_OG_LOCALE: Record<string, string> = {
   vi: "vi_VN",
 };
 
-const HOME_ROUTES = new Set(["/", "/en/", "/vi/"]);
+const HOME_ROUTES = new Set(["/", "/zh/", "/vi/"]);
 
 export function resolveSiteOrigin(rawOrigin: string | undefined, isProduction: boolean): string {
   const candidate = (rawOrigin ?? "").trim() || DEFAULT_SITE_ORIGIN;

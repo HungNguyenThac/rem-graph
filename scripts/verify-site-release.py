@@ -41,15 +41,15 @@ from site_seo import DEFAULT_SITE_ORIGIN, normalize_site_origin  # noqa: E402
 SHA256_LINE_RE = re.compile(r"^([0-9a-fA-F]{64})\s+[\*\s]?(.+?)\s*$")
 
 LIVE_HTML_CHECKS: tuple[dict[str, Any], ...] = (
-    {"path": "/", "lang": "zh-CN", "markers": ("RemGraph", "install.sh")},
-    {"path": "/en/", "lang": "en", "markers": ("RemGraph", "install.sh")},
+    {"path": "/", "lang": "en", "markers": ("RemGraph", "install.sh")},
+    {"path": "/zh/", "lang": "zh-CN", "markers": ("RemGraph", "install.sh")},
     {"path": "/vi/", "lang": "vi", "markers": ("RemGraph", "install.sh")},
-    {"path": "/docs/", "lang": "zh-CN", "markers": ("RemGraph", "/docs/guide/install")},
-    {"path": "/en/docs/", "lang": "en", "markers": ("RemGraph", "/en/docs/guide/install")},
+    {"path": "/docs/", "lang": "en", "markers": ("RemGraph", "/docs/guide/install")},
+    {"path": "/zh/docs/", "lang": "zh-CN", "markers": ("RemGraph", "/zh/docs/guide/install")},
     {"path": "/vi/docs/", "lang": "vi", "markers": ("RemGraph", "/vi/docs/guide/install")},
-    {"path": "/en/docs/guide/install", "lang": "en", "markers": ("install.sh", "install.ps1", "cargo install")},
-    {"path": "/en/docs/reference/cli", "lang": "en", "markers": ("full-subcommand-table", "rem-graph")},
-    {"path": "/en/docs/reference/mcp", "lang": "en", "markers": ("quick-register", "rem_graph_")},
+    {"path": "/docs/guide/install", "lang": "en", "markers": ("install.sh", "install.ps1", "cargo install")},
+    {"path": "/docs/reference/cli", "lang": "en", "markers": ("full-subcommand-table", "rem-graph")},
+    {"path": "/docs/reference/mcp", "lang": "en", "markers": ("quick-register", "rem_graph_")},
 )
 
 LIVE_ASSET_CHECKS: tuple[dict[str, str], ...] = (
@@ -65,22 +65,22 @@ LIVE_ASSET_CHECKS: tuple[dict[str, str], ...] = (
 
 MAINTENANCE_CHECK_PATHS: tuple[str, ...] = (
     "/",
-    "/en/",
+    "/zh/",
     "/vi/",
-    "/en/docs/guide/install",
-    "/en/docs/reference/cli",
+    "/docs/guide/install",
+    "/docs/reference/cli",
 )
 
 SITEMAP_REQUIRED_PATHS: tuple[str, ...] = (
     "/",
-    "/en/",
+    "/zh/",
     "/vi/",
     "/docs/",
-    "/en/docs/",
+    "/zh/docs/",
     "/vi/docs/",
-    "/en/docs/guide/install",
-    "/en/docs/reference/cli",
-    "/en/docs/reference/mcp",
+    "/docs/guide/install",
+    "/docs/reference/cli",
+    "/docs/reference/mcp",
 )
 
 

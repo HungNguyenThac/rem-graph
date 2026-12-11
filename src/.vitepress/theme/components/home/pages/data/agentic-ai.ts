@@ -89,7 +89,7 @@ export const AGENTIC_AI_DATA: LocalizedUseCasePage = {
           "rem_graph_flow & rem_graph_callers — verify declared business flows and trace exact callers before refactoring.",
           "Custom tool surface via REM_GRAPH_MCP_TOOLS (including impact, callees, check, status, files, export).",
         ],
-        cta: { label: "Read Full MCP Reference →", href: "/en/docs/reference/mcp" },
+        cta: { label: "Read Full MCP Reference →", href: "/docs/reference/mcp" },
         theme: "light",
         visual: {
           kind: "table",
@@ -293,7 +293,7 @@ export const AGENTIC_AI_DATA: LocalizedUseCasePage = {
           "rem_graph_flow 与 rem_graph_callers — 核验声明的业务链路并在重构前精确追踪全部调用方。",
           "支持通过 REM_GRAPH_MCP_TOOLS 自定义工具列表（涵盖 impact、callees、check、status、files、export）。",
         ],
-        cta: { label: "阅读完整 MCP 参考 (English) →", href: "/en/docs/reference/mcp" },
+        cta: { label: "阅读完整 MCP 参考 (English) →", href: "/docs/reference/mcp" },
         theme: "light",
         visual: {
           kind: "table",
@@ -497,7 +497,7 @@ export const AGENTIC_AI_DATA: LocalizedUseCasePage = {
           "rem_graph_flow & rem_graph_callers — kiểm chứng luồng nghiệp vụ khai báo và truy vết đủ caller trước khi refactor.",
           "Tùy biến danh sách công cụ qua REM_GRAPH_MCP_TOOLS (gồm impact, callees, check, status, files, export).",
         ],
-        cta: { label: "Đọc tham chiếu MCP đầy đủ (English) →", href: "/en/docs/reference/mcp" },
+        cta: { label: "Đọc tham chiếu MCP đầy đủ (English) →", href: "/docs/reference/mcp" },
         theme: "light",
         visual: {
           kind: "table",

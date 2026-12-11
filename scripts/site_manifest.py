@@ -13,8 +13,8 @@ from pathlib import Path
 REPO_BLOB_BASE = "https://github.com/HungNguyenThac/rem-graph/blob/main/"
 
 LOCALES: dict[str, dict[str, str]] = {
-    "zh": {"prefix": "", "lang": "zh-CN"},
-    "en": {"prefix": "/en", "lang": "en"},
+    "en": {"prefix": "", "lang": "en"},
+    "zh": {"prefix": "/zh", "lang": "zh-CN"},
     "vi": {"prefix": "/vi", "lang": "vi"},
 }
 
@@ -56,7 +56,7 @@ class ReferenceDoc:
 
     @property
     def en_url(self) -> str:
-        return f"/en/docs/{self.section}/{self.slug}"
+        return f"/docs/{self.section}/{self.slug}"
 
     def locale_url(self, locale: str) -> str:
         prefix = LOCALES[locale]["prefix"]
@@ -144,8 +144,8 @@ FORBIDDEN_DIST_SUBSTRINGS: tuple[str, ...] = (
 FORBIDDEN_DIST_SUBSTRINGS_ALLOWLIST: dict[str, frozenset[str]] = {
     "codegraph-rust": frozenset(
         {
-            "/en/docs/dev/benchmark-comparison",
-            "/en/docs/dev/equivalence",
+            "/docs/dev/benchmark-comparison",
+            "/docs/dev/equivalence",
         }
     ),
 }
@@ -240,7 +240,7 @@ def source_to_site_url_map(repo_root: Path | None = None) -> dict[str, str]:
     for ref in REFERENCE_DOCS:
         mapping[ref.source] = ref.en_url
     # Legacy docs/site home pages map to the new locale homes if ever linked
-    mapping["docs/site/index.md"] = "/"
-    mapping["docs/site/en/index.md"] = "/en/"
+    mapping["docs/site/index.md"] = "/zh/"
+    mapping["docs/site/en/index.md"] = "/"
     mapping["docs/site/vi/index.md"] = "/vi/"
     return mapping

@@ -4,9 +4,9 @@ export type WorkloadId = "terms-gate" | "business-flows" | "layer-lens" | "local
 export const REPO_URL = "https://github.com/HungNguyenThac/rem-graph";
 
 export const LOCALE_LINKS: ReadonlyArray<{ locale: HomeLocale; label: string; short: string; href: string }> = [
-  { locale: "en", label: "English", short: "EN", href: "/en/" },
+  { locale: "en", label: "English", short: "EN", href: "/" },
   { locale: "vi", label: "Tiếng Việt", short: "VI", href: "/vi/" },
-  { locale: "zh", label: "简体中文", short: "中文", href: "/" },
+  { locale: "zh", label: "简体中文", short: "中文", href: "/zh/" },
 ];
 
 const MARKETING_PATHS = new Set([
@@ -36,10 +36,20 @@ const MARKETING_PATHS = new Set([
   "/customer-stories",
 ]);
 
+const EN_ONLY_DOC_PATHS = new Set([
+  "/docs/reference/cli",
+  "/docs/reference/mcp",
+  "/docs/reference/ui",
+  "/docs/reference/languages",
+  "/docs/reference/godot",
+  "/docs/reference/troubleshooting",
+]);
+
 export function localizePath(href: string, locale: HomeLocale): string {
   const basePath = href.split("#")[0].split("?")[0];
+  if (basePath.startsWith("/docs/dev/") || EN_ONLY_DOC_PATHS.has(basePath)) return href;
   if (!href.startsWith("/docs/") && !MARKETING_PATHS.has(basePath)) return href;
-  const prefix = locale === "zh" ? "" : `/${locale}`;
+  const prefix = locale === "en" ? "" : `/${locale}`;
   return `${prefix}${href}`;
 }
 
@@ -380,8 +390,8 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
               items: [
                 { title: "Engineering Blog", desc: "Release notes, architecture deep dives & benchmarks", href: "/blog" },
                 { title: "Quick Start", desc: "Index your first repo and run explore in 2 minutes", href: "/docs/guide/quick-start" },
-                { title: "System Architecture", desc: "Storage layout, daemon & MVCC query pipeline", href: "/en/docs/dev/architecture" },
-                { title: "Benchmarks", desc: "Click 8.1.7 & 39k-file monorepo measurements", href: "/en/docs/dev/benchmark-results" },
+                { title: "System Architecture", desc: "Storage layout, daemon & MVCC query pipeline", href: "/docs/dev/architecture" },
+                { title: "Benchmarks", desc: "Click 8.1.7 & 39k-file monorepo measurements", href: "/docs/dev/benchmark-results" },
                 { title: "FAQ", desc: "Common questions about indexing & agents", href: "/docs/reference/faq" },
               ],
             },
@@ -690,7 +700,7 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           title: "CLI & MCP Equivalence: One Deterministic Graph for Humans and Agents",
           cta: "Read reference",
           img: "/rem-graph-overview-dark.webp",
-          href: "/en/docs/reference/mcp",
+          href: "/docs/reference/mcp",
         },
       ],
     },
@@ -731,20 +741,20 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           heading: "Agents & CLI",
           links: [
             { label: "Agents Guide", href: "/docs/guide/agents" },
-            { label: "CLI Reference", href: "/en/docs/reference/cli" },
-            { label: "MCP Reference", href: "/en/docs/reference/mcp" },
-            { label: "Languages", href: "/en/docs/reference/languages" },
-            { label: "Godot Audit", href: "/en/docs/reference/godot" },
+            { label: "CLI Reference", href: "/docs/reference/cli" },
+            { label: "MCP Reference", href: "/docs/reference/mcp" },
+            { label: "Languages", href: "/docs/reference/languages" },
+            { label: "Godot Audit", href: "/docs/reference/godot" },
           ],
         },
         {
           heading: "Architecture",
           links: [
             { label: "Docs Home", href: "/docs/" },
-            { label: "System Architecture", href: "/en/docs/dev/architecture" },
-            { label: "Data Model", href: "/en/docs/dev/data-model" },
-            { label: "Benchmarks", href: "/en/docs/dev/benchmark-results" },
-            { label: "Troubleshooting", href: "/en/docs/reference/troubleshooting" },
+            { label: "System Architecture", href: "/docs/dev/architecture" },
+            { label: "Data Model", href: "/docs/dev/data-model" },
+            { label: "Benchmarks", href: "/docs/dev/benchmark-results" },
+            { label: "Troubleshooting", href: "/docs/reference/troubleshooting" },
           ],
         },
         {
@@ -885,8 +895,8 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
               items: [
                 { title: "工程博客", desc: "版本发布说明、架构深潜与可复现基准测试", href: "/blog" },
                 { title: "快速上手", desc: "两分钟完成首个仓库索引与 explore 查询", href: "/docs/guide/quick-start" },
-                { title: "系统架构 (English)", desc: "存储布局、共享守护进程与 MVCC 查询流水线", href: "/en/docs/dev/architecture" },
-                { title: "基准测试结果 (English)", desc: "Click 8.1.7 与 39k 单仓实测数据", href: "/en/docs/dev/benchmark-results" },
+                { title: "系统架构 (English)", desc: "存储布局、共享守护进程与 MVCC 查询流水线", href: "/docs/dev/architecture" },
+                { title: "基准测试结果 (English)", desc: "Click 8.1.7 与 39k 单仓实测数据", href: "/docs/dev/benchmark-results" },
                 { title: "常见问题", desc: "关于索引、分支隔离与编码助手的常见疑问", href: "/docs/reference/faq" },
               ],
             },
@@ -1195,7 +1205,7 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           title: "CLI 与 MCP 行为等价：人机共享同一份确定性图谱",
           cta: "查看参考",
           img: "/rem-graph-overview-dark.webp",
-          href: "/en/docs/reference/mcp",
+          href: "/docs/reference/mcp",
         },
       ],
     },
@@ -1236,20 +1246,20 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           heading: "助手与 CLI",
           links: [
             { label: "接入编码助手", href: "/docs/guide/agents" },
-            { label: "CLI 参考 (English)", href: "/en/docs/reference/cli" },
-            { label: "MCP 参考 (English)", href: "/en/docs/reference/mcp" },
-            { label: "支持语言 (English)", href: "/en/docs/reference/languages" },
-            { label: "Godot 支持 (English)", href: "/en/docs/reference/godot" },
+            { label: "CLI 参考 (English)", href: "/docs/reference/cli" },
+            { label: "MCP 参考 (English)", href: "/docs/reference/mcp" },
+            { label: "支持语言 (English)", href: "/docs/reference/languages" },
+            { label: "Godot 支持 (English)", href: "/docs/reference/godot" },
           ],
         },
         {
           heading: "架构",
           links: [
             { label: "文档目录", href: "/docs/" },
-            { label: "系统架构 (English)", href: "/en/docs/dev/architecture" },
-            { label: "数据模型 (English)", href: "/en/docs/dev/data-model" },
-            { label: "基准测试 (English)", href: "/en/docs/dev/benchmark-results" },
-            { label: "故障排查 (English)", href: "/en/docs/reference/troubleshooting" },
+            { label: "系统架构 (English)", href: "/docs/dev/architecture" },
+            { label: "数据模型 (English)", href: "/docs/dev/data-model" },
+            { label: "基准测试 (English)", href: "/docs/dev/benchmark-results" },
+            { label: "故障排查 (English)", href: "/docs/reference/troubleshooting" },
           ],
         },
         {
@@ -1390,8 +1400,8 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
               items: [
                 { title: "Blog kỹ thuật", desc: "Ghi chú phát hành, kiến trúc & benchmark tái lập", href: "/blog" },
                 { title: "Bắt đầu nhanh", desc: "Lập index dự án đầu tiên và chạy explore trong 2 phút", href: "/docs/guide/quick-start" },
-                { title: "Kiến trúc hệ thống (English)", desc: "Bố cục lưu trữ, daemon & đường ống truy vấn MVCC", href: "/en/docs/dev/architecture" },
-                { title: "Kết quả benchmark (English)", desc: "Số liệu thực tế trên Click 8.1.7 & monorepo 39k tệp", href: "/en/docs/dev/benchmark-results" },
+                { title: "Kiến trúc hệ thống (English)", desc: "Bố cục lưu trữ, daemon & đường ống truy vấn MVCC", href: "/docs/dev/architecture" },
+                { title: "Kết quả benchmark (English)", desc: "Số liệu thực tế trên Click 8.1.7 & monorepo 39k tệp", href: "/docs/dev/benchmark-results" },
                 { title: "Câu hỏi thường gặp", desc: "Giải đáp về lập index và tích hợp coding agent", href: "/docs/reference/faq" },
               ],
             },
@@ -1700,7 +1710,7 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           title: "Tương đương CLI & MCP: Một đồ thị xác định cho người và AI agent",
           cta: "Xem tham chiếu",
           img: "/rem-graph-overview-dark.webp",
-          href: "/en/docs/reference/mcp",
+          href: "/docs/reference/mcp",
         },
       ],
     },
@@ -1741,20 +1751,20 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           heading: "Agents & CLI",
           links: [
             { label: "Hướng dẫn Agents", href: "/docs/guide/agents" },
-            { label: "Tham chiếu CLI (English)", href: "/en/docs/reference/cli" },
-            { label: "Tham chiếu MCP (English)", href: "/en/docs/reference/mcp" },
-            { label: "Ngôn ngữ (English)", href: "/en/docs/reference/languages" },
-            { label: "Kiểm tra Godot (English)", href: "/en/docs/reference/godot" },
+            { label: "Tham chiếu CLI (English)", href: "/docs/reference/cli" },
+            { label: "Tham chiếu MCP (English)", href: "/docs/reference/mcp" },
+            { label: "Ngôn ngữ (English)", href: "/docs/reference/languages" },
+            { label: "Kiểm tra Godot (English)", href: "/docs/reference/godot" },
           ],
         },
         {
           heading: "Kiến trúc",
           links: [
             { label: "Mục lục tài liệu", href: "/docs/" },
-            { label: "Kiến trúc hệ thống (English)", href: "/en/docs/dev/architecture" },
-            { label: "Mô hình dữ liệu (English)", href: "/en/docs/dev/data-model" },
-            { label: "Benchmark (English)", href: "/en/docs/dev/benchmark-results" },
-            { label: "Xử lý sự cố (English)", href: "/en/docs/reference/troubleshooting" },
+            { label: "Kiến trúc hệ thống (English)", href: "/docs/dev/architecture" },
+            { label: "Mô hình dữ liệu (English)", href: "/docs/dev/data-model" },
+            { label: "Benchmark (English)", href: "/docs/dev/benchmark-results" },
+            { label: "Xử lý sự cố (English)", href: "/docs/reference/troubleshooting" },
           ],
         },
         {

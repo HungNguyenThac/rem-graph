@@ -58,11 +58,11 @@ function makeSidebar(
 ): DefaultTheme.SidebarItem[] {
   const enRef = (slug: string, name: string) => ({
     text: labels.enTag ? `${name} (${labels.enTag})` : name,
-    link: `/en/docs/reference/${slug}`,
+    link: `/docs/reference/${slug}`,
   });
   const enDev = (slug: string, name: string) => ({
     text: labels.enTag ? `${name} (${labels.enTag})` : name,
-    link: `/en/docs/dev/${slug}`,
+    link: `/docs/dev/${slug}`,
   });
 
   return [
@@ -213,62 +213,20 @@ export default defineConfig({
   },
   locales: {
     root: {
-      label: "简体中文",
-      lang: "zh-CN",
-      description: LOCALE_SEO.zh.description,
-      link: "/",
-      themeConfig: {
-        nav: [
-          { text: "首页", link: "/" },
-          { text: "文档", link: "/docs/" },
-          { text: "安装", link: "/docs/guide/install" },
-          { text: "CLI (English)", link: "/en/docs/reference/cli" },
-          { text: "MCP (English)", link: "/en/docs/reference/mcp" },
-        ],
-        sidebar: {
-          "/docs/": makeSidebar("", {
-            overview: "开始",
-            docsHome: "文档目录",
-            guide: "使用指南",
-            whatIs: "什么是 RemGraph",
-            install: "安装",
-            quickStart: "快速上手",
-            agents: "接入编码助手",
-            configuration: "配置",
-            viewer: "浏览器查看器",
-            keepingCurrent: "保持索引同步",
-            more: "更多",
-            faq: "常见问题",
-            community: "社区",
-            privacy: "隐私",
-            developers: "开发者",
-            reference: "参考文档（英文）",
-            devReference: "架构与基准（英文）",
-            enTag: "English",
-          }),
-        },
-        langMenuLabel: "语言",
-        sidebarMenuLabel: "菜单",
-        returnToTopLabel: "返回顶部",
-        darkModeSwitchLabel: "主题",
-        outline: { level: [2, 3], label: "本页目录" },
-      },
-    },
-    en: {
       label: "English",
       lang: "en",
       description: LOCALE_SEO.en.description,
-      link: "/en/",
+      link: "/",
       themeConfig: {
         nav: [
-          { text: "Home", link: "/en/" },
-          { text: "Documentation", link: "/en/docs/" },
-          { text: "Install", link: "/en/docs/guide/install" },
-          { text: "CLI", link: "/en/docs/reference/cli" },
-          { text: "MCP", link: "/en/docs/reference/mcp" },
+          { text: "Home", link: "/" },
+          { text: "Documentation", link: "/docs/" },
+          { text: "Install", link: "/docs/guide/install" },
+          { text: "CLI", link: "/docs/reference/cli" },
+          { text: "MCP", link: "/docs/reference/mcp" },
         ],
         sidebar: {
-          "/en/docs/": makeSidebar("/en", {
+          "/docs/": makeSidebar("", {
             overview: "Start",
             docsHome: "Documentation",
             guide: "Guide",
@@ -296,6 +254,48 @@ export default defineConfig({
         outline: { level: [2, 3], label: "On this page" },
       },
     },
+    zh: {
+      label: "简体中文",
+      lang: "zh-CN",
+      description: LOCALE_SEO.zh.description,
+      link: "/zh/",
+      themeConfig: {
+        nav: [
+          { text: "首页", link: "/zh/" },
+          { text: "文档", link: "/zh/docs/" },
+          { text: "安装", link: "/zh/docs/guide/install" },
+          { text: "CLI (English)", link: "/docs/reference/cli" },
+          { text: "MCP (English)", link: "/docs/reference/mcp" },
+        ],
+        sidebar: {
+          "/zh/docs/": makeSidebar("/zh", {
+            overview: "开始",
+            docsHome: "文档目录",
+            guide: "使用指南",
+            whatIs: "什么是 RemGraph",
+            install: "安装",
+            quickStart: "快速上手",
+            agents: "接入编码助手",
+            configuration: "配置",
+            viewer: "浏览器查看器",
+            keepingCurrent: "保持索引同步",
+            more: "更多",
+            faq: "常见问题",
+            community: "社区",
+            privacy: "隐私",
+            developers: "开发者",
+            reference: "参考文档（英文）",
+            devReference: "架构与基准（英文）",
+            enTag: "English",
+          }),
+        },
+        langMenuLabel: "语言",
+        sidebarMenuLabel: "菜单",
+        returnToTopLabel: "返回顶部",
+        darkModeSwitchLabel: "主题",
+        outline: { level: [2, 3], label: "本页目录" },
+      },
+    },
     vi: {
       label: "Tiếng Việt",
       lang: "vi",
@@ -306,8 +306,8 @@ export default defineConfig({
           { text: "Trang chủ", link: "/vi/" },
           { text: "Tài liệu", link: "/vi/docs/" },
           { text: "Cài đặt", link: "/vi/docs/guide/install" },
-          { text: "CLI (English)", link: "/en/docs/reference/cli" },
-          { text: "MCP (English)", link: "/en/docs/reference/mcp" },
+          { text: "CLI (English)", link: "/docs/reference/cli" },
+          { text: "MCP (English)", link: "/docs/reference/mcp" },
         ],
         sidebar: {
           "/vi/docs/": makeSidebar("/vi", {

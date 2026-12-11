@@ -10,7 +10,7 @@ export const CUSTOMER_STORIES_DATA: Record<HomeLocale, BlogHubCopy<CaseStudyCate
       title: "Verified engineering outcomes on real repositories.",
       subtitle:
         "No fabricated quotes or synthetic slides. Every RemGraph case study is backed by reproducible repository measurements — from Click 8.1.7 branch isolation to a 39,451-file multi-agent monorepo.",
-      primaryCta: { label: "Read Benchmark Comparison", href: "/en/docs/dev/benchmark-comparison" },
+      primaryCta: { label: "Read Benchmark Comparison", href: "/docs/dev/benchmark-comparison" },
       secondaryCta: { label: "Explore Enterprise & Layer-Lens", href: "/enterprise" },
     },
     featured: {
@@ -151,7 +151,7 @@ export const CUSTOMER_STORIES_DATA: Record<HomeLocale, BlogHubCopy<CaseStudyCate
       title: "来自真实代码库的可验证工程成果。",
       subtitle:
         "拒绝虚构客户背书。RemGraph 的每一篇实践案例均基于可复现的仓库实测——从 Click 8.1.7 分支隔离验证到 39,451 文件多 Agent 大型单仓。",
-      primaryCta: { label: "查看基准对比表", href: "/en/docs/dev/benchmark-comparison" },
+      primaryCta: { label: "查看基准对比表", href: "/docs/dev/benchmark-comparison" },
       secondaryCta: { label: "了解团队与 Layer-Lens", href: "/enterprise" },
     },
     featured: {
@@ -292,7 +292,7 @@ export const CUSTOMER_STORIES_DATA: Record<HomeLocale, BlogHubCopy<CaseStudyCate
       title: "Kết quả kỹ thuật đã kiểm chứng trên kho mã thực tế.",
       subtitle:
         "Không trích dẫn ảo hay slide tiếp thị. Mọi case study của RemGraph đều gắn với số liệu đo tái lập được — từ tách nhánh trên Click 8.1.7 đến monorepo đa agent 39,451 tệp.",
-      primaryCta: { label: "Xem bảng so sánh Benchmark", href: "/en/docs/dev/benchmark-comparison" },
+      primaryCta: { label: "Xem bảng so sánh Benchmark", href: "/docs/dev/benchmark-comparison" },
       secondaryCta: { label: "Khám phá Enterprise & Layer-Lens", href: "/enterprise" },
     },
     featured: {

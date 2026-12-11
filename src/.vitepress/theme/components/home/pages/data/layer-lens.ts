@@ -22,7 +22,7 @@ export const LAYER_LENS_DATA: LocalizedProductPage = {
       subtitle:
         "Run parallel git worktrees and multi-agent feature branches without duplicating gigabyte indexes. Layer-Lens attaches a 3.0 MiB delta layer in 8.1 s — 980× smaller than re-indexing — while keeping callers and impact strictly branch-isolated.",
       primaryCta: { label: "Download RemGraph", href: "/download" },
-      secondaryCta: { label: "Read Benchmark Evidence", href: "/en/docs/dev/benchmark-comparison" },
+      secondaryCta: { label: "Read Benchmark Evidence", href: "/docs/dev/benchmark-comparison" },
       theme: "dark",
       visual: {
         kind: "flow",
@@ -49,7 +49,7 @@ export const LAYER_LENS_DATA: LocalizedProductPage = {
           "Root symbols remain immediately visible inside every child layer with zero duplicate storage.",
           "Symbols added or refactored in a ticket branch stay strictly invisible to main and sibling branches.",
         ],
-        cta: { label: "See Full Benchmark Table →", href: "/en/docs/dev/benchmark-comparison" },
+        cta: { label: "See Full Benchmark Table →", href: "/docs/dev/benchmark-comparison" },
         theme: "light",
         visual: {
           kind: "table",
@@ -75,7 +75,7 @@ export const LAYER_LENS_DATA: LocalizedProductPage = {
           "Merge & rebase safe: child sync pauses cleanly during git merge/rebase and retries automatically every 30 s until git finishes.",
           "Re-anchor or prune anytime with rem-graph sync --reanchor and rem-graph layers prune --merged.",
         ],
-        cta: { label: "Read Layered Storage Model →", href: "/en/docs/dev/data-model" },
+        cta: { label: "Read Layered Storage Model →", href: "/docs/dev/data-model" },
         reverse: true,
         theme: "surface",
         visual: {
@@ -95,7 +95,7 @@ export const LAYER_LENS_DATA: LocalizedProductPage = {
           "rem-graph layers lists every active branch layer (supports --json for orchestration scripts).",
           "rem-graph uninit in a child worktree removes only that branch's layer — never the shared root.",
         ],
-        cta: { label: "Read CLI Reference →", href: "/en/docs/reference/cli" },
+        cta: { label: "Read CLI Reference →", href: "/docs/reference/cli" },
         theme: "dark",
         visual: {
           kind: "code",
@@ -142,7 +142,7 @@ export const LAYER_LENS_DATA: LocalizedProductPage = {
       subtitle:
         "并行开启多个 git worktree 与多编码助手分支时，无需复制 GB 级索引。Layer-Lens 在 8.1 s 内挂载 3.0 MiB 子分支增量层（体积缩小 980×），让每个工作树的 callers 与 impact 严格隔离。",
       primaryCta: { label: "下载安装 RemGraph", href: "/download" },
-      secondaryCta: { label: "查看实测基准 (English)", href: "/en/docs/dev/benchmark-comparison" },
+      secondaryCta: { label: "查看实测基准 (English)", href: "/docs/dev/benchmark-comparison" },
       theme: "dark",
       visual: {
         kind: "flow",
@@ -169,7 +169,7 @@ export const LAYER_LENS_DATA: LocalizedProductPage = {
           "子层天然可见主干全部符号，零重复磁盘占用。",
           "工单分支新增或重构的符号严格隔离，绝不泄漏到 main 或其他兄弟分支。",
         ],
-        cta: { label: "查看完整基准对比 (English) →", href: "/en/docs/dev/benchmark-comparison" },
+        cta: { label: "查看完整基准对比 (English) →", href: "/docs/dev/benchmark-comparison" },
         theme: "light",
         visual: {
           kind: "table",
@@ -195,7 +195,7 @@ export const LAYER_LENS_DATA: LocalizedProductPage = {
           "merge/rebase 安全：子工作树处于合并或变基中时自动暂停写入，每 30 秒重试直至 Git 完成。",
           "随时使用 rem-graph sync --reanchor 重锚，或用 rem-graph layers prune --merged 清理已合并分支层。",
         ],
-        cta: { label: "阅读分层数据模型 (English) →", href: "/en/docs/dev/data-model" },
+        cta: { label: "阅读分层数据模型 (English) →", href: "/docs/dev/data-model" },
         reverse: true,
         theme: "surface",
         visual: {
@@ -214,7 +214,7 @@ export const LAYER_LENS_DATA: LocalizedProductPage = {
           "rem-graph layers 列出全部活跃分支层（支持 --json 供自动化脚本解析）。",
           "在子工作树执行 rem-graph uninit 仅移除当前分支层，绝不删掉共享主索引。",
         ],
-        cta: { label: "查看 CLI 参考 (English) →", href: "/en/docs/reference/cli" },
+        cta: { label: "查看 CLI 参考 (English) →", href: "/docs/reference/cli" },
         theme: "dark",
         visual: {
           kind: "code",
@@ -261,7 +261,7 @@ export const LAYER_LENS_DATA: LocalizedProductPage = {
       subtitle:
         "Chạy song song nhiều git worktree và nhiều coding agent mà không nhân bản hàng gigabyte index. Layer-Lens gắn lớp delta 3.0 MiB trong 8.1 s — nhỏ hơn 980× so với lập lại index — giữ callers và impact tách bạch hoàn toàn theo nhánh.",
       primaryCta: { label: "Tải xuống RemGraph", href: "/download" },
-      secondaryCta: { label: "Xem số liệu Benchmark (English)", href: "/en/docs/dev/benchmark-comparison" },
+      secondaryCta: { label: "Xem số liệu Benchmark (English)", href: "/docs/dev/benchmark-comparison" },
       theme: "dark",
       visual: {
         kind: "flow",
@@ -288,7 +288,7 @@ export const LAYER_LENS_DATA: LocalizedProductPage = {
           "Mọi symbol của nhánh gốc đều truy vấn được ngay trong lớp con mà không lưu trùng lặp.",
           "Symbol mới thêm hoặc refactor trên nhánh ticket hoàn toàn vô hình với main và các nhánh song song khác.",
         ],
-        cta: { label: "Xem bảng benchmark chi tiết (English) →", href: "/en/docs/dev/benchmark-comparison" },
+        cta: { label: "Xem bảng benchmark chi tiết (English) →", href: "/docs/dev/benchmark-comparison" },
         theme: "light",
         visual: {
           kind: "table",
@@ -314,7 +314,7 @@ export const LAYER_LENS_DATA: LocalizedProductPage = {
           "An toàn khi merge & rebase: lớp con tự tạm dừng ghi trong lúc git đang merge/rebase và thử lại mỗi 30 giây tới khi xong.",
           "Dễ dàng neo lại hoặc dọn lớp bằng rem-graph sync --reanchor và rem-graph layers prune --merged.",
         ],
-        cta: { label: "Xem mô hình lưu trữ phân lớp (English) →", href: "/en/docs/dev/data-model" },
+        cta: { label: "Xem mô hình lưu trữ phân lớp (English) →", href: "/docs/dev/data-model" },
         reverse: true,
         theme: "surface",
         visual: {
@@ -334,7 +334,7 @@ export const LAYER_LENS_DATA: LocalizedProductPage = {
           "rem-graph layers liệt kê mọi lớp nhánh đang hoạt động (hỗ trợ --json cho script tự động).",
           "rem-graph uninit trong worktree con chỉ xóa lớp của nhánh đó — không bao giờ xóa kho chung.",
         ],
-        cta: { label: "Xem Tham chiếu CLI (English) →", href: "/en/docs/reference/cli" },
+        cta: { label: "Xem Tham chiếu CLI (English) →", href: "/docs/reference/cli" },
         theme: "dark",
         visual: {
           kind: "code",

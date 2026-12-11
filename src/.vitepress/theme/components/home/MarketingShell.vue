@@ -51,7 +51,7 @@ const isDarkClient = computed(() => isHydrated.value && isDark.value);
 const isDarkNav = computed(() => isDarkClient.value || isOverDarkBand.value);
 const link = (href: string) => localizePath(href, props.locale);
 
-const localeHomeHref = (targetLocale: HomeLocale) => (targetLocale === "zh" ? "/" : `/${targetLocale}/`);
+const localeHomeHref = (targetLocale: HomeLocale) => (targetLocale === "en" ? "/" : `/${targetLocale}/`);
 
 const normalizeSubpagePath = (rawPath: string): string => {
   const trimmed = rawPath.trim().replace(/\/+$/, "");
@@ -68,7 +68,7 @@ const localeHref = (targetLocale: HomeLocale) => {
     if (props.pagePath) {
       const normalized = normalizeSubpagePath(props.pagePath);
       if (normalized === "/") return localeHomeHref(targetLocale);
-      return targetLocale === "zh" ? normalized : `/${targetLocale}${normalized}`;
+      return targetLocale === "en" ? normalized : `/${targetLocale}${normalized}`;
     }
     if (route.path && route.path !== "/") {
       const cleanRoute = route.path.replace(/\/+$/, "");
@@ -90,7 +90,7 @@ const localeHref = (targetLocale: HomeLocale) => {
   }
   const normalized = normalizeSubpagePath(props.pagePath);
   if (normalized === "/") return localeHomeHref(targetLocale);
-  return targetLocale === "zh" ? normalized : `/${targetLocale}${normalized}`;
+  return targetLocale === "en" ? normalized : `/${targetLocale}${normalized}`;
 };
 
 const resolvedBrandHref = computed(() => (props.isHome ? "#top" : localeHomeHref(props.locale)));

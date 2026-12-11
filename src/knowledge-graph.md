@@ -1,7 +1,7 @@
 ---
 layout: page
-title: 代码库知识图谱 — RemGraph
-description: 38 种语言与模板解析器、symbols/calls/imports/inheritance/types 确定性图谱、MVCC SQLite/FTS5 存储与 Godot 静态资源审计。
+title: Codebase Knowledge Graph — RemGraph
+description: 38 language & template extractors, deterministic symbols/calls/imports/inheritance/types graph, MVCC SQLite/FTS5 storage, and static Godot resource audit.
 pageClass: rg-home-page
 aside: false
 ---
@@ -10,4 +10,4 @@ aside: false
 import { KNOWLEDGE_GRAPH_DATA } from "./.vitepress/theme/components/home/pages/data/knowledge-graph";
 </script>
 
-<UseCasePage :data="KNOWLEDGE_GRAPH_DATA" locale="zh" />
+<UseCasePage :data="KNOWLEDGE_GRAPH_DATA" locale="en" />

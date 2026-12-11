@@ -118,7 +118,7 @@ export const EXECUTION_FLOW_TRACING_DATA: LocalizedUseCasePage = {
           "Schema v13 tracks resolved_refs and unresolved_refs cleanly per layer.",
           "Zero LLM calls and deterministic output across CLI, MCP, and Viewer.",
         ],
-        cta: { label: "Read Data Model & Edge Provenance →", href: "/en/docs/dev/data-model" },
+        cta: { label: "Read Data Model & Edge Provenance →", href: "/docs/dev/data-model" },
         theme: "dark",
         visual: {
           kind: "code",
@@ -316,7 +316,7 @@ export const EXECUTION_FLOW_TRACING_DATA: LocalizedUseCasePage = {
           "Schema v13 按层独立追踪 resolved_refs 与 unresolved_refs。",
           "零 LLM 调用，CLI、MCP 与查看器三端输出完全一致。",
         ],
-        cta: { label: "阅读数据模型与边溯源 (English) →", href: "/en/docs/dev/data-model" },
+        cta: { label: "阅读数据模型与边溯源 (English) →", href: "/docs/dev/data-model" },
         theme: "dark",
         visual: {
           kind: "code",
@@ -514,7 +514,7 @@ export const EXECUTION_FLOW_TRACING_DATA: LocalizedUseCasePage = {
           "Schema v13 theo dõi sạch resolved_refs và unresolved_refs theo từng lớp.",
           "0 lần gọi LLM và đầu ra nhất quán tuyệt đối giữa CLI, MCP và Viewer.",
         ],
-        cta: { label: "Đọc Mô hình dữ liệu & Nguồn gốc cạnh (English) →", href: "/en/docs/dev/data-model" },
+        cta: { label: "Đọc Mô hình dữ liệu & Nguồn gốc cạnh (English) →", href: "/docs/dev/data-model" },
         theme: "dark",
         visual: {
           kind: "code",

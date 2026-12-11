@@ -23,7 +23,7 @@ export const SUPPORT_DATA: LocalizedProductPage = {
       subtitle:
         "RemGraph runs 100% locally under the MIT license. Troubleshoot indexing, MCP stdio/HTTP setup, or Layer-Lens worktrees with built-in debug logs, reproducible docs, and direct maintainer channels on GitHub.",
       primaryCta: { label: "Open GitHub Issues", href: `${REPO_URL}/issues`, external: true },
-      secondaryCta: { label: "Read Troubleshooting Guide", href: "/en/docs/reference/troubleshooting" },
+      secondaryCta: { label: "Read Troubleshooting Guide", href: "/docs/reference/troubleshooting" },
       theme: "dark",
       visual: {
         kind: "code",
@@ -51,7 +51,7 @@ export const SUPPORT_DATA: LocalizedProductPage = {
           "Verify Layer-Lens parent/child branch mappings with rem-graph layers <project>.",
           "Check MCP configuration paths for Claude Code, Cursor, Codex, and OpenCode in the Agents Guide.",
         ],
-        cta: { label: "Open Troubleshooting Docs →", href: "/en/docs/reference/troubleshooting" },
+        cta: { label: "Open Troubleshooting Docs →", href: "/docs/reference/troubleshooting" },
         theme: "light",
         visual: {
           kind: "table",
@@ -149,7 +149,7 @@ export const SUPPORT_DATA: LocalizedProductPage = {
       subtitle:
         "RemGraph 基于 MIT 协议 100% 本机运行。通过内置调试日志、可复现排障文档与 GitHub 维护者渠道，快速解决索引、MCP stdio/HTTP 配置与 Layer-Lens 多工作树问题。",
       primaryCta: { label: "打开 GitHub Issues", href: `${REPO_URL}/issues`, external: true },
-      secondaryCta: { label: "阅读故障排查指南", href: "/en/docs/reference/troubleshooting" },
+      secondaryCta: { label: "阅读故障排查指南", href: "/docs/reference/troubleshooting" },
       theme: "dark",
       visual: {
         kind: "code",
@@ -177,7 +177,7 @@ export const SUPPORT_DATA: LocalizedProductPage = {
           "使用 rem-graph layers <project> 检查 Layer-Lens 父子分支挂载关系。",
           "在编码助手接入指南中核对 Claude Code、Cursor、Codex 与 OpenCode 的 MCP 配置路径。",
         ],
-        cta: { label: "打开故障排查文档 →", href: "/en/docs/reference/troubleshooting" },
+        cta: { label: "打开故障排查文档 →", href: "/docs/reference/troubleshooting" },
         theme: "light",
         visual: {
           kind: "table",
@@ -275,7 +275,7 @@ export const SUPPORT_DATA: LocalizedProductPage = {
       subtitle:
         "RemGraph chạy 100% cục bộ dưới giấy phép MIT. Xử lý sự cố lập chỉ mục, cấu hình MCP stdio/HTTP hoặc worktree Layer-Lens bằng log debug tích hợp, tài liệu tái lập và kênh bảo trì trực tiếp trên GitHub.",
       primaryCta: { label: "Mở GitHub Issues", href: `${REPO_URL}/issues`, external: true },
-      secondaryCta: { label: "Đọc hướng dẫn xử lý sự cố", href: "/en/docs/reference/troubleshooting" },
+      secondaryCta: { label: "Đọc hướng dẫn xử lý sự cố", href: "/docs/reference/troubleshooting" },
       theme: "dark",
       visual: {
         kind: "code",
@@ -303,7 +303,7 @@ export const SUPPORT_DATA: LocalizedProductPage = {
           "Kiểm tra cấu trúc nhánh cha/con Layer-Lens bằng rem-graph layers <project>.",
           "Đối chiếu đường dẫn cấu hình MCP cho Claude Code, Cursor, Codex và OpenCode trong Hướng dẫn Agents.",
         ],
-        cta: { label: "Mở tài liệu xử lý sự cố →", href: "/en/docs/reference/troubleshooting" },
+        cta: { label: "Mở tài liệu xử lý sự cố →", href: "/docs/reference/troubleshooting" },
         theme: "light",
         visual: {
           kind: "table",

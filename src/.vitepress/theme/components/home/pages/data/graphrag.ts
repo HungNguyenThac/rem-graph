@@ -26,7 +26,7 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
       subtitle:
         "Replace blind multi-turn grepping and disconnected vector chunks with Terms Gate, optional 32 MB offline embeddings (potion-code-16M-v2), and deterministic tree-sitter call-graph traversal — 9 ms p50, zero LLM calls, 100% on-device.",
       primaryCta: { label: "Install RemGraph", href: "/download" },
-      secondaryCta: { label: "Read Benchmark Comparison", href: "/en/docs/dev/benchmark-comparison" },
+      secondaryCta: { label: "Read Benchmark Comparison", href: "/docs/dev/benchmark-comparison" },
       theme: "light",
       visual: {
         kind: "flow",
@@ -122,7 +122,7 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
           "57.7% anchor name recall on 60 unseen commit tasks with zero LLM reranking.",
           "Zero GPU requirement and zero per-token cloud indexing costs.",
         ],
-        cta: { label: "Read Full Benchmark Results →", href: "/en/docs/dev/benchmark-results" },
+        cta: { label: "Read Full Benchmark Results →", href: "/docs/dev/benchmark-results" },
         theme: "dark",
         visual: {
           kind: "table",
@@ -228,7 +228,7 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
       subtitle:
         "用 Terms Gate、可选 32 MB 离线静态词向量（potion-code-16M-v2）与确定性 tree-sitter 调用图遍历替代多轮盲目 grep 和碎片化纯向量检索——9 ms p50、零 LLM 调用、100% 本机运行。",
       primaryCta: { label: "安装 RemGraph", href: "/download" },
-      secondaryCta: { label: "查看实测基准 (English)", href: "/en/docs/dev/benchmark-comparison" },
+      secondaryCta: { label: "查看实测基准 (English)", href: "/docs/dev/benchmark-comparison" },
       theme: "light",
       visual: {
         kind: "flow",
@@ -324,7 +324,7 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
           "60 项未见提交任务在零 LLM 重排条件下达到 57.7% 锚点符号召回率。",
           "无需 GPU，无按 token 计费的云端索引开销。",
         ],
-        cta: { label: "查看完整基准数据 (English) →", href: "/en/docs/dev/benchmark-results" },
+        cta: { label: "查看完整基准数据 (English) →", href: "/docs/dev/benchmark-results" },
         theme: "dark",
         visual: {
           kind: "table",
@@ -430,7 +430,7 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
       subtitle:
         "Thay thế chuỗi grep mò mẫm nhiều lượt và các đoạn vector rời rạc bằng Terms Gate, embedding ngoại tuyến 32 MB (potion-code-16M-v2) và duyệt đồ thị gọi tree-sitter xác định — 9 ms p50, 0 LLM, 100% trên máy.",
       primaryCta: { label: "Cài đặt RemGraph", href: "/download" },
-      secondaryCta: { label: "Xem đối chiếu benchmark (English)", href: "/en/docs/dev/benchmark-comparison" },
+      secondaryCta: { label: "Xem đối chiếu benchmark (English)", href: "/docs/dev/benchmark-comparison" },
       theme: "light",
       visual: {
         kind: "flow",
@@ -526,7 +526,7 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
           "Đạt 57.7% recall tên symbol neo trên 60 tác vụ commit mới với 0 lượt xếp hạng lại bằng LLM.",
           "Không cần GPU và không phát sinh chi phí lập chỉ mục theo token trên đám mây.",
         ],
-        cta: { label: "Xem chi tiết kết quả benchmark (English) →", href: "/en/docs/dev/benchmark-results" },
+        cta: { label: "Xem chi tiết kết quả benchmark (English) →", href: "/docs/dev/benchmark-results" },
         theme: "dark",
         visual: {
           kind: "table",

@@ -43,7 +43,7 @@ export const VIEWER_DATA: LocalizedProductPage = {
           "Dynamic dispatch through traits or interfaces with multiple implementations is flagged explicitly.",
           "Click any file to open the File Outline with incoming/outgoing symbol counts and imports.",
         ],
-        cta: { label: "Open Viewer Reference →", href: "/en/docs/reference/ui" },
+        cta: { label: "Open Viewer Reference →", href: "/docs/reference/ui" },
         theme: "light",
         visual: {
           kind: "image",
@@ -207,7 +207,7 @@ export const VIEWER_DATA: LocalizedProductPage = {
           "对类、接口或 Trait 自动展示上下游继承树，并标出多实现动态分发点。",
           "点击任意文件即可切换到文件大纲视图，查看入度/出度与导入依赖。",
         ],
-        cta: { label: "查看查看器参考 (English) →", href: "/en/docs/reference/ui" },
+        cta: { label: "查看查看器参考 (English) →", href: "/docs/reference/ui" },
         theme: "light",
         visual: {
           kind: "image",
@@ -371,7 +371,7 @@ export const VIEWER_DATA: LocalizedProductPage = {
           "Cảnh báo rõ các lời gọi đa hình qua trait/interface có nhiều implementation.",
           "Mở ngay File Outline để xem danh sách symbol, số cạnh vào/ra và danh sách import.",
         ],
-        cta: { label: "Xem Tham chiếu Viewer (English) →", href: "/en/docs/reference/ui" },
+        cta: { label: "Xem Tham chiếu Viewer (English) →", href: "/docs/reference/ui" },
         theme: "light",
         visual: {
           kind: "image",

@@ -22,7 +22,7 @@ export const KNOWLEDGE_GRAPH_DATA: LocalizedUseCasePage = {
       subtitle:
         "Turn polyglot repositories into a deterministic MVCC SQLite/FTS5 knowledge graph powered by 38 language & template extractors — modeling symbols, calls, imports, inheritance, types, and static Godot resources with zero LLM calls.",
       primaryCta: { label: "Install RemGraph", href: "/download" },
-      secondaryCta: { label: "View Supported Languages", href: "/en/docs/reference/languages" },
+      secondaryCta: { label: "View Supported Languages", href: "/docs/reference/languages" },
       theme: "light",
       visual: {
         kind: "flow",
@@ -78,7 +78,7 @@ export const KNOWLEDGE_GRAPH_DATA: LocalizedUseCasePage = {
           "Preserves unresolved references explicitly with provenance so the graph stays honest about dynamic dispatch.",
         ],
         pills: ["TypeScript", "Rust", "Python", "Go", "Java", "C#", "C/C++", "Vue / Svelte", "GDScript / Godot"],
-        cta: { label: "Read Supported Languages Matrix →", href: "/en/docs/reference/languages" },
+        cta: { label: "Read Supported Languages Matrix →", href: "/docs/reference/languages" },
         theme: "light",
         visual: {
           kind: "table",
@@ -103,7 +103,7 @@ export const KNOWLEDGE_GRAPH_DATA: LocalizedUseCasePage = {
           "Incremental sync checks file size/mtime → sha256 so only modified files re-parse.",
           "Visualized directly as a dependency-layered Architecture Map in RemGraph Viewer.",
         ],
-        cta: { label: "Inspect SQLite/FTS5 Data Model →", href: "/en/docs/dev/data-model" },
+        cta: { label: "Inspect SQLite/FTS5 Data Model →", href: "/docs/dev/data-model" },
         reverse: true,
         theme: "surface",
         visual: {
@@ -126,7 +126,7 @@ export const KNOWLEDGE_GRAPH_DATA: LocalizedUseCasePage = {
           "Traces GDScript dynamic patterns with literal targets: sig.connect, emit_signal, $NodePath, %UniqueName, and call_deferred.",
           "Surfaces unreferenced scripts, orphan .tres/.tscn resources, and dangling scene handler references deterministically.",
         ],
-        cta: { label: "Read Godot Static Analysis Docs →", href: "/en/docs/reference/godot" },
+        cta: { label: "Read Godot Static Analysis Docs →", href: "/docs/reference/godot" },
         theme: "dark",
         visual: {
           kind: "code",
@@ -228,7 +228,7 @@ export const KNOWLEDGE_GRAPH_DATA: LocalizedUseCasePage = {
       subtitle:
         "用 38 种语言与模板解析器将多语言仓库构建为确定性 MVCC SQLite/FTS5 知识图谱——完整刻画符号、调用、导入、继承、类型与 Godot 静态资源，全程零 LLM 调用。",
       primaryCta: { label: "安装 RemGraph", href: "/download" },
-      secondaryCta: { label: "查看支持语言清单 (English)", href: "/en/docs/reference/languages" },
+      secondaryCta: { label: "查看支持语言清单 (English)", href: "/docs/reference/languages" },
       theme: "light",
       visual: {
         kind: "flow",
@@ -284,7 +284,7 @@ export const KNOWLEDGE_GRAPH_DATA: LocalizedUseCasePage = {
           "显式保留未解析引用及其来源证据，面对动态分发保持诚实而不瞎猜错误边。",
         ],
         pills: ["TypeScript", "Rust", "Python", "Go", "Java", "C#", "C/C++", "Vue / Svelte", "GDScript / Godot"],
-        cta: { label: "查看完整支持语言矩阵 (English) →", href: "/en/docs/reference/languages" },
+        cta: { label: "查看完整支持语言矩阵 (English) →", href: "/docs/reference/languages" },
         theme: "light",
         visual: {
           kind: "table",
@@ -309,7 +309,7 @@ export const KNOWLEDGE_GRAPH_DATA: LocalizedUseCasePage = {
           "增量同步先查文件 size/mtime 再核 sha256，仅重解析真正修改过的文件。",
           "在 RemGraph 查看器中可直接渲染为按依赖分层的交互式架构地图。",
         ],
-        cta: { label: "深入阅读 SQLite/FTS5 数据模型 (English) →", href: "/en/docs/dev/data-model" },
+        cta: { label: "深入阅读 SQLite/FTS5 数据模型 (English) →", href: "/docs/dev/data-model" },
         reverse: true,
         theme: "surface",
         visual: {
@@ -332,7 +332,7 @@ export const KNOWLEDGE_GRAPH_DATA: LocalizedUseCasePage = {
           "静态识别 GDScript 字面量动态调用：sig.connect、emit_signal、$NodePath、%UniqueName 与 call_deferred。",
           "一键暴露未引用脚本、孤立 .tres/.tscn 资源以及悬空场景信号引用。",
         ],
-        cta: { label: "阅读 Godot 静态分析文档 (English) →", href: "/en/docs/reference/godot" },
+        cta: { label: "阅读 Godot 静态分析文档 (English) →", href: "/docs/reference/godot" },
         theme: "dark",
         visual: {
           kind: "code",
@@ -434,7 +434,7 @@ export const KNOWLEDGE_GRAPH_DATA: LocalizedUseCasePage = {
       subtitle:
         "Biến kho mã đa ngôn ngữ thành đồ thị tri thức MVCC SQLite/FTS5 xác định với 38 trình trích xuất ngôn ngữ & template — lập mô hình symbols, calls, imports, inheritance, types và kiểm toán tài nguyên Godot tĩnh với 0 lần gọi LLM.",
       primaryCta: { label: "Cài đặt RemGraph", href: "/download" },
-      secondaryCta: { label: "Xem danh sách ngôn ngữ (English)", href: "/en/docs/reference/languages" },
+      secondaryCta: { label: "Xem danh sách ngôn ngữ (English)", href: "/docs/reference/languages" },
       theme: "light",
       visual: {
         kind: "flow",
@@ -490,7 +490,7 @@ export const KNOWLEDGE_GRAPH_DATA: LocalizedUseCasePage = {
           "Ghi nhận rõ ràng tham chiếu chưa phân giải kèm nguồn gốc để đồ thị luôn trung thực trước dynamic dispatch.",
         ],
         pills: ["TypeScript", "Rust", "Python", "Go", "Java", "C#", "C/C++", "Vue / Svelte", "GDScript / Godot"],
-        cta: { label: "Xem ma trận ngôn ngữ hỗ trợ (English) →", href: "/en/docs/reference/languages" },
+        cta: { label: "Xem ma trận ngôn ngữ hỗ trợ (English) →", href: "/docs/reference/languages" },
         theme: "light",
         visual: {
           kind: "table",
@@ -515,7 +515,7 @@ export const KNOWLEDGE_GRAPH_DATA: LocalizedUseCasePage = {
           "Đồng bộ gia tăng kiểm tra size/mtime → sha256 để chỉ phân tích lại đúng tệp thay đổi.",
           "Hiển thị trực tiếp thành Bản đồ kiến trúc phân tầng phụ thuộc trong RemGraph Viewer.",
         ],
-        cta: { label: "Xem chi tiết Mô hình dữ liệu SQLite/FTS5 (English) →", href: "/en/docs/dev/data-model" },
+        cta: { label: "Xem chi tiết Mô hình dữ liệu SQLite/FTS5 (English) →", href: "/docs/dev/data-model" },
         reverse: true,
         theme: "surface",
         visual: {
@@ -538,7 +538,7 @@ export const KNOWLEDGE_GRAPH_DATA: LocalizedUseCasePage = {
           "Truy vết mẫu động GDScript có đích literal: sig.connect, emit_signal, $NodePath, %UniqueName và call_deferred.",
           "Phát hiện xác định script không có tham chiếu, tài nguyên .tres/.tscn mồ côi và liên kết handler bị gãy.",
         ],
-        cta: { label: "Đọc tài liệu phân tích tĩnh Godot (English) →", href: "/en/docs/reference/godot" },
+        cta: { label: "Đọc tài liệu phân tích tĩnh Godot (English) →", href: "/docs/reference/godot" },
         theme: "dark",
         visual: {
           kind: "code",

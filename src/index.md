@@ -1,8 +1,8 @@
 ---
 layout: page
-description: 本机确定性代码图谱、项目术语表、业务流程与多工作树 Layer-Lens，支持 CLI 与 MCP。
+description: Local-first deterministic code graph, project vocabulary, business flows, and branch-isolated Layer-Lens for CLI and MCP.
 pageClass: rg-home-page
 aside: false
 ---
 
-<HomePage locale="zh" />
+<HomePage locale="en" />

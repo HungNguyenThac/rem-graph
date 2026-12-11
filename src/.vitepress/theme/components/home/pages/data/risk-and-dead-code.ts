@@ -20,7 +20,7 @@ export const RISK_DEAD_CODE_DATA: LocalizedUseCasePage = {
       subtitle:
         "Catch breaking blast radius (9 ms p50), import cycles, unreferenced symbols, and orphan Godot resources deterministically on your machine and in CI — zero LLM calls, zero flaky regex scripts.",
       primaryCta: { label: "Install RemGraph", href: "/download" },
-      secondaryCta: { label: "Read CLI Reference", href: "/en/docs/reference/cli" },
+      secondaryCta: { label: "Read CLI Reference", href: "/docs/reference/cli" },
       theme: "light",
       visual: {
         kind: "flow",
@@ -224,7 +224,7 @@ export const RISK_DEAD_CODE_DATA: LocalizedUseCasePage = {
       subtitle:
         "在本机与 CI 中以确定性方式捕获影响面爆炸半径（9 ms p50）、循环导入、未引用死代码与孤立 Godot 资源——零 LLM 调用、无需脆弱正则脚本。",
       primaryCta: { label: "安装 RemGraph", href: "/download" },
-      secondaryCta: { label: "阅读 CLI 参考 (English)", href: "/en/docs/reference/cli" },
+      secondaryCta: { label: "阅读 CLI 参考 (English)", href: "/docs/reference/cli" },
       theme: "light",
       visual: {
         kind: "flow",
@@ -428,7 +428,7 @@ export const RISK_DEAD_CODE_DATA: LocalizedUseCasePage = {
       subtitle:
         "Bắt sớm vùng ảnh hưởng (9 ms p50), vòng lặp import, symbol chết và tài nguyên Godot mồ côi một cách xác định trên máy lẫn CI — 0 lần gọi LLM, không script regex mong manh.",
       primaryCta: { label: "Cài đặt RemGraph", href: "/download" },
-      secondaryCta: { label: "Đọc tham chiếu CLI (English)", href: "/en/docs/reference/cli" },
+      secondaryCta: { label: "Đọc tham chiếu CLI (English)", href: "/docs/reference/cli" },
       theme: "light",
       visual: {
         kind: "flow",

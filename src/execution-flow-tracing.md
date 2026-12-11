@@ -1,7 +1,7 @@
 ---
 layout: page
-title: 调用图与执行流追踪 — RemGraph
-description: 逐跳追踪 [entry] → [logic] → [store] 调用链，透明区分 resolved_refs 与动态分发，并用 Layer-Lens 在 9 ms p50 内对比多工作树分支差异。
+title: Call-Graph & Execution Flow Tracing — RemGraph
+description: Trace [entry] → [logic] → [store] call chains hop by hop with honest resolved vs. unresolved confidence signals and Layer-Lens branch diffing at 9 ms p50.
 pageClass: rg-home-page
 aside: false
 ---
@@ -10,4 +10,4 @@ aside: false
 import { EXECUTION_FLOW_TRACING_DATA } from "./.vitepress/theme/components/home/pages/data/execution-flow-tracing";
 </script>
 
-<UseCasePage :data="EXECUTION_FLOW_TRACING_DATA" locale="zh" />
+<UseCasePage :data="EXECUTION_FLOW_TRACING_DATA" locale="en" />

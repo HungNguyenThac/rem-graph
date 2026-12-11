@@ -74,7 +74,7 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
       subtitle:
         "How RemGraph indexes multi-language repositories into deterministic local SQLite/FTS5 graphs, isolates parallel agent worktrees with Layer-Lens, and grounds coding agents with Terms Gate.",
       primaryCta: { label: "GitHub Releases", href: RELEASES_URL, external: true },
-      secondaryCta: { label: "Read Benchmark Evidence", href: "/en/docs/dev/benchmark-results" },
+      secondaryCta: { label: "Read Benchmark Evidence", href: "/docs/dev/benchmark-results" },
     },
     featured: {
       badge: "FEATURED · ARCHITECTURE & BENCHMARKS",
@@ -134,7 +134,7 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
           metric: "9 ms p50 explore",
           img: "/rem-graph-daemon-dark.webp",
           imgAlt: "RemGraph local daemon and SQLite/FTS5 storage architecture",
-          href: "/en/docs/dev/data-model",
+          href: "/docs/dev/data-model",
           cta: "Read Data Model →",
         },
         {
@@ -179,7 +179,7 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
           metric: "10 ms p50 callers",
           img: "/rem-graph-layer-lens-dark.webp",
           imgAlt: "RemGraph benchmark comparison visual",
-          href: "/en/docs/dev/benchmark-comparison",
+          href: "/docs/dev/benchmark-comparison",
           cta: "Open Benchmark Tables →",
         },
         {
@@ -215,7 +215,7 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
       subtitle:
         "深入拆解 RemGraph 如何将多语言仓库索引为确定性本机 SQLite/FTS5 图谱，如何用 Layer-Lens 隔离多 Agent 工作树，以及 Terms Gate 如何为编码助手提供精准锚点。",
       primaryCta: { label: "GitHub Releases", href: RELEASES_URL, external: true },
-      secondaryCta: { label: "查看基准测试数据", href: "/en/docs/dev/benchmark-results" },
+      secondaryCta: { label: "查看基准测试数据", href: "/docs/dev/benchmark-results" },
     },
     featured: {
       badge: "精选 · 架构与基准测试",
@@ -275,7 +275,7 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
           metric: "9 ms p50 explore",
           img: "/rem-graph-daemon-dark.webp",
           imgAlt: "RemGraph 本机守护进程与 SQLite/FTS5 存储架构",
-          href: "/en/docs/dev/data-model",
+          href: "/docs/dev/data-model",
           cta: "阅读数据模型 →",
         },
         {
@@ -320,7 +320,7 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
           metric: "10 ms p50 callers",
           img: "/rem-graph-layer-lens-dark.webp",
           imgAlt: "RemGraph 基准对比图",
-          href: "/en/docs/dev/benchmark-comparison",
+          href: "/docs/dev/benchmark-comparison",
           cta: "查看基准对比表 →",
         },
         {
@@ -356,7 +356,7 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
       subtitle:
         "Cách RemGraph lập chỉ mục kho mã đa ngôn ngữ thành đồ thị SQLite/FTS5 cục bộ xác định, tách nhánh đa worktree bằng Layer-Lens và neo ngữ cảnh cho coding agent qua Terms Gate.",
       primaryCta: { label: "GitHub Releases", href: RELEASES_URL, external: true },
-      secondaryCta: { label: "Xem kết quả Benchmark", href: "/en/docs/dev/benchmark-results" },
+      secondaryCta: { label: "Xem kết quả Benchmark", href: "/docs/dev/benchmark-results" },
     },
     featured: {
       badge: "NỔI BẬT · KIẾN TRÚC & BENCHMARK",
@@ -416,7 +416,7 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
           metric: "9 ms p50 explore",
           img: "/rem-graph-daemon-dark.webp",
           imgAlt: "Kiến trúc daemon cục bộ và lưu trữ SQLite/FTS5 của RemGraph",
-          href: "/en/docs/dev/data-model",
+          href: "/docs/dev/data-model",
           cta: "Đọc mô hình dữ liệu →",
         },
         {
@@ -461,7 +461,7 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
           metric: "10 ms p50 callers",
           img: "/rem-graph-layer-lens-dark.webp",
           imgAlt: "Biểu đồ so sánh benchmark RemGraph",
-          href: "/en/docs/dev/benchmark-comparison",
+          href: "/docs/dev/benchmark-comparison",
           cta: "Mở bảng Benchmark →",
         },
         {

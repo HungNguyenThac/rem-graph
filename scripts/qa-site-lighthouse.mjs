@@ -54,7 +54,7 @@ const MOBILE_CDP_THROTTLING = Object.freeze({
   uploadBytesPerSec: Math.round((750 * 1024) / 8),
 });
 
-const DEFAULT_PATHS = ["/", "/en/", "/vi/", "/en/docs/guide/install", "/en/docs/guide/viewer"];
+const DEFAULT_PATHS = ["/", "/zh/", "/vi/", "/docs/guide/install", "/docs/guide/viewer"];
 const USAGE =
   "Usage: node scripts/qa-site-lighthouse.mjs [--dist <dir> | --base-url <url>] [--runs 3] [--paths /,/en/,/vi/] [--report-json <file>]";
 

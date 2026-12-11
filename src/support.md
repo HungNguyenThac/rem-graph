@@ -1,7 +1,7 @@
 ---
 layout: page
-title: RemGraph 技术支持与故障排查
-description: RemGraph MIT 开源技术支持、本机 --debug-log 诊断命令、GitHub Issues 追踪与维护者联系渠道。
+title: RemGraph Support — Local Diagnostics & Community Channels
+description: "Direct engineering support for RemGraph: built-in --debug-log local diagnostics, 1:1 CLI/MCP reproduction, GitHub Issues, and maintainer channels."
 pageClass: rg-home-page
 aside: false
 ---
@@ -10,4 +10,4 @@ aside: false
 import { SUPPORT_DATA } from "./.vitepress/theme/components/home/pages/data/support";
 </script>
 
-<ProductPage :data="SUPPORT_DATA" locale="zh" />
+<ProductPage :data="SUPPORT_DATA" locale="en" />

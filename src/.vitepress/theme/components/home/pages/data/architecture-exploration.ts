@@ -75,7 +75,7 @@ export const ARCHITECTURE_EXPLORATION_DATA: LocalizedUseCasePage = {
           "File Outline reveals high-coupling files and exact symbol-level incoming/outgoing dependencies.",
           "Press Ctrl+K / ⌘K to jump to any symbol, file, or compute the shortest call path from A → B.",
         ],
-        cta: { label: "Read Viewer Reference →", href: "/en/docs/reference/ui" },
+        cta: { label: "Read Viewer Reference →", href: "/docs/reference/ui" },
         theme: "light",
         visual: {
           kind: "image",
@@ -276,7 +276,7 @@ export const ARCHITECTURE_EXPLORATION_DATA: LocalizedUseCasePage = {
           "File Outline 直接暴露高耦合文件与符号粒度的入度/出度依赖。",
           "按下 Ctrl+K / ⌘K 秒级定位任意符号、文件或计算 A → B 最短路径。",
         ],
-        cta: { label: "阅读查看器参考文档 (English) →", href: "/en/docs/reference/ui" },
+        cta: { label: "阅读查看器参考文档 (English) →", href: "/docs/reference/ui" },
         theme: "light",
         visual: {
           kind: "image",
@@ -477,7 +477,7 @@ export const ARCHITECTURE_EXPLORATION_DATA: LocalizedUseCasePage = {
           "File Outline chỉ rõ các tệp bị phụ thuộc chéo dày đặc ở mức từng symbol.",
           "Nhấn Ctrl+K / ⌘K để nhảy tới mọi symbol, tệp hoặc tính đường gọi ngắn nhất A → B.",
         ],
-        cta: { label: "Đọc tham chiếu Viewer (English) →", href: "/en/docs/reference/ui" },
+        cta: { label: "Đọc tham chiếu Viewer (English) →", href: "/docs/reference/ui" },
         theme: "light",
         visual: {
           kind: "image",

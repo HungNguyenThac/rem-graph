@@ -2,27 +2,12 @@ import path from "node:path";
 
 export const LOCALES = Object.freeze([
   {
-    code: "zh",
-    lang: "zh-CN",
+    code: "en",
+    lang: "en",
     home: "/",
     docsIndex: "/docs/",
     install: "/docs/guide/install",
     viewer: "/docs/guide/viewer",
-    cliPointer: "/docs/reference/cli",
-    mcpPointer: "/docs/reference/mcp",
-    expectEnglishLabel: true,
-    installH1Pattern: /安装|Install/i,
-    docsH1Pattern: /RemGraph|文档/i,
-    viewerH1Pattern: /浏览器查看器/i,
-    switchTarget: { href: "/en/docs/guide/install", lang: "en", h1Pattern: /Install/i },
-  },
-  {
-    code: "en",
-    lang: "en",
-    home: "/en/",
-    docsIndex: "/en/docs/",
-    install: "/en/docs/guide/install",
-    viewer: "/en/docs/guide/viewer",
     cliPointer: null,
     mcpPointer: null,
     expectEnglishLabel: false,
@@ -30,6 +15,21 @@ export const LOCALES = Object.freeze([
     docsH1Pattern: /RemGraph|Documentation/i,
     viewerH1Pattern: /browser viewer/i,
     switchTarget: { href: "/vi/docs/guide/install", lang: "vi", h1Pattern: /Cài đặt/i },
+  },
+  {
+    code: "zh",
+    lang: "zh-CN",
+    home: "/zh/",
+    docsIndex: "/zh/docs/",
+    install: "/zh/docs/guide/install",
+    viewer: "/zh/docs/guide/viewer",
+    cliPointer: "/zh/docs/reference/cli",
+    mcpPointer: "/zh/docs/reference/mcp",
+    expectEnglishLabel: true,
+    installH1Pattern: /安装|Install/i,
+    docsH1Pattern: /RemGraph|文档/i,
+    viewerH1Pattern: /浏览器查看器/i,
+    switchTarget: { href: "/docs/guide/install", lang: "en", h1Pattern: /Install/i },
   },
   {
     code: "vi",
@@ -44,7 +44,7 @@ export const LOCALES = Object.freeze([
     installH1Pattern: /Cài đặt/i,
     docsH1Pattern: /RemGraph|Tài liệu/i,
     viewerH1Pattern: /Trình xem trình duyệt/i,
-    switchTarget: { href: "/en/docs/guide/install", lang: "en", h1Pattern: /Install/i },
+    switchTarget: { href: "/docs/guide/install", lang: "en", h1Pattern: /Install/i },
   },
 ]);
 
@@ -55,13 +55,13 @@ export const VIEWPORTS = Object.freeze([
 
 export const DEEP_LINKS = Object.freeze([
   {
-    path: "/en/docs/reference/cli#full-subcommand-table",
+    path: "/docs/reference/cli#full-subcommand-table",
     anchor: "full-subcommand-table",
     expectedH1: /CLI Subcommand Reference/i,
     expectedSnippet: /rem-graph explore/i,
   },
   {
-    path: "/en/docs/reference/mcp#quick-register",
+    path: "/docs/reference/mcp#quick-register",
     anchor: "quick-register",
     expectedH1: /MCP Server Reference/i,
     expectedSnippet: /rem-graph serve/i,
@@ -73,7 +73,7 @@ export const DEEP_LINKS = Object.freeze([
     expectedSnippet: /install\.sh/i,
   },
   {
-    path: "/docs/guide/viewer",
+    path: "/zh/docs/guide/viewer",
     anchor: null,
     expectedH1: /浏览器查看器/i,
     expectedSnippet: /REM_GRAPH_UI=1/i,
@@ -548,13 +548,13 @@ export async function checkJourneys(ctx) {
         }
 
         // Check English label on CLI nav link for ZH/VI, then navigate to CLI reference
-        const cliNavLink = page.locator('header a[href="/en/docs/reference/cli"]').first();
+        const cliNavLink = page.locator('header a[href="/docs/reference/cli"]').first();
         const cliNavText = (await cliNavLink.textContent())?.trim() ?? "";
         if (locale.expectEnglishLabel && !/English/i.test(cliNavText)) {
           failures.push(`CLI nav link missing English label for ${locale.code}: "${cliNavText}"`);
         }
         await cliNavLink.click();
-        await page.waitForURL((url) => url.pathname === "/en/docs/reference/cli");
+        await page.waitForURL((url) => url.pathname === "/docs/reference/cli");
         await page
           .locator("h1")
           .filter({ hasText: /CLI Subcommand Reference/i })
@@ -562,7 +562,7 @@ export async function checkJourneys(ctx) {
           .waitFor({ timeout: 8000 });
 
         // Jump to heading anchor on CLI reference
-        await page.goto(`${ctx.baseUrl}/en/docs/reference/cli#full-subcommand-table`, {
+        await page.goto(`${ctx.baseUrl}/docs/reference/cli#full-subcommand-table`, {
           waitUntil: "networkidle",
         });
         if (!(await page.locator("#full-subcommand-table").isVisible())) {
@@ -570,8 +570,8 @@ export async function checkJourneys(ctx) {
         }
 
         // Navigate to MCP reference and check anchor
-        await page.locator('header a[href="/en/docs/reference/mcp"]').first().click();
-        await page.waitForURL((url) => url.pathname === "/en/docs/reference/mcp");
+        await page.locator('header a[href="/docs/reference/mcp"]').first().click();
+        await page.waitForURL((url) => url.pathname === "/docs/reference/mcp");
         await page
           .locator("h1")
           .filter({ hasText: /MCP Server Reference/i })
@@ -614,12 +614,12 @@ export async function checkJourneys(ctx) {
         // For ZH/VI, also verify pointer page explicitly links to canonical EN reference
         if (locale.cliPointer) {
           await page.goto(`${ctx.baseUrl}${locale.cliPointer}`, { waitUntil: "networkidle" });
-          const enLink = page.locator('main a[href="/en/docs/reference/cli"]').first();
+          const enLink = page.locator('main a[href="/docs/reference/cli"]').first();
           if ((await enLink.count()) === 0) {
-            failures.push(`pointer ${locale.cliPointer} missing link to /en/docs/reference/cli`);
+            failures.push(`pointer ${locale.cliPointer} missing link to /docs/reference/cli`);
           } else {
             await enLink.click();
-            await page.waitForURL((url) => url.pathname === "/en/docs/reference/cli");
+            await page.waitForURL((url) => url.pathname === "/docs/reference/cli");
           }
         }
 

@@ -77,7 +77,7 @@ export const TOOLS_DATA: LocalizedProductPage = {
           "Every MCP tool is marked read-only so compliant clients execute graph lookups without nagging confirmation prompts.",
           "Zero guessing between multiple indexed repos: automatic find-up resolution or explicit projectPath parameter.",
         ],
-        cta: { label: "Read Full CLI & MCP Reference →", href: "/en/docs/reference/mcp" },
+        cta: { label: "Read Full CLI & MCP Reference →", href: "/docs/reference/mcp" },
         theme: "light",
         visual: {
           kind: "table",
@@ -120,7 +120,7 @@ export const TOOLS_DATA: LocalizedProductPage = {
           "rem-graph affected <files...> --filter 'tests/*' outputs only the tests a change can transitively reach.",
           "rem-graph audit detects orphan Godot resources and dangling scene references.",
         ],
-        cta: { label: "Read CLI Reference →", href: "/en/docs/reference/cli" },
+        cta: { label: "Read CLI Reference →", href: "/docs/reference/cli" },
         theme: "light",
         visual: {
           kind: "flow",
@@ -212,7 +212,7 @@ export const TOOLS_DATA: LocalizedProductPage = {
           "所有 MCP 工具均声明只读属性，符合规范的客户端无需反复弹窗确认。",
           "多仓库不猜测：支持按工作目录自动向上查找，或每次调用显式传入 projectPath。",
         ],
-        cta: { label: "查看完整 MCP 参考 (English) →", href: "/en/docs/reference/mcp" },
+        cta: { label: "查看完整 MCP 参考 (English) →", href: "/docs/reference/mcp" },
         theme: "light",
         visual: {
           kind: "table",
@@ -255,7 +255,7 @@ export const TOOLS_DATA: LocalizedProductPage = {
           "rem-graph affected <files...> --filter 'tests/*' 精准列出改动可传递触达的测试集。",
           "rem-graph audit 可审计 Godot 孤立资源与悬空场景引用。",
         ],
-        cta: { label: "查看 CLI 参考 (English) →", href: "/en/docs/reference/cli" },
+        cta: { label: "查看 CLI 参考 (English) →", href: "/docs/reference/cli" },
         theme: "light",
         visual: {
           kind: "flow",
@@ -347,7 +347,7 @@ export const TOOLS_DATA: LocalizedProductPage = {
           "Mọi công cụ MCP đều gắn cờ read-only nên client tuân chuẩn không làm phiền bằng hộp thoại xác nhận.",
           "Không bao giờ đoán bừa giữa nhiều repo đã index: tự tìm ngược từ thư mục hiện tại hoặc nhận tham số projectPath.",
         ],
-        cta: { label: "Xem Tham chiếu MCP (English) →", href: "/en/docs/reference/mcp" },
+        cta: { label: "Xem Tham chiếu MCP (English) →", href: "/docs/reference/mcp" },
         theme: "light",
         visual: {
           kind: "table",
@@ -390,7 +390,7 @@ export const TOOLS_DATA: LocalizedProductPage = {
           "rem-graph affected <files...> --filter 'tests/*' xuất đúng danh sách tệp test chịu ảnh hưởng truyền dẫn.",
           "rem-graph audit phát hiện tài nguyên Godot mồ côi và liên kết scene gãy.",
         ],
-        cta: { label: "Xem Tham chiếu CLI (English) →", href: "/en/docs/reference/cli" },
+        cta: { label: "Xem Tham chiếu CLI (English) →", href: "/docs/reference/cli" },
         theme: "light",
         visual: {
           kind: "flow",
