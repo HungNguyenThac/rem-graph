@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useData } from "vitepress";
+import { gsap } from "gsap";
+import { ScrollTrigger } from "gsap/ScrollTrigger";
 import {
   HOME_COPY,
   type HomeLocale,
@@ -32,6 +34,7 @@ const isOverDarkBand = ref(false);
 const openMenu = ref<string | null>(null);
 const mobileOpen = ref(false);
 const dropdownTriggerRefs = new Map<string, HTMLButtonElement>();
+let shellGsapCtx: gsap.Context | null = null;
 
 const copy = computed(() => HOME_COPY[props.locale]);
 const isDarkNav = computed(() => isDark.value || isOverDarkBand.value);
@@ -93,9 +96,84 @@ onMounted(() => {
   window.addEventListener("resize", checkNavTheme, { passive: true });
   document.addEventListener("mousedown", onDocClick);
   document.addEventListener("keydown", onDocKeydown);
+
+  if (!props.isHome && rootRef.value) {
+    gsap.registerPlugin(ScrollTrigger);
+    const rootEl = rootRef.value;
+    shellGsapCtx = gsap.context(() => {
+      const mm = gsap.matchMedia();
+      mm.add("(prefers-reduced-motion: no-preference)", () => {
+        const heroItems = rootEl.querySelectorAll(".rgh-prim-hero-copy > *, .rgh-prim-hero-visual");
+        if (heroItems.length) {
+          gsap.from(heroItems, {
+            y: 20,
+            opacity: 0,
+            duration: 0.6,
+            stagger: 0.08,
+            ease: "power3.out",
+            clearProps: "transform,opacity",
+          });
+        }
+
+        rootEl.querySelectorAll<HTMLElement>(".rgh-prim-split").forEach((section) => {
+          const cols = section.querySelectorAll(".rgh-prim-split-copy, .rgh-prim-split-visual");
+          if (!cols.length) return;
+          gsap.from(cols, {
+            y: 24,
+            opacity: 0,
+            duration: 0.65,
+            stagger: 0.12,
+            ease: "power3.out",
+            clearProps: "transform,opacity",
+            scrollTrigger: { trigger: section, start: "top 85%", once: true },
+          });
+        });
+
+        rootEl.querySelectorAll<HTMLElement>(".rgh-prim-banner-card, .js-reveal-up").forEach((el) => {
+          gsap.from(el, {
+            y: 24,
+            opacity: 0,
+            duration: 0.65,
+            ease: "power3.out",
+            clearProps: "transform,opacity",
+            scrollTrigger: { trigger: el, start: "top 86%", once: true },
+          });
+        });
+
+        rootEl.querySelectorAll<HTMLElement>(".rgh-prim-faq").forEach((section) => {
+          const items = section.querySelectorAll(".rgh-prim-faq-item");
+          if (!items.length) return;
+          gsap.from(items, {
+            y: 18,
+            opacity: 0,
+            duration: 0.5,
+            stagger: 0.06,
+            ease: "power2.out",
+            clearProps: "transform,opacity",
+            scrollTrigger: { trigger: section, start: "top 85%", once: true },
+          });
+        });
+
+        const footerCols = rootEl.querySelectorAll(".rgh-footer-cols > div");
+        if (footerCols.length) {
+          gsap.from(footerCols, {
+            y: 16,
+            opacity: 0,
+            duration: 0.5,
+            stagger: 0.06,
+            ease: "power2.out",
+            clearProps: "transform,opacity",
+            scrollTrigger: { trigger: ".rgh-footer", start: "top 90%", once: true },
+          });
+        }
+      });
+    }, rootEl);
+  }
 });
 
 onUnmounted(() => {
+  shellGsapCtx?.revert();
+  shellGsapCtx = null;
   window.removeEventListener("scroll", checkNavTheme);
   window.removeEventListener("resize", checkNavTheme);
   document.removeEventListener("mousedown", onDocClick);
