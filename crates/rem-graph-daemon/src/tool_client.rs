@@ -75,7 +75,21 @@ impl std::fmt::Display for ForeignDaemon {
 
 impl std::error::Error for ForeignDaemon {}
 
-/// A JSON-RPC `error` as an error, typed [`WrongRegion`] when it is one.
+/// The daemon answered the JSON-RPC call with a non-retryable JSON-RPC error
+/// (anything other than [`WrongRegion`]). Callers should fail fast instead of
+/// retrying the same request.
+#[derive(Debug)]
+pub struct DaemonRpcError(pub String);
+
+impl std::fmt::Display for DaemonRpcError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "daemon answered with an error: {}", self.0)
+    }
+}
+
+impl std::error::Error for DaemonRpcError {}
+
+/// A JSON-RPC `error` as a typed error ([`WrongRegion`] or [`DaemonRpcError`]).
 fn reply_error(error: &Value) -> anyhow::Error {
     if error.pointer("/data/rem-graph").and_then(Value::as_str) == Some("wrongRegion") {
         let message = error
@@ -84,7 +98,7 @@ fn reply_error(error: &Value) -> anyhow::Error {
             .unwrap_or_default();
         return WrongRegion(message.to_string()).into();
     }
-    anyhow::anyhow!("daemon answered with an error: {error}")
+    DaemonRpcError(error.to_string()).into()
 }
 
 /// Call `tool` with `arguments` on the daemon at `socket_path` and return the
@@ -678,5 +692,24 @@ mod tests {
         let forward = daemon.forwarder();
         assert!(forward(&daemon.dir, "rem_graph_search", &json!({}), false).is_none());
         assert_eq!(daemon.frames.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn reply_error_classifies_wrong_region_and_daemon_rpc_error() {
+        let wrong = reply_error(&json!({
+            "code": -32000,
+            "message": "worktree belongs to region B",
+            "data": { "rem-graph": "wrongRegion" }
+        }));
+        assert!(wrong.is::<WrongRegion>());
+        assert!(!wrong.is::<DaemonRpcError>());
+
+        let rpc = reply_error(&json!({
+            "code": -32602,
+            "message": "invalid params"
+        }));
+        assert!(rpc.is::<DaemonRpcError>());
+        assert!(!rpc.is::<WrongRegion>());
+        assert!(rpc.to_string().contains("daemon answered with an error:"));
     }
 }
