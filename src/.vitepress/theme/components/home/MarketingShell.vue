@@ -108,6 +108,7 @@ const setDropdownTrigger = (id: string, el: unknown) => {
 };
 
 let closeMenuTimer: ReturnType<typeof setTimeout> | null = null;
+let menuOpenedByHover = false;
 
 const cancelCloseMenu = () => {
   if (closeMenuTimer !== null) {
@@ -118,25 +119,35 @@ const cancelCloseMenu = () => {
 
 const openMenuOnHover = (id: string) => {
   cancelCloseMenu();
-  openMenu.value = id;
+  if (openMenu.value !== id) {
+    openMenu.value = id;
+    menuOpenedByHover = true;
+  }
 };
 
 const scheduleCloseMenu = () => {
   cancelCloseMenu();
   closeMenuTimer = setTimeout(() => {
     openMenu.value = null;
+    menuOpenedByHover = false;
     closeMenuTimer = null;
   }, 140);
 };
 
 const toggleMenuOnClick = (id: string) => {
   cancelCloseMenu();
+  if (openMenu.value === id && menuOpenedByHover) {
+    menuOpenedByHover = false;
+    return;
+  }
   openMenu.value = openMenu.value === id ? null : id;
+  menuOpenedByHover = false;
 };
 
 const closeMenuNow = () => {
   cancelCloseMenu();
   openMenu.value = null;
+  menuOpenedByHover = false;
 };
 
 const toggleTheme = () => {
@@ -155,7 +166,7 @@ const checkNavTheme = () => {
 
 const onDocClick = (e: MouseEvent) => {
   if (navRef.value && !navRef.value.contains(e.target as Node)) {
-    openMenu.value = null;
+    closeMenuNow();
   }
 };
 
@@ -163,7 +174,7 @@ const onDocKeydown = (e: KeyboardEvent) => {
   if (e.key !== "Escape") return;
   if (openMenu.value) {
     const prev = openMenu.value;
-    openMenu.value = null;
+    closeMenuNow();
     dropdownTriggerRefs.get(prev)?.focus();
   } else if (mobileOpen.value) {
     mobileOpen.value = false;
