@@ -84,21 +84,16 @@ REFERENCE_DOCS: tuple[ReferenceDoc, ...] = (
     ReferenceDoc("docs/benchmark-comparison.md", "dev", "benchmark-comparison", "Benchmark Comparison", "基准对比", "So sánh benchmark"),
 )
 
-# Custom components allowed in site/docs Markdown (legacy firlab Home* / SplitBlock are excluded)
+# Custom components allowed in site/docs Markdown
 ALLOWED_CUSTOM_COMPONENTS: frozenset[str] = frozenset(
     {
         "ScreenFigure",
         "StatusTag",
         "QrCode",
         "Badge",
-        "BlueprintScene",
-        "HeroIsometricDemo",
-        "LayerLensCompare",
-        "HomeHero",
-        "ArchitectureShowcase",
+        "HomePage",
     }
 )
-BLUEPRINT_SCENE_IDS: tuple[str, ...] = ("terms", "flows", "layer-lens", "overview")
 REQUIRED_HOME_INSTALL_SNIPPETS: tuple[str, ...] = (
     "scripts/install.sh",
     "scripts/install.ps1",
@@ -111,6 +106,12 @@ LEGACY_FORBIDDEN_COMPONENTS: tuple[str, ...] = (
     "HomePlatforms",
     "HomePrivacy",
     "HomeScope",
+    "HomeHero",
+    "ArchitectureShowcase",
+    "BlueprintScene",
+    "HeroIsometricDemo",
+    "LayerLensCompare",
+    "MemgraphHome",
 )
 
 # Legacy / banned strings that must NEVER appear in emitted HTML
@@ -119,8 +120,10 @@ FORBIDDEN_DIST_SUBSTRINGS: tuple[str, ...] = (
     "sunerpy/firlab",
     'href="/rem-graph/',
     'src="/rem-graph/',
+    "/sites/memgraph/",
     "sub-millisecond",
     "sub millisecond",
+    "sub-ms",
     "亚毫秒",
 )
 

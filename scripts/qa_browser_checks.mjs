@@ -274,6 +274,9 @@ export async function inspectDomHealth(page) {
       const name =
         btn.getAttribute("aria-label") ||
         btn.getAttribute("title") ||
+        (btn.getAttribute("aria-labelledby")
+          ? document.getElementById(btn.getAttribute("aria-labelledby"))?.textContent?.trim()
+          : "") ||
         btn.textContent?.trim() ||
         "";
       if (!name) {
@@ -336,49 +339,43 @@ export async function checkHomeMatrix(ctx) {
           await page.waitForTimeout(300);
 
           await applyThemeMode(page, "light");
-          // Wait briefly for Web Worker / fallback canvas initialization
-          await page
-            .waitForFunction(
-              () =>
-                document.querySelector("canvas.rg-demo-canvas")?.getAttribute("data-ready") ===
-                "true",
-              { timeout: 5000 },
-            )
-            .catch(() => {});
 
           const lightHealth = await inspectDomHealth(page);
           const homeDetails = await page.evaluate((installHref) => {
+            const root = document.querySelector(".rgh-root");
             const text = document.body.innerText;
             const hasInstallCmds =
               text.includes("install.sh") &&
               text.includes("install.ps1") &&
               text.includes("cargo install");
-            const installGuideLinks = Array.from(document.querySelectorAll("a[href]")).filter((a) =>
-              a.getAttribute("href")?.includes(installHref),
-            ).length;
-            const blueprintCount = document.querySelectorAll(".rg-bp-svg").length;
-            const canvas = document.querySelector('canvas.rg-demo-canvas[role="img"]');
-            const demoStage = document.querySelector(".rg-demo-stage");
-            const chapterButtons = document.querySelectorAll(".rg-demo-chapter-btn").length;
+            const installGuideLinks = root
+              ? Array.from(root.querySelectorAll("a[href]")).filter((a) =>
+                  a.getAttribute("href")?.includes(installHref),
+                ).length
+              : 0;
+            const workloadTabs = document.querySelectorAll('.rgh-tablist [role="tab"]').length;
+            const landingBg = root ? getComputedStyle(root).backgroundColor : null;
             return {
+              hasLandingRoot: Boolean(root),
               hasInstallCmds,
               installGuideLinks,
-              blueprintCount,
-              hasCanvas: Boolean(canvas),
-              demoBackend: demoStage?.getAttribute("data-backend") ?? null,
-              demoReady: canvas?.getAttribute("data-ready") ?? null,
-              chapterButtons,
+              workloadTabs,
+              landingBg,
             };
           }, locale.install);
 
-          const lightLum = rgbLuminance(lightHealth.bodyBg);
+          const lightLum = rgbLuminance(homeDetails.landingBg ?? lightHealth.bodyBg);
           if (locale.code === "en" || (vp.name === "desktop" && locale.code === "vi")) {
             await saveScreenshot(ctx, page, `home-${locale.code}-${vp.name}-light.png`, false);
           }
 
           await applyThemeMode(page, "dark");
           const darkHealth = await inspectDomHealth(page);
-          const darkLum = rgbLuminance(darkHealth.bodyBg);
+          const darkLandingBg = await page.evaluate(() => {
+            const root = document.querySelector(".rgh-root");
+            return root ? getComputedStyle(root).backgroundColor : null;
+          });
+          const darkLum = rgbLuminance(darkLandingBg ?? darkHealth.bodyBg);
           if (locale.code === "en" || (vp.name === "desktop" && locale.code === "vi")) {
             await saveScreenshot(ctx, page, `home-${locale.code}-${vp.name}-dark.png`, false);
           }
@@ -387,24 +384,18 @@ export async function checkHomeMatrix(ctx) {
           if (lightHealth.lang !== locale.lang) {
             failures.push(`lang=${lightHealth.lang}, expected ${locale.lang}`);
           }
-          if (lightHealth.h1 !== "RemGraph") failures.push(`H1="${lightHealth.h1}"`);
+          if (!lightHealth.h1) failures.push("missing non-empty H1");
+          if (!homeDetails.hasLandingRoot) failures.push("missing .rgh-root container");
           if (!homeDetails.hasInstallCmds) failures.push("missing install commands");
-          if (homeDetails.installGuideLinks === 0) failures.push("missing install guide link");
-          if (homeDetails.blueprintCount !== 4) {
-            failures.push(`blueprintCount=${homeDetails.blueprintCount}`);
+          if (homeDetails.installGuideLinks === 0) {
+            failures.push(`missing visible install guide link (${locale.install}) inside .rgh-root`);
           }
-          if (!homeDetails.hasCanvas || homeDetails.chapterButtons !== 6) {
-            failures.push(`demo canvas/chapters invalid: ${JSON.stringify(homeDetails)}`);
-          }
-          if (homeDetails.demoReady !== "true") {
-            failures.push(`demo canvas not ready: data-ready=${homeDetails.demoReady}`);
-          }
-          if (homeDetails.demoBackend !== "worker" && homeDetails.demoBackend !== "main") {
-            failures.push(`demo backend did not activate: data-backend=${homeDetails.demoBackend}`);
+          if (homeDetails.workloadTabs !== 4) {
+            failures.push(`workloadTabs=${homeDetails.workloadTabs}, expected 4`);
           }
           if (lightLum === null || darkLum === null || lightLum <= darkLum) {
             failures.push(
-              `theme background did not switch light->dark (light=${lightHealth.bodyBg}, dark=${darkHealth.bodyBg})`,
+              `theme background did not switch light->dark (light=${homeDetails.landingBg}, dark=${darkLandingBg})`,
             );
           }
           appendDomHealthFailures(lightHealth, failures, "light");
@@ -412,12 +403,11 @@ export async function checkHomeMatrix(ctx) {
           appendRuntimeFailures(tracker, failures);
 
           return {
-            lightBg: lightHealth.bodyBg,
-            darkBg: darkHealth.bodyBg,
+            lightBg: homeDetails.landingBg,
+            darkBg: darkLandingBg,
             overflowLight: lightHealth.overflowX,
             overflowDark: darkHealth.overflowX,
-            demoBackend: homeDetails.demoBackend,
-            demoReady: homeDetails.demoReady,
+            workloadTabs: homeDetails.workloadTabs,
           };
         },
       );
@@ -530,9 +520,9 @@ export async function checkJourneys(ctx) {
       { viewport: { width: 1440, height: 900 }, colorScheme: "light" },
       {},
       async ({ page, tracker, failures }) => {
-        // Home -> Docs
+        // Home -> Docs (using visible link inside .rgh-root)
         await page.goto(`${ctx.baseUrl}${locale.home}`, { waitUntil: "networkidle" });
-        await page.locator(`a[href="${locale.docsIndex}"]`).first().click();
+        await page.locator(`.rgh-root a[href="${locale.docsIndex}"]`).first().click();
         await page.waitForURL((url) => url.pathname === locale.docsIndex);
         await page.locator("h1").filter({ hasText: locale.docsH1Pattern }).first().waitFor({
           timeout: 8000,
@@ -727,97 +717,71 @@ export async function checkKeyboardAndAria(ctx) {
           failures.push("none of the Tab-focused elements exposed a visible outline or box-shadow");
         }
 
-        // Layer-Lens ARIA tabs keyboard A -> B -> A
-        const tabA = page.locator('.rg-lens-tablist [role="tab"]').nth(0);
-        const tabB = page.locator('.rg-lens-tablist [role="tab"]').nth(1);
-        await tabA.scrollIntoViewIfNeeded();
-        await tabA.focus();
+        // Workloads ARIA tabs keyboard navigation: Tab 0 -> Tab 1 -> Tab 0, plus Tab 3 switch
+        const tab0 = page.locator('.rgh-tablist [role="tab"]').nth(0);
+        const tab3 = page.locator('.rgh-tablist [role="tab"]').nth(3);
+        await tab0.scrollIntoViewIfNeeded();
+        await tab0.focus();
 
-        const beforeB = await page.evaluate(() => ({
-          branchAVisible: document.querySelectorAll('.rg-lens-compare .rg-bp-svg [data-branch="a"]')
-            .length,
-          branchBVisible: document.querySelectorAll('.rg-lens-compare .rg-bp-svg [data-branch="b"]')
-            .length,
-        }));
         await page.keyboard.press("ArrowRight");
-        const atB = await page.evaluate(() => {
-          const tabs = document.querySelectorAll('.rg-lens-tablist [role="tab"]');
+        const atTab1 = await page.evaluate(() => {
+          const tabs = document.querySelectorAll('.rgh-tablist [role="tab"]');
+          const panel = document.getElementById("rgh-wl-panel");
           return {
-            focusOnB: document.activeElement === tabs[1],
-            tabBSelected: tabs[1]?.getAttribute("aria-selected"),
-            branchAVisible: document.querySelectorAll(
-              '.rg-lens-compare .rg-bp-svg [data-branch="a"]',
-            ).length,
-            branchBVisible: document.querySelectorAll(
-              '.rg-lens-compare .rg-bp-svg [data-branch="b"]',
-            ).length,
+            focusOn1: document.activeElement === tabs[1],
+            tab1Selected: tabs[1]?.getAttribute("aria-selected"),
+            panelLabelledBy: panel?.getAttribute("aria-labelledby"),
+            tab1Id: tabs[1]?.id,
           };
         });
         await page.keyboard.press("ArrowLeft");
-        const backAtA = await page.evaluate(() => {
-          const tabs = document.querySelectorAll('.rg-lens-tablist [role="tab"]');
+        const backAtTab0 = await page.evaluate(() => {
+          const tabs = document.querySelectorAll('.rgh-tablist [role="tab"]');
+          const panel = document.getElementById("rgh-wl-panel");
           return {
-            focusOnA: document.activeElement === tabs[0],
-            tabASelected: tabs[0]?.getAttribute("aria-selected"),
-            branchAVisible: document.querySelectorAll(
-              '.rg-lens-compare .rg-bp-svg [data-branch="a"]',
-            ).length,
-            branchBVisible: document.querySelectorAll(
-              '.rg-lens-compare .rg-bp-svg [data-branch="b"]',
-            ).length,
+            focusOn0: document.activeElement === tabs[0],
+            tab0Selected: tabs[0]?.getAttribute("aria-selected"),
+            panelLabelledBy: panel?.getAttribute("aria-labelledby"),
+            tab0Id: tabs[0]?.id,
           };
         });
 
-        if (beforeB.branchAVisible === 0 || beforeB.branchBVisible !== 0) {
-          failures.push(`initial Layer-Lens branch isolation failed: ${JSON.stringify(beforeB)}`);
+        if (
+          !atTab1.focusOn1 ||
+          atTab1.tab1Selected !== "true" ||
+          atTab1.panelLabelledBy !== atTab1.tab1Id
+        ) {
+          failures.push(`Workloads ArrowRight 0->1 failed: ${JSON.stringify(atTab1)}`);
         }
         if (
-          !atB.focusOnB ||
-          atB.tabBSelected !== "true" ||
-          atB.branchAVisible !== 0 ||
-          atB.branchBVisible === 0
+          !backAtTab0.focusOn0 ||
+          backAtTab0.tab0Selected !== "true" ||
+          backAtTab0.panelLabelledBy !== backAtTab0.tab0Id
         ) {
-          failures.push(`ArrowRight A->B failed: ${JSON.stringify(atB)}`);
-        }
-        if (
-          !backAtA.focusOnA ||
-          backAtA.tabASelected !== "true" ||
-          backAtA.branchAVisible === 0 ||
-          backAtA.branchBVisible !== 0
-        ) {
-          failures.push(`ArrowLeft B->A failed: ${JSON.stringify(backAtA)}`);
+          failures.push(`Workloads ArrowLeft 1->0 failed: ${JSON.stringify(backAtTab0)}`);
         }
 
-        if (locale.code === "en") {
-          await tabB.click();
-          await page.locator(".rg-lens-compare").scrollIntoViewIfNeeded();
-          await saveScreenshot(ctx, page, "layer-lens-en-branch-b.png", false);
+        // Verify role="switch" on Local CLI & MCP tab has accessible name & toggles state
+        await tab3.click();
+        const outsideSwitch = page.locator('#rgh-wl-panel [role="switch"]').first();
+        const beforeSwitch = await outsideSwitch.getAttribute("aria-checked");
+        await outsideSwitch.click();
+        const afterSwitch = await outsideSwitch.getAttribute("aria-checked");
+        if (beforeSwitch !== "false" || afterSwitch !== "true") {
+          failures.push(`Local MCP switch toggle failed: before=${beforeSwitch}, after=${afterSwitch}`);
         }
 
-        // Hero Demo chapter button keyboard activation: pause first & resolve a stable index for an inactive chapter
-        const playBtn = page.locator(".rg-demo-play-btn").first();
-        await playBtn.scrollIntoViewIfNeeded();
-        if ((await playBtn.getAttribute("data-state")) === "playing") {
-          await playBtn.click();
-        }
-        const targetIndex = await page.evaluate(() => {
-          const buttons = Array.from(document.querySelectorAll(".rg-demo-chapter-btn"));
-          return buttons.findIndex((btn) => btn.getAttribute("aria-pressed") === "false");
-        });
-        if (targetIndex < 0) {
-          failures.push("Hero demo had no inactive chapter button to activate");
-        } else {
-          const targetChapter = page.locator(".rg-demo-chapter-btn").nth(targetIndex);
-          await targetChapter.focus();
-          const shotBeforeEnter = await page.locator(".rg-demo-stage").getAttribute("data-shot");
-          await page.keyboard.press("Enter");
-          const shotAfterEnter = await page.locator(".rg-demo-stage").getAttribute("data-shot");
-          const chapterPressed = await targetChapter.getAttribute("aria-pressed");
-          if (!shotAfterEnter || shotAfterEnter === shotBeforeEnter || chapterPressed !== "true") {
-            failures.push(
-              `Hero demo Enter on chapter ${targetIndex} failed: before=${shotBeforeEnter}, after=${shotAfterEnter}, pressed=${chapterPressed}`,
-            );
-          }
+        // Verify navbar dropdown opens and closes on Escape
+        const navBtn = page.locator(".rgh-nav-btn").first();
+        await navBtn.scrollIntoViewIfNeeded();
+        await navBtn.click();
+        const expandedAfterClick = await navBtn.getAttribute("aria-expanded");
+        await page.keyboard.press("Escape");
+        const expandedAfterEsc = await navBtn.getAttribute("aria-expanded");
+        if (expandedAfterClick !== "true" || expandedAfterEsc !== "false") {
+          failures.push(
+            `Navbar dropdown Escape failed: click=${expandedAfterClick}, esc=${expandedAfterEsc}`,
+          );
         }
 
         appendRuntimeFailures(tracker, failures);
@@ -845,24 +809,24 @@ export async function checkReducedMotion(ctx) {
         await page.waitForTimeout(250);
 
         const rmState = await page.evaluate((installHref) => {
-          const stage = document.querySelector(".rg-demo-stage");
-          const installLink = document.querySelector(`a[href="${installHref}"]`);
+          const marquee = document.querySelector(".rgh-marquee-left");
+          const installLink = document.querySelector(`.rgh-root a[href="${installHref}"]`);
           return {
-            playing: stage?.getAttribute("data-playing") ?? null,
+            marqueeAnimation: marquee ? getComputedStyle(marquee).animationName : null,
             hasInstallLink: Boolean(installLink),
           };
         }, locale.install);
 
-        if (rmState.playing !== "false") {
+        if (rmState.marqueeAnimation !== "none") {
           failures.push(
-            `expected demo paused under reduced motion, got data-playing=${rmState.playing}`,
+            `expected marquee animation paused under reduced motion, got animationName=${rmState.marqueeAnimation}`,
           );
         }
         if (!rmState.hasInstallLink) {
           failures.push("install link missing under reduced motion");
         }
         appendRuntimeFailures(tracker, failures);
-        return { playing: rmState.playing };
+        return { marqueeAnimation: rmState.marqueeAnimation };
       },
     );
   }
@@ -886,95 +850,64 @@ export async function checkNoJs(ctx) {
         { ignoreScriptCsp: true },
         async ({ page, tracker, failures }) => {
           const res = await page.goto(`${ctx.baseUrl}${locale.home}`, { waitUntil: "load" });
-          const nojs = await page.evaluate(
-            ({ installHref, targetScheme }) => {
-              const text = document.body.innerText;
-              const h1 = document.querySelector("h1")?.textContent?.trim() ?? "";
-              const overflowX = Math.max(
-                0,
-                document.documentElement.scrollWidth - window.innerWidth,
-              );
-              const blueprintCount = document.querySelectorAll(".rg-bp-svg").length;
-              const visibleLensPanels = Array.from(
-                document.querySelectorAll('.rg-lens-compare [role="tabpanel"]'),
-              ).filter(
-                (el) => !el.hasAttribute("hidden") && getComputedStyle(el).display !== "none",
-              ).length;
-              const installHrefPresent = Boolean(
-                document.querySelector(`a[href="${installHref}"]`),
-              );
-              const hasInstallCmds =
-                text.includes("install.sh") &&
-                text.includes("install.ps1") &&
-                text.includes("cargo install");
-              const bodyBg = getComputedStyle(document.body).backgroundColor;
-              const expectedPoster = document.querySelector(
-                targetScheme === "dark" ? "img.rg-demo-poster-dark" : "img.rg-demo-poster-light",
-              );
-              const posterVisible = Boolean(
-                expectedPoster && getComputedStyle(expectedPoster).display !== "none",
-              );
-              const posterLoaded = Boolean(
-                expectedPoster && expectedPoster.complete && expectedPoster.naturalWidth > 0,
-              );
-              return {
-                h1,
-                overflowX,
-                blueprintCount,
-                visibleLensPanels,
-                installHrefPresent,
-                hasInstallCmds,
-                bodyBg,
-                posterVisible,
-                posterLoaded,
-              };
-            },
-            { installHref: locale.install, targetScheme: scheme },
-          );
+          const nojs = await page.evaluate((installHref) => {
+            const text = document.body.innerText;
+            const h1 = document.querySelector("h1")?.textContent?.trim() ?? "";
+            const overflowX = Math.max(
+              0,
+              document.documentElement.scrollWidth - window.innerWidth,
+            );
+            const root = document.querySelector(".rgh-root");
+            const installHrefPresent = Boolean(
+              root?.querySelector(`a[href="${installHref}"]`),
+            );
+            const hasInstallCmds =
+              text.includes("install.sh") &&
+              text.includes("install.ps1") &&
+              text.includes("cargo install");
+            const landingBg = root
+              ? getComputedStyle(root).backgroundColor
+              : getComputedStyle(document.body).backgroundColor;
+            return {
+              h1,
+              overflowX,
+              installHrefPresent,
+              hasInstallCmds,
+              landingBg,
+            };
+          }, locale.install);
 
           if (scheme === "light") {
-            lightBodyBg = nojs.bodyBg;
+            lightBodyBg = nojs.landingBg;
           } else {
             const lightLum = lightBodyBg ? rgbLuminance(lightBodyBg) : null;
-            const darkLum = rgbLuminance(nojs.bodyBg);
+            const darkLum = rgbLuminance(nojs.landingBg);
             if (lightLum === null || darkLum === null || darkLum >= lightLum) {
               failures.push(
-                `no-JS dark mode did not darken background (light=${lightBodyBg}, dark=${nojs.bodyBg})`,
+                `no-JS dark mode did not darken background (light=${lightBodyBg}, dark=${nojs.landingBg})`,
               );
             }
-          }
-
-          if (!nojs.posterVisible || !nojs.posterLoaded) {
-            failures.push(
-              `no-JS ${scheme} poster not visible/loaded (visible=${nojs.posterVisible}, loaded=${nojs.posterLoaded})`,
-            );
           }
 
           if (locale.code === "en") {
             await saveScreenshot(ctx, page, `home-en-nojs-${scheme}.png`, false);
           }
 
-          // Follow same-origin install link without JS
+          // Follow visible same-origin install link without JS
           if (nojs.installHrefPresent) {
-            await page.locator(`a[href="${locale.install}"]`).first().click();
+            await page.locator(`.rgh-root a[href="${locale.install}"]`).first().click();
             await page.waitForLoadState("load");
             const installText = await page.evaluate(() => document.body.innerText);
             if (!installText.includes("install.sh") || !installText.includes("cargo install")) {
               failures.push("no-JS install destination missing commands");
             }
           } else {
-            failures.push(`missing same-origin link to ${locale.install}`);
+            failures.push(`missing visible same-origin link to ${locale.install}`);
           }
 
           if ((res?.status() ?? 0) !== 200) failures.push(`HTTP ${res?.status()}`);
-          if (nojs.h1 !== "RemGraph") failures.push(`H1="${nojs.h1}"`);
+          if (!nojs.h1) failures.push("missing non-empty H1 without JS");
           if (nojs.overflowX > 1) failures.push(`overflowX=${nojs.overflowX}`);
-          if (nojs.blueprintCount !== 4) failures.push(`blueprintCount=${nojs.blueprintCount}`);
-          if (nojs.visibleLensPanels !== 2) {
-            failures.push(
-              `expected 2 visible Layer-Lens panels without JS, got ${nojs.visibleLensPanels}`,
-            );
-          }
           if (!nojs.hasInstallCmds) failures.push("homepage missing install commands without JS");
 
           // In no-JS mode JS cannot run pageerror, but console errors & failed requests still matter.
@@ -985,9 +918,7 @@ export async function checkNoJs(ctx) {
           });
 
           return {
-            bodyBg: nojs.bodyBg,
-            visibleLensPanels: nojs.visibleLensPanels,
-            posterLoaded: nojs.posterLoaded,
+            landingBg: nojs.landingBg,
           };
         },
       );

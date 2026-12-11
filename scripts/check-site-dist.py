@@ -3,12 +3,13 @@
 
 Checks against scripts/site_manifest.py:
 - All expected routes exist with correct <html lang>, robots noindex mode, and non-empty <h1>
-- Reciprocal locale links across ZH, EN and VI
+- Reciprocal locale links across ZH, EN and VI (including visible links inside .rgh-root on homepages)
 - Every internal link resolves to an existing HTML/asset file AND valid DOM #id anchor
-- Every rendered <img> (including ScreenFigure light+dark pairs and QrCode) exists in dist with alt text
-- Custom components (<ScreenFigure>, <StatusTag>, <QrCode>) actually rendered (no raw tags, localized labels, captions)
+- Every rendered <img> exists in dist with alt text (empty alt allowed only on decorative aria-hidden/presentation imgs)
+- Custom components (<ScreenFigure>, <StatusTag>, <QrCode>, <HomePage>) actually rendered
+- Homepage renders localized 4-tab workload tablist/tabpanel, 3 install snippets, dark-mode no-JS fallback, and localized links
 - Docs indexes link to same-origin CLI/MCP references (not GitHub)
-- Zero legacy/banned string leakage (firlab.app, codegraph-rust, /rem-graph/, sub-millisecond, 亚毫秒)
+- Zero legacy/banned string leakage (firlab.app, codegraph-rust, /rem-graph/, /sites/memgraph/, sub-ms, sub-millisecond, 亚毫秒)
 """
 
 from __future__ import annotations
@@ -22,7 +23,6 @@ from urllib.parse import unquote
 
 from site_manifest import (
     ALLOWED_CUSTOM_COMPONENTS,
-    BLUEPRINT_SCENE_IDS,
     FORBIDDEN_DIST_SUBSTRINGS,
     FORBIDDEN_DIST_SUBSTRINGS_ALLOWLIST,
     LEGACY_FORBIDDEN_COMPONENTS,
@@ -82,7 +82,8 @@ class DistPageParser(HTMLParser):
         self.twitter_meta: dict[str, list[str]] = {}
         self.ids: set[str] = set()
         self.links: list[str] = []
-        self.images: list[tuple[str, str]] = []
+        self.landing_links: list[str] = []
+        self.images: list[tuple[str, str, bool]] = []
         self.has_h1 = False
         self._in_h1 = False
         self.h1_text: list[str] = []
@@ -103,42 +104,11 @@ class DistPageParser(HTMLParser):
         self.color_scheme_meta = False
         self._in_noscript = False
         self.nojs_dark_link_in_noscript = False
-        self.blueprint_scenes: list[tuple[str, str, str, str]] = []
-        self.blueprint_errors: list[str] = []
-        self._in_blueprint_figure = False
-        self._in_blueprint_svg = False
-        self._bp_scene = ""
-        self._bp_viewbox = ""
-        self._bp_aria_labelledby: list[str] = []
-        self._bp_has_conflicting_aria_label = False
-        self._bp_titles: dict[str, str] = {}
-        self._in_bp_title = False
-        self._bp_title_id = ""
-        self._bp_title_buf: list[str] = []
-        self._bp_svg_count = 0
-        self._bp_caption = ""
-        self.duplicate_bp_ids: list[str] = []
-        self.lens_tablist_labels: list[str] = []
-        self.lens_tabs: dict[str, tuple[str, str, str, str]] = {}
-        self.lens_panels: dict[str, tuple[str, str, bool, str]] = {}
-        self._in_lens_tab_branch: str | None = None
-        self._lens_tab_id = ""
-        self._lens_tab_controls = ""
-        self._lens_tab_selected = ""
-        self._lens_tab_buf: list[str] = []
-        self._in_lens_panel_branch: str | None = None
-        self._lens_panel_depth = 0
-        self._lens_panel_id = ""
-        self._lens_panel_labelledby = ""
-        self._lens_panel_hidden = False
-        self._lens_panel_buf: list[str] = []
-        self._in_demo_figure = False
-        self.demo_figure_count = 0
-        self.demo_light_posters: list[str] = []
-        self.demo_dark_posters: list[str] = []
-        self.demo_canvas_labels: list[str] = []
-        self.demo_play_buttons = 0
-        self.demo_chapter_buttons: list[str] = []
+        self.has_landing_root = False
+        self._landing_depth = 0
+        self.tablist_labels: list[str] = []
+        self.workload_tabs: list[tuple[str, str, str]] = []
+        self.tabpanels: dict[str, str] = {}
         self.video_tags = 0
         self._skip_text_depth = 0
         self._text_buf: list[str] = []
@@ -147,42 +117,43 @@ class DistPageParser(HTMLParser):
         attr_map = {k: (v or "") for k, v in attrs}
         elem_id = attr_map.get("id")
         if elem_id:
-            if elem_id.startswith("rg-bp-") and elem_id in self.ids:
-                self.duplicate_bp_ids.append(elem_id)
             self.ids.add(elem_id)
 
         if tag in {"script", "style"}:
             self._skip_text_depth += 1
 
-        if self._in_lens_panel_branch is not None and tag not in HTML_VOID_ELEMENTS:
-            self._lens_panel_depth += 1
+        classes = set(attr_map.get("class", "").split())
+        if self._landing_depth > 0:
+            if tag not in HTML_VOID_ELEMENTS:
+                self._landing_depth += 1
+        elif "rgh-root" in classes:
+            self.has_landing_root = True
+            if tag not in HTML_VOID_ELEMENTS:
+                self._landing_depth = 1
 
         role = attr_map.get("role", "").strip()
         if role == "tablist":
-            self.lens_tablist_labels.append(attr_map.get("aria-label", "").strip())
+            self.tablist_labels.append(attr_map.get("aria-label", "").strip())
         elif role == "tab" and tag == "button":
-            branch = attr_map.get("data-branch", "").strip()
-            if branch in {"a", "b"}:
-                self._in_lens_tab_branch = branch
-                self._lens_tab_id = attr_map.get("id", "").strip()
-                self._lens_tab_controls = attr_map.get("aria-controls", "").strip()
-                self._lens_tab_selected = attr_map.get("aria-selected", "").strip()
-                self._lens_tab_buf = []
+            tab_id = attr_map.get("id", "").strip()
+            if tab_id.startswith("rgh-wl-tab-"):
+                self.workload_tabs.append(
+                    (
+                        tab_id,
+                        attr_map.get("aria-controls", "").strip(),
+                        attr_map.get("aria-selected", "").strip(),
+                    )
+                )
         elif role == "tabpanel":
-            branch = attr_map.get("data-branch", "").strip()
-            if branch in {"a", "b"}:
-                self._in_lens_panel_branch = branch
-                self._lens_panel_depth = 1
-                self._lens_panel_id = attr_map.get("id", "").strip()
-                self._lens_panel_labelledby = attr_map.get("aria-labelledby", "").strip()
-                self._lens_panel_hidden = any(k == "hidden" for k, _ in attrs)
-                self._lens_panel_buf = []
+            panel_id = attr_map.get("id", "").strip()
+            if panel_id:
+                self.tabpanels[panel_id] = attr_map.get("aria-labelledby", "").strip()
 
         if tag == "html":
             self.lang = attr_map.get("lang")
         elif tag == "head":
             self._in_head = True
-        elif tag == "title" and self._in_head and not self._in_blueprint_svg:
+        elif tag == "title" and self._in_head:
             self._in_head_title = True
             self._head_title_buf = []
         elif tag == "noscript":
@@ -217,38 +188,27 @@ class DistPageParser(HTMLParser):
             href = attr_map.get("href", "")
             if href:
                 self.links.append(href)
+                if self._landing_depth > 0:
+                    self.landing_links.append(href)
         elif tag == "img":
             src = attr_map.get("src", "")
             alt = attr_map.get("alt", "")
+            is_decorative = (
+                attr_map.get("aria-hidden", "").lower() == "true"
+                or attr_map.get("role", "").lower() == "presentation"
+            )
             if src:
-                self.images.append((src, alt))
-                img_classes = set(attr_map.get("class", "").split())
+                self.images.append((src, alt, is_decorative))
                 if self._in_screen_figure:
-                    if "rg-screen-light" in img_classes:
+                    if "rg-screen-light" in classes:
                         self._figure_light_imgs += 1
-                    if "rg-screen-dark" in img_classes:
+                    if "rg-screen-dark" in classes:
                         self._figure_dark_imgs += 1
-                if self._in_demo_figure:
-                    if "rg-demo-poster-light" in img_classes:
-                        self.demo_light_posters.append(src)
-                    if "rg-demo-poster-dark" in img_classes:
-                        self.demo_dark_posters.append(src)
-        elif tag == "canvas" and self._in_demo_figure:
-            canvas_classes = set(attr_map.get("class", "").split())
-            if "rg-demo-canvas" in canvas_classes and attr_map.get("role") == "img":
-                self.demo_canvas_labels.append(attr_map.get("aria-label", "").strip())
-        elif tag == "button" and self._in_demo_figure:
-            btn_classes = set(attr_map.get("class", "").split())
-            if "rg-demo-play-btn" in btn_classes:
-                self.demo_play_buttons += 1
-            if "rg-demo-chapter-btn" in btn_classes:
-                self.demo_chapter_buttons.append(attr_map.get("aria-pressed", "").strip())
         elif tag == "video":
             self.video_tags += 1
         elif tag == "h1":
             self._in_h1 = True
         elif tag == "figure":
-            classes = set(attr_map.get("class", "").split())
             if "rg-screen-figure" in classes:
                 self._in_screen_figure = True
                 self._figure_has_dark_attr = attr_map.get("data-has-dark") == "true"
@@ -256,33 +216,7 @@ class DistPageParser(HTMLParser):
                 self._figure_dark_imgs = 0
             if "rg-qr-code" in classes:
                 self.qr_codes += 1
-            if "rg-demo-figure" in classes:
-                self._in_demo_figure = True
-                self.demo_figure_count += 1
-            if "rg-bp-figure" in classes:
-                self._in_blueprint_figure = True
-                self._in_blueprint_svg = False
-                self._bp_scene = attr_map.get("data-scene", "")
-                self._bp_viewbox = ""
-                self._bp_aria_labelledby = []
-                self._bp_has_conflicting_aria_label = False
-                self._bp_titles = {}
-                self._bp_svg_count = 0
-                self._bp_caption = ""
-        elif tag == "svg" and self._in_blueprint_figure:
-            if attr_map.get("role") == "img":
-                self._in_blueprint_svg = True
-                self._bp_svg_count += 1
-                self._bp_viewbox = attr_map.get("viewbox", "").strip()
-                self._bp_aria_labelledby = attr_map.get("aria-labelledby", "").split()
-                if attr_map.get("aria-label", "").strip() and self._bp_aria_labelledby:
-                    self._bp_has_conflicting_aria_label = True
-        elif tag == "title" and self._in_blueprint_svg:
-            self._in_bp_title = True
-            self._bp_title_id = attr_map.get("id", "").strip()
-            self._bp_title_buf = []
         elif tag == "span":
-            classes = set(attr_map.get("class", "").split())
             if "rg-status-tag" in classes:
                 self._in_status_tag = True
                 self._current_status = attr_map.get("data-status", "")
@@ -294,24 +228,8 @@ class DistPageParser(HTMLParser):
     def handle_endtag(self, tag: str) -> None:
         if tag in {"script", "style"} and self._skip_text_depth > 0:
             self._skip_text_depth -= 1
-        if tag == "button" and self._in_lens_tab_branch is not None:
-            self.lens_tabs[self._in_lens_tab_branch] = (
-                self._lens_tab_id,
-                self._lens_tab_controls,
-                self._lens_tab_selected,
-                "".join(self._lens_tab_buf).strip(),
-            )
-            self._in_lens_tab_branch = None
-        if self._in_lens_panel_branch is not None and tag not in HTML_VOID_ELEMENTS:
-            self._lens_panel_depth -= 1
-            if self._lens_panel_depth == 0:
-                self.lens_panels[self._in_lens_panel_branch] = (
-                    self._lens_panel_id,
-                    self._lens_panel_labelledby,
-                    self._lens_panel_hidden,
-                    "".join(self._lens_panel_buf).strip(),
-                )
-                self._in_lens_panel_branch = None
+        if self._landing_depth > 0 and tag not in HTML_VOID_ELEMENTS:
+            self._landing_depth -= 1
         if tag == "head":
             self._in_head = False
         elif tag == "title" and self._in_head_title:
@@ -319,12 +237,6 @@ class DistPageParser(HTMLParser):
             self.page_title = "".join(self._head_title_buf).strip()
         if tag == "noscript":
             self._in_noscript = False
-        elif tag == "title" and self._in_bp_title:
-            self._in_bp_title = False
-            if self._bp_title_id:
-                self._bp_titles[self._bp_title_id] = "".join(self._bp_title_buf).strip()
-        elif tag == "svg" and self._in_blueprint_svg:
-            self._in_blueprint_svg = False
         if tag == "h1" and self._in_h1:
             self._in_h1 = False
             if "".join(self.h1_text).strip():
@@ -343,44 +255,10 @@ class DistPageParser(HTMLParser):
                     )
                 elif self._figure_light_imgs >= 1:
                     self.screen_figures_with_dark += 1
-        elif tag == "figure" and self._in_demo_figure:
-            self._in_demo_figure = False
-        elif tag == "figure" and self._in_blueprint_figure:
-            self._in_blueprint_figure = False
-            self._in_blueprint_svg = False
-            resolved_name = " ".join(
-                self._bp_titles[ref] for ref in self._bp_aria_labelledby if self._bp_titles.get(ref)
-            ).strip()
-            if self._bp_svg_count < 1:
-                self.blueprint_errors.append(
-                    f"BlueprintScene {self._bp_scene!r} missing rendered <svg role='img'>"
-                )
-            else:
-                if not self._bp_viewbox:
-                    self.blueprint_errors.append(
-                        f"BlueprintScene {self._bp_scene!r} missing non-empty SVG viewBox"
-                    )
-                if self._bp_has_conflicting_aria_label:
-                    self.blueprint_errors.append(
-                        f"BlueprintScene {self._bp_scene!r} sets both aria-label and aria-labelledby on <svg>"
-                    )
-                if not self._bp_aria_labelledby or not resolved_name:
-                    self.blueprint_errors.append(
-                        f"BlueprintScene {self._bp_scene!r} missing SVG aria-labelledby resolving to non-empty <title>"
-                    )
-            if not self._bp_caption:
-                self.blueprint_errors.append(
-                    f"BlueprintScene {self._bp_scene!r} missing non-empty <figcaption>"
-                )
-            self.blueprint_scenes.append(
-                (self._bp_scene, self._bp_viewbox, resolved_name, self._bp_caption)
-            )
         elif tag == "figcaption" and self._in_figcaption:
             self._in_figcaption = False
             caption_text = "".join(self._figcaption_buf).strip()
             self.figcaptions.append(caption_text)
-            if self._in_blueprint_figure:
-                self._bp_caption = caption_text
 
     def handle_data(self, data: str) -> None:
         if self._skip_text_depth == 0:
@@ -393,12 +271,6 @@ class DistPageParser(HTMLParser):
             self._status_buf.append(data)
         if self._in_figcaption:
             self._figcaption_buf.append(data)
-        if self._in_bp_title:
-            self._bp_title_buf.append(data)
-        if self._in_lens_tab_branch is not None:
-            self._lens_tab_buf.append(data)
-        if self._in_lens_panel_branch is not None and self._skip_text_depth == 0:
-            self._lens_panel_buf.append(data)
 
 
 def route_to_html_path(dist: Path, url: str) -> Path:
@@ -506,10 +378,6 @@ def main() -> int:
 
         for fig_err in page.screen_figure_errors:
             errors.append(f"{url}: {fig_err}")
-        for bp_err in page.blueprint_errors:
-            errors.append(f"{url}: {bp_err}")
-        for dup_id in page.duplicate_bp_ids:
-            errors.append(f"{url}: duplicate blueprint SVG id {dup_id!r}")
 
         # Raw unrendered custom component tag check
         for tag_name in (*sorted(ALLOWED_CUSTOM_COMPONENTS), *LEGACY_FORBIDDEN_COMPONENTS):
@@ -542,100 +410,52 @@ def main() -> int:
 
         # Kind-specific assertions
         if kind == "home":
-            h1_clean = "".join(page.h1_text).strip().rstrip("\u200b").strip()
-            if h1_clean != "RemGraph":
-                errors.append(f"{url}: home <h1> is {h1_clean!r}, expected 'RemGraph'")
+            if not page.has_landing_root:
+                errors.append(f"{url}: missing rendered HomePage container <div class='rgh-root'>")
             if not page.color_scheme_meta:
                 errors.append(f"{url}: missing <meta name='color-scheme' content='light dark'>")
             if not page.nojs_dark_link_in_noscript or not (dist / "nojs-dark.css").is_file():
                 errors.append(
                     f"{url}: missing <noscript><link rel='stylesheet' href='/nojs-dark.css'></noscript> or /nojs-dark.css asset"
                 )
-            rendered_scenes = tuple(scene for scene, _, _, _ in page.blueprint_scenes)
-            if rendered_scenes != BLUEPRINT_SCENE_IDS:
-                errors.append(
-                    f"{url}: home blueprint scenes={rendered_scenes!r}, expected {BLUEPRINT_SCENE_IDS!r}"
-                )
-            viewboxes = {vb for _, vb, _, _ in page.blueprint_scenes if vb}
-            if len(viewboxes) < len(BLUEPRINT_SCENE_IDS):
-                errors.append(f"{url}: expected {len(BLUEPRINT_SCENE_IDS)} distinct blueprint viewBoxes, got {len(viewboxes)}")
 
-            # T6 Layer-Lens branch comparison ARIA + static no-JS evidence checks
-            want_tablist_token = {"zh": "工作树", "en": "Compare", "vi": "So sánh"}[locale]
-            if not any(want_tablist_token in lbl for lbl in page.lens_tablist_labels):
+            # Verify visible reciprocal locale switcher links inside .rgh-root (not only hidden .VPNav)
+            landing_link_set = set(page.landing_links)
+            missing_visible_peers = expected_peers - landing_link_set
+            if missing_visible_peers:
                 errors.append(
-                    f"{url}: missing localized Layer-Lens role='tablist' aria-label containing {want_tablist_token!r}, "
-                    f"got {page.lens_tablist_labels!r}"
+                    f"{url}: missing visible locale switcher link(s) inside .rgh-root: {sorted(missing_visible_peers)}"
                 )
-            if set(page.lens_tabs.keys()) != {"a", "b"}:
-                errors.append(f"{url}: Layer-Lens tabs missing branches a/b, got {sorted(page.lens_tabs.keys())!r}")
-            else:
-                selected_states = {b: info[2] for b, info in page.lens_tabs.items()}
-                if sorted(selected_states.values()) != ["false", "true"]:
-                    errors.append(
-                        f"{url}: Layer-Lens tabs must expose one aria-selected='true' and one 'false', got {selected_states!r}"
-                    )
-                for b, (tab_id, tab_controls, _, tab_text) in page.lens_tabs.items():
-                    if not tab_id or not tab_text:
-                        errors.append(f"{url}: Layer-Lens tab {b!r} missing id or visible label")
-                    if not tab_controls:
-                        errors.append(f"{url}: Layer-Lens tab {b!r} missing aria-controls")
-            if set(page.lens_panels.keys()) != {"a", "b"}:
+
+            # Verify localized 4-tab workloads ARIA contract
+            want_tablist_token = {"zh": "工作流", "en": "Workflows", "vi": "luồng làm việc"}[locale]
+            if not any(want_tablist_token in lbl for lbl in page.tablist_labels):
                 errors.append(
-                    f"{url}: Layer-Lens tabpanels missing branches a/b, got {sorted(page.lens_panels.keys())!r}"
+                    f"{url}: missing localized workloads role='tablist' aria-label containing {want_tablist_token!r}, "
+                    f"got {page.tablist_labels!r}"
                 )
+            if len(page.workload_tabs) != 4:
+                errors.append(f"{url}: expected 4 workload tabs, got {len(page.workload_tabs)}")
             else:
-                expected_panel_tokens = {
-                    "a": ("main", "unstyle:591"),
-                    "b": ("fixture/plain-output", "plain_terminal_text:603"),
-                }
-                for b, (panel_id, labelled_by, is_hidden, panel_text) in page.lens_panels.items():
-                    tab_info = page.lens_tabs.get(b, ("", "", "", ""))
-                    expected_tab_id, tab_controls = tab_info[0], tab_info[1]
-                    if not panel_id:
-                        errors.append(f"{url}: Layer-Lens tabpanel {b!r} missing id")
-                    elif tab_controls and tab_controls != panel_id:
-                        errors.append(
-                            f"{url}: Layer-Lens tab {b!r} aria-controls={tab_controls!r}, expected {panel_id!r}"
-                        )
-                    if expected_tab_id and labelled_by != expected_tab_id:
-                        errors.append(
-                            f"{url}: Layer-Lens tabpanel {b!r} aria-labelledby={labelled_by!r}, expected {expected_tab_id!r}"
-                        )
-                    if is_hidden:
-                        errors.append(
-                            f"{url}: Layer-Lens tabpanel {b!r} must not be hidden in SSR HTML (needed for no-JS readability)"
-                        )
-                    for token in expected_panel_tokens[b]:
-                        if token not in panel_text:
-                            errors.append(
-                                f"{url}: Layer-Lens tabpanel {b!r} missing verified T2 evidence token {token!r}"
-                            )
-            # T7 Hero Live Isometric Canvas (OffscreenCanvas + Web Worker) SSR/fallback checks
-            if page.demo_figure_count < 1:
-                errors.append(f"{url}: missing rendered HeroIsometricDemo <figure class='rg-demo-figure'>")
-            else:
-                if "/media/usecase-demo-light-poster.webp" not in page.demo_light_posters:
-                    errors.append(f"{url}: HeroIsometricDemo missing light WebP poster")
-                if "/media/usecase-demo-dark-poster.webp" not in page.demo_dark_posters:
-                    errors.append(f"{url}: HeroIsometricDemo missing dark WebP poster")
-                if not any(lbl for lbl in page.demo_canvas_labels):
+                selected_vals = sorted(sel for _, _, sel in page.workload_tabs)
+                if selected_vals != ["false", "false", "false", "true"]:
                     errors.append(
-                        f"{url}: HeroIsometricDemo missing <canvas class='rg-demo-canvas' role='img'> with aria-label"
+                        f"{url}: workload tabs must expose one aria-selected='true' and three 'false', got {selected_vals!r}"
                     )
-                if page.demo_play_buttons < 1:
-                    errors.append(f"{url}: HeroIsometricDemo missing Pause/Play control button")
-                if len(page.demo_chapter_buttons) != 6:
-                    errors.append(
-                        f"{url}: HeroIsometricDemo expected 6 scene jump buttons, got {len(page.demo_chapter_buttons)}"
-                    )
-                elif sorted(page.demo_chapter_buttons) != ["false", "false", "false", "false", "false", "true"]:
-                    errors.append(
-                        f"{url}: HeroIsometricDemo scene buttons must expose one aria-pressed='true' and five 'false', "
-                        f"got {page.demo_chapter_buttons!r}"
-                    )
+                for tab_id, controls, sel in page.workload_tabs:
+                    if not controls:
+                        errors.append(f"{url}: workload tab {tab_id!r} missing aria-controls")
+                    elif controls not in page.tabpanels:
+                        errors.append(
+                            f"{url}: workload tab {tab_id!r} aria-controls={controls!r} does not resolve to role='tabpanel'"
+                        )
+                    elif sel == "true" and page.tabpanels[controls] != tab_id:
+                        errors.append(
+                            f"{url}: workload tabpanel {controls!r} aria-labelledby={page.tabpanels[controls]!r}, expected {tab_id!r}"
+                        )
+
             if page.video_tags > 0:
-                errors.append(f"{url}: unexpected <video> tag on homepage (replaced by OffscreenCanvas demo)")
+                errors.append(f"{url}: unexpected <video> tag on homepage")
 
             visible_text = "".join(page._text_buf)
             for snippet in REQUIRED_HOME_INSTALL_SNIPPETS:
@@ -647,8 +467,8 @@ def main() -> int:
                 "/en/docs/reference/cli",
                 "/en/docs/reference/mcp",
             ):
-                if required_home_link not in link_set:
-                    errors.append(f"{url}: home missing same-origin link to {required_home_link}")
+                if required_home_link not in landing_link_set:
+                    errors.append(f"{url}: home missing visible same-origin link to {required_home_link}")
 
         elif kind == "docs-index":
             for required_ref in ("/en/docs/reference/cli", "/en/docs/reference/mcp"):
@@ -682,15 +502,7 @@ def main() -> int:
         if html_file not in expected_html_files:
             errors.append(f"unexpected HTML page outside manifest: {html_file.relative_to(dist).as_posix()}")
 
-    # 1c. Verify T7 Web Worker bundle exists and legacy mp4/webm video files are absent
-    assets_dir = dist / "assets"
-    worker_bundles = (
-        [p for p in assets_dir.glob("demo.worker-*.js") if p.is_file() and p.stat().st_size > 0]
-        if assets_dir.is_dir()
-        else []
-    )
-    if not worker_bundles:
-        errors.append("missing compiled demo.worker-*.js Web Worker bundle in dist/assets/")
+    # 1c. Ensure legacy mp4/webm video files are absent from dist
     media_dir = dist / "media"
     if media_dir.is_dir():
         for stray_video in sorted(list(media_dir.glob("*.mp4")) + list(media_dir.glob("*.webm"))):
@@ -730,7 +542,7 @@ def main() -> int:
     for html_path, page in parsed_by_file.items():
         rel_page = html_path.relative_to(dist).as_posix()
 
-        for src, alt in page.images:
+        for src, alt, is_decorative in page.images:
             if src.startswith(("http://", "https://", "data:")):
                 continue
             if not src.startswith("/"):
@@ -739,7 +551,7 @@ def main() -> int:
             asset = dist / unquote(src.lstrip("/"))
             if not asset.is_file() or asset.stat().st_size == 0:
                 errors.append(f"{rel_page}: missing or empty image asset {src}")
-            if not alt.strip() and not src.endswith("rem-graph-logo.svg"):
+            if not alt.strip() and not is_decorative and not src.endswith("rem-graph-logo.svg"):
                 errors.append(f"{rel_page}: image {src} missing alt text")
 
         for href in page.links:

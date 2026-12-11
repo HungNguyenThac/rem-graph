@@ -103,12 +103,12 @@ class PrepareSiteTests(unittest.TestCase):
         )
         self.assertEqual(out, expected)
 
-    def test_build_nojs_dark_css_copies_all_dark_blueprint_tokens_from_custom_css(self) -> None:
+    def test_build_nojs_dark_css_copies_dark_landing_and_theme_tokens_from_custom_css(self) -> None:
         custom_css = prepare_site.SRC / ".vitepress" / "theme" / "custom.css"
         generated = prepare_site.build_nojs_dark_css(custom_css)
         self.assertIn("@media (prefers-color-scheme: dark)", generated)
-        self.assertIn("--rg-bp-paper: #0f172a;", generated)
-        self.assertIn("--rg-bp-badge-dark-accent: #6ee7b7;", generated)
+        self.assertIn("--rgh-bg: #161415;", generated)
+        self.assertIn("--rgh-ink: #f5f3f2;", generated)
         self.assertIn('.rg-status-tag[data-status="preview"]', generated)
         self.assertIn('.rg-screen-figure[data-has-dark="true"] .rg-screen-dark', generated)
 
@@ -132,6 +132,8 @@ class CheckSiteDistTests(unittest.TestCase):
         origin: str = check_site_dist.DEFAULT_SITE_ORIGIN,
     ) -> None:
         (dist / "rem-graph-logo.svg").write_text("<svg/>", encoding="utf-8")
+        (dist / "icons").mkdir(parents=True, exist_ok=True)
+        (dist / "icons" / "shield.svg").write_text("<svg/>", encoding="utf-8")
         (dist / "nojs-dark.css").write_text("@media (prefers-color-scheme: dark) {}", encoding="utf-8")
         (dist / "og").mkdir(parents=True, exist_ok=True)
         for loc in site_manifest.LOCALES:
@@ -141,11 +143,6 @@ class CheckSiteDistTests(unittest.TestCase):
         (dist / "screens" / "a-dark.webp").write_bytes(b"img-dark")
         (dist / "community").mkdir(parents=True, exist_ok=True)
         (dist / "community" / "qr.jpg").write_bytes(b"qr")
-        (dist / "media").mkdir(parents=True, exist_ok=True)
-        (dist / "media" / "usecase-demo-light-poster.webp").write_bytes(b"poster-light")
-        (dist / "media" / "usecase-demo-dark-poster.webp").write_bytes(b"poster-dark")
-        (dist / "assets").mkdir(parents=True, exist_ok=True)
-        (dist / "assets" / "demo.worker-test.js").write_text("self.onmessage = () => {};", encoding="utf-8")
         (dist / "_worker.js").write_text(
             f'/* MAINTENANCE_MODE status: 503 */ export default createWorker({{ siteTarget: "{mode}" }});\n',
             encoding="utf-8",
@@ -173,52 +170,38 @@ class CheckSiteDistTests(unittest.TestCase):
             extra = ""
             h1_title = "Title"
             if kind == "home":
-                h1_title = "RemGraph"
-                bp_figs = "".join(
-                    f'<figure class="rg-bp-figure" data-scene="{scene}">'
-                    f'<svg role="img" viewBox="{idx * 100} 0 490 315" aria-labelledby="rg-bp-{scene}-title">'
-                    f'<title id="rg-bp-{scene}-title">Scene {scene}</title></svg>'
-                    f"<figcaption>Caption {scene}</figcaption>"
-                    "</figure>"
-                    for idx, scene in enumerate(site_manifest.BLUEPRINT_SCENE_IDS)
-                )
+                h1_title = {
+                    "zh": "面向 AI 编码助手的本机确定性代码图谱引擎",
+                    "en": "The Code Graph Engine for AI Agents",
+                    "vi": "Động cơ đồ thị mã nguồn cho AI Agents",
+                }[locale]
                 install_url = site_manifest.guide_url(locale, "guide/install.md")
                 docs_url = site_manifest.hand_url(locale, "docs/index.md")
                 tablist_label = {
-                    "zh": "对比 strip_ansi 所在的 Click 8.1.7 工作树",
-                    "en": "Compare Click 8.1.7 worktrees for strip_ansi",
-                    "vi": "So sánh hai worktree Click 8.1.7 cho strip_ansi",
+                    "zh": "RemGraph 核心工作流",
+                    "en": "RemGraph Core Workflows",
+                    "vi": "Các luồng làm việc cốt lõi của RemGraph",
                 }[locale]
-                lens_compare = (
-                    f'<div class="rg-lens-compare">'
+                workloads = (
                     f'<div role="tablist" aria-label="{tablist_label}">'
-                    f'<button type="button" role="tab" id="rg-lens-tab-a" aria-controls="rg-lens-panel-a" data-branch="a" aria-selected="true">Worktree A</button>'
-                    f'<button type="button" role="tab" id="rg-lens-tab-b" aria-controls="rg-lens-panel-b" data-branch="b" aria-selected="false">Worktree B</button>'
+                    '<button type="button" role="tab" id="rgh-wl-tab-terms-gate" aria-controls="rgh-wl-panel" aria-selected="true">Terms</button>'
+                    '<button type="button" role="tab" id="rgh-wl-tab-business-flows" aria-controls="rgh-wl-panel" aria-selected="false">Flows</button>'
+                    '<button type="button" role="tab" id="rgh-wl-tab-layer-lens" aria-controls="rgh-wl-panel" aria-selected="false">Layer-Lens</button>'
+                    '<button type="button" role="tab" id="rgh-wl-tab-local-mcp" aria-controls="rgh-wl-panel" aria-selected="false">MCP</button>'
                     "</div>"
-                    '<div role="tabpanel" id="rg-lens-panel-a" data-branch="a" aria-labelledby="rg-lens-tab-a">main unstyle:591</div>'
-                    '<div role="tabpanel" id="rg-lens-panel-b" data-branch="b" aria-labelledby="rg-lens-tab-b">fixture/plain-output plain_terminal_text:603</div>'
-                    "</div>"
-                )
-                demo_chapters = "".join(
-                    f'<button type="button" class="rg-demo-chapter-btn" aria-pressed="{"true" if i == 0 else "false"}">0{i + 1}</button>'
-                    for i in range(6)
-                )
-                hero_demo = (
-                    '<figure class="rg-demo-figure">'
-                    '<button type="button" class="rg-demo-play-btn">Pause demo</button>'
-                    '<img class="rg-demo-poster rg-demo-poster-light" src="/media/usecase-demo-light-poster.webp" alt="Light demo poster">'
-                    '<img class="rg-demo-poster rg-demo-poster-dark" src="/media/usecase-demo-dark-poster.webp" alt="Dark demo poster">'
-                    '<canvas class="rg-demo-canvas" role="img" aria-label="Live isometric canvas animation"></canvas>'
-                    f"{demo_chapters}"
-                    "</figure>"
+                    '<div id="rgh-wl-panel" role="tabpanel" aria-labelledby="rgh-wl-tab-terms-gate">Panel</div>'
                 )
                 extra = (
-                    f"{hero_demo}{bp_figs}{lens_compare}"
+                    '<div class="rgh-root">'
+                    f"{peer_links}"
+                    '<img src="/icons/shield.svg" alt="" aria-hidden="true">'
+                    f"{workloads}"
                     f'<a href="{install_url}">Install</a>'
                     f'<a href="{docs_url}">Docs</a>'
                     '<a href="/en/docs/reference/cli">CLI</a>'
                     '<a href="/en/docs/reference/mcp">MCP</a>'
                     "<pre>scripts/install.sh scripts/install.ps1 cargo install --locked --git</pre>"
+                    "</div>"
                 )
             elif kind == "docs-index":
                 extra = (
@@ -294,12 +277,13 @@ class CheckSiteDistTests(unittest.TestCase):
                 f'<meta name="twitter:image" content="{og_image}">'
             )
 
+            body_peers = "" if kind == "home" else peer_links
             html_path.write_text(
                 f'<!doctype html><html lang="{lang}"><head>'
                 f'<meta name="color-scheme" content="light dark">'
                 f'<noscript><link rel="stylesheet" href="/nojs-dark.css"></noscript>'
                 f"{robots_meta}{seo_head}</head>"
-                f'<body><h1 id="top">{h1_title}</h1>{peer_links}{extra}</body></html>',
+                f'<body><h1 id="top">{h1_title}</h1>{body_peers}{extra}</body></html>',
                 encoding="utf-8",
             )
 
@@ -382,6 +366,22 @@ class CheckSiteDistTests(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertIn("/en/docs/guide/install: contains forbidden string 'codegraph-rust'", stderr)
 
+    def test_rejects_forbidden_sub_ms_and_memgraph_asset_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            self._build_minimal_dist(dist, mode="production")
+            home_html = dist / "en" / "index.html"
+            home_html.write_text(
+                home_html.read_text(encoding="utf-8").replace(
+                    "Panel", "Sub-ms local queries /sites/memgraph/media/foo.svg"
+                ),
+                encoding="utf-8",
+            )
+            rc, _, stderr = self._run_checker(dist, "production")
+            self.assertEqual(rc, 1)
+            self.assertIn("contains forbidden string 'sub-ms'", stderr)
+            self.assertIn("contains forbidden string '/sites/memgraph/'", stderr)
+
     def test_rejects_unexpected_stray_html_outside_manifest(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             dist = Path(tmp)
@@ -397,12 +397,12 @@ class CheckSiteDistTests(unittest.TestCase):
             self._build_minimal_dist(dist, mode="production")
             home_html = dist / "index.html"
             home_html.write_text(
-                home_html.read_text(encoding="utf-8").replace("</body>", "<HomeSteps /></body>"),
+                home_html.read_text(encoding="utf-8").replace("</body>", "<MemgraphHome /></body>"),
                 encoding="utf-8",
             )
             rc, _, stderr = self._run_checker(dist, "production")
             self.assertEqual(rc, 1)
-            self.assertIn("unrendered custom component tag <HomeSteps", stderr)
+            self.assertIn("unrendered custom component tag <MemgraphHome", stderr)
 
     def test_rejects_relative_link_escaping_dist_without_crashing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -416,51 +416,6 @@ class CheckSiteDistTests(unittest.TestCase):
             rc, _, stderr = self._run_checker(dist, "production")
             self.assertEqual(rc, 1)
             self.assertIn("broken internal link '../../outside.html'", stderr)
-
-    def test_rejects_home_missing_blueprint_scene(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            dist = Path(tmp)
-            self._build_minimal_dist(dist, mode="production")
-            home_html = dist / "en" / "index.html"
-            home_html.write_text(
-                home_html.read_text(encoding="utf-8").replace('data-scene="flows"', 'data-scene="other"'),
-                encoding="utf-8",
-            )
-            rc, _, stderr = self._run_checker(dist, "production")
-            self.assertEqual(rc, 1)
-            self.assertIn("/en/: home blueprint scenes=", stderr)
-
-    def test_rejects_home_blueprint_missing_accessible_title(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            dist = Path(tmp)
-            self._build_minimal_dist(dist, mode="production")
-            home_html = dist / "vi" / "index.html"
-            home_html.write_text(
-                home_html.read_text(encoding="utf-8").replace(
-                    '<title id="rg-bp-terms-title">Scene terms</title>',
-                    '<title id="rg-bp-terms-title"></title>',
-                ),
-                encoding="utf-8",
-            )
-            rc, _, stderr = self._run_checker(dist, "production")
-            self.assertEqual(rc, 1)
-            self.assertIn("missing SVG aria-labelledby resolving to non-empty <title>", stderr)
-
-    def test_rejects_home_blueprint_conflicting_aria_label_and_labelledby(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            dist = Path(tmp)
-            self._build_minimal_dist(dist, mode="production")
-            home_html = dist / "en" / "index.html"
-            home_html.write_text(
-                home_html.read_text(encoding="utf-8").replace(
-                    'aria-labelledby="rg-bp-terms-title"',
-                    'aria-label="Duplicate" aria-labelledby="rg-bp-terms-title"',
-                ),
-                encoding="utf-8",
-            )
-            rc, _, stderr = self._run_checker(dist, "production")
-            self.assertEqual(rc, 1)
-            self.assertIn("sets both aria-label and aria-labelledby on <svg>", stderr)
 
     def test_rejects_home_color_scheme_missing_dark(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -487,209 +442,65 @@ class CheckSiteDistTests(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertIn("missing <noscript><link rel='stylesheet' href='/nojs-dark.css'></noscript>", stderr)
 
-        with tempfile.TemporaryDirectory() as tmp:
-            dist = Path(tmp)
-            self._build_minimal_dist(dist, mode="production")
-            home_html = dist / "index.html"
-            home_html.write_text(
-                home_html.read_text(encoding="utf-8").replace(
-                    '<noscript><link rel="stylesheet" href="/nojs-dark.css"></noscript>',
-                    '<link rel="stylesheet" href="/nojs-dark.css">',
-                ),
-                encoding="utf-8",
-            )
-            rc, _, stderr = self._run_checker(dist, "production")
-            self.assertEqual(rc, 1)
-            self.assertIn("missing <noscript><link rel='stylesheet' href='/nojs-dark.css'></noscript>", stderr)
-
-    def test_rejects_duplicate_blueprint_svg_id(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            dist = Path(tmp)
-            self._build_minimal_dist(dist, mode="production")
-            home_html = dist / "en" / "index.html"
-            home_html.write_text(
-                home_html.read_text(encoding="utf-8").replace(
-                    "</body>", '<span id="rg-bp-terms-title">dup</span></body>'
-                ),
-                encoding="utf-8",
-            )
-            rc, _, stderr = self._run_checker(dist, "production")
-            self.assertEqual(rc, 1)
-            self.assertIn("duplicate blueprint SVG id 'rg-bp-terms-title'", stderr)
-
     def test_rejects_home_missing_install_command(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             dist = Path(tmp)
             self._build_minimal_dist(dist, mode="production")
             home_html = dist / "index.html"
             home_html.write_text(
-                home_html.read_text(encoding="utf-8").replace("scripts/install.ps1", "removed"),
+                home_html.read_text(encoding="utf-8").replace("cargo install --locked --git", "removed"),
                 encoding="utf-8",
             )
             rc, _, stderr = self._run_checker(dist, "production")
             self.assertEqual(rc, 1)
-            self.assertIn("home missing required install command snippet 'scripts/install.ps1'", stderr)
+            self.assertIn("home missing required install command snippet 'cargo install --locked --git'", stderr)
 
-    def test_rejects_home_missing_layer_lens_tablist(self) -> None:
+    def test_rejects_home_missing_visible_locale_switcher_or_workloads_aria(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             dist = Path(tmp)
             self._build_minimal_dist(dist, mode="production")
             home_html = dist / "vi" / "index.html"
-            home_html.write_text(
-                home_html.read_text(encoding="utf-8").replace('role="tablist"', 'role="group"'),
-                encoding="utf-8",
-            )
-            rc, _, stderr = self._run_checker(dist, "production")
-            self.assertEqual(rc, 1)
-            self.assertIn("missing localized Layer-Lens role='tablist' aria-label", stderr)
-
-    def test_rejects_home_layer_lens_hidden_panel_in_ssr(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            dist = Path(tmp)
-            self._build_minimal_dist(dist, mode="production")
-            home_html = dist / "en" / "index.html"
-            home_html.write_text(
-                home_html.read_text(encoding="utf-8").replace(
-                    'id="rg-lens-panel-b" data-branch="b"',
-                    'id="rg-lens-panel-b" data-branch="b" hidden',
-                ),
-                encoding="utf-8",
-            )
-            rc, _, stderr = self._run_checker(dist, "production")
-            self.assertEqual(rc, 1)
-            self.assertIn("Layer-Lens tabpanel 'b' must not be hidden in SSR HTML", stderr)
-
-    def test_rejects_home_layer_lens_missing_branch_caller(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            dist = Path(tmp)
-            self._build_minimal_dist(dist, mode="production")
-            home_html = dist / "index.html"
-            home_html.write_text(
-                home_html.read_text(encoding="utf-8").replace("plain_terminal_text:603", "removed"),
-                encoding="utf-8",
-            )
-            rc, _, stderr = self._run_checker(dist, "production")
-            self.assertEqual(rc, 1)
-            self.assertIn("Layer-Lens tabpanel 'b' missing verified T2 evidence token 'plain_terminal_text:603'", stderr)
-
-    def test_rejects_home_layer_lens_missing_or_mismatched_aria_controls(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            dist = Path(tmp)
-            self._build_minimal_dist(dist, mode="production")
-            home_html = dist / "en" / "index.html"
-            home_html.write_text(
-                home_html.read_text(encoding="utf-8").replace(' aria-controls="rg-lens-panel-a"', ""),
-                encoding="utf-8",
-            )
-            rc, _, stderr = self._run_checker(dist, "production")
-            self.assertEqual(rc, 1)
-            self.assertIn("Layer-Lens tab 'a' missing aria-controls", stderr)
-
-        with tempfile.TemporaryDirectory() as tmp:
-            dist = Path(tmp)
-            self._build_minimal_dist(dist, mode="production")
-            home_html = dist / "en" / "index.html"
-            home_html.write_text(
-                home_html.read_text(encoding="utf-8").replace(
-                    'aria-controls="rg-lens-panel-b"',
-                    'aria-controls="rg-lens-panel-wrong"',
-                ),
-                encoding="utf-8",
-            )
-            rc, _, stderr = self._run_checker(dist, "production")
-            self.assertEqual(rc, 1)
-            self.assertIn("Layer-Lens tab 'b' aria-controls='rg-lens-panel-wrong', expected 'rg-lens-panel-b'", stderr)
-
-    def test_rejects_home_vi_layer_lens_english_tablist_label(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            dist = Path(tmp)
-            self._build_minimal_dist(dist, mode="production")
-            home_html = dist / "vi" / "index.html"
-            home_html.write_text(
-                home_html.read_text(encoding="utf-8").replace(
-                    "So sánh hai worktree Click 8.1.7 cho strip_ansi",
-                    "Compare Click 8.1.7 worktrees for strip_ansi",
-                ),
-                encoding="utf-8",
-            )
-            rc, _, stderr = self._run_checker(dist, "production")
-            self.assertEqual(rc, 1)
-            self.assertIn("missing localized Layer-Lens role='tablist' aria-label containing 'So sánh'", stderr)
-
-    def test_lens_tabpanel_parser_handles_void_elements(self) -> None:
-        parser = check_site_dist.DistPageParser()
-        parser.feed(
-            '<div role="tabpanel" id="rg-lens-panel-a" data-branch="a" aria-labelledby="rg-lens-tab-a">'
-            '<p>main<br><img src="/x.png" alt="x"><br />unstyle:591</p>'
-            "</div>"
-            '<div role="tabpanel" id="rg-lens-panel-b" data-branch="b" aria-labelledby="rg-lens-tab-b">'
-            "<p>fixture/plain-output plain_terminal_text:603</p>"
-            "</div>"
-        )
-        self.assertEqual(set(parser.lens_panels.keys()), {"a", "b"})
-        self.assertEqual(parser.lens_panels["a"][0], "rg-lens-panel-a")
-        self.assertIn("unstyle:591", parser.lens_panels["a"][3])
-        self.assertIn("plain_terminal_text:603", parser.lens_panels["b"][3])
-
-    def test_rejects_home_demo_missing_dark_poster_or_chapter_buttons(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            dist = Path(tmp)
-            self._build_minimal_dist(dist, mode="production")
-            home_html = dist / "en" / "index.html"
-            home_html.write_text(
-                home_html.read_text(encoding="utf-8").replace(
-                    '<img class="rg-demo-poster rg-demo-poster-dark" src="/media/usecase-demo-dark-poster.webp" alt="Dark demo poster">',
-                    "",
-                ),
-                encoding="utf-8",
-            )
-            rc, _, stderr = self._run_checker(dist, "production")
-            self.assertEqual(rc, 1)
-            self.assertIn("HeroIsometricDemo missing dark WebP poster", stderr)
-
-        with tempfile.TemporaryDirectory() as tmp:
-            dist = Path(tmp)
-            self._build_minimal_dist(dist, mode="production")
-            home_html = dist / "en" / "index.html"
-            home_html.write_text(
-                home_html.read_text(encoding="utf-8").replace(
-                    '<button type="button" class="rg-demo-chapter-btn" aria-pressed="false">06</button>',
-                    "",
-                ),
-                encoding="utf-8",
-            )
-            rc, _, stderr = self._run_checker(dist, "production")
-            self.assertEqual(rc, 1)
-            self.assertIn("HeroIsometricDemo expected 6 scene jump buttons, got 5", stderr)
-
-    def test_rejects_missing_demo_worker_bundle_and_legacy_video(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            dist = Path(tmp)
-            self._build_minimal_dist(dist, mode="production")
-            (dist / "assets" / "demo.worker-test.js").unlink()
-            (dist / "media" / "usecase-demo-light.mp4").write_bytes(b"mp4")
-            rc, _, stderr = self._run_checker(dist, "production")
-            self.assertEqual(rc, 1)
-            self.assertIn("missing compiled demo.worker-*.js Web Worker bundle", stderr)
-            self.assertIn("unexpected legacy video asset in dist: media/usecase-demo-light.mp4", stderr)
-
-    def test_rejects_home_video_tag_and_invalid_chapter_aria_pressed(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            dist = Path(tmp)
-            self._build_minimal_dist(dist, mode="production")
-            home_html = dist / "en" / "index.html"
             home_html.write_text(
                 home_html.read_text(encoding="utf-8")
-                .replace(
-                    'class="rg-demo-chapter-btn" aria-pressed="true"',
-                    'class="rg-demo-chapter-btn" aria-pressed="false"',
-                )
-                .replace("</figure>", "<video src='/media/demo.mp4'></video></figure>", 1),
+                .replace('aria-controls="rgh-wl-panel"', "")
+                .replace('href="/en/"', 'href="/vi/"'),
                 encoding="utf-8",
             )
             rc, _, stderr = self._run_checker(dist, "production")
             self.assertEqual(rc, 1)
-            self.assertIn("must expose one aria-pressed='true' and five 'false'", stderr)
+            self.assertIn("missing visible locale switcher link(s) inside .rgh-root", stderr)
+            self.assertIn("workload tab 'rgh-wl-tab-terms-gate' missing aria-controls", stderr)
+
+    def test_rejects_non_decorative_image_missing_alt(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            self._build_minimal_dist(dist, mode="production")
+            home_html = dist / "en" / "index.html"
+            home_html.write_text(
+                home_html.read_text(encoding="utf-8").replace(
+                    '<img src="/icons/shield.svg" alt="" aria-hidden="true">',
+                    '<img src="/icons/shield.svg" alt="">',
+                ),
+                encoding="utf-8",
+            )
+            rc, _, stderr = self._run_checker(dist, "production")
+            self.assertEqual(rc, 1)
+            self.assertIn("en/index.html: image /icons/shield.svg missing alt text", stderr)
+
+    def test_rejects_legacy_video_and_video_tag(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            self._build_minimal_dist(dist, mode="production")
+            (dist / "media").mkdir(parents=True, exist_ok=True)
+            (dist / "media" / "usecase-demo-light.mp4").write_bytes(b"mp4")
+            home_html = dist / "en" / "index.html"
+            home_html.write_text(
+                home_html.read_text(encoding="utf-8").replace("</div></body>", "<video></video></div></body>"),
+                encoding="utf-8",
+            )
+            rc, _, stderr = self._run_checker(dist, "production")
+            self.assertEqual(rc, 1)
+            self.assertIn("unexpected legacy video asset in dist: media/usecase-demo-light.mp4", stderr)
             self.assertIn("unexpected <video> tag on homepage", stderr)
 
     def test_rejects_mismatched_cloudflare_worker_or_preview_headers_in_production(self) -> None:

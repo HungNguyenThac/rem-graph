@@ -242,11 +242,8 @@ def build_nojs_dark_css(custom_css_path: Path) -> str:
         '  .rg-screen-figure[data-has-dark="true"] .rg-screen-dark {\n'
         "    display: block;\n"
         "  }\n\n"
-        "  .rg-demo-poster-light {\n"
-        "    display: none;\n"
-        "  }\n\n"
-        "  .rg-demo-poster-dark {\n"
-        "    display: block;\n"
+        "  .rgh-uc-icon {\n"
+        "    filter: brightness(0) invert(0.92);\n"
         "  }\n\n"
         '  .rg-status-tag[data-status="preview"] {\n'
         "    color: #fbbf24;\n"
