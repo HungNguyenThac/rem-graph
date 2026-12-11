@@ -1,0 +1,1507 @@
+export type HomeLocale = "zh" | "en" | "vi";
+export type WorkloadId = "terms-gate" | "business-flows" | "layer-lens" | "local-mcp";
+
+export const REPO_URL = "https://github.com/HungNguyenThac/rem-graph";
+
+export const LOCALE_LINKS: ReadonlyArray<{ locale: HomeLocale; label: string; short: string; href: string }> = [
+  { locale: "zh", label: "简体中文", short: "中文", href: "/" },
+  { locale: "en", label: "English", short: "EN", href: "/en/" },
+  { locale: "vi", label: "Tiếng Việt", short: "VI", href: "/vi/" },
+];
+
+export function localizePath(href: string, locale: HomeLocale): string {
+  if (!href.startsWith("/docs/")) return href;
+  const prefix = locale === "zh" ? "" : `/${locale}`;
+  return `${prefix}${href}`;
+}
+
+export const ECOSYSTEM_ROW_1 = [
+  "Claude Code",
+  "Cursor",
+  "Codex",
+  "OpenCode",
+  "GitHub Copilot",
+  "Zed",
+  "MCP stdio / HTTP",
+  "Tree-sitter",
+  "SQLite + FTS5",
+  "Rust Native",
+] as const;
+
+export const ECOSYSTEM_ROW_2 = [
+  "TypeScript",
+  "Rust",
+  "Python",
+  "Go",
+  "Java",
+  "C#",
+  "C / C++",
+  "PHP",
+  "Ruby",
+  "Swift",
+  "Kotlin",
+  "Godot / GDScript",
+] as const;
+
+export interface NavDropdownItem {
+  title: string;
+  desc: string;
+  href: string;
+  badge?: string;
+}
+
+export interface NavDropdownGroup {
+  id: string;
+  label: string;
+  items: NavDropdownItem[];
+}
+
+export interface ProductTrioItem {
+  icon: string;
+  eyebrow: string;
+  eyebrowTone: "crimson" | "plum" | "amber";
+  title: string;
+  badge: string | null;
+  description: string;
+  cta: string;
+  ctaStyle: "outline" | "orange";
+  href: string;
+}
+
+export interface UseCaseItem {
+  num: string;
+  icon: string;
+  title: string;
+  desc: string;
+  href: string;
+}
+
+export interface CaseStudyItem {
+  id: string;
+  tab: string;
+  quoteBefore: string;
+  quoteHighlight: string;
+  quoteAfter: string;
+  author: string;
+  org: string;
+  badgeText: string;
+  badgeSub: string;
+  category: string;
+  cardTitle: string;
+  href: string;
+}
+
+export interface TrendingItem {
+  type: string;
+  title: string;
+  cta: string;
+  img: string;
+  href: string;
+}
+
+export interface FooterColumn {
+  heading: string;
+  links: Array<{ label: string; href: string }>;
+}
+
+export interface WorkloadContent {
+  tabLabel: string;
+  badge?: string;
+  title: string;
+  description: string;
+  cta: string;
+  href: string;
+  inputs: string;
+  worksWith: string;
+  outputs: string;
+  diagramLabel: string;
+}
+
+export interface InstallSnippet {
+  id: string;
+  label: string;
+  cmd: string;
+}
+
+export interface HomeCopy {
+  announcementLabel: string;
+  announcementLink: string;
+  nav: {
+    homeAria: string;
+    primaryAria: string;
+    langAria: string;
+    themeAria: string;
+    themeLight: string;
+    themeDark: string;
+    benchmarks: string;
+    docs: string;
+    github: string;
+    install: string;
+    menuToggleAria: string;
+    dropdowns: NavDropdownGroup[];
+  };
+  hero: {
+    pill: string;
+    h1Lines: [string, string, string];
+    subtitle: string;
+    installCta: string;
+    docsCta: string;
+    marqueeLabel: string;
+  };
+  trio: {
+    heading: string;
+    sub: string;
+    items: ProductTrioItem[];
+  };
+  workloads: {
+    pill: string;
+    heading: string;
+    tablistLabel: string;
+    inputsLabel: string;
+    worksWithLabel: string;
+    outputsLabel: string;
+    scrollHint: string;
+    worktreeA: string;
+    worktreeB: string;
+    outsideToggleLabel: string;
+    bannerTitle: string;
+    bannerDesc: string;
+    bannerCta: string;
+    metrics: Array<{ value: string; label: string }>;
+    items: Record<WorkloadId, WorkloadContent>;
+  };
+  workflows: {
+    pill: string;
+    heading: string;
+    subLine1: string;
+    subLine2: string;
+    browseDocs: string;
+    readGuide: string;
+    items: UseCaseItem[];
+    viewerTitle: string;
+    viewerDesc: string;
+    viewerCta: string;
+    compareTitle: string;
+    compareDesc: string;
+    compareCta: string;
+    compareLabel: string;
+    compareLinks: Array<{ label: string; href: string }>;
+  };
+  benchmarks: {
+    pill: string;
+    heading: string;
+    tablistLabel: string;
+    readWalkthrough: string;
+    items: CaseStudyItem[];
+  };
+  developers: {
+    pill: string;
+    heading: string;
+    desc: string;
+    installGuideCta: string;
+    docsCta: string;
+    copyPrefix: string;
+    copiedAnnouncement: string;
+    snippets: InstallSnippet[];
+  };
+  deepDives: {
+    pill: string;
+    heading: string;
+    scrollLeftAria: string;
+    scrollRightAria: string;
+    items: TrendingItem[];
+  };
+  footer: {
+    tagline: string;
+    copyright: string;
+    privacyLink: string;
+    socials: Array<{ label: string; href: string; short: string }>;
+    columns: FooterColumn[];
+  };
+}
+
+const SHARED_INSTALL_CMDS = {
+  unix: "curl -fsSL https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/install.sh | sh",
+  windows: "irm https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/install.ps1 | iex",
+  cargo: "cargo install --locked --git https://github.com/HungNguyenThac/rem-graph rem-graph-rs",
+} as const;
+
+export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
+  en: {
+    announcementLabel: "Open Source · MIT:",
+    announcementLink: "Layer-Lens Multi-Worktree Isolation & Deterministic Terms Gate →",
+    nav: {
+      homeAria: "RemGraph home",
+      primaryAria: "Primary navigation",
+      langAria: "Language switcher",
+      themeAria: "Toggle color theme",
+      themeLight: "Switch to light mode",
+      themeDark: "Switch to dark mode",
+      benchmarks: "Benchmarks",
+      docs: "Docs",
+      github: "GitHub",
+      install: "Install",
+      menuToggleAria: "Toggle navigation menu",
+      dropdowns: [
+        {
+          id: "product",
+          label: "Product",
+          items: [
+            { title: "RemGraph Engine", desc: "Local Rust + tree-sitter + SQLite/FTS5 code graph", href: "/docs/guide/what-is-rem-graph" },
+            { title: "Layer-Lens", desc: "Branch-isolated multi-worktree overlays", href: "/docs/guide/keeping-current", badge: "LAYERS" },
+            { title: "RemGraph Viewer", desc: "Interactive Symbol, Flow & Architecture Map UI", href: "/docs/guide/viewer", badge: "UI" },
+            { title: "CLI Reference", desc: "explore, impact, callers, flows, terms & check", href: "/en/docs/reference/cli" },
+            { title: "MCP Server", desc: "Native stdio & HTTP MCP for 15+ coding agents", href: "/en/docs/reference/mcp" },
+            { title: "Supported Languages", desc: "38 tree-sitter language & template extractors", href: "/en/docs/reference/languages" },
+          ],
+        },
+        {
+          id: "workflows",
+          label: "Workflows",
+          items: [
+            { title: "Terms Gate", desc: "Map multilingual business phrases to exact symbols", href: "/docs/guide/what-is-rem-graph" },
+            { title: "Business Flows", desc: "Verify declared call chains against live index", href: "/docs/guide/quick-start", badge: "NEW" },
+            { title: "Layer-Lens Worktrees", desc: "Share one main index across parallel branches", href: "/docs/guide/keeping-current" },
+            { title: "Coding Agents (MCP)", desc: "Claude Code, Cursor, Codex, OpenCode & Zed", href: "/docs/guide/agents" },
+            { title: "Godot Resource Audit", desc: "Detect orphan resources & dangling references", href: "/en/docs/reference/godot" },
+          ],
+        },
+        {
+          id: "architecture",
+          label: "Architecture",
+          items: [
+            { title: "System Architecture", desc: "Storage layout, daemon & query pipeline", href: "/en/docs/dev/architecture" },
+            { title: "Data Model", desc: "MVCC layered tables, nodes, edges & FTS5", href: "/en/docs/dev/data-model" },
+            { title: "Benchmarks", desc: "Latency, RAM & worktree delta measurements", href: "/en/docs/dev/benchmark-results" },
+            { title: "Privacy & Local-First", desc: "Zero telemetry, zero cloud, zero LLM calls", href: "/docs/privacy" },
+          ],
+        },
+        {
+          id: "resources",
+          label: "Resources",
+          items: [
+            { title: "Quick Start", desc: "Index your first repo and run explore in 2 minutes", href: "/docs/guide/quick-start" },
+            { title: "Install Guide", desc: "Verified SHA-256 releases for Linux, macOS & Windows", href: "/docs/guide/install" },
+            { title: "Configuration", desc: "Tune daemon memory, excludes & semantic search", href: "/docs/guide/configuration" },
+            { title: "FAQ", desc: "Common questions about indexing & agents", href: "/docs/reference/faq" },
+            { title: "Developers", desc: "Building from source & contributing to RemGraph", href: "/docs/developers" },
+          ],
+        },
+      ],
+    },
+    hero: {
+      pill: "DETERMINISTIC LOCAL CODE GRAPH",
+      h1Lines: ["The Code Graph", "Engine for AI", "Agents"],
+      subtitle:
+        "Deterministic codebase intelligence in milliseconds — across every branch, in your team's own words. Tree-sitter AST, SQLite/FTS5, Layer-Lens multi-worktree isolation, and offline embeddings in one native Rust binary.",
+      installCta: "Install RemGraph",
+      docsCta: "Read the docs",
+      marqueeLabel: "BUILT FOR 15+ CODING AGENTS & 38 LANGUAGE EXTRACTORS",
+    },
+    trio: {
+      heading: "Index once. Isolate branches. Inspect flows.",
+      sub: "One local Rust binary. Three layers built for real engineering teams.",
+      items: [
+        {
+          icon: "/rem-graph-logo.svg",
+          eyebrow: "FOR DEVELOPERS & AI AGENTS",
+          eyebrowTone: "crimson",
+          title: "RemGraph Engine",
+          badge: null,
+          description:
+            "One native Rust binary combining tree-sitter AST extraction, SQLite/FTS5, deterministic graph traversal, and 32 MB offline embeddings.",
+          cta: "Explore Engine",
+          ctaStyle: "outline",
+          href: "/docs/guide/what-is-rem-graph",
+        },
+        {
+          icon: "/icons/layer-lens.svg",
+          eyebrow: "FOR PARALLEL GIT WORKTREES",
+          eyebrowTone: "plum",
+          title: "Layer-Lens",
+          badge: "LAYERS",
+          description:
+            "One shared SQLite index on main with 3.0 MiB branch-isolated delta layers per worktree — zero duplication across parallel agents.",
+          cta: "Explore Layer-Lens",
+          ctaStyle: "outline",
+          href: "/docs/guide/keeping-current",
+        },
+        {
+          icon: "/icons/viewer-ui.svg",
+          eyebrow: "FOR ARCHITECTURE & FLOW REVIEWS",
+          eyebrowTone: "amber",
+          title: "RemGraph Viewer",
+          badge: "UI",
+          description:
+            "Interactive browser reader for Symbol call trails, Business Flow strips, dead-code audits, and Architecture Maps.",
+          cta: "Explore Viewer",
+          ctaStyle: "orange",
+          href: "/docs/guide/viewer",
+        },
+      ],
+    },
+    workloads: {
+      pill: "CODE INTELLIGENCE ENGINE",
+      heading: "One local index. Four code workflows.",
+      tablistLabel: "RemGraph Core Workflows",
+      inputsLabel: "INPUTS",
+      worksWithLabel: "WORKS WITH",
+      outputsLabel: "OUTPUTS",
+      scrollHint: "Swipe horizontally to inspect full diagram →",
+      worktreeA: "Worktree A (main)",
+      worktreeB: "Worktree B (refactored)",
+      outsideToggleLabel: "Show what leaves your machine",
+      bannerTitle: "Working across multiple git branches?",
+      bannerDesc: "Layer-Lens isolates each worktree's callers and impact without re-indexing your codebase.",
+      bannerCta: "Explore Layer-Lens",
+      metrics: [
+        { value: "9 ms p50", label: "callers & impact latency" },
+        { value: "3.0 MiB", label: "Isolated git worktree layer" },
+        { value: "17% → 96%", label: "explore hit rate with Terms" },
+        { value: "100% Local", label: "Zero LLM calls · zero upload" },
+      ],
+      items: {
+        "terms-gate": {
+          tabLabel: "Terms Gate",
+          title: "Terms Gate",
+          description:
+            "Coding agents guess filenames and grep noisy tokens when asked in business language. RemGraph's Terms Gate maps plain-language project phrases directly to verified code symbols before traversal starts — deterministic, zero LLM calls, and shared across every developer and agent.",
+          cta: "Explore Terms Gate in docs",
+          href: "/docs/guide/what-is-rem-graph",
+          inputs: "Natural-language business phrases · Project glossary (.rem-graph/terms.toml)",
+          worksWith: "rem-graph explore · rem-graph terms · rem_graph_explore (MCP)",
+          outputs: "Exact symbol anchors · Verbatim source with caller/callee trail",
+          diagramLabel: "Terms Gate pipeline resolving plain-language prompt through glossary match, FTS5 rank, and symbol anchor to strip_ansi at src/click/_compat.py:485",
+        },
+        "business-flows": {
+          tabLabel: "Business Flows",
+          badge: "NEW",
+          title: "Business Flows",
+          description:
+            "Documented architecture rots the moment someone refactors a call chain. Declare multi-step business flows ([entry] → [logic] → [store]) once and let RemGraph verify every step against the live tree-sitter call graph — surfacing broken or drifted edges immediately.",
+          cta: "See Business Flows verification",
+          href: "/docs/guide/quick-start",
+          inputs: "Declared flow steps (.rem-graph/flows/*.toml) · Live tree-sitter call index",
+          worksWith: "rem-graph flows show · rem_graph_flow (MCP) · CI rem-graph check",
+          outputs: "Observed call evidence (1 → 2) · Immediate drift detection on refactors",
+          diagramLabel: "Business Flows verification comparing Worktree A (unstyle to strip_ansi verified) against Worktree B (caller shifted to plain_terminal_text:603)",
+        },
+        "layer-lens": {
+          tabLabel: "Layer-Lens",
+          title: "Layer-Lens",
+          description:
+            "Running parallel git worktrees or multi-agent branches shouldn't duplicate gigabyte indexes. Layer-Lens shares one base SQLite/FTS5 graph and layers lightweight per-branch deltas on top — compare direct callers and blast radius across branches in milliseconds.",
+          cta: "Learn about Layer-Lens",
+          href: "/docs/guide/keeping-current",
+          inputs: "Base branch index (main) · Per-worktree branch deltas · Target symbol",
+          worksWith: "rem-graph layers · rem-graph impact --depth 1 · Parallel AI worktrees",
+          outputs: "Branch-isolated callers & impact diff · Zero index duplication",
+          diagramLabel: "Layer-Lens architecture sharing one SQLite/FTS5 base index across parallel git worktrees A and B with isolated impact diff",
+        },
+        "local-mcp": {
+          tabLabel: "Local CLI & MCP",
+          title: "Local CLI & MCP",
+          description:
+            "One local Rust binary parses your repository with tree-sitter into a single SQLite/FTS5 knowledge graph. Developers query it from the terminal via CLI while coding assistants query the exact same graph over MCP — 100% on-device with zero cloud upload or API keys.",
+          cta: "Set up CLI & MCP",
+          href: "/docs/guide/agents",
+          inputs: "Local repository files · CLI queries · MCP tool calls (stdio / HTTP)",
+          worksWith: "Claude Code · Codex · Cursor · OpenCode · GitHub Copilot · Zed",
+          outputs: "Deterministic code context · 9 ms p50 local queries · 100% air-gapped privacy",
+          diagramLabel: "Local CLI and MCP architecture showing zero outbound network egress from developer machine",
+        },
+      },
+    },
+    workflows: {
+      pill: "CODEBASE INTELLIGENCE",
+      heading: "Same local graph. Every workflow.",
+      subLine1: "The same deterministic SQLite/FTS5 index that powers AI agents",
+      subLine2: "also drives terminal impact analysis, flow checks, and architecture maps",
+      browseDocs: "Browse all documentation →",
+      readGuide: "Read guide →",
+      items: [
+        {
+          num: "01",
+          icon: "/icons/shield.svg",
+          title: "Impact & blast-radius",
+          desc: "Trace direct and multi-hop callers in 9 ms p50 before editing shared symbols — isolated cleanly per git branch.",
+          href: "/en/docs/reference/cli",
+        },
+        {
+          num: "02",
+          icon: "/icons/network.svg",
+          title: "Terms vocabulary gate",
+          desc: "Map multilingual, diacritic-tolerant product phrases directly to exact code symbols, lifting explore hit rate from 17% to 96%.",
+          href: "/docs/guide/what-is-rem-graph",
+        },
+        {
+          num: "03",
+          icon: "/icons/route.svg",
+          title: "Business flow verification",
+          desc: "Declare end-to-end [entry] → [logic] → [store] flows and catch broken or drifted call chains automatically in CI.",
+          href: "/docs/guide/quick-start",
+        },
+        {
+          num: "04",
+          icon: "/icons/graph.svg",
+          title: "Multi-worktree isolation",
+          desc: "Run parallel coding agents across separate git worktrees sharing one base index on main at just 3.0 MiB per child layer.",
+          href: "/docs/guide/keeping-current",
+        },
+        {
+          num: "05",
+          icon: "/icons/identity.svg",
+          title: "Hybrid semantic + graph",
+          desc: "Pair CPU-only potion-code-16M-v2 static embeddings with deterministic call-graph expansion — zero API keys required.",
+          href: "/en/docs/reference/mcp",
+        },
+        {
+          num: "06",
+          icon: "/icons/box.svg",
+          title: "Dead code & Godot audit",
+          desc: "Surface unreferenced symbols, orphan Godot resources, and dangling scene references from the same indexed graph.",
+          href: "/en/docs/reference/godot",
+        },
+      ],
+      viewerTitle: "Exploring a large codebase visually?",
+      viewerDesc: "RemGraph Viewer renders interactive Symbol, Flow, and Architecture Map views straight from your local index.",
+      viewerCta: "Explore Viewer",
+      compareTitle: "Still grepping large repos with coding agents?",
+      compareDesc: "Stop burning context windows on blind text search. See measured latency, RAM, and hit-rate benchmarks.",
+      compareCta: "Read benchmarks →",
+      compareLabel: "COMPARE REMGRAPH APPROACH WITH",
+      compareLinks: [
+        { label: "ripgrep / grep", href: "/en/docs/dev/benchmark-results" },
+        { label: "Vector-only RAG", href: "/docs/guide/what-is-rem-graph" },
+        { label: "Cloud Code Indexers", href: "/docs/privacy" },
+      ],
+    },
+    benchmarks: {
+      pill: "VERIFIED AS-BUILT BENCHMARKS",
+      heading: "Measured on real repositories, reproducible locally",
+      tablistLabel: "Benchmark highlights",
+      readWalkthrough: "Read walkthrough →",
+      items: [
+        {
+          id: "layer-lens",
+          tab: "Layer-Lens",
+          quoteBefore: "“One physical SQLite store on main powers parallel git worktrees in 8.1 s and ",
+          quoteHighlight: "3.0 MiB per isolated child layer — 980× smaller than duplicating the index.",
+          quoteAfter: "”",
+          author: "MVCC Layered Storage",
+          org: "RemGraph Benchmarks",
+          badgeText: "980×",
+          badgeSub: "SMALLER",
+          category: "MULTI-WORKTREE STORAGE",
+          cardTitle: "Layer-Lens: One Shared Index for Every Git Branch and Parallel Coding Agent",
+          href: "/docs/guide/keeping-current",
+        },
+        {
+          id: "terms-gate",
+          tab: "Terms Gate",
+          quoteBefore: "“One-line multilingual domain vocabulary mappings lift rem-graph explore hit rate ",
+          quoteHighlight: "from 17% to 96% on declared team phrases — with zero LLM calls.",
+          quoteAfter: "”",
+          author: "Deterministic Terms Gate",
+          org: "Explore Accuracy Suite",
+          badgeText: "96%",
+          badgeSub: "HIT RATE",
+          category: "TEAM VOCABULARY",
+          cardTitle: "Terms: Bridging Multilingual Product Language to Exact Code Symbols",
+          href: "/docs/guide/what-is-rem-graph",
+        },
+        {
+          id: "click-walkthrough",
+          tab: "Click 8.1.7",
+          quoteBefore: "“Verified end-to-end on Click 8.1.7: callers and impact queries resolve in ",
+          quoteHighlight: "9 ms p50 and cleanly separate Worktree A (unstyle:591) from Worktree B (plain_terminal_text:603).",
+          quoteAfter: "”",
+          author: "Reproducible CLI / MCP Proof",
+          org: "Click 8.1.7 · 874ca2bc",
+          badgeText: "9 ms",
+          badgeSub: "P50 LATENCY",
+          category: "REPRODUCIBLE PROOF",
+          cardTitle: "End-to-End Walkthrough: Terms, Business Flows, and Layer-Lens on Click 8.1.7",
+          href: "/docs/guide/quick-start",
+        },
+      ],
+    },
+    developers: {
+      pill: "FOR DEVELOPERS",
+      heading: "Start in seconds",
+      desc: "One SHA-256 verified Rust binary, MIT licensed, free forever. Ships with bundled SQLite, 38 language extractors, optional 32 MB offline embeddings, and native MCP for Claude Code, Cursor, Codex, and OpenCode.",
+      installGuideCta: "Install guide",
+      docsCta: "Follow docs →",
+      copyPrefix: "Copy",
+      copiedAnnouncement: "Command copied to clipboard",
+      snippets: [
+        { id: "unix", label: "Linux / macOS (SHA-256 verified)", cmd: SHARED_INSTALL_CMDS.unix },
+        { id: "windows", label: "Windows PowerShell 5.1+", cmd: SHARED_INSTALL_CMDS.windows },
+        { id: "cargo", label: "Cargo (from source)", cmd: SHARED_INSTALL_CMDS.cargo },
+      ],
+    },
+    deepDives: {
+      pill: "DEEP DIVES & ARCHITECTURE",
+      heading: "Explore RemGraph under the hood",
+      scrollLeftAria: "Scroll guides left",
+      scrollRightAria: "Scroll guides right",
+      items: [
+        {
+          type: "ARCHITECTURE",
+          title: "Layer-Lens: One Shared Index Across Parallel Git Worktrees",
+          cta: "Read guide",
+          img: "/rem-graph-layer-lens-dark.webp",
+          href: "/docs/guide/keeping-current",
+        },
+        {
+          type: "WORKFLOW",
+          title: "Business Flows: Keep Every Refactor Inside Verified Call Chains",
+          cta: "Read guide",
+          img: "/rem-graph-flows-dark.webp",
+          href: "/docs/guide/quick-start",
+        },
+        {
+          type: "GLOSSARY",
+          title: "Terms Gate: Lift Explore Hit Rate From 17% to 96% in Your Team's Words",
+          cta: "Read guide",
+          img: "/rem-graph-terms-dark.webp",
+          href: "/docs/guide/what-is-rem-graph",
+        },
+        {
+          type: "DAEMON",
+          title: "Shared Local Daemon: 70–525 MiB RAM Tuned for Multi-Agent Laptops",
+          cta: "Read config",
+          img: "/rem-graph-daemon-dark.webp",
+          href: "/docs/guide/configuration",
+        },
+        {
+          type: "VIEWER UI",
+          title: "RemGraph Viewer: Inspect Symbols, Flows & Architecture Maps Locally",
+          cta: "Explore UI",
+          img: "/screens/viewer-map-dark.webp",
+          href: "/docs/guide/viewer",
+        },
+        {
+          type: "OVERVIEW",
+          title: "CLI & MCP Equivalence: One Deterministic Graph for Humans and Agents",
+          cta: "Read reference",
+          img: "/rem-graph-overview-dark.webp",
+          href: "/en/docs/reference/mcp",
+        },
+      ],
+    },
+    footer: {
+      tagline: "Deterministic local codebase graph for developers and coding agents. Zero cloud, zero LLM calls.",
+      copyright: "© 2026 RemGraph · MIT License · ",
+      privacyLink: "Local-First Privacy",
+      socials: [
+        { label: "GitHub", href: REPO_URL, short: "GH" },
+        { label: "Releases", href: `${REPO_URL}/releases`, short: "REL" },
+        { label: "Issues", href: `${REPO_URL}/issues`, short: "ISS" },
+        { label: "Docs", href: "/docs/", short: "DOC" },
+      ],
+      columns: [
+        {
+          heading: "Product",
+          links: [
+            { label: "What is RemGraph", href: "/docs/guide/what-is-rem-graph" },
+            { label: "Install", href: "/docs/guide/install" },
+            { label: "Layer-Lens", href: "/docs/guide/keeping-current" },
+            { label: "RemGraph Viewer", href: "/docs/guide/viewer" },
+            { label: "Configuration", href: "/docs/guide/configuration" },
+          ],
+        },
+        {
+          heading: "Agents & CLI",
+          links: [
+            { label: "Agents Guide", href: "/docs/guide/agents" },
+            { label: "CLI Reference", href: "/en/docs/reference/cli" },
+            { label: "MCP Reference", href: "/en/docs/reference/mcp" },
+            { label: "Languages", href: "/en/docs/reference/languages" },
+            { label: "Godot Audit", href: "/en/docs/reference/godot" },
+          ],
+        },
+        {
+          heading: "Architecture",
+          links: [
+            { label: "Docs Home", href: "/docs/" },
+            { label: "System Architecture", href: "/en/docs/dev/architecture" },
+            { label: "Data Model", href: "/en/docs/dev/data-model" },
+            { label: "Benchmarks", href: "/en/docs/dev/benchmark-results" },
+            { label: "Troubleshooting", href: "/en/docs/reference/troubleshooting" },
+          ],
+        },
+        {
+          heading: "Resources",
+          links: [
+            { label: "Quick Start", href: "/docs/guide/quick-start" },
+            { label: "FAQ", href: "/docs/reference/faq" },
+            { label: "Privacy", href: "/docs/privacy" },
+            { label: "Developers", href: "/docs/developers" },
+          ],
+        },
+        {
+          heading: "Project",
+          links: [
+            { label: "GitHub Repository", href: REPO_URL },
+            { label: "Releases", href: `${REPO_URL}/releases` },
+            { label: "Issues", href: `${REPO_URL}/issues` },
+            { label: "MIT License", href: `${REPO_URL}/blob/main/LICENSE-MIT` },
+          ],
+        },
+      ],
+    },
+  },
+
+  zh: {
+    announcementLabel: "开源 · MIT 协议：",
+    announcementLink: "Layer-Lens 多工作树隔离与确定性术语网关 →",
+    nav: {
+      homeAria: "RemGraph 首页",
+      primaryAria: "主导航",
+      langAria: "切换语言",
+      themeAria: "切换明暗主题",
+      themeLight: "切换为浅色模式",
+      themeDark: "切换为深色模式",
+      benchmarks: "基准测试",
+      docs: "文档",
+      github: "GitHub",
+      install: "安装",
+      menuToggleAria: "切换导航菜单",
+      dropdowns: [
+        {
+          id: "product",
+          label: "产品",
+          items: [
+            { title: "RemGraph 引擎", desc: "本机 Rust + tree-sitter + SQLite/FTS5 代码图谱", href: "/docs/guide/what-is-rem-graph" },
+            { title: "Layer-Lens 分层视图", desc: "按分支隔离的多工作树轻量增量层", href: "/docs/guide/keeping-current", badge: "LAYERS" },
+            { title: "RemGraph 浏览器查看器", desc: "交互式符号调用链、业务流程与架构地图", href: "/docs/guide/viewer", badge: "UI" },
+            { title: "CLI 参考 (English)", desc: "explore、impact、callers、flows、terms 与 check", href: "/en/docs/reference/cli" },
+            { title: "MCP 服务 (English)", desc: "原生 stdio 与 HTTP MCP，接入 15+ 编码助手", href: "/en/docs/reference/mcp" },
+            { title: "支持语言 (English)", desc: "38 种 tree-sitter 语言与模板解析器", href: "/en/docs/reference/languages" },
+          ],
+        },
+        {
+          id: "workflows",
+          label: "工作流",
+          items: [
+            { title: "术语网关 Terms", desc: "将多语言业务短语确定性映射到真实符号", href: "/docs/guide/what-is-rem-graph" },
+            { title: "业务流程 Flows", desc: "用实时调用图持续校验声明的业务链路", href: "/docs/guide/quick-start", badge: "NEW" },
+            { title: "多工作树 Layer-Lens", desc: "并行分支共享一份主索引，无需复制存储", href: "/docs/guide/keeping-current" },
+            { title: "接入编码助手 (MCP)", desc: "支持 Claude Code、Cursor、Codex、OpenCode 与 Zed", href: "/docs/guide/agents" },
+            { title: "Godot 资源审计 (English)", desc: "识别孤立资源与悬空场景引用", href: "/en/docs/reference/godot" },
+          ],
+        },
+        {
+          id: "architecture",
+          label: "架构",
+          items: [
+            { title: "系统架构 (English)", desc: "存储布局、共享守护进程与查询流水线", href: "/en/docs/dev/architecture" },
+            { title: "数据模型 (English)", desc: "MVCC 分层表、节点、调用边与 FTS5 索引", href: "/en/docs/dev/data-model" },
+            { title: "基准测试结果 (English)", desc: "延迟、内存占用与多工作树增量实测", href: "/en/docs/dev/benchmark-results" },
+            { title: "本机优先与隐私", desc: "零遥测、零云端上传、零 LLM 调用", href: "/docs/privacy" },
+          ],
+        },
+        {
+          id: "resources",
+          label: "资源",
+          items: [
+            { title: "快速上手", desc: "两分钟完成首个仓库索引与 explore 查询", href: "/docs/guide/quick-start" },
+            { title: "安装指南", desc: "带 SHA-256 校验的 Linux、macOS 与 Windows 发布包", href: "/docs/guide/install" },
+            { title: "配置说明", desc: "调整守护进程内存、排除规则与语义检索", href: "/docs/guide/configuration" },
+            { title: "常见问题", desc: "关于索引、分支隔离与编码助手的常见疑问", href: "/docs/reference/faq" },
+            { title: "开发者指南", desc: "从源码构建并参与贡献 RemGraph", href: "/docs/developers" },
+          ],
+        },
+      ],
+    },
+    hero: {
+      pill: "本机确定性代码图谱",
+      h1Lines: ["面向 AI 编码助手的", "本机确定性", "代码图谱引擎"],
+      subtitle:
+        "毫秒级返回确定性代码上下文——跨越每个 Git 分支，理解团队自己的业务术语。单文件 Rust 原生二进制，集成 tree-sitter AST、SQLite/FTS5、Layer-Lens 多工作树隔离与 32 MB 离线语义模型。",
+      installCta: "安装 RemGraph",
+      docsCta: "阅读文档",
+      marqueeLabel: "原生支持 15+ 编码助手与 38 种语言解析器",
+    },
+    trio: {
+      heading: "一次索引，分支隔离，链路可验。",
+      sub: "一个本机 Rust 二进制文件，为真实工程团队打造的三层能力。",
+      items: [
+        {
+          icon: "/rem-graph-logo.svg",
+          eyebrow: "面向开发者与 AI 助手",
+          eyebrowTone: "crimson",
+          title: "RemGraph 引擎",
+          badge: null,
+          description:
+            "单个 Rust 原生二进制融合 tree-sitter AST 提取、SQLite/FTS5、确定性图遍历与 32 MB 离线词向量。",
+          cta: "了解引擎",
+          ctaStyle: "outline",
+          href: "/docs/guide/what-is-rem-graph",
+        },
+        {
+          icon: "/icons/layer-lens.svg",
+          eyebrow: "面向并行 GIT 工作树",
+          eyebrowTone: "plum",
+          title: "Layer-Lens",
+          badge: "LAYERS",
+          description:
+            "主分支共享一份 SQLite 基础索引，每个子工作树仅占 3.0 MiB 分支增量层，并行运行多个助手零冗余。",
+          cta: "了解 Layer-Lens",
+          ctaStyle: "outline",
+          href: "/docs/guide/keeping-current",
+        },
+        {
+          icon: "/icons/viewer-ui.svg",
+          eyebrow: "面向架构与流程评审",
+          eyebrowTone: "amber",
+          title: "RemGraph 查看器",
+          badge: "UI",
+          description:
+            "本机交互式浏览器界面，直读索引呈现符号调用路径、业务流程条带、死代码审计与架构地图。",
+          cta: "了解查看器",
+          ctaStyle: "orange",
+          href: "/docs/guide/viewer",
+        },
+      ],
+    },
+    workloads: {
+      pill: "代码智能引擎",
+      heading: "一份本机索引，驱动四类核心工作流。",
+      tablistLabel: "RemGraph 核心工作流",
+      inputsLabel: "输入",
+      worksWithLabel: "协同工具",
+      outputsLabel: "确定性输出",
+      scrollHint: "左右滑动查看完整架构图 →",
+      worktreeA: "工作树 A (main)",
+      worktreeB: "工作树 B (重构分支)",
+      outsideToggleLabel: "查看离开本机的数据",
+      bannerTitle: "同时在多个 Git 分支上并行开发？",
+      bannerDesc: "Layer-Lens 按工作树精准隔离调用方与影响范围，无需重复索引整仓。",
+      bannerCta: "了解 Layer-Lens",
+      metrics: [
+        { value: "9 ms p50", label: "callers 与 impact 查询延迟" },
+        { value: "3.0 MiB", label: "单个隔离工作树增量层" },
+        { value: "17% → 96%", label: "启用 Terms 后 explore 命中率" },
+        { value: "100% 本机", label: "零 LLM 调用 · 零代码上传" },
+      ],
+      items: {
+        "terms-gate": {
+          tabLabel: "术语网关",
+          title: "术语网关 Terms Gate",
+          description:
+            "当需求使用业务语言描述时，编码助手往往靠猜文件名和盲目 grep 消耗上下文。RemGraph 术语网关在图遍历前先将团队自然语言短语精确映射到真实代码符号——完全确定、零 LLM 调用，且团队与助手共享同一份词表。",
+          cta: "在文档中查看术语网关",
+          href: "/docs/guide/what-is-rem-graph",
+          inputs: "自然语言业务短语 · 项目术语表 (.rem-graph/terms.toml)",
+          worksWith: "rem-graph explore · rem-graph terms · rem_graph_explore (MCP)",
+          outputs: "精确符号锚点 · 原文代码片段与上下游调用链",
+          diagramLabel: "术语网关流水线：通过术语表匹配、FTS5 排序和符号锚点将业务短语解析到 src/click/_compat.py:485 的 strip_ansi",
+        },
+        "business-flows": {
+          tabLabel: "业务流程",
+          badge: "NEW",
+          title: "业务流程校验",
+          description:
+            "重构一旦改动调用链，静态文档立刻过时。只需声明一次 [entry] → [logic] → [store] 业务流程，RemGraph 就会基于实时 tree-sitter 调用图持续核验每一步边关系，在 CI 中第一时间暴露漂移或断裂。",
+          cta: "查看业务流程校验",
+          href: "/docs/guide/quick-start",
+          inputs: "声明的流程步骤 (.rem-graph/flows/*.toml) · 实时 tree-sitter 调用索引",
+          worksWith: "rem-graph flows show · rem_graph_flow (MCP) · CI rem-graph check",
+          outputs: "实测调用证据 (1 → 2) · 重构导致的链路漂移告警",
+          diagramLabel: "业务流程校验对比：工作树 A 中 unstyle 到 strip_ansi 调用边已验证，工作树 B 中直接调用方切换为 plain_terminal_text:603",
+        },
+        "layer-lens": {
+          tabLabel: "Layer-Lens",
+          title: "Layer-Lens 多工作树隔离",
+          description:
+            "并行使用多个 Git worktree 或多 Agent 分支，不应把 GB 级索引复制多份。Layer-Lens 让所有工作树共享主分支 SQLite/FTS5 基础库，仅叠加极小的分支增量层——毫秒级对比不同分支的调用方与影响面。",
+          cta: "了解 Layer-Lens",
+          href: "/docs/guide/keeping-current",
+          inputs: "主分支基础索引 (main) · 每工作树增量层 · 目标符号",
+          worksWith: "rem-graph layers · rem-graph impact --depth 1 · 并行 AI 工作树",
+          outputs: "分支隔离的调用方与影响面差异 · 零索引复制",
+          diagramLabel: "Layer-Lens 架构：并行工作树 A 与 B 共享单一 SQLite/FTS5 基础索引并隔离计算 impact 差异",
+        },
+        "local-mcp": {
+          tabLabel: "本机 CLI & MCP",
+          title: "本机 CLI 与 MCP 同源引擎",
+          description:
+            "单个本机 Rust 二进制用 tree-sitter 将代码库构建为 SQLite/FTS5 知识图谱。开发者在终端使用 CLI，编码助手通过 MCP 查询同一份图谱——100% 运行在本机，无需 API Key，不向云端发送任何代码。",
+          cta: "配置 CLI 与 MCP",
+          href: "/docs/guide/agents",
+          inputs: "本机仓库源码 · 终端 CLI 查询 · MCP 工具调用 (stdio / HTTP)",
+          worksWith: "Claude Code · Codex · Cursor · OpenCode · GitHub Copilot · Zed",
+          outputs: "确定性代码上下文 · 9 ms p50 本机查询 · 100% 离线隐私",
+          diagramLabel: "本机 CLI 与 MCP 架构图，展示零外网数据流出的本机安全边界",
+        },
+      },
+    },
+    workflows: {
+      pill: "代码库确定性智能",
+      heading: "同一份本机图谱，支撑全部研发场景。",
+      subLine1: "为 AI 编码助手提供精确上下文的同一份 SQLite/FTS5 索引，",
+      subLine2: "同样驱动终端影响面分析、流程校验与可视化架构地图",
+      browseDocs: "浏览全部文档 →",
+      readGuide: "查看指南 →",
+      items: [
+        {
+          num: "01",
+          icon: "/icons/shield.svg",
+          title: "影响面与爆炸半径",
+          desc: "修改共享符号前，在 9 ms p50 内追踪直接与多跳调用方，并按 Git 分支清晰隔离。",
+          href: "/en/docs/reference/cli",
+        },
+        {
+          num: "02",
+          icon: "/icons/network.svg",
+          title: "多语言术语网关",
+          desc: "将业务短语（支持多语言与容错拼写）直接映射到准确代码符号，explore 命中率从 17% 提升至 96%。",
+          href: "/docs/guide/what-is-rem-graph",
+        },
+        {
+          num: "03",
+          icon: "/icons/route.svg",
+          title: "业务流程自动校验",
+          desc: "声明端到端 [entry] → [logic] → [store] 链路，在 CI 中自动捕获断裂或漂移的调用关系。",
+          href: "/docs/guide/quick-start",
+        },
+        {
+          num: "04",
+          icon: "/icons/graph.svg",
+          title: "多工作树隔离层",
+          desc: "并行运行多个编码助手工作树，共享主干基础索引，每个子层仅增 3.0 MiB。",
+          href: "/docs/guide/keeping-current",
+        },
+        {
+          num: "05",
+          icon: "/icons/identity.svg",
+          title: "离线语义 + 图扩展",
+          desc: "将纯 CPU 静态词向量 potion-code-16M-v2 与确定性调用图扩展结合，无需任何 API Key。",
+          href: "/en/docs/reference/mcp",
+        },
+        {
+          num: "06",
+          icon: "/icons/box.svg",
+          title: "死代码与 Godot 审计",
+          desc: "基于同一代码图谱一键发现未引用符号、孤立 Godot 资源以及悬空场景引用。",
+          href: "/en/docs/reference/godot",
+        },
+      ],
+      viewerTitle: "想以可视化方式浏览大型代码库？",
+      viewerDesc: "RemGraph 浏览器查看器直读本机索引，呈现交互式符号调用链、业务流程与架构地图。",
+      viewerCta: "体验查看器",
+      compareTitle: "还在让编码助手靠 grep 硬扫大仓？",
+      compareDesc: "别再把上下文窗口浪费在盲目文本搜索上。查看延迟、内存与命中率实测基准。",
+      compareCta: "查看基准测试 →",
+      compareLabel: "将 REMGRAPH 方案对比",
+      compareLinks: [
+        { label: "ripgrep / grep", href: "/en/docs/dev/benchmark-results" },
+        { label: "纯向量 RAG", href: "/docs/guide/what-is-rem-graph" },
+        { label: "云端代码索引", href: "/docs/privacy" },
+      ],
+    },
+    benchmarks: {
+      pill: "实测可复现基准",
+      heading: "来自真实仓库的测量数据，支持本机复现",
+      tablistLabel: "基准实测亮点",
+      readWalkthrough: "查看完整说明 →",
+      items: [
+        {
+          id: "layer-lens",
+          tab: "Layer-Lens",
+          quoteBefore: "“主分支上的一份 SQLite 物理索引即可在 8.1 s 内挂载并行工作树，",
+          quoteHighlight: "每个隔离增量层仅占 3.0 MiB——比复制整份索引小 980 倍。",
+          quoteAfter: "”",
+          author: "MVCC 分层存储",
+          org: "RemGraph 基准套件",
+          badgeText: "980×",
+          badgeSub: "体积缩减",
+          category: "多工作树存储",
+          cardTitle: "Layer-Lens：所有 Git 分支与并行编码助手共享一份基础索引",
+          href: "/docs/guide/keeping-current",
+        },
+        {
+          id: "terms-gate",
+          tab: "Terms 术语网关",
+          quoteBefore: "“一行多语言业务术语映射即可将 rem-graph explore 的命中率",
+          quoteHighlight: "从 17% 提升至 96%——全程零 LLM 调用。",
+          quoteAfter: "”",
+          author: "确定性术语网关",
+          org: "Explore 精度验证集",
+          badgeText: "96%",
+          badgeSub: "命中率",
+          category: "团队术语表",
+          cardTitle: "Terms：把多语言产品业务短语直接对齐到精确代码符号",
+          href: "/docs/guide/what-is-rem-graph",
+        },
+        {
+          id: "click-walkthrough",
+          tab: "Click 8.1.7",
+          quoteBefore: "“在 Click 8.1.7 上端到端复现：callers 与 impact 查询耗时 ",
+          quoteHighlight: "9 ms p50，并准确区分工作树 A (unstyle:591) 与工作树 B (plain_terminal_text:603)。",
+          quoteAfter: "”",
+          author: "可复现 CLI / MCP 验证",
+          org: "Click 8.1.7 · 874ca2bc",
+          badgeText: "9 ms",
+          badgeSub: "P50 延迟",
+          category: "端到端实证",
+          cardTitle: "Click 8.1.7 完整演练：Terms、Business Flows 与 Layer-Lens 实测",
+          href: "/docs/guide/quick-start",
+        },
+      ],
+    },
+    developers: {
+      pill: "开发者快速开始",
+      heading: "几秒钟即可启动",
+      desc: "单个带 SHA-256 校验的 Rust 二进制文件，MIT 开源免费。内置 SQLite、38 种语言解析器、可选 32 MB 离线语义模型，并原生支持 Claude Code、Cursor、Codex 与 OpenCode 的 MCP 协议。",
+      installGuideCta: "完整安装指南",
+      docsCta: "阅读文档 →",
+      copyPrefix: "复制",
+      copiedAnnouncement: "命令已复制到剪贴板",
+      snippets: [
+        { id: "unix", label: "Linux / macOS（自动校验 SHA-256）", cmd: SHARED_INSTALL_CMDS.unix },
+        { id: "windows", label: "Windows PowerShell 5.1+", cmd: SHARED_INSTALL_CMDS.windows },
+        { id: "cargo", label: "Cargo（从源码编译）", cmd: SHARED_INSTALL_CMDS.cargo },
+      ],
+    },
+    deepDives: {
+      pill: "深度指南与架构",
+      heading: "深入了解 RemGraph 内部机制",
+      scrollLeftAria: "向左滚动指南列表",
+      scrollRightAria: "向右滚动指南列表",
+      items: [
+        {
+          type: "架构",
+          title: "Layer-Lens：多工作树并行开发共享一份主索引",
+          cta: "阅读指南",
+          img: "/rem-graph-layer-lens-dark.webp",
+          href: "/docs/guide/keeping-current",
+        },
+        {
+          type: "工作流",
+          title: "业务流程 Flows：让每次重构都处于可验证调用链内",
+          cta: "阅读指南",
+          img: "/rem-graph-flows-dark.webp",
+          href: "/docs/guide/quick-start",
+        },
+        {
+          type: "术语表",
+          title: "术语网关 Terms：用团队自己的话把命中率从 17% 提到 96%",
+          cta: "阅读指南",
+          img: "/rem-graph-terms-dark.webp",
+          href: "/docs/guide/what-is-rem-graph",
+        },
+        {
+          type: "守护进程",
+          title: "本机共享守护进程：70–525 MiB 内存面向多助手笔记本调优",
+          cta: "查看配置",
+          img: "/rem-graph-daemon-dark.webp",
+          href: "/docs/guide/configuration",
+        },
+        {
+          type: "查看器 UI",
+          title: "RemGraph 查看器：本机交互查看符号、流程与架构地图",
+          cta: "了解界面",
+          img: "/screens/viewer-map-dark.webp",
+          href: "/docs/guide/viewer",
+        },
+        {
+          type: "全景总览",
+          title: "CLI 与 MCP 行为等价：人机共享同一份确定性图谱",
+          cta: "查看参考",
+          img: "/rem-graph-overview-dark.webp",
+          href: "/en/docs/reference/mcp",
+        },
+      ],
+    },
+    footer: {
+      tagline: "面向开发者与编码助手的本机确定性代码图谱。零云端、零 LLM 调用。",
+      copyright: "© 2026 RemGraph · MIT 协议 · ",
+      privacyLink: "本机优先隐私说明",
+      socials: [
+        { label: "GitHub", href: REPO_URL, short: "GH" },
+        { label: "发布版本", href: `${REPO_URL}/releases`, short: "REL" },
+        { label: "问题反馈", href: `${REPO_URL}/issues`, short: "ISS" },
+        { label: "文档", href: "/docs/", short: "DOC" },
+      ],
+      columns: [
+        {
+          heading: "产品",
+          links: [
+            { label: "什么是 RemGraph", href: "/docs/guide/what-is-rem-graph" },
+            { label: "安装", href: "/docs/guide/install" },
+            { label: "Layer-Lens", href: "/docs/guide/keeping-current" },
+            { label: "浏览器查看器", href: "/docs/guide/viewer" },
+            { label: "配置说明", href: "/docs/guide/configuration" },
+          ],
+        },
+        {
+          heading: "助手与 CLI",
+          links: [
+            { label: "接入编码助手", href: "/docs/guide/agents" },
+            { label: "CLI 参考 (English)", href: "/en/docs/reference/cli" },
+            { label: "MCP 参考 (English)", href: "/en/docs/reference/mcp" },
+            { label: "支持语言 (English)", href: "/en/docs/reference/languages" },
+            { label: "Godot 支持 (English)", href: "/en/docs/reference/godot" },
+          ],
+        },
+        {
+          heading: "架构",
+          links: [
+            { label: "文档目录", href: "/docs/" },
+            { label: "系统架构 (English)", href: "/en/docs/dev/architecture" },
+            { label: "数据模型 (English)", href: "/en/docs/dev/data-model" },
+            { label: "基准测试 (English)", href: "/en/docs/dev/benchmark-results" },
+            { label: "故障排查 (English)", href: "/en/docs/reference/troubleshooting" },
+          ],
+        },
+        {
+          heading: "资源",
+          links: [
+            { label: "快速上手", href: "/docs/guide/quick-start" },
+            { label: "常见问题", href: "/docs/reference/faq" },
+            { label: "隐私说明", href: "/docs/privacy" },
+            { label: "开发者", href: "/docs/developers" },
+          ],
+        },
+        {
+          heading: "项目",
+          links: [
+            { label: "GitHub 仓库", href: REPO_URL },
+            { label: "Releases", href: `${REPO_URL}/releases` },
+            { label: "Issues", href: `${REPO_URL}/issues` },
+            { label: "MIT 许可证", href: `${REPO_URL}/blob/main/LICENSE-MIT` },
+          ],
+        },
+      ],
+    },
+  },
+
+  vi: {
+    announcementLabel: "Mã nguồn mở · MIT:",
+    announcementLink: "Layer-Lens tách nhánh đa worktree & Terms Gate xác định →",
+    nav: {
+      homeAria: "Trang chủ RemGraph",
+      primaryAria: "Điều hướng chính",
+      langAria: "Chuyển ngôn ngữ",
+      themeAria: "Đổi giao diện sáng/tối",
+      themeLight: "Chuyển sang giao diện sáng",
+      themeDark: "Chuyển sang giao diện tối",
+      benchmarks: "Benchmark",
+      docs: "Tài liệu",
+      github: "GitHub",
+      install: "Cài đặt",
+      menuToggleAria: "Mở hoặc đóng menu điều hướng",
+      dropdowns: [
+        {
+          id: "product",
+          label: "Sản phẩm",
+          items: [
+            { title: "RemGraph Engine", desc: "Đồ thị mã cục bộ Rust + tree-sitter + SQLite/FTS5", href: "/docs/guide/what-is-rem-graph" },
+            { title: "Layer-Lens", desc: "Lớp delta tách nhánh cho nhiều git worktree", href: "/docs/guide/keeping-current", badge: "LAYERS" },
+            { title: "RemGraph Viewer", desc: "Giao diện xem Symbol, Flow & Bản đồ kiến trúc", href: "/docs/guide/viewer", badge: "UI" },
+            { title: "Tham chiếu CLI (English)", desc: "explore, impact, callers, flows, terms & check", href: "/en/docs/reference/cli" },
+            { title: "Máy chủ MCP (English)", desc: "MCP stdio & HTTP gốc cho 15+ coding agent", href: "/en/docs/reference/mcp" },
+            { title: "Ngôn ngữ hỗ trợ (English)", desc: "38 trình phân tích ngôn ngữ & template tree-sitter", href: "/en/docs/reference/languages" },
+          ],
+        },
+        {
+          id: "workflows",
+          label: "Luồng làm việc",
+          items: [
+            { title: "Terms Gate", desc: "Ánh xạ thuật ngữ nghiệp vụ đa ngôn ngữ tới đúng symbol", href: "/docs/guide/what-is-rem-graph" },
+            { title: "Business Flows", desc: "Đối chiếu chuỗi gọi hàm khai báo với index thực tế", href: "/docs/guide/quick-start", badge: "NEW" },
+            { title: "Worktree Layer-Lens", desc: "Dùng chung một index main cho các nhánh song song", href: "/docs/guide/keeping-current" },
+            { title: "Coding Agents (MCP)", desc: "Claude Code, Cursor, Codex, OpenCode & Zed", href: "/docs/guide/agents" },
+            { title: "Kiểm tra Godot (English)", desc: "Phát hiện tài nguyên mồ côi & tham chiếu gãy", href: "/en/docs/reference/godot" },
+          ],
+        },
+        {
+          id: "architecture",
+          label: "Kiến trúc",
+          items: [
+            { title: "Kiến trúc hệ thống (English)", desc: "Bố cục lưu trữ, daemon & đường ống truy vấn", href: "/en/docs/dev/architecture" },
+            { title: "Mô hình dữ liệu (English)", desc: "Bảng phân lớp MVCC, node, cạnh gọi & FTS5", href: "/en/docs/dev/data-model" },
+            { title: "Kết quả benchmark (English)", desc: "Đo độ trễ, RAM & dung lượng delta theo worktree", href: "/en/docs/dev/benchmark-results" },
+            { title: "Quyền riêng tư cục bộ", desc: "Không telemetry, không đám mây, không gọi LLM", href: "/docs/privacy" },
+          ],
+        },
+        {
+          id: "resources",
+          label: "Tài nguyên",
+          items: [
+            { title: "Bắt đầu nhanh", desc: "Lập index dự án đầu tiên và chạy explore trong 2 phút", href: "/docs/guide/quick-start" },
+            { title: "Hướng dẫn cài đặt", desc: "Bản phát hành kiểm SHA-256 cho Linux, macOS & Windows", href: "/docs/guide/install" },
+            { title: "Cấu hình", desc: "Tinh chỉnh RAM daemon, loại trừ & tìm kiếm ngữ nghĩa", href: "/docs/guide/configuration" },
+            { title: "Câu hỏi thường gặp", desc: "Giải đáp về lập index và tích hợp coding agent", href: "/docs/reference/faq" },
+            { title: "Nhà phát triển", desc: "Biên dịch từ mã nguồn và đóng góp cho RemGraph", href: "/docs/developers" },
+          ],
+        },
+      ],
+    },
+    hero: {
+      pill: "ĐỒ THỊ MÃ NGUỒN CỤC BỘ XÁC ĐỊNH",
+      h1Lines: ["Động cơ đồ thị", "mã nguồn cho", "AI Agents"],
+      subtitle:
+        "Hiểu codebase chính xác trong vài mili-giây — tách bạch trên từng nhánh git, bằng đúng từ vựng của đội ngũ. Tree-sitter AST, SQLite/FTS5, Layer-Lens đa worktree và embedding ngoại tuyến trong một binary Rust duy nhất.",
+      installCta: "Cài đặt RemGraph",
+      docsCta: "Đọc tài liệu",
+      marqueeLabel: "TÍCH HỢP 15+ CODING AGENTS & 38 TRÌNH PHÂN TÍCH NGÔN NGỮ",
+    },
+    trio: {
+      heading: "Index một lần. Tách nhánh sạch. Kiểm chứng luồng.",
+      sub: "Một binary Rust chạy trên máy. Ba lớp năng lực cho đội ngũ kỹ thuật thực chiến.",
+      items: [
+        {
+          icon: "/rem-graph-logo.svg",
+          eyebrow: "CHO LẬP TRÌNH VIÊN & AI AGENTS",
+          eyebrowTone: "crimson",
+          title: "RemGraph Engine",
+          badge: null,
+          description:
+            "Một binary Rust gốc kết hợp trích xuất AST tree-sitter, SQLite/FTS5, duyệt đồ thị xác định và mô hình embedding 32 MB ngoại tuyến.",
+          cta: "Khám phá Engine",
+          ctaStyle: "outline",
+          href: "/docs/guide/what-is-rem-graph",
+        },
+        {
+          icon: "/icons/layer-lens.svg",
+          eyebrow: "CHO GIT WORKTREE SONG SONG",
+          eyebrowTone: "plum",
+          title: "Layer-Lens",
+          badge: "LAYERS",
+          description:
+            "Một index SQLite dùng chung trên main kèm lớp delta tách nhánh chỉ 3.0 MiB mỗi worktree — không nhân bản dữ liệu khi chạy nhiều agent.",
+          cta: "Khám phá Layer-Lens",
+          ctaStyle: "outline",
+          href: "/docs/guide/keeping-current",
+        },
+        {
+          icon: "/icons/viewer-ui.svg",
+          eyebrow: "CHO REVIEW KIẾN TRÚC & LUỒNG",
+          eyebrowTone: "amber",
+          title: "RemGraph Viewer",
+          badge: "UI",
+          description:
+            "Trình xem trực quan trên trình duyệt cho chuỗi gọi Symbol, dải Business Flow, kiểm tra dead-code và Bản đồ kiến trúc.",
+          cta: "Khám phá Viewer",
+          ctaStyle: "orange",
+          href: "/docs/guide/viewer",
+        },
+      ],
+    },
+    workloads: {
+      pill: "ĐỘNG CƠ HIỂU MÃ NGUỒN",
+      heading: "Một index cục bộ. Bốn luồng làm việc cốt lõi.",
+      tablistLabel: "Các luồng làm việc cốt lõi của RemGraph",
+      inputsLabel: "ĐẦU VÀO",
+      worksWithLabel: "HOẠT ĐỘNG CÙNG",
+      outputsLabel: "ĐẦU RA",
+      scrollHint: "Vuốt ngang để xem toàn bộ sơ đồ →",
+      worktreeA: "Worktree A (main)",
+      worktreeB: "Worktree B (đã refactor)",
+      outsideToggleLabel: "Xem dữ liệu rời khỏi máy của bạn",
+      bannerTitle: "Đang làm việc đồng thời trên nhiều nhánh git?",
+      bannerDesc: "Layer-Lens tách biệt caller và vùng ảnh hưởng cho từng worktree mà không cần lập lại index toàn kho mã.",
+      bannerCta: "Khám phá Layer-Lens",
+      metrics: [
+        { value: "9 ms p50", label: "độ trễ callers & impact" },
+        { value: "3.0 MiB", label: "Mỗi lớp git worktree tách biệt" },
+        { value: "17% → 96%", label: "tỉ lệ trúng explore với Terms" },
+        { value: "100% Cục bộ", label: "Không gọi LLM · không tải mã lên" },
+      ],
+      items: {
+        "terms-gate": {
+          tabLabel: "Terms Gate",
+          title: "Terms Gate",
+          description:
+            "Khi nhận câu hỏi bằng ngôn ngữ nghiệp vụ, coding agent thường đoán tên file và grep tràn lan. Terms Gate của RemGraph ánh xạ thẳng cụm từ dự án tới đúng symbol trước khi duyệt đồ thị — hoàn toàn xác định, không gọi LLM và dùng chung cho cả người lẫn agent.",
+          cta: "Xem tài liệu Terms Gate",
+          href: "/docs/guide/what-is-rem-graph",
+          inputs: "Cụm từ nghiệp vụ tự nhiên · Từ điển dự án (.rem-graph/terms.toml)",
+          worksWith: "rem-graph explore · rem-graph terms · rem_graph_explore (MCP)",
+          outputs: "Neo symbol chính xác · Mã nguồn nguyên văn kèm chuỗi caller/callee",
+          diagramLabel: "Đường ống Terms Gate phân giải truy vấn tự nhiên qua khớp từ điển, xếp hạng FTS5 và neo symbol tới strip_ansi tại src/click/_compat.py:485",
+        },
+        "business-flows": {
+          tabLabel: "Business Flows",
+          badge: "NEW",
+          title: "Business Flows",
+          description:
+            "Tài liệu kiến trúc lỗi thời ngay khi có người refactor chuỗi gọi hàm. Khai báo luồng nghiệp vụ nhiều bước ([entry] → [logic] → [store]) một lần để RemGraph đối chiếu liên tục với đồ thị tree-sitter thực tế — phát hiện cạnh gọi bị lệch ngay trong CI.",
+          cta: "Xem cách kiểm chứng Business Flows",
+          href: "/docs/guide/quick-start",
+          inputs: "Các bước luồng khai báo (.rem-graph/flows/*.toml) · Đồ thị gọi tree-sitter",
+          worksWith: "rem-graph flows show · rem_graph_flow (MCP) · CI rem-graph check",
+          outputs: "Bằng chứng gọi hàm quan sát (1 → 2) · Cảnh báo lệch luồng khi refactor",
+          diagramLabel: "Kiểm chứng Business Flows so sánh Worktree A (unstyle gọi strip_ansi hợp lệ) với Worktree B (caller đổi sang plain_terminal_text:603)",
+        },
+        "layer-lens": {
+          tabLabel: "Layer-Lens",
+          title: "Layer-Lens",
+          description:
+            "Chạy nhiều git worktree song song hoặc nhiều nhánh AI agent không nên nhân bản hàng gigabyte index. Layer-Lens chia sẻ một đồ thị SQLite/FTS5 nền và xếp chồng lớp delta nhẹ cho từng nhánh — so sánh caller trực tiếp và vùng ảnh hưởng trong vài mili-giây.",
+          cta: "Tìm hiểu về Layer-Lens",
+          href: "/docs/guide/keeping-current",
+          inputs: "Index nhánh gốc (main) · Delta riêng theo worktree · Symbol đích",
+          worksWith: "rem-graph layers · rem-graph impact --depth 1 · Worktree AI song song",
+          outputs: "Khác biệt caller & impact tách theo nhánh · Không nhân bản index",
+          diagramLabel: "Kiến trúc Layer-Lens chia sẻ một cơ sở dữ liệu SQLite/FTS5 cho Worktree A và B với kết quả impact tách biệt",
+        },
+        "local-mcp": {
+          tabLabel: "CLI & MCP cục bộ",
+          title: "CLI & MCP cục bộ",
+          description:
+            "Một binary Rust chạy trên máy phân tích toàn bộ kho mã bằng tree-sitter thành đồ thị SQLite/FTS5 thống nhất. Lập trình viên truy vấn qua CLI còn trợ lý AI truy vấn cùng đồ thị qua MCP — 100% cục bộ, không tải mã lên đám mây, không cần API key.",
+          cta: "Thiết lập CLI & MCP",
+          href: "/docs/guide/agents",
+          inputs: "Tệp mã nguồn cục bộ · Lệnh CLI · Lời gọi công cụ MCP (stdio / HTTP)",
+          worksWith: "Claude Code · Codex · Cursor · OpenCode · GitHub Copilot · Zed",
+          outputs: "Ngữ cảnh mã xác định · Truy vấn cục bộ 9 ms p50 · 100% riêng tư ngoại tuyến",
+          diagramLabel: "Kiến trúc CLI và MCP cục bộ thể hiện ranh giới mạng không gửi dữ liệu ra ngoài máy",
+        },
+      },
+    },
+    workflows: {
+      pill: "TRÍ TUỆ CODEBASE XÁC ĐỊNH",
+      heading: "Một đồ thị cục bộ. Mọi quy trình kỹ thuật.",
+      subLine1: "Chính chỉ mục SQLite/FTS5 xác định cấp ngữ cảnh cho AI agents",
+      subLine2: "cũng vận hành phân tích impact từ terminal, kiểm tra luồng và bản đồ kiến trúc",
+      browseDocs: "Xem toàn bộ tài liệu →",
+      readGuide: "Đọc hướng dẫn →",
+      items: [
+        {
+          num: "01",
+          icon: "/icons/shield.svg",
+          title: "Phân tích impact & vùng ảnh hưởng",
+          desc: "Truy vết caller trực tiếp và đa bậc trong 9 ms p50 trước khi sửa symbol dùng chung — tách bạch theo từng nhánh git.",
+          href: "/en/docs/reference/cli",
+        },
+        {
+          num: "02",
+          icon: "/icons/network.svg",
+          title: "Cổng từ vựng Terms",
+          desc: "Ánh xạ cụm từ sản phẩm đa ngôn ngữ, chịu sai dấu tới đúng symbol mã nguồn, nâng tỉ lệ trúng explore từ 17% lên 96%.",
+          href: "/docs/guide/what-is-rem-graph",
+        },
+        {
+          num: "03",
+          icon: "/icons/route.svg",
+          title: "Kiểm chứng luồng nghiệp vụ",
+          desc: "Khai báo luồng đầu-cuối [entry] → [logic] → [store] và tự động phát hiện chuỗi gọi hàm gãy hoặc trôi ngay trên CI.",
+          href: "/docs/guide/quick-start",
+        },
+        {
+          num: "04",
+          icon: "/icons/graph.svg",
+          title: "Tách nhánh đa worktree",
+          desc: "Chạy nhiều coding agent trên các git worktree riêng nhưng dùng chung một index gốc main với chỉ 3.0 MiB mỗi lớp con.",
+          href: "/docs/guide/keeping-current",
+        },
+        {
+          num: "05",
+          icon: "/icons/identity.svg",
+          title: "Lai ngữ nghĩa + đồ thị",
+          desc: "Kết hợp embedding tĩnh potion-code-16M-v2 chạy thuần CPU với mở rộng đồ thị gọi xác định — không cần API key.",
+          href: "/en/docs/reference/mcp",
+        },
+        {
+          num: "06",
+          icon: "/icons/box.svg",
+          title: "Kiểm tra dead code & Godot",
+          desc: "Tìm symbol không có tham chiếu, tài nguyên Godot mồ côi và liên kết scene gãy ngay từ cùng đồ thị đã lập index.",
+          href: "/en/docs/reference/godot",
+        },
+      ],
+      viewerTitle: "Muốn khám phá kho mã lớn trực quan?",
+      viewerDesc: "RemGraph Viewer hiển thị trực tiếp chế độ xem Symbol, Business Flow và Bản đồ kiến trúc từ index trên máy.",
+      viewerCta: "Khám phá Viewer",
+      compareTitle: "Vẫn để coding agent grep mò mẫm trên repo lớn?",
+      compareDesc: "Đừng đốt cửa sổ ngữ cảnh vào tìm kiếm văn bản mù quáng. Xem số đo độ trễ, RAM và tỉ lệ trúng thực tế.",
+      compareCta: "Xem benchmark →",
+      compareLabel: "SO SÁNH CÁCH TIẾP CẬN CỦA REMGRAPH VỚI",
+      compareLinks: [
+        { label: "ripgrep / grep", href: "/en/docs/dev/benchmark-results" },
+        { label: "RAG chỉ dùng vector", href: "/docs/guide/what-is-rem-graph" },
+        { label: "Công cụ index đám mây", href: "/docs/privacy" },
+      ],
+    },
+    benchmarks: {
+      pill: "BENCHMARK THỰC TẾ ĐÃ KIỂM CHỨNG",
+      heading: "Đo trên kho mã thật, tự tái lập ngay trên máy bạn",
+      tablistLabel: "Điểm nổi bật benchmark",
+      readWalkthrough: "Đọc hướng dẫn chi tiết →",
+      items: [
+        {
+          id: "layer-lens",
+          tab: "Layer-Lens",
+          quoteBefore: "“Một kho lưu trữ SQLite duy nhất trên main cấp dữ liệu cho worktree song song trong 8.1 s và ",
+          quoteHighlight: "3.0 MiB cho mỗi lớp con tách biệt — nhỏ hơn 980 lần so với nhân bản toàn bộ index.",
+          quoteAfter: "”",
+          author: "Lưu trữ phân lớp MVCC",
+          org: "RemGraph Benchmarks",
+          badgeText: "980×",
+          badgeSub: "NHỎ HƠN",
+          category: "LƯU TRỮ ĐA WORKTREE",
+          cardTitle: "Layer-Lens: Một index dùng chung cho mọi nhánh Git và coding agent song song",
+          href: "/docs/guide/keeping-current",
+        },
+        {
+          id: "terms-gate",
+          tab: "Terms Gate",
+          quoteBefore: "“Ánh xạ từ vựng nghiệp vụ một dòng nâng tỉ lệ trúng của rem-graph explore ",
+          quoteHighlight: "từ 17% lên 96% trên các cụm từ đội ngũ khai báo — hoàn toàn không gọi LLM.",
+          quoteAfter: "”",
+          author: "Cổng thuật ngữ xác định",
+          org: "Bộ kiểm thử độ chính xác Explore",
+          badgeText: "96%",
+          badgeSub: "TỈ LỆ TRÚNG",
+          category: "TỪ ĐIỂN ĐỘI NGŨ",
+          cardTitle: "Terms: Nối ngôn ngữ sản phẩm đa ngôn ngữ thẳng tới symbol mã nguồn",
+          href: "/docs/guide/what-is-rem-graph",
+        },
+        {
+          id: "click-walkthrough",
+          tab: "Click 8.1.7",
+          quoteBefore: "“Kiểm chứng đầu-cuối trên Click 8.1.7: truy vấn callers và impact hoàn tất trong ",
+          quoteHighlight: "9 ms p50 và tách rõ Worktree A (unstyle:591) khỏi Worktree B (plain_terminal_text:603).",
+          quoteAfter: "”",
+          author: "Bằng chứng CLI / MCP tái lập được",
+          org: "Click 8.1.7 · 874ca2bc",
+          badgeText: "9 ms",
+          badgeSub: "ĐỘ TRỄ P50",
+          category: "KIỂM CHỨNG TÁI LẬP",
+          cardTitle: "Hướng dẫn thực tế: Terms, Business Flows và Layer-Lens trên Click 8.1.7",
+          href: "/docs/guide/quick-start",
+        },
+      ],
+    },
+    developers: {
+      pill: "CHO LẬP TRÌNH VIÊN",
+      heading: "Bắt đầu trong vài giây",
+      desc: "Một binary Rust kiểm chứng SHA-256, giấy phép MIT, miễn phí mãi mãi. Đi kèm SQLite nhúng, 38 trình phân tích ngôn ngữ, tùy chọn embedding 32 MB ngoại tuyến và MCP gốc cho Claude Code, Cursor, Codex, OpenCode.",
+      installGuideCta: "Hướng dẫn cài đặt",
+      docsCta: "Đọc tài liệu →",
+      copyPrefix: "Sao chép",
+      copiedAnnouncement: "Đã sao chép lệnh vào bộ nhớ tạm",
+      snippets: [
+        { id: "unix", label: "Linux / macOS (kiểm SHA-256)", cmd: SHARED_INSTALL_CMDS.unix },
+        { id: "windows", label: "Windows PowerShell 5.1+", cmd: SHARED_INSTALL_CMDS.windows },
+        { id: "cargo", label: "Cargo (từ mã nguồn)", cmd: SHARED_INSTALL_CMDS.cargo },
+      ],
+    },
+    deepDives: {
+      pill: "CHUYÊN SÂU & KIẾN TRÚC",
+      heading: "Khám phá bên trong RemGraph",
+      scrollLeftAria: "Cuộn danh sách hướng dẫn sang trái",
+      scrollRightAria: "Cuộn danh sách hướng dẫn sang phải",
+      items: [
+        {
+          type: "KIẾN TRÚC",
+          title: "Layer-Lens: Một index dùng chung cho nhiều Git worktree song song",
+          cta: "Đọc hướng dẫn",
+          img: "/rem-graph-layer-lens-dark.webp",
+          href: "/docs/guide/keeping-current",
+        },
+        {
+          type: "QUY TRÌNH",
+          title: "Business Flows: Giữ mọi lần refactor trong chuỗi gọi đã kiểm chứng",
+          cta: "Đọc hướng dẫn",
+          img: "/rem-graph-flows-dark.webp",
+          href: "/docs/guide/quick-start",
+        },
+        {
+          type: "TỪ ĐIỂN",
+          title: "Terms Gate: Nâng tỉ lệ trúng explore từ 17% lên 96% bằng từ vựng dự án",
+          cta: "Đọc hướng dẫn",
+          img: "/rem-graph-terms-dark.webp",
+          href: "/docs/guide/what-is-rem-graph",
+        },
+        {
+          type: "DAEMON",
+          title: "Daemon cục bộ dùng chung: 70–525 MiB RAM tối ưu cho máy đa agent",
+          cta: "Xem cấu hình",
+          img: "/rem-graph-daemon-dark.webp",
+          href: "/docs/guide/configuration",
+        },
+        {
+          type: "VIEWER UI",
+          title: "RemGraph Viewer: Xem Symbol, Flow & Bản đồ kiến trúc ngay trên máy",
+          cta: "Khám phá UI",
+          img: "/screens/viewer-map-dark.webp",
+          href: "/docs/guide/viewer",
+        },
+        {
+          type: "TỔNG QUAN",
+          title: "Tương đương CLI & MCP: Một đồ thị xác định cho người và AI agent",
+          cta: "Xem tham chiếu",
+          img: "/rem-graph-overview-dark.webp",
+          href: "/en/docs/reference/mcp",
+        },
+      ],
+    },
+    footer: {
+      tagline: "Đồ thị mã nguồn cục bộ xác định cho lập trình viên và coding agent. Không đám mây, không gọi LLM.",
+      copyright: "© 2026 RemGraph · Giấy phép MIT · ",
+      privacyLink: "Quyền riêng tư cục bộ",
+      socials: [
+        { label: "GitHub", href: REPO_URL, short: "GH" },
+        { label: "Phát hành", href: `${REPO_URL}/releases`, short: "REL" },
+        { label: "Báo lỗi", href: `${REPO_URL}/issues`, short: "ISS" },
+        { label: "Tài liệu", href: "/docs/", short: "DOC" },
+      ],
+      columns: [
+        {
+          heading: "Sản phẩm",
+          links: [
+            { label: "RemGraph là gì", href: "/docs/guide/what-is-rem-graph" },
+            { label: "Cài đặt", href: "/docs/guide/install" },
+            { label: "Layer-Lens", href: "/docs/guide/keeping-current" },
+            { label: "Trình xem trình duyệt", href: "/docs/guide/viewer" },
+            { label: "Cấu hình", href: "/docs/guide/configuration" },
+          ],
+        },
+        {
+          heading: "Agents & CLI",
+          links: [
+            { label: "Hướng dẫn Agents", href: "/docs/guide/agents" },
+            { label: "Tham chiếu CLI (English)", href: "/en/docs/reference/cli" },
+            { label: "Tham chiếu MCP (English)", href: "/en/docs/reference/mcp" },
+            { label: "Ngôn ngữ (English)", href: "/en/docs/reference/languages" },
+            { label: "Kiểm tra Godot (English)", href: "/en/docs/reference/godot" },
+          ],
+        },
+        {
+          heading: "Kiến trúc",
+          links: [
+            { label: "Mục lục tài liệu", href: "/docs/" },
+            { label: "Kiến trúc hệ thống (English)", href: "/en/docs/dev/architecture" },
+            { label: "Mô hình dữ liệu (English)", href: "/en/docs/dev/data-model" },
+            { label: "Benchmark (English)", href: "/en/docs/dev/benchmark-results" },
+            { label: "Xử lý sự cố (English)", href: "/en/docs/reference/troubleshooting" },
+          ],
+        },
+        {
+          heading: "Tài nguyên",
+          links: [
+            { label: "Bắt đầu nhanh", href: "/docs/guide/quick-start" },
+            { label: "Câu hỏi thường gặp", href: "/docs/reference/faq" },
+            { label: "Quyền riêng tư", href: "/docs/privacy" },
+            { label: "Nhà phát triển", href: "/docs/developers" },
+          ],
+        },
+        {
+          heading: "Dự án",
+          links: [
+            { label: "Kho GitHub", href: REPO_URL },
+            { label: "Releases", href: `${REPO_URL}/releases` },
+            { label: "Issues", href: `${REPO_URL}/issues` },
+            { label: "Giấy phép MIT", href: `${REPO_URL}/blob/main/LICENSE-MIT` },
+          ],
+        },
+      ],
+    },
+  },
+};
