@@ -99,6 +99,7 @@ ALLOWED_CUSTOM_COMPONENTS: frozenset[str] = frozenset(
         "CtaBanner",
         "FaqAccordion",
         "DownloadPage",
+        "ProductPage",
     }
 )
 REQUIRED_HOME_INSTALL_SNIPPETS: tuple[str, ...] = (

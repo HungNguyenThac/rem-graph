@@ -257,8 +257,8 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           id: "product",
           label: "Product",
           items: [
-            { title: "RemGraph Engine", desc: "Local Rust + tree-sitter + SQLite/FTS5 code graph", href: "/docs/guide/what-is-rem-graph" },
-            { title: "Layer-Lens", desc: "Branch-isolated multi-worktree overlays", href: "/docs/guide/keeping-current", badge: "LAYERS" },
+            { title: "RemGraph Engine", desc: "Local Rust + tree-sitter + SQLite/FTS5 code graph", href: "/engine" },
+            { title: "Layer-Lens", desc: "Branch-isolated multi-worktree overlays", href: "/layer-lens", badge: "LAYERS" },
             { title: "RemGraph Viewer", desc: "Interactive Symbol, Flow & Architecture Map UI", href: "/docs/guide/viewer", badge: "UI" },
             { title: "CLI Reference", desc: "explore, impact, callers, flows, terms & check", href: "/en/docs/reference/cli" },
             { title: "MCP Server", desc: "Native stdio & HTTP MCP for 15+ coding agents", href: "/en/docs/reference/mcp" },
@@ -322,7 +322,7 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
             "One native Rust binary combining tree-sitter AST extraction, SQLite/FTS5, deterministic graph traversal, and 32 MB offline embeddings.",
           cta: "Explore Engine",
           ctaStyle: "outline",
-          href: "/docs/guide/what-is-rem-graph",
+          href: "/engine",
         },
         {
           icon: "/icons/layer-lens.svg",
@@ -334,7 +334,7 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
             "One shared SQLite index on main with 3.0 MiB branch-isolated delta layers per worktree — zero duplication across parallel agents.",
           cta: "Explore Layer-Lens",
           ctaStyle: "outline",
-          href: "/docs/guide/keeping-current",
+          href: "/layer-lens",
         },
         {
           icon: "/icons/viewer-ui.svg",
@@ -683,8 +683,8 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           id: "product",
           label: "产品",
           items: [
-            { title: "RemGraph 引擎", desc: "本机 Rust + tree-sitter + SQLite/FTS5 代码图谱", href: "/docs/guide/what-is-rem-graph" },
-            { title: "Layer-Lens 分层视图", desc: "按分支隔离的多工作树轻量增量层", href: "/docs/guide/keeping-current", badge: "LAYERS" },
+            { title: "RemGraph 引擎", desc: "本机 Rust + tree-sitter + SQLite/FTS5 代码图谱", href: "/engine" },
+            { title: "Layer-Lens 分层视图", desc: "按分支隔离的多工作树轻量增量层", href: "/layer-lens", badge: "LAYERS" },
             { title: "RemGraph 浏览器查看器", desc: "交互式符号调用链、业务流程与架构地图", href: "/docs/guide/viewer", badge: "UI" },
             { title: "CLI 参考 (English)", desc: "explore、impact、callers、flows、terms 与 check", href: "/en/docs/reference/cli" },
             { title: "MCP 服务 (English)", desc: "原生 stdio 与 HTTP MCP，接入 15+ 编码助手", href: "/en/docs/reference/mcp" },
@@ -748,7 +748,7 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
             "单个 Rust 原生二进制融合 tree-sitter AST 提取、SQLite/FTS5、确定性图遍历与 32 MB 离线词向量。",
           cta: "了解引擎",
           ctaStyle: "outline",
-          href: "/docs/guide/what-is-rem-graph",
+          href: "/engine",
         },
         {
           icon: "/icons/layer-lens.svg",
@@ -760,7 +760,7 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
             "主分支共享一份 SQLite 基础索引，每个子工作树仅占 3.0 MiB 分支增量层，并行运行多个助手零冗余。",
           cta: "了解 Layer-Lens",
           ctaStyle: "outline",
-          href: "/docs/guide/keeping-current",
+          href: "/layer-lens",
         },
         {
           icon: "/icons/viewer-ui.svg",
@@ -1109,8 +1109,8 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           id: "product",
           label: "Sản phẩm",
           items: [
-            { title: "RemGraph Engine", desc: "Đồ thị mã cục bộ Rust + tree-sitter + SQLite/FTS5", href: "/docs/guide/what-is-rem-graph" },
-            { title: "Layer-Lens", desc: "Lớp delta tách nhánh cho nhiều git worktree", href: "/docs/guide/keeping-current", badge: "LAYERS" },
+            { title: "RemGraph Engine", desc: "Đồ thị mã cục bộ Rust + tree-sitter + SQLite/FTS5", href: "/engine" },
+            { title: "Layer-Lens", desc: "Lớp delta tách nhánh cho nhiều git worktree", href: "/layer-lens", badge: "LAYERS" },
             { title: "RemGraph Viewer", desc: "Giao diện xem Symbol, Flow & Bản đồ kiến trúc", href: "/docs/guide/viewer", badge: "UI" },
             { title: "Tham chiếu CLI (English)", desc: "explore, impact, callers, flows, terms & check", href: "/en/docs/reference/cli" },
             { title: "Máy chủ MCP (English)", desc: "MCP stdio & HTTP gốc cho 15+ coding agent", href: "/en/docs/reference/mcp" },
@@ -1174,7 +1174,7 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
             "Một binary Rust gốc kết hợp trích xuất AST tree-sitter, SQLite/FTS5, duyệt đồ thị xác định và mô hình embedding 32 MB ngoại tuyến.",
           cta: "Khám phá Engine",
           ctaStyle: "outline",
-          href: "/docs/guide/what-is-rem-graph",
+          href: "/engine",
         },
         {
           icon: "/icons/layer-lens.svg",
@@ -1186,7 +1186,7 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
             "Một index SQLite dùng chung trên main kèm lớp delta tách nhánh chỉ 3.0 MiB mỗi worktree — không nhân bản dữ liệu khi chạy nhiều agent.",
           cta: "Khám phá Layer-Lens",
           ctaStyle: "outline",
-          href: "/docs/guide/keeping-current",
+          href: "/layer-lens",
         },
         {
           icon: "/icons/viewer-ui.svg",

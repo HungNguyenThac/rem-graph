@@ -15,6 +15,7 @@ import FeatureSplit from "./components/home/primitives/FeatureSplit.vue";
 import CtaBanner from "./components/home/primitives/CtaBanner.vue";
 import FaqAccordion from "./components/home/primitives/FaqAccordion.vue";
 import DownloadPage from "./components/home/pages/DownloadPage.vue";
+import ProductPage from "./components/home/pages/ProductPage.vue";
 
 const theme: Theme = {
   extends: DefaultTheme,
@@ -29,6 +30,7 @@ const theme: Theme = {
     app.component("CtaBanner", CtaBanner);
     app.component("FaqAccordion", FaqAccordion);
     app.component("DownloadPage", DownloadPage);
+    app.component("ProductPage", ProductPage);
   },
 };
 

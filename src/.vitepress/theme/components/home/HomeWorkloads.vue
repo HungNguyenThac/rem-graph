@@ -797,7 +797,7 @@ onUnmounted(() => {
             <p class="rgh-banner-desc">{{ copy.bannerDesc }}</p>
           </div>
         </div>
-        <a :href="link('/docs/guide/keeping-current')" class="rgh-banner-cta">
+        <a :href="link('/layer-lens')" class="rgh-banner-cta">
           {{ copy.bannerCta }}
         </a>
       </div>
