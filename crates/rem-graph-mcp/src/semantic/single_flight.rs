@@ -11,9 +11,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Condvar, LazyLock, Mutex, PoisonError};
 
 /// Maximum number of warm project keys tracked by the cold-load gate.
-/// Bounded to match [`super::source::HELD_VIEWS`] so memory never grows with
-/// distinct repos.
-const MAX_WARM_KEYS: usize = super::source::HELD_VIEWS;
+/// Bounded to match [`super::segment_cache::HELD_VIEWS`] so memory never grows
+/// with distinct repos.
+const MAX_WARM_KEYS: usize = super::segment_cache::HELD_VIEWS;
 
 /// Keyed single-flight coordinator with RAII cleanup.
 ///

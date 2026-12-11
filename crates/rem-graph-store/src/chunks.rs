@@ -135,15 +135,14 @@ impl Store {
     }
 
     /// What names and checks the shared vector segment of the root layer's
-    /// chunks (design AD-2), and whether a segment is worth having.
+    /// chunks (design AD-2).
     pub fn root_vectors(&self) -> rusqlite::Result<RootVectors> {
-        let (epoch, oldest_pin, children) = self.conn.query_row(
+        let (epoch, oldest_pin) = self.conn.query_row(
             "SELECT epoch,
-                    (SELECT IFNULL(MIN(pin), l.epoch) FROM main.layer_lens WHERE ancestor = l.id),
-                    EXISTS (SELECT 1 FROM main.layers c WHERE c.id <> l.id AND c.status = 'active')
+                    (SELECT IFNULL(MIN(pin), l.epoch) FROM main.layer_lens WHERE ancestor = l.id)
              FROM main.layers l WHERE l.id = ?1",
             [crate::lens::ROOT],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
         let built = self
             .conn
@@ -158,7 +157,6 @@ impl Store {
             built,
             epoch,
             oldest_pin,
-            children,
         })
     }
 
@@ -234,8 +232,20 @@ pub struct RootVectors {
     /// The lowest epoch a layer pins the root at, the root's epoch when none
     /// does: dead rows no pin at or above it sees may be gone from the store.
     pub oldest_pin: i64,
-    /// The store has an active layer besides the root.
-    pub children: bool,
+}
+
+/// Counts of root-layer chunk rows born and soft-deleted in `(seg_epoch, up_to_epoch]`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RootDeltaCounts {
+    pub born: usize,
+    pub soft_died: usize,
+}
+
+impl RootDeltaCounts {
+    #[must_use]
+    pub fn total(self) -> usize {
+        self.born + self.soft_died
+    }
 }
 
 /// What a layer's view of the chunk rows depends on (see
@@ -288,6 +298,62 @@ const CHUNK_ROWS_SQL: &str =
 /// walk of the table from that id on.
 const CHUNK_ROWS_SINCE_SQL: &str = "SELECT id, file_path, token_count, vec FROM chunks
      WHERE id > ?1 AND +length(vec) IN (0, ?2) ORDER BY id";
+
+/// Root-layer chunks born in `(seg_epoch, up_to_epoch]` that are still live at
+/// `up_to_epoch`, matching the requested vector width and not excluded by the
+/// connection's lens. Literal `p.layer = 1` and `p.born > 1` let SQLite use
+/// the partial index `idx_chunks_root_born`, with `p.born > ?1` first so the
+/// planner bounds the scan at `seg_epoch`.
+const ROOT_DELTA_SINCE_SQL: &str = "SELECT p.rid, p.file_path, p.token_count, p.vec
+     FROM main.l_chunks p
+     WHERE p.layer = 1 AND p.born > ?1 AND p.born <= ?2 AND p.born > 1
+       AND (p.died IS NULL OR p.died > ?2)
+       AND +length(p.vec) IN (0, ?3)
+       AND NOT EXISTS (SELECT 1 FROM temp.x_chunks x WHERE x.rid = p.rid)
+     ORDER BY p.rid";
+
+/// Root-layer chunks born at or before `seg_epoch` that died in
+/// `(seg_epoch, up_to_epoch]`. The `(p.layer <> 1 OR p.died IS NOT NULL)`
+/// predicate matches the partial index `idx_chunks_nonbase(layer, born, died)`.
+// ponytail: `idx_chunks_nonbase` orders `born` before `died`, so `born <= ?1`
+// scans retained dead root rows born at or before `seg_epoch`; add a partial
+// `(died)` index if long-lived child pins accumulate large dead-row history.
+const ROOT_DEATHS_SINCE_SQL: &str = "SELECT p.rid
+     FROM main.l_chunks p
+     WHERE (p.layer <> 1 OR p.died IS NOT NULL)
+       AND p.layer = 1
+       AND p.born <= ?1
+       AND p.died IS NOT NULL
+       AND p.died > ?1
+       AND p.died <= ?2
+     ORDER BY p.rid";
+
+/// Count of root-layer chunks born in `(seg_epoch, up_to_epoch]`, covered by
+/// `idx_chunks_root_born`.
+const ROOT_DELTA_BORN_COUNT_SQL: &str = "SELECT COUNT(*)
+     FROM main.l_chunks p
+     WHERE p.layer = 1 AND p.born > ?1 AND p.born <= ?2 AND p.born > 1";
+
+/// Count of root-layer chunks born at or before `seg_epoch` that died in
+/// `(seg_epoch, up_to_epoch]`, covered by `idx_chunks_nonbase`.
+const ROOT_DELTA_DIED_COUNT_SQL: &str = "SELECT COUNT(*)
+     FROM main.l_chunks p
+     WHERE (p.layer <> 1 OR p.died IS NOT NULL)
+       AND p.layer = 1
+       AND p.born <= ?1
+       AND p.died IS NOT NULL
+       AND p.died > ?1
+       AND p.died <= ?2";
+
+/// Live root-layer chunked file paths, served purely from the covering unique
+/// index `u_l_chunk_files(layer, path) WHERE died IS NULL` (zero table seeks).
+const ROOT_LIVE_CHUNK_FILES_SQL: &str =
+    "SELECT path FROM main.l_chunk_files WHERE layer = 1 AND died IS NULL";
+
+/// Root-layer chunked file paths written in `(seg_epoch, up_to_epoch]`,
+/// bounded by `idx_chunk_files_root_born(born) WHERE layer = 1 AND born > 1`.
+const ROOT_BORN_CHUNK_FILES_SQL: &str = "SELECT path FROM main.l_chunk_files
+     WHERE layer = 1 AND born > ?1 AND born <= ?2 AND born > 1";
 
 /// One chunk's place: `(id, file path, start line, end line)`, 1-based lines.
 pub type ChunkLocation = (i64, String, usize, usize);
@@ -496,6 +562,170 @@ impl ChunkView<'_> {
                 row.get(2)?,
                 row.get_ref(3)?.as_blob()?,
             );
+        }
+        Ok(())
+    }
+
+    /// Visit root-layer chunks born in `(seg_epoch, up_to_epoch]` that are
+    /// still live at `up_to_epoch`, have an embedding of the asked width or
+    /// empty, and are not excluded by `temp.x_chunks`, in ascending `rid`.
+    /// Uses `idx_chunks_root_born` for all valid `seg_epoch >= 1`.
+    pub fn root_delta_since(
+        &self,
+        seg_epoch: i64,
+        up_to_epoch: i64,
+        mut visit: impl FnMut(i64, &str, u32, &[u8]),
+    ) -> rusqlite::Result<()> {
+        if seg_epoch >= up_to_epoch {
+            return Ok(());
+        }
+        let sql = if seg_epoch >= 1 {
+            ROOT_DELTA_SINCE_SQL
+        } else {
+            "SELECT p.rid, p.file_path, p.token_count, p.vec
+             FROM main.l_chunks p
+             WHERE p.layer = 1 AND p.born > ?1 AND p.born <= ?2
+               AND (p.died IS NULL OR p.died > ?2)
+               AND +length(p.vec) IN (0, ?3)
+               AND NOT EXISTS (SELECT 1 FROM temp.x_chunks x WHERE x.rid = p.rid)
+             ORDER BY p.rid"
+        };
+        let mut stmt = self.store.conn.prepare(sql)?;
+        let mut rows = stmt.query(params![seg_epoch, up_to_epoch, self.vec_bytes])?;
+        while let Some(row) = rows.next()? {
+            visit(
+                row.get(0)?,
+                row.get_ref(1)?.as_str()?,
+                row.get(2)?,
+                row.get_ref(3)?.as_blob()?,
+            );
+        }
+        Ok(())
+    }
+
+    /// The ascending `rid`s of root-layer chunks born at or before `seg_epoch`
+    /// that were soft-deleted in `(seg_epoch, up_to_epoch]`. Uses
+    /// `idx_chunks_nonbase`.
+    pub fn root_deaths_since(
+        &self,
+        seg_epoch: i64,
+        up_to_epoch: i64,
+    ) -> rusqlite::Result<Vec<i64>> {
+        if seg_epoch >= up_to_epoch {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self.store.conn.prepare(ROOT_DEATHS_SINCE_SQL)?;
+        stmt.query_map(params![seg_epoch, up_to_epoch], |r| r.get(0))?
+            .collect()
+    }
+
+    /// Count of root-layer chunks born in `(seg_epoch, up_to_epoch]`. Covered
+    /// by `idx_chunks_root_born` for all valid `seg_epoch >= 1`.
+    pub fn root_born_count(&self, seg_epoch: i64, up_to_epoch: i64) -> rusqlite::Result<usize> {
+        if seg_epoch >= up_to_epoch {
+            return Ok(0);
+        }
+        let born_sql = if seg_epoch >= 1 {
+            ROOT_DELTA_BORN_COUNT_SQL
+        } else {
+            "SELECT COUNT(*) FROM main.l_chunks p
+             WHERE p.layer = 1 AND p.born > ?1 AND p.born <= ?2"
+        };
+        let born: i64 =
+            self.store
+                .conn
+                .query_row(born_sql, params![seg_epoch, up_to_epoch], |r| r.get(0))?;
+        Ok(born.max(0) as usize)
+    }
+
+    /// Separate counts of root-layer chunks born and soft-deleted in
+    /// `(seg_epoch, up_to_epoch]`.
+    pub fn root_delta_counts(
+        &self,
+        seg_epoch: i64,
+        up_to_epoch: i64,
+    ) -> rusqlite::Result<RootDeltaCounts> {
+        if seg_epoch >= up_to_epoch {
+            return Ok(RootDeltaCounts::default());
+        }
+        let born = self.root_born_count(seg_epoch, up_to_epoch)?;
+        let died: i64 = self.store.conn.query_row(
+            ROOT_DELTA_DIED_COUNT_SQL,
+            params![seg_epoch, up_to_epoch],
+            |r| r.get(0),
+        )?;
+        Ok(RootDeltaCounts {
+            born,
+            soft_died: died.max(0) as usize,
+        })
+    }
+
+    /// Whether any descendant layer currently pins the root layer at exactly
+    /// `seg_epoch`. Because pins are created at the root's current epoch and
+    /// never move backwards, a pin at `seg_epoch` guarantees no root row born
+    /// `<= seg_epoch` that died in `(seg_epoch, ..)` was hard-deleted by a
+    /// sync or by `gc_dead_rows`.
+    pub fn root_has_pin_at(&self, seg_epoch: i64) -> rusqlite::Result<bool> {
+        self.store.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM main.layer_lens WHERE ancestor = ?1 AND pin = ?2)",
+            params![crate::lens::ROOT, seg_epoch],
+            |r| r.get(0),
+        )
+    }
+
+    /// Visit every currently live root-layer chunked file path (`died IS NULL`),
+    /// streaming `&str` directly from the covering index `u_l_chunk_files`
+    /// without main-table seeks or heap `String` allocations.
+    pub fn visit_root_live_chunk_files(&self, mut visit: impl FnMut(&str)) -> rusqlite::Result<()> {
+        let mut stmt = self.store.conn.prepare(ROOT_LIVE_CHUNK_FILES_SQL)?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            visit(row.get_ref(0)?.as_str()?);
+        }
+        Ok(())
+    }
+
+    /// Visit root-layer chunked file paths born in `(seg_epoch, up_to_epoch]`,
+    /// bounded by `idx_chunk_files_root_born` for all valid `seg_epoch >= 1`.
+    pub fn visit_root_born_chunk_files(
+        &self,
+        seg_epoch: i64,
+        up_to_epoch: i64,
+        mut visit: impl FnMut(&str),
+    ) -> rusqlite::Result<()> {
+        if seg_epoch >= up_to_epoch {
+            return Ok(());
+        }
+        let sql = if seg_epoch >= 1 {
+            ROOT_BORN_CHUNK_FILES_SQL
+        } else {
+            "SELECT path FROM main.l_chunk_files
+             WHERE layer = 1 AND born > ?1 AND born <= ?2"
+        };
+        let mut stmt = self.store.conn.prepare(sql)?;
+        let mut rows = stmt.query(params![seg_epoch, up_to_epoch])?;
+        while let Some(row) = rows.next()? {
+            visit(row.get_ref(0)?.as_str()?);
+        }
+        Ok(())
+    }
+
+    /// Visit root-layer chunked file paths that were already present at
+    /// `<= seg_epoch` and remain live at an historical `up_to_epoch < root.epoch`,
+    /// streaming `&str` with zero heap `String` allocations.
+    pub fn visit_root_live_base_paths(
+        &self,
+        seg_epoch: i64,
+        up_to_epoch: i64,
+        mut visit: impl FnMut(&str),
+    ) -> rusqlite::Result<()> {
+        let mut stmt = self.store.conn.prepare(
+            "SELECT path FROM main.l_chunk_files
+             WHERE layer = 1 AND born <= ?1 AND (died IS NULL OR died > ?2)",
+        )?;
+        let mut rows = stmt.query(params![seg_epoch, up_to_epoch])?;
+        while let Some(row) = rows.next()? {
+            visit(row.get_ref(0)?.as_str()?);
         }
         Ok(())
     }
@@ -974,7 +1204,6 @@ mod tests {
                 built: None,
                 epoch: 1,
                 oldest_pin: 1,
-                children: true,
             }
         );
         // The buffer cuts a.rs again and deletes c.rs.
@@ -1022,5 +1251,273 @@ mod tests {
             .vector_view_key()
             .unwrap();
         assert_eq!(again, ticket_key);
+    }
+
+    #[test]
+    fn root_delta_queries_use_partial_indexes_and_never_scan_l_chunks() {
+        let mut root_store = store("root-delta-plan");
+        root_store.upsert_file(&file("a.rs", "h1")).unwrap();
+        root_store
+            .replace_file_chunks("a.rs", "h1", &[chunk(1)])
+            .unwrap();
+        let conn = root_store.connection();
+
+        let explain = |sql: &str, params: &[&dyn rusqlite::ToSql]| -> Vec<String> {
+            let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            stmt.query_map(params, |r| r.get::<_, String>(3))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+
+        let delta_plan = explain(ROOT_DELTA_SINCE_SQL, &[&1_i64, &3_i64, &8_i64]);
+        assert!(
+            delta_plan
+                .iter()
+                .any(|step| step.contains("idx_chunks_root_born")),
+            "root_delta_since must use idx_chunks_root_born: {delta_plan:?}"
+        );
+        assert!(
+            !delta_plan
+                .iter()
+                .any(|step| step.contains("SCAN p") || step.contains("SCAN l_chunks")),
+            "root_delta_since must not scan l_chunks: {delta_plan:?}"
+        );
+
+        let deaths_plan = explain(ROOT_DEATHS_SINCE_SQL, &[&1_i64, &3_i64]);
+        assert!(
+            deaths_plan
+                .iter()
+                .any(|step| step.contains("idx_chunks_nonbase")),
+            "root_deaths_since must use idx_chunks_nonbase: {deaths_plan:?}"
+        );
+        assert!(
+            !deaths_plan
+                .iter()
+                .any(|step| step.contains("SCAN p") || step.contains("SCAN l_chunks")),
+            "root_deaths_since must not scan l_chunks: {deaths_plan:?}"
+        );
+
+        let born_count_plan = explain(ROOT_DELTA_BORN_COUNT_SQL, &[&1_i64, &3_i64]);
+        assert!(
+            born_count_plan
+                .iter()
+                .any(|step| step.contains("idx_chunks_root_born")),
+            "root_delta_count (born) must use idx_chunks_root_born: {born_count_plan:?}"
+        );
+        assert!(
+            !born_count_plan
+                .iter()
+                .any(|step| step.contains("SCAN p") || step.contains("SCAN l_chunks")),
+            "root_delta_count (born) must not scan l_chunks: {born_count_plan:?}"
+        );
+
+        let died_count_plan = explain(ROOT_DELTA_DIED_COUNT_SQL, &[&1_i64, &3_i64]);
+        assert!(
+            died_count_plan
+                .iter()
+                .any(|step| step.contains("idx_chunks_nonbase")),
+            "root_delta_count (died) must use idx_chunks_nonbase: {died_count_plan:?}"
+        );
+        assert!(
+            !died_count_plan
+                .iter()
+                .any(|step| step.contains("SCAN p") || step.contains("SCAN l_chunks")),
+            "root_delta_count (died) must not scan l_chunks: {died_count_plan:?}"
+        );
+
+        // Partial index `u_l_chunk_files` uses `DeferredSeek` and reads `path`
+        // straight from the index cursor (zero main-table seeks), without the
+        // `MULTI-INDEX OR` that `born <= ?1` required.
+        let live_files_plan = explain(ROOT_LIVE_CHUNK_FILES_SQL, &[]);
+        assert!(
+            live_files_plan
+                .iter()
+                .any(|step| step.contains("u_l_chunk_files")),
+            "visit_root_live_chunk_files must use u_l_chunk_files: {live_files_plan:?}"
+        );
+        assert!(
+            !live_files_plan
+                .iter()
+                .any(|step| step.contains("SCAN") || step.contains("MULTI-INDEX")),
+            "visit_root_live_chunk_files must not scan or multi-index: {live_files_plan:?}"
+        );
+
+        let born_files_plan = explain(ROOT_BORN_CHUNK_FILES_SQL, &[&1_i64, &3_i64]);
+        assert!(
+            born_files_plan
+                .iter()
+                .any(|step| step.contains("idx_chunk_files_root_born")),
+            "visit_root_born_chunk_files must use idx_chunk_files_root_born: {born_files_plan:?}"
+        );
+        assert!(
+            !born_files_plan
+                .iter()
+                .any(|step| step.contains("SCAN l_chunk_files")),
+            "visit_root_born_chunk_files must not scan l_chunk_files: {born_files_plan:?}"
+        );
+    }
+
+    #[test]
+    fn root_delta_queries_handle_ephemeral_rows_exclusions_and_empty_range() {
+        let mut root_store = store("root-delta-edges");
+        let path = root_store.path().to_path_buf();
+        // Epoch 1: a.rs (2 chunks), b.rs (1 chunk).
+        for (name, rows) in [("a.rs", vec![chunk(1), chunk(5)]), ("b.rs", vec![chunk(1)])] {
+            root_store.upsert_file(&file(name, "h1")).unwrap();
+            root_store.replace_file_chunks(name, "h1", &rows).unwrap();
+        }
+        // Pin root at epoch 1 with a child layer so root syncs soft-delete old rows.
+        let child_e1 = crate::lens::create_child_layer(
+            root_store.connection(),
+            "refs/heads/ticket/e1",
+            std::path::Path::new("e1"),
+            1,
+        )
+        .unwrap();
+        let _ = child_e1;
+
+        let e1_a_ids: Vec<i64> = root_store
+            .connection()
+            .prepare("SELECT rid FROM l_chunks WHERE file_path = 'a.rs' ORDER BY rid")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(e1_a_ids.len(), 2);
+
+        // Epoch 2: replace a.rs (old 2 chunks die at 2, 1 new chunk born at 2),
+        // add ephemeral.rs (born at 2, will die at 3), add wide.rs (wrong dim).
+        let mut wide = chunk(1);
+        wide.vec = vec![1.0, 2.0, 3.0];
+        sync_layer(&path, 1, |s| {
+            s.upsert_file(&file("a.rs", "h2")).unwrap();
+            s.replace_file_chunks("a.rs", "h2", &[chunk(2)]).unwrap();
+            s.upsert_file(&file("ephemeral.rs", "h1")).unwrap();
+            s.replace_file_chunks("ephemeral.rs", "h1", &[chunk(1)])
+                .unwrap();
+            s.upsert_file(&file("wide.rs", "h1")).unwrap();
+            s.replace_file_chunks("wide.rs", "h1", &[wide]).unwrap();
+        });
+
+        // Pin root at epoch 2 so deleting ephemeral.rs in epoch 3 soft-deletes
+        // it (`born = 2, died = 3`) rather than hard-deleting it immediately.
+        let _child_e2 = crate::lens::create_child_layer(
+            root_store.connection(),
+            "refs/heads/ticket/e2",
+            std::path::Path::new("e2"),
+            1,
+        )
+        .unwrap();
+
+        // Epoch 3: delete ephemeral.rs (born at 2, died at 3), add c.rs (born at 3).
+        sync_layer(&path, 1, |s| {
+            s.delete_file_record("ephemeral.rs").unwrap();
+            s.upsert_file(&file("c.rs", "h1")).unwrap();
+            s.replace_file_chunks("c.rs", "h1", &[chunk(1), chunk(3)])
+                .unwrap();
+        });
+        let ephemeral_dead: i64 = root_store
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM l_chunks WHERE file_path = 'ephemeral.rs' AND born = 2 AND died = 3",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            ephemeral_dead, 1,
+            "ephemeral.rs stays soft-deleted in l_chunks"
+        );
+
+        // Child pinned at epoch 3 overrides c.rs -> c.rs's root chunks enter temp.x_chunks.
+        let child_e3 = crate::lens::create_child_layer(
+            root_store.connection(),
+            "refs/heads/ticket/e3",
+            std::path::Path::new("e3"),
+            1,
+        )
+        .unwrap();
+        sync_layer(&path, child_e3, |s| {
+            s.upsert_file(&file("c.rs", "h-child")).unwrap();
+            s.replace_file_chunks("c.rs", "h-child", &[chunk(9)])
+                .unwrap();
+        });
+
+        // Check root at epoch 3 against seg_epoch = 1.
+        let root_read = Store::open_layer(&path, 1, crate::LensMode::Read).unwrap();
+        let root_view = root_read.chunk_view(2).unwrap().unwrap();
+
+        // Empty range (seg_epoch == up_to_epoch) returns empty / 0.
+        let mut empty_delta = Vec::new();
+        root_view
+            .root_delta_since(3, 3, |id, p, _, _| empty_delta.push((id, p.to_string())))
+            .unwrap();
+        assert!(empty_delta.is_empty());
+        assert!(root_view.root_deaths_since(3, 3).unwrap().is_empty());
+        assert_eq!(root_view.root_delta_counts(3, 3).unwrap().total(), 0);
+
+        // Delta (1, 3] on root: a.rs (born 2) + c.rs (2 chunks born 3).
+        // ephemeral.rs (born 2, died 3) and wide.rs (wrong dim) are omitted.
+        let mut root_delta = Vec::new();
+        root_view
+            .root_delta_since(1, 3, |id, p, _, _| root_delta.push((id, p.to_string())))
+            .unwrap();
+        assert!(root_delta.is_sorted_by_key(|(id, _)| *id));
+        let delta_paths: Vec<&str> = root_delta.iter().map(|(_, p)| p.as_str()).collect();
+        assert_eq!(delta_paths, ["a.rs", "c.rs", "c.rs"]);
+
+        // Deaths (1, 3] of rows born <= 1: only e1_a_ids (2 rows).
+        // ephemeral.rs was born at 2 (> 1), so it is NOT in root_deaths_since(1, 3).
+        let deaths = root_view.root_deaths_since(1, 3).unwrap();
+        assert_eq!(deaths, e1_a_ids);
+
+        // Delta counts (1, 3]: born in (1, 3] = 1 (a.rs) + 1 (ephemeral.rs) + 1 (wide.rs) + 2 (c.rs) = 5;
+        // died of born <= 1 in (1, 3] = 2 (e1_a_ids). Total = 7.
+        assert_eq!(
+            root_view.root_delta_counts(1, 3).unwrap(),
+            RootDeltaCounts {
+                born: 5,
+                soft_died: 2,
+            }
+        );
+        assert!(root_view.root_has_pin_at(1).unwrap());
+        assert!(root_view.root_has_pin_at(2).unwrap());
+        assert!(root_view.root_has_pin_at(3).unwrap());
+        assert!(!root_view.root_has_pin_at(99).unwrap());
+
+        // Live base paths at (1, 3]: only b.rs survived unchanged from epoch 1.
+        let mut live_base = HashSet::new();
+        root_view
+            .visit_root_live_base_paths(1, 3, |p| {
+                live_base.insert(p.to_string());
+            })
+            .unwrap();
+        assert_eq!(live_base, HashSet::from(["b.rs".to_string()]));
+
+        // Covering-index live minus born > 1 yields the exact same live base set at root.epoch (3).
+        let mut covering_live = HashSet::new();
+        root_view
+            .visit_root_live_chunk_files(|p| {
+                covering_live.insert(p.to_string());
+            })
+            .unwrap();
+        root_view
+            .visit_root_born_chunk_files(1, 3, |p| {
+                covering_live.remove(p);
+            })
+            .unwrap();
+        assert_eq!(covering_live, HashSet::from(["b.rs".to_string()]));
+
+        // Child pinned at epoch 3 excluded c.rs via temp.x_chunks: root_delta_since omits c.rs!
+        let child_read = Store::open_layer(&path, child_e3, crate::LensMode::Read).unwrap();
+        let child_view = child_read.chunk_view(2).unwrap().unwrap();
+        let mut child_delta = Vec::new();
+        child_view
+            .root_delta_since(1, 3, |id, p, _, _| child_delta.push((id, p.to_string())))
+            .unwrap();
+        let child_delta_paths: Vec<&str> = child_delta.iter().map(|(_, p)| p.as_str()).collect();
+        assert_eq!(child_delta_paths, ["a.rs"]);
     }
 }

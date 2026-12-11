@@ -408,21 +408,6 @@ impl Store {
         self.snapshot_generation
     }
 
-    /// Recheck a destructive segment cleanup against committed state, not
-    /// the potentially older snapshot that triggered it.
-    pub fn has_current_child_layers(&self) -> Result<bool> {
-        let conn = open_read_snapshot(self.path())?;
-        conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM main.layers WHERE id <> ?1 AND status = 'active')",
-            [crate::lens::ROOT],
-            |row| row.get(0),
-        )
-        .map_err(|source| StoreError::Open {
-            path: self.path.clone(),
-            source,
-        })
-    }
-
     pub fn advance_snapshot_generation() -> u64 {
         SNAPSHOT_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
     }
