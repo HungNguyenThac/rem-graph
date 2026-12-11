@@ -28,9 +28,9 @@ and writes:
 5. **Project index** (when `--init` is passed): builds `.rem-graph/` so queries and hooks activate
    immediately.
 
-Supported agents and editors: Claude Code, Cursor / Grok Build (`cursor`, `grok-build`, `grok`),
-Codex CLI, opencode, Hermes Agent, Gemini CLI, Antigravity IDE, Kiro, Trae, Qoder, Zed, Zuno, VS
-Code (GitHub Copilot), GitHub Copilot CLI and JetBrains IDEs (GitHub Copilot).
+Supported agents and editors: Claude Code, Cursor / Grok Build (`cursor`, `grok-build`, `grokbuild`,
+`grok`), Codex CLI, opencode, Hermes Agent, Gemini CLI, Antigravity IDE, Kiro, Trae, Qoder, Zed,
+Zuno, VS Code (GitHub Copilot), GitHub Copilot CLI and JetBrains IDEs (GitHub Copilot).
 
 | You want to                                               | Run                                                                           |
 | --------------------------------------------------------- | ----------------------------------------------------------------------------- |

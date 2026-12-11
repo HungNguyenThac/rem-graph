@@ -18,7 +18,7 @@ rem-graph install --yes --init
 4. **项目根目录指令文件**：自动创建或更新 `<project>/AGENTS.md` 与 `<project>/CLAUDE.md` 中的 RemGraph 标记块，保留所有既有内容。
 5. **项目索引**（传入 `--init` 时）：建立 `.rem-graph/` 索引，使查询与 guard hooks 立即生效。
 
-支持的 Agent 和编辑器：Claude Code、Cursor / Grok Build（`cursor`、`grok-build`、`grok`）、Codex CLI、opencode、Hermes Agent、Gemini CLI、Antigravity IDE、Kiro、Trae、Qoder、Zed、Zuno、VS Code（GitHub Copilot）、GitHub Copilot CLI 和 JetBrains IDE（GitHub Copilot）。
+支持的 Agent 和编辑器：Claude Code、Cursor / Grok Build（`cursor`、`grok-build`、`grokbuild`、`grok`）、Codex CLI、opencode、Hermes Agent、Gemini CLI、Antigravity IDE、Kiro、Trae、Qoder、Zed、Zuno、VS Code（GitHub Copilot）、GitHub Copilot CLI 和 JetBrains IDE（GitHub Copilot）。
 
 | 需要                                            | 运行                                                                          |
 | ----------------------------------------------- | ----------------------------------------------------------------------------- |
