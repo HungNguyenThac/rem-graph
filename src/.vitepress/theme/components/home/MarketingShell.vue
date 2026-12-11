@@ -40,13 +40,15 @@ const route = useRoute();
 const rootRef = ref<HTMLElement | null>(null);
 const navRef = ref<HTMLElement | null>(null);
 const isOverDarkBand = ref(false);
+const isHydrated = ref(false);
 const openMenu = ref<string | null>(null);
 const mobileOpen = ref(false);
 const dropdownTriggerRefs = new Map<string, HTMLButtonElement>();
 let shellGsapCtx: gsap.Context | null = null;
 
 const copy = computed(() => HOME_COPY[props.locale]);
-const isDarkNav = computed(() => isDark.value || isOverDarkBand.value);
+const isDarkClient = computed(() => isHydrated.value && isDark.value);
+const isDarkNav = computed(() => isDarkClient.value || isOverDarkBand.value);
 const link = (href: string) => localizePath(href, props.locale);
 
 const localeHomeHref = (targetLocale: HomeLocale) => (targetLocale === "zh" ? "/" : `/${targetLocale}/`);
@@ -134,6 +136,7 @@ const onDocKeydown = (e: KeyboardEvent) => {
 };
 
 onMounted(() => {
+  isHydrated.value = true;
   checkNavTheme();
   window.addEventListener("scroll", checkNavTheme, { passive: true });
   window.addEventListener("resize", checkNavTheme, { passive: true });
@@ -331,11 +334,11 @@ defineExpose({ rootRef });
             <button
               type="button"
               class="rgh-theme-btn"
-              :aria-label="isDark ? copy.nav.themeLight : copy.nav.themeDark"
-              :title="isDark ? copy.nav.themeLight : copy.nav.themeDark"
+              :aria-label="isDarkClient ? copy.nav.themeLight : copy.nav.themeDark"
+              :title="isDarkClient ? copy.nav.themeLight : copy.nav.themeDark"
               @click="toggleTheme"
             >
-              <span aria-hidden="true">{{ isDark ? "☀" : "☾" }}</span>
+              <span aria-hidden="true">{{ isDarkClient ? "☀" : "☾" }}</span>
             </button>
 
             <a
@@ -355,10 +358,10 @@ defineExpose({ rootRef });
             <button
               type="button"
               class="rgh-theme-btn"
-              :aria-label="isDark ? copy.nav.themeLight : copy.nav.themeDark"
+              :aria-label="isDarkClient ? copy.nav.themeLight : copy.nav.themeDark"
               @click="toggleTheme"
             >
-              <span aria-hidden="true">{{ isDark ? "☀" : "☾" }}</span>
+              <span aria-hidden="true">{{ isDarkClient ? "☀" : "☾" }}</span>
             </button>
 
             <button
