@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.59.1](https://github.com/HungNguyenThac/rem-graph/compare/v0.59.0...v0.59.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **installer:** auto-detect Grok Build and machine-installed local targets ([0da5fdd](https://github.com/HungNguyenThac/rem-graph/commit/0da5fddd48821fe3732d70d1b85ae170a94636a0))
+* **installer:** auto-detect Grok Build and machine-installed local targets ([08a43f9](https://github.com/HungNguyenThac/rem-graph/commit/08a43f940b27ae29ad77ceddf3f6856624f983f4))
+
 ## [0.59.0](https://github.com/HungNguyenThac/rem-graph/compare/v0.58.0...v0.59.0) (2026-12-11)
 
 
