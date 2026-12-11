@@ -30,6 +30,7 @@ const MARKETING_PATHS = new Set([
   "/compare/scip",
   "/ai-platform",
   "/enterprise",
+  "/blog",
 ]);
 
 export function localizePath(href: string, locale: HomeLocale): string {

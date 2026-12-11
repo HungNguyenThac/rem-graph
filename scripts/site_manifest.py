@@ -103,6 +103,7 @@ ALLOWED_CUSTOM_COMPONENTS: frozenset[str] = frozenset(
         "UseCasePage",
         "UseCasesListPage",
         "ComparePage",
+        "BlogHubPage",
     }
 )
 REQUIRED_HOME_INSTALL_SNIPPETS: tuple[str, ...] = (

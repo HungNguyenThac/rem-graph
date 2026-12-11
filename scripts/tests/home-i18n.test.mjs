@@ -6,6 +6,11 @@ import {
   countUseCaseCategory,
   filterUseCaseCards,
 } from "../../src/.vitepress/theme/components/home/pages/data/use-cases.ts";
+import {
+  BLOG_HUB_DATA,
+  countBlogCategory,
+  filterBlogPosts,
+} from "../../src/.vitepress/theme/components/home/pages/data/blog.ts";
 
 const MARKETING_SLUGS = [
   "/download",
@@ -28,6 +33,7 @@ const MARKETING_SLUGS = [
   "/compare/scip",
   "/ai-platform",
   "/enterprise",
+  "/blog",
 ];
 
 test("localizePath prefixes marketing routes and /docs/* for en and vi while preserving zh", () => {
@@ -84,5 +90,28 @@ test("Use Cases Hub filters cards by category and keeps locale parity + valid lo
       const expected = locale === "zh" ? card.href : `/${locale}${card.href}`;
       assert.equal(localizePath(card.href, locale), expected);
     }
+  }
+});
+
+test("Blog Hub filters posts by category and preserves locale parity", () => {
+  const enPosts = BLOG_HUB_DATA.en.directory.posts;
+  assert.equal(countBlogCategory(enPosts, "all"), enPosts.length);
+  assert.equal(filterBlogPosts(enPosts, "all").length, enPosts.length);
+
+  for (const cat of ["releases", "architecture", "benchmarks"]) {
+    const filtered = filterBlogPosts(enPosts, cat);
+    assert.ok(filtered.length > 0);
+    assert.equal(countBlogCategory(enPosts, cat), filtered.length);
+    for (const post of filtered) {
+      assert.equal(post.category, cat);
+    }
+  }
+
+  for (const locale of ["zh", "en", "vi"]) {
+    const posts = BLOG_HUB_DATA[locale].directory.posts;
+    assert.deepEqual(
+      posts.map((p) => p.id),
+      enPosts.map((p) => p.id),
+    );
   }
 });
