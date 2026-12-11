@@ -540,15 +540,36 @@ class CheckSiteDistTests(unittest.TestCase):
             (fake_repo / "src" / "download.md").write_text("# Download\n", encoding="utf-8")
             (fake_repo / "src" / "en" / "download.md").write_text("# Download\n", encoding="utf-8")
             (fake_repo / "src" / "en" / "solo.md").write_text("# Solo\n", encoding="utf-8")
+            (fake_repo / "src" / "compare").mkdir(parents=True)
+            (fake_repo / "src" / "en" / "compare").mkdir(parents=True)
+            (fake_repo / "src" / "vi" / "compare").mkdir(parents=True)
+            (fake_repo / "src" / "compare" / "grep-lsp.md").write_text("# Compare ZH\n", encoding="utf-8")
+            (fake_repo / "src" / "en" / "compare" / "grep-lsp.md").write_text("# Compare EN\n", encoding="utf-8")
+            (fake_repo / "src" / "vi" / "compare" / "grep-lsp.md").write_text("# Compare VI\n", encoding="utf-8")
+            (fake_repo / "src" / "compare" / "_notes.md").write_text("# Draft\n", encoding="utf-8")
 
             found = site_manifest.discover_marketing_pages(fake_repo)
-            self.assertEqual(found, [("zh", "download"), ("en", "download"), ("en", "solo")])
+            self.assertEqual(
+                found,
+                [
+                    ("zh", "compare/grep-lsp"),
+                    ("zh", "download"),
+                    ("en", "compare/grep-lsp"),
+                    ("en", "download"),
+                    ("en", "solo"),
+                    ("vi", "compare/grep-lsp"),
+                ],
+            )
 
             url_map = site_manifest.source_to_site_url_map(fake_repo)
             self.assertEqual(url_map["src/download.md"], "/download")
             self.assertEqual(url_map["src/en/download.md"], "/en/download")
             self.assertEqual(url_map["src/en/solo.md"], "/en/solo")
+            self.assertEqual(url_map["src/compare/grep-lsp.md"], "/compare/grep-lsp")
+            self.assertEqual(url_map["src/en/compare/grep-lsp.md"], "/en/compare/grep-lsp")
+            self.assertEqual(url_map["src/vi/compare/grep-lsp.md"], "/vi/compare/grep-lsp")
             self.assertNotIn("src/_draft.md", url_map)
+            self.assertNotIn("src/compare/_notes.md", url_map)
 
             routes = check_site_dist.expected_routes(fake_repo)
             seo_map = check_site_dist.build_expected_seo_map(routes)
@@ -558,6 +579,15 @@ class CheckSiteDistTests(unittest.TestCase):
                 {"zh-CN": "/download", "en": "/en/download"},
             )
             self.assertEqual(seo_map["/download"]["xDefault"], "/en/download")
+            self.assertEqual(
+                seo_map["/compare/grep-lsp"]["alternates"],
+                {
+                    "zh-CN": "/compare/grep-lsp",
+                    "en": "/en/compare/grep-lsp",
+                    "vi": "/vi/compare/grep-lsp",
+                },
+            )
+            self.assertEqual(seo_map["/compare/grep-lsp"]["xDefault"], "/en/compare/grep-lsp")
             self.assertEqual(seo_map["/en/solo"]["alternates"], {})
             self.assertIsNone(seo_map["/en/solo"]["xDefault"])
 

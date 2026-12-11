@@ -6,17 +6,20 @@ import type { ProductFlowKind } from "./diagrams/ProductFlowSvgs.vue";
 import type { InteractiveFlowKind, InteractiveFlowLabels } from "./diagrams/InteractiveFlowSvgs.vue";
 import type { UseCaseFlowKind } from "./diagrams/UseCaseFlowSvgs.vue";
 import type { ExtraUseCaseFlowKind } from "./diagrams/ExtraUseCaseFlowSvgs.vue";
+import type { CompareFlowKind } from "./diagrams/CompareFlowSvgs.vue";
 
 export type FlowDiagramKind =
   | ProductFlowKind
   | InteractiveFlowKind
   | UseCaseFlowKind
-  | ExtraUseCaseFlowKind;
+  | ExtraUseCaseFlowKind
+  | CompareFlowKind;
 
 const ProductFlowSvgs = defineAsyncComponent(() => import("./diagrams/ProductFlowSvgs.vue"));
 const InteractiveFlowSvgs = defineAsyncComponent(() => import("./diagrams/InteractiveFlowSvgs.vue"));
 const UseCaseFlowSvgs = defineAsyncComponent(() => import("./diagrams/UseCaseFlowSvgs.vue"));
 const ExtraUseCaseFlowSvgs = defineAsyncComponent(() => import("./diagrams/ExtraUseCaseFlowSvgs.vue"));
+const CompareFlowSvgs = defineAsyncComponent(() => import("./diagrams/CompareFlowSvgs.vue"));
 
 const INTERACTIVE_KINDS = new Set<FlowDiagramKind>(["layer-lens-isolation", "business-flows"]);
 const USE_CASE_KINDS = new Set<FlowDiagramKind>([
@@ -29,6 +32,9 @@ const EXTRA_USE_CASE_KINDS = new Set<FlowDiagramKind>([
   "risk-dead-code",
   "architecture-explore",
   "execution-flow-trace",
+]);
+const COMPARE_KINDS = new Set<FlowDiagramKind>([
+  "compare-grep-lsp",
 ]);
 
 const props = withDefaults(
@@ -66,10 +72,11 @@ const UI_LABELS: Record<HomeLocale, InteractiveFlowLabels> = {
 };
 
 const labels = computed(() => UI_LABELS[props.locale]);
-const diagramGroup = computed<"interactive" | "use-case" | "extra-use-case" | "product">(() => {
+const diagramGroup = computed<"interactive" | "use-case" | "extra-use-case" | "compare" | "product">(() => {
   if (INTERACTIVE_KINDS.has(props.kind)) return "interactive";
   if (USE_CASE_KINDS.has(props.kind)) return "use-case";
   if (EXTRA_USE_CASE_KINDS.has(props.kind)) return "extra-use-case";
+  if (COMPARE_KINDS.has(props.kind)) return "compare";
   return "product";
 });
 
@@ -236,6 +243,12 @@ onUnmounted(() => {
       <ExtraUseCaseFlowSvgs
         v-else-if="diagramGroup === 'extra-use-case'"
         :kind="(props.kind as ExtraUseCaseFlowKind)"
+        :aria-label="props.ariaLabel"
+        @ready="onDiagramReady"
+      />
+      <CompareFlowSvgs
+        v-else-if="diagramGroup === 'compare'"
+        :kind="(props.kind as CompareFlowKind)"
         :aria-label="props.ariaLabel"
         @ready="onDiagramReady"
       />

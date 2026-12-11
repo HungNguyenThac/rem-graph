@@ -22,6 +22,7 @@ const MARKETING_SLUGS = [
   "/risk-and-dead-code",
   "/architecture-exploration",
   "/execution-flow-tracing",
+  "/compare/grep-lsp",
 ];
 
 test("localizePath prefixes marketing routes and /docs/* for en and vi while preserving zh", () => {

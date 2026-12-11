@@ -102,6 +102,7 @@ ALLOWED_CUSTOM_COMPONENTS: frozenset[str] = frozenset(
         "ProductPage",
         "UseCasePage",
         "UseCasesListPage",
+        "ComparePage",
     }
 )
 REQUIRED_HOME_INSTALL_SNIPPETS: tuple[str, ...] = (
@@ -195,7 +196,7 @@ RESERVED_MARKETING_SLUGS: frozenset[str] = frozenset(
 
 
 def discover_marketing_pages(repo_root: Path | None = None) -> list[tuple[str, str]]:
-    """Discover hand-authored marketing subpages under src/<slug>.md and src/<locale>/<slug>.md."""
+    """Discover hand-authored marketing subpages under src/<slug>.md, src/<dir>/<slug>.md, and locale mirrors."""
     root = repo_root if repo_root is not None else Path(__file__).resolve().parent.parent
     found: list[tuple[str, str]] = []
     for locale in LOCALES:
@@ -203,14 +204,23 @@ def discover_marketing_pages(repo_root: Path | None = None) -> list[tuple[str, s
         base_dir = root / "src" / prefix if prefix else root / "src"
         if not base_dir.is_dir():
             continue
-        for md_file in sorted(base_dir.glob("*.md")):
-            if md_file.name == "index.md" or md_file.name.startswith(("_", ".")):
+        for md_file in sorted(base_dir.rglob("*.md")):
+            rel = md_file.relative_to(base_dir)
+            parts = rel.parts
+            if any(part.startswith(("_", ".")) for part in parts):
                 continue
-            slug = md_file.stem
-            if slug in RESERVED_MARKETING_SLUGS:
-                raise ValueError(
-                    f"marketing subpage {md_file.relative_to(root).as_posix()!r} uses reserved slug {slug!r}"
-                )
+            if md_file.name == "index.md":
+                continue
+            if len(parts) == 1:
+                slug = md_file.stem
+                if slug in RESERVED_MARKETING_SLUGS:
+                    raise ValueError(
+                        f"marketing subpage {md_file.relative_to(root).as_posix()!r} uses reserved slug {slug!r}"
+                    )
+            else:
+                if parts[0] in RESERVED_MARKETING_SLUGS:
+                    continue
+                slug = rel.with_suffix("").as_posix()
             found.append((locale, slug))
     return found
 

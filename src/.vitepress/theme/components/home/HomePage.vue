@@ -415,7 +415,7 @@ onUnmounted(() => {
                   <h3 class="rgh-compare-title">{{ copy.workflows.compareTitle }}</h3>
                   <p class="rgh-compare-desc">{{ copy.workflows.compareDesc }}</p>
                 </div>
-                <a href="/en/docs/dev/benchmark-results" class="rgh-btn-dark-solid">
+                <a :href="link('/compare/grep-lsp')" class="rgh-btn-dark-solid">
                   {{ copy.workflows.compareCta }}
                 </a>
               </div>

@@ -20,6 +20,7 @@ const DownloadPage = defineAsyncComponent(() => import("./components/home/pages/
 const ProductPage = defineAsyncComponent(() => import("./components/home/pages/ProductPage.vue"));
 const UseCasePage = defineAsyncComponent(() => import("./components/home/pages/UseCasePage.vue"));
 const UseCasesListPage = defineAsyncComponent(() => import("./components/home/pages/UseCasesListPage.vue"));
+const ComparePage = defineAsyncComponent(() => import("./components/home/pages/ComparePage.vue"));
 
 const theme: Theme = {
   extends: DefaultTheme,
@@ -37,6 +38,7 @@ const theme: Theme = {
     app.component("ProductPage", ProductPage);
     app.component("UseCasePage", UseCasePage);
     app.component("UseCasesListPage", UseCasesListPage);
+    app.component("ComparePage", ComparePage);
   },
 };
 

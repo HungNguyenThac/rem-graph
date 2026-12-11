@@ -24,6 +24,7 @@ const MARKETING_PATHS = new Set([
   "/risk-and-dead-code",
   "/architecture-exploration",
   "/execution-flow-tracing",
+  "/compare/grep-lsp",
 ]);
 
 export function localizePath(href: string, locale: HomeLocale): string {
@@ -485,11 +486,11 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
       viewerDesc: "RemGraph Viewer renders interactive Symbol, Flow, and Architecture Map views straight from your local index.",
       viewerCta: "Explore Viewer",
       compareTitle: "Still grepping large repos with coding agents?",
-      compareDesc: "Stop burning context windows on blind text search. See measured latency, RAM, and hit-rate benchmarks.",
-      compareCta: "Read benchmarks →",
+      compareDesc: "Stop burning context windows on blind text search. Compare RemGraph's deterministic local graph against grep/ripgrep & LSP.",
+      compareCta: "Compare with grep & LSP →",
       compareLabel: "COMPARE REMGRAPH APPROACH WITH",
       compareLinks: [
-        { label: "ripgrep / grep", href: "/en/docs/dev/benchmark-results" },
+        { label: "ripgrep / grep & LSP", href: "/compare/grep-lsp" },
         { label: "Vector-only RAG", href: "/docs/guide/what-is-rem-graph" },
         { label: "Cloud Code Indexers", href: "/docs/privacy" },
       ],
@@ -912,11 +913,11 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
       viewerDesc: "RemGraph 浏览器查看器直读本机索引，呈现交互式符号调用链、业务流程与架构地图。",
       viewerCta: "体验查看器",
       compareTitle: "还在让编码助手靠 grep 硬扫大仓？",
-      compareDesc: "别再把上下文窗口浪费在盲目文本搜索上。查看延迟、内存与命中率实测基准。",
-      compareCta: "查看基准测试 →",
+      compareDesc: "别再把上下文窗口浪费在盲目文本搜索上。直接对比 RemGraph 本机确定性图谱与 grep/ripgrep & LSP。",
+      compareCta: "对比 grep 与 LSP →",
       compareLabel: "将 REMGRAPH 方案对比",
       compareLinks: [
-        { label: "ripgrep / grep", href: "/en/docs/dev/benchmark-results" },
+        { label: "ripgrep / grep & LSP", href: "/compare/grep-lsp" },
         { label: "纯向量 RAG", href: "/docs/guide/what-is-rem-graph" },
         { label: "云端代码索引", href: "/docs/privacy" },
       ],
@@ -1339,11 +1340,11 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
       viewerDesc: "RemGraph Viewer hiển thị trực tiếp chế độ xem Symbol, Business Flow và Bản đồ kiến trúc từ index trên máy.",
       viewerCta: "Khám phá Viewer",
       compareTitle: "Vẫn để coding agent grep mò mẫm trên repo lớn?",
-      compareDesc: "Đừng đốt cửa sổ ngữ cảnh vào tìm kiếm văn bản mù quáng. Xem số đo độ trễ, RAM và tỉ lệ trúng thực tế.",
-      compareCta: "Xem benchmark →",
+      compareDesc: "Đừng đốt cửa sổ ngữ cảnh vào tìm kiếm văn bản mù quáng. Đối chiếu trực diện RemGraph với grep/ripgrep & LSP.",
+      compareCta: "So sánh với grep & LSP →",
       compareLabel: "SO SÁNH CÁCH TIẾP CẬN CỦA REMGRAPH VỚI",
       compareLinks: [
-        { label: "ripgrep / grep", href: "/en/docs/dev/benchmark-results" },
+        { label: "ripgrep / grep & LSP", href: "/compare/grep-lsp" },
         { label: "RAG chỉ dùng vector", href: "/docs/guide/what-is-rem-graph" },
         { label: "Công cụ index đám mây", href: "/docs/privacy" },
       ],
