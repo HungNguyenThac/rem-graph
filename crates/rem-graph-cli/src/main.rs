@@ -3044,10 +3044,8 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
         .flatten();
     let reanchor_due =
         !layers.pins.is_empty() && rem_graph_watch::layers::reanchor_due_for(&project, &resolved);
-    // How a daemon reads this layered store's vectors (design AD-2).
-    let vectors = layered
-        .then(|| rem_graph_mcp::vector_status(&store, semantic_on))
-        .transpose()?;
+    // How a daemon or read-only CLI reads this store's chunk vectors (design AD-2).
+    let vectors = rem_graph_mcp::vector_status(&store, semantic_on)?;
 
     if json_output {
         let mut index_obj = json!({
@@ -3127,6 +3125,14 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
         status["syncQueue"] = live
             .as_ref()
             .map_or(json!(null), |live| live["syncQueue"].clone());
+        status["vectorSource"] = json!(vectors.source);
+        status["vectorFallbackReason"] = json!(vectors.reason);
+        status["vectorSegment"] = json!(
+            vectors
+                .segment
+                .as_ref()
+                .map(|(file, epoch, bytes)| json!({"file": file, "epoch": epoch, "bytes": bytes}))
+        );
         if layered {
             status["layerEpoch"] = json!(layers.epoch);
             if !layers.pins.is_empty() {
@@ -3147,13 +3153,6 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
             }
             if !layers.pins.is_empty() {
                 status["reanchorDue"] = json!(reanchor_due);
-            }
-            if let Some(vectors) = &vectors {
-                status["vectorSource"] = json!(vectors.source);
-                status["vectorFallbackReason"] = json!(vectors.reason);
-                status["vectorSegment"] = json!(vectors.segment.as_ref().map(
-                    |(file, epoch, bytes)| json!({"file": file, "epoch": epoch, "bytes": bytes})
-                ));
             }
         }
         print_json(&status)?;

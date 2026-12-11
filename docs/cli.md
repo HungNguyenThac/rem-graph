@@ -1364,16 +1364,17 @@ uncommitted paths), and for a child `reanchorDue` (whether
 [re-anchoring](#re-anchoring-a-layer) is due). A single-layer index omits them all. Human output prints
 one line for each that is not the normal state.
 
-The same indexes add how a daemon of the worktree reads the chunk vectors
-([MCP](mcp.md#semantic-seeds)): `vectorSource` is `segment` (the shared
-segment of the root's chunks), `heap` (held in the daemon) or `none`
-(semantic search is off); `vectorFallbackReason` says why it is `heap`:
-`no-child-layers`, `no-build-stamp`, `not-built` (no daemon has needed it yet),
-`build-failed` (`vectors/` cannot be written) or `invalid:<check>`; and
-`vectorSegment` is `{file, epoch, bytes}` of the segment in use, else `null`.
-`status` reads them from the index and the segment's header, not from a
-daemon: a build that failed for another reason, or waited too long for
-another process's, shows as `not-built` and is in the daemon's log.
+Every initialized index also reports how a daemon or read-only CLI reads the
+chunk vectors ([MCP](mcp.md#semantic-seeds)): `vectorSource` is `segment` (the
+shared base segment of the root's chunks, with any bounded root delta layered
+on top), `heap` (held in the daemon) or `none` (semantic search is off);
+`vectorFallbackReason` says why it is `heap`: `no-build-stamp`, `not-built` (no
+daemon has built a segment yet), `build-failed` (`vectors/` cannot be written)
+or `invalid:<check>`; and `vectorSegment` is `{file, epoch, bytes}` of the base
+segment in use, else `null`. `status` reads them from the index and the
+segment's header, not from a daemon: a build that failed for another reason, or
+waited too long for another process's, shows as `not-built` and is in the
+daemon's log.
 
 Every index adds the [region daemon](#region-daemons) of the worktree:
 `daemonRegion` is `root` or the buffer branch heading its region

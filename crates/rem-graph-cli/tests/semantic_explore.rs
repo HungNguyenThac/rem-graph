@@ -963,3 +963,93 @@ fn semantic_cli_does_not_replace_or_retry_foreign_daemon() {
         "CLI must not send a tool call to a foreign daemon:\n{log}"
     );
 }
+
+/// A single-layer store builds `vectors/root-*.seg` through the daemon and
+/// reports `vectorSource: "segment"` in `status --json`; afterwards, an
+/// in-process CLI (`REM_GRAPH_NO_DAEMON=1`) with `vectors/` made read-only
+/// mmaps that segment read-only (writing no files or lockfiles) and returns
+/// bit-identical results.
+#[test]
+fn no_daemon_cli_uses_existing_segment_on_readonly_vectors_dir() {
+    let dir = test_dir();
+    let root = dir.0.join("p");
+    write_project(&root);
+    let root_str = root.to_str().unwrap();
+    let model = dir.0.join("model");
+    cli(&dir, &["init", root_str], true);
+
+    let status_json = || -> Value {
+        serde_json::from_str(cli(&dir, &["status", root_str, "--json"], true).trim())
+            .expect("status --json")
+    };
+    let before = status_json();
+    assert_eq!(before["vectorSource"], "heap", "{before}");
+    assert_eq!(before["vectorFallbackReason"], "not-built", "{before}");
+    assert_eq!(before["vectorSegment"], Value::Null, "{before}");
+
+    // First daemon query builds the shared single-layer segment on disk.
+    let daemon_semantic = cli_daemon(&["semantic", QUESTION, "-p", root_str], &model, false);
+    let kill_daemon = running_daemon(&root).map(KillOnDrop);
+    let daemon_explore = cli_daemon(&["explore", QUESTION, "-p", root_str], &model, false);
+    // Stop the daemon explicitly before making `vectors/` read-only so no
+    // background activity races with permission changes.
+    drop(kill_daemon);
+
+    let vectors_dir = root.join(".rem-graph/vectors");
+    let seg_files: Vec<String> = fs::read_dir(&vectors_dir)
+        .expect("vectors dir exists after daemon query")
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.starts_with("root-") && n.ends_with(".seg"))
+        .collect();
+    assert_eq!(seg_files.len(), 1, "expected 1 base segment: {seg_files:?}");
+    let _ = fs::remove_file(vectors_dir.join("build.lock"));
+
+    let after = status_json();
+    assert_eq!(after["vectorSource"], "segment", "{after}");
+    assert_eq!(after["vectorFallbackReason"], Value::Null, "{after}");
+    assert_eq!(after["vectorSegment"]["file"], seg_files[0], "{after}");
+    assert_eq!(after["vectorSegment"]["epoch"], 1, "{after}");
+
+    // Make `vectors/` read-only so any write or `build.lock` creation fails.
+    #[cfg(unix)]
+    struct RestorePerms(PathBuf);
+    #[cfg(unix)]
+    impl Drop for RestorePerms {
+        fn drop(&mut self) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+        }
+    }
+    #[cfg(unix)]
+    let _restore = {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&vectors_dir, fs::Permissions::from_mode(0o555)).unwrap();
+        RestorePerms(vectors_dir.clone())
+    };
+
+    let entries_before: Vec<_> = fs::read_dir(&vectors_dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+
+    let in_process_semantic = cli(&dir, &["semantic", QUESTION, "-p", root_str], true);
+    let in_process_explore = cli(&dir, &["explore", QUESTION, "-p", root_str], true);
+
+    assert_eq!(
+        in_process_semantic, daemon_semantic,
+        "read-only mmap CLI semantic output must match daemon bit-for-bit"
+    );
+    assert_eq!(
+        in_process_explore, daemon_explore,
+        "read-only mmap CLI explore output must match daemon bit-for-bit"
+    );
+
+    let entries_after: Vec<_> = fs::read_dir(&vectors_dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(
+        entries_after, entries_before,
+        "read-only CLI must not write files or recreate build.lock"
+    );
+}

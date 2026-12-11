@@ -181,6 +181,9 @@ fn status_json_exposes_debug_fields_initialized() {
         "pendingChanges",
         "projectPath",
         "syncQueue",
+        "vectorFallbackReason",
+        "vectorSegment",
+        "vectorSource",
         "version",
         "worktreeMismatch",
     ]
