@@ -398,27 +398,21 @@ pub fn sync_project_once_cancellable(
     project_root: impl AsRef<Path>,
     cancel: &SyncCancellation,
 ) -> Result<SyncOutcome> {
-    let project_root = project_root.as_ref();
-    let paths = index_paths(project_root)?;
-    let scope = ProjectScope::load(project_root, &paths)?;
-    sync_project_once_with_scope(
+    sync_project_once_with_options(
         project_root,
-        &paths,
-        &scope,
         SyncRunOptions {
             cancel: Some(cancel),
             ..Default::default()
         },
-        true,
         || {},
         |_, _| {},
     )
 }
 
-/// Like [`sync_project_once_with_progress`] / [`sync_project_reanchor_with_progress`],
-/// executed by a coordinator that ALREADY holds a [`SyncTurnGuard`] on `cancel`
-/// (avoiding double-entry into `SyncTurns` while still observing cancellation
-/// and streaming per-file progress).
+/// Like [`sync_project_once_with_options`], executed by a coordinator that
+/// ALREADY holds a [`SyncTurnGuard`] on `cancel` (avoiding double-entry into
+/// `SyncTurns` while still observing cancellation and streaming per-file
+/// progress).
 pub fn sync_project_with_turn(
     project_root: impl AsRef<Path>,
     cancel: &SyncCancellation,
@@ -473,6 +467,10 @@ pub fn sync_project_once_with_progress(
 /// Direct full sync with explicit [`SyncRunOptions`] (`wait_timeout`,
 /// `reanchor`, `cancel`), invoking `on_wait` once when waiting on a contended
 /// `sync.lock` and `on_progress(done, total)` as files are processed.
+///
+/// With `reanchor: true`, first re-anchors the child layer at `project_root` on
+/// its parent as the parent now is (design S4, G4, `rem-graph sync --reanchor`)
+/// in one atomic sync fold, then collects dead rows no pin sees any more.
 pub fn sync_project_once_with_options(
     project_root: impl AsRef<Path>,
     options: SyncRunOptions<'_>,
@@ -495,27 +493,6 @@ pub fn sync_project_once_with_options(
         options,
         true,
         on_wait,
-        on_progress,
-    )
-}
-
-/// [`sync_project_once_with_progress`] that first re-anchors the child layer
-/// at `project_root` on its parent as the parent now is (design S4, G4,
-/// `rem-graph sync --reanchor`): the layer then holds only what its branch
-/// changes against that parent. One sync, folded once, so a reader sees the
-/// layer at its old anchor or at the new one, never in between. Then the dead
-/// rows no pin sees any more are collected from the layer's lineage.
-pub fn sync_project_reanchor_with_progress(
-    project_root: impl AsRef<Path>,
-    on_progress: impl FnMut(usize, usize),
-) -> Result<SyncOutcome> {
-    sync_project_once_with_options(
-        project_root,
-        SyncRunOptions {
-            reanchor: true,
-            ..Default::default()
-        },
-        || {},
         on_progress,
     )
 }

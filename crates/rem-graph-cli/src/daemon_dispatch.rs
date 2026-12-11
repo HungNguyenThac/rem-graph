@@ -1,6 +1,6 @@
 //! CLI-to-daemon dispatch, lifecycle helpers, and fail-fast retry state machine.
 //!
-//! Short-lived CLI commands (`explore`, `semantic`, `prompt-hook`) route through
+//! Short-lived CLI commands (`explore`, `semantic`, `prompt-hook`, `sync`) route through
 //! the project's shared daemon when available so the static embedding model and
 //! mmap vector segments stay warm across calls. Every failure mode is classified
 //! explicitly so non-retryable errors (`ForeignDaemon`, `PermissionDenied`,
@@ -365,6 +365,21 @@ fn wait_for_daemon_socket_with(
     }
 }
 
+/// Drain an older release daemon once, spawn a replacement, and wait within
+/// `spawn_wait` for its socket to accept connections.
+fn replace_older_and_wait_with(
+    ops: &mut impl DispatchOps,
+    project: &Path,
+    spawn_wait: Duration,
+) -> Option<PathBuf> {
+    if !matches!(ops.replace_older(project), DaemonReplacement::Drained) {
+        return None;
+    }
+    let child_exited = ops.spawn_observed(project)?;
+    let replace_deadline = ops.now() + spawn_wait;
+    wait_for_daemon_socket_with(ops, project, replace_deadline, Some(&child_exited))
+}
+
 /// Run `tool` on the project's shared daemon, which keeps the semantic model
 /// and chunk index loaded across calls, so a short-lived caller does not load
 /// them each time. `None` means "answer in-process": daemons are opted out
@@ -486,19 +501,9 @@ fn call_via_daemon_with(
                     return None;
                 }
                 replaced_older = true;
-                if matches!(ops.replace_older(project), DaemonReplacement::Drained)
-                    && let Some(child_exited) = ops.spawn_observed(project)
-                {
-                    let replace_deadline = ops.now() + spawn_wait;
-                    if let Some(socket) = wait_for_daemon_socket_with(
-                        ops,
-                        project,
-                        replace_deadline,
-                        Some(&child_exited),
-                    ) {
-                        next_socket = Some(socket);
-                        continue;
-                    }
+                if let Some(socket) = replace_older_and_wait_with(ops, project, spawn_wait) {
+                    next_socket = Some(socket);
+                    continue;
                 }
                 tracing::debug!(%error, "older daemon not replaced; answering in-process");
                 return None;
@@ -664,20 +669,8 @@ fn sync_via_daemon_with(
                     return Ok(None);
                 }
                 replaced_older = true;
-                if matches!(ops.replace_older(project), DaemonReplacement::Drained)
-                    && let Some(child_exited) = ops.spawn_observed(project)
-                {
-                    let replace_deadline = ops.now() + spawn_wait;
-                    if wait_for_daemon_socket_with(
-                        ops,
-                        project,
-                        replace_deadline,
-                        Some(&child_exited),
-                    )
-                    .is_some()
-                    {
-                        continue;
-                    }
+                if replace_older_and_wait_with(ops, project, spawn_wait).is_some() {
+                    continue;
                 }
                 tracing::debug!(
                     reason = "older_daemon_not_replaced",
@@ -742,6 +735,7 @@ mod tests {
         sync_count: usize,
         replace_count: usize,
         spawn_count: usize,
+        heal_stale_count: usize,
         sleeps: Vec<Duration>,
     }
 
@@ -763,6 +757,7 @@ mod tests {
                 sync_count: 0,
                 replace_count: 0,
                 spawn_count: 0,
+                heal_stale_count: 0,
                 sleeps: Vec::new(),
             }
         }
@@ -779,7 +774,9 @@ mod tests {
             self.running
         }
 
-        fn heal_stale(&mut self, _project: &Path) {}
+        fn heal_stale(&mut self, _project: &Path) {
+            self.heal_stale_count += 1;
+        }
 
         fn spawn_observed(&mut self, _project: &Path) -> Option<Arc<AtomicBool>> {
             self.spawn_count += 1;
@@ -1227,5 +1224,80 @@ mod tests {
             assert_eq!(ops.sync_count, 1, "must not retry failed sync");
             assert!(err.to_string().contains("refused"), "{err}");
         }
+    }
+
+    #[test]
+    fn sync_via_daemon_heals_stale_only_when_daemon_is_no_longer_running() {
+        use rem_graph_daemon::DaemonSyncOutcome;
+
+        // Live daemon returns Unavailable(permission_denied=false): must NOT unlink its socket.
+        let mut live_ops = FakeOps::new();
+        live_ops
+            .sync_results
+            .push_back(Ok(DaemonSyncOutcome::Unavailable {
+                detail: "transient refusal".into(),
+                permission_denied: false,
+            }));
+        let res = sync_via_daemon_with(
+            &mut live_ops,
+            Path::new("/tmp/project"),
+            false,
+            DAEMON_SPAWN_WAIT,
+            &mut |_| {},
+        )
+        .expect("unavailable falls back");
+        assert!(res.is_none());
+        assert_eq!(
+            live_ops.heal_stale_count, 0,
+            "must never heal stale socket while daemon is still running"
+        );
+
+        // Daemon died between initial is_running() check and request_sync(): MUST heal stale socket.
+        let mut dead_ops = FakeOps::new();
+        dead_ops.running = true;
+        dead_ops.running_after_polls = Some((2, false));
+        dead_ops
+            .sync_results
+            .push_back(Ok(DaemonSyncOutcome::Unavailable {
+                detail: "connection refused".into(),
+                permission_denied: false,
+            }));
+        let res = sync_via_daemon_with(
+            &mut dead_ops,
+            Path::new("/tmp/project"),
+            false,
+            DAEMON_SPAWN_WAIT,
+            &mut |_| {},
+        )
+        .expect("dead daemon falls back");
+        assert!(res.is_none());
+        assert_eq!(
+            dead_ops.heal_stale_count, 1,
+            "must clean stale socket once daemon is confirmed dead"
+        );
+
+        // Sandbox EPERM: must NEVER call heal_stale even if pid disappears.
+        let mut eperm_ops = FakeOps::new();
+        eperm_ops.running = true;
+        eperm_ops.running_after_polls = Some((2, false));
+        eperm_ops
+            .sync_results
+            .push_back(Ok(DaemonSyncOutcome::Unavailable {
+                detail: "Operation not permitted".into(),
+                permission_denied: true,
+            }));
+        let res = sync_via_daemon_with(
+            &mut eperm_ops,
+            Path::new("/tmp/project"),
+            false,
+            DAEMON_SPAWN_WAIT,
+            &mut |_| {},
+        )
+        .expect("EPERM falls back");
+        assert!(res.is_none());
+        assert_eq!(
+            eperm_ops.heal_stale_count, 0,
+            "EPERM must fail fast without touching daemon socket"
+        );
     }
 }

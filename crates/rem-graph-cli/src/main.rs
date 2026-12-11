@@ -2573,6 +2573,61 @@ fn cmd_index(
     Ok(())
 }
 
+/// Map one streaming daemon sync event to the CLI spinner message without ever
+/// flashing `Syncing 0/0 files` during the pre-count filesystem scan phase.
+fn sync_event_spinner_message(
+    event: &rem_graph_daemon::SyncClientEvent,
+    saw_progress: &mut bool,
+) -> Option<String> {
+    match event {
+        rem_graph_daemon::SyncClientEvent::Queued { position } => {
+            Some(format!("Waiting in daemon sync queue (pos {position})…"))
+        }
+        rem_graph_daemon::SyncClientEvent::Heartbeat {
+            phase: rem_graph_daemon::SyncPhase::Queued,
+            position: Some(position),
+        } => Some(format!("Waiting in daemon sync queue (pos {position})…")),
+        rem_graph_daemon::SyncClientEvent::Heartbeat {
+            phase: rem_graph_daemon::SyncPhase::Queued,
+            position: None,
+        } => Some("Waiting in daemon sync queue…".to_string()),
+        rem_graph_daemon::SyncClientEvent::Heartbeat {
+            phase: rem_graph_daemon::SyncPhase::Running,
+            ..
+        }
+        | rem_graph_daemon::SyncClientEvent::Progress { total: 0, .. } => {
+            (!*saw_progress).then(|| "Syncing via daemon…".to_string())
+        }
+        rem_graph_daemon::SyncClientEvent::Progress { done, total } => {
+            *saw_progress = true;
+            Some(format!("Syncing {done}/{total} files"))
+        }
+    }
+}
+
+/// Attach CLI-owned remediation advice to a storage-layer `sync.lock` timeout
+/// so `rem-graph-store` stays free of CLI flags and daemon guidance.
+fn enrich_direct_sync_error(err: anyhow::Error) -> anyhow::Error {
+    use rem_graph_store::{IndexLeaseError, StoreError};
+
+    let is_sync_lock_timeout = err.chain().any(|cause| {
+        cause
+            .downcast_ref::<IndexLeaseError>()
+            .is_some_and(IndexLeaseError::is_sync_lock_timeout)
+            || matches!(
+                cause.downcast_ref::<StoreError>(),
+                Some(StoreError::Lease(lease)) if lease.is_sync_lock_timeout()
+            )
+    });
+    if is_sync_lock_timeout {
+        err.context(
+            "wait for the other sync to finish, pass `--wait-timeout <secs>`, or let the shared daemon queue syncs",
+        )
+    } else {
+        err
+    }
+}
+
 /// Default direct-mode `sync.lock` wait budget for `rem-graph sync` when no
 /// shared daemon is serving the project (5 minutes; Ctrl-C cancels immediately).
 const DEFAULT_DIRECT_SYNC_WAIT_TIMEOUT_SECS: u64 = 300;
@@ -2633,33 +2688,9 @@ fn cmd_sync(
     bar.set_message("Syncing…");
     let daemon_outcome = if !diagnostics.enabled() {
         let mut saw_progress = false;
-        let mut on_event = |event: rem_graph_daemon::SyncClientEvent| match event {
-            rem_graph_daemon::SyncClientEvent::Queued { position } => {
-                bar.set_message(format!("Waiting in daemon sync queue (pos {position})…"));
-            }
-            rem_graph_daemon::SyncClientEvent::Heartbeat {
-                phase: rem_graph_daemon::SyncPhase::Queued,
-                position: Some(position),
-            } => {
-                bar.set_message(format!("Waiting in daemon sync queue (pos {position})…"));
-            }
-            rem_graph_daemon::SyncClientEvent::Heartbeat {
-                phase: rem_graph_daemon::SyncPhase::Queued,
-                position: None,
-            } => {
-                bar.set_message("Waiting in daemon sync queue…");
-            }
-            rem_graph_daemon::SyncClientEvent::Heartbeat {
-                phase: rem_graph_daemon::SyncPhase::Running,
-                ..
-            } => {
-                if !saw_progress {
-                    bar.set_message("Syncing via daemon…");
-                }
-            }
-            rem_graph_daemon::SyncClientEvent::Progress { done, total } => {
-                saw_progress = true;
-                bar.set_message(format!("Syncing {done}/{total} files"));
+        let mut on_event = |event: rem_graph_daemon::SyncClientEvent| {
+            if let Some(msg) = sync_event_spinner_message(&event, &mut saw_progress) {
+                bar.set_message(msg);
             }
         };
         match daemon_dispatch::sync_via_daemon(&project, reanchor, &mut on_event) {
@@ -2709,7 +2740,7 @@ fn cmd_sync(
                 Ok(outcome) => outcome,
                 Err(err) => {
                     bar.finish_and_clear();
-                    return Err(err);
+                    return Err(enrich_direct_sync_error(err));
                 }
             }
         }
@@ -10475,5 +10506,90 @@ mod formatter_and_env_tests {
         assert_eq!(body.lines().filter(|l| l.trim() == line).count(), 1);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sync_event_spinner_message_avoids_zero_of_zero_during_scan() {
+        use rem_graph_daemon::{SyncClientEvent, SyncPhase};
+
+        let mut saw_progress = false;
+        assert_eq!(
+            sync_event_spinner_message(&SyncClientEvent::Queued { position: 2 }, &mut saw_progress)
+                .as_deref(),
+            Some("Waiting in daemon sync queue (pos 2)…")
+        );
+        assert_eq!(
+            sync_event_spinner_message(
+                &SyncClientEvent::Progress { done: 0, total: 0 },
+                &mut saw_progress
+            )
+            .as_deref(),
+            Some("Syncing via daemon…")
+        );
+        assert!(
+            !saw_progress,
+            "zero-total scan heartbeat must not lock spinner at 0/0"
+        );
+        assert_eq!(
+            sync_event_spinner_message(
+                &SyncClientEvent::Heartbeat {
+                    phase: SyncPhase::Running,
+                    position: None,
+                },
+                &mut saw_progress
+            )
+            .as_deref(),
+            Some("Syncing via daemon…")
+        );
+        assert_eq!(
+            sync_event_spinner_message(
+                &SyncClientEvent::Progress { done: 3, total: 10 },
+                &mut saw_progress
+            )
+            .as_deref(),
+            Some("Syncing 3/10 files")
+        );
+        assert!(saw_progress);
+        assert_eq!(
+            sync_event_spinner_message(
+                &SyncClientEvent::Heartbeat {
+                    phase: SyncPhase::Running,
+                    position: None,
+                },
+                &mut saw_progress
+            ),
+            None,
+            "running heartbeat must not overwrite real file progress"
+        );
+    }
+
+    #[test]
+    fn enrich_direct_sync_error_adds_cli_hint_only_for_sync_lock_timeout() {
+        use rem_graph_store::{IndexLeaseError, StoreError};
+
+        let sync_err = enrich_direct_sync_error(anyhow::Error::from(StoreError::Lease(
+            IndexLeaseError::TimedOut {
+                path: PathBuf::from("/tmp/p/.rem-graph/sync.lock"),
+            },
+        )));
+        let rendered = format!("{sync_err:#}");
+        assert!(rendered.contains("sync.lock"), "{rendered}");
+        assert!(rendered.contains("--wait-timeout"), "{rendered}");
+        assert!(!rendered.contains("permanent index lock"), "{rendered}");
+
+        let index_err = enrich_direct_sync_error(anyhow::Error::from(StoreError::Lease(
+            IndexLeaseError::TimedOut {
+                path: PathBuf::from("/tmp/p/.rem-graph/index.lock"),
+            },
+        )));
+        let index_rendered = format!("{index_err:#}");
+        assert!(
+            index_rendered.contains("permanent index lock"),
+            "{index_rendered}"
+        );
+        assert!(
+            !index_rendered.contains("--wait-timeout"),
+            "{index_rendered}"
+        );
     }
 }

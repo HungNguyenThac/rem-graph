@@ -53,8 +53,7 @@ pub use sync::{
     SyncOutcome, SyncRunOptions, SyncTurnGuard, is_sync_paused, pending_full_inventory,
     pending_project_changes, pending_project_changes_detailed, sync_changed_paths,
     sync_project_once, sync_project_once_cancellable, sync_project_once_with_options,
-    sync_project_once_with_progress, sync_project_reanchor_with_progress, sync_project_with_turn,
-    upgrade_outdated_index_once,
+    sync_project_once_with_progress, sync_project_with_turn, upgrade_outdated_index_once,
 };
 pub use watcher::{
     LOCK_RECOVERY_INTERVAL, PendingFile, ProjectWatcher, REM_GRAPH_WATCH_SENTINEL_MS,

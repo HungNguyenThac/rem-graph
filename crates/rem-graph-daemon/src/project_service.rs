@@ -309,6 +309,12 @@ fn connect_project_daemon_until(
                     db_path,
                 });
             }
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                bail!(
+                    "connecting to daemon socket {}: {error}",
+                    socket_path.display()
+                );
+            }
             Err(error) => {
                 last_error = Some(format!(
                     "connecting to daemon socket {}: {error:#}",

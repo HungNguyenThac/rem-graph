@@ -157,15 +157,22 @@ pub enum IndexLeaseError {
 }
 
 fn is_sync_lock_path(path: &Path) -> bool {
-    path.file_name().and_then(|name| name.to_str()) == Some("sync.lock")
+    path.file_name().and_then(|name| name.to_str())
+        == Some(rem_graph_core::index_paths::SYNC_LOCK_FILE)
+}
+
+impl IndexLeaseError {
+    /// Whether this failure is a bounded timeout waiting on `sync.lock`
+    /// (as opposed to the permanent `index.lock`).
+    #[must_use]
+    pub fn is_sync_lock_timeout(&self) -> bool {
+        matches!(self, Self::TimedOut { path } if is_sync_lock_path(path))
+    }
 }
 
 fn format_timed_out(path: &Path) -> String {
     if is_sync_lock_path(path) {
-        format!(
-            "timed out waiting for another sync ({}); wait for it to finish, pass `--wait-timeout <secs>`, or let the shared daemon queue syncs",
-            path.display()
-        )
+        format!("timed out waiting for another sync ({})", path.display())
     } else {
         format!(
             "timed out acquiring permanent index lock {}",
@@ -2067,33 +2074,42 @@ mod tests {
         let sync_path = PathBuf::from("/tmp/proj/.rem-graph/sync.lock");
         let index_path = PathBuf::from("/tmp/proj/.rem-graph/index.lock");
 
-        let sync_timeout = IndexLeaseError::TimedOut {
+        let sync_timeout_err = IndexLeaseError::TimedOut {
             path: sync_path.clone(),
-        }
-        .to_string();
+        };
+        assert!(sync_timeout_err.is_sync_lock_timeout());
+        let sync_timeout = sync_timeout_err.to_string();
         assert!(
             !sync_timeout.contains("permanent index lock"),
             "sync.lock timeout must not claim permanent index lock: {sync_timeout}"
         );
+        assert!(
+            !sync_timeout.contains("--wait-timeout"),
+            "store-layer error must remain CLI-agnostic: {sync_timeout}"
+        );
         assert!(sync_timeout.contains("sync.lock"), "{sync_timeout}");
-        assert!(sync_timeout.contains("--wait-timeout"), "{sync_timeout}");
 
-        let sync_cancel = IndexLeaseError::Cancelled { path: sync_path }.to_string();
+        let sync_cancel_err = IndexLeaseError::Cancelled { path: sync_path };
+        assert!(!sync_cancel_err.is_sync_lock_timeout());
+        let sync_cancel = sync_cancel_err.to_string();
         assert!(
             !sync_cancel.contains("permanent index lock"),
             "sync.lock cancel must not claim permanent index lock: {sync_cancel}"
         );
         assert!(sync_cancel.contains("sync.lock"), "{sync_cancel}");
 
-        let index_timeout = IndexLeaseError::TimedOut {
+        let index_timeout_err = IndexLeaseError::TimedOut {
             path: index_path.clone(),
-        }
-        .to_string();
+        };
+        assert!(!index_timeout_err.is_sync_lock_timeout());
+        let index_timeout = index_timeout_err.to_string();
         assert!(
             index_timeout.starts_with("timed out acquiring permanent index lock "),
             "index.lock timeout wording must stay backward-compatible: {index_timeout}"
         );
-        let index_cancel = IndexLeaseError::Cancelled { path: index_path }.to_string();
+        let index_cancel_err = IndexLeaseError::Cancelled { path: index_path };
+        assert!(!index_cancel_err.is_sync_lock_timeout());
+        let index_cancel = index_cancel_err.to_string();
         assert!(
             index_cancel.starts_with("cancelled while acquiring permanent index lock "),
             "index.lock cancel wording must stay backward-compatible: {index_cancel}"
