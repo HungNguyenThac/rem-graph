@@ -9,7 +9,8 @@ export type ProductPageSlug =
   | "tools"
   | "search"
   | "ai-platform"
-  | "enterprise";
+  | "enterprise"
+  | "support";
 
 export type BandTheme = "light" | "surface" | "dark";
 
