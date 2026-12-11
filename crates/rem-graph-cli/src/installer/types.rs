@@ -154,6 +154,24 @@ pub trait AgentTarget {
     fn detect(&self, ctx: &InstallContext, loc: Location) -> DetectionResult;
     fn install(&self, ctx: &InstallContext, loc: Location, opts: InstallOptions) -> WriteResult;
     fn uninstall(&self, ctx: &InstallContext, loc: Location) -> WriteResult;
+
+    fn supports_hooks(&self, _loc: Location) -> bool {
+        false
+    }
+
+    fn install_hooks(&self, _ctx: &InstallContext, _loc: Location) -> WriteResult {
+        WriteResult {
+            files: Vec::new(),
+            notes: Vec::new(),
+        }
+    }
+
+    fn uninstall_hooks(&self, _ctx: &InstallContext, _loc: Location) -> WriteResult {
+        WriteResult {
+            files: Vec::new(),
+            notes: Vec::new(),
+        }
+    }
     fn print_config(&self, ctx: &InstallContext, loc: Location) -> String;
 
     // --- Managed-instructions refresh surface ------------------------------

@@ -25,7 +25,8 @@ project root would be your home directory or the filesystem root.
 
 ```sh
 rem-graph sync .            # re-index what changed, drop what was deleted
-rem-graph status .          # is the index current, and what changed since
+rem-graph status .          # compact OK or pending summary (token-efficient)
+rem-graph status . -v       # full statistics, breakdowns, and pending file list
 rem-graph index --force .   # rebuild from scratch, only when a command asks for it
 ```
 

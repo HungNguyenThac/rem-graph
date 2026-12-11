@@ -12,6 +12,7 @@ use std::path::PathBuf;
 
 use serde_json::{Map, Value, json};
 
+use super::super::hooks;
 use super::super::shared::{
     ConfigRead, REM_GRAPH_SECTION_END, REM_GRAPH_SECTION_START, mcp_server_config,
     read_config_file, read_json_file, remove_rem_graph_from_mcp_servers, to_upstream_json,
@@ -139,6 +140,30 @@ impl AgentTarget for CursorTarget {
             Location::Local => ctx.cwd.join(".cursor").join("skills"),
         };
         Some(parent)
+    }
+
+    fn supports_hooks(&self, loc: Location) -> bool {
+        loc == Location::Local
+    }
+
+    fn install_hooks(&self, ctx: &InstallContext, loc: Location) -> WriteResult {
+        if loc != Location::Local {
+            return WriteResult::default();
+        }
+        WriteResult {
+            files: hooks::install_cursor_hooks(ctx),
+            notes: Vec::new(),
+        }
+    }
+
+    fn uninstall_hooks(&self, ctx: &InstallContext, loc: Location) -> WriteResult {
+        if loc != Location::Local {
+            return WriteResult::default();
+        }
+        WriteResult {
+            files: hooks::uninstall_cursor_hooks(ctx),
+            notes: Vec::new(),
+        }
     }
 }
 
@@ -478,5 +503,58 @@ mod tests {
         let t = CursorTarget;
         let dir = t.skill_dir(&ctx(), Location::Local).unwrap();
         assert!(dir.ends_with(".cursor/skills"), "got {}", dir.display());
+    }
+
+    #[test]
+    fn cursor_hooks_install_idempotently_and_preserve_user_hooks() {
+        let fx = TempCursor::new("hooks");
+        let target = CursorTarget;
+        assert!(target.supports_hooks(Location::Local));
+        assert!(!target.supports_hooks(Location::Global));
+
+        let hooks_json = hooks::cursor_hooks_json_path(&fx.ctx);
+        fs::create_dir_all(hooks_json.parent().unwrap()).unwrap();
+        fs::write(
+            &hooks_json,
+            r#"{"version":1,"hooks":{"preToolUse":[{"matcher":"Write","command":"node user-hook.js"}]}}"#,
+        )
+        .unwrap();
+
+        let first = target.install_hooks(&fx.ctx, Location::Local);
+        assert_eq!(first.files.len(), 7);
+        let parsed = fx.read(&hooks_json);
+        assert_eq!(parsed["version"], 1);
+        assert_eq!(parsed["hooks"]["sessionStart"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            parsed["hooks"]["beforeSubmitPrompt"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(parsed["hooks"]["preToolUse"].as_array().unwrap().len(), 3);
+
+        let second = target.install_hooks(&fx.ctx, Location::Local);
+        assert!(
+            second
+                .files
+                .iter()
+                .all(|f| f.action == FileAction::Unchanged)
+        );
+
+        let removed = target.uninstall_hooks(&fx.ctx, Location::Local);
+        assert!(!removed.files.is_empty());
+        assert!(!hooks::cursor_hook_dir(&fx.ctx).exists());
+        let after = fx.read(&hooks_json);
+        assert_eq!(after["hooks"]["preToolUse"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            after["hooks"]["preToolUse"][0]["command"],
+            "node user-hook.js"
+        );
+        assert!(after["hooks"].get("sessionStart").is_none());
+        assert!(after["hooks"].get("beforeSubmitPrompt").is_none());
+
+        let again = target.uninstall_hooks(&fx.ctx, Location::Local);
+        assert!(again.files.is_empty());
     }
 }
