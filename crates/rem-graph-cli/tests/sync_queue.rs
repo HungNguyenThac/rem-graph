@@ -480,3 +480,125 @@ fn retain_project_daemon_catches_up_via_daemon_sync_coordinator() {
         "retain_project_daemon catch-up should route through SyncCoordinator:\n{log}"
     );
 }
+
+fn hold_sync_lock(root: &Path) -> fs::File {
+    let lock_path = root.join(".rem-graph/sync.lock");
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .expect("open sync.lock");
+    file.try_lock().expect("acquire sync.lock in test");
+    file
+}
+
+#[test]
+fn direct_sync_wait_timeout_reports_sync_lock_not_permanent_index_lock() {
+    let dir = test_dir("direct-timeout");
+    let root = dir.0.join("p");
+    write_sample_project(&root, 2);
+    init_project(&root);
+
+    let held = hold_sync_lock(&root);
+    let started = Instant::now();
+    let out = Command::new(env!("CARGO_BIN_EXE_rem-graph"))
+        .args(["sync", root.to_str().unwrap(), "--wait-timeout", "1"])
+        .env("REM_GRAPH_NO_DAEMON", "1")
+        .env("REM_GRAPH_SEMANTIC", "0")
+        .output()
+        .expect("run direct sync with 1s wait-timeout");
+    let elapsed = started.elapsed();
+    let _ = held.unlock();
+
+    assert!(!out.status.success(), "contended sync must time out");
+    assert!(
+        elapsed >= Duration::from_millis(800) && elapsed < Duration::from_secs(10),
+        "expected ~1s bounded wait, took {elapsed:?}"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("sync.lock") && stderr.contains("--wait-timeout"),
+        "timeout error should name sync.lock and --wait-timeout:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("permanent index lock"),
+        "sync.lock timeout must not mention permanent index lock:\n{stderr}"
+    );
+}
+
+#[test]
+fn direct_sync_waits_for_sync_lock_release_and_succeeds() {
+    let dir = test_dir("direct-wait-recover");
+    let root = dir.0.join("p");
+    write_sample_project(&root, 2);
+    init_project(&root);
+
+    fs::write(
+        root.join("src/mod_00.ts"),
+        "export function waitedForSyncLockMarker(): number { return 300; }\n",
+    )
+    .expect("edit");
+
+    let held = hold_sync_lock(&root);
+    let releaser = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        let _ = held.unlock();
+        drop(held);
+    });
+
+    let out = Command::new(env!("CARGO_BIN_EXE_rem-graph"))
+        .args(["sync", root.to_str().unwrap(), "--wait-timeout", "30"])
+        .env("REM_GRAPH_NO_DAEMON", "1")
+        .env("REM_GRAPH_SEMANTIC", "0")
+        .output()
+        .expect("run waiting direct sync");
+    releaser.join().unwrap();
+
+    assert!(
+        out.status.success(),
+        "direct sync must succeed once sync.lock releases:\nstdout={}\nstderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_symbol_indexed(&root, "waitedForSyncLockMarker");
+}
+
+#[cfg(unix)]
+#[test]
+fn direct_sync_cancels_promptly_on_sigint() {
+    let dir = test_dir("direct-sigint");
+    let root = dir.0.join("p");
+    write_sample_project(&root, 2);
+    init_project(&root);
+
+    let held = hold_sync_lock(&root);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rem-graph"))
+        .args(["sync", root.to_str().unwrap(), "--wait-timeout", "300"])
+        .env("REM_GRAPH_NO_DAEMON", "1")
+        .env("REM_GRAPH_SEMANTIC", "0")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn waiting direct sync");
+
+    // Let the process enter the sync.lock wait loop, then deliver SIGINT (Ctrl-C).
+    std::thread::sleep(Duration::from_millis(200));
+    let started = Instant::now();
+    let kill_status = Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .expect("deliver SIGINT");
+    assert!(kill_status.success(), "kill -INT failed: {kill_status:?}");
+
+    let status = child.wait().expect("wait for interrupted sync");
+    let elapsed = started.elapsed();
+    let _ = held.unlock();
+
+    assert!(!status.success(), "SIGINT must abort waiting sync");
+    assert!(
+        elapsed < Duration::from_secs(3),
+        "Ctrl-C must cancel promptly instead of waiting 300s (took {elapsed:?})"
+    );
+}

@@ -143,10 +143,10 @@ pub enum IndexLeaseError {
     },
     /// The bounded acquisition deadline elapsed while another process held an
     /// incompatible lock.
-    #[error("timed out acquiring permanent index lock {path}")]
+    #[error("{}", format_timed_out(path))]
     TimedOut { path: PathBuf },
     /// The caller cancelled bounded acquisition.
-    #[error("cancelled while acquiring permanent index lock {path}")]
+    #[error("{}", format_cancelled(path))]
     Cancelled { path: PathBuf },
     /// The operating system rejected a lock operation for another reason.
     #[error("cannot acquire permanent index lock {path}: {source}")]
@@ -154,6 +154,35 @@ pub enum IndexLeaseError {
         path: PathBuf,
         source: std::io::Error,
     },
+}
+
+fn is_sync_lock_path(path: &Path) -> bool {
+    path.file_name().and_then(|name| name.to_str()) == Some("sync.lock")
+}
+
+fn format_timed_out(path: &Path) -> String {
+    if is_sync_lock_path(path) {
+        format!(
+            "timed out waiting for another sync ({}); wait for it to finish, pass `--wait-timeout <secs>`, or let the shared daemon queue syncs",
+            path.display()
+        )
+    } else {
+        format!(
+            "timed out acquiring permanent index lock {}",
+            path.display()
+        )
+    }
+}
+
+fn format_cancelled(path: &Path) -> String {
+    if is_sync_lock_path(path) {
+        format!("cancelled while waiting for sync lock {}", path.display())
+    } else {
+        format!(
+            "cancelled while acquiring permanent index lock {}",
+            path.display()
+        )
+    }
 }
 
 /// Typed failures when a later writer validates an [`IndexLease`] capability.
@@ -647,10 +676,22 @@ impl SyncLock {
     /// that a sync starting as the last one ended would pass it, and syncs
     /// back to back would keep it out until its deadline; with it, once the
     /// writer queues the next sync waits for the writer.
+    #[cfg(test)]
     pub(crate) fn acquire_waiting(
         paths: &IndexPaths,
         deadline: Instant,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<Self, IndexLeaseError> {
+        Self::acquire_waiting_with_notify(paths, deadline, cancelled, || {})
+    }
+
+    /// Like [`Self::acquire_waiting`], invoking `on_wait` once on the first
+    /// observed contention before parking so callers can update a spinner.
+    pub(crate) fn acquire_waiting_with_notify(
+        paths: &IndexPaths,
+        deadline: Instant,
         mut cancelled: impl FnMut() -> bool,
+        mut on_wait: impl FnMut(),
     ) -> Result<Self, IndexLeaseError> {
         let path = paths.sync_lock();
         let mut gate = Gate::open(
@@ -658,6 +699,7 @@ impl SyncLock {
             LeaseMode::Shared,
             &paths.permanent_lock(),
         )?;
+        let mut notified = false;
         loop {
             match gate.enter(|| Self::acquire(paths))? {
                 None | Some(Err(IndexLeaseError::TimedOut { .. })) => {}
@@ -669,6 +711,10 @@ impl SyncLock {
             let now = Instant::now();
             if now >= deadline {
                 return Err(IndexLeaseError::TimedOut { path });
+            }
+            if !notified {
+                on_wait();
+                notified = true;
             }
             std::thread::park_timeout(deadline.saturating_duration_since(now).min(SYNC_LOCK_RETRY));
         }
@@ -2014,5 +2060,80 @@ mod tests {
         .unwrap();
         drop(first);
         writer.join().unwrap().expect("the writer gets its turn");
+    }
+
+    #[test]
+    fn sync_lock_errors_distinguish_sync_lock_from_permanent_index_lock() {
+        let sync_path = PathBuf::from("/tmp/proj/.rem-graph/sync.lock");
+        let index_path = PathBuf::from("/tmp/proj/.rem-graph/index.lock");
+
+        let sync_timeout = IndexLeaseError::TimedOut {
+            path: sync_path.clone(),
+        }
+        .to_string();
+        assert!(
+            !sync_timeout.contains("permanent index lock"),
+            "sync.lock timeout must not claim permanent index lock: {sync_timeout}"
+        );
+        assert!(sync_timeout.contains("sync.lock"), "{sync_timeout}");
+        assert!(sync_timeout.contains("--wait-timeout"), "{sync_timeout}");
+
+        let sync_cancel = IndexLeaseError::Cancelled { path: sync_path }.to_string();
+        assert!(
+            !sync_cancel.contains("permanent index lock"),
+            "sync.lock cancel must not claim permanent index lock: {sync_cancel}"
+        );
+        assert!(sync_cancel.contains("sync.lock"), "{sync_cancel}");
+
+        let index_timeout = IndexLeaseError::TimedOut {
+            path: index_path.clone(),
+        }
+        .to_string();
+        assert!(
+            index_timeout.starts_with("timed out acquiring permanent index lock "),
+            "index.lock timeout wording must stay backward-compatible: {index_timeout}"
+        );
+        let index_cancel = IndexLeaseError::Cancelled { path: index_path }.to_string();
+        assert!(
+            index_cancel.starts_with("cancelled while acquiring permanent index lock "),
+            "index.lock cancel wording must stay backward-compatible: {index_cancel}"
+        );
+    }
+
+    #[test]
+    fn sync_lock_on_wait_fires_once_only_when_contended() {
+        let project = TempProject::new("sync-lock-on-wait");
+        let paths = project.paths();
+        gated_namespace(&paths);
+
+        let mut uncontended_waits = 0usize;
+        let held = SyncLock::acquire_waiting_with_notify(
+            &paths,
+            deadline(),
+            || false,
+            || {
+                uncontended_waits += 1;
+            },
+        )
+        .expect("uncontended sync lock");
+        assert_eq!(
+            uncontended_waits, 0,
+            "uncontended lock must not invoke on_wait"
+        );
+
+        let mut contended_waits = 0usize;
+        let err = SyncLock::acquire_waiting_with_notify(
+            &paths,
+            Instant::now() + Duration::from_millis(60),
+            || false,
+            || contended_waits += 1,
+        )
+        .expect_err("contended sync lock must time out");
+        assert!(matches!(err, IndexLeaseError::TimedOut { .. }));
+        assert_eq!(
+            contended_waits, 1,
+            "contended sync lock must invoke on_wait exactly once"
+        );
+        drop(held);
     }
 }

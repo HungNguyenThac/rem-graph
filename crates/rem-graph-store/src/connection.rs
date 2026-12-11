@@ -617,7 +617,18 @@ impl Store {
     pub fn open_for_sync(
         paths: &IndexPaths,
         deadline: Instant,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<Option<Box<Self>>> {
+        Self::open_for_sync_with_wait(paths, deadline, cancelled, || {})
+    }
+
+    /// Like [`Self::open_for_sync`], invoking `on_wait` once when waiting on a
+    /// contended `sync.lock` so CLI callers can update their progress spinner.
+    pub fn open_for_sync_with_wait(
+        paths: &IndexPaths,
+        deadline: Instant,
         mut cancelled: impl FnMut() -> bool,
+        on_wait: impl FnMut(),
     ) -> Result<Option<Box<Self>>> {
         let snapshot_generation = snapshot_generation();
         // Nothing is touched, `sync.lock` not even created, for a namespace
@@ -628,7 +639,8 @@ impl Store {
             return Ok(None);
         }
         let waiting = Instant::now();
-        let sync_lock = SyncLock::acquire_waiting(paths, deadline, &mut cancelled)?;
+        let sync_lock =
+            SyncLock::acquire_waiting_with_notify(paths, deadline, &mut cancelled, on_wait)?;
         let acquired = Instant::now();
         tracing::debug!(target: "sync_phase", project = %paths.project().display(), phase = "wait", us = acquired.duration_since(waiting).as_micros() as u64);
         let lease = IndexLease::acquire_shared_existing(paths, deadline, cancelled)?;

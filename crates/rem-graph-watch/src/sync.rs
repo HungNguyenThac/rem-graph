@@ -367,6 +367,26 @@ fn full_inventory(
     Ok(pending)
 }
 
+/// Options for direct [`sync_project_once_with_options`] calls (custom
+/// `sync.lock` wait budget, child-layer re-anchoring, and cooperative
+/// cancellation). Defaults preserve [`SYNC_LEASE_TIMEOUT`] (30 s).
+#[derive(Debug, Clone)]
+pub struct SyncRunOptions<'a> {
+    pub reanchor: bool,
+    pub wait_timeout: Duration,
+    pub cancel: Option<&'a SyncCancellation>,
+}
+
+impl Default for SyncRunOptions<'_> {
+    fn default() -> Self {
+        Self {
+            reanchor: false,
+            wait_timeout: SYNC_LEASE_TIMEOUT,
+            cancel: None,
+        }
+    }
+}
+
 pub fn sync_project_once(project_root: impl AsRef<Path>) -> Result<SyncOutcome> {
     sync_project_once_with_progress(project_root, |_, _| {})
 }
@@ -385,9 +405,12 @@ pub fn sync_project_once_cancellable(
         project_root,
         &paths,
         &scope,
-        Some(cancel),
+        SyncRunOptions {
+            cancel: Some(cancel),
+            ..Default::default()
+        },
         true,
-        false,
+        || {},
         |_, _| {},
     )
 }
@@ -425,9 +448,13 @@ pub fn sync_project_with_turn(
         project_root,
         &paths,
         &scope,
-        Some(cancel),
+        SyncRunOptions {
+            reanchor,
+            wait_timeout: SYNC_LEASE_TIMEOUT,
+            cancel: Some(cancel),
+        },
         false,
-        reanchor,
+        || {},
         on_progress,
     )
 }
@@ -440,10 +467,36 @@ pub fn sync_project_once_with_progress(
     project_root: impl AsRef<Path>,
     on_progress: impl FnMut(usize, usize),
 ) -> Result<SyncOutcome> {
+    sync_project_once_with_options(project_root, SyncRunOptions::default(), || {}, on_progress)
+}
+
+/// Direct full sync with explicit [`SyncRunOptions`] (`wait_timeout`,
+/// `reanchor`, `cancel`), invoking `on_wait` once when waiting on a contended
+/// `sync.lock` and `on_progress(done, total)` as files are processed.
+pub fn sync_project_once_with_options(
+    project_root: impl AsRef<Path>,
+    options: SyncRunOptions<'_>,
+    on_wait: impl FnMut(),
+    on_progress: impl FnMut(usize, usize),
+) -> Result<SyncOutcome> {
     let project_root = project_root.as_ref();
     let paths = index_paths(project_root)?;
+    if options.reanchor && !paths.is_child_layer() {
+        bail!(
+            "{} is the root of its index, which has no parent to re-anchor on; `rem-graph sync --reanchor` runs in a child layer's worktree",
+            project_root.display()
+        );
+    }
     let scope = ProjectScope::load(project_root, &paths)?;
-    sync_project_once_with_scope(project_root, &paths, &scope, None, true, false, on_progress)
+    sync_project_once_with_scope(
+        project_root,
+        &paths,
+        &scope,
+        options,
+        true,
+        on_wait,
+        on_progress,
+    )
 }
 
 /// [`sync_project_once_with_progress`] that first re-anchors the child layer
@@ -456,16 +509,15 @@ pub fn sync_project_reanchor_with_progress(
     project_root: impl AsRef<Path>,
     on_progress: impl FnMut(usize, usize),
 ) -> Result<SyncOutcome> {
-    let project_root = project_root.as_ref();
-    let paths = index_paths(project_root)?;
-    if !paths.is_child_layer() {
-        bail!(
-            "{} is the root of its index, which has no parent to re-anchor on; `rem-graph sync --reanchor` runs in a child layer's worktree",
-            project_root.display()
-        );
-    }
-    let scope = ProjectScope::load(project_root, &paths)?;
-    sync_project_once_with_scope(project_root, &paths, &scope, None, true, true, on_progress)
+    sync_project_once_with_options(
+        project_root,
+        SyncRunOptions {
+            reanchor: true,
+            ..Default::default()
+        },
+        || {},
+        on_progress,
+    )
 }
 
 /// A sync of a child layer refused because git is merging or rebasing its
@@ -571,29 +623,29 @@ fn sync_project_once_with_scope(
     project_root: &Path,
     paths: &IndexPaths,
     scope: &ProjectScope,
-    cancel: Option<&SyncCancellation>,
+    mut run: SyncRunOptions<'_>,
     enter_turn: bool,
-    reanchor: bool,
+    on_wait: impl FnMut(),
     mut on_progress: impl FnMut(usize, usize),
 ) -> Result<SyncOutcome> {
     sync_precheck(project_root, paths)?;
     // A child layer's sync re-anchors when asked, or under `reanchor = "auto"`
     // when the signal says the parent moved and the branch holds it.
-    let due = (paths.is_child_layer() && !reanchor)
+    let due = (paths.is_child_layer() && !run.reanchor)
         .then(|| crate::layers::check_reanchor_due(project_root, paths))
         .flatten();
-    let reanchor = reanchor || (due.is_some() && scope.reanchor_auto);
+    run.reanchor = run.reanchor || (due.is_some() && scope.reanchor_auto);
     let outcome = sync_project_once_unchecked(
         project_root,
         paths,
         scope,
-        cancel,
+        run.clone(),
         enter_turn,
-        reanchor,
+        on_wait,
         &mut on_progress,
     );
     if outcome.is_ok() && paths.is_child_layer() {
-        crate::layers::note_reanchor_due(project_root, due.filter(|_| !reanchor));
+        crate::layers::note_reanchor_due(project_root, due.filter(|_| !run.reanchor));
     }
     outcome
 }
@@ -604,9 +656,9 @@ fn sync_project_once_unchecked(
     project_root: &Path,
     paths: &IndexPaths,
     scope: &ProjectScope,
-    cancel: Option<&SyncCancellation>,
+    run: SyncRunOptions<'_>,
     enter_turn: bool,
-    reanchor: bool,
+    on_wait: impl FnMut(),
     mut on_progress: impl FnMut(usize, usize),
 ) -> Result<SyncOutcome> {
     let options = &scope.options;
@@ -620,9 +672,10 @@ fn sync_project_once_unchecked(
     // lease-retaining authorization that escalates to a forced full migration.
     // Future/Corrupt/unauthorized-Uninitialized fail here, before any byte moves.
     let _active = enter_turn
-        .then(|| cancel.map(SyncCancellation::enter))
+        .then(|| run.cancel.map(SyncCancellation::enter))
         .flatten();
-    match open_sync_writer(paths, cancel)? {
+    let reanchor = run.reanchor;
+    match open_sync_writer(paths, run.cancel, run.wait_timeout, on_wait)? {
         SyncWriter::Incremental(mut store) => {
             let body = (|| {
                 // In the sync's transaction, so the reset is published with
@@ -926,7 +979,12 @@ fn indexed_head(store: &Store, project_root: &Path) -> Result<Option<String>> {
 /// never wait for it, nor it for them. Anything else takes the ONE outer
 /// exclusive lease and classifies under it, as every other writer does; the
 /// retained status decides policy, with no precheck-then-reclassify.
-fn open_sync_writer(paths: &IndexPaths, cancel: Option<&SyncCancellation>) -> Result<SyncWriter> {
+fn open_sync_writer(
+    paths: &IndexPaths,
+    cancel: Option<&SyncCancellation>,
+    lease_timeout: Duration,
+    on_wait: impl FnMut(),
+) -> Result<SyncWriter> {
     if let Some(cancel) = cancel
         && cancel.is_cancelled()
     {
@@ -935,9 +993,9 @@ fn open_sync_writer(paths: &IndexPaths, cancel: Option<&SyncCancellation>) -> Re
             paths.current_root().display()
         );
     }
-    let deadline = Instant::now() + SYNC_LEASE_TIMEOUT;
+    let deadline = Instant::now() + lease_timeout;
     let cancelled = || cancel.is_some_and(SyncCancellation::is_cancelled);
-    if let Some(store) = Store::open_for_sync(paths, deadline, cancelled)? {
+    if let Some(store) = Store::open_for_sync_with_wait(paths, deadline, cancelled, on_wait)? {
         return Ok(SyncWriter::Incremental(store));
     }
     let lease = IndexLease::acquire_or_create_exclusive(paths, deadline, cancelled)?;
@@ -1011,9 +1069,13 @@ fn sync_changed_paths_current_scope(
                 project_root,
                 &paths,
                 &scope,
-                cancel,
+                SyncRunOptions {
+                    reanchor: true,
+                    wait_timeout: SYNC_LEASE_TIMEOUT,
+                    cancel,
+                },
                 true,
-                true,
+                || {},
                 |_, _| {},
             )
             .inspect(|_| crate::layers::note_reanchor_due(project_root, None));
@@ -1044,7 +1106,7 @@ fn sync_changed_paths_in_scope(
     // stays incremental, while Missing/Outdated/recoverable Building escalate to a
     // forced migration under the SAME retained exclusive lease.
     let _active = cancel.map(SyncCancellation::enter);
-    match open_sync_writer(paths, cancel)? {
+    match open_sync_writer(paths, cancel, SYNC_LEASE_TIMEOUT, || {})? {
         SyncWriter::Incremental(mut store) => {
             let body_start = Instant::now();
             let body = (|| {
@@ -10037,5 +10099,74 @@ pub(crate) mod tests {
             store.file_by_path("src/consumer.ts").unwrap().is_some(),
             "the consumer must survive the helper's deletion"
         );
+    }
+
+    #[test]
+    fn sync_project_once_with_options_reports_wait_timeout_and_honors_cancellation() {
+        let dir = TestDir::new("watch-sync-options-wait");
+        fs::create_dir_all(dir.path().join("src")).unwrap();
+        fs::write(dir.path().join("src/a.ts"), "export const a = 1;\n").unwrap();
+        sync_project_once(dir.path()).expect("initial sync");
+
+        let paths = index_paths(dir.path()).unwrap();
+        let sync_lock_file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(paths.sync_lock())
+            .expect("open sync.lock");
+        sync_lock_file.try_lock().expect("hold sync.lock");
+
+        // 1. Custom wait_timeout triggers on_wait once and reports sync.lock (not permanent index lock).
+        let mut wait_calls = 0usize;
+        let err = sync_project_once_with_options(
+            dir.path(),
+            SyncRunOptions {
+                wait_timeout: Duration::from_millis(80),
+                ..Default::default()
+            },
+            || wait_calls += 1,
+            |_, _| {},
+        )
+        .expect_err("contended sync.lock must time out");
+        assert_eq!(wait_calls, 1, "on_wait should fire once on contention");
+        let msg = format!("{err:#}");
+        assert!(msg.contains("sync.lock"), "{msg}");
+        assert!(
+            !msg.contains("permanent index lock"),
+            "sync.lock timeout must not claim permanent index lock: {msg}"
+        );
+        assert!(crate::is_lock_contention(&err), "{msg}");
+
+        // 2. Cooperative cancellation interrupts a long wait_timeout promptly.
+        let cancel = SyncCancellation::new();
+        let cancel_bg = cancel.clone();
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            cancel_bg.cancel();
+        });
+        let started = Instant::now();
+        let cancel_err = sync_project_once_with_options(
+            dir.path(),
+            SyncRunOptions {
+                wait_timeout: Duration::from_secs(30),
+                cancel: Some(&cancel),
+                ..Default::default()
+            },
+            || {},
+            |_, _| {},
+        )
+        .expect_err("cancelled wait must exit promptly");
+        releaser.join().unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "cancellation must not wait for 30s timeout"
+        );
+        let cancel_msg = format!("{cancel_err:#}");
+        assert!(cancel_msg.contains("sync.lock"), "{cancel_msg}");
+        assert!(!cancel_msg.contains("permanent index lock"), "{cancel_msg}");
+
+        let _ = sync_lock_file.unlock();
     }
 }

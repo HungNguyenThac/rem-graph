@@ -392,6 +392,15 @@ enum Command {
         /// sees any more.
         #[arg(long)]
         reanchor: bool,
+        /// Maximum seconds to wait for another direct sync (`sync.lock`) when
+        /// not routed through a running daemon (range: 1..=3600).
+        #[arg(
+            long,
+            value_name = "SECS",
+            default_value_t = DEFAULT_DIRECT_SYNC_WAIT_TIMEOUT_SECS,
+            value_parser = clap::value_parser!(u64).range(1..=3600)
+        )]
+        wait_timeout: u64,
         #[command(flatten)]
         diagnostics: DiagnosticArgs,
     },
@@ -932,8 +941,9 @@ fn run(cli: Cli) -> Result<()> {
             path,
             quiet,
             reanchor,
+            wait_timeout,
             diagnostics,
-        } => cmd_sync(path, quiet, reanchor, diagnostics),
+        } => cmd_sync(path, quiet, reanchor, wait_timeout, diagnostics),
         Command::Status { path, json } => cmd_status(path, json),
         Command::Search {
             search,
@@ -1856,7 +1866,14 @@ fn cmd_init_child(
         short_branch(&parent_branch),
         store_project.display()
     );
-    cmd_sync(Some(project.clone()), false, false, diagnostics).with_context(|| {
+    cmd_sync(
+        Some(project.clone()),
+        false,
+        false,
+        DEFAULT_DIRECT_SYNC_WAIT_TIMEOUT_SECS,
+        diagnostics,
+    )
+    .with_context(|| {
         format!(
             "layer {layer} was created but its first sync did not finish; run `rem-graph sync {}`",
             project.display()
@@ -2556,10 +2573,15 @@ fn cmd_index(
     Ok(())
 }
 
+/// Default direct-mode `sync.lock` wait budget for `rem-graph sync` when no
+/// shared daemon is serving the project (5 minutes; Ctrl-C cancels immediately).
+const DEFAULT_DIRECT_SYNC_WAIT_TIMEOUT_SECS: u64 = 300;
+
 fn cmd_sync(
     path: Option<PathBuf>,
     quiet: bool,
     reanchor: bool,
+    wait_timeout: u64,
     diagnostics: DiagnosticArgs,
 ) -> Result<()> {
     // Sync must discover authenticated Outdated/Building state so its Store gate
@@ -2654,6 +2676,9 @@ fn cmd_sync(
         Some(outcome) => outcome,
         None => {
             bar.set_message("Syncing…");
+            let on_wait = || {
+                bar.set_message("Waiting for another sync…");
+            };
             let progress = |done: usize, total: usize| {
                 bar.set_message(format!("Syncing {done}/{total} files"));
                 if let Some(sink) = &diagnostic_sink {
@@ -2670,11 +2695,16 @@ fn cmd_sync(
                     );
                 }
             };
-            let direct = if reanchor {
-                rem_graph_watch::sync_project_reanchor_with_progress(&project, progress)
-            } else {
-                rem_graph_watch::sync_project_once_with_progress(&project, progress)
-            };
+            let direct = rem_graph_watch::sync_project_once_with_options(
+                &project,
+                rem_graph_watch::SyncRunOptions {
+                    reanchor,
+                    wait_timeout: std::time::Duration::from_secs(wait_timeout),
+                    cancel: None,
+                },
+                on_wait,
+                progress,
+            );
             match direct {
                 Ok(outcome) => outcome,
                 Err(err) => {
