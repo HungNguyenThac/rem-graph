@@ -14,7 +14,9 @@
 //! Neither `VECTORS` nor any SQLite/filesystem I/O is ever held while entering
 //! or waiting on a `SingleFlight`.
 
-use std::collections::{HashMap, HashSet};
+use std::borrow::Borrow;
+use std::collections::HashMap;
+use std::hash::Hash;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
@@ -36,6 +38,156 @@ const COMPACT_RATIO_DENOM: usize = 10;
 /// Layer views a process keeps at most; one evicted is built again by its
 /// layer's next query.
 pub(super) const HELD_VIEWS: usize = 64;
+
+/// Mapped base segments a process keeps at most; evicting the LRU directory
+/// drops the cache's `Arc<Segment>` while any active reader's clone stays valid
+/// until that query finishes.
+pub(super) const HELD_SEGMENTS: usize = 64;
+
+/// Recent failed-build cooldown entries a process tracks at most. Expired
+/// entries (`>= BUILD_WAIT`) are pruned before LRU eviction.
+pub(super) const HELD_REFUSED: usize = 64;
+
+/// Distinct `(store, reason)` fallback warnings remembered to prevent log spam.
+pub(super) const MAX_WARNED_ENTRIES: usize = HELD_SEGMENTS * 4;
+
+/// Per-directory invalidation generations tracked individually before evicting
+/// into the monotonic [`Vectors::floor_generation`] fail-closed watermark.
+pub(super) const MAX_TRACKED_GENERATIONS: usize = 256;
+
+/// Exact-LRU map with a hard entry cap, backed by `HashMap<K, (V, u64)>` and a
+/// monotonic `u64` clock (zero external crates, zero `unsafe`).
+///
+/// - `get`, `peek`, `touch`, `contains_key`, `remove`: `O(1)`.
+/// - `insert` updating an existing key: `O(1)`, updates recency, returns `None`.
+/// - `insert` of a new key at capacity: `O(C)` scan over at most `max_entries`
+///   (`<= 256`) entries to evict the exact least-recently-used entry, returning
+///   `Some((evicted_key, evicted_value))`.
+pub(super) struct BoundedLruMap<K, V> {
+    entries: HashMap<K, (V, u64)>,
+    clock: u64,
+    max_entries: usize,
+}
+
+impl<K, V> BoundedLruMap<K, V>
+where
+    K: Eq + Hash + Clone,
+{
+    pub(super) fn new(max_entries: usize) -> Self {
+        assert!(max_entries > 0, "BoundedLruMap capacity must be non-zero");
+        Self {
+            entries: HashMap::new(),
+            clock: 0,
+            max_entries,
+        }
+    }
+
+    fn next_tick(&mut self) -> u64 {
+        self.clock = self.clock.saturating_add(1);
+        self.clock
+    }
+
+    pub(super) fn max_entries(&self) -> usize {
+        self.max_entries
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub(super) fn contains_key<Q>(&self, key: &Q) -> bool
+    where
+        K: Borrow<Q>,
+        Q: Hash + Eq + ?Sized,
+    {
+        self.entries.contains_key(key)
+    }
+
+    pub(super) fn peek<Q>(&self, key: &Q) -> Option<&V>
+    where
+        K: Borrow<Q>,
+        Q: Hash + Eq + ?Sized,
+    {
+        self.entries.get(key).map(|(value, _)| value)
+    }
+
+    pub(super) fn get<Q>(&mut self, key: &Q) -> Option<&V>
+    where
+        K: Borrow<Q>,
+        Q: Hash + Eq + ?Sized,
+    {
+        if let Some((value, last_used)) = self.entries.get_mut(key) {
+            self.clock = self.clock.saturating_add(1);
+            *last_used = self.clock;
+            Some(value)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn touch<Q>(&mut self, key: &Q) -> bool
+    where
+        K: Borrow<Q>,
+        Q: Hash + Eq + ?Sized,
+    {
+        if let Some((_, last_used)) = self.entries.get_mut(key) {
+            self.clock = self.clock.saturating_add(1);
+            *last_used = self.clock;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn evict_lru(&mut self) -> Option<(K, V)> {
+        let lru_key = self
+            .entries
+            .iter()
+            .min_by_key(|(_, (_, tick))| *tick)
+            .map(|(k, _)| k.clone())?;
+        self.entries.remove(&lru_key).map(|(v, _)| (lru_key, v))
+    }
+
+    /// Insert or update `key`. Returns `Some((evicted_key, evicted_value))`
+    /// only when inserting a new key caused another entry to be evicted to stay
+    /// within `max_entries`.
+    pub(super) fn insert(&mut self, key: K, value: V) -> Option<(K, V)> {
+        let tick = self.next_tick();
+        if let Some((slot, last_used)) = self.entries.get_mut(&key) {
+            *slot = value;
+            *last_used = tick;
+            return None;
+        }
+        let evicted = if self.entries.len() >= self.max_entries {
+            self.evict_lru()
+        } else {
+            None
+        };
+        self.entries.insert(key, (value, tick));
+        evicted
+    }
+
+    pub(super) fn remove<Q>(&mut self, key: &Q) -> Option<V>
+    where
+        K: Borrow<Q>,
+        Q: Hash + Eq + ?Sized,
+    {
+        self.entries.remove(key).map(|(value, _)| value)
+    }
+
+    pub(super) fn retain(&mut self, mut keep: impl FnMut(&K, &mut V) -> bool) {
+        self.entries.retain(|k, (v, _)| keep(k, v));
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    #[cfg(test)]
+    pub(super) fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
+        self.entries.iter().map(|(k, (v, _))| (k, v))
+    }
+}
 
 /// How long a process waits for another one building the segment it needs.
 const BUILD_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -387,28 +539,37 @@ fn merge_by_id(a: Vec<(i64, f64)>, b: Vec<(i64, f64)>) -> Vec<(i64, f64)> {
     out
 }
 
-/// This process's segments, cached layer views and failed builds.
+/// This process's bounded exact-LRU segments, cached layer views, failed build
+/// throttles, warning deduplication, and invalidation fences.
 /// A failed build is retried after a short cooldown; an existing valid file is
 /// always opened first, so a peer can repair the store without restarting us.
-#[derive(Default)]
 pub(super) struct Vectors {
-    /// By vectors directory.
-    pub(super) segments: HashMap<PathBuf, Arc<Segment>>,
-    /// By `(database, layer)`, least recently used first.
-    pub(super) views: Vec<((PathBuf, i64), Arc<LayerView>)>,
+    /// By vectors directory, bounded exact-LRU (`HELD_SEGMENTS`).
+    pub(super) segments: BoundedLruMap<PathBuf, Arc<Segment>>,
+    /// By `(database, layer)`, bounded exact-LRU (`HELD_VIEWS`).
+    pub(super) views: BoundedLruMap<(PathBuf, i64), Arc<LayerView>>,
     /// Last failed build per store. Throttle builds, never opening a peer's file.
-    pub(super) refused: HashMap<PathBuf, (PathBuf, std::time::Instant, Fallback)>,
+    pub(super) refused: BoundedLruMap<PathBuf, (PathBuf, std::time::Instant, Fallback)>,
     /// `(store, reason)` pairs already logged, so a fallback warns once.
-    pub(super) warned: HashSet<(PathBuf, String)>,
+    warned: BoundedLruMap<(PathBuf, String), ()>,
     /// Invalidations published while requests build outside the mutex.
     /// Requests may finish with local `Arc`s, but cannot repopulate the cache.
-    generations: HashMap<PathBuf, u64>,
+    generations: BoundedLruMap<PathBuf, u64>,
+    /// Monotonic fail-closed watermark absorbing the max of any evicted
+    /// `generations` entry so snapshot fences never weaken back to `0`.
+    floor_generation: u64,
     /// Bumped by [`release_held_views`] so an in-flight view build started
     /// before memory-pressure release still serves its caller without
     /// repopulating `views`.
     views_generation: u64,
     #[cfg(test)]
     store_views_generations: HashMap<PathBuf, u64>,
+}
+
+impl Default for Vectors {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 static VECTORS: LazyLock<Mutex<Vectors>> = LazyLock::new(Mutex::default);
@@ -422,8 +583,97 @@ pub(super) fn vectors() -> MutexGuard<'static, Vectors> {
 }
 
 impl Vectors {
+    fn new() -> Self {
+        Self {
+            segments: BoundedLruMap::new(HELD_SEGMENTS),
+            views: BoundedLruMap::new(HELD_VIEWS),
+            refused: BoundedLruMap::new(HELD_REFUSED),
+            warned: BoundedLruMap::new(MAX_WARNED_ENTRIES),
+            generations: BoundedLruMap::new(MAX_TRACKED_GENERATIONS),
+            floor_generation: 0,
+            views_generation: 0,
+            #[cfg(test)]
+            store_views_generations: HashMap::new(),
+        }
+    }
+
     fn generation(&self, dir: &Path) -> u64 {
-        self.generations.get(dir).copied().unwrap_or_default()
+        self.generations
+            .peek(dir)
+            .copied()
+            .unwrap_or(self.floor_generation)
+    }
+
+    fn check_snapshot(&self, dir: &Path, snapshot_generation: u64) -> Result<u64, Fallback> {
+        let generation = self.generation(dir);
+        if snapshot_generation < generation {
+            Err(Fallback::OlderSnapshot)
+        } else {
+            Ok(generation)
+        }
+    }
+
+    #[cfg(test)]
+    fn record_generation(&mut self, dir: PathBuf, fence: u64) {
+        let effective = fence.max(self.generation(&dir));
+        if let Some((_, evicted_gen)) = self.generations.insert(dir, effective) {
+            self.floor_generation = self.floor_generation.max(evicted_gen);
+        }
+    }
+
+    fn insert_segment(&mut self, dir: PathBuf, segment: Arc<Segment>) {
+        if let Some((evicted_dir, _)) = self.segments.insert(dir, segment) {
+            self.refused.remove(&evicted_dir);
+            self.warned
+                .retain(|(db, _), _| vectors_dir_for_db(db) != evicted_dir);
+            self.views
+                .retain(|(db, _), _| vectors_dir_for_db(db) != evicted_dir);
+        }
+    }
+
+    fn record_refused(
+        &mut self,
+        dir: PathBuf,
+        path: PathBuf,
+        now: std::time::Instant,
+        reason: Fallback,
+    ) {
+        if !self.refused.contains_key(&dir) && self.refused.len() >= self.refused.max_entries() {
+            self.refused
+                .retain(|_, (_, since, _)| now.saturating_duration_since(*since) < BUILD_WAIT);
+        }
+        self.refused.insert(dir, (path, now, reason));
+    }
+
+    fn check_refused(
+        &mut self,
+        dir: &Path,
+        path: &Path,
+        now: std::time::Instant,
+    ) -> Option<Fallback> {
+        let expired = match self.refused.peek(dir) {
+            Some((_, since, _)) => now.saturating_duration_since(*since) >= BUILD_WAIT,
+            None => return None,
+        };
+        if expired {
+            self.refused.remove(dir);
+            return None;
+        }
+        self.refused
+            .get(dir)
+            .filter(|(failed, _, _)| failed == path)
+            .map(|(_, _, reason)| reason.clone())
+    }
+
+    /// Record `(db, reason)` as warned, returning `true` if this is the first
+    /// time (caller should log) and `false` if already warned (promotes LRU).
+    pub(super) fn record_warned(&mut self, db: PathBuf, reason: String) -> bool {
+        let key = (db, reason);
+        if self.warned.touch(&key) {
+            return false;
+        }
+        self.warned.insert(key, ());
+        true
     }
 
     fn views_fence(&self, db: &Path) -> (u64, u64) {
@@ -454,7 +704,7 @@ pub(super) fn release_held_views() {
 #[cfg(test)]
 pub(super) fn release_held_views_for_store(db: &Path) {
     let mut held = vectors();
-    held.views.retain(|((path, _), _)| path != db);
+    held.views.retain(|(path, _), _| path != db);
     let entry = held
         .store_views_generations
         .entry(db.to_path_buf())
@@ -462,14 +712,14 @@ pub(super) fn release_held_views_for_store(db: &Path) {
     *entry = entry.wrapping_add(1);
 }
 
+fn vectors_dir_for_db(db: &Path) -> PathBuf {
+    db.parent().unwrap_or(Path::new(".")).join(VECTORS_DIR)
+}
+
 /// Where a store keeps its vector segments: `vectors/` next to the database,
 /// under the store's index root (invariant 5).
 pub(crate) fn vectors_dir(store: &Store) -> PathBuf {
-    store
-        .path()
-        .parent()
-        .unwrap_or(Path::new("."))
-        .join(VECTORS_DIR)
+    vectors_dir_for_db(store.path())
 }
 
 /// Why a store's query does not use the shared segment: the reasons
@@ -608,31 +858,30 @@ fn layer_view_with_hooks(
     let mut before_publish = Some(before_publish);
 
     loop {
-        let (generation, cached, mapped) = {
-            let held = vectors();
-            let generation = held.generation(&dir);
-            let cached = held
+        // Fast path: single lock acquisition checks snapshot fence, O(1) view
+        // hit, and promotes both view and segment recency together so hot repos
+        // never have their segment evicted while serving view hits.
+        {
+            let mut held = vectors();
+            let _ = held.check_snapshot(&dir, store.snapshot_generation())?;
+            let mapped = held.segments.peek(&dir).map(Arc::clone);
+            if let Some(layer) = held
                 .views
-                .iter()
-                .find(|(k, layer)| *k == at && layer.key == key)
-                .map(|(_, layer)| Arc::clone(layer));
-            let mapped = held.segments.get(&dir).map(Arc::clone);
-            (generation, cached, mapped)
-        };
-        if store.snapshot_generation() < generation {
-            return Err(Fallback::OlderSnapshot);
-        }
-        // Fast path: view key still holds and was already verified at
-        // `root.epoch` against the currently mapped segment (zero SQLite
-        // delta queries, zero filesystem calls, zero SingleFlight overhead).
-        if let Some(layer) = cached.as_ref().filter(|layer| {
-            layer.checked_root_epoch == root.epoch
-                && mapped
-                    .as_ref()
-                    .is_none_or(|seg| Arc::ptr_eq(seg, &layer.segment))
-        }) {
-            touch_view(&at, layer);
-            return Ok(Arc::clone(layer));
+                .peek(&at)
+                .filter(|layer| {
+                    layer.key == key
+                        && layer.checked_root_epoch == root.epoch
+                        && mapped
+                            .as_ref()
+                            .is_none_or(|seg| Arc::ptr_eq(seg, &layer.segment))
+                })
+                .map(Arc::clone)
+            {
+                held.views.touch(&at);
+                held.segments.touch(&dir);
+                held.generations.touch(&dir);
+                return Ok(layer);
+            }
         }
 
         // Coalesce concurrent rebuilds for the same `(db, layer)` so warm
@@ -655,30 +904,29 @@ fn layer_view_with_hooks(
 
         // Re-check cache after claiming leadership in case a previous leader
         // just published a fresh view for this exact `(key, root.epoch)`.
-        let (generation, views_gen, cached, mapped) = {
-            let held = vectors();
-            let generation = held.generation(&dir);
+        let (generation, views_gen, cached) = {
+            let mut held = vectors();
+            let generation = held.check_snapshot(&dir, store.snapshot_generation())?;
             let views_gen = held.views_fence(store.path());
+            let mapped = held.segments.peek(&dir).map(Arc::clone);
             let cached = held
                 .views
-                .iter()
-                .find(|(k, layer)| *k == at && layer.key == key)
-                .map(|(_, layer)| Arc::clone(layer));
-            let mapped = held.segments.get(&dir).map(Arc::clone);
-            (generation, views_gen, cached, mapped)
+                .peek(&at)
+                .filter(|layer| layer.key == key)
+                .map(Arc::clone);
+            if let Some(layer) = cached.as_ref().filter(|layer| {
+                layer.checked_root_epoch == root.epoch
+                    && mapped
+                        .as_ref()
+                        .is_none_or(|seg| Arc::ptr_eq(seg, &layer.segment))
+            }) {
+                held.views.touch(&at);
+                held.segments.touch(&dir);
+                held.generations.touch(&dir);
+                return Ok(Arc::clone(layer));
+            }
+            (generation, views_gen, cached)
         };
-        if store.snapshot_generation() < generation {
-            return Err(Fallback::OlderSnapshot);
-        }
-        if let Some(layer) = cached.as_ref().filter(|layer| {
-            layer.checked_root_epoch == root.epoch
-                && mapped
-                    .as_ref()
-                    .is_none_or(|seg| Arc::ptr_eq(seg, &layer.segment))
-        }) {
-            touch_view(&at, layer);
-            return Ok(Arc::clone(layer));
-        }
 
         // Past here the view is missing, stale, or root has moved since the
         // last compaction check. A cached one that cannot move (the current
@@ -686,7 +934,11 @@ fn layer_view_with_hooks(
         // rather than fall back.
         let keep_cached = |fallback: Fallback| match &cached {
             Some(layer) => {
-                touch_view(&at, layer);
+                let mut held = vectors();
+                if held.views.peek(&at).is_some_and(|v| Arc::ptr_eq(v, layer)) {
+                    held.views.touch(&at);
+                    held.segments.touch(&dir);
+                }
                 Ok(Arc::clone(layer))
             }
             None => Err(fallback),
@@ -761,26 +1013,9 @@ fn layer_view_with_hooks(
         if held.generation(&dir) != generation || held.views_fence(store.path()) != views_gen {
             return Ok(layer);
         }
-        held.views.retain(|(k, _)| *k != at);
-        if held.views.len() >= HELD_VIEWS {
-            held.views.remove(0);
-        }
-        held.views.push((at, Arc::clone(&layer)));
+        held.views.insert(at, Arc::clone(&layer));
+        held.segments.touch(&dir);
         return Ok(layer);
-    }
-}
-
-/// Mark `layer`'s view the most recently used, unless another thread replaced
-/// it meanwhile.
-fn touch_view(at: &(PathBuf, i64), layer: &Arc<LayerView>) {
-    let mut held = vectors();
-    if let Some(found) = held
-        .views
-        .iter()
-        .position(|(k, v)| k == at && Arc::ptr_eq(v, layer))
-    {
-        let entry = held.views.remove(found);
-        held.views.push(entry);
     }
 }
 
@@ -880,13 +1115,17 @@ fn root_segment(
 
     // Fast path: already mapped at the exact current root epoch (zero I/O,
     // zero SingleFlight contention).
-    if let Some(seg) = vectors()
-        .segments
-        .get(dir)
-        .filter(|s| valid_for_pin(s) && s.meta().epoch == meta.epoch)
-        .map(Arc::clone)
     {
-        return Ok((seg, None));
+        let mut held = vectors();
+        if let Some(seg) = held
+            .segments
+            .peek(dir)
+            .filter(|s| valid_for_pin(s) && s.meta().epoch == meta.epoch)
+            .map(Arc::clone)
+        {
+            held.segments.touch(dir);
+            return Ok((seg, None));
+        }
     }
 
     // Coalesce concurrent compaction/open/build across layers of the same
@@ -896,12 +1135,14 @@ fn root_segment(
         let _seg_flight = match SEGMENT_FLIGHTS.enter_or_wait(dir.to_path_buf()) {
             FlightSlot::Shared(()) | FlightSlot::Aborted if !waited => {
                 waited = true;
-                if let Some(seg) = vectors()
+                let mut held = vectors();
+                if let Some(seg) = held
                     .segments
-                    .get(dir)
+                    .peek(dir)
                     .filter(|s| valid_for_pin(s) && s.meta().epoch == meta.epoch)
                     .map(Arc::clone)
                 {
+                    held.segments.touch(dir);
                     return Ok((seg, None));
                 }
                 continue;
@@ -918,7 +1159,7 @@ fn root_segment(
         let mut fallback_existing: Option<(Arc<Segment>, Option<BaseDeaths>)> = None;
         let mut min_disk_epoch = 1;
         let cached = {
-            let held = vectors();
+            let mut held = vectors();
             held.segments.get(dir).map(Arc::clone)
         };
         if let Some(seg) = cached.filter(|s| valid_for_pin(s)) {
@@ -948,7 +1189,7 @@ fn root_segment(
                     let mut held = vectors();
                     if held.generation(dir) == generation {
                         held.refused.remove(dir);
-                        held.segments.insert(dir.to_owned(), Arc::clone(&seg));
+                        held.insert_segment(dir.to_owned(), Arc::clone(&seg));
                     }
                     return Ok((seg, deaths));
                 }
@@ -973,7 +1214,7 @@ fn root_segment(
                 if let Some((existing, deaths)) = fallback_existing {
                     let mut held = vectors();
                     if held.generation(dir) == generation {
-                        held.segments.insert(dir.to_owned(), Arc::clone(&existing));
+                        held.insert_segment(dir.to_owned(), Arc::clone(&existing));
                     }
                     return Ok((existing, deaths));
                 }
@@ -985,19 +1226,17 @@ fn root_segment(
             return Ok((segment, None));
         }
         held.refused.remove(dir);
-        held.segments.insert(dir.to_owned(), Arc::clone(&segment));
+        held.insert_segment(dir.to_owned(), Arc::clone(&segment));
         return Ok((segment, None));
     }
 }
 
 fn refuse(dir: &Path, meta: &SegmentMeta, reason: &Fallback) {
-    vectors().refused.insert(
+    vectors().record_refused(
         dir.to_owned(),
-        (
-            dir.join(meta.file_name()),
-            std::time::Instant::now(),
-            reason.clone(),
-        ),
+        dir.join(meta.file_name()),
+        std::time::Instant::now(),
+        reason.clone(),
     );
 }
 
@@ -1016,11 +1255,9 @@ fn build_segment(
         refuse(dir, &meta, &Fallback::BuildFailed);
         Fallback::BuildFailed
     };
-    if let Some((failed, since, reason)) = vectors().refused.get(dir)
-        && *failed == dir.join(meta.file_name())
-        && since.elapsed() < BUILD_WAIT
-    {
-        return Err(reason.clone());
+    let target_path = dir.join(meta.file_name());
+    if let Some(reason) = vectors().check_refused(dir, &target_path, std::time::Instant::now()) {
+        return Err(reason);
     }
     std::fs::create_dir_all(dir).map_err(|e| build_failed(&e))?;
     let Some(_lock) = segment::lock_build(dir, BUILD_WAIT).map_err(|e| build_failed(&e))? else {
@@ -1032,11 +1269,8 @@ fn build_segment(
     if let Ok(segment) = open() {
         return Ok(segment);
     }
-    if let Some((failed, since, reason)) = vectors().refused.get(dir)
-        && *failed == dir.join(meta.file_name())
-        && since.elapsed() < BUILD_WAIT
-    {
-        return Err(reason.clone());
+    if let Some(reason) = vectors().check_refused(dir, &target_path, std::time::Instant::now()) {
+        return Err(reason);
     }
     on_segment_build();
     let started = std::time::Instant::now();
@@ -1085,8 +1319,8 @@ pub(super) fn invalidate_store_vectors(store: &Store) {
         return;
     }
     let fence = Store::advance_snapshot_generation();
-    held.generations.insert(dir.clone(), fence);
-    held.views.retain(|((db, _), _)| db != store.path());
+    held.record_generation(dir.clone(), fence);
+    held.views.retain(|(db, _), _| db != store.path());
     held.segments.remove(&dir);
     held.refused.remove(&dir);
 }
@@ -1201,4 +1435,306 @@ pub(super) fn read_only_layer_view_capped(
     max_delta_rows: usize,
 ) -> Option<Arc<LayerView>> {
     read_only_layer_view_with_cap(store, view, max_delta_rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    fn test_segment(tag: &str, id: i64) -> (tempfile::TempDir, Arc<Segment>) {
+        let dir = tempfile::tempdir().expect("tempdir for test segment");
+        let meta = SegmentMeta {
+            dim: rem_graph_embed::DIM as u32,
+            epoch: 1,
+            oldest_pin: 1,
+            built: 1,
+        };
+        let mut writer = SegmentWriter::create(dir.path(), meta).expect("segment writer");
+        let vec = vec![0.0f32; rem_graph_embed::DIM];
+        let bytes: Vec<u8> = vec.iter().flat_map(|x| x.to_le_bytes()).collect();
+        writer
+            .push(id, &format!("{tag}.rs"), 4, 1, None, &bytes)
+            .expect("push row");
+        let path = writer.finish().expect("finish segment");
+        let seg = Segment::open(&path, meta.dim, meta.epoch, meta.built).expect("open segment");
+        (dir, Arc::new(seg))
+    }
+
+    fn test_layer_view(seg: Arc<Segment>, layer: i64) -> Arc<LayerView> {
+        Arc::new(LayerView {
+            key: VectorViewKey {
+                layer,
+                epoch: 1,
+                pins: Vec::new(),
+                root_pin: 1,
+            },
+            checked_root_epoch: 1,
+            segment: seg,
+            mask: vec![0u64],
+            delta: Arc::new(Rows::default()),
+        })
+    }
+
+    #[test]
+    fn bounded_lru_evicts_least_recently_used_and_keeps_hot_entries() {
+        let mut map = BoundedLruMap::new(3);
+        assert!(map.insert("a".to_string(), 1).is_none());
+        assert!(map.insert("b".to_string(), 2).is_none());
+        assert!(map.insert("c".to_string(), 3).is_none());
+
+        // Touch "a" via `get` so "b" becomes the true LRU entry.
+        assert_eq!(map.get("a"), Some(&1));
+
+        // Updating an existing key must NOT evict anything.
+        assert!(map.insert("c".to_string(), 30).is_none());
+        assert_eq!(map.len(), 3);
+
+        // Inserting "d" past capacity must evict "b", retaining hot "a", "c", "d".
+        assert_eq!(map.insert("d".to_string(), 4), Some(("b".to_string(), 2)));
+        assert_eq!(map.len(), 3);
+        assert_eq!(map.peek("a"), Some(&1));
+        assert_eq!(map.peek("b"), None);
+        assert_eq!(map.peek("c"), Some(&30));
+        assert_eq!(map.peek("d"), Some(&4));
+    }
+
+    #[test]
+    fn vectors_bounds_all_maps_across_many_repos_keeps_readers_safe_and_cleans_evicted_dir() {
+        let (_tmp, base_seg) = test_segment("shared", 7);
+        let mut state = Vectors::new();
+        let now = Instant::now();
+
+        let repo_root = |i: usize| PathBuf::from(format!("/tmp/rem-graph-bound-repo-{i}"));
+        let repo_db = |i: usize| repo_root(i).join("rem-graph.db");
+        let repo_dir = |i: usize| repo_root(i).join(VECTORS_DIR);
+
+        // Insert repo 0 with associated refused/warned/view state and clone an
+        // active reader's `Arc<Segment>`.
+        let dir0 = repo_dir(0);
+        let db0 = repo_db(0);
+        let seg0 = Arc::clone(&base_seg);
+        state.insert_segment(dir0.clone(), Arc::clone(&seg0));
+        state
+            .views
+            .insert((db0.clone(), 1), test_layer_view(Arc::clone(&seg0), 1));
+        state.record_refused(
+            dir0.clone(),
+            dir0.join("root-1-0000000000000001.seg"),
+            now,
+            Fallback::BuildFailed,
+        );
+        assert!(state.record_warned(db0.clone(), "build-failed".to_string()));
+
+        // Insert repo 1 and keep it hot by touching it later.
+        let dir1 = repo_dir(1);
+        state.insert_segment(dir1.clone(), Arc::clone(&base_seg));
+
+        // Sweep across 300 distinct repos (> MAX_TRACKED_GENERATIONS = 256 and
+        // > HELD_SEGMENTS = 64), periodically touching hot repo 1.
+        for i in 2..300 {
+            if i % 32 == 0 {
+                assert!(state.segments.touch(&dir1), "hot repo 1 stays cached");
+            }
+            let dir = repo_dir(i);
+            let db = repo_db(i);
+            state.insert_segment(dir.clone(), Arc::clone(&base_seg));
+            state
+                .views
+                .insert((db.clone(), 1), test_layer_view(Arc::clone(&base_seg), 1));
+            state.record_refused(
+                dir.clone(),
+                dir.join("root-1-0000000000000001.seg"),
+                now,
+                Fallback::BuildFailed,
+            );
+            let _ = state.record_warned(db, "build-failed".to_string());
+            state.record_generation(dir, (i as u64) + 1);
+        }
+
+        // Every collection respects its hard ceiling.
+        assert!(state.segments.len() <= HELD_SEGMENTS);
+        assert!(state.views.len() <= HELD_VIEWS);
+        assert!(state.refused.len() <= HELD_REFUSED);
+        assert!(state.warned.len() <= MAX_WARNED_ENTRIES);
+        assert!(state.generations.len() <= MAX_TRACKED_GENERATIONS);
+
+        // Hot repo 1 survived; cold repo 0 was evicted along with its refused,
+        // warned, and view entries.
+        assert!(state.segments.contains_key(&dir1));
+        assert!(!state.segments.contains_key(&dir0));
+        assert!(!state.refused.contains_key(&dir0));
+        assert!(
+            !state.views.iter().any(|((db, _), _)| *db == db0),
+            "evicting a segment clears its cached views so no stale mmap lingers"
+        );
+        assert!(
+            state.record_warned(db0, "build-failed".to_string()),
+            "warned entry for evicted repo 0 was cleaned on segment eviction"
+        );
+
+        // Active reader holding `seg0` still reads safely after eviction.
+        assert_eq!(seg0.ids(), &[7]);
+    }
+
+    #[test]
+    fn vectors_refused_prunes_expired_entries_before_lru_eviction() {
+        let mut state = Vectors::new();
+        let now = Instant::now();
+        let expired_at = now
+            .checked_sub(BUILD_WAIT + Duration::from_secs(1))
+            .unwrap_or(now);
+        // Only run expired-timestamp assertion if platform Instant supports
+        // subtracting `BUILD_WAIT + 1s`; otherwise advance `future_now` instead.
+        let (stale_time, fresh_time, check_now) =
+            if now.saturating_duration_since(expired_at) >= BUILD_WAIT {
+                (expired_at, now, now)
+            } else {
+                (
+                    now,
+                    now + BUILD_WAIT + Duration::from_secs(1),
+                    now + BUILD_WAIT + Duration::from_secs(1),
+                )
+            };
+
+        let dir_of = |i: usize| PathBuf::from(format!("/tmp/rem-graph-refused-{i}/vectors"));
+        let path_of = |i: usize| dir_of(i).join("root-1-0000000000000001.seg");
+
+        // Fill to cap: 2 expired entries + (HELD_REFUSED - 2) fresh entries.
+        for i in 0..2 {
+            state.record_refused(dir_of(i), path_of(i), stale_time, Fallback::BuildFailed);
+        }
+        for i in 2..HELD_REFUSED {
+            state.record_refused(dir_of(i), path_of(i), fresh_time, Fallback::BuildFailed);
+        }
+        assert_eq!(state.refused.len(), HELD_REFUSED);
+
+        // Inserting one more fresh entry at `check_now` must prune the 2 expired
+        // entries first and evict ZERO fresh entries.
+        state.record_refused(
+            dir_of(HELD_REFUSED),
+            path_of(HELD_REFUSED),
+            check_now,
+            Fallback::BuildFailed,
+        );
+        assert_eq!(state.refused.len(), HELD_REFUSED - 1);
+        assert!(!state.refused.contains_key(&dir_of(0)));
+        assert!(!state.refused.contains_key(&dir_of(1)));
+        for i in 2..=HELD_REFUSED {
+            assert!(
+                state.refused.contains_key(&dir_of(i)),
+                "fresh refused entry {i} must survive expired-first pruning"
+            );
+        }
+
+        // Fill the remaining slot, touch entry 2 via `check_refused` so entry 3
+        // becomes the LRU fresh entry, then overflow by 1.
+        state.record_refused(
+            dir_of(HELD_REFUSED + 1),
+            path_of(HELD_REFUSED + 1),
+            check_now,
+            Fallback::BuildFailed,
+        );
+        assert_eq!(state.refused.len(), HELD_REFUSED);
+        assert_eq!(
+            state.check_refused(&dir_of(2), &path_of(2), check_now),
+            Some(Fallback::BuildFailed)
+        );
+        state.record_refused(
+            dir_of(HELD_REFUSED + 2),
+            path_of(HELD_REFUSED + 2),
+            check_now,
+            Fallback::BuildFailed,
+        );
+        assert_eq!(state.refused.len(), HELD_REFUSED);
+        assert!(
+            state.refused.contains_key(&dir_of(2)),
+            "recently checked refused entry 2 stays hot"
+        );
+        assert!(
+            !state.refused.contains_key(&dir_of(3)),
+            "LRU fresh refused entry 3 evicted once full"
+        );
+    }
+
+    #[test]
+    fn vectors_warned_bounds_entries_and_retains_hot_warnings() {
+        let mut state = Vectors::new();
+        let db_of = |i: usize| PathBuf::from(format!("/tmp/rem-graph-warned-{i}/rem-graph.db"));
+
+        for i in 0..MAX_WARNED_ENTRIES {
+            assert!(state.record_warned(db_of(i), "build-failed".to_string()));
+        }
+        assert_eq!(state.warned.len(), MAX_WARNED_ENTRIES);
+
+        // Repeat warning for repo 0 suppresses log AND promotes its LRU tick.
+        assert!(!state.record_warned(db_of(0), "build-failed".to_string()));
+
+        // Overflow by 1: repo 1 (LRU) is evicted, hot repo 0 stays suppressed.
+        assert!(state.record_warned(db_of(MAX_WARNED_ENTRIES), "build-failed".to_string()));
+        assert_eq!(state.warned.len(), MAX_WARNED_ENTRIES);
+        assert!(
+            !state.record_warned(db_of(0), "build-failed".to_string()),
+            "hot warning 0 must stay deduplicated"
+        );
+        assert!(
+            state.record_warned(db_of(1), "build-failed".to_string()),
+            "evicted LRU warning 1 logs again if encountered later"
+        );
+    }
+
+    #[test]
+    fn vectors_floor_generation_fails_closed_after_generations_eviction() {
+        let mut state = Vectors::new();
+        let dir_of = |i: usize| PathBuf::from(format!("/tmp/rem-graph-gen-{i}/vectors"));
+
+        // Record generations 1..=256 (fills map to cap, floor_generation still 0).
+        for i in 0..MAX_TRACKED_GENERATIONS {
+            state.record_generation(dir_of(i), (i as u64) + 1);
+        }
+        assert_eq!(state.generations.len(), MAX_TRACKED_GENERATIONS);
+        assert_eq!(state.floor_generation, 0);
+
+        // Promote dir 10 (generation 11) so it stays explicitly tracked while
+        // older entries 0..10 and 11..44 are evicted.
+        assert!(state.generations.touch(&dir_of(10)));
+
+        // Insert 44 more directories (generations 257..=300), evicting 44 LRU
+        // entries whose max generation is 45 (index 44 -> gen 45, skipping 10).
+        for i in MAX_TRACKED_GENERATIONS..300 {
+            state.record_generation(dir_of(i), (i as u64) + 1);
+        }
+        assert_eq!(state.generations.len(), MAX_TRACKED_GENERATIONS);
+        assert_eq!(state.floor_generation, 45);
+
+        // Evicted dir 5 (originally gen 6) must NEVER weaken back to 0: its
+        // effective generation is >= 6 (now `floor_generation = 45`), rejecting
+        // any pre-invalidation snapshot fail-closed.
+        assert!(!state.generations.contains_key(&dir_of(5)));
+        assert_eq!(state.generation(&dir_of(5)), 45);
+        assert_eq!(
+            state.check_snapshot(&dir_of(5), 5),
+            Err(Fallback::OlderSnapshot)
+        );
+        assert_eq!(
+            state.check_snapshot(&dir_of(5), 44),
+            Err(Fallback::OlderSnapshot)
+        );
+        assert_eq!(state.check_snapshot(&dir_of(5), 45), Ok(45));
+
+        // Evicted dir 0 (gen 1) also fails closed against generation 0.
+        assert_eq!(
+            state.check_snapshot(&dir_of(0), 0),
+            Err(Fallback::OlderSnapshot)
+        );
+
+        // Hot tracked dir 10 retains its exact individual generation (11).
+        assert!(state.generations.contains_key(&dir_of(10)));
+        assert_eq!(state.generation(&dir_of(10)), 11);
+        assert_eq!(
+            state.check_snapshot(&dir_of(10), 10),
+            Err(Fallback::OlderSnapshot)
+        );
+        assert_eq!(state.check_snapshot(&dir_of(10), 11), Ok(11));
+    }
 }

@@ -529,10 +529,7 @@ fn held_for_in(
         Ok(layer) => return Held::Layer(layer),
         Err(Fallback::OlderSnapshot) => return Held::None,
         Err(fallback) => {
-            if vectors()
-                .warned
-                .insert((store.path().to_path_buf(), fallback.to_string()))
-            {
+            if vectors().record_warned(store.path().to_path_buf(), fallback.to_string()) {
                 tracing::warn!(
                     reason = %fallback,
                     "semantic search: the shared vector segment is not used; holding the \
@@ -1116,7 +1113,7 @@ mod tests {
             let mut held = vectors();
             let dir = self.db.parent().unwrap().join(VECTORS_DIR);
             held.segments.remove(&dir);
-            held.views.retain(|((db, _), _)| *db != self.db);
+            held.views.retain(|(db, _), _| *db != self.db);
             held.refused.retain(|path, _| !path.starts_with(&dir));
         }
     }
@@ -1660,7 +1657,7 @@ mod tests {
         // Simulate memory-pressure release (views dropped, segment kept) and
         // daemon restart (`forget`: both views and segment cache cleared):
         // must reopen the existing root-1-*.seg from disk with 0 rewrites.
-        vectors().views.retain(|((db, _), _)| *db != l.db);
+        vectors().views.retain(|(db, _), _| *db != l.db);
         let after_view_drop = assert_layer_matches_lens(&l, 1, "after view release");
         assert_eq!(after_view_drop.segment.meta().epoch, 1);
         l.forget();
