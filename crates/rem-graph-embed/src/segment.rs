@@ -692,6 +692,57 @@ pub fn lock_build(dir: &Path, wait: Duration) -> io::Result<Option<File>> {
     }
 }
 
+/// Parse the root epoch out of a segment file name `root-<epoch>-<rev16>.seg`.
+fn parse_epoch(name: &str) -> Option<i64> {
+    let rest = name.strip_prefix("root-")?.strip_suffix(".seg")?;
+    let (epoch_str, rev) = rest.split_once('-')?;
+    if rev.len() != 16 || !rev.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let epoch: i64 = epoch_str.parse().ok()?;
+    (epoch >= 1).then_some(epoch)
+}
+
+/// List candidate segment files in `dir` matching `(dim, built, FORMAT_VERSION)`
+/// with `1 <= epoch <= max_epoch`, ordered by `epoch` descending (newest base
+/// segment first). Returns an empty list if `dir` does not exist.
+pub fn list_candidates(
+    dir: &Path,
+    dim: u32,
+    max_epoch: i64,
+    built: i64,
+) -> io::Result<Vec<(i64, PathBuf)>> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let mut candidates = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let Some(epoch) = parse_epoch(name) else {
+            continue;
+        };
+        if epoch > max_epoch {
+            continue;
+        }
+        let expected = SegmentMeta {
+            dim,
+            epoch,
+            oldest_pin: 0,
+            built,
+        }
+        .file_name();
+        if name == expected {
+            candidates.push((epoch, entry.path()));
+        }
+    }
+    candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    Ok(candidates)
+}
+
 /// Remove from `dir` every segment but `keep` (`None`: every one) and every
 /// temporary file. Only for a caller holding the [`BUILD_LOCK`]: a builder
 /// writes its temporary file under it, so any one found then was left by a
@@ -884,5 +935,46 @@ mod tests {
         assert!(started.elapsed() >= Duration::from_millis(120));
         drop(held);
         assert!(lock_build(&d.0, Duration::ZERO).unwrap().is_some());
+    }
+
+    #[test]
+    fn list_candidates_orders_matching_segments_descending_and_ignores_others() {
+        let d = dir("candidates");
+        let missing = d.0.join("does-not-exist");
+        assert!(list_candidates(&missing, DIM, 10, 1234).unwrap().is_empty());
+
+        let meta = |dim, epoch, built| SegmentMeta {
+            dim,
+            epoch,
+            oldest_pin: 1,
+            built,
+        };
+        let p2 = SegmentWriter::create(&d.0, meta(DIM, 2, 1234))
+            .unwrap()
+            .finish()
+            .unwrap();
+        let p7 = SegmentWriter::create(&d.0, meta(DIM, 7, 1234))
+            .unwrap()
+            .finish()
+            .unwrap();
+        // Above max_epoch, wrong built, wrong dim, and junk names are ignored.
+        let _p9 = SegmentWriter::create(&d.0, meta(DIM, 9, 1234))
+            .unwrap()
+            .finish()
+            .unwrap();
+        let _other_build = SegmentWriter::create(&d.0, meta(DIM, 5, 9999))
+            .unwrap()
+            .finish()
+            .unwrap();
+        let _other_dim = SegmentWriter::create(&d.0, meta(DIM + 1, 6, 1234))
+            .unwrap()
+            .finish()
+            .unwrap();
+        std::fs::write(d.0.join(".root-4-0123456789abcdef.seg.1.tmp"), b"x").unwrap();
+        std::fs::write(d.0.join("root-3-0000000000000000.seg"), b"x").unwrap();
+        std::fs::write(d.0.join(BUILD_LOCK), b"").unwrap();
+
+        let found = list_candidates(&d.0, DIM, 7, 1234).unwrap();
+        assert_eq!(found, vec![(7, p7), (2, p2)]);
     }
 }

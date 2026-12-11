@@ -29,6 +29,11 @@ use std::path::{Component, Path, PathBuf};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
+/// Fixed filename of the incremental-sync lock inside an index root.
+/// Shared by `IndexPaths::sync_lock` and `rem-graph-store` error classification
+/// so no crate duplicates the filename literal.
+pub const SYNC_LOCK_FILE: &str = "sync.lock";
+
 /// Default per-project index-root directory name. This is the ONE place the
 /// `.rem-graph` literal is defined; every production consumer derives its root
 /// from [`IndexPaths::resolve`].
@@ -341,7 +346,7 @@ impl IndexPaths {
     /// writes are still only in the write-ahead log. Created by the first such
     /// sync and never deleted.
     pub fn sync_lock(&self) -> PathBuf {
-        self.current_root.join("sync.lock")
+        self.current_root.join(SYNC_LOCK_FILE)
     }
 
     /// `<current_root>/gate.lock` — the turnstile of the permanent lock: a

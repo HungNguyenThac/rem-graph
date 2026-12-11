@@ -3,7 +3,7 @@ use std::io::{BufRead, BufReader, Cursor, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 #[cfg(unix)]
@@ -13,6 +13,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tracing::debug;
 
 use crate::control::{ControlAck, ControlFrame, encode_control_line, parse_control_frame};
+use crate::sync_control::{SYNC_HEARTBEAT_INTERVAL, SYNC_WRITE_TIMEOUT, serve_sync_control_frame};
+use crate::sync_queue::SyncCoordinator;
 use crate::transport::{AsyncStream, Stream};
 
 /// Max milliseconds the PROXY waits for the daemon's one-line versioned hello
@@ -321,6 +323,10 @@ pub(crate) struct ControlHandle {
     tx: tokio::sync::mpsc::UnboundedSender<ShutdownRequest>,
     /// The daemon's live status, for a status frame.
     status: Option<Arc<dyn Fn() -> serde_json::Value + Send + Sync>>,
+    /// Coalesced sync coordinator for `action = "sync"` streaming frames.
+    sync: Option<Arc<SyncCoordinator>>,
+    /// Heartbeat cadence for streaming sync control frames.
+    heartbeat_interval: Duration,
 }
 
 impl ControlHandle {
@@ -332,6 +338,8 @@ impl ControlHandle {
             identity: Arc::from(identity),
             tx,
             status: None,
+            sync: None,
+            heartbeat_interval: SYNC_HEARTBEAT_INTERVAL,
         }
     }
 
@@ -341,6 +349,18 @@ impl ControlHandle {
         status: Arc<dyn Fn() -> serde_json::Value + Send + Sync>,
     ) -> Self {
         self.status = Some(status);
+        self
+    }
+
+    /// Answer `action = "sync"` streaming frames through `coordinator`.
+    pub(crate) fn with_sync(mut self, coordinator: Arc<SyncCoordinator>) -> Self {
+        self.sync = Some(coordinator);
+        self
+    }
+
+    #[cfg(all(test, unix))]
+    pub(crate) fn with_heartbeat_interval(mut self, interval: Duration) -> Self {
+        self.heartbeat_interval = interval;
         self
     }
 
@@ -455,7 +475,7 @@ pub(crate) async fn serve_session_async(
             debug!("test hook: closing a control frame's connection unanswered");
             return Ok(());
         }
-        return serve_control_frame(stream, &frame, control.as_ref()).await;
+        return serve_control_frame(stream, &frame, control.as_ref(), &worktrees, closing).await;
     }
     if !run_mcp {
         return Ok(());
@@ -533,6 +553,8 @@ async fn serve_control_frame(
     mut send: AsyncStream,
     frame: &ControlFrame,
     control: Option<&ControlHandle>,
+    worktrees: &Arc<crate::worktrees::Worktrees>,
+    closing: tokio::sync::watch::Receiver<bool>,
 ) -> Result<()> {
     // A status frame changes nothing and answers at once.
     if let Some(status) = control
@@ -543,6 +565,28 @@ async fn serve_control_frame(
             .await?;
         send.flush().await?;
         return Ok(());
+    }
+    // A coalesced sync frame streams queued/heartbeat/progress/done frames
+    // without entering the MCP data-session path or taking a reader lease.
+    if let Some((coordinator, heartbeat_interval)) = control
+        .filter(|control| frame.asks_sync_of(&control.identity))
+        .and_then(|control| {
+            control
+                .sync
+                .as_ref()
+                .map(|sync| (Arc::clone(sync), control.heartbeat_interval))
+        })
+    {
+        return serve_sync_control_frame(
+            send,
+            frame,
+            coordinator,
+            worktrees,
+            closing,
+            heartbeat_interval,
+            SYNC_WRITE_TIMEOUT,
+        )
+        .await;
     }
     let Some(control) = control.filter(|control| control.authorizes(frame)) else {
         send.write_all(refusal_line(frame).as_bytes()).await?;

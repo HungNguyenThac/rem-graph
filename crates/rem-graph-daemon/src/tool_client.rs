@@ -48,7 +48,48 @@ impl std::fmt::Display for WrongRegion {
 
 impl std::error::Error for WrongRegion {}
 
-/// A JSON-RPC `error` as an error, typed [`WrongRegion`] when it is one.
+/// The running daemon is an older plain `X.Y.Z` release than this binary:
+/// callers may ask it to drain and replace it with this build's daemon.
+#[derive(Debug)]
+pub struct OlderDaemon(pub String);
+
+impl std::fmt::Display for OlderDaemon {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "daemon is an older release: {}", self.0)
+    }
+}
+
+impl std::error::Error for OlderDaemon {}
+
+/// The running daemon is another build (newer release, prerelease, unknown
+/// version, or different protocol): callers must not replace it and should not
+/// retry against it.
+#[derive(Debug)]
+pub struct ForeignDaemon(pub String);
+
+impl std::fmt::Display for ForeignDaemon {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "daemon is another build: {}", self.0)
+    }
+}
+
+impl std::error::Error for ForeignDaemon {}
+
+/// The daemon answered the JSON-RPC call with a non-retryable JSON-RPC error
+/// (anything other than [`WrongRegion`]). Callers should fail fast instead of
+/// retrying the same request.
+#[derive(Debug)]
+pub struct DaemonRpcError(pub String);
+
+impl std::fmt::Display for DaemonRpcError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "daemon answered with an error: {}", self.0)
+    }
+}
+
+impl std::error::Error for DaemonRpcError {}
+
+/// A JSON-RPC `error` as a typed error ([`WrongRegion`] or [`DaemonRpcError`]).
 fn reply_error(error: &Value) -> anyhow::Error {
     if error.pointer("/data/rem-graph").and_then(Value::as_str) == Some("wrongRegion") {
         let message = error
@@ -57,7 +98,7 @@ fn reply_error(error: &Value) -> anyhow::Error {
             .unwrap_or_default();
         return WrongRegion(message.to_string()).into();
     }
-    anyhow::anyhow!("daemon answered with an error: {error}")
+    DaemonRpcError(error.to_string()).into()
 }
 
 /// Call `tool` with `arguments` on the daemon at `socket_path` and return the
@@ -74,8 +115,10 @@ pub fn call_tool(
     let mut stream = connect(&Rendezvous::from_socket_path(socket_path))
         .with_context(|| format!("connecting to daemon socket {}", socket_path.display()))?;
     let hello = read_daemon_hello(&mut stream)?;
-    if classify_daemon_hello(&hello) != DaemonPeer::Same {
-        bail!("daemon is another build: {hello}");
+    match classify_daemon_hello(&hello) {
+        DaemonPeer::Same => {}
+        DaemonPeer::OlderRelease { version } => return Err(OlderDaemon(version).into()),
+        DaemonPeer::Foreign { .. } => return Err(ForeignDaemon(hello.to_string()).into()),
     }
     let frames = [
         client_hello(worktree),
@@ -561,6 +604,63 @@ mod tests {
     }
 
     #[test]
+    fn call_tool_classifies_older_release_as_older_daemon() {
+        let older = FakeDaemon::start("older-cli", "0.1.0", 1);
+        let err = call_tool(
+            &older.socket,
+            &older.dir,
+            "rem_graph_semantic",
+            json!({"query": "test"}),
+            Duration::from_secs(2),
+        )
+        .expect_err("older daemon must be rejected");
+        assert!(
+            err.is::<OlderDaemon>(),
+            "expected OlderDaemon error, got: {err:#}"
+        );
+        assert!(
+            !err.is::<ForeignDaemon>(),
+            "older release must not be classified as ForeignDaemon: {err:#}"
+        );
+
+        let newer = FakeDaemon::start("newer-cli", "99.0.0", 1);
+        let err = call_tool(
+            &newer.socket,
+            &newer.dir,
+            "rem_graph_semantic",
+            json!({"query": "test"}),
+            Duration::from_secs(2),
+        )
+        .expect_err("newer daemon must be rejected");
+        assert!(
+            err.is::<ForeignDaemon>(),
+            "expected ForeignDaemon error for newer daemon, got: {err:#}"
+        );
+        assert!(
+            !err.is::<OlderDaemon>(),
+            "newer daemon must not be classified as OlderDaemon: {err:#}"
+        );
+
+        let prerelease = FakeDaemon::start("prerelease-cli", "0.0.0-other", 1);
+        let err = call_tool(
+            &prerelease.socket,
+            &prerelease.dir,
+            "rem_graph_semantic",
+            json!({"query": "test"}),
+            Duration::from_secs(2),
+        )
+        .expect_err("prerelease daemon must be rejected");
+        assert!(
+            err.is::<ForeignDaemon>(),
+            "expected ForeignDaemon error for prerelease daemon, got: {err:#}"
+        );
+        assert!(
+            !err.is::<OlderDaemon>(),
+            "prerelease daemon must not be classified as OlderDaemon: {err:#}"
+        );
+    }
+
+    #[test]
     fn each_project_is_sent_to_its_own_daemon() {
         let first = FakeDaemon::start("first", env!("CARGO_PKG_VERSION"), 2);
         let second = FakeDaemon::start("second", env!("CARGO_PKG_VERSION"), 1);
@@ -592,5 +692,24 @@ mod tests {
         let forward = daemon.forwarder();
         assert!(forward(&daemon.dir, "rem_graph_search", &json!({}), false).is_none());
         assert_eq!(daemon.frames.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn reply_error_classifies_wrong_region_and_daemon_rpc_error() {
+        let wrong = reply_error(&json!({
+            "code": -32000,
+            "message": "worktree belongs to region B",
+            "data": { "rem-graph": "wrongRegion" }
+        }));
+        assert!(wrong.is::<WrongRegion>());
+        assert!(!wrong.is::<DaemonRpcError>());
+
+        let rpc = reply_error(&json!({
+            "code": -32602,
+            "message": "invalid params"
+        }));
+        assert!(rpc.is::<DaemonRpcError>());
+        assert!(!rpc.is::<WrongRegion>());
+        assert!(rpc.to_string().contains("daemon answered with an error:"));
     }
 }

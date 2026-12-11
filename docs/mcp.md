@@ -690,29 +690,33 @@ the project searched last. When the stored chunks change, the first query
 after it drops the chunks of the files a sync cut again or removed and reads
 the chunks written since; it reads all of them again only after a rebuild or
 when most chunks changed.
-In a shared index with child layers, the daemons of its regions do not each
-hold the root's chunks: the first query that needs them writes the root
-layer's chunk rows, dead rows still kept for a pin included, to one immutable
-segment file in the index root's `vectors/`
-([data model](data-model.md#shared-vector-segment)), which every daemon maps
-read-only, so the operating system keeps one copy for all of them. Each layer
-holds only a bitset of the root rows it does not see and the chunks the
-layers of its chain wrote; a sync of one layer leaves the segment and the
-other layers' views alone, and the root's sync makes the next query build a
-segment of its new epoch and remove the old one; each layer's next query
-moves its view onto the new segment (its chunks are kept, only the bitset is
-taken again), so no daemon keeps mapping a removed segment. A layer whose sync, or
-whose chain's, is under way is searched through its lens for that query. A
-segment that fails a check is built again; when it cannot be built (a
-directory that cannot be written, a full disk, another process building for
-more than 30 seconds) a layer that already has a view keeps it, and a layer
-without one has the daemon hold its own chunks as above and log why; chunks
-held that way belong to one layer and are never served to another.
-`status --json` reports which (`vectorSource`).
-Every session of the project then searches the one copy. The scores and the
-order are the same as a read of the index gives; postings and locations are
-still read per query. A session that answers in-process (`REM_GRAPH_NO_DAEMON=1`,
-or the session that started the daemon) holds nothing. Chunks of a file
+In both single-layer and layered indexes, sharing processes (project or region
+daemons and HTTP servers) do not each hold a heap copy of the root's chunks:
+the first query that needs them writes the root layer's chunk rows, dead rows
+still kept for a pin included, to one immutable base segment file in the index
+root's `vectors/` ([data model](data-model.md#shared-vector-segment)), which
+every daemon maps read-only, so the operating system keeps one copy for all of
+them. Each layer holds only a bitset of the root rows it does not see plus a
+bounded delta of root rows changed since the base segment's epoch and the
+chunks the layers of its chain wrote; small root syncs keep reusing the base
+segment without rewriting it until the changed-row count reaches the compaction
+threshold (`(base_rows / 10).clamp(256, 4_096)`), at which point the next query
+compacts a new segment at the current root epoch and removes the old one under
+keyed single-flight coordination, and each layer's next query moves its view
+onto the new segment so no daemon keeps mapping a removed segment. A layer
+whose sync, or whose chain's, is under way is searched through its lens for
+that query. A segment that fails a check is built again when `vectors/` is
+writable; when it cannot be built (a directory that cannot be written, a full
+disk, another process building for more than 30 seconds) a layer that already
+has a view keeps it, and a layer without one has the daemon hold its own
+chunks as above and log why; chunks held that way belong to one layer and are
+never served to another. `status --json` reports which (`vectorSource`). Every
+session of the project then searches the one copy. The scores and the order are
+the same as a read of the index gives; postings and locations are still read
+per query. A session that answers in-process (`REM_GRAPH_NO_DAEMON=1`, or a
+sandboxed CLI) maps an existing valid segment read-only when its pending root
+delta stays within the cap (writing no files or lockfiles and holding nothing
+in static caches), otherwise streams the index directly. Chunks of a file
 whose content changed since they were cut are ignored until the next pass. `REM_GRAPH_SEMANTIC=0`, a missing or broken model,
 or an index without chunks gives exactly the graph-only output. A session
 served by a shared daemon sends the switch with each tool call (`_meta` key
@@ -986,7 +990,12 @@ large launch directory delays the handshake by at most the backstop.
 Multiple indexed children do not need duplicate MCP registrations. On the first
 tool call that supplies an explicit `projectPath`, RemGraph starts or attaches
 that **existing** project's shared daemon, retains one connection for the MCP
-session, and waits for a whole-project catch-up before executing the tool. Later
+session, and waits for a whole-project catch-up before executing the tool. That
+catch-up routes through the attached daemon's coalesced sync queue (streaming
+with 1 s heartbeats / 15 s liveness timeout so concurrent `projectPath` calls
+and an active watcher do not contend on a 30 s `sync.lock` timeout), falling
+back to a direct sync only when an older daemon does not support streaming
+control sync. Later
 saves are handled by that daemon's single watcher. A second MCP session reuses
 the same daemon; closing either session drops only its retained connection, so
 the other keeps live sync active. Each session retains at most 32 explicit

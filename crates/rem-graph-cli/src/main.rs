@@ -39,12 +39,20 @@ use serde_json::json;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
+mod daemon_dispatch;
 mod diagnostics;
 mod flows;
 mod installer;
 mod structural_gate;
 mod terms;
 mod viewer_gate;
+
+use daemon_dispatch::{
+    DAEMON_HOOK_TIMEOUT, DAEMON_SPAWN_WAIT, DAEMON_TOOL_TIMEOUT, DaemonReplacement,
+    call_via_daemon, daemon_already_running, daemon_opt_out, heal_stale_daemon_if_dead,
+    is_daemon_internal, replace_older_daemon, spawn_shared_daemon_best_effort,
+};
+pub use daemon_dispatch::{ServeMode, select_serve_mode};
 
 /// musl's allocator serializes threads, so the static Linux release builds got
 /// slower as threads were added: a full index of this repository took over two
@@ -384,6 +392,15 @@ enum Command {
         /// sees any more.
         #[arg(long)]
         reanchor: bool,
+        /// Maximum seconds to wait for another direct sync (`sync.lock`) when
+        /// not routed through a running daemon (range: 1..=3600).
+        #[arg(
+            long,
+            value_name = "SECS",
+            default_value_t = DEFAULT_DIRECT_SYNC_WAIT_TIMEOUT_SECS,
+            value_parser = clap::value_parser!(u64).range(1..=3600)
+        )]
+        wait_timeout: u64,
         #[command(flatten)]
         diagnostics: DiagnosticArgs,
     },
@@ -933,8 +950,9 @@ fn run(cli: Cli) -> Result<()> {
             path,
             quiet,
             reanchor,
+            wait_timeout,
             diagnostics,
-        } => cmd_sync(path, quiet, reanchor, diagnostics),
+        } => cmd_sync(path, quiet, reanchor, wait_timeout, diagnostics),
         Command::Status {
             path,
             json,
@@ -1534,21 +1552,40 @@ fn cmd_prompt_hook(path: Option<PathBuf>, query: Option<String>) -> Result<()> {
         return Ok(());
     }
 
-    let engine = match rem_graph_mcp::RemGraphEngine::open(&project) {
-        Ok(engine) => engine,
-        Err(_) => return Ok(()),
+    let mut engine = if keyworded {
+        None
+    } else {
+        match rem_graph_mcp::RemGraphEngine::open(&project) {
+            Ok(engine) => Some(engine),
+            Err(_) => return Ok(()),
+        }
     };
 
     // HIGH: structural keyword, or a code token verified as a real symbol here.
     let token_verified = !keyworded
-        && code_tokens
-            .iter()
-            .any(|t| matches!(engine.store_nodes_by_name(t), Ok(nodes) if !nodes.is_empty()));
+        && engine.as_ref().is_some_and(|engine| {
+            code_tokens
+                .iter()
+                .any(|t| matches!(engine.store_nodes_by_name(t), Ok(nodes) if !nodes.is_empty()))
+        });
 
     if keyworded || token_verified {
+        // Release any local read lease before waiting on the daemon over IPC.
+        drop(engine.take());
         let args = json!({ "query": query });
-        let result = call_via_daemon(&project, "rem_graph_explore", &args, DAEMON_HOOK_TIMEOUT)
-            .unwrap_or_else(|| engine.execute("rem_graph_explore", &args));
+        let result = match call_via_daemon(
+            &project,
+            "rem_graph_explore",
+            &args,
+            DAEMON_HOOK_TIMEOUT,
+            std::time::Duration::ZERO,
+        ) {
+            Some(result) => result,
+            None => match rem_graph_mcp::RemGraphEngine::open(&project) {
+                Ok(engine) => engine.execute("rem_graph_explore", &args),
+                Err(_) => return Ok(()),
+            },
+        };
         if result.is_error == Some(true) {
             return Ok(());
         }
@@ -1569,6 +1606,10 @@ fn cmd_prompt_hook(path: Option<PathBuf>, query: Option<String>) -> Result<()> {
         println!("{output}");
         return Ok(());
     }
+
+    let Some(engine) = engine else {
+        return Ok(());
+    };
 
     // MEDIUM: prose words → indexed symbol-name segments. Name the matching
     // symbols and let the agent write the explore query — never run explore, so
@@ -1842,7 +1883,14 @@ fn cmd_init_child(
         short_branch(&parent_branch),
         store_project.display()
     );
-    cmd_sync(Some(project.clone()), false, false, diagnostics).with_context(|| {
+    cmd_sync(
+        Some(project.clone()),
+        false,
+        false,
+        DEFAULT_DIRECT_SYNC_WAIT_TIMEOUT_SECS,
+        diagnostics,
+    )
+    .with_context(|| {
         format!(
             "layer {layer} was created but its first sync did not finish; run `rem-graph sync {}`",
             project.display()
@@ -2542,10 +2590,70 @@ fn cmd_index(
     Ok(())
 }
 
+/// Map one streaming daemon sync event to the CLI spinner message without ever
+/// flashing `Syncing 0/0 files` during the pre-count filesystem scan phase.
+fn sync_event_spinner_message(
+    event: &rem_graph_daemon::SyncClientEvent,
+    saw_progress: &mut bool,
+) -> Option<String> {
+    match event {
+        rem_graph_daemon::SyncClientEvent::Queued { position } => {
+            Some(format!("Waiting in daemon sync queue (pos {position})…"))
+        }
+        rem_graph_daemon::SyncClientEvent::Heartbeat {
+            phase: rem_graph_daemon::SyncPhase::Queued,
+            position: Some(position),
+        } => Some(format!("Waiting in daemon sync queue (pos {position})…")),
+        rem_graph_daemon::SyncClientEvent::Heartbeat {
+            phase: rem_graph_daemon::SyncPhase::Queued,
+            position: None,
+        } => Some("Waiting in daemon sync queue…".to_string()),
+        rem_graph_daemon::SyncClientEvent::Heartbeat {
+            phase: rem_graph_daemon::SyncPhase::Running,
+            ..
+        }
+        | rem_graph_daemon::SyncClientEvent::Progress { total: 0, .. } => {
+            (!*saw_progress).then(|| "Syncing via daemon…".to_string())
+        }
+        rem_graph_daemon::SyncClientEvent::Progress { done, total } => {
+            *saw_progress = true;
+            Some(format!("Syncing {done}/{total} files"))
+        }
+    }
+}
+
+/// Attach CLI-owned remediation advice to a storage-layer `sync.lock` timeout
+/// so `rem-graph-store` stays free of CLI flags and daemon guidance.
+fn enrich_direct_sync_error(err: anyhow::Error) -> anyhow::Error {
+    use rem_graph_store::{IndexLeaseError, StoreError};
+
+    let is_sync_lock_timeout = err.chain().any(|cause| {
+        cause
+            .downcast_ref::<IndexLeaseError>()
+            .is_some_and(IndexLeaseError::is_sync_lock_timeout)
+            || matches!(
+                cause.downcast_ref::<StoreError>(),
+                Some(StoreError::Lease(lease)) if lease.is_sync_lock_timeout()
+            )
+    });
+    if is_sync_lock_timeout {
+        err.context(
+            "wait for the other sync to finish, pass `--wait-timeout <secs>`, or let the shared daemon queue syncs",
+        )
+    } else {
+        err
+    }
+}
+
+/// Default direct-mode `sync.lock` wait budget for `rem-graph sync` when no
+/// shared daemon is serving the project (5 minutes; Ctrl-C cancels immediately).
+const DEFAULT_DIRECT_SYNC_WAIT_TIMEOUT_SECS: u64 = 300;
+
 fn cmd_sync(
     path: Option<PathBuf>,
     quiet: bool,
     reanchor: bool,
+    wait_timeout: u64,
     diagnostics: DiagnosticArgs,
 ) -> Result<()> {
     // Sync must discover authenticated Outdated/Building state so its Store gate
@@ -2593,36 +2701,67 @@ fn cmd_sync(
     if !quiet {
         eprintln!("Scanning files…");
     }
-    let bar = spinner(
-        quiet,
-        "{spinner:.green} Syncing {pos}/{len} files ({elapsed})",
-    );
-    let mut bar_len_set = false;
-    let progress = |done: usize, total: usize| {
-        if !bar_len_set {
-            bar.set_length(total as u64);
-            bar_len_set = true;
+    let bar = spinner(quiet, "{spinner:.green} {msg} ({elapsed})");
+    bar.set_message("Syncing…");
+    let daemon_outcome = if !diagnostics.enabled() {
+        let mut saw_progress = false;
+        let mut on_event = |event: rem_graph_daemon::SyncClientEvent| {
+            if let Some(msg) = sync_event_spinner_message(&event, &mut saw_progress) {
+                bar.set_message(msg);
+            }
+        };
+        match daemon_dispatch::sync_via_daemon(&project, reanchor, &mut on_event) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                bar.finish_and_clear();
+                return Err(err);
+            }
         }
-        bar.set_position(done as u64);
-        if let Some(sink) = &diagnostic_sink {
-            sink.emit(
-                "heartbeat",
-                json!({
-                    "scheduled": total,
-                    "active": usize::from(done < total),
-                    "parsed": done,
-                    "buffered": 0,
-                    "persisted": done,
-                    "nextExpected": done,
-                }),
+    } else {
+        None
+    };
+    let outcome = match daemon_outcome {
+        Some(outcome) => outcome,
+        None => {
+            bar.set_message("Syncing…");
+            let on_wait = || {
+                bar.set_message("Waiting for another sync…");
+            };
+            let progress = |done: usize, total: usize| {
+                bar.set_message(format!("Syncing {done}/{total} files"));
+                if let Some(sink) = &diagnostic_sink {
+                    sink.emit(
+                        "heartbeat",
+                        json!({
+                            "scheduled": total,
+                            "active": usize::from(done < total),
+                            "parsed": done,
+                            "buffered": 0,
+                            "persisted": done,
+                            "nextExpected": done,
+                        }),
+                    );
+                }
+            };
+            let direct = rem_graph_watch::sync_project_once_with_options(
+                &project,
+                rem_graph_watch::SyncRunOptions {
+                    reanchor,
+                    wait_timeout: std::time::Duration::from_secs(wait_timeout),
+                    cancel: None,
+                },
+                on_wait,
+                progress,
             );
+            match direct {
+                Ok(outcome) => outcome,
+                Err(err) => {
+                    bar.finish_and_clear();
+                    return Err(enrich_direct_sync_error(err));
+                }
+            }
         }
     };
-    let outcome = if reanchor {
-        rem_graph_watch::sync_project_reanchor_with_progress(&project, progress)
-    } else {
-        rem_graph_watch::sync_project_once_with_progress(&project, progress)
-    }?;
     finish_phase(&bar, "Synced files");
     diagnostic_run.relocate_to_index_root(paths.current_root());
     let emit_file_complete =
@@ -3038,10 +3177,8 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool, verbose: bool) -> Result
         .flatten();
     let reanchor_due =
         !layers.pins.is_empty() && rem_graph_watch::layers::reanchor_due_for(&project, &resolved);
-    // How a daemon reads this layered store's vectors (design AD-2).
-    let vectors = layered
-        .then(|| rem_graph_mcp::vector_status(&store, semantic_on))
-        .transpose()?;
+    // How a daemon or read-only CLI reads this store's chunk vectors (design AD-2).
+    let vectors = rem_graph_mcp::vector_status(&store, semantic_on)?;
 
     if json_output {
         let mut index_obj = json!({
@@ -3121,6 +3258,14 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool, verbose: bool) -> Result
         status["syncQueue"] = live
             .as_ref()
             .map_or(json!(null), |live| live["syncQueue"].clone());
+        status["vectorSource"] = json!(vectors.source);
+        status["vectorFallbackReason"] = json!(vectors.reason);
+        status["vectorSegment"] = json!(
+            vectors
+                .segment
+                .as_ref()
+                .map(|(file, epoch, bytes)| json!({"file": file, "epoch": epoch, "bytes": bytes}))
+        );
         if layered {
             status["layerEpoch"] = json!(layers.epoch);
             if !layers.pins.is_empty() {
@@ -3141,13 +3286,6 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool, verbose: bool) -> Result
             }
             if !layers.pins.is_empty() {
                 status["reanchorDue"] = json!(reanchor_due);
-            }
-            if let Some(vectors) = &vectors {
-                status["vectorSource"] = json!(vectors.source);
-                status["vectorFallbackReason"] = json!(vectors.reason);
-                status["vectorSegment"] = json!(vectors.segment.as_ref().map(
-                    |(file, epoch, bytes)| json!({"file": file, "epoch": epoch, "bytes": bytes})
-                ));
             }
         }
         print_json(&status)?;
@@ -5107,169 +5245,6 @@ fn serve_forwarding(project: Option<PathBuf>, project_root: &Path, no_watch: boo
     )
 }
 
-/// What a session did about a running daemon of another build.
-enum DaemonReplacement {
-    /// The daemon of an older release drained on request; the project's
-    /// rendezvous and writer slot are free for this install's daemon.
-    Drained,
-    /// The daemon keeps the project, for the reason given.
-    Kept(String),
-}
-
-/// Replace a running daemon only when it is an OLDER plain `X.Y.Z` release
-/// (upstream #2343): ask it to drain over its control channel, which is bound
-/// to this project's identity, so nothing is ever signalled by pid. A daemon of
-/// a newer release, a prerelease or an unknown version is never stopped, so two
-/// installs cannot take turns replacing each other's daemon, and one that does
-/// not acknowledge the drain keeps the project and its writer slot.
-fn replace_older_daemon(project_root: &Path) -> DaemonReplacement {
-    use rem_graph_daemon::{DaemonPeer, ShutdownOutcome};
-
-    let hello = match rem_graph_daemon::recorded_socket_path(project_root)
-        .and_then(|socket| rem_graph_daemon::attach_to_daemon(&socket))
-    {
-        Ok(client) => client.hello,
-        Err(error) => {
-            return DaemonReplacement::Kept(format!(
-                "the project's daemon could not be reached ({error:#})"
-            ));
-        }
-    };
-    let version = match rem_graph_daemon::classify_daemon_hello(&hello) {
-        DaemonPeer::OlderRelease { version } => version,
-        DaemonPeer::Same => {
-            return DaemonReplacement::Kept(
-                "the project's daemon is this build but did not accept the session".to_string(),
-            );
-        }
-        DaemonPeer::Foreign {
-            version: Some(version),
-        } => {
-            return DaemonReplacement::Kept(format!(
-                "the project's daemon runs rem-graph {version}, which rem-graph {VERSION} never \
-                 replaces"
-            ));
-        }
-        DaemonPeer::Foreign { version: None } => {
-            return DaemonReplacement::Kept(
-                "the project's daemon runs an unknown rem-graph version, which is never replaced"
-                    .to_string(),
-            );
-        }
-    };
-    // The frame goes only to a daemon whose hello, on the shutdown connection
-    // itself, is the older release classified above: a daemon that took the
-    // project in between is never asked.
-    let classified = version.clone();
-    let is_classified = move |hello: &serde_json::Value| {
-        matches!(
-            rem_graph_daemon::classify_daemon_hello(hello),
-            DaemonPeer::OlderRelease { version } if version == classified
-        )
-    };
-    // Bound to the region daemon's own identity (resolved inside), so a child
-    // worktree replaces its region's older daemon like the root worktree does.
-    match rem_graph_daemon::request_daemon_shutdown_of(project_root, is_classified) {
-        Ok(ShutdownOutcome::Drained { pid }) => {
-            tracing::info!(
-                pid,
-                %version,
-                "replaced the daemon an older rem-graph install left running"
-            );
-            DaemonReplacement::Drained
-        }
-        Ok(ShutdownOutcome::NoDaemon) => DaemonReplacement::Drained,
-        Ok(ShutdownOutcome::Unresponsive { pid, detail }) => DaemonReplacement::Kept(format!(
-            "the rem-graph {version} daemon (pid {pid}) did not drain when asked ({detail})"
-        )),
-        Ok(ShutdownOutcome::Declined { pid, detail }) => DaemonReplacement::Kept(format!(
-            "the project's daemon (pid {pid}) is no longer the rem-graph {version} one ({detail})"
-        )),
-        Err(error) => DaemonReplacement::Kept(format!(
-            "the rem-graph {version} daemon could not be asked to drain ({error:#})"
-        )),
-    }
-}
-
-/// Fire-and-forget spawn of the shared daemon on a cold start so subsequent
-/// sessions attach warm. Best-effort: errors are logged and swallowed (this
-/// session serves direct regardless), and the daemon's own pid lock guarantees
-/// N concurrent cold starts do not produce N daemons. Does NOT block on socket
-/// readiness — that would reintroduce the handshake stall this fix removes.
-fn spawn_shared_daemon_best_effort(project_root: &Path, no_watch: bool) -> bool {
-    match std::env::current_exe() {
-        Ok(exe) => match rem_graph_daemon::spawn_detached_daemon(&exe, project_root, no_watch) {
-            Ok(()) => {
-                tracing::debug!("serve_spawn_or_proxy: spawned shared daemon (fire-and-forget)");
-                true
-            }
-            Err(err) => {
-                tracing::debug!(error = %err, "serve_spawn_or_proxy: daemon spawn failed; serving direct only");
-                false
-            }
-        },
-        Err(err) => {
-            tracing::debug!(error = %err, "serve_spawn_or_proxy: current_exe unavailable; serving direct only");
-            false
-        }
-    }
-}
-
-/// Self-heal a project's stale daemon artifacts on a failed daemon attach when
-/// the recorded pid is not alive (Fix A): removes the dead daemon's leftover
-/// `daemon.sock` + pid lock so the NEXT `serve --mcp` spawns a fresh daemon
-/// instead of re-attaching to a socket that never answers. Liveness-gated — a
-/// LIVE daemon's artifacts are preserved — so it is safe on any attach failure;
-/// the session is served regardless.
-fn heal_stale_daemon_if_dead(project_root: &Path) {
-    if rem_graph_daemon::clear_stale_daemon_socket(project_root) {
-        tracing::debug!("cleared stale daemon artifacts (dead pid) so the next start spawns fresh");
-    }
-}
-
-fn daemon_already_running(project_root: &Path) -> bool {
-    let Ok(pid_path) = rem_graph_daemon::daemon_pid_path(project_root) else {
-        return false;
-    };
-    let Ok(raw) = fs::read_to_string(&pid_path) else {
-        return false;
-    };
-    rem_graph_daemon::decode_lock_info(&raw)
-        .filter(|info| info.pid > 0)
-        .is_some_and(|info| rem_graph_daemon::is_process_alive(info.pid))
-}
-
-fn daemon_opt_out() -> bool {
-    std::env::var(rem_graph_daemon::REM_GRAPH_NO_DAEMON).as_deref() == Ok("1")
-}
-
-fn is_daemon_internal() -> bool {
-    std::env::var(rem_graph_daemon::REM_GRAPH_DAEMON_INTERNAL).as_deref() == Ok("1")
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum ServeMode {
-    Direct,
-    BeDaemon,
-    SpawnOrProxy,
-}
-
-pub fn select_serve_mode(
-    no_daemon: bool,
-    is_daemon_internal: bool,
-    has_rem_graph: bool,
-) -> ServeMode {
-    if no_daemon {
-        ServeMode::Direct
-    } else if is_daemon_internal {
-        ServeMode::BeDaemon
-    } else if !has_rem_graph {
-        ServeMode::Direct
-    } else {
-        ServeMode::SpawnOrProxy
-    }
-}
-
 #[cfg(test)]
 mod serve_mode_tests {
     use super::{
@@ -5907,7 +5882,13 @@ fn cmd_explore(opts: ExploreCliOpts) -> Result<()> {
     if let Some(max_chars) = max_chars {
         args["maxChars"] = json!(max_chars);
     }
-    let result = match call_via_daemon(&project, "rem_graph_explore", &args, DAEMON_TOOL_TIMEOUT) {
+    let result = match call_via_daemon(
+        &project,
+        "rem_graph_explore",
+        &args,
+        DAEMON_TOOL_TIMEOUT,
+        DAEMON_SPAWN_WAIT,
+    ) {
         Some(result) => result,
         None => rem_graph_mcp::RemGraphEngine::open(&project)?.execute("rem_graph_explore", &args),
     };
@@ -5925,57 +5906,22 @@ fn cmd_semantic(
     if let Some(lines) = max_snippet_lines {
         args["maxSnippetLines"] = json!(lines);
     }
-    let result = match call_via_daemon(&project, "rem_graph_semantic", &args, DAEMON_TOOL_TIMEOUT) {
+    let result = match call_via_daemon(
+        &project,
+        "rem_graph_semantic",
+        &args,
+        DAEMON_TOOL_TIMEOUT,
+        DAEMON_SPAWN_WAIT,
+    ) {
         Some(result) => result,
-        None => rem_graph_mcp::RemGraphEngine::open(&project)?.execute("rem_graph_semantic", &args),
+        None => {
+            // Load the embedding model before taking `IndexLease` so cold model
+            // initialization never extends the shared lease hold.
+            let _ = rem_graph_watch::chunks::semantic_model();
+            rem_graph_mcp::RemGraphEngine::open(&project)?.execute("rem_graph_semantic", &args)
+        }
     };
     print_engine_result("semantic", &query, &result, false, false)
-}
-
-/// How long `explore` waits for the daemon's answer before answering
-/// in-process instead.
-const DAEMON_TOOL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
-/// The same wait for the prompt hook, which runs before every prompt and must
-/// stay cheap: a daemon slower than this is skipped, not waited for.
-const DAEMON_HOOK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
-
-/// Run `tool` on the project's shared daemon, which keeps the semantic model
-/// and chunk index loaded across calls, so a short-lived caller does not load
-/// them each time. `None` means "answer in-process": daemons are opted out
-/// (`REM_GRAPH_NO_DAEMON=1`); semantic search is off or has no model for this
-/// caller (there is nothing to keep loaded, and the daemon reads its own
-/// environment, not ours, so `REM_GRAPH_SEMANTIC=0` must not reach it); the
-/// root is too broad for a daemon; the call failed; or no daemon runs yet, in
-/// which case one is started, best effort, for the next call.
-fn call_via_daemon(
-    project: &Path,
-    tool: &str,
-    args: &serde_json::Value,
-    timeout: std::time::Duration,
-) -> Option<rem_graph_mcp::protocol::ToolResult> {
-    if daemon_opt_out()
-        || rem_graph_watch::chunks::semantic_model_dir().is_err()
-        || rem_graph_watch::too_broad_root_reason(project).is_some()
-    {
-        return None;
-    }
-    if !daemon_already_running(project) {
-        spawn_shared_daemon_best_effort(project, false);
-        return None;
-    }
-    let socket = rem_graph_daemon::recorded_socket_path(project).ok()?;
-    let reply = rem_graph_daemon::call_tool(&socket, project, tool, args.clone(), timeout)
-        .map_err(|error| tracing::debug!(%error, "daemon tool call failed; answering in-process"))
-        .ok()?;
-    let text = reply["content"]
-        .as_array()?
-        .iter()
-        .filter_map(|c| c["text"].as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    let mut result = rem_graph_mcp::protocol::ToolResult::text(text);
-    result.is_error = reply["isError"].as_bool().filter(|e| *e);
-    Some(result)
 }
 
 struct NodeCliOpts {
@@ -10636,5 +10582,90 @@ mod formatter_and_env_tests {
         assert_eq!(body.lines().filter(|l| l.trim() == line).count(), 1);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sync_event_spinner_message_avoids_zero_of_zero_during_scan() {
+        use rem_graph_daemon::{SyncClientEvent, SyncPhase};
+
+        let mut saw_progress = false;
+        assert_eq!(
+            sync_event_spinner_message(&SyncClientEvent::Queued { position: 2 }, &mut saw_progress)
+                .as_deref(),
+            Some("Waiting in daemon sync queue (pos 2)…")
+        );
+        assert_eq!(
+            sync_event_spinner_message(
+                &SyncClientEvent::Progress { done: 0, total: 0 },
+                &mut saw_progress
+            )
+            .as_deref(),
+            Some("Syncing via daemon…")
+        );
+        assert!(
+            !saw_progress,
+            "zero-total scan heartbeat must not lock spinner at 0/0"
+        );
+        assert_eq!(
+            sync_event_spinner_message(
+                &SyncClientEvent::Heartbeat {
+                    phase: SyncPhase::Running,
+                    position: None,
+                },
+                &mut saw_progress
+            )
+            .as_deref(),
+            Some("Syncing via daemon…")
+        );
+        assert_eq!(
+            sync_event_spinner_message(
+                &SyncClientEvent::Progress { done: 3, total: 10 },
+                &mut saw_progress
+            )
+            .as_deref(),
+            Some("Syncing 3/10 files")
+        );
+        assert!(saw_progress);
+        assert_eq!(
+            sync_event_spinner_message(
+                &SyncClientEvent::Heartbeat {
+                    phase: SyncPhase::Running,
+                    position: None,
+                },
+                &mut saw_progress
+            ),
+            None,
+            "running heartbeat must not overwrite real file progress"
+        );
+    }
+
+    #[test]
+    fn enrich_direct_sync_error_adds_cli_hint_only_for_sync_lock_timeout() {
+        use rem_graph_store::{IndexLeaseError, StoreError};
+
+        let sync_err = enrich_direct_sync_error(anyhow::Error::from(StoreError::Lease(
+            IndexLeaseError::TimedOut {
+                path: PathBuf::from("/tmp/p/.rem-graph/sync.lock"),
+            },
+        )));
+        let rendered = format!("{sync_err:#}");
+        assert!(rendered.contains("sync.lock"), "{rendered}");
+        assert!(rendered.contains("--wait-timeout"), "{rendered}");
+        assert!(!rendered.contains("permanent index lock"), "{rendered}");
+
+        let index_err = enrich_direct_sync_error(anyhow::Error::from(StoreError::Lease(
+            IndexLeaseError::TimedOut {
+                path: PathBuf::from("/tmp/p/.rem-graph/index.lock"),
+            },
+        )));
+        let index_rendered = format!("{index_err:#}");
+        assert!(
+            index_rendered.contains("permanent index lock"),
+            "{index_rendered}"
+        );
+        assert!(
+            !index_rendered.contains("--wait-timeout"),
+            "{index_rendered}"
+        );
     }
 }

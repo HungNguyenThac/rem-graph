@@ -505,6 +505,13 @@ fn execute_owned(
         return ToolResult::text(format!("slept {secs}s"));
     }
 
+    // In a sharing daemon, serialize concurrent cold semantic/explore requests
+    // for the same project before acquiring IndexLease so only the leader holds
+    // a lease while populating the embeddings cache. Distinct projects/layers
+    // run in parallel; warm keys take the fast path.
+    let _cold_gate =
+        crate::semantic::enter_cold_semantic_gate(project_path, tool_name, semantic_root);
+
     let mut engine = match RemGraphEngine::open(project_path) {
         Ok(engine) => engine,
         Err(e) => {

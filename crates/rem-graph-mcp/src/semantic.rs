@@ -130,10 +130,15 @@ pub(crate) fn classify(query: &str, defines: &dyn Fn(&str) -> bool) -> Classifie
     }
 }
 
+mod lru;
+mod segment_cache;
+mod single_flight;
 mod source;
 
+pub use segment_cache::{VectorStatus, vector_status};
+pub(crate) use single_flight::{enter_cold_semantic_gate, release_cold_semantic_flight};
 pub(crate) use source::chunk_source;
-pub use source::{VectorStatus, release_held_vectors, share_embeddings_in_memory, vector_status};
+pub use source::{release_held_vectors, share_embeddings_in_memory};
 
 fn or_empty<T, E: std::fmt::Display>(read: Result<Vec<T>, E>, what: &str) -> Vec<T> {
     read.unwrap_or_else(|error| {

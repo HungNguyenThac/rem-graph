@@ -31,9 +31,10 @@ use crate::transport::{Rendezvous, connect};
 /// than guessing a peer's semantics.
 pub const CONTROL_PROTOCOL: u8 = 1;
 
-/// The only control action this version defines.
+/// Control actions supported by protocol 1.
 const SHUTDOWN_ACTION: &str = "shutdown";
 const STATUS_ACTION: &str = "status";
+pub(crate) const SYNC_ACTION: &str = "sync";
 
 /// How long [`query_daemon_status`] waits for the daemon's answer.
 const STATUS_TIMEOUT: Duration = Duration::from_secs(2);
@@ -43,6 +44,10 @@ const SHUTDOWN_ACK_TIMEOUT: Duration = Duration::from_secs(10);
 /// Slack added to the caller-side wait so a daemon that answers right at its own
 /// drain budget is still read, while the wait stays finite everywhere.
 const SHUTDOWN_WAIT_MARGIN: Duration = Duration::from_secs(5);
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
 
 /// A control frame sent on a fresh rendezvous connection, BEFORE any JSON-RPC.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -55,6 +60,13 @@ pub struct ControlFrame {
     pub action: String,
     /// The FULL lowercase SHA-256 physical project identity the sender addresses.
     pub project_identity: String,
+    /// Target worktree path for `action = "sync"`. Omitted for `shutdown` and
+    /// `status` to preserve byte-identical wire encoding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<PathBuf>,
+    /// Whether `action = "sync"` should re-anchor a child layer on its parent.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub reanchor: bool,
 }
 
 impl ControlFrame {
@@ -64,6 +76,8 @@ impl ControlFrame {
             rem_graph_control: CONTROL_PROTOCOL,
             action: SHUTDOWN_ACTION.to_string(),
             project_identity: project_identity.to_string(),
+            worktree: None,
+            reanchor: false,
         }
     }
 
@@ -74,6 +88,21 @@ impl ControlFrame {
             rem_graph_control: CONTROL_PROTOCOL,
             action: STATUS_ACTION.to_string(),
             project_identity: project_identity.to_string(),
+            worktree: None,
+            reanchor: false,
+        }
+    }
+
+    /// A request for the daemon to run a coalesced sync for `worktree`
+    /// (`rem-graph sync` / explicit `projectPath` catch-up).
+    #[must_use]
+    pub fn sync(project_identity: &str, worktree: PathBuf, reanchor: bool) -> Self {
+        Self {
+            rem_graph_control: CONTROL_PROTOCOL,
+            action: SYNC_ACTION.to_string(),
+            project_identity: project_identity.to_string(),
+            worktree: Some(worktree),
+            reanchor,
         }
     }
 
@@ -83,6 +112,15 @@ impl ControlFrame {
     pub fn asks_status_of(&self, project_identity: &str) -> bool {
         self.rem_graph_control == CONTROL_PROTOCOL
             && self.action == STATUS_ACTION
+            && self.project_identity == project_identity
+    }
+
+    /// Whether this frame asks the daemon bound to `project_identity` to run a
+    /// coalesced sync.
+    #[must_use]
+    pub fn asks_sync_of(&self, project_identity: &str) -> bool {
+        self.rem_graph_control == CONTROL_PROTOCOL
+            && self.action == SYNC_ACTION
             && self.project_identity == project_identity
     }
 
@@ -545,6 +583,8 @@ mod tests {
                 rem_graph_control: version,
                 action: SHUTDOWN_ACTION.to_string(),
                 project_identity: IDENTITY.to_string(),
+                worktree: None,
+                reanchor: false,
             };
             // Recognized as a control frame (so it is refused explicitly) and
             // never authorized.
@@ -552,19 +592,48 @@ mod tests {
                 .expect("every control-shaped line is recognized, not routed to JSON-RPC");
             assert_eq!(parsed.rem_graph_control, version);
             assert!(!parsed.authorizes_shutdown_of(IDENTITY));
+            assert!(!parsed.asks_sync_of(IDENTITY));
         }
         let frame = ControlFrame {
             rem_graph_control: CONTROL_PROTOCOL + 1,
             action: SHUTDOWN_ACTION.to_string(),
             project_identity: IDENTITY.to_string(),
+            worktree: None,
+            reanchor: false,
         };
         assert!(!frame.authorizes_shutdown_of(IDENTITY));
         let other_action = ControlFrame {
             rem_graph_control: CONTROL_PROTOCOL,
             action: "reindex".to_string(),
             project_identity: IDENTITY.to_string(),
+            worktree: None,
+            reanchor: false,
         };
         assert!(!other_action.authorizes_shutdown_of(IDENTITY));
+        assert!(!other_action.asks_sync_of(IDENTITY));
+    }
+
+    #[test]
+    fn sync_frame_round_trips_and_preserves_shutdown_and_status_wire_format() {
+        let shutdown_line = encode_control_line(&ControlFrame::shutdown(IDENTITY));
+        assert!(
+            !shutdown_line.contains("worktree") && !shutdown_line.contains("reanchor"),
+            "shutdown frame wire bytes must remain backward-compatible: {shutdown_line}"
+        );
+        let status_line = encode_control_line(&ControlFrame::status(IDENTITY));
+        assert!(
+            !status_line.contains("worktree") && !status_line.contains("reanchor"),
+            "status frame wire bytes must remain backward-compatible: {status_line}"
+        );
+
+        let sync = ControlFrame::sync(IDENTITY, PathBuf::from("/tmp/repo"), true);
+        let line = encode_control_line(&sync);
+        let parsed = parse_control_frame(&line).expect("sync control frame parses");
+        assert_eq!(parsed, sync);
+        assert!(parsed.asks_sync_of(IDENTITY));
+        assert!(!parsed.asks_sync_of("other-project"));
+        assert!(!parsed.authorizes_shutdown_of(IDENTITY));
+        assert!(!parsed.asks_status_of(IDENTITY));
     }
 
     #[test]

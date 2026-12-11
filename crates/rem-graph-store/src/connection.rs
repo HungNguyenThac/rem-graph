@@ -408,21 +408,6 @@ impl Store {
         self.snapshot_generation
     }
 
-    /// Recheck a destructive segment cleanup against committed state, not
-    /// the potentially older snapshot that triggered it.
-    pub fn has_current_child_layers(&self) -> Result<bool> {
-        let conn = open_read_snapshot(self.path())?;
-        conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM main.layers WHERE id <> ?1 AND status = 'active')",
-            [crate::lens::ROOT],
-            |row| row.get(0),
-        )
-        .map_err(|source| StoreError::Open {
-            path: self.path.clone(),
-            source,
-        })
-    }
-
     pub fn advance_snapshot_generation() -> u64 {
         SNAPSHOT_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
     }
@@ -632,7 +617,18 @@ impl Store {
     pub fn open_for_sync(
         paths: &IndexPaths,
         deadline: Instant,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<Option<Box<Self>>> {
+        Self::open_for_sync_with_wait(paths, deadline, cancelled, || {})
+    }
+
+    /// Like [`Self::open_for_sync`], invoking `on_wait` once when waiting on a
+    /// contended `sync.lock` so CLI callers can update their progress spinner.
+    pub fn open_for_sync_with_wait(
+        paths: &IndexPaths,
+        deadline: Instant,
         mut cancelled: impl FnMut() -> bool,
+        on_wait: impl FnMut(),
     ) -> Result<Option<Box<Self>>> {
         let snapshot_generation = snapshot_generation();
         // Nothing is touched, `sync.lock` not even created, for a namespace
@@ -643,7 +639,8 @@ impl Store {
             return Ok(None);
         }
         let waiting = Instant::now();
-        let sync_lock = SyncLock::acquire_waiting(paths, deadline, &mut cancelled)?;
+        let sync_lock =
+            SyncLock::acquire_waiting_with_notify(paths, deadline, &mut cancelled, on_wait)?;
         let acquired = Instant::now();
         tracing::debug!(target: "sync_phase", project = %paths.project().display(), phase = "wait", us = acquired.duration_since(waiting).as_micros() as u64);
         let lease = IndexLease::acquire_shared_existing(paths, deadline, cancelled)?;

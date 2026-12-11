@@ -37,8 +37,20 @@ impl RegionGate {
         self.region.as_deref()
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_region(mut self, region: Option<String>) -> Self {
+        self.region = region;
+        self
+    }
+
     /// Whether this daemon answers a call for `worktree`.
     pub(crate) fn check(&self, worktree: &Path) -> Result<(), RequestRefusal> {
+        self.check_with_layer(worktree).map(|_| ())
+    }
+
+    /// Like [`Self::check`], also returning whether `worktree` is a child layer
+    /// (needed to reject `--reanchor` on a root worktree before coalescing).
+    pub(crate) fn check_with_layer(&self, worktree: &Path) -> Result<bool, RequestRefusal> {
         let not_served = |message: String| RequestRefusal {
             message,
             wrong_region: None,
@@ -82,7 +94,7 @@ impl RegionGate {
                 wrong_region: Some((branch, home.region().map(str::to_string))),
             });
         }
-        Ok(())
+        Ok(paths.is_child_layer())
     }
 
     /// This gate as the MCP handler's [`RequestGate`].
