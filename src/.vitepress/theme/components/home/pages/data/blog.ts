@@ -4,9 +4,9 @@ const RELEASES_URL = "https://github.com/HungNguyenThac/rem-graph/releases";
 
 export type BlogCategoryId = "all" | "releases" | "architecture" | "benchmarks";
 
-export interface BlogPostItem {
+export interface BlogPostItem<C extends string = string> {
   id: string;
-  category: Exclude<BlogCategoryId, "all">;
+  category: C;
   categoryLabel: string;
   date: string;
   readTime: string;
@@ -20,7 +20,7 @@ export interface BlogPostItem {
   cta: string;
 }
 
-export interface BlogHubCopy {
+export interface BlogHubCopy<C extends string = string> {
   hero: {
     eyebrow: string;
     title: string;
@@ -30,7 +30,7 @@ export interface BlogHubCopy {
   };
   featured: {
     badge: string;
-    post: BlogPostItem;
+    post: BlogPostItem<C>;
   };
   directory: {
     eyebrow: string;
@@ -38,8 +38,8 @@ export interface BlogHubCopy {
     subtitle: string;
     filterAriaLabel: string;
     countTemplate: string;
-    categories: Array<{ id: BlogCategoryId; label: string }>;
-    posts: BlogPostItem[];
+    categories: Array<{ id: C; label: string }>;
+    posts: BlogPostItem<C>[];
   };
   cta: {
     eyebrow: string;
@@ -50,17 +50,17 @@ export interface BlogHubCopy {
   };
 }
 
-export function filterBlogPosts(
-  posts: readonly BlogPostItem[],
-  category: BlogCategoryId,
-): BlogPostItem[] {
+export function filterBlogPosts<C extends string>(
+  posts: readonly BlogPostItem<C>[],
+  category: C,
+): BlogPostItem<C>[] {
   if (category === "all") return [...posts];
   return posts.filter((post) => post.category === category);
 }
 
-export function countBlogCategory(
-  posts: readonly BlogPostItem[],
-  category: BlogCategoryId,
+export function countBlogCategory<C extends string>(
+  posts: readonly BlogPostItem<C>[],
+  category: C,
 ): number {
   if (category === "all") return posts.length;
   return posts.filter((post) => post.category === category).length;

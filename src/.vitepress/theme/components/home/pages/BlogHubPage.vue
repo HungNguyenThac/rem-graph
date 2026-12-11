@@ -8,25 +8,29 @@ import {
   BLOG_HUB_DATA,
   countBlogCategory,
   filterBlogPosts,
-  type BlogCategoryId,
+  type BlogHubCopy,
   type BlogPostItem,
 } from "./data/blog";
 
 const props = withDefaults(
   defineProps<{
     locale?: HomeLocale;
+    data?: Record<HomeLocale, BlogHubCopy>;
+    pagePath?: string;
   }>(),
   {
     locale: "en",
+    data: () => BLOG_HUB_DATA,
+    pagePath: "/blog",
   },
 );
 
-const activeCategory = ref<BlogCategoryId>("all");
+const activeCategory = ref<string>("all");
 
-const copy = computed(() => BLOG_HUB_DATA[props.locale]);
+const copy = computed(() => props.data[props.locale]);
 const link = (href: string) => localizePath(href, props.locale);
 
-const categoryCount = (catId: BlogCategoryId): number =>
+const categoryCount = (catId: string): number =>
   countBlogCategory(copy.value.directory.posts, catId);
 
 const filteredPosts = computed<BlogPostItem[]>(() =>
@@ -39,13 +43,13 @@ const countSummary = computed(() =>
     .replace("{total}", String(copy.value.directory.posts.length)),
 );
 
-const selectCategory = (catId: BlogCategoryId) => {
+const selectCategory = (catId: string) => {
   activeCategory.value = catId;
 };
 </script>
 
 <template>
-  <MarketingShell :locale="props.locale" page-path="/blog">
+  <MarketingShell :locale="props.locale" :page-path="props.pagePath">
     <PageHero
       :eyebrow="copy.hero.eyebrow"
       :title="copy.hero.title"

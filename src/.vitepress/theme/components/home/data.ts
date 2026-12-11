@@ -33,6 +33,7 @@ const MARKETING_PATHS = new Set([
   "/blog",
   "/contact-us",
   "/support",
+  "/customer-stories",
 ]);
 
 export function localizePath(href: string, locale: HomeLocale): string {
@@ -293,6 +294,7 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
             { title: "Agentic Code Navigation (MCP)", desc: "Deterministic MCP tools for 15+ agents & worktrees", href: "/agentic-ai" },
             { title: "Codebase Knowledge Graph", desc: "38 extractors, MVCC SQLite/FTS5 & Godot audit", href: "/knowledge-graph" },
             { title: "All Use Cases Hub", desc: "Filter RemGraph workflows by AI, architecture & CI", href: "/use-cases" },
+            { title: "Case Studies & Benchmarks", desc: "Click 8.1.7, 39k-file monorepo & Terms Gate proof", href: "/customer-stories" },
           ],
         },
         {
@@ -314,6 +316,7 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
             { title: "Install Guide", desc: "Verified SHA-256 releases for Linux, macOS & Windows", href: "/docs/guide/install" },
             { title: "Configuration", desc: "Tune daemon memory, excludes & semantic search", href: "/docs/guide/configuration" },
             { title: "FAQ", desc: "Common questions about indexing & agents", href: "/docs/reference/faq" },
+            { title: "Support & Diagnostics", desc: "Local --debug-log playbooks, issues & maintainer help", href: "/support" },
             { title: "Contact Maintainers", desc: "Rollout guidance, issues & open-source community", href: "/contact-us" },
           ],
         },
@@ -678,10 +681,11 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           heading: "Resources",
           links: [
             { label: "Engineering Blog", href: "/blog" },
+            { label: "Case Studies", href: "/customer-stories" },
             { label: "Quick Start", href: "/docs/guide/quick-start" },
             { label: "FAQ", href: "/docs/reference/faq" },
+            { label: "Support", href: "/support" },
             { label: "Privacy", href: "/docs/privacy" },
-            { label: "Developers", href: "/docs/developers" },
             { label: "Contact Us", href: "/contact-us" },
           ],
         },
@@ -737,6 +741,7 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
             { title: "智能体代码导航 (MCP)", desc: "为 15+ 编码助手与并行工作树提供确定性 MCP", href: "/agentic-ai" },
             { title: "代码库知识图谱", desc: "38 种解析器、MVCC SQLite/FTS5 与 Godot 审计", href: "/knowledge-graph" },
             { title: "全部应用场景", desc: "按 AI 助手、架构、多工作树与 CI 筛选场景", href: "/use-cases" },
+            { title: "实践案例与基准", desc: "Click 8.1.7、39k 单仓与 Terms Gate 实测验证", href: "/customer-stories" },
           ],
         },
         {
@@ -758,6 +763,7 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
             { title: "安装指南", desc: "带 SHA-256 校验的 Linux、macOS 与 Windows 发布包", href: "/docs/guide/install" },
             { title: "配置说明", desc: "调整守护进程内存、排除规则与语义检索", href: "/docs/guide/configuration" },
             { title: "常见问题", desc: "关于索引、分支隔离与编码助手的常见疑问", href: "/docs/reference/faq" },
+            { title: "技术支持与诊断", desc: "本机 --debug-log 排障手册与 GitHub 开源支持", href: "/support" },
             { title: "联系维护者", desc: "团队部署咨询、问题反馈与开源社区渠道", href: "/contact-us" },
           ],
         },
@@ -1122,10 +1128,11 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           heading: "资源",
           links: [
             { label: "工程博客", href: "/blog" },
+            { label: "实践案例", href: "/customer-stories" },
             { label: "快速上手", href: "/docs/guide/quick-start" },
             { label: "常见问题", href: "/docs/reference/faq" },
+            { label: "技术支持", href: "/support" },
             { label: "隐私说明", href: "/docs/privacy" },
-            { label: "开发者", href: "/docs/developers" },
             { label: "联系我们", href: "/contact-us" },
           ],
         },
@@ -1181,6 +1188,7 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
             { title: "Điều hướng mã Agents (MCP)", desc: "Công cụ MCP xác định cho 15+ agent & đa worktree", href: "/agentic-ai" },
             { title: "Đồ thị tri thức Codebase", desc: "38 ngôn ngữ, MVCC SQLite/FTS5 & kiểm toán Godot", href: "/knowledge-graph" },
             { title: "Trung tâm Use Cases", desc: "Lọc tình huống theo AI Agents, Kiến trúc & CI", href: "/use-cases" },
+            { title: "Case Study & Benchmark", desc: "Kiểm chứng Click 8.1.7, monorepo 39k & Terms Gate", href: "/customer-stories" },
           ],
         },
         {
@@ -1202,6 +1210,7 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
             { title: "Hướng dẫn cài đặt", desc: "Bản phát hành kiểm SHA-256 cho Linux, macOS & Windows", href: "/docs/guide/install" },
             { title: "Cấu hình", desc: "Tinh chỉnh RAM daemon, loại trừ & tìm kiếm ngữ nghĩa", href: "/docs/guide/configuration" },
             { title: "Câu hỏi thường gặp", desc: "Giải đáp về lập index và tích hợp coding agent", href: "/docs/reference/faq" },
+            { title: "Hỗ trợ & Chẩn đoán", desc: "Lệnh --debug-log cục bộ, issues & kênh bảo trì", href: "/support" },
             { title: "Liên hệ nhóm bảo trì", desc: "Trao đổi triển khai, báo lỗi & cộng đồng mã nguồn mở", href: "/contact-us" },
           ],
         },
@@ -1566,10 +1575,11 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           heading: "Tài nguyên",
           links: [
             { label: "Blog kỹ thuật", href: "/blog" },
+            { label: "Case Study", href: "/customer-stories" },
             { label: "Bắt đầu nhanh", href: "/docs/guide/quick-start" },
             { label: "Câu hỏi thường gặp", href: "/docs/reference/faq" },
+            { label: "Hỗ trợ", href: "/support" },
             { label: "Quyền riêng tư", href: "/docs/privacy" },
-            { label: "Nhà phát triển", href: "/docs/developers" },
             { label: "Liên hệ", href: "/contact-us" },
           ],
         },

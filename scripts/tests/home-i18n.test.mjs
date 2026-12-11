@@ -16,6 +16,7 @@ import {
   buildGitHubIssueHref,
   validateContactForm,
 } from "../../src/.vitepress/theme/components/home/pages/data/contact-us.ts";
+import { CUSTOMER_STORIES_DATA } from "../../src/.vitepress/theme/components/home/pages/data/customer-stories.ts";
 
 const MARKETING_SLUGS = [
   "/download",
@@ -41,6 +42,7 @@ const MARKETING_SLUGS = [
   "/blog",
   "/contact-us",
   "/support",
+  "/customer-stories",
 ];
 
 test("localizePath prefixes marketing routes and /docs/* for en and vi while preserving zh", () => {
@@ -152,4 +154,26 @@ test("Contact form validates required fields and builds a prefilled GitHub issue
   assert.equal(url.pathname, "/HungNguyenThac/rem-graph/issues/new");
   assert.match(url.searchParams.get("title") ?? "", /enterprise-layer-lens/);
   assert.match(url.searchParams.get("body") ?? "", /Ada Lovelace/);
+});
+
+test("Customer Stories Hub filters stories by scenario and preserves locale parity", () => {
+  const enStories = CUSTOMER_STORIES_DATA.en.directory.posts;
+  assert.equal(countBlogCategory(enStories, "all"), enStories.length);
+
+  for (const cat of ["monorepo", "ai-agents", "benchmarks"]) {
+    const filtered = filterBlogPosts(enStories, cat);
+    assert.ok(filtered.length > 0);
+    assert.equal(countBlogCategory(enStories, cat), filtered.length);
+    for (const story of filtered) {
+      assert.equal(story.category, cat);
+    }
+  }
+
+  for (const locale of ["zh", "en", "vi"]) {
+    const stories = CUSTOMER_STORIES_DATA[locale].directory.posts;
+    assert.deepEqual(
+      stories.map((s) => s.id),
+      enStories.map((s) => s.id),
+    );
+  }
 });
