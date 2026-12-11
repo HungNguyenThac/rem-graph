@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.59.0](https://github.com/HungNguyenThac/rem-graph/compare/v0.58.0...v0.59.0) (2026-12-11)
+
+
+### Features
+
+* **cli:** make rem-graph status print compact OK by default ([78a3ac2](https://github.com/HungNguyenThac/rem-graph/commit/78a3ac275e01b93b43631e855713568419c5d398))
+* **installer:** install hooks by default and compact status output ([da2ee8b](https://github.com/HungNguyenThac/rem-graph/commit/da2ee8b2cc9de9c2df28c4e2158d723e5b4f9a4b))
+* **installer:** install search, read, and ponytail hooks by default ([02ed1fd](https://github.com/HungNguyenThac/rem-graph/commit/02ed1fd5103c18ac4ac07d72f64b6f8e45bff64c))
+
+
+### Bug Fixes
+
+* **cli:** surface oversized WAL warning in compact status output ([ab29863](https://github.com/HungNguyenThac/rem-graph/commit/ab29863fb4e42b4cc49bbd2fa63031e071534c1f))
+
 ## [0.58.0](https://github.com/HungNguyenThac/rem-graph/compare/v0.57.0...v0.58.0) (2026-12-10)
 
 
