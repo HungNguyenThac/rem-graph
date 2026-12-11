@@ -20,7 +20,7 @@
   border-radius: 16px;
   border: 1px solid var(--rgh-border);
   background: var(--rgh-surface-card);
-  box-shadow: 0 8px 28px rgba(35, 31, 32, 0.05);
+  box-shadow: 0 8px 28px rgba(15, 23, 42, 0.05);
 }
 
 .rgh-root .rgh-cmp-table {
@@ -44,10 +44,10 @@
 }
 
 .rgh-root .rgh-cmp-table thead th.rgh-cmp-col-rg {
-  background: linear-gradient(90deg, rgba(216, 108, 0, 0.14) 0%, rgba(207, 9, 54, 0.12) 100%);
+  background: linear-gradient(90deg, rgba(5, 150, 105, 0.14) 0%, rgba(13, 148, 136, 0.12) 100%);
   color: var(--rgh-ink);
-  border-left: 1px solid rgba(216, 108, 0, 0.25);
-  border-right: 1px solid rgba(216, 108, 0, 0.25);
+  border-left: 1px solid rgba(5, 150, 105, 0.28);
+  border-right: 1px solid rgba(5, 150, 105, 0.28);
 }
 
 .rgh-root .rgh-cmp-col-criterion {
@@ -96,9 +96,9 @@
 }
 
 .rgh-root .rgh-cmp-cell-rg {
-  background: rgba(216, 108, 0, 0.045);
-  border-left: 1px solid rgba(216, 108, 0, 0.2);
-  border-right: 1px solid rgba(216, 108, 0, 0.2);
+  background: rgba(5, 150, 105, 0.05);
+  border-left: 1px solid rgba(5, 150, 105, 0.2);
+  border-right: 1px solid rgba(5, 150, 105, 0.2);
 }
 
 .rgh-root .rgh-cmp-cell-alt {
@@ -163,16 +163,16 @@
 }
 
 .dark .rgh-root .rgh-cmp-cell-rg {
-  background: rgba(255, 197, 0, 0.055);
-  border-left-color: rgba(255, 197, 0, 0.24);
-  border-right-color: rgba(255, 197, 0, 0.24);
+  background: rgba(52, 211, 153, 0.06);
+  border-left-color: rgba(52, 211, 153, 0.24);
+  border-right-color: rgba(52, 211, 153, 0.24);
 }
 
 .dark .rgh-root .rgh-cmp-table thead th.rgh-cmp-col-rg {
-  background: linear-gradient(90deg, rgba(255, 197, 0, 0.16) 0%, rgba(207, 9, 54, 0.18) 100%);
+  background: linear-gradient(90deg, rgba(16, 185, 129, 0.2) 0%, rgba(14, 165, 233, 0.16) 100%);
   color: #ffffff;
-  border-left-color: rgba(255, 197, 0, 0.3);
-  border-right-color: rgba(255, 197, 0, 0.3);
+  border-left-color: rgba(52, 211, 153, 0.34);
+  border-right-color: rgba(52, 211, 153, 0.34);
 }
 
 .rgh-root .rgh-cmp-cell-summary {
@@ -216,7 +216,7 @@
   font-size: 11.5px;
   font-weight: 600;
   letter-spacing: 0.08em;
-  background: linear-gradient(90deg, #d86c00 0%, #cf0936 55%, #98007f 100%);
+  background: linear-gradient(90deg, #059669 0%, #0d9488 100%);
   color: #ffffff;
 }
 

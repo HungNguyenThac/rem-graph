@@ -322,8 +322,6 @@ defineExpose({ rootRef });
                   :id="`rgh-dd-${group.id}`"
                   class="rgh-dropdown"
                   :class="group.layout === 'wide' ? 'is-wide' : 'is-compact'"
-                  @mouseenter="cancelCloseMenu"
-                  @mouseleave="scheduleCloseMenu"
                 >
                   <div
                     class="rgh-mega-grid"
@@ -423,8 +421,6 @@ defineExpose({ rootRef });
                 class="rgh-lang-menu"
                 :class="{ 'is-open': openMenu === 'lang' }"
                 :aria-label="copy.nav.langAria"
-                @mouseenter="cancelCloseMenu"
-                @mouseleave="scheduleCloseMenu"
               >
                 <a
                   v-for="loc in LOCALE_LINKS"

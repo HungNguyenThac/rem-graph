@@ -108,8 +108,8 @@ class PrepareSiteTests(unittest.TestCase):
         custom_css = prepare_site.SRC / ".vitepress" / "theme" / "custom.css"
         generated = prepare_site.build_nojs_dark_css(custom_css)
         self.assertIn("@media (prefers-color-scheme: dark)", generated)
-        self.assertIn("--rgh-bg: #161415;", generated)
-        self.assertIn("--rgh-ink: #f5f3f2;", generated)
+        self.assertIn("--rgh-bg: #1b1b1f;", generated)
+        self.assertIn("--rgh-ink: #f4f4f5;", generated)
         self.assertIn('.rg-status-tag[data-status="preview"]', generated)
         self.assertIn('.rg-screen-figure[data-has-dark="true"] .rg-screen-dark', generated)
 

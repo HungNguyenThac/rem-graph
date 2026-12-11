@@ -32,43 +32,43 @@
 /* Landing page theme tokens — light defaults (dark overrides live in custom.css @dark-tokens so nojs-dark.css stays in sync) */
 :root {
   --rgh-bg: #ffffff;
-  --rgh-surface: #faf9f8;
-  --rgh-surface-alt: #f4f1ee;
+  --rgh-surface: #f6f6f7;
+  --rgh-surface-alt: #eef0f3;
   --rgh-surface-card: #ffffff;
-  --rgh-ink: #231f20;
-  --rgh-ink-muted: #555051;
-  --rgh-ink-soft: #666162;
-  --rgh-border: #e7e3df;
-  --rgh-border-subtle: #efece9;
+  --rgh-ink: #18181b;
+  --rgh-ink-muted: #52525b;
+  --rgh-ink-soft: #63636e;
+  --rgh-border: #e2e2e3;
+  --rgh-border-subtle: #ededf0;
   --rgh-nav-bg: rgba(255, 255, 255, 0.94);
-  --rgh-nav-border: #e8e5e3;
-  --rgh-nav-shadow: rgba(35, 31, 32, 0.06);
+  --rgh-nav-border: #e2e2e3;
+  --rgh-nav-shadow: rgba(15, 23, 42, 0.06);
   --rgh-nav-hover: rgba(0, 0, 0, 0.05);
   --rgh-dropdown-bg: #ffffff;
-  --rgh-dropdown-hover: #faf9f8;
-  --rgh-pill-bg: rgba(255, 255, 255, 0.92);
-  --rgh-pill-border: #d48aa8;
-  --rgh-pill-ink: #8e1c56;
-  --rgh-accent-link: #8f0077;
-  --rgh-eyebrow-crimson: #a81750;
-  --rgh-eyebrow-plum: #7f1270;
-  --rgh-eyebrow-amber: #a33f05;
-  --rgh-tag-bg: #faf9f8;
+  --rgh-dropdown-hover: #f6f6f7;
+  --rgh-pill-bg: rgba(5, 150, 105, 0.08);
+  --rgh-pill-border: rgba(5, 150, 105, 0.34);
+  --rgh-pill-ink: #047857;
+  --rgh-accent-link: #047857;
+  --rgh-eyebrow-crimson: #047857;
+  --rgh-eyebrow-plum: #0f766e;
+  --rgh-eyebrow-amber: #b45309;
+  --rgh-tag-bg: #f6f6f7;
   --rgh-tag-alt-bg: #ffffff;
-  --rgh-tag-ink: #575253;
+  --rgh-tag-ink: #52525b;
   --rgh-icon-bg: #ffffff;
-  --rgh-compare-foot-bg: #fffdfb;
-  --rgh-dark-band: #231f20;
-  --rgh-dark-elev: #2b2728;
-  --rgh-dark-panel: #272324;
-  --rgh-dark-stage: #1f1b1c;
-  --rgh-focus-light: #98007f;
-  --rgh-focus-dark: #ffc500;
+  --rgh-compare-foot-bg: #f8faf9;
+  --rgh-dark-band: #161618;
+  --rgh-dark-elev: #202127;
+  --rgh-dark-panel: #1b1b1f;
+  --rgh-dark-stage: #111216;
+  --rgh-focus-light: #059669;
+  --rgh-focus-dark: #34d399;
 }
 
 .rgh-root {
-  --rgh-font-sans: "Inter Variable", "Inter", ui-sans-serif, system-ui, sans-serif;
-  --rgh-font-mono: "DM Mono", ui-monospace, SFMono-Regular, monospace;
+  --rgh-font-sans: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --rgh-font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
 
   font-family: var(--rgh-font-sans);
   color: var(--rgh-ink);
@@ -129,7 +129,7 @@
 /* Top announcement bar */
 .rgh-announcement {
   width: 100%;
-  background: #1b1718;
+  background: #161618;
   color: #ffffff;
   font-size: 13px;
   padding: 10px 16px;
@@ -305,7 +305,7 @@
 }
 
 .rgh-nav.is-dark .rgh-dropdown {
-  background: #231f20;
+  background: #202127;
   border-color: rgba(255, 255, 255, 0.14);
   color: #ffffff;
   box-shadow: 0 24px 54px rgba(0, 0, 0, 0.45);
@@ -370,7 +370,7 @@
 }
 
 .rgh-nav.is-dark .rgh-dropdown-title-text {
-  color: #f472b6;
+  color: #34d399;
 }
 
 .rgh-dropdown-desc {
@@ -466,7 +466,7 @@
 }
 
 .rgh-nav.is-dark .rgh-mega-footer-link.is-compare {
-  color: #f472b6;
+  color: #34d399;
 }
 
 .rgh-nav-right {
@@ -561,7 +561,7 @@
 }
 
 .rgh-nav.is-dark .rgh-lang-menu {
-  background: #231f20;
+  background: #202127;
   border-color: rgba(255, 255, 255, 0.14);
   color: #ffffff;
   box-shadow: 0 20px 46px rgba(0, 0, 0, 0.45);
@@ -596,7 +596,7 @@
 
 .rgh-nav.is-dark .rgh-lang-option.is-active {
   background: rgba(255, 255, 255, 0.12);
-  color: #f472b6;
+  color: #34d399;
 }
 
 .rgh-lang-option-code {
@@ -649,7 +649,7 @@
 
 .rgh-nav.is-dark .rgh-lang-link.is-active {
   background: #ffffff;
-  color: #1b1718 !important;
+  color: #161618 !important;
 }
 
 .rgh-theme-btn {
@@ -701,7 +701,7 @@
 
 .rgh-nav.is-dark .rgh-github-link:hover {
   background: rgba(255, 255, 255, 0.14);
-  color: #ffc500 !important;
+  color: #34d399 !important;
 }
 
 .rgh-download-btn {
@@ -723,7 +723,7 @@
 
 .rgh-nav.is-dark .rgh-download-btn {
   background: #ffffff;
-  color: #1b1718 !important;
+  color: #161618 !important;
 }
 
 .rgh-mobile-actions {
@@ -915,8 +915,8 @@
   width: 8px;
   height: 8px;
   border-radius: 9999px;
-  background: #c2185b;
-  box-shadow: 0 0 0 3px rgba(216, 27, 96, 0.24);
+  background: #059669;
+  box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.22);
 }
 
 .rgh-h1 {
@@ -952,12 +952,12 @@
   font-size: 14px;
   font-weight: 600;
   color: #ffffff !important;
-  background: linear-gradient(90deg, #cf0936 0%, #98007f 100%);
-  box-shadow: 0 2px 8px rgba(152, 0, 127, 0.22);
+  background: linear-gradient(90deg, #059669 0%, #047857 100%);
+  box-shadow: 0 2px 8px rgba(5, 150, 105, 0.24);
 }
 
 .rgh-btn-gradient:hover {
-  background: linear-gradient(90deg, #b80830 0%, #80006b 100%);
+  background: linear-gradient(90deg, #047857 0%, #065f46 100%);
 }
 
 .rgh-btn-outline {
@@ -988,11 +988,11 @@
   font-size: 14px;
   font-weight: 600;
   color: #ffffff !important;
-  background: #b83f06;
+  background: #059669;
 }
 
 .rgh-btn-orange:hover {
-  background: #9c3504;
+  background: #047857;
 }
 
 .rgh-btn-orange-grad {
@@ -1004,7 +1004,7 @@
   font-size: 14px;
   font-weight: 600;
   color: #ffffff !important;
-  background: linear-gradient(90deg, #d95a00 0%, #c82436 100%);
+  background: linear-gradient(90deg, #059669 0%, #0d9488 100%);
 }
 
 .rgh-btn-dark-solid {
@@ -1244,9 +1244,9 @@
   line-height: 1;
 }
 
-.rgh-badge-layers { background: #9e0b68; }
-.rgh-badge-ui { background: linear-gradient(90deg, #c84404, #98007f); }
-.rgh-badge-fire { background: #c93712; }
+.rgh-badge-layers { background: #047857; }
+.rgh-badge-ui { background: linear-gradient(90deg, #059669, #0284c7); }
+.rgh-badge-fire { background: #0f766e; }
 
 .rgh-trio-desc {
   margin: 14px 0 32px;
@@ -1268,20 +1268,20 @@
   gap: 8px;
   border-radius: 9999px;
   padding: 6px 16px;
-  background: #2b2627;
+  background: #202127;
   font-family: var(--rgh-font-mono);
   font-size: 11px;
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: rgba(255, 255, 255, 0.92);
-  border: 1px solid rgba(255, 197, 0, 0.45);
+  border: 1px solid rgba(52, 211, 153, 0.45);
 }
 
 .rgh-pill-dark-dot {
   width: 9px;
   height: 9px;
   border-radius: 9999px;
-  background: linear-gradient(45deg, #ffc500, #e10046);
+  background: linear-gradient(45deg, #34d399, #38bdf8);
 }
 
 .rgh-workloads-panel {
@@ -1499,8 +1499,8 @@
   justify-content: center;
   margin-top: 24px;
   border-radius: 8px;
-  border: 1px solid rgba(251, 110, 0, 0.75);
-  background: #2b2627;
+  border: 1px solid rgba(52, 211, 153, 0.65);
+  background: #202127;
   padding: 12px 20px;
   font-size: 14px;
   font-weight: 500;
@@ -1508,7 +1508,7 @@
 }
 
 .rgh-workload-cta:hover {
-  background: #362f31;
+  background: #2a2c34;
 }
 
 .rgh-meta-list {
@@ -1542,7 +1542,7 @@
 .rgh-spectrum {
   height: 1px;
   width: 100%;
-  background: linear-gradient(90deg, #ffc500 0%, #fb6e00 32%, #e10046 68%, #8c0082 100%);
+  background: linear-gradient(90deg, #34d399 0%, #10b981 36%, #0d9488 68%, #0284c7 100%);
   opacity: 0.85;
 }
 
@@ -1766,7 +1766,7 @@
   margin-top: 48px;
   border-radius: 16px;
   padding: 1px;
-  background: linear-gradient(90deg, #ffc500 0%, #fb6e00 32%, #e10046 68%, #8c0082 100%);
+  background: linear-gradient(90deg, #34d399 0%, #10b981 36%, #0d9488 68%, #0284c7 100%);
   box-shadow: 0 8px 30px rgba(35, 31, 32, 0.06);
 }
 
@@ -1778,7 +1778,7 @@
 
 .rgh-compare-bar {
   height: 8px;
-  background: linear-gradient(90deg, #ffc500 0%, #fb6e00 32%, #e10046 68%, #8c0082 100%);
+  background: linear-gradient(90deg, #34d399 0%, #10b981 36%, #0d9488 68%, #0284c7 100%);
 }
 
 .rgh-compare-top {
@@ -1899,14 +1899,14 @@
   font-size: 13.5px;
   font-weight: 600;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  background: #2e2a2b;
+  background: #272830;
   color: rgba(255, 255, 255, 0.78);
   cursor: pointer;
 }
 
 .rgh-cs-tab.is-active {
   border-color: transparent;
-  background: linear-gradient(90deg, #d86c00 0%, #cf0936 55%, #98007f 100%);
+  background: linear-gradient(90deg, #059669 0%, #0d9488 100%);
   color: #ffffff;
 }
 
@@ -1938,7 +1938,7 @@
 }
 
 .rgh-cs-quote-hi {
-  color: #ffb02e;
+  color: #34d399;
 }
 
 .rgh-cs-meta {
@@ -1960,8 +1960,8 @@
   width: 152px;
   height: 152px;
   border-radius: 9999px;
-  background: linear-gradient(135deg, #2b2728 0%, #1c191a 100%);
-  border: 1px solid rgba(255, 197, 0, 0.45);
+  background: linear-gradient(135deg, #202127 0%, #161618 100%);
+  border: 1px solid rgba(52, 211, 153, 0.45);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1976,7 +1976,7 @@
   font-size: 32px;
   font-weight: 800;
   letter-spacing: -0.03em;
-  color: #ffc500;
+  color: #34d399;
 }
 
 .rgh-cs-stat-sub {
@@ -2091,7 +2091,7 @@
 .rgh-install-card {
   border-radius: 16px;
   padding: 1px;
-  background: linear-gradient(90deg, #ffc500 0%, #fb6e00 35%, #e10046 70%, #8c0082 100%);
+  background: linear-gradient(90deg, #34d399 0%, #10b981 36%, #0d9488 70%, #0284c7 100%);
   min-width: 0;
 }
 
@@ -2274,7 +2274,7 @@
 
 /* Footer */
 .rgh-footer {
-  background: #1b1718;
+  background: #161618;
   color: #ffffff;
   padding: 64px 0 48px;
 }

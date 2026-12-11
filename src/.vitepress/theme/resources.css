@@ -14,7 +14,7 @@
 .rgh-root .rgh-blog-featured:hover {
   border-color: var(--rgh-pill-border);
   transform: translateY(-2px);
-  box-shadow: 0 12px 30px rgba(35, 31, 32, 0.08);
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.08);
 }
 
 @media (min-width: 900px) {
@@ -31,7 +31,7 @@
   overflow: hidden;
   border-radius: 12px;
   border: 1px solid var(--rgh-border-subtle);
-  background: #1a1718;
+  background: #161618;
   aspect-ratio: 16 / 9;
 }
 
@@ -145,8 +145,8 @@
 
 .rgh-root .rgh-contact-input:focus {
   outline: none;
-  border-color: #d86c00;
-  box-shadow: 0 0 0 3px rgba(216, 108, 0, 0.16);
+  border-color: #059669;
+  box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.18);
 }
 
 .rgh-root .rgh-contact-input[aria-invalid="true"] {
@@ -181,7 +181,7 @@
   margin-top: 22px;
   padding: 22px;
   border-radius: 14px;
-  border: 1px solid rgba(216, 108, 0, 0.45);
+  border: 1px solid rgba(5, 150, 105, 0.45);
   background: var(--rgh-surface);
   display: flex;
   flex-direction: column;

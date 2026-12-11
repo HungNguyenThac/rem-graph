@@ -33,7 +33,7 @@
 
 .rgh-root .rgh-prim-band.is-dark .rgh-btn-outline:hover {
   background: #ffffff;
-  color: #231f20 !important;
+  color: #18181b !important;
 }
 
 .rgh-root .rgh-prim-band.is-dark .rgh-prim-pill {
@@ -52,7 +52,7 @@
 }
 
 .rgh-root .rgh-prim-band.is-dark .rgh-prim-eyebrow {
-  color: #f48fb1;
+  color: #34d399;
 }
 
 .rgh-root .rgh-prim-h2 {
@@ -289,7 +289,7 @@
 }
 
 .rgh-root .rgh-prim-band.is-dark .rgh-sub-stat-val {
-  color: #ffc500;
+  color: #34d399;
 }
 
 .rgh-root .rgh-sub-stat-label {
@@ -346,7 +346,7 @@
 
 .rgh-root .rgh-prim-band.is-dark .rgh-sub-tab {
   border-color: rgba(255, 255, 255, 0.14);
-  background: #2e2a2b;
+  background: #272830;
   color: rgba(255, 255, 255, 0.8);
 }
 
@@ -361,7 +361,7 @@
 
 .rgh-root .rgh-sub-tab.is-active {
   border-color: transparent;
-  background: linear-gradient(90deg, #d86c00 0%, #cf0936 55%, #98007f 100%);
+  background: linear-gradient(90deg, #059669 0%, #0d9488 100%);
   color: #ffffff;
 }
 
@@ -400,7 +400,7 @@
 .rgh-root .rgh-sub-code-card {
   border-radius: 12px;
   border: 1px solid rgba(255, 255, 255, 0.12);
-  background: #231f20;
+  background: #161618;
   color: #ffffff;
   overflow: hidden;
   min-width: 0;
@@ -597,7 +597,7 @@
 }
 
 .rgh-root .rgh-prim-band.is-dark .rgh-sub-card-tag {
-  color: #ffc500;
+  color: #34d399;
 }
 
 .rgh-root .rgh-sub-card-title {
@@ -713,7 +713,7 @@
 .rgh-root .rgh-flow-stage {
   padding: 16px 14px;
   background:
-    radial-gradient(circle at 50% 0%, rgba(245, 158, 11, 0.08), transparent 62%),
+    radial-gradient(circle at 50% 0%, rgba(16, 185, 129, 0.1), transparent 62%),
     var(--rgh-dark-stage);
   overflow: hidden;
 }
@@ -786,8 +786,8 @@
 }
 
 .rgh-root .rgh-uc-cmp-card.is-accent {
-  border-color: rgba(216, 108, 0, 0.45);
-  box-shadow: 0 12px 32px rgba(216, 108, 0, 0.08);
+  border-color: rgba(5, 150, 105, 0.45);
+  box-shadow: 0 12px 32px rgba(5, 150, 105, 0.08);
 }
 
 .rgh-root .rgh-prim-band.is-dark .rgh-uc-cmp-card {
@@ -796,8 +796,8 @@
 }
 
 .rgh-root .rgh-prim-band.is-dark .rgh-uc-cmp-card.is-accent {
-  border-color: rgba(255, 197, 0, 0.55);
-  background: linear-gradient(180deg, rgba(255, 197, 0, 0.06), rgba(35, 31, 32, 0.95));
+  border-color: rgba(52, 211, 153, 0.52);
+  background: linear-gradient(180deg, rgba(16, 185, 129, 0.08), rgba(27, 27, 31, 0.96));
   box-shadow: 0 16px 38px rgba(0, 0, 0, 0.28);
 }
 
@@ -816,7 +816,7 @@
 
 .rgh-root .rgh-uc-cmp-card.is-accent .rgh-uc-cmp-badge {
   border-color: transparent;
-  background: linear-gradient(90deg, #d86c00 0%, #cf0936 55%, #98007f 100%);
+  background: linear-gradient(90deg, #059669 0%, #0d9488 100%);
   color: #ffffff;
 }
 

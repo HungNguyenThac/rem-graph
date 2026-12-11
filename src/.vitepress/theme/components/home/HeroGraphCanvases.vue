@@ -126,9 +126,9 @@ onMounted(() => {
   }
 
   const colorForT = (t: number, alpha: number) => {
-    const r = Math.round(234 + (142 - 234) * t);
-    const g = Math.round(91 + (19 - 91) * t);
-    const b = Math.round(44 + (126 - 44) * t);
+    const r = Math.round(16 + (2 - 16) * t);
+    const g = Math.round(185 + (132 - 185) * t);
+    const b = Math.round(129 + (199 - 129) * t);
     return `rgba(${r}, ${g}, ${b}, ${alpha})`;
   };
 
@@ -176,9 +176,9 @@ onMounted(() => {
     wwgCtx.clearRect(0, 0, w, h);
 
     const grad = wwgCtx.createLinearGradient(w * 0.15, 0, w * 0.85, h);
-    grad.addColorStop(0, "rgba(244, 108, 48, 0.75)");
-    grad.addColorStop(0.45, "rgba(218, 28, 92, 0.78)");
-    grad.addColorStop(1, "rgba(142, 18, 128, 0.75)");
+    grad.addColorStop(0, "rgba(16, 185, 129, 0.72)");
+    grad.addColorStop(0.45, "rgba(13, 148, 136, 0.76)");
+    grad.addColorStop(1, "rgba(2, 132, 199, 0.72)");
     wwgCtx.strokeStyle = grad;
     wwgCtx.lineWidth = 1.05;
 
@@ -329,11 +329,11 @@ onMounted(() => {
       kgCtx.lineWidth = 1.1;
       kgCtx.stroke();
 
-      kgCtx.shadowColor = isDark.value ? "rgba(0, 0, 0, 0.45)" : "rgba(35, 31, 32, 0.14)";
+      kgCtx.shadowColor = isDark.value ? "rgba(0, 0, 0, 0.45)" : "rgba(15, 23, 42, 0.14)";
       kgCtx.shadowBlur = 14;
       kgCtx.shadowOffsetY = 4;
       drawRoundedPill(kgCtx, px, py, pillW, pillH, 8);
-      kgCtx.fillStyle = isDark.value ? "rgba(35, 31, 32, 0.96)" : "rgba(255, 255, 255, 0.97)";
+      kgCtx.fillStyle = isDark.value ? "rgba(27, 27, 31, 0.96)" : "rgba(255, 255, 255, 0.97)";
       kgCtx.fill();
 
       kgCtx.shadowColor = "transparent";
@@ -346,13 +346,13 @@ onMounted(() => {
       kgCtx.fillStyle = colorForT(activeNode.hueMix, 1);
       kgCtx.fill();
 
-      kgCtx.font = '500 10px "DM Mono", ui-monospace, monospace';
-      kgCtx.fillStyle = isDark.value ? "#ffc500" : colorForT(activeNode.hueMix, 0.95);
+      kgCtx.font = '500 10px "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace';
+      kgCtx.fillStyle = isDark.value ? "#34d399" : "#047857";
       kgCtx.textBaseline = "middle";
       kgCtx.fillText(flowText, px + padX + 10, screenY + 0.5);
 
       kgCtx.font = '600 12.5px "Inter Variable", Inter, system-ui, sans-serif';
-      kgCtx.fillStyle = isDark.value ? "#f5f3f2" : "#231F20";
+      kgCtx.fillStyle = isDark.value ? "#f4f4f5" : "#18181b";
       kgCtx.fillText(nameText, px + padX + 10 + flowW + 8, screenY + 0.5);
 
       kgCtx.restore();

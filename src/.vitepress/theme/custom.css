@@ -22,37 +22,37 @@
   --vp-code-lang-color: #a1a1aa;
 
   /* Landing page dark theme tokens (shared by JS .dark toggle and generated nojs-dark.css) */
-  --rgh-bg: #161415;
-  --rgh-surface: #1d1a1b;
-  --rgh-surface-alt: #242021;
-  --rgh-surface-card: #1f1b1c;
-  --rgh-ink: #f5f3f2;
-  --rgh-ink-muted: #c8c2c4;
-  --rgh-ink-soft: #b2abae;
+  --rgh-bg: #1b1b1f;
+  --rgh-surface: #202127;
+  --rgh-surface-alt: #272830;
+  --rgh-surface-card: #202127;
+  --rgh-ink: #f4f4f5;
+  --rgh-ink-muted: #c4c4cc;
+  --rgh-ink-soft: #a1a1aa;
   --rgh-border: rgba(255, 255, 255, 0.12);
   --rgh-border-subtle: rgba(255, 255, 255, 0.08);
-  --rgh-nav-bg: rgba(26, 22, 23, 0.94);
+  --rgh-nav-bg: rgba(27, 27, 31, 0.94);
   --rgh-nav-border: rgba(255, 255, 255, 0.14);
-  --rgh-nav-shadow: rgba(0, 0, 0, 0.4);
+  --rgh-nav-shadow: rgba(0, 0, 0, 0.42);
   --rgh-nav-hover: rgba(255, 255, 255, 0.1);
-  --rgh-dropdown-bg: #231f20;
+  --rgh-dropdown-bg: #202127;
   --rgh-dropdown-hover: rgba(255, 255, 255, 0.08);
-  --rgh-pill-bg: rgba(216, 27, 96, 0.16);
-  --rgh-pill-border: rgba(244, 114, 182, 0.48);
-  --rgh-pill-ink: #f9a8d4;
-  --rgh-accent-link: #ffc500;
-  --rgh-eyebrow-crimson: #fb7185;
-  --rgh-eyebrow-plum: #e879f9;
+  --rgh-pill-bg: rgba(16, 185, 129, 0.16);
+  --rgh-pill-border: rgba(52, 211, 153, 0.48);
+  --rgh-pill-ink: #6ee7b7;
+  --rgh-accent-link: #34d399;
+  --rgh-eyebrow-crimson: #34d399;
+  --rgh-eyebrow-plum: #38bdf8;
   --rgh-eyebrow-amber: #fbbf24;
-  --rgh-tag-bg: #242021;
-  --rgh-tag-alt-bg: #1e1a1b;
-  --rgh-tag-ink: #d6d0d2;
-  --rgh-icon-bg: #2b2627;
-  --rgh-compare-foot-bg: #191617;
-  --rgh-dark-band: #1b1718;
-  --rgh-dark-elev: #242021;
-  --rgh-dark-panel: #211d1e;
-  --rgh-dark-stage: #171415;
+  --rgh-tag-bg: #272830;
+  --rgh-tag-alt-bg: #202127;
+  --rgh-tag-ink: #d4d4d8;
+  --rgh-icon-bg: #272830;
+  --rgh-compare-foot-bg: #1e1f24;
+  --rgh-dark-band: #161618;
+  --rgh-dark-elev: #202127;
+  --rgh-dark-panel: #1c1d22;
+  --rgh-dark-stage: #111216;
   /* @dark-tokens:end */
 }
 
