@@ -2329,7 +2329,7 @@ fn run_with_backoff(
 /// acquisition timed out behind a long foreground `index`. Only contention is
 /// retried in place with backoff; a timed-out lease counted as a sync failure
 /// would drop the batch and push auto-sync toward being disabled.
-fn is_lock_contention(err: &anyhow::Error) -> bool {
+pub fn is_lock_contention(err: &anyhow::Error) -> bool {
     use rem_graph_store::{IndexLeaseError, StoreError};
     let lease_timed_out = err.chain().any(|cause| {
         matches!(

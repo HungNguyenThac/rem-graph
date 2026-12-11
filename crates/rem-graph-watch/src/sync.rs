@@ -128,9 +128,17 @@ impl SyncCancellation {
         )
     }
 
+    /// Count this sync in, and wait for its turn in FIFO arrival order; a
+    /// cancellation ends the wait at once (the sync then stops before taking
+    /// any lease).
+    #[must_use]
+    pub fn acquire_turn(&self) -> SyncTurnGuard<'_> {
+        self.enter()
+    }
+
     /// Count this sync in, and wait for its turn; a cancellation ends the
     /// wait at once (the sync then stops before taking any lease).
-    fn enter(&self) -> SyncCancellationGuard<'_> {
+    fn enter(&self) -> SyncTurnGuard<'_> {
         self.running
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let ticket = self
@@ -153,7 +161,7 @@ impl SyncCancellation {
         {
             *since = Instant::now();
         }
-        SyncCancellationGuard(self, ticket)
+        SyncTurnGuard(self, ticket)
     }
 
     /// How long the sync that holds the turn has been running; `None` when
@@ -172,9 +180,20 @@ impl SyncTurns {
     }
 }
 
-struct SyncCancellationGuard<'a>(&'a SyncCancellation, u64);
+/// RAII proof that a caller holds the active FIFO turn of a [`SyncCancellation`].
+/// Dropping it passes the turn to the next waiter and decrements `active_syncs`.
+#[derive(Debug)]
+pub struct SyncTurnGuard<'a>(&'a SyncCancellation, u64);
 
-impl Drop for SyncCancellationGuard<'_> {
+impl SyncTurnGuard<'_> {
+    /// Whether this turn belongs to `cancel`'s shared FIFO turn queue.
+    #[must_use]
+    pub fn belongs_to(&self, cancel: &SyncCancellation) -> bool {
+        Arc::ptr_eq(&self.0.turns, &cancel.turns)
+    }
+}
+
+impl Drop for SyncTurnGuard<'_> {
     fn drop(&mut self) {
         let ticket = self.1;
         // Leave the queue wherever this sync is in it: the turn passes on when
@@ -363,7 +382,55 @@ pub fn sync_project_once_cancellable(
     let project_root = project_root.as_ref();
     let paths = index_paths(project_root)?;
     let scope = ProjectScope::load(project_root, &paths)?;
-    sync_project_once_with_scope(project_root, &paths, &scope, Some(cancel), false, |_, _| {})
+    sync_project_once_with_scope(
+        project_root,
+        &paths,
+        &scope,
+        Some(cancel),
+        true,
+        false,
+        |_, _| {},
+    )
+}
+
+/// Like [`sync_project_once_with_progress`] / [`sync_project_reanchor_with_progress`],
+/// executed by a coordinator that ALREADY holds a [`SyncTurnGuard`] on `cancel`
+/// (avoiding double-entry into `SyncTurns` while still observing cancellation
+/// and streaming per-file progress).
+pub fn sync_project_with_turn(
+    project_root: impl AsRef<Path>,
+    cancel: &SyncCancellation,
+    turn: &SyncTurnGuard<'_>,
+    reanchor: bool,
+    on_progress: impl FnMut(usize, usize),
+) -> Result<SyncOutcome> {
+    let project_root = project_root.as_ref();
+    if !turn.belongs_to(cancel) {
+        bail!("sync turn guard does not belong to the supplied cancellation");
+    }
+    if cancel.is_cancelled() {
+        bail!(
+            "sync of {} was cancelled before starting",
+            project_root.display()
+        );
+    }
+    let paths = index_paths(project_root)?;
+    if reanchor && !paths.is_child_layer() {
+        bail!(
+            "{} is the root of its index, which has no parent to re-anchor on; `rem-graph sync --reanchor` runs in a child layer's worktree",
+            project_root.display()
+        );
+    }
+    let scope = ProjectScope::load(project_root, &paths)?;
+    sync_project_once_with_scope(
+        project_root,
+        &paths,
+        &scope,
+        Some(cancel),
+        false,
+        reanchor,
+        on_progress,
+    )
 }
 
 /// Like [`sync_project_once`] but invokes `on_progress(done, total)` after each
@@ -377,7 +444,7 @@ pub fn sync_project_once_with_progress(
     let project_root = project_root.as_ref();
     let paths = index_paths(project_root)?;
     let scope = ProjectScope::load(project_root, &paths)?;
-    sync_project_once_with_scope(project_root, &paths, &scope, None, false, on_progress)
+    sync_project_once_with_scope(project_root, &paths, &scope, None, true, false, on_progress)
 }
 
 /// [`sync_project_once_with_progress`] that first re-anchors the child layer
@@ -399,7 +466,7 @@ pub fn sync_project_reanchor_with_progress(
         );
     }
     let scope = ProjectScope::load(project_root, &paths)?;
-    sync_project_once_with_scope(project_root, &paths, &scope, None, true, on_progress)
+    sync_project_once_with_scope(project_root, &paths, &scope, None, true, true, on_progress)
 }
 
 /// A sync of a child layer refused because git is merging or rebasing its
@@ -506,6 +573,7 @@ fn sync_project_once_with_scope(
     paths: &IndexPaths,
     scope: &ProjectScope,
     cancel: Option<&SyncCancellation>,
+    enter_turn: bool,
     reanchor: bool,
     mut on_progress: impl FnMut(usize, usize),
 ) -> Result<SyncOutcome> {
@@ -521,6 +589,7 @@ fn sync_project_once_with_scope(
         paths,
         scope,
         cancel,
+        enter_turn,
         reanchor,
         &mut on_progress,
     );
@@ -537,6 +606,7 @@ fn sync_project_once_unchecked(
     paths: &IndexPaths,
     scope: &ProjectScope,
     cancel: Option<&SyncCancellation>,
+    enter_turn: bool,
     reanchor: bool,
     mut on_progress: impl FnMut(usize, usize),
 ) -> Result<SyncOutcome> {
@@ -550,7 +620,9 @@ fn sync_project_once_unchecked(
     // the incremental writer for a corroborated Current namespace or the
     // lease-retaining authorization that escalates to a forced full migration.
     // Future/Corrupt/unauthorized-Uninitialized fail here, before any byte moves.
-    let _active = cancel.map(SyncCancellation::enter);
+    let _active = enter_turn
+        .then(|| cancel.map(SyncCancellation::enter))
+        .flatten();
     match open_sync_writer(paths, cancel)? {
         SyncWriter::Incremental(mut store) => {
             let body = (|| {
@@ -941,6 +1013,7 @@ fn sync_changed_paths_current_scope(
                 &paths,
                 &scope,
                 cancel,
+                true,
                 true,
                 |_, _| {},
             )
@@ -3540,6 +3613,47 @@ pub(crate) mod tests {
         waiter.join().unwrap();
         drop(held);
         assert_eq!(cancel.active_syncs(), 0);
+    }
+
+    #[test]
+    fn acquire_turn_guard_rejects_foreign_cancellation_and_cancelled_state() {
+        let cancel_a = SyncCancellation::new();
+        let cancel_b = SyncCancellation::new();
+        let child_a = cancel_a.child();
+
+        let turn_a = cancel_a.acquire_turn();
+        assert!(turn_a.belongs_to(&cancel_a));
+        assert!(turn_a.belongs_to(&child_a));
+        assert!(!turn_a.belongs_to(&cancel_b));
+
+        let err = sync_project_with_turn(
+            Path::new("/nonexistent"),
+            &cancel_b,
+            &turn_a,
+            false,
+            |_, _| {},
+        )
+        .expect_err("foreign turn guard must fail closed");
+        assert!(
+            err.to_string().contains("does not belong"),
+            "unexpected error: {err}"
+        );
+
+        cancel_a.cancel();
+        let err = sync_project_with_turn(
+            Path::new("/nonexistent"),
+            &cancel_a,
+            &turn_a,
+            false,
+            |_, _| {},
+        )
+        .expect_err("cancelled turn must fail closed before touching disk");
+        assert!(
+            err.to_string().contains("cancelled"),
+            "unexpected error: {err}"
+        );
+        drop(turn_a);
+        assert_eq!(cancel_a.active_syncs(), 0);
     }
 
     thread_local! {

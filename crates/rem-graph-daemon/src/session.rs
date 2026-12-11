@@ -3,7 +3,7 @@ use std::io::{BufRead, BufReader, Cursor, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 #[cfg(unix)]
@@ -12,7 +12,11 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tracing::debug;
 
-use crate::control::{ControlAck, ControlFrame, encode_control_line, parse_control_frame};
+use crate::control::{
+    ControlAck, ControlFrame, SYNC_HEARTBEAT_INTERVAL, SyncPhase, SyncStreamFrame, SyncWireOutcome,
+    encode_control_line, parse_control_frame,
+};
+use crate::sync_queue::{SyncBatchState, SyncCoordinator, SyncErrorCode, SyncSubmitError};
 use crate::transport::{AsyncStream, Stream};
 
 /// Max milliseconds the PROXY waits for the daemon's one-line versioned hello
@@ -321,6 +325,10 @@ pub(crate) struct ControlHandle {
     tx: tokio::sync::mpsc::UnboundedSender<ShutdownRequest>,
     /// The daemon's live status, for a status frame.
     status: Option<Arc<dyn Fn() -> serde_json::Value + Send + Sync>>,
+    /// Coalesced sync coordinator for `action = "sync"` streaming frames.
+    sync: Option<Arc<SyncCoordinator>>,
+    /// Heartbeat cadence for streaming sync control frames.
+    heartbeat_interval: Duration,
 }
 
 impl ControlHandle {
@@ -332,6 +340,8 @@ impl ControlHandle {
             identity: Arc::from(identity),
             tx,
             status: None,
+            sync: None,
+            heartbeat_interval: SYNC_HEARTBEAT_INTERVAL,
         }
     }
 
@@ -341,6 +351,18 @@ impl ControlHandle {
         status: Arc<dyn Fn() -> serde_json::Value + Send + Sync>,
     ) -> Self {
         self.status = Some(status);
+        self
+    }
+
+    /// Answer `action = "sync"` streaming frames through `coordinator`.
+    pub(crate) fn with_sync(mut self, coordinator: Arc<SyncCoordinator>) -> Self {
+        self.sync = Some(coordinator);
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_heartbeat_interval(mut self, interval: Duration) -> Self {
+        self.heartbeat_interval = interval;
         self
     }
 
@@ -455,7 +477,7 @@ pub(crate) async fn serve_session_async(
             debug!("test hook: closing a control frame's connection unanswered");
             return Ok(());
         }
-        return serve_control_frame(stream, &frame, control.as_ref()).await;
+        return serve_control_frame(stream, &frame, control.as_ref(), &worktrees, closing).await;
     }
     if !run_mcp {
         return Ok(());
@@ -533,6 +555,8 @@ async fn serve_control_frame(
     mut send: AsyncStream,
     frame: &ControlFrame,
     control: Option<&ControlHandle>,
+    worktrees: &Arc<crate::worktrees::Worktrees>,
+    closing: tokio::sync::watch::Receiver<bool>,
 ) -> Result<()> {
     // A status frame changes nothing and answers at once.
     if let Some(status) = control
@@ -543,6 +567,27 @@ async fn serve_control_frame(
             .await?;
         send.flush().await?;
         return Ok(());
+    }
+    // A coalesced sync frame streams queued/heartbeat/progress/done frames
+    // without entering the MCP data-session path or taking a reader lease.
+    if let Some((coordinator, heartbeat_interval)) = control
+        .filter(|control| frame.asks_sync_of(&control.identity))
+        .and_then(|control| {
+            control
+                .sync
+                .as_ref()
+                .map(|sync| (Arc::clone(sync), control.heartbeat_interval))
+        })
+    {
+        return serve_sync_control_frame(
+            send,
+            frame,
+            coordinator,
+            worktrees,
+            closing,
+            heartbeat_interval,
+        )
+        .await;
     }
     let Some(control) = control.filter(|control| control.authorizes(frame)) else {
         send.write_all(refusal_line(frame).as_bytes()).await?;
@@ -573,6 +618,311 @@ async fn serve_control_frame(
     send.flush().await?;
     let _ = done_tx.send(());
     Ok(())
+}
+
+/// Stream one `ControlFrame` `action = "sync"` request through `RegionGate` and
+/// [`SyncCoordinator`], emitting periodic heartbeats and terminating promptly on
+/// client disconnect or daemon shutdown drain.
+async fn serve_sync_control_frame(
+    stream: AsyncStream,
+    frame: &ControlFrame,
+    coordinator: Arc<SyncCoordinator>,
+    worktrees: &Arc<crate::worktrees::Worktrees>,
+    mut closing: tokio::sync::watch::Receiver<bool>,
+    heartbeat_interval: Duration,
+) -> Result<()> {
+    let (mut read_half, mut write_half) = tokio::io::split(stream);
+
+    async fn write_frame<W: tokio::io::AsyncWrite + Unpin>(
+        writer: &mut W,
+        frame: &SyncStreamFrame,
+    ) -> Result<()> {
+        writer
+            .write_all(encode_control_line(frame).as_bytes())
+            .await?;
+        writer.flush().await?;
+        Ok(())
+    }
+
+    if *closing.borrow() {
+        let _ = write_frame(
+            &mut write_half,
+            &SyncStreamFrame::Error {
+                status: SyncErrorCode::Cancelled,
+                message: "daemon is shutting down".to_string(),
+                branch: None,
+                region: None,
+            },
+        )
+        .await;
+        return Ok(());
+    }
+
+    let Some(worktree) = frame.worktree.clone() else {
+        write_frame(
+            &mut write_half,
+            &SyncStreamFrame::Error {
+                status: SyncErrorCode::InvalidRequest,
+                message: "sync control frame must specify a worktree path".to_string(),
+                branch: None,
+                region: None,
+            },
+        )
+        .await?;
+        return Ok(());
+    };
+
+    // Fail-closed region + store + child-layer check off the async executor
+    // (`RegionGate::check_with_layer` reads git/layer metadata on disk).
+    let gate_result = {
+        let worktrees = Arc::clone(worktrees);
+        let worktree = worktree.clone();
+        tokio::task::spawn_blocking(move || worktrees.check_sync_gate(&worktree)).await
+    };
+    let is_child_layer = match gate_result {
+        Ok(Ok(is_child)) => is_child,
+        Ok(Err(refusal)) => {
+            let (status, branch, region) = match refusal.wrong_region {
+                Some((branch, region)) => (SyncErrorCode::WrongRegion, Some(branch), region),
+                None => (SyncErrorCode::NotServed, None, None),
+            };
+            write_frame(
+                &mut write_half,
+                &SyncStreamFrame::Error {
+                    status,
+                    message: refusal.message,
+                    branch,
+                    region,
+                },
+            )
+            .await?;
+            return Ok(());
+        }
+        Err(err) => {
+            write_frame(
+                &mut write_half,
+                &SyncStreamFrame::Error {
+                    status: SyncErrorCode::Failed,
+                    message: format!("region gate task failed: {err}"),
+                    branch: None,
+                    region: None,
+                },
+            )
+            .await?;
+            return Ok(());
+        }
+    };
+
+    // Reject `--reanchor` on root worktrees BEFORE coalescing so an invalid
+    // request never poisons a valid `reanchor = false` waiter in the same batch.
+    if frame.reanchor && !is_child_layer {
+        write_frame(
+            &mut write_half,
+            &SyncStreamFrame::Error {
+                status: SyncErrorCode::InvalidRequest,
+                message: format!(
+                    "{} is the root of its index, which has no parent to re-anchor on; `rem-graph sync --reanchor` runs in a child layer's worktree",
+                    worktree.display()
+                ),
+                branch: None,
+                region: None,
+            },
+        )
+        .await?;
+        return Ok(());
+    }
+
+    let mut sub = match coordinator.submit(&worktree, frame.reanchor) {
+        Ok(sub) => sub,
+        Err(SyncSubmitError::Cancelled) => {
+            write_frame(
+                &mut write_half,
+                &SyncStreamFrame::Error {
+                    status: SyncErrorCode::Cancelled,
+                    message: "daemon is shutting down; sync request cancelled".to_string(),
+                    branch: None,
+                    region: None,
+                },
+            )
+            .await?;
+            return Ok(());
+        }
+        Err(SyncSubmitError::QueueFull { limit }) => {
+            write_frame(
+                &mut write_half,
+                &SyncStreamFrame::Error {
+                    status: SyncErrorCode::QueueFull,
+                    message: format!("daemon sync queue reached its {limit}-waiter limit"),
+                    branch: None,
+                    region: None,
+                },
+            )
+            .await?;
+            return Ok(());
+        }
+    };
+
+    let (mut phase, mut position) = match sub.current() {
+        SyncBatchState::Queued { position } => {
+            write_frame(&mut write_half, &SyncStreamFrame::Queued { position }).await?;
+            (SyncPhase::Queued, Some(position))
+        }
+        SyncBatchState::Running { done, total } => {
+            write_frame(&mut write_half, &SyncStreamFrame::Progress { done, total }).await?;
+            (SyncPhase::Running, None)
+        }
+        SyncBatchState::Done(outcome) => {
+            write_frame(
+                &mut write_half,
+                &SyncStreamFrame::Done {
+                    outcome: SyncWireOutcome::from_outcome(&outcome),
+                },
+            )
+            .await?;
+            return Ok(());
+        }
+        SyncBatchState::Failed(err) => {
+            write_frame(
+                &mut write_half,
+                &SyncStreamFrame::Error {
+                    status: err.code,
+                    message: err.message,
+                    branch: None,
+                    region: None,
+                },
+            )
+            .await?;
+            return Ok(());
+        }
+    };
+
+    let mut heartbeat = tokio::time::interval(heartbeat_interval);
+    heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    heartbeat.tick().await;
+    let mut eof_buf = [0u8; 16];
+
+    loop {
+        if *closing.borrow() {
+            let _ = write_frame(
+                &mut write_half,
+                &SyncStreamFrame::Error {
+                    status: SyncErrorCode::Cancelled,
+                    message: "daemon shutting down".to_string(),
+                    branch: None,
+                    region: None,
+                },
+            )
+            .await;
+            return Ok(());
+        }
+
+        tokio::select! {
+            biased;
+            changed = closing.changed() => {
+                if changed.is_err() || *closing.borrow() {
+                    let _ = write_frame(
+                        &mut write_half,
+                        &SyncStreamFrame::Error {
+                            status: SyncErrorCode::Cancelled,
+                            message: "daemon shutting down".to_string(),
+                            branch: None,
+                            region: None,
+                        },
+                    )
+                    .await;
+                    return Ok(());
+                }
+            }
+            next = sub.changed() => {
+                match next {
+                    Some(SyncBatchState::Queued { position: next_pos }) => {
+                        phase = SyncPhase::Queued;
+                        position = Some(next_pos);
+                        if write_frame(
+                            &mut write_half,
+                            &SyncStreamFrame::Queued { position: next_pos },
+                        )
+                        .await
+                        .is_err()
+                        {
+                            return Ok(());
+                        }
+                    }
+                    Some(SyncBatchState::Running { done, total }) => {
+                        phase = SyncPhase::Running;
+                        position = None;
+                        if write_frame(
+                            &mut write_half,
+                            &SyncStreamFrame::Progress { done, total },
+                        )
+                        .await
+                        .is_err()
+                        {
+                            return Ok(());
+                        }
+                    }
+                    Some(SyncBatchState::Done(outcome)) => {
+                        let _ = write_frame(
+                            &mut write_half,
+                            &SyncStreamFrame::Done {
+                                outcome: SyncWireOutcome::from_outcome(&outcome),
+                            },
+                        )
+                        .await;
+                        return Ok(());
+                    }
+                    Some(SyncBatchState::Failed(err)) => {
+                        let _ = write_frame(
+                            &mut write_half,
+                            &SyncStreamFrame::Error {
+                                status: err.code,
+                                message: err.message,
+                                branch: None,
+                                region: None,
+                            },
+                        )
+                        .await;
+                        return Ok(());
+                    }
+                    None => {
+                        let _ = write_frame(
+                            &mut write_half,
+                            &SyncStreamFrame::Error {
+                                status: SyncErrorCode::Failed,
+                                message: "daemon sync coordinator closed unexpectedly".to_string(),
+                                branch: None,
+                                region: None,
+                            },
+                        )
+                        .await;
+                        return Ok(());
+                    }
+                }
+            }
+            _ = heartbeat.tick() => {
+                if write_frame(
+                    &mut write_half,
+                    &SyncStreamFrame::Heartbeat { phase, position },
+                )
+                .await
+                .is_err()
+                {
+                    return Ok(());
+                }
+            }
+            read = read_half.read(&mut eof_buf) => {
+                match read {
+                    Ok(0) | Err(_) => {
+                        // Client closed its socket (e.g. Ctrl-C): drop `sub` immediately
+                        // so the coordinator decrements live waiter count in O(1).
+                        debug!("sync control client disconnected while awaiting completion");
+                        return Ok(());
+                    }
+                    Ok(_) => {}
+                }
+            }
+        }
+    }
 }
 
 /// The wire reply for a completed (`true`) or INCOMPLETE (`false`) drain.
@@ -970,6 +1320,515 @@ mod hello_timeout_tests {
 
         drop(stream);
         let _ = acceptor.join();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod sync_control_tests {
+    use std::io::{BufRead, BufReader, Write};
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use interprocess::local_socket::traits::Listener as _;
+    use interprocess::local_socket::traits::Stream as _;
+    use interprocess::local_socket::traits::tokio::Listener as _;
+    use rem_graph_watch::{SyncCancellation, SyncOutcome};
+
+    use super::{ControlHandle, SessionRegistry, serve_session_async};
+    use crate::control::{
+        CONTROL_PROTOCOL, ControlAck, DaemonSyncOutcome, SyncClientEvent, SyncStreamFrame,
+        encode_control_line, request_daemon_sync_at,
+    };
+    use crate::paths::DaemonHome;
+    use crate::peer::EXPECTED_PROTOCOL;
+    use crate::region::RegionGate;
+    use crate::sync_queue::{MAX_SYNC_WAITERS, SyncCoordinator, SyncErrorCode};
+    use crate::transport::{Rendezvous, bind, bind_tokio};
+    use crate::worktrees::Worktrees;
+
+    fn temp_dir(label: &str) -> PathBuf {
+        static SEQ: AtomicUsize = AtomicUsize::new(1);
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        // Keep Unix socket path comfortably below macOS's 104-byte `sun_path` limit.
+        let dir = PathBuf::from("/tmp").join(format!("rgsc-{label}-{}-{seq}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp project dir");
+        dir.canonicalize().unwrap_or(dir)
+    }
+
+    fn spawn_test_server(
+        socket_path: &Path,
+        home: &DaemonHome,
+        gate: RegionGate,
+        cancel: SyncCancellation,
+        coordinator: Arc<SyncCoordinator>,
+        registry: SessionRegistry,
+    ) -> tokio::task::JoinHandle<()> {
+        let listener =
+            bind_tokio(&Rendezvous::from_socket_path(socket_path)).expect("bind async socket");
+        let worktrees = Arc::new(Worktrees::new(
+            gate,
+            crate::DaemonOptions {
+                run_mcp: false,
+                watch: false,
+                ..crate::DaemonOptions::default()
+            },
+            cancel,
+        ));
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let control = ControlHandle::new(&home.identity(), tx)
+            .with_sync(coordinator)
+            .with_heartbeat_interval(Duration::from_millis(25));
+        let socket_display = socket_path.to_string_lossy().to_string();
+
+        tokio::spawn(async move {
+            while let Ok(stream) = listener.accept().await {
+                let socket_display = socket_display.clone();
+                let registry = registry.clone();
+                let control = control.clone();
+                let worktrees = Arc::clone(&worktrees);
+                tokio::spawn(async move {
+                    let _ = serve_session_async(
+                        stream,
+                        socket_display,
+                        registry,
+                        false,
+                        None,
+                        Some(control),
+                        worktrees,
+                    )
+                    .await;
+                });
+            }
+        })
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn sync_control_streams_queued_heartbeat_progress_and_done() {
+        let project = temp_dir("stream-ok");
+        let home = DaemonHome::resolve(&project).expect("resolve home");
+        let socket = project.join("daemon.sock");
+        let cancel = SyncCancellation::new();
+        let registry = SessionRegistry::default();
+        let coordinator = SyncCoordinator::with_runner(
+            cancel.clone(),
+            MAX_SYNC_WAITERS,
+            Arc::new(|_wt, _cancel, _turn, _reanchor, on_progress| {
+                on_progress(1, 4);
+                thread::sleep(Duration::from_millis(80));
+                on_progress(4, 4);
+                Ok(SyncOutcome {
+                    files_checked: 4,
+                    files_reindexed: 4,
+                    ..SyncOutcome::default()
+                })
+            }),
+        );
+
+        let server = spawn_test_server(
+            &socket,
+            &home,
+            RegionGate::of(&home),
+            cancel,
+            coordinator,
+            registry.clone(),
+        );
+
+        let identity = home.identity();
+        let worktree = project.clone();
+        let socket_clone = socket.clone();
+        let (outcome, events) = tokio::task::spawn_blocking(move || {
+            let mut events = Vec::new();
+            let outcome = request_daemon_sync_at(
+                &socket_clone,
+                &identity,
+                &worktree,
+                false,
+                Duration::from_secs(2),
+                Duration::from_secs(10),
+                |ev| events.push(ev),
+            );
+            (outcome, events)
+        })
+        .await
+        .unwrap();
+
+        match outcome {
+            DaemonSyncOutcome::Done(done) => {
+                assert_eq!(done.files_checked, 4);
+                assert_eq!(done.files_reindexed, 4);
+            }
+            other => panic!("expected Done, got {other:?}"),
+        }
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, SyncClientEvent::Heartbeat { .. })),
+            "expected at least one heartbeat during 80ms sync: {events:?}"
+        );
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, SyncClientEvent::Progress { total: 4, .. })),
+            "expected progress updates: {events:?}"
+        );
+        assert_eq!(
+            registry.active_count(),
+            0,
+            "sync control frame must not hold a data-session guard"
+        );
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn sync_control_refuses_wrong_region_wrong_identity_and_root_reanchor_fail_closed() {
+        let project = temp_dir("gate-root");
+        let other = temp_dir("gate-other");
+        let home = DaemonHome::resolve(&project).expect("resolve home");
+        let socket = project.join("daemon.sock");
+        let cancel = SyncCancellation::new();
+        let runs = Arc::new(AtomicUsize::new(0));
+        let coordinator = SyncCoordinator::with_runner(cancel.clone(), MAX_SYNC_WAITERS, {
+            let runs = Arc::clone(&runs);
+            Arc::new(move |_wt, _cancel, _turn, _reanchor, _| {
+                runs.fetch_add(1, Ordering::SeqCst);
+                Ok(SyncOutcome::default())
+            })
+        });
+
+        // First server: serves `project`'s root region.
+        let server = spawn_test_server(
+            &socket,
+            &home,
+            RegionGate::of(&home),
+            cancel.clone(),
+            Arc::clone(&coordinator),
+            SessionRegistry::default(),
+        );
+
+        // 1. Wrong project identity -> refused before reaching coordinator.
+        let s = socket.clone();
+        let wt = project.clone();
+        let wrong_id = tokio::task::spawn_blocking(move || {
+            request_daemon_sync_at(
+                &s,
+                "0000000000000000000000000000000000000000000000000000000000000000",
+                &wt,
+                false,
+                Duration::from_secs(2),
+                Duration::from_secs(5),
+                |_| {},
+            )
+        })
+        .await
+        .unwrap();
+        assert!(
+            matches!(wrong_id, DaemonSyncOutcome::Unsupported { .. }),
+            "wrong identity must receive refusal ack, got {wrong_id:?}"
+        );
+
+        // 2. Other project's worktree -> NotServed.
+        let s = socket.clone();
+        let id = home.identity();
+        let wt = other.clone();
+        let not_served = tokio::task::spawn_blocking(move || {
+            request_daemon_sync_at(
+                &s,
+                &id,
+                &wt,
+                false,
+                Duration::from_secs(2),
+                Duration::from_secs(5),
+                |_| {},
+            )
+        })
+        .await
+        .unwrap();
+        assert!(
+            matches!(
+                not_served,
+                DaemonSyncOutcome::Failed {
+                    code: SyncErrorCode::NotServed,
+                    ..
+                }
+            ),
+            "another project's worktree must fail closed with NotServed, got {not_served:?}"
+        );
+
+        // 3. `--reanchor` on root worktree -> InvalidRequest.
+        let s = socket.clone();
+        let id = home.identity();
+        let wt = project.clone();
+        let bad_reanchor = tokio::task::spawn_blocking(move || {
+            request_daemon_sync_at(
+                &s,
+                &id,
+                &wt,
+                true,
+                Duration::from_secs(2),
+                Duration::from_secs(5),
+                |_| {},
+            )
+        })
+        .await
+        .unwrap();
+        assert!(
+            matches!(
+                bad_reanchor,
+                DaemonSyncOutcome::Failed {
+                    code: SyncErrorCode::InvalidRequest,
+                    ..
+                }
+            ),
+            "reanchor on root must fail closed with InvalidRequest, got {bad_reanchor:?}"
+        );
+
+        server.abort();
+
+        // 4. Region mismatch: daemon bound to buffer region `refs/heads/feat`,
+        //    asked to sync the root worktree -> WrongRegion.
+        let wrong_region_socket = project.join("region.sock");
+        let region_gate = RegionGate::of(&home).with_region(Some("refs/heads/feat".to_string()));
+        let region_server = spawn_test_server(
+            &wrong_region_socket,
+            &home,
+            region_gate,
+            cancel,
+            coordinator,
+            SessionRegistry::default(),
+        );
+
+        let s = wrong_region_socket.clone();
+        let id = home.identity();
+        let wt = project.clone();
+        let wrong_region = tokio::task::spawn_blocking(move || {
+            request_daemon_sync_at(
+                &s,
+                &id,
+                &wt,
+                false,
+                Duration::from_secs(2),
+                Duration::from_secs(5),
+                |_| {},
+            )
+        })
+        .await
+        .unwrap();
+        assert!(
+            matches!(wrong_region, DaemonSyncOutcome::WrongRegion { .. }),
+            "region mismatch must return WrongRegion, got {wrong_region:?}"
+        );
+        assert_eq!(
+            runs.load(Ordering::SeqCst),
+            0,
+            "refused sync frames must never execute a sync"
+        );
+
+        region_server.abort();
+        let _ = std::fs::remove_dir_all(&project);
+        let _ = std::fs::remove_dir_all(&other);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn sync_control_shutdown_drain_interrupts_queued_waiter_without_deadlock() {
+        let project = temp_dir("shutdown-drain");
+        let home = DaemonHome::resolve(&project).expect("resolve home");
+        let socket = project.join("daemon.sock");
+        let cancel = SyncCancellation::new();
+        let held_turn = cancel.acquire_turn();
+        let registry = SessionRegistry::default();
+        let coordinator = SyncCoordinator::with_runner(
+            cancel.clone(),
+            MAX_SYNC_WAITERS,
+            Arc::new(|_wt, _cancel, _turn, _reanchor, _| Ok(SyncOutcome::default())),
+        );
+        let server = spawn_test_server(
+            &socket,
+            &home,
+            RegionGate::of(&home),
+            cancel.clone(),
+            Arc::clone(&coordinator),
+            registry.clone(),
+        );
+
+        let (queued_tx, queued_rx) = tokio::sync::oneshot::channel::<()>();
+        let mut queued_tx = Some(queued_tx);
+        let s = socket.clone();
+        let id = home.identity();
+        let wt = project.clone();
+        let client = tokio::task::spawn_blocking(move || {
+            request_daemon_sync_at(
+                &s,
+                &id,
+                &wt,
+                false,
+                Duration::from_secs(5),
+                Duration::from_secs(10),
+                move |ev| {
+                    if matches!(ev, SyncClientEvent::Queued { .. })
+                        && let Some(tx) = queued_tx.take()
+                    {
+                        let _ = tx.send(());
+                    }
+                },
+            )
+        });
+
+        // Wait boundedly until the client is confirmed parked in Queued (never
+        // hang if connecting fails in a restricted environment).
+        tokio::time::timeout(Duration::from_secs(2), queued_rx)
+            .await
+            .expect("timed out waiting for Queued event from daemon")
+            .expect("client ended before reaching Queued");
+
+        // Trigger the exact shutdown drain sequence from `run_accept_loop_async`.
+        cancel.cancel();
+        coordinator.cancel_pending();
+        registry.close_all_sessions();
+
+        let outcome = tokio::time::timeout(Duration::from_secs(2), client)
+            .await
+            .expect("shutdown drain must wake streaming waiter promptly")
+            .unwrap();
+        assert!(
+            matches!(
+                outcome,
+                DaemonSyncOutcome::Failed {
+                    code: SyncErrorCode::Cancelled,
+                    ..
+                }
+            ),
+            "shutdown drain must fail waiter with Cancelled, got {outcome:?}"
+        );
+
+        drop(held_turn);
+        server.abort();
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    #[test]
+    fn sync_client_classifies_older_foreign_unsupported_and_missed_heartbeat() {
+        let dir = temp_dir("classify");
+
+        // Helper: spawn a minimal fake daemon socket answering one connection.
+        let run_fake = |name: &str,
+                        hello: serde_json::Value,
+                        reply: Option<String>,
+                        hold_silent: bool|
+         -> DaemonSyncOutcome {
+            let socket = dir.join(format!("{name}.sock"));
+            let listener = bind(&Rendezvous::from_socket_path(&socket)).expect("bind fake");
+            let server = thread::spawn(move || {
+                let deadline = Instant::now() + Duration::from_secs(3);
+                loop {
+                    match listener.accept() {
+                        Ok(stream) => {
+                            let mut stream = stream;
+                            let _ = stream.set_nonblocking(false);
+                            let _ = stream
+                                .write_all(format!("{hello}\n").as_bytes())
+                                .and_then(|()| stream.flush());
+                            if let Some(reply_line) = reply {
+                                let mut reader = BufReader::new(&stream);
+                                let mut req = String::new();
+                                let _ = reader.read_line(&mut req);
+                                let _ = (&stream)
+                                    .write_all(reply_line.as_bytes())
+                                    .and_then(|()| (&stream).flush());
+                            }
+                            if hold_silent {
+                                thread::sleep(Duration::from_millis(400));
+                            }
+                            return;
+                        }
+                        Err(_) if Instant::now() < deadline => {
+                            thread::sleep(Duration::from_millis(5));
+                        }
+                        Err(_) => return,
+                    }
+                }
+            });
+
+            let outcome = request_daemon_sync_at(
+                &socket,
+                "id-1",
+                &dir,
+                false,
+                Duration::from_millis(120),
+                Duration::from_secs(2),
+                |_| {},
+            );
+            let _ = server.join();
+            outcome
+        };
+
+        let older = run_fake(
+            "older",
+            serde_json::json!({ "rem-graph": "0.0.1", "protocol": EXPECTED_PROTOCOL }),
+            None,
+            false,
+        );
+        assert_eq!(
+            older,
+            DaemonSyncOutcome::OlderDaemon {
+                version: "0.0.1".to_string()
+            }
+        );
+
+        let foreign = run_fake(
+            "foreign",
+            serde_json::json!({ "rem-graph": "99.0.0", "protocol": EXPECTED_PROTOCOL }),
+            None,
+            false,
+        );
+        assert!(matches!(foreign, DaemonSyncOutcome::ForeignDaemon { .. }));
+
+        let unsupported = run_fake(
+            "unsupported",
+            serde_json::json!({
+                "rem-graph": env!("CARGO_PKG_VERSION"),
+                "protocol": EXPECTED_PROTOCOL
+            }),
+            Some(encode_control_line(&ControlAck {
+                rem_graph_control: CONTROL_PROTOCOL,
+                action: "sync".to_string(),
+                drained: false,
+            })),
+            false,
+        );
+        assert!(
+            matches!(unsupported, DaemonSyncOutcome::Unsupported { .. }),
+            "expected Unsupported, got {unsupported:?}"
+        );
+
+        let silent = run_fake(
+            "silent",
+            serde_json::json!({
+                "rem-graph": env!("CARGO_PKG_VERSION"),
+                "protocol": EXPECTED_PROTOCOL
+            }),
+            Some(encode_control_line(&SyncStreamFrame::Queued {
+                position: 0,
+            })),
+            true,
+        );
+        match silent {
+            DaemonSyncOutcome::Failed {
+                code: SyncErrorCode::Failed,
+                message,
+            } => assert!(
+                message.contains("missed heartbeat") || message.contains("reading daemon sync"),
+                "unexpected timeout message: {message}"
+            ),
+            other => panic!("expected heartbeat timeout failure, got {other:?}"),
+        }
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

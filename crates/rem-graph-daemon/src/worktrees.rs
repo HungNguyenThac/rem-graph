@@ -307,6 +307,14 @@ impl Worktrees {
         Arc::clone(&self.request_gate)
     }
 
+    /// Fail-closed region + store + layer check for `ControlFrame` `action = "sync"`.
+    pub(crate) fn check_sync_gate(
+        &self,
+        worktree: &Path,
+    ) -> Result<bool, rem_graph_mcp::RequestRefusal> {
+        self.gate.check_with_layer(worktree)
+    }
+
     /// The branch heading the region served; `None` for the root region.
     pub(crate) fn region(&self) -> Option<&str> {
         self.gate.region()

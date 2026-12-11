@@ -20,6 +20,7 @@ mod project_service;
 mod region;
 mod session;
 pub mod spawn;
+mod sync_queue;
 mod tool_client;
 mod transport;
 mod worktrees;
@@ -34,9 +35,11 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 pub use control::{
-    CONTROL_PROTOCOL, ControlAck, ControlFrame, ShutdownOutcome, parse_control_frame,
-    query_daemon_status, request_daemon_shutdown, request_daemon_shutdown_of,
-    request_store_daemons_shutdown, store_client_branches,
+    CONTROL_PROTOCOL, ControlAck, ControlFrame, DaemonSyncOutcome, SYNC_HEARTBEAT_TIMEOUT,
+    SYNC_MAX_WALL_TIME, ShutdownOutcome, SyncClientEvent, SyncPhase, SyncStreamFrame,
+    SyncWireOutcome, parse_control_frame, query_daemon_status, request_daemon_shutdown,
+    request_daemon_shutdown_of, request_daemon_sync, request_store_daemons_shutdown,
+    store_client_branches,
 };
 pub use install::{InstallIdentity, REM_GRAPH_DAEMON_INSTALL_CHECK_MS, install_check_interval};
 pub use lease_keeper::{
@@ -64,6 +67,7 @@ pub use spawn::{
     REM_GRAPH_HTTP_DETACH_INTERNAL, REM_GRAPH_SKIP_STARTUP_CATCHUP, spawn_detached_daemon,
     spawn_detached_daemon_for_project_service, spawn_detached_daemon_observed, spawn_detached_http,
 };
+pub use sync_queue::{MAX_SYNC_WAITERS, SyncErrorCode};
 pub use tool_client::{
     DaemonRpcError, ForeignDaemon, OlderDaemon, WrongRegion, call_tool, session_tool_forwarder,
 };
@@ -628,10 +632,12 @@ async fn run_accept_loop_async(
     let mut first_connection_seen = false;
     info!(project = %project_root.display(), socket = %socket_path.display(), "daemon started");
 
-    // ONE cooperative cancellation shared by the watcher's lease loops and the
-    // startup catch-up, so a shutdown control frame can refuse queued loops and
-    // interrupt a running one instead of waiting out its lease budget.
+    // ONE cooperative cancellation shared by the watcher's lease loops, the
+    // startup catch-up, and the coalesced `action = "sync"` coordinator, so a
+    // shutdown control frame refuses queued turns and interrupts running ones
+    // instead of waiting out their lease budgets.
     let lease_loops = rem_graph_watch::SyncCancellation::new();
+    let sync_coordinator = sync_queue::SyncCoordinator::new(lease_loops.clone());
 
     // The worktrees this daemon keeps live: the one it was started for now,
     // each other one of its region when a session names it. NEVER per
@@ -673,7 +679,9 @@ async fn run_accept_loop_async(
             })
         }) as Arc<dyn Fn() -> serde_json::Value + Send + Sync>
     };
-    let control = ControlHandle::new(&project_identity, control_tx).with_status(status);
+    let control = ControlHandle::new(&project_identity, control_tx)
+        .with_status(status)
+        .with_sync(Arc::clone(&sync_coordinator));
     let mut pending_shutdown: Option<ShutdownRequest> = None;
 
     // Tick cadence for lifecycle checks: the client-sweep interval clamped to a
@@ -879,6 +887,7 @@ async fn run_accept_loop_async(
     // event-loop thread for a whole extraction pass, so joining here would block
     // past the budget and make the "incomplete drain" answer unreachable.
     lease_loops.cancel();
+    sync_coordinator.cancel_pending();
     worktrees.begin_shutdown();
     let watcher_done = {
         let worktrees = Arc::clone(&worktrees);
@@ -1123,15 +1132,24 @@ fn changed_paths_tail(paths: &[String]) -> String {
     }
 }
 
+/// Whether a failed startup catch-up sync should be handed to the watcher's
+/// full-reconcile retry loop instead of being dropped after one attempt:
+/// paused worktrees (dirty root / git rebase) and transient lock contention
+/// (`IndexLeaseError::TimedOut` / busy DB) both retry via reconcile.
+fn catch_up_should_reconcile(err: &anyhow::Error) -> bool {
+    rem_graph_watch::is_sync_paused(err) || rem_graph_watch::is_lock_contention(err)
+}
+
 /// Spawn a ONE-SHOT background catch-up sync absorbing edits made while the
 /// daemon was down (#905). Returns an `Arc<AtomicBool>` flipped `true` on
 /// completion. Runs on a detached `std::thread`; the accept loop is never
 /// blocked on it, so the first client's first tool call does not wait.
 ///
 /// A catch-up paused because the worktree is not what its layer holds yet (a
-/// dirty root with children, a branch mid-rebase) hands the watcher a full
-/// reconcile, which retries until the worktree is clean: committing or
-/// stashing changes no watched file, so no event would.
+/// dirty root with children, a branch mid-rebase) or blocked by transient lock
+/// contention hands the watcher a full reconcile, which retries with backoff:
+/// committing, stashing, or another writer finishing changes no watched file,
+/// so no fs event would re-trigger the sync.
 fn spawn_catch_up(
     project_root: &Path,
     lease_loops: &rem_graph_watch::SyncCancellation,
@@ -1152,8 +1170,12 @@ fn spawn_catch_up(
                     );
                 }
             }
-            Err(err) if rem_graph_watch::is_sync_paused(&err) => {
-                warn!(error = %err, "daemon catch-up paused; the watcher retries it");
+            Err(err) if catch_up_should_reconcile(&err) => {
+                if rem_graph_watch::is_sync_paused(&err) {
+                    warn!(error = %err, "daemon catch-up paused; the watcher retries it");
+                } else {
+                    warn!(error = %err, "daemon catch-up hit lock contention; the watcher retries it");
+                }
                 if let Some(reconcile) = &reconcile {
                     reconcile.send();
                 }
@@ -1192,6 +1214,28 @@ mod tests {
     use std::sync::Mutex;
 
     static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn catch_up_reconciles_on_lock_contention_and_pause_but_not_cancel() {
+        let timed_out = anyhow::Error::new(rem_graph_store::IndexLeaseError::TimedOut {
+            path: PathBuf::from("/tmp/sync.lock"),
+        });
+        assert!(catch_up_should_reconcile(&timed_out));
+
+        let paused = anyhow::Error::new(rem_graph_watch::GitOperationInProgress {
+            operation: "rebase",
+            worktree: PathBuf::from("/tmp/wt"),
+        });
+        assert!(catch_up_should_reconcile(&paused));
+
+        let cancelled = anyhow::Error::new(rem_graph_store::IndexLeaseError::Cancelled {
+            path: PathBuf::from("/tmp/sync.lock"),
+        });
+        assert!(!catch_up_should_reconcile(&cancelled));
+
+        let other = anyhow::anyhow!("corrupt index header");
+        assert!(!catch_up_should_reconcile(&other));
+    }
 
     #[test]
     fn resolve_ms_env_defaults_when_unset_or_empty() {
