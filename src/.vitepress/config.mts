@@ -162,6 +162,11 @@ export default defineConfig({
     if (!pageData.description?.trim()) {
       pageData.description = localeCfg.description;
     }
+    pageData.frontmatter.seoAlternates = routeMeta.alternates;
+    if (pageData.frontmatter.pageClass === "rg-home-page") {
+      pageData.frontmatter.navbar = false;
+      pageData.frontmatter.footer = false;
+    }
   },
   transformHead(ctx) {
     const routeUrl = relativePathToRouteUrl(ctx.pageData.relativePath);

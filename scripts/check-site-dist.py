@@ -497,6 +497,18 @@ def main() -> int:
         elif kind.startswith("marketing:"):
             if not page.has_landing_root:
                 errors.append(f"{url}: missing rendered MarketingShell container <div class='rgh-root'>")
+            if not page.color_scheme_meta:
+                errors.append(f"{url}: missing <meta name='color-scheme' content='light dark'>")
+            if not page.nojs_dark_link_in_noscript or not (dist / "nojs-dark.css").is_file():
+                errors.append(
+                    f"{url}: missing <noscript><link rel='stylesheet' href='/nojs-dark.css'></noscript> or /nojs-dark.css asset"
+                )
+            landing_link_set = set(page.landing_links)
+            missing_visible_peers = expected_peers - landing_link_set
+            if missing_visible_peers:
+                errors.append(
+                    f"{url}: missing visible locale switcher link(s) inside .rgh-root: {sorted(missing_visible_peers)}"
+                )
 
         elif kind.startswith(("ref-pointer:", "tier2-pointer:")):
             _, _, target_en = kind.split(":", 2)

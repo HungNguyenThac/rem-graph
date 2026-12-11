@@ -10,7 +10,6 @@ import {
   ECOSYSTEM_ROW_2,
   HOME_COPY,
   type HomeLocale,
-  REPO_URL,
   localizePath,
 } from "./data";
 

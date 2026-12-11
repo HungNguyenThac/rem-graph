@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
-import { useData } from "vitepress";
+import { useData, useRoute } from "vitepress";
 import { gsap } from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import {
@@ -11,22 +11,31 @@ import {
   localizePath,
 } from "./data";
 
+const LOCALE_HREFLANG: Record<HomeLocale, string> = {
+  zh: "zh-CN",
+  en: "en",
+  vi: "vi",
+};
+
 const props = withDefaults(
   defineProps<{
     locale?: HomeLocale;
     isHome?: boolean;
     pagePath?: string;
+    availableLocales?: ReadonlyArray<HomeLocale>;
     installHref?: string;
   }>(),
   {
     locale: "en",
     isHome: false,
     pagePath: "",
+    availableLocales: undefined,
     installHref: "",
   },
 );
 
-const { isDark } = useData();
+const { isDark, frontmatter } = useData();
+const route = useRoute();
 
 const rootRef = ref<HTMLElement | null>(null);
 const navRef = ref<HTMLElement | null>(null);
@@ -42,9 +51,43 @@ const link = (href: string) => localizePath(href, props.locale);
 
 const localeHomeHref = (targetLocale: HomeLocale) => (targetLocale === "zh" ? "/" : `/${targetLocale}/`);
 
+const normalizeSubpagePath = (rawPath: string): string => {
+  const trimmed = rawPath.trim().replace(/\/+$/, "");
+  if (!trimmed || trimmed === "/") return "/";
+  return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+};
+
 const localeHref = (targetLocale: HomeLocale) => {
+  const seoAlts = frontmatter.value?.seoAlternates as Record<string, string> | undefined;
+  const altHref = seoAlts?.[LOCALE_HREFLANG[targetLocale]];
+  if (altHref) return altHref;
+
+  if (targetLocale === props.locale) {
+    if (props.pagePath) {
+      const normalized = normalizeSubpagePath(props.pagePath);
+      if (normalized === "/") return localeHomeHref(targetLocale);
+      return targetLocale === "zh" ? normalized : `/${targetLocale}${normalized}`;
+    }
+    if (route.path && route.path !== "/") {
+      const cleanRoute = route.path.replace(/\/+$/, "");
+      if (cleanRoute === `/${targetLocale}`) return localeHomeHref(targetLocale);
+      return cleanRoute || "/";
+    }
+    return localeHomeHref(targetLocale);
+  }
+
+  // When the authoritative SEO manifest is present, any locale absent from seoAlternates
+  // has no translated peer page; fall back to that locale's home instead of emitting a 404.
+  if (seoAlts !== undefined) {
+    return localeHomeHref(targetLocale);
+  }
+
   if (!props.pagePath || props.pagePath === "/") return localeHomeHref(targetLocale);
-  const normalized = props.pagePath.startsWith("/") ? props.pagePath : `/${props.pagePath}`;
+  if (props.availableLocales && !props.availableLocales.includes(targetLocale)) {
+    return localeHomeHref(targetLocale);
+  }
+  const normalized = normalizeSubpagePath(props.pagePath);
+  if (normalized === "/") return localeHomeHref(targetLocale);
   return targetLocale === "zh" ? normalized : `/${targetLocale}${normalized}`;
 };
 

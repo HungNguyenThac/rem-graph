@@ -4,6 +4,7 @@ import "@fontsource-variable/inter";
 import "@fontsource-variable/jetbrains-mono";
 import "./custom.css";
 import "./home.css";
+import "./primitives.css";
 import ScreenFigure from "./components/ScreenFigure.vue";
 import StatusTag from "./components/StatusTag.vue";
 import QrCode from "./components/QrCode.vue";

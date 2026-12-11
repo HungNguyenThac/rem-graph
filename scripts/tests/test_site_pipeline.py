@@ -16,6 +16,7 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import site_manifest  # noqa: E402
+import site_seo  # noqa: E402
 
 
 def load_module(name: str, filename: str):
@@ -130,6 +131,7 @@ class CheckSiteDistTests(unittest.TestCase):
         dist: Path,
         mode: str = "production",
         origin: str = check_site_dist.DEFAULT_SITE_ORIGIN,
+        repo_root: Path | None = None,
     ) -> None:
         (dist / "rem-graph-logo.svg").write_text("<svg/>", encoding="utf-8")
         (dist / "icons").mkdir(parents=True, exist_ok=True)
@@ -154,7 +156,10 @@ class CheckSiteDistTests(unittest.TestCase):
         (dist / "404.html").write_text("<!doctype html><html><body>404</body></html>", encoding="utf-8")
 
         sitemap_entries: list[str] = []
-        for url, locale, kind in check_site_dist.expected_routes():
+        routes = check_site_dist.expected_routes(repo_root) if repo_root is not None else check_site_dist.expected_routes()
+        manifest_urls = {url for url, _, _ in routes}
+        seo_map = check_site_dist.build_expected_seo_map(routes)
+        for url, locale, kind in routes:
             html_path = check_site_dist.route_to_html_path(dist, url)
             html_path.parent.mkdir(parents=True, exist_ok=True)
             lang = site_manifest.LOCALES[locale]["lang"]
@@ -162,11 +167,15 @@ class CheckSiteDistTests(unittest.TestCase):
             suffix = url[len(prefix) :] if prefix else url
             if not suffix.startswith("/"):
                 suffix = "/" + suffix
-            peer_links = "".join(
-                f'<a href="{(site_manifest.LOCALES[other]["prefix"] + suffix) if suffix != "/" else (site_manifest.LOCALES[other]["prefix"] + "/")}">{other}</a>'
-                for other in site_manifest.LOCALES
-                if other != locale
-            )
+            peer_hrefs = []
+            for other in site_manifest.LOCALES:
+                if other == locale:
+                    continue
+                candidate = (site_manifest.LOCALES[other]["prefix"] + suffix) if suffix != "/" else (site_manifest.LOCALES[other]["prefix"] + "/")
+                if kind.startswith("marketing:") and candidate not in manifest_urls:
+                    candidate = site_manifest.LOCALES[other]["prefix"] + "/"
+                peer_hrefs.append((other, candidate))
+            peer_links = "".join(f'<a href="{href}">{other}</a>' for other, href in peer_hrefs)
             extra = ""
             h1_title = "Title"
             if kind == "home":
@@ -226,13 +235,15 @@ class CheckSiteDistTests(unittest.TestCase):
                     "<figcaption>WeChat</figcaption>"
                     "</figure>"
                 )
-            elif kind.startswith("ref-pointer:"):
+            elif kind.startswith("marketing:"):
+                extra = f'<div class="rgh-root">{peer_links}<p>Marketing subpage</p></div>'
+            elif kind.startswith(("ref-pointer:", "tier2-pointer:")):
                 _, _, target_en = kind.split(":", 2)
                 extra = f'<a href="{target_en}">EN</a>'
             elif url in {"/en/docs/dev/benchmark-comparison", "/en/docs/dev/equivalence"}:
                 extra = "<p>Benchmarked against sunerpy/codegraph-rust.</p>"
 
-            is_pointer = kind.startswith("ref-pointer:")
+            is_pointer = kind.startswith(("ref-pointer:", "tier2-pointer:"))
             robots_meta = (
                 '<meta name="robots" content="noindex">'
                 if mode == "preview"
@@ -242,19 +253,16 @@ class CheckSiteDistTests(unittest.TestCase):
             og_locale = check_site_dist.OG_LOCALE_BY_LOCALE[locale]
             og_image = f"{origin}/og/rem-graph-{locale}.png"
             og_type = "website" if kind == "home" else "article"
-            alts = check_site_dist.route_translated_alternates(url, locale, kind)
+            alts = site_seo.route_expected_hreflang(seo_map[url])
             hreflang_tags = "".join(
                 f'<link rel="alternate" hreflang="{hlang}" href="{origin}{alt_path}">'
                 for hlang, alt_path in alts.items()
             )
-            og_alt_tags = (
-                "".join(
-                    f'<meta property="og:locale:alternate" content="{check_site_dist.OG_LOCALE_BY_LOCALE[other]}">'
-                    for other in site_manifest.LOCALES
-                    if other != locale
-                )
-                if alts
-                else ""
+            alt_langs = seo_map[url].get("alternates", {})
+            og_alt_tags = "".join(
+                f'<meta property="og:locale:alternate" content="{site_seo.LANG_TO_OG_LOCALE[alt_lang]}">'
+                for alt_lang in alt_langs
+                if alt_lang in site_seo.LANG_TO_OG_LOCALE and site_seo.LANG_TO_OG_LOCALE[alt_lang] != og_locale
             )
             page_title = f"{h1_title} | RemGraph" if kind != "home" else "RemGraph — Local Code Graph"
             seo_head = (
@@ -277,7 +285,7 @@ class CheckSiteDistTests(unittest.TestCase):
                 f'<meta name="twitter:image" content="{og_image}">'
             )
 
-            body_peers = "" if kind == "home" else peer_links
+            body_peers = "" if (kind == "home" or kind.startswith("marketing:")) else peer_links
             html_path.write_text(
                 f'<!doctype html><html lang="{lang}"><head>'
                 f'<meta name="color-scheme" content="light dark">'
@@ -309,12 +317,15 @@ class CheckSiteDistTests(unittest.TestCase):
         dist: Path,
         mode: str = "production",
         origin: str | None = None,
+        repo_root: Path | None = None,
     ) -> tuple[int, str, str]:
         from io import StringIO
 
         argv = ["check-site-dist.py", str(dist), mode]
         if origin is not None:
             argv.extend(["--origin", origin])
+        if repo_root is not None:
+            argv.extend(["--repo-root", str(repo_root)])
         out_buf, err_buf = StringIO(), StringIO()
         with (
             mock.patch.object(sys, "argv", argv),
@@ -525,6 +536,7 @@ class CheckSiteDistTests(unittest.TestCase):
             (fake_repo / "src" / "vi").mkdir(parents=True)
             (fake_repo / "src" / "index.md").write_text("# Home\n", encoding="utf-8")
             (fake_repo / "src" / "docs" / "index.md").write_text("# Docs\n", encoding="utf-8")
+            (fake_repo / "src" / "_draft.md").write_text("# Draft\n", encoding="utf-8")
             (fake_repo / "src" / "download.md").write_text("# Download\n", encoding="utf-8")
             (fake_repo / "src" / "en" / "download.md").write_text("# Download\n", encoding="utf-8")
             (fake_repo / "src" / "en" / "solo.md").write_text("# Solo\n", encoding="utf-8")
@@ -536,6 +548,7 @@ class CheckSiteDistTests(unittest.TestCase):
             self.assertEqual(url_map["src/download.md"], "/download")
             self.assertEqual(url_map["src/en/download.md"], "/en/download")
             self.assertEqual(url_map["src/en/solo.md"], "/en/solo")
+            self.assertNotIn("src/_draft.md", url_map)
 
             routes = check_site_dist.expected_routes(fake_repo)
             seo_map = check_site_dist.build_expected_seo_map(routes)
@@ -547,6 +560,49 @@ class CheckSiteDistTests(unittest.TestCase):
             self.assertEqual(seo_map["/download"]["xDefault"], "/en/download")
             self.assertEqual(seo_map["/en/solo"]["alternates"], {})
             self.assertIsNone(seo_map["/en/solo"]["xDefault"])
+
+            # Reserved slug collision must fail fast instead of shadowing /docs/ or /en/
+            (fake_repo / "src" / "docs.md").write_text("# Collision\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "reserved slug 'docs'"):
+                site_manifest.discover_marketing_pages(fake_repo)
+
+    def test_dist_checker_validates_partial_locale_marketing_subpages_and_shell_contract(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_repo = Path(tmp) / "repo"
+            dist = Path(tmp) / "dist"
+            dist.mkdir(parents=True)
+            (fake_repo / "src" / "en").mkdir(parents=True)
+            (fake_repo / "src" / "download.md").write_text("# Download\n", encoding="utf-8")
+            (fake_repo / "src" / "en" / "download.md").write_text("# Download\n", encoding="utf-8")
+            (fake_repo / "src" / "en" / "solo.md").write_text("# Solo\n", encoding="utf-8")
+
+            # 1. Valid partial-locale marketing dist passes in production (SEO hreflang, sitemap, .rgh-root, peer links)
+            self._build_minimal_dist(dist, mode="production", repo_root=fake_repo)
+            rc, stdout, stderr = self._run_checker(dist, "production", repo_root=fake_repo)
+            self.assertEqual(rc, 0, msg=stderr)
+            self.assertIn("check-site-dist: OK", stdout)
+
+            # 2. Missing <div class="rgh-root"> MarketingShell container must fail
+            solo_html = dist / "en" / "solo.html"
+            solo_orig = solo_html.read_text(encoding="utf-8")
+            solo_html.write_text(solo_orig.replace('class="rgh-root"', 'class="plain"'), encoding="utf-8")
+            rc, _, stderr = self._run_checker(dist, "production", repo_root=fake_repo)
+            self.assertEqual(rc, 1)
+            self.assertIn("/en/solo: missing rendered MarketingShell container <div class='rgh-root'>", stderr)
+            solo_html.write_text(solo_orig, encoding="utf-8")
+
+            # 3. Missing reciprocal peer link inside .rgh-root OR broken link to absent /vi/download must fail
+            dl_html = dist / "download.html"
+            dl_orig = dl_html.read_text(encoding="utf-8")
+            dl_html.write_text(
+                dl_orig.replace('href="/en/download"', 'href="/en/"').replace('href="/vi/"', 'href="/vi/download"'),
+                encoding="utf-8",
+            )
+            rc, _, stderr = self._run_checker(dist, "production", repo_root=fake_repo)
+            self.assertEqual(rc, 1)
+            self.assertIn("/download: missing reciprocal locale link(s): ['/en/download']", stderr)
+            self.assertIn("/download: missing visible locale switcher link(s) inside .rgh-root: ['/en/download']", stderr)
+            self.assertIn("download.html: broken internal link '/vi/download'", stderr)
 
 
 if __name__ == "__main__":

@@ -633,7 +633,8 @@ def main() -> int:
     )
 
     print(
-        f"prepare-site: OK (staged 3 locales, {len(ALL_TRANSLATED_PAGES)} guide/info pages x3, "
+        f"prepare-site: OK (staged 3 locales, {len(marketing_pages)} marketing subpages, "
+        f"{len(ALL_TRANSLATED_PAGES)} guide/info pages x3, "
         f"{len(REFERENCE_DOCS)} EN references + ZH/VI pointers, route SEO manifest, and public assets)"
     )
     return 0

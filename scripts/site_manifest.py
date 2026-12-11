@@ -185,6 +185,11 @@ def marketing_url(locale: str, slug: str) -> str:
     return f"{prefix}/{slug}" if prefix else f"/{slug}"
 
 
+RESERVED_MARKETING_SLUGS: frozenset[str] = frozenset(
+    {"index", "docs"} | {info["prefix"].lstrip("/") for info in LOCALES.values() if info["prefix"]}
+)
+
+
 def discover_marketing_pages(repo_root: Path | None = None) -> list[tuple[str, str]]:
     """Discover hand-authored marketing subpages under src/<slug>.md and src/<locale>/<slug>.md."""
     root = repo_root if repo_root is not None else Path(__file__).resolve().parent.parent
@@ -195,9 +200,14 @@ def discover_marketing_pages(repo_root: Path | None = None) -> list[tuple[str, s
         if not base_dir.is_dir():
             continue
         for md_file in sorted(base_dir.glob("*.md")):
-            if md_file.name == "index.md":
+            if md_file.name == "index.md" or md_file.name.startswith(("_", ".")):
                 continue
-            found.append((locale, md_file.stem))
+            slug = md_file.stem
+            if slug in RESERVED_MARKETING_SLUGS:
+                raise ValueError(
+                    f"marketing subpage {md_file.relative_to(root).as_posix()!r} uses reserved slug {slug!r}"
+                )
+            found.append((locale, slug))
     return found
 
 
