@@ -2,7 +2,7 @@
 
 Give every Git worktree and parallel coding agent its own branch-isolated view of the code graph in seconds—without duplicating gigabytes of index data.
 
-<ScreenFigure src="/rem-graph-layer-lens-light.webp" dark="/rem-graph-layer-lens-dark.webp" width="2160" height="1200" alt="How RemGraph Layer-Lens shares one root index on main while each feature or ticket worktree stores only its own small branch delta." />
+<ScreenFigure src="/rem-graph-layer-lens-light.webp" dark="/rem-graph-layer-lens-dark.webp" width="2160" height="1200" eager alt="How RemGraph Layer-Lens shares one root index on main while each feature or ticket worktree stores only its own small branch delta." />
 
 ## Why Layer-Lens?
 

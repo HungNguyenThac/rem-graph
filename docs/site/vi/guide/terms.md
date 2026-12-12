@@ -2,7 +2,7 @@
 
 Ánh xạ ngôn ngữ nghiệp vụ mà đội ngũ dùng trong ticket, tin nhắn và tài liệu sản phẩm sang đúng tên symbol trong mã nguồn — không cần sửa một dòng code ứng dụng nào.
 
-<ScreenFigure src="/rem-graph-terms-light.webp" dark="/rem-graph-terms-dark.webp" width="2160" height="870" alt="Cơ chế Terms Gate của RemGraph ánh xạ cụm từ nghiệp vụ trong câu hỏi sang các symbol đã khai báo trước khi chạy explore và semantic search." />
+<ScreenFigure src="/rem-graph-terms-light.webp" dark="/rem-graph-terms-dark.webp" width="2160" height="870" eager alt="Cơ chế Terms Gate của RemGraph ánh xạ cụm từ nghiệp vụ trong câu hỏi sang các symbol đã khai báo trước khi chạy explore và semantic search." />
 
 ## Khi nào dùng Term và khi nào dùng Business Flow?
 

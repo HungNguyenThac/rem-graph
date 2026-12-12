@@ -2,7 +2,7 @@
 
 Cấp cho mỗi Git worktree và mỗi coding agent chạy song song một góc nhìn đồ thị mã nguồn cô lập theo nhánh chỉ trong vài giây — không cần nhân bản hàng gigabyte dữ liệu index.
 
-<ScreenFigure src="/rem-graph-layer-lens-light.webp" dark="/rem-graph-layer-lens-dark.webp" width="2160" height="1200" alt="Cơ chế Layer-Lens của RemGraph dùng chung một root index trên nhánh main trong khi mỗi feature hoặc ticket worktree chỉ lưu phần delta nhỏ của riêng nhánh đó." />
+<ScreenFigure src="/rem-graph-layer-lens-light.webp" dark="/rem-graph-layer-lens-dark.webp" width="2160" height="1200" eager alt="Cơ chế Layer-Lens của RemGraph dùng chung một root index trên nhánh main trong khi mỗi feature hoặc ticket worktree chỉ lưu phần delta nhỏ của riêng nhánh đó." />
 
 ## Vì sao cần Layer-Lens?
 

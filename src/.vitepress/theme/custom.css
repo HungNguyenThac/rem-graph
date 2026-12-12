@@ -269,6 +269,7 @@
 }
 
 .rg-docs-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
@@ -280,7 +281,8 @@
   transition: border-color 0.16s ease, background-color 0.16s ease;
 }
 
-.rg-docs-card:hover {
+.rg-docs-card:hover,
+.rg-docs-card:focus-within {
   border-color: var(--vp-c-brand-1);
   background: var(--vp-c-bg-elv);
 }
@@ -303,7 +305,15 @@
   color: var(--vp-c-brand-1);
 }
 
-.rg-docs-card p:first-child a:hover {
+.rg-docs-card p:first-child a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.rg-docs-card p:first-child a:hover,
+.rg-docs-card p:first-child a:focus-visible {
   text-decoration: underline;
   text-underline-offset: 3px;
 }

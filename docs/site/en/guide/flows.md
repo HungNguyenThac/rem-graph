@@ -2,7 +2,7 @@
 
 Declare once which symbols, events, jobs, UI screens, configs, and tests make up a real business behavior—so every `explore`, `node`, `impact`, and `semantic` answer surfaces the full workflow automatically.
 
-<ScreenFigure src="/rem-graph-flows-light.webp" dark="/rem-graph-flows-dark.webp" width="2160" height="870" alt="How RemGraph links declared business flow JSON files to indexed symbols and surfaces flow steps in explore, node, impact, and rem_graph_flow answers." />
+<ScreenFigure src="/rem-graph-flows-light.webp" dark="/rem-graph-flows-dark.webp" width="2160" height="870" eager alt="How RemGraph links declared business flow JSON files to indexed symbols and surfaces flow steps in explore, node, impact, and rem_graph_flow answers." />
 
 ## Business flows vs. project terms
 

@@ -2,7 +2,7 @@
 
 Bridge the vocabulary your team uses in tickets, chats, and product specs to the exact symbol names in your codebase—without changing a single line of application code.
 
-<ScreenFigure src="/rem-graph-terms-light.webp" dark="/rem-graph-terms-dark.webp" width="2160" height="870" alt="How RemGraph's Terms Gate maps a domain phrase from a query to declared code symbols before running explore and semantic search." />
+<ScreenFigure src="/rem-graph-terms-light.webp" dark="/rem-graph-terms-dark.webp" width="2160" height="870" eager alt="How RemGraph's Terms Gate maps a domain phrase from a query to declared code symbols before running explore and semantic search." />
 
 ## When to use a term vs. a business flow
 
@@ -129,7 +129,7 @@ Understanding how RemGraph matches phrases prevents subtle misses and collisions
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | No terms apply at all, yet queries still return results | A single error (invalid JSON, unknown top-level key, empty phrase, or a symbol name containing a space) disables the whole table silently on query paths; a warning is logged to `stderr` or `daemon.log`. | Run `rem-graph terms check -p .` to see the exact parse/validation error, fix `terms.json`, and re-run `terms check`. |
-| Two phrases in `terms.json` neither apply | Both phrases normalize to the same form (e.g., `"approved lesson"` and `"approve lesson"` colliding when identical after normalization, or duplicate keys). | Remove the duplicate or disambiguate the phrases, then verify with `rem-graph terms check -p .`. |
+| Two phrases in `terms.json` neither apply | Both phrases normalize to the same word sequence (e.g., `"Sign-Up"` and `"sign up"`, `"café"` and `"cafe"` with `ignore_diacritics = true`, or duplicate JSON keys). | Remove the duplicate or disambiguate the phrases, then verify with `rem-graph terms check -p .`. |
 | `explore` prints `Term "<phrase>" names <name>, which the index does not define.` | A mapped symbol was renamed, deleted, or misspelled. | Run `rem-graph search <new-name> -p .` to find the updated symbol, update `terms.json`, and run `rem-graph terms check -p .`. |
 | `[terms] file` is ignored with a warning | The path is absolute, contains `..`, is a symlink, is not a regular file, or exceeds 1 MiB. | Use a project-relative path to a regular file under 1 MiB (e.g., `file = "docs/rem-graph-terms.json"`). |
 | `rem-graph node` does not display the declared term label on a symbol | The phrase maps to an ambiguous name that resolves to multiple definitions. | Narrow the name to `Class.method` so it resolves uniquely; search expansion still works either way, while `node` only labels unambiguous definitions. |

@@ -2,7 +2,7 @@
 
 将团队在工单、聊天和产品文档中使用的业务用语，直接映射到代码库中的准确符号名——无需改动一行应用代码。
 
-<ScreenFigure src="/rem-graph-terms-light.webp" dark="/rem-graph-terms-dark.webp" width="2160" height="870" alt="RemGraph 的 Terms Gate 如何在执行 explore 与 semantic 搜索前，将查询中的业务短语映射到已声明的代码符号。" />
+<ScreenFigure src="/rem-graph-terms-light.webp" dark="/rem-graph-terms-dark.webp" width="2160" height="870" eager alt="RemGraph 的 Terms Gate 如何在执行 explore 与 semantic 搜索前，将查询中的业务短语映射到已声明的代码符号。" />
 
 ## 何时使用术语（Term）与业务流程（Business Flow）
 

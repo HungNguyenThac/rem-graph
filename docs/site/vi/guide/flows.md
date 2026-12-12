@@ -2,7 +2,7 @@
 
 Khai báo một lần toàn bộ symbol, event, job, màn hình UI, tệp cấu hình và test tạo nên một hành vi nghiệp vụ thực tế — để mọi câu trả lời từ `explore`, `node`, `impact` và `semantic` tự động hiển thị trọn vẹn ngữ cảnh luồng chạy.
 
-<ScreenFigure src="/rem-graph-flows-light.webp" dark="/rem-graph-flows-dark.webp" width="2160" height="870" alt="Cách RemGraph liên kết các tệp JSON khai báo business flow với symbol đã lập index và hiển thị các bước luồng trong kết quả explore, node, impact và rem_graph_flow." />
+<ScreenFigure src="/rem-graph-flows-light.webp" dark="/rem-graph-flows-dark.webp" width="2160" height="870" eager alt="Cách RemGraph liên kết các tệp JSON khai báo business flow với symbol đã lập index và hiển thị các bước luồng trong kết quả explore, node, impact và rem_graph_flow." />
 
 ## Phân biệt Business Flow và Project Term
 

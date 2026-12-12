@@ -2,7 +2,7 @@
 
 一次声明构成某项真实业务行为的全部符号、事件、异步任务、UI 页面、配置与测试——让 `explore`、`node`、`impact` 与 `semantic` 的每次回答自动呈现完整流程上下文。
 
-<ScreenFigure src="/rem-graph-flows-light.webp" dark="/rem-graph-flows-dark.webp" width="2160" height="870" alt="RemGraph 如何将已声明的业务流程 JSON 文件关联到索引符号，并在 explore、node、impact 与 rem_graph_flow 的回答中展示流程步骤。" />
+<ScreenFigure src="/rem-graph-flows-light.webp" dark="/rem-graph-flows-dark.webp" width="2160" height="870" eager alt="RemGraph 如何将已声明的业务流程 JSON 文件关联到索引符号，并在 explore、node、impact 与 rem_graph_flow 的回答中展示流程步骤。" />
 
 ## 业务流程（Business Flow）与项目术语（Project Term）的区别
 

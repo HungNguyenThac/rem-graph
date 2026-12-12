@@ -2,7 +2,7 @@
 
 在几秒内为每个 Git worktree 与并行编码助手提供分支隔离的代码图谱视图——无需复制数 GB 的完整索引。
 
-<ScreenFigure src="/rem-graph-layer-lens-light.webp" dark="/rem-graph-layer-lens-dark.webp" width="2160" height="1200" alt="RemGraph 的 Layer-Lens 如何共享位于 main 分支的根索引，同时让每个特性或工单 worktree 仅保存自身分支的增量变更。" />
+<ScreenFigure src="/rem-graph-layer-lens-light.webp" dark="/rem-graph-layer-lens-dark.webp" width="2160" height="1200" eager alt="RemGraph 的 Layer-Lens 如何共享位于 main 分支的根索引，同时让每个特性或工单 worktree 仅保存自身分支的增量变更。" />
 
 ## 为什么需要 Layer-Lens？
 
