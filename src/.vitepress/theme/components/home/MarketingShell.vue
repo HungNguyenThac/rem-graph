@@ -42,13 +42,32 @@ let shellGsapCtx: gsap.Context | null = null;
 
 declare const __REM_GRAPH_VERSION__: string | undefined;
 
-const releaseVersion =
+const RELEASE_TAG_RE = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+const releaseVersion = ref(
   typeof __REM_GRAPH_VERSION__ === "string" && __REM_GRAPH_VERSION__
     ? __REM_GRAPH_VERSION__
-    : "latest";
-const releaseHref = releaseVersion.startsWith("v")
-  ? `${REPO_URL}/releases/tag/${releaseVersion}`
-  : `${REPO_URL}/releases/latest`;
+    : "latest",
+);
+const releaseHref = computed(() =>
+  releaseVersion.value.startsWith("v")
+    ? `${REPO_URL}/releases/tag/${releaseVersion.value}`
+    : `${REPO_URL}/releases/latest`,
+);
+
+const refreshLatestRelease = async () => {
+  try {
+    const res = await fetch("/api/latest-release.json", {
+      headers: { Accept: "application/json" },
+    });
+    if (!res.ok) return;
+    const data = (await res.json()) as { version?: unknown };
+    if (typeof data?.version === "string" && RELEASE_TAG_RE.test(data.version)) {
+      releaseVersion.value = data.version;
+    }
+  } catch {
+    // Keep build-time release version when offline or running local VitePress preview.
+  }
+};
 
 const copy = computed(() => HOME_COPY[props.locale]);
 const isDarkClient = computed(() => isHydrated.value && isDark.value);
@@ -307,6 +326,7 @@ const onRootMouseOut = (e: MouseEvent) => {
 
 onMounted(() => {
   isHydrated.value = true;
+  void refreshLatestRelease();
   checkNavTheme();
   window.addEventListener("scroll", checkNavTheme, { passive: true });
   window.addEventListener("resize", checkNavTheme, { passive: true });

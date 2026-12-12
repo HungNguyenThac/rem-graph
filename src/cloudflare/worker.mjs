@@ -8,7 +8,15 @@
  * - MAINTENANCE_MODE: set to "1" or "true" to immediately return HTTP 503 across
  *   all routes (Launch #1 emergency take-down without touching production DNS).
  * - MAINTENANCE_RETRY_AFTER: optional integer seconds for Retry-After (default "300").
+ * - RELEASE_CACHE_TTL: optional integer seconds (60..86400) for Edge caching of
+ *   `/api/latest-release.json` (default "3600").
  */
+
+const LATEST_RELEASE_PATH = "/api/latest-release.json";
+const GITHUB_RELEASES_BASE = "https://github.com/HungNguyenThac/rem-graph/releases";
+const GITHUB_LATEST_RELEASE_URL = `${GITHUB_RELEASES_BASE}/latest`;
+const DEFAULT_RELEASE_TTL_SECONDS = 3600;
+const RELEASE_TAG_RE = /\/releases\/tag\/(v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/;
 
 const MAINTENANCE_HTML = `<!DOCTYPE html>
 <html lang="en">
@@ -49,11 +57,101 @@ function resolveRetryAfter(env) {
   return /^\d+$/.test(raw) ? raw : "300";
 }
 
-export function createWorker({ siteTarget = "preview" } = {}) {
+function resolveReleaseTtl(env) {
+  const raw = String(env?.RELEASE_CACHE_TTL ?? "").trim();
+  if (!/^\d+$/.test(raw)) return DEFAULT_RELEASE_TTL_SECONDS;
+  const parsed = Number.parseInt(raw, 10);
+  return Math.min(86400, Math.max(60, parsed));
+}
+
+export function extractReleaseTag(location) {
+  if (typeof location !== "string") return null;
+  const match = location.trim().match(RELEASE_TAG_RE);
+  return match ? match[1] : null;
+}
+
+async function handleLatestRelease(request, env, ctx, { fetchImpl, cache }) {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return new Response("Method Not Allowed", {
+      status: 405,
+      headers: {
+        Allow: "GET, HEAD",
+        "Cache-Control": "no-store",
+        "X-Robots-Tag": "noindex, nofollow",
+      },
+    });
+  }
+
+  const edgeCache = cache ?? globalThis.caches?.default ?? null;
+  const cacheKey = new Request(new URL(LATEST_RELEASE_PATH, request.url).toString(), {
+    method: "GET",
+  });
+
+  if (edgeCache) {
+    const cached = await edgeCache.match(cacheKey);
+    if (cached) {
+      return request.method === "HEAD"
+        ? new Response(null, { status: cached.status, headers: cached.headers })
+        : cached;
+    }
+  }
+
+  let tag = null;
+  try {
+    const upstream = await fetchImpl(GITHUB_LATEST_RELEASE_URL, {
+      method: "HEAD",
+      redirect: "manual",
+      headers: { "User-Agent": "rem-graph-site-worker" },
+    });
+    tag = extractReleaseTag(upstream.headers.get("location"));
+  } catch {
+    tag = null;
+  }
+
+  if (!tag) {
+    return new Response(JSON.stringify({ error: "release_unavailable" }), {
+      status: 502,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Robots-Tag": "noindex, nofollow",
+      },
+    });
+  }
+
+  const ttl = resolveReleaseTtl(env);
+  const body = JSON.stringify({
+    version: tag,
+    url: `${GITHUB_RELEASES_BASE}/tag/${tag}`,
+  });
+  const headers = {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": `public, max-age=${ttl}, s-maxage=${ttl}, stale-while-revalidate=86400`,
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "X-Robots-Tag": "noindex, nofollow",
+  };
+  const response = new Response(body, { status: 200, headers });
+
+  if (edgeCache) {
+    const putPromise = edgeCache.put(cacheKey, response.clone());
+    if (ctx && typeof ctx.waitUntil === "function") {
+      ctx.waitUntil(putPromise);
+    } else {
+      await putPromise;
+    }
+  }
+
+  return request.method === "HEAD" ? new Response(null, { status: 200, headers }) : response;
+}
+
+export function createWorker({ siteTarget = "preview", fetchImpl = globalThis.fetch, cache } = {}) {
   const isPreview = siteTarget !== "production";
 
   return {
-    async fetch(request, env) {
+    async fetch(request, env, ctx) {
       if (isMaintenanceEnabled(env)) {
         return new Response(MAINTENANCE_HTML, {
           status: 503,
@@ -67,12 +165,16 @@ export function createWorker({ siteTarget = "preview" } = {}) {
         });
       }
 
+      const pathname = new URL(request.url).pathname;
+      if (pathname === LATEST_RELEASE_PATH) {
+        return handleLatestRelease(request, env, ctx, { fetchImpl, cache });
+      }
+
       const upstream = await env.ASSETS.fetch(request);
       const headers = new Headers(upstream.headers);
       headers.set("X-Content-Type-Options", "nosniff");
       headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
 
-      const pathname = new URL(request.url).pathname;
       if (pathname.startsWith("/assets/")) {
         headers.set("Cache-Control", "public, max-age=31536000, immutable");
       }

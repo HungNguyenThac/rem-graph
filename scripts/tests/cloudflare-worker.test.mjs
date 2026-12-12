@@ -88,3 +88,90 @@ test("MAINTENANCE_MODE falls back to Retry-After 300 when custom value is invali
   assert.equal(res.status, 503);
   assert.equal(res.headers.get("Retry-After"), "300");
 });
+
+function makeMemoryCache() {
+  const store = new Map();
+  return {
+    async match(req) {
+      const hit = store.get(req.url);
+      return hit ? hit.clone() : undefined;
+    },
+    async put(req, res) {
+      store.set(req.url, res.clone());
+    },
+  };
+}
+
+test("/api/latest-release.json resolves GitHub latest tag and caches on edge", async () => {
+  let upstreamCalls = 0;
+  const cache = makeMemoryCache();
+  const worker = createWorker({
+    siteTarget: "production",
+    cache,
+    async fetchImpl(url, init) {
+      upstreamCalls += 1;
+      assert.equal(url, "https://github.com/HungNguyenThac/rem-graph/releases/latest");
+      assert.equal(init.method, "HEAD");
+      assert.equal(init.redirect, "manual");
+      return new Response(null, {
+        status: 302,
+        headers: {
+          Location: "https://github.com/HungNguyenThac/rem-graph/releases/tag/v0.61.0",
+        },
+      });
+    },
+  });
+  const { env, seen } = makeAssetsEnv({ RELEASE_CACHE_TTL: "1800" });
+
+  const first = await worker.fetch(
+    new Request("https://remgraph.example/api/latest-release.json"),
+    env,
+  );
+  assert.equal(first.status, 200);
+  assert.equal(seen.length, 0);
+  assert.equal(upstreamCalls, 1);
+  assert.equal(first.headers.get("X-Robots-Tag"), "noindex, nofollow");
+  assert.match(first.headers.get("Cache-Control") ?? "", /max-age=1800/);
+  assert.deepEqual(await first.json(), {
+    version: "v0.61.0",
+    url: "https://github.com/HungNguyenThac/rem-graph/releases/tag/v0.61.0",
+  });
+
+  const second = await worker.fetch(
+    new Request("https://remgraph.example/api/latest-release.json"),
+    env,
+  );
+  assert.equal(second.status, 200);
+  assert.equal(upstreamCalls, 1);
+  assert.equal((await second.json()).version, "v0.61.0");
+});
+
+test("/api/latest-release.json returns 502 no-store when GitHub redirect is invalid", async () => {
+  const cache = makeMemoryCache();
+  const worker = createWorker({
+    siteTarget: "production",
+    cache,
+    async fetchImpl() {
+      return new Response(null, { status: 500 });
+    },
+  });
+  const { env } = makeAssetsEnv();
+
+  const res = await worker.fetch(
+    new Request("https://remgraph.example/api/latest-release.json"),
+    env,
+  );
+  assert.equal(res.status, 502);
+  assert.equal(res.headers.get("Cache-Control"), "no-store");
+});
+
+test("MAINTENANCE_MODE=1 takes precedence over /api/latest-release.json", async () => {
+  const worker = createWorker({ siteTarget: "production" });
+  const { env } = makeAssetsEnv({ MAINTENANCE_MODE: "1" });
+
+  const res = await worker.fetch(
+    new Request("https://remgraph.example/api/latest-release.json"),
+    env,
+  );
+  assert.equal(res.status, 503);
+});
