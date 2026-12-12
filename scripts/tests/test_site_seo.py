@@ -115,9 +115,12 @@ class PrepareSiteSeoTests(unittest.TestCase):
         self.assertIn("pointer: true", zh)
         self.assertIn("description:", zh)
         self.assertIn("CLI 参考", zh)
+        self.assertIn("(/zh/docs/)", zh)
+        self.assertNotIn("](/docs/)", zh)
         self.assertIn("pointer: true", vi)
         self.assertIn("description:", vi)
         self.assertIn("Tham chiếu CLI", vi)
+        self.assertIn("(/vi/docs/)", vi)
 
     def test_build_route_seo_manifest_excludes_pointers_and_sets_x_default_to_en(self) -> None:
         staged = [

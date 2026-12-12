@@ -229,12 +229,7 @@ class CheckSiteDistTests(unittest.TestCase):
                 )
                 extra = f'<span class="rg-status-tag" data-status="preview">{status_label}</span>{figs}'
             elif kind == "guide:reference/community.md":
-                extra = (
-                    '<figure class="rg-qr-code">'
-                    '<img src="/community/qr.jpg" alt="qr">'
-                    "<figcaption>WeChat</figcaption>"
-                    "</figure>"
-                )
+                extra = '<p><a href="https://github.com/HungNguyenThac/rem-graph/issues">GitHub Issues</a></p>'
             elif kind.startswith("marketing:"):
                 extra = f'<div class="rgh-root">{peer_links}<p>Marketing subpage</p></div>'
             elif kind.startswith(("ref-pointer:", "tier2-pointer:")):

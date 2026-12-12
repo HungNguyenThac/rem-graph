@@ -394,7 +394,7 @@ defineExpose({ rootRef });
     <!-- Top Announcement Bar -->
     <div class="rgh-announcement">
       <span class="rgh-announcement-label">{{ copy.announcementLabel }}</span>
-      <a :href="link('/docs/guide/keeping-current')">
+      <a :href="link('/layer-lens')">
         {{ copy.announcementLink }}
       </a>
     </div>

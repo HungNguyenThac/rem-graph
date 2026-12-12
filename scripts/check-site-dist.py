@@ -500,10 +500,10 @@ def main() -> int:
                 errors.append(f"{url}: missing rendered StatusTag ('preview', {want_status!r}), got {page.status_tags}")
 
         elif kind == "guide:reference/community.md":
-            if page.qr_codes < 1:
-                errors.append(f"{url}: missing rendered QrCode block")
-            if not any(cap for cap in page.figcaptions):
-                errors.append(f"{url}: missing non-empty figcaption for QrCode")
+            if "https://github.com/HungNguyenThac/rem-graph/issues" not in link_set:
+                errors.append(f"{url}: missing official GitHub Issues link")
+            if "wechat-official-account" in "".join(page.links) or "六月水蓝" in "".join(page._text_buf):
+                errors.append(f"{url}: leaked upstream WeChat channel reference")
 
         elif kind.startswith("marketing:"):
             if not page.has_landing_root:

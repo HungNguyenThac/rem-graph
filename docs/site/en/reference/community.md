@@ -1,18 +1,21 @@
 ---
-description: Where to ask questions, report problems and follow news about RemGraph.
+description: Where to ask questions, report bugs, follow releases, and contribute to RemGraph.
 ---
 
 # Community
 
-This page lists where to ask questions, report problems and follow news about RemGraph.
+This page lists the official channels for asking questions, reporting bugs, following releases, and contributing to RemGraph.
 
-## Problems and suggestions
+## Bugs and feature requests
 
-Report bugs and request features in [GitHub Issues](https://github.com/HungNguyenThac/rem-graph/issues). Include the
-output of `rem-graph --version` and the steps that reproduce the problem.
+Report bugs and request features in [GitHub Issues](https://github.com/HungNguyenThac/rem-graph/issues). Include the output of `rem-graph --version`, your OS/architecture, and the steps to reproduce. For slow or stalled indexing, attach a diagnostic log from `rem-graph index --debug` (see [Troubleshooting](../../../troubleshooting.md)).
 
-## WeChat
+## Questions and self-service support
 
-Scan the code with WeChat to follow the Official Account 六月水蓝.
+- Browse the [FAQ](faq.md) for common setup, MCP, hook, and indexing answers.
+- Visit the [Support](../../../../src/support.md) page for quick local diagnostics and issue templates.
+- Follow release notes and binary checksums on [GitHub Releases](https://github.com/HungNguyenThac/rem-graph/releases).
 
-<QrCode src="/community/wechat-official-account.jpg" alt="QR code of the WeChat Official Account 六月水蓝" caption="Official Account 六月水蓝" />
+## Contributing
+
+RemGraph is open source under the MIT licence. Read the [Developers](../developers.md) guide to build from source, run `make check`, and open a pull request on [GitHub](https://github.com/HungNguyenThac/rem-graph).

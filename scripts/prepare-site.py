@@ -466,7 +466,7 @@ def pointer_page_content(locale: str, title: str, en_url: str) -> str:
             f"# {title}\n\n"
             "本参考文档以英文为权威版本，并与 RemGraph 文档站点同域发布。\n\n"
             f"- [阅读英文原版（English）]({en_url})\n"
-            "- [返回中文文档目录](/docs/)\n"
+            "- [返回中文文档目录](/zh/docs/)\n"
         )
     if locale == "vi":
         desc = json.dumps(
