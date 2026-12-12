@@ -454,14 +454,51 @@ rem-graph install --target=codex,claude,kiro --yes
 
 ## Agents 与 IDE
 
+一条命令为检测到的代理（**Claude Code**、**Antigravity**、**Codex**、**Cursor / Grok Build**）
+安装项目级 MCP 配置、内置 skill、根目录指令（`AGENTS.md` 与 `CLAUDE.md`）、默认三组 hooks
+（`search-method-guard`、`large-read-guard` 与内置 `ponytail`，自动检测全局安装避免重复注入）
+并初始化索引（`rem-graph install` 仅作用于当前项目，不会改动全局配置；传入 `--no-hooks` 可跳过
+hooks）：
+
 ```bash
-rem-graph install --target=auto --global --yes
-rem-graph install --target=auto --local --yes
+rem-graph install --target=auto --yes --init
+rem-graph install --target=claude,antigravity,codex,grok-build --yes --init
 rem-graph init --target=kiro .
 rem-graph init --target=zed .
 ```
 
-安装内置代理 skill，引导代理优先查询 RemGraph：
+使用 `rem-graph uninstall --target=auto --yes` 移除项目级配置。
+
+<details>
+<summary>给 AI Agent 的分步安装手册</summary>
+
+1. **检查或安装二进制：** 运行 `rem-graph --version`（以及 `node --version` 供 hooks 使用）。如未
+   安装，执行
+   `curl -fsSL https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/install.sh | sh`
+   （macOS/Linux）或
+   `irm https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/install.ps1 | iex`
+   （Windows）。
+2. **在仓库根目录一键安装并建索引：**
+   `rem-graph install --target=auto --yes --init`（或显式指定
+   `--target=claude,antigravity,codex,grok-build`）。
+3. **验证安装结果：**
+   - 索引：运行 `rem-graph status . --json`，确认 `"initialized": true`（guard hooks 仅在
+     `.rem-graph/rem-graph.db` 或 `.rem-graph/layer.json` 存在后生效）。
+   - Skill：运行 `rem-graph skill status`，确认状态为 `current`。
+   - Hooks：检查 `.claude/settings.json`（Claude Code）、`.agents/hooks.json`（Antigravity）、
+     `.codex/hooks.json`（Codex）或 `.cursor/hooks.json`（Cursor / Grok Build）。
+   - 根指令文件：确认 `<project>/AGENTS.md` 与 `<project>/CLAUDE.md` 均包含
+     `<!-- REM_GRAPH_START -->` … `<!-- REM_GRAPH_END -->` 区块。
+4. **各客户端一次性激活：**
+   - **Codex：** 信任项目并在 Codex 中运行 `/hooks` 批准 `.codex/hooks.json`。
+   - **Antigravity：** 确保 `~/.gemini/config/mcp_config.json` 中已全局注册 `rem-graph`
+     （`command: "rem-graph"`、`args: ["serve", "--mcp"]`，不含 `type` 字段；项目级
+     `.agents/skills/` 与 `.agents/hooks.json` 已安装完成）。
+   - **所有客户端：** 重启 Agent / IDE 会话以加载新的 MCP 与 hooks。
+
+</details>
+
+升级后可单独检查或刷新内置代理 skill：
 
 ```bash
 rem-graph skill install --yes

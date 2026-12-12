@@ -121,6 +121,54 @@ text-formatting / relevance-ordering differences. Six of the eight shared tools 
 `codegraph_files` tree/flat/grouped) are byte-identical; the diffs below are
 confined to `codegraph_explore` and `codegraph_status`.
 
+- **`rem_graph_node` symbol-first defaults, batch `symbols`, compact trails, and
+  configurable large-file progressive disclosure.** Upstream `codegraph_node`
+  defaults `includeCode` to `false`, renders one symbol per call with repeated
+  file paths in trails, directs container outlines to `Read`, and returns up to
+  2,000 lines for unbounded file-mode calls. RemGraph intentionally diverges to
+  reduce agent context waste:
+  - `symbols: string[]` (1–10) batches symbol lookups in one call, dropping
+    internal edges between queried symbols before `TRAIL_CAP`, loading `Terms`
+    once, and deduplicating drifted whole-file fallbacks.
+  - `includeCode` defaults to `true` (`includeCode: false` stays supported).
+  - `trail` (default `true`, CLI `--no-trail`) groups callers/callees by file
+    path (`path: sym:line, …`) in deterministic first-seen order.
+  - Container outlines suggest `symbols: [...]` + `file` instead of `Read`.
+  - File mode above `[node] large_file_lines` (default `200`; `0` restores the
+    legacy 2,000-line whole-file behavior) without an explicit `limit` returns a
+    symbol map with inclusive `:start-end` line ranges instead of dumping the
+    whole file. The MCP goldens (`initialize.json`, `tools_list.json`,
+    `rem_graph_node.json`) are intentionally updated to pin this contract.
+  - Symbol maps cap signatures at 120 characters and their rows at 45,000
+    bytes, and, above 20 symbols besides imports, count the members of a listed
+    type instead of listing them. The dependents note
+    names at most 4 files (the ported note names 8) and only counts them on a
+    view starting past line 1.
+  - An explicit `limit` or closed line range returns at most
+    `[node] max_slice_lines` lines (default `200`; `0` removes the ceiling) and
+    says so, where the ported tool honors any `limit` up to 2,000. Under the
+    ceiling a slice also stops at 45,000 bytes.
+
+- **`rem_graph_explore` source-free mode and caller-set cap.** The ported
+  `codegraph_explore` always returns source under the size tier's budget.
+  RemGraph adds optional `mode` (`"full"` | `"skeleton"`) and `maxChars` inputs,
+  CLI `--skeleton` / `--full` / `--max-chars`, and `[explore] default_mode`. With none of
+  them set the output is unchanged. This skeleton is a whole-answer mode, not
+  colby's off-spine skeletonization below, which stays deferred
+  ([usage notes](../mcp.md#tool-usage-notes)).
+- **Agent routing is narrowest-tool first.** The ported instructions and
+  `explore` description told agents to call `explore` first for almost any
+  question. RemGraph's instructions, tool description, installer block and skill
+  send known names to `node`, unknown names to `semantic`, and call paths and area
+  overviews to `explore`.
+- **`initialize` instructions follow the listed tools.** Tools hidden by
+  `REM_GRAPH_MCP_TOOLS` are not recommended by the instructions
+  ([tool set](../mcp.md#default-vs-full-tool-set)).
+- **`rem_graph_node` reads unindexed Markdown.** The ported tool answers only for
+  indexed files. RemGraph returns heading outlines and sections of Markdown read
+  from disk, under a read rule separate from the indexing scope; no node, edge or
+  stored row changes
+  ([Markdown documents](../mcp.md#markdown-documents)).
 - **`codegraph_explore` relevance ranking (RWR/flow/skeletonization) is not
   ported; the size-adaptive output BUDGET is.** colby's `findRelevantContext`
   (`reference/colby/src/context/index.ts`) ranks the subgraph with
@@ -145,7 +193,7 @@ confined to `codegraph_explore` and `codegraph_status`.
     order). Same symbols, same set.
   - The mini corpus lands in the <150-file tier (13000-char cap, files small
     enough to render whole, `includeRelationships/AdditionalFiles/Completeness/
-    BudgetNote` all off), so the budget produces output byte-identical to the
+BudgetNote` all off), so the budget produces output byte-identical to the
     pre-budget whole-file render and colby itself emits none of the gated
     sections.
   - **Off-spine skeletonization is DEFERRED (follow-up).** The budget tiers,
@@ -198,8 +246,8 @@ confined to `codegraph_explore` and `codegraph_status`.
   index has neither, so the port omits them (colby also omits them when there is
   nothing pending — which is the indexed-and-quiescent steady state).
 
-These are Tier-2 text-formatting differences (identical input schemas; equal
-output structure), not Tier-3 allowlist rules: they do not change a value the
+These are Tier-2 differences (additive inputs aside, identical input schemas and
+equal default output structure), not Tier-3 allowlist rules: they do not change a value the
 oracle compares on the SQLite golden surfaces.
 
 ## Kept different on purpose (KEEP-RUST)

@@ -13,6 +13,13 @@
 //! This is query-time output formatting only: it does NOT touch extraction or
 //! golden byte-equivalence.
 
+/// Minimum `maxChars` after clamping any positive caller-supplied budget.
+pub const MIN_EXPLORE_MAX_CHARS: usize = 2000;
+
+/// Default output character cap for `rem_graph_explore` in `"skeleton"` mode
+/// when the caller omits `maxChars`.
+pub const SKELETON_DEFAULT_MAX_CHARS: usize = 6000;
+
 /// Adaptive output budget for one `rem_graph_explore` response
 /// (`tools.ts:128-158`).
 #[derive(Debug, Clone, Copy)]
@@ -122,6 +129,26 @@ pub fn get_explore_budget(file_count: i64) -> u32 {
     }
 }
 
+/// Resolve the effective output character cap for one `rem_graph_explore` call.
+///
+/// Positive caller `requested` values clamp into
+/// `[MIN_EXPLORE_MAX_CHARS, budget.max_output_chars]`. When omitted, `"skeleton"`
+/// defaults to `SKELETON_DEFAULT_MAX_CHARS` (capped by `budget.max_output_chars`)
+/// and `"full"` uses the tier's `budget.max_output_chars` unchanged.
+pub fn resolve_explore_max_chars(
+    budget: &ExploreOutputBudget,
+    skeleton: bool,
+    requested: Option<usize>,
+) -> usize {
+    let ceiling = budget.max_output_chars;
+    let floor = MIN_EXPLORE_MAX_CHARS.min(ceiling);
+    match requested {
+        Some(n) => n.clamp(floor, ceiling),
+        None if skeleton => SKELETON_DEFAULT_MAX_CHARS.min(ceiling),
+        None => ceiling,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,5 +209,49 @@ mod tests {
         assert_eq!(get_explore_budget(15_000), 4);
         assert_eq!(get_explore_budget(24_999), 4);
         assert_eq!(get_explore_budget(25_000), 5);
+    }
+
+    #[test]
+    fn resolve_explore_max_chars_clamps_and_defaults_by_mode() {
+        let tiny = get_explore_output_budget(3);
+        let mid = get_explore_output_budget(1000);
+
+        // Omitted maxChars: full preserves tier cap, skeleton defaults to 6000.
+        assert_eq!(resolve_explore_max_chars(&tiny, false, None), 13000);
+        assert_eq!(resolve_explore_max_chars(&mid, false, None), 24000);
+        assert_eq!(
+            resolve_explore_max_chars(&tiny, true, None),
+            SKELETON_DEFAULT_MAX_CHARS
+        );
+        assert_eq!(
+            resolve_explore_max_chars(&mid, true, None),
+            SKELETON_DEFAULT_MAX_CHARS
+        );
+
+        // Small positive values clamp up to MIN_EXPLORE_MAX_CHARS (2000).
+        for small in [1, 500, 1999, 2000] {
+            assert_eq!(
+                resolve_explore_max_chars(&mid, false, Some(small)),
+                MIN_EXPLORE_MAX_CHARS
+            );
+            assert_eq!(
+                resolve_explore_max_chars(&mid, true, Some(small)),
+                MIN_EXPLORE_MAX_CHARS
+            );
+        }
+
+        // In-range values are honored verbatim.
+        assert_eq!(resolve_explore_max_chars(&mid, false, Some(8000)), 8000);
+        assert_eq!(resolve_explore_max_chars(&mid, true, Some(4000)), 4000);
+
+        // Values above tier ceiling clamp down to tier ceiling.
+        assert_eq!(
+            resolve_explore_max_chars(&tiny, false, Some(50_000)),
+            tiny.max_output_chars
+        );
+        assert_eq!(
+            resolve_explore_max_chars(&mid, true, Some(100_000)),
+            mid.max_output_chars
+        );
     }
 }

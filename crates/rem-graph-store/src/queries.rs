@@ -26,6 +26,10 @@ pub const DEFAULT_WAL_VALVE_MB: u64 = 256;
 
 const NODE_REFERENCE_NAMES_SQL: &str = "SELECT DISTINCT reference_name FROM unresolved_refs \
      WHERE from_node_id = ?1 ORDER BY reference_name";
+const FILE_PATH_EXACT_SQL: &str = "SELECT path FROM files WHERE path = ?1";
+/// `?1` starts with `/`; compared literally, so `%`, `_` and `*` mean themselves.
+const FILE_PATH_SUFFIX_SQL: &str =
+    "SELECT path FROM files WHERE substr(path, -length(?1)) = ?1 ORDER BY path";
 const NODE_WITH_SIGNATURE_SQL: &str = "SELECT EXISTS(SELECT 1 FROM nodes \
      WHERE language = ?1 AND +kind = ?2 AND signature = ?3)";
 
@@ -117,7 +121,7 @@ impl Store {
     /// Uses one batched transaction and an upsert that fires the FTS update trigger on conflicts.
     pub fn upsert_nodes(&mut self, nodes: &[Node]) -> rusqlite::Result<()> {
         validate_nodes(nodes)?;
-        let tx = crate::connection::TxScope::write(&self.conn)?;
+        let tx = self.write_scope()?;
         {
             // `nodes` is a view (see `lens.rs`): an upsert cannot use ON CONFLICT
             // on it, so look the id up, then UPDATE or INSERT.
@@ -803,7 +807,7 @@ impl Store {
         // endpoint between the snapshot and the insert: the edge passed the stale
         // filter but tripped `FOREIGN KEY constraint failed`, aborting the sync.
         // Dropping a genuinely-absent endpoint stays byte-identical to before.
-        let tx = crate::connection::TxScope::write(&self.conn)?;
+        let tx = self.write_scope()?;
         insert_edges_in_connection(&tx, edges)?;
         tx.commit()
     }
@@ -814,7 +818,7 @@ impl Store {
         &mut self,
         by_site: &BTreeMap<ReferenceSite, Vec<Edge>>,
     ) -> rusqlite::Result<()> {
-        let tx = crate::connection::TxScope::write(&self.conn)?;
+        let tx = self.write_scope()?;
         let mut groups = by_site.iter();
         loop {
             let batch: Vec<_> = groups.by_ref().take(SQLITE_PARAM_CHUNK_SIZE / 3).collect();
@@ -1009,7 +1013,7 @@ impl Store {
     /// Deletes nodes first, with their edges and refs, then the file row; the delete
     /// triggers (`lens.rs`) cascade both.
     pub fn delete_file_record(&mut self, file_path: &str) -> rusqlite::Result<()> {
-        let tx = crate::connection::TxScope::write(&self.conn)?;
+        let tx = self.write_scope()?;
         tx.execute("DELETE FROM nodes WHERE file_path = ?", [file_path])?;
         tx.execute("DELETE FROM files WHERE path = ?", [file_path])?;
         tx.commit()
@@ -1022,6 +1026,29 @@ impl Store {
             .prepare_cached("SELECT * FROM files WHERE path = ?")?
             .query_row([file_path], row_to_file)
             .optional()
+    }
+
+    /// The indexed paths `path` names, in path order: that exact path, else
+    /// every path ending in `/{path}`, so a bare name matches by basename.
+    ///
+    /// Asks for the `path` column only: the exact probe is one index seek, and
+    /// nothing is built for the files that do not match.
+    // ponytail: the suffix probe walks every path (about 1 ms per 12,000
+    // files). An expression index on the basename would make it a seek, at the
+    // price of a schema version.
+    pub fn file_paths_matching(&self, path: &str) -> rusqlite::Result<Vec<String>> {
+        let exact = self
+            .conn
+            .prepare_cached(FILE_PATH_EXACT_SQL)?
+            .query_row([path], |row| row.get(0))
+            .optional()?;
+        if let Some(exact) = exact {
+            return Ok(vec![exact]);
+        }
+        self.conn
+            .prepare_cached(FILE_PATH_SUFFIX_SQL)?
+            .query_map([format!("/{path}")], |row| row.get(0))?
+            .collect()
     }
 
     /// Ports `getAllFiles` from `upstream db/queries.ts:1481-1490`.
@@ -1097,7 +1124,7 @@ impl Store {
         // between an out-of-transaction snapshot and the insert would trip
         // `FOREIGN KEY constraint failed` and abort the sync. Dropping a
         // genuinely-absent source stays byte-identical to before.
-        let tx = crate::connection::TxScope::write(&self.conn)?;
+        let tx = self.write_scope()?;
         insert_unresolved_refs_in_connection(&tx, refs)?;
         tx.commit()
     }
@@ -1220,7 +1247,7 @@ impl Store {
         if row_ids.is_empty() {
             return Ok(());
         }
-        let tx = crate::connection::TxScope::write(&self.conn)?;
+        let tx = self.write_scope()?;
         for chunk in row_ids.chunks(SQLITE_PARAM_CHUNK_SIZE) {
             let placeholders = std::iter::repeat_n("?", chunk.len())
                 .collect::<Vec<_>>()
@@ -1370,7 +1397,7 @@ impl Store {
         if unique.is_empty() {
             return Ok(0);
         }
-        let tx = crate::connection::TxScope::write(&self.conn)?;
+        let tx = self.write_scope()?;
         let removed = counted(&tx, "unresolved_refs", || {
             let mut stmt = tx.prepare_cached(
                 r#"DELETE FROM unresolved_refs
@@ -2584,7 +2611,7 @@ impl Store {
         if unique.is_empty() {
             return Ok(0);
         }
-        let tx = crate::connection::TxScope::write(&self.conn)?;
+        let tx = self.write_scope()?;
         let removed = counted(&tx, "edges", || {
             let mut stmt = tx.prepare_cached(
                 r#"DELETE FROM edges
@@ -2613,7 +2640,7 @@ impl Store {
         file_path: &str,
         refs: &[UnresolvedRef],
     ) -> rusqlite::Result<usize> {
-        let tx = crate::connection::TxScope::write(&self.conn)?;
+        let tx = self.write_scope()?;
         let removed = replace_file_resolution_in(&tx, file_path, refs, false)?;
         tx.commit()?;
         Ok(removed)
@@ -2637,7 +2664,7 @@ impl Store {
         &mut self,
         replacements: &[ResolutionReplacement],
     ) -> rusqlite::Result<Vec<UnresolvedRef>> {
-        let tx = crate::connection::TxScope::write(&self.conn)?;
+        let tx = self.write_scope()?;
         let mut work = Vec::new();
         for replacement in replacements {
             let mut prior = Vec::new();
@@ -2686,7 +2713,7 @@ impl Store {
         if refs.is_empty() {
             return Ok(());
         }
-        let tx = crate::connection::TxScope::write(&self.conn)?;
+        let tx = self.write_scope()?;
         let ids = refs
             .iter()
             .map(|r| r.id.expect("resolved row read from store"))
@@ -2704,7 +2731,7 @@ impl Store {
         if replacements.is_empty() {
             return Ok(());
         }
-        let tx = crate::connection::TxScope::write(&self.conn)?;
+        let tx = self.write_scope()?;
         for replacement in replacements {
             match replacement {
                 ResolutionReplacement::File { file_path, refs } => {
@@ -2732,7 +2759,7 @@ impl Store {
         if sites.is_empty() {
             return Ok(0);
         }
-        let tx = crate::connection::TxScope::write(&self.conn)?;
+        let tx = self.write_scope()?;
         let removed = replace_site_resolution_in(&tx, sites, refs, false)?;
         tx.commit()?;
         Ok(removed)
@@ -3933,6 +3960,48 @@ mod tests {
             errors: vec!["warn".to_string()],
             generated: false,
         }
+    }
+
+    #[test]
+    fn file_paths_matching_prefers_the_exact_path_then_whole_segment_suffixes() {
+        let store = store("paths-matching");
+        for path in [
+            "x/src/a.rs",
+            "src/a.rs",
+            "src/ba.rs",
+            "a.rs",
+            "lib/a_b.rs",
+            "lib/axb.rs",
+            "tài liệu/ghi chú.md",
+        ] {
+            store.upsert_file(&file(path)).unwrap();
+        }
+        let matching = |path: &str| store.file_paths_matching(path).unwrap();
+
+        // An exact path wins over longer paths that end the same way.
+        assert_eq!(matching("src/a.rs"), ["src/a.rs"]);
+        assert_eq!(matching("a.rs"), ["a.rs"]);
+        // Otherwise every path ending in whole segments, in path order.
+        assert_eq!(matching("ba.rs"), ["src/ba.rs"]);
+        store.upsert_file(&file("y/src/ba.rs")).unwrap();
+        assert_eq!(matching("src/ba.rs"), ["src/ba.rs"]);
+        assert_eq!(matching("ghi chú.md"), ["tài liệu/ghi chú.md"]);
+        assert_eq!(matching("liệu/ghi chú.md"), Vec::<String>::new());
+        // `_` is not a wildcard, case counts, and a partial segment is a miss.
+        assert_eq!(matching("a_b.rs"), ["lib/a_b.rs"]);
+        for miss in ["A.rs", "rc/a.rs", ".rs", "", "/a.rs", "z/x/src/a.rs"] {
+            assert_eq!(matching(miss), Vec::<String>::new(), "{miss:?}");
+        }
+
+        let explained = format!("EXPLAIN QUERY PLAN {FILE_PATH_EXACT_SQL}");
+        let mut stmt = store.conn.prepare(&explained).unwrap();
+        let plan = stmt
+            .query_map(["src/a.rs"], |row| row.get::<_, String>(3))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+            .join(" | ");
+        assert!(plan.contains("SEARCH files"), "exact probe scans: {plan}");
     }
 
     #[test]

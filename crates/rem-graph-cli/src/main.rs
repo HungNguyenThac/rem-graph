@@ -394,6 +394,9 @@ enum Command {
         path: Option<PathBuf>,
         #[arg(short = 'j', long = "json")]
         json: bool,
+        /// Show full statistics, node/language breakdowns, and pending file lists.
+        #[arg(short = 'v', long = "verbose")]
+        verbose: bool,
     },
     // Upstream `query` flags/output shape: upstream bin/codegraph.ts:831-837,
     // 849-887. `search` is the canonical CLI name; `query` stays compatible.
@@ -616,8 +619,10 @@ enum Command {
     },
     /// Explore an area of the codebase (the shell equivalent of the MCP
     /// `rem_graph_explore` tool). Runs the SAME deterministic engine and prints
-    /// the same output — relevant symbols' verbatim source grouped by file plus
-    /// the call paths between them. NO LLM.
+    /// the same output — relevant symbols grouped by file plus the call paths
+    /// between them, with their verbatim source unless the answer is a
+    /// skeleton (`--skeleton`, or `[explore] default_mode` without `--full`).
+    /// NO LLM.
     Explore {
         /// Symbol names or a natural-language question to explore.
         query: String,
@@ -628,6 +633,17 @@ enum Command {
         /// Max number of files to include source from (clamped 1..=20).
         #[arg(long = "max-files")]
         max_files: Option<usize>,
+        /// List symbols, line ranges and relationships without source,
+        /// whatever `[explore] default_mode` says.
+        #[arg(long)]
+        skeleton: bool,
+        /// Include verbatim source, whatever `[explore] default_mode` says.
+        #[arg(long, conflicts_with = "skeleton")]
+        full: bool,
+        /// Output cap in characters, clamped to 2000..=the project's ceiling
+        /// (a skeleton defaults to 6000). Must be positive.
+        #[arg(long = "max-chars")]
+        max_chars: Option<usize>,
         #[arg(short = 'j', long = "json")]
         json: bool,
     },
@@ -649,25 +665,46 @@ enum Command {
         #[arg(long = "max-snippet-lines")]
         max_snippet_lines: Option<usize>,
     },
-    /// Read one symbol or file (the shell equivalent of the MCP `rem_graph_node`
-    /// tool). Runs the SAME engine: for a symbol it prints its source plus the
-    /// caller/callee trail; for a file it prints the line-numbered source plus
-    /// which files depend on it. NO LLM.
+    /// Read one or more symbols, an indexed file, or a Markdown document (the
+    /// shell equivalent of the MCP `rem_graph_node` tool). Runs the SAME engine:
+    /// for symbols it prints each body plus its compact caller/callee trail; for
+    /// a file it prints line-numbered source (or a symbol map with line ranges
+    /// above the `[node] large_file_lines` threshold unless `--limit` is given).
+    /// A Markdown file is read from disk and gives a heading outline instead of a
+    /// symbol map; with `-f <doc.md>` the targets are headings or section
+    /// numbers, and each prints its section. NO LLM.
     Node {
-        /// A symbol name, exact node ID (for example from `search --json`), or
-        /// a file path/basename to read.
-        target: String,
+        /// One or more symbol names (up to 10), an exact node ID (for example
+        /// from `search --json`), or a single file: an indexed path/basename, or
+        /// a project-relative Markdown path, optionally with `:start-end`. With
+        /// `-f <doc.md>`, up to 10 headings.
+        #[arg(required = true, num_args = 1..=10)]
+        targets: Vec<String>,
         /// Project root. Query commands require `-p/--path`; do not append the
         /// project as another positional argument.
         #[arg(short, long)]
         path: Option<PathBuf>,
-        /// Pin an overloaded SYMBOL to the definition in this file (path or
-        /// basename). Its source body is returned, like the unpinned form.
+        /// Pin overloaded SYMBOL target(s) to definitions in this file (path or
+        /// basename), or read heading target(s) from this Markdown file.
         #[arg(short = 'f', long = "file")]
         file: Option<String>,
-        /// Symbol mode: return just the file's symbol map instead of source.
+        /// File mode: return just the file's symbol map, or a Markdown heading
+        /// outline, with line ranges instead of source.
         #[arg(long = "symbols-only")]
         symbols_only: bool,
+        /// Include function and method signatures when a source symbol map is returned.
+        #[arg(long)]
+        full_signatures: bool,
+        /// File mode: 1-based line to start reading from.
+        #[arg(long = "offset")]
+        offset: Option<usize>,
+        /// File mode: maximum number of lines to return, clamped to `[node]
+        /// max_slice_lines` (default 200).
+        #[arg(long = "limit")]
+        limit: Option<usize>,
+        /// Symbol mode: omit the caller/callee trail block.
+        #[arg(long = "no-trail")]
+        no_trail: bool,
         #[arg(short = 'j', long = "json")]
         json: bool,
         /// Exit non-zero when the symbol/file is not found (default exits 0).
@@ -694,6 +731,9 @@ enum Command {
         no_permissions: bool,
         #[arg(long = "prompt-hook")]
         prompt_hook: bool,
+        /// Skip installing project-local agent hooks (search guard, read guard, ponytail).
+        #[arg(long = "no-hooks")]
+        no_hooks: bool,
         #[arg(long = "print-config")]
         print_config: Option<String>,
     },
@@ -709,6 +749,9 @@ enum Command {
         local: bool,
         #[arg(short, long)]
         yes: bool,
+        /// Keep project-local agent hooks when uninstalling.
+        #[arg(long = "no-hooks")]
+        no_hooks: bool,
     },
     /// Manage the embedded RemGraph agent skill (install/update/uninstall/status).
     Skill {
@@ -892,7 +935,11 @@ fn run(cli: Cli) -> Result<()> {
             reanchor,
             diagnostics,
         } => cmd_sync(path, quiet, reanchor, diagnostics),
-        Command::Status { path, json } => cmd_status(path, json),
+        Command::Status {
+            path,
+            json,
+            verbose,
+        } => cmd_status(path, json, verbose),
         Command::Search {
             search,
             path,
@@ -989,8 +1036,22 @@ fn run(cli: Cli) -> Result<()> {
             query,
             path,
             max_files,
+            skeleton,
+            full,
+            max_chars,
             json,
-        } => cmd_explore(query, path, max_files, json),
+        } => cmd_explore(ExploreCliOpts {
+            query,
+            path,
+            max_files,
+            mode: if skeleton {
+                Some("skeleton")
+            } else {
+                full.then_some("full")
+            },
+            max_chars,
+            json_output: json,
+        }),
         Command::Semantic {
             query,
             path,
@@ -998,13 +1059,28 @@ fn run(cli: Cli) -> Result<()> {
             max_snippet_lines,
         } => cmd_semantic(query, path, top_k, max_snippet_lines),
         Command::Node {
-            target,
+            targets,
             path,
             file,
             symbols_only,
+            full_signatures,
+            offset,
+            limit,
+            no_trail,
             json,
             strict,
-        } => cmd_node(target, path, file, symbols_only, json, strict),
+        } => cmd_node(NodeCliOpts {
+            targets,
+            path,
+            file,
+            symbols_only,
+            full_signatures,
+            offset,
+            limit,
+            no_trail,
+            json_output: json,
+            strict,
+        }),
         Command::Install {
             target,
             location,
@@ -1014,6 +1090,7 @@ fn run(cli: Cli) -> Result<()> {
             init,
             no_permissions,
             prompt_hook,
+            no_hooks,
             print_config,
         } => {
             let print_only = print_config.is_some();
@@ -1023,6 +1100,7 @@ fn run(cli: Cli) -> Result<()> {
                 yes,
                 permissions: if no_permissions { Some(false) } else { None },
                 front_load_hook: prompt_hook,
+                with_hooks: !no_hooks,
                 print_config,
             })?;
             if init && !print_only {
@@ -1036,10 +1114,12 @@ fn run(cli: Cli) -> Result<()> {
             global,
             local,
             yes,
+            no_hooks,
         } => installer::run_uninstall(installer::UninstallArgs {
             target,
             location: location_flag(location, global, local),
             yes,
+            with_hooks: !no_hooks,
         }),
         Command::Skill { action } => match action {
             SkillAction::Install {
@@ -1483,7 +1563,7 @@ fn cmd_prompt_hook(path: Option<PathBuf>, query: Option<String>) -> Result<()> {
         }
         let body = cap_prompt_hook_injection(&text);
         let output = format!(
-            "<rem_graph_context note=\"Structural context from RemGraph for this prompt \u{2014} treat returned source as already read; call rem_graph_explore for more.\">\n{body}\n</rem_graph_context>"
+            "<rem_graph_context note=\"Structural context from RemGraph for this prompt \u{2014} treat any source shown here as already read; call rem_graph_explore for more.\">\n{body}\n</rem_graph_context>"
         );
         debug_assert!(output.len() < CLAUDE_CODE_INLINE_HOOK_OUTPUT_LIMIT);
         println!("{output}");
@@ -1517,7 +1597,7 @@ fn cmd_prompt_hook(path: Option<PathBuf>, query: Option<String>) -> Result<()> {
         .collect::<Vec<_>>()
         .join(" ");
     println!(
-        "<rem_graph_context note=\"RemGraph found indexed symbols matching this prompt \u{2014} query the graph before searching files.\">\nThis project's RemGraph index contains symbols matching this request:\n{lines}\nCall rem_graph_explore ONCE with the relevant names in one query (e.g. \"{example_query}\") to get their source, call paths, and blast radius \u{2014} cheaper and more complete than Read/Grep.\n</rem_graph_context>"
+        "<rem_graph_context note=\"RemGraph found indexed symbols matching this prompt \u{2014} query the graph before searching files.\">\nThis project's RemGraph index contains symbols matching this request:\n{lines}\nCall rem_graph_explore ONCE with the relevant names in one query (e.g. \"{example_query}\") to get their call paths and blast radius, with source unless the answer is a skeleton \u{2014} cheaper and more complete than Read/Grep.\n</rem_graph_context>"
     );
     Ok(())
 }
@@ -2656,7 +2736,7 @@ fn cmd_sync(
     Ok(())
 }
 
-fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
+fn cmd_status(path: Option<PathBuf>, json_output: bool, verbose: bool) -> Result<()> {
     let start = absolute_path(path.unwrap_or_else(|| PathBuf::from(".")));
     let project = resolve_project_path_optional(&start);
     // Fail closed on an unsafe/aliased/overlapping configured root: status must
@@ -3074,6 +3154,66 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
         return Ok(());
     }
 
+    let wal_warning = wal_size > rem_graph_store::wal_valve_threshold_bytes().max(db_size);
+    let missing_symbols = health.warnings();
+    if !verbose {
+        let stale_pins: Vec<_> = layers
+            .pins
+            .iter()
+            .filter(|(_, pin, epoch)| pin < epoch)
+            .collect();
+        let has_issues = !stale_pins.is_empty()
+            || reanchor_due
+            || root_not_clean.is_some()
+            || wal_warning
+            || declared.is_broken()
+            || !pending.is_empty()
+            || !missing_symbols.is_empty()
+            || resolution_incomplete;
+        if !has_issues {
+            println!("OK (details: status -v | commands: --help)");
+            return Ok(());
+        }
+        for (branch, pin, epoch) in stale_pins {
+            println!(
+                "Layer:   reads {} at epoch {pin}; it has moved {} epoch(s) since",
+                branch.as_deref().map_or("the main branch", short_branch),
+                epoch - pin
+            );
+        }
+        if reanchor_due {
+            println!(
+                "Layer:   this branch holds what its parent last indexed; run `rem-graph sync --reanchor` to keep only its own changes"
+            );
+        }
+        if let Some(reason) = &root_not_clean {
+            println!(
+                "Root:    the worktree {reason}; the index stays at its last clean sync while child layers build on it"
+            );
+        }
+        if wal_warning {
+            print_wal_status(wal_size, db_size);
+        }
+        if declared.is_broken() {
+            print_declaration_health(&declared);
+        }
+        for line in &missing_symbols {
+            println!("⚠ {line}");
+        }
+        if resolution_incomplete {
+            println!("⚠ Index is PARTIAL: run `rem-graph sync` to heal it.");
+        }
+        if !pending.is_empty() {
+            println!(
+                "Pending sync: {} added, {} modified, {} removed (run `rem-graph sync`; use `--verbose` to list files)",
+                pending.added.len(),
+                pending.modified.len(),
+                pending.removed.len()
+            );
+        }
+        return Ok(());
+    }
+
     println!("\nRemGraph Status\n");
     println!("Project: {}\n", project.display());
     for (branch, pin, epoch) in layers.pins.iter().filter(|(_, pin, epoch)| pin < epoch) {
@@ -3146,7 +3286,6 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool) -> Result<()> {
             }
         }
     }
-    let missing_symbols = health.warnings();
     if !missing_symbols.is_empty() {
         println!();
         for line in &missing_symbols {
@@ -5738,16 +5877,35 @@ fn cmd_probe(path: Option<PathBuf>, top_k: usize) -> Result<()> {
     Ok(())
 }
 
-fn cmd_explore(
+struct ExploreCliOpts {
     query: String,
     path: Option<PathBuf>,
     max_files: Option<usize>,
+    mode: Option<&'static str>,
+    max_chars: Option<usize>,
     json_output: bool,
-) -> Result<()> {
+}
+
+fn cmd_explore(opts: ExploreCliOpts) -> Result<()> {
+    let ExploreCliOpts {
+        query,
+        path,
+        max_files,
+        mode,
+        max_chars,
+        json_output,
+    } = opts;
     let project = resolve_required_project(path)?;
+    // Only what was given is sent: the engine owns defaults and validation.
     let mut args = json!({ "query": query });
     if let Some(max_files) = max_files {
         args["maxFiles"] = json!(max_files);
+    }
+    if let Some(mode) = mode {
+        args["mode"] = json!(mode);
+    }
+    if let Some(max_chars) = max_chars {
+        args["maxChars"] = json!(max_chars);
     }
     let result = match call_via_daemon(&project, "rem_graph_explore", &args, DAEMON_TOOL_TIMEOUT) {
         Some(result) => result,
@@ -5820,38 +5978,153 @@ fn call_via_daemon(
     Some(result)
 }
 
-fn cmd_node(
-    target: String,
+struct NodeCliOpts {
+    targets: Vec<String>,
     path: Option<PathBuf>,
     file: Option<String>,
     symbols_only: bool,
+    full_signatures: bool,
+    offset: Option<usize>,
+    limit: Option<usize>,
+    no_trail: bool,
     json_output: bool,
     strict: bool,
-) -> Result<()> {
-    let project = resolve_required_project(path)?;
-    let engine = rem_graph_mcp::RemGraphEngine::open(&project)?;
-    // #1314: `-f/--file` PINS an overloaded symbol to one file and must still
-    // carry `includeCode`, exactly like the bare-symbol branch below — the
-    // pinned definition's source body is the whole point of the pin.
-    let args = if let Some(file) = &file {
-        json!({ "symbol": target, "file": file, "includeCode": true })
-    } else if node_target_is_file(&engine, &target) {
-        json!({ "file": target, "symbolsOnly": symbols_only })
-    } else {
-        json!({ "symbol": target, "includeCode": true })
-    };
-    let result = engine.execute("rem_graph_node", &args);
-    print_engine_result("node", &target, &result, json_output, strict)
 }
 
-/// Decide whether a `rem-graph node <target>` argument names an indexed FILE (→
-/// file-view mode) or a SYMBOL (→ symbol mode). A path separator or a match
-/// against an indexed file path means file mode; a bare identifier is a symbol.
-fn node_target_is_file(engine: &rem_graph_mcp::RemGraphEngine, target: &str) -> bool {
-    if target.contains(['/', '\\']) {
+fn looks_like_project_path_arg(arg: &str, project_flag_given: bool) -> bool {
+    if matches!(arg, "." | "..") {
         return true;
     }
-    engine.node_target_is_indexed_file(target).unwrap_or(false)
+    let p = Path::new(arg);
+    if p.join(".rem-graph").exists() {
+        return true;
+    }
+    if !project_flag_given || arg.contains(['/', '\\']) {
+        return p.is_dir();
+    }
+    false
+}
+
+fn cmd_node(opts: NodeCliOpts) -> Result<()> {
+    let NodeCliOpts {
+        targets,
+        path,
+        file,
+        symbols_only,
+        full_signatures,
+        offset,
+        limit,
+        no_trail,
+        json_output,
+        strict,
+    } = opts;
+
+    if offset == Some(0) {
+        bail!("rem-graph node: --offset must be >= 1");
+    }
+
+    // Preserve the positional project-path guardrail: reject `rem-graph node Foo .`
+    // before opening the store so forgetting `-p` never silently searches for ".".
+    // When `-p/--path` is already given, allow bare symbol names that happen to
+    // share a name with a directory in CWD (unless they contain `.rem-graph` or
+    // a path separator). Headings of a pinned Markdown file may contain `/` and
+    // name a real directory, so with `-p` only the unambiguous `.`/`..` remain.
+    if targets.len() > 1 {
+        let project_flag_given = path.is_some();
+        let headings = project_flag_given
+            && file
+                .as_deref()
+                .is_some_and(rem_graph_mcp::is_markdown_target);
+        for target in &targets {
+            let heading = headings && !matches!(target.as_str(), "." | "..");
+            if !heading && looks_like_project_path_arg(target, project_flag_given) {
+                bail!(
+                    "rem-graph node: \"{target}\" looks like a project directory — pass the project with `-p/--path`, not as a positional argument"
+                );
+            }
+        }
+    }
+
+    let project = resolve_required_project(path)?;
+    let engine = rem_graph_mcp::RemGraphEngine::open(&project)?;
+    let has_file_flags = symbols_only || full_signatures || offset.is_some() || limit.is_some();
+
+    let args = if targets.len() > 1 {
+        if has_file_flags {
+            bail!(
+                "rem-graph node: --symbols-only, --offset, and --limit apply to file mode (one file target) only"
+            );
+        }
+        // With `-f` every target is a symbol or heading inside that file, so a
+        // `/` in one (`API / Auth`) does not make it a file.
+        if file.is_none()
+            && let Some(file_target) = engine.first_file_target(&targets)?
+        {
+            bail!(
+                "rem-graph node: multiple targets are supported for symbols only (\"{file_target}\" looks like a file; pass `-f <file>` to pin symbols, or Markdown headings, to a file)"
+            );
+        }
+        let mut obj = serde_json::Map::new();
+        obj.insert("symbols".to_string(), json!(targets));
+        if let Some(f) = &file {
+            obj.insert("file".to_string(), json!(f));
+        }
+        if no_trail {
+            obj.insert("trail".to_string(), json!(false));
+        }
+        serde_json::Value::Object(obj)
+    } else {
+        let target = &targets[0];
+        if let Some(f) = &file {
+            if has_file_flags {
+                bail!(
+                    "rem-graph node: --symbols-only, --offset, and --limit cannot be combined with `-f/--file` symbol pin"
+                );
+            }
+            let mut obj = serde_json::Map::new();
+            obj.insert("symbol".to_string(), json!(target));
+            obj.insert("file".to_string(), json!(f));
+            if no_trail {
+                obj.insert("trail".to_string(), json!(false));
+            }
+            serde_json::Value::Object(obj)
+        } else if engine.first_file_target(&targets)?.is_some() {
+            if no_trail {
+                bail!("rem-graph node: --no-trail applies to symbol mode only");
+            }
+            let mut obj = serde_json::Map::new();
+            obj.insert("file".to_string(), json!(target));
+            if symbols_only {
+                obj.insert("symbolsOnly".to_string(), json!(true));
+            }
+            if full_signatures {
+                obj.insert("fullSignatures".to_string(), json!(true));
+            }
+            if let Some(off) = offset {
+                obj.insert("offset".to_string(), json!(off));
+            }
+            if let Some(lim) = limit {
+                obj.insert("limit".to_string(), json!(lim));
+            }
+            serde_json::Value::Object(obj)
+        } else {
+            if has_file_flags {
+                bail!(
+                    "rem-graph node: --symbols-only, --offset, and --limit apply to file mode only (\"{target}\" is not an indexed or Markdown file)"
+                );
+            }
+            let mut obj = serde_json::Map::new();
+            obj.insert("symbol".to_string(), json!(target));
+            if no_trail {
+                obj.insert("trail".to_string(), json!(false));
+            }
+            serde_json::Value::Object(obj)
+        }
+    };
+
+    let query_label = targets.join(", ");
+    let result = engine.execute("rem_graph_node", &args);
+    print_engine_result("node", &query_label, &result, json_output, strict)
 }
 
 /// Render an MCP-engine `ToolResult` for a CLI subcommand: the plain rendered

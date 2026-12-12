@@ -65,10 +65,157 @@ struct Entry {
     names: Vec<String>,
 }
 
+/// The first two characters of a word. Words [`form`] equates share them: every
+/// rule there keeps at least two leading characters. So a query word only has
+/// to be compared with the phrases whose first word has its key.
+type Key = [char; 2];
+
+fn key(word: &str) -> Key {
+    let mut chars = word.chars();
+    std::array::from_fn(|_| chars.next().unwrap_or_default())
+}
+
+impl Entry {
+    /// Where a match of this phrase starting at `at` ends, and the loosest
+    /// spelling it needed.
+    fn read_at(&self, asked: &[String], filler: &[bool], at: usize) -> Option<(usize, Form)> {
+        let mut next = at;
+        let mut loosest = Form::Same;
+        for (index, declared) in self.words.iter().enumerate() {
+            let mut skipped = 0;
+            loop {
+                let word = asked.get(next)?;
+                next += 1;
+                // One word has no neighbor to hold its meaning in place:
+                // "stage" must not read "staging".
+                if let Some(form) =
+                    form(declared, word).filter(|&form| form != Form::Verb || self.words.len() > 1)
+                {
+                    loosest = loosest.max(form);
+                    break;
+                }
+                if index == 0 || skipped == MAX_FILLERS || !filler[next - 1] {
+                    return None;
+                }
+                skipped += 1;
+            }
+        }
+        Some((next, loosest))
+    }
+}
+
+/// Words a query may put between two words of a phrase. Only articles and
+/// "to be": "and", "not" or "of" change what a phrase says.
+const FILLERS: [&str; 10] = [
+    "the", "a", "an", "is", "are", "was", "were", "be", "been", "being",
+];
+
+/// The most fillers between two words. It bounds the work a query can ask for:
+/// without it a phrase starting with a filler rescans a run of them from every
+/// position.
+const MAX_FILLERS: usize = 3;
+
+/// How a query word spells a phrase word, closest first.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Form {
+    Same,
+    Plural,
+    Verb,
+}
+
+/// Whether two lowercase words are the same, or one is the English plural or
+/// `-ing`/`-ed` form of the other. The pair is compared, never cut to a stem:
+/// a stem would also equate words neither of which is a form of the other.
+fn form(declared: &str, asked: &str) -> Option<Form> {
+    if declared == asked {
+        return Some(Form::Same);
+    }
+    let english = |w: &str| w.bytes().all(|b| b.is_ascii_lowercase());
+    if !english(declared) || !english(asked) {
+        return None;
+    }
+    if is_plural(declared, asked) || is_plural(asked, declared) {
+        Some(Form::Plural)
+    } else if is_ing_or_ed(declared, asked) || is_ing_or_ed(asked, declared) {
+        Some(Form::Verb)
+    } else {
+        None
+    }
+}
+
+fn is_vowel(letter: u8) -> bool {
+    matches!(letter, b'a' | b'e' | b'i' | b'o' | b'u')
+}
+
+/// `base` without its `y`, where a consonant precedes it ("policy", "apply").
+fn before_y(base: &str) -> Option<&str> {
+    base.strip_suffix('y')
+        .filter(|stem| stem.len() > 1 && !is_vowel(stem.as_bytes()[stem.len() - 1]))
+}
+
+/// Irregular plurals ("indices") are not known: they are declared as phrases.
+fn is_plural(base: &str, plural: &str) -> bool {
+    if base.len() < 3 {
+        return false;
+    }
+    match plural.strip_prefix(base) {
+        Some("s") => true,
+        Some("es") => ["s", "x", "z", "ch", "sh"]
+            .iter()
+            .any(|end| base.ends_with(end)),
+        _ => before_y(base).and_then(|stem| plural.strip_prefix(stem)) == Some("ies"),
+    }
+}
+
+/// English spelling rules for `base` + `-ing`/`-ed`. Irregular forms ("built")
+/// are not known.
+// ponytail: stress is not known, so "quit"/"quitting" and "die"/"dying" are
+// missed and "visit" would also take "visitting"; add a word list if it matters.
+fn is_ing_or_ed(base: &str, inflected: &str) -> bool {
+    let b = base.as_bytes();
+    let n = b.len();
+    // Without a vowel it is no verb stem: "str" is not the base of "string".
+    let has_vowel = |w: &[u8]| w.iter().any(|&c| is_vowel(c) || c == b'y');
+    if n < 3 || !has_vowel(b) {
+        return false;
+    }
+    let ending = |stem: &str| {
+        inflected
+            .strip_prefix(stem)
+            .filter(|end| matches!(*end, "ing" | "ed"))
+    };
+    if base.ends_with("ee") {
+        // "agreed", but not "fee"/"feed".
+        return inflected.strip_prefix(base) == Some("ing")
+            || (n > 3 && inflected.strip_prefix(base) == Some("d"));
+    }
+    if let Some(stem) = base.strip_suffix('e') {
+        return inflected.strip_prefix(base) == Some("d")
+            || (has_vowel(stem.as_bytes()) && inflected.strip_prefix(stem) == Some("ing"));
+    }
+    // Consonant, vowel, consonant: the last one may double ("submitted"), and
+    // must where it is the only vowel ("planned"; "planed" is from "plane").
+    let doubles = !is_vowel(b[n - 1])
+        && !matches!(b[n - 1], b'w' | b'x' | b'y')
+        && is_vowel(b[n - 2])
+        && !is_vowel(b[n - 3]);
+    let must_double = doubles && b.iter().filter(|&&c| is_vowel(c)).count() == 1;
+    (!must_double && ending(base).is_some())
+        || (doubles
+            && inflected
+                .strip_prefix(base)
+                .and_then(|rest| rest.strip_prefix(char::from(b[n - 1])))
+                .is_some_and(|end| matches!(end, "ing" | "ed")))
+        || before_y(base).and_then(|stem| inflected.strip_prefix(stem)) == Some("ied")
+}
+
 /// A loaded table.
 #[derive(Default)]
 pub struct Terms {
     entries: Vec<Entry>,
+    /// `(key of the first word, position in entries)`, sorted: one allocation,
+    /// binary-searched, and within a key in the table's order.
+    index: Vec<(Key, usize)>,
     /// Every phrase as written, applied or not, with whether it applies.
     declared: Vec<(String, Vec<String>, bool)>,
     /// Of the file as read ([`revision`]); a save names it, so it cannot
@@ -330,12 +477,19 @@ impl Terms {
             });
         }
         entries.retain(|entry: &Entry| !clashing.contains(&entry.words));
+        let mut index: Vec<(Key, usize)> = entries
+            .iter()
+            .enumerate()
+            .map(|(at, entry)| (key(&entry.words[0]), at))
+            .collect();
+        index.sort_unstable();
         let declared = declared
             .into_iter()
             .map(|(phrase, names, words)| (phrase, names, !clashing.contains(&words)))
             .collect();
         Ok(Self {
             entries,
+            index,
             declared,
             revision: String::new(),
             clashes: clashing.len(),
@@ -352,39 +506,70 @@ impl Terms {
             .map(|entry| (entry.phrase.as_str(), entry.names.as_slice()))
     }
 
-    /// The phrases `query` contains as whole, adjacent words. Of matches that
-    /// overlap, even partly, the longest wins (the earlier one on a tie).
-    // ponytail: linear scan of the table, and words are split on
-    // non-alphanumerics, so scripts written without spaces never match.
+    /// The phrases whose first word may be spelled `word`, in table order.
+    fn starting_like<'a>(&'a self, word: &str) -> impl Iterator<Item = &'a Entry> {
+        let wanted = key(word);
+        let from = self.index.partition_point(|&(held, _)| held < wanted);
+        self.index[from..]
+            .iter()
+            .take_while(move |&&(held, _)| held == wanted)
+            .map(|&(_, at)| &self.entries[at])
+    }
+
+    /// The phrases `query` contains, in the phrase's order. A word may be
+    /// written in the plural or with `-ing`/`-ed` (see [`form`]), and
+    /// [`FILLERS`] may stand between two words of a phrase. Of matches that
+    /// overlap, even partly, the phrase with more words wins, then the closer
+    /// spelling, then the earlier one.
+    // Each query word costs a binary search and the phrases sharing its key.
+    // ponytail: words are split on non-alphanumerics, so scripts written
+    // without spaces never match.
     pub fn expand(&self, query: &str) -> Expansion {
         let asked = words(query, self.ignore_diacritics);
-        let mut found: Vec<(usize, &Entry)> = Vec::new();
-        for entry in &self.entries {
-            for (at, window) in asked.windows(entry.words.len()).enumerate() {
-                if window == entry.words {
-                    found.push((at, entry));
+        // Fillers are judged as written: folded, "thể" would read as "the".
+        let written = if self.ignore_diacritics {
+            Cow::Owned(words(query, false))
+        } else {
+            Cow::Borrowed(&asked)
+        };
+        let filler: Vec<bool> = if written.len() == asked.len() {
+            written
+                .iter()
+                // "an" is also a Vietnamese word, so it stays one where the
+                // project's people type without marks.
+                .map(|w| FILLERS.contains(&w.as_str()) && !(self.ignore_diacritics && w == "an"))
+                .collect()
+        } else {
+            vec![false; asked.len()]
+        };
+        let mut found: Vec<(usize, usize, Form, &Entry)> = Vec::new();
+        for (at, word) in asked.iter().enumerate() {
+            for entry in self.starting_like(word) {
+                if let Some((end, form)) = entry.read_at(&asked, &filler, at) {
+                    found.push((at, end, form, entry));
                 }
             }
         }
-        found.sort_by_key(|(at, entry)| (Reverse(entry.words.len()), *at));
+        found.sort_by_key(|&(at, _, form, entry)| (Reverse(entry.words.len()), form, at));
         let mut covered = vec![false; asked.len()];
-        found.retain(|(at, entry)| {
-            let span = &mut covered[*at..*at + entry.words.len()];
+        found.retain(|&(at, end, ..)| {
+            let span = &mut covered[at..end];
             let free = !span.contains(&true);
             if free {
                 span.fill(true);
             }
             free
         });
-        found.sort_by_key(|(at, _)| *at);
+        found.sort_by_key(|&(at, ..)| at);
         let mut seen: HashSet<&str> = query
             .split_whitespace()
             .map(|t| t.trim_matches(|c: char| !(c.is_alphanumeric() || c == '_')))
             .collect();
         let mut out = Expansion::default();
-        for (_, entry) in found {
+        let mut said = HashSet::new();
+        for (.., entry) in found {
             // A phrase the query repeats is applied once.
-            if out.matched.iter().any(|m| m.phrase == entry.phrase) {
+            if !said.insert(entry.phrase.as_str()) {
                 continue;
             }
             for name in &entry.names {
@@ -594,6 +779,197 @@ mod tests {
         let json = r#"{"terms": {"danh sách": "List", "ghi danh": "Enroll"}}"#;
         let terms = Terms::parse(json, &TermsConfig::default()).unwrap();
         assert_eq!(terms.expand("ghi danh sách").added, ["Enroll"]);
+    }
+
+    fn english(json: &str, ignore_diacritics: bool) -> Terms {
+        let config = TermsConfig {
+            ignore_diacritics,
+            ..TermsConfig::default()
+        };
+        Terms::parse(json, &config).unwrap()
+    }
+
+    fn applied(terms: &Terms, query: &str) -> Vec<String> {
+        let expansion = terms.expand(query);
+        expansion.matched.into_iter().map(|m| m.phrase).collect()
+    }
+
+    /// Whether the phrase `<declared> x` applies to a query saying `<asked> x`.
+    fn reads_as(declared: &str, asked: &str) -> bool {
+        let json = format!(r#"{{"terms": {{"{declared} x": "A"}}}}"#);
+        !applied(&english(&json, false), &format!("{asked} x")).is_empty()
+    }
+
+    #[test]
+    fn plurals_and_ing_ed_forms_read_as_the_word() {
+        for pair in [
+            "node nodes",
+            "class classes",
+            "status statuses",
+            "box boxes",
+            "batch batches",
+            "branch branches",
+            "policy policies",
+            "cache caches",
+            "build building",
+            "render rendered",
+            "approve approved",
+            "approve approving",
+            "use using",
+            "plan planned",
+            "run running",
+            "set setting",
+            "submit submitting",
+            "visit visited",
+            "open opening",
+            "sync syncing",
+            "fix fixed",
+            "view viewing",
+            "apply applied",
+            "apply applying",
+            "agree agreed",
+            "see seeing",
+            "cancel canceled",
+            "cancel cancelled",
+        ] {
+            let (base, form) = pair.split_once(' ').unwrap();
+            assert!(reads_as(base, form), "{pair}");
+            assert!(reads_as(form, base), "{form} {base}");
+        }
+    }
+
+    #[test]
+    fn words_read_as_each_other_always_share_an_index_key() {
+        // Every spelling the rules can build, for stems short enough to break it.
+        let bases = [
+            "use", "see", "tie", "die", "dry", "fly", "ape", "add", "ask", "run", "set", "box",
+            "apply", "policy", "agree", "class", "status", "branch", "submit", "approve",
+        ];
+        let mut words: Vec<String> = Vec::new();
+        for base in bases {
+            let (cut, last) = base.split_at(base.len() - 1);
+            for end in ["", "s", "es", "d", "ed", "ing"] {
+                words.push(format!("{base}{end}"));
+            }
+            for end in ["ing", "ies", "ied"] {
+                words.push(format!("{cut}{end}"));
+            }
+            for end in ["ed", "ing"] {
+                words.push(format!("{base}{last}{end}"));
+            }
+        }
+        let mut equated = 0;
+        for a in &words {
+            for b in &words {
+                if form(a, b).is_some() {
+                    equated += 1;
+                    assert_eq!(key(a), key(b), "{a} {b}");
+                }
+            }
+        }
+        // Not vacuous: more than each word equal to itself.
+        assert!(equated > words.len() + 50, "{equated}");
+    }
+
+    #[test]
+    fn words_that_only_look_inflected_stay_apart() {
+        for pair in [
+            "str string",
+            "plan planed",
+            "hop hoping",
+            "rat rating",
+            "cod coded",
+            "car caring",
+            "fee feed",
+            "see seed",
+            "the thing",
+            "br bring",
+            "a as",
+            "node nodees",
+            // Irregular forms are declared as phrases of their own.
+            "index indices",
+            "child children",
+            "build built",
+            "send sent",
+            // Neither is the other's base.
+            "approved approving",
+            // An identifier is a name, not an English word.
+            "load_user load_users",
+        ] {
+            let (declared, asked) = pair.split_once(' ').unwrap();
+            assert!(!reads_as(declared, asked), "{pair}");
+        }
+    }
+
+    #[test]
+    fn a_one_word_phrase_takes_plurals_but_not_ing_or_ed() {
+        let terms = english(r#"{"terms": {"stage": "Stage"}}"#, false);
+        assert_eq!(applied(&terms, "the stages"), ["stage"]);
+        assert!(applied(&terms, "staging server").is_empty());
+        assert!(applied(&terms, "staged rows").is_empty());
+    }
+
+    #[test]
+    fn fillers_are_skipped_only_between_the_words_of_a_phrase() {
+        let terms = english(r#"{"terms": {"refund order": "R", "sign in": "S"}}"#, false);
+        for query in [
+            "refund the orders",
+            "refunded an order",
+            "refund is being order",
+        ] {
+            assert_eq!(applied(&terms, query), ["refund order"], "{query}");
+        }
+        // Order is meaning, and a word that carries meaning is never skipped.
+        for query in [
+            "order is refunded",
+            "refund and order",
+            "refund not order",
+            "refund of order",
+        ] {
+            assert!(applied(&terms, query).is_empty(), "{query}");
+        }
+        // At most MAX_FILLERS in a row.
+        assert_eq!(applied(&terms, "refund is being the order").len(), 1);
+        assert!(applied(&terms, "refund is being the a order").is_empty());
+        // A phrase keeps its own words: "in" is not a filler.
+        assert!(applied(&terms, "sign the form").is_empty());
+        // A filler a phrase writes is still required.
+        let terms = english(r#"{"terms": {"state of the art": "A"}}"#, false);
+        assert_eq!(applied(&terms, "state of the art").len(), 1);
+        assert!(applied(&terms, "state of art").is_empty());
+    }
+
+    #[test]
+    fn folded_marks_never_turn_a_vietnamese_word_into_a_filler() {
+        let json = r#"{"terms": {"khóa học": "Course"}}"#;
+        let terms = english(json, true);
+        // "thể" folds to "the", but it was not written as "the".
+        assert!(applied(&terms, "khóa thể học").is_empty());
+        assert_eq!(applied(&terms, "khoa the hoc"), ["khóa học"]);
+        // "an" is a Vietnamese word, kept where marks are optional.
+        assert!(applied(&terms, "khoa an hoc").is_empty());
+        assert_eq!(applied(&english(json, false), "khóa an học"), ["khóa học"]);
+    }
+
+    #[test]
+    fn the_closer_spelling_wins_between_equally_long_phrases() {
+        let json = r#"{"terms": {"approve lesson": "Approve", "lesson script": "Script"}}"#;
+        // The plural match starts earlier, the exact one still wins the overlap.
+        let terms = english(json, false);
+        assert_eq!(applied(&terms, "approves lesson script"), ["lesson script"]);
+        // A state declared on its own beats the verb it would read as.
+        let json = r#"{"terms": {"approve lesson": "Do", "approved lesson": "State"}}"#;
+        let terms = english(json, false);
+        assert_eq!(applied(&terms, "approved lesson"), ["approved lesson"]);
+        assert_eq!(applied(&terms, "approving lesson"), ["approve lesson"]);
+        // A plural beats an -ing or -ed form.
+        let json = r#"{"terms": {"sync nodes": "Plural", "synced node": "Verb"}}"#;
+        let terms = english(json, false);
+        assert_eq!(applied(&terms, "sync node"), ["sync nodes"]);
+        // A longer phrase still beats a closer, shorter one.
+        let json = r#"{"terms": {"widget": "Short", "widget node": "Long"}}"#;
+        let terms = english(json, false);
+        assert_eq!(applied(&terms, "widget nodes"), ["widget node"]);
     }
 
     #[test]

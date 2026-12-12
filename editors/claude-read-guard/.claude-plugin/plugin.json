@@ -1,0 +1,5 @@
+{
+  "name": "large-read-guard",
+  "version": "1.1.0",
+  "description": "Project-local RemGraph hooks: large-read-guard, search-method-guard, and self-contained ponytail mode."
+}

@@ -470,14 +470,51 @@ Hoặc đăng ký máy chủ stdio thủ công trong bất kỳ MCP client nào:
 
 ## Agents và IDE
 
+Cài cấu hình MCP theo dự án, skill tích hợp sẵn, cập nhật `AGENTS.md` + `CLAUDE.md` ở root, cài mặc
+định 3 hook (`search-method-guard`, `large-read-guard`, và `ponytail` self-contained tự chống trùng
+với bản global) cho các agent được hỗ trợ (**Claude Code**, **Antigravity**, **Codex**, **Cursor /
+Grok Build**), đồng thời khởi tạo index trong 1 lệnh (`rem-graph install` chỉ ghi trong dự án, không
+đụng config global; thêm `--no-hooks` để bỏ qua hooks):
+
 ```bash
-rem-graph install --target=auto --global --yes
-rem-graph install --target=auto --local --yes
+rem-graph install --target=auto --yes --init
+rem-graph install --target=claude,antigravity,codex,grok-build --yes --init
 rem-graph init --target=kiro .
 rem-graph init --target=zed .
 ```
 
-Cài skill tích hợp sẵn để coding agent ưu tiên truy vấn RemGraph trước khi grep/read thủ công:
+Gỡ cấu hình dự án bằng `rem-graph uninstall --target=auto --yes`.
+
+<details>
+<summary>Quy trình từng bước cho AI agent tự cài đặt RemGraph</summary>
+
+1. **Kiểm tra / cài binary:** chạy `rem-graph --version` (và `node --version` để chạy hooks). Nếu
+   chưa có `rem-graph`, cài bằng
+   `curl -fsSL https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/install.sh | sh`
+   (macOS/Linux) hoặc
+   `irm https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/install.ps1 | iex`
+   (Windows).
+2. **Chạy cài đặt một bước tại thư mục gốc repo:**
+   `rem-graph install --target=auto --yes --init` (hoặc chỉ định rõ
+   `--target=claude,antigravity,codex,grok-build`).
+3. **Kiểm tra kết quả sau khi cài:**
+   - Index: chạy `rem-graph status . --json`, đảm bảo `"initialized": true` (các guard hook chỉ chặn
+     khi đã có `.rem-graph/rem-graph.db` hoặc `.rem-graph/layer.json`).
+   - Skill: chạy `rem-graph skill status`, đảm bảo trạng thái `current`.
+   - Hooks: kiểm tra `.claude/settings.json` (Claude Code), `.agents/hooks.json` (Antigravity),
+     `.codex/hooks.json` (Codex), hoặc `.cursor/hooks.json` (Cursor / Grok Build).
+   - File hướng dẫn ở root: kiểm tra `<project>/AGENTS.md` và `<project>/CLAUDE.md` đều có khối
+     `<!-- REM_GRAPH_START -->` … `<!-- REM_GRAPH_END -->`.
+4. **Kích hoạt riêng theo từng client:**
+   - **Codex:** trust project và chạy `/hooks` trong Codex để duyệt `.codex/hooks.json`.
+   - **Antigravity:** đảm bảo `rem-graph` (`command: "rem-graph"`, `args: ["serve", "--mcp"]`, không
+     có trường `type`) đã được đăng ký 1 lần trong `~/.gemini/config/mcp_config.json` (MCP của
+     Antigravity là global-only; `.agents/skills/` và `.agents/hooks.json` ở dự án đã được cài sẵn).
+   - **Mọi client:** khởi động lại phiên agent/IDE để nạp MCP và hooks mới.
+
+</details>
+
+Quản lý riêng skill tích hợp sẵn sau khi nâng cấp:
 
 ```bash
 rem-graph skill install --yes

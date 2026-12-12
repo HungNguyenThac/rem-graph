@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
+use super::super::hooks;
 use super::super::shared::{
     ConfigRead, read_config_file, read_json_file, remove_rem_graph_from_mcp_servers,
     to_upstream_json, upsert_nested_key_jsonc, write_json_file,
@@ -90,8 +91,17 @@ impl AgentTarget for AntigravityTarget {
     }
 
     fn detect(&self, ctx: &InstallContext, loc: Location) -> DetectionResult {
-        if loc != Location::Global {
-            return DetectionResult::default();
+        if loc == Location::Local {
+            let agents_dir = ctx.cwd.join(".agents");
+            let installed = agents_dir.exists()
+                || unified_config_dir(ctx).exists()
+                || legacy_config_dir(ctx).exists();
+            let already_configured = hooks::antigravity_hook_dir(ctx).exists()
+                || agents_dir.join("skills").join("rem-graph").exists();
+            return DetectionResult {
+                installed,
+                already_configured,
+            };
         }
         let file = preferred_mcp_config_path(ctx);
         let config = read_json_file(&file);
@@ -180,6 +190,30 @@ impl AgentTarget for AntigravityTarget {
             Location::Local => ctx.cwd.join(".agents").join("skills"),
         };
         Some(parent)
+    }
+
+    fn supports_hooks(&self, loc: Location) -> bool {
+        loc == Location::Local
+    }
+
+    fn install_hooks(&self, ctx: &InstallContext, loc: Location) -> WriteResult {
+        if loc != Location::Local {
+            return WriteResult::default();
+        }
+        WriteResult {
+            files: hooks::install_antigravity_hooks(ctx),
+            notes: Vec::new(),
+        }
+    }
+
+    fn uninstall_hooks(&self, ctx: &InstallContext, loc: Location) -> WriteResult {
+        if loc != Location::Local {
+            return WriteResult::default();
+        }
+        WriteResult {
+            files: hooks::uninstall_antigravity_hooks(ctx),
+            notes: Vec::new(),
+        }
     }
 }
 
@@ -337,7 +371,7 @@ mod tests {
         let legacy = legacy_mcp_config_path(&fx.ctx);
         assert!(legacy.exists(), "fresh install writes to legacy path");
         let entry = &fx.read(&legacy)["mcpServers"]["rem-graph"];
-        assert_eq!(entry["command"], "rem-graph");
+        assert_eq!(entry["command"], resolve_rem_graph_command());
         assert_eq!(entry["args"], serde_json::json!(["serve", "--mcp"]));
         assert!(
             entry.get("type").is_none(),
@@ -539,5 +573,49 @@ mod tests {
         // And local skill_dir is ./.agents/skills
         let local = target.skill_dir(&ctx, Location::Local).unwrap();
         assert!(local.ends_with(".agents/skills"));
+    }
+
+    #[test]
+    fn antigravity_hooks_install_idempotently_and_preserve_user_hooks() {
+        let fx = TempAg::new("hooks");
+        let target = AntigravityTarget;
+        assert!(target.supports_hooks(Location::Local));
+        assert!(!target.supports_hooks(Location::Global));
+
+        let hooks_json = hooks::antigravity_hooks_json_path(&fx.ctx);
+        fs::create_dir_all(hooks_json.parent().unwrap()).unwrap();
+        fs::write(
+            &hooks_json,
+            r#"{"limit-test-runs":{"PreToolUse":[{"matcher":"run_command","hooks":[{"type":"command","command":"node ./hooks/custom.mjs"}]}]}}"#,
+        )
+        .unwrap();
+
+        let first = target.install_hooks(&fx.ctx, Location::Local);
+        assert_eq!(first.files.len(), 7);
+        let parsed = fx.read(&hooks_json);
+        assert!(parsed.get("limit-test-runs").is_some());
+        assert!(parsed.get("rem-graph-search-guard").is_some());
+        assert!(parsed.get("rem-graph-read-guard").is_some());
+        assert!(parsed.get("rem-graph-ponytail").is_some());
+
+        let second = target.install_hooks(&fx.ctx, Location::Local);
+        assert!(
+            second
+                .files
+                .iter()
+                .all(|f| f.action == FileAction::Unchanged)
+        );
+
+        let removed = target.uninstall_hooks(&fx.ctx, Location::Local);
+        assert!(!removed.files.is_empty());
+        assert!(!hooks::antigravity_hook_dir(&fx.ctx).exists());
+        let after = fx.read(&hooks_json);
+        assert!(after.get("limit-test-runs").is_some());
+        assert!(after.get("rem-graph-search-guard").is_none());
+        assert!(after.get("rem-graph-read-guard").is_none());
+        assert!(after.get("rem-graph-ponytail").is_none());
+
+        let again = target.uninstall_hooks(&fx.ctx, Location::Local);
+        assert!(again.files.is_empty());
     }
 }

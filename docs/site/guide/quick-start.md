@@ -100,6 +100,16 @@ rem-graph status .
 ```
 
 ```text
+OK (details: status -v | commands: --help)
+```
+
+`status` 默认输出精简结果以帮编码 Agent 节省 token。加上 `-v`（`--verbose`）可查看完整统计、节点/语言分布与待同步文件列表：
+
+```sh
+rem-graph status . -v
+```
+
+```text
 RemGraph Status
 
 Project: /tmp/shop

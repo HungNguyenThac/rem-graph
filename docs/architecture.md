@@ -33,6 +33,7 @@ graph TD
     graph --> core
     graph --> store
     mcp --> core
+    mcp --> extract
     mcp --> graph
     mcp --> resolve
     mcp --> store
@@ -311,7 +312,11 @@ and HTTP headers are specified in [`mcp.md`](mcp.md).
 
 `serve --mcp` chooses direct mode or the per-project shared daemon. A daemon owns
 one project rendezvous, accepts multiple client sessions, starts the watcher, and
-exits after its last client has been idle for the configured period.
+exits after its last client has been idle for the configured period. A sync
+that is running at that moment is allowed to finish first, up to the max-idle
+cap: exiting under it would discard its work, which the next daemon's catch-up
+would redo from nothing. A sync that has run for five minutes is reported in the
+daemon log as a warning, and again each time that age doubles.
 
 In a layered index the daemon serves a region, not a worktree: the root region
 (the main branch and every layer under no `buffer/<f>` branch) and each

@@ -9,6 +9,7 @@
 use std::fs;
 use std::path::PathBuf;
 
+use super::super::hooks;
 use super::super::shared::{
     self, REM_GRAPH_SECTION_END, REM_GRAPH_SECTION_START, TomlUpsert, TomlValue, atomic_write_file,
     build_toml_table, contains_toml_table, mcp_server_config, remove_toml_table,
@@ -179,6 +180,33 @@ impl AgentTarget for CodexTarget {
             Location::Local => ctx.cwd.join(".agents").join("skills"),
         };
         Some(parent)
+    }
+
+    fn supports_hooks(&self, loc: Location) -> bool {
+        loc == Location::Local
+    }
+
+    fn install_hooks(&self, ctx: &InstallContext, loc: Location) -> WriteResult {
+        if loc != Location::Local {
+            return WriteResult::default();
+        }
+        WriteResult {
+            files: hooks::install_codex_hooks(ctx),
+            notes: vec![format!(
+                "Codex requires trusting project hooks in {} via `/hooks`.",
+                hooks::codex_hooks_json_path(ctx).display()
+            )],
+        }
+    }
+
+    fn uninstall_hooks(&self, ctx: &InstallContext, loc: Location) -> WriteResult {
+        if loc != Location::Local {
+            return WriteResult::default();
+        }
+        WriteResult {
+            files: hooks::uninstall_codex_hooks(ctx),
+            notes: Vec::new(),
+        }
     }
 }
 
@@ -562,5 +590,60 @@ mod tests {
             ctx.cwd.join("AGENTS.md")
         );
         assert!(!fx.base.join("custom-profile").exists());
+    }
+
+    #[test]
+    fn codex_hooks_install_idempotently_and_preserve_user_hooks() {
+        let fx = TempCodex::new("hooks");
+        let target = CodexTarget;
+        assert!(target.supports_hooks(Location::Local));
+        assert!(!target.supports_hooks(Location::Global));
+
+        let hooks_json = hooks::codex_hooks_json_path(&fx.ctx);
+        fs::create_dir_all(hooks_json.parent().unwrap()).unwrap();
+        fs::write(
+            &hooks_json,
+            r#"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"user-codex-hook"}]}]}}"#,
+        )
+        .unwrap();
+
+        let first = target.install_hooks(&fx.ctx, Location::Local);
+        assert_eq!(first.files.len(), 6);
+        assert!(first.notes.join(" ").contains("/hooks"));
+        let parsed: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&hooks_json).unwrap()).unwrap();
+        assert_eq!(parsed["hooks"]["PreToolUse"].as_array().unwrap().len(), 3);
+        assert_eq!(parsed["hooks"]["SessionStart"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            parsed["hooks"]["UserPromptSubmit"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+
+        let second = target.install_hooks(&fx.ctx, Location::Local);
+        assert!(
+            second
+                .files
+                .iter()
+                .all(|f| f.action == FileAction::Unchanged)
+        );
+
+        let removed = target.uninstall_hooks(&fx.ctx, Location::Local);
+        assert!(!removed.files.is_empty());
+        assert!(!hooks::codex_hook_dir(&fx.ctx).exists());
+        let after: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&hooks_json).unwrap()).unwrap();
+        assert_eq!(after["hooks"]["PreToolUse"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            after["hooks"]["PreToolUse"][0]["hooks"][0]["command"],
+            "user-codex-hook"
+        );
+        assert!(after["hooks"].get("SessionStart").is_none());
+        assert!(after["hooks"].get("UserPromptSubmit").is_none());
+
+        let again = target.uninstall_hooks(&fx.ctx, Location::Local);
+        assert!(again.files.is_empty());
     }
 }

@@ -469,14 +469,60 @@ Or register the stdio server manually in any MCP client:
 
 ## Agents and IDEs
 
+Install the project-local MCP configuration, embedded skill, root instructions (`AGENTS.md` and
+`CLAUDE.md`), and default hooks (`search-method-guard`, `large-read-guard`, and self-contained
+`ponytail` with global-install deduplication) for detected agents (**Claude Code**, **Antigravity**,
+**Codex**, **Cursor / Grok Build**) and initialize the index in one step. Pass `--no-hooks` to skip
+hook installation (`rem-graph install` is project-local only and never touches user-wide configs):
+
 ```bash
-rem-graph install --target=auto --global --yes
-rem-graph install --target=auto --local --yes
+rem-graph install --target=auto --yes --init
+rem-graph install --target=claude,antigravity,codex,grok-build --yes --init
 rem-graph init --target=kiro .
 rem-graph init --target=zed .
 ```
 
-Install the embedded agent skill so coding agents reach for RemGraph before grep/read loops:
+Remove the same project setup with `rem-graph uninstall --target=auto --yes`.
+
+<details>
+<summary>Step-by-step install runbook for AI agents</summary>
+
+1. **Check or install the binary:** run `rem-graph --version` (and `node --version` for hooks). If
+   `rem-graph` is missing, install it with
+   `curl -fsSL https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/install.sh | sh`
+   (macOS/Linux) or
+   `irm https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/install.ps1 | iex`
+   (Windows).
+2. **Run one-shot project setup from the repo root:**
+   `rem-graph install --target=auto --yes --init` (or explicit
+   `--target=claude,antigravity,codex,grok-build`).
+3. **Verify everything is in place:**
+   - Index: `rem-graph status . --json` reports `"initialized": true` (read/search guards activate
+     once `.rem-graph/rem-graph.db` or `.rem-graph/layer.json` exists).
+   - Skill: `rem-graph skill status` shows `current`.
+   - Hooks: check `.claude/settings.json` (Claude Code), `.agents/hooks.json` (Antigravity),
+     `.codex/hooks.json` (Codex), or `.cursor/hooks.json` (Cursor / Grok Build).
+   - Root docs: confirm `<project>/AGENTS.md` and `<project>/CLAUDE.md` contain the
+     `<!-- REM_GRAPH_START -->` … `<!-- REM_GRAPH_END -->` block.
+4. **Client-specific activation:**
+   - **Codex:** trust the project and run `/hooks` inside Codex to approve `.codex/hooks.json`.
+   - **Antigravity:** ensure `rem-graph` (`command: "rem-graph"`, `args: ["serve", "--mcp"]`, no
+     `type` field) is registered once in `~/.gemini/config/mcp_config.json` (Antigravity MCP is
+     global-only; local `.agents/skills/` and `.agents/hooks.json` are already installed).
+   - **All clients:** restart the agent/IDE to load the new MCP server and hooks.
+
+</details>
+
+**Optional Claude Code plugin distribution.** If you prefer managing the Claude Code hooks as a
+plugin instead of project-local files:
+
+```text
+/plugin marketplace add HungNguyenThac/rem-graph
+/plugin install large-read-guard@rem-graph-tools
+/reload-plugins
+```
+
+Manage the embedded agent skill separately after upgrades:
 
 ```bash
 rem-graph skill install --yes
@@ -488,8 +534,10 @@ rem-graph skill update --dry-run --diff
 <summary>Compact playbook for coding agents</summary>
 
 1. Run `rem-graph status <project> --json` before research.
-2. Start with `rem_graph_explore` for architecture questions, bug hunts, or multi-file flows.
-3. Use `rem_graph_search` to locate a name and `rem_graph_node` to read its definition with trails.
+2. Start narrow: `rem_graph_node` reads a known name with its trails; `rem_graph_search` finds a
+   partial name and `rem_graph_semantic` an unknown one.
+3. Use `rem_graph_explore` for call paths, architecture questions, or multi-file flows
+   (`mode: "skeleton"` to locate).
 4. Run `rem_graph_impact` before editing any shared symbol.
 5. When an answer opens with `Flows this question names`, extend those steps instead of writing a
    parallel implementation.

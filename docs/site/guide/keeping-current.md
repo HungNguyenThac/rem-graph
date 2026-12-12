@@ -16,7 +16,8 @@ Agent 或编辑器为已建立索引的项目启动 `rem-graph serve --mcp` 时�
 
 ```sh
 rem-graph sync .            # 重新索引发生变化的文件，移除已删除的文件
-rem-graph status .          # 索引是否最新，以及之后有哪些变化
+rem-graph status .          # 精简状态（OK 或待处理摘要，节省 token）
+rem-graph status . -v       # 完整统计、节点/语言分布与待同步文件列表
 rem-graph index --force .   # 从头重建，仅在命令要求时使用
 ```
 
