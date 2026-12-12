@@ -2044,6 +2044,12 @@ impl Store {
             .query_row("SELECT COUNT(*) FROM files", [], |row| row.get(0))
     }
 
+    /// Total visible edges in the current layer lens.
+    pub fn edge_count(&self) -> rusqlite::Result<i64> {
+        self.conn
+            .query_row("SELECT COUNT(*) FROM edges", [], |row| row.get(0))
+    }
+
     /// Whether the index holds at least `n` nodes. Reads at most `n` rows,
     /// where [`Self::counts`] reads every node and edge (through a layered
     /// lens, every row of the store).
@@ -6623,5 +6629,29 @@ mod tests {
     fn node_by_id_missing_returns_none() {
         let store = store("missing-node");
         assert_eq!(store.node_by_id("nope").unwrap(), None);
+    }
+
+    #[test]
+    fn edge_count_matches_counts() {
+        let mut store = store("edge-count");
+        assert_eq!(store.edge_count().unwrap(), 0);
+        assert_eq!(
+            store.edge_count().unwrap(),
+            store.counts().unwrap().edge_count
+        );
+        store
+            .upsert_nodes(&[
+                node("function:a", "a", "a.rs"),
+                node("function:b", "b", "a.rs"),
+            ])
+            .unwrap();
+        store
+            .insert_edges(&[edge("function:a", "function:b", EdgeKind::Calls)])
+            .unwrap();
+        assert_eq!(store.edge_count().unwrap(), 1);
+        assert_eq!(
+            store.edge_count().unwrap(),
+            store.counts().unwrap().edge_count
+        );
     }
 }

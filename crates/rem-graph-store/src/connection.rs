@@ -643,7 +643,7 @@ impl Store {
             SyncLock::acquire_waiting_with_notify(paths, deadline, &mut cancelled, on_wait)?;
         let acquired = Instant::now();
         tracing::debug!(target: "sync_phase", project = %paths.project().display(), phase = "wait", us = acquired.duration_since(waiting).as_micros() as u64);
-        let lease = IndexLease::acquire_shared_existing(paths, deadline, cancelled)?;
+        let lease = IndexLease::acquire_shared_for_sync(paths, &sync_lock, deadline, cancelled)?;
         if Self::extraction_status(paths) != ExtractionStatus::Current {
             return Ok(None);
         }
