@@ -31,13 +31,13 @@ In an indexed repository, use RemGraph to locate symbols and trace code relation
 Before the first query in a repository, verify that the index is usable:
 
 - **MCP:** `rem_graph_status`, if the session lists it
-- **Shell:** `rem-graph status . --json`
+- **Shell:** `rem-graph status .` (compact health & pending check; add `-v` or `--json` only when full stats or machine-readable fields are needed)
 
 Do not infer index readiness from the directory alone. Follow the recovery guidance reported by `status`; do not initialize or rebuild an index unless the user requests it or `status` explicitly requires it.
 
 Shell project-path syntax differs by command family:
 
-- Lifecycle commands accept an optional positional path: `rem-graph status . --json`, `rem-graph init .`, `rem-graph sync .`, `rem-graph index .`.
+- Lifecycle commands accept an optional positional path: `rem-graph status .`, `rem-graph init .`, `rem-graph sync .`, `rem-graph index .`.
 - Research commands take their query/target(s) positionally and use `-p/--path` for the project: `rem-graph explore \"<question>\" -p .`, `rem-graph search \"<symbol>\" -p .`, `rem-graph node \"<symbol-name-or-id>\" -p .` (`node` accepts up to 10 symbol names with optional `-f <file>`).
 
 Do not append the project as a positional argument to a research command. If the shell rejects an argument, run `rem-graph <command> --help` and correct the syntax before falling back to grep/find.
@@ -1211,7 +1211,8 @@ mod tests {
     fn managed_instructions_are_status_first_and_agent_neutral() {
         let text = REM_GRAPH_INSTRUCTIONS_BLOCK;
         assert!(text.contains("`rem_graph_status`"));
-        assert!(text.contains("`rem-graph status . --json`"));
+        assert!(text.contains("`rem-graph status .`"));
+        assert!(!text.contains("`rem-graph status . --json`"));
         assert!(text.contains("`rem_graph_search`"));
         let at = |tool: &str| text.find(&format!("Use `{tool}`")).expect(tool);
         assert!(

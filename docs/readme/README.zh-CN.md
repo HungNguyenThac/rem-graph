@@ -362,7 +362,7 @@ gh attestation verify rem-graph-X.Y.Z-x86_64-unknown-linux-musl.tar.gz \
 ```bash
 cd /path/to/project
 rem-graph init .                                        # 构建索引（files、nodes、edges）
-rem-graph status . --json                               # 确认 "extractionStatus": "current"
+rem-graph status .                                      # 精简健康与待同步检查（加 -v / --json 查看详情）
 rem-graph search "main" -p .                            # 精确符号与行号
 rem-graph explore "startup and configuration flow" -p . # 原文源码 + 调用链 + 匹配流程
 ```
@@ -385,7 +385,7 @@ rem-graph explore "startup and configuration flow" -p . # 原文源码 + 调用�
 
 ```bash
 # 索引生命周期
-rem-graph status . --json
+rem-graph status .                 # 精简健康与待同步检查（加 -v / --json 查看完整统计）
 rem-graph sync .
 rem-graph index .                  # 全量干净重建
 rem-graph unlock .                 # 清除异常退出遗留的过期锁
@@ -482,8 +482,8 @@ rem-graph init --target=zed .
    `rem-graph install --target=auto --yes --init`（或显式指定
    `--target=claude,antigravity,codex,grok-build`）。
 3. **验证安装结果：**
-   - 索引：运行 `rem-graph status . --json`，确认 `"initialized": true`（guard hooks 仅在
-     `.rem-graph/rem-graph.db` 或 `.rem-graph/layer.json` 存在后生效）。
+   - 索引：运行 `rem-graph status .`，确认输出 `OK (...)`（需要完整统计或 JSON 字段时再加 `-v`
+     或 `--json`；guard hooks 仅在 `.rem-graph/rem-graph.db` 或 `.rem-graph/layer.json` 存在后生效）。
    - Skill：运行 `rem-graph skill status`，确认状态为 `current`。
    - Hooks：检查 `.claude/settings.json`（Claude Code）、`.agents/hooks.json`（Antigravity）、
      `.codex/hooks.json`（Codex）或 `.cursor/hooks.json`（Cursor / Grok Build）。
@@ -509,7 +509,7 @@ rem-graph skill update --dry-run --diff
 <details>
 <summary>给编码代理的精简协作守则</summary>
 
-1. 调研前先运行 `rem-graph status <project> --json`。
+1. 调研前先运行 `rem-graph status <project>`（仅在需要完整统计或机器可读字段时再加 `-v` / `--json`）。
 2. 架构理解、排障或跨文件流程优先使用 `rem_graph_explore`。
 3. 已知名称时用 `rem_graph_search` 定位，用 `rem_graph_node` 查看源码与调用轨迹。
 4. 修改共享符号前运行 `rem_graph_impact`。

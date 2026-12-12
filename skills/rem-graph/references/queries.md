@@ -1,7 +1,8 @@
 # Choose evidence and control context cost
 
 Lifecycle commands take a positional project path (`rem-graph sync .`,
-`rem-graph status . --json`). Research commands take `-p`:
+`rem-graph status .`; pass `-v` or `--json` only when full stats or machine
+fields are needed). Research commands take `-p`:
 `rem-graph search EnrollmentService -p .`. Never append the worktree as a second
 positional argument; a CLI syntax error is not a miss.
 

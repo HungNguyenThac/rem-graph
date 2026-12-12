@@ -16,11 +16,13 @@ including for strings, comments and config after a rename.
 
 Start with the narrowest, lowest-token tool and escalate only when needed. Check
 index health once per worktree/session — or on errors, unexpected misses, or a
-stale/`RECOVERING` banner — via `rem-graph status . --json` (MCP:
-`rem_graph_status` if exposed). A `.rem-graph/` directory alone does not prove
-readiness; follow reported recovery steps and never create, replace or drop an
-index for research. If `index.semantic.model` is `false`, semantic queries use
-BM25 only, so rely on names, `terms`, and declared flows.
+stale/`RECOVERING` banner — via `rem-graph status .` (compact health & pending
+check; pass `-v` or `--json` only when full stats or fields such as
+`index.semantic.model` are needed; MCP: `rem_graph_status` if exposed). A
+`.rem-graph/` directory alone does not prove readiness; follow reported recovery
+steps and never create, replace or drop an index for research. If
+`index.semantic.model` is `false`, semantic queries use BM25 only, so rely on
+names, `terms`, and declared flows.
 
 A session lists only some MCP tools, and which ones depends on its
 configuration. If a tool is deferred, load it by name with the client's tool

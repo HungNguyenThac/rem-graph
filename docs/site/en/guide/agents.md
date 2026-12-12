@@ -81,10 +81,11 @@ rem-graph install --target=claude,antigravity,codex,grok-build --yes --init
 
 1. **Index health:**
    ```sh
-   rem-graph status . --json
+   rem-graph status .
    ```
-   Confirm `"initialized": true` and non-zero `files` / `nodes` / `edges`. (The read and search
-   guard hooks only enforce once `.rem-graph/rem-graph.db` or `.rem-graph/layer.json` exists.)
+   Confirm `OK (details: status -v | commands: --help)` (pass `-v` or `--json` when you need full
+   file/node/edge counts or structured fields; the read and search guard hooks only enforce once
+   `.rem-graph/rem-graph.db` or `.rem-graph/layer.json` exists).
 2. **Skill status:**
    ```sh
    rem-graph skill status

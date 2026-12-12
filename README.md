@@ -377,7 +377,7 @@ gh attestation verify rem-graph-X.Y.Z-x86_64-unknown-linux-musl.tar.gz \
 ```bash
 cd /path/to/project
 rem-graph init .                                        # build index (files, nodes, edges)
-rem-graph status . --json                               # verify "extractionStatus": "current"
+rem-graph status .                                      # compact health check (OK, or -v / --json for details)
 rem-graph search "main" -p .                            # exact symbol matches with file & line
 rem-graph explore "startup and configuration flow" -p . # verbatim source + call trails + flows
 ```
@@ -400,7 +400,7 @@ commands take a query or symbol plus `-p/--path`:
 
 ```bash
 # Lifecycle
-rem-graph status . --json
+rem-graph status .                 # compact health & pending check (-v / --json for full stats)
 rem-graph sync .
 rem-graph index .                  # clean full rebuild
 rem-graph unlock .                 # clear a stale lock after an abrupt crash
@@ -497,8 +497,8 @@ Remove the same project setup with `rem-graph uninstall --target=auto --yes`.
    `rem-graph install --target=auto --yes --init` (or explicit
    `--target=claude,antigravity,codex,grok-build`).
 3. **Verify everything is in place:**
-   - Index: `rem-graph status . --json` reports `"initialized": true` (read/search guards activate
-     once `.rem-graph/rem-graph.db` or `.rem-graph/layer.json` exists).
+   - Index: `rem-graph status .` prints `OK (...)` (pass `-v` or `--json` for full stats;
+     read/search guards activate once `.rem-graph/rem-graph.db` or `.rem-graph/layer.json` exists).
    - Skill: `rem-graph skill status` shows `current`.
    - Hooks: check `.claude/settings.json` (Claude Code), `.agents/hooks.json` (Antigravity),
      `.codex/hooks.json` (Codex), or `.cursor/hooks.json` (Cursor / Grok Build).
@@ -533,7 +533,8 @@ rem-graph skill update --dry-run --diff
 <details>
 <summary>Compact playbook for coding agents</summary>
 
-1. Run `rem-graph status <project> --json` before research.
+1. Run `rem-graph status <project>` before research (add `-v` or `--json` only when full stats or
+   machine-readable fields are needed).
 2. Start narrow: `rem_graph_node` reads a known name with its trails; `rem_graph_search` finds a
    partial name and `rem_graph_semantic` an unknown one.
 3. Use `rem_graph_explore` for call paths, architecture questions, or multi-file flows

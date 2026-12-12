@@ -29,7 +29,7 @@
 | `layers`          | List the layers of the repository's shared index; `rm` removes one, `prune` removes what no branch needs                                  | `[path]`, `-j/--json`; `rm <branch>`, `prune` (`--merged`, `--dry-run`), `-p/--path`                                                       |
 | `index`           | (Re-)index in full                                                                                                                        | `[path]`, `-f/--force`, `-q/--quiet`, `-v/--verbose`                                                                                       |
 | `sync`            | Incremental sync: re-index only changed files, drop deleted ones, re-resolve                                                              | `[path]`, `-q/--quiet`, `--reanchor`, `--wait-timeout <SECS>`                                                                              |
-| `status`          | Print index stats (files/nodes/edges/DB size/journal)                                                                                     | `[path]`, `-j/--json`                                                                                                                      |
+| `status`          | Compact index health and pending summary (`-v`/`--json` for full stats)                                                                   | `[path]`, `-v/--verbose`, `-j/--json`                                                                                                     |
 | `search`          | FTS5 + multi-signal scored symbol search                                                                                                  | `<search>`, `-p`, `-l/--limit`, `-k/--kind`, `-j/--json`, `--strict`                                                                       |
 | `files`           | List indexed files (tree/flat/grouped)                                                                                                    | `-p`, `--filter <DIR>`, `--language <LANG>`, `--pattern`, `--format`, `--max-depth`, `-j`                                                  |
 | `serve`           | Start the server; `--mcp` enters MCP stdio mode                                                                                           | `-p`, `--mcp`, `--no-watch`                                                                                                                |
@@ -108,7 +108,7 @@ commands accept their query/target as the positional argument and require
 `-p/--path` for the project:
 
 ```bash
-rem-graph status . --json
+rem-graph status .
 rem-graph sync .
 
 rem-graph search "handle_node" -p . --json
@@ -1364,9 +1364,13 @@ under `index.semantic`:
 
 Human output prints `OK (details: status -v | commands: --help)` when the index is
 initialized and up to date (minimizing token usage for coding agents), or only
-actionable warnings/pending counts when attention is needed. Pass `-v`/`--verbose`
-for full `Index Statistics`, `Nodes by Kind`, `Files by Language`, and pending file
-lists (including the `Semantic:` line after `DB Size`).
+actionable warnings/pending counts when attention is needed. Compact `status`
+takes a lightweight fast path under its shared index lease — skipping full
+`nodes`/`edges`/`chunks` table scans, vector segment inspection, and daemon
+probes — so prefer `rem-graph status .` for routine health checks. Pass
+`-v`/`--verbose` or `--json` for full `Index Statistics`, `Nodes by Kind`,
+`Files by Language`, vector/daemon details, and pending file lists (including
+the `Semantic:` line after `DB Size`).
 
 ## `rem-graph status` — terms and flows
 
@@ -1885,7 +1889,7 @@ server observes edits on the next search/explore call.
 After upgrading the binary, let diagnostics choose the least destructive path:
 
 ```bash
-rem-graph status /path/to/project --json
+rem-graph status /path/to/project
 rem-graph init /path/to/project          # no usable index
 rem-graph sync /path/to/project          # ordinary changes or a supported upgrade
 rem-graph index --force /path/to/project # only when the CLI explicitly requires recovery
