@@ -3,7 +3,7 @@
 // search-method-guard.mjs applies the same rule to markdown displayed through Bash.
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { extname, isAbsolute, relative, resolve } from "node:path";
+import { isAbsolute, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { canonicalPath, initializedRoot, isIndexed } from "./project.mjs";
 import { CODE_FILE, expandHome } from "./shell-parse.mjs";
@@ -12,6 +12,7 @@ export const LARGE_READ_LINES = 250;
 export const MAX_READ_SLICE_LINES = 200;
 // Lines alone do not bound the cost: tables and minified files carry thousands of characters each.
 export const MAX_READ_CHARS = 25_000;
+export const MARKDOWN_FILE = /\.(?:md|mdx|markdown)$/i;
 
 function splitLines(content) {
   const lines = content.split(/\r?\n/);
@@ -24,11 +25,17 @@ function parsePositiveInt(value) {
   return Math.floor(value);
 }
 
-// null means confirmed headingless; empty output means no usable outline.
+const REM_GRAPH_READ_FALLBACK = "Use `Read` for this file.";
+
+// Classify a Markdown file via `rem-graph node --symbols-only --strict`:
+// - { kind: "outline", text }  -> headings available; attach outline to denial
+// - { kind: "headingless" }    -> confirmed 0 headings; no section view exists
+// - { kind: "refused" }        -> rem-graph itself told the caller to use Read
+// - { kind: "unavailable" }    -> rem-graph missing, timed out, or unexpected output
 function markdownOutline(relPath, root, deadline) {
   const timeout = Math.floor(deadline - performance.now());
-  if (timeout <= 0) return "";
-  const { error, status, stdout } = spawnSync(
+  if (timeout <= 0) return { kind: "unavailable" };
+  const { error, status, stdout, stderr } = spawnSync(
     "rem-graph",
     ["node", relPath, "--symbols-only", "--strict", "-p", root],
     {
@@ -36,19 +43,24 @@ function markdownOutline(relPath, root, deadline) {
       timeout,
       killSignal: "SIGKILL",
       maxBuffer: 64 * 1024,
-      stdio: ["ignore", "pipe", "ignore"],
+      stdio: ["ignore", "pipe", "pipe"],
     },
   );
-  if (error || status !== 0) return "";
-  const outline = stdout.trim();
-  if (outline === "_No headings in this file._") return null;
+  if (error) return { kind: "unavailable" };
+  const out = (stdout ?? "").trim();
+  const err = (stderr ?? "").trim();
+  if (out.includes(REM_GRAPH_READ_FALLBACK) || err.includes(REM_GRAPH_READ_FALLBACK)) {
+    return { kind: "refused" };
+  }
+  if (status !== 0) return { kind: "unavailable" };
+  if (out === "_No headings in this file._") return { kind: "headingless" };
   const prefix = `**${relPath}** — Markdown, `;
-  if (!outline.startsWith(prefix)) return "";
+  if (!out.startsWith(prefix)) return { kind: "unavailable" };
   const header = /^\d+ lines?, (\d+) headings? \(read from disk; not indexed\)(?:\r?\n|$)/.exec(
-    outline.slice(prefix.length),
+    out.slice(prefix.length),
   );
-  if (!header) return "";
-  return header[1] === "0" ? null : outline;
+  if (!header) return { kind: "unavailable" };
+  return header[1] === "0" ? { kind: "headingless" } : { kind: "outline", text: out };
 }
 
 // The largest limit from `offset` that passes both bounds. 0: that line alone is too long.
@@ -75,7 +87,7 @@ export function loadGuarded(rawPath, cwd, root) {
   const rel = relative(resolvedRoot, target);
   if (!rel || rel.startsWith("..") || isAbsolute(rel)) return null;
 
-  const isMarkdown = extname(target).toLowerCase() === ".md";
+  const isMarkdown = MARKDOWN_FILE.test(target);
   if (!isMarkdown && !CODE_FILE.test(target)) return null;
 
   try {
@@ -96,15 +108,22 @@ export function rangeReason(
   deadline = outlineDeadline(),
 ) {
   const total = lines.length;
-  const tooManyLines =
-    total > LARGE_READ_LINES && (limit ?? total - offset + 1) > MAX_READ_SLICE_LINES;
+  const requestedLines = limit ?? Math.max(0, total - offset + 1);
+  const unboundedMarkdown =
+    isMarkdown &&
+    total > 0 &&
+    limit === null &&
+    (offset === 1 || requestedLines > MAX_READ_SLICE_LINES);
+  const tooManyLines = total > LARGE_READ_LINES && requestedLines > MAX_READ_SLICE_LINES;
   let chars = 0;
   const end = limit === null ? total : Math.min(total, offset - 1 + limit);
   for (let i = offset - 1; i < end; i += 1) chars += lines[i].length + 1;
-  if (!tooManyLines && chars <= MAX_READ_CHARS) return null;
+  const oversized = tooManyLines || chars > MAX_READ_CHARS;
+  if (!unboundedMarkdown && !oversized) return null;
 
-  const outline = isMarkdown ? markdownOutline(relPath, root, deadline) : "";
-  if (outline === null) return null;
+  const probe = isMarkdown ? markdownOutline(relPath, root, deadline) : null;
+  const markdownBypass = probe && (probe.kind === "headingless" || probe.kind === "refused");
+  if (markdownBypass && !oversized) return null;
 
   let cause = `the requested lines hold ${chars} characters (> ${MAX_READ_CHARS})`;
   if (tooManyLines) {
@@ -112,6 +131,8 @@ export function rangeReason(
       limit === null
         ? `has ${total} lines (> ${LARGE_READ_LINES}; max slice ${MAX_READ_SLICE_LINES})`
         : `has ${total} lines and requested limit ${limit} exceeds ${MAX_READ_SLICE_LINES}`;
+  } else if (unboundedMarkdown && chars <= MAX_READ_CHARS) {
+    cause = `is a Markdown file (${total} lines) — direct unbounded \`Read\` is disabled`;
   }
 
   const start = Math.min(offset, total);
@@ -123,8 +144,19 @@ export function rangeReason(
 
   const head = `Read denied: \`${relPath}\` ${cause}.`;
   if (isMarkdown) {
-    const guide = `Use \`rem_graph_node({ file: ${JSON.stringify(relPath)}, symbols: ["<heading or section number>"] })\`. Before an \`Edit\`: ${next}.`;
-    return `${head} ${guide}${outline ? `\n\nOutline:\n${outline}` : ""}`;
+    if (markdownBypass) {
+      const note =
+        probe.kind === "refused"
+          ? "rem-graph cannot serve this Markdown file directly."
+          : "This Markdown file has no headings.";
+      return `${head} ${note} Read in bounded slices: ${next}.`;
+    }
+    const cliOutline = `\`rem-graph node ${JSON.stringify(relPath)} --symbols-only -p .\``;
+    const cliSection = `\`rem-graph node "<heading or section number>" -f ${JSON.stringify(relPath)} -p .\``;
+    const mcpSection = `\`rem_graph_node({ file: ${JSON.stringify(relPath)}, symbols: ["<heading or section number>"] })\``;
+    const guide = `Inspect headings with ${cliOutline}, then read only needed sections with ${cliSection} (MCP: ${mcpSection}). Use bounded ${next} ONLY right before an \`Edit\`.`;
+    const outline = probe?.kind === "outline" ? `\n\nOutline:\n${probe.text}` : "";
+    return `${head} ${guide}${outline}`;
   }
   const graph = isIndexed(relPath, root)
     ? ` Use \`rem_graph_node({ file: "${relPath}" })\` (symbol map) or \`rem_graph_node({ symbols: [...], file: "${relPath}" })\`.`
@@ -182,7 +214,7 @@ function shownRange(name, args, total) {
 // Bash twin of the Read rule, for markdown only: code is already refused by search-method-guard.
 export function checkDisplay(name, args, inputFiles, cwd, root, deadline) {
   for (const operand of [...args, ...inputFiles]) {
-    if (!/\.md$/i.test(operand)) continue;
+    if (!MARKDOWN_FILE.test(operand)) continue;
     const file = loadGuarded(operand, cwd, root);
     if (!file) continue;
     const range = shownRange(name, args, file.lines.length);

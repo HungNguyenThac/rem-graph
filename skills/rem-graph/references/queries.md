@@ -39,6 +39,12 @@ may not be listed in your session: use the matching CLI command (`rem-graph
     misses, verify with `rg -F` before concluding absence.
 
 - **Markdown documents (`node` with a `.md`, `.mdx` or `.markdown` `file`):**
+  - Never call `Read`/`read_file` directly on in-repo Markdown files for
+    research: inspect headings first with
+    `rem-graph node <doc.md> --symbols-only -p .` (MCP: `symbolsOnly: true`),
+    then fetch only the needed sections via `node`. Use a bounded line-range
+    `Read`/`read_file` only right before `Edit`/`edit_file` (or for unindexed
+    non-Markdown files such as `.prisma`/`.sql`).
   - Read from disk on each call, so no sync is needed and `[indexing] exclude`
     and `.gitignore` do not apply. `symbolsOnly: true` lists headings with line
     ranges; slices work as for code.

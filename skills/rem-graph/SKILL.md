@@ -44,10 +44,14 @@ read the whole flow before changing it).
      line ranges; follow with `symbols` or `offset`/`limit`. To compare
      parameter or return types across declarations, add `fullSignatures: true`
      (CLI `--full-signatures`). If you already know the symbol, read it directly.
-   - **Markdown** (`.md`, `.mdx`, `.markdown`): `node` with `file` (path from the
-     project root) instead of `Read`; a long document returns a heading outline.
-     Then pass `symbols: ["4.10", "Setup"]` for just those sections. Search
-     inside documents with `rg -F`.
+   - **Markdown** (`.md`, `.mdx`, `.markdown`): never call `Read`/`read_file`
+     directly on in-repo Markdown files for research. Start with
+     `rem-graph node <doc.md> --symbols-only -p .` (MCP: `node` with `file` and
+     `symbolsOnly: true`) to list headings, then read only the needed sections
+     with `rem-graph node "<heading>" -f <doc.md> -p .` (MCP:
+     `symbols: ["4.10", "Setup"]`). Use a bounded line-range `Read`/`read_file`
+     only right before `Edit`/`edit_file` (or for unindexed non-Markdown files
+     such as `.prisma`/`.sql`). Search inside documents with `rg -F`.
    - **Who calls it:** call `callers` (pass `file` to narrow overloads).
    - **Before editing/refactoring:** run `impact` for transitive dependents. If MCP
      does not expose `impact`, use `rem-graph impact <symbol> -p .`. Do not

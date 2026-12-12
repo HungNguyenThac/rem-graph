@@ -267,7 +267,10 @@ project-local hooks by default (pass `--no-hooks` to skip):
 
 1. `search-method-guard` — redirects structural `rg`/`grep`/`find`/`ls`/`git diff`
    and un-bounded `rem_graph_explore`/`rem_graph_semantic` calls to RemGraph.
-2. `large-read-guard` — bounds oversized file reads (>250/200 lines or >25,000 chars)
+2. `large-read-guard` — blocks direct unbounded reads on in-repo Markdown files
+   (`.md`/`.mdx`/`.markdown`, redirecting to `rem-graph node <doc.md> --symbols-only -p .`
+   and heading reads; bounded line ranges stay allowed right before edits and for
+   `.prisma`/`.sql`), bounds oversized code reads (>250/200 lines or >25,000 chars),
    and attaches markdown outlines.
 3. `ponytail` — self-contained lazy-senior-dev discipline hook (`lite`/`full`/`ultra`/`off`),
    with automatic global-install deduplication so it never double-injects.

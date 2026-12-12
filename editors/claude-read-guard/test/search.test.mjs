@@ -14,6 +14,8 @@ test("search guard enforces structural search, display, diff, and rem-graph rule
   mkdirSync(join(cwd, "src"));
   writeFileSync(join(cwd, "src/file.ts"), "export const x = 1;\n");
   writeFileSync(join(cwd, "guide.md"), "# Title\n" + "line\n".repeat(260));
+  writeFileSync(join(cwd, "notes.mdx"), "# Notes\n" + "line\n".repeat(40));
+  writeFileSync(join(cwd, "spec.markdown"), "# Spec\n" + "line\n".repeat(40));
   const check = (tool_name, tool_input) => {
     const p = spawnSync(process.execPath, [hook], {
       cwd,
@@ -39,6 +41,8 @@ test("search guard enforces structural search, display, diff, and rem-graph rule
       "cat src/file.ts",
       "head -n 20 src/file.ts",
       "cat guide.md",
+      "cat notes.mdx",
+      "cat spec.markdown",
       "git diff",
       "git diff -U10 -- src/file.ts",
       "rem-graph explore AuthService",
