@@ -102,7 +102,11 @@ exit 1
 
     const read = (file_path, options = {}) => {
       const result = spawnSync(process.execPath, [hook], {
-        env: { ...process.env, CLAUDE_PROJECT_DIR: cwd, PATH: `${binDir}:${process.env.PATH ?? ""}` },
+        env: {
+          ...process.env,
+          CLAUDE_PROJECT_DIR: cwd,
+          PATH: `${binDir}:${process.env.PATH ?? ""}`,
+        },
         encoding: "utf8",
         input: JSON.stringify({ cwd, tool_name: "Read", tool_input: { file_path, ...options } }),
       });
