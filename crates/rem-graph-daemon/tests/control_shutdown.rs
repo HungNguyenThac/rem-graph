@@ -188,11 +188,15 @@ fn an_unauthorized_frame_is_refused_without_shutting_the_daemon_down() {
             rem_graph_control: rem_graph_daemon::CONTROL_PROTOCOL + 1,
             action: "shutdown".to_string(),
             project_identity: paths.project_identity().to_string(),
+            worktree: None,
+            reanchor: false,
         },
         ControlFrame {
             rem_graph_control: rem_graph_daemon::CONTROL_PROTOCOL,
             action: "reindex".to_string(),
             project_identity: paths.project_identity().to_string(),
+            worktree: None,
+            reanchor: false,
         },
     ] {
         let ack = send_control_frame(&socket, &frame);

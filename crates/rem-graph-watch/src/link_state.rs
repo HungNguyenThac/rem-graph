@@ -92,10 +92,14 @@ impl RehashUnder {
     pub(crate) fn for_scan(store: &Store, current: &[FollowedLink]) -> Result<Self> {
         let recorded = store
             .get_project_metadata(FOLLOWED_LINKS_KEY)
-            .context("read followed links")?
-            .as_deref()
-            .and_then(decode);
-        Ok(Self::compare(recorded.as_ref(), current))
+            .context("read followed links")?;
+        Ok(Self::for_recorded(recorded.as_deref(), current))
+    }
+
+    /// Compare the current scan's links with a previously read `followed_links` value.
+    pub(crate) fn for_recorded(recorded_json: Option<&str>, current: &[FollowedLink]) -> Self {
+        let recorded = recorded_json.and_then(decode);
+        Self::compare(recorded.as_ref(), current)
     }
 
     fn compare(

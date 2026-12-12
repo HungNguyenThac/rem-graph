@@ -533,7 +533,8 @@ fn reader_lease_spans_stamp_check_through_last_row() {
         }
     }
 
-    // Status uses the same retained shared lease as ordinary reads.
+    // Status uses the same retained shared lease as ordinary reads (both
+    // `--json` full path and default compact fast path).
     {
         let barrier = LeaseBarrier::new();
         let mut command = barrier.child_command("shared");
@@ -549,6 +550,28 @@ fn reader_lease_spans_stamp_check_through_last_row() {
         let value: serde_json::Value =
             serde_json::from_slice(&output.stdout).expect("status JSON response");
         assert_eq!(value["initialized"], serde_json::Value::Bool(true));
+    }
+    {
+        let barrier = LeaseBarrier::new();
+        let mut command = barrier.child_command("shared");
+        command
+            .arg("status")
+            .arg(project.path())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let reader = ChildGuard::new(command.spawn().expect("spawn compact status reader"));
+        release_shared_arrivals(&barrier, project.path(), "compact status");
+        let output = reader.finish();
+        assert!(
+            output.status.success(),
+            "compact status failed after release"
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(
+            stdout.trim(),
+            "OK (details: status -v | commands: --help)",
+            "compact status output: {stdout}"
+        );
     }
 }
 
@@ -602,6 +625,22 @@ fn a_running_sync_never_blocks_new_reads() {
         status.get("rebuilding"),
         Some(&serde_json::Value::Bool(true)),
         "{status}"
+    );
+    let compact_output = Command::new(bin())
+        .arg("status")
+        .arg(project.path())
+        .env_remove(BARRIER_ADDR)
+        .env_remove(BARRIER_MODE)
+        .output()
+        .expect("run compact status during the sync");
+    assert!(
+        compact_output.status.success(),
+        "compact status during a sync must succeed"
+    );
+    let compact_stdout = String::from_utf8_lossy(&compact_output.stdout);
+    assert!(
+        !compact_stdout.contains("State:   rebuilding"),
+        "compact status must not report rebuilding during an incremental sync: {compact_stdout}"
     );
     assert_writer_blocked(project.path(), "a running sync");
 

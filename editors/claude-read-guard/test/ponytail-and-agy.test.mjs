@@ -153,6 +153,33 @@ test("antigravity adapter translates read_file, run_command, and rem_graph tools
   });
   assert.equal(okRead.decision, "allow");
 
+  // direct unbounded read_file on in-repo Markdown (<250 lines too) is denied
+  // with native read_file/edit_file wording and rem-graph node --symbols-only hint
+  writeFileSync(join(cwd, "AI-AGENT-RULES.md"), "# Rules\n\n## Core\n" + "rule\n".repeat(60));
+  const deniedMd = call("large-read-guard", "read_file", { Path: join(cwd, "AI-AGENT-RULES.md") });
+  assert.equal(deniedMd.decision, "deny");
+  assert.match(deniedMd.reason, /rem-graph node "AI-AGENT-RULES\.md" --symbols-only -p \./);
+  assert.match(deniedMd.reason, /`read_file`/);
+  assert.match(deniedMd.reason, /`edit_file`/);
+  assert.equal(
+    call("large-read-guard", "read_file", {
+      Path: join(cwd, "AI-AGENT-RULES.md"),
+      StartLine: 1,
+      EndLine: 40,
+    }).decision,
+    "allow",
+  );
+  writeFileSync(join(cwd, "schema.prisma"), "model User {\n  id Int @id\n}\n".repeat(100));
+  writeFileSync(join(cwd, "init.sql"), "SELECT 1;\n".repeat(300));
+  assert.equal(
+    call("large-read-guard", "read_file", { Path: join(cwd, "schema.prisma") }).decision,
+    "allow",
+  );
+  assert.equal(
+    call("large-read-guard", "read_file", { Path: join(cwd, "init.sql") }).decision,
+    "allow",
+  );
+
   // search-method-guard blocks rg on src, cat on source, and single-word explore
   assert.equal(
     call("search-method-guard", "run_command", { CommandLine: "rg foo src" }).decision,
@@ -213,6 +240,21 @@ test("cursor/grok-build adapter enforces Read, Shell, Grep, and rem-graph tools"
     tool_input: { file_path: join(cwd, "src", "big.ts"), offset: 1, limit: 100 },
   });
   assert.equal(okRead.permission, "allow");
+
+  writeFileSync(join(cwd, "SKILL.md"), "# Skill\n\n## Steps\n" + "step\n".repeat(60));
+  const deniedMd = call("large-read-guard", {
+    tool_name: "Read",
+    tool_input: { file_path: join(cwd, "SKILL.md") },
+  });
+  assert.equal(deniedMd.permission, "deny");
+  assert.match(deniedMd.agent_message, /rem-graph node "SKILL\.md" --symbols-only -p \./);
+  assert.equal(
+    call("large-read-guard", {
+      tool_name: "Read",
+      tool_input: { file_path: join(cwd, "SKILL.md"), offset: 1, limit: 40 },
+    }).permission,
+    "allow",
+  );
 
   // search-method-guard blocks Shell rg, cat on source, Grep on dir, and bad rem_graph calls
   assert.equal(

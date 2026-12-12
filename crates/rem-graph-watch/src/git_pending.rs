@@ -617,6 +617,33 @@ pub(crate) fn extend_for_incremental(
     Ok(())
 }
 
+/// Minimal persisted metadata (2 point lookups) needed to evaluate whether
+/// git's fast path can answer without holding the index lease or loading the
+/// `files` table.
+#[derive(Debug, PartialEq, Eq)]
+pub struct GitPendingMeta {
+    pub(crate) git_pending: Option<String>,
+    pub(crate) shopify_themes: Option<BTreeSet<String>>,
+}
+
+impl GitPendingMeta {
+    /// Capture the 2 persisted metadata rows needed to evaluate git's fast
+    /// path outside the shared index lease.
+    pub fn read(store: &Store) -> Result<Self> {
+        Ok(Self {
+            git_pending: store.get_project_metadata(GIT_PENDING_KEY)?,
+            shopify_themes: crate::shopify_themes::read_row(store)?,
+        })
+    }
+}
+
+/// A git-reported path that passed symlink/directory and scope-membership
+/// checks and only needs stored-row comparison.
+pub(crate) struct GitCandidate {
+    pub(crate) path: String,
+    membership: Membership,
+}
+
 /// The pending changes from git's candidates, or `None` to defer to the full
 /// inventory.
 pub(crate) fn git_fast_pending(
@@ -624,9 +651,52 @@ pub(crate) fn git_fast_pending(
     store: &Store,
     options: &ExtractOptions,
 ) -> Result<Option<PendingChanges>> {
-    let Some(record) = store
-        .get_project_metadata(GIT_PENDING_KEY)?
-        .and_then(|value| serde_json::from_str::<Record>(&value).ok())
+    let record_raw = store.get_project_metadata(GIT_PENDING_KEY)?;
+    let Some(candidates) = collect_git_candidates(root, record_raw.as_deref(), options, || {
+        crate::shopify_themes::a_recorded_theme_lost_its_marker(store, root)
+    })?
+    else {
+        return Ok(None);
+    };
+    classify_git_candidates(root, candidates, options, |relative| {
+        Ok(store.file_by_path(relative)?)
+    })
+    .map(Some)
+}
+
+/// [`git_fast_pending`] evaluated against an in-memory [`crate::sync::PendingSnapshot`]
+/// so callers can release the shared index lease before spawning `git`.
+pub(crate) fn git_fast_pending_from_snapshot(
+    root: &Path,
+    snapshot: &crate::sync::PendingSnapshot,
+    options: &ExtractOptions,
+) -> Result<Option<PendingChanges>> {
+    let Some(candidates) =
+        collect_git_candidates(root, snapshot.git_pending.as_deref(), options, || {
+            Ok(crate::shopify_themes::recorded_roots_lost_marker(
+                snapshot.shopify_themes.as_ref(),
+                root,
+            ))
+        })?
+    else {
+        return Ok(None);
+    };
+    classify_git_candidates(root, candidates, options, |relative| {
+        Ok(snapshot.file_by_path(relative).cloned())
+    })
+    .map(Some)
+}
+
+/// Phase 1 (pure git + filesystem, zero DB/lease access): validate the stored
+/// git record and return the sorted candidate paths, or `None` to decline to
+/// full inventory.
+pub(crate) fn collect_git_candidates(
+    root: &Path,
+    record_raw: Option<&str>,
+    options: &ExtractOptions,
+    theme_lost_marker: impl FnOnce() -> Result<bool>,
+) -> Result<Option<Vec<GitCandidate>>> {
+    let Some(record) = record_raw.and_then(|value| serde_json::from_str::<Record>(value).ok())
     else {
         return Ok(None);
     };
@@ -672,11 +742,11 @@ pub(crate) fn git_fast_pending(
     if candidates.iter().any(|path| {
         rem_graph_extract::embedded::shopify::is_shopify_theme_marker(path)
             || path.rsplit('/').next() == Some(".gitignore")
-    }) || crate::shopify_themes::a_recorded_theme_lost_its_marker(store, root)?
+    }) || theme_lost_marker()?
     {
         return Ok(None);
     }
-    let mut pending = PendingChanges::default();
+    let mut validated = Vec::with_capacity(candidates.len());
     for relative in candidates {
         let full = root.join(&relative);
         if fs::symlink_metadata(&full)
@@ -688,24 +758,66 @@ pub(crate) fn git_fast_pending(
         if membership == Membership::Unknown {
             return Ok(None);
         }
-        let stored = store.file_by_path(&relative)?;
-        match (stored, membership) {
+        validated.push(GitCandidate {
+            path: relative,
+            membership,
+        });
+    }
+    Ok(Some(validated))
+}
+
+/// Phase 2: classify pre-validated, sorted [`GitCandidate`]s against stored
+/// rows. Because `candidates` comes from a `BTreeSet`, emitted lists are
+/// already sorted without an extra sort pass.
+pub(crate) fn classify_git_candidates(
+    root: &Path,
+    candidates: Vec<GitCandidate>,
+    options: &ExtractOptions,
+    mut lookup_file: impl FnMut(&str) -> Result<Option<rem_graph_core::types::FileRecord>>,
+) -> Result<PendingChanges> {
+    debug_assert!(candidates.is_sorted_by(|a, b| a.path < b.path));
+    let mut pending = PendingChanges::default();
+    for candidate in candidates {
+        let relative = candidate.path;
+        let full = root.join(&relative);
+        let stored = lookup_file(&relative)?;
+        match (stored, candidate.membership) {
             (None, Membership::Admitted) => {
                 // An untracked video clip named `.ts` is not source sync would add.
-                if is_source_file(&full, &relative, options.max_file_size)? {
-                    pending.added.push(relative);
+                // A file deleted between Phase 1 and Phase 2 is simply absent.
+                match is_source_file(&full, &relative, options.max_file_size) {
+                    Ok(true) => pending.added.push(relative),
+                    Ok(false) => {}
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(err) => return Err(err.into()),
                 }
             }
             (None, _) => {}
-            (Some(_), _) if membership != Membership::Admitted => pending.removed.push(relative),
+            (Some(_), _) if candidate.membership != Membership::Admitted => {
+                pending.removed.push(relative);
+            }
             (Some(stored), _) => {
-                let metadata = fs::metadata(&full)?;
+                let metadata = match fs::metadata(&full) {
+                    Ok(metadata) => metadata,
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                        pending.removed.push(relative);
+                        continue;
+                    }
+                    Err(err) => return Err(err.into()),
+                };
                 if stored.size == metadata.len() as i64
                     && stored.modified_at == modified_millis(&metadata)
                 {
                     continue;
                 }
-                let (_, source) = read_source_file(&full, &relative, options.max_file_size)?;
+                let (_, source) = match read_source_file(&full, &relative, options.max_file_size) {
+                    Ok(read) => read,
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                        pending.removed.push(relative);
+                        continue;
+                    }
+                    Err(err) => return Err(err.into()),
+                };
                 match source.hash_input() {
                     // A tracked file that became a video clip leaves the index.
                     None => pending.removed.push(relative),
@@ -717,10 +829,10 @@ pub(crate) fn git_fast_pending(
             }
         }
     }
-    pending.added.sort();
-    pending.modified.sort();
-    pending.removed.sort();
-    Ok(Some(pending))
+    debug_assert!(pending.added.is_sorted());
+    debug_assert!(pending.modified.is_sorted());
+    debug_assert!(pending.removed.is_sorted());
+    Ok(pending)
 }
 
 /// Seams for tests that race or break the writers: hooks right after

@@ -1,6 +1,8 @@
 use std::fs::OpenOptions;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context, Result};
 
@@ -41,6 +43,17 @@ const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 /// file watcher, exactly as if the flag had been inherited — but without any
 /// global-env mutation in the parent.
 pub fn spawn_detached_daemon(exe: &Path, root: &Path, no_watch: bool) -> Result<()> {
+    spawn_detached_daemon_inner(exe, root, no_watch, false).map(|_| ())
+}
+
+/// Like [`spawn_detached_daemon`], returning a flag that flips to `true`
+/// (`Ordering::Release`) as soon as the existing reaper thread observes the
+/// child exit. Spawns no extra thread.
+pub fn spawn_detached_daemon_observed(
+    exe: &Path,
+    root: &Path,
+    no_watch: bool,
+) -> Result<Arc<AtomicBool>> {
     spawn_detached_daemon_inner(exe, root, no_watch, false)
 }
 
@@ -52,7 +65,7 @@ pub fn spawn_detached_daemon_for_project_service(
     root: &Path,
     no_watch: bool,
 ) -> Result<()> {
-    spawn_detached_daemon_inner(exe, root, no_watch, true)
+    spawn_detached_daemon_inner(exe, root, no_watch, true).map(|_| ())
 }
 
 fn spawn_detached_daemon_inner(
@@ -60,7 +73,7 @@ fn spawn_detached_daemon_inner(
     root: &Path,
     no_watch: bool,
     skip_startup_catch_up: bool,
-) -> Result<()> {
+) -> Result<Arc<AtomicBool>> {
     // Resolved once, fail-closed: the log target must be the project's own v2
     // rendezvous log, never a reconstructed path.
     let home = crate::paths::DaemonHome::resolve(root)?;
@@ -94,10 +107,13 @@ fn spawn_detached_daemon_inner(
     let mut child = command
         .spawn()
         .with_context(|| format!("spawning detached daemon via {}", exe.display()))?;
+    let exited = Arc::new(AtomicBool::new(false));
+    let reaper_exited = Arc::clone(&exited);
     let _reaper = std::thread::spawn(move || {
         let _ = child.wait();
+        reaper_exited.store(true, Ordering::Release);
     });
-    Ok(())
+    Ok(exited)
 }
 
 /// Open a project-local append target only when its parent is already a directory.
@@ -197,9 +213,10 @@ fn detach(command: &mut Command) {
 mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
+    use std::sync::atomic::Ordering;
     use std::time::{Duration, Instant};
 
-    use super::spawn_detached_daemon;
+    use super::{spawn_detached_daemon, spawn_detached_daemon_observed};
 
     fn temp_root(label: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!(
@@ -326,6 +343,29 @@ mod tests {
         assert!(
             eventually_no_zombie_children(Duration::from_secs(1)),
             "spawn_detached_http must reap an exited child instead of leaving a zombie"
+        );
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn spawn_detached_daemon_observed_flips_flag_on_early_exit() {
+        let exe = true_bin();
+        let root = temp_root("observed-early-exit");
+
+        let exited = spawn_detached_daemon_observed(exe, &root, false)
+            .expect("spawn short-lived observed daemon command");
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while !exited.load(Ordering::Acquire) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            exited.load(Ordering::Acquire),
+            "spawn_detached_daemon_observed must flip exited flag when child exits"
+        );
+        assert!(
+            eventually_no_zombie_children(Duration::from_secs(1)),
+            "spawn_detached_daemon_observed must reap exited child"
         );
 
         let _ = fs::remove_dir_all(root);

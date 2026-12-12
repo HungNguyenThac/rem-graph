@@ -130,10 +130,26 @@ pub(crate) fn classify(query: &str, defines: &dyn Fn(&str) -> bool) -> Classifie
     }
 }
 
+mod lru;
+mod segment_cache;
+mod single_flight;
 mod source;
 
+pub use segment_cache::{VectorStatus, VectorStatusInput, vector_status, vector_status_from_input};
+pub(crate) use single_flight::{enter_cold_semantic_gate, release_cold_semantic_flight};
 pub(crate) use source::chunk_source;
-pub use source::{VectorStatus, release_held_vectors, share_embeddings_in_memory, vector_status};
+pub use source::{release_held_vectors, share_embeddings_in_memory};
+
+/// Warm the process-global embedding model before taking `IndexLease` when
+/// `tool_name` may run semantic search, so cold ONNX initialization never
+/// holds a shared index lease past `LONG_SHARED_HOLD`.
+pub(crate) fn warm_model_before_lease(tool_name: &str, semantic_root: bool) {
+    let uses_semantic =
+        tool_name == "rem_graph_semantic" || (tool_name == "rem_graph_explore" && semantic_root);
+    if uses_semantic && rem_graph_watch::chunks::semantic_enabled() {
+        let _ = rem_graph_watch::chunks::semantic_model();
+    }
+}
 
 fn or_empty<T, E: std::fmt::Display>(read: Result<Vec<T>, E>, what: &str) -> Vec<T> {
     read.unwrap_or_else(|error| {

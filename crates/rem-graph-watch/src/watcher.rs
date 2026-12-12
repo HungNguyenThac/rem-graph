@@ -2168,13 +2168,15 @@ fn index_drift(
     index_paths: &IndexPaths,
     cancel: &SyncCancellation,
 ) -> Result<Option<String>> {
-    let deadline = Instant::now() + DRIFT_READ_BUDGET;
-    let Ok(store) =
-        rem_graph_store::Store::open_for_read(index_paths, deadline, || cancel.is_cancelled())
+    // Never hold the shared index lease across `git` or directory walks, and
+    // avoid loading the full `files` table when git's fast path answers cleanly.
+    let Some(pending) = crate::sync::pending_project_changes_with_reader(project_root, || {
+        let deadline = Instant::now() + DRIFT_READ_BUDGET;
+        rem_graph_store::Store::open_for_read(index_paths, deadline, || cancel.is_cancelled()).ok()
+    })?
     else {
         return Ok(None);
     };
-    let pending = crate::sync::pending_project_changes(project_root, &store)?;
     Ok((!pending.is_empty()).then(|| {
         format!(
             "{} added, {} modified and {} removed path(s) the watcher never reported",
@@ -2329,7 +2331,7 @@ fn run_with_backoff(
 /// acquisition timed out behind a long foreground `index`. Only contention is
 /// retried in place with backoff; a timed-out lease counted as a sync failure
 /// would drop the batch and push auto-sync toward being disabled.
-fn is_lock_contention(err: &anyhow::Error) -> bool {
+pub fn is_lock_contention(err: &anyhow::Error) -> bool {
     use rem_graph_store::{IndexLeaseError, StoreError};
     let lease_timed_out = err.chain().any(|cause| {
         matches!(

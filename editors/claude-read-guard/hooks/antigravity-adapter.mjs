@@ -60,6 +60,8 @@ export function formatReasonForAgy(reason) {
         return `\`read_file({ Path: ${filePath}, StartLine: ${start}, EndLine: ${end} })\``;
       },
     )
+    .replace(/`Read`/g, "`read_file`")
+    .replace(/`Edit`/g, "`edit_file`")
     .replace(/the Read tool/g, "the `read_file` tool");
 }
 

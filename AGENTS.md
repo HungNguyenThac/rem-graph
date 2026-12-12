@@ -20,15 +20,17 @@ belongs in [`docs/`](docs/README.md), not here.
 Before researching source in an indexed checkout, verify the index:
 
 ```bash
-rem-graph status . --json
+rem-graph status .
 ```
 
-Lifecycle commands take an optional positional project path. Research commands
-take their query/target(s) plus `-p/--path` (`node` accepts up to 10 symbol
-targets with optional `-f/--file`, or one file path with `--offset`/`--limit`):
+Lifecycle commands take an optional positional project path (`status` defaults to
+compact health + pending output; pass `-v` or `--json` only when full stats or
+machine-readable fields are needed). Research commands take their query/target(s)
+plus `-p/--path` (`node` accepts up to 10 symbol targets with optional `-f/--file`,
+or one file path with `--offset`/`--limit`):
 
 ```bash
-rem-graph status . --json
+rem-graph status .
 rem-graph sync .
 rem-graph explore "index and resolve flow" -p .
 rem-graph search "ReferenceResolver" -p .

@@ -181,6 +181,9 @@ fn status_json_exposes_debug_fields_initialized() {
         "pendingChanges",
         "projectPath",
         "syncQueue",
+        "vectorFallbackReason",
+        "vectorSegment",
+        "vectorSource",
         "version",
         "worktreeMismatch",
     ]
@@ -225,9 +228,30 @@ fn status_json_flags_partial_only_when_marker_set() {
         "index.partial must be true when the marker is set: {v}"
     );
 
+    // Compact status must also surface the partial warning before healing.
+    let (compact_partial, err, ok) = cli(&["status", p]);
+    assert!(
+        ok,
+        "compact status failed: stdout={compact_partial} stderr={err}"
+    );
+    assert!(
+        compact_partial.contains("⚠ Index is PARTIAL: run `rem-graph sync` to heal it."),
+        "compact status must warn on partial index: {compact_partial}"
+    );
+
     // AND after a heal sync the flag is gone again.
     let (out, err, ok) = cli(&["sync", p]);
     assert!(ok, "sync failed: stdout={out} stderr={err}");
+    let (compact_healed, err, ok) = cli(&["status", p]);
+    assert!(
+        ok,
+        "compact status failed after heal: stdout={compact_healed} stderr={err}"
+    );
+    assert_eq!(
+        compact_healed.trim(),
+        "OK (details: status -v | commands: --help)",
+        "compact status must return OK once healed: {compact_healed}"
+    );
     let (out, err, ok) = cli(&["status", "--json", p]);
     assert!(ok, "status failed: stdout={out} stderr={err}");
     let v: Value = serde_json::from_str(out.trim()).expect("valid JSON");

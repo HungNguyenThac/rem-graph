@@ -71,9 +71,6 @@ struct SyncTurns {
     turn: std::sync::Condvar,
 }
 
-/// How long a waiting sync sleeps between looks at cancellation.
-const TURN_POLL: Duration = Duration::from_millis(50);
-
 impl SyncCancellation {
     #[must_use]
     pub fn new() -> Self {
@@ -84,6 +81,9 @@ impl SyncCancellation {
     pub fn cancel(&self) {
         self.cancelled
             .store(true, std::sync::atomic::Ordering::SeqCst);
+        // Synchronize with `enter()`'s condition check under the turns mutex so
+        // no waiter can miss the wakeup edge and park forever.
+        let _queue = self.turns.lock();
         self.turns.turn.notify_all();
     }
 
@@ -128,9 +128,17 @@ impl SyncCancellation {
         )
     }
 
+    /// Count this sync in, and wait for its turn in FIFO arrival order; a
+    /// cancellation ends the wait at once (the sync then stops before taking
+    /// any lease).
+    #[must_use]
+    pub fn acquire_turn(&self) -> SyncTurnGuard<'_> {
+        self.enter()
+    }
+
     /// Count this sync in, and wait for its turn; a cancellation ends the
     /// wait at once (the sync then stops before taking any lease).
-    fn enter(&self) -> SyncCancellationGuard<'_> {
+    fn enter(&self) -> SyncTurnGuard<'_> {
         self.running
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let ticket = self
@@ -143,9 +151,8 @@ impl SyncCancellation {
             queue = self
                 .turns
                 .turn
-                .wait_timeout(queue, TURN_POLL)
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .0;
+                .wait(queue)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
         }
         // From here the entry times the sync itself, not its wait.
         if let Some((front, since)) = queue.front_mut()
@@ -153,7 +160,7 @@ impl SyncCancellation {
         {
             *since = Instant::now();
         }
-        SyncCancellationGuard(self, ticket)
+        SyncTurnGuard(self, ticket)
     }
 
     /// How long the sync that holds the turn has been running; `None` when
@@ -172,9 +179,20 @@ impl SyncTurns {
     }
 }
 
-struct SyncCancellationGuard<'a>(&'a SyncCancellation, u64);
+/// RAII proof that a caller holds the active FIFO turn of a [`SyncCancellation`].
+/// Dropping it passes the turn to the next waiter and decrements `active_syncs`.
+#[derive(Debug)]
+pub struct SyncTurnGuard<'a>(&'a SyncCancellation, u64);
 
-impl Drop for SyncCancellationGuard<'_> {
+impl SyncTurnGuard<'_> {
+    /// Whether this turn belongs to `cancel`'s shared FIFO turn queue.
+    #[must_use]
+    pub fn belongs_to(&self, cancel: &SyncCancellation) -> bool {
+        Arc::ptr_eq(&self.0.turns, &cancel.turns)
+    }
+}
+
+impl Drop for SyncTurnGuard<'_> {
     fn drop(&mut self) {
         let ticket = self.1;
         // Leave the queue wherever this sync is in it: the turn passes on when
@@ -277,6 +295,265 @@ pub fn pending_project_changes_detailed(
     ))
 }
 
+fn ensure_sorted_files(files: &mut [FileRecord]) {
+    if !files.is_sorted_by(|a, b| a.path <= b.path) {
+        files.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+    }
+}
+
+/// Read-only store snapshot needed to compute [`PendingChanges`] without
+/// holding the `Store` (or its shared index lease) across `git` subprocesses
+/// and filesystem walks.
+pub struct PendingSnapshot {
+    pub(crate) git_pending: Option<String>,
+    followed_links: Option<String>,
+    pub(crate) shopify_themes: Option<BTreeSet<String>>,
+    files: Vec<FileRecord>,
+}
+
+impl PendingSnapshot {
+    /// Capture the persisted inventory and git-pending metadata from `store`.
+    pub fn read(store: &Store) -> Result<Self> {
+        let mut files = store.all_files()?;
+        ensure_sorted_files(&mut files);
+        Ok(Self {
+            git_pending: store.get_project_metadata(crate::GIT_PENDING_KEY)?,
+            followed_links: store.get_project_metadata(crate::FOLLOWED_LINKS_KEY)?,
+            shopify_themes: crate::shopify_themes::read_row(store)?,
+            files,
+        })
+    }
+
+    /// Indexed files captured in this snapshot, sorted by path.
+    #[must_use]
+    pub fn files(&self) -> &[FileRecord] {
+        &self.files
+    }
+
+    pub(crate) fn file_by_path(&self, path: &str) -> Option<&FileRecord> {
+        self.files
+            .binary_search_by(|file| file.path.as_str().cmp(path))
+            .ok()
+            .map(|idx| &self.files[idx])
+    }
+}
+
+/// [`pending_project_changes`] evaluated against a [`PendingSnapshot`] after
+/// releasing the store's shared index lease.
+pub fn pending_project_changes_from_snapshot(
+    project_root: impl AsRef<Path>,
+    snapshot: &PendingSnapshot,
+) -> Result<PendingChanges> {
+    Ok(pending_project_changes_detailed_from_snapshot(project_root, snapshot)?.0)
+}
+
+/// [`pending_project_changes_detailed`] evaluated against a [`PendingSnapshot`].
+pub fn pending_project_changes_detailed_from_snapshot(
+    project_root: impl AsRef<Path>,
+    snapshot: &PendingSnapshot,
+) -> Result<(PendingChanges, PendingSource)> {
+    let project_root = project_root.as_ref();
+    let paths = index_paths(project_root)?;
+    let scope = ProjectScope::load(project_root, &paths)?;
+    if let Some(fast) =
+        crate::git_pending::git_fast_pending_from_snapshot(project_root, snapshot, &scope.options)?
+    {
+        return Ok((fast, PendingSource::GitFastPath));
+    }
+    Ok((
+        full_inventory_from_snapshot(project_root, snapshot, &scope)?,
+        PendingSource::FullInventory,
+    ))
+}
+
+/// Compute pending changes with minimal, short-lived shared leases and zero
+/// full-table `files` reads when git's fast path answers cleanly.
+///
+/// `open_store` opens a read-only `Store` on demand; returning `None` (e.g.
+/// when a writer holds the lease or the index is not current) skips the probe
+/// and returns `Ok(None)`.
+pub fn pending_project_changes_with_reader(
+    project_root: impl AsRef<Path>,
+    open_store: impl FnMut() -> Option<Store>,
+) -> Result<Option<PendingChanges>> {
+    Ok(
+        pending_project_changes_detailed_with_reader(project_root, open_store)?
+            .map(|(pending, _)| pending),
+    )
+}
+
+/// Maximum git-candidate count fetched with individual `file_by_path` point
+/// lookups under Lease #2. Above this threshold (e.g., after a large branch
+/// switch or merge), a single sequential `all_files()` scan followed by an
+/// `O(N + K)` two-pointer merge outside the lease avoids holding a shared
+/// lease across thousands of B-tree seeks.
+const GIT_FAST_POINT_LOOKUP_LIMIT: usize = 512;
+
+/// [`pending_project_changes_with_reader`] reusing a [`crate::GitPendingMeta`]
+/// already captured under the caller's first short lease, avoiding a duplicate
+/// store open on the clean git fast path.
+pub fn pending_project_changes_from_meta_with_reader(
+    project_root: impl AsRef<Path>,
+    meta: crate::GitPendingMeta,
+    open_store: impl FnMut() -> Option<Store>,
+) -> Result<Option<PendingChanges>> {
+    Ok(
+        pending_project_changes_detailed_from_meta_with_reader(project_root, meta, open_store)?
+            .map(|(pending, _)| pending),
+    )
+}
+
+/// [`pending_project_changes_from_meta_with_reader`] together with the
+/// [`PendingSource`] that answered.
+pub fn pending_project_changes_detailed_from_meta_with_reader(
+    project_root: impl AsRef<Path>,
+    meta: crate::GitPendingMeta,
+    open_store: impl FnMut() -> Option<Store>,
+) -> Result<Option<(PendingChanges, PendingSource)>> {
+    pending_project_changes_detailed_from_meta_with_reader_limit(
+        project_root.as_ref(),
+        meta,
+        open_store,
+        GIT_FAST_POINT_LOOKUP_LIMIT,
+    )
+}
+
+/// [`pending_project_changes_with_reader`] together with the [`PendingSource`]
+/// that answered.
+pub fn pending_project_changes_detailed_with_reader(
+    project_root: impl AsRef<Path>,
+    open_store: impl FnMut() -> Option<Store>,
+) -> Result<Option<(PendingChanges, PendingSource)>> {
+    pending_project_changes_detailed_with_reader_limit(
+        project_root.as_ref(),
+        open_store,
+        GIT_FAST_POINT_LOOKUP_LIMIT,
+    )
+}
+
+fn pending_project_changes_detailed_with_reader_limit(
+    project_root: &Path,
+    mut open_store: impl FnMut() -> Option<Store>,
+    point_lookup_limit: usize,
+) -> Result<Option<(PendingChanges, PendingSource)>> {
+    // Lease #1: read ONLY the 2 metadata rows needed to run git's fast path,
+    // then drop the store immediately before spawning any git subprocess.
+    let meta = {
+        let Some(store) = open_store() else {
+            return Ok(None);
+        };
+        crate::git_pending::GitPendingMeta::read(&store)?
+    };
+    pending_project_changes_detailed_from_meta_with_reader_limit(
+        project_root,
+        meta,
+        open_store,
+        point_lookup_limit,
+    )
+}
+
+fn pending_project_changes_detailed_from_meta_with_reader_limit(
+    project_root: &Path,
+    meta: crate::git_pending::GitPendingMeta,
+    mut open_store: impl FnMut() -> Option<Store>,
+    point_lookup_limit: usize,
+) -> Result<Option<(PendingChanges, PendingSource)>> {
+    let paths = index_paths(project_root)?;
+    let scope = ProjectScope::load(project_root, &paths)?;
+
+    if let Some(candidates) = crate::git_pending::collect_git_candidates(
+        project_root,
+        meta.git_pending.as_deref(),
+        &scope.options,
+        || {
+            Ok(crate::shopify_themes::recorded_roots_lost_marker(
+                meta.shopify_themes.as_ref(),
+                project_root,
+            ))
+        },
+    )? {
+        if candidates.is_empty() {
+            return Ok(Some((
+                PendingChanges::default(),
+                PendingSource::GitFastPath,
+            )));
+        }
+        // Lease #2 (dirty fast path only): verify metadata did not change while
+        // git ran (preventing a torn snapshot across a concurrent sync/rebuild),
+        // then fetch either K point lookups (small K) or a single sequential
+        // `all_files()` scan (large K) before dropping the lease.
+        enum LookupRows {
+            Consistent(Vec<Option<FileRecord>>),
+            AllFiles(Vec<FileRecord>),
+            Stale,
+        }
+        let rows = {
+            let Some(store) = open_store() else {
+                return Ok(None);
+            };
+            if crate::git_pending::GitPendingMeta::read(&store)? != meta {
+                LookupRows::Stale
+            } else if candidates.len() <= point_lookup_limit {
+                let matched = candidates
+                    .iter()
+                    .map(|candidate| store.file_by_path(&candidate.path).map_err(Into::into))
+                    .collect::<Result<Vec<_>>>()?;
+                LookupRows::Consistent(matched)
+            } else {
+                let mut files = store.all_files()?;
+                ensure_sorted_files(&mut files);
+                LookupRows::AllFiles(files)
+            }
+        };
+        let pending = match rows {
+            LookupRows::Stale => return Ok(None),
+            LookupRows::Consistent(stored_rows) => {
+                let mut stored_iter = stored_rows.into_iter();
+                crate::git_pending::classify_git_candidates(
+                    project_root,
+                    candidates,
+                    &scope.options,
+                    |_| Ok(stored_iter.next().flatten()),
+                )?
+            }
+            LookupRows::AllFiles(files) => {
+                // O(N + K) two-pointer merge over sorted `candidates` and `files`.
+                let mut file_idx = 0usize;
+                crate::git_pending::classify_git_candidates(
+                    project_root,
+                    candidates,
+                    &scope.options,
+                    |relative| {
+                        while let Some(file) = files.get(file_idx) {
+                            match file.path.as_str().cmp(relative) {
+                                std::cmp::Ordering::Less => file_idx += 1,
+                                std::cmp::Ordering::Equal => {
+                                    file_idx += 1;
+                                    return Ok(Some(file.clone()));
+                                }
+                                std::cmp::Ordering::Greater => return Ok(None),
+                            }
+                        }
+                        Ok(None)
+                    },
+                )?
+            }
+        };
+        return Ok(Some((pending, PendingSource::GitFastPath)));
+    }
+
+    // Fallback: git declined, so snapshot `files` under a short lease and run
+    // the O(N) two-pointer merge outside the lease.
+    let snapshot = {
+        let Some(store) = open_store() else {
+            return Ok(None);
+        };
+        PendingSnapshot::read(&store)?
+    };
+    let pending = full_inventory_from_snapshot(project_root, &snapshot, &scope)?;
+    Ok(Some((pending, PendingSource::FullInventory)))
+}
+
 /// The reference answer: a full scan against the persisted inventory, never
 /// consulting git.
 pub fn pending_full_inventory(
@@ -298,55 +575,148 @@ fn full_inventory(
     // A path reached through a new, retargeted or unrecorded link is re-read:
     // its stored stat may describe a different file (#935).
     let rehash = RehashUnder::for_scan(store, &scan.links)?;
-    let on_disk = scan.files;
-    let tracked = store
-        .all_files()?
-        .into_iter()
-        .map(|file| (file.path.clone(), file))
-        .collect::<BTreeMap<_, _>>();
-    let on_disk_set = on_disk.iter().cloned().collect::<BTreeSet<_>>();
+    let mut files = store.all_files()?;
+    ensure_sorted_files(&mut files);
+    full_inventory_with_tracked(project_root, scan.files, &rehash, &files, scope)
+}
+
+fn full_inventory_from_snapshot(
+    project_root: &Path,
+    snapshot: &PendingSnapshot,
+    scope: &ProjectScope,
+) -> Result<PendingChanges> {
+    let scan = rem_graph_extract::engine::scan_project_with_stats(project_root, &scope.options)?;
+    let rehash = RehashUnder::for_recorded(snapshot.followed_links.as_deref(), &scan.links);
+    full_inventory_with_tracked(project_root, scan.files, &rehash, &snapshot.files, scope)
+}
+
+/// Linear two-pointer sorted merge over `on_disk` and `files` (already sorted
+/// by `path`): O(N + M) scan, O(1) auxiliary memory, zero `BTreeMap`/`BTreeSet`
+/// allocations or path clones for unchanged files, naturally sorted output.
+fn full_inventory_with_tracked(
+    project_root: &Path,
+    mut on_disk: Vec<String>,
+    rehash: &RehashUnder,
+    files: &[FileRecord],
+    scope: &ProjectScope,
+) -> Result<PendingChanges> {
+    debug_assert!(files.is_sorted_by(|a, b| a.path <= b.path));
+    if !on_disk.is_sorted() {
+        on_disk.sort_unstable();
+    }
+    on_disk.dedup();
 
     let max_file_size = scope.options.max_file_size;
     let mut pending = PendingChanges::default();
-    for relative in on_disk {
-        let full = project_root.join(&relative);
-        let Some(stored) = tracked.get(&relative) else {
-            // An untracked video clip named `.ts` is not source sync would add.
-            if is_source_file(&full, &relative, max_file_size)
-                .with_context(|| format!("read pending source {}", full.display()))?
-            {
-                pending.added.push(relative);
+    let mut disk_iter = on_disk.into_iter().peekable();
+    let mut tracked_idx = 0usize;
+
+    while let (Some(disk_path), Some(stored)) = (disk_iter.peek(), files.get(tracked_idx)) {
+        match disk_path.as_str().cmp(stored.path.as_str()) {
+            std::cmp::Ordering::Less => {
+                let relative = disk_iter.next().expect("peeked element exists");
+                let full = project_root.join(&relative);
+                // An untracked video clip named `.ts` is not source sync would add.
+                // A file deleted after the directory walk is simply absent.
+                match is_source_file(&full, &relative, max_file_size) {
+                    Ok(true) => pending.added.push(relative),
+                    Ok(false) => {}
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(err) => {
+                        return Err(anyhow::Error::new(err)
+                            .context(format!("read pending source {}", full.display())));
+                    }
+                }
             }
-            continue;
-        };
-        let metadata = fs::metadata(&full).with_context(|| format!("stat {}", full.display()))?;
-        if stored.size == metadata.len() as i64
-            && stored.modified_at == modified_millis(&metadata)
-            && !rehash.covers(&relative)
-        {
-            continue;
-        }
-        let (_, source) = read_source_file(&full, &relative, max_file_size)
-            .with_context(|| format!("read pending source {}", full.display()))?;
-        match source.hash_input() {
-            // A tracked file that became a video clip leaves the index.
-            None => pending.removed.push(relative),
-            Some(hash_input) if stored.content_hash != hash_content(&hash_input) => {
-                pending.modified.push(relative);
+            std::cmp::Ordering::Equal => {
+                let relative = disk_iter.next().expect("peeked element exists");
+                tracked_idx += 1;
+                let full = project_root.join(&relative);
+                let metadata = match fs::metadata(&full) {
+                    Ok(metadata) => metadata,
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                        pending.removed.push(relative);
+                        continue;
+                    }
+                    Err(err) => {
+                        return Err(
+                            anyhow::Error::new(err).context(format!("stat {}", full.display()))
+                        );
+                    }
+                };
+                if stored.size == metadata.len() as i64
+                    && stored.modified_at == modified_millis(&metadata)
+                    && !rehash.covers(&relative)
+                {
+                    continue;
+                }
+                let (_, source) = match read_source_file(&full, &relative, max_file_size) {
+                    Ok(read) => read,
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                        pending.removed.push(relative);
+                        continue;
+                    }
+                    Err(err) => {
+                        return Err(anyhow::Error::new(err)
+                            .context(format!("read pending source {}", full.display())));
+                    }
+                };
+                match source.hash_input() {
+                    // A tracked file that became a video clip leaves the index.
+                    None => pending.removed.push(relative),
+                    Some(hash_input) if stored.content_hash != hash_content(&hash_input) => {
+                        pending.modified.push(relative);
+                    }
+                    Some(_) => {}
+                }
             }
-            Some(_) => {}
-        }
-    }
-    for relative in tracked.keys() {
-        if !on_disk_set.contains(relative) {
-            pending.removed.push(relative.clone());
+            std::cmp::Ordering::Greater => {
+                pending.removed.push(stored.path.clone());
+                tracked_idx += 1;
+            }
         }
     }
 
-    pending.added.sort();
-    pending.modified.sort();
-    pending.removed.sort();
+    for relative in disk_iter {
+        let full = project_root.join(&relative);
+        match is_source_file(&full, &relative, max_file_size) {
+            Ok(true) => pending.added.push(relative),
+            Ok(false) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => {
+                return Err(anyhow::Error::new(err)
+                    .context(format!("read pending source {}", full.display())));
+            }
+        }
+    }
+    for stored in &files[tracked_idx..] {
+        pending.removed.push(stored.path.clone());
+    }
+
+    debug_assert!(pending.added.is_sorted());
+    debug_assert!(pending.modified.is_sorted());
+    debug_assert!(pending.removed.is_sorted());
     Ok(pending)
+}
+
+/// Options for direct [`sync_project_once_with_options`] calls (custom
+/// `sync.lock` wait budget, child-layer re-anchoring, and cooperative
+/// cancellation). Defaults preserve [`SYNC_LEASE_TIMEOUT`] (30 s).
+#[derive(Debug, Clone)]
+pub struct SyncRunOptions<'a> {
+    pub reanchor: bool,
+    pub wait_timeout: Duration,
+    pub cancel: Option<&'a SyncCancellation>,
+}
+
+impl Default for SyncRunOptions<'_> {
+    fn default() -> Self {
+        Self {
+            reanchor: false,
+            wait_timeout: SYNC_LEASE_TIMEOUT,
+            cancel: None,
+        }
+    }
 }
 
 pub fn sync_project_once(project_root: impl AsRef<Path>) -> Result<SyncOutcome> {
@@ -360,10 +730,59 @@ pub fn sync_project_once_cancellable(
     project_root: impl AsRef<Path>,
     cancel: &SyncCancellation,
 ) -> Result<SyncOutcome> {
+    sync_project_once_with_options(
+        project_root,
+        SyncRunOptions {
+            cancel: Some(cancel),
+            ..Default::default()
+        },
+        || {},
+        |_, _| {},
+    )
+}
+
+/// Like [`sync_project_once_with_options`], executed by a coordinator that
+/// ALREADY holds a [`SyncTurnGuard`] on `cancel` (avoiding double-entry into
+/// `SyncTurns` while still observing cancellation and streaming per-file
+/// progress).
+pub fn sync_project_with_turn(
+    project_root: impl AsRef<Path>,
+    cancel: &SyncCancellation,
+    turn: &SyncTurnGuard<'_>,
+    reanchor: bool,
+    on_progress: impl FnMut(usize, usize),
+) -> Result<SyncOutcome> {
     let project_root = project_root.as_ref();
+    if !turn.belongs_to(cancel) {
+        bail!("sync turn guard does not belong to the supplied cancellation");
+    }
+    if cancel.is_cancelled() {
+        bail!(
+            "sync of {} was cancelled before starting",
+            project_root.display()
+        );
+    }
     let paths = index_paths(project_root)?;
+    if reanchor && !paths.is_child_layer() {
+        bail!(
+            "{} is the root of its index, which has no parent to re-anchor on; `rem-graph sync --reanchor` runs in a child layer's worktree",
+            project_root.display()
+        );
+    }
     let scope = ProjectScope::load(project_root, &paths)?;
-    sync_project_once_with_scope(project_root, &paths, &scope, Some(cancel), false, |_, _| {})
+    sync_project_once_with_scope(
+        project_root,
+        &paths,
+        &scope,
+        SyncRunOptions {
+            reanchor,
+            wait_timeout: SYNC_LEASE_TIMEOUT,
+            cancel: Some(cancel),
+        },
+        false,
+        || {},
+        on_progress,
+    )
 }
 
 /// Like [`sync_project_once`] but invokes `on_progress(done, total)` after each
@@ -374,32 +793,40 @@ pub fn sync_project_once_with_progress(
     project_root: impl AsRef<Path>,
     on_progress: impl FnMut(usize, usize),
 ) -> Result<SyncOutcome> {
-    let project_root = project_root.as_ref();
-    let paths = index_paths(project_root)?;
-    let scope = ProjectScope::load(project_root, &paths)?;
-    sync_project_once_with_scope(project_root, &paths, &scope, None, false, on_progress)
+    sync_project_once_with_options(project_root, SyncRunOptions::default(), || {}, on_progress)
 }
 
-/// [`sync_project_once_with_progress`] that first re-anchors the child layer
-/// at `project_root` on its parent as the parent now is (design S4, G4,
-/// `rem-graph sync --reanchor`): the layer then holds only what its branch
-/// changes against that parent. One sync, folded once, so a reader sees the
-/// layer at its old anchor or at the new one, never in between. Then the dead
-/// rows no pin sees any more are collected from the layer's lineage.
-pub fn sync_project_reanchor_with_progress(
+/// Direct full sync with explicit [`SyncRunOptions`] (`wait_timeout`,
+/// `reanchor`, `cancel`), invoking `on_wait` once when waiting on a contended
+/// `sync.lock` and `on_progress(done, total)` as files are processed.
+///
+/// With `reanchor: true`, first re-anchors the child layer at `project_root` on
+/// its parent as the parent now is (design S4, G4, `rem-graph sync --reanchor`)
+/// in one atomic sync fold, then collects dead rows no pin sees any more.
+pub fn sync_project_once_with_options(
     project_root: impl AsRef<Path>,
+    options: SyncRunOptions<'_>,
+    on_wait: impl FnMut(),
     on_progress: impl FnMut(usize, usize),
 ) -> Result<SyncOutcome> {
     let project_root = project_root.as_ref();
     let paths = index_paths(project_root)?;
-    if !paths.is_child_layer() {
+    if options.reanchor && !paths.is_child_layer() {
         bail!(
             "{} is the root of its index, which has no parent to re-anchor on; `rem-graph sync --reanchor` runs in a child layer's worktree",
             project_root.display()
         );
     }
     let scope = ProjectScope::load(project_root, &paths)?;
-    sync_project_once_with_scope(project_root, &paths, &scope, None, true, on_progress)
+    sync_project_once_with_scope(
+        project_root,
+        &paths,
+        &scope,
+        options,
+        true,
+        on_wait,
+        on_progress,
+    )
 }
 
 /// A sync of a child layer refused because git is merging or rebasing its
@@ -505,27 +932,29 @@ fn sync_project_once_with_scope(
     project_root: &Path,
     paths: &IndexPaths,
     scope: &ProjectScope,
-    cancel: Option<&SyncCancellation>,
-    reanchor: bool,
+    mut run: SyncRunOptions<'_>,
+    enter_turn: bool,
+    on_wait: impl FnMut(),
     mut on_progress: impl FnMut(usize, usize),
 ) -> Result<SyncOutcome> {
     sync_precheck(project_root, paths)?;
     // A child layer's sync re-anchors when asked, or under `reanchor = "auto"`
     // when the signal says the parent moved and the branch holds it.
-    let due = (paths.is_child_layer() && !reanchor)
+    let due = (paths.is_child_layer() && !run.reanchor)
         .then(|| crate::layers::check_reanchor_due(project_root, paths))
         .flatten();
-    let reanchor = reanchor || (due.is_some() && scope.reanchor_auto);
+    run.reanchor = run.reanchor || (due.is_some() && scope.reanchor_auto);
     let outcome = sync_project_once_unchecked(
         project_root,
         paths,
         scope,
-        cancel,
-        reanchor,
+        run.clone(),
+        enter_turn,
+        on_wait,
         &mut on_progress,
     );
     if outcome.is_ok() && paths.is_child_layer() {
-        crate::layers::note_reanchor_due(project_root, due.filter(|_| !reanchor));
+        crate::layers::note_reanchor_due(project_root, due.filter(|_| !run.reanchor));
     }
     outcome
 }
@@ -536,8 +965,9 @@ fn sync_project_once_unchecked(
     project_root: &Path,
     paths: &IndexPaths,
     scope: &ProjectScope,
-    cancel: Option<&SyncCancellation>,
-    reanchor: bool,
+    run: SyncRunOptions<'_>,
+    enter_turn: bool,
+    on_wait: impl FnMut(),
     mut on_progress: impl FnMut(usize, usize),
 ) -> Result<SyncOutcome> {
     let options = &scope.options;
@@ -550,8 +980,11 @@ fn sync_project_once_unchecked(
     // the incremental writer for a corroborated Current namespace or the
     // lease-retaining authorization that escalates to a forced full migration.
     // Future/Corrupt/unauthorized-Uninitialized fail here, before any byte moves.
-    let _active = cancel.map(SyncCancellation::enter);
-    match open_sync_writer(paths, cancel)? {
+    let _active = enter_turn
+        .then(|| run.cancel.map(SyncCancellation::enter))
+        .flatten();
+    let reanchor = run.reanchor;
+    match open_sync_writer(paths, run.cancel, run.wait_timeout, on_wait)? {
         SyncWriter::Incremental(mut store) => {
             let body = (|| {
                 // In the sync's transaction, so the reset is published with
@@ -855,7 +1288,12 @@ fn indexed_head(store: &Store, project_root: &Path) -> Result<Option<String>> {
 /// never wait for it, nor it for them. Anything else takes the ONE outer
 /// exclusive lease and classifies under it, as every other writer does; the
 /// retained status decides policy, with no precheck-then-reclassify.
-fn open_sync_writer(paths: &IndexPaths, cancel: Option<&SyncCancellation>) -> Result<SyncWriter> {
+fn open_sync_writer(
+    paths: &IndexPaths,
+    cancel: Option<&SyncCancellation>,
+    lease_timeout: Duration,
+    on_wait: impl FnMut(),
+) -> Result<SyncWriter> {
     if let Some(cancel) = cancel
         && cancel.is_cancelled()
     {
@@ -864,9 +1302,9 @@ fn open_sync_writer(paths: &IndexPaths, cancel: Option<&SyncCancellation>) -> Re
             paths.current_root().display()
         );
     }
-    let deadline = Instant::now() + SYNC_LEASE_TIMEOUT;
+    let deadline = Instant::now() + lease_timeout;
     let cancelled = || cancel.is_some_and(SyncCancellation::is_cancelled);
-    if let Some(store) = Store::open_for_sync(paths, deadline, cancelled)? {
+    if let Some(store) = Store::open_for_sync_with_wait(paths, deadline, cancelled, on_wait)? {
         return Ok(SyncWriter::Incremental(store));
     }
     let lease = IndexLease::acquire_or_create_exclusive(paths, deadline, cancelled)?;
@@ -940,8 +1378,13 @@ fn sync_changed_paths_current_scope(
                 project_root,
                 &paths,
                 &scope,
-                cancel,
+                SyncRunOptions {
+                    reanchor: true,
+                    wait_timeout: SYNC_LEASE_TIMEOUT,
+                    cancel,
+                },
                 true,
+                || {},
                 |_, _| {},
             )
             .inspect(|_| crate::layers::note_reanchor_due(project_root, None));
@@ -972,7 +1415,7 @@ fn sync_changed_paths_in_scope(
     // stays incremental, while Missing/Outdated/recoverable Building escalate to a
     // forced migration under the SAME retained exclusive lease.
     let _active = cancel.map(SyncCancellation::enter);
-    match open_sync_writer(paths, cancel)? {
+    match open_sync_writer(paths, cancel, SYNC_LEASE_TIMEOUT, || {})? {
         SyncWriter::Incremental(mut store) => {
             let body_start = Instant::now();
             let body = (|| {
@@ -3540,6 +3983,47 @@ pub(crate) mod tests {
         waiter.join().unwrap();
         drop(held);
         assert_eq!(cancel.active_syncs(), 0);
+    }
+
+    #[test]
+    fn acquire_turn_guard_rejects_foreign_cancellation_and_cancelled_state() {
+        let cancel_a = SyncCancellation::new();
+        let cancel_b = SyncCancellation::new();
+        let child_a = cancel_a.child();
+
+        let turn_a = cancel_a.acquire_turn();
+        assert!(turn_a.belongs_to(&cancel_a));
+        assert!(turn_a.belongs_to(&child_a));
+        assert!(!turn_a.belongs_to(&cancel_b));
+
+        let err = sync_project_with_turn(
+            Path::new("/nonexistent"),
+            &cancel_b,
+            &turn_a,
+            false,
+            |_, _| {},
+        )
+        .expect_err("foreign turn guard must fail closed");
+        assert!(
+            err.to_string().contains("does not belong"),
+            "unexpected error: {err}"
+        );
+
+        cancel_a.cancel();
+        let err = sync_project_with_turn(
+            Path::new("/nonexistent"),
+            &cancel_a,
+            &turn_a,
+            false,
+            |_, _| {},
+        )
+        .expect_err("cancelled turn must fail closed before touching disk");
+        assert!(
+            err.to_string().contains("cancelled"),
+            "unexpected error: {err}"
+        );
+        drop(turn_a);
+        assert_eq!(cancel_a.active_syncs(), 0);
     }
 
     thread_local! {
@@ -9924,5 +10408,119 @@ pub(crate) mod tests {
             store.file_by_path("src/consumer.ts").unwrap().is_some(),
             "the consumer must survive the helper's deletion"
         );
+    }
+
+    #[test]
+    fn sync_project_once_with_options_reports_wait_timeout_and_honors_cancellation() {
+        let dir = TestDir::new("watch-sync-options-wait");
+        fs::create_dir_all(dir.path().join("src")).unwrap();
+        fs::write(dir.path().join("src/a.ts"), "export const a = 1;\n").unwrap();
+        sync_project_once(dir.path()).expect("initial sync");
+
+        let paths = index_paths(dir.path()).unwrap();
+        let sync_lock_file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(paths.sync_lock())
+            .expect("open sync.lock");
+        sync_lock_file.try_lock().expect("hold sync.lock");
+
+        // 1. Custom wait_timeout triggers on_wait once and reports sync.lock (not permanent index lock).
+        let mut wait_calls = 0usize;
+        let err = sync_project_once_with_options(
+            dir.path(),
+            SyncRunOptions {
+                wait_timeout: Duration::from_millis(80),
+                ..Default::default()
+            },
+            || wait_calls += 1,
+            |_, _| {},
+        )
+        .expect_err("contended sync.lock must time out");
+        assert_eq!(wait_calls, 1, "on_wait should fire once on contention");
+        let msg = format!("{err:#}");
+        assert!(msg.contains("sync.lock"), "{msg}");
+        assert!(
+            !msg.contains("permanent index lock"),
+            "sync.lock timeout must not claim permanent index lock: {msg}"
+        );
+        assert!(crate::is_lock_contention(&err), "{msg}");
+
+        // 2. Cooperative cancellation interrupts a long wait_timeout promptly.
+        let cancel = SyncCancellation::new();
+        let cancel_bg = cancel.clone();
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            cancel_bg.cancel();
+        });
+        let started = Instant::now();
+        let cancel_err = sync_project_once_with_options(
+            dir.path(),
+            SyncRunOptions {
+                wait_timeout: Duration::from_secs(30),
+                cancel: Some(&cancel),
+                ..Default::default()
+            },
+            || {},
+            |_, _| {},
+        )
+        .expect_err("cancelled wait must exit promptly");
+        releaser.join().unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "cancellation must not wait for 30s timeout"
+        );
+        let cancel_msg = format!("{cancel_err:#}");
+        assert!(cancel_msg.contains("sync.lock"), "{cancel_msg}");
+        assert!(!cancel_msg.contains("permanent index lock"), "{cancel_msg}");
+
+        let _ = sync_lock_file.unlock();
+    }
+
+    #[test]
+    fn pending_with_reader_two_pointer_merge_matches_point_lookups() {
+        let dir = TestDir::new("watch-pending-two-pointer-merge");
+        let root = dir.path();
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .args(args)
+                .current_dir(root)
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@example.com")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@example.com")
+                .output()
+                .ok()
+                .is_some_and(|out| out.status.success())
+        };
+        if !git(&["init", "-q"]) {
+            return;
+        }
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/a.ts"), "export const a = 1;\n").unwrap();
+        fs::write(root.join("src/b.ts"), "export const b = 1;\n").unwrap();
+        fs::write(root.join("src/c.ts"), "export const c = 1;\n").unwrap();
+        assert!(git(&["add", "."]) && git(&["commit", "-q", "-m", "init"]));
+        sync_project_once(root).unwrap();
+
+        fs::write(root.join("src/a.ts"), "export const a = 2;\n").unwrap();
+        fs::write(root.join("src/d.ts"), "export const d = 1;\n").unwrap();
+        fs::remove_file(root.join("src/b.ts")).unwrap();
+
+        let paths = index_paths(root).unwrap();
+        let open =
+            || Store::open_for_read(&paths, Instant::now() + Duration::from_secs(5), || false).ok();
+        let point_result = pending_project_changes_detailed_with_reader_limit(root, open, 512)
+            .unwrap()
+            .expect("point lookup result");
+        let merge_result = pending_project_changes_detailed_with_reader_limit(root, open, 1)
+            .unwrap()
+            .expect("two-pointer merge result");
+        assert_eq!(merge_result, point_result);
+        assert_eq!(merge_result.0.added, vec!["src/d.ts".to_string()]);
+        assert_eq!(merge_result.0.modified, vec!["src/a.ts".to_string()]);
+        assert_eq!(merge_result.0.removed, vec!["src/b.ts".to_string()]);
     }
 }

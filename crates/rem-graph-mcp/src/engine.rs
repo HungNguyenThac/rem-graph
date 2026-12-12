@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::{Duration, Instant};
 
-use crate::declarations::{Health, check_terms};
+use crate::declarations::{DeclarationNames, LoadedDeclarations, check_terms};
 use rem_graph_core::config::{Config, ExploreDefaultMode, NodeConfig};
 use rem_graph_core::deprioritize::DeprioritizeMatcher;
 use rem_graph_core::file_class::{is_generated_file, is_test_file};
@@ -236,6 +236,43 @@ impl RemGraphEngine {
         })
     }
 
+    /// Execute `rem_graph_status` for `project_root`, releasing the shared
+    /// index lease immediately after reading the SQLite snapshot — before
+    /// spawning `git`, walking the working tree, or evaluating declarations.
+    ///
+    /// Returns `Err` only when resolving/opening the project store fails (so
+    /// MCP front-ends format open errors identically to [`Self::open`]); tool
+    /// evaluation errors are returned as `Ok(ToolResult::error(..))`, matching
+    /// [`Self::execute`].
+    pub fn run_status(project_root: &Path) -> anyhow::Result<ToolResult> {
+        let paths = rem_graph_core::IndexPaths::resolve(
+            project_root,
+            std::env::var(rem_graph_core::brand::ENV_DIR)
+                .ok()
+                .as_deref(),
+        )?;
+        let config = Config::load_for_paths(None, &paths)?;
+        let loaded = crate::declarations::LoadedDeclarations::load(
+            project_root,
+            &config,
+            paths.current_root(),
+        );
+        let snapshot = {
+            let store =
+                Store::open_for_read(&paths, Instant::now() + Self::READ_LEASE_TIMEOUT, || false)?;
+            McpStatusSnapshot::read(&store, &loaded)?
+        };
+        let health = rem_graph_watch::watch_health(project_root);
+        let result = match render_mcp_status(project_root, snapshot, &loaded, health.as_ref()) {
+            Ok(tr) => {
+                let tr = with_health_banner(tr, health.as_ref());
+                with_reanchor_note(tr, rem_graph_watch::layers::reanchor_noted(project_root))
+            }
+            Err(e) => ToolResult::error(format!("Tool execution failed: {e}")),
+        };
+        Ok(result)
+    }
+
     /// Allow or forbid semantic seeding for this request. A server sets it to
     /// whether the addressed project is the one it was started for.
     pub fn set_semantic_root(&mut self, on: bool) {
@@ -310,6 +347,7 @@ impl RemGraphEngine {
                 &|path, start, end| self.project_source(path).verified_span(start, end),
             )
         } else {
+            crate::semantic::release_cold_semantic_flight();
             Vec::new()
         };
         crate::semantic::log_route(
@@ -3952,96 +3990,14 @@ impl RemGraphEngine {
     /// languages. Pending-sync (watcher) + worktree-mismatch sections are
     /// daemon-only (see KNOWN_DIFFS.md), so a static index omits them.
     fn handle_status(&self, _args: &Value) -> anyhow::Result<ToolResult> {
-        let counts = self.store.counts()?;
-        let pending = rem_graph_watch::pending_project_changes(&self.project_root, &self.store)?;
-        let db_size = fs::metadata(self.store.path())
-            .map(|m| m.len())
-            .unwrap_or(0);
-        let mut lines = vec!["## RemGraph Status".to_string(), String::new()];
-        lines.push(format!("**Files indexed:** {}", counts.file_count));
-        lines.push(format!("**Total nodes:** {}", counts.node_count));
-        lines.push(format!("**Total edges:** {}", counts.edge_count));
-        lines.push(format!(
-            "**Database size:** {:.2} MB",
-            db_size as f64 / 1024.0 / 1024.0
-        ));
-        lines.push("**Backend:** node:sqlite (Node built-in) — full WAL + FTS5".to_string());
-        lines.push("**Journal mode:** wal (concurrent reads safe)".to_string());
-        match rem_graph_watch::watch_health(&self.project_root) {
-            Some(rem_graph_watch::WatchHealth::Healthy) => {
-                lines.push("**Auto-sync:** watching".to_string());
-            }
-            Some(rem_graph_watch::WatchHealth::Recovering { reason }) => lines.push(format!(
-                "**Auto-sync:** RECOVERING — a full catch-up has not committed yet ({reason})"
-            )),
-            Some(rem_graph_watch::WatchHealth::Disabled { reason }) => {
-                lines.push(format!("**Auto-sync:** DISABLED ({reason})"));
-            }
-            None => {}
-        }
-
-        match Health::read(
-            &self.store,
+        let loaded = crate::declarations::LoadedDeclarations::load(
             &self.project_root,
             &self.config,
             &self.index_dir,
-        ) {
-            Ok(health) => lines.extend(
-                health
-                    .lines()
-                    .into_iter()
-                    .map(|(label, summary)| format!("**{label}:** {summary}")),
-            ),
-            Err(error) => tracing::warn!("terms and flows not checked: {error:#}"),
-        }
-
-        let by_kind = self.store.node_counts_by_kind()?;
-        if !by_kind.is_empty() {
-            lines.push(String::new());
-            lines.push("### Nodes by Kind:".to_string());
-            for (kind, count) in by_kind {
-                lines.push(format!("- {kind}: {count}"));
-            }
-        }
-        let by_lang = self.store.file_counts_by_language()?;
-        if !by_lang.is_empty() {
-            lines.push(String::new());
-            lines.push("### Languages:".to_string());
-            for (lang, count) in by_lang {
-                lines.push(format!("- {lang}: {count}"));
-            }
-        }
-        if !pending.is_empty() {
-            lines.push(String::new());
-            lines.push(format!(
-                "### Pending sync: {} added, {} modified, {} removed",
-                pending.added.len(),
-                pending.modified.len(),
-                pending.removed.len()
-            ));
-            for (label, paths) in [
-                ("added", &pending.added),
-                ("modified", &pending.modified),
-                ("removed", &pending.removed),
-            ] {
-                for path in paths {
-                    lines.push(format!("- {label}: {path}"));
-                }
-            }
-        }
-        // #1187: only appended when the interrupted-resolution marker is set, so a
-        // healthy status is byte-identical to a pre-#1187 build. Tells the agent
-        // the blast radius is incomplete until the next sync heals it.
-        if self.store.is_resolution_incomplete()? {
-            lines.push(String::new());
-            lines.push(
-                "**⚠ Index is PARTIAL:** a resolution pass was interrupted, so some \
-                 call edges are missing and the blast radius is incomplete. Run \
-                 `rem-graph sync` to heal it."
-                    .to_string(),
-            );
-        }
-        Ok(ToolResult::text(lines.join("\n")))
+        );
+        let snapshot = McpStatusSnapshot::read(&self.store, &loaded)?;
+        let health = rem_graph_watch::watch_health(&self.project_root);
+        render_mcp_status(&self.project_root, snapshot, &loaded, health.as_ref())
     }
 
     // === rem_graph_files =================================================
@@ -5719,6 +5675,139 @@ fn join_parts_with_named_gaps(
         out.push_str(&pair[1].2);
     }
     out
+}
+
+/// Pure-SQLite snapshot captured under `rem_graph_status`'s short shared lease
+/// so `git` subprocesses, working-tree scans, and declaration evaluation run
+/// after the lease is released.
+struct McpStatusSnapshot {
+    nodes_by_kind: Vec<(String, i64)>,
+    edge_count: i64,
+    resolution_incomplete: bool,
+    declaration_names: Option<DeclarationNames>,
+    pending: rem_graph_watch::PendingSnapshot,
+    db_path: PathBuf,
+}
+
+impl McpStatusSnapshot {
+    fn read(store: &Store, declarations: &LoadedDeclarations) -> anyhow::Result<Self> {
+        let nodes_by_kind = store.node_counts_by_kind()?;
+        let edge_count = store.edge_count()?;
+        let resolution_incomplete = store.is_resolution_incomplete()?;
+        let declaration_names = declarations
+            .read_names(store)
+            .map_err(|error| tracing::warn!("terms and flows not checked: {error:#}"))
+            .ok();
+        let pending = rem_graph_watch::PendingSnapshot::read(store)?;
+        Ok(Self {
+            nodes_by_kind,
+            edge_count,
+            resolution_incomplete,
+            declaration_names,
+            pending,
+            db_path: store.path().to_path_buf(),
+        })
+    }
+}
+
+fn render_mcp_status(
+    project_root: &Path,
+    snapshot: McpStatusSnapshot,
+    declarations: &LoadedDeclarations,
+    watch_health: Option<&rem_graph_watch::WatchHealth>,
+) -> anyhow::Result<ToolResult> {
+    let node_count: i64 = snapshot.nodes_by_kind.iter().map(|(_, count)| *count).sum();
+    let file_count = snapshot.pending.files().len() as i64;
+    let by_lang = {
+        let mut counts = std::collections::BTreeMap::<&'static str, i64>::new();
+        for file in snapshot.pending.files() {
+            *counts.entry(file.language.as_str()).or_default() += 1;
+        }
+        counts
+    };
+    let pending =
+        rem_graph_watch::pending_project_changes_from_snapshot(project_root, &snapshot.pending)?;
+    let db_size = fs::metadata(&snapshot.db_path)
+        .map(|m| m.len())
+        .unwrap_or(0);
+    let mut lines = vec!["## RemGraph Status".to_string(), String::new()];
+    lines.push(format!("**Files indexed:** {file_count}"));
+    lines.push(format!("**Total nodes:** {node_count}"));
+    lines.push(format!("**Total edges:** {}", snapshot.edge_count));
+    lines.push(format!(
+        "**Database size:** {:.2} MB",
+        db_size as f64 / 1024.0 / 1024.0
+    ));
+    lines.push("**Backend:** node:sqlite (Node built-in) — full WAL + FTS5".to_string());
+    lines.push("**Journal mode:** wal (concurrent reads safe)".to_string());
+    match watch_health {
+        Some(rem_graph_watch::WatchHealth::Healthy) => {
+            lines.push("**Auto-sync:** watching".to_string());
+        }
+        Some(rem_graph_watch::WatchHealth::Recovering { reason }) => lines.push(format!(
+            "**Auto-sync:** RECOVERING — a full catch-up has not committed yet ({reason})"
+        )),
+        Some(rem_graph_watch::WatchHealth::Disabled { reason }) => {
+            lines.push(format!("**Auto-sync:** DISABLED ({reason})"));
+        }
+        None => {}
+    }
+
+    if let Some(names) = &snapshot.declaration_names {
+        let health = declarations.health(names, project_root);
+        lines.extend(
+            health
+                .lines()
+                .into_iter()
+                .map(|(label, summary)| format!("**{label}:** {summary}")),
+        );
+    }
+
+    if !snapshot.nodes_by_kind.is_empty() {
+        lines.push(String::new());
+        lines.push("### Nodes by Kind:".to_string());
+        for (kind, count) in snapshot.nodes_by_kind {
+            lines.push(format!("- {kind}: {count}"));
+        }
+    }
+    if !by_lang.is_empty() {
+        lines.push(String::new());
+        lines.push("### Languages:".to_string());
+        for (lang, count) in by_lang {
+            lines.push(format!("- {lang}: {count}"));
+        }
+    }
+    if !pending.is_empty() {
+        lines.push(String::new());
+        lines.push(format!(
+            "### Pending sync: {} added, {} modified, {} removed",
+            pending.added.len(),
+            pending.modified.len(),
+            pending.removed.len()
+        ));
+        for (label, paths) in [
+            ("added", &pending.added),
+            ("modified", &pending.modified),
+            ("removed", &pending.removed),
+        ] {
+            for path in paths {
+                lines.push(format!("- {label}: {path}"));
+            }
+        }
+    }
+    // #1187: only appended when the interrupted-resolution marker is set, so a
+    // healthy status is byte-identical to a pre-#1187 build. Tells the agent
+    // the blast radius is incomplete until the next sync heals it.
+    if snapshot.resolution_incomplete {
+        lines.push(String::new());
+        lines.push(
+            "**⚠ Index is PARTIAL:** a resolution pass was interrupted, so some \
+             call edges are missing and the blast radius is incomplete. Run \
+             `rem-graph sync` to heal it."
+                .to_string(),
+        );
+    }
+    Ok(ToolResult::text(lines.join("\n")))
 }
 
 // === Free-function renderers (1:1 with upstream helpers) ====================
@@ -15358,5 +15447,36 @@ mod tests {
             "got: {}",
             text_of(&miss)
         );
+    }
+
+    #[test]
+    fn run_status_matches_handle_status_and_releases_shared_lease() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(
+            root.join("src/app.ts"),
+            "export function hello() { return 1; }\n",
+        )
+        .unwrap();
+        rem_graph_watch::sync_project_once(root).unwrap();
+
+        let via_run_status = RemGraphEngine::run_status(root).unwrap();
+        let via_execute = {
+            let engine = RemGraphEngine::open(root).unwrap();
+            engine.execute("rem_graph_status", &serde_json::json!({}))
+        };
+        assert_eq!(via_run_status.is_error, None);
+        assert_eq!(text_of(&via_run_status), text_of(&via_execute));
+
+        // Exclusive lease must be immediately acquirable after `run_status`.
+        let paths = rem_graph_core::IndexPaths::resolve(root, None).unwrap();
+        let exclusive = rem_graph_store::IndexLease::acquire_exclusive_existing(
+            &paths,
+            Instant::now() + Duration::from_secs(2),
+            || false,
+        )
+        .expect("run_status must release shared index lease before returning");
+        drop(exclusive);
     }
 }

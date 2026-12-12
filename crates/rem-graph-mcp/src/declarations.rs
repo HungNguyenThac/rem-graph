@@ -159,38 +159,53 @@ fn counted(count: usize, one: &str) -> String {
     format!("{count} {one}{}", if count == 1 { "" } else { "s" })
 }
 
-impl Health {
-    /// Fails only when the index cannot be asked; a declaration that cannot be
-    /// read is part of the answer.
-    pub fn read(
-        store: &Store,
-        project_root: &Path,
-        config: &Config,
-        index_dir: &Path,
-    ) -> anyhow::Result<Self> {
+/// Terms and flows loaded from disk before opening a read lease.
+pub struct LoadedDeclarations {
+    terms: anyhow::Result<Terms>,
+    flows: anyhow::Result<Flows>,
+}
+
+/// Index name lookups captured under a short read lease for [`LoadedDeclarations`].
+pub struct DeclarationNames(Names);
+
+impl LoadedDeclarations {
+    /// Load declaration YAML files from disk (zero DB / lease access).
+    pub fn load(project_root: &Path, config: &Config, index_dir: &Path) -> Self {
         let terms = Terms::load(config.terms.as_ref(), project_root, index_dir);
         let flows = Flows::load(config.flows.as_ref(), project_root, index_dir, None);
+        Self { terms, flows }
+    }
 
-        // One read of the index for every declared name.
-        let term_names: Vec<&str> = terms
+    /// Look up every declared symbol name in `store` (runs 0 queries when
+    /// neither terms nor flows declare any symbol).
+    pub fn read_names(&self, store: &Store) -> anyhow::Result<DeclarationNames> {
+        let term_names = self
+            .terms
             .iter()
             .flat_map(Terms::entries)
-            .flat_map(|(_, names)| names.iter().map(String::as_str))
-            .collect();
-        let step_names = flows
+            .flat_map(|(_, names)| names.iter().map(String::as_str));
+        let step_names = self
+            .flows
             .iter()
             .flat_map(|flows| &flows.flows)
             .flat_map(|flow| &flow.steps)
             .filter_map(|step| step.symbol.as_deref());
-        let names = Names::read(store, term_names.iter().copied().chain(step_names))?;
+        Ok(DeclarationNames(Names::read(
+            store,
+            term_names.chain(step_names),
+        )?))
+    }
 
-        let terms = match &terms {
+    /// Evaluate declaration health after releasing the read lease.
+    pub fn health(&self, names: &DeclarationNames, project_root: &Path) -> Health {
+        let names = &names.0;
+        let terms = match &self.terms {
             Ok(terms) => {
                 let phrases = terms.entries().count();
-                let missing: BTreeSet<&str> = term_names
-                    .iter()
-                    .copied()
-                    .filter(|name| resolve_term(&names, name).status == Status::Missing)
+                let missing: BTreeSet<&str> = terms
+                    .entries()
+                    .flat_map(|(_, names)| names.iter().map(String::as_str))
+                    .filter(|name| resolve_term(names, name).status == Status::Missing)
                     .collect();
                 (phrases > 0 || terms.clashes > 0).then_some(TermsHealth {
                     phrases,
@@ -207,7 +222,7 @@ impl Health {
                 })
             }
         };
-        let flows = match &flows {
+        let flows = match &self.flows {
             Ok(flows) => {
                 let mut health = FlowsHealth {
                     count: flows.flows.len(),
@@ -215,7 +230,7 @@ impl Health {
                     ..FlowsHealth::default()
                 };
                 for step in flows.flows.iter().flat_map(|flow| &flow.steps) {
-                    match resolve_read(&names, project_root, step).status {
+                    match resolve_read(names, project_root, step).status {
                         Status::Missing => health.missing_steps += 1,
                         Status::Ambiguous => health.ambiguous_steps += 1,
                         Status::Ok | Status::Moved => {}
@@ -231,7 +246,22 @@ impl Health {
                 })
             }
         };
-        Ok(Self { terms, flows })
+        Health { terms, flows }
+    }
+}
+
+impl Health {
+    /// Fails only when the index cannot be asked; a declaration that cannot be
+    /// read is part of the answer.
+    pub fn read(
+        store: &Store,
+        project_root: &Path,
+        config: &Config,
+        index_dir: &Path,
+    ) -> anyhow::Result<Self> {
+        let loaded = LoadedDeclarations::load(project_root, config, index_dir);
+        let names = loaded.read_names(store)?;
+        Ok(loaded.health(&names, project_root))
     }
 
     /// Whether something declared no longer works.

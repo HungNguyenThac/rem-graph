@@ -42,23 +42,28 @@ pub use git::{
 #[cfg(feature = "test-hooks")]
 pub use git_pending::test_hooks as git_pending_hooks;
 pub use git_pending::{
-    GIT_PENDING_KEY, GitIndexCapture, PendingSource, clean_head, root_not_clean, scope_fingerprint,
+    GIT_PENDING_KEY, GitIndexCapture, GitPendingMeta, PendingSource, clean_head, root_not_clean,
+    scope_fingerprint,
 };
 pub use link_state::{FOLLOWED_LINKS_KEY, record_followed_links};
 pub use policy::{
     REM_GRAPH_NO_WATCH, TooBroadRoot, WatchPolicy, too_broad_root_reason, watch_disabled_reason,
 };
 pub use sync::{
-    GitOperationInProgress, OutdatedUpgrade, PendingChanges, RootNotClean, SyncCancellation,
-    SyncOutcome, is_sync_paused, pending_full_inventory, pending_project_changes,
-    pending_project_changes_detailed, sync_changed_paths, sync_project_once,
-    sync_project_once_cancellable, sync_project_once_with_progress,
-    sync_project_reanchor_with_progress, upgrade_outdated_index_once,
+    GitOperationInProgress, OutdatedUpgrade, PendingChanges, PendingSnapshot, RootNotClean,
+    SyncCancellation, SyncOutcome, SyncRunOptions, SyncTurnGuard, is_sync_paused,
+    pending_full_inventory, pending_project_changes, pending_project_changes_detailed,
+    pending_project_changes_detailed_from_meta_with_reader,
+    pending_project_changes_detailed_from_snapshot, pending_project_changes_detailed_with_reader,
+    pending_project_changes_from_meta_with_reader, pending_project_changes_from_snapshot,
+    pending_project_changes_with_reader, sync_changed_paths, sync_project_once,
+    sync_project_once_cancellable, sync_project_once_with_options, sync_project_once_with_progress,
+    sync_project_with_turn, upgrade_outdated_index_once,
 };
 pub use watcher::{
     LOCK_RECOVERY_INTERVAL, PendingFile, ProjectWatcher, REM_GRAPH_WATCH_SENTINEL_MS,
-    ReconcileRequest, WatchHealth, WatchOptions, start_serve_watcher, watch_health,
-    watch_options_for_project,
+    ReconcileRequest, WatchHealth, WatchOptions, is_lock_contention, start_serve_watcher,
+    watch_health, watch_options_for_project,
 };
 #[cfg(feature = "test-hooks")]
 pub use watcher::{WatchHealthGuard, register_watch_health_for_tests};

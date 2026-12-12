@@ -541,7 +541,7 @@ fn broken_model(dir: &TestDir) -> PathBuf {
 }
 
 /// Wait for the CLI itself, not EOF on pipes inherited by a detached daemon.
-fn daemon_cli_stdout(cmd: &mut Command) -> String {
+fn daemon_cli_output(cmd: &mut Command) -> (String, String) {
     let capture = assert_fs::TempDir::new().unwrap();
     let stdout = capture.path().join("stdout");
     let stderr = capture.path().join("stderr");
@@ -551,12 +551,13 @@ fn daemon_cli_stdout(cmd: &mut Command) -> String {
         .stderr(fs::File::create(&stderr).unwrap())
         .status()
         .expect("run rem-graph binary");
-    assert!(
-        status.success(),
-        "{cmd:?}: {}",
-        fs::read_to_string(stderr).unwrap()
-    );
-    fs::read_to_string(stdout).unwrap()
+    let err = fs::read_to_string(stderr).unwrap();
+    assert!(status.success(), "{cmd:?}: {err}");
+    (fs::read_to_string(stdout).unwrap(), err)
+}
+
+fn daemon_cli_stdout(cmd: &mut Command) -> String {
+    daemon_cli_output(cmd).0
 }
 
 /// Run the binary with daemons allowed and `model` as its model directory.
@@ -791,4 +792,264 @@ fn a_watcher_sync_is_seen_by_the_next_question_to_the_daemon() {
         );
         std::thread::sleep(Duration::from_millis(200));
     }
+}
+
+/// Parallel cold-start `rem-graph semantic` CLI commands with no daemon yet
+/// must coalesce onto the one daemon they spawn instead of each running a cold
+/// in-process scan.
+#[test]
+fn parallel_cold_start_semantic_cli_coalesces_onto_one_daemon() {
+    let dir = test_dir();
+    let root = dir.0.join("p");
+    write_project(&root);
+    let root_str = root.to_str().unwrap().to_string();
+    let model = dir.0.join("model");
+    cli(&dir, &["init", &root_str], true);
+
+    let handles: Vec<_> = (0..5)
+        .map(|_| {
+            let root_str = root_str.clone();
+            let model = model.clone();
+            std::thread::spawn(move || {
+                cli_daemon(&["semantic", QUESTION, "-p", &root_str], &model, false)
+            })
+        })
+        .collect();
+    for handle in handles {
+        let out = handle.join().expect("parallel semantic CLI thread");
+        assert!(out.contains("src/cache.ts"), "expected cache hit:\n{out}");
+    }
+
+    let pid = running_daemon(&root).expect("parallel semantic calls start one daemon");
+    let _kill = KillOnDrop(pid);
+    let log =
+        fs::read_to_string(rem_graph_daemon::daemon_log_path(&root).unwrap()).unwrap_or_default();
+    let cli_sessions = log.matches("name: \"rem-graph-cli\"").count();
+    assert!(
+        cli_sessions >= 5,
+        "all 5 parallel cold-start semantic CLI calls should route through the shared daemon, \
+         got {cli_sessions} daemon CLI sessions:\n{log}"
+    );
+}
+
+/// When an older-release daemon is running, `rem-graph semantic` replaces it
+/// with this build's daemon and answers through the new daemon instead of
+/// silently falling back to in-process on every call.
+#[test]
+fn semantic_cli_replaces_older_release_daemon() {
+    let dir = test_dir();
+    let root = dir.0.join("p");
+    write_project(&root);
+    let root_str = root.to_str().unwrap();
+    let model = dir.0.join("model");
+    cli(&dir, &["init", root_str], true);
+
+    // Stand up an older-release daemon for this project.
+    let mut old = Command::new(env!("CARGO_BIN_EXE_rem-graph"))
+        .args(["serve", "--mcp", "--path", root_str])
+        .env("REM_GRAPH_DAEMON_INTERNAL", "1")
+        .env("REM_GRAPH_TEST_DAEMON_HELLO_VERSION", "0.1.0")
+        .env("REM_GRAPH_NO_WATCH", "1")
+        .env("REM_GRAPH_MODEL_PATH", &model)
+        .env("REM_GRAPH_DAEMON_IDLE_TIMEOUT_MS", "120000")
+        .env("REM_GRAPH_STARTUP_HANDSHAKE_TIMEOUT_MS", "120000")
+        .env_remove("REM_GRAPH_NO_DAEMON")
+        .env_remove("REM_GRAPH_SEMANTIC")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn older stand-in daemon");
+    let old_pid = running_daemon(&root).expect("older stand-in daemon comes up");
+    assert_eq!(old_pid, old.id());
+
+    let out = cli_daemon(&["semantic", QUESTION, "-p", root_str], &model, false);
+    assert!(out.contains("src/cache.ts"), "expected cache hit:\n{out}");
+
+    // The older daemon must have drained and exited, replaced by a current one.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while old.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            let _ = old.kill();
+            let _ = old.wait();
+            panic!("older daemon (pid {old_pid}) was not replaced by semantic CLI");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let new_pid = running_daemon(&root).expect("replacement daemon is running");
+    let _kill = KillOnDrop(new_pid);
+    assert_ne!(new_pid, old_pid, "a fresh daemon must replace the old one");
+    let log =
+        fs::read_to_string(rem_graph_daemon::daemon_log_path(&root).unwrap()).unwrap_or_default();
+    assert!(
+        log.contains("name: \"rem-graph-cli\""),
+        "semantic CLI should have answered via the replacement daemon:\n{log}"
+    );
+}
+
+/// When a newer/foreign daemon is running, `rem-graph semantic` must fail fast
+/// to in-process on the first attempt without retrying or stopping the foreign
+/// daemon.
+#[test]
+fn semantic_cli_does_not_replace_or_retry_foreign_daemon() {
+    let dir = test_dir();
+    let root = dir.0.join("p");
+    write_project(&root);
+    let root_str = root.to_str().unwrap();
+    let model = dir.0.join("model");
+    cli(&dir, &["init", root_str], true);
+
+    let mut foreign = Command::new(env!("CARGO_BIN_EXE_rem-graph"))
+        .args(["serve", "--mcp", "--path", root_str])
+        .env("REM_GRAPH_DAEMON_INTERNAL", "1")
+        .env("REM_GRAPH_TEST_DAEMON_HELLO_VERSION", "99.0.0")
+        .env("REM_GRAPH_NO_WATCH", "1")
+        .env("REM_GRAPH_MODEL_PATH", &model)
+        .env("REM_GRAPH_DAEMON_IDLE_TIMEOUT_MS", "120000")
+        .env("REM_GRAPH_STARTUP_HANDSHAKE_TIMEOUT_MS", "120000")
+        .env_remove("REM_GRAPH_NO_DAEMON")
+        .env_remove("REM_GRAPH_SEMANTIC")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn foreign stand-in daemon");
+    let foreign_pid = running_daemon(&root).expect("foreign stand-in daemon comes up");
+    let _kill = KillOnDrop(foreign_pid);
+    assert_eq!(foreign_pid, foreign.id());
+
+    let started = Instant::now();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_rem-graph"));
+    cmd.args(["semantic", QUESTION, "-p", root_str])
+        .env("REM_GRAPH_NO_WATCH", "1")
+        .env("REM_GRAPH_MODEL_PATH", &model)
+        .env("RUST_LOG", "rem_graph=debug")
+        .env_remove("REM_GRAPH_SEMANTIC")
+        .env_remove("REM_GRAPH_NO_DAEMON");
+    let (out, err) = daemon_cli_output(&mut cmd);
+    let elapsed = started.elapsed();
+    assert!(out.contains("src/cache.ts"), "expected cache hit:\n{out}");
+    assert_eq!(
+        err.matches("foreign_daemon").count(),
+        1,
+        "CLI must fail fast once on ForeignDaemon with reason=foreign_daemon:\n{err}"
+    );
+    assert!(
+        err.contains("foreign daemon running"),
+        "expected foreign daemon fallback log:\n{err}"
+    );
+    assert!(
+        !err.contains("daemon tool call failed"),
+        "ForeignDaemon must not fall through to generic retry arm:\n{err}"
+    );
+
+    assert!(
+        foreign.try_wait().unwrap().is_none(),
+        "foreign daemon (pid {foreign_pid}) must never be stopped or replaced"
+    );
+    assert_eq!(
+        running_daemon(&root),
+        Some(foreign_pid),
+        "foreign daemon must remain the running daemon"
+    );
+    assert!(
+        elapsed < Duration::from_secs(10),
+        "foreign daemon fallback should fail fast without sleeping/retrying, took {elapsed:?}"
+    );
+    let log =
+        fs::read_to_string(rem_graph_daemon::daemon_log_path(&root).unwrap()).unwrap_or_default();
+    assert!(
+        !log.contains("name: \"rem-graph-cli\""),
+        "CLI must not send a tool call to a foreign daemon:\n{log}"
+    );
+}
+
+/// A single-layer store builds `vectors/root-*.seg` through the daemon and
+/// reports `vectorSource: "segment"` in `status --json`; afterwards, an
+/// in-process CLI (`REM_GRAPH_NO_DAEMON=1`) with `vectors/` made read-only
+/// mmaps that segment read-only (writing no files or lockfiles) and returns
+/// bit-identical results.
+#[test]
+fn no_daemon_cli_uses_existing_segment_on_readonly_vectors_dir() {
+    let dir = test_dir();
+    let root = dir.0.join("p");
+    write_project(&root);
+    let root_str = root.to_str().unwrap();
+    let model = dir.0.join("model");
+    cli(&dir, &["init", root_str], true);
+
+    let status_json = || -> Value {
+        serde_json::from_str(cli(&dir, &["status", root_str, "--json"], true).trim())
+            .expect("status --json")
+    };
+    let before = status_json();
+    assert_eq!(before["vectorSource"], "heap", "{before}");
+    assert_eq!(before["vectorFallbackReason"], "not-built", "{before}");
+    assert_eq!(before["vectorSegment"], Value::Null, "{before}");
+
+    // First daemon query builds the shared single-layer segment on disk.
+    let daemon_semantic = cli_daemon(&["semantic", QUESTION, "-p", root_str], &model, false);
+    let kill_daemon = running_daemon(&root).map(KillOnDrop);
+    let daemon_explore = cli_daemon(&["explore", QUESTION, "-p", root_str], &model, false);
+    // Stop the daemon explicitly before making `vectors/` read-only so no
+    // background activity races with permission changes.
+    drop(kill_daemon);
+
+    let vectors_dir = root.join(".rem-graph/vectors");
+    let seg_files: Vec<String> = fs::read_dir(&vectors_dir)
+        .expect("vectors dir exists after daemon query")
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.starts_with("root-") && n.ends_with(".seg"))
+        .collect();
+    assert_eq!(seg_files.len(), 1, "expected 1 base segment: {seg_files:?}");
+    let _ = fs::remove_file(vectors_dir.join("build.lock"));
+
+    let after = status_json();
+    assert_eq!(after["vectorSource"], "segment", "{after}");
+    assert_eq!(after["vectorFallbackReason"], Value::Null, "{after}");
+    assert_eq!(after["vectorSegment"]["file"], seg_files[0], "{after}");
+    assert_eq!(after["vectorSegment"]["epoch"], 1, "{after}");
+
+    // Make `vectors/` read-only so any write or `build.lock` creation fails.
+    #[cfg(unix)]
+    struct RestorePerms(PathBuf);
+    #[cfg(unix)]
+    impl Drop for RestorePerms {
+        fn drop(&mut self) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+        }
+    }
+    #[cfg(unix)]
+    let _restore = {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&vectors_dir, fs::Permissions::from_mode(0o555)).unwrap();
+        RestorePerms(vectors_dir.clone())
+    };
+
+    let entries_before: Vec<_> = fs::read_dir(&vectors_dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+
+    let in_process_semantic = cli(&dir, &["semantic", QUESTION, "-p", root_str], true);
+    let in_process_explore = cli(&dir, &["explore", QUESTION, "-p", root_str], true);
+
+    assert_eq!(
+        in_process_semantic, daemon_semantic,
+        "read-only mmap CLI semantic output must match daemon bit-for-bit"
+    );
+    assert_eq!(
+        in_process_explore, daemon_explore,
+        "read-only mmap CLI explore output must match daemon bit-for-bit"
+    );
+
+    let entries_after: Vec<_> = fs::read_dir(&vectors_dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(
+        entries_after, entries_before,
+        "read-only CLI must not write files or recreate build.lock"
+    );
 }

@@ -505,6 +505,26 @@ fn execute_owned(
         return ToolResult::text(format!("slept {secs}s"));
     }
 
+    if tool_name == "rem_graph_status" {
+        return match RemGraphEngine::run_status(project_path) {
+            Ok(result) => result,
+            Err(e) => ToolResult::error(format!(
+                "Failed to open project at {}: {e}{}",
+                project_path.display(),
+                rem_graph_store::wsl_shared_index_guidance(e.as_ref())
+                    .map_or(String::new(), |guidance| format!("\n{guidance}"))
+            )),
+        };
+    }
+
+    // In a sharing daemon, serialize concurrent cold semantic/explore requests
+    // for the same project before acquiring IndexLease so only the leader holds
+    // a lease while populating the embeddings cache. Distinct projects/layers
+    // run in parallel; warm keys take the fast path.
+    let _cold_gate =
+        crate::semantic::enter_cold_semantic_gate(project_path, tool_name, semantic_root);
+    crate::semantic::warm_model_before_lease(tool_name, semantic_root);
+
     let mut engine = match RemGraphEngine::open(project_path) {
         Ok(engine) => engine,
         Err(e) => {
