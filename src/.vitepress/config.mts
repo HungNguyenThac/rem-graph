@@ -43,6 +43,7 @@ function makeSidebar(
     install: string;
     quickStart: string;
     agents: string;
+    terms: string;
     configuration: string;
     viewer: string;
     keepingCurrent: string;
@@ -77,6 +78,7 @@ function makeSidebar(
         { text: labels.install, link: `${prefix}/docs/guide/install` },
         { text: labels.quickStart, link: `${prefix}/docs/guide/quick-start` },
         { text: labels.agents, link: `${prefix}/docs/guide/agents` },
+        { text: labels.terms, link: `${prefix}/docs/guide/terms` },
         { text: labels.configuration, link: `${prefix}/docs/guide/configuration` },
         { text: labels.viewer, link: `${prefix}/docs/guide/viewer` },
         { text: labels.keepingCurrent, link: `${prefix}/docs/guide/keeping-current` },
@@ -273,6 +275,7 @@ export default defineConfig({
             install: "Install",
             quickStart: "Quick start",
             agents: "Coding agents",
+            terms: "Project terms",
             configuration: "Configuration",
             viewer: "Browser viewer",
             keepingCurrent: "Keeping current",
@@ -333,6 +336,7 @@ export default defineConfig({
             install: "安装",
             quickStart: "快速上手",
             agents: "接入编码助手",
+            terms: "项目术语表（Terms）",
             configuration: "配置",
             viewer: "浏览器查看器",
             keepingCurrent: "保持索引同步",
@@ -393,6 +397,7 @@ export default defineConfig({
             install: "Cài đặt",
             quickStart: "Bắt đầu nhanh",
             agents: "Coding agents",
+            terms: "Từ điển thuật ngữ (Terms)",
             configuration: "Cấu hình",
             viewer: "Trình xem trình duyệt",
             keepingCurrent: "Giữ index luôn mới",
