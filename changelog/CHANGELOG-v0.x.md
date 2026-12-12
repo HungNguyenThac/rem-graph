@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.61.0](https://github.com/HungNguyenThac/rem-graph/compare/v0.60.0...v0.61.0) (2026-12-12)
+
+
+### Features
+
+* **site:** add Agent Guard Hooks pages, fix /engine SVG, sync AS-BUILT terms, and auto-link latest release ([6a1b6e7](https://github.com/HungNguyenThac/rem-graph/commit/6a1b6e702cccf88040702a08e4661cd224ac1dd7))
+* **site:** serve edge-cached /api/latest-release.json from Cloudflare worker ([e097341](https://github.com/HungNguyenThac/rem-graph/commit/e097341cb5a676551e78fd5a56a204e6e1d7f709))
+* **site:** trilingual RemGraph website, core feature guides, and Agent Guard Hooks ([9604faa](https://github.com/HungNguyenThac/rem-graph/commit/9604faa48924996a8601c1677a42583d83b03345))
+
 ## [0.60.0](https://github.com/HungNguyenThac/rem-graph/compare/v0.59.2...v0.60.0) (2026-12-12)
 
 
