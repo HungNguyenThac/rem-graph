@@ -90,6 +90,27 @@
   color: inherit;
 }
 
+.rgh-root button,
+.rgh-root [class*="rgh-btn-"],
+.rgh-root .rgh-download-btn,
+.rgh-root .rgh-workload-cta {
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease,
+    box-shadow 0.2s ease,
+    filter 0.2s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rgh-root button,
+  .rgh-root [class*="rgh-btn-"],
+  .rgh-root .rgh-download-btn,
+  .rgh-root .rgh-workload-cta {
+    transition: none;
+  }
+}
+
 .rgh-root :where(a, button, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--rgh-focus-light);
   outline-offset: 2px;
@@ -1156,12 +1177,82 @@
 }
 
 .rgh-trio-card {
+  position: relative;
   padding: 32px 24px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   min-height: 320px;
   border-bottom: 1px solid var(--rgh-border);
+  cursor: pointer;
+  transition: background-color 0.2s ease;
+}
+
+.rgh-trio-card::before,
+.rgh-uc-card::before,
+.rgh-cs-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, #059669 0%, #0d9488 60%, #0284c7 100%);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 0.26s ease;
+  pointer-events: none;
+}
+
+.dark .rgh-trio-card::before,
+.dark .rgh-uc-card::before,
+.dark .rgh-cs-card::before {
+  background: linear-gradient(90deg, #34d399 0%, #10b981 60%, #38bdf8 100%);
+}
+
+.rgh-trio-card:hover,
+.rgh-trio-card:focus-visible,
+.rgh-uc-card:hover,
+.rgh-uc-card:focus-visible {
+  background: rgba(5, 150, 105, 0.045);
+}
+
+.dark .rgh-trio-card:hover,
+.dark .rgh-trio-card:focus-visible,
+.dark .rgh-uc-card:hover,
+.dark .rgh-uc-card:focus-visible {
+  background: rgba(52, 211, 153, 0.065);
+}
+
+.rgh-trio-card:hover::before,
+.rgh-trio-card:focus-visible::before,
+.rgh-uc-card:hover::before,
+.rgh-uc-card:focus-visible::before,
+.rgh-cs-card:hover::before,
+.rgh-cs-card:focus-visible::before {
+  transform: scaleX(1);
+}
+
+.rgh-trio-card:hover .rgh-btn-outline,
+.rgh-trio-card:focus-visible .rgh-btn-outline {
+  background: var(--rgh-ink);
+  color: var(--rgh-bg) !important;
+}
+
+.rgh-trio-card:hover .rgh-btn-orange,
+.rgh-trio-card:focus-visible .rgh-btn-orange {
+  background: #047857;
+}
+
+.rgh-uc-card:hover .rgh-uc-title,
+.rgh-uc-card:focus-visible .rgh-uc-title,
+.rgh-uc-card:hover .rgh-inline-link,
+.rgh-uc-card:focus-visible .rgh-inline-link,
+.rgh-cs-card:hover .rgh-cs-card-title,
+.rgh-cs-card:focus-visible .rgh-cs-card-title,
+.rgh-cs-card:hover .rgh-cs-card-cta,
+.rgh-cs-card:focus-visible .rgh-cs-card-cta {
+  color: var(--rgh-accent-link);
 }
 
 @media (min-width: 640px) {
@@ -1676,12 +1767,15 @@
 }
 
 .rgh-uc-card {
+  position: relative;
   padding: 28px 20px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   min-height: 256px;
   border-bottom: 1px solid var(--rgh-border);
+  cursor: pointer;
+  transition: background-color 0.2s ease;
 }
 
 @media (min-width: 640px) {
@@ -1996,13 +2090,15 @@
 }
 
 .rgh-cs-card {
+  position: relative;
   padding: 26px 22px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   min-height: 200px;
   border-top: 1px solid var(--rgh-border);
-  transition: background-color 0.15s ease;
+  cursor: pointer;
+  transition: background-color 0.2s ease;
 }
 
 @media (min-width: 768px) {

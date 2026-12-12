@@ -27,6 +27,15 @@ const ContactPage = defineAsyncComponent(() => import("./components/home/pages/C
 const theme: Theme = {
   extends: DefaultTheme,
   enhanceApp({ app }) {
+    if (typeof window !== "undefined") {
+      window.addEventListener("vite:preloadError", () => {
+        const key = "rgh-chunk-reloaded";
+        if (sessionStorage.getItem(key) !== window.location.pathname) {
+          sessionStorage.setItem(key, window.location.pathname);
+          window.location.reload();
+        }
+      });
+    }
     app.component("ScreenFigure", ScreenFigure);
     app.component("StatusTag", StatusTag);
     app.component("QrCode", QrCode);

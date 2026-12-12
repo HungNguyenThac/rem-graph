@@ -69,8 +69,8 @@ watch(activeCaseIdx, async () => {
     if (!quoteBodyRef.value) return;
     gsap.fromTo(
       quoteBodyRef.value,
-      { y: 10, autoAlpha: 0 },
-      { y: 0, opacity: 1, duration: 0.35, ease: "power2.out", overwrite: true },
+      { y: 10, opacity: 0 },
+      { y: 0, opacity: 1, duration: 0.35, ease: "power2.out", overwrite: true, clearProps: "transform,opacity" },
     );
   };
   if (homeGsapCtx) homeGsapCtx.add(runTween);
@@ -312,9 +312,10 @@ onUnmounted(() => {
           </div>
 
           <div class="rgh-trio-grid">
-            <div
+            <a
               v-for="item in copy.trio.items"
               :key="item.title"
+              :href="link(item.href)"
               class="rgh-trio-card"
               :class="{ 'is-accent': item.ctaStyle === 'orange' }"
             >
@@ -338,14 +339,13 @@ onUnmounted(() => {
                 <p class="rgh-trio-desc">{{ item.description }}</p>
               </div>
               <div>
-                <a
-                  :href="link(item.href)"
+                <span
                   :class="item.ctaStyle === 'orange' ? 'rgh-btn-orange' : 'rgh-btn-outline'"
                 >
                   {{ item.cta }}
-                </a>
+                </span>
               </div>
-            </div>
+            </a>
           </div>
         </div>
       </section>
@@ -375,7 +375,7 @@ onUnmounted(() => {
           </div>
 
           <div class="rgh-uc-grid">
-            <div v-for="uc in copy.workflows.items" :key="uc.num" class="rgh-uc-card">
+            <a v-for="uc in copy.workflows.items" :key="uc.num" :href="link(uc.href)" class="rgh-uc-card">
               <div>
                 <img :src="uc.icon" alt="" aria-hidden="true" class="rgh-uc-icon" />
                 <div class="rgh-mono rgh-uc-num">{{ uc.num }}</div>
@@ -383,11 +383,11 @@ onUnmounted(() => {
                 <p class="rgh-uc-desc">{{ uc.desc }}</p>
               </div>
               <div class="rgh-uc-foot">
-                <a :href="link(uc.href)" class="rgh-inline-link">
+                <span class="rgh-inline-link">
                   {{ copy.workflows.readGuide }}
-                </a>
+                </span>
               </div>
-            </div>
+            </a>
           </div>
 
           <!-- Viewer UI Callout -->

@@ -172,6 +172,26 @@
   border-radius: 12px;
   background: var(--rgh-surface-card);
   padding: 0 20px;
+  transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.rgh-root .rgh-prim-faq-item:hover,
+.rgh-root .rgh-prim-faq-item:focus-within,
+.rgh-root .rgh-prim-faq-item[open] {
+  border-color: rgba(5, 150, 105, 0.36);
+  background: rgba(5, 150, 105, 0.025);
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.05);
+}
+
+.dark .rgh-root .rgh-prim-faq-item:hover,
+.dark .rgh-root .rgh-prim-faq-item:focus-within,
+.dark .rgh-root .rgh-prim-faq-item[open],
+.rgh-root .rgh-prim-band.is-dark .rgh-prim-faq-item:hover,
+.rgh-root .rgh-prim-band.is-dark .rgh-prim-faq-item:focus-within,
+.rgh-root .rgh-prim-band.is-dark .rgh-prim-faq-item[open] {
+  border-color: rgba(52, 211, 153, 0.34);
+  background: rgba(52, 211, 153, 0.045);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.24);
 }
 
 .rgh-root .rgh-prim-band.is-dark .rgh-prim-faq-item {
@@ -201,7 +221,14 @@
   font-family: var(--rgh-font-mono);
   font-size: 18px;
   line-height: 1;
-  transition: transform 0.2s ease;
+  color: var(--rgh-ink-soft);
+  transition: transform 0.2s ease, color 0.2s ease;
+}
+
+.rgh-root .rgh-prim-faq-item:hover .rgh-prim-faq-icon,
+.rgh-root .rgh-prim-faq-item:focus-within .rgh-prim-faq-icon,
+.rgh-root .rgh-prim-faq-item[open] .rgh-prim-faq-icon {
+  color: var(--rgh-accent-link);
 }
 
 .rgh-root .rgh-prim-faq-item[open] .rgh-prim-faq-icon {
@@ -864,12 +891,28 @@
 
 .rgh-root .rgh-uc-rel-card {
   text-decoration: none !important;
-  transition: border-color 0.16s ease, transform 0.16s ease;
+  cursor: pointer;
+  transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
 }
 
-.rgh-root .rgh-uc-rel-card:hover {
+.rgh-root .rgh-uc-rel-card:hover,
+.rgh-root .rgh-uc-rel-card:focus-visible {
   border-color: var(--rgh-pill-border);
-  transform: translateY(-2px);
+  background: rgba(5, 150, 105, 0.04);
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.08);
+}
+
+.dark .rgh-root .rgh-uc-rel-card:hover,
+.dark .rgh-root .rgh-uc-rel-card:focus-visible {
+  background: rgba(52, 211, 153, 0.06);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.32);
+}
+
+.rgh-root .rgh-uc-rel-card:hover .rgh-sub-card-title,
+.rgh-root .rgh-uc-rel-card:focus-visible .rgh-sub-card-title,
+.rgh-root .rgh-hub-card:hover .rgh-sub-card-title,
+.rgh-root .rgh-hub-card:focus-visible .rgh-sub-card-title {
+  color: var(--rgh-accent-link);
 }
 
 .rgh-root .rgh-uc-rel-cta {
@@ -935,13 +978,21 @@
 
 .rgh-root .rgh-hub-card {
   text-decoration: none !important;
-  transition: border-color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
+  cursor: pointer;
+  transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
 }
 
-.rgh-root .rgh-hub-card:hover {
+.rgh-root .rgh-hub-card:hover,
+.rgh-root .rgh-hub-card:focus-visible {
   border-color: var(--rgh-pill-border);
-  transform: translateY(-2px);
-  box-shadow: 0 10px 26px rgba(35, 31, 32, 0.08);
+  background: rgba(5, 150, 105, 0.04);
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.08);
+}
+
+.dark .rgh-root .rgh-hub-card:hover,
+.dark .rgh-root .rgh-hub-card:focus-visible {
+  background: rgba(52, 211, 153, 0.06);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.32);
 }
 
 .rgh-root .rgh-hub-card-top {

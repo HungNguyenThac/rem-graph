@@ -250,8 +250,8 @@ onUnmounted(() => {
                   </filter>
                 </defs>
 
-                <path id="tg-s1" d="M 136 135 L 172 135" class="rg-flow-dash" stroke="url(#tg-amber)" stroke-width="1.4" stroke-dasharray="4 6" />
-                <path id="tg-s2" d="M 274 135 L 302 135" class="rg-flow-dash" stroke="url(#tg-amber)" stroke-width="1.4" stroke-dasharray="4 6" />
+                <path id="tg-s1" d="M 136 135 L 172 135" class="rg-flow-dash" stroke="#FFC500" stroke-width="1.5" stroke-dasharray="4 6" />
+                <path id="tg-s2" d="M 274 135 L 302 135" class="rg-flow-dash" stroke="#FFC500" stroke-width="1.5" stroke-dasharray="4 6" />
                 <path id="tg-s8" d="M 658 245 C 696 245 696 175 730 175" class="rg-flow-dash" stroke="#34D399" stroke-width="1.5" stroke-dasharray="4 6" />
                 <path id="tg-ret" d="M 816 128 L 816 26 L 76 26 L 76 96" stroke="rgba(255,197,0,0.45)" stroke-width="1.2" stroke-dasharray="4 6" class="rg-flow-dash" />
 

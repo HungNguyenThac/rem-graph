@@ -181,6 +181,111 @@ const onDocKeydown = (e: KeyboardEvent) => {
   }
 };
 
+const INTERACTIVE_CARD_SELECTOR =
+  "a.rgh-uc-card, a.rgh-trio-card, a.rgh-cs-card, a.rgh-trending-card, a.rgh-uc-rel-card, a.rgh-hub-card, a.rgh-blog-card, details.rgh-prim-faq-item";
+const FLUSH_GRID_CARD_SELECTOR = "a.rgh-uc-card, a.rgh-trio-card, a.rgh-cs-card";
+const SUBTLE_ITEM_SELECTOR = "details.rgh-prim-faq-item";
+const CARD_ICON_SELECTOR = ".rgh-uc-icon, .rgh-icon-box, .rgh-hub-icon-wrap";
+const CARD_CTA_SELECTOR = ".rgh-inline-link, .rgh-cs-card-cta, .rgh-trending-cta, .rgh-btn-outline, .rgh-btn-orange";
+
+let hoveredCard: HTMLElement | null = null;
+
+const prefersReducedMotion = () =>
+  typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+const animateCardHover = (card: HTMLElement, entering: boolean) => {
+  if (prefersReducedMotion()) return;
+  if (card.matches(SUBTLE_ITEM_SELECTOR)) {
+    const label = card.querySelector<HTMLElement>(".rgh-prim-faq-q > span:first-child");
+    if (entering) {
+      gsap.to(card, { y: -1.5, duration: 0.22, ease: "power2.out", overwrite: "auto" });
+      if (label) {
+        gsap.to(label, { x: 2, duration: 0.22, ease: "power2.out", overwrite: "auto" });
+      }
+    } else {
+      gsap.to(card, { y: 0, duration: 0.22, ease: "power2.out", overwrite: "auto", clearProps: "transform" });
+      if (label) {
+        gsap.to(label, { x: 0, duration: 0.22, ease: "power2.out", overwrite: "auto", clearProps: "transform" });
+      }
+    }
+    return;
+  }
+
+  const isFlush = card.matches(FLUSH_GRID_CARD_SELECTOR);
+  const liftTargets = isFlush ? Array.from(card.children) : [card];
+  const icon = card.querySelector<HTMLElement>(CARD_ICON_SELECTOR);
+  const cta = card.querySelector<HTMLElement>(CARD_CTA_SELECTOR);
+
+  if (entering) {
+    gsap.to(liftTargets, {
+      y: isFlush ? -3 : -4,
+      duration: 0.26,
+      ease: "power2.out",
+      overwrite: "auto",
+    });
+    if (icon) {
+      gsap.to(icon, {
+        scale: 1.08,
+        y: -2,
+        duration: 0.28,
+        ease: "back.out(2)",
+        overwrite: "auto",
+      });
+    }
+    if (cta) {
+      gsap.to(cta, {
+        x: 5,
+        duration: 0.24,
+        ease: "power2.out",
+        overwrite: "auto",
+      });
+    }
+  } else {
+    gsap.to(liftTargets, {
+      y: 0,
+      duration: 0.24,
+      ease: "power2.out",
+      overwrite: "auto",
+      clearProps: "transform",
+    });
+    if (icon) {
+      gsap.to(icon, {
+        scale: 1,
+        y: 0,
+        duration: 0.24,
+        ease: "power2.out",
+        overwrite: "auto",
+        clearProps: "transform",
+      });
+    }
+    if (cta) {
+      gsap.to(cta, {
+        x: 0,
+        duration: 0.22,
+        ease: "power2.out",
+        overwrite: "auto",
+        clearProps: "transform",
+      });
+    }
+  }
+};
+
+const onRootMouseOver = (e: MouseEvent) => {
+  const target = (e.target as HTMLElement | null)?.closest<HTMLElement>(INTERACTIVE_CARD_SELECTOR) ?? null;
+  if (target === hoveredCard) return;
+  if (hoveredCard) animateCardHover(hoveredCard, false);
+  hoveredCard = target;
+  if (hoveredCard) animateCardHover(hoveredCard, true);
+};
+
+const onRootMouseOut = (e: MouseEvent) => {
+  if (!hoveredCard) return;
+  const related = e.relatedTarget as Node | null;
+  if (related && hoveredCard.contains(related)) return;
+  animateCardHover(hoveredCard, false);
+  hoveredCard = null;
+};
+
 onMounted(() => {
   isHydrated.value = true;
   checkNavTheme();
@@ -188,6 +293,8 @@ onMounted(() => {
   window.addEventListener("resize", checkNavTheme, { passive: true });
   document.addEventListener("mousedown", onDocClick);
   document.addEventListener("keydown", onDocKeydown);
+  rootRef.value?.addEventListener("mouseover", onRootMouseOver);
+  rootRef.value?.addEventListener("mouseout", onRootMouseOut);
 
   if (!props.isHome && rootRef.value) {
     gsap.registerPlugin(ScrollTrigger);
@@ -265,6 +372,12 @@ onMounted(() => {
 
 onUnmounted(() => {
   cancelCloseMenu();
+  if (hoveredCard) {
+    gsap.killTweensOf(hoveredCard);
+    hoveredCard = null;
+  }
+  rootRef.value?.removeEventListener("mouseover", onRootMouseOver);
+  rootRef.value?.removeEventListener("mouseout", onRootMouseOut);
   shellGsapCtx?.revert();
   shellGsapCtx = null;
   window.removeEventListener("scroll", checkNavTheme);
