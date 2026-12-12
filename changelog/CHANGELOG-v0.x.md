@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.60.0](https://github.com/HungNguyenThac/rem-graph/compare/v0.59.2...v0.60.0) (2026-12-12)
+
+
+### Features
+
+* **cli,daemon,mcp,hooks:** compact status fast path, bounded caches, daemon sync coordinator, and Markdown read guard ([7d925d7](https://github.com/HungNguyenThac/rem-graph/commit/7d925d7551125d3a58416cd8af582e4f65f0323e))
+* **hooks,installer:** block direct unbounded Markdown reads in favor of rem-graph node ([d2cae59](https://github.com/HungNguyenThac/rem-graph/commit/d2cae59f3e6f5a8a6d32629c9402a4340aef686d))
+
+
+### Bug Fixes
+
+* **mcp,cli:** release shared index lease before status I/O, IPC, and cold semantic model load ([6043263](https://github.com/HungNguyenThac/rem-graph/commit/60432638a37531995dbb2f2dc321929c4f0fa29f))
+* **store:** suppress long-reader warning for sync shared lease and add edge_count ([ca62264](https://github.com/HungNguyenThac/rem-graph/commit/ca6226461b660dd099b4201933070df9cfa93580))
+* **watch:** release shared lease before pending scans with atomic two-phase reader and O(N+M) merge ([ffa8d82](https://github.com/HungNguyenThac/rem-graph/commit/ffa8d8225f36f57e10a5eb4b2cb7e8d00db6007d))
+
+
+### Performance Improvements
+
+* **cli,watch,store:** add compact fast path for rem-graph status ([bef6470](https://github.com/HungNguyenThac/rem-graph/commit/bef6470ba6e755b3e0b95260f5e6a3b399a268bf))
+
 ## [0.59.2](https://github.com/HungNguyenThac/rem-graph/compare/v0.59.1...v0.59.2) (2026-12-11)
 
 
