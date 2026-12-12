@@ -609,26 +609,44 @@ impl McpServer {
         }
 
         let semantic_root = self.default_project.as_ref() == Some(&project_path);
-        let _cold_gate =
-            crate::semantic::enter_cold_semantic_gate(&project_path, &tool_name, semantic_root);
-
-        let mut engine = match self.engine_for(&project_path) {
-            Ok(e) => e,
-            Err(e) => {
-                return Dispatch::Reply(
-                    serde_json::to_value(ToolResult::error(format!(
-                        "Failed to open project at {}: {e}{}",
-                        project_path.display(),
-                        rem_graph_store::wsl_shared_index_guidance(e.as_ref())
-                            .map_or(String::new(), |guidance| format!("\n{guidance}"))
-                    )))
-                    .expect("ToolResult serializes"),
-                );
+        let result = if tool_name == "rem_graph_status" {
+            match self.run_status_for(&project_path) {
+                Ok(result) => result,
+                Err(e) => {
+                    return Dispatch::Reply(
+                        serde_json::to_value(ToolResult::error(format!(
+                            "Failed to open project at {}: {e}{}",
+                            project_path.display(),
+                            rem_graph_store::wsl_shared_index_guidance(e.as_ref())
+                                .map_or(String::new(), |guidance| format!("\n{guidance}"))
+                        )))
+                        .expect("ToolResult serializes"),
+                    );
+                }
             }
-        };
+        } else {
+            let _cold_gate =
+                crate::semantic::enter_cold_semantic_gate(&project_path, &tool_name, semantic_root);
+            crate::semantic::warm_model_before_lease(&tool_name, semantic_root);
 
-        engine.set_semantic_root(semantic_root);
-        let result = engine.execute(&tool_name, &args);
+            let mut engine = match self.engine_for(&project_path) {
+                Ok(e) => e,
+                Err(e) => {
+                    return Dispatch::Reply(
+                        serde_json::to_value(ToolResult::error(format!(
+                            "Failed to open project at {}: {e}{}",
+                            project_path.display(),
+                            rem_graph_store::wsl_shared_index_guidance(e.as_ref())
+                                .map_or(String::new(), |guidance| format!("\n{guidance}"))
+                        )))
+                        .expect("ToolResult serializes"),
+                    );
+                }
+            };
+
+            engine.set_semantic_root(semantic_root);
+            engine.execute(&tool_name, &args)
+        };
         let reply = serde_json::to_value(result).expect("ToolResult serializes");
         adopted.map_or(Dispatch::Reply(reply.clone()), |adopted| {
             Dispatch::ReplyWithAdoption { reply, adopted }
@@ -663,24 +681,42 @@ impl McpServer {
     /// Open one request-scoped engine and update the #925 identity-change
     /// observation. No SQLite handle or lease is cached.
     fn engine_for(&mut self, project_path: &PathBuf) -> anyhow::Result<RemGraphEngine> {
+        let db_path = self.resolved_db_path_for(project_path)?;
+        let engine = RemGraphEngine::open(project_path)?;
+        self.record_db_identity(project_path, &db_path)?;
+        Ok(engine)
+    }
+
+    /// Execute `rem_graph_status` without retaining the shared lease across
+    /// `git`/FS scans while preserving the #925 identity-change observation.
+    fn run_status_for(&mut self, project_path: &PathBuf) -> anyhow::Result<ToolResult> {
+        let db_path = self.resolved_db_path_for(project_path)?;
+        let result = RemGraphEngine::run_status(project_path)?;
+        self.record_db_identity(project_path, &db_path)?;
+        Ok(result)
+    }
+
+    fn resolved_db_path_for(&self, project_path: &Path) -> anyhow::Result<PathBuf> {
         // A resolvable configured root yields its DB path. An invalid one is
         // already rejected upstream by `roots::resolve_project_arg`, which carries
         // the stable `IndexPaths` diagnostic to the caller before a tool call ever
         // reaches here; this arm is the defensive backstop for an unresolved DB
         // path (e.g. a non-tool-call caller), so it fails closed rather than
         // reconstructing a default namespace.
-        let db_path = db_path_for(project_path).ok_or_else(|| {
+        db_path_for(project_path).ok_or_else(|| {
             anyhow::anyhow!(
                 "invalid REM_GRAPH_DIR configuration for project {}",
                 project_path.display()
             )
-        })?;
+        })
+    }
+
+    fn record_db_identity(&mut self, project_path: &PathBuf, db_path: &Path) -> anyhow::Result<()> {
         let previous = self
             .observed_identities
             .get(project_path)
             .map(|observed| observed.0);
-        let engine = RemGraphEngine::open(project_path)?;
-        let identity = DbIdentity::read(&db_path).ok_or_else(|| {
+        let identity = DbIdentity::read(db_path).ok_or_else(|| {
             anyhow::anyhow!("database vanished after open at {}", db_path.display())
         })?;
         if previous.is_some_and(|recorded| recorded != identity) {
@@ -688,7 +724,7 @@ impl McpServer {
         }
         self.observed_identities
             .insert(project_path.clone(), ObservedDbIdentity(identity));
-        Ok(engine)
+        Ok(())
     }
 
     /// Backward-compatible diagnostic seam. There are no cached handles to close;

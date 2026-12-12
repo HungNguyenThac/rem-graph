@@ -2076,12 +2076,20 @@ fn cmd_layers_prune(path: Option<PathBuf>, merged: bool, dry_run: bool) -> Resul
             .collect::<Vec<_>>()
     };
     if dry_run {
-        let store = Store::open_for_read(
-            &root_paths,
-            std::time::Instant::now() + READ_LEASE_TIMEOUT,
-            || false,
-        )?;
-        let layers = store.layers()?;
+        let (layers, dead) = {
+            let store = Store::open_for_read(
+                &root_paths,
+                std::time::Instant::now() + READ_LEASE_TIMEOUT,
+                || false,
+            )?;
+            let layers = store.layers()?;
+            let mut dead = 0;
+            for pin in layers.iter().flat_map(|layer| &layer.pins) {
+                dead += store.kept_dead_rows(pin.ancestor, pin.pin)?;
+            }
+            (layers, dead)
+        };
+        // Query daemon IPC only after releasing the shared index lease.
         let in_use = rem_graph_daemon::store_client_branches(&root)?;
         let doomed = spare(doomed(&layers), &in_use, "Would keep");
         if doomed.is_empty() {
@@ -2089,10 +2097,6 @@ fn cmd_layers_prune(path: Option<PathBuf>, merged: bool, dry_run: bool) -> Resul
         }
         for (branch, why) in doomed {
             println!("Would remove the layer of {}: {why}", short_branch(&branch));
-        }
-        let mut dead = 0;
-        for pin in layers.iter().flat_map(|layer| &layer.pins) {
-            dead += store.kept_dead_rows(pin.ancestor, pin.pin)?;
         }
         println!("Pins keep {dead} dead row(s); prune drops any no pin sees");
         return Ok(());
@@ -2900,6 +2904,25 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool, verbose: bool) -> Result
     let daemon_pid_path = rem_graph_daemon::daemon_pid_path(&project)?;
     let daemon_socket_path = rem_graph_daemon::recorded_socket_path(&project)?;
     let daemon_log_path = rem_graph_daemon::daemon_log_path(&project)?;
+    let semantic_on = rem_graph_watch::chunks::semantic_enabled();
+    // Pre-load declaration YAML files before acquiring the shared index lease
+    // so zero YAML disk I/O happens while the lease is held.
+    let loaded_declarations = db_exists
+        .then(|| {
+            Config::load_for_paths(None, &resolved)
+                .map(|config| {
+                    rem_graph_mcp::declarations::LoadedDeclarations::load(
+                        &project,
+                        &config,
+                        resolved.current_root(),
+                    )
+                })
+                .map_err(|error| {
+                    tracing::debug!(%error, "terms and flows not checked");
+                })
+                .ok()
+        })
+        .flatten();
     let status_open = match Store::open_for_status(
         &resolved,
         std::time::Instant::now() + STATUS_LEASE_TIMEOUT,
@@ -3143,42 +3166,66 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool, verbose: bool) -> Result
         return Ok(());
     }
 
-    let store = store.expect("Current status retains its corroborated read store");
-    let counts = store.counts()?;
-    let nodes_by_kind = store.node_counts_by_kind()?;
-    let files_by_language = store.file_counts_by_language()?;
-    let last_indexed = latest_indexed_at(&store)?;
-    let built_with_version = store.get_project_metadata("indexed_with_version")?;
-    let built_with_extraction_version = store
-        .get_project_metadata(rem_graph_store::EXTRACTION_VERSION_KEY)?
-        .and_then(|v| v.parse::<u64>().ok());
+    // Consume `store` by value inside `StatusStoreSnapshot::read` so the
+    // shared index lease is statically guaranteed to drop before git,
+    // filesystem scans, vector segment I/O, and daemon IPC run.
+    let snapshot = StatusStoreSnapshot::read(
+        store.expect("Current status retains its corroborated read store"),
+        semantic_on,
+        loaded_declarations.as_ref(),
+    )?;
+
+    let node_count: i64 = snapshot.nodes_by_kind.iter().map(|(_, count)| *count).sum();
+    let file_count = snapshot.pending.files().len() as i64;
+    let files_by_language: Vec<(String, i64)> = {
+        let mut counts = std::collections::BTreeMap::<&'static str, i64>::new();
+        for file in snapshot.pending.files() {
+            *counts.entry(file.language.as_str()).or_default() += 1;
+        }
+        counts
+            .into_iter()
+            .map(|(language, count)| (language.to_string(), count))
+            .collect()
+    };
+    let last_indexed = snapshot
+        .pending
+        .files()
+        .iter()
+        .map(|file| file.indexed_at)
+        .max();
     let reindex_recommended = last_indexed.is_some()
-        && built_with_extraction_version
+        && snapshot
+            .built_with_extraction_version
             .is_none_or(|v| v < rem_graph_store::CURRENT_EXTRACTION_VERSION);
-    let resolution_incomplete = store.is_resolution_incomplete()?;
-    let pending = rem_graph_watch::pending_project_changes(&project, &store)?;
+    let pending =
+        rem_graph_watch::pending_project_changes_from_snapshot(&project, &snapshot.pending)?;
     // Files whose content is current but whose symbols are missing: the content
     // hash behind "up to date" cannot see them (upstream #2336).
-    let health = FilesMissingSymbols::of(&store)?;
-    // Files whose semantic chunks match their content, whether semantic search
-    // is on, and whether a model embeds the chunks (without one, BM25 alone
-    // searches them). Status does not load the model.
-    let chunked_files = store.chunked_file_count()?;
-    let semantic_on = rem_graph_watch::chunks::semantic_enabled();
+    let health = FilesMissingSymbols::from_files(snapshot.pending.files());
     let model = rem_graph_watch::chunks::semantic_model_dir();
-    let declared = declaration_health(&project, &resolved, &store);
-    // A layered store's epochs; a single-layer index reports none, so its
-    // status is what it was before layers.
-    let layers = store.layer_epochs()?;
-    let layered = layers.children > 0 || !layers.pins.is_empty();
-    let root_not_clean = (store.layer() == rem_graph_core::index_paths::ROOT_LAYER
-        && layers.children > 0)
+    let declared = match (&loaded_declarations, &snapshot.declaration_names) {
+        (Some(loaded), Some(names)) => loaded.health(names, &project),
+        _ => Health::default(),
+    };
+    let vectors = rem_graph_mcp::vector_status_from_input(snapshot.vector_input);
+    let layered = snapshot.layers.children > 0 || !snapshot.layers.pins.is_empty();
+    let root_not_clean = (snapshot.layer == rem_graph_core::index_paths::ROOT_LAYER
+        && snapshot.layers.children > 0)
         .then(|| rem_graph_watch::root_not_clean(&project))
         .flatten();
-    let reanchor_due =
-        !layers.pins.is_empty() && rem_graph_watch::layers::reanchor_due_for(&project, &resolved);
-    // How a daemon or read-only CLI reads this store's chunk vectors (design AD-2).
-    let vectors = rem_graph_mcp::vector_status(&store, semantic_on)?;
+    let reanchor_due = !snapshot.layers.pins.is_empty()
+        && rem_graph_watch::layers::reanchor_due_for(&project, &resolved);
+    let StatusStoreSnapshot {
+        nodes_by_kind,
+        edge_count,
+        built_with_version,
+        built_with_extraction_version,
+        resolution_incomplete,
+        chunked_files,
+        layers,
+        journal,
+        ..
+    } = snapshot;
 
     if json_output {
         let mut index_obj = json!({
@@ -3193,7 +3240,7 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool, verbose: bool) -> Result
                 "reason": (!semantic_on).then_some("disabled by REM_GRAPH_SEMANTIC=0"),
                 "model": model.is_ok(),
                 "chunkedFiles": chunked_files,
-                "files": counts.file_count,
+                "files": file_count,
             },
         });
         // #1187: surface the interrupted-index state ONLY when the marker is set,
@@ -3207,12 +3254,12 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool, verbose: bool) -> Result
             "projectPath": project,
             "indexPath": index_root,
             "lastIndexed": last_indexed.map(iso_like_millis),
-            "fileCount": counts.file_count,
-            "nodeCount": counts.node_count,
-            "edgeCount": counts.edge_count,
+            "fileCount": file_count,
+            "nodeCount": node_count,
+            "edgeCount": edge_count,
             "dbSizeBytes": db_size,
             "backend": "rusqlite",
-            "journalMode": journal_mode(&store)?,
+            "journalMode": journal,
             "nodesByKind": map_counts(nodes_by_kind.clone()),
             "languages": files_by_language.iter().filter(|(_, c)| *c > 0).map(|(l, _)| l).collect::<Vec<_>>(),
             "pendingChanges": {
@@ -3372,16 +3419,16 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool, verbose: bool) -> Result
         );
     }
     println!("Index Statistics:");
-    println!("  Files:     {}", format_number(counts.file_count));
-    println!("  Nodes:     {}", format_number(counts.node_count));
-    println!("  Edges:     {}", format_number(counts.edge_count));
+    println!("  Files:     {}", format_number(file_count));
+    println!("  Nodes:     {}", format_number(node_count));
+    println!("  Edges:     {}", format_number(edge_count));
     println!("  DB Size:   {:.2} MB", db_size as f64 / 1024.0 / 1024.0);
     print_wal_status(wal_size, db_size);
     if semantic_on {
         println!(
             "  Semantic:  {} of {} files chunked{}",
             format_number(chunked_files),
-            format_number(counts.file_count),
+            format_number(file_count),
             if model.is_ok() {
                 ""
             } else {
@@ -3393,7 +3440,7 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool, verbose: bool) -> Result
     }
     print_declaration_health(&declared);
     println!("  Backend:   rusqlite - bundled SQLite");
-    println!("  Journal:   {}\n", journal_mode(&store)?);
+    println!("  Journal:   {}\n", journal);
     println!("  DB Path:   {}", db.display());
     println!(
         "  Daemon:    {}\n",
@@ -3447,15 +3494,70 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool, verbose: bool) -> Result
     Ok(())
 }
 
-/// What the project declares, and whether it still names code the index
-/// defines. A summary is extra: it never costs the command that asked.
-fn declaration_health(project: &Path, paths: &rem_graph_core::IndexPaths, store: &Store) -> Health {
-    Config::load_for_paths(None, paths)
-        .and_then(|config| Health::read(store, project, &config, paths.current_root()))
-        .unwrap_or_else(|error| {
-            tracing::debug!(%error, "terms and flows not checked");
-            Health::default()
+/// Pure-SQLite snapshot captured under `cmd_status`'s short shared lease.
+/// Consuming `Store` by value ensures the lease is released before any git
+/// subprocess, working-tree walk, vector-directory scan, or daemon IPC runs.
+struct StatusStoreSnapshot {
+    nodes_by_kind: Vec<(String, i64)>,
+    edge_count: i64,
+    built_with_version: Option<String>,
+    built_with_extraction_version: Option<u64>,
+    resolution_incomplete: bool,
+    chunked_files: i64,
+    declaration_names: Option<rem_graph_mcp::declarations::DeclarationNames>,
+    layers: rem_graph_store::LayerEpochs,
+    layer: i64,
+    vector_input: rem_graph_mcp::VectorStatusInput,
+    journal: String,
+    pending: rem_graph_watch::PendingSnapshot,
+}
+
+impl StatusStoreSnapshot {
+    fn read(
+        store: Store,
+        semantic_on: bool,
+        declarations: Option<&rem_graph_mcp::declarations::LoadedDeclarations>,
+    ) -> Result<Self> {
+        let nodes_by_kind = store.node_counts_by_kind()?;
+        let edge_count = store.edge_count()?;
+        let built_with_version = store.get_project_metadata("indexed_with_version")?;
+        let built_with_extraction_version = store
+            .get_project_metadata(rem_graph_store::EXTRACTION_VERSION_KEY)?
+            .and_then(|v| v.parse::<u64>().ok());
+        let resolution_incomplete = store.is_resolution_incomplete()?;
+        let chunked_files = store.chunked_file_count()?;
+        let declaration_names = declarations.and_then(|loaded| {
+            loaded
+                .read_names(&store)
+                .map_err(|error| {
+                    tracing::debug!(%error, "terms and flows not checked");
+                })
+                .ok()
+        });
+        let layers = store.layer_epochs()?;
+        let layer = store.layer();
+        let vector_input = rem_graph_mcp::VectorStatusInput::read(&store, semantic_on)?;
+        let journal = journal_mode(&store)?;
+        // ponytail: single-snapshot `all_files()` keeps `fileCount`,
+        // `lastIndexed`, `missingSymbols`, and `pendingChanges` atomic under
+        // one lease; switch to SQL aggregates + two-lease `with_reader` if
+        // 100k+ file repos approach `LONG_SHARED_HOLD`.
+        let pending = rem_graph_watch::PendingSnapshot::read(&store)?;
+        Ok(Self {
+            nodes_by_kind,
+            edge_count,
+            built_with_version,
+            built_with_extraction_version,
+            resolution_incomplete,
+            chunked_files,
+            declaration_names,
+            layers,
+            layer,
+            vector_input,
+            journal,
+            pending,
         })
+    }
 }
 
 fn print_declaration_health(health: &Health) {
@@ -3467,11 +3569,28 @@ fn print_declaration_health(health: &Health) {
 /// After a sync, the one moment names are most likely to have just gone. Says
 /// nothing when all is well, or when the index is busy again.
 fn report_broken_declarations(project: &Path, paths: &rem_graph_core::IndexPaths) {
-    let deadline = std::time::Instant::now() + STATUS_LEASE_TIMEOUT;
-    let Ok(store) = Store::open_for_read(paths, deadline, || false) else {
+    let Ok(config) = Config::load_for_paths(None, paths) else {
         return;
     };
-    let health = declaration_health(project, paths, &store);
+    let loaded = rem_graph_mcp::declarations::LoadedDeclarations::load(
+        project,
+        &config,
+        paths.current_root(),
+    );
+    let names = {
+        let deadline = std::time::Instant::now() + STATUS_LEASE_TIMEOUT;
+        let Ok(store) = Store::open_for_read(paths, deadline, || false) else {
+            return;
+        };
+        match loaded.read_names(&store) {
+            Ok(names) => names,
+            Err(error) => {
+                tracing::debug!(%error, "terms and flows not checked");
+                return;
+            }
+        }
+    };
+    let health = loaded.health(&names, project);
     if health.is_broken() {
         print_declaration_health(&health);
     }
@@ -3485,23 +3604,26 @@ struct FilesMissingSymbols {
 }
 
 impl FilesMissingSymbols {
-    fn of(store: &Store) -> Result<Self> {
+    fn from_files(files: &[rem_graph_core::types::FileRecord]) -> Self {
         let mut health = Self {
             needs_reindex: Vec::new(),
             parse_errors: Vec::new(),
         };
-        for file in store.files_without_nodes_or_with_errors()? {
-            match rem_graph_extract::engine::missing_symbols(&file) {
+        for file in files {
+            if file.node_count != 0 && file.errors.is_empty() {
+                continue;
+            }
+            match rem_graph_extract::engine::missing_symbols(file) {
                 Some(rem_graph_extract::engine::MissingSymbols::NeedsReindex) => {
-                    health.needs_reindex.push(file.path);
+                    health.needs_reindex.push(file.path.clone());
                 }
                 Some(rem_graph_extract::engine::MissingSymbols::ParseError) => {
-                    health.parse_errors.push(file.path);
+                    health.parse_errors.push(file.path.clone());
                 }
                 None => {}
             }
         }
-        Ok(health)
+        health
     }
 
     /// One line per non-empty group: what is wrong, what to do, and up to
@@ -5890,7 +6012,12 @@ fn cmd_explore(opts: ExploreCliOpts) -> Result<()> {
         DAEMON_SPAWN_WAIT,
     ) {
         Some(result) => result,
-        None => rem_graph_mcp::RemGraphEngine::open(&project)?.execute("rem_graph_explore", &args),
+        None => {
+            // Load the embedding model before taking `IndexLease` so cold model
+            // initialization never extends the shared lease hold for NL queries.
+            let _ = rem_graph_watch::chunks::semantic_model();
+            rem_graph_mcp::RemGraphEngine::open(&project)?.execute("rem_graph_explore", &args)
+        }
     };
     print_engine_result("explore", &query, &result, json_output, false)
 }
@@ -8967,10 +9094,6 @@ fn project_name_tokens(project: &Path) -> HashSet<String> {
         .filter(|part| !part.is_empty())
         .map(|part| part.to_lowercase())
         .collect()
-}
-
-fn latest_indexed_at(store: &Store) -> Result<Option<i64>> {
-    Ok(store.all_files()?.iter().map(|f| f.indexed_at).max())
 }
 
 fn journal_mode(store: &Store) -> Result<String> {
