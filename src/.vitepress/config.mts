@@ -44,6 +44,7 @@ function makeSidebar(
     quickStart: string;
     agents: string;
     terms: string;
+    flows: string;
     configuration: string;
     viewer: string;
     keepingCurrent: string;
@@ -79,6 +80,7 @@ function makeSidebar(
         { text: labels.quickStart, link: `${prefix}/docs/guide/quick-start` },
         { text: labels.agents, link: `${prefix}/docs/guide/agents` },
         { text: labels.terms, link: `${prefix}/docs/guide/terms` },
+        { text: labels.flows, link: `${prefix}/docs/guide/flows` },
         { text: labels.configuration, link: `${prefix}/docs/guide/configuration` },
         { text: labels.viewer, link: `${prefix}/docs/guide/viewer` },
         { text: labels.keepingCurrent, link: `${prefix}/docs/guide/keeping-current` },
@@ -276,6 +278,7 @@ export default defineConfig({
             quickStart: "Quick start",
             agents: "Coding agents",
             terms: "Project terms",
+            flows: "Business flows",
             configuration: "Configuration",
             viewer: "Browser viewer",
             keepingCurrent: "Keeping current",
@@ -337,6 +340,7 @@ export default defineConfig({
             quickStart: "快速上手",
             agents: "接入编码助手",
             terms: "项目术语表（Terms）",
+            flows: "业务流程（Flows）",
             configuration: "配置",
             viewer: "浏览器查看器",
             keepingCurrent: "保持索引同步",
@@ -398,6 +402,7 @@ export default defineConfig({
             quickStart: "Bắt đầu nhanh",
             agents: "Coding agents",
             terms: "Từ điển thuật ngữ (Terms)",
+            flows: "Luồng nghiệp vụ (Flows)",
             configuration: "Cấu hình",
             viewer: "Trình xem trình duyệt",
             keepingCurrent: "Giữ index luôn mới",
