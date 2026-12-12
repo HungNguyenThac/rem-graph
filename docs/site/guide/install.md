@@ -89,6 +89,8 @@ cargo install --locked --git https://github.com/HungNguyenThac/rem-graph rem-gra
 rem-graph --version
 ```
 
+如果准备使用 `rem-graph install` 默认安装的项目级 Hook（见[接入编码 Agent](agents.md)），请同时确认 `node --version` 可用；如未安装 Node.js，可传入 `--no-hooks`。
+
 ## 更新
 
 再次运行安装脚本即可。它会以同样的校验方式，把最新版本（或 `REM_GRAPH_VERSION` 指定的版本）安装到现有可执行文件的位置，并保留仍然通过校验的模型。通过 `cargo install` 安装的，再次运行同一条 `cargo install` 命令。
@@ -100,7 +102,7 @@ rem-graph --version
 先移除 RemGraph 写入的内容，再删除可执行文件：
 
 1. **停止正在运行的服务**：`rem-graph http list` 列出后台 HTTP 服务及其日志文件。先记下日志路径，再用 `rem-graph http stop <地址>` 停止服务，然后删除该日志；服务停止后不会再出现在列表中。退出使用 RemGraph 的 Agent 和编辑器，它们的 MCP 服务会随之结束。
-2. **移除 Agent 配置**：`rem-graph uninstall` 从各 Agent 的配置中移除 RemGraph 条目（项目内的配置加 `--local`）；如果安装过 Skill，运行 `rem-graph skill uninstall`。
+2. **移除项目中的 Agent 配置**：在每个已配置的项目中运行 `rem-graph uninstall --target=auto --yes`，即可移除项目级 MCP 条目、Hook、Skill 以及 `AGENTS.md` / `CLAUDE.md` 中的 RemGraph 区块，不会改动全局配置。如果曾单独安装过 Skill，再运行 `rem-graph skill uninstall`。
 3. **移除每个项目的索引**：`rem-graph uninit --force <项目>` 会停止该项目的后台进程，删除数据库和设置。之后 `.rem-graph/` 目录仍会保留几个状态文件以及你在查看器中保存的 Trail；删除这个目录即可不留任何内容。
 4. **移除 shell 补全**：如果用 `rem-graph completions <shell> --install` 安装过补全，删除补全文件；zsh 和 elvish 还要删除你添加到 shell 配置中的那一行；PowerShell 还要删除它添加到用户目录下 `Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1`（或 `REM_GRAPH_PS_PROFILE` 指定的文件）中的那一行。[补全参考](../../cli.md#rem-graph-completions--shell-completions)列出了这些文件。
 5. **删除你指定位置的文件**：用 `--debug-log <文件>` 写出的诊断日志和用 `rem-graph export -o <文件>` 导出的图，都保留在你指定的位置。

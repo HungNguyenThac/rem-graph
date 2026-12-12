@@ -100,6 +100,16 @@ rem-graph status .
 ```
 
 ```text
+OK (details: status -v | commands: --help)
+```
+
+`status` mặc định in ngắn gọn để tiết kiệm token cho coding agent. Truyền `-v` (`--verbose`) để xem đầy đủ thống kê index, phân bổ theo loại node/ngôn ngữ và danh sách file đang chờ cập nhật:
+
+```sh
+rem-graph status . -v
+```
+
+```text
 RemGraph Status
 
 Project: /tmp/shop

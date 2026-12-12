@@ -16,7 +16,8 @@ Cơ chế theo dõi file tự động tắt ở những nơi hệ thống tệp 
 
 ```sh
 rem-graph sync .            # lập lại index phần thay đổi, bỏ phần đã xóa
-rem-graph status .          # kiểm tra index có mới nhất không và file nào đã đổi
+rem-graph status .          # tóm tắt gọn OK hoặc phần đang chờ cập nhật (tiết kiệm token)
+rem-graph status . -v       # xem đầy đủ thống kê, phân bổ và danh sách file đang chờ
 rem-graph index --force .   # dựng lại từ đầu, chỉ dùng khi lệnh yêu cầu
 ```
 

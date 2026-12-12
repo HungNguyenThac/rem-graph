@@ -89,6 +89,8 @@ Tên gói là `rem-graph-rs`; lệnh được cài ra là `rem-graph`. Repositor
 rem-graph --version
 ```
 
+Nếu bạn dùng bộ hook cấp dự án được cài mặc định bởi `rem-graph install` (xem [Kết nối coding agent](agents.md)), hãy xác nhận thêm `node --version` chạy được; truyền `--no-hooks` nếu máy không cài Node.js.
+
 ## Cập nhật
 
 Chạy lại script cài đặt. Script sẽ ghi đè tệp thực thi bằng bản phát hành mới nhất (hoặc bản nêu trong `REM_GRAPH_VERSION`) với cùng bước xác minh checksum, và giữ nguyên mô hình nếu vẫn khớp checksum. Với `cargo install`, chạy lại đúng lệnh `cargo install` như trên.
@@ -100,7 +102,7 @@ Một bản phát hành mới có thể thay đổi cách dựng index. Khi đó
 Gỡ các tệp RemGraph đã ghi trước, sau đó xóa tệp thực thi:
 
 1. **Dừng tiến trình đang chạy.** `rem-graph http list` liệt kê các HTTP server nền kèm đường dẫn file log. Ghi lại đường dẫn log, dừng server bằng `rem-graph http stop <address>`, rồi xóa file log; server đã dừng sẽ không còn trong danh sách. Thoát các coding agent và trình soạn thảo đang dùng RemGraph để dừng MCP server của chúng.
-2. **Gỡ cấu hình agent.** `rem-graph uninstall` xóa mục RemGraph khỏi cấu hình các agent (thêm `--local` cho cấu hình nằm trong dự án), và `rem-graph skill uninstall` gỡ skill nếu bạn đã cài.
+2. **Gỡ thiết lập agent trong dự án.** Trong từng dự án đã cấu hình, chạy `rem-graph uninstall --target=auto --yes` để gỡ mục MCP cấp dự án, các hook, skill và khối RemGraph trong `AGENTS.md` / `CLAUDE.md` mà không đụng tới cấu hình toàn cục. Nếu bạn từng cài skill riêng, chạy thêm `rem-graph skill uninstall`.
 3. **Xóa từng index.** `rem-graph uninit --force <project>` dừng tiến trình nền của dự án đó và xóa cơ sở dữ liệu cùng cấu hình. Thư mục `.rem-graph/` vẫn còn vài file trạng thái và các trail bạn đã lưu trong trình xem; xóa hẳn thư mục này nếu muốn dọn sạch.
 4. **Xóa shell completion**, nếu bạn đã cài bằng `rem-graph completions <shell> --install`. Xóa file completion; với zsh và elvish, xóa thêm dòng bạn đã thêm vào cấu hình shell; với PowerShell, xóa thêm dòng đã thêm vào `Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1` trong thư mục người dùng (hoặc file đặt trong `REM_GRAPH_PS_PROFILE`). Xem danh sách đường dẫn tệp tại [Tham chiếu CLI (English)](../../../cli.md#rem-graph-completions--shell-completions).
 5. **Xóa các tệp bạn đã xuất theo yêu cầu:** log chẩn đoán ghi bằng `--debug-log <FILE>` và đồ thị xuất bằng `rem-graph export -o <FILE>` vẫn nằm ở vị trí bạn đã chọn.
