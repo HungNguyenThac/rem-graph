@@ -7,7 +7,7 @@ const STEP_2_CMD =
   "rem-graph terms guide\nrem-graph terms check -p .\nrem-graph flows check -p .";
 
 const STEP_3_CMD =
-  "rem-graph install --target=claude,cursor --yes\n# Or write project-scoped MCP config:\nrem-graph install --target=auto --local";
+  "rem-graph install --target=claude,cursor --yes --init\n# Or auto-detect installed clients in one project-local step:\nrem-graph install --target=auto --yes --init";
 
 const CLI_PARITY_SNIPPET =
   'rem-graph explore "strip ANSI color" -p .\nrem-graph callers strip_ansi -p .\nrem-graph impact strip_ansi -p . --depth 3';
@@ -96,12 +96,12 @@ export const COMPARE_GREP_LSP_DATA: LocalizedComparePage = {
         },
         {
           criterion: "Flow drift verification",
-          criterionHint: "Detecting broken [entry] → [logic] → [store] chains",
+          criterionHint: "Detecting broken [entry] → [logic] → [storage] chains",
           remgraph: {
             status: "yes",
             summary: "Built-in flows show & flows check CI gate",
             detail:
-              "Inspect observed call evidence between declared [entry] → [logic] → [store] steps with flows show, and fail CI on missing or ambiguous steps with rem-graph flows check -p ..",
+              "Inspect observed call evidence between declared [entry] → [logic] → [storage] steps with flows show, and fail CI on missing or ambiguous steps with rem-graph flows check -p ..",
           },
           alternative: {
             status: "no",
@@ -367,7 +367,7 @@ export const COMPARE_GREP_LSP_DATA: LocalizedComparePage = {
         },
         {
           criterion: "业务流程漂移校验",
-          criterionHint: "验证 [entry] → [logic] → [store] 链路",
+          criterionHint: "验证 [entry] → [logic] → [storage] 链路",
           remgraph: {
             status: "yes",
             summary: "内置 flows show 证据与 flows check CI 门禁",
@@ -632,7 +632,7 @@ export const COMPARE_GREP_LSP_DATA: LocalizedComparePage = {
         },
         {
           criterion: "Kiểm chứng lệch luồng (Flow drift)",
-          criterionHint: "Phát hiện gãy chuỗi [entry] → [logic] → [store]",
+          criterionHint: "Phát hiện gãy chuỗi [entry] → [logic] → [storage]",
           remgraph: {
             status: "yes",
             summary: "Tích hợp flows show & cổng CI flows check",

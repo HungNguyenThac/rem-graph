@@ -47,6 +47,13 @@ One-command project-local MCP setup, default guard hooks, embedded skill, and cl
 </div>
 <div class="rg-docs-card">
 
+[Agent guard hooks](../../docs/site/en/guide/hooks.md)
+
+Project-local `search-method-guard`, `large-read-guard` (with Markdown outlines), and `ponytail` across 4 clients.
+
+</div>
+<div class="rg-docs-card">
+
 [Project terms](../../docs/site/en/guide/terms.md)
 
 Map domain phrases and non-English vocabulary in `terms.json` to exact symbols for `explore` and `semantic`.

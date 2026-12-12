@@ -96,7 +96,7 @@ export const COMPARE_SCIP_DATA: LocalizedComparePage = {
         },
         {
           criterion: "Flow drift verification",
-          criterionHint: "Tracking declared [entry] → [logic] → [store] flows",
+          criterionHint: "Tracking declared [entry] → [logic] → [storage] flows",
           remgraph: {
             status: "yes",
             summary: "Native flows show / check / touched",
@@ -356,7 +356,7 @@ export const COMPARE_SCIP_DATA: LocalizedComparePage = {
         },
         {
           criterion: "业务流程漂移校验",
-          criterionHint: "持续核验 [entry] → [logic] → [store] 链路",
+          criterionHint: "持续核验 [entry] → [logic] → [storage] 链路",
           remgraph: {
             status: "yes",
             summary: "原生支持 flows show / check / touched",
@@ -615,7 +615,7 @@ export const COMPARE_SCIP_DATA: LocalizedComparePage = {
         },
         {
           criterion: "Kiểm chứng lệch luồng (Flow drift)",
-          criterionHint: "Theo dõi chuỗi [entry] → [logic] → [store] đã khai báo",
+          criterionHint: "Theo dõi chuỗi [entry] → [logic] → [storage] đã khai báo",
           remgraph: {
             status: "yes",
             summary: "Hỗ trợ gốc flows show / check / touched",

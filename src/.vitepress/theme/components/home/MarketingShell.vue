@@ -46,6 +46,16 @@ const mobileOpen = ref(false);
 const dropdownTriggerRefs = new Map<string, HTMLButtonElement>();
 let shellGsapCtx: gsap.Context | null = null;
 
+declare const __REM_GRAPH_VERSION__: string | undefined;
+
+const releaseVersion =
+  typeof __REM_GRAPH_VERSION__ === "string" && __REM_GRAPH_VERSION__
+    ? __REM_GRAPH_VERSION__
+    : "latest";
+const releaseHref = releaseVersion.startsWith("v")
+  ? `${REPO_URL}/releases/tag/${releaseVersion}`
+  : `${REPO_URL}/releases/latest`;
+
 const copy = computed(() => HOME_COPY[props.locale]);
 const isDarkClient = computed(() => isHydrated.value && isDark.value);
 const isDarkNav = computed(() => isDarkClient.value || isOverDarkBand.value);
@@ -393,6 +403,13 @@ defineExpose({ rootRef });
   <div ref="rootRef" class="rgh-root">
     <!-- Top Announcement Bar -->
     <div class="rgh-announcement">
+      <a
+        class="rgh-announcement-version rgh-mono"
+        :href="releaseHref"
+        target="_blank"
+        rel="noopener noreferrer"
+        :aria-label="`RemGraph ${releaseVersion} release notes`"
+      >{{ releaseVersion }}</a>
       <span class="rgh-announcement-label">{{ copy.announcementLabel }}</span>
       <a :href="link('/layer-lens')">
         {{ copy.announcementLink }}

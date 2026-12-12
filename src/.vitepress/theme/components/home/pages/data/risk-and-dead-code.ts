@@ -166,7 +166,7 @@ export const RISK_DEAD_CODE_DATA: LocalizedUseCasePage = {
         {
           tag: "FLOW TRACING",
           title: "Execution Flow Tracing",
-          desc: "Verify end-to-end [entry] → [logic] → [store] call chains and inspect resolution confidence hop by hop.",
+          desc: "Verify end-to-end [entry] → [logic] → [storage] call chains and inspect resolution confidence hop by hop.",
           cta: "Explore Flow Tracing →",
           href: "/execution-flow-tracing",
         },
@@ -370,7 +370,7 @@ export const RISK_DEAD_CODE_DATA: LocalizedUseCasePage = {
         {
           tag: "链路追踪",
           title: "调用图与执行流追踪",
-          desc: "核验端到端 [entry] → [logic] → [store] 调用链，逐跳查看解析置信度。",
+          desc: "核验端到端 [entry] → [logic] → [storage] 调用链，逐跳查看解析置信度。",
           cta: "查看执行流追踪 →",
           href: "/execution-flow-tracing",
         },
@@ -574,7 +574,7 @@ export const RISK_DEAD_CODE_DATA: LocalizedUseCasePage = {
         {
           tag: "TRUY VẾT LUỒNG",
           title: "Truy vết Đồ thị gọi & Luồng thực thi",
-          desc: "Kiểm chứng chuỗi gọi [entry] → [logic] → [store] đầu-cuối và độ tin cậy phân giải từng bước.",
+          desc: "Kiểm chứng chuỗi gọi [entry] → [logic] → [storage] đầu-cuối và độ tin cậy phân giải từng bước.",
           cta: "Khám phá Truy vết luồng →",
           href: "/execution-flow-tracing",
         },

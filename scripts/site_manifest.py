@@ -30,6 +30,7 @@ TIER1_GUIDES: tuple[str, ...] = (
     "guide/install.md",
     "guide/quick-start.md",
     "guide/agents.md",
+    "guide/hooks.md",
     "guide/terms.md",
     "guide/flows.md",
     "guide/layer-lens.md",

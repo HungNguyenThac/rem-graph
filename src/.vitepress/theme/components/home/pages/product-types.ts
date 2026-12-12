@@ -7,6 +7,7 @@ export type ProductPageSlug =
   | "layer-lens"
   | "viewer"
   | "tools"
+  | "hooks"
   | "search"
   | "ai-platform"
   | "enterprise"

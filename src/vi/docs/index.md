@@ -47,6 +47,13 @@ Thiết lập MCP cấp dự án một lệnh, bộ hook mặc định, skill nh
 </div>
 <div class="rg-docs-card">
 
+[Guard Hooks cho Agent](../../../docs/site/vi/guide/hooks.md)
+
+Bộ hook cấp dự án `search-method-guard`, `large-read-guard` (kèm outline Markdown) và `ponytail` trên 4 client.
+
+</div>
+<div class="rg-docs-card">
+
 [Từ điển thuật ngữ (Terms)](../../../docs/site/vi/guide/terms.md)
 
 Ánh xạ cụm từ nghiệp vụ và tiếng Việt trong `terms.json` sang symbol chính xác cho `explore` và `semantic`.

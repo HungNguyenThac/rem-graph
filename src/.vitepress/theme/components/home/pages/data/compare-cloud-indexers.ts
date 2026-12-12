@@ -7,7 +7,7 @@ const STEP_2_CMD =
   "git worktree add ../repo-feat feat/refactor\nrem-graph init ../repo-feat --parent .\nrem-graph layers";
 
 const STEP_3_CMD =
-  "rem-graph install --target=auto --local\nrem-graph status . --json";
+  "rem-graph install --target=auto --yes --init\nrem-graph status . --json";
 
 const PRIVACY_SNIPPET =
   "# Air-gapped & loopback-only by default\nrem-graph serve -p . --mcp\nREM_GRAPH_UI=1 rem-graph ui . --port 4747  # binds 127.0.0.1 only";

@@ -101,7 +101,7 @@ export const COMPARE_VECTOR_RAG_DATA: LocalizedComparePage = {
             status: "yes",
             summary: "Built-in flows show & flows check CI gate",
             detail:
-              "Surface observed call evidence across declared [entry] → [logic] → [store] flows with flows show, and gate missing or ambiguous steps in CI with flows check.",
+              "Surface observed call evidence across declared [entry] → [logic] → [storage] flows with flows show, and gate missing or ambiguous steps in CI with flows check.",
           },
           alternative: {
             status: "no",
@@ -361,7 +361,7 @@ export const COMPARE_VECTOR_RAG_DATA: LocalizedComparePage = {
           remgraph: {
             status: "yes",
             summary: "内置 flows show 证据与 flows check 门禁",
-            detail: "通过 flows show 查看声明的 [entry] → [logic] → [store] 流程实测调用证据，并在 CI 用 flows check 拦截缺失或歧义步骤。",
+            detail: "通过 flows show 查看声明的 [entry] → [logic] → [storage] 流程实测调用证据，并在 CI 用 flows check 拦截缺失或歧义步骤。",
           },
           alternative: {
             status: "no",
@@ -621,7 +621,7 @@ export const COMPARE_VECTOR_RAG_DATA: LocalizedComparePage = {
             status: "yes",
             summary: "Tích hợp flows show & cổng CI flows check",
             detail:
-              "Hiển thị bằng chứng gọi thực tế giữa các bước [entry] → [logic] → [store] bằng flows show và chặn bước thiếu hoặc nhập nhằng trong CI với flows check.",
+              "Hiển thị bằng chứng gọi thực tế giữa các bước [entry] → [logic] → [storage] bằng flows show và chặn bước thiếu hoặc nhập nhằng trong CI với flows check.",
           },
           alternative: {
             status: "no",

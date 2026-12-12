@@ -8,7 +8,7 @@ Protocol handshake: `initialize` returns `serverInfo.name: "rem-graph"`.
 `CARGO_PKG_VERSION`), so it tracks releases automatically rather than being
 hardcoded.
 
-`protocolVersion` is negotiated, not fixed. The server is built on `rmcp` 3.5.0.
+`protocolVersion` is negotiated, not fixed. The server is built on `rmcp` 3.12.
 
 - **`initialize`.** It echoes back the revision the client asks for, as long as it
   is one it knows that has an `initialize` handshake: **2024-11-05**,

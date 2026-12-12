@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,9 +30,74 @@ function loadRouteSeoManifest(): RouteSeoManifest {
   );
 }
 
+function compareSemverTag(a: string, b: string): number {
+  const parse = (tag: string) =>
+    tag
+      .replace(/^v/, "")
+      .split(".")
+      .map((n) => Number.parseInt(n, 10) || 0);
+  const pa = parse(a);
+  const pb = parse(b);
+  for (let i = 0; i < 3; i += 1) {
+    if (pa[i] !== pb[i]) return pa[i] - pb[i];
+  }
+  return 0;
+}
+
+function highestSemverTag(lines: string[]): string | null {
+  const tags = lines
+    .map((line) => line.trim().replace(/^.*refs\/tags\//, ""))
+    .filter((tag) => /^v\d+\.\d+\.\d+$/.test(tag))
+    .sort(compareSemverTag);
+  return tags.length > 0 ? tags[tags.length - 1] : null;
+}
+
+function loadReleaseVersion(): string {
+  const fromEnv = process.env.REM_GRAPH_RELEASE_VERSION?.trim();
+  if (fromEnv) {
+    return fromEnv.startsWith("v") ? fromEnv : `v${fromEnv}`;
+  }
+  try {
+    const out = execFileSync("git", ["ls-remote", "--tags", "--refs", "origin", "v*"], {
+      encoding: "utf-8",
+      timeout: 3000,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const remoteTag = highestSemverTag(out.split(/\r?\n/));
+    if (remoteTag) return remoteTag;
+  } catch {
+    // Offline or no remote configured; fall back to local tags / Cargo.toml.
+  }
+  try {
+    const out = execFileSync("git", ["tag", "--list", "v*"], {
+      encoding: "utf-8",
+      timeout: 1500,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const localTag = highestSemverTag(out.split(/\r?\n/));
+    if (localTag) return localTag;
+  } catch {
+    // Fall back to Cargo.toml.
+  }
+  const candidates = [
+    path.resolve(process.cwd(), "Cargo.toml"),
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../Cargo.toml"),
+  ];
+  for (const candidate of candidates) {
+    if (!existsSync(candidate)) continue;
+    const raw = readFileSync(candidate, "utf-8");
+    const match = raw.match(/\[workspace\.package\][\s\S]*?^version\s*=\s*"([^"]+)"/m);
+    if (match?.[1]) {
+      return `v${match[1]}`;
+    }
+  }
+  return "latest";
+}
+
 const isProduction = process.env.SITE_TARGET === "production";
 const siteOrigin = resolveSiteOrigin(process.env.SITE_ORIGIN, isProduction);
 const routeSeoManifest = loadRouteSeoManifest();
+const releaseVersion = loadReleaseVersion();
 
 function makeSidebar(
   prefix: string,
@@ -43,6 +109,7 @@ function makeSidebar(
     install: string;
     quickStart: string;
     agents: string;
+    hooks: string;
     terms: string;
     flows: string;
     layerLens: string;
@@ -80,6 +147,7 @@ function makeSidebar(
         { text: labels.install, link: `${prefix}/docs/guide/install` },
         { text: labels.quickStart, link: `${prefix}/docs/guide/quick-start` },
         { text: labels.agents, link: `${prefix}/docs/guide/agents` },
+        { text: labels.hooks, link: `${prefix}/docs/guide/hooks` },
         { text: labels.terms, link: `${prefix}/docs/guide/terms` },
         { text: labels.flows, link: `${prefix}/docs/guide/flows` },
         { text: labels.layerLens, link: `${prefix}/docs/guide/layer-lens` },
@@ -195,6 +263,9 @@ export default defineConfig({
     },
   },
   vite: {
+    define: {
+      __REM_GRAPH_VERSION__: JSON.stringify(releaseVersion),
+    },
     css: {
       postcss: {
         plugins: [],
@@ -260,6 +331,7 @@ export default defineConfig({
               { text: "Layer-Lens", link: "/layer-lens" },
               { text: "Browser Viewer", link: "/viewer" },
               { text: "CLI & MCP Tools", link: "/tools" },
+              { text: "Agent Guard Hooks", link: "/hooks" },
               { text: "Use Cases", link: "/use-cases" },
               { text: "Download", link: "/download" },
               { text: "Support", link: "/support" },
@@ -279,6 +351,7 @@ export default defineConfig({
             install: "Install",
             quickStart: "Quick start",
             agents: "Coding agents",
+            hooks: "Agent guard hooks",
             terms: "Project terms",
             flows: "Business flows",
             layerLens: "Layer-Lens (Worktrees)",
@@ -323,6 +396,7 @@ export default defineConfig({
               { text: "Layer-Lens 多分支隔离", link: "/zh/layer-lens" },
               { text: "浏览器查看器", link: "/zh/viewer" },
               { text: "CLI 与 MCP 工具", link: "/zh/tools" },
+              { text: "Agent 守护钩子", link: "/zh/hooks" },
               { text: "使用场景", link: "/zh/use-cases" },
               { text: "下载安装", link: "/zh/download" },
               { text: "支持", link: "/zh/support" },
@@ -342,6 +416,7 @@ export default defineConfig({
             install: "安装",
             quickStart: "快速上手",
             agents: "接入编码助手",
+            hooks: "Agent 守护钩子（Hooks）",
             terms: "项目术语表（Terms）",
             flows: "业务流程（Flows）",
             layerLens: "Layer-Lens（多分支工作树）",
@@ -386,6 +461,7 @@ export default defineConfig({
               { text: "Layer-Lens", link: "/vi/layer-lens" },
               { text: "Trình xem trình duyệt", link: "/vi/viewer" },
               { text: "CLI & MCP Tools", link: "/vi/tools" },
+              { text: "Agent Guard Hooks", link: "/vi/hooks" },
               { text: "Tình huống sử dụng", link: "/vi/use-cases" },
               { text: "Tải xuống", link: "/vi/download" },
               { text: "Hỗ trợ", link: "/vi/support" },
@@ -405,6 +481,7 @@ export default defineConfig({
             install: "Cài đặt",
             quickStart: "Bắt đầu nhanh",
             agents: "Coding agents",
+            hooks: "Guard Hooks cho Agent",
             terms: "Từ điển thuật ngữ (Terms)",
             flows: "Luồng nghiệp vụ (Flows)",
             layerLens: "Layer-Lens (Đa worktree)",

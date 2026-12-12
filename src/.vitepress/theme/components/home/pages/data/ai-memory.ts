@@ -103,7 +103,7 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
         eyebrow: "MEMORY LAYER 2 · BUSINESS FLOWS",
         title: "Stop architecture drift before it merges",
         description:
-          "Declare critical multi-step execution chains ([entry] → [logic] → [store]) in .rem-graph/flows/*.json. RemGraph continuously checks every declared hop against the live tree-sitter call graph and flags shifted callers or broken links immediately.",
+          "Declare critical multi-step execution chains ([entry] → [logic] → [storage]) in .rem-graph/flows/*.json. RemGraph continuously checks every declared hop against the live tree-sitter call graph and flags shifted callers or broken links immediately.",
         bullets: [
           "Toggle between main (verified) and refactor (drifted) to see live edge verification on Click 8.1.7.",
           "Agents call rem_graph_flow to understand end-to-end responsibilities without reading dozens of files.",
@@ -298,7 +298,7 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
         eyebrow: "记忆层 2 · BUSINESS FLOWS 业务流程",
         title: "在合并之前拦截架构漂移",
         description:
-          "在 .rem-graph/flows/*.json 中声明关键多步执行链（[entry] → [logic] → [store]）。RemGraph 会基于实时 tree-sitter 调用图持续核验每一步边关系，一旦重构改动了调用方或断链便立即告警。",
+          "在 .rem-graph/flows/*.json 中声明关键多步执行链（[entry] → [logic] → [storage]）。RemGraph 会基于实时 tree-sitter 调用图持续核验每一步边关系，一旦重构改动了调用方或断链便立即告警。",
         bullets: [
           "切换上方 main（已校验）与重构分支（漂移），直观查看 Click 8.1.7 实测边核验。",
           "编码助手调用 rem_graph_flow 即可理解端到端职责，无需翻阅数十个文件。",
@@ -493,7 +493,7 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
         eyebrow: "LỚP BỘ NHỚ 2 · BUSINESS FLOWS",
         title: "Chặn trôi kiến trúc trước khi kịp merge",
         description:
-          "Khai báo các chuỗi thực thi trọng yếu nhiều bước ([entry] → [logic] → [store]) trong .rem-graph/flows/*.json. RemGraph liên tục đối chiếu từng bước với đồ thị gọi tree-sitter thực tế và báo ngay khi caller đổi hoặc liên kết gãy.",
+          "Khai báo các chuỗi thực thi trọng yếu nhiều bước ([entry] → [logic] → [storage]) trong .rem-graph/flows/*.json. RemGraph liên tục đối chiếu từng bước với đồ thị gọi tree-sitter thực tế và báo ngay khi caller đổi hoặc liên kết gãy.",
         bullets: [
           "Chuyển qua lại giữa main (Hợp lệ) và refactor (Lệch) để xem kiểm chứng cạnh trực tiếp trên Click 8.1.7.",
           "Agent gọi rem_graph_flow để nắm rõ trách nhiệm đầu-cuối mà không phải mở hàng chục tệp.",

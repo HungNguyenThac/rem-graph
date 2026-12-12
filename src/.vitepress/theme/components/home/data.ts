@@ -15,6 +15,7 @@ const MARKETING_PATHS = new Set([
   "/layer-lens",
   "/viewer",
   "/tools",
+  "/hooks",
   "/search",
   "/graphrag",
   "/ai-memory",
@@ -308,6 +309,7 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
               items: [
                 { title: "RemGraph Viewer", desc: "Interactive Symbol, Flow & Architecture Map UI", href: "/viewer", badge: "UI" },
                 { title: "CLI & MCP Tools", desc: "explore, impact, callers, flows, terms & 15+ agents", href: "/tools" },
+                { title: "Agent Guard Hooks", desc: "search-method-guard, large-read-guard & ponytail discipline", href: "/hooks", badge: "HOOKS" },
                 { title: "Terms Gate & Search", desc: "17% → 96% hit rate + BM25/FTS5 + 32 MB embeddings", href: "/search" },
               ],
             },
@@ -491,7 +493,7 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           badge: "NEW",
           title: "Business Flows",
           description:
-            "Documented architecture rots the moment someone refactors a call chain. Declare multi-step business flows ([entry] → [logic] → [store]) once and let RemGraph verify every step against the live tree-sitter call graph — surfacing broken or drifted edges immediately.",
+            "Documented architecture rots the moment someone refactors a call chain. Declare multi-step business flows ([entry] → [logic] → [storage]) once and let RemGraph verify every step against the live tree-sitter call graph — surfacing broken or drifted edges immediately.",
           cta: "See Business Flows verification",
           href: "/ai-memory",
           inputs: "Declared flow steps (.rem-graph/flows/*.json) · Live tree-sitter call index",
@@ -551,7 +553,7 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           num: "03",
           icon: "/icons/route.svg",
           title: "Execution flow tracing",
-          desc: "Trace [entry] → [logic] → [store] call chains with confidence signals and catch drifted edges automatically in CI.",
+          desc: "Trace [entry] → [logic] → [storage] call chains with confidence signals and catch drifted edges automatically in CI.",
           href: "/execution-flow-tracing",
         },
         {
@@ -722,6 +724,7 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
             { label: "Layer-Lens", href: "/layer-lens" },
             { label: "RemGraph Viewer", href: "/viewer" },
             { label: "CLI & MCP Tools", href: "/tools" },
+            { label: "Agent Guard Hooks", href: "/hooks" },
             { label: "Terms Gate & Search", href: "/search" },
             { label: "AI Platform", href: "/ai-platform" },
             { label: "Enterprise", href: "/enterprise" },
@@ -813,6 +816,7 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
               items: [
                 { title: "RemGraph 浏览器查看器", desc: "交互式符号调用链、业务流程与架构地图", href: "/viewer", badge: "UI" },
                 { title: "CLI 与 MCP 工具", desc: "explore、impact、flows、terms 与 15+ 编码助手", href: "/tools" },
+                { title: "Agent 守护钩子", desc: "search-method-guard、large-read-guard 与 ponytail 纪律", href: "/hooks", badge: "HOOKS" },
                 { title: "Terms 网关与混合检索", desc: "17% → 96% 命中率 + BM25/FTS5 + 32 MB 离线模型", href: "/search" },
               ],
             },
@@ -996,7 +1000,7 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           badge: "NEW",
           title: "业务流程校验",
           description:
-            "重构一旦改动调用链，静态文档立刻过时。只需声明一次 [entry] → [logic] → [store] 业务流程，RemGraph 就会基于实时 tree-sitter 调用图持续核验每一步边关系，在 CI 中第一时间暴露漂移或断裂。",
+            "重构一旦改动调用链，静态文档立刻过时。只需声明一次 [entry] → [logic] → [storage] 业务流程，RemGraph 就会基于实时 tree-sitter 调用图持续核验每一步边关系，在 CI 中第一时间暴露漂移或断裂。",
           cta: "查看业务流程校验",
           href: "/ai-memory",
           inputs: "声明的流程步骤 (.rem-graph/flows/*.json) · 实时 tree-sitter 调用索引",
@@ -1056,7 +1060,7 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           num: "03",
           icon: "/icons/route.svg",
           title: "调用图与执行流追踪",
-          desc: "逐跳追踪 [entry] → [logic] → [store] 调用链与置信度信号，并在 CI 中自动拦截漂移链路。",
+          desc: "逐跳追踪 [entry] → [logic] → [storage] 调用链与置信度信号，并在 CI 中自动拦截漂移链路。",
           href: "/execution-flow-tracing",
         },
         {
@@ -1227,6 +1231,7 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
             { label: "Layer-Lens", href: "/layer-lens" },
             { label: "浏览器查看器", href: "/viewer" },
             { label: "CLI 与 MCP 工具", href: "/tools" },
+            { label: "Agent 守护钩子", href: "/hooks" },
             { label: "Terms 网关与检索", href: "/search" },
             { label: "AI 智能平台", href: "/ai-platform" },
             { label: "团队与企业方案", href: "/enterprise" },
@@ -1318,6 +1323,7 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
               items: [
                 { title: "RemGraph Viewer", desc: "Giao diện xem Symbol, Flow & Bản đồ kiến trúc", href: "/viewer", badge: "UI" },
                 { title: "CLI & Công cụ MCP", desc: "explore, impact, callers, flows, terms & 15+ agent", href: "/tools" },
+                { title: "Agent Guard Hooks", desc: "search-method-guard, large-read-guard & kỷ luật ponytail", href: "/hooks", badge: "HOOKS" },
                 { title: "Terms Gate & Tìm kiếm", desc: "Tỉ lệ trúng 17% → 96% + BM25/FTS5 + 32 MB offline", href: "/search" },
               ],
             },
@@ -1501,7 +1507,7 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           badge: "NEW",
           title: "Business Flows",
           description:
-            "Tài liệu kiến trúc lỗi thời ngay khi có người refactor chuỗi gọi hàm. Khai báo luồng nghiệp vụ nhiều bước ([entry] → [logic] → [store]) một lần để RemGraph đối chiếu liên tục với đồ thị tree-sitter thực tế — phát hiện cạnh gọi bị lệch ngay trong CI.",
+            "Tài liệu kiến trúc lỗi thời ngay khi có người refactor chuỗi gọi hàm. Khai báo luồng nghiệp vụ nhiều bước ([entry] → [logic] → [storage]) một lần để RemGraph đối chiếu liên tục với đồ thị tree-sitter thực tế — phát hiện cạnh gọi bị lệch ngay trong CI.",
           cta: "Xem cách kiểm chứng Business Flows",
           href: "/ai-memory",
           inputs: "Các bước luồng khai báo (.rem-graph/flows/*.json) · Đồ thị gọi tree-sitter",
@@ -1561,7 +1567,7 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           num: "03",
           icon: "/icons/route.svg",
           title: "Truy vết luồng thực thi",
-          desc: "Truy vết chuỗi gọi [entry] → [logic] → [store] kèm độ tin cậy và tự động bắt cạnh lệch ngay trên CI.",
+          desc: "Truy vết chuỗi gọi [entry] → [logic] → [storage] kèm độ tin cậy và tự động bắt cạnh lệch ngay trên CI.",
           href: "/execution-flow-tracing",
         },
         {
@@ -1732,6 +1738,7 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
             { label: "Layer-Lens", href: "/layer-lens" },
             { label: "RemGraph Viewer", href: "/viewer" },
             { label: "CLI & Công cụ MCP", href: "/tools" },
+            { label: "Agent Guard Hooks", href: "/hooks" },
             { label: "Terms Gate & Tìm kiếm", href: "/search" },
             { label: "Nền tảng AI", href: "/ai-platform" },
             { label: "Enterprise", href: "/enterprise" },

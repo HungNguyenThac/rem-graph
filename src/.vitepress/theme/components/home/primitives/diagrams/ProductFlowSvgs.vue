@@ -55,7 +55,7 @@ onMounted(() => emit("ready"));
     />
 
     <!-- Main input & fan-out paths -->
-    <path id="eo-in" d="M 130 166 L 166 166" class="rg-flow-dash" :stroke="`url(#${amberId})`" stroke-width="1.5" stroke-dasharray="4 6" />
+    <path id="eo-in" d="M 130 166 L 166 166" class="rg-flow-dash" stroke="#FFC500" stroke-width="1.5" stroke-dasharray="4 6" />
     <path id="eo-out-1" d="M 436 116 C 464 116 462 84 488 84" class="rg-flow-dash" stroke="#34D399" stroke-width="1.4" stroke-dasharray="4 6" />
     <path id="eo-out-2" d="M 436 166 L 488 166" class="rg-flow-dash" stroke="#FFC500" stroke-width="1.5" stroke-dasharray="4 6" />
     <path id="eo-out-3" d="M 436 220 C 464 220 462 252 488 252" class="rg-flow-dash" stroke="#FB923C" stroke-width="1.4" stroke-dasharray="4 6" />
@@ -71,37 +71,37 @@ onMounted(() => emit("ready"));
 
     <!-- Central RemGraph Rust Binary -->
     <g class="rg-stage-anim">
-      <rect x="166" y="48" width="270" height="240" rx="12" fill="#231F20" stroke="rgba(245,158,11,0.8)" />
+      <rect x="166" y="48" width="270" height="242" rx="12" fill="#231F20" stroke="rgba(245,158,11,0.8)" />
       <circle cx="184" cy="70" r="3.5" fill="#F59E0B" />
       <text x="195" y="74" fill="#F59E0B" font-size="11.5" font-weight="600">RemGraph Rust Binary</text>
       <text x="422" y="74" text-anchor="end" fill="rgba(255,255,255,0.62)" font-size="9" font-family="DM Mono, monospace">0 LLM calls</text>
 
       <!-- Internal pipeline S-curve -->
-      <path id="eo-p1" d="M 218 134 L 301 134" stroke="rgba(255,197,0,0.45)" stroke-width="1.3" />
-      <path id="eo-p2" d="M 315 134 L 384 134" stroke="rgba(255,197,0,0.45)" stroke-width="1.3" />
-      <path id="eo-p3" d="M 398 134 C 420 134 420 184 388 184 L 222 184 C 194 184 194 232 214 232" stroke="rgba(255,197,0,0.36)" stroke-width="1.3" />
-      <path id="eo-p4" d="M 228 232 L 301 232" stroke="rgba(255,197,0,0.45)" stroke-width="1.3" />
-      <path id="eo-p5" d="M 315 232 L 384 232" stroke="rgba(255,197,0,0.45)" stroke-width="1.3" />
+      <path id="eo-p1" d="M 218 132 L 301 132" stroke="rgba(255,197,0,0.45)" stroke-width="1.3" />
+      <path id="eo-p2" d="M 315 132 L 384 132" stroke="rgba(255,197,0,0.45)" stroke-width="1.3" />
+      <path id="eo-p3" d="M 398 132 C 420 132 420 176 388 176 L 222 176 C 190 176 190 220 214 220" stroke="rgba(255,197,0,0.36)" stroke-width="1.3" />
+      <path id="eo-p4" d="M 228 220 L 301 220" stroke="rgba(255,197,0,0.45)" stroke-width="1.3" />
+      <path id="eo-p5" d="M 315 220 L 384 220" stroke="rgba(255,197,0,0.45)" stroke-width="1.3" />
 
-      <text x="211" y="114" text-anchor="middle" fill="rgba(255,255,255,0.85)" font-size="9" font-family="DM Mono, monospace">TREE-SITTER</text>
-      <circle class="rg-pulse-node" cx="211" cy="134" r="6.5" :fill="`url(#${amberId})`" :filter="`url(#${glowId})`" />
+      <text x="211" y="112" text-anchor="middle" fill="rgba(255,255,255,0.85)" font-size="9" font-family="DM Mono, monospace">TREE-SITTER</text>
+      <circle class="rg-pulse-node" cx="211" cy="132" r="6.5" :fill="`url(#${amberId})`" :filter="`url(#${glowId})`" />
 
-      <text x="308" y="114" text-anchor="middle" fill="rgba(255,255,255,0.85)" font-size="9" font-family="DM Mono, monospace">RESOLVE</text>
-      <circle class="rg-pulse-node" cx="308" cy="134" r="6.5" :fill="`url(#${amberId})`" :filter="`url(#${glowId})`" />
+      <text x="308" y="112" text-anchor="middle" fill="rgba(255,255,255,0.85)" font-size="9" font-family="DM Mono, monospace">RESOLVE</text>
+      <circle class="rg-pulse-node" cx="308" cy="132" r="6.5" :fill="`url(#${amberId})`" :filter="`url(#${glowId})`" />
 
-      <text x="391" y="114" text-anchor="middle" fill="rgba(255,255,255,0.85)" font-size="9" font-family="DM Mono, monospace">CONFIDENCE</text>
-      <circle class="rg-pulse-node" cx="391" cy="134" r="6.5" :fill="`url(#${amberId})`" :filter="`url(#${glowId})`" />
+      <text x="391" y="112" text-anchor="middle" fill="rgba(255,255,255,0.85)" font-size="9" font-family="DM Mono, monospace">CONFIDENCE</text>
+      <circle class="rg-pulse-node" cx="391" cy="132" r="6.5" :fill="`url(#${amberId})`" :filter="`url(#${glowId})`" />
 
-      <text x="221" y="216" text-anchor="middle" fill="rgba(255,255,255,0.85)" font-size="9" font-family="DM Mono, monospace">SQLITE WAL</text>
-      <circle class="rg-pulse-node" cx="221" cy="232" r="6.5" :fill="`url(#${amberId})`" :filter="`url(#${glowId})`" />
+      <circle class="rg-pulse-node" cx="221" cy="220" r="6.5" :fill="`url(#${amberId})`" :filter="`url(#${glowId})`" />
+      <text x="221" y="246" text-anchor="middle" fill="rgba(255,255,255,0.85)" font-size="9" font-family="DM Mono, monospace">SQLITE WAL</text>
 
-      <text x="308" y="216" text-anchor="middle" fill="rgba(255,255,255,0.85)" font-size="9" font-family="DM Mono, monospace">FTS5 INDEX</text>
-      <circle class="rg-pulse-node" cx="308" cy="232" r="6.5" :fill="`url(#${amberId})`" :filter="`url(#${glowId})`" />
+      <circle class="rg-pulse-node" cx="308" cy="220" r="6.5" :fill="`url(#${amberId})`" :filter="`url(#${glowId})`" />
+      <text x="308" y="246" text-anchor="middle" fill="rgba(255,255,255,0.85)" font-size="9" font-family="DM Mono, monospace">FTS5 INDEX</text>
 
-      <text x="391" y="216" text-anchor="middle" fill="rgba(255,255,255,0.85)" font-size="9" font-family="DM Mono, monospace">9 ms p50</text>
-      <circle class="rg-pulse-node" cx="391" cy="232" r="6.5" :fill="`url(#${amberId})`" :filter="`url(#${glowId})`" />
+      <circle class="rg-pulse-node" cx="391" cy="220" r="6.5" :fill="`url(#${amberId})`" :filter="`url(#${glowId})`" />
+      <text x="391" y="246" text-anchor="middle" fill="rgba(255,255,255,0.85)" font-size="9" font-family="DM Mono, monospace">9 ms p50</text>
 
-      <text x="301" y="272" text-anchor="middle" fill="rgba(255,255,255,0.58)" font-size="9" font-family="DM Mono, monospace">byte-stable incremental sync</text>
+      <text x="301" y="276" text-anchor="middle" fill="rgba(255,255,255,0.58)" font-size="9" font-family="DM Mono, monospace">byte-stable incremental sync</text>
 
       <circle class="rg-packet" opacity="0" data-path="eo-p1" data-dur="1.3" data-delay="0.1" r="3.4" fill="#FFC500" :filter="`url(#${glowId})`" />
       <circle class="rg-packet" opacity="0" data-path="eo-p2" data-dur="1.2" data-delay="0.45" r="3.4" fill="#FFC500" :filter="`url(#${glowId})`" />
@@ -368,7 +368,7 @@ onMounted(() => emit("ready"));
       stroke-width="1.2"
       stroke-dasharray="4 6"
     />
-    <path id="ts-s1" d="M 118 150 L 146 150" class="rg-flow-dash" :stroke="`url(#${amberId})`" stroke-width="1.4" stroke-dasharray="4 6" />
+    <path id="ts-s1" d="M 118 150 L 146 150" class="rg-flow-dash" stroke="#FFC500" stroke-width="1.4" stroke-dasharray="4 6" />
     <path id="ts-s2" d="M 454 240 C 478 240 478 176 496 176" class="rg-flow-dash" stroke="#34D399" stroke-width="1.5" stroke-dasharray="4 6" />
 
     <!-- Prompt Node -->

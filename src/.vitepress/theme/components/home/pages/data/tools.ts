@@ -63,7 +63,7 @@ export const TOOLS_DATA: LocalizedProductPage = {
     stats: [
       { value: "15+ agents", label: "Auto-configured via rem-graph install" },
       { value: "12 MCP tools", label: "6 shown by default · customizable list" },
-      { value: "stdio + HTTP", label: "Built on rmcp 3.5.0 · read-only hints" },
+      { value: "stdio + HTTP", label: "Built on rmcp 3.12 · read-only hints" },
       { value: "100% parity", label: "CLI output matches MCP tool responses" },
     ],
     splits: [
@@ -96,7 +96,7 @@ export const TOOLS_DATA: LocalizedProductPage = {
       },
       {
         eyebrow: "15+ CODING AGENTS & EDITORS",
-        title: "Stdio or streamable HTTP — global or project-local config",
+        title: "Stdio or streamable HTTP — strictly project-local setup",
         description:
           "Wire up every supported agent in one command, inspect config snippets with --print-config before writing, or run a detached streamable-HTTP server on 127.0.0.1:8111 for SSH and remote workflows.",
         pills: AGENT_PILLS,
@@ -106,7 +106,7 @@ export const TOOLS_DATA: LocalizedProductPage = {
         visual: {
           kind: "code",
           blocks: [{ id: "tools-mcp-json", title: "manual stdio mcpServers config", code: TOOLS_MCP_JSON }],
-          note: "Pass --target=claude,cursor --local to write project-scoped MCP configs, or add \"-p\", \"/abs/path\" to pin one repo.",
+          note: "Pass --target=claude,cursor --yes --init to write project-local MCP, hooks, and skill, or add \"-p\", \"/abs/path\" to pin one repo.",
         },
       },
       {
@@ -115,7 +115,7 @@ export const TOOLS_DATA: LocalizedProductPage = {
         description:
           "Run foreground graph checks in GitHub Actions or local hooks with REM_GRAPH_NO_DAEMON=1: verify declared Business Flows, validate .rem-graph/terms.json, detect import cycles, and list only tests reachable from changed files.",
         bullets: [
-          "rem-graph flows check verifies every declared [entry] → [logic] → [store] call chain against the live tree-sitter graph.",
+          "rem-graph flows check verifies every declared [entry] → [logic] → [storage] call chain against the live tree-sitter graph.",
           "rem-graph terms check fails CI if a mapped symbol is renamed or deleted.",
           "rem-graph affected <files...> --filter 'tests/*' outputs only the tests a change can transitively reach.",
           "rem-graph audit detects orphan Godot resources and dangling scene references.",
@@ -156,7 +156,7 @@ export const TOOLS_DATA: LocalizedProductPage = {
         {
           question: "Which MCP protocol versions does RemGraph support?",
           answer:
-            "Built on rmcp 3.5.0, RemGraph negotiates 2024-11-05, 2025-03-26, 2025-06-18, and 2025-11-25 via initialize, plus stateless 2026-07-28 requests over both stdio and streamable HTTP.",
+            "Built on rmcp 3.12, RemGraph negotiates 2024-11-05, 2025-03-26, 2025-06-18, and 2025-11-25 via initialize, plus stateless 2026-07-28 requests over both stdio and streamable HTTP.",
         },
         {
           question: "How do I expose more tools like impact or check to my agent?",
@@ -198,7 +198,7 @@ export const TOOLS_DATA: LocalizedProductPage = {
     stats: [
       { value: "15+ 助手", label: "rem-graph install 一键自动写入配置" },
       { value: "12 个工具", label: "默认暴露 6 个核心工具 · 支持自定义列表" },
-      { value: "stdio + HTTP", label: "基于 rmcp 3.5.0 · 全部标记只读提示" },
+      { value: "stdio + HTTP", label: "基于 rmcp 3.12 · 全部标记只读提示" },
       { value: "100% 等价", label: "CLI 输出与 MCP 工具返回完全一致" },
     ],
     splits: [
@@ -231,7 +231,7 @@ export const TOOLS_DATA: LocalizedProductPage = {
       },
       {
         eyebrow: "15+ 编码助手与编辑器",
-        title: "支持 stdio 与 streamable HTTP，全局或项目级配置随选",
+        title: "支持 stdio 与 streamable HTTP，严格项目本地配置",
         description:
           "一条命令写入已检测到的全部助手配置，也可先用 --print-config 预览，或在远程 SSH 场景启动 127.0.0.1:8111 后台 HTTP MCP 服务。",
         pills: AGENT_PILLS,
@@ -241,7 +241,7 @@ export const TOOLS_DATA: LocalizedProductPage = {
         visual: {
           kind: "code",
           blocks: [{ id: "tools-mcp-json", title: "手动 stdio mcpServers 配置", code: TOOLS_MCP_JSON }],
-          note: "加 --target=claude,cursor --local 可写入项目级配置；在 args 中加 \"-p\", \"/abs/path\" 可锁定单仓库。",
+          note: "加 --target=claude,cursor --yes --init 即可写入项目级 MCP、钩子与 Skill；在 args 中加 \"-p\", \"/abs/path\" 可锁定单仓库。",
         },
       },
       {
@@ -250,7 +250,7 @@ export const TOOLS_DATA: LocalizedProductPage = {
         description:
           "设置 REM_GRAPH_NO_DAEMON=1 即可在流水线前台运行确定性图谱门禁：核验业务流程链路、校验术语表符号存在性、检查循环依赖并筛选改动触达的测试文件。",
         bullets: [
-          "rem-graph flows check 对照实时 tree-sitter 调用图核验每条 [entry] → [logic] → [store] 业务链路。",
+          "rem-graph flows check 对照实时 tree-sitter 调用图核验每条 [entry] → [logic] → [storage] 业务链路。",
           "rem-graph terms check 在映射符号被重命名或删除时立刻让 CI 失败告警。",
           "rem-graph affected <files...> --filter 'tests/*' 精准列出改动可传递触达的测试集。",
           "rem-graph audit 可审计 Godot 孤立资源与悬空场景引用。",
@@ -291,7 +291,7 @@ export const TOOLS_DATA: LocalizedProductPage = {
         {
           question: "支持哪些 MCP 协议版本？",
           answer:
-            "基于 rmcp 3.5.0，支持 initialize 协商 2024-11-05、2025-03-26、2025-06-18、2025-11-25，以及无状态 2026-07-28 协议，同时覆盖 stdio 与 streamable HTTP。",
+            "基于 rmcp 3.12，支持 initialize 协商 2024-11-05、2025-03-26、2025-06-18、2025-11-25，以及无状态 2026-07-28 协议，同时覆盖 stdio 与 streamable HTTP。",
         },
         {
           question: "如何把 impact 或 check 也展示在助手默认工具列表里？",
@@ -333,7 +333,7 @@ export const TOOLS_DATA: LocalizedProductPage = {
     stats: [
       { value: "15+ agent", label: "Tự cấu hình qua rem-graph install" },
       { value: "12 công cụ MCP", label: "Mặc định hiện 6 công cụ · tùy chỉnh được" },
-      { value: "stdio + HTTP", label: "Xây trên rmcp 3.5.0 · gợi ý chỉ đọc" },
+      { value: "stdio + HTTP", label: "Xây trên rmcp 3.12 · gợi ý chỉ đọc" },
       { value: "100% tương đương", label: "Đầu ra CLI khớp y hệt MCP tool" },
     ],
     splits: [
@@ -366,7 +366,7 @@ export const TOOLS_DATA: LocalizedProductPage = {
       },
       {
         eyebrow: "15+ CODING AGENTS & TRÌNH SOẠN THẢO",
-        title: "Stdio hoặc streamable HTTP — cấu hình toàn cục hay theo từng dự án",
+        title: "Stdio hoặc streamable HTTP — cấu hình hoàn toàn ở cấp dự án",
         description:
           "Kết nối toàn bộ agent chỉ bằng một lệnh, xem trước cấu hình bằng --print-config hoặc bật máy chủ HTTP chạy nền trên 127.0.0.1:8111 cho phát triển từ xa qua SSH.",
         pills: AGENT_PILLS,
@@ -376,7 +376,7 @@ export const TOOLS_DATA: LocalizedProductPage = {
         visual: {
           kind: "code",
           blocks: [{ id: "tools-mcp-json", title: "cấu hình stdio mcpServers thủ công", code: TOOLS_MCP_JSON }],
-          note: "Dùng --target=claude,cursor --local để ghi cấu hình cấp dự án, hoặc thêm \"-p\", \"/abs/path\" để cố định một repo.",
+          note: "Dùng --target=claude,cursor --yes --init để ghi MCP, hooks và skill cấp dự án, hoặc thêm \"-p\", \"/abs/path\" để cố định một repo.",
         },
       },
       {
@@ -385,7 +385,7 @@ export const TOOLS_DATA: LocalizedProductPage = {
         description:
           "Đặt REM_GRAPH_NO_DAEMON=1 để chạy kiểm tra đồ thị ở foreground trên CI: đối chiếu Business Flows, kiểm tra .rem-graph/terms.json, phát hiện chu trình import và chỉ chạy những test bị chạm tới.",
         bullets: [
-          "rem-graph flows check đối chiếu từng luồng [entry] → [logic] → [store] khai báo với đồ thị gọi tree-sitter thực tế.",
+          "rem-graph flows check đối chiếu từng luồng [entry] → [logic] → [storage] khai báo với đồ thị gọi tree-sitter thực tế.",
           "rem-graph terms check báo lỗi CI ngay khi symbol được ánh xạ bị đổi tên hoặc xóa.",
           "rem-graph affected <files...> --filter 'tests/*' xuất đúng danh sách tệp test chịu ảnh hưởng truyền dẫn.",
           "rem-graph audit phát hiện tài nguyên Godot mồ côi và liên kết scene gãy.",
@@ -426,7 +426,7 @@ export const TOOLS_DATA: LocalizedProductPage = {
         {
           question: "RemGraph hỗ trợ những phiên bản giao thức MCP nào?",
           answer:
-            "Xây dựng trên rmcp 3.5.0, RemGraph tự thương lượng 2024-11-05, 2025-03-26, 2025-06-18, 2025-11-25 qua initialize, cùng chế độ stateless 2026-07-28 trên cả stdio lẫn streamable HTTP.",
+            "Xây dựng trên rmcp 3.12, RemGraph tự thương lượng 2024-11-05, 2025-03-26, 2025-06-18, 2025-11-25 qua initialize, cùng chế độ stateless 2026-07-28 trên cả stdio lẫn streamable HTTP.",
         },
         {
           question: "Làm sao để hiện thêm công cụ như impact hoặc check cho agent?",

@@ -47,6 +47,13 @@ macOS、Linux 与 Windows 预编译包，附 SHA-256 校验与构建溯源验证
 </div>
 <div class="rg-docs-card">
 
+[Agent 守护钩子（Hooks）](../../../docs/site/guide/hooks.md)
+
+项目级 `search-method-guard`、`large-read-guard`（附 Markdown 大纲）与 `ponytail`，原生适配 4 大客户端。
+
+</div>
+<div class="rg-docs-card">
+
 [项目术语表（Terms）](../../../docs/site/guide/terms.md)
 
 在 `terms.json` 中将业务短语与非英语用语映射到准确符号，提升 `explore` 与 `semantic` 命中率。

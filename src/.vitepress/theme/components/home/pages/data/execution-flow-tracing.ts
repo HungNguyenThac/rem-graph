@@ -19,7 +19,7 @@ export const EXECUTION_FLOW_TRACING_DATA: LocalizedUseCasePage = {
       eyebrow: "CALL-GRAPH & EXECUTION FLOW TRACING",
       title: "Trace every call path — with confidence signals and branch diffs.",
       subtitle:
-        "Follow exact [entry] → [logic] → [store] execution trails across your codebase, inspect resolution confidence (resolved vs. unresolved/dynamic dispatch), and diff caller shifts across parallel git worktrees in 9 ms p50.",
+        "Follow exact [entry] → [logic] → [storage] execution trails across your codebase, inspect resolution confidence (resolved vs. unresolved/dynamic dispatch), and diff caller shifts across parallel git worktrees in 9 ms p50.",
       primaryCta: { label: "Install RemGraph", href: "/download" },
       secondaryCta: { label: "Read Quick Start Walkthrough", href: "/docs/guide/quick-start" },
       theme: "light",
@@ -72,7 +72,7 @@ export const EXECUTION_FLOW_TRACING_DATA: LocalizedUseCasePage = {
         description:
           "Open any declared business flow or A → B path in RemGraph Viewer to read the complete execution strip alongside verbatim source. Every edge carries resolution confidence so you know instantly where static dispatch ends and dynamic dispatch begins.",
         bullets: [
-          "Highlights observed call evidence between consecutive flow steps ([entry] → [logic] → [store]).",
+          "Highlights observed call evidence between consecutive flow steps ([entry] → [logic] → [storage]).",
           "Flags trait or interface calls with multiple implementations rather than pretending a single target.",
           "Accessible both visually in Viewer and programmatically via rem-graph flows show / rem_graph_flow.",
         ],
@@ -217,7 +217,7 @@ export const EXECUTION_FLOW_TRACING_DATA: LocalizedUseCasePage = {
       eyebrow: "调用图与执行流追踪",
       title: "逐跳追踪每条调用路径——附带置信度信号与分支对比。",
       subtitle:
-        "在代码库中精准追踪 [entry] → [logic] → [store] 端到端执行链路，明晰解析置信度（区分已解析边与未解析/动态分发），并在 9 ms p50 内跨并行 Git 工作树对比调用方变化。",
+        "在代码库中精准追踪 [entry] → [logic] → [storage] 端到端执行链路，明晰解析置信度（区分已解析边与未解析/动态分发），并在 9 ms p50 内跨并行 Git 工作树对比调用方变化。",
       primaryCta: { label: "安装 RemGraph", href: "/download" },
       secondaryCta: { label: "阅读快速上手演练", href: "/docs/guide/quick-start" },
       theme: "light",
@@ -270,7 +270,7 @@ export const EXECUTION_FLOW_TRACING_DATA: LocalizedUseCasePage = {
         description:
           "在 RemGraph 查看器中打开任意已声明业务流程或 A → B 路径，对照源码原文阅读完整执行条带。每条边都带有解析置信度，静态调用与动态分发边界一目了然。",
         bullets: [
-          "直观标注相邻流程步骤（[entry] → [logic] → [store]）之间的实测调用证据。",
+          "直观标注相邻流程步骤（[entry] → [logic] → [storage]）之间的实测调用证据。",
           "遇到拥有多个实现的 Trait 或接口调用时显式告警，而非假装只有单一目标。",
           "同时支持查看器可视化与 CLI / MCP（rem-graph flows show / rem_graph_flow）读取。",
         ],
@@ -415,7 +415,7 @@ export const EXECUTION_FLOW_TRACING_DATA: LocalizedUseCasePage = {
       eyebrow: "TRUY VẾT ĐỒ THỊ GỌI & LUỒNG THỰC THI",
       title: "Truy vết mọi đường gọi — kèm tín hiệu độ tin cậy và đối chiếu nhánh.",
       subtitle:
-        "Lần theo chính xác chuỗi thực thi [entry] → [logic] → [store] xuyên codebase, kiểm tra độ tin cậy phân giải (resolved so với unresolved/dynamic dispatch) và so sánh dịch chuyển caller giữa các git worktree song song trong 9 ms p50.",
+        "Lần theo chính xác chuỗi thực thi [entry] → [logic] → [storage] xuyên codebase, kiểm tra độ tin cậy phân giải (resolved so với unresolved/dynamic dispatch) và so sánh dịch chuyển caller giữa các git worktree song song trong 9 ms p50.",
       primaryCta: { label: "Cài đặt RemGraph", href: "/download" },
       secondaryCta: { label: "Đọc hướng dẫn thực tế", href: "/docs/guide/quick-start" },
       theme: "light",
@@ -468,7 +468,7 @@ export const EXECUTION_FLOW_TRACING_DATA: LocalizedUseCasePage = {
         description:
           "Mở bất kỳ luồng nghiệp vụ khai báo hay đường đi A → B nào trong RemGraph Viewer để đọc trọn dải thực thi cạnh mã nguồn nguyên văn. Mỗi cạnh đều gắn độ tin cậy để bạn biết chính xác đâu là lời gọi tĩnh và đâu là dynamic dispatch.",
         bullets: [
-          "Nổi bật bằng chứng gọi quan sát giữa các bước liên tiếp ([entry] → [logic] → [store]).",
+          "Nổi bật bằng chứng gọi quan sát giữa các bước liên tiếp ([entry] → [logic] → [storage]).",
           "Cảnh báo rõ lời gọi trait/interface có nhiều bản cài đặt thay vì giả vờ chỉ có một đích.",
           "Dùng đồng nhất trên Viewer trực quan lẫn CLI / MCP (rem-graph flows show / rem_graph_flow).",
         ],

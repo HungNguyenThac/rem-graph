@@ -101,7 +101,7 @@ export const AGENTIC_AI_DATA: LocalizedUseCasePage = {
             [{ text: "Trace callers before edits", strong: true }, { code: "rem_graph_callers" }, { code: "rem-graph callers" }],
             [{ text: "Blast radius / semantic", strong: true }, { code: "rem_graph_impact / semantic" }, { code: "rem-graph impact / semantic" }],
           ],
-          note: "Negotiates MCP protocol revisions 2024-11-05 through 2026-07-28 (built on rmcp 3.5.0).",
+          note: "Negotiates MCP protocol revisions 2024-11-05 through 2026-07-28 (built on rmcp 3.12).",
         },
       },
       {
@@ -305,7 +305,7 @@ export const AGENTIC_AI_DATA: LocalizedUseCasePage = {
             [{ text: "修改前追踪调用方", strong: true }, { code: "rem_graph_callers" }, { code: "rem-graph callers" }],
             [{ text: "影响面 / 语义定位", strong: true }, { code: "rem_graph_impact / semantic" }, { code: "rem-graph impact / semantic" }],
           ],
-          note: "基于 rmcp 3.5.0 自动协商 2024-11-05 至 2026-07-28 各版 MCP 协议。",
+          note: "基于 rmcp 3.12 自动协商 2024-11-05 至 2026-07-28 各版 MCP 协议。",
         },
       },
       {
@@ -509,7 +509,7 @@ export const AGENTIC_AI_DATA: LocalizedUseCasePage = {
             [{ text: "Truy vết caller trước khi sửa", strong: true }, { code: "rem_graph_callers" }, { code: "rem-graph callers" }],
             [{ text: "Vùng ảnh hưởng / ngữ nghĩa", strong: true }, { code: "rem_graph_impact / semantic" }, { code: "rem-graph impact / semantic" }],
           ],
-          note: "Tự động thương lượng chuẩn MCP từ 2024-11-05 đến 2026-07-28 (xây trên rmcp 3.5.0).",
+          note: "Tự động thương lượng chuẩn MCP từ 2024-11-05 đến 2026-07-28 (xây trên rmcp 3.12).",
         },
       },
       {
