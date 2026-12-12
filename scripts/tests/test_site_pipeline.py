@@ -104,6 +104,15 @@ class PrepareSiteTests(unittest.TestCase):
         )
         self.assertEqual(out, expected)
 
+    def test_transform_markdown_renders_mermaid_flowchart_to_svg(self) -> None:
+        md = "```mermaid\ngraph LR\n  a[Extract] --> b[(SQLite)]\n  b --> a\n```\n"
+        out = prepare_site.transform_markdown(md, self.src_doc, self.url_map, escape_mustache=True)
+        self.assertIn('<div class="rg-mermaid-diagram"', out)
+        self.assertIn("<svg ", out)
+        self.assertIn("Extract", out)
+        self.assertIn("SQLite", out)
+        self.assertNotIn("```mermaid", out)
+
     def test_build_nojs_dark_css_copies_dark_landing_and_theme_tokens_from_custom_css(self) -> None:
         custom_css = prepare_site.SRC / ".vitepress" / "theme" / "custom.css"
         generated = prepare_site.build_nojs_dark_css(custom_css)

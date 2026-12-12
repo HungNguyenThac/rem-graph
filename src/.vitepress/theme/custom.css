@@ -207,3 +207,49 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+
+/* Build-time SVG rendering for Mermaid diagrams in canonical docs */
+.rg-mermaid-diagram {
+  margin: 1.5rem 0;
+  padding: 1rem;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 10px;
+  background: var(--vp-c-bg-soft);
+  overflow-x: auto;
+}
+
+.rg-mermaid-diagram svg {
+  display: block;
+  margin: 0 auto;
+  max-width: 100%;
+  height: auto;
+}
+
+.rg-mm-node rect {
+  fill: var(--vp-c-bg);
+  stroke: var(--vp-c-border);
+  stroke-width: 1.25;
+}
+
+.rg-mm-node-db rect {
+  fill: var(--vp-c-brand-soft);
+  stroke: var(--vp-c-brand-1);
+  stroke-width: 1.5;
+}
+
+.rg-mm-node text {
+  fill: var(--vp-c-text-1);
+  font-family: var(--vp-font-family-mono);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.rg-mm-edge {
+  fill: none;
+  stroke: var(--vp-c-text-3);
+  stroke-width: 1.25;
+}
+
+.rg-mm-arrow {
+  fill: var(--vp-c-text-2);
+}

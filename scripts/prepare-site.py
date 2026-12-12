@@ -14,6 +14,7 @@ RemGraph repository on GitHub for unpublished maintainer documents.
 
 from __future__ import annotations
 
+from html import escape as html_escape
 import json
 import os
 import re
@@ -159,6 +160,159 @@ def rewrite_prose_block(block: str, source_path: Path, url_map: dict[str, str], 
     return "".join(out)
 
 
+MERMAID_NODE_RE = re.compile(r"^([A-Za-z0-9_]+)\s*(?:\[\(([^)]+)\)\]|\[([^\]]+)\])?$")
+
+
+def render_mermaid_graph_svg(body: str) -> str | None:
+    """Render simple Mermaid `graph TD`/`graph LR` flowcharts to theme-aware SVG at build time."""
+    # ponytail: lightweight layered DAG/cycle renderer for architecture.md; swap for mermaid-cli if sequence/ER diagrams are added.
+    lines = [ln.strip() for ln in body.splitlines() if ln.strip() and not ln.strip().startswith("%%")]
+    if not lines:
+        return None
+    header = lines[0].split()
+    if len(header) < 2 or header[0] not in {"graph", "flowchart"} or header[1] not in {"TD", "TB", "LR"}:
+        return None
+    direction = "LR" if header[1] == "LR" else "TD"
+
+    nodes: dict[str, tuple[str, bool]] = {}  # id -> (label, is_db)
+    order: list[str] = []
+    edges: list[tuple[str, str]] = []
+
+    def register_node(token: str) -> str | None:
+        m = MERMAID_NODE_RE.match(token.strip())
+        if not m:
+            return None
+        nid, db_lbl, rect_lbl = m.group(1), m.group(2), m.group(3)
+        if nid not in nodes:
+            nodes[nid] = (db_lbl or rect_lbl or nid, bool(db_lbl))
+            order.append(nid)
+        elif db_lbl or rect_lbl:
+            nodes[nid] = (db_lbl or rect_lbl, bool(db_lbl))
+        return nid
+
+    for ln in lines[1:]:
+        if "-->" in ln:
+            parts = [p.strip() for p in ln.split("-->")]
+            ids = [register_node(p) for p in parts]
+            if any(i is None for i in ids):
+                return None
+            for u, v in zip(ids, ids[1:]):
+                assert u is not None and v is not None
+                edges.append((u, v))
+        else:
+            if register_node(ln) is None:
+                return None
+
+    if not nodes:
+        return None
+
+    # Compute topological rank via bounded relaxation (cycle-safe)
+    rank: dict[str, int] = {n: 0 for n in order}
+    for _ in range(len(order)):
+        changed = False
+        for u, v in edges:
+            if rank[u] + 1 > rank[v] and rank[u] + 1 < len(order):
+                rank[v] = rank[u] + 1
+                changed = True
+        if not changed:
+            break
+
+    layers: dict[int, list[str]] = {}
+    for n in order:
+        layers.setdefault(rank[n], []).append(n)
+    sorted_ranks = sorted(layers)
+
+    node_w = {n: max(124, min(250, len(nodes[n][0]) * 7 + 28)) for n in order}
+    node_h = 38
+    gap_main = 56 if direction == "TD" else 52
+    gap_cross = 18 if direction == "TD" else 16
+    pad = 24
+
+    pos: dict[str, tuple[float, float]] = {}
+    if direction == "TD":
+        layer_widths = {
+            r: sum(node_w[n] for n in layers[r]) + gap_cross * max(0, len(layers[r]) - 1)
+            for r in sorted_ranks
+        }
+        max_w = max(layer_widths.values())
+        total_w = max_w + pad * 2
+        total_h = len(sorted_ranks) * node_h + max(0, len(sorted_ranks) - 1) * gap_main + pad * 2
+        for idx, r in enumerate(sorted_ranks):
+            y = pad + idx * (node_h + gap_main)
+            x = pad + (max_w - layer_widths[r]) / 2
+            for n in layers[r]:
+                pos[n] = (x, y)
+                x += node_w[n] + gap_cross
+    else:
+        col_widths = {r: max(node_w[n] for n in layers[r]) for r in sorted_ranks}
+        col_heights = {
+            r: len(layers[r]) * node_h + gap_cross * max(0, len(layers[r]) - 1) for r in sorted_ranks
+        }
+        max_h = max(col_heights.values())
+        total_w = sum(col_widths.values()) + max(0, len(sorted_ranks) - 1) * gap_main + pad * 2
+        total_h = max_h + pad * 2
+        x = float(pad)
+        for r in sorted_ranks:
+            y = pad + (max_h - col_heights[r]) / 2
+            for n in layers[r]:
+                dx = (col_widths[r] - node_w[n]) / 2
+                pos[n] = (x + dx, y)
+                y += node_h + gap_cross
+            x += col_widths[r] + gap_main
+
+    marker_id = f"rg-mm-arrow-{abs(hash(body)) % 100000}"
+    svg_edges: list[str] = []
+    for u, v in edges:
+        ux, uy = pos[u]
+        vx, vy = pos[v]
+        uw, vw = node_w[u], node_w[v]
+        if direction == "TD":
+            x1, y1 = ux + uw / 2, uy + node_h
+            x2, y2 = vx + vw / 2, vy
+            if y2 > y1:
+                my = (y1 + y2) / 2
+                d = f"M{x1:.1f},{y1:.1f} C{x1:.1f},{my:.1f} {x2:.1f},{my:.1f} {x2:.1f},{y2:.1f}"
+            else:
+                d = f"M{x1:.1f},{uy:.1f} C{x1:.1f},{uy - 24:.1f} {x2:.1f},{vy + node_h + 24:.1f} {x2:.1f},{vy + node_h:.1f}"
+        else:
+            x1, y1 = ux + uw, uy + node_h / 2
+            x2, y2 = vx, vy + node_h / 2
+            if x2 > x1:
+                mx = (x1 + x2) / 2
+                d = f"M{x1:.1f},{y1:.1f} C{mx:.1f},{y1:.1f} {mx:.1f},{y2:.1f} {x2:.1f},{y2:.1f}"
+            else:
+                # Cycle back-edge routed cleanly below the two nodes
+                by = max(uy, vy) + node_h + 24
+                d = f"M{ux + uw / 2:.1f},{uy + node_h:.1f} C{ux + uw / 2:.1f},{by:.1f} {vx + vw / 2:.1f},{by:.1f} {vx + vw / 2:.1f},{vy + node_h:.1f}"
+                total_h = max(total_h, by + 16)
+        svg_edges.append(f'<path class="rg-mm-edge" d="{d}" marker-end="url(#{marker_id})" />')
+
+    svg_nodes: list[str] = []
+    for n in order:
+        x, y = pos[n]
+        w = node_w[n]
+        label, is_db = nodes[n]
+        cls = "rg-mm-node rg-mm-node-db" if is_db else "rg-mm-node"
+        rx = 18 if is_db else 8
+        svg_nodes.append(
+            f'<g class="{cls}">'
+            f'<rect x="{x:.1f}" y="{y:.1f}" width="{w}" height="{node_h}" rx="{rx}" />'
+            f'<text x="{x + w / 2:.1f}" y="{y + node_h / 2 + 4:.1f}" text-anchor="middle">{html_escape(label)}</text>'
+            "</g>"
+        )
+
+    title = "Workspace dependency diagram" if direction == "TD" else "Indexing and query data-flow diagram"
+    return (
+        f'<div class="rg-mermaid-diagram" role="img" aria-label="{title}">'
+        f'<svg viewBox="0 0 {total_w:.0f} {total_h:.0f}" width="{total_w:.0f}" height="{total_h:.0f}" xmlns="http://www.w3.org/2000/svg">'
+        f'<defs><marker id="{marker_id}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">'
+        '<path d="M 0 1 L 10 5 L 0 9 z" class="rg-mm-arrow" /></marker></defs>'
+        + "".join(svg_edges)
+        + "".join(svg_nodes)
+        + "</svg></div>\n"
+    )
+
+
 def transform_markdown(text: str, source_path: Path, url_map: dict[str, str], escape_mustache: bool = False) -> str:
     """Rewrite relative links outside fenced code blocks and inline code spans."""
     out_chunks: list[str] = []
@@ -166,6 +320,8 @@ def transform_markdown(text: str, source_path: Path, url_map: dict[str, str], es
     in_fence = False
     fence_char = ""
     fence_len = 0
+    mermaid_buf: list[str] | None = None
+    mermaid_open_line = ""
 
     def flush_prose() -> None:
         if prose_buf:
@@ -181,18 +337,40 @@ def transform_markdown(text: str, source_path: Path, url_map: dict[str, str], es
                 in_fence = True
                 fence_char = marker[0]
                 fence_len = len(marker)
-                out_chunks.append(line)
+                info = line[m.end() :].strip().lower()
+                if info == "mermaid":
+                    mermaid_buf = []
+                    mermaid_open_line = line
+                else:
+                    out_chunks.append(line)
                 continue
             elif marker[0] == fence_char and len(marker) >= fence_len and line.strip() == marker:
                 in_fence = False
-                out_chunks.append(line)
+                if mermaid_buf is not None:
+                    svg = render_mermaid_graph_svg("".join(mermaid_buf))
+                    if svg is not None:
+                        out_chunks.append(svg)
+                    else:
+                        out_chunks.append(mermaid_open_line)
+                        out_chunks.extend(mermaid_buf)
+                        out_chunks.append(line)
+                    mermaid_buf = None
+                    mermaid_open_line = ""
+                else:
+                    out_chunks.append(line)
                 continue
 
         if in_fence:
-            out_chunks.append(line)
+            if mermaid_buf is not None:
+                mermaid_buf.append(line)
+            else:
+                out_chunks.append(line)
         else:
             prose_buf.append(line)
 
+    if mermaid_buf is not None:
+        out_chunks.append(mermaid_open_line)
+        out_chunks.extend(mermaid_buf)
     flush_prose()
     return "".join(out_chunks)
 
