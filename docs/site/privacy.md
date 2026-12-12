@@ -4,7 +4,9 @@
 
 ## 读取什么
 
-你为其建立索引的项目中的文件，范围遵循[配置](guide/configuration.md)中说明的规则：被 `.gitignore`、`config.toml` 和默认跳过列表排除的内容从不读取。
+你为其建立索引的项目中的文件，范围遵循[配置](guide/configuration.md)中说明的规则：被 `.gitignore`、`config.toml` 和默认跳过列表排除的内容从不纳入索引。
+
+当你显式使用 `rem-graph node` / `rem_graph_node` 读取单个 Markdown 文档（`.md`、`.mdx`、`.markdown`）时，RemGraph 会直接从磁盘读取该文件而不写入索引。`.gitignore` 与 `[indexing] exclude` 不会阻止显式 Markdown 读取，但符号链接、`..` 路径逃逸、`.git`、`.rem-graph/`、默认依赖目录（`node_modules`、`target` 等）以及超过 `indexing.max_file_size` 的文件始终会被拒绝。
 
 ## 写入什么
 
@@ -15,7 +17,7 @@
 | `<项目>/.rem-graph/diagnostics/`                                                                                                     | 诊断日志                                                                                                                             | `init`、`index` 和 `sync`，仅在使用 `--debug` 时                                |
 | 你指定的文件                                                                                                                         | 诊断日志                                                                                                                             | `init`、`index` 或 `sync` 的 `--debug-log <文件>`                               |
 | 你指定的文件                                                                                                                         | JSON 格式的整张图                                                                                                                    | `rem-graph export -o <文件>`                                                    |
-| Agent 和编辑器的配置文件                                                                                                             | `rem-graph` MCP 条目，以及位于 `<!-- REM_GRAPH_START -->` 和 `<!-- REM_GRAPH_END -->` 之间的说明                                     | `rem-graph install`                                                             |
+| 项目级 Agent 配置、Hook、Skill 与根目录说明（`<项目>/.claude/`、`.agents/`、`.codex/`、`.cursor/`、`AGENTS.md`、`CLAUDE.md`、`.mcp.json`、`.vscode/mcp.json` 等） | 项目级 `rem-graph` MCP 条目、默认保护/ponytail Hook（除非传 `--no-hooks`）、内嵌 Skill 文件，以及位于 `<!-- REM_GRAPH_START -->` 与 `<!-- REM_GRAPH_END -->` 之间的说明区块 | `rem-graph install`（仅项目级，从不修改用户全局配置） |
 | 项目自己的 Agent 配置文件（`.vscode/mcp.json`、`.zed/settings.json` 等）                                                             | 固定指向该项目的 `rem-graph` 条目                                                                                                    | `rem-graph init --target=<编辑器>`                                              |
 | 各 Agent 的 Skill 目录                                                                                                               | RemGraph Skill                                                                                                                       | `rem-graph skill install`                                                       |
 | shell 的补全目录                                                                                                                     | 补全脚本                                                                                                                             | `rem-graph completions <shell> --install`                                       |

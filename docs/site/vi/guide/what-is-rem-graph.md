@@ -32,11 +32,18 @@ Dòng lệnh và các tool MCP chạy cùng một engine. `rem-graph explore` in
 
 ## Cùng một câu trả lời mỗi lần
 
-RemGraph không chứa mô hình ngôn ngữ lớn và không chạy suy luận LLM. Mô hình duy nhất đi kèm là bảng embedding tĩnh mà `explore` dùng để định vị code từ câu hỏi bằng ngôn ngữ tự nhiên; bản thân đồ thị không phụ thuộc vào mô hình này. Quá trình phân tích và phân giải mang tính tất định, nên cùng tập file và cấu hình sẽ tạo ra cùng một index và cùng câu hỏi luôn cho ra cùng kết quả trên mọi máy. Lệnh cập nhật tăng dần `rem-graph sync` hội tụ hoàn toàn với bản dựng lại từ đầu, và bộ test của dự án kiểm chứng điều này theo từng byte.
+RemGraph không chứa mô hình ngôn ngữ lớn và không gọi dịch vụ AI bên ngoài. Để định vị code từ câu hỏi bằng ngôn ngữ tự nhiên, `semantic` và `explore` kết hợp xếp hạng BM25 cục bộ với một bảng embedding tĩnh tùy chọn (`potion-code-16M-v2`, khoảng 32 MB, chạy ngoại tuyến) nhằm tìm các symbol xuất phát; bản thân đồ thị mã nguồn không bao giờ phụ thuộc vào mô hình này. Quá trình phân tích và phân giải mang tính tất định, nên cùng tập file và cấu hình luôn tạo ra cùng một index và cùng câu hỏi cấu trúc luôn cho ra cùng kết quả trên mọi máy. Lệnh cập nhật tăng dần `rem-graph sync` hội tụ hoàn toàn với bản dựng lại từ đầu, và bộ test của dự án kiểm chứng điều này theo từng byte.
+
+Bên trên đồ thị nền, RemGraph bổ sung các lớp cấu trúc do nhóm bạn làm chủ:
+
+- **Từ điển thuật ngữ (`rem-graph terms`):** ánh xạ tất định các cụm từ nghiệp vụ của dự án sang symbol mã nguồn.
+- **Luồng nghiệp vụ (`rem-graph flows`):** ghi nhận các hành trình nhiều bước gắn với symbol thật và kiểm chứng khi code thay đổi.
+- **Layer-Lens (`rem-graph init --parent`):** tách biệt các worktree theo nhánh dưới dạng layer delta nhẹ dùng chung index gốc.
+- **Đọc tài liệu Markdown (`rem-graph node <doc.md>`):** trả về dàn ý tiêu đề và từng mục cụ thể mà không cần nạp cả file dài vào ngữ cảnh.
 
 ## Những điều RemGraph không làm
 
-- **Không tìm theo độ tương tự mơ hồ.** Công cụ trả lời câu hỏi về cấu trúc có thật trong code, không đoán code dựa trên "ý nghĩa na ná".
+- **Không suy luận LLM và không dùng cơ sở dữ liệu vector trên cloud.** Tìm kiếm ngữ nghĩa lai cục bộ chỉ giúp tìm đúng symbol xuất phát; RemGraph không tóm tắt code bằng LLM và không gửi embedding ra ngoài.
 - **Không phán xét đúng sai.** Công cụ chỉ ra quan hệ và phạm vi ảnh hưởng; code có đúng hay không vẫn thuộc về trình biên dịch, linter và bộ test của bạn.
 - **Không biết hành vi chỉ xuất hiện lúc chạy (runtime).** Reflection, callback đăng ký lúc chạy và lời gọi tạo từ chuỗi không để lại cạnh tĩnh, nên đường đi qua chúng không xuất hiện. Lời gọi qua interface hoặc trait có nhiều triển khai sẽ được báo đúng bản chất đó thay vì gán cứng vào một triển khai.
 - **Tập ngôn ngữ cố định.** File thuộc ngôn ngữ mà RemGraph không phân tích sẽ không nằm trong đồ thị. [Ngôn ngữ hỗ trợ (English)](../../../languages.md) liệt kê những gì từng cấp ngôn ngữ trích xuất được.

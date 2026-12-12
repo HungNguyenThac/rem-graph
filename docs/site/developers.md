@@ -27,6 +27,7 @@ Rust 版本固定在 `rust-toolchain.toml` 中；编译 SQLite 和各语言的�
 | `rem-graph-store`   | SQLite 表结构、迁移、全文检索和查询   |
 | `rem-graph-resolve` | 导入和名称匹配，以及框架解析器        |
 | `rem-graph-graph`   | 图遍历、影响范围、搜索排序            |
+| `rem-graph-embed`   | 静态 embedding 加载与混合语义排序     |
 | `rem-graph-mcp`     | MCP 服务及其工具                      |
 | `rem-graph-watch`   | 增量同步和文件监听                    |
 | `rem-graph-daemon`  | 后台进程及其锁和登记                  |

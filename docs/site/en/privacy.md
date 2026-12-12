@@ -5,7 +5,12 @@ This page lists everything RemGraph reads, writes and connects to, so you can de
 ## What it reads
 
 The files of the project you index, within the rules described in [Configuration](guide/configuration.md): what
-`.gitignore`, `config.toml` and the default skip lists leave out is never read.
+`.gitignore`, `config.toml` and the default skip lists leave out is never indexed.
+
+When you explicitly ask `rem-graph node` / `rem_graph_node` to read a Markdown document (`.md`, `.mdx`, `.markdown`),
+it reads that single file directly from disk without indexing it. `[indexing] exclude` and `.gitignore` do not block
+explicit Markdown reads, but symlinks, `..` traversal, `.git`, `.rem-graph/`, default dependency directories
+(`node_modules`, `target`, etc.), and files above `indexing.max_file_size` are always refused.
 
 ## What it writes
 
@@ -16,7 +21,7 @@ The files of the project you index, within the rules described in [Configuration
 | `<project>/.rem-graph/diagnostics/`                                                                                                | Diagnostic logs                                                                                                                                           | `init`, `index` and `sync`, only with `--debug`                                                                       |
 | The file you name                                                                                                                  | A diagnostic log                                                                                                                                          | `--debug-log <FILE>` on `init`, `index` or `sync`                                                                     |
 | The file you name                                                                                                                  | The whole graph as JSON                                                                                                                                   | `rem-graph export -o <FILE>`                                                                                          |
-| Your agents' and editors' config files                                                                                             | The `rem-graph` MCP entry, and instruction blocks between `<!-- REM_GRAPH_START -->` and `<!-- REM_GRAPH_END -->`                                         | `rem-graph install`                                                                                                   |
+| Project-local agent configs, hooks, skills, and root instructions (`<project>/.claude/`, `.agents/`, `.codex/`, `.cursor/`, `AGENTS.md`, `CLAUDE.md`, `.mcp.json`, `.vscode/mcp.json`, etc.) | Project-local `rem-graph` MCP entries, default guard/ponytail hooks (unless `--no-hooks`), embedded skill files, and marker-fenced blocks between `<!-- REM_GRAPH_START -->` and `<!-- REM_GRAPH_END -->` | `rem-graph install` (project-local only; never edits user-wide configs)                                               |
 | A project's own agent config files (`.vscode/mcp.json`, `.zed/settings.json` and so on)                                            | A `rem-graph` entry pinned to that project                                                                                                                | `rem-graph init --target=<editor>`                                                                                    |
 | Your agents' skill directories                                                                                                     | The RemGraph skill                                                                                                                                        | `rem-graph skill install`                                                                                             |
 | Your shell's completion directory                                                                                                  | A completion script                                                                                                                                       | `rem-graph completions <shell> --install`                                                                             |

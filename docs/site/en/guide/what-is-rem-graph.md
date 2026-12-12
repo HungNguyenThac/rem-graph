@@ -41,16 +41,24 @@ The command line and the MCP tools run the same engine. `rem-graph explore` prin
 
 ## The same answer every time
 
-RemGraph contains no language model and does no inference. Its one model is a static embedding table that
-`explore` uses to locate code from a plain-language question; the graph itself never depends on it. Parsing and
-resolution are deterministic, so the same files and configuration produce the same index, and the same question returns the same
-answer, on any machine. An incremental `rem-graph sync` converges with a full rebuild, and the project's test suite
-checks that byte for byte.
+RemGraph contains no language model and calls no external AI service. For plain-language discovery, `semantic` and
+`explore` combine local BM25 ranking with an optional static embedding table (`potion-code-16M-v2`, ~32 MB, offline) to
+locate starting symbols; the code graph itself never depends on it. Parsing and resolution are deterministic, so the
+same files and configuration produce the same index, and the same structural question returns the same answer on any
+machine. An incremental `rem-graph sync` converges with a full rebuild, and the project's test suite checks that byte
+for byte.
+
+On top of the base graph, RemGraph adds project-level structures you own:
+
+- **Project terms (`rem-graph terms`)** map your domain phrases deterministically to code symbols.
+- **Business flows (`rem-graph flows`)** record multi-step journeys anchored to real symbols and checked against edits.
+- **Layer-Lens (`rem-graph init --parent`)** isolates feature-branch worktrees as lightweight delta layers over a shared parent index.
+- **Markdown reading (`rem-graph node <doc.md>`)** returns heading outlines and targeted sections without loading whole documents into context.
 
 ## What it does not do
 
-- **No similarity search.** It answers questions about the structure that is in the code. It does not find code by
-  "roughly what it means".
+- **No LLM reasoning or cloud vector DB.** Local hybrid search only locates candidate symbols; RemGraph does not
+  summarize code with a language model or upload embeddings anywhere.
 - **No judgement.** It shows relationships and reach. Whether the code is correct is still a question for your
   compiler, linter and tests.
 - **No runtime knowledge.** Reflection, callbacks registered at runtime and calls built from strings leave no static

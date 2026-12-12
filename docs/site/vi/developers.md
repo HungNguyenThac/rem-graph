@@ -27,6 +27,7 @@ Workspace gồm các crate phụ thuộc một chiều từ các kiểu dữ li�
 | `rem-graph-store`   | lược đồ SQLite, migration, full-text search và truy vấn          |
 | `rem-graph-resolve` | phân giải import, tên và các bộ phân giải framework              |
 | `rem-graph-graph`   | duyệt đồ thị, tính impact, xếp hạng tìm kiếm                     |
+| `rem-graph-embed`   | bộ nạp embedding tĩnh và xếp hạng tìm kiếm ngữ nghĩa lai         |
 | `rem-graph-mcp`     | MCP server và các tool                                           |
 | `rem-graph-watch`   | đồng bộ tăng dần (`sync`) và theo dõi file                       |
 | `rem-graph-daemon`  | tiến trình nền, cơ chế khóa và đăng ký phiên                     |

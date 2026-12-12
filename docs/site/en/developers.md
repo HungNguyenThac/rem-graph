@@ -33,6 +33,7 @@ The workspace is a set of crates with one direction of dependency, from shared t
 | `rem-graph-store`   | the SQLite schema, migrations, full-text search and queries |
 | `rem-graph-resolve` | import and name resolution, and framework resolvers         |
 | `rem-graph-graph`   | traversal, impact, search ranking                           |
+| `rem-graph-embed`   | static embedding loader and hybrid semantic ranking         |
 | `rem-graph-mcp`     | the MCP server and its tools                                |
 | `rem-graph-watch`   | incremental sync and file watching                          |
 | `rem-graph-daemon`  | the background process, its locks and registries            |

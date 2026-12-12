@@ -27,8 +27,21 @@ deprioritize = ["vendor/**"]
 | `indexing.ignore_paths`  | Android 的 `res/` 资源目录                                       | 默认跳过的路径规则，写法与 `.gitignore` 相同。                                                                                                                   |
 | `indexing.max_file_size` | `1048576`（1 MiB）                                               | 超过此大小的文件只记录，不解析。                                                                                                                                 |
 | `indexing.deprioritize`  | 无                                                               | 仍然索引，但在 `search` 和 `explore` 中排在你自己的代码之后的路径。                                                                                              |
-| `watch.enabled`          | `true`                                                           | 后台进程是否监听文件。                                                                                                                                           |
-| `watch.debounce_ms`      | `2000`                                                           | 监听等待一连串变化平息的时间。                                                                                                                                   |
+| `watch.enabled`             | `true`                                                           | 后台进程是否监听文件。                                                                                                                                           |
+| `watch.debounce_ms`         | `2000`                                                           | 监听等待一连串变化平息的时间。                                                                                                                                   |
+| `explore.default_mode`      | `"full"`                                                         | 未显式传入 `mode` 时 `explore` 的默认输出模式：`"full"`（含源码）或 `"skeleton"`（仅结构、签名与行号范围）。                                                     |
+| `node.large_file_lines`     | `200`                                                            | 文件行数超过该阈值且未传 `offset`/`limit` 时，`node` 先返回符号地图而非整文件源码。设为 `0` 关闭（仍受 2000 行上限约束）。                                       |
+| `node.max_slice_lines`      | `200`                                                            | `node` 显式文件切片（`limit` 或行号范围）单次返回的最大行数。设为 `0` 关闭。                                                                                     |
+| `terms.file`                | `.rem-graph/terms.json`                                          | 相对项目根目录的术语表路径，供 `explore` 与 `semantic` 使用。                                                                                                    |
+| `terms.ignore_diacritics`   | `false`                                                          | 匹配术语短语时忽略变音符号。                                                                                                                                     |
+| `terms.explore_note`        | `false`                                                          | 在 `explore` 输出中注明本次查询命中的术语。                                                                                                                      |
+| `flows.dir`                 | `.rem-graph/flows`                                               | 相对项目根目录的业务流程 TOML 声明目录。                                                                                                                         |
+| `daemon.share_queries`      | `true`                                                           | 将 MCP 工具调用转发至项目共享 daemon，使单进程在内存中复用索引。                                                                                                 |
+| `daemon.memory_limit_mb`    | `1536`                                                           | daemon 常驻内存持续超过该 MiB 上限时自动重启以释放内存（`0` 表示不限制）。                                                                                       |
+| `daemon.log_retention_days` | `7`                                                              | 清理早于该天数的 `daemon.log` 记录（`0` 表示全部保留）。                                                                                                         |
+| `layers.reanchor`           | `"manual"`                                                       | 子 worktree 层重新锚定到父索引的时机：`"manual"`（仅通过 `rem-graph sync --reanchor`）或 `"auto"`（父索引前进到当前分支已包含的提交时自动重锚）。               |
+
+`[terms]`、`[flows]`、`[daemon]`、`[layers]`、`[node]` 或 `[explore]` 中出现无效配置项时，仅记录警告并回退该节默认值，不会导致整个配置文件失败。
 
 项目的 `.gitignore` 同样生效，包括根目录和各子目录自己的 `.gitignore`：它们忽略的文件，RemGraph 不会索引。修改 `config.toml` 或任一 `.gitignore` 后无需重启即可生效；如果没有后台进程在运行，请执行 `rem-graph sync`。
 
