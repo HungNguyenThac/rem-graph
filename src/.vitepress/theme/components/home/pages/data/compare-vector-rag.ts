@@ -4,10 +4,9 @@ const STEP_1_CMD =
   "curl -fsSL https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/install.sh | sh\nrem-graph init .";
 
 const STEP_2_CMD =
-  "rem-graph terms guide\nrem-graph semantic \"retry backoff policy\" -p .\nrem-graph explore \"retry backoff policy\" -p .";
+  'rem-graph terms guide\nrem-graph semantic "retry backoff policy" -p .\nrem-graph explore "retry backoff policy" -p .';
 
-const STEP_3_CMD =
-  "rem-graph install --target=claude,cursor --yes\nrem-graph flows check -p .";
+const STEP_3_CMD = "rem-graph install --target=claude,cursor --yes\nrem-graph flows check -p .";
 
 const HYBRID_SNIPPET =
   'rem-graph explore "strip ANSI color" -p .\n# 1) Terms Gate exact match (17% -> 96%)\n# 2) BM25/FTS5 + optional 32 MB offline embeddings\n# 3) Deterministic call-graph expansion (9 ms p50)';
@@ -27,7 +26,8 @@ export const COMPARE_VECTOR_RAG_DATA: LocalizedComparePage = {
         kind: "flow",
         diagram: "compare-vector-rag",
         alt: "Animated comparison flow contrasting chunked cosine-similarity Vector-only RAG against RemGraph deterministic Terms Gate, 32 MB offline embeddings, and exact call-graph expansion at 9 ms p50",
-        caption: "Probabilistic text chunks vs deterministic GraphRAG with exact AST call edges (9 ms p50 · 0 LLM).",
+        caption:
+          "Probabilistic text chunks vs deterministic GraphRAG with exact AST call edges (9 ms p50 · 0 LLM).",
       },
     },
     stats: [
@@ -192,27 +192,31 @@ export const COMPARE_VECTOR_RAG_DATA: LocalizedComparePage = {
     adoption: {
       eyebrow: "3-STEP ADOPTION",
       title: "Replace fragile chunked RAG with local GraphRAG in 3 steps",
-      description: "Drop the Docker vector stack and external embedding keys. Index once into SQLite/FTS5 and serve every agent locally.",
+      description:
+        "Drop the Docker vector stack and external embedding keys. Index once into SQLite/FTS5 and serve every agent locally.",
       theme: "dark",
       steps: [
         {
           num: "STEP 01",
           title: "Install RemGraph & build the local graph",
-          description: "Install the single Rust binary and parse all 38 supported languages into .rem-graph/ with zero containers.",
+          description:
+            "Install the single Rust binary and parse all 38 supported languages into .rem-graph/ with zero containers.",
           codeTitle: "Install & init",
           code: STEP_1_CMD,
         },
         {
           num: "STEP 02",
           title: "Seed Terms & test hybrid explore",
-          description: "Add domain phrases in .rem-graph/terms.json and compare semantic + graph-expanded retrieval locally.",
+          description:
+            "Add domain phrases in .rem-graph/terms.json and compare semantic + graph-expanded retrieval locally.",
           codeTitle: "Terms & hybrid query",
           code: STEP_2_CMD,
         },
         {
           num: "STEP 03",
           title: "Connect MCP & enable flow checks",
-          description: "Wire RemGraph MCP tools into Claude Code, Cursor, Codex, or OpenCode and validate business flows in CI.",
+          description:
+            "Wire RemGraph MCP tools into Claude Code, Cursor, Codex, or OpenCode and validate business flows in CI.",
           codeTitle: "Wire MCP & CI flows",
           code: STEP_3_CMD,
         },
@@ -307,7 +311,8 @@ export const COMPARE_VECTOR_RAG_DATA: LocalizedComparePage = {
     matrix: {
       eyebrow: "核心能力逐项对比",
       title: "RemGraph 对比纯向量 Code RAG",
-      description: "剖析为何仅靠语义相似度无法胜任代码影响面分析，以及 RemGraph 如何以图谱结构兜底。",
+      description:
+        "剖析为何仅靠语义相似度无法胜任代码影响面分析，以及 RemGraph 如何以图谱结构兜底。",
       scrollHint: "左右滑动查看完整对比矩阵 →",
       criterionColLabel: "对比维度",
       remgraphColLabel: "RemGraph（图谱 + 混合检索）",
@@ -319,12 +324,14 @@ export const COMPARE_VECTOR_RAG_DATA: LocalizedComparePage = {
           remgraph: {
             status: "yes",
             summary: "9 ms p50 真实 AST 调用/导入图",
-            detail: "基于 38 种解析器提取的确定性边关系执行 callers、callees 与 impact --depth N，不靠文本相似度猜测。",
+            detail:
+              "基于 38 种解析器提取的确定性边关系执行 callers、callees 与 impact --depth N，不靠文本相似度猜测。",
           },
           alternative: {
             status: "no",
             summary: "缺少结构化调用边",
-            detail: "余弦 Top-K 只会召回措辞接近的片段（注释、测试或相似工具函数），漏掉命名不同的间接调用方。",
+            detail:
+              "余弦 Top-K 只会召回措辞接近的片段（注释、测试或相似工具函数），漏掉命名不同的间接调用方。",
           },
         },
         {
@@ -333,12 +340,14 @@ export const COMPARE_VECTOR_RAG_DATA: LocalizedComparePage = {
           remgraph: {
             status: "yes",
             summary: "Layer-Lens：8.1 s / 3.0 MiB 增量层",
-            detail: "主分支单一 SQLite/FTS5 索引支撑全部并行工作树，MVCC 增量层比整库复制小 980 倍。",
+            detail:
+              "主分支单一 SQLite/FTS5 索引支撑全部并行工作树，MVCC 增量层比整库复制小 980 倍。",
           },
           alternative: {
             status: "no",
             summary: "切片过期或整分支重复向量化",
-            detail: "向量库通常只索引主分支；隔离特性分支需要复制向量集合并重新调用 Embedding 计算。",
+            detail:
+              "向量库通常只索引主分支；隔离特性分支需要复制向量集合并重新调用 Embedding 计算。",
           },
         },
         {
@@ -347,12 +356,14 @@ export const COMPARE_VECTOR_RAG_DATA: LocalizedComparePage = {
           remgraph: {
             status: "yes",
             summary: "Git 追踪 Terms 将命中率从 17% 提至 96%",
-            detail: "团队维护 .rem-graph/terms.json，在混合排序前直接把领域短语锁定到真实符号锚点。",
+            detail:
+              "团队维护 .rem-graph/terms.json，在混合排序前直接把领域短语锁定到真实符号锚点。",
           },
           alternative: {
             status: "partial",
             summary: "依赖通用向量的概率近似",
-            detail: "通用语义模型难以准确理解内部专有业务黑话，同义短语在不同提交间召回结果不稳定。",
+            detail:
+              "通用语义模型难以准确理解内部专有业务黑话，同义短语在不同提交间召回结果不稳定。",
           },
         },
         {
@@ -361,7 +372,8 @@ export const COMPARE_VECTOR_RAG_DATA: LocalizedComparePage = {
           remgraph: {
             status: "yes",
             summary: "内置 flows show 证据与 flows check 门禁",
-            detail: "通过 flows show 查看声明的 [entry] → [logic] → [storage] 流程实测调用证据，并在 CI 用 flows check 拦截缺失或歧义步骤。",
+            detail:
+              "通过 flows show 查看声明的 [entry] → [logic] → [storage] 流程实测调用证据，并在 CI 用 flows check 拦截缺失或歧义步骤。",
           },
           alternative: {
             status: "no",
@@ -375,12 +387,14 @@ export const COMPARE_VECTOR_RAG_DATA: LocalizedComparePage = {
           remgraph: {
             status: "yes",
             summary: "100% 本机 · 32 MB 离线模型 · 0 LLM",
-            detail: "可选语义检索在本地 CPU 运行 potion-code-16M-v2，零外网请求、零第三方接口依赖。",
+            detail:
+              "可选语义检索在本地 CPU 运行 potion-code-16M-v2，零外网请求、零第三方接口依赖。",
           },
           alternative: {
             status: "partial",
             summary: "常依赖云端 Embedding API 或本地 GPU",
-            detail: "调用云端向量接口会导致源码片段外发；自托管神经网络模型则显著提高 GPU 与内存运维成本。",
+            detail:
+              "调用云端向量接口会导致源码片段外发；自托管神经网络模型则显著提高 GPU 与内存运维成本。",
           },
         },
         {
@@ -403,7 +417,8 @@ export const COMPARE_VECTOR_RAG_DATA: LocalizedComparePage = {
           remgraph: {
             status: "yes",
             summary: "单二进制 · 70–525 MiB 守护进程内存",
-            detail: "无需 Docker 向量库容器、无需 Python 环境与 GPU，一个 MIT Rust 二进制直连 SQLite/FTS5。",
+            detail:
+              "无需 Docker 向量库容器、无需 Python 环境与 GPU，一个 MIT Rust 二进制直连 SQLite/FTS5。",
           },
           alternative: {
             status: "no",
@@ -445,7 +460,8 @@ export const COMPARE_VECTOR_RAG_DATA: LocalizedComparePage = {
     adoption: {
       eyebrow: "三步接入",
       title: "3 步用本机 GraphRAG 替代脆弱的切片向量方案",
-      description: "卸掉 Docker 向量库与外部 API Key，一份本机 SQLite/FTS5 索引即可服务全部编码助手。",
+      description:
+        "卸掉 Docker 向量库与外部 API Key，一份本机 SQLite/FTS5 索引即可服务全部编码助手。",
       theme: "dark",
       steps: [
         {
@@ -465,7 +481,8 @@ export const COMPARE_VECTOR_RAG_DATA: LocalizedComparePage = {
         {
           num: "步骤 03",
           title: "接入 MCP 并开启流程校验",
-          description: "为 Claude Code、Cursor、Codex、OpenCode 写入 MCP 配置并在 CI 中启用 flows check。",
+          description:
+            "为 Claude Code、Cursor、Codex、OpenCode 写入 MCP 配置并在 CI 中启用 flows check。",
           codeTitle: "接入 MCP 与 CI 流程校验",
           code: STEP_3_CMD,
         },
@@ -547,7 +564,8 @@ export const COMPARE_VECTOR_RAG_DATA: LocalizedComparePage = {
         kind: "flow",
         diagram: "compare-vector-rag",
         alt: "Sơ đồ động đối chiếu RAG chỉ dùng vector cắt khúc theo độ tương đồng cosine với RemGraph GraphRAG kết hợp Terms Gate, embedding 32 MB ngoại tuyến và đồ thị gọi AST 9 ms p50",
-        caption: "Cắt khúc xác suất theo cosine so với GraphRAG xác định dùng cạnh gọi AST có thật (9 ms p50 · 0 LLM).",
+        caption:
+          "Cắt khúc xác suất theo cosine so với GraphRAG xác định dùng cạnh gọi AST có thật (9 ms p50 · 0 LLM).",
       },
     },
     stats: [
@@ -626,7 +644,8 @@ export const COMPARE_VECTOR_RAG_DATA: LocalizedComparePage = {
           alternative: {
             status: "no",
             summary: "Không thể chứng minh hay bác bỏ chuỗi gọi",
-            detail: "Kho vector không có khái niệm cạnh gọi có hướng hay cổng kiểm chứng kiến trúc.",
+            detail:
+              "Kho vector không có khái niệm cạnh gọi có hướng hay cổng kiểm chứng kiến trúc.",
           },
         },
         {
@@ -711,27 +730,31 @@ export const COMPARE_VECTOR_RAG_DATA: LocalizedComparePage = {
     adoption: {
       eyebrow: "ÁP DỤNG TRONG 3 BƯỚC",
       title: "Thay RAG cắt khúc mong manh bằng GraphRAG cục bộ trong 3 bước",
-      description: "Bỏ stack Docker vector DB và API key ngoài. Lập index một lần vào SQLite/FTS5 để cấp ngữ cảnh cho mọi agent.",
+      description:
+        "Bỏ stack Docker vector DB và API key ngoài. Lập index một lần vào SQLite/FTS5 để cấp ngữ cảnh cho mọi agent.",
       theme: "dark",
       steps: [
         {
           num: "BƯỚC 01",
           title: "Cài RemGraph & tạo đồ thị cục bộ",
-          description: "Cài một binary Rust duy nhất và phân tích 38 ngôn ngữ vào .rem-graph/ không cần container.",
+          description:
+            "Cài một binary Rust duy nhất và phân tích 38 ngôn ngữ vào .rem-graph/ không cần container.",
           codeTitle: "Cài đặt & khởi tạo",
           code: STEP_1_CMD,
         },
         {
           num: "BƯỚC 02",
           title: "Nạp Terms & thử tìm kiếm lai",
-          description: "Thêm cụm từ nghiệp vụ vào .rem-graph/terms.json và so sánh trực tiếp tìm kiếm ngữ nghĩa + mở rộng đồ thị.",
+          description:
+            "Thêm cụm từ nghiệp vụ vào .rem-graph/terms.json và so sánh trực tiếp tìm kiếm ngữ nghĩa + mở rộng đồ thị.",
           codeTitle: "Terms & truy vấn lai",
           code: STEP_2_CMD,
         },
         {
           num: "BƯỚC 03",
           title: "Gắn MCP & bật kiểm tra luồng CI",
-          description: "Kết nối công cụ MCP cho Claude Code, Cursor, Codex hoặc OpenCode và chạy flows check trong CI.",
+          description:
+            "Kết nối công cụ MCP cho Claude Code, Cursor, Codex hoặc OpenCode và chạy flows check trong CI.",
           codeTitle: "Gắn MCP & flows CI",
           code: STEP_3_CMD,
         },

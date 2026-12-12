@@ -3,8 +3,7 @@ import type { LocalizedComparePage } from "../compare-types";
 const STEP_1_CMD =
   "curl -fsSL https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/install.sh | sh\nrem-graph init .";
 
-const STEP_2_CMD =
-  "rem-graph terms guide\nrem-graph terms check -p .\nrem-graph flows check -p .";
+const STEP_2_CMD = "rem-graph terms guide\nrem-graph terms check -p .\nrem-graph flows check -p .";
 
 const STEP_3_CMD =
   "rem-graph install --target=claude,cursor --yes --init\n# Or auto-detect installed clients in one project-local step:\nrem-graph install --target=auto --yes --init";
@@ -27,7 +26,8 @@ export const COMPARE_GREP_LSP_DATA: LocalizedComparePage = {
         kind: "flow",
         diagram: "compare-grep-lsp",
         alt: "Animated comparison flow contrasting multi-round grep and LSP cold-start loops against RemGraph 1-shot deterministic Terms Gate and MVCC call-graph retrieval at 9 ms p50",
-        caption: "Blind multi-round grep/LSP context burn vs RemGraph 1-shot deterministic retrieval (9 ms p50 · 0 LLM).",
+        caption:
+          "Blind multi-round grep/LSP context burn vs RemGraph 1-shot deterministic retrieval (9 ms p50 · 0 LLM).",
       },
     },
     stats: [
@@ -299,7 +299,8 @@ export const COMPARE_GREP_LSP_DATA: LocalizedComparePage = {
         kind: "flow",
         diagram: "compare-grep-lsp",
         alt: "动态对比流程图：上方为 grep 多轮盲搜与 LSP 冷启动循环消耗 Token，下方为 RemGraph 通过 Terms Gate 与 MVCC 调用图 9 ms p50 一次命中上下文",
-        caption: "多轮盲目 grep/LSP 试错对比 RemGraph 一次命中确定性图谱（9 ms p50 · 0 次 LLM 调用）。",
+        caption:
+          "多轮盲目 grep/LSP 试错对比 RemGraph 一次命中确定性图谱（9 ms p50 · 0 次 LLM 调用）。",
       },
     },
     stats: [
@@ -377,7 +378,8 @@ export const COMPARE_GREP_LSP_DATA: LocalizedComparePage = {
           alternative: {
             status: "no",
             summary: "无跨模块流程契约校验",
-            detail: "文本搜索与编辑器 LSP 关注单文件语法和类型，无法持续校验跨模块业务执行链是否发生漂移。",
+            detail:
+              "文本搜索与编辑器 LSP 关注单文件语法和类型，无法持续校验跨模块业务执行链是否发生漂移。",
           },
         },
         {
@@ -461,20 +463,23 @@ export const COMPARE_GREP_LSP_DATA: LocalizedComparePage = {
     adoption: {
       eyebrow: "三步接入",
       title: "3 分钟为现有 grep & LSP 工作流叠加上 RemGraph",
-      description: "无需云端账号、无需改造构建脚本。本机索引一次，补齐关键术语表并自动写入编码助手 MCP 配置。",
+      description:
+        "无需云端账号、无需改造构建脚本。本机索引一次，补齐关键术语表并自动写入编码助手 MCP 配置。",
       theme: "dark",
       steps: [
         {
           num: "步骤 01",
           title: "安装二进制并初始化本机索引",
-          description: "安装带 SHA-256 校验的 Rust 二进制，在项目目录生成 .rem-graph/ SQLite/FTS5 代码图谱。",
+          description:
+            "安装带 SHA-256 校验的 Rust 二进制，在项目目录生成 .rem-graph/ SQLite/FTS5 代码图谱。",
           codeTitle: "安装与初始化",
           code: STEP_1_CMD,
         },
         {
           num: "步骤 02",
           title: "配置 Terms 术语表与 Flows 校验",
-          description: "将团队业务短语提交至 .rem-graph/terms.json（命中率 17% → 96%），并持续校验核心流程链路。",
+          description:
+            "将团队业务短语提交至 .rem-graph/terms.json（命中率 17% → 96%），并持续校验核心流程链路。",
           codeTitle: "术语与流程校验",
           code: STEP_2_CMD,
         },
@@ -543,7 +548,8 @@ export const COMPARE_GREP_LSP_DATA: LocalizedComparePage = {
     cta: {
       eyebrow: "在你的仓库实测",
       title: "用自己的代码库对比一次 1-shot 图谱查询与盲目 grep。",
-      subtitle: "安装单个 MIT 协议 Rust 二进制，运行 rem-graph init .，两分钟内亲测 callers 与 explore 差异。",
+      subtitle:
+        "安装单个 MIT 协议 Rust 二进制，运行 rem-graph init .，两分钟内亲测 callers 与 explore 差异。",
       primaryCta: { label: "安装 RemGraph", href: "/download" },
       secondaryCta: { label: "阅读快速上手", href: "/docs/guide/quick-start" },
     },
@@ -563,7 +569,8 @@ export const COMPARE_GREP_LSP_DATA: LocalizedComparePage = {
         kind: "flow",
         diagram: "compare-grep-lsp",
         alt: "Sơ đồ động đối chiếu vòng lặp grep/LSP tốn token với luồng truy vấn 1-shot xác định của RemGraph qua Terms Gate và đồ thị MVCC trong 9 ms p50",
-        caption: "Vòng lặp grep/LSP đốt ngữ cảnh so với truy vấn đồ thị xác định 1-shot của RemGraph (9 ms p50 · 0 LLM).",
+        caption:
+          "Vòng lặp grep/LSP đốt ngữ cảnh so với truy vấn đồ thị xác định 1-shot của RemGraph (9 ms p50 · 0 LLM).",
       },
     },
     stats: [

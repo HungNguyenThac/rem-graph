@@ -39,7 +39,8 @@ export const SEARCH_DATA: LocalizedProductPage = {
         kind: "flow",
         diagram: "terms-hybrid",
         alt: "RemGraph Terms Gate and hybrid search pipeline mapping domain phrases through terms.json, FTS5, and offline embeddings to exact symbols",
-        caption: "Terms Gate resolves multilingual product vocabulary straight to exact symbol anchors before graph traversal.",
+        caption:
+          "Terms Gate resolves multilingual product vocabulary straight to exact symbol anchors before graph traversal.",
       },
     },
     stats: [
@@ -53,7 +54,7 @@ export const SEARCH_DATA: LocalizedProductPage = {
         eyebrow: "DETERMINISTIC TERMS GATE",
         title: "Bridge multilingual product language to exact code symbols",
         description:
-          "Product tickets talk about \"course stage\" or \"ansi escape stripping\", while source files hold opaque identifiers. Declare one-line mappings in .rem-graph/terms.json so both developers and coding agents jump straight to the verified symbols.",
+          'Product tickets talk about "course stage" or "ansi escape stripping", while source files hold opaque identifiers. Declare one-line mappings in .rem-graph/terms.json so both developers and coding agents jump straight to the verified symbols.',
         bullets: [
           "Supports multilingual and diacritic-tolerant business phrases with zero LLM inference.",
           "CI-verified with rem-graph terms check -p .: exits non-zero whenever any mapped symbol goes missing or two phrases collide.",
@@ -87,10 +88,26 @@ export const SEARCH_DATA: LocalizedProductPage = {
           kind: "table",
           columns: ["Query Set (168 / 160 queries)", "With Terms", "Without Terms"],
           rows: [
-            [{ text: "Declared phrases: explore hit", strong: true }, { text: "96.4% (0.964)", strong: true }, { text: "17.3% (0.173)" }],
-            [{ text: "Declared phrases: semantic top-5 hit", strong: true }, { text: "71.4% (0.714)", strong: true }, { text: "4.2% (0.042)" }],
-            [{ text: "Held-out phrases: explore hit" }, { text: "23.7% (0.237)" }, { text: "23.7% (0.237)" }],
-            [{ text: "60 commit tasks: anchor name recall" }, { text: "57.7% (0.577)" }, { text: "57.7% (0.577)" }],
+            [
+              { text: "Declared phrases: explore hit", strong: true },
+              { text: "96.4% (0.964)", strong: true },
+              { text: "17.3% (0.173)" },
+            ],
+            [
+              { text: "Declared phrases: semantic top-5 hit", strong: true },
+              { text: "71.4% (0.714)", strong: true },
+              { text: "4.2% (0.042)" },
+            ],
+            [
+              { text: "Held-out phrases: explore hit" },
+              { text: "23.7% (0.237)" },
+              { text: "23.7% (0.237)" },
+            ],
+            [
+              { text: "60 commit tasks: anchor name recall" },
+              { text: "57.7% (0.577)" },
+              { text: "57.7% (0.577)" },
+            ],
           ],
           note: "From docs/benchmark-comparison.md on a 39,451-file reference monorepo. Held-out phrases confirm Terms Gate never degrades non-matching queries.",
         },
@@ -109,7 +126,13 @@ export const SEARCH_DATA: LocalizedProductPage = {
         theme: "dark",
         visual: {
           kind: "code",
-          blocks: [{ id: "search-ci-check", title: "keep terms & flows current in CI", code: TOOLS_CI_CMD }],
+          blocks: [
+            {
+              id: "search-ci-check",
+              title: "keep terms & flows current in CI",
+              code: TOOLS_CI_CMD,
+            },
+          ],
           note: "Every file in potion-code-16M-v2 is SHA-256 verified by the installer and stored locally.",
         },
       },
@@ -138,7 +161,8 @@ export const SEARCH_DATA: LocalizedProductPage = {
     cta: {
       eyebrow: "DETERMINISTIC DISCOVERY",
       title: "Lift explore hit rate from 17% to 96% in your team's words",
-      subtitle: "Install RemGraph with the verified 32 MB offline model, add your first terms.json entries, and verify in CI.",
+      subtitle:
+        "Install RemGraph with the verified 32 MB offline model, add your first terms.json entries, and verify in CI.",
       primaryCta: { label: "Download RemGraph →", href: "/download" },
       secondaryCta: { label: "Explore CLI & MCP Tools", href: "/tools" },
     },
@@ -206,10 +230,26 @@ export const SEARCH_DATA: LocalizedProductPage = {
           kind: "table",
           columns: ["查询集（168 / 160 次）", "启用 Terms", "未启用 Terms"],
           rows: [
-            [{ text: "已声明短语：explore 命中率", strong: true }, { text: "96.4% (0.964)", strong: true }, { text: "17.3% (0.173)" }],
-            [{ text: "已声明短语：semantic Top-5 命中", strong: true }, { text: "71.4% (0.714)", strong: true }, { text: "4.2% (0.042)" }],
-            [{ text: "未声明保留短语：explore 命中" }, { text: "23.7% (0.237)" }, { text: "23.7% (0.237)" }],
-            [{ text: "60 个真实提交任务：锚点召回" }, { text: "57.7% (0.577)" }, { text: "57.7% (0.577)" }],
+            [
+              { text: "已声明短语：explore 命中率", strong: true },
+              { text: "96.4% (0.964)", strong: true },
+              { text: "17.3% (0.173)" },
+            ],
+            [
+              { text: "已声明短语：semantic Top-5 命中", strong: true },
+              { text: "71.4% (0.714)", strong: true },
+              { text: "4.2% (0.042)" },
+            ],
+            [
+              { text: "未声明保留短语：explore 命中" },
+              { text: "23.7% (0.237)" },
+              { text: "23.7% (0.237)" },
+            ],
+            [
+              { text: "60 个真实提交任务：锚点召回" },
+              { text: "57.7% (0.577)" },
+              { text: "57.7% (0.577)" },
+            ],
           ],
           note: "数据出自 docs/benchmark-comparison.md（39,451 文件参考仓库）。保留短语行验证 Terms 不会误伤非术语查询。",
         },
@@ -228,7 +268,9 @@ export const SEARCH_DATA: LocalizedProductPage = {
         theme: "dark",
         visual: {
           kind: "code",
-          blocks: [{ id: "search-ci-check", title: "在 CI 持续守护术语与流程", code: TOOLS_CI_CMD }],
+          blocks: [
+            { id: "search-ci-check", title: "在 CI 持续守护术语与流程", code: TOOLS_CI_CMD },
+          ],
           note: "potion-code-16M-v2 的每个文件均由安装脚本逐一校验 SHA-256 后落盘。",
         },
       },
@@ -271,13 +313,17 @@ export const SEARCH_DATA: LocalizedProductPage = {
       subtitle:
         "Kết hợp Terms Gate xác định (nâng tỉ lệ trúng explore từ 17% → 96%) với xếp hạng từ vựng SQLite BM25/FTS5 và mô hình embedding tĩnh 32 MB thuần CPU tùy chọn (minishlab/potion-code-16M-v2) — không API key, không gọi LLM.",
       primaryCta: { label: "Tải xuống RemGraph", href: "/download" },
-      secondaryCta: { label: "Xem số liệu Benchmark (English)", href: "/docs/dev/benchmark-comparison" },
+      secondaryCta: {
+        label: "Xem số liệu Benchmark (English)",
+        href: "/docs/dev/benchmark-comparison",
+      },
       theme: "light",
       visual: {
         kind: "flow",
         diagram: "terms-hybrid",
         alt: "Đường ống Terms Gate và tìm kiếm lai của RemGraph ánh xạ cụm từ nghiệp vụ qua terms.json, FTS5 và embedding ngoại tuyến tới đúng symbol",
-        caption: "Terms Gate phân giải cụm từ sản phẩm đa ngôn ngữ thẳng tới neo symbol chính xác trước khi duyệt đồ thị.",
+        caption:
+          "Terms Gate phân giải cụm từ sản phẩm đa ngôn ngữ thẳng tới neo symbol chính xác trước khi duyệt đồ thị.",
       },
     },
     stats: [
@@ -304,7 +350,11 @@ export const SEARCH_DATA: LocalizedProductPage = {
           kind: "code",
           blocks: [
             { id: "search-terms-json", title: ".rem-graph/terms.json", code: TERMS_JSON_SAMPLE },
-            { id: "search-terms-cli", title: "kiểm tra & truy vấn trên máy", code: SEARCH_CLI_SAMPLE },
+            {
+              id: "search-terms-cli",
+              title: "kiểm tra & truy vấn trên máy",
+              code: SEARCH_CLI_SAMPLE,
+            },
           ],
         },
       },
@@ -318,17 +368,36 @@ export const SEARCH_DATA: LocalizedProductPage = {
           "Khi bỏ qua mô hình 32 MB (REM_GRAPH_NO_MODEL=1) hoặc đặt REM_GRAPH_SEMANTIC=0, truy vấn tự hạ cấp mượt sang BM25/FTS5 + đồ thị.",
           "Mở rộng theo đồ thị: rem-graph explore lần theo callers/callees từ điểm neo để trả mã nguồn thực trên đĩa cùng vùng ảnh hưởng 3 bậc.",
         ],
-        cta: { label: "Xem phương pháp đo Benchmark (English) →", href: "/docs/dev/benchmark-comparison" },
+        cta: {
+          label: "Xem phương pháp đo Benchmark (English) →",
+          href: "/docs/dev/benchmark-comparison",
+        },
         reverse: true,
         theme: "surface",
         visual: {
           kind: "table",
           columns: ["Tập truy vấn (168 / 160 lượt)", "Có Terms", "Không Terms"],
           rows: [
-            [{ text: "Cụm từ khai báo: trúng explore", strong: true }, { text: "96.4% (0.964)", strong: true }, { text: "17.3% (0.173)" }],
-            [{ text: "Cụm từ khai báo: trúng semantic top-5", strong: true }, { text: "71.4% (0.714)", strong: true }, { text: "4.2% (0.042)" }],
-            [{ text: "Cụm từ ngoài bảng: trúng explore" }, { text: "23.7% (0.237)" }, { text: "23.7% (0.237)" }],
-            [{ text: "60 tác vụ commit: độ phủ neo tên" }, { text: "57.7% (0.577)" }, { text: "57.7% (0.577)" }],
+            [
+              { text: "Cụm từ khai báo: trúng explore", strong: true },
+              { text: "96.4% (0.964)", strong: true },
+              { text: "17.3% (0.173)" },
+            ],
+            [
+              { text: "Cụm từ khai báo: trúng semantic top-5", strong: true },
+              { text: "71.4% (0.714)", strong: true },
+              { text: "4.2% (0.042)" },
+            ],
+            [
+              { text: "Cụm từ ngoài bảng: trúng explore" },
+              { text: "23.7% (0.237)" },
+              { text: "23.7% (0.237)" },
+            ],
+            [
+              { text: "60 tác vụ commit: độ phủ neo tên" },
+              { text: "57.7% (0.577)" },
+              { text: "57.7% (0.577)" },
+            ],
           ],
           note: "Số liệu từ docs/benchmark-comparison.md trên monorepo 39,451 tệp. Hàng cụm từ ngoài bảng xác nhận Terms không làm giảm chất lượng truy vấn khác.",
         },
@@ -347,7 +416,13 @@ export const SEARCH_DATA: LocalizedProductPage = {
         theme: "dark",
         visual: {
           kind: "code",
-          blocks: [{ id: "search-ci-check", title: "giữ terms & flows luôn khớp trong CI", code: TOOLS_CI_CMD }],
+          blocks: [
+            {
+              id: "search-ci-check",
+              title: "giữ terms & flows luôn khớp trong CI",
+              code: TOOLS_CI_CMD,
+            },
+          ],
           note: "Mọi tệp của potion-code-16M-v2 đều được kiểm SHA-256 khi cài đặt và lưu cục bộ.",
         },
       },
@@ -376,7 +451,8 @@ export const SEARCH_DATA: LocalizedProductPage = {
     cta: {
       eyebrow: "ĐỊNH VỊ MÃ XÁC ĐỊNH",
       title: "Nâng tỉ lệ trúng explore từ 17% lên 96% bằng từ vựng dự án",
-      subtitle: "Cài RemGraph cùng mô hình ngoại tuyến 32 MB đã kiểm SHA-256, khai báo terms.json và kiểm chứng ngay trên CI.",
+      subtitle:
+        "Cài RemGraph cùng mô hình ngoại tuyến 32 MB đã kiểm SHA-256, khai báo terms.json và kiểm chứng ngay trên CI.",
       primaryCta: { label: "Tải xuống RemGraph →", href: "/download" },
       secondaryCta: { label: "Xem CLI & Công cụ MCP", href: "/tools" },
     },

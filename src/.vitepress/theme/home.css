@@ -67,8 +67,11 @@
 }
 
 .rgh-root {
-  --rgh-font-sans: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-  --rgh-font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+  --rgh-font-sans:
+    "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --rgh-font-mono:
+    "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco,
+    monospace;
 
   font-family: var(--rgh-font-sans);
   color: var(--rgh-ink);
@@ -76,7 +79,9 @@
   overflow-x: clip;
   min-height: 100vh;
   -webkit-font-smoothing: antialiased;
-  transition: background-color 0.2s ease, color 0.2s ease;
+  transition:
+    background-color 0.2s ease,
+    color 0.2s ease;
 }
 
 .rgh-root *,
@@ -173,7 +178,10 @@
   background: rgba(16, 185, 129, 0.16);
   border: 1px solid rgba(52, 211, 153, 0.45);
   color: #6ee7b7;
-  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+  transition:
+    background-color 0.16s ease,
+    border-color 0.16s ease,
+    color 0.16s ease;
 }
 
 .rgh-announcement-version:hover {
@@ -217,7 +225,11 @@
   color: var(--rgh-ink);
   box-shadow: 0 4px 20px var(--rgh-nav-shadow);
   backdrop-filter: blur(12px);
-  transition: background-color 0.25s ease, border-color 0.25s ease, color 0.25s ease, box-shadow 0.25s ease;
+  transition:
+    background-color 0.25s ease,
+    border-color 0.25s ease,
+    color 0.25s ease,
+    box-shadow 0.25s ease;
 }
 
 .rgh-nav.is-dark {
@@ -292,7 +304,9 @@
   border: none;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
 }
 
 .rgh-nav-btn:hover,
@@ -544,7 +558,9 @@
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
 }
 
 .rgh-lang-trigger:hover {
@@ -584,7 +600,10 @@
   visibility: hidden;
   pointer-events: none;
   transform: translateY(-4px);
-  transition: opacity 0.15s ease, transform 0.15s ease, visibility 0.15s ease;
+  transition:
+    opacity 0.15s ease,
+    transform 0.15s ease,
+    visibility 0.15s ease;
 }
 
 .rgh-lang-menu::before {
@@ -620,7 +639,9 @@
   font-size: 13px;
   font-weight: 500;
   color: inherit;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
 }
 
 .rgh-lang-option:hover {
@@ -669,7 +690,9 @@
   padding: 4px 7px;
   border-radius: 6px;
   color: var(--rgh-ink-muted);
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
 }
 
 .rgh-nav.is-dark .rgh-lang-link {
@@ -706,7 +729,9 @@
   background: var(--rgh-surface);
   color: inherit;
   cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
 }
 
 .rgh-theme-btn:hover {
@@ -728,7 +753,10 @@
   border: 1px solid var(--rgh-border);
   background: var(--rgh-surface);
   color: var(--rgh-ink) !important;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
 }
 
 .rgh-github-link:hover {
@@ -1014,7 +1042,9 @@
   color: var(--rgh-ink) !important;
   border: 1px solid var(--rgh-ink);
   background: transparent;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
 }
 
 .rgh-btn-outline:hover {
@@ -1098,7 +1128,13 @@
   flex-direction: column;
   gap: 16px;
   mask-image: linear-gradient(to right, transparent 0%, black 8%, black 92%, transparent 100%);
-  -webkit-mask-image: linear-gradient(to right, transparent 0%, black 8%, black 92%, transparent 100%);
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    black 8%,
+    black 92%,
+    transparent 100%
+  );
 }
 
 .rgh-marquee-track {
@@ -1117,13 +1153,21 @@
 }
 
 @keyframes rgh-marquee-left {
-  0% { transform: translateX(0%); }
-  100% { transform: translateX(-50%); }
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
 }
 
 @keyframes rgh-marquee-right {
-  0% { transform: translateX(-50%); }
-  100% { transform: translateX(0%); }
+  0% {
+    transform: translateX(-50%);
+  }
+  100% {
+    transform: translateX(0%);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1325,9 +1369,15 @@
   text-transform: uppercase;
 }
 
-.rgh-eyebrow-crimson { color: var(--rgh-eyebrow-crimson); }
-.rgh-eyebrow-plum { color: var(--rgh-eyebrow-plum); }
-.rgh-eyebrow-amber { color: var(--rgh-eyebrow-amber); }
+.rgh-eyebrow-crimson {
+  color: var(--rgh-eyebrow-crimson);
+}
+.rgh-eyebrow-plum {
+  color: var(--rgh-eyebrow-plum);
+}
+.rgh-eyebrow-amber {
+  color: var(--rgh-eyebrow-amber);
+}
 
 .rgh-trio-title-row {
   margin-top: 10px;
@@ -1357,9 +1407,15 @@
   line-height: 1;
 }
 
-.rgh-badge-layers { background: #047857; }
-.rgh-badge-ui { background: linear-gradient(90deg, #059669, #0284c7); }
-.rgh-badge-fire { background: #0f766e; }
+.rgh-badge-layers {
+  background: #047857;
+}
+.rgh-badge-ui {
+  background: linear-gradient(90deg, #059669, #0284c7);
+}
+.rgh-badge-fire {
+  background: #0f766e;
+}
 
 .rgh-trio-desc {
   margin: 14px 0 32px;
@@ -1445,7 +1501,10 @@
   background: transparent;
   border: 1px solid transparent;
   cursor: pointer;
-  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+  transition:
+    color 0.15s ease,
+    background-color 0.15s ease,
+    border-color 0.15s ease;
 }
 
 .rgh-tab:hover {
@@ -1634,8 +1693,13 @@
   border-bottom: 1px solid rgba(255, 255, 255, 0.12);
 }
 
-.rgh-meta-row:first-child { padding-top: 0; }
-.rgh-meta-row:last-child { border-bottom: none; padding-bottom: 0; }
+.rgh-meta-row:first-child {
+  padding-top: 0;
+}
+.rgh-meta-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
 
 .rgh-meta-k {
   font-family: var(--rgh-font-mono);
@@ -1781,11 +1845,15 @@
 }
 
 @media (min-width: 768px) {
-  .rgh-uc-grid { grid-template-columns: repeat(2, 1fr); }
+  .rgh-uc-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
 }
 
 @media (min-width: 1024px) {
-  .rgh-uc-grid { grid-template-columns: repeat(3, 1fr); }
+  .rgh-uc-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
 }
 
 .rgh-uc-card {
@@ -1808,9 +1876,15 @@
 }
 
 @media (min-width: 1024px) {
-  .rgh-uc-card { border-right: 1px solid var(--rgh-border); }
-  .rgh-uc-card:nth-child(3n) { border-right: none; }
-  .rgh-uc-card:nth-child(n + 4) { border-bottom: none; }
+  .rgh-uc-card {
+    border-right: 1px solid var(--rgh-border);
+  }
+  .rgh-uc-card:nth-child(3n) {
+    border-right: none;
+  }
+  .rgh-uc-card:nth-child(n + 4) {
+    border-bottom: none;
+  }
 }
 
 .rgh-uc-icon {
@@ -2108,7 +2182,9 @@
 }
 
 @media (min-width: 768px) {
-  .rgh-cs-cards { grid-template-columns: repeat(3, 1fr); }
+  .rgh-cs-cards {
+    grid-template-columns: repeat(3, 1fr);
+  }
 }
 
 .rgh-cs-card {
@@ -2129,7 +2205,9 @@
     border-top: none;
     border-right: 1px solid var(--rgh-border);
   }
-  .rgh-cs-card:last-child { border-right: none; }
+  .rgh-cs-card:last-child {
+    border-right: none;
+  }
 }
 
 .rgh-cs-card:hover {
@@ -2309,7 +2387,9 @@
   scrollbar-width: none;
 }
 
-.rgh-trending-track::-webkit-scrollbar { display: none; }
+.rgh-trending-track::-webkit-scrollbar {
+  display: none;
+}
 
 .rgh-trending-card {
   flex-shrink: 0;
@@ -2405,7 +2485,9 @@
 }
 
 @media (min-width: 1024px) {
-  .rgh-footer-grid { grid-template-columns: 3fr 9fr; }
+  .rgh-footer-grid {
+    grid-template-columns: 3fr 9fr;
+  }
 }
 
 .rgh-footer-brand {
@@ -2484,11 +2566,16 @@
 }
 
 @media (min-width: 768px) {
-  .rgh-footer-cols { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .rgh-footer-cols {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 @media (min-width: 1024px) {
-  .rgh-footer-cols { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 24px; }
+  .rgh-footer-cols {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 24px;
+  }
 }
 
 .rgh-footer-heading {

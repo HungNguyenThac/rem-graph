@@ -32,7 +32,8 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
         kind: "flow",
         diagram: "graphrag-pipeline",
         alt: "Deterministic Code GraphRAG pipeline combining Terms Gate, SQLite FTS5, 32 MB potion-code-16M-v2 embeddings, and call-graph expansion in one round-trip",
-        caption: "Terms Gate + hybrid recall locate exact entry anchors; deterministic call-graph expansion returns verbatim source and callers in 9 ms p50.",
+        caption:
+          "Terms Gate + hybrid recall locate exact entry anchors; deterministic call-graph expansion returns verbatim source and callers in 9 ms p50.",
       },
     },
     stats: [
@@ -87,7 +88,8 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
           kind: "flow",
           diagram: "terms-hybrid",
           alt: "Terms Gate and hybrid search pipeline resolving natural language query to exact symbol anchors and 3-hop blast radius",
-          caption: "Hybrid recall only locates entry anchors; every downstream edge comes from deterministic tree-sitter extraction.",
+          caption:
+            "Hybrid recall only locates entry anchors; every downstream edge comes from deterministic tree-sitter extraction.",
         },
       },
       {
@@ -128,10 +130,26 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
           kind: "table",
           columns: ["Evaluation Suite", "With Terms Gate", "Without Terms Gate"],
           rows: [
-            [{ text: "Declared phrases: explore hit", strong: true }, { text: "96.4% (0.964)", strong: true }, { text: "17.3% (0.173)" }],
-            [{ text: "Declared phrases: semantic top-5", strong: true }, { text: "71.4% (0.714)", strong: true }, { text: "4.2% (0.042)" }],
-            [{ text: "Held-out phrases: explore hit" }, { text: "23.7% (0.237)" }, { text: "23.7% (0.237)" }],
-            [{ text: "60 commit tasks: anchor recall" }, { text: "57.7% (0.577)" }, { text: "57.7% (0.577)" }],
+            [
+              { text: "Declared phrases: explore hit", strong: true },
+              { text: "96.4% (0.964)", strong: true },
+              { text: "17.3% (0.173)" },
+            ],
+            [
+              { text: "Declared phrases: semantic top-5", strong: true },
+              { text: "71.4% (0.714)", strong: true },
+              { text: "4.2% (0.042)" },
+            ],
+            [
+              { text: "Held-out phrases: explore hit" },
+              { text: "23.7% (0.237)" },
+              { text: "23.7% (0.237)" },
+            ],
+            [
+              { text: "60 commit tasks: anchor recall" },
+              { text: "57.7% (0.577)" },
+              { text: "57.7% (0.577)" },
+            ],
           ],
           note: "Source: docs/benchmark-comparison.md. All queries executed 100% locally on CPU with zero LLM calls.",
         },
@@ -140,7 +158,8 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
     cards: {
       eyebrow: "GRAPHRAG BUILDING BLOCKS",
       title: "Everything inside one native Rust binary",
-      description: "No vector database cluster, no background LLM indexer, and no cloud sync daemon.",
+      description:
+        "No vector database cluster, no background LLM indexer, and no cloud sync daemon.",
       theme: "light",
       cols: 3,
       items: [
@@ -214,7 +233,8 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
     cta: {
       eyebrow: "START IN SECONDS",
       title: "Give your coding agents deterministic Code GraphRAG",
-      subtitle: "One MIT-licensed Rust binary, bundled SQLite/FTS5, and 32 MB offline embeddings — ready in under two minutes.",
+      subtitle:
+        "One MIT-licensed Rust binary, bundled SQLite/FTS5, and 32 MB offline embeddings — ready in under two minutes.",
       primaryCta: { label: "Install RemGraph →", href: "/download" },
       secondaryCta: { label: "Read Quick Start", href: "/docs/guide/quick-start" },
     },
@@ -234,7 +254,8 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
         kind: "flow",
         diagram: "graphrag-pipeline",
         alt: "确定性代码 GraphRAG 流水线：将 Terms Gate、SQLite FTS5、32 MB potion-code-16M-v2 词向量与调用图扩展融合在一次往返中",
-        caption: "Terms Gate 与混合召回负责定位精确入口锚点，随后确定性调用图扩展在 9 ms p50 内返回原文代码与上下游调用链。",
+        caption:
+          "Terms Gate 与混合召回负责定位精确入口锚点，随后确定性调用图扩展在 9 ms p50 内返回原文代码与上下游调用链。",
       },
     },
     stats: [
@@ -330,10 +351,26 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
           kind: "table",
           columns: ["评测集", "启用 Terms Gate", "未启用 Terms Gate"],
           rows: [
-            [{ text: "已声明短语：explore 命中", strong: true }, { text: "96.4% (0.964)", strong: true }, { text: "17.3% (0.173)" }],
-            [{ text: "已声明短语：semantic top-5", strong: true }, { text: "71.4% (0.714)", strong: true }, { text: "4.2% (0.042)" }],
-            [{ text: "保留短语：explore 命中" }, { text: "23.7% (0.237)" }, { text: "23.7% (0.237)" }],
-            [{ text: "60 项提交任务：锚点召回" }, { text: "57.7% (0.577)" }, { text: "57.7% (0.577)" }],
+            [
+              { text: "已声明短语：explore 命中", strong: true },
+              { text: "96.4% (0.964)", strong: true },
+              { text: "17.3% (0.173)" },
+            ],
+            [
+              { text: "已声明短语：semantic top-5", strong: true },
+              { text: "71.4% (0.714)", strong: true },
+              { text: "4.2% (0.042)" },
+            ],
+            [
+              { text: "保留短语：explore 命中" },
+              { text: "23.7% (0.237)" },
+              { text: "23.7% (0.237)" },
+            ],
+            [
+              { text: "60 项提交任务：锚点召回" },
+              { text: "57.7% (0.577)" },
+              { text: "57.7% (0.577)" },
+            ],
           ],
           note: "数据来源：docs/benchmark-comparison.md。全部查询 100% 在本机 CPU 上完成，零 LLM 调用。",
         },
@@ -416,7 +453,8 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
     cta: {
       eyebrow: "数秒内启动",
       title: "为你的编码助手装上确定性代码 GraphRAG",
-      subtitle: "MIT 开源单文件 Rust 二进制，内置 SQLite/FTS5 与可选 32 MB 离线模型，两分钟即可上线。",
+      subtitle:
+        "MIT 开源单文件 Rust 二进制，内置 SQLite/FTS5 与可选 32 MB 离线模型，两分钟即可上线。",
       primaryCta: { label: "下载安装 RemGraph →", href: "/download" },
       secondaryCta: { label: "阅读快速上手", href: "/docs/guide/quick-start" },
     },
@@ -430,13 +468,17 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
       subtitle:
         "Thay thế chuỗi grep mò mẫm nhiều lượt và các đoạn vector rời rạc bằng Terms Gate, embedding ngoại tuyến 32 MB (potion-code-16M-v2) và duyệt đồ thị gọi tree-sitter xác định — 9 ms p50, 0 LLM, 100% trên máy.",
       primaryCta: { label: "Cài đặt RemGraph", href: "/download" },
-      secondaryCta: { label: "Xem đối chiếu benchmark (English)", href: "/docs/dev/benchmark-comparison" },
+      secondaryCta: {
+        label: "Xem đối chiếu benchmark (English)",
+        href: "/docs/dev/benchmark-comparison",
+      },
       theme: "light",
       visual: {
         kind: "flow",
         diagram: "graphrag-pipeline",
         alt: "Đường ống Code GraphRAG xác định kết hợp Terms Gate, SQLite FTS5, embedding 32 MB potion-code-16M-v2 và mở rộng đồ thị gọi trong 1 round-trip",
-        caption: "Terms Gate + truy hồi lai định vị đúng symbol điểm vào; mở rộng đồ thị gọi xác định trả về mã nguồn nguyên văn và caller trong 9 ms p50.",
+        caption:
+          "Terms Gate + truy hồi lai định vị đúng symbol điểm vào; mở rộng đồ thị gọi xác định trả về mã nguồn nguyên văn và caller trong 9 ms p50.",
       },
     },
     stats: [
@@ -491,7 +533,8 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
           kind: "flow",
           diagram: "terms-hybrid",
           alt: "Đường ống Terms Gate và tìm kiếm lai ánh xạ câu hỏi tự nhiên tới symbol neo và bán kính ảnh hưởng 3 bậc",
-          caption: "Truy hồi lai chỉ định vị symbol neo; mọi cạnh mở rộng phía sau đều trích xuất xác định từ tree-sitter.",
+          caption:
+            "Truy hồi lai chỉ định vị symbol neo; mọi cạnh mở rộng phía sau đều trích xuất xác định từ tree-sitter.",
         },
       },
       {
@@ -510,7 +553,11 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
         visual: {
           kind: "code",
           blocks: [
-            { id: "graphrag-cli-vi", title: "CLI Code GraphRAG xác định", code: GRAPHRAG_CLI_SAMPLE },
+            {
+              id: "graphrag-cli-vi",
+              title: "CLI Code GraphRAG xác định",
+              code: GRAPHRAG_CLI_SAMPLE,
+            },
             { id: "graphrag-mcp-vi", title: "Gọi 1 lượt qua MCP", code: GRAPHRAG_MCP_SAMPLE },
           ],
           note: "Mọi công cụ MCP dùng chung chính xác động cơ truy vấn và kho SQLite/FTS5 với CLI trên terminal.",
@@ -526,16 +573,35 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
           "Đạt 57.7% recall tên symbol neo trên 60 tác vụ commit mới với 0 lượt xếp hạng lại bằng LLM.",
           "Không cần GPU và không phát sinh chi phí lập chỉ mục theo token trên đám mây.",
         ],
-        cta: { label: "Xem chi tiết kết quả benchmark (English) →", href: "/docs/dev/benchmark-results" },
+        cta: {
+          label: "Xem chi tiết kết quả benchmark (English) →",
+          href: "/docs/dev/benchmark-results",
+        },
         theme: "dark",
         visual: {
           kind: "table",
           columns: ["Bộ đánh giá", "Có Terms Gate", "Không có Terms Gate"],
           rows: [
-            [{ text: "Cụm từ khai báo: explore hit", strong: true }, { text: "96.4% (0.964)", strong: true }, { text: "17.3% (0.173)" }],
-            [{ text: "Cụm từ khai báo: semantic top-5", strong: true }, { text: "71.4% (0.714)", strong: true }, { text: "4.2% (0.042)" }],
-            [{ text: "Cụm từ giữ lại: explore hit" }, { text: "23.7% (0.237)" }, { text: "23.7% (0.237)" }],
-            [{ text: "60 tác vụ commit: anchor recall" }, { text: "57.7% (0.577)" }, { text: "57.7% (0.577)" }],
+            [
+              { text: "Cụm từ khai báo: explore hit", strong: true },
+              { text: "96.4% (0.964)", strong: true },
+              { text: "17.3% (0.173)" },
+            ],
+            [
+              { text: "Cụm từ khai báo: semantic top-5", strong: true },
+              { text: "71.4% (0.714)", strong: true },
+              { text: "4.2% (0.042)" },
+            ],
+            [
+              { text: "Cụm từ giữ lại: explore hit" },
+              { text: "23.7% (0.237)" },
+              { text: "23.7% (0.237)" },
+            ],
+            [
+              { text: "60 tác vụ commit: anchor recall" },
+              { text: "57.7% (0.577)" },
+              { text: "57.7% (0.577)" },
+            ],
           ],
           note: "Nguồn: docs/benchmark-comparison.md. Toàn bộ truy vấn chạy 100% trên CPU cục bộ, 0 lần gọi LLM.",
         },
@@ -544,7 +610,8 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
     cards: {
       eyebrow: "THÀNH PHẦN CỐT LÕI GRAPHRAG",
       title: "Trọn bộ trong một binary Rust duy nhất",
-      description: "Không cần cụm vector database, không cần nền tảng LLM lập index, không đồng bộ đám mây.",
+      description:
+        "Không cần cụm vector database, không cần nền tảng LLM lập index, không đồng bộ đám mây.",
       theme: "light",
       cols: 3,
       items: [
@@ -618,7 +685,8 @@ export const GRAPHRAG_DATA: LocalizedUseCasePage = {
     cta: {
       eyebrow: "BẮT ĐẦU TRONG VÀI GIÂY",
       title: "Trang bị Code GraphRAG xác định cho coding agent của bạn",
-      subtitle: "Một binary Rust giấy phép MIT, SQLite/FTS5 nhúng và tùy chọn embedding 32 MB ngoại tuyến — sẵn sàng trong 2 phút.",
+      subtitle:
+        "Một binary Rust giấy phép MIT, SQLite/FTS5 nhúng và tùy chọn embedding 32 MB ngoại tuyến — sẵn sàng trong 2 phút.",
       primaryCta: { label: "Cài đặt RemGraph →", href: "/download" },
       secondaryCta: { label: "Đọc Bắt đầu nhanh", href: "/docs/guide/quick-start" },
     },

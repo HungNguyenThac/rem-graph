@@ -6,8 +6,7 @@ const STEP_1_CMD =
 const STEP_2_CMD =
   "git worktree add ../repo-feat feat/refactor\nrem-graph init ../repo-feat --parent .\nrem-graph layers";
 
-const STEP_3_CMD =
-  "rem-graph install --target=auto --yes --init\nrem-graph status . --json";
+const STEP_3_CMD = "rem-graph install --target=auto --yes --init\nrem-graph status . --json";
 
 const PRIVACY_SNIPPET =
   "# Air-gapped & loopback-only by default\nrem-graph serve -p . --mcp\nREM_GRAPH_UI=1 rem-graph ui . --port 4747  # binds 127.0.0.1 only";
@@ -27,7 +26,8 @@ export const COMPARE_CLOUD_INDEXERS_DATA: LocalizedComparePage = {
         kind: "flow",
         diagram: "compare-cloud-indexers",
         alt: "Animated comparison flow contrasting cloud code indexer source uploads and sync lag against RemGraph 100% air-gapped local SQLite/FTS5 daemon and Layer-Lens worktree overlays",
-        caption: "Remote multi-tenant sync lag vs 100% air-gapped local RemGraph daemon (9 ms p50 · zero egress).",
+        caption:
+          "Remote multi-tenant sync lag vs 100% air-gapped local RemGraph daemon (9 ms p50 · zero egress).",
       },
     },
     stats: [
@@ -106,7 +106,8 @@ export const COMPARE_CLOUD_INDEXERS_DATA: LocalizedComparePage = {
           alternative: {
             status: "no",
             summary: "No local flow-drift gate",
-            detail: "SaaS code search platforms focus on repository browsing rather than local pre-commit flow verification.",
+            detail:
+              "SaaS code search platforms focus on repository browsing rather than local pre-commit flow verification.",
           },
         },
         {
@@ -191,27 +192,31 @@ export const COMPARE_CLOUD_INDEXERS_DATA: LocalizedComparePage = {
     adoption: {
       eyebrow: "3-STEP ADOPTION",
       title: "Switch to air-gapped local code intelligence in 3 steps",
-      description: "Install once, attach Layer-Lens to your git worktrees, and connect MCP locally without creating any cloud account.",
+      description:
+        "Install once, attach Layer-Lens to your git worktrees, and connect MCP locally without creating any cloud account.",
       theme: "dark",
       steps: [
         {
           num: "STEP 01",
           title: "Install the SHA-256 verified binary",
-          description: "Install RemGraph and build the local SQLite/FTS5 index directly inside your repository.",
+          description:
+            "Install RemGraph and build the local SQLite/FTS5 index directly inside your repository.",
           codeTitle: "Install & index",
           code: STEP_1_CMD,
         },
         {
           num: "STEP 02",
           title: "Attach parallel worktrees via Layer-Lens",
-          description: "Create isolated 3.0 MiB child layers on feature worktrees without uploading or copying the index.",
+          description:
+            "Create isolated 3.0 MiB child layers on feature worktrees without uploading or copying the index.",
           codeTitle: "Mount Layer-Lens worktree",
           code: STEP_2_CMD,
         },
         {
           num: "STEP 03",
           title: "Wire local MCP & verify status",
-          description: "Generate project-local MCP config for your coding agents and inspect index health locally.",
+          description:
+            "Generate project-local MCP config for your coding agents and inspect index health locally.",
           codeTitle: "Local MCP setup",
           code: STEP_3_CMD,
         },
@@ -272,7 +277,8 @@ export const COMPARE_CLOUD_INDEXERS_DATA: LocalizedComparePage = {
     },
     cta: {
       eyebrow: "100% ON-DEVICE · MIT",
-      title: "Keep your proprietary code on localhost — and still give agents 9 ms p50 graph intelligence.",
+      title:
+        "Keep your proprietary code on localhost — and still give agents 9 ms p50 graph intelligence.",
       subtitle: "Zero cloud upload, zero per-seat billing, zero LLM calls.",
       primaryCta: { label: "Install RemGraph", href: "/download" },
       secondaryCta: { label: "Explore Layer-Lens", href: "/layer-lens" },
@@ -305,7 +311,8 @@ export const COMPARE_CLOUD_INDEXERS_DATA: LocalizedComparePage = {
     matrix: {
       eyebrow: "核心能力逐项对比",
       title: "RemGraph 对比云端代码索引",
-      description: "围绕合规隐私、本地未提交改动新鲜度、查询延迟与团队成本全面对比本机图谱与云端 SaaS 索引。",
+      description:
+        "围绕合规隐私、本地未提交改动新鲜度、查询延迟与团队成本全面对比本机图谱与云端 SaaS 索引。",
       scrollHint: "左右滑动查看完整对比矩阵 →",
       criterionColLabel: "对比维度",
       remgraphColLabel: "RemGraph（100% 本机）",
@@ -322,7 +329,8 @@ export const COMPARE_CLOUD_INDEXERS_DATA: LocalizedComparePage = {
           alternative: {
             status: "partial",
             summary: "远端快照存在同步延迟",
-            detail: "云端索引多针对已推送提交或定时上传切片，无法及时反映未提交改动，且每次查询都要经过网络往返。",
+            detail:
+              "云端索引多针对已推送提交或定时上传切片，无法及时反映未提交改动，且每次查询都要经过网络往返。",
           },
         },
         {
@@ -331,7 +339,8 @@ export const COMPARE_CLOUD_INDEXERS_DATA: LocalizedComparePage = {
           remgraph: {
             status: "yes",
             summary: "Layer-Lens：每工作树 8.1 s / 3.0 MiB",
-            detail: "本地每个工作树在共享 main 索引上挂载轻量 MVCC 增量层（小 980 倍），立刻按分支隔离调用方。",
+            detail:
+              "本地每个工作树在共享 main 索引上挂载轻量 MVCC 增量层（小 980 倍），立刻按分支隔离调用方。",
           },
           alternative: {
             status: "no",
@@ -373,7 +382,8 @@ export const COMPARE_CLOUD_INDEXERS_DATA: LocalizedComparePage = {
           remgraph: {
             status: "yes",
             summary: "零外传 · 零遥测 · MIT 开源",
-            detail: "在断网、严控 VPN 或纯内网中照常工作；浏览器查看器仅监听 127.0.0.1 并校验 Host/Origin。",
+            detail:
+              "在断网、严控 VPN 或纯内网中照常工作；浏览器查看器仅监听 127.0.0.1 并校验 Host/Origin。",
           },
           alternative: {
             status: "no",
@@ -406,7 +416,8 @@ export const COMPARE_CLOUD_INDEXERS_DATA: LocalizedComparePage = {
           alternative: {
             status: "no",
             summary: "按席位订阅或重型集群部署",
-            detail: "云端方案随人数/仓库数线性涨价；企业私有化部署通常需要独立 Kubernetes 集群与专人维护。",
+            detail:
+              "云端方案随人数/仓库数线性涨价；企业私有化部署通常需要独立 Kubernetes 集群与专人维护。",
           },
         },
       ],
@@ -545,7 +556,8 @@ export const COMPARE_CLOUD_INDEXERS_DATA: LocalizedComparePage = {
         kind: "flow",
         diagram: "compare-cloud-indexers",
         alt: "Sơ đồ động đối chiếu công cụ index đám mây phải tải mã lên và trễ đồng bộ với daemon SQLite/FTS5 cục bộ 100% air-gapped và Layer-Lens của RemGraph",
-        caption: "Độ trễ đồng bộ đám mây so với daemon RemGraph cục bộ 100% air-gapped (9 ms p50 · không xuất dữ liệu).",
+        caption:
+          "Độ trễ đồng bộ đám mây so với daemon RemGraph cục bộ 100% air-gapped (9 ms p50 · không xuất dữ liệu).",
       },
     },
     stats: [
@@ -624,7 +636,8 @@ export const COMPARE_CLOUD_INDEXERS_DATA: LocalizedComparePage = {
           alternative: {
             status: "no",
             summary: "Không có cổng kiểm chứng luồng cục bộ",
-            detail: "Nền tảng tìm kiếm SaaS tập trung duyệt mã trên web hơn là kiểm tra lệch luồng trước khi commit.",
+            detail:
+              "Nền tảng tìm kiếm SaaS tập trung duyệt mã trên web hơn là kiểm tra lệch luồng trước khi commit.",
           },
         },
         {
@@ -682,7 +695,8 @@ export const COMPARE_CLOUD_INDEXERS_DATA: LocalizedComparePage = {
     splits: [
       {
         eyebrow: "MÔ HÌNH BẢO MẬT ZERO-EGRESS",
-        title: "Vượt qua thẩm định bảo mật ngay ngày đầu — vì không một byte nào rời khỏi localhost.",
+        title:
+          "Vượt qua thẩm định bảo mật ngay ngày đầu — vì không một byte nào rời khỏi localhost.",
         description:
           "Các đội ngũ tài chính, y tế và sản phẩm mã nguồn đóng thường mất nhiều tháng xin duyệt bảo mật cho dịch vụ index đám mây. RemGraph triệt tiêu hoàn toàn bề mặt rò rỉ dữ liệu: một binary Rust MIT, lưu trữ SQLite/FTS5 cục bộ, MCP qua stdio/127.0.0.1 và mô hình 32 MB ngoại tuyến tùy chọn.",
         bullets: [
@@ -709,7 +723,8 @@ export const COMPARE_CLOUD_INDEXERS_DATA: LocalizedComparePage = {
     adoption: {
       eyebrow: "ÁP DỤNG TRONG 3 BƯỚC",
       title: "Chuyển sang đồ thị mã cục bộ air-gapped trong 3 bước",
-      description: "Cài một lần, gắn Layer-Lens cho git worktree và nối MCP tại máy mà không cần tạo tài khoản đám mây.",
+      description:
+        "Cài một lần, gắn Layer-Lens cho git worktree và nối MCP tại máy mà không cần tạo tài khoản đám mây.",
       theme: "dark",
       steps: [
         {
@@ -722,14 +737,16 @@ export const COMPARE_CLOUD_INDEXERS_DATA: LocalizedComparePage = {
         {
           num: "BƯỚC 02",
           title: "Gắn các worktree song song bằng Layer-Lens",
-          description: "Tạo lớp con tách nhánh 3.0 MiB trên worktree tính năng mà không tải lên hay nhân bản index.",
+          description:
+            "Tạo lớp con tách nhánh 3.0 MiB trên worktree tính năng mà không tải lên hay nhân bản index.",
           codeTitle: "Gắn worktree Layer-Lens",
           code: STEP_2_CMD,
         },
         {
           num: "BƯỚC 03",
           title: "Kết nối MCP cục bộ & kiểm tra trạng thái",
-          description: "Tạo cấu hình MCP cục bộ cho coding agent và kiểm tra trạng thái index ngay trên máy.",
+          description:
+            "Tạo cấu hình MCP cục bộ cho coding agent và kiểm tra trạng thái index ngay trên máy.",
           codeTitle: "Cấu hình MCP cục bộ",
           code: STEP_3_CMD,
         },
@@ -767,12 +784,14 @@ export const COMPARE_CLOUD_INDEXERS_DATA: LocalizedComparePage = {
       title: "Thắc mắc về RemGraph cục bộ so với dịch vụ index đám mây",
       items: [
         {
-          question: "RemGraph có bao giờ gửi telemetry, kiểm tra bản quyền hay gọi mạng ngầm không?",
+          question:
+            "RemGraph có bao giờ gửi telemetry, kiểm tra bản quyền hay gọi mạng ngầm không?",
           answer:
             "Không. RemGraph là mã nguồn mở MIT, hoàn toàn không thu thập telemetry và không thực hiện bất kỳ kết nối mạng nào trong lúc lập index, chạy daemon, truy vấn CLI hay phục vụ MCP.",
         },
         {
-          question: "Đội ngũ nhiều lập trình viên chia sẻ tri thức thế nào nếu không có máy chủ đám mây?",
+          question:
+            "Đội ngũ nhiều lập trình viên chia sẻ tri thức thế nào nếu không có máy chủ đám mây?",
           answer:
             "Mỗi lập trình viên chạy index cục bộ nhẹ nhàng (70–525 MiB RAM), còn tri thức dùng chung — Terms (.rem-graph/terms.json) và Business Flows — là tệp JSON commit thẳng vào Git để mọi người và CI tự động đồng bộ.",
         },

@@ -28,11 +28,11 @@ Chạy ở `PreToolUse` cho lệnh shell (`Bash` / `run_command` / `Shell`), `Gr
 
 Chạy ở `PreToolUse` cho `Read` (`read_file` / `view_file` trên Antigravity) đối với file code và Markdown trong repo:
 
-| Hằng số | Mặc định | Mục đích |
-| --- | --- | --- |
-| `LARGE_READ_LINES` | `250` | Tệp vượt quá 250 dòng bắt buộc đọc theo slice có giới hạn. |
-| `MAX_READ_SLICE_LINES` | `200` | Số dòng tối đa cho mỗi lát cắt đọc trên tệp lớn. |
-| `MAX_READ_CHARS` | `25_000` | Giới hạn ký tự giúp chặn bảng quá rộng hoặc tệp nén minified. |
+| Hằng số                | Mặc định | Mục đích                                                      |
+| ---------------------- | -------- | ------------------------------------------------------------- |
+| `LARGE_READ_LINES`     | `250`    | Tệp vượt quá 250 dòng bắt buộc đọc theo slice có giới hạn.    |
+| `MAX_READ_SLICE_LINES` | `200`    | Số dòng tối đa cho mỗi lát cắt đọc trên tệp lớn.              |
+| `MAX_READ_CHARS`       | `25_000` | Giới hạn ký tự giúp chặn bảng quá rộng hoặc tệp nén minified. |
 
 Khi agent cố đọc một tệp `.md` lớn vượt ngưỡng, `read.mjs` chạy:
 
@@ -54,12 +54,12 @@ Hook kỷ luật code tự đóng gói (dựa trên `DietrichGebert/ponytail`, g
 
 `rem-graph install` cài hook gốc cho bốn hệ sinh thái và giữ nguyên toàn bộ hook cũng như MCP server khác của người dùng:
 
-| Client | Tệp cấu hình hook | Thư mục script | Adapter / sự kiện |
-| --- | --- | --- | --- |
-| **Claude Code** | `.claude/settings.json` | `.claude/hooks/rem-graph/` | Gốc (`PreToolUse`, `SessionStart`, `UserPromptSubmit`, `SubagentStart`) |
-| **Codex CLI** | `.codex/hooks.json` | `.codex/hooks/rem-graph/` | Gốc (`PreToolUse`, `SessionStart`, `UserPromptSubmit`) |
-| **Antigravity** | `.agents/hooks.json` | `.agents/hooks/rem-graph/` | `antigravity-adapter.mjs` (`PreToolUse`, `SessionStart`, `PreInvocation`) |
-| **Cursor / Grok Build** | `.cursor/hooks.json` | `.cursor/hooks/rem-graph/` | `cursor-adapter.mjs` (`sessionStart`, `beforeSubmitPrompt`, `preToolUse`) |
+| Client                  | Tệp cấu hình hook       | Thư mục script             | Adapter / sự kiện                                                         |
+| ----------------------- | ----------------------- | -------------------------- | ------------------------------------------------------------------------- |
+| **Claude Code**         | `.claude/settings.json` | `.claude/hooks/rem-graph/` | Gốc (`PreToolUse`, `SessionStart`, `UserPromptSubmit`, `SubagentStart`)   |
+| **Codex CLI**           | `.codex/hooks.json`     | `.codex/hooks/rem-graph/`  | Gốc (`PreToolUse`, `SessionStart`, `UserPromptSubmit`)                    |
+| **Antigravity**         | `.agents/hooks.json`    | `.agents/hooks/rem-graph/` | `antigravity-adapter.mjs` (`PreToolUse`, `SessionStart`, `PreInvocation`) |
+| **Cursor / Grok Build** | `.cursor/hooks.json`    | `.cursor/hooks/rem-graph/` | `cursor-adapter.mjs` (`sessionStart`, `beforeSubmitPrompt`, `preToolUse`) |
 
 > **Lưu ý một lần cho Codex CLI:** Hãy trust thư mục dự án và chạy `/hooks` bên trong Codex để phê duyệt mã băm script trong `.codex/hooks.json`.
 
@@ -81,12 +81,12 @@ rem-graph uninstall --target=auto --yes
 
 ## Xử lý sự cố thường gặp
 
-| Hiện tượng | Nguyên nhân | Cách khắc phục |
-| --- | --- | --- |
-| Hook không kích hoạt sau `rem-graph install` | Dự án chưa được lập index hoặc phiên IDE/agent chưa khởi động lại. | Chạy `rem-graph init .` (xác nhận có `.rem-graph/rem-graph.db` hoặc `.rem-graph/layer.json`) rồi khởi động lại phiên agent. |
-| Hook báo lỗi `node: command not found` | `node` chưa nằm trong `PATH` của phiên agent. | Cài Node.js (v18+) và đảm bảo `node --version` chạy được trong shell khởi chạy IDE/CLI. |
-| Codex CLI bỏ qua `.codex/hooks.json` | Chưa phê duyệt hash của hook trong Codex. | Trust dự án và chạy `/hooks` trong Codex CLI để chấp thuận `.codex/hooks.json`. |
-| Guard đọc Markdown không hiện dàn ý | Lệnh `rem-graph` không có trên `PATH` hoặc tệp không có tiêu đề nào. | Kiểm tra `rem-graph --version` trên `PATH`; tệp Markdown không có heading được tự động cho qua. |
+| Hiện tượng                                   | Nguyên nhân                                                          | Cách khắc phục                                                                                                              |
+| -------------------------------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Hook không kích hoạt sau `rem-graph install` | Dự án chưa được lập index hoặc phiên IDE/agent chưa khởi động lại.   | Chạy `rem-graph init .` (xác nhận có `.rem-graph/rem-graph.db` hoặc `.rem-graph/layer.json`) rồi khởi động lại phiên agent. |
+| Hook báo lỗi `node: command not found`       | `node` chưa nằm trong `PATH` của phiên agent.                        | Cài Node.js (v18+) và đảm bảo `node --version` chạy được trong shell khởi chạy IDE/CLI.                                     |
+| Codex CLI bỏ qua `.codex/hooks.json`         | Chưa phê duyệt hash của hook trong Codex.                            | Trust dự án và chạy `/hooks` trong Codex CLI để chấp thuận `.codex/hooks.json`.                                             |
+| Guard đọc Markdown không hiện dàn ý          | Lệnh `rem-graph` không có trên `PATH` hoặc tệp không có tiêu đề nào. | Kiểm tra `rem-graph --version` trên `PATH`; tệp Markdown không có heading được tự động cho qua.                             |
 
 ## Tài liệu liên quan
 

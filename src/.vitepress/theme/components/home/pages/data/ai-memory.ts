@@ -39,7 +39,8 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
         kind: "flow",
         diagram: "ai-memory-repo",
         alt: "Local Project Memory architecture where git-tracked terms.json and flows/*.json feed RemGraph MVCC SQLite/FTS5 index for explore, CI drift gates, and 15+ MCP agents with zero egress",
-        caption: "Project memory lives in plain JSON inside Git and runs 100% on-device — zero external memory cloud.",
+        caption:
+          "Project memory lives in plain JSON inside Git and runs 100% on-device — zero external memory cloud.",
       },
     },
     stats: [
@@ -93,8 +94,16 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
         visual: {
           kind: "code",
           blocks: [
-            { id: "memory-terms-json", title: "docs/rem-graph-terms.json (terms.json)", code: TERMS_MEMORY_SAMPLE },
-            { id: "memory-flows-json", title: "docs/flows/plain-output.json", code: FLOWS_MEMORY_SAMPLE },
+            {
+              id: "memory-terms-json",
+              title: "docs/rem-graph-terms.json (terms.json)",
+              code: TERMS_MEMORY_SAMPLE,
+            },
+            {
+              id: "memory-flows-json",
+              title: "docs/flows/plain-output.json",
+              code: FLOWS_MEMORY_SAMPLE,
+            },
           ],
           note: "Plain JSON files travel with branches, worktrees, and pull requests (configure [terms] file / [flows] dir in config.toml or pass --dir in CI).",
         },
@@ -116,7 +125,8 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
           kind: "flow",
           diagram: "business-flows",
           alt: "Interactive Business Flows verification comparing verified main call edge against a drifted refactor branch in CI",
-          caption: "Interactive proof: switch between main (Verified) and refactor (Drift) to see live flow checking.",
+          caption:
+            "Interactive proof: switch between main (Verified) and refactor (Drift) to see live flow checking.",
         },
       },
       {
@@ -133,7 +143,13 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
         theme: "dark",
         visual: {
           kind: "code",
-          blocks: [{ id: "memory-ci-gate", title: "deterministic CI memory verification", code: MEMORY_CI_SAMPLE }],
+          blocks: [
+            {
+              id: "memory-ci-gate",
+              title: "deterministic CI memory verification",
+              code: MEMORY_CI_SAMPLE,
+            },
+          ],
           note: "Combine terms check, flows check, and import-cycle check in one fast CI job.",
         },
       },
@@ -205,7 +221,8 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
             "Yes. Because Terms and Flows are stored in the repo and served by the local RemGraph binary, Claude Code, Cursor, Codex, OpenCode, Zed, and CLI users all receive identical verified context.",
         },
         {
-          question: "What happens when someone renames a symbol referenced in terms.json or flows/*.json?",
+          question:
+            "What happens when someone renames a symbol referenced in terms.json or flows/*.json?",
           answer:
             "Running rem-graph terms check -p . and rem-graph flows check -p . immediately flags the missing symbol or shifted edge with a non-zero exit code so the PR author updates the mapping alongside the refactor.",
         },
@@ -214,7 +231,8 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
     cta: {
       eyebrow: "COMMIT MEMORY WITH CODE",
       title: "Stop re-explaining your codebase to every new agent session",
-      subtitle: "Add .rem-graph/terms.json and .rem-graph/flows/*.json to your repository and verify them locally in seconds.",
+      subtitle:
+        "Add .rem-graph/terms.json and .rem-graph/flows/*.json to your repository and verify them locally in seconds.",
       primaryCta: { label: "Install RemGraph →", href: "/download" },
       secondaryCta: { label: "Explore Viewer UI", href: "/viewer" },
     },
@@ -288,8 +306,16 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
         visual: {
           kind: "code",
           blocks: [
-            { id: "memory-terms-json-zh", title: "docs/rem-graph-terms.json (terms.json)", code: TERMS_MEMORY_SAMPLE },
-            { id: "memory-flows-json-zh", title: "docs/flows/plain-output.json", code: FLOWS_MEMORY_SAMPLE },
+            {
+              id: "memory-terms-json-zh",
+              title: "docs/rem-graph-terms.json (terms.json)",
+              code: TERMS_MEMORY_SAMPLE,
+            },
+            {
+              id: "memory-flows-json-zh",
+              title: "docs/flows/plain-output.json",
+              code: FLOWS_MEMORY_SAMPLE,
+            },
           ],
           note: "纯 JSON 文件像源码一样随 Git 分支、工作树和 Pull Request 同步流转（在 config.toml 配置 [terms] file / [flows] dir 或在 CI 传入 --dir）。",
         },
@@ -328,7 +354,9 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
         theme: "dark",
         visual: {
           kind: "code",
-          blocks: [{ id: "memory-ci-gate-zh", title: "CI 确定性项目记忆校验", code: MEMORY_CI_SAMPLE }],
+          blocks: [
+            { id: "memory-ci-gate-zh", title: "CI 确定性项目记忆校验", code: MEMORY_CI_SAMPLE },
+          ],
           note: "在单个极速 CI 任务中同时完成 terms check、flows check 与循环依赖检查。",
         },
       },
@@ -409,7 +437,8 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
     cta: {
       eyebrow: "让记忆随代码同行",
       title: "不再在每次新对话里重复解释整个代码库",
-      subtitle: "在仓库中加入 .rem-graph/terms.json 与 .rem-graph/flows/*.json，几秒内完成本机校验。",
+      subtitle:
+        "在仓库中加入 .rem-graph/terms.json 与 .rem-graph/flows/*.json，几秒内完成本机校验。",
       primaryCta: { label: "下载安装 RemGraph →", href: "/download" },
       secondaryCta: { label: "体验浏览器查看器", href: "/viewer" },
     },
@@ -429,7 +458,8 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
         kind: "flow",
         diagram: "ai-memory-repo",
         alt: "Kiến trúc Bộ nhớ dự án cục bộ: tệp terms.json và flows/*.json trong Git cấp dữ liệu cho index MVCC SQLite/FTS5 phục vụ explore, cổng CI và 15+ MCP agent không gửi dữ liệu ra ngoài",
-        caption: "Bộ nhớ dự án lưu bằng JSON thuần ngay trong Git và chạy 100% trên máy — không đám mây bộ nhớ bên ngoài.",
+        caption:
+          "Bộ nhớ dự án lưu bằng JSON thuần ngay trong Git và chạy 100% trên máy — không đám mây bộ nhớ bên ngoài.",
       },
     },
     stats: [
@@ -483,8 +513,16 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
         visual: {
           kind: "code",
           blocks: [
-            { id: "memory-terms-json-vi", title: "docs/rem-graph-terms.json (terms.json)", code: TERMS_MEMORY_SAMPLE },
-            { id: "memory-flows-json-vi", title: "docs/flows/plain-output.json", code: FLOWS_MEMORY_SAMPLE },
+            {
+              id: "memory-terms-json-vi",
+              title: "docs/rem-graph-terms.json (terms.json)",
+              code: TERMS_MEMORY_SAMPLE,
+            },
+            {
+              id: "memory-flows-json-vi",
+              title: "docs/flows/plain-output.json",
+              code: FLOWS_MEMORY_SAMPLE,
+            },
           ],
           note: "Các tệp JSON thuần đi theo nhánh, worktree và pull request hệt như mã nguồn (cấu hình [terms] file / [flows] dir trong config.toml hoặc truyền --dir trong CI).",
         },
@@ -506,7 +544,8 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
           kind: "flow",
           diagram: "business-flows",
           alt: "Kiểm chứng Business Flows tương tác so sánh cạnh hợp lệ trên main với nhánh refactor bị trôi trong CI",
-          caption: "Minh họa tương tác: chuyển đổi giữa main (Hợp lệ) và refactor (Lệch) để xem cổng kiểm tra luồng.",
+          caption:
+            "Minh họa tương tác: chuyển đổi giữa main (Hợp lệ) và refactor (Lệch) để xem cổng kiểm tra luồng.",
         },
       },
       {
@@ -523,7 +562,13 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
         theme: "dark",
         visual: {
           kind: "code",
-          blocks: [{ id: "memory-ci-gate-vi", title: "kiểm chứng bộ nhớ dự án trong CI", code: MEMORY_CI_SAMPLE }],
+          blocks: [
+            {
+              id: "memory-ci-gate-vi",
+              title: "kiểm chứng bộ nhớ dự án trong CI",
+              code: MEMORY_CI_SAMPLE,
+            },
+          ],
           note: "Gộp terms check, flows check và kiểm tra vòng lặp import trong một bước CI siêu nhanh.",
         },
       },
@@ -595,7 +640,8 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
             "Có. Vì Terms và Flows nằm trong kho mã và được phục vụ bởi cùng binary RemGraph cục bộ, Claude Code, Cursor, Codex, OpenCode, Zed và người dùng CLI đều nhận cùng một ngữ cảnh đã xác thực.",
         },
         {
-          question: "Chuyện gì xảy ra khi có người đổi tên symbol đang được tham chiếu trong terms.json hoặc flows/*.json?",
+          question:
+            "Chuyện gì xảy ra khi có người đổi tên symbol đang được tham chiếu trong terms.json hoặc flows/*.json?",
           answer:
             "Lệnh rem-graph terms check -p . và rem-graph flows check -p . lập tức báo lỗi mã thoát khác 0, chỉ rõ symbol bị thiếu hoặc cạnh bị lệch để tác giả PR cập nhật ngay cùng bản refactor.",
         },
@@ -604,7 +650,8 @@ export const AI_MEMORY_DATA: LocalizedUseCasePage = {
     cta: {
       eyebrow: "LƯU BỘ NHỚ CÙNG MÃ NGUỒN",
       title: "Ngừng giải thích lại codebase cho từng phiên agent mới",
-      subtitle: "Thêm .rem-graph/terms.json và .rem-graph/flows/*.json vào kho mã và kiểm chứng cục bộ trong vài giây.",
+      subtitle:
+        "Thêm .rem-graph/terms.json và .rem-graph/flows/*.json vào kho mã và kiểm chứng cục bộ trong vài giây.",
       primaryCta: { label: "Cài đặt RemGraph →", href: "/download" },
       secondaryCta: { label: "Khám phá Viewer UI", href: "/viewer" },
     },

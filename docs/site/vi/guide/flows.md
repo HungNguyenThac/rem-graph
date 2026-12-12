@@ -8,8 +8,8 @@ Khai báo một lần toàn bộ symbol, event, job, màn hình UI, tệp cấu 
 
 Đồ thị lời gọi tĩnh đi theo import và lời gọi hàm trực tiếp, nhưng tính năng thực tế thường vượt qua những ranh giới mà đồ thị tĩnh không nhìn thấy: message bus, hàng đợi nền, interface được inject, giao diện UI, tệp cấu hình và test end-to-end. **Business flow** ghi lại các mốc đó một lần để lập trình viên hoặc agent kế tiếp mở rộng đúng luồng sẵn có thay vì viết trùng lặp.
 
-- **Business flow** trả lời câu hỏi *"những phần nào khác thuộc cùng hành vi này?"* sau khi người đọc đã tìm ra symbol hoặc gõ cụm từ của luồng.
-- **Project term** trả lời câu hỏi *"những từ nghiệp vụ này trỏ tới symbol nào?"* và thay đổi nội dung tìm kiếm của `explore` và `semantic`.
+- **Business flow** trả lời câu hỏi _"những phần nào khác thuộc cùng hành vi này?"_ sau khi người đọc đã tìm ra symbol hoặc gõ cụm từ của luồng.
+- **Project term** trả lời câu hỏi _"những từ nghiệp vụ này trỏ tới symbol nào?"_ và thay đổi nội dung tìm kiếm của `explore` và `semantic`.
 
 Trường `phrases` của flow **không bao giờ** làm thay đổi nội dung tìm kiếm. Với mọi cụm từ nghiệp vụ không xuất hiện trong tên mã nguồn, hãy kết hợp flow với một [Project term](terms.md) trỏ vào bước `entry` của flow đó.
 
@@ -17,7 +17,7 @@ Trường `phrases` của flow **không bao giờ** làm thay đổi nội dung 
 
 - **Dự án đã lập index**: Chạy `rem-graph init .` (xem [Bắt đầu nhanh](quick-start.md)).
 - **Ranh giới hành vi rõ ràng**: Chọn một hành vi cụ thể mà người dùng có thể yêu cầu thay đổi (ví dụ `"student-enrollment"`), không gom cả một tầng (`"services"`) hay cả module.
-- **Hướng dẫn tích hợp cho agent** *(tùy chọn)*: Chạy `rem-graph flows guide` để in bộ quy tắc rút gọn mà coding agent đọc trước khi tạo hoặc nhập flow.
+- **Hướng dẫn tích hợp cho agent** _(tùy chọn)_: Chạy `rem-graph flows guide` để in bộ quy tắc rút gọn mà coding agent đọc trước khi tạo hoặc nhập flow.
 
 ## Các bước thực hiện
 
@@ -108,6 +108,7 @@ rem-graph explore "enroll a student" -p .
 ```
 
 Mỗi step được phân giải sang một trong bốn trạng thái:
+
 - `ok`: khớp duy nhất một định nghĩa (các overload trong cùng một tệp tính là một), hoặc tệp tồn tại đối với step chỉ có `file`.
 - `moved`: không còn nằm ở `file` đã khai báo nhưng tồn tại duy nhất ở một nơi khác (được `flows check` báo cáo, không làm fail mã thoát).
 - `ambiguous`: khớp nhiều định nghĩa (`flows check` thoát mã khác 0 và step không gắn nhãn).
@@ -133,25 +134,25 @@ rem-graph sync . && rem-graph flows check -p . --dir docs/flows
 
 Sau khi khai báo, flow tự động xuất hiện trong các công cụ mà agent vốn đang gọi:
 
-| Công cụ / Lệnh | Cách hiển thị flow |
-| --- | --- |
-| `rem_graph_explore` / `explore` | Khi câu hỏi chứa cụm từ flow **từ 2 từ trở lên**, câu trả lời **mở đầu** bằng khối `### Flows this question names` (tối đa 2 flow, ưu tiên cụm dài nhất, giới hạn ~1/5 dung lượng câu trả lời) liệt kê từng bước kèm `path:line`, `via` và `note` trước mọi khối mã nguồn. Cụm 1 từ hoặc symbol thuộc flow xuất hiện ở mục kết `### Business flows` (tối đa 3 flow). |
-| `rem_graph_flow` | Đọc trực tiếp khai báo flow: bỏ trống `id` để liệt kê mọi flow cùng tình trạng step; truyền `id` để xem đầy đủ (`detail: "full"`, mặc định) hoặc rút gọn (`detail: "outline"`, bỏ `note` và signature). |
-| `rem_graph_node` / `node` | Tự thêm mục `### Business flows` khi symbol đang xem là một step hợp lệ của flow. |
-| `rem_graph_impact` / `impact` | Thêm mục `### Business flows` (và thêm trường `flows` trong `impact --json`). |
-| `rem_graph_semantic` / `semantic` | Thêm mảng `flows` (`[{"id", "title", "steps", "phrase"}]`) và `moreFlows` nếu bị rút gọn. |
-| `rem_graph_status` / `status` | In dòng tổng hợp tình trạng (ví dụ `Flows: 55, 1 step missing`). |
+| Công cụ / Lệnh                    | Cách hiển thị flow                                                                                                                                                                                                                                                                                                                                                   |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rem_graph_explore` / `explore`   | Khi câu hỏi chứa cụm từ flow **từ 2 từ trở lên**, câu trả lời **mở đầu** bằng khối `### Flows this question names` (tối đa 2 flow, ưu tiên cụm dài nhất, giới hạn ~1/5 dung lượng câu trả lời) liệt kê từng bước kèm `path:line`, `via` và `note` trước mọi khối mã nguồn. Cụm 1 từ hoặc symbol thuộc flow xuất hiện ở mục kết `### Business flows` (tối đa 3 flow). |
+| `rem_graph_flow`                  | Đọc trực tiếp khai báo flow: bỏ trống `id` để liệt kê mọi flow cùng tình trạng step; truyền `id` để xem đầy đủ (`detail: "full"`, mặc định) hoặc rút gọn (`detail: "outline"`, bỏ `note` và signature).                                                                                                                                                              |
+| `rem_graph_node` / `node`         | Tự thêm mục `### Business flows` khi symbol đang xem là một step hợp lệ của flow.                                                                                                                                                                                                                                                                                    |
+| `rem_graph_impact` / `impact`     | Thêm mục `### Business flows` (và thêm trường `flows` trong `impact --json`).                                                                                                                                                                                                                                                                                        |
+| `rem_graph_semantic` / `semantic` | Thêm mảng `flows` (`[{"id", "title", "steps", "phrase"}]`) và `moreFlows` nếu bị rút gọn.                                                                                                                                                                                                                                                                            |
+| `rem_graph_status` / `status`     | In dòng tổng hợp tình trạng (ví dụ `Flows: 55, 1 step missing`).                                                                                                                                                                                                                                                                                                     |
 
 ## Xử lý sự cố thường gặp
 
-| Hiện tượng | Nguyên nhân | Cách khắc phục |
-| --- | --- | --- |
-| `flows check` báo lỗi `ambiguous` ở một step | Tên symbol trần (như `create`) khớp nhiều định nghĩa trong index. | Ghi rõ `Class.method` (hoặc `Module::fn`) và/hoặc thêm `"file": "path/to/file"` cho step. |
-| `flows check` báo `moved` | Symbol đã được di chuyển sang tệp khác trong khi step vẫn giữ đường dẫn `"file"` cũ. | Cập nhật trường `"file"` sang vị trí mới rồi chạy lại `rem-graph flows check -p .`. |
-| Một tệp flow JSON bị bỏ qua mà truy vấn không báo lỗi | Tệp sai cú pháp JSON, có khóa lạ, hoặc `id` không khớp tên tệp `<id>.json`. | Chạy `rem-graph flows check -p .` để xem lỗi cụ thể và sửa lại JSON đúng schema. |
-| Hỏi bằng cụm từ trong `phrases` trên `explore` nhưng không tìm thấy code | Trường `phrases` của flow không thay đổi truy vấn tìm kiếm — nó chỉ gắn khối mô tả flow. | Thêm một [Project term](terms.md) ánh xạ cụm từ đó sang symbol `entry` của flow. |
-| `flows show <id> --outline --json` báo lỗi | `--outline` là chế độ hiển thị rút gọn cho người đọc và không kết hợp với `--json`. | Dùng `rem-graph flows show <id> --json` cho dữ liệu có cấu trúc (hoặc gọi MCP `rem_graph_flow` với `detail: "outline"`). |
-| `flows touched` liệt kê step trong `unresolvedSteps` | Symbol của step đang ở trạng thái `missing` và không khai báo `file`, nên không xác định được ảnh hưởng diff. | Sửa symbol bị thiếu bằng `rem-graph flows check -p .` trước rồi chạy lại `flows touched`. |
+| Hiện tượng                                                               | Nguyên nhân                                                                                                   | Cách khắc phục                                                                                                           |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `flows check` báo lỗi `ambiguous` ở một step                             | Tên symbol trần (như `create`) khớp nhiều định nghĩa trong index.                                             | Ghi rõ `Class.method` (hoặc `Module::fn`) và/hoặc thêm `"file": "path/to/file"` cho step.                                |
+| `flows check` báo `moved`                                                | Symbol đã được di chuyển sang tệp khác trong khi step vẫn giữ đường dẫn `"file"` cũ.                          | Cập nhật trường `"file"` sang vị trí mới rồi chạy lại `rem-graph flows check -p .`.                                      |
+| Một tệp flow JSON bị bỏ qua mà truy vấn không báo lỗi                    | Tệp sai cú pháp JSON, có khóa lạ, hoặc `id` không khớp tên tệp `<id>.json`.                                   | Chạy `rem-graph flows check -p .` để xem lỗi cụ thể và sửa lại JSON đúng schema.                                         |
+| Hỏi bằng cụm từ trong `phrases` trên `explore` nhưng không tìm thấy code | Trường `phrases` của flow không thay đổi truy vấn tìm kiếm — nó chỉ gắn khối mô tả flow.                      | Thêm một [Project term](terms.md) ánh xạ cụm từ đó sang symbol `entry` của flow.                                         |
+| `flows show <id> --outline --json` báo lỗi                               | `--outline` là chế độ hiển thị rút gọn cho người đọc và không kết hợp với `--json`.                           | Dùng `rem-graph flows show <id> --json` cho dữ liệu có cấu trúc (hoặc gọi MCP `rem_graph_flow` với `detail: "outline"`). |
+| `flows touched` liệt kê step trong `unresolvedSteps`                     | Symbol của step đang ở trạng thái `missing` và không khai báo `file`, nên không xác định được ảnh hưởng diff. | Sửa symbol bị thiếu bằng `rem-graph flows check -p .` trước rồi chạy lại `flows touched`.                                |
 
 ## Thực hành tốt nhất
 
@@ -161,15 +162,15 @@ Sau khi khai báo, flow tự động xuất hiện trong các công cụ mà age
 
 ## Bảng tra cứu nhanh
 
-| Thao tác | Lệnh / Đường dẫn |
-| --- | --- |
-| Thư mục flows mặc định | `.rem-graph/flows/<id>.json` |
-| In hướng dẫn viết flow cho agent | `rem-graph flows guide` |
-| Tạo bản nháp flow từ symbol điểm vào | `rem-graph flows draft Class.method -p . --depth 3` |
-| Nhập / ghi đè tệp JSON flow | `rem-graph flows import flow.json -p . [--force]` |
-| Liệt kê tất cả flow và tình trạng step | `rem-graph flows list -p .` |
-| Xem bộ khung đầy đủ / rút gọn | `rem-graph flows show <id> -p . [--outline]` |
-| Kiểm tra toàn bộ flow (cổng CI) | `rem-graph sync . && rem-graph flows check -p . --dir docs/flows` |
+| Thao tác                               | Lệnh / Đường dẫn                                                      |
+| -------------------------------------- | --------------------------------------------------------------------- |
+| Thư mục flows mặc định                 | `.rem-graph/flows/<id>.json`                                          |
+| In hướng dẫn viết flow cho agent       | `rem-graph flows guide`                                               |
+| Tạo bản nháp flow từ symbol điểm vào   | `rem-graph flows draft Class.method -p . --depth 3`                   |
+| Nhập / ghi đè tệp JSON flow            | `rem-graph flows import flow.json -p . [--force]`                     |
+| Liệt kê tất cả flow và tình trạng step | `rem-graph flows list -p .`                                           |
+| Xem bộ khung đầy đủ / rút gọn          | `rem-graph flows show <id> -p . [--outline]`                          |
+| Kiểm tra toàn bộ flow (cổng CI)        | `rem-graph sync . && rem-graph flows check -p . --dir docs/flows`     |
 | Kiểm tra các flow bị chạm bởi git diff | `rem-graph sync . && rem-graph flows touched -p . --base origin/main` |
 
 ## Tài liệu liên quan

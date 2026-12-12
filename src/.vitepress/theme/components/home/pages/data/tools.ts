@@ -56,7 +56,13 @@ export const TOOLS_DATA: LocalizedProductPage = {
       theme: "dark",
       visual: {
         kind: "code",
-        blocks: [{ id: "tools-hero-setup", title: "auto-wire 15+ agents & HTTP MCP", code: TOOLS_QUICK_SETUP }],
+        blocks: [
+          {
+            id: "tools-hero-setup",
+            title: "auto-wire 15+ agents & HTTP MCP",
+            code: TOOLS_QUICK_SETUP,
+          },
+        ],
         note: "rem-graph install --yes updates only the rem-graph entry and leaves your other MCP servers untouched.",
       },
     },
@@ -83,13 +89,41 @@ export const TOOLS_DATA: LocalizedProductPage = {
           kind: "table",
           columns: ["Question", "MCP Tool", "CLI Command"],
           rows: [
-            [{ text: "How does this area work?" }, { code: "rem_graph_explore" }, { code: "rem-graph explore \"<q>\" -p ." }],
-            [{ text: "Show symbol or file source" }, { code: "rem_graph_node" }, { code: "rem-graph node <name> -p ." }],
-            [{ text: "Who calls it?" }, { code: "rem_graph_callers" }, { code: "rem-graph callers <name> -p ." }],
-            [{ text: "What does changing it reach?" }, { code: "rem_graph_impact" }, { code: "rem-graph impact <name> -p ." }],
-            [{ text: "Verify declared business flow" }, { code: "rem_graph_flow" }, { code: "rem-graph flows show <id> -p ." }],
-            [{ text: "Locate code by meaning" }, { code: "rem_graph_semantic" }, { code: "rem-graph semantic \"<q>\" -p ." }],
-            [{ text: "Detect import cycles" }, { code: "rem_graph_check" }, { code: "rem-graph check -p ." }],
+            [
+              { text: "How does this area work?" },
+              { code: "rem_graph_explore" },
+              { code: 'rem-graph explore "<q>" -p .' },
+            ],
+            [
+              { text: "Show symbol or file source" },
+              { code: "rem_graph_node" },
+              { code: "rem-graph node <name> -p ." },
+            ],
+            [
+              { text: "Who calls it?" },
+              { code: "rem_graph_callers" },
+              { code: "rem-graph callers <name> -p ." },
+            ],
+            [
+              { text: "What does changing it reach?" },
+              { code: "rem_graph_impact" },
+              { code: "rem-graph impact <name> -p ." },
+            ],
+            [
+              { text: "Verify declared business flow" },
+              { code: "rem_graph_flow" },
+              { code: "rem-graph flows show <id> -p ." },
+            ],
+            [
+              { text: "Locate code by meaning" },
+              { code: "rem_graph_semantic" },
+              { code: 'rem-graph semantic "<q>" -p .' },
+            ],
+            [
+              { text: "Detect import cycles" },
+              { code: "rem_graph_check" },
+              { code: "rem-graph check -p ." },
+            ],
           ],
           note: "All query commands also support -j / --json for machine-readable pipelines.",
         },
@@ -105,8 +139,10 @@ export const TOOLS_DATA: LocalizedProductPage = {
         theme: "surface",
         visual: {
           kind: "code",
-          blocks: [{ id: "tools-mcp-json", title: "manual stdio mcpServers config", code: TOOLS_MCP_JSON }],
-          note: "Pass --target=claude,cursor --yes --init to write project-local MCP, hooks, and skill, or add \"-p\", \"/abs/path\" to pin one repo.",
+          blocks: [
+            { id: "tools-mcp-json", title: "manual stdio mcpServers config", code: TOOLS_MCP_JSON },
+          ],
+          note: 'Pass --target=claude,cursor --yes --init to write project-local MCP, hooks, and skill, or add "-p", "/abs/path" to pin one repo.',
         },
       },
       {
@@ -126,14 +162,16 @@ export const TOOLS_DATA: LocalizedProductPage = {
           kind: "flow",
           diagram: "business-flows",
           alt: "RemGraph Business Flows verification comparing declared call chains against observed live tree-sitter edges",
-          caption: "Business Flows verify declared architecture chains against live call-graph evidence on every refactor.",
+          caption:
+            "Business Flows verify declared architecture chains against live call-graph evidence on every refactor.",
         },
       },
     ],
     cards: {
       eyebrow: "CI & AUTOMATION SNIPPET",
       title: "Drop-in foreground checks for any pipeline",
-      description: "Disable the background daemon in CI with REM_GRAPH_NO_DAEMON=1 and run deterministic graph gates.",
+      description:
+        "Disable the background daemon in CI with REM_GRAPH_NO_DAEMON=1 and run deterministic graph gates.",
       theme: "dark",
       cols: 2,
       items: [
@@ -173,7 +211,8 @@ export const TOOLS_DATA: LocalizedProductPage = {
     cta: {
       eyebrow: "CONNECT YOUR AGENTS",
       title: "Give every coding assistant deterministic graph context",
-      subtitle: "Install RemGraph, index once, and run rem-graph install --yes to wire up Claude Code, Cursor, Codex, OpenCode, and more.",
+      subtitle:
+        "Install RemGraph, index once, and run rem-graph install --yes to wire up Claude Code, Cursor, Codex, OpenCode, and more.",
       primaryCta: { label: "Download RemGraph →", href: "/download" },
       secondaryCta: { label: "Explore Terms Gate & Search", href: "/search" },
     },
@@ -191,7 +230,13 @@ export const TOOLS_DATA: LocalizedProductPage = {
       theme: "dark",
       visual: {
         kind: "code",
-        blocks: [{ id: "tools-hero-setup", title: "一键配置 15+ 助手与 HTTP MCP", code: TOOLS_QUICK_SETUP }],
+        blocks: [
+          {
+            id: "tools-hero-setup",
+            title: "一键配置 15+ 助手与 HTTP MCP",
+            code: TOOLS_QUICK_SETUP,
+          },
+        ],
         note: "rem-graph install --yes 仅写入或更新 rem-graph 条目，不会改动你的其他 MCP 服务配置。",
       },
     },
@@ -218,13 +263,41 @@ export const TOOLS_DATA: LocalizedProductPage = {
           kind: "table",
           columns: ["常见工程问题", "MCP 工具", "等价 CLI 命令"],
           rows: [
-            [{ text: "这块业务逻辑如何运作？" }, { code: "rem_graph_explore" }, { code: "rem-graph explore \"<q>\" -p ." }],
-            [{ text: "查看某符号或文件源码" }, { code: "rem_graph_node" }, { code: "rem-graph node <name> -p ." }],
-            [{ text: "谁调用了它？" }, { code: "rem_graph_callers" }, { code: "rem-graph callers <name> -p ." }],
-            [{ text: "修改它会影响哪些文件？" }, { code: "rem_graph_impact" }, { code: "rem-graph impact <name> -p ." }],
-            [{ text: "核验已声明业务流程" }, { code: "rem_graph_flow" }, { code: "rem-graph flows show <id> -p ." }],
-            [{ text: "按语义定位代码位置" }, { code: "rem_graph_semantic" }, { code: "rem-graph semantic \"<q>\" -p ." }],
-            [{ text: "检查循环导入依赖" }, { code: "rem_graph_check" }, { code: "rem-graph check -p ." }],
+            [
+              { text: "这块业务逻辑如何运作？" },
+              { code: "rem_graph_explore" },
+              { code: 'rem-graph explore "<q>" -p .' },
+            ],
+            [
+              { text: "查看某符号或文件源码" },
+              { code: "rem_graph_node" },
+              { code: "rem-graph node <name> -p ." },
+            ],
+            [
+              { text: "谁调用了它？" },
+              { code: "rem_graph_callers" },
+              { code: "rem-graph callers <name> -p ." },
+            ],
+            [
+              { text: "修改它会影响哪些文件？" },
+              { code: "rem_graph_impact" },
+              { code: "rem-graph impact <name> -p ." },
+            ],
+            [
+              { text: "核验已声明业务流程" },
+              { code: "rem_graph_flow" },
+              { code: "rem-graph flows show <id> -p ." },
+            ],
+            [
+              { text: "按语义定位代码位置" },
+              { code: "rem_graph_semantic" },
+              { code: 'rem-graph semantic "<q>" -p .' },
+            ],
+            [
+              { text: "检查循环导入依赖" },
+              { code: "rem_graph_check" },
+              { code: "rem-graph check -p ." },
+            ],
           ],
           note: "所有查询命令均支持 -j / --json 输出结构化数据。",
         },
@@ -240,8 +313,10 @@ export const TOOLS_DATA: LocalizedProductPage = {
         theme: "surface",
         visual: {
           kind: "code",
-          blocks: [{ id: "tools-mcp-json", title: "手动 stdio mcpServers 配置", code: TOOLS_MCP_JSON }],
-          note: "加 --target=claude,cursor --yes --init 即可写入项目级 MCP、钩子与 Skill；在 args 中加 \"-p\", \"/abs/path\" 可锁定单仓库。",
+          blocks: [
+            { id: "tools-mcp-json", title: "手动 stdio mcpServers 配置", code: TOOLS_MCP_JSON },
+          ],
+          note: '加 --target=claude,cursor --yes --init 即可写入项目级 MCP、钩子与 Skill；在 args 中加 "-p", "/abs/path" 可锁定单仓库。',
         },
       },
       {
@@ -308,7 +383,8 @@ export const TOOLS_DATA: LocalizedProductPage = {
     cta: {
       eyebrow: "接入你的编码助手",
       title: "为每款 AI 编码助手提供确定性代码上下文",
-      subtitle: "安装 RemGraph 并运行 rem-graph install --yes，立刻连通 Claude Code、Cursor、Codex、OpenCode 等工具。",
+      subtitle:
+        "安装 RemGraph 并运行 rem-graph install --yes，立刻连通 Claude Code、Cursor、Codex、OpenCode 等工具。",
       primaryCta: { label: "前往安装页面 →", href: "/download" },
       secondaryCta: { label: "了解 Terms 网关与混合检索", href: "/search" },
     },
@@ -326,7 +402,13 @@ export const TOOLS_DATA: LocalizedProductPage = {
       theme: "dark",
       visual: {
         kind: "code",
-        blocks: [{ id: "tools-hero-setup", title: "tự cấu hình 15+ agent & HTTP MCP", code: TOOLS_QUICK_SETUP }],
+        blocks: [
+          {
+            id: "tools-hero-setup",
+            title: "tự cấu hình 15+ agent & HTTP MCP",
+            code: TOOLS_QUICK_SETUP,
+          },
+        ],
         note: "rem-graph install --yes chỉ cập nhật mục rem-graph và giữ nguyên toàn bộ MCP server khác của bạn.",
       },
     },
@@ -353,13 +435,41 @@ export const TOOLS_DATA: LocalizedProductPage = {
           kind: "table",
           columns: ["Câu hỏi kỹ thuật", "Công cụ MCP", "Lệnh CLI tương đương"],
           rows: [
-            [{ text: "Khu vực này hoạt động thế nào?" }, { code: "rem_graph_explore" }, { code: "rem-graph explore \"<q>\" -p ." }],
-            [{ text: "Xem mã nguồn symbol hoặc tệp" }, { code: "rem_graph_node" }, { code: "rem-graph node <name> -p ." }],
-            [{ text: "Ai đang gọi hàm này?" }, { code: "rem_graph_callers" }, { code: "rem-graph callers <name> -p ." }],
-            [{ text: "Sửa hàm này ảnh hưởng tới đâu?" }, { code: "rem_graph_impact" }, { code: "rem-graph impact <name> -p ." }],
-            [{ text: "Đối chiếu luồng nghiệp vụ" }, { code: "rem_graph_flow" }, { code: "rem-graph flows show <id> -p ." }],
-            [{ text: "Tìm mã theo ý nghĩa" }, { code: "rem_graph_semantic" }, { code: "rem-graph semantic \"<q>\" -p ." }],
-            [{ text: "Phát hiện vòng lặp import" }, { code: "rem_graph_check" }, { code: "rem-graph check -p ." }],
+            [
+              { text: "Khu vực này hoạt động thế nào?" },
+              { code: "rem_graph_explore" },
+              { code: 'rem-graph explore "<q>" -p .' },
+            ],
+            [
+              { text: "Xem mã nguồn symbol hoặc tệp" },
+              { code: "rem_graph_node" },
+              { code: "rem-graph node <name> -p ." },
+            ],
+            [
+              { text: "Ai đang gọi hàm này?" },
+              { code: "rem_graph_callers" },
+              { code: "rem-graph callers <name> -p ." },
+            ],
+            [
+              { text: "Sửa hàm này ảnh hưởng tới đâu?" },
+              { code: "rem_graph_impact" },
+              { code: "rem-graph impact <name> -p ." },
+            ],
+            [
+              { text: "Đối chiếu luồng nghiệp vụ" },
+              { code: "rem_graph_flow" },
+              { code: "rem-graph flows show <id> -p ." },
+            ],
+            [
+              { text: "Tìm mã theo ý nghĩa" },
+              { code: "rem_graph_semantic" },
+              { code: 'rem-graph semantic "<q>" -p .' },
+            ],
+            [
+              { text: "Phát hiện vòng lặp import" },
+              { code: "rem_graph_check" },
+              { code: "rem-graph check -p ." },
+            ],
           ],
           note: "Mọi lệnh truy vấn đều hỗ trợ -j / --json cho tự động hóa.",
         },
@@ -375,8 +485,14 @@ export const TOOLS_DATA: LocalizedProductPage = {
         theme: "surface",
         visual: {
           kind: "code",
-          blocks: [{ id: "tools-mcp-json", title: "cấu hình stdio mcpServers thủ công", code: TOOLS_MCP_JSON }],
-          note: "Dùng --target=claude,cursor --yes --init để ghi MCP, hooks và skill cấp dự án, hoặc thêm \"-p\", \"/abs/path\" để cố định một repo.",
+          blocks: [
+            {
+              id: "tools-mcp-json",
+              title: "cấu hình stdio mcpServers thủ công",
+              code: TOOLS_MCP_JSON,
+            },
+          ],
+          note: 'Dùng --target=claude,cursor --yes --init để ghi MCP, hooks và skill cấp dự án, hoặc thêm "-p", "/abs/path" để cố định một repo.',
         },
       },
       {
@@ -396,14 +512,16 @@ export const TOOLS_DATA: LocalizedProductPage = {
           kind: "flow",
           diagram: "business-flows",
           alt: "Kiểm chứng Business Flows của RemGraph đối chiếu chuỗi gọi khai báo với các cạnh tree-sitter thực tế",
-          caption: "Business Flows liên tục xác minh chuỗi kiến trúc đã khai báo sau mỗi lần refactor.",
+          caption:
+            "Business Flows liên tục xác minh chuỗi kiến trúc đã khai báo sau mỗi lần refactor.",
         },
       },
     ],
     cards: {
       eyebrow: "MẪU CHẠY CI & AGENT SKILL",
       title: "Chốt kiểm tra foreground gọn nhẹ cho mọi pipeline",
-      description: "Tắt daemon trong CI với REM_GRAPH_NO_DAEMON=1 và cài agent skill để đội ngũ và AI dùng chung quy trình.",
+      description:
+        "Tắt daemon trong CI với REM_GRAPH_NO_DAEMON=1 và cài agent skill để đội ngũ và AI dùng chung quy trình.",
       theme: "dark",
       cols: 2,
       items: [
@@ -443,7 +561,8 @@ export const TOOLS_DATA: LocalizedProductPage = {
     cta: {
       eyebrow: "KẾT NỐI AGENT NGAY",
       title: "Cấp ngữ cảnh đồ thị xác định cho mọi trợ lý lập trình",
-      subtitle: "Cài RemGraph, lập index một lần và chạy rem-graph install --yes cho Claude Code, Cursor, Codex, OpenCode.",
+      subtitle:
+        "Cài RemGraph, lập index một lần và chạy rem-graph install --yes cho Claude Code, Cursor, Codex, OpenCode.",
       primaryCta: { label: "Tải xuống RemGraph →", href: "/download" },
       secondaryCta: { label: "Khám phá Terms Gate & Tìm kiếm lai", href: "/search" },
     },

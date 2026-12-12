@@ -27,7 +27,8 @@ export const EXECUTION_FLOW_TRACING_DATA: LocalizedUseCasePage = {
         kind: "flow",
         diagram: "execution-flow-trace",
         alt: "Execution flow tracing pipeline from entry symbols and flows/*.json through confidence-aware call-graph tracer outputting verified trails, dynamic dispatch flags, and worktree diffs",
-        caption: "Confidence-aware call-graph tracing pairs verified edges with honest unresolved/dynamic dispatch signals and Layer-Lens branch diffs.",
+        caption:
+          "Confidence-aware call-graph tracing pairs verified edges with honest unresolved/dynamic dispatch signals and Layer-Lens branch diffs.",
       },
     },
     stats: [
@@ -85,7 +86,8 @@ export const EXECUTION_FLOW_TRACING_DATA: LocalizedUseCasePage = {
           width: 1440,
           height: 900,
           alt: "RemGraph Viewer Flow view displaying end-to-end call steps with edge confidence and source context",
-          caption: "Viewer Flow view: inspect multi-step execution chains with live edge evidence and confidence tags.",
+          caption:
+            "Viewer Flow view: inspect multi-step execution chains with live edge evidence and confidence tags.",
         },
       },
       {
@@ -105,7 +107,8 @@ export const EXECUTION_FLOW_TRACING_DATA: LocalizedUseCasePage = {
           kind: "flow",
           diagram: "business-flows",
           alt: "Interactive Business Flows verification comparing verified main call edge against a drifted refactor branch in CI",
-          caption: "Interactive proof: switch between main (Verified) and refactor (Drift) to see live flow verification.",
+          caption:
+            "Interactive proof: switch between main (Verified) and refactor (Drift) to see live flow verification.",
         },
       },
       {
@@ -124,7 +127,11 @@ export const EXECUTION_FLOW_TRACING_DATA: LocalizedUseCasePage = {
           kind: "code",
           blocks: [
             { id: "trace-cli", title: "trace callers, callees & flows", code: TRACE_CLI_SAMPLE },
-            { id: "trace-diff", title: "diff worktrees & verify flows in CI", code: TRACE_WORKTREE_DIFF },
+            {
+              id: "trace-diff",
+              title: "diff worktrees & verify flows in CI",
+              code: TRACE_WORKTREE_DIFF,
+            },
           ],
         },
       },
@@ -205,7 +212,8 @@ export const EXECUTION_FLOW_TRACING_DATA: LocalizedUseCasePage = {
     cta: {
       eyebrow: "VERIFY EVERY EXECUTION PATH",
       title: "Turn call chains into live-verified, branch-aware traces",
-      subtitle: "Install RemGraph to trace callers, audit dynamic dispatch honestly, and guard business flows in CI.",
+      subtitle:
+        "Install RemGraph to trace callers, audit dynamic dispatch honestly, and guard business flows in CI.",
       primaryCta: { label: "Install RemGraph →", href: "/download" },
       secondaryCta: { label: "Browse All Use Cases", href: "/use-cases" },
     },
@@ -225,7 +233,8 @@ export const EXECUTION_FLOW_TRACING_DATA: LocalizedUseCasePage = {
         kind: "flow",
         diagram: "execution-flow-trace",
         alt: "执行流追踪流水线：入口符号与 flows/*.json 经由带置信度的调用图追踪器输出已验证链路、动态分发标记与多工作树分支差异",
-        caption: "带置信度的调用图追踪将已验证边、诚实的未解析/动态分发信号与 Layer-Lens 分支差异结合在一起。",
+        caption:
+          "带置信度的调用图追踪将已验证边、诚实的未解析/动态分发信号与 Layer-Lens 分支差异结合在一起。",
       },
     },
     stats: [
@@ -322,7 +331,11 @@ export const EXECUTION_FLOW_TRACING_DATA: LocalizedUseCasePage = {
           kind: "code",
           blocks: [
             { id: "trace-cli-zh", title: "追踪 callers、callees 与 flows", code: TRACE_CLI_SAMPLE },
-            { id: "trace-diff-zh", title: "对比工作树并在 CI 中校验流程", code: TRACE_WORKTREE_DIFF },
+            {
+              id: "trace-diff-zh",
+              title: "对比工作树并在 CI 中校验流程",
+              code: TRACE_WORKTREE_DIFF,
+            },
           ],
         },
       },
@@ -423,7 +436,8 @@ export const EXECUTION_FLOW_TRACING_DATA: LocalizedUseCasePage = {
         kind: "flow",
         diagram: "execution-flow-trace",
         alt: "Đường ống truy vết luồng thực thi từ symbol đầu vào và flows/*.json qua bộ truy vết đồ thị gọi có độ tin cậy, xuất chuỗi đã kiểm chứng, cờ dynamic dispatch và khác biệt worktree",
-        caption: "Truy vết đồ thị gọi có độ tin cậy kết hợp cạnh đã xác thực, tín hiệu trung thực cho dynamic dispatch và đối chiếu nhánh Layer-Lens.",
+        caption:
+          "Truy vết đồ thị gọi có độ tin cậy kết hợp cạnh đã xác thực, tín hiệu trung thực cho dynamic dispatch và đối chiếu nhánh Layer-Lens.",
       },
     },
     stats: [
@@ -481,7 +495,8 @@ export const EXECUTION_FLOW_TRACING_DATA: LocalizedUseCasePage = {
           width: 1440,
           height: 900,
           alt: "Chế độ Flow của RemGraph Viewer hiển thị các bước gọi đầu-cuối kèm độ tin cậy cạnh và ngữ cảnh mã nguồn",
-          caption: "Chế độ Flow của Viewer: kiểm tra chuỗi thực thi nhiều bước với bằng chứng cạnh sống và nhãn độ tin cậy.",
+          caption:
+            "Chế độ Flow của Viewer: kiểm tra chuỗi thực thi nhiều bước với bằng chứng cạnh sống và nhãn độ tin cậy.",
         },
       },
       {
@@ -501,7 +516,8 @@ export const EXECUTION_FLOW_TRACING_DATA: LocalizedUseCasePage = {
           kind: "flow",
           diagram: "business-flows",
           alt: "Minh họa tương tác kiểm chứng Business Flows so sánh cạnh hợp lệ trên main với nhánh refactor bị trôi trong CI",
-          caption: "Kiểm chứng tương tác: đổi giữa main (Hợp lệ) và refactor (Lệch) để xem cổng kiểm tra luồng.",
+          caption:
+            "Kiểm chứng tương tác: đổi giữa main (Hợp lệ) và refactor (Lệch) để xem cổng kiểm tra luồng.",
         },
       },
       {
@@ -514,13 +530,24 @@ export const EXECUTION_FLOW_TRACING_DATA: LocalizedUseCasePage = {
           "Schema v13 theo dõi sạch resolved_refs và unresolved_refs theo từng lớp.",
           "0 lần gọi LLM và đầu ra nhất quán tuyệt đối giữa CLI, MCP và Viewer.",
         ],
-        cta: { label: "Đọc Mô hình dữ liệu & Nguồn gốc cạnh (English) →", href: "/docs/dev/data-model" },
+        cta: {
+          label: "Đọc Mô hình dữ liệu & Nguồn gốc cạnh (English) →",
+          href: "/docs/dev/data-model",
+        },
         theme: "dark",
         visual: {
           kind: "code",
           blocks: [
-            { id: "trace-cli-vi", title: "truy vết callers, callees & flows", code: TRACE_CLI_SAMPLE },
-            { id: "trace-diff-vi", title: "đối chiếu worktree & kiểm tra flow trên CI", code: TRACE_WORKTREE_DIFF },
+            {
+              id: "trace-cli-vi",
+              title: "truy vết callers, callees & flows",
+              code: TRACE_CLI_SAMPLE,
+            },
+            {
+              id: "trace-diff-vi",
+              title: "đối chiếu worktree & kiểm tra flow trên CI",
+              code: TRACE_WORKTREE_DIFF,
+            },
           ],
         },
       },
@@ -601,7 +628,8 @@ export const EXECUTION_FLOW_TRACING_DATA: LocalizedUseCasePage = {
     cta: {
       eyebrow: "KIỂM CHỨNG MỌI ĐƯỜNG THỰC THI",
       title: "Biến chuỗi gọi hàm thành dấu vết sống kiểm chứng được theo từng nhánh",
-      subtitle: "Cài đặt RemGraph để truy vết caller, soi dynamic dispatch trung thực và bảo vệ luồng nghiệp vụ trên CI.",
+      subtitle:
+        "Cài đặt RemGraph để truy vết caller, soi dynamic dispatch trung thực và bảo vệ luồng nghiệp vụ trên CI.",
       primaryCta: { label: "Cài đặt RemGraph →", href: "/download" },
       secondaryCta: { label: "Xem tất cả Use Cases", href: "/use-cases" },
     },

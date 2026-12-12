@@ -19,13 +19,13 @@ Khi nhiều kỹ sư hoặc AI agent làm việc đồng thời trên các `git 
 
 Theo [so sánh benchmark](../../../benchmark-comparison.md#layers) trên một ticket worktree thay đổi 20 tệp (`ticket/feat/1`):
 
-| Chỉ số | Root `init` (index đầy đủ) | Child `init --parent` |
-| --- | --- | --- |
-| Thời gian khởi tạo | 261 s | **8.1 s** |
-| RAM đỉnh (Peak RSS) | 1.4 GiB | **391 MiB** |
-| Dung lượng đĩa thêm vào store | 2,949 MiB | **3.0 MiB** |
-| Độ trễ `callers` p50 | 10 ms | **10 ms** |
-| `sync` khi không đổi (child) | — | **1.5 s** |
+| Chỉ số                        | Root `init` (index đầy đủ) | Child `init --parent` |
+| ----------------------------- | -------------------------- | --------------------- |
+| Thời gian khởi tạo            | 261 s                      | **8.1 s**             |
+| RAM đỉnh (Peak RSS)           | 1.4 GiB                    | **391 MiB**           |
+| Dung lượng đĩa thêm vào store | 2,949 MiB                  | **3.0 MiB**           |
+| Độ trễ `callers` p50          | 10 ms                      | **10 ms**             |
+| `sync` khi không đổi (child)  | —                          | **1.5 s**             |
 
 ## Điều kiện chuẩn bị
 
@@ -73,6 +73,7 @@ rem-graph status -v ~/src/app-ticket-1
 ```
 
 Trong `status --json` của index phân tầng:
+
 - `layerEpoch` cho biết epoch hiện tại; `pins` liệt kê `{branch, pin, epoch}` của từng layer tổ tiên (`epoch - pin` là độ lệch kể từ lúc ghim).
 - `reanchorDue` báo hiệu nhánh con đã chứa commit sạch mới nhất mà layer cha vừa lập index và đã sẵn sàng re-anchor.
 - `vectorSource` báo `segment` (dùng chung segment của root), `heap` hoặc `none`.
@@ -127,28 +128,28 @@ rem-graph layers prune --merged -p ~/src/app
 
 ## Xử lý sự cố thường gặp
 
-| Hiện tượng | Nguyên nhân | Cách khắc phục |
-| --- | --- | --- |
-| `init --parent` từ chối vì detached HEAD | Worktree đích không đứng trên nhánh có tên. | Chạy `git switch -c <branch>` trong worktree rồi chạy lại `rem-graph init <worktree> --parent <root>`. |
-| `init --parent` từ chối vì worktree đã có index riêng | Đã tồn tại thư mục `.rem-graph/` độc lập trong child worktree. | Chạy `rem-graph uninit --force <worktree>` trước, sau đó gắn lại bằng `init --parent`. |
-| `rem-graph sync` trên root thoát mã khác 0 khi có layer con | Worktree gốc có tệp chưa commit/untracked hoặc không ở nhánh `main`/`master`. | Commit, stash hoặc dọn các tệp được liệt kê (và chuyển về `main`/`master`), rồi chạy lại `rem-graph sync <root>`. |
-| `layers rm` từ chối xóa layer | Có layer cháu đang dựa trên layer này, hoặc một phiên region daemon đang mở trên nhánh đó. | Gỡ các layer con cháu trước hoặc đóng phiên đang dùng; nếu quá trình xóa bị ngắt giữa chừng (trạng thái `removing`), chạy `rem-graph layers prune -p <root>`. |
-| Kết quả truy vấn nhắc chạy re-anchor sau khi rebase | `reanchorDue` đang bật và `[layers] reanchor` đang để `"manual"` (mặc định). | Chạy `rem-graph sync --reanchor <worktree>`, hoặc đặt `reanchor = "auto"` dưới `[layers]` trong `config.toml`. |
+| Hiện tượng                                                  | Nguyên nhân                                                                                | Cách khắc phục                                                                                                                                                |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `init --parent` từ chối vì detached HEAD                    | Worktree đích không đứng trên nhánh có tên.                                                | Chạy `git switch -c <branch>` trong worktree rồi chạy lại `rem-graph init <worktree> --parent <root>`.                                                        |
+| `init --parent` từ chối vì worktree đã có index riêng       | Đã tồn tại thư mục `.rem-graph/` độc lập trong child worktree.                             | Chạy `rem-graph uninit --force <worktree>` trước, sau đó gắn lại bằng `init --parent`.                                                                        |
+| `rem-graph sync` trên root thoát mã khác 0 khi có layer con | Worktree gốc có tệp chưa commit/untracked hoặc không ở nhánh `main`/`master`.              | Commit, stash hoặc dọn các tệp được liệt kê (và chuyển về `main`/`master`), rồi chạy lại `rem-graph sync <root>`.                                             |
+| `layers rm` từ chối xóa layer                               | Có layer cháu đang dựa trên layer này, hoặc một phiên region daemon đang mở trên nhánh đó. | Gỡ các layer con cháu trước hoặc đóng phiên đang dùng; nếu quá trình xóa bị ngắt giữa chừng (trạng thái `removing`), chạy `rem-graph layers prune -p <root>`. |
+| Kết quả truy vấn nhắc chạy re-anchor sau khi rebase         | `reanchorDue` đang bật và `[layers] reanchor` đang để `"manual"` (mặc định).               | Chạy `rem-graph sync --reanchor <worktree>`, hoặc đặt `reanchor = "auto"` dưới `[layers]` trong `config.toml`.                                                |
 
 ## Bảng tra cứu nhanh
 
-| Thao tác | Lệnh |
-| --- | --- |
-| Khởi tạo root index dùng chung | `rem-graph init ~/src/app` |
-| Gắn child worktree vào layer cha | `rem-graph init ~/src/app-ticket-1 --parent ~/src/app` |
-| Tự động gắn `ticket/<f>/<id>` vào `buffer/<f>` (hoặc `main`) | `rem-graph init ~/src/app-t2 --parent` |
-| Xem tất cả layer, pin & số dòng cũ đang giữ | `rem-graph layers ~/src/app` |
-| Xem chi tiết trạng thái layer của worktree | `rem-graph status -v ~/src/app-ticket-1` |
-| Re-anchor layer con sau khi rebase / merge | `rem-graph sync --reanchor ~/src/app-ticket-1` |
-| Gỡ một child worktree layer | `rem-graph uninit --force ~/src/app-ticket-1` |
-| Gỡ layer có worktree đã xóa | `rem-graph layers rm <branch> -p ~/src/app` |
-| Dọn layer của nhánh đã xóa & đã merge | `rem-graph layers prune --merged -p ~/src/app` |
-| Dựng lại root và xóa toàn bộ child layers | `rem-graph init --drop-layers ~/src/app` |
+| Thao tác                                                     | Lệnh                                                   |
+| ------------------------------------------------------------ | ------------------------------------------------------ |
+| Khởi tạo root index dùng chung                               | `rem-graph init ~/src/app`                             |
+| Gắn child worktree vào layer cha                             | `rem-graph init ~/src/app-ticket-1 --parent ~/src/app` |
+| Tự động gắn `ticket/<f>/<id>` vào `buffer/<f>` (hoặc `main`) | `rem-graph init ~/src/app-t2 --parent`                 |
+| Xem tất cả layer, pin & số dòng cũ đang giữ                  | `rem-graph layers ~/src/app`                           |
+| Xem chi tiết trạng thái layer của worktree                   | `rem-graph status -v ~/src/app-ticket-1`               |
+| Re-anchor layer con sau khi rebase / merge                   | `rem-graph sync --reanchor ~/src/app-ticket-1`         |
+| Gỡ một child worktree layer                                  | `rem-graph uninit --force ~/src/app-ticket-1`          |
+| Gỡ layer có worktree đã xóa                                  | `rem-graph layers rm <branch> -p ~/src/app`            |
+| Dọn layer của nhánh đã xóa & đã merge                        | `rem-graph layers prune --merged -p ~/src/app`         |
+| Dựng lại root và xóa toàn bộ child layers                    | `rem-graph init --drop-layers ~/src/app`               |
 
 ## Tài liệu liên quan
 

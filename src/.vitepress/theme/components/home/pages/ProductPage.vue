@@ -23,9 +23,7 @@ const props = withDefaults(
 const copy = computed<ProductPageCopy>(() => props.data[props.locale]);
 const labels = computed(() => COPY_LABELS[props.locale]);
 const link = (href: string) => localizePath(href, props.locale);
-const { copiedId, liveAnnouncement, handleCopy } = useCopyToClipboard(
-  () => labels.value.announced,
-);
+const { copiedId, liveAnnouncement, handleCopy } = useCopyToClipboard(() => labels.value.announced);
 </script>
 
 <template>
@@ -44,8 +42,7 @@ const { copiedId, liveAnnouncement, handleCopy } = useCopyToClipboard(
         href: link(copy.hero.secondaryCta.href),
         external: copy.hero.secondaryCta.external,
       }"
-      :theme="copy.hero.theme"
-    >
+      :theme="copy.hero.theme">
       <template v-if="copy.hero.visual" #visual>
         <ProductVisualBlock
           :visual="copy.hero.visual"
@@ -56,8 +53,7 @@ const { copiedId, liveAnnouncement, handleCopy } = useCopyToClipboard(
           :copied-id="copiedId"
           :copy-label="labels.copy"
           :copied-label="labels.copied"
-          @copy="handleCopy"
-        />
+          @copy="handleCopy" />
       </template>
     </PageHero>
 
@@ -91,8 +87,7 @@ const { copiedId, liveAnnouncement, handleCopy } = useCopyToClipboard(
           : undefined
       "
       :reverse="split.reverse"
-      :theme="split.theme"
-    >
+      :theme="split.theme">
       <div v-if="split.pills && split.pills.length" class="rgh-sub-pills">
         <span v-for="pill in split.pills" :key="pill" class="rgh-sub-pill">{{ pill }}</span>
       </div>
@@ -106,8 +101,7 @@ const { copiedId, liveAnnouncement, handleCopy } = useCopyToClipboard(
           :copied-id="copiedId"
           :copy-label="labels.copy"
           :copied-label="labels.copied"
-          @copy="handleCopy"
-        />
+          @copy="handleCopy" />
       </template>
     </FeatureSplit>
 
@@ -116,8 +110,7 @@ const { copiedId, liveAnnouncement, handleCopy } = useCopyToClipboard(
       v-if="copy.cards"
       class="rgh-prim-band"
       :class="`is-${copy.cards.theme}`"
-      :data-nav-theme="copy.cards.theme === 'dark' ? 'dark' : undefined"
-    >
+      :data-nav-theme="copy.cards.theme === 'dark' ? 'dark' : undefined">
       <div class="rgh-container">
         <div class="rgh-sub-sec-head js-reveal-up">
           <div class="rgh-mono rgh-prim-eyebrow">{{ copy.cards.eyebrow }}</div>
@@ -138,8 +131,7 @@ const { copiedId, liveAnnouncement, handleCopy } = useCopyToClipboard(
       :eyebrow="copy.faq.eyebrow"
       :title="copy.faq.title"
       :items="copy.faq.items"
-      theme="light"
-    />
+      theme="light" />
 
     <CtaBanner
       :eyebrow="copy.cta.eyebrow"
@@ -155,8 +147,7 @@ const { copiedId, liveAnnouncement, handleCopy } = useCopyToClipboard(
         href: link(copy.cta.secondaryCta.href),
         external: copy.cta.secondaryCta.external,
       }"
-      theme="dark"
-    />
+      theme="dark" />
 
     <span role="status" aria-live="polite" class="rgh-sr-only">{{ liveAnnouncement }}</span>
   </MarketingShell>

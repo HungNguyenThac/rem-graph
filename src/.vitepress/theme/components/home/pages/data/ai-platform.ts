@@ -27,7 +27,8 @@ export const AI_PLATFORM_DATA: LocalizedProductPage = {
         kind: "flow",
         diagram: "agentic-mcp-worktrees",
         alt: "RemGraph AI Platform architecture connecting multiple coding agents over MCP to one deterministic local SQLite/FTS5 graph",
-        caption: "One local MCP + CLI graph backend serving 15+ coding agents with deterministic symbols, call edges, terms, and flows.",
+        caption:
+          "One local MCP + CLI graph backend serving 15+ coding agents with deterministic symbols, call edges, terms, and flows.",
       },
     },
     stats: [
@@ -54,7 +55,8 @@ export const AI_PLATFORM_DATA: LocalizedProductPage = {
           kind: "flow",
           diagram: "graphrag-pipeline",
           alt: "Deterministic Code GraphRAG pipeline combining Terms Gate, hybrid FTS5 search, and exact graph traversal",
-          caption: "Terms Gate + FTS5/hybrid retrieval + exact call-graph traversal — 100% local, zero LLM re-ranking.",
+          caption:
+            "Terms Gate + FTS5/hybrid retrieval + exact call-graph traversal — 100% local, zero LLM re-ranking.",
         },
       },
       {
@@ -74,7 +76,11 @@ export const AI_PLATFORM_DATA: LocalizedProductPage = {
         visual: {
           kind: "code",
           blocks: [
-            { id: "aip-mcp", title: "One-command agent setup & deterministic queries", code: AI_PLATFORM_MCP_CLI },
+            {
+              id: "aip-mcp",
+              title: "One-command agent setup & deterministic queries",
+              code: AI_PLATFORM_MCP_CLI,
+            },
           ],
           note: "Works identically over MCP stdio/HTTP and direct CLI invocation across Linux, macOS, and Windows.",
         },
@@ -83,7 +89,8 @@ export const AI_PLATFORM_DATA: LocalizedProductPage = {
     cards: {
       eyebrow: "PLATFORM PILLARS",
       title: "Four capabilities in one local Rust binary",
-      description: "No Docker Compose stack, no hosted SaaS sync, no separate graph database to administer.",
+      description:
+        "No Docker Compose stack, no hosted SaaS sync, no separate graph database to administer.",
       theme: "light",
       cols: 2,
       items: [
@@ -133,7 +140,8 @@ export const AI_PLATFORM_DATA: LocalizedProductPage = {
     cta: {
       eyebrow: "START BUILDING",
       title: "Give every coding agent a verified map of your codebase",
-      subtitle: "Install in one command, connect via MCP, and scale across branches with Layer-Lens.",
+      subtitle:
+        "Install in one command, connect via MCP, and scale across branches with Layer-Lens.",
       primaryCta: { label: "Install RemGraph", href: "/download" },
       secondaryCta: { label: "Compare with Vector RAG", href: "/compare/vector-rag" },
     },
@@ -153,7 +161,8 @@ export const AI_PLATFORM_DATA: LocalizedProductPage = {
         kind: "flow",
         diagram: "agentic-mcp-worktrees",
         alt: "RemGraph AI 平台架构图：多个编码助手通过 MCP 连接同一本机确定性 SQLite/FTS5 图谱",
-        caption: "一套本机 MCP + CLI 图谱后端，为 15+ 编码助手提供确定性的符号、调用边、术语与业务流上下文。",
+        caption:
+          "一套本机 MCP + CLI 图谱后端，为 15+ 编码助手提供确定性的符号、调用边、术语与业务流上下文。",
       },
     },
     stats: [
@@ -279,7 +288,8 @@ export const AI_PLATFORM_DATA: LocalizedProductPage = {
         kind: "flow",
         diagram: "agentic-mcp-worktrees",
         alt: "Kiến trúc nền tảng AI RemGraph kết nối nhiều coding agent qua MCP tới một đồ thị SQLite/FTS5 cục bộ xác định",
-        caption: "Một backend đồ thị MCP + CLI cục bộ phục vụ 15+ coding agent với symbol, cạnh gọi, terms và flows xác định.",
+        caption:
+          "Một backend đồ thị MCP + CLI cục bộ phục vụ 15+ coding agent với symbol, cạnh gọi, terms và flows xác định.",
       },
     },
     stats: [
@@ -306,7 +316,8 @@ export const AI_PLATFORM_DATA: LocalizedProductPage = {
           kind: "flow",
           diagram: "graphrag-pipeline",
           alt: "Quy trình Deterministic Code GraphRAG kết hợp Terms Gate, tìm kiếm FTS5 và duyệt đồ thị gọi chính xác",
-          caption: "Terms Gate + tìm kiếm FTS5/hybrid + duyệt đồ thị gọi chính xác — 100% cục bộ, không tốn LLM re-ranking.",
+          caption:
+            "Terms Gate + tìm kiếm FTS5/hybrid + duyệt đồ thị gọi chính xác — 100% cục bộ, không tốn LLM re-ranking.",
         },
       },
       {
@@ -326,7 +337,11 @@ export const AI_PLATFORM_DATA: LocalizedProductPage = {
         visual: {
           kind: "code",
           blocks: [
-            { id: "aip-mcp", title: "Thiết lập agent một lệnh & truy vấn xác định", code: AI_PLATFORM_MCP_CLI },
+            {
+              id: "aip-mcp",
+              title: "Thiết lập agent một lệnh & truy vấn xác định",
+              code: AI_PLATFORM_MCP_CLI,
+            },
           ],
           note: "Hoạt động đồng nhất qua MCP stdio/HTTP và CLI trực tiếp trên Linux, macOS và Windows.",
         },
@@ -335,7 +350,8 @@ export const AI_PLATFORM_DATA: LocalizedProductPage = {
     cards: {
       eyebrow: "TRỤ CỘT NỀN TẢNG",
       title: "Bốn năng lực trong một tệp nhị phân Rust cục bộ",
-      description: "Không cụm Docker Compose, không đồng bộ SaaS, không cơ sở dữ liệu đồ thị riêng phải vận hành.",
+      description:
+        "Không cụm Docker Compose, không đồng bộ SaaS, không cơ sở dữ liệu đồ thị riêng phải vận hành.",
       theme: "light",
       cols: 2,
       items: [

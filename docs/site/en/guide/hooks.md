@@ -28,11 +28,11 @@ Runs on `PreToolUse` for shell commands (`Bash` / `run_command` / `Shell`), `Gre
 
 Runs on `PreToolUse` for `Read` (`read_file` / `view_file` in Antigravity) on in-repo code and Markdown files:
 
-| Constant | Default | Purpose |
-| --- | --- | --- |
-| `LARGE_READ_LINES` | `250` | Files above 250 lines require bounded slices. |
-| `MAX_READ_SLICE_LINES` | `200` | Maximum lines per read slice on large files. |
-| `MAX_READ_CHARS` | `25_000` | Character cap protecting against wide tables and minified bundles. |
+| Constant               | Default  | Purpose                                                            |
+| ---------------------- | -------- | ------------------------------------------------------------------ |
+| `LARGE_READ_LINES`     | `250`    | Files above 250 lines require bounded slices.                      |
+| `MAX_READ_SLICE_LINES` | `200`    | Maximum lines per read slice on large files.                       |
+| `MAX_READ_CHARS`       | `25_000` | Character cap protecting against wide tables and minified bundles. |
 
 When an agent tries to read a large `.md` file over budget, `read.mjs` runs:
 
@@ -54,12 +54,12 @@ A self-contained coding-discipline hook (adapted from `DietrichGebert/ponytail`,
 
 `rem-graph install` installs hooks natively for four ecosystems, preserving all sibling user hooks and MCP servers:
 
-| Client | Hook config file | Scripts directory | Adapter / events |
-| --- | --- | --- | --- |
-| **Claude Code** | `.claude/settings.json` | `.claude/hooks/rem-graph/` | Native (`PreToolUse`, `SessionStart`, `UserPromptSubmit`, `SubagentStart`) |
-| **Codex CLI** | `.codex/hooks.json` | `.codex/hooks/rem-graph/` | Native (`PreToolUse`, `SessionStart`, `UserPromptSubmit`) |
-| **Antigravity** | `.agents/hooks.json` | `.agents/hooks/rem-graph/` | `antigravity-adapter.mjs` (`PreToolUse`, `SessionStart`, `PreInvocation`) |
-| **Cursor / Grok Build** | `.cursor/hooks.json` | `.cursor/hooks/rem-graph/` | `cursor-adapter.mjs` (`sessionStart`, `beforeSubmitPrompt`, `preToolUse`) |
+| Client                  | Hook config file        | Scripts directory          | Adapter / events                                                           |
+| ----------------------- | ----------------------- | -------------------------- | -------------------------------------------------------------------------- |
+| **Claude Code**         | `.claude/settings.json` | `.claude/hooks/rem-graph/` | Native (`PreToolUse`, `SessionStart`, `UserPromptSubmit`, `SubagentStart`) |
+| **Codex CLI**           | `.codex/hooks.json`     | `.codex/hooks/rem-graph/`  | Native (`PreToolUse`, `SessionStart`, `UserPromptSubmit`)                  |
+| **Antigravity**         | `.agents/hooks.json`    | `.agents/hooks/rem-graph/` | `antigravity-adapter.mjs` (`PreToolUse`, `SessionStart`, `PreInvocation`)  |
+| **Cursor / Grok Build** | `.cursor/hooks.json`    | `.cursor/hooks/rem-graph/` | `cursor-adapter.mjs` (`sessionStart`, `beforeSubmitPrompt`, `preToolUse`)  |
 
 > **Codex CLI one-time step:** Trust the repository and run `/hooks` inside Codex to approve the script hashes in `.codex/hooks.json`.
 
@@ -81,12 +81,12 @@ rem-graph uninstall --target=auto --yes
 
 ## Troubleshooting
 
-| Symptom | Cause | Fix |
-| --- | --- | --- |
+| Symptom                                        | Cause                                                                             | Fix                                                                                                                        |
+| ---------------------------------------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | Hooks do not trigger after `rem-graph install` | The project has not been indexed yet, or the IDE/agent session was not restarted. | Run `rem-graph init .` (verify `.rem-graph/rem-graph.db` or `.rem-graph/layer.json` exists) and restart the agent session. |
-| Hook fails with `node: command not found` | Node.js is not available on the agent's `PATH`. | Install Node.js (v18+) and ensure `node --version` works in the shell that launches your editor/CLI. |
-| Codex CLI ignores `.codex/hooks.json` | Hook hashes have not been approved in Codex yet. | Trust the project and run `/hooks` inside Codex CLI to approve `.codex/hooks.json`. |
-| Markdown read guard does not show an outline | `rem-graph` binary is not on `PATH`, or the file has no headings. | Verify `rem-graph --version` on `PATH`; headingless Markdown files are allowed through automatically. |
+| Hook fails with `node: command not found`      | Node.js is not available on the agent's `PATH`.                                   | Install Node.js (v18+) and ensure `node --version` works in the shell that launches your editor/CLI.                       |
+| Codex CLI ignores `.codex/hooks.json`          | Hook hashes have not been approved in Codex yet.                                  | Trust the project and run `/hooks` inside Codex CLI to approve `.codex/hooks.json`.                                        |
+| Markdown read guard does not show an outline   | `rem-graph` binary is not on `PATH`, or the file has no headings.                 | Verify `rem-graph --version` on `PATH`; headingless Markdown files are allowed through automatically.                      |
 
 ## Further reading
 

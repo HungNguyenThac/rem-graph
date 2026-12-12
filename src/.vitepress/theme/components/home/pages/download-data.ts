@@ -89,15 +89,45 @@ const VERIFY_ARCHIVE_CMD =
 const CARGO_CMD =
   "cargo install --locked --git https://github.com/HungNguyenThac/rem-graph rem-graph-rs";
 const MODEL_OPT_CMD =
-  "# Skip the 32 MB model during install:\ncurl -fsSL https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/install.sh \\\n  | REM_GRAPH_NO_MODEL=1 sh\n\n# Or run explore on graph + BM25 only at query time:\nREM_GRAPH_SEMANTIC=0 rem-graph explore \"checkout flow\" -p .";
+  '# Skip the 32 MB model during install:\ncurl -fsSL https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/install.sh \\\n  | REM_GRAPH_NO_MODEL=1 sh\n\n# Or run explore on graph + BM25 only at query time:\nREM_GRAPH_SEMANTIC=0 rem-graph explore "checkout flow" -p .';
 
 const ARCHIVE_TARGETS_EN: ArchiveTargetRow[] = [
-  { platform: "Linux x86_64", target: "x86_64-unknown-linux-musl", archive: ".tar.gz", notes: "Static musl binary (no libc dependency)" },
-  { platform: "Linux ARM64", target: "aarch64-unknown-linux-musl", archive: ".tar.gz", notes: "Static musl binary (no libc dependency)" },
-  { platform: "macOS Intel", target: "x86_64-apple-darwin", archive: ".tar.gz", notes: "Signed release archive + SHA256SUMS" },
-  { platform: "macOS Apple Silicon", target: "aarch64-apple-darwin", archive: ".tar.gz", notes: "Native M-series binary + SHA256SUMS" },
-  { platform: "Windows x86_64", target: "x86_64-pc-windows-msvc", archive: ".zip", notes: "Native rem-graph.exe (MSVC)" },
-  { platform: "Windows ARM64", target: "aarch64-pc-windows-msvc", archive: ".zip", notes: "Native rem-graph.exe (ARM64)" },
+  {
+    platform: "Linux x86_64",
+    target: "x86_64-unknown-linux-musl",
+    archive: ".tar.gz",
+    notes: "Static musl binary (no libc dependency)",
+  },
+  {
+    platform: "Linux ARM64",
+    target: "aarch64-unknown-linux-musl",
+    archive: ".tar.gz",
+    notes: "Static musl binary (no libc dependency)",
+  },
+  {
+    platform: "macOS Intel",
+    target: "x86_64-apple-darwin",
+    archive: ".tar.gz",
+    notes: "Signed release archive + SHA256SUMS",
+  },
+  {
+    platform: "macOS Apple Silicon",
+    target: "aarch64-apple-darwin",
+    archive: ".tar.gz",
+    notes: "Native M-series binary + SHA256SUMS",
+  },
+  {
+    platform: "Windows x86_64",
+    target: "x86_64-pc-windows-msvc",
+    archive: ".zip",
+    notes: "Native rem-graph.exe (MSVC)",
+  },
+  {
+    platform: "Windows ARM64",
+    target: "aarch64-pc-windows-msvc",
+    archive: ".zip",
+    notes: "Native rem-graph.exe (ARM64)",
+  },
 ];
 
 export const DOWNLOAD_COPY: Record<HomeLocale, DownloadCopy> = {
@@ -154,7 +184,11 @@ export const DOWNLOAD_COPY: Record<HomeLocale, DownloadCopy> = {
           note: "Linux builds are statically linked against musl and require no system libraries. Extract the archive and place rem-graph on your PATH.",
           showArchiveTable: true,
           commands: [
-            { id: "archive-verify", title: "verify SHA-256 & release provenance", code: VERIFY_ARCHIVE_CMD },
+            {
+              id: "archive-verify",
+              title: "verify SHA-256 & release provenance",
+              code: VERIFY_ARCHIVE_CMD,
+            },
           ],
         },
         {
@@ -162,9 +196,7 @@ export const DOWNLOAD_COPY: Record<HomeLocale, DownloadCopy> = {
           label: "Cargo (Source)",
           lead: "Compile directly from the Git repository with a Rust toolchain and a C compiler (SQLite and all tree-sitter grammars build from source).",
           note: "Package name is rem-graph-rs; the installed binary is rem-graph. Not published on crates.io. Tested toolchain version is pinned in rust-toolchain.toml.",
-          commands: [
-            { id: "cargo-install", title: "cargo · build from source", code: CARGO_CMD },
-          ],
+          commands: [{ id: "cargo-install", title: "cargo · build from source", code: CARGO_CMD }],
         },
       ],
     },
@@ -187,7 +219,8 @@ export const DOWNLOAD_COPY: Record<HomeLocale, DownloadCopy> = {
     verify: {
       eyebrow: "FIRST TWO MINUTES",
       title: "Verify, index, and connect your coding agents",
-      description: "Three local commands go from fresh install to deterministic code graph context in your terminal and MCP agents.",
+      description:
+        "Three local commands go from fresh install to deterministic code graph context in your terminal and MCP agents.",
       steps: [
         {
           tag: "STEP 01",
@@ -273,12 +306,42 @@ export const DOWNLOAD_COPY: Record<HomeLocale, DownloadCopy> = {
       releasesLinkLabel: "前往 GitHub Releases →",
       archiveColumns: ["平台", "Target 三元组", "归档格式", "构建说明"],
       archiveRows: [
-        { platform: "Linux x86_64", target: "x86_64-unknown-linux-musl", archive: ".tar.gz", notes: "musl 静态链接，无系统库依赖" },
-        { platform: "Linux ARM64", target: "aarch64-unknown-linux-musl", archive: ".tar.gz", notes: "musl 静态链接，无系统库依赖" },
-        { platform: "macOS Intel", target: "x86_64-apple-darwin", archive: ".tar.gz", notes: "附带 SHA256SUMS 与构建证明" },
-        { platform: "macOS Apple Silicon", target: "aarch64-apple-darwin", archive: ".tar.gz", notes: "原生 M 系列芯片构建" },
-        { platform: "Windows x86_64", target: "x86_64-pc-windows-msvc", archive: ".zip", notes: "原生 rem-graph.exe (MSVC)" },
-        { platform: "Windows ARM64", target: "aarch64-pc-windows-msvc", archive: ".zip", notes: "原生 rem-graph.exe (ARM64)" },
+        {
+          platform: "Linux x86_64",
+          target: "x86_64-unknown-linux-musl",
+          archive: ".tar.gz",
+          notes: "musl 静态链接，无系统库依赖",
+        },
+        {
+          platform: "Linux ARM64",
+          target: "aarch64-unknown-linux-musl",
+          archive: ".tar.gz",
+          notes: "musl 静态链接，无系统库依赖",
+        },
+        {
+          platform: "macOS Intel",
+          target: "x86_64-apple-darwin",
+          archive: ".tar.gz",
+          notes: "附带 SHA256SUMS 与构建证明",
+        },
+        {
+          platform: "macOS Apple Silicon",
+          target: "aarch64-apple-darwin",
+          archive: ".tar.gz",
+          notes: "原生 M 系列芯片构建",
+        },
+        {
+          platform: "Windows x86_64",
+          target: "x86_64-pc-windows-msvc",
+          archive: ".zip",
+          notes: "原生 rem-graph.exe (MSVC)",
+        },
+        {
+          platform: "Windows ARM64",
+          target: "aarch64-pc-windows-msvc",
+          archive: ".zip",
+          notes: "原生 rem-graph.exe (ARM64)",
+        },
       ],
       items: [
         {
@@ -316,9 +379,7 @@ export const DOWNLOAD_COPY: Record<HomeLocale, DownloadCopy> = {
           label: "Cargo 源码编译",
           lead: "只需 Rust 工具链和 C 编译器（内置 SQLite 与全部 tree-sitter 语法解析器均从源码编译）。",
           note: "包名为 rem-graph-rs，安装出的可执行文件名为 rem-graph。未发布到 crates.io，测试工具链版本锁定在 rust-toolchain.toml。",
-          commands: [
-            { id: "cargo-install", title: "cargo · 从 Git 源码安装", code: CARGO_CMD },
-          ],
+          commands: [{ id: "cargo-install", title: "cargo · 从 Git 源码安装", code: CARGO_CMD }],
         },
       ],
     },
@@ -426,12 +487,42 @@ export const DOWNLOAD_COPY: Record<HomeLocale, DownloadCopy> = {
       releasesLinkLabel: "Xem tất cả GitHub Releases →",
       archiveColumns: ["Nền tảng", "Target Triple", "Định dạng", "Ghi chú bản dựng"],
       archiveRows: [
-        { platform: "Linux x86_64", target: "x86_64-unknown-linux-musl", archive: ".tar.gz", notes: "Liên kết tĩnh musl, không cần thư viện hệ thống" },
-        { platform: "Linux ARM64", target: "aarch64-unknown-linux-musl", archive: ".tar.gz", notes: "Liên kết tĩnh musl, không cần thư viện hệ thống" },
-        { platform: "macOS Intel", target: "x86_64-apple-darwin", archive: ".tar.gz", notes: "Kèm SHA256SUMS & build attestation" },
-        { platform: "macOS Apple Silicon", target: "aarch64-apple-darwin", archive: ".tar.gz", notes: "Bản dựng gốc Apple Silicon + SHA256SUMS" },
-        { platform: "Windows x86_64", target: "x86_64-pc-windows-msvc", archive: ".zip", notes: "File thực thi rem-graph.exe (MSVC)" },
-        { platform: "Windows ARM64", target: "aarch64-pc-windows-msvc", archive: ".zip", notes: "File thực thi rem-graph.exe (ARM64)" },
+        {
+          platform: "Linux x86_64",
+          target: "x86_64-unknown-linux-musl",
+          archive: ".tar.gz",
+          notes: "Liên kết tĩnh musl, không cần thư viện hệ thống",
+        },
+        {
+          platform: "Linux ARM64",
+          target: "aarch64-unknown-linux-musl",
+          archive: ".tar.gz",
+          notes: "Liên kết tĩnh musl, không cần thư viện hệ thống",
+        },
+        {
+          platform: "macOS Intel",
+          target: "x86_64-apple-darwin",
+          archive: ".tar.gz",
+          notes: "Kèm SHA256SUMS & build attestation",
+        },
+        {
+          platform: "macOS Apple Silicon",
+          target: "aarch64-apple-darwin",
+          archive: ".tar.gz",
+          notes: "Bản dựng gốc Apple Silicon + SHA256SUMS",
+        },
+        {
+          platform: "Windows x86_64",
+          target: "x86_64-pc-windows-msvc",
+          archive: ".zip",
+          notes: "File thực thi rem-graph.exe (MSVC)",
+        },
+        {
+          platform: "Windows ARM64",
+          target: "aarch64-pc-windows-msvc",
+          archive: ".zip",
+          notes: "File thực thi rem-graph.exe (ARM64)",
+        },
       ],
       items: [
         {
@@ -461,7 +552,11 @@ export const DOWNLOAD_COPY: Record<HomeLocale, DownloadCopy> = {
           note: "Các bản Linux được liên kết tĩnh bằng musl nên chạy độc lập không cần thư viện hệ thống. Giải nén và đưa rem-graph vào PATH.",
           showArchiveTable: true,
           commands: [
-            { id: "archive-verify", title: "kiểm tra SHA-256 & build attestation", code: VERIFY_ARCHIVE_CMD },
+            {
+              id: "archive-verify",
+              title: "kiểm tra SHA-256 & build attestation",
+              code: VERIFY_ARCHIVE_CMD,
+            },
           ],
         },
         {
@@ -469,9 +564,7 @@ export const DOWNLOAD_COPY: Record<HomeLocale, DownloadCopy> = {
           label: "Cargo (Từ mã nguồn)",
           lead: "Biên dịch trực tiếp từ kho Git khi có Rust toolchain và trình biên dịch C (SQLite và các grammar tree-sitter được biên dịch từ nguồn).",
           note: "Tên gói là rem-graph-rs; lệnh được cài là rem-graph. Gói không phát hành trên crates.io; phiên bản Rust được ghim trong rust-toolchain.toml.",
-          commands: [
-            { id: "cargo-install", title: "cargo · biên dịch từ Git", code: CARGO_CMD },
-          ],
+          commands: [{ id: "cargo-install", title: "cargo · biên dịch từ Git", code: CARGO_CMD }],
         },
       ],
     },
@@ -494,7 +587,8 @@ export const DOWNLOAD_COPY: Record<HomeLocale, DownloadCopy> = {
     verify: {
       eyebrow: "HAI PHÚT ĐẦU TIÊN",
       title: "Kiểm tra, lập index và kết nối coding agent",
-      description: "Ba lệnh chạy trên máy đưa bạn từ bản cài mới tới ngữ cảnh đồ thị mã xác định cho terminal và MCP.",
+      description:
+        "Ba lệnh chạy trên máy đưa bạn từ bản cài mới tới ngữ cảnh đồ thị mã xác định cho terminal và MCP.",
       steps: [
         {
           tag: "BƯỚC 01",

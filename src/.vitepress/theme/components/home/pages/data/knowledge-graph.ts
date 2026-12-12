@@ -28,7 +28,8 @@ export const KNOWLEDGE_GRAPH_DATA: LocalizedUseCasePage = {
         kind: "flow",
         diagram: "knowledge-graph-extract",
         alt: "Codebase Knowledge Graph extraction pipeline from 38 language/template extractors and Godot project files into MVCC SQLite/FTS5 feeding callers, impact, audits, and Viewer Map",
-        caption: "38 language & template extractors + Godot static analysis write byte-stable symbols and edges into one MVCC SQLite/FTS5 store.",
+        caption:
+          "38 language & template extractors + Godot static analysis write byte-stable symbols and edges into one MVCC SQLite/FTS5 store.",
       },
     },
     stats: [
@@ -77,18 +78,48 @@ export const KNOWLEDGE_GRAPH_DATA: LocalizedUseCasePage = {
           "Extracts functions, classes, structs, traits, interfaces, methods, constants, variables, calls, imports, inheritance, and receiver-typed member references.",
           "Preserves unresolved references explicitly with provenance so the graph stays honest about dynamic dispatch.",
         ],
-        pills: ["TypeScript", "Rust", "Python", "Go", "Java", "C#", "C/C++", "Vue / Svelte", "GDScript / Godot"],
+        pills: [
+          "TypeScript",
+          "Rust",
+          "Python",
+          "Go",
+          "Java",
+          "C#",
+          "C/C++",
+          "Vue / Svelte",
+          "GDScript / Godot",
+        ],
         cta: { label: "Read Supported Languages Matrix →", href: "/docs/reference/languages" },
         theme: "light",
         visual: {
           kind: "table",
           columns: ["Graph Entity / Edge", "Extracted Signals", "Primary Queries"],
           rows: [
-            [{ text: "Symbols", strong: true }, { text: "Functions, classes, structs, methods, traits, constants" }, { code: "search · node" }],
-            [{ text: "Calls & References", strong: true }, { text: "Direct calls, receiver-typed methods, value/type refs" }, { code: "callers · callees · impact" }],
-            [{ text: "Imports & Cycles", strong: true }, { text: "Relative/alias module edges (tsconfig/jsconfig aware)" }, { code: "check · affected" }],
-            [{ text: "Inheritance & Types", strong: true }, { text: "Extends, implements, return types, trait hierarchies" }, { code: "node · Viewer Hierarchy" }],
-            [{ text: "Godot Resources", strong: true }, { text: "Autoloads, .tscn nodes/signals, .tres ExtResource" }, { code: "audit · callers · impact" }],
+            [
+              { text: "Symbols", strong: true },
+              { text: "Functions, classes, structs, methods, traits, constants" },
+              { code: "search · node" },
+            ],
+            [
+              { text: "Calls & References", strong: true },
+              { text: "Direct calls, receiver-typed methods, value/type refs" },
+              { code: "callers · callees · impact" },
+            ],
+            [
+              { text: "Imports & Cycles", strong: true },
+              { text: "Relative/alias module edges (tsconfig/jsconfig aware)" },
+              { code: "check · affected" },
+            ],
+            [
+              { text: "Inheritance & Types", strong: true },
+              { text: "Extends, implements, return types, trait hierarchies" },
+              { code: "node · Viewer Hierarchy" },
+            ],
+            [
+              { text: "Godot Resources", strong: true },
+              { text: "Autoloads, .tscn nodes/signals, .tres ExtResource" },
+              { code: "audit · callers · impact" },
+            ],
           ],
           note: "Deterministic tree-sitter parsing with byte-stable output — zero AI guessing during extraction.",
         },
@@ -113,7 +144,8 @@ export const KNOWLEDGE_GRAPH_DATA: LocalizedUseCasePage = {
           width: 1440,
           height: 900,
           alt: "RemGraph Viewer Architecture Map rendering dependency layers and cross-module relationships from the local SQLite/FTS5 knowledge graph",
-          caption: "RemGraph Viewer Architecture Map built directly over the local MVCC SQLite/FTS5 knowledge graph.",
+          caption:
+            "RemGraph Viewer Architecture Map built directly over the local MVCC SQLite/FTS5 knowledge graph.",
         },
       },
       {
@@ -131,8 +163,16 @@ export const KNOWLEDGE_GRAPH_DATA: LocalizedUseCasePage = {
         visual: {
           kind: "code",
           blocks: [
-            { id: "kg-cli-polyglot", title: "index & query polyglot knowledge graph", code: KG_CLI_SAMPLE },
-            { id: "kg-cli-godot", title: "static Godot resource & scene audit", code: KG_GODOT_SAMPLE },
+            {
+              id: "kg-cli-polyglot",
+              title: "index & query polyglot knowledge graph",
+              code: KG_CLI_SAMPLE,
+            },
+            {
+              id: "kg-cli-godot",
+              title: "static Godot resource & scene audit",
+              code: KG_GODOT_SAMPLE,
+            },
           ],
           note: "Excludes .godot/ and addons/ by default (configurable in .rem-graph/config.toml).",
         },
@@ -195,7 +235,8 @@ export const KNOWLEDGE_GRAPH_DATA: LocalizedUseCasePage = {
       title: "Questions about language extraction, SQLite MVCC & Godot",
       items: [
         {
-          question: "Does RemGraph need compilers or language servers installed to build the graph?",
+          question:
+            "Does RemGraph need compilers or language servers installed to build the graph?",
           answer:
             "No. All 38 language/template extractors and the Godot static parser are compiled directly into the single RemGraph Rust binary via tree-sitter and embedded extractors.",
         },
@@ -214,7 +255,8 @@ export const KNOWLEDGE_GRAPH_DATA: LocalizedUseCasePage = {
     cta: {
       eyebrow: "INDEX ONCE. QUERY EVERYWHERE.",
       title: "Build your local Codebase Knowledge Graph in one command",
-      subtitle: "38 language & template extractors, MVCC SQLite/FTS5, and Godot static audits inside one MIT-licensed Rust binary.",
+      subtitle:
+        "38 language & template extractors, MVCC SQLite/FTS5, and Godot static audits inside one MIT-licensed Rust binary.",
       primaryCta: { label: "Install RemGraph →", href: "/download" },
       secondaryCta: { label: "Browse All Use Cases", href: "/use-cases" },
     },
@@ -234,7 +276,8 @@ export const KNOWLEDGE_GRAPH_DATA: LocalizedUseCasePage = {
         kind: "flow",
         diagram: "knowledge-graph-extract",
         alt: "代码库知识图谱提取流水线：38 种语言/模板解析器与 Godot 静态分析写入 MVCC SQLite/FTS5，服务调用方查询、死代码审计与查看器架构图",
-        caption: "38 种语言与模板解析器及 Godot 静态分析将字节稳定的符号与边写入同一 MVCC SQLite/FTS5 存储。",
+        caption:
+          "38 种语言与模板解析器及 Godot 静态分析将字节稳定的符号与边写入同一 MVCC SQLite/FTS5 存储。",
       },
     },
     stats: [
@@ -283,18 +326,48 @@ export const KNOWLEDGE_GRAPH_DATA: LocalizedUseCasePage = {
           "精确提取函数、类、结构体、Trait、接口、方法、常量、变量、调用、导入、继承与基于接收者类型的成员引用。",
           "显式保留未解析引用及其来源证据，面对动态分发保持诚实而不瞎猜错误边。",
         ],
-        pills: ["TypeScript", "Rust", "Python", "Go", "Java", "C#", "C/C++", "Vue / Svelte", "GDScript / Godot"],
+        pills: [
+          "TypeScript",
+          "Rust",
+          "Python",
+          "Go",
+          "Java",
+          "C#",
+          "C/C++",
+          "Vue / Svelte",
+          "GDScript / Godot",
+        ],
         cta: { label: "查看完整支持语言矩阵 (English) →", href: "/docs/reference/languages" },
         theme: "light",
         visual: {
           kind: "table",
           columns: ["图谱节点 / 边", "提取信号", "核心查询"],
           rows: [
-            [{ text: "符号 (Symbols)", strong: true }, { text: "函数、类、结构体、方法、Trait、常量" }, { code: "search · node" }],
-            [{ text: "调用与引用 (Calls)", strong: true }, { text: "直接调用、类型推断方法调用、值/类型引用" }, { code: "callers · callees · impact" }],
-            [{ text: "导入与环 (Imports)", strong: true }, { text: "相对路径与 tsconfig/jsconfig 别名解析" }, { code: "check · affected" }],
-            [{ text: "继承与类型", strong: true }, { text: "extends、implements、返回类型、Trait 层级" }, { code: "node · Viewer Hierarchy" }],
-            [{ text: "Godot 资源", strong: true }, { text: "Autoload、.tscn 节点/信号、.tres ExtResource" }, { code: "audit · callers · impact" }],
+            [
+              { text: "符号 (Symbols)", strong: true },
+              { text: "函数、类、结构体、方法、Trait、常量" },
+              { code: "search · node" },
+            ],
+            [
+              { text: "调用与引用 (Calls)", strong: true },
+              { text: "直接调用、类型推断方法调用、值/类型引用" },
+              { code: "callers · callees · impact" },
+            ],
+            [
+              { text: "导入与环 (Imports)", strong: true },
+              { text: "相对路径与 tsconfig/jsconfig 别名解析" },
+              { code: "check · affected" },
+            ],
+            [
+              { text: "继承与类型", strong: true },
+              { text: "extends、implements、返回类型、Trait 层级" },
+              { code: "node · Viewer Hierarchy" },
+            ],
+            [
+              { text: "Godot 资源", strong: true },
+              { text: "Autoload、.tscn 节点/信号、.tres ExtResource" },
+              { code: "audit · callers · impact" },
+            ],
           ],
           note: "基于 tree-sitter 确定性解析，输出字节稳定——提取阶段零 AI 猜测。",
         },
@@ -337,7 +410,11 @@ export const KNOWLEDGE_GRAPH_DATA: LocalizedUseCasePage = {
         visual: {
           kind: "code",
           blocks: [
-            { id: "kg-cli-polyglot-zh", title: "构建并查询多语言代码知识图谱", code: KG_CLI_SAMPLE },
+            {
+              id: "kg-cli-polyglot-zh",
+              title: "构建并查询多语言代码知识图谱",
+              code: KG_CLI_SAMPLE,
+            },
             { id: "kg-cli-godot-zh", title: "Godot 静态资源与场景审计", code: KG_GODOT_SAMPLE },
           ],
           note: "默认忽略 .godot/ 与 addons/（可在 .rem-graph/config.toml 中按需调整）。",
@@ -420,7 +497,8 @@ export const KNOWLEDGE_GRAPH_DATA: LocalizedUseCasePage = {
     cta: {
       eyebrow: "一次索引，全域可查",
       title: "一条命令构建你的本机代码库知识图谱",
-      subtitle: "38 种语言与模板解析器、MVCC SQLite/FTS5 与 Godot 静态审计，尽在一个 MIT 开源 Rust 二进制中。",
+      subtitle:
+        "38 种语言与模板解析器、MVCC SQLite/FTS5 与 Godot 静态审计，尽在一个 MIT 开源 Rust 二进制中。",
       primaryCta: { label: "下载安装 RemGraph →", href: "/download" },
       secondaryCta: { label: "浏览全部应用场景", href: "/use-cases" },
     },
@@ -434,13 +512,17 @@ export const KNOWLEDGE_GRAPH_DATA: LocalizedUseCasePage = {
       subtitle:
         "Biến kho mã đa ngôn ngữ thành đồ thị tri thức MVCC SQLite/FTS5 xác định với 38 trình trích xuất ngôn ngữ & template — lập mô hình symbols, calls, imports, inheritance, types và kiểm toán tài nguyên Godot tĩnh với 0 lần gọi LLM.",
       primaryCta: { label: "Cài đặt RemGraph", href: "/download" },
-      secondaryCta: { label: "Xem danh sách ngôn ngữ (English)", href: "/docs/reference/languages" },
+      secondaryCta: {
+        label: "Xem danh sách ngôn ngữ (English)",
+        href: "/docs/reference/languages",
+      },
       theme: "light",
       visual: {
         kind: "flow",
         diagram: "knowledge-graph-extract",
         alt: "Đường ống trích xuất Đồ thị tri thức Codebase từ 38 trình phân tích ngôn ngữ/template và tệp Godot vào MVCC SQLite/FTS5 phục vụ callers, impact, kiểm toán và Bản đồ Viewer",
-        caption: "38 trình phân tích ngôn ngữ & template cùng phân tích tĩnh Godot ghi symbol và cạnh ổn định theo byte vào một kho MVCC SQLite/FTS5.",
+        caption:
+          "38 trình phân tích ngôn ngữ & template cùng phân tích tĩnh Godot ghi symbol và cạnh ổn định theo byte vào một kho MVCC SQLite/FTS5.",
       },
     },
     stats: [
@@ -489,18 +571,51 @@ export const KNOWLEDGE_GRAPH_DATA: LocalizedUseCasePage = {
           "Trích xuất hàm, lớp, struct, trait, interface, phương thức, hằng số, biến, cạnh gọi, import, kế thừa và tham chiếu thành viên theo kiểu receiver.",
           "Ghi nhận rõ ràng tham chiếu chưa phân giải kèm nguồn gốc để đồ thị luôn trung thực trước dynamic dispatch.",
         ],
-        pills: ["TypeScript", "Rust", "Python", "Go", "Java", "C#", "C/C++", "Vue / Svelte", "GDScript / Godot"],
-        cta: { label: "Xem ma trận ngôn ngữ hỗ trợ (English) →", href: "/docs/reference/languages" },
+        pills: [
+          "TypeScript",
+          "Rust",
+          "Python",
+          "Go",
+          "Java",
+          "C#",
+          "C/C++",
+          "Vue / Svelte",
+          "GDScript / Godot",
+        ],
+        cta: {
+          label: "Xem ma trận ngôn ngữ hỗ trợ (English) →",
+          href: "/docs/reference/languages",
+        },
         theme: "light",
         visual: {
           kind: "table",
           columns: ["Thực thể / Cạnh đồ thị", "Tín hiệu trích xuất", "Truy vấn chính"],
           rows: [
-            [{ text: "Symbols", strong: true }, { text: "Hàm, lớp, struct, phương thức, trait, hằng số" }, { code: "search · node" }],
-            [{ text: "Calls & References", strong: true }, { text: "Lời gọi trực tiếp, phương thức theo kiểu, tham chiếu giá trị/kiểu" }, { code: "callers · callees · impact" }],
-            [{ text: "Imports & Cycles", strong: true }, { text: "Cạnh module tương đối & alias (hiểu tsconfig/jsconfig)" }, { code: "check · affected" }],
-            [{ text: "Inheritance & Types", strong: true }, { text: "Extends, implements, kiểu trả về, phân cấp trait" }, { code: "node · Viewer Hierarchy" }],
-            [{ text: "Tài nguyên Godot", strong: true }, { text: "Autoload, node/signal .tscn, ExtResource .tres" }, { code: "audit · callers · impact" }],
+            [
+              { text: "Symbols", strong: true },
+              { text: "Hàm, lớp, struct, phương thức, trait, hằng số" },
+              { code: "search · node" },
+            ],
+            [
+              { text: "Calls & References", strong: true },
+              { text: "Lời gọi trực tiếp, phương thức theo kiểu, tham chiếu giá trị/kiểu" },
+              { code: "callers · callees · impact" },
+            ],
+            [
+              { text: "Imports & Cycles", strong: true },
+              { text: "Cạnh module tương đối & alias (hiểu tsconfig/jsconfig)" },
+              { code: "check · affected" },
+            ],
+            [
+              { text: "Inheritance & Types", strong: true },
+              { text: "Extends, implements, kiểu trả về, phân cấp trait" },
+              { code: "node · Viewer Hierarchy" },
+            ],
+            [
+              { text: "Tài nguyên Godot", strong: true },
+              { text: "Autoload, node/signal .tscn, ExtResource .tres" },
+              { code: "audit · callers · impact" },
+            ],
           ],
           note: "Phân tích tree-sitter xác định, ổn định theo byte — không đoán bằng AI khi trích xuất.",
         },
@@ -515,7 +630,10 @@ export const KNOWLEDGE_GRAPH_DATA: LocalizedUseCasePage = {
           "Đồng bộ gia tăng kiểm tra size/mtime → sha256 để chỉ phân tích lại đúng tệp thay đổi.",
           "Hiển thị trực tiếp thành Bản đồ kiến trúc phân tầng phụ thuộc trong RemGraph Viewer.",
         ],
-        cta: { label: "Xem chi tiết Mô hình dữ liệu SQLite/FTS5 (English) →", href: "/docs/dev/data-model" },
+        cta: {
+          label: "Xem chi tiết Mô hình dữ liệu SQLite/FTS5 (English) →",
+          href: "/docs/dev/data-model",
+        },
         reverse: true,
         theme: "surface",
         visual: {
@@ -525,7 +643,8 @@ export const KNOWLEDGE_GRAPH_DATA: LocalizedUseCasePage = {
           width: 1440,
           height: 900,
           alt: "Bản đồ kiến trúc RemGraph Viewer hiển thị các tầng phụ thuộc và liên kết module từ đồ thị SQLite/FTS5 cục bộ",
-          caption: "Bản đồ kiến trúc RemGraph Viewer đọc trực tiếp từ đồ thị tri thức MVCC SQLite/FTS5 cục bộ.",
+          caption:
+            "Bản đồ kiến trúc RemGraph Viewer đọc trực tiếp từ đồ thị tri thức MVCC SQLite/FTS5 cục bộ.",
         },
       },
       {
@@ -538,13 +657,24 @@ export const KNOWLEDGE_GRAPH_DATA: LocalizedUseCasePage = {
           "Truy vết mẫu động GDScript có đích literal: sig.connect, emit_signal, $NodePath, %UniqueName và call_deferred.",
           "Phát hiện xác định script không có tham chiếu, tài nguyên .tres/.tscn mồ côi và liên kết handler bị gãy.",
         ],
-        cta: { label: "Đọc tài liệu phân tích tĩnh Godot (English) →", href: "/docs/reference/godot" },
+        cta: {
+          label: "Đọc tài liệu phân tích tĩnh Godot (English) →",
+          href: "/docs/reference/godot",
+        },
         theme: "dark",
         visual: {
           kind: "code",
           blocks: [
-            { id: "kg-cli-polyglot-vi", title: "lập index & truy vấn đồ thị đa ngôn ngữ", code: KG_CLI_SAMPLE },
-            { id: "kg-cli-godot-vi", title: "kiểm toán tài nguyên & scene Godot tĩnh", code: KG_GODOT_SAMPLE },
+            {
+              id: "kg-cli-polyglot-vi",
+              title: "lập index & truy vấn đồ thị đa ngôn ngữ",
+              code: KG_CLI_SAMPLE,
+            },
+            {
+              id: "kg-cli-godot-vi",
+              title: "kiểm toán tài nguyên & scene Godot tĩnh",
+              code: KG_GODOT_SAMPLE,
+            },
           ],
           note: "Mặc định bỏ qua .godot/ và addons/ (có thể tùy chỉnh trong .rem-graph/config.toml).",
         },
@@ -612,7 +742,8 @@ export const KNOWLEDGE_GRAPH_DATA: LocalizedUseCasePage = {
             "Không. Toàn bộ 38 trình phân tích ngôn ngữ/template và bộ phân tích tĩnh Godot được biên dịch sẵn trong binary Rust duy nhất của RemGraph qua tree-sitter và bộ trích xuất nhúng.",
         },
         {
-          question: "Nhiều tiến trình có thể đọc đồng thời cơ sở dữ liệu SQLite/FTS5 an toàn không?",
+          question:
+            "Nhiều tiến trình có thể đọc đồng thời cơ sở dữ liệu SQLite/FTS5 an toàn không?",
           answer:
             "Có. RemGraph chạy SQLite ở chế độ WAL với bảng phân lớp MVCC Schema v13. Tiến trình đọc mở giao dịch snapshot an toàn trong khi một daemon dùng chung (70–525 MiB RAM) đồng bộ gia tăng khi lưu tệp.",
         },
@@ -626,7 +757,8 @@ export const KNOWLEDGE_GRAPH_DATA: LocalizedUseCasePage = {
     cta: {
       eyebrow: "INDEX MỘT LẦN. TRUY VẤN MỌI NƠI.",
       title: "Dựng Đồ thị tri thức Codebase cục bộ chỉ với một lệnh",
-      subtitle: "38 trình phân tích ngôn ngữ & template, MVCC SQLite/FTS5 và kiểm toán Godot tĩnh trong một binary Rust giấy phép MIT.",
+      subtitle:
+        "38 trình phân tích ngôn ngữ & template, MVCC SQLite/FTS5 và kiểm toán Godot tĩnh trong một binary Rust giấy phép MIT.",
       primaryCta: { label: "Cài đặt RemGraph →", href: "/download" },
       secondaryCta: { label: "Xem tất cả Use Cases", href: "/use-cases" },
     },

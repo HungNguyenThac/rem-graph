@@ -24,8 +24,7 @@ withDefaults(
   <section
     class="rgh-prim-band rgh-prim-banner"
     :class="`is-${theme}`"
-    :data-nav-theme="theme === 'dark' ? 'dark' : undefined"
-  >
+    :data-nav-theme="theme === 'dark' ? 'dark' : undefined">
     <div class="rgh-container">
       <div class="rgh-prim-banner-card">
         <div v-if="eyebrow" class="rgh-mono rgh-prim-eyebrow">{{ eyebrow }}</div>
@@ -37,8 +36,7 @@ withDefaults(
             :href="primaryCta.href"
             :target="primaryCta.external ? '_blank' : undefined"
             :rel="primaryCta.external ? 'noopener noreferrer' : undefined"
-            class="rgh-btn-gradient"
-          >
+            class="rgh-btn-gradient">
             {{ primaryCta.label }}
           </a>
           <a
@@ -46,8 +44,7 @@ withDefaults(
             :href="secondaryCta.href"
             :target="secondaryCta.external ? '_blank' : undefined"
             :rel="secondaryCta.external ? 'noopener noreferrer' : undefined"
-            class="rgh-btn-outline"
-          >
+            class="rgh-btn-outline">
             {{ secondaryCta.label }}
           </a>
         </div>

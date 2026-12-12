@@ -8,8 +8,8 @@
 
 **术语（Term）** 用于把提问者输入的短语映射到代码中并未直接出现的符号名：领域黑话、非英语表达或内部代称。当查询包含该短语时，`explore` 与 `semantic`（含 CLI 与 MCP）会自动追加对应的符号名，并像提问者直接写出了这些符号一样进行检索。
 
-- **使用术语**：当人们用代码中不存在的词提问时（*“这些词指代那段代码”*）。术语会改变**检索内容**。
-- **使用业务流程**：当读者已经找到代码，但需要了解同一业务行为涉及的全部关键节点时（*“这些部分共同构成一项业务行为”*）。流程中的 `phrases` 不会改变检索内容。
+- **使用术语**：当人们用代码中不存在的词提问时（_“这些词指代那段代码”_）。术语会改变**检索内容**。
+- **使用业务流程**：当读者已经找到代码，但需要了解同一业务行为涉及的全部关键节点时（_“这些部分共同构成一项业务行为”_）。流程中的 `phrases` 不会改变检索内容。
 
 如果某项功能常以代码标识符中不存在的业务用语被提及，建议**两者同时声明**：术语负责定位入口符号，流程负责展示该行为的其余环节。
 
@@ -19,7 +19,7 @@
 
 - **已建立索引的项目**：先运行 `rem-graph init .`（参见[快速上手](quick-start.md)），以便在当前索引中校验符号名。
 - **真实的业务短语**：直接从工单、PR、客服记录或产品文档中收集，不要凭空臆造同义词。
-- **内置 Agent 指南** *（可选）*：随时运行 `rem-graph terms guide`，打印供编码助手在编辑术语表前阅读的精简规范。
+- **内置 Agent 指南** _（可选）_：随时运行 `rem-graph terms guide`，打印供编码助手在编辑术语表前阅读的精简规范。
 
 ## 核心步骤
 
@@ -98,6 +98,7 @@ rem-graph semantic "where is sign up handled" -p .
 ```
 
 在 `semantic` 输出中：
+
 - `terms` 字段列出 `[{"phrase", "names"}]`，展示问题如何被扩展（若目标符号缺失，会附带 `missing` 列表）。
 - 每条结果的 `matched` 字段说明文本或路径具体命中了哪些检索词。
 
@@ -113,26 +114,26 @@ rem-graph explore "where is sign up handled" -p .
 
 了解匹配规则可以避免漏匹配与意外冲突：
 
-| 规则 | 行为说明 | 示例 |
-| --- | --- | --- |
-| 整词、保序、不区分大小写 | 词序必须一致；短语前后的其他词不影响匹配。 | `"where is sign up handled"` 匹配 `"sign up"`。 |
-| 英语词形变化 | 多词短语兼容复数（`-s`、`-es`、`-ies`）及 `-ing`/`-ed`；单词短语仅兼容复数。 | `"refund order"` 匹配 `"refunded orders"`。 |
-| 中间连接词 | 词与词之间最多允许插入 3 个冠词或 be 动词（`the`、`a`、`an`、`is`、`are`、`was`、`were`、`be`、`been`、`being`）。开启 `ignore_diacritics = true` 时不包含 `an`。 | `"refund order"` 匹配 `"refund the order"`。 |
-| 不规则变化与倒序 | 不规则词形或词序变化**不会**自动匹配，需按团队实际用法分别声明。 | `"enroll"` ≠ `"enrollment"`；`"order is refunded"` ≠ `"refund order"`。 |
-| 代码标识符视作整体 | `load_user`、`UserService.save`、`Store::put` 等标识符算作单个词，短语不会匹配其内部片段。 | `"user"` 不会匹配 `load_user` 内部。 |
-| 重叠优先级 | 词数更多的长短语优先；其次是拼写更接近者（原样 → 复数 → `-ing`/`-ed`）；再次是靠前出现者。 | `"cancel sign up"` 优先于 `"sign up"`。 |
-| 忽略变音符 | 设置 `[terms] ignore_diacritics = true` 可折叠重音符号。 | `"cafe"` 匹配 `"café"`。 |
-| 词边界 | 按空白符与标点分词；不含空格的连续文本（如中文、日文、泰文）不会从长句内部切分匹配子短语。 | 建议使用带空格分隔的短语或英文/代码关键词。 |
+| 规则                     | 行为说明                                                                                                                                                          | 示例                                                                    |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| 整词、保序、不区分大小写 | 词序必须一致；短语前后的其他词不影响匹配。                                                                                                                        | `"where is sign up handled"` 匹配 `"sign up"`。                         |
+| 英语词形变化             | 多词短语兼容复数（`-s`、`-es`、`-ies`）及 `-ing`/`-ed`；单词短语仅兼容复数。                                                                                      | `"refund order"` 匹配 `"refunded orders"`。                             |
+| 中间连接词               | 词与词之间最多允许插入 3 个冠词或 be 动词（`the`、`a`、`an`、`is`、`are`、`was`、`were`、`be`、`been`、`being`）。开启 `ignore_diacritics = true` 时不包含 `an`。 | `"refund order"` 匹配 `"refund the order"`。                            |
+| 不规则变化与倒序         | 不规则词形或词序变化**不会**自动匹配，需按团队实际用法分别声明。                                                                                                  | `"enroll"` ≠ `"enrollment"`；`"order is refunded"` ≠ `"refund order"`。 |
+| 代码标识符视作整体       | `load_user`、`UserService.save`、`Store::put` 等标识符算作单个词，短语不会匹配其内部片段。                                                                        | `"user"` 不会匹配 `load_user` 内部。                                    |
+| 重叠优先级               | 词数更多的长短语优先；其次是拼写更接近者（原样 → 复数 → `-ing`/`-ed`）；再次是靠前出现者。                                                                        | `"cancel sign up"` 优先于 `"sign up"`。                                 |
+| 忽略变音符               | 设置 `[terms] ignore_diacritics = true` 可折叠重音符号。                                                                                                          | `"cafe"` 匹配 `"café"`。                                                |
+| 词边界                   | 按空白符与标点分词；不含空格的连续文本（如中文、日文、泰文）不会从长句内部切分匹配子短语。                                                                        | 建议使用带空格分隔的短语或英文/代码关键词。                             |
 
 ## 故障排查
 
-| 现象 | 可能原因 | 解决方法 |
-| --- | --- | --- |
-| 所有术语均未生效，但查询仍正常返回结果 | 只要存在一处错误（JSON 语法错误、非法顶层键、空短语，或符号名包含空格），查询路径会静默关闭整张表，仅向 `stderr` 或 `daemon.log` 输出警告。 | 运行 `rem-graph terms check -p .` 查看具体报错，修复 `terms.json` 后再次执行 `terms check`。 |
-| `terms.json` 中两条短语均未生效 | 两条短语经规范化后映射为同一键（或键名重复）。 | 删除重复项或区分短语写法，并用 `rem-graph terms check -p .` 验证。 |
-| `explore` 提示 `Term "<phrase>" names <name>, which the index does not define.` | 映射的目标符号已重命名、删除或拼写错误。 | 用 `rem-graph search <new-name> -p .` 查找新名称，更新 `terms.json` 后运行 `rem-graph terms check -p .`。 |
-| `[terms] file` 配置被忽略并报警告 | 路径为绝对路径、包含 `..`、是符号链接、非普通文件，或超过 1 MiB。 | 改为项目内相对路径且体积小于 1 MiB 的普通文件（如 `file = "docs/rem-graph-terms.json"`）。 |
-| `rem-graph node` 未在符号上展示已声明的术语标签 | 该短语映射的名称处于 `ambiguous` 状态（命中多个定义）。 | 将名称细化为 `Class.method` 使其唯一解析；搜索扩展本身不受影响。 |
+| 现象                                                                            | 可能原因                                                                                                                                    | 解决方法                                                                                                  |
+| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| 所有术语均未生效，但查询仍正常返回结果                                          | 只要存在一处错误（JSON 语法错误、非法顶层键、空短语，或符号名包含空格），查询路径会静默关闭整张表，仅向 `stderr` 或 `daemon.log` 输出警告。 | 运行 `rem-graph terms check -p .` 查看具体报错，修复 `terms.json` 后再次执行 `terms check`。              |
+| `terms.json` 中两条短语均未生效                                                 | 两条短语经规范化后映射为同一键（或键名重复）。                                                                                              | 删除重复项或区分短语写法，并用 `rem-graph terms check -p .` 验证。                                        |
+| `explore` 提示 `Term "<phrase>" names <name>, which the index does not define.` | 映射的目标符号已重命名、删除或拼写错误。                                                                                                    | 用 `rem-graph search <new-name> -p .` 查找新名称，更新 `terms.json` 后运行 `rem-graph terms check -p .`。 |
+| `[terms] file` 配置被忽略并报警告                                               | 路径为绝对路径、包含 `..`、是符号链接、非普通文件，或超过 1 MiB。                                                                           | 改为项目内相对路径且体积小于 1 MiB 的普通文件（如 `file = "docs/rem-graph-terms.json"`）。                |
+| `rem-graph node` 未在符号上展示已声明的术语标签                                 | 该短语映射的名称处于 `ambiguous` 状态（命中多个定义）。                                                                                     | 将名称细化为 `Class.method` 使其唯一解析；搜索扩展本身不受影响。                                          |
 
 ## 最佳实践
 
@@ -142,14 +143,14 @@ rem-graph explore "where is sign up handled" -p .
 
 ## 速查表
 
-| 操作 | 命令 / 路径 |
-| --- | --- |
-| 默认术语表路径 | `.rem-graph/terms.json` |
-| 打印 Agent 编写规范 | `rem-graph terms guide` |
-| 同步并校验全部术语 | `rem-graph sync . && rem-graph terms check -p .` |
-| 校验单个符号名 | `rem-graph search Class.method -p .` |
+| 操作                   | 命令 / 路径                                      |
+| ---------------------- | ------------------------------------------------ |
+| 默认术语表路径         | `.rem-graph/terms.json`                          |
+| 打印 Agent 编写规范    | `rem-graph terms guide`                          |
+| 同步并校验全部术语     | `rem-graph sync . && rem-graph terms check -p .` |
+| 校验单个符号名         | `rem-graph search Class.method -p .`             |
 | 查看语义检索命中的术语 | `rem-graph semantic "YOUR_DOMAIN_QUESTION" -p .` |
-| 查看项目术语健康度 | `rem-graph status -p .` |
+| 查看项目术语健康度     | `rem-graph status -p .`                          |
 
 ## 延伸阅读
 

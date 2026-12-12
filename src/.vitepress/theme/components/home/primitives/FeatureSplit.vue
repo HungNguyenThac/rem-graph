@@ -26,8 +26,7 @@ withDefaults(
   <section
     class="rgh-prim-band rgh-prim-split"
     :class="`is-${theme}`"
-    :data-nav-theme="theme === 'dark' ? 'dark' : undefined"
-  >
+    :data-nav-theme="theme === 'dark' ? 'dark' : undefined">
     <div class="rgh-container">
       <div class="rgh-prim-split-grid" :class="{ 'is-reverse': reverse }">
         <div class="rgh-prim-split-copy">
@@ -43,8 +42,7 @@ withDefaults(
               :href="cta.href"
               :target="cta.external ? '_blank' : undefined"
               :rel="cta.external ? 'noopener noreferrer' : undefined"
-              class="rgh-btn-outline"
-            >
+              class="rgh-btn-outline">
               {{ cta.label }}
             </a>
           </div>

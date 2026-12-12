@@ -70,8 +70,7 @@ const handleReset = () => {
         href: link(copy.hero.secondaryCta.href),
         external: copy.hero.secondaryCta.external,
       }"
-      theme="dark"
-    />
+      theme="dark" />
 
     <!-- Contact Form + Community Channels -->
     <section class="rgh-prim-band is-light">
@@ -87,8 +86,7 @@ const handleReset = () => {
               class="rgh-contact-success"
               role="status"
               aria-live="polite"
-              data-contact-status="success"
-            >
+              data-contact-status="success">
               <h3 class="rgh-sub-card-title">{{ copy.form.successTitle }}</h3>
               <p class="rgh-sub-card-desc">
                 {{ isSecurityTopic ? copy.form.successSecurityBody : copy.form.successBody }}
@@ -98,26 +96,16 @@ const handleReset = () => {
                   :href="issueHref"
                   target="_blank"
                   rel="noopener noreferrer"
-                  class="rgh-btn rgh-btn-orange"
-                >
+                  class="rgh-btn rgh-btn-orange">
                   {{ isSecurityTopic ? copy.form.successSecurityCta : copy.form.successIssueCta }}
                 </a>
-                <button
-                  type="button"
-                  class="rgh-btn rgh-btn-outline"
-                  @click="handleReset"
-                >
+                <button type="button" class="rgh-btn rgh-btn-outline" @click="handleReset">
                   {{ copy.form.resetCta }}
                 </button>
               </div>
             </div>
 
-            <form
-              v-else
-              class="rgh-contact-form"
-              novalidate
-              @submit.prevent="handleSubmit"
-            >
+            <form v-else class="rgh-contact-form" novalidate @submit.prevent="handleSubmit">
               <div class="rgh-contact-field">
                 <label class="rgh-contact-label" for="rgh-contact-name">
                   {{ copy.form.nameLabel }}
@@ -132,14 +120,12 @@ const handleReset = () => {
                   :placeholder="copy.form.namePlaceholder"
                   :aria-invalid="errors.name ? 'true' : 'false'"
                   :aria-describedby="errors.name ? 'rgh-contact-name-err' : undefined"
-                  required
-                />
+                  required />
                 <p
                   v-if="errors.name"
                   id="rgh-contact-name-err"
                   class="rgh-contact-error"
-                  role="alert"
-                >
+                  role="alert">
                   {{ errors.name }}
                 </p>
               </div>
@@ -158,14 +144,12 @@ const handleReset = () => {
                   :placeholder="copy.form.emailPlaceholder"
                   :aria-invalid="errors.email ? 'true' : 'false'"
                   :aria-describedby="errors.email ? 'rgh-contact-email-err' : undefined"
-                  required
-                />
+                  required />
                 <p
                   v-if="errors.email"
                   id="rgh-contact-email-err"
                   class="rgh-contact-error"
-                  role="alert"
-                >
+                  role="alert">
                   {{ errors.email }}
                 </p>
               </div>
@@ -181,8 +165,7 @@ const handleReset = () => {
                   name="organization"
                   autocomplete="organization"
                   class="rgh-contact-input"
-                  :placeholder="copy.form.orgPlaceholder"
-                />
+                  :placeholder="copy.form.orgPlaceholder" />
               </div>
 
               <div class="rgh-contact-field">
@@ -196,14 +179,9 @@ const handleReset = () => {
                   class="rgh-contact-input"
                   :aria-invalid="errors.topic ? 'true' : 'false'"
                   :aria-describedby="errors.topic ? 'rgh-contact-topic-err' : undefined"
-                  required
-                >
+                  required>
                   <option value="">{{ copy.form.topicPlaceholder }}</option>
-                  <option
-                    v-for="item in copy.form.topics"
-                    :key="item.value"
-                    :value="item.value"
-                  >
+                  <option v-for="item in copy.form.topics" :key="item.value" :value="item.value">
                     {{ item.label }}
                   </option>
                 </select>
@@ -211,8 +189,7 @@ const handleReset = () => {
                   v-if="errors.topic"
                   id="rgh-contact-topic-err"
                   class="rgh-contact-error"
-                  role="alert"
-                >
+                  role="alert">
                   {{ errors.topic }}
                 </p>
               </div>
@@ -230,14 +207,12 @@ const handleReset = () => {
                   :placeholder="copy.form.messagePlaceholder"
                   :aria-invalid="errors.message ? 'true' : 'false'"
                   :aria-describedby="errors.message ? 'rgh-contact-message-err' : undefined"
-                  required
-                />
+                  required />
                 <p
                   v-if="errors.message"
                   id="rgh-contact-message-err"
                   class="rgh-contact-error"
-                  role="alert"
-                >
+                  role="alert">
                   {{ errors.message }}
                 </p>
               </div>
@@ -260,8 +235,7 @@ const handleReset = () => {
                 :href="link(ch.href)"
                 :target="ch.external ? '_blank' : undefined"
                 :rel="ch.external ? 'noopener noreferrer' : undefined"
-                class="rgh-sub-card rgh-hub-card"
-              >
+                class="rgh-sub-card rgh-hub-card">
                 <div class="rgh-sub-card-tag">{{ ch.tag }}</div>
                 <h3 class="rgh-sub-card-title">{{ ch.title }}</h3>
                 <p class="rgh-sub-card-desc">{{ ch.desc }}</p>
@@ -285,7 +259,6 @@ const handleReset = () => {
         label: copy.cta.secondaryCta.label,
         href: link(copy.cta.secondaryCta.href),
       }"
-      theme="dark"
-    />
+      theme="dark" />
   </MarketingShell>
 </template>

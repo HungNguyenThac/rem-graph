@@ -8,7 +8,10 @@
   border: 1px solid var(--rgh-border);
   background: var(--rgh-surface-card);
   text-decoration: none !important;
-  transition: border-color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
+  transition:
+    border-color 0.16s ease,
+    transform 0.16s ease,
+    box-shadow 0.16s ease;
 }
 
 .rgh-root .rgh-blog-featured:hover {
@@ -140,7 +143,9 @@
   font-family: inherit;
   font-size: 14.5px;
   padding: 11px 13px;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
 }
 
 .rgh-root .rgh-contact-input:focus {

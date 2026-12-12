@@ -3,8 +3,7 @@ import type { LocalizedComparePage } from "../compare-types";
 const STEP_1_CMD =
   "curl -fsSL https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/install.sh | sh\nrem-graph init .";
 
-const STEP_2_CMD =
-  "rem-graph sync .\nrem-graph terms check -p .\nrem-graph flows check -p .";
+const STEP_2_CMD = "rem-graph sync .\nrem-graph terms check -p .\nrem-graph flows check -p .";
 
 const STEP_3_CMD =
   "rem-graph install --target=claude,cursor --yes\nREM_GRAPH_NO_DAEMON=1 rem-graph check -p .";
@@ -27,7 +26,8 @@ export const COMPARE_SCIP_DATA: LocalizedComparePage = {
         kind: "flow",
         diagram: "compare-scip",
         alt: "Animated comparison flow contrasting Sourcegraph and CI-compiled SCIP batch snapshots against RemGraph zero-build tree-sitter extraction, dirty-edit sync, and Layer-Lens 8.1 s / 3.0 MiB deltas",
-        caption: "CI compiler .scip snapshot pipelines vs zero-build live local RemGraph graph (8.1 s / 3.0 MiB · 9 ms p50).",
+        caption:
+          "CI compiler .scip snapshot pipelines vs zero-build live local RemGraph graph (8.1 s / 3.0 MiB · 9 ms p50).",
       },
     },
     stats: [
@@ -192,27 +192,31 @@ export const COMPARE_SCIP_DATA: LocalizedComparePage = {
     adoption: {
       eyebrow: "3-STEP ADOPTION",
       title: "Add live local graph intelligence in 3 minutes — no CI dump required",
-      description: "Skip per-language SCIP toolchains and server clusters. Index locally, check Terms & Flows, and attach MCP.",
+      description:
+        "Skip per-language SCIP toolchains and server clusters. Index locally, check Terms & Flows, and attach MCP.",
       theme: "dark",
       steps: [
         {
           num: "STEP 01",
           title: "Install single binary & run rem-graph init .",
-          description: "Parse all 38 supported languages straight into SQLite/FTS5 with zero compiler or Docker setup.",
+          description:
+            "Parse all 38 supported languages straight into SQLite/FTS5 with zero compiler or Docker setup.",
           codeTitle: "Install & index",
           code: STEP_1_CMD,
         },
         {
           num: "STEP 02",
           title: "Sync live edits & verify Terms / Flows",
-          description: "Keep the local graph synced on dirty edits and validate project terms and declared business flows.",
+          description:
+            "Keep the local graph synced on dirty edits and validate project terms and declared business flows.",
           codeTitle: "Sync & verify",
           code: STEP_2_CMD,
         },
         {
           num: "STEP 03",
           title: "Wire MCP agents & offline CI checks",
-          description: "Connect Claude Code, Cursor, Codex, or OpenCode locally and run cycle/flow checks in CI without a server.",
+          description:
+            "Connect Claude Code, Cursor, Codex, or OpenCode locally and run cycle/flow checks in CI without a server.",
           codeTitle: "MCP & CI gate",
           code: STEP_3_CMD,
         },
@@ -260,7 +264,8 @@ export const COMPARE_SCIP_DATA: LocalizedComparePage = {
             "Tree-sitter trades full compiler type inference for zero-build speed across 38 languages and resilience on half-edited code. RemGraph keeps static resolution honest by separating resolved call edges from unresolved dynamic references instead of fabricating edges.",
         },
         {
-          question: "Do I have to configure per-language indexers for a TypeScript + Rust + Python monorepo?",
+          question:
+            "Do I have to configure per-language indexers for a TypeScript + Rust + Python monorepo?",
           answer:
             "No. All 38 language and template extractors are compiled into the single RemGraph Rust binary, so one rem-graph init . command indexes the entire polyglot repository.",
         },
@@ -294,7 +299,8 @@ export const COMPARE_SCIP_DATA: LocalizedComparePage = {
         kind: "flow",
         diagram: "compare-scip",
         alt: "动态对比流程图：上方为 Sourcegraph 与 CI 编译生成 .scip 批量快照，下方为 RemGraph 零编译 38 种 tree-sitter 提取器、脏改动实时同步与 8.1 s / 3.0 MiB Layer-Lens",
-        caption: "CI 编译导出 .scip 快照体系对比零编译实时本机 RemGraph 图谱（8.1 s / 3.0 MiB · 9 ms p50）。",
+        caption:
+          "CI 编译导出 .scip 快照体系对比零编译实时本机 RemGraph 图谱（8.1 s / 3.0 MiB · 9 ms p50）。",
       },
     },
     stats: [
@@ -306,7 +312,8 @@ export const COMPARE_SCIP_DATA: LocalizedComparePage = {
     matrix: {
       eyebrow: "核心能力逐项对比",
       title: "RemGraph 对比 Sourcegraph / SCIP",
-      description: "对照面向本地开发与 AI 代理内循环的零编译本机图谱与面向已提交快照的 CI SCIP 索引体系。",
+      description:
+        "对照面向本地开发与 AI 代理内循环的零编译本机图谱与面向已提交快照的 CI SCIP 索引体系。",
       scrollHint: "左右滑动查看完整对比矩阵 →",
       criterionColLabel: "对比维度",
       remgraphColLabel: "RemGraph（零编译本机）",
@@ -318,12 +325,14 @@ export const COMPARE_SCIP_DATA: LocalizedComparePage = {
           remgraph: {
             status: "yes",
             summary: "实时 AST 图谱 9 ms p50 + 显式动态标记",
-            detail: "覆盖 38 种解析器，在未提交改动上即刻执行 callers、callees、impact --depth N 与 affected，静态边与动态派发清晰分离。",
+            detail:
+              "覆盖 38 种解析器，在未提交改动上即刻执行 callers、callees、impact --depth N 与 affected，静态边与动态派发清晰分离。",
           },
           alternative: {
             status: "partial",
             summary: "已推送 CI 快照具备编译器级精度",
-            detail: "SCIP 索引在支持的语言上可提供编译器级符号解析，但必须完整跑通各语言构建并上传 .scip 快照。",
+            detail:
+              "SCIP 索引在支持的语言上可提供编译器级符号解析，但必须完整跑通各语言构建并上传 .scip 快照。",
           },
         },
         {
@@ -332,12 +341,14 @@ export const COMPARE_SCIP_DATA: LocalizedComparePage = {
           remgraph: {
             status: "yes",
             summary: "Layer-Lens：8.1 s / 3.0 MiB 子增量层",
-            detail: "主分支共享一份 SQLite/FTS5 基础索引，每个本地工作树叠加隔离 MVCC 增量层（小 980 倍）。",
+            detail:
+              "主分支共享一份 SQLite/FTS5 基础索引，每个本地工作树叠加隔离 MVCC 增量层（小 980 倍）。",
           },
           alternative: {
             status: "no",
             summary: "按提交批次生成静态快照",
-            detail: "SCIP 产物按 CI 提交构建产出；要在多个本地脏工作树间实时隔离，必须在本地反复运行各语言编译索引器。",
+            detail:
+              "SCIP 产物按 CI 提交构建产出；要在多个本地脏工作树间实时隔离，必须在本地反复运行各语言编译索引器。",
           },
         },
         {
@@ -346,7 +357,8 @@ export const COMPARE_SCIP_DATA: LocalizedComparePage = {
           remgraph: {
             status: "yes",
             summary: ".rem-graph/terms.json 将命中率从 17% 提至 96%",
-            detail: "纳入 Git 的确定性术语网关在图遍历前把业务短语直接映射到精确符号——0 次 LLM 调用。",
+            detail:
+              "纳入 Git 的确定性术语网关在图遍历前把业务短语直接映射到精确符号——0 次 LLM 调用。",
           },
           alternative: {
             status: "no",
@@ -360,7 +372,8 @@ export const COMPARE_SCIP_DATA: LocalizedComparePage = {
           remgraph: {
             status: "yes",
             summary: "原生支持 flows show / check / touched",
-            detail: "声明一次多步业务流程：用 flows show 查看实测调用证据、touched 定位受影响流程，并在 CI 中用 flows check 拦截缺失或歧义步骤。",
+            detail:
+              "声明一次多步业务流程：用 flows show 查看实测调用证据、touched 定位受影响流程，并在 CI 中用 flows check 拦截缺失或歧义步骤。",
           },
           alternative: {
             status: "no",
@@ -374,12 +387,14 @@ export const COMPARE_SCIP_DATA: LocalizedComparePage = {
           remgraph: {
             status: "yes",
             summary: "100% 本机 · 单个 MIT 二进制 · 零服务端",
-            detail: "无需部署服务器、零遥测，内置 SQLite/FTS5 与可选 32 MB 离线词向量模型，断网照常工作。",
+            detail:
+              "无需部署服务器、零遥测，内置 SQLite/FTS5 与可选 32 MB 离线词向量模型，断网照常工作。",
           },
           alternative: {
             status: "partial",
             summary: "需托管服务端栈或订阅 SaaS",
-            detail: "需要维护 Sourcegraph 服务端集群（或云端订阅），并在 CI 流水线中维护各语言 SCIP 任务。",
+            detail:
+              "需要维护 Sourcegraph 服务端集群（或云端订阅），并在 CI 流水线中维护各语言 SCIP 任务。",
           },
         },
         {
@@ -388,12 +403,14 @@ export const COMPARE_SCIP_DATA: LocalizedComparePage = {
           remgraph: {
             status: "yes",
             summary: "本机 CLI/MCP 同源 9 ms p50 一次命中",
-            detail: "专为 Claude Code、Cursor、Codex、OpenCode 优化，返回紧凑原文符号与精准影响面。",
+            detail:
+              "专为 Claude Code、Cursor、Codex、OpenCode 优化，返回紧凑原文符号与精准影响面。",
           },
           alternative: {
             status: "partial",
             summary: "偏网页/IDE 浏览，代理接入较重",
-            detail: "需要连接远端服务与 API 令牌，且读到的通常是上次 CI 索引提交而非助手正在修改的本地文件。",
+            detail:
+              "需要连接远端服务与 API 令牌，且读到的通常是上次 CI 索引提交而非助手正在修改的本地文件。",
           },
         },
         {
@@ -402,12 +419,14 @@ export const COMPARE_SCIP_DATA: LocalizedComparePage = {
           remgraph: {
             status: "yes",
             summary: "零编译 · 70–525 MiB 守护进程内存",
-            detail: "单个 Rust 二进制覆盖 38 种语言与模板提取器（含 Godot .tscn/.tres/.gd），无需安装各语言 SDK。",
+            detail:
+              "单个 Rust 二进制覆盖 38 种语言与模板提取器（含 Godot .tscn/.tres/.gd），无需安装各语言 SDK。",
           },
           alternative: {
             status: "no",
             summary: "按语言维护 SCIP 索引器 + 服务端运维",
-            detail: "每种语言都需单独配置对应 SCIP 工具（scip-typescript、scip-go、scip-java 等）、匹配编译器及服务端存储。",
+            detail:
+              "每种语言都需单独配置对应 SCIP 工具（scip-typescript、scip-go、scip-java 等）、匹配编译器及服务端存储。",
           },
         },
       ],
@@ -444,7 +463,8 @@ export const COMPARE_SCIP_DATA: LocalizedComparePage = {
     adoption: {
       eyebrow: "三步接入",
       title: "3 分钟获得实时本机代码图谱——无需搭建 CI .scip 流水线",
-      description: "省去逐语言配置 SCIP 与维护集群的麻烦：本机一键索引、校验 Terms/Flows 并接入 MCP。",
+      description:
+        "省去逐语言配置 SCIP 与维护集群的麻烦：本机一键索引、校验 Terms/Flows 并接入 MCP。",
       theme: "dark",
       steps: [
         {
@@ -464,7 +484,8 @@ export const COMPARE_SCIP_DATA: LocalizedComparePage = {
         {
           num: "步骤 03",
           title: "接入 MCP 助手与无服务端 CI 门禁",
-          description: "本机接入 Claude Code、Cursor、Codex、OpenCode，并在 CI 中离线执行循环依赖与流程校验。",
+          description:
+            "本机接入 Claude Code、Cursor、Codex、OpenCode，并在 CI 中离线执行循环依赖与流程校验。",
           codeTitle: "MCP 与 CI 门禁",
           code: STEP_3_CMD,
         },
@@ -546,7 +567,8 @@ export const COMPARE_SCIP_DATA: LocalizedComparePage = {
         kind: "flow",
         diagram: "compare-scip",
         alt: "Sơ đồ động đối chiếu Sourcegraph và quy trình biên dịch .scip theo lô trên CI với RemGraph tree-sitter không cần build, đồng bộ chỉnh sửa trực tiếp và delta Layer-Lens 8.1 s / 3.0 MiB",
-        caption: "Đường ống dump .scip theo lô trên CI so với đồ thị cục bộ không cần build của RemGraph (8.1 s / 3.0 MiB · 9 ms p50).",
+        caption:
+          "Đường ống dump .scip theo lô trên CI so với đồ thị cục bộ không cần build của RemGraph (8.1 s / 3.0 MiB · 9 ms p50).",
       },
     },
     stats: [
@@ -692,7 +714,12 @@ export const COMPARE_SCIP_DATA: LocalizedComparePage = {
           "Không cấu hình build theo ngôn ngữ — clone bất kỳ repo đa ngôn ngữ nào và chạy ngay rem-graph init .",
           "Hỗ trợ hạng nhất hệ sinh thái template và game engine (Vue, Svelte, scene/tài nguyên Godot) cùng 38 trình trích xuất.",
         ],
-        pills: ["AST chịu lỗi cú pháp", "Không cần build", "Đồng bộ mã đang sửa", "Godot & Templates"],
+        pills: [
+          "AST chịu lỗi cú pháp",
+          "Không cần build",
+          "Đồng bộ mã đang sửa",
+          "Godot & Templates",
+        ],
         cta: { label: "Khám phá Đồ thị tri thức →", href: "/knowledge-graph" },
         theme: "surface",
         visual: {
@@ -711,27 +738,31 @@ export const COMPARE_SCIP_DATA: LocalizedComparePage = {
     adoption: {
       eyebrow: "ÁP DỤNG TRONG 3 BƯỚC",
       title: "Thêm đồ thị mã cục bộ trong 3 phút — không cần đường ống CI .scip",
-      description: "Bỏ qua toolchain SCIP từng ngôn ngữ và cụm máy chủ. Lập index tại chỗ, kiểm tra Terms/Flows và gắn MCP.",
+      description:
+        "Bỏ qua toolchain SCIP từng ngôn ngữ và cụm máy chủ. Lập index tại chỗ, kiểm tra Terms/Flows và gắn MCP.",
       theme: "dark",
       steps: [
         {
           num: "BƯỚC 01",
           title: "Cài một binary & chạy rem-graph init .",
-          description: "Phân tích toàn bộ 38 ngôn ngữ vào SQLite/FTS5 không cần cài compiler hay Docker.",
+          description:
+            "Phân tích toàn bộ 38 ngôn ngữ vào SQLite/FTS5 không cần cài compiler hay Docker.",
           codeTitle: "Cài đặt & lập index",
           code: STEP_1_CMD,
         },
         {
           num: "BƯỚC 02",
           title: "Đồng bộ chỉnh sửa & kiểm tra Terms / Flows",
-          description: "Giữ đồ thị khớp với thay đổi chưa commit và xác thực từ điển dự án cùng các luồng nghiệp vụ.",
+          description:
+            "Giữ đồ thị khớp với thay đổi chưa commit và xác thực từ điển dự án cùng các luồng nghiệp vụ.",
           codeTitle: "Đồng bộ & xác thực",
           code: STEP_2_CMD,
         },
         {
           num: "BƯỚC 03",
           title: "Nối agent MCP & chạy cổng kiểm tra CI ngoại tuyến",
-          description: "Kết nối Claude Code, Cursor, Codex, OpenCode tại máy và chạy kiểm tra vòng lặp/luồng trên CI không cần server.",
+          description:
+            "Kết nối Claude Code, Cursor, Codex, OpenCode tại máy và chạy kiểm tra vòng lặp/luồng trên CI không cần server.",
           codeTitle: "MCP & cổng CI",
           code: STEP_3_CMD,
         },
@@ -779,7 +810,8 @@ export const COMPARE_SCIP_DATA: LocalizedComparePage = {
             "Tree-sitter đánh đổi suy luận kiểu đầy đủ của trình biên dịch lấy tốc độ không cần build trên 38 ngôn ngữ và khả năng phân tích mã đang sửa dở. RemGraph giữ độ phân giải tĩnh trung thực bằng cách tách cạnh gọi đã phân giải khỏi tham chiếu động chưa xác định thay vì bịa cạnh.",
         },
         {
-          question: "Monorepo gồm TypeScript + Rust + Python có phải cấu hình trình index cho từng ngôn ngữ không?",
+          question:
+            "Monorepo gồm TypeScript + Rust + Python có phải cấu hình trình index cho từng ngôn ngữ không?",
           answer:
             "Không. Toàn bộ 38 trình trích xuất ngôn ngữ và template đã được biên dịch sẵn trong một binary Rust RemGraph duy nhất, chỉ cần một lệnh rem-graph init .",
         },
@@ -793,7 +825,8 @@ export const COMPARE_SCIP_DATA: LocalizedComparePage = {
     cta: {
       eyebrow: "KHÔNG CẦN BUILD · CỤC BỘ TRƯỚC TIÊN",
       title: "Sở hữu đồ thị mã cục bộ 9 ms p50 mà không phải duy trì đường ống CI .scip.",
-      subtitle: "Một binary Rust MIT, 38 trình trích xuất, Layer-Lens 8.1 s / 3.0 MiB cho mỗi worktree.",
+      subtitle:
+        "Một binary Rust MIT, 38 trình trích xuất, Layer-Lens 8.1 s / 3.0 MiB cho mỗi worktree.",
       primaryCta: { label: "Cài đặt RemGraph", href: "/download" },
       secondaryCta: { label: "Đọc Bắt đầu nhanh", href: "/docs/guide/quick-start" },
     },

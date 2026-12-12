@@ -20,13 +20,13 @@ rem-graph install --yes --init
 
 Các agent và trình soạn thảo được hỗ trợ: Claude Code, Cursor / Grok Build (`cursor`, `grok-build`, `grokbuild`, `grok`), Codex CLI, opencode, Hermes Agent, Gemini CLI, Antigravity IDE, Kiro, Trae, Qoder, Zed, Zuno, VS Code (GitHub Copilot), GitHub Copilot CLI và JetBrains IDEs (GitHub Copilot).
 
-| Nhu cầu                                                           | Lệnh                                                                          |
-| ----------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| cài MCP, hook, skill, hướng dẫn gốc và lập index trong 1 bước     | `rem-graph install --target=auto --yes --init`                                |
-| chọn cụ thể các agent                                             | `rem-graph install --target=claude,antigravity,codex,grok-build --yes --init` |
-| bỏ qua phần cài đặt hook                                          | `rem-graph install --target=auto --no-hooks --yes`                            |
-| xem đoạn cấu hình MCP mà không ghi ra file                        | `rem-graph install --print-config cursor`                                     |
-| gỡ thiết lập của dự án (MCP, hook, skill, khối hướng dẫn gốc)     | `rem-graph uninstall --target=auto --yes`                                     |
+| Nhu cầu                                                       | Lệnh                                                                          |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| cài MCP, hook, skill, hướng dẫn gốc và lập index trong 1 bước | `rem-graph install --target=auto --yes --init`                                |
+| chọn cụ thể các agent                                         | `rem-graph install --target=claude,antigravity,codex,grok-build --yes --init` |
+| bỏ qua phần cài đặt hook                                      | `rem-graph install --target=auto --no-hooks --yes`                            |
+| xem đoạn cấu hình MCP mà không ghi ra file                    | `rem-graph install --print-config cursor`                                     |
+| gỡ thiết lập của dự án (MCP, hook, skill, khối hướng dẫn gốc) | `rem-graph uninstall --target=auto --yes`                                     |
 
 Chạy lại `install` sẽ cập nhật tại chỗ mà vẫn giữ nguyên các MCP server khác và các hook do người dùng tự tạo. Với các trình soạn thảo khởi chạy MCP server từ ngoài thư mục dự án (Kiro, Zed, VS Code, Cursor / Grok Build), bản cài cục bộ tự động ghim `--path <project>`. Xem đường dẫn tệp của từng agent tại [Tham chiếu CLI (English)](../../../cli.md#rem-graph-install--uninstall--wire-up-ai-agents).
 
@@ -133,20 +133,20 @@ Nếu cả ba cách đều không xác định được dự án, mọi tool v�
 
 ## Những câu hỏi agent có thể đặt
 
-| Câu hỏi                                | Tool MCP             | Lệnh tương ứng trên dòng lệnh          |
-| -------------------------------------- | -------------------- | -------------------------------------- |
-| Khu vực này hoạt động ra sao?          | `rem_graph_explore`  | `rem-graph explore "<câu hỏi>"`        |
-| Hiển thị symbol hoặc file này          | `rem_graph_node`     | `rem-graph node <tên>`                 |
-| Nó được định nghĩa ở đâu?              | `rem_graph_search`   | `rem-graph search <tên>`               |
-| Ai đang gọi nó?                        | `rem_graph_callers`  | `rem-graph callers <tên>`              |
-| Nó gọi tới những gì?                   | `rem_graph_callees`  | `rem-graph callees <tên>`              |
-| Sửa nó sẽ ảnh hưởng tới đâu?           | `rem_graph_impact`   | `rem-graph impact <tên>`               |
-| Đoạn code nào làm việc này?            | `rem_graph_semantic` | `rem-graph semantic "<câu hỏi>"`       |
-| Hành vi nghiệp vụ này gồm những bước nào? | `rem_graph_flow`  | `rem-graph flows show <id>`            |
-| Index có đang mới nhất không?          | `rem_graph_status`   | `rem-graph status` (`-v` xem chi tiết) |
-| Những file nào đã được lập index?      | `rem_graph_files`    | `rem-graph files`                      |
-| Có vòng lặp import nào không?          | `rem_graph_check`    | `rem-graph check`                      |
-| Xuất toàn bộ đồ thị mã nguồn           | `rem_graph_export`   | `rem-graph export`                     |
+| Câu hỏi                                   | Tool MCP             | Lệnh tương ứng trên dòng lệnh          |
+| ----------------------------------------- | -------------------- | -------------------------------------- |
+| Khu vực này hoạt động ra sao?             | `rem_graph_explore`  | `rem-graph explore "<câu hỏi>"`        |
+| Hiển thị symbol hoặc file này             | `rem_graph_node`     | `rem-graph node <tên>`                 |
+| Nó được định nghĩa ở đâu?                 | `rem_graph_search`   | `rem-graph search <tên>`               |
+| Ai đang gọi nó?                           | `rem_graph_callers`  | `rem-graph callers <tên>`              |
+| Nó gọi tới những gì?                      | `rem_graph_callees`  | `rem-graph callees <tên>`              |
+| Sửa nó sẽ ảnh hưởng tới đâu?              | `rem_graph_impact`   | `rem-graph impact <tên>`               |
+| Đoạn code nào làm việc này?               | `rem_graph_semantic` | `rem-graph semantic "<câu hỏi>"`       |
+| Hành vi nghiệp vụ này gồm những bước nào? | `rem_graph_flow`     | `rem-graph flows show <id>`            |
+| Index có đang mới nhất không?             | `rem_graph_status`   | `rem-graph status` (`-v` xem chi tiết) |
+| Những file nào đã được lập index?         | `rem_graph_files`    | `rem-graph files`                      |
+| Có vòng lặp import nào không?             | `rem_graph_check`    | `rem-graph check`                      |
+| Xuất toàn bộ đồ thị mã nguồn              | `rem_graph_export`   | `rem-graph export`                     |
 
 Mặc định agent nhìn thấy sáu tool trong danh sách tool (`explore`, `node`, `search`, `callers`, `semantic` và `flow`); các tool còn lại vẫn có thể gọi bình thường. Đặt `REM_GRAPH_MCP_TOOLS` để tự chọn danh sách, ví dụ `REM_GRAPH_MCP_TOOLS=explore,node,search,callers,semantic,flow,impact`. Mọi tool đều là chỉ đọc (read-only) và được gắn cờ tương ứng, nên các agent tuân thủ gợi ý MCP sẽ không hỏi xác nhận lại.
 

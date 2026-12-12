@@ -388,7 +388,9 @@ export async function checkHomeMatrix(ctx) {
           if (!homeDetails.hasLandingRoot) failures.push("missing .rgh-root container");
           if (!homeDetails.hasInstallCmds) failures.push("missing install commands");
           if (homeDetails.installGuideLinks === 0) {
-            failures.push(`missing visible install guide link (${locale.install}) inside .rgh-root`);
+            failures.push(
+              `missing visible install guide link (${locale.install}) inside .rgh-root`,
+            );
           }
           if (homeDetails.workloadTabs !== 4) {
             failures.push(`workloadTabs=${homeDetails.workloadTabs}, expected 4`);
@@ -768,7 +770,9 @@ export async function checkKeyboardAndAria(ctx) {
         await outsideSwitch.click();
         const afterSwitch = await outsideSwitch.getAttribute("aria-checked");
         if (beforeSwitch !== "false" || afterSwitch !== "true") {
-          failures.push(`Local MCP switch toggle failed: before=${beforeSwitch}, after=${afterSwitch}`);
+          failures.push(
+            `Local MCP switch toggle failed: before=${beforeSwitch}, after=${afterSwitch}`,
+          );
         }
 
         // Verify navbar dropdown opens and closes on Escape
@@ -853,14 +857,9 @@ export async function checkNoJs(ctx) {
           const nojs = await page.evaluate((installHref) => {
             const text = document.body.innerText;
             const h1 = document.querySelector("h1")?.textContent?.trim() ?? "";
-            const overflowX = Math.max(
-              0,
-              document.documentElement.scrollWidth - window.innerWidth,
-            );
+            const overflowX = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
             const root = document.querySelector(".rgh-root");
-            const installHrefPresent = Boolean(
-              root?.querySelector(`a[href="${installHref}"]`),
-            );
+            const installHrefPresent = Boolean(root?.querySelector(`a[href="${installHref}"]`));
             const hasInstallCmds =
               text.includes("install.sh") &&
               text.includes("install.ps1") &&

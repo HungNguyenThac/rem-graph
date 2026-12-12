@@ -150,7 +150,8 @@ export const CONTACT_PAGE_DATA: Record<HomeLocale, ContactPageCopy> = {
         { value: "security-disclosure", label: "Security disclosure (private via SECURITY.md)" },
       ],
       messageLabel: "How can we help? *",
-      messagePlaceholder: "Share repository size, primary languages, or the workflow you want to verify...",
+      messagePlaceholder:
+        "Share repository size, primary languages, or the workflow you want to verify...",
       submitLabel: "Validate & Prepare Message",
       staticNote:
         "This documentation site is static and zero-tracking — submitting validates your message locally and prepares a prefilled GitHub issue draft.",
@@ -209,7 +210,8 @@ export const CONTACT_PAGE_DATA: Record<HomeLocale, ContactPageCopy> = {
     cta: {
       eyebrow: "TRY REMGRAPH FIRST",
       title: "Install locally in under a minute",
-      subtitle: "Single MIT binary, zero cloud sign-up, full Layer-Lens & MCP support out of the box.",
+      subtitle:
+        "Single MIT binary, zero cloud sign-up, full Layer-Lens & MCP support out of the box.",
       primaryCta: { label: "Install RemGraph", href: "/download" },
       secondaryCta: { label: "Explore Enterprise", href: "/enterprise" },
     },
@@ -321,7 +323,8 @@ export const CONTACT_PAGE_DATA: Record<HomeLocale, ContactPageCopy> = {
     form: {
       eyebrow: "GỬI YÊU CẦU",
       title: "Gửi tin nhắn cho nhóm phát triển",
-      subtitle: "Chia sẻ quy mô kho mã, ngôn ngữ sử dụng và mô hình AI coding agent của đội ngũ bạn.",
+      subtitle:
+        "Chia sẻ quy mô kho mã, ngôn ngữ sử dụng và mô hình AI coding agent của đội ngũ bạn.",
       nameLabel: "Họ và tên *",
       namePlaceholder: "Nguyễn Văn A",
       emailLabel: "Email liên hệ *",
@@ -331,14 +334,21 @@ export const CONTACT_PAGE_DATA: Record<HomeLocale, ContactPageCopy> = {
       topicLabel: "Chủ đề *",
       topicPlaceholder: "Chọn một chủ đề",
       topics: [
-        { value: "enterprise-layer-lens", label: "Triển khai Enterprise / Layer-Lens cho monorepo" },
+        {
+          value: "enterprise-layer-lens",
+          label: "Triển khai Enterprise / Layer-Lens cho monorepo",
+        },
         { value: "agent-mcp", label: "Tích hợp AI coding agent & MCP" },
         { value: "language-extractor", label: "Yêu cầu bộ trích xuất ngôn ngữ mới" },
         { value: "bug-report", label: "Báo lỗi hoặc trường hợp biên parser" },
-        { value: "security-disclosure", label: "Báo cáo lỗ hổng bảo mật (kênh riêng qua SECURITY.md)" },
+        {
+          value: "security-disclosure",
+          label: "Báo cáo lỗ hổng bảo mật (kênh riêng qua SECURITY.md)",
+        },
       ],
       messageLabel: "Chúng tôi có thể hỗ trợ gì? *",
-      messagePlaceholder: "Mô tả quy mô kho mã, ngôn ngữ chính hoặc quy trình bạn muốn kiểm chứng...",
+      messagePlaceholder:
+        "Mô tả quy mô kho mã, ngôn ngữ chính hoặc quy trình bạn muốn kiểm chứng...",
       submitLabel: "Kiểm tra & Chuẩn bị nội dung",
       staticNote:
         "Trang tài liệu này chạy tĩnh hoàn toàn và không theo dõi — nút gửi sẽ kiểm tra hợp lệ cục bộ và tạo liên kết nháp GitHub Issue điền sẵn.",

@@ -23,12 +23,19 @@ export const SUPPORT_DATA: LocalizedProductPage = {
       subtitle:
         "RemGraph runs 100% locally under the MIT license. Troubleshoot indexing, MCP stdio/HTTP setup, or Layer-Lens worktrees with built-in debug logs, reproducible docs, and direct maintainer channels on GitHub.",
       primaryCta: { label: "Open GitHub Issues", href: `${REPO_URL}/issues`, external: true },
-      secondaryCta: { label: "Read Troubleshooting Guide", href: "/docs/reference/troubleshooting" },
+      secondaryCta: {
+        label: "Read Troubleshooting Guide",
+        href: "/docs/reference/troubleshooting",
+      },
       theme: "dark",
       visual: {
         kind: "code",
         blocks: [
-          { id: "sup-diag", title: "Built-in local diagnostics & JSONL trace", code: SUPPORT_DIAG_CLI },
+          {
+            id: "sup-diag",
+            title: "Built-in local diagnostics & JSONL trace",
+            code: SUPPORT_DIAG_CLI,
+          },
         ],
         note: "All diagnostics run locally and write to local disk — share only the redacted snippet you choose to attach to an issue.",
       },
@@ -57,10 +64,26 @@ export const SUPPORT_DATA: LocalizedProductPage = {
           kind: "table",
           columns: ["Symptom", "First Local Check", "Reference Doc"],
           rows: [
-            [{ text: "Agent cannot see MCP tools", strong: true }, { code: "rem-graph install" }, { text: "Agents Guide" }],
-            [{ text: "Missing symbols or parser edge case", strong: true }, { code: "rem-graph index . --debug" }, { text: "Troubleshooting" }],
-            [{ text: "Child worktree out of sync", strong: true }, { code: "rem-graph layers ." }, { text: "Layer-Lens" }],
-            [{ text: "Stale flows in pull request", strong: true }, { code: "rem-graph flows check" }, { text: "CLI Reference" }],
+            [
+              { text: "Agent cannot see MCP tools", strong: true },
+              { code: "rem-graph install" },
+              { text: "Agents Guide" },
+            ],
+            [
+              { text: "Missing symbols or parser edge case", strong: true },
+              { code: "rem-graph index . --debug" },
+              { text: "Troubleshooting" },
+            ],
+            [
+              { text: "Child worktree out of sync", strong: true },
+              { code: "rem-graph layers ." },
+              { text: "Layer-Lens" },
+            ],
+            [
+              { text: "Stale flows in pull request", strong: true },
+              { code: "rem-graph flows check" },
+              { text: "CLI Reference" },
+            ],
           ],
           note: "Every diagnostic command runs offline with zero external network access.",
         },
@@ -83,14 +106,16 @@ export const SUPPORT_DATA: LocalizedProductPage = {
           kind: "flow",
           diagram: "agentic-mcp-worktrees",
           alt: "RemGraph deterministic CLI and MCP architecture allowing engineers to reproduce agent queries locally",
-          caption: "Reproduce any coding-agent query deterministically via CLI before filing an issue.",
+          caption:
+            "Reproduce any coding-agent query deterministically via CLI before filing an issue.",
         },
       },
     ],
     cards: {
       eyebrow: "SUPPORT PATHS",
       title: "Three open channels — zero paywalled docs",
-      description: "Every guide, benchmark script, and troubleshooting playbook is publicly accessible.",
+      description:
+        "Every guide, benchmark script, and troubleshooting playbook is publicly accessible.",
       theme: "light",
       cols: 3,
       items: [
@@ -135,7 +160,8 @@ export const SUPPORT_DATA: LocalizedProductPage = {
     cta: {
       eyebrow: "NEED HELP?",
       title: "Talk directly with the people building RemGraph",
-      subtitle: "Open a GitHub issue for reproducible bugs or reach out via our contact form for team deployments.",
+      subtitle:
+        "Open a GitHub issue for reproducible bugs or reach out via our contact form for team deployments.",
       primaryCta: { label: "Contact Maintainers", href: "/contact-us" },
       secondaryCta: { label: "Read FAQ", href: "/docs/reference/faq" },
     },
@@ -153,9 +179,7 @@ export const SUPPORT_DATA: LocalizedProductPage = {
       theme: "dark",
       visual: {
         kind: "code",
-        blocks: [
-          { id: "sup-diag", title: "内置本机诊断与 JSONL 日志", code: SUPPORT_DIAG_CLI },
-        ],
+        blocks: [{ id: "sup-diag", title: "内置本机诊断与 JSONL 日志", code: SUPPORT_DIAG_CLI }],
         note: "所有诊断命令均在本机离线执行并写入本地磁盘，仅由你自行决定附带哪些脱敏日志。",
       },
     },
@@ -183,10 +207,26 @@ export const SUPPORT_DATA: LocalizedProductPage = {
           kind: "table",
           columns: ["常见现象", "首选本机检查", "参考文档"],
           rows: [
-            [{ text: "Agent 看不到 MCP 工具", strong: true }, { code: "rem-graph install" }, { text: "接入编码助手" }],
-            [{ text: "缺少符号或语法边界问题", strong: true }, { code: "rem-graph index . --debug" }, { text: "故障排查" }],
-            [{ text: "子工作树视图未同步", strong: true }, { code: "rem-graph layers ." }, { text: "Layer-Lens" }],
-            [{ text: "PR 业务流校验失败", strong: true }, { code: "rem-graph flows check" }, { text: "CLI 参考" }],
+            [
+              { text: "Agent 看不到 MCP 工具", strong: true },
+              { code: "rem-graph install" },
+              { text: "接入编码助手" },
+            ],
+            [
+              { text: "缺少符号或语法边界问题", strong: true },
+              { code: "rem-graph index . --debug" },
+              { text: "故障排查" },
+            ],
+            [
+              { text: "子工作树视图未同步", strong: true },
+              { code: "rem-graph layers ." },
+              { text: "Layer-Lens" },
+            ],
+            [
+              { text: "PR 业务流校验失败", strong: true },
+              { code: "rem-graph flows check" },
+              { text: "CLI 参考" },
+            ],
           ],
           note: "所有诊断命令均离线执行，零外部网络请求。",
         },
@@ -253,8 +293,7 @@ export const SUPPORT_DATA: LocalizedProductPage = {
         },
         {
           question: "如何申请支持新的编程语言或框架？",
-          answer:
-            "在 GitHub Issues 或联系页面提供示例源码与期望提取的符号/调用边模式即可。",
+          answer: "在 GitHub Issues 或联系页面提供示例源码与期望提取的符号/调用边模式即可。",
         },
       ],
     },
@@ -280,7 +319,11 @@ export const SUPPORT_DATA: LocalizedProductPage = {
       visual: {
         kind: "code",
         blocks: [
-          { id: "sup-diag", title: "Chẩn đoán cục bộ & log JSONL tích hợp", code: SUPPORT_DIAG_CLI },
+          {
+            id: "sup-diag",
+            title: "Chẩn đoán cục bộ & log JSONL tích hợp",
+            code: SUPPORT_DIAG_CLI,
+          },
         ],
         note: "Mọi lệnh chẩn đoán chạy ngoại tuyến trên máy cục bộ — bạn toàn quyền chọn đoạn log đã ẩn thông tin để đính kèm issue.",
       },
@@ -309,10 +352,26 @@ export const SUPPORT_DATA: LocalizedProductPage = {
           kind: "table",
           columns: ["Triệu chứng", "Lệnh kiểm tra đầu tiên", "Tài liệu tham khảo"],
           rows: [
-            [{ text: "Agent không thấy công cụ MCP", strong: true }, { code: "rem-graph install" }, { text: "Hướng dẫn Agents" }],
-            [{ text: "Thiếu symbol hoặc biên cú pháp", strong: true }, { code: "rem-graph index . --debug" }, { text: "Xử lý sự cố" }],
-            [{ text: "Worktree con chưa đồng bộ", strong: true }, { code: "rem-graph layers ." }, { text: "Layer-Lens" }],
-            [{ text: "Flow bị lệch trên pull request", strong: true }, { code: "rem-graph flows check" }, { text: "Tham chiếu CLI" }],
+            [
+              { text: "Agent không thấy công cụ MCP", strong: true },
+              { code: "rem-graph install" },
+              { text: "Hướng dẫn Agents" },
+            ],
+            [
+              { text: "Thiếu symbol hoặc biên cú pháp", strong: true },
+              { code: "rem-graph index . --debug" },
+              { text: "Xử lý sự cố" },
+            ],
+            [
+              { text: "Worktree con chưa đồng bộ", strong: true },
+              { code: "rem-graph layers ." },
+              { text: "Layer-Lens" },
+            ],
+            [
+              { text: "Flow bị lệch trên pull request", strong: true },
+              { code: "rem-graph flows check" },
+              { text: "Tham chiếu CLI" },
+            ],
           ],
           note: "Mọi lệnh chẩn đoán chạy hoàn toàn ngoại tuyến, không kết nối mạng.",
         },
@@ -387,7 +446,8 @@ export const SUPPORT_DATA: LocalizedProductPage = {
     cta: {
       eyebrow: "CẦN HỖ TRỢ?",
       title: "Trao đổi trực tiếp với những người xây dựng RemGraph",
-      subtitle: "Mở GitHub issue cho lỗi có thể tái lập hoặc gửi biểu mẫu liên hệ cho triển khai đội ngũ.",
+      subtitle:
+        "Mở GitHub issue cho lỗi có thể tái lập hoặc gửi biểu mẫu liên hệ cho triển khai đội ngũ.",
       primaryCta: { label: "Liên hệ nhóm bảo trì", href: "/contact-us" },
       secondaryCta: { label: "Xem FAQ", href: "/docs/reference/faq" },
     },

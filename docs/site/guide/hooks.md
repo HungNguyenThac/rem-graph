@@ -28,11 +28,11 @@
 
 挂载于仓库内代码与 Markdown 文件的 `Read`（Antigravity 中为 `read_file` / `view_file`）`PreToolUse` 阶段：
 
-| 常量 | 默认值 | 说明 |
-| --- | --- | --- |
-| `LARGE_READ_LINES` | `250` | 超过 250 行的文件必须按有限切片读取。 |
-| `MAX_READ_SLICE_LINES` | `200` | 大文件单次读取切片的最大行数。 |
-| `MAX_READ_CHARS` | `25_000` | 字符数上限，防止超宽表格或压缩文件冲爆上下文。 |
+| 常量                   | 默认值   | 说明                                           |
+| ---------------------- | -------- | ---------------------------------------------- |
+| `LARGE_READ_LINES`     | `250`    | 超过 250 行的文件必须按有限切片读取。          |
+| `MAX_READ_SLICE_LINES` | `200`    | 大文件单次读取切片的最大行数。                 |
+| `MAX_READ_CHARS`       | `25_000` | 字符数上限，防止超宽表格或压缩文件冲爆上下文。 |
 
 当助手尝试超限读取大型 `.md` 文件时，`read.mjs` 会在 1.5 秒超时内自动执行：
 
@@ -54,12 +54,12 @@ rem-graph node <relPath> --symbols-only --strict -p <root>
 
 `rem-graph install` 原生支持四大客户端生态，并完整保留你原有的自定义钩子与 MCP 配置：
 
-| 客户端 | 钩子配置文件 | 脚本目录 | 适配器 / 事件 |
-| --- | --- | --- | --- |
-| **Claude Code** | `.claude/settings.json` | `.claude/hooks/rem-graph/` | 原生（`PreToolUse`、`SessionStart`、`UserPromptSubmit`、`SubagentStart`） |
-| **Codex CLI** | `.codex/hooks.json` | `.codex/hooks/rem-graph/` | 原生（`PreToolUse`、`SessionStart`、`UserPromptSubmit`） |
-| **Antigravity** | `.agents/hooks.json` | `.agents/hooks/rem-graph/` | `antigravity-adapter.mjs`（`PreToolUse`、`SessionStart`、`PreInvocation`） |
-| **Cursor / Grok Build** | `.cursor/hooks.json` | `.cursor/hooks/rem-graph/` | `cursor-adapter.mjs`（`sessionStart`、`beforeSubmitPrompt`、`preToolUse`） |
+| 客户端                  | 钩子配置文件            | 脚本目录                   | 适配器 / 事件                                                              |
+| ----------------------- | ----------------------- | -------------------------- | -------------------------------------------------------------------------- |
+| **Claude Code**         | `.claude/settings.json` | `.claude/hooks/rem-graph/` | 原生（`PreToolUse`、`SessionStart`、`UserPromptSubmit`、`SubagentStart`）  |
+| **Codex CLI**           | `.codex/hooks.json`     | `.codex/hooks/rem-graph/`  | 原生（`PreToolUse`、`SessionStart`、`UserPromptSubmit`）                   |
+| **Antigravity**         | `.agents/hooks.json`    | `.agents/hooks/rem-graph/` | `antigravity-adapter.mjs`（`PreToolUse`、`SessionStart`、`PreInvocation`） |
+| **Cursor / Grok Build** | `.cursor/hooks.json`    | `.cursor/hooks/rem-graph/` | `cursor-adapter.mjs`（`sessionStart`、`beforeSubmitPrompt`、`preToolUse`） |
 
 > **Codex CLI 一次性步骤**：信任项目目录并在 Codex 内运行 `/hooks`，批准 `.codex/hooks.json` 中的脚本哈希。
 
@@ -81,12 +81,12 @@ rem-graph uninstall --target=auto --yes
 
 ## 故障排查
 
-| 现象 | 可能原因 | 解决方法 |
-| --- | --- | --- |
-| 执行 `rem-graph install` 后钩子未触发 | 项目尚未建立索引，或尚未重启 IDE / 助手会话。 | 运行 `rem-graph init .`（确认存在 `.rem-graph/rem-graph.db` 或 `.rem-graph/layer.json`）并重启会话。 |
-| 钩子报 `node: command not found` | 助手运行环境的 `PATH` 中找不到 Node.js。 | 安装 Node.js（v18+）并确认启动 IDE/CLI 的 Shell 中可执行 `node --version`。 |
-| Codex CLI 忽略 `.codex/hooks.json` | 尚未在 Codex 中批准钩子哈希。 | 信任仓库并在 Codex CLI 中运行 `/hooks` 批准 `.codex/hooks.json`。 |
-| Markdown 读取守卫未返回大纲 | `rem-graph` 不在 `PATH` 中，或该文件不包含任何标题。 | 确认 `rem-graph --version` 可用；无标题的 Markdown 文件会自动放行。 |
+| 现象                                  | 可能原因                                             | 解决方法                                                                                             |
+| ------------------------------------- | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| 执行 `rem-graph install` 后钩子未触发 | 项目尚未建立索引，或尚未重启 IDE / 助手会话。        | 运行 `rem-graph init .`（确认存在 `.rem-graph/rem-graph.db` 或 `.rem-graph/layer.json`）并重启会话。 |
+| 钩子报 `node: command not found`      | 助手运行环境的 `PATH` 中找不到 Node.js。             | 安装 Node.js（v18+）并确认启动 IDE/CLI 的 Shell 中可执行 `node --version`。                          |
+| Codex CLI 忽略 `.codex/hooks.json`    | 尚未在 Codex 中批准钩子哈希。                        | 信任仓库并在 Codex CLI 中运行 `/hooks` 批准 `.codex/hooks.json`。                                    |
+| Markdown 读取守卫未返回大纲           | `rem-graph` 不在 `PATH` 中，或该文件不包含任何标题。 | 确认 `rem-graph --version` 可用；无标题的 Markdown 文件会自动放行。                                  |
 
 ## 延伸阅读
 

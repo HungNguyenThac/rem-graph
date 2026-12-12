@@ -23,7 +23,8 @@ export const VIEWER_DATA: LocalizedProductPage = {
         width: 1440,
         height: 900,
         alt: "RemGraph Viewer start page showing index composition, saved trails, most depended-on symbols, entry points, and files by language",
-        caption: "Start view: index composition, saved trails, high-fan-in symbols, entry points, and language breakdown.",
+        caption:
+          "Start view: index composition, saved trails, high-fan-in symbols, entry points, and language breakdown.",
       },
     },
     stats: [
@@ -52,14 +53,15 @@ export const VIEWER_DATA: LocalizedProductPage = {
           width: 1440,
           height: 900,
           alt: "RemGraph Viewer Symbol view showing callers on the left, annotated source in the middle, and callees on the right",
-          caption: "Symbol view: callers, live annotated source, callees, and 3-hop blast radius in one screen.",
+          caption:
+            "Symbol view: callers, live annotated source, callees, and 3-hop blast radius in one screen.",
         },
       },
       {
         eyebrow: "FLOW & CALL-PATH INSPECTOR",
         title: "Trace how A reaches B — hop by hop with resolution confidence",
         description:
-          "Ask \"how does checkout reach tax\" in the command palette and step through every hop opened at the exact call line, backed by a table showing resolution confidence for every edge.",
+          'Ask "how does checkout reach tax" in the command palette and step through every hop opened at the exact call line, backed by a table showing resolution confidence for every edge.',
         bullets: [
           "Each hop card opens straight to the calling line in verbatim source.",
           "Clearly explains when no static call chain exists (callbacks, runtime registration, or reflection).",
@@ -74,7 +76,8 @@ export const VIEWER_DATA: LocalizedProductPage = {
           width: 1440,
           height: 900,
           alt: "RemGraph Viewer Flow view showing hop-by-hop call path cards opened at each calling line plus edge confidence table",
-          caption: "Flow view: step-by-step call path from CLI entry point to the shared engine with edge confidence.",
+          caption:
+            "Flow view: step-by-step call path from CLI entry point to the shared engine with edge confidence.",
         },
       },
       {
@@ -95,7 +98,8 @@ export const VIEWER_DATA: LocalizedProductPage = {
           width: 1440,
           height: 900,
           alt: "RemGraph Viewer Architecture Map laying out workspace modules by dependency layer with symbol and file counts",
-          caption: "Architecture Map: modules layered above their dependencies with Copy image and Download SVG export.",
+          caption:
+            "Architecture Map: modules layered above their dependencies with Copy image and Download SVG export.",
         },
       },
       {
@@ -117,14 +121,16 @@ export const VIEWER_DATA: LocalizedProductPage = {
           width: 1440,
           height: 900,
           alt: "RemGraph Viewer Dead Code view listing unreferenced symbols alongside the exclusion breakdown panel",
-          caption: "Dead Code view: unreferenced symbols ranked by size with transparent exclusion reasons.",
+          caption:
+            "Dead Code view: unreferenced symbols ranked by size with transparent exclusion reasons.",
         },
       },
     ],
     cards: {
       eyebrow: "LAUNCH LOCALLY",
       title: "Preview flag & zero-config loopback startup",
-      description: "Index once with rem-graph init ., then open the embedded Svelte viewer whenever you want visual exploration.",
+      description:
+        "Index once with rem-graph init ., then open the embedded Svelte viewer whenever you want visual exploration.",
       theme: "surface",
       cols: 2,
       items: [
@@ -164,7 +170,8 @@ export const VIEWER_DATA: LocalizedProductPage = {
     cta: {
       eyebrow: "EXPLORE VISUALLY",
       title: "Install RemGraph and open your repository map",
-      subtitle: "Run rem-graph init . followed by REM_GRAPH_UI=1 rem-graph ui to inspect Symbols, Flows, and Architecture Maps locally.",
+      subtitle:
+        "Run rem-graph init . followed by REM_GRAPH_UI=1 rem-graph ui to inspect Symbols, Flows, and Architecture Maps locally.",
       primaryCta: { label: "Download RemGraph →", href: "/download" },
       secondaryCta: { label: "Explore CLI & MCP Tools", href: "/tools" },
     },
@@ -328,7 +335,8 @@ export const VIEWER_DATA: LocalizedProductPage = {
     cta: {
       eyebrow: "可视化探索代码库",
       title: "安装 RemGraph，打开你的项目架构地图",
-      subtitle: "执行 rem-graph init . 与 REM_GRAPH_UI=1 rem-graph ui，在本机浏览器直读符号、流程与架构图。",
+      subtitle:
+        "执行 rem-graph init . 与 REM_GRAPH_UI=1 rem-graph ui，在本机浏览器直读符号、流程与架构图。",
       primaryCta: { label: "前往安装页面 →", href: "/download" },
       secondaryCta: { label: "了解 CLI 与 MCP 工具", href: "/tools" },
     },
@@ -351,7 +359,8 @@ export const VIEWER_DATA: LocalizedProductPage = {
         width: 1440,
         height: 900,
         alt: "Trang mở đầu RemGraph Viewer hiển thị cấu trúc index, trail đã lưu, symbol phụ thuộc nhiều nhất, điểm vào và thống kê ngôn ngữ",
-        caption: "Trang Start: tổng quan cấu trúc đồ thị, trail đã lưu, symbol trung tâm, điểm vào và phân bổ ngôn ngữ.",
+        caption:
+          "Trang Start: tổng quan cấu trúc đồ thị, trail đã lưu, symbol trung tâm, điểm vào và phân bổ ngôn ngữ.",
       },
     },
     stats: [
@@ -380,14 +389,15 @@ export const VIEWER_DATA: LocalizedProductPage = {
           width: 1440,
           height: 900,
           alt: "Chế độ xem Symbol trong RemGraph Viewer: callers bên trái, mã nguồn đánh dấu lời gọi ở giữa và callees bên phải",
-          caption: "Góc nhìn Symbol: callers, mã nguồn đánh dấu trực tiếp, callees và blast radius 3 bậc trên một màn hình.",
+          caption:
+            "Góc nhìn Symbol: callers, mã nguồn đánh dấu trực tiếp, callees và blast radius 3 bậc trên một màn hình.",
         },
       },
       {
         eyebrow: "FLOW & TRUY VẾT ĐƯỜNG GỌI",
-        title: "Trả lời \"A đi tới B bằng cách nào\" — từng bước kèm độ tin cậy",
+        title: 'Trả lời "A đi tới B bằng cách nào" — từng bước kèm độ tin cậy',
         description:
-          "Gõ \"how does checkout reach tax\" trong thanh tìm nhanh để mở từng thẻ hop tại đúng dòng gọi hàm kế tiếp, kèm bảng liệt kê mức độ tin cậy phân giải cho từng cạnh.",
+          'Gõ "how does checkout reach tax" trong thanh tìm nhanh để mở từng thẻ hop tại đúng dòng gọi hàm kế tiếp, kèm bảng liệt kê mức độ tin cậy phân giải cho từng cạnh.',
         bullets: [
           "Mỗi thẻ hop mở thẳng tới đúng dòng mã gọi bước tiếp theo.",
           "Giải thích rõ khi không tồn tại đường gọi tĩnh (callback, đăng ký runtime hoặc reflection).",
@@ -402,7 +412,8 @@ export const VIEWER_DATA: LocalizedProductPage = {
           width: 1440,
           height: 900,
           alt: "Chế độ xem Flow của RemGraph Viewer hiển thị chuỗi thẻ từng hop kèm bảng độ tin cậy của từng cạnh gọi",
-          caption: "Góc nhìn Flow: từng bước từ lệnh CLI tới engine lõi kèm độ tin cậy của mỗi cạnh.",
+          caption:
+            "Góc nhìn Flow: từng bước từ lệnh CLI tới engine lõi kèm độ tin cậy của mỗi cạnh.",
         },
       },
       {
@@ -423,7 +434,8 @@ export const VIEWER_DATA: LocalizedProductPage = {
           width: 1440,
           height: 900,
           alt: "Bản đồ kiến trúc trong RemGraph Viewer sắp tầng các module kèm số lượng symbol và tệp",
-          caption: "Architecture Map: các module xếp tầng theo phụ thuộc, hỗ trợ Copy image và Download SVG.",
+          caption:
+            "Architecture Map: các module xếp tầng theo phụ thuộc, hỗ trợ Copy image và Download SVG.",
         },
       },
       {
@@ -445,14 +457,16 @@ export const VIEWER_DATA: LocalizedProductPage = {
           width: 1440,
           height: 900,
           alt: "Chế độ xem Dead code trong RemGraph Viewer liệt kê các symbol chưa có tham chiếu và bảng lý do loại trừ",
-          caption: "Góc nhìn Dead Code: xếp hạng symbol không tham chiếu kèm giải trình loại trừ minh bạch.",
+          caption:
+            "Góc nhìn Dead Code: xếp hạng symbol không tham chiếu kèm giải trình loại trừ minh bạch.",
         },
       },
     ],
     cards: {
       eyebrow: "KHỞI CHẠY CỤC BỘ",
       title: "Cờ Preview & bảo vệ ranh giới loopback",
-      description: "Chỉ cần chạy rem-graph init . một lần, sau đó bật trình xem Svelte nhúng sẵn bất cứ lúc nào.",
+      description:
+        "Chỉ cần chạy rem-graph init . một lần, sau đó bật trình xem Svelte nhúng sẵn bất cứ lúc nào.",
       theme: "surface",
       cols: 2,
       items: [
@@ -492,7 +506,8 @@ export const VIEWER_DATA: LocalizedProductPage = {
     cta: {
       eyebrow: "XEM TRỰC QUAN NGAY TRÊN MÁY",
       title: "Cài RemGraph và mở bản đồ kiến trúc dự án",
-      subtitle: "Chạy rem-graph init . rồi REM_GRAPH_UI=1 rem-graph ui để xem Symbol, Flow và Architecture Map cục bộ.",
+      subtitle:
+        "Chạy rem-graph init . rồi REM_GRAPH_UI=1 rem-graph ui để xem Symbol, Flow và Architecture Map cục bộ.",
       primaryCta: { label: "Tải xuống RemGraph →", href: "/download" },
       secondaryCta: { label: "Xem CLI & Công cụ MCP", href: "/tools" },
     },

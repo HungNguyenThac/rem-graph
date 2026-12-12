@@ -97,7 +97,8 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
     directory: {
       eyebrow: "ENGINEERING NOTES",
       title: "Browse by topic",
-      subtitle: "Every article links directly to AS-BUILT architecture references, CLI/MCP specs, or reproducible benchmark tables.",
+      subtitle:
+        "Every article links directly to AS-BUILT architecture references, CLI/MCP specs, or reproducible benchmark tables.",
       filterAriaLabel: "Filter articles by category",
       countTemplate: "Showing {count} of {total} notes",
       categories: [
@@ -158,7 +159,8 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
           categoryLabel: "Releases",
           date: "2026-11",
           readTime: "4 min read",
-          title: "SHA-256 Verified Release Archives, Cross-Platform Installers & 32 MB Offline Model",
+          title:
+            "SHA-256 Verified Release Archives, Cross-Platform Installers & 32 MB Offline Model",
           excerpt:
             "One-line curl/PowerShell installs, locked Cargo builds, and optional 32 MB static embeddings cached locally for air-gapped teams.",
           metric: "Linux · macOS · Windows",
@@ -379,7 +381,8 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
     directory: {
       eyebrow: "BÀI VIẾT KỸ THUẬT",
       title: "Lọc theo chủ đề",
-      subtitle: "Mỗi bài viết dẫn trực tiếp tới tài liệu kiến trúc AS-BUILT, tham chiếu CLI/MCP hoặc bảng benchmark tái lập.",
+      subtitle:
+        "Mỗi bài viết dẫn trực tiếp tới tài liệu kiến trúc AS-BUILT, tham chiếu CLI/MCP hoặc bảng benchmark tái lập.",
       filterAriaLabel: "Lọc bài viết theo danh mục",
       countTemplate: "Đang hiển thị {count} / {total} bài",
       categories: [
@@ -484,7 +487,8 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
     cta: {
       eyebrow: "THỬ TRÊN KHO MÃ CỦA BẠN",
       title: "Tự kiểm chứng các số liệu này trên codebase của bạn",
-      subtitle: "Một tệp nhị phân MIT duy nhất, không cần tài khoản đám mây, lập chỉ mục cục bộ trong vài giây.",
+      subtitle:
+        "Một tệp nhị phân MIT duy nhất, không cần tài khoản đám mây, lập chỉ mục cục bộ trong vài giây.",
       primaryCta: { label: "Cài đặt RemGraph", href: "/download" },
       secondaryCta: { label: "Liên hệ nhóm bảo trì", href: "/contact-us" },
     },

@@ -39,9 +39,7 @@ const props = withDefaults(
 const copy = computed<ComparePageCopy>(() => props.data[props.locale]);
 const labels = computed(() => COPY_LABELS[props.locale]);
 const link = (href: string) => localizePath(href, props.locale);
-const { copiedId, liveAnnouncement, handleCopy } = useCopyToClipboard(
-  () => labels.value.announced,
-);
+const { copiedId, liveAnnouncement, handleCopy } = useCopyToClipboard(() => labels.value.announced);
 
 const statusGlyph = (status: CompareStatus) => STATUS_BADGE[status].glyph;
 const statusAria = (status: CompareStatus) => STATUS_BADGE[status].label[props.locale];
@@ -63,8 +61,7 @@ const statusAria = (status: CompareStatus) => STATUS_BADGE[status].label[props.l
         href: link(copy.hero.secondaryCta.href),
         external: copy.hero.secondaryCta.external,
       }"
-      :theme="copy.hero.theme"
-    >
+      :theme="copy.hero.theme">
       <template #visual>
         <ProductVisualBlock
           :visual="copy.hero.visual"
@@ -75,8 +72,7 @@ const statusAria = (status: CompareStatus) => STATUS_BADGE[status].label[props.l
           :copied-id="copiedId"
           :copy-label="labels.copy"
           :copied-label="labels.copied"
-          @copy="handleCopy"
-        />
+          @copy="handleCopy" />
       </template>
     </PageHero>
 
@@ -109,12 +105,13 @@ const statusAria = (status: CompareStatus) => STATUS_BADGE[status].label[props.l
           class="rgh-cmp-table-wrap js-reveal-up"
           role="region"
           :aria-label="copy.matrix.title"
-          tabindex="0"
-        >
+          tabindex="0">
           <table class="rgh-cmp-table">
             <thead>
               <tr>
-                <th scope="col" class="rgh-cmp-col-criterion">{{ copy.matrix.criterionColLabel }}</th>
+                <th scope="col" class="rgh-cmp-col-criterion">
+                  {{ copy.matrix.criterionColLabel }}
+                </th>
                 <th scope="col" class="rgh-cmp-col-rg">{{ copy.matrix.remgraphColLabel }}</th>
                 <th scope="col" class="rgh-cmp-col-alt">{{ copy.matrix.alternativeColLabel }}</th>
               </tr>
@@ -133,8 +130,7 @@ const statusAria = (status: CompareStatus) => STATUS_BADGE[status].label[props.l
                       class="rgh-cmp-badge"
                       :class="`is-${row.remgraph.status}`"
                       role="img"
-                      :aria-label="statusAria(row.remgraph.status)"
-                    >
+                      :aria-label="statusAria(row.remgraph.status)">
                       {{ statusGlyph(row.remgraph.status) }}
                     </span>
                     <strong class="rgh-cmp-cell-summary">{{ row.remgraph.summary }}</strong>
@@ -149,8 +145,7 @@ const statusAria = (status: CompareStatus) => STATUS_BADGE[status].label[props.l
                       class="rgh-cmp-badge"
                       :class="`is-${row.alternative.status}`"
                       role="img"
-                      :aria-label="statusAria(row.alternative.status)"
-                    >
+                      :aria-label="statusAria(row.alternative.status)">
                       {{ statusGlyph(row.alternative.status) }}
                     </span>
                     <strong class="rgh-cmp-cell-summary">{{ row.alternative.summary }}</strong>
@@ -188,8 +183,7 @@ const statusAria = (status: CompareStatus) => STATUS_BADGE[status].label[props.l
           : undefined
       "
       :reverse="split.reverse"
-      :theme="split.theme"
-    >
+      :theme="split.theme">
       <div v-if="split.pills && split.pills.length" class="rgh-sub-pills">
         <span v-for="pill in split.pills" :key="pill" class="rgh-sub-pill">{{ pill }}</span>
       </div>
@@ -203,8 +197,7 @@ const statusAria = (status: CompareStatus) => STATUS_BADGE[status].label[props.l
           :copied-id="copiedId"
           :copy-label="labels.copy"
           :copied-label="labels.copied"
-          @copy="handleCopy"
-        />
+          @copy="handleCopy" />
       </template>
     </FeatureSplit>
 
@@ -213,8 +206,7 @@ const statusAria = (status: CompareStatus) => STATUS_BADGE[status].label[props.l
       id="adoption-steps"
       class="rgh-prim-band"
       :class="`is-${copy.adoption.theme}`"
-      :data-nav-theme="copy.adoption.theme === 'dark' ? 'dark' : undefined"
-    >
+      :data-nav-theme="copy.adoption.theme === 'dark' ? 'dark' : undefined">
       <div class="rgh-container">
         <div class="rgh-sub-sec-head js-reveal-up">
           <div class="rgh-mono rgh-prim-eyebrow">{{ copy.adoption.eyebrow }}</div>
@@ -226,8 +218,7 @@ const statusAria = (status: CompareStatus) => STATUS_BADGE[status].label[props.l
           <li
             v-for="step in copy.adoption.steps"
             :key="step.num"
-            class="rgh-sub-card rgh-cmp-step-card"
-          >
+            class="rgh-sub-card rgh-cmp-step-card">
             <div class="rgh-mono rgh-cmp-step-num">{{ step.num }}</div>
             <h3 class="rgh-sub-card-title">{{ step.title }}</h3>
             <p class="rgh-sub-card-desc">{{ step.description }}</p>
@@ -240,8 +231,7 @@ const statusAria = (status: CompareStatus) => STATUS_BADGE[status].label[props.l
                   class="rgh-sub-copy-btn"
                   :class="{ 'is-copied': copiedId === `${copy.slug}-step-${step.num}` }"
                   :aria-label="`${labels.copy} ${step.codeTitle}`"
-                  @click="handleCopy(`${copy.slug}-step-${step.num}`, step.code)"
-                >
+                  @click="handleCopy(`${copy.slug}-step-${step.num}`, step.code)">
                   <span>
                     {{ copiedId === `${copy.slug}-step-${step.num}` ? labels.copied : labels.copy }}
                   </span>
@@ -267,8 +257,7 @@ const statusAria = (status: CompareStatus) => STATUS_BADGE[status].label[props.l
             v-for="item in copy.related.items"
             :key="item.href + item.title"
             :href="link(item.href)"
-            class="rgh-sub-card rgh-uc-rel-card"
-          >
+            class="rgh-sub-card rgh-uc-rel-card">
             <div class="rgh-sub-card-tag">{{ item.tag }}</div>
             <h3 class="rgh-sub-card-title">{{ item.title }}</h3>
             <p class="rgh-sub-card-desc">{{ item.desc }}</p>
@@ -282,8 +271,7 @@ const statusAria = (status: CompareStatus) => STATUS_BADGE[status].label[props.l
       :eyebrow="copy.faq.eyebrow"
       :title="copy.faq.title"
       :items="copy.faq.items"
-      theme="light"
-    />
+      theme="light" />
 
     <CtaBanner
       :eyebrow="copy.cta.eyebrow"
@@ -299,8 +287,7 @@ const statusAria = (status: CompareStatus) => STATUS_BADGE[status].label[props.l
         href: link(copy.cta.secondaryCta.href),
         external: copy.cta.secondaryCta.external,
       }"
-      theme="dark"
-    />
+      theme="dark" />
 
     <span role="status" aria-live="polite" class="rgh-sr-only">{{ liveAnnouncement }}</span>
   </MarketingShell>

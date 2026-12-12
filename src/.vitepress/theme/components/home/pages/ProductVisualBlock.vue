@@ -26,8 +26,7 @@ const emit = defineEmits<{
     :kind="visual.diagram"
     :locale="locale"
     :aria-label="visual.alt"
-    :caption="visual.caption"
-  />
+    :caption="visual.caption" />
 
   <div v-else-if="visual.kind === 'image'" class="rgh-sub-media">
     <img
@@ -38,8 +37,7 @@ const emit = defineEmits<{
       :alt="visual.alt"
       :loading="eager ? 'eager' : 'lazy'"
       :fetchpriority="eager ? 'high' : undefined"
-      decoding="async"
-    />
+      decoding="async" />
     <ScreenFigure
       v-else
       :src="visual.lightSrc"
@@ -47,8 +45,7 @@ const emit = defineEmits<{
       :width="visual.width"
       :height="visual.height"
       :alt="visual.alt"
-      :eager="eager"
-    />
+      :eager="eager" />
     <div v-if="visual.caption" class="rgh-sub-media-cap">
       {{ visual.caption }}
     </div>
@@ -63,8 +60,7 @@ const emit = defineEmits<{
           class="rgh-sub-copy-btn"
           :class="{ 'is-copied': copiedId === blk.id }"
           :aria-label="`${copyLabel} ${blk.title}`"
-          @click="emit('copy', blk.id, blk.code)"
-        >
+          @click="emit('copy', blk.id, blk.code)">
           <span>{{ copiedId === blk.id ? copiedLabel : copyLabel }}</span>
         </button>
       </div>

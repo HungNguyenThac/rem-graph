@@ -19,13 +19,13 @@ When multiple engineers or AI agents work concurrently on different `git worktre
 
 From the [benchmark comparison](../../../benchmark-comparison.md#layers) on one ticket worktree with 20 changed files (`ticket/feat/1`):
 
-| Metric | Root `init` (full index) | Child `init --parent` |
-| --- | --- | --- |
-| Build time | 261 s | **8.1 s** |
-| Peak RSS | 1.4 GiB | **391 MiB** |
-| Disk added to store | 2,949 MiB | **3.0 MiB** |
-| `callers` p50 latency | 10 ms | **10 ms** |
-| No-op `sync` (child) | — | **1.5 s** |
+| Metric                | Root `init` (full index) | Child `init --parent` |
+| --------------------- | ------------------------ | --------------------- |
+| Build time            | 261 s                    | **8.1 s**             |
+| Peak RSS              | 1.4 GiB                  | **391 MiB**           |
+| Disk added to store   | 2,949 MiB                | **3.0 MiB**           |
+| `callers` p50 latency | 10 ms                    | **10 ms**             |
+| No-op `sync` (child)  | —                        | **1.5 s**             |
 
 ## Prerequisites
 
@@ -73,6 +73,7 @@ rem-graph status -v ~/src/app-ticket-1
 ```
 
 In `status --json` on a layered index:
+
 - `layerEpoch` shows the layer's epoch; `pins` shows `{branch, pin, epoch}` for each ancestor (`epoch - pin` is how far the ancestor has moved).
 - `reanchorDue` indicates whether the child branch already contains the parent's latest clean-indexed commit and is ready to re-anchor.
 - `vectorSource` reports `segment` (shared root segment), `heap`, or `none`.
@@ -127,28 +128,28 @@ Moving a layer to a different parent is simply `rem-graph uninit --force <worktr
 
 ## Troubleshooting
 
-| Symptom | Cause | Fix |
-| --- | --- | --- |
-| `init --parent` refuses with detached HEAD error | The target worktree is not on a named branch. | Run `git switch -c <branch>` inside the worktree, then re-run `rem-graph init <worktree> --parent <root>`. |
-| `init --parent` refuses because the worktree already has its own index | A standalone `.rem-graph/` index already exists in the child worktree. | Run `rem-graph uninit --force <worktree>` first, then attach it with `init --parent`. |
-| `rem-graph sync` on the root exits non-zero while child layers exist | The root worktree has uncommitted or untracked files, or is not on `main`/`master`. | Commit, stash, or clean the listed paths (and ensure root is on `main`/`master`), then run `rem-graph sync <root>`. |
-| `layers rm` refuses to remove a layer | Either another child layer builds on it, or an active region daemon session is still using that branch. | Remove descendant layers first or close the active session; if a removal was interrupted and shows `removing`, run `rem-graph layers prune -p <root>`. |
-| Tool answers append a re-anchor reminder after rebasing | `reanchorDue` is true and `[layers] reanchor` is `"manual"` (default). | Run `rem-graph sync --reanchor <worktree>`, or set `reanchor = "auto"` under `[layers]` in `config.toml`. |
+| Symptom                                                                | Cause                                                                                                   | Fix                                                                                                                                                    |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `init --parent` refuses with detached HEAD error                       | The target worktree is not on a named branch.                                                           | Run `git switch -c <branch>` inside the worktree, then re-run `rem-graph init <worktree> --parent <root>`.                                             |
+| `init --parent` refuses because the worktree already has its own index | A standalone `.rem-graph/` index already exists in the child worktree.                                  | Run `rem-graph uninit --force <worktree>` first, then attach it with `init --parent`.                                                                  |
+| `rem-graph sync` on the root exits non-zero while child layers exist   | The root worktree has uncommitted or untracked files, or is not on `main`/`master`.                     | Commit, stash, or clean the listed paths (and ensure root is on `main`/`master`), then run `rem-graph sync <root>`.                                    |
+| `layers rm` refuses to remove a layer                                  | Either another child layer builds on it, or an active region daemon session is still using that branch. | Remove descendant layers first or close the active session; if a removal was interrupted and shows `removing`, run `rem-graph layers prune -p <root>`. |
+| Tool answers append a re-anchor reminder after rebasing                | `reanchorDue` is true and `[layers] reanchor` is `"manual"` (default).                                  | Run `rem-graph sync --reanchor <worktree>`, or set `reanchor = "auto"` under `[layers]` in `config.toml`.                                              |
 
 ## Cheatsheet
 
-| Task | Command |
-| --- | --- |
-| Initialize shared root index | `rem-graph init ~/src/app` |
-| Attach child worktree to parent | `rem-graph init ~/src/app-ticket-1 --parent ~/src/app` |
-| Auto-attach `ticket/<f>/<id>` to `buffer/<f>` (or `main`) | `rem-graph init ~/src/app-t2 --parent` |
-| Inspect all layers, pins & kept dead rows | `rem-graph layers ~/src/app` |
-| Check detailed worktree layer status | `rem-graph status -v ~/src/app-ticket-1` |
-| Re-anchor child after rebase / merge | `rem-graph sync --reanchor ~/src/app-ticket-1` |
-| Remove a single child worktree layer | `rem-graph uninit --force ~/src/app-ticket-1` |
-| Remove a layer whose worktree was deleted | `rem-graph layers rm <branch> -p ~/src/app` |
-| Prune deleted & merged leaf layers | `rem-graph layers prune --merged -p ~/src/app` |
-| Rebuild root and drop all child layers | `rem-graph init --drop-layers ~/src/app` |
+| Task                                                      | Command                                                |
+| --------------------------------------------------------- | ------------------------------------------------------ |
+| Initialize shared root index                              | `rem-graph init ~/src/app`                             |
+| Attach child worktree to parent                           | `rem-graph init ~/src/app-ticket-1 --parent ~/src/app` |
+| Auto-attach `ticket/<f>/<id>` to `buffer/<f>` (or `main`) | `rem-graph init ~/src/app-t2 --parent`                 |
+| Inspect all layers, pins & kept dead rows                 | `rem-graph layers ~/src/app`                           |
+| Check detailed worktree layer status                      | `rem-graph status -v ~/src/app-ticket-1`               |
+| Re-anchor child after rebase / merge                      | `rem-graph sync --reanchor ~/src/app-ticket-1`         |
+| Remove a single child worktree layer                      | `rem-graph uninit --force ~/src/app-ticket-1`          |
+| Remove a layer whose worktree was deleted                 | `rem-graph layers rm <branch> -p ~/src/app`            |
+| Prune deleted & merged leaf layers                        | `rem-graph layers prune --merged -p ~/src/app`         |
+| Rebuild root and drop all child layers                    | `rem-graph init --drop-layers ~/src/app`               |
 
 ## Further reading
 

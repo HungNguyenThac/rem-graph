@@ -8,8 +8,8 @@
 
 Một **term** (thuật ngữ) ánh xạ cụm từ người dùng gõ sang các tên symbol mà mã nguồn không trực tiếp dùng: từ vựng miền nghiệp vụ, ngôn ngữ khác (ví dụ tiếng Việt), hoặc tên gọi nội bộ. Khi câu hỏi chứa cụm từ đó, `explore` và `semantic` (cả CLI lẫn MCP) sẽ tự động bổ sung các symbol tương ứng và tìm kiếm như thể người gọi đã gõ chính xác tên symbol.
 
-- **Dùng term** khi người dùng hỏi bằng từ ngữ không có trong code (*"những từ này chỉ đoạn code kia"*). Term thay đổi **nội dung được tìm kiếm**.
-- **Dùng business flow** khi người đọc đã tìm thấy code và cần biết toàn bộ các mốc thuộc cùng một hành vi (*"những phần này ghép thành một luồng nghiệp vụ"*). Cụm từ trong flow không thay đổi nội dung tìm kiếm.
+- **Dùng term** khi người dùng hỏi bằng từ ngữ không có trong code (_"những từ này chỉ đoạn code kia"_). Term thay đổi **nội dung được tìm kiếm**.
+- **Dùng business flow** khi người đọc đã tìm thấy code và cần biết toàn bộ các mốc thuộc cùng một hành vi (_"những phần này ghép thành một luồng nghiệp vụ"_). Cụm từ trong flow không thay đổi nội dung tìm kiếm.
 
 Với hành vi được gọi bằng ngôn ngữ nghiệp vụ không trùng tên hàm/lớp, hãy khai báo **cả hai**: term giúp tìm ra điểm vào (`entry`), còn flow chỉ ra toàn bộ các phần còn lại của hành vi đó.
 
@@ -19,7 +19,7 @@ Trong [so sánh benchmark](../../../benchmark-comparison.md#terms) trên 84 cụ
 
 - **Dự án đã lập index**: Chạy `rem-graph init .` (xem [Bắt đầu nhanh](quick-start.md)) để có thể kiểm tra tên symbol trên index hiện tại.
 - **Cụm từ thực tế**: Thu thập từ issue, PR, ticket hỗ trợ hoặc tài liệu nội bộ thay vì tự nghĩ ra từ đồng nghĩa.
-- **Hướng dẫn tích hợp cho agent** *(tùy chọn)*: Chạy `rem-graph terms guide` bất cứ lúc nào để in quy tắc rút gọn mà coding agent đọc trước khi chỉnh sửa bảng thuật ngữ.
+- **Hướng dẫn tích hợp cho agent** _(tùy chọn)_: Chạy `rem-graph terms guide` bất cứ lúc nào để in quy tắc rút gọn mà coding agent đọc trước khi chỉnh sửa bảng thuật ngữ.
 
 ## Các bước thực hiện
 
@@ -98,6 +98,7 @@ rem-graph semantic "where is sign up handled" -p .
 ```
 
 Trong kết quả `semantic`:
+
 - Trường `terms` liệt kê `[{"phrase", "names"}]` cho biết câu hỏi đã được mở rộng ra sao (và trường `missing` nếu có symbol đích không tồn tại).
 - Trường `matched` của từng kết quả cho biết các từ khóa nào đã khớp với nội dung hoặc đường dẫn.
 
@@ -113,26 +114,26 @@ Cuối cùng, hãy thử hỏi lại câu tương tự **khi không có term**. 
 
 Nắm rõ cách RemGraph so khớp cụm từ giúp tránh bỏ sót hoặc xung đột không mong muốn:
 
-| Quy tắc | Hành vi | Ví dụ |
-| --- | --- | --- |
-| Nguyên từ, đúng thứ tự, không phân biệt hoa thường | Các từ phải xuất hiện đúng thứ tự; từ đứng xung quanh không cản trở việc khớp. | `"where is sign up handled"` khớp `"sign up"`. |
-| Biến thể tiếng Anh | Cụm từ ≥ 2 từ khớp số nhiều (`-s`, `-es`, `-ies`) và dạng `-ing`/`-ed`. Từ đơn chỉ khớp số nhiều. | `"refund order"` khớp `"refunded orders"`. |
-| Từ nối ở giữa | Tối đa 3 từ liên tiếp thuộc nhóm mạo từ / "to be" (`the`, `a`, `an`, `is`, `are`, `was`, `were`, `be`, `been`, `being`) có thể chen giữa. Khi bật `ignore_diacritics = true`, `an` không được tính. | `"refund order"` khớp `"refund the order"`. |
-| Dạng bất quy tắc & đảo thứ tự | Không tự khớp dạng bất quy tắc hay đảo ngữ; hãy khai báo từng cách gọi mà đội ngũ sử dụng. | `"enroll"` ≠ `"enrollment"`; `"order is refunded"` ≠ `"refund order"`. |
-| Identifier là một từ nguyên khối | Tên định danh (`load_user`, `UserService.save`, `Store::put`) được tính là 1 từ, nên cụm từ không khớp vào bên trong nó. | `"user"` không khớp bên trong `load_user`. |
-| Ưu tiên khi chồng lấn | Cụm từ dài hơn (nhiều từ hơn) thắng, tiếp đến là độ sát chính tả (khớp nguyên văn → số nhiều → `-ing`/`-ed`), rồi vị trí xuất hiện sớm hơn. | `"cancel sign up"` ghi đè `"sign up"`. |
-| Bỏ dấu (diacritics) | Bật `[terms] ignore_diacritics = true` để khớp tiếng Việt không dấu hoặc ký tự có dấu. | `"cafe"` khớp `"café"`. |
-| Ranh giới từ | Từ được tách bằng khoảng trắng và dấu câu; văn bản không dùng khoảng trắng (tiếng Trung, Nhật, Thái) không tự khớp cụm con bên trong chuỗi liền. | Dùng cụm từ có khoảng trắng hoặc từ khóa tiếng Anh/mã nguồn. |
+| Quy tắc                                            | Hành vi                                                                                                                                                                                             | Ví dụ                                                                  |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Nguyên từ, đúng thứ tự, không phân biệt hoa thường | Các từ phải xuất hiện đúng thứ tự; từ đứng xung quanh không cản trở việc khớp.                                                                                                                      | `"where is sign up handled"` khớp `"sign up"`.                         |
+| Biến thể tiếng Anh                                 | Cụm từ ≥ 2 từ khớp số nhiều (`-s`, `-es`, `-ies`) và dạng `-ing`/`-ed`. Từ đơn chỉ khớp số nhiều.                                                                                                   | `"refund order"` khớp `"refunded orders"`.                             |
+| Từ nối ở giữa                                      | Tối đa 3 từ liên tiếp thuộc nhóm mạo từ / "to be" (`the`, `a`, `an`, `is`, `are`, `was`, `were`, `be`, `been`, `being`) có thể chen giữa. Khi bật `ignore_diacritics = true`, `an` không được tính. | `"refund order"` khớp `"refund the order"`.                            |
+| Dạng bất quy tắc & đảo thứ tự                      | Không tự khớp dạng bất quy tắc hay đảo ngữ; hãy khai báo từng cách gọi mà đội ngũ sử dụng.                                                                                                          | `"enroll"` ≠ `"enrollment"`; `"order is refunded"` ≠ `"refund order"`. |
+| Identifier là một từ nguyên khối                   | Tên định danh (`load_user`, `UserService.save`, `Store::put`) được tính là 1 từ, nên cụm từ không khớp vào bên trong nó.                                                                            | `"user"` không khớp bên trong `load_user`.                             |
+| Ưu tiên khi chồng lấn                              | Cụm từ dài hơn (nhiều từ hơn) thắng, tiếp đến là độ sát chính tả (khớp nguyên văn → số nhiều → `-ing`/`-ed`), rồi vị trí xuất hiện sớm hơn.                                                         | `"cancel sign up"` ghi đè `"sign up"`.                                 |
+| Bỏ dấu (diacritics)                                | Bật `[terms] ignore_diacritics = true` để khớp tiếng Việt không dấu hoặc ký tự có dấu.                                                                                                              | `"cafe"` khớp `"café"`.                                                |
+| Ranh giới từ                                       | Từ được tách bằng khoảng trắng và dấu câu; văn bản không dùng khoảng trắng (tiếng Trung, Nhật, Thái) không tự khớp cụm con bên trong chuỗi liền.                                                    | Dùng cụm từ có khoảng trắng hoặc từ khóa tiếng Anh/mã nguồn.           |
 
 ## Xử lý sự cố thường gặp
 
-| Hiện tượng | Nguyên nhân | Cách khắc phục |
-| --- | --- | --- |
-| Không có term nào hoạt động, nhưng truy vấn vẫn trả kết quả bình thường | Chỉ một lỗi duy nhất (JSON sai cú pháp, khóa cấp cao lạ, cụm từ rỗng, hoặc tên symbol chứa khoảng trắng) sẽ tắt toàn bộ bảng thuật ngữ trên đường truy vấn; cảnh báo chỉ ghi ra `stderr` hoặc `daemon.log`. | Chạy `rem-graph terms check -p .` để xem lỗi cụ thể, sửa `terms.json`, rồi chạy lại `terms check`. |
-| Hai cụm từ trong `terms.json` đều không được áp dụng | Hai cụm từ chuẩn hóa ra cùng một khóa (ví dụ khóa trùng hoặc xung đột sau chuẩn hóa). | Xóa bản trùng hoặc tách rõ cụm từ, sau đó kiểm tra lại bằng `rem-graph terms check -p .`. |
-| `explore` báo `Term "<phrase>" names <name>, which the index does not define.` | Symbol đích đã bị đổi tên, xóa hoặc gõ sai chính tả. | Chạy `rem-graph search <new-name> -p .` để tìm tên mới, cập nhật `terms.json`, và chạy `rem-graph terms check -p .`. |
-| Cấu hình `[terms] file` bị bỏ qua kèm cảnh báo | Đường dẫn là đường dẫn tuyệt đối, chứa `..`, là symlink, không phải tệp thường, hoặc lớn hơn 1 MiB. | Dùng đường dẫn tương đối trong dự án trỏ tới tệp thường nhỏ hơn 1 MiB (ví dụ `file = "docs/rem-graph-terms.json"`). |
-| `rem-graph node` không hiển thị nhãn term trên symbol | Cụm từ trỏ tới tên bị `ambiguous` (khớp nhiều định nghĩa). | Thu hẹp tên thành `Class.method` để khớp duy nhất một định nghĩa; việc mở rộng tìm kiếm vẫn hoạt động bình thường. |
+| Hiện tượng                                                                     | Nguyên nhân                                                                                                                                                                                                 | Cách khắc phục                                                                                                       |
+| ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Không có term nào hoạt động, nhưng truy vấn vẫn trả kết quả bình thường        | Chỉ một lỗi duy nhất (JSON sai cú pháp, khóa cấp cao lạ, cụm từ rỗng, hoặc tên symbol chứa khoảng trắng) sẽ tắt toàn bộ bảng thuật ngữ trên đường truy vấn; cảnh báo chỉ ghi ra `stderr` hoặc `daemon.log`. | Chạy `rem-graph terms check -p .` để xem lỗi cụ thể, sửa `terms.json`, rồi chạy lại `terms check`.                   |
+| Hai cụm từ trong `terms.json` đều không được áp dụng                           | Hai cụm từ chuẩn hóa ra cùng một khóa (ví dụ khóa trùng hoặc xung đột sau chuẩn hóa).                                                                                                                       | Xóa bản trùng hoặc tách rõ cụm từ, sau đó kiểm tra lại bằng `rem-graph terms check -p .`.                            |
+| `explore` báo `Term "<phrase>" names <name>, which the index does not define.` | Symbol đích đã bị đổi tên, xóa hoặc gõ sai chính tả.                                                                                                                                                        | Chạy `rem-graph search <new-name> -p .` để tìm tên mới, cập nhật `terms.json`, và chạy `rem-graph terms check -p .`. |
+| Cấu hình `[terms] file` bị bỏ qua kèm cảnh báo                                 | Đường dẫn là đường dẫn tuyệt đối, chứa `..`, là symlink, không phải tệp thường, hoặc lớn hơn 1 MiB.                                                                                                         | Dùng đường dẫn tương đối trong dự án trỏ tới tệp thường nhỏ hơn 1 MiB (ví dụ `file = "docs/rem-graph-terms.json"`).  |
+| `rem-graph node` không hiển thị nhãn term trên symbol                          | Cụm từ trỏ tới tên bị `ambiguous` (khớp nhiều định nghĩa).                                                                                                                                                  | Thu hẹp tên thành `Class.method` để khớp duy nhất một định nghĩa; việc mở rộng tìm kiếm vẫn hoạt động bình thường.   |
 
 ## Thực hành tốt nhất
 
@@ -142,14 +143,14 @@ Nắm rõ cách RemGraph so khớp cụm từ giúp tránh bỏ sót hoặc xung
 
 ## Bảng tra cứu nhanh
 
-| Thao tác | Lệnh / Đường dẫn |
-| --- | --- |
-| Tệp thuật ngữ mặc định | `.rem-graph/terms.json` |
-| In hướng dẫn viết term cho agent | `rem-graph terms guide` |
-| Đồng bộ & kiểm tra toàn bộ bảng | `rem-graph sync . && rem-graph terms check -p .` |
-| Kiểm tra một tên symbol cụ thể | `rem-graph search Class.method -p .` |
+| Thao tác                                     | Lệnh / Đường dẫn                                 |
+| -------------------------------------------- | ------------------------------------------------ |
+| Tệp thuật ngữ mặc định                       | `.rem-graph/terms.json`                          |
+| In hướng dẫn viết term cho agent             | `rem-graph terms guide`                          |
+| Đồng bộ & kiểm tra toàn bộ bảng              | `rem-graph sync . && rem-graph terms check -p .` |
+| Kiểm tra một tên symbol cụ thể               | `rem-graph search Class.method -p .`             |
 | Xem term nào kích hoạt trong semantic search | `rem-graph semantic "YOUR_DOMAIN_QUESTION" -p .` |
-| Kiểm tra sức khỏe bảng thuật ngữ | `rem-graph status -p .` |
+| Kiểm tra sức khỏe bảng thuật ngữ             | `rem-graph status -p .`                          |
 
 ## Tài liệu liên quan
 

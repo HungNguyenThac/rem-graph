@@ -28,7 +28,8 @@ const { copiedId, liveAnnouncement, handleCopy } = useCopyToClipboard(
 );
 
 const activeTabContent = computed(
-  () => copy.value.tabs.items.find((item) => item.id === activeTab.value) ?? copy.value.tabs.items[0],
+  () =>
+    copy.value.tabs.items.find((item) => item.id === activeTab.value) ?? copy.value.tabs.items[0],
 );
 
 const setTabRef = (el: unknown, idx: number) => {
@@ -59,8 +60,7 @@ const onTabKeydown = (e: KeyboardEvent, idx: number) => {
       :primary-cta="{ label: copy.hero.primaryCta, href: link('/docs/guide/quick-start') }"
       :secondary-cta="{ label: copy.hero.secondaryCta, href: link('/docs/guide/install') }"
       theme="light"
-      align="center"
-    />
+      align="center" />
 
     <!-- Stats Strip -->
     <section class="rgh-prim-band is-surface" style="padding-top: 32px; padding-bottom: 32px">
@@ -97,8 +97,7 @@ const onTabKeydown = (e: KeyboardEvent, idx: number) => {
               class="rgh-sub-tab"
               :class="{ 'is-active': activeTab === tab.id }"
               @click="activeTab = tab.id"
-              @keydown="onTabKeydown($event, idx)"
-            >
+              @keydown="onTabKeydown($event, idx)">
               {{ tab.label }}
             </button>
           </div>
@@ -108,8 +107,7 @@ const onTabKeydown = (e: KeyboardEvent, idx: number) => {
             role="tabpanel"
             :aria-labelledby="`rgh-dl-tab-${activeTabContent.id}`"
             tabindex="0"
-            class="rgh-sub-tabpanel"
-          >
+            class="rgh-sub-tabpanel">
             <p class="rgh-sub-tab-lead">{{ activeTabContent.lead }}</p>
 
             <div v-if="activeTabContent.showArchiveTable" style="margin-bottom: 20px">
@@ -117,14 +115,22 @@ const onTabKeydown = (e: KeyboardEvent, idx: number) => {
                 <table class="rgh-sub-table">
                   <thead>
                     <tr>
-                      <th v-for="col in copy.tabs.archiveColumns" :key="col" scope="col">{{ col }}</th>
+                      <th v-for="col in copy.tabs.archiveColumns" :key="col" scope="col">
+                        {{ col }}
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
                     <tr v-for="row in copy.tabs.archiveRows" :key="row.target">
-                      <td><strong>{{ row.platform }}</strong></td>
-                      <td><code>{{ row.target }}</code></td>
-                      <td><code>{{ row.archive }}</code></td>
+                      <td>
+                        <strong>{{ row.platform }}</strong>
+                      </td>
+                      <td>
+                        <code>{{ row.target }}</code>
+                      </td>
+                      <td>
+                        <code>{{ row.archive }}</code>
+                      </td>
                       <td>{{ row.notes }}</td>
                     </tr>
                   </tbody>
@@ -135,8 +141,7 @@ const onTabKeydown = (e: KeyboardEvent, idx: number) => {
                   :href="`${REPO_URL}/releases`"
                   target="_blank"
                   rel="noopener noreferrer"
-                  class="rgh-inline-link"
-                >
+                  class="rgh-inline-link">
                   {{ copy.tabs.releasesLinkLabel }}
                 </a>
               </div>
@@ -151,9 +156,10 @@ const onTabKeydown = (e: KeyboardEvent, idx: number) => {
                     class="rgh-sub-copy-btn"
                     :class="{ 'is-copied': copiedId === cmd.id }"
                     :aria-label="`${copy.tabs.copyLabel} ${cmd.title}`"
-                    @click="handleCopy(cmd.id, cmd.code)"
-                  >
-                    <span>{{ copiedId === cmd.id ? copy.tabs.copiedLabel : copy.tabs.copyLabel }}</span>
+                    @click="handleCopy(cmd.id, cmd.code)">
+                    <span>{{
+                      copiedId === cmd.id ? copy.tabs.copiedLabel : copy.tabs.copyLabel
+                    }}</span>
                   </button>
                 </div>
                 <pre class="rgh-sub-pre"><code>{{ cmd.code }}</code></pre>
@@ -175,8 +181,7 @@ const onTabKeydown = (e: KeyboardEvent, idx: number) => {
       :description="copy.model.description"
       :bullets="copy.model.bullets"
       :cta="{ label: copy.model.ctaLabel, href: link('/search') }"
-      theme="dark"
-    >
+      theme="dark">
       <template #visual>
         <div class="rgh-sub-code-card">
           <div class="rgh-sub-code-head">
@@ -186,9 +191,10 @@ const onTabKeydown = (e: KeyboardEvent, idx: number) => {
               class="rgh-sub-copy-btn"
               :class="{ 'is-copied': copiedId === 'model-opt' }"
               :aria-label="`${copy.tabs.copyLabel} ${copy.model.codeTitle}`"
-              @click="handleCopy('model-opt', copy.model.code)"
-            >
-              <span>{{ copiedId === "model-opt" ? copy.tabs.copiedLabel : copy.tabs.copyLabel }}</span>
+              @click="handleCopy('model-opt', copy.model.code)">
+              <span>{{
+                copiedId === "model-opt" ? copy.tabs.copiedLabel : copy.tabs.copyLabel
+              }}</span>
             </button>
           </div>
           <pre class="rgh-sub-pre"><code>{{ copy.model.code }}</code></pre>
@@ -219,9 +225,10 @@ const onTabKeydown = (e: KeyboardEvent, idx: number) => {
                   class="rgh-sub-copy-btn"
                   :class="{ 'is-copied': copiedId === step.cmdId }"
                   :aria-label="`${copy.tabs.copyLabel} ${step.title}`"
-                  @click="handleCopy(step.cmdId, step.cmd)"
-                >
-                  <span>{{ copiedId === step.cmdId ? copy.tabs.copiedLabel : copy.tabs.copyLabel }}</span>
+                  @click="handleCopy(step.cmdId, step.cmd)">
+                  <span>{{
+                    copiedId === step.cmdId ? copy.tabs.copiedLabel : copy.tabs.copyLabel
+                  }}</span>
                 </button>
               </div>
               <pre class="rgh-sub-pre"><code>{{ step.cmd }}</code></pre>
@@ -235,8 +242,7 @@ const onTabKeydown = (e: KeyboardEvent, idx: number) => {
       :eyebrow="copy.faq.eyebrow"
       :title="copy.faq.title"
       :items="copy.faq.items"
-      theme="light"
-    />
+      theme="light" />
 
     <CtaBanner
       :eyebrow="copy.cta.eyebrow"
@@ -244,7 +250,6 @@ const onTabKeydown = (e: KeyboardEvent, idx: number) => {
       :subtitle="copy.cta.subtitle"
       :primary-cta="{ label: copy.cta.primaryLabel, href: link('/docs/guide/quick-start') }"
       :secondary-cta="{ label: copy.cta.secondaryLabel, href: link('/tools') }"
-      theme="dark"
-    />
+      theme="dark" />
   </MarketingShell>
 </template>

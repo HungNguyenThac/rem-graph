@@ -74,8 +74,10 @@ export const USE_CASES_HUB_DATA: Record<HomeLocale, UseCasesHubCopy> = {
         "Filter by workload to explore how teams use RemGraph for deterministic Code GraphRAG, Git-native project memory, 15+ MCP coding agents, multi-worktree isolation, and static CI & Godot audits.",
       primaryCta: { label: "Install RemGraph", href: "/download" },
       secondaryCta: { label: "Read Quick Start", href: "/docs/guide/quick-start" },
-      diagramAlt: "RemGraph Codebase Knowledge Graph powering AI Agents, Architecture analysis, Multi-Worktree Layer-Lens, and CI & Godot Audits",
-      diagramCaption: "38 language extractors + MVCC SQLite/FTS5 drive every use case from one local Rust binary.",
+      diagramAlt:
+        "RemGraph Codebase Knowledge Graph powering AI Agents, Architecture analysis, Multi-Worktree Layer-Lens, and CI & Godot Audits",
+      diagramCaption:
+        "38 language extractors + MVCC SQLite/FTS5 drive every use case from one local Rust binary.",
     },
     stats: [
       { value: "9 ms p50", label: "Callers & impact latency" },
@@ -86,7 +88,8 @@ export const USE_CASES_HUB_DATA: Record<HomeLocale, UseCasesHubCopy> = {
     directory: {
       eyebrow: "FILTER BY WORKFLOW",
       title: "Explore deterministic codebase workflows",
-      subtitle: "Select a category to narrow down the workflows that fit your team and jump straight into each detailed architecture guide.",
+      subtitle:
+        "Select a category to narrow down the workflows that fit your team and jump straight into each detailed architecture guide.",
       filterAriaLabel: "Filter use cases by category",
       countTemplate: "Showing {count} of {total} workflows",
       categories: [
@@ -210,7 +213,8 @@ export const USE_CASES_HUB_DATA: Record<HomeLocale, UseCasesHubCopy> = {
     cta: {
       eyebrow: "ONE BINARY. EVERY WORKFLOW.",
       title: "Index your repository once and unlock every use case",
-      subtitle: "MIT-licensed native Rust binary with bundled SQLite/FTS5, 38 extractors, Layer-Lens, and MCP — ready in under two minutes.",
+      subtitle:
+        "MIT-licensed native Rust binary with bundled SQLite/FTS5, 38 extractors, Layer-Lens, and MCP — ready in under two minutes.",
       primaryCta: { label: "Install RemGraph →", href: "/download" },
       secondaryCta: { label: "Explore RemGraph Engine", href: "/engine" },
     },
@@ -224,7 +228,8 @@ export const USE_CASES_HUB_DATA: Record<HomeLocale, UseCasesHubCopy> = {
         "按类别筛选，深入了解工程团队如何使用 RemGraph 实现确定性代码 GraphRAG、Git 原生项目记忆、15+ MCP 编码助手导航、多工作树隔离以及静态 CI 与 Godot 审计。",
       primaryCta: { label: "安装 RemGraph", href: "/download" },
       secondaryCta: { label: "阅读快速上手", href: "/docs/guide/quick-start" },
-      diagramAlt: "RemGraph 代码库知识图谱统一赋能 AI 编码助手、架构分析、多工作树 Layer-Lens 与 CI 审计",
+      diagramAlt:
+        "RemGraph 代码库知识图谱统一赋能 AI 编码助手、架构分析、多工作树 Layer-Lens 与 CI 审计",
       diagramCaption: "38 种语言解析器 + MVCC SQLite/FTS5，由单个本机 Rust 二进制驱动全部场景。",
     },
     stats: [
@@ -360,7 +365,8 @@ export const USE_CASES_HUB_DATA: Record<HomeLocale, UseCasesHubCopy> = {
     cta: {
       eyebrow: "单二进制覆盖全场景",
       title: "一次索引你的仓库，解锁全部研发工作流",
-      subtitle: "MIT 开源原生 Rust 二进制，内置 SQLite/FTS5、38 种解析器、Layer-Lens 与 MCP，两分钟即可上手。",
+      subtitle:
+        "MIT 开源原生 Rust 二进制，内置 SQLite/FTS5、38 种解析器、Layer-Lens 与 MCP，两分钟即可上手。",
       primaryCta: { label: "下载安装 RemGraph →", href: "/download" },
       secondaryCta: { label: "了解 RemGraph 引擎", href: "/engine" },
     },
@@ -374,8 +380,10 @@ export const USE_CASES_HUB_DATA: Record<HomeLocale, UseCasesHubCopy> = {
         "Lọc theo danh mục để khám phá cách các đội ngũ ứng dụng RemGraph cho Code GraphRAG xác định, bộ nhớ dự án ngay trong Git, 15+ coding agent qua MCP, đa worktree tách nhánh và kiểm toán CI & Godot tĩnh.",
       primaryCta: { label: "Cài đặt RemGraph", href: "/download" },
       secondaryCta: { label: "Đọc Bắt đầu nhanh", href: "/docs/guide/quick-start" },
-      diagramAlt: "Đồ thị tri thức Codebase RemGraph phục vụ AI Agents, phân tích Kiến trúc, Layer-Lens Đa Worktree và Kiểm toán CI & Godot",
-      diagramCaption: "38 trình phân tích ngôn ngữ + MVCC SQLite/FTS5 vận hành mọi tình huống từ một binary Rust cục bộ.",
+      diagramAlt:
+        "Đồ thị tri thức Codebase RemGraph phục vụ AI Agents, phân tích Kiến trúc, Layer-Lens Đa Worktree và Kiểm toán CI & Godot",
+      diagramCaption:
+        "38 trình phân tích ngôn ngữ + MVCC SQLite/FTS5 vận hành mọi tình huống từ một binary Rust cục bộ.",
     },
     stats: [
       { value: "9 ms p50", label: "Độ trễ callers & impact" },
@@ -386,7 +394,8 @@ export const USE_CASES_HUB_DATA: Record<HomeLocale, UseCasesHubCopy> = {
     directory: {
       eyebrow: "LỌC THEO LUỒNG LÀM VIỆC",
       title: "Khám phá các tình huống hiểu codebase xác định",
-      subtitle: "Chọn danh mục phù hợp với đội ngũ của bạn và đi thẳng tới trang kiến trúc chi tiết cho từng bài toán.",
+      subtitle:
+        "Chọn danh mục phù hợp với đội ngũ của bạn và đi thẳng tới trang kiến trúc chi tiết cho từng bài toán.",
       filterAriaLabel: "Lọc trường hợp sử dụng theo danh mục",
       countTemplate: "Đang hiển thị {count} / {total} tình huống",
       categories: [
@@ -510,7 +519,8 @@ export const USE_CASES_HUB_DATA: Record<HomeLocale, UseCasesHubCopy> = {
     cta: {
       eyebrow: "MỘT BINARY. MỌI QUY TRÌNH.",
       title: "Index kho mã một lần và mở khóa mọi trường hợp sử dụng",
-      subtitle: "Binary Rust mã nguồn mở MIT kèm SQLite/FTS5, 38 trình phân tích, Layer-Lens và MCP — sẵn sàng trong 2 phút.",
+      subtitle:
+        "Binary Rust mã nguồn mở MIT kèm SQLite/FTS5, 38 trình phân tích, Layer-Lens và MCP — sẵn sàng trong 2 phút.",
       primaryCta: { label: "Cài đặt RemGraph →", href: "/download" },
       secondaryCta: { label: "Khám phá RemGraph Engine", href: "/engine" },
     },

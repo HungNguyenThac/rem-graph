@@ -70,7 +70,9 @@ watch(activeCategory, async () => {
 
 onMounted(() => {
   if (typeof window === "undefined") return;
-  const param = new URLSearchParams(window.location.search).get("category") as UseCaseCategoryId | null;
+  const param = new URLSearchParams(window.location.search).get(
+    "category",
+  ) as UseCaseCategoryId | null;
   if (param && validCategoryIds.value.has(param)) {
     activeCategory.value = param;
   }
@@ -96,15 +98,13 @@ onUnmounted(() => {
         label: copy.hero.secondaryCta.label,
         href: link(copy.hero.secondaryCta.href),
       }"
-      theme="light"
-    >
+      theme="light">
       <template #visual>
         <FlowDiagram
           kind="knowledge-graph-extract"
           :locale="props.locale"
           :aria-label="copy.hero.diagramAlt"
-          :caption="copy.hero.diagramCaption"
-        />
+          :caption="copy.hero.diagramCaption" />
       </template>
     </PageHero>
 
@@ -130,11 +130,7 @@ onUnmounted(() => {
         </div>
 
         <div class="rgh-hub-filter-bar js-reveal-up">
-          <div
-            role="group"
-            :aria-label="copy.directory.filterAriaLabel"
-            class="rgh-hub-filters"
-          >
+          <div role="group" :aria-label="copy.directory.filterAriaLabel" class="rgh-hub-filters">
             <button
               v-for="cat in copy.directory.categories"
               :key="cat.id"
@@ -143,8 +139,7 @@ onUnmounted(() => {
               :class="{ 'is-active': activeCategory === cat.id }"
               :aria-pressed="activeCategory === cat.id ? 'true' : 'false'"
               :data-category="cat.id"
-              @click="selectCategory(cat.id)"
-            >
+              @click="selectCategory(cat.id)">
               <span>{{ cat.label }}</span>
               <span class="rgh-mono rgh-hub-filter-count">{{ categoryCount(cat.id) }}</span>
             </button>
@@ -160,8 +155,7 @@ onUnmounted(() => {
             :key="card.id"
             :href="link(card.href)"
             class="rgh-sub-card rgh-hub-card"
-            :data-usecase-id="card.id"
-          >
+            :data-usecase-id="card.id">
             <div class="rgh-hub-card-top">
               <div class="rgh-hub-icon-wrap">
                 <img :src="card.icon" alt="" aria-hidden="true" class="rgh-uc-icon" />
@@ -192,7 +186,6 @@ onUnmounted(() => {
         label: copy.cta.secondaryCta.label,
         href: link(copy.cta.secondaryCta.href),
       }"
-      theme="dark"
-    />
+      theme="dark" />
   </MarketingShell>
 </template>

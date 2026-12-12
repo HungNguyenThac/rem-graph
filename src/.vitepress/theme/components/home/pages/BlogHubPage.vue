@@ -65,8 +65,7 @@ const selectCategory = (catId: string) => {
         href: link(copy.hero.secondaryCta.href),
         external: copy.hero.secondaryCta.external,
       }"
-      theme="dark"
-    />
+      theme="dark" />
 
     <!-- Featured Note -->
     <section class="rgh-prim-band is-surface">
@@ -75,16 +74,14 @@ const selectCategory = (catId: string) => {
           :href="link(copy.featured.post.href)"
           :target="copy.featured.post.external ? '_blank' : undefined"
           :rel="copy.featured.post.external ? 'noopener noreferrer' : undefined"
-          class="rgh-blog-featured js-reveal-up"
-        >
+          class="rgh-blog-featured js-reveal-up">
           <div class="rgh-blog-featured-media">
             <img
               :src="copy.featured.post.img"
               :alt="copy.featured.post.imgAlt"
               width="640"
               height="360"
-              decoding="async"
-            />
+              decoding="async" />
           </div>
           <div class="rgh-blog-featured-body">
             <div class="rgh-mono rgh-prim-eyebrow">{{ copy.featured.badge }}</div>
@@ -92,7 +89,9 @@ const selectCategory = (catId: string) => {
             <p class="rgh-prim-desc">{{ copy.featured.post.excerpt }}</p>
             <div class="rgh-blog-meta">
               <span class="rgh-mono rgh-hub-metric">{{ copy.featured.post.metric }}</span>
-              <span class="rgh-mono rgh-blog-date">{{ copy.featured.post.date }} · {{ copy.featured.post.readTime }}</span>
+              <span class="rgh-mono rgh-blog-date"
+                >{{ copy.featured.post.date }} · {{ copy.featured.post.readTime }}</span
+              >
             </div>
             <span class="rgh-card-link">{{ copy.featured.post.cta }}</span>
           </div>
@@ -110,11 +109,7 @@ const selectCategory = (catId: string) => {
         </div>
 
         <div class="rgh-hub-filter-bar js-reveal-up">
-          <div
-            role="group"
-            :aria-label="copy.directory.filterAriaLabel"
-            class="rgh-hub-filters"
-          >
+          <div role="group" :aria-label="copy.directory.filterAriaLabel" class="rgh-hub-filters">
             <button
               v-for="cat in copy.directory.categories"
               :key="cat.id"
@@ -123,8 +118,7 @@ const selectCategory = (catId: string) => {
               :class="{ 'is-active': activeCategory === cat.id }"
               :aria-pressed="activeCategory === cat.id ? 'true' : 'false'"
               :data-blog-category="cat.id"
-              @click="selectCategory(cat.id)"
-            >
+              @click="selectCategory(cat.id)">
               <span>{{ cat.label }}</span>
               <span class="rgh-mono rgh-hub-filter-count">{{ categoryCount(cat.id) }}</span>
             </button>
@@ -142,8 +136,7 @@ const selectCategory = (catId: string) => {
             :target="post.external ? '_blank' : undefined"
             :rel="post.external ? 'noopener noreferrer' : undefined"
             class="rgh-sub-card rgh-hub-card rgh-blog-card"
-            :data-blog-id="post.id"
-          >
+            :data-blog-id="post.id">
             <div class="rgh-blog-thumb">
               <img
                 :src="post.img"
@@ -151,8 +144,7 @@ const selectCategory = (catId: string) => {
                 width="480"
                 height="270"
                 loading="lazy"
-                decoding="async"
-              />
+                decoding="async" />
             </div>
             <div class="rgh-hub-card-top">
               <span class="rgh-sub-card-tag">{{ post.categoryLabel }}</span>
@@ -181,7 +173,6 @@ const selectCategory = (catId: string) => {
         label: copy.cta.secondaryCta.label,
         href: link(copy.cta.secondaryCta.href),
       }"
-      theme="dark"
-    />
+      theme="dark" />
   </MarketingShell>
 </template>

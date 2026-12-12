@@ -19,13 +19,13 @@
 
 数据来自[基准对比](../../benchmark-comparison.md#layers)（单个改动 20 个文件的工单工作树 `ticket/feat/1`）：
 
-| 指标 | 根层 `init`（全量索引） | 子层 `init --parent` |
-| --- | --- | --- |
-| 构建耗时 | 261 s | **8.1 s** |
-| 峰值内存（Peak RSS） | 1.4 GiB | **391 MiB** |
-| 共享存储新增磁盘占用 | 2,949 MiB | **3.0 MiB** |
-| `callers` 中位延迟（p50） | 10 ms | **10 ms** |
-| 无变更 `sync`（子层） | — | **1.5 s** |
+| 指标                      | 根层 `init`（全量索引） | 子层 `init --parent` |
+| ------------------------- | ----------------------- | -------------------- |
+| 构建耗时                  | 261 s                   | **8.1 s**            |
+| 峰值内存（Peak RSS）      | 1.4 GiB                 | **391 MiB**          |
+| 共享存储新增磁盘占用      | 2,949 MiB               | **3.0 MiB**          |
+| `callers` 中位延迟（p50） | 10 ms                   | **10 ms**            |
+| 无变更 `sync`（子层）     | —                       | **1.5 s**            |
 
 ## 前置条件
 
@@ -73,6 +73,7 @@ rem-graph status -v ~/src/app-ticket-1
 ```
 
 在分层索引的 `status --json` 输出中：
+
 - `layerEpoch` 表示当前层纪元；`pins` 列出每个祖先层的 `{branch, pin, epoch}`（`epoch - pin` 表示祖先层此后推进了多少步）。
 - `reanchorDue` 表示子分支已包含父层最近一次干净同步的提交，可以进行重锚定（re-anchor）。
 - `vectorSource` 显示 `segment`（共享根向量段）、`heap` 或 `none`。
@@ -127,28 +128,28 @@ rem-graph layers prune --merged -p ~/src/app
 
 ## 故障排查
 
-| 现象 | 可能原因 | 解决方法 |
-| --- | --- | --- |
-| `init --parent` 因游离 HEAD 拒绝执行 | 目标工作树当前不在具名分支上。 | 在工作树中运行 `git switch -c <branch>` 后再执行 `rem-graph init <worktree> --parent <root>`。 |
-| `init --parent` 提示工作树已有独立索引 | 子工作树内已存在独立的 `.rem-graph/` 索引目录。 | 先执行 `rem-graph uninit --force <worktree>`，再用 `init --parent` 挂载。 |
-| 存在子层时根工作树 `rem-graph sync` 非零退出 | 根工作树存在未提交/未跟踪文件，或未停留在 `main`/`master`。 | 提交、暂存或清理提示的路径（并切回 `main`/`master`），再运行 `rem-graph sync <root>`。 |
-| `layers rm` 拒绝移除某层 | 有其他子层依赖该层，或某个区域守护进程会话正在使用该分支。 | 先移除依赖它的下级子层或关闭占用会话；若此前移除中断导致状态停留在 `removing`，执行 `rem-graph layers prune -p <root>`。 |
-| 变基后查询结果末尾持续提示执行 re-anchor | `reanchorDue` 为真且 `[layers] reanchor` 仍为默认的 `"manual"`。 | 运行 `rem-graph sync --reanchor <worktree>`，或在 `config.toml` 的 `[layers]` 中设置 `reanchor = "auto"`。 |
+| 现象                                         | 可能原因                                                         | 解决方法                                                                                                                 |
+| -------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `init --parent` 因游离 HEAD 拒绝执行         | 目标工作树当前不在具名分支上。                                   | 在工作树中运行 `git switch -c <branch>` 后再执行 `rem-graph init <worktree> --parent <root>`。                           |
+| `init --parent` 提示工作树已有独立索引       | 子工作树内已存在独立的 `.rem-graph/` 索引目录。                  | 先执行 `rem-graph uninit --force <worktree>`，再用 `init --parent` 挂载。                                                |
+| 存在子层时根工作树 `rem-graph sync` 非零退出 | 根工作树存在未提交/未跟踪文件，或未停留在 `main`/`master`。      | 提交、暂存或清理提示的路径（并切回 `main`/`master`），再运行 `rem-graph sync <root>`。                                   |
+| `layers rm` 拒绝移除某层                     | 有其他子层依赖该层，或某个区域守护进程会话正在使用该分支。       | 先移除依赖它的下级子层或关闭占用会话；若此前移除中断导致状态停留在 `removing`，执行 `rem-graph layers prune -p <root>`。 |
+| 变基后查询结果末尾持续提示执行 re-anchor     | `reanchorDue` 为真且 `[layers] reanchor` 仍为默认的 `"manual"`。 | 运行 `rem-graph sync --reanchor <worktree>`，或在 `config.toml` 的 `[layers]` 中设置 `reanchor = "auto"`。               |
 
 ## 速查表
 
-| 操作 | 命令 |
-| --- | --- |
-| 初始化共享根索引 | `rem-graph init ~/src/app` |
-| 将子工作树挂载到父层 | `rem-graph init ~/src/app-ticket-1 --parent ~/src/app` |
-| 自动挂载 `ticket/<f>/<id>` 到 `buffer/<f>`（或 `main`） | `rem-graph init ~/src/app-t2 --parent` |
-| 查看全部层、锚点与保留的旧记录 | `rem-graph layers ~/src/app` |
-| 查看单个子工作树详细层状态 | `rem-graph status -v ~/src/app-ticket-1` |
-| 变基 / 合并后重锚定子层 | `rem-graph sync --reanchor ~/src/app-ticket-1` |
-| 移除单个子工作树分层 | `rem-graph uninit --force ~/src/app-ticket-1` |
-| 移除已删除工作树的分支层 | `rem-graph layers rm <branch> -p ~/src/app` |
-| 清理已删除与已合并的叶层 | `rem-graph layers prune --merged -p ~/src/app` |
-| 重建根索引并丢弃所有子层 | `rem-graph init --drop-layers ~/src/app` |
+| 操作                                                    | 命令                                                   |
+| ------------------------------------------------------- | ------------------------------------------------------ |
+| 初始化共享根索引                                        | `rem-graph init ~/src/app`                             |
+| 将子工作树挂载到父层                                    | `rem-graph init ~/src/app-ticket-1 --parent ~/src/app` |
+| 自动挂载 `ticket/<f>/<id>` 到 `buffer/<f>`（或 `main`） | `rem-graph init ~/src/app-t2 --parent`                 |
+| 查看全部层、锚点与保留的旧记录                          | `rem-graph layers ~/src/app`                           |
+| 查看单个子工作树详细层状态                              | `rem-graph status -v ~/src/app-ticket-1`               |
+| 变基 / 合并后重锚定子层                                 | `rem-graph sync --reanchor ~/src/app-ticket-1`         |
+| 移除单个子工作树分层                                    | `rem-graph uninit --force ~/src/app-ticket-1`          |
+| 移除已删除工作树的分支层                                | `rem-graph layers rm <branch> -p ~/src/app`            |
+| 清理已删除与已合并的叶层                                | `rem-graph layers prune --merged -p ~/src/app`         |
+| 重建根索引并丢弃所有子层                                | `rem-graph init --drop-layers ~/src/app`               |
 
 ## 延伸阅读
 

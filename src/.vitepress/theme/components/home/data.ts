@@ -3,7 +3,12 @@ export type WorkloadId = "terms-gate" | "business-flows" | "layer-lens" | "local
 
 export const REPO_URL = "https://github.com/HungNguyenThac/rem-graph";
 
-export const LOCALE_LINKS: ReadonlyArray<{ locale: HomeLocale; label: string; short: string; href: string }> = [
+export const LOCALE_LINKS: ReadonlyArray<{
+  locale: HomeLocale;
+  label: string;
+  short: string;
+  href: string;
+}> = [
   { locale: "en", label: "English", short: "EN", href: "/" },
   { locale: "vi", label: "Tiếng Việt", short: "VI", href: "/vi/" },
   { locale: "zh", label: "简体中文", short: "中文", href: "/zh/" },
@@ -273,7 +278,8 @@ export interface HomeCopy {
 
 const SHARED_INSTALL_CMDS = {
   unix: "curl -fsSL https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/install.sh | sh",
-  windows: "irm https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/install.ps1 | iex",
+  windows:
+    "irm https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/install.ps1 | iex",
   cargo: "cargo install --locked --git https://github.com/HungNguyenThac/rem-graph rem-graph-rs",
 } as const;
 
@@ -300,17 +306,44 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
             {
               heading: "CORE ENGINE",
               items: [
-                { title: "RemGraph Engine", desc: "Local Rust + tree-sitter + SQLite/FTS5 code graph", href: "/engine" },
-                { title: "Layer-Lens", desc: "Branch-isolated 3.0 MiB overlays for parallel worktrees", href: "/layer-lens", badge: "LAYERS" },
+                {
+                  title: "RemGraph Engine",
+                  desc: "Local Rust + tree-sitter + SQLite/FTS5 code graph",
+                  href: "/engine",
+                },
+                {
+                  title: "Layer-Lens",
+                  desc: "Branch-isolated 3.0 MiB overlays for parallel worktrees",
+                  href: "/layer-lens",
+                  badge: "LAYERS",
+                },
               ],
             },
             {
               heading: "ECOSYSTEM",
               items: [
-                { title: "RemGraph Viewer", desc: "Interactive Symbol, Flow & Architecture Map UI", href: "/viewer", badge: "UI" },
-                { title: "CLI & MCP Tools", desc: "explore, impact, callers, flows, terms & 15+ agents", href: "/tools" },
-                { title: "Agent Guard Hooks", desc: "search-method-guard, large-read-guard & ponytail discipline", href: "/hooks", badge: "HOOKS" },
-                { title: "Terms Gate & Search", desc: "17% → 96% hit rate + BM25/FTS5 + 32 MB embeddings", href: "/search" },
+                {
+                  title: "RemGraph Viewer",
+                  desc: "Interactive Symbol, Flow & Architecture Map UI",
+                  href: "/viewer",
+                  badge: "UI",
+                },
+                {
+                  title: "CLI & MCP Tools",
+                  desc: "explore, impact, callers, flows, terms & 15+ agents",
+                  href: "/tools",
+                },
+                {
+                  title: "Agent Guard Hooks",
+                  desc: "search-method-guard, large-read-guard & ponytail discipline",
+                  href: "/hooks",
+                  badge: "HOOKS",
+                },
+                {
+                  title: "Terms Gate & Search",
+                  desc: "17% → 96% hit rate + BM25/FTS5 + 32 MB embeddings",
+                  href: "/search",
+                },
               ],
             },
           ],
@@ -332,17 +365,42 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
             {
               heading: "AI WORKLOADS",
               items: [
-                { title: "Deterministic Code GraphRAG", desc: "Terms Gate + 32 MB embeddings + 9 ms p50 traversal", href: "/graphrag" },
-                { title: "Local AI Memory", desc: "Git-tracked Terms & Business Flows with zero egress", href: "/ai-memory", badge: "NEW" },
-                { title: "Agentic AI (MCP)", desc: "Deterministic MCP tools for 15+ agents & worktrees", href: "/agentic-ai" },
+                {
+                  title: "Deterministic Code GraphRAG",
+                  desc: "Terms Gate + 32 MB embeddings + 9 ms p50 traversal",
+                  href: "/graphrag",
+                },
+                {
+                  title: "Local AI Memory",
+                  desc: "Git-tracked Terms & Business Flows with zero egress",
+                  href: "/ai-memory",
+                  badge: "NEW",
+                },
+                {
+                  title: "Agentic AI (MCP)",
+                  desc: "Deterministic MCP tools for 15+ agents & worktrees",
+                  href: "/agentic-ai",
+                },
               ],
             },
             {
               heading: "CODE ANALYSIS",
               items: [
-                { title: "Risk & Dead Code", desc: "Blast radius, circular deps & orphan Godot assets", href: "/risk-and-dead-code" },
-                { title: "Architecture Exploration", desc: "Interactive symbol maps & cross-module dependencies", href: "/architecture-exploration" },
-                { title: "Execution Flow Tracing", desc: "Declared business flows, observed calls & CI checks", href: "/execution-flow-tracing" },
+                {
+                  title: "Risk & Dead Code",
+                  desc: "Blast radius, circular deps & orphan Godot assets",
+                  href: "/risk-and-dead-code",
+                },
+                {
+                  title: "Architecture Exploration",
+                  desc: "Interactive symbol maps & cross-module dependencies",
+                  href: "/architecture-exploration",
+                },
+                {
+                  title: "Execution Flow Tracing",
+                  desc: "Declared business flows, observed calls & CI checks",
+                  href: "/execution-flow-tracing",
+                },
               ],
               moreLink: { label: "See all →", href: "/use-cases" },
             },
@@ -364,15 +422,32 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
             {
               heading: "WHAT YOU GET",
               items: [
-                { title: "Enterprise Overview", desc: "Flagship Layer-Lens, air-gapped privacy & CI flow gates", href: "/enterprise", badge: "TEAMS" },
-                { title: "AI Platform", desc: "Deterministic code intelligence layer for 15+ agents", href: "/ai-platform" },
+                {
+                  title: "Enterprise Overview",
+                  desc: "Flagship Layer-Lens, air-gapped privacy & CI flow gates",
+                  href: "/enterprise",
+                  badge: "TEAMS",
+                },
+                {
+                  title: "AI Platform",
+                  desc: "Deterministic code intelligence layer for 15+ agents",
+                  href: "/ai-platform",
+                },
               ],
             },
             {
               heading: "HOW TO GET YOU THERE",
               items: [
-                { title: "Support & Diagnostics", desc: "Local --debug-log playbooks, issues & maintainer help", href: "/support" },
-                { title: "Privacy & Local-First", desc: "Zero telemetry, zero cloud egress, zero LLM calls", href: "/docs/privacy" },
+                {
+                  title: "Support & Diagnostics",
+                  desc: "Local --debug-log playbooks, issues & maintainer help",
+                  href: "/support",
+                },
+                {
+                  title: "Privacy & Local-First",
+                  desc: "Zero telemetry, zero cloud egress, zero LLM calls",
+                  href: "/docs/privacy",
+                },
               ],
             },
           ],
@@ -390,11 +465,31 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           sections: [
             {
               items: [
-                { title: "Engineering Blog", desc: "Release notes, architecture deep dives & benchmarks", href: "/blog" },
-                { title: "Quick Start", desc: "Index your first repo and run explore in 2 minutes", href: "/docs/guide/quick-start" },
-                { title: "System Architecture", desc: "Storage layout, daemon & MVCC query pipeline", href: "/docs/dev/architecture" },
-                { title: "Benchmarks", desc: "Click 8.1.7 & 39k-file monorepo measurements", href: "/docs/dev/benchmark-results" },
-                { title: "FAQ", desc: "Common questions about indexing & agents", href: "/docs/reference/faq" },
+                {
+                  title: "Engineering Blog",
+                  desc: "Release notes, architecture deep dives & benchmarks",
+                  href: "/blog",
+                },
+                {
+                  title: "Quick Start",
+                  desc: "Index your first repo and run explore in 2 minutes",
+                  href: "/docs/guide/quick-start",
+                },
+                {
+                  title: "System Architecture",
+                  desc: "Storage layout, daemon & MVCC query pipeline",
+                  href: "/docs/dev/architecture",
+                },
+                {
+                  title: "Benchmarks",
+                  desc: "Click 8.1.7 & 39k-file monorepo measurements",
+                  href: "/docs/dev/benchmark-results",
+                },
+                {
+                  title: "FAQ",
+                  desc: "Common questions about indexing & agents",
+                  href: "/docs/reference/faq",
+                },
               ],
             },
           ],
@@ -467,7 +562,8 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
       worktreeB: "Worktree B (refactored)",
       outsideToggleLabel: "Show what leaves your machine",
       bannerTitle: "Working across multiple git branches?",
-      bannerDesc: "Layer-Lens isolates each worktree's callers and impact without re-indexing your codebase.",
+      bannerDesc:
+        "Layer-Lens isolates each worktree's callers and impact without re-indexing your codebase.",
       bannerCta: "Explore Layer-Lens",
       metrics: [
         { value: "9 ms p50", label: "callers & impact latency" },
@@ -486,7 +582,8 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           inputs: "Natural-language business phrases · Project glossary (.rem-graph/terms.json)",
           worksWith: "rem-graph explore · rem-graph terms · rem_graph_explore (MCP)",
           outputs: "Exact symbol anchors · Verbatim source with caller/callee trail",
-          diagramLabel: "Terms Gate pipeline resolving plain-language prompt through glossary match, FTS5 rank, and symbol anchor to strip_ansi at src/click/_compat.py:485",
+          diagramLabel:
+            "Terms Gate pipeline resolving plain-language prompt through glossary match, FTS5 rank, and symbol anchor to strip_ansi at src/click/_compat.py:485",
         },
         "business-flows": {
           tabLabel: "Business Flows",
@@ -499,7 +596,8 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           inputs: "Declared flow steps (.rem-graph/flows/*.json) · Live tree-sitter call index",
           worksWith: "rem-graph flows show · rem_graph_flow (MCP) · CI rem-graph check",
           outputs: "Observed call evidence (1 → 2) · Immediate drift detection on refactors",
-          diagramLabel: "Business Flows verification comparing Worktree A (unstyle to strip_ansi verified) against Worktree B (caller shifted to plain_terminal_text:603)",
+          diagramLabel:
+            "Business Flows verification comparing Worktree A (unstyle to strip_ansi verified) against Worktree B (caller shifted to plain_terminal_text:603)",
         },
         "layer-lens": {
           tabLabel: "Layer-Lens",
@@ -511,7 +609,8 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           inputs: "Base branch index (main) · Per-worktree branch deltas · Target symbol",
           worksWith: "rem-graph layers · rem-graph impact --depth 1 · Parallel AI worktrees",
           outputs: "Branch-isolated callers & impact diff · Zero index duplication",
-          diagramLabel: "Layer-Lens architecture sharing one SQLite/FTS5 base index across parallel git worktrees A and B with isolated impact diff",
+          diagramLabel:
+            "Layer-Lens architecture sharing one SQLite/FTS5 base index across parallel git worktrees A and B with isolated impact diff",
         },
         "local-mcp": {
           tabLabel: "Local CLI & MCP",
@@ -523,7 +622,8 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           inputs: "Local repository files · CLI queries · MCP tool calls (stdio / HTTP)",
           worksWith: "Claude Code · Codex · Cursor · OpenCode · GitHub Copilot · Zed",
           outputs: "Deterministic code context · 9 ms p50 local queries · 100% air-gapped privacy",
-          diagramLabel: "Local CLI and MCP architecture showing zero outbound network egress from developer machine",
+          diagramLabel:
+            "Local CLI and MCP architecture showing zero outbound network egress from developer machine",
         },
       },
     },
@@ -579,10 +679,12 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
         },
       ],
       viewerTitle: "Exploring a large codebase visually?",
-      viewerDesc: "RemGraph Viewer renders interactive Symbol, Flow, and Architecture Map views straight from your local index.",
+      viewerDesc:
+        "RemGraph Viewer renders interactive Symbol, Flow, and Architecture Map views straight from your local index.",
       viewerCta: "Explore Viewer",
       compareTitle: "Still grepping large repos with coding agents?",
-      compareDesc: "Stop burning context windows on blind text search. Compare RemGraph's deterministic local graph against grep/ripgrep & LSP.",
+      compareDesc:
+        "Stop burning context windows on blind text search. Compare RemGraph's deterministic local graph against grep/ripgrep & LSP.",
       compareCta: "Compare with grep & LSP →",
       compareLabel: "COMPARE REMGRAPH APPROACH WITH",
       compareLinks: [
@@ -601,8 +703,10 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
         {
           id: "layer-lens",
           tab: "Layer-Lens",
-          quoteBefore: "“One physical SQLite store on main powers parallel git worktrees in 8.1 s and ",
-          quoteHighlight: "3.0 MiB per isolated child layer — 980× smaller than duplicating the index.",
+          quoteBefore:
+            "“One physical SQLite store on main powers parallel git worktrees in 8.1 s and ",
+          quoteHighlight:
+            "3.0 MiB per isolated child layer — 980× smaller than duplicating the index.",
           quoteAfter: "”",
           author: "MVCC Layered Storage",
           org: "RemGraph Benchmarks",
@@ -615,7 +719,8 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
         {
           id: "terms-gate",
           tab: "Terms Gate",
-          quoteBefore: "“One-line multilingual domain vocabulary mappings lift rem-graph explore hit rate ",
+          quoteBefore:
+            "“One-line multilingual domain vocabulary mappings lift rem-graph explore hit rate ",
           quoteHighlight: "from 17% to 96% on declared team phrases — with zero LLM calls.",
           quoteAfter: "”",
           author: "Deterministic Terms Gate",
@@ -629,8 +734,10 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
         {
           id: "click-walkthrough",
           tab: "9 ms Latency",
-          quoteBefore: "“Verified end-to-end on Click 8.1.7: callers and impact queries resolve in ",
-          quoteHighlight: "9 ms p50 and cleanly separate Worktree A (unstyle:591) from Worktree B (plain_terminal_text:603).",
+          quoteBefore:
+            "“Verified end-to-end on Click 8.1.7: callers and impact queries resolve in ",
+          quoteHighlight:
+            "9 ms p50 and cleanly separate Worktree A (unstyle:591) from Worktree B (plain_terminal_text:603).",
           quoteAfter: "”",
           author: "Reproducible CLI / MCP Proof",
           org: "Click 8.1.7 · 874ca2bc",
@@ -707,7 +814,8 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
       ],
     },
     footer: {
-      tagline: "Deterministic local codebase graph for developers and coding agents. Zero cloud, zero LLM calls.",
+      tagline:
+        "Deterministic local codebase graph for developers and coding agents. Zero cloud, zero LLM calls.",
       copyright: "© 2026 RemGraph · MIT License · ",
       privacyLink: "Local-First Privacy",
       socials: [
@@ -807,17 +915,44 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
             {
               heading: "核心引擎",
               items: [
-                { title: "RemGraph 引擎", desc: "本机 Rust + tree-sitter + SQLite/FTS5 代码图谱", href: "/engine" },
-                { title: "Layer-Lens 分层视图", desc: "按分支隔离的 3.0 MiB 多工作树增量层", href: "/layer-lens", badge: "LAYERS" },
+                {
+                  title: "RemGraph 引擎",
+                  desc: "本机 Rust + tree-sitter + SQLite/FTS5 代码图谱",
+                  href: "/engine",
+                },
+                {
+                  title: "Layer-Lens 分层视图",
+                  desc: "按分支隔离的 3.0 MiB 多工作树增量层",
+                  href: "/layer-lens",
+                  badge: "LAYERS",
+                },
               ],
             },
             {
               heading: "生态工具",
               items: [
-                { title: "RemGraph 浏览器查看器", desc: "交互式符号调用链、业务流程与架构地图", href: "/viewer", badge: "UI" },
-                { title: "CLI 与 MCP 工具", desc: "explore、impact、flows、terms 与 15+ 编码助手", href: "/tools" },
-                { title: "Agent 守护钩子", desc: "search-method-guard、large-read-guard 与 ponytail 纪律", href: "/hooks", badge: "HOOKS" },
-                { title: "Terms 网关与混合检索", desc: "17% → 96% 命中率 + BM25/FTS5 + 32 MB 离线模型", href: "/search" },
+                {
+                  title: "RemGraph 浏览器查看器",
+                  desc: "交互式符号调用链、业务流程与架构地图",
+                  href: "/viewer",
+                  badge: "UI",
+                },
+                {
+                  title: "CLI 与 MCP 工具",
+                  desc: "explore、impact、flows、terms 与 15+ 编码助手",
+                  href: "/tools",
+                },
+                {
+                  title: "Agent 守护钩子",
+                  desc: "search-method-guard、large-read-guard 与 ponytail 纪律",
+                  href: "/hooks",
+                  badge: "HOOKS",
+                },
+                {
+                  title: "Terms 网关与混合检索",
+                  desc: "17% → 96% 命中率 + BM25/FTS5 + 32 MB 离线模型",
+                  href: "/search",
+                },
               ],
             },
           ],
@@ -839,17 +974,42 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
             {
               heading: "AI 编码工作负载",
               items: [
-                { title: "确定性代码 GraphRAG", desc: "Terms Gate + 32 MB 离线词向量 + 9 ms p50 图遍历", href: "/graphrag" },
-                { title: "本机项目记忆", desc: "Git 追踪 Terms 与 Business Flows，零外传", href: "/ai-memory", badge: "NEW" },
-                { title: "智能体代码导航 (MCP)", desc: "为 15+ 编码助手与并行工作树提供确定性 MCP", href: "/agentic-ai" },
+                {
+                  title: "确定性代码 GraphRAG",
+                  desc: "Terms Gate + 32 MB 离线词向量 + 9 ms p50 图遍历",
+                  href: "/graphrag",
+                },
+                {
+                  title: "本机项目记忆",
+                  desc: "Git 追踪 Terms 与 Business Flows，零外传",
+                  href: "/ai-memory",
+                  badge: "NEW",
+                },
+                {
+                  title: "智能体代码导航 (MCP)",
+                  desc: "为 15+ 编码助手与并行工作树提供确定性 MCP",
+                  href: "/agentic-ai",
+                },
               ],
             },
             {
               heading: "代码架构与分析",
               items: [
-                { title: "风险与死代码分析", desc: "影响半径、循环依赖与 Godot 孤立资源审计", href: "/risk-and-dead-code" },
-                { title: "架构探索与映射", desc: "交互式符号视图与跨模块依赖梳理", href: "/architecture-exploration" },
-                { title: "执行流追踪与 CI 门禁", desc: "业务流声明、实测调用证据与 CI 校验", href: "/execution-flow-tracing" },
+                {
+                  title: "风险与死代码分析",
+                  desc: "影响半径、循环依赖与 Godot 孤立资源审计",
+                  href: "/risk-and-dead-code",
+                },
+                {
+                  title: "架构探索与映射",
+                  desc: "交互式符号视图与跨模块依赖梳理",
+                  href: "/architecture-exploration",
+                },
+                {
+                  title: "执行流追踪与 CI 门禁",
+                  desc: "业务流声明、实测调用证据与 CI 校验",
+                  href: "/execution-flow-tracing",
+                },
               ],
               moreLink: { label: "查看全部 →", href: "/use-cases" },
             },
@@ -871,15 +1031,32 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
             {
               heading: "核心能力",
               items: [
-                { title: "企业与团队概览", desc: "旗舰 Layer-Lens、离线零外发隐私与 CI 流程门禁", href: "/enterprise", badge: "TEAMS" },
-                { title: "AI 智能平台", desc: "面向 15+ AI 编码助手的确定性代码智能底座", href: "/ai-platform" },
+                {
+                  title: "企业与团队概览",
+                  desc: "旗舰 Layer-Lens、离线零外发隐私与 CI 流程门禁",
+                  href: "/enterprise",
+                  badge: "TEAMS",
+                },
+                {
+                  title: "AI 智能平台",
+                  desc: "面向 15+ AI 编码助手的确定性代码智能底座",
+                  href: "/ai-platform",
+                },
               ],
             },
             {
               heading: "落地与保障",
               items: [
-                { title: "技术支持与诊断", desc: "本机 --debug-log 排障手册与 GitHub 开源支持", href: "/support" },
-                { title: "本机优先与隐私", desc: "零遥测、零云端上传、零 LLM 调用", href: "/docs/privacy" },
+                {
+                  title: "技术支持与诊断",
+                  desc: "本机 --debug-log 排障手册与 GitHub 开源支持",
+                  href: "/support",
+                },
+                {
+                  title: "本机优先与隐私",
+                  desc: "零遥测、零云端上传、零 LLM 调用",
+                  href: "/docs/privacy",
+                },
               ],
             },
           ],
@@ -897,11 +1074,31 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           sections: [
             {
               items: [
-                { title: "工程博客", desc: "版本发布说明、架构深潜与可复现基准测试", href: "/blog" },
-                { title: "快速上手", desc: "两分钟完成首个仓库索引与 explore 查询", href: "/docs/guide/quick-start" },
-                { title: "系统架构 (English)", desc: "存储布局、共享守护进程与 MVCC 查询流水线", href: "/docs/dev/architecture" },
-                { title: "基准测试结果 (English)", desc: "Click 8.1.7 与 39k 单仓实测数据", href: "/docs/dev/benchmark-results" },
-                { title: "常见问题", desc: "关于索引、分支隔离与编码助手的常见疑问", href: "/docs/reference/faq" },
+                {
+                  title: "工程博客",
+                  desc: "版本发布说明、架构深潜与可复现基准测试",
+                  href: "/blog",
+                },
+                {
+                  title: "快速上手",
+                  desc: "两分钟完成首个仓库索引与 explore 查询",
+                  href: "/docs/guide/quick-start",
+                },
+                {
+                  title: "系统架构 (English)",
+                  desc: "存储布局、共享守护进程与 MVCC 查询流水线",
+                  href: "/docs/dev/architecture",
+                },
+                {
+                  title: "基准测试结果 (English)",
+                  desc: "Click 8.1.7 与 39k 单仓实测数据",
+                  href: "/docs/dev/benchmark-results",
+                },
+                {
+                  title: "常见问题",
+                  desc: "关于索引、分支隔离与编码助手的常见疑问",
+                  href: "/docs/reference/faq",
+                },
               ],
             },
           ],
@@ -993,7 +1190,8 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           inputs: "自然语言业务短语 · 项目术语表 (.rem-graph/terms.json)",
           worksWith: "rem-graph explore · rem-graph terms · rem_graph_explore (MCP)",
           outputs: "精确符号锚点 · 原文代码片段与上下游调用链",
-          diagramLabel: "术语网关流水线：通过术语表匹配、FTS5 排序和符号锚点将业务短语解析到 src/click/_compat.py:485 的 strip_ansi",
+          diagramLabel:
+            "术语网关流水线：通过术语表匹配、FTS5 排序和符号锚点将业务短语解析到 src/click/_compat.py:485 的 strip_ansi",
         },
         "business-flows": {
           tabLabel: "业务流程",
@@ -1006,7 +1204,8 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           inputs: "声明的流程步骤 (.rem-graph/flows/*.json) · 实时 tree-sitter 调用索引",
           worksWith: "rem-graph flows show · rem_graph_flow (MCP) · CI rem-graph check",
           outputs: "实测调用证据 (1 → 2) · 重构导致的链路漂移告警",
-          diagramLabel: "业务流程校验对比：工作树 A 中 unstyle 到 strip_ansi 调用边已验证，工作树 B 中直接调用方切换为 plain_terminal_text:603",
+          diagramLabel:
+            "业务流程校验对比：工作树 A 中 unstyle 到 strip_ansi 调用边已验证，工作树 B 中直接调用方切换为 plain_terminal_text:603",
         },
         "layer-lens": {
           tabLabel: "Layer-Lens",
@@ -1018,7 +1217,8 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           inputs: "主分支基础索引 (main) · 每工作树增量层 · 目标符号",
           worksWith: "rem-graph layers · rem-graph impact --depth 1 · 并行 AI 工作树",
           outputs: "分支隔离的调用方与影响面差异 · 零索引复制",
-          diagramLabel: "Layer-Lens 架构：并行工作树 A 与 B 共享单一 SQLite/FTS5 基础索引并隔离计算 impact 差异",
+          diagramLabel:
+            "Layer-Lens 架构：并行工作树 A 与 B 共享单一 SQLite/FTS5 基础索引并隔离计算 impact 差异",
         },
         "local-mcp": {
           tabLabel: "本机 CLI & MCP",
@@ -1089,7 +1289,8 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
       viewerDesc: "RemGraph 浏览器查看器直读本机索引，呈现交互式符号调用链、业务流程与架构地图。",
       viewerCta: "体验查看器",
       compareTitle: "还在让编码助手靠 grep 硬扫大仓？",
-      compareDesc: "别再把上下文窗口浪费在盲目文本搜索上。直接对比 RemGraph 本机确定性图谱与 grep/ripgrep & LSP。",
+      compareDesc:
+        "别再把上下文窗口浪费在盲目文本搜索上。直接对比 RemGraph 本机确定性图谱与 grep/ripgrep & LSP。",
       compareCta: "对比 grep 与 LSP →",
       compareLabel: "将 REMGRAPH 方案对比",
       compareLinks: [
@@ -1137,7 +1338,8 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           id: "click-walkthrough",
           tab: "9 ms 低延迟",
           quoteBefore: "“在 Click 8.1.7 上端到端复现：callers 与 impact 查询耗时 ",
-          quoteHighlight: "9 ms p50，并准确区分工作树 A (unstyle:591) 与工作树 B (plain_terminal_text:603)。",
+          quoteHighlight:
+            "9 ms p50，并准确区分工作树 A (unstyle:591) 与工作树 B (plain_terminal_text:603)。",
           quoteAfter: "”",
           author: "可复现 CLI / MCP 验证",
           org: "Click 8.1.7 · 874ca2bc",
@@ -1314,17 +1516,44 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
             {
               heading: "ĐỘNG CƠ CỐT LÕI",
               items: [
-                { title: "RemGraph Engine", desc: "Đồ thị mã cục bộ Rust + tree-sitter + SQLite/FTS5", href: "/engine" },
-                { title: "Layer-Lens", desc: "Lớp delta 3.0 MiB tách nhánh cho nhiều git worktree", href: "/layer-lens", badge: "LAYERS" },
+                {
+                  title: "RemGraph Engine",
+                  desc: "Đồ thị mã cục bộ Rust + tree-sitter + SQLite/FTS5",
+                  href: "/engine",
+                },
+                {
+                  title: "Layer-Lens",
+                  desc: "Lớp delta 3.0 MiB tách nhánh cho nhiều git worktree",
+                  href: "/layer-lens",
+                  badge: "LAYERS",
+                },
               ],
             },
             {
               heading: "HỆ SINH THÁI",
               items: [
-                { title: "RemGraph Viewer", desc: "Giao diện xem Symbol, Flow & Bản đồ kiến trúc", href: "/viewer", badge: "UI" },
-                { title: "CLI & Công cụ MCP", desc: "explore, impact, callers, flows, terms & 15+ agent", href: "/tools" },
-                { title: "Agent Guard Hooks", desc: "search-method-guard, large-read-guard & kỷ luật ponytail", href: "/hooks", badge: "HOOKS" },
-                { title: "Terms Gate & Tìm kiếm", desc: "Tỉ lệ trúng 17% → 96% + BM25/FTS5 + 32 MB offline", href: "/search" },
+                {
+                  title: "RemGraph Viewer",
+                  desc: "Giao diện xem Symbol, Flow & Bản đồ kiến trúc",
+                  href: "/viewer",
+                  badge: "UI",
+                },
+                {
+                  title: "CLI & Công cụ MCP",
+                  desc: "explore, impact, callers, flows, terms & 15+ agent",
+                  href: "/tools",
+                },
+                {
+                  title: "Agent Guard Hooks",
+                  desc: "search-method-guard, large-read-guard & kỷ luật ponytail",
+                  href: "/hooks",
+                  badge: "HOOKS",
+                },
+                {
+                  title: "Terms Gate & Tìm kiếm",
+                  desc: "Tỉ lệ trúng 17% → 96% + BM25/FTS5 + 32 MB offline",
+                  href: "/search",
+                },
               ],
             },
           ],
@@ -1346,17 +1575,42 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
             {
               heading: "TÁC VỤ AI",
               items: [
-                { title: "Code GraphRAG xác định", desc: "Terms Gate + embedding 32 MB + duyệt đồ thị 9 ms p50", href: "/graphrag" },
-                { title: "Bộ nhớ dự án cục bộ", desc: "Terms & Business Flows lưu trong Git, zero-egress", href: "/ai-memory", badge: "NEW" },
-                { title: "Agentic AI (MCP)", desc: "Công cụ MCP xác định cho 15+ agent & đa worktree", href: "/agentic-ai" },
+                {
+                  title: "Code GraphRAG xác định",
+                  desc: "Terms Gate + embedding 32 MB + duyệt đồ thị 9 ms p50",
+                  href: "/graphrag",
+                },
+                {
+                  title: "Bộ nhớ dự án cục bộ",
+                  desc: "Terms & Business Flows lưu trong Git, zero-egress",
+                  href: "/ai-memory",
+                  badge: "NEW",
+                },
+                {
+                  title: "Agentic AI (MCP)",
+                  desc: "Công cụ MCP xác định cho 15+ agent & đa worktree",
+                  href: "/agentic-ai",
+                },
               ],
             },
             {
               heading: "PHÂN TÍCH MÃ NGUỒN",
               items: [
-                { title: "Rủi ro & Mã thừa", desc: "Phạm vi ảnh hưởng, phụ thuộc vòng & kiểm toán Godot", href: "/risk-and-dead-code" },
-                { title: "Khám phá Kiến trúc", desc: "Bản đồ symbol trực quan & phụ thuộc liên mô-đun", href: "/architecture-exploration" },
-                { title: "Truy vết Luồng thực thi", desc: "Khai báo luồng nghiệp vụ, cạnh gọi & kiểm tra CI", href: "/execution-flow-tracing" },
+                {
+                  title: "Rủi ro & Mã thừa",
+                  desc: "Phạm vi ảnh hưởng, phụ thuộc vòng & kiểm toán Godot",
+                  href: "/risk-and-dead-code",
+                },
+                {
+                  title: "Khám phá Kiến trúc",
+                  desc: "Bản đồ symbol trực quan & phụ thuộc liên mô-đun",
+                  href: "/architecture-exploration",
+                },
+                {
+                  title: "Truy vết Luồng thực thi",
+                  desc: "Khai báo luồng nghiệp vụ, cạnh gọi & kiểm tra CI",
+                  href: "/execution-flow-tracing",
+                },
               ],
               moreLink: { label: "Xem tất cả →", href: "/use-cases" },
             },
@@ -1378,15 +1632,32 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
             {
               heading: "GIÁ TRỊ CỐT LÕI",
               items: [
-                { title: "Tổng quan Enterprise", desc: "Flagship Layer-Lens, air-gapped & cổng kiểm tra CI flow", href: "/enterprise", badge: "TEAMS" },
-                { title: "Nền tảng AI", desc: "Lớp code intelligence xác định cho 15+ coding agent", href: "/ai-platform" },
+                {
+                  title: "Tổng quan Enterprise",
+                  desc: "Flagship Layer-Lens, air-gapped & cổng kiểm tra CI flow",
+                  href: "/enterprise",
+                  badge: "TEAMS",
+                },
+                {
+                  title: "Nền tảng AI",
+                  desc: "Lớp code intelligence xác định cho 15+ coding agent",
+                  href: "/ai-platform",
+                },
               ],
             },
             {
               heading: "TRIỂN KHAI & HỖ TRỢ",
               items: [
-                { title: "Hỗ trợ & Chẩn đoán", desc: "Lệnh --debug-log cục bộ, issues & kênh bảo trì", href: "/support" },
-                { title: "Quyền riêng tư cục bộ", desc: "Không telemetry, không đám mây, không gọi LLM", href: "/docs/privacy" },
+                {
+                  title: "Hỗ trợ & Chẩn đoán",
+                  desc: "Lệnh --debug-log cục bộ, issues & kênh bảo trì",
+                  href: "/support",
+                },
+                {
+                  title: "Quyền riêng tư cục bộ",
+                  desc: "Không telemetry, không đám mây, không gọi LLM",
+                  href: "/docs/privacy",
+                },
               ],
             },
           ],
@@ -1404,11 +1675,31 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           sections: [
             {
               items: [
-                { title: "Blog kỹ thuật", desc: "Ghi chú phát hành, kiến trúc & benchmark tái lập", href: "/blog" },
-                { title: "Bắt đầu nhanh", desc: "Lập index dự án đầu tiên và chạy explore trong 2 phút", href: "/docs/guide/quick-start" },
-                { title: "Kiến trúc hệ thống (English)", desc: "Bố cục lưu trữ, daemon & đường ống truy vấn MVCC", href: "/docs/dev/architecture" },
-                { title: "Kết quả benchmark (English)", desc: "Số liệu thực tế trên Click 8.1.7 & monorepo 39k tệp", href: "/docs/dev/benchmark-results" },
-                { title: "Câu hỏi thường gặp", desc: "Giải đáp về lập index và tích hợp coding agent", href: "/docs/reference/faq" },
+                {
+                  title: "Blog kỹ thuật",
+                  desc: "Ghi chú phát hành, kiến trúc & benchmark tái lập",
+                  href: "/blog",
+                },
+                {
+                  title: "Bắt đầu nhanh",
+                  desc: "Lập index dự án đầu tiên và chạy explore trong 2 phút",
+                  href: "/docs/guide/quick-start",
+                },
+                {
+                  title: "Kiến trúc hệ thống (English)",
+                  desc: "Bố cục lưu trữ, daemon & đường ống truy vấn MVCC",
+                  href: "/docs/dev/architecture",
+                },
+                {
+                  title: "Kết quả benchmark (English)",
+                  desc: "Số liệu thực tế trên Click 8.1.7 & monorepo 39k tệp",
+                  href: "/docs/dev/benchmark-results",
+                },
+                {
+                  title: "Câu hỏi thường gặp",
+                  desc: "Giải đáp về lập index và tích hợp coding agent",
+                  href: "/docs/reference/faq",
+                },
               ],
             },
           ],
@@ -1481,7 +1772,8 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
       worktreeB: "Worktree B (đã refactor)",
       outsideToggleLabel: "Xem dữ liệu rời khỏi máy của bạn",
       bannerTitle: "Đang làm việc đồng thời trên nhiều nhánh git?",
-      bannerDesc: "Layer-Lens tách biệt caller và vùng ảnh hưởng cho từng worktree mà không cần lập lại index toàn kho mã.",
+      bannerDesc:
+        "Layer-Lens tách biệt caller và vùng ảnh hưởng cho từng worktree mà không cần lập lại index toàn kho mã.",
       bannerCta: "Khám phá Layer-Lens",
       metrics: [
         { value: "9 ms p50", label: "độ trễ callers & impact" },
@@ -1500,7 +1792,8 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           inputs: "Cụm từ nghiệp vụ tự nhiên · Từ điển dự án (.rem-graph/terms.json)",
           worksWith: "rem-graph explore · rem-graph terms · rem_graph_explore (MCP)",
           outputs: "Neo symbol chính xác · Mã nguồn nguyên văn kèm chuỗi caller/callee",
-          diagramLabel: "Đường ống Terms Gate phân giải truy vấn tự nhiên qua khớp từ điển, xếp hạng FTS5 và neo symbol tới strip_ansi tại src/click/_compat.py:485",
+          diagramLabel:
+            "Đường ống Terms Gate phân giải truy vấn tự nhiên qua khớp từ điển, xếp hạng FTS5 và neo symbol tới strip_ansi tại src/click/_compat.py:485",
         },
         "business-flows": {
           tabLabel: "Business Flows",
@@ -1513,7 +1806,8 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           inputs: "Các bước luồng khai báo (.rem-graph/flows/*.json) · Đồ thị gọi tree-sitter",
           worksWith: "rem-graph flows show · rem_graph_flow (MCP) · CI rem-graph check",
           outputs: "Bằng chứng gọi hàm quan sát (1 → 2) · Cảnh báo lệch luồng khi refactor",
-          diagramLabel: "Kiểm chứng Business Flows so sánh Worktree A (unstyle gọi strip_ansi hợp lệ) với Worktree B (caller đổi sang plain_terminal_text:603)",
+          diagramLabel:
+            "Kiểm chứng Business Flows so sánh Worktree A (unstyle gọi strip_ansi hợp lệ) với Worktree B (caller đổi sang plain_terminal_text:603)",
         },
         "layer-lens": {
           tabLabel: "Layer-Lens",
@@ -1525,7 +1819,8 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           inputs: "Index nhánh gốc (main) · Delta riêng theo worktree · Symbol đích",
           worksWith: "rem-graph layers · rem-graph impact --depth 1 · Worktree AI song song",
           outputs: "Khác biệt caller & impact tách theo nhánh · Không nhân bản index",
-          diagramLabel: "Kiến trúc Layer-Lens chia sẻ một cơ sở dữ liệu SQLite/FTS5 cho Worktree A và B với kết quả impact tách biệt",
+          diagramLabel:
+            "Kiến trúc Layer-Lens chia sẻ một cơ sở dữ liệu SQLite/FTS5 cho Worktree A và B với kết quả impact tách biệt",
         },
         "local-mcp": {
           tabLabel: "CLI & MCP cục bộ",
@@ -1537,7 +1832,8 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           inputs: "Tệp mã nguồn cục bộ · Lệnh CLI · Lời gọi công cụ MCP (stdio / HTTP)",
           worksWith: "Claude Code · Codex · Cursor · OpenCode · GitHub Copilot · Zed",
           outputs: "Ngữ cảnh mã xác định · Truy vấn cục bộ 9 ms p50 · 100% riêng tư ngoại tuyến",
-          diagramLabel: "Kiến trúc CLI và MCP cục bộ thể hiện ranh giới mạng không gửi dữ liệu ra ngoài máy",
+          diagramLabel:
+            "Kiến trúc CLI và MCP cục bộ thể hiện ranh giới mạng không gửi dữ liệu ra ngoài máy",
         },
       },
     },
@@ -1593,10 +1889,12 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
         },
       ],
       viewerTitle: "Muốn khám phá kho mã lớn trực quan?",
-      viewerDesc: "RemGraph Viewer hiển thị trực tiếp chế độ xem Symbol, Business Flow và Bản đồ kiến trúc từ index trên máy.",
+      viewerDesc:
+        "RemGraph Viewer hiển thị trực tiếp chế độ xem Symbol, Business Flow và Bản đồ kiến trúc từ index trên máy.",
       viewerCta: "Khám phá Viewer",
       compareTitle: "Vẫn để coding agent grep mò mẫm trên repo lớn?",
-      compareDesc: "Đừng đốt cửa sổ ngữ cảnh vào tìm kiếm văn bản mù quáng. Đối chiếu trực diện RemGraph với grep/ripgrep & LSP.",
+      compareDesc:
+        "Đừng đốt cửa sổ ngữ cảnh vào tìm kiếm văn bản mù quáng. Đối chiếu trực diện RemGraph với grep/ripgrep & LSP.",
       compareCta: "So sánh với grep & LSP →",
       compareLabel: "SO SÁNH CÁCH TIẾP CẬN CỦA REMGRAPH VỚI",
       compareLinks: [
@@ -1615,8 +1913,10 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
         {
           id: "layer-lens",
           tab: "Layer-Lens",
-          quoteBefore: "“Một kho lưu trữ SQLite duy nhất trên main cấp dữ liệu cho worktree song song trong 8.1 s và ",
-          quoteHighlight: "3.0 MiB cho mỗi lớp con tách biệt — nhỏ hơn 980 lần so với nhân bản toàn bộ index.",
+          quoteBefore:
+            "“Một kho lưu trữ SQLite duy nhất trên main cấp dữ liệu cho worktree song song trong 8.1 s và ",
+          quoteHighlight:
+            "3.0 MiB cho mỗi lớp con tách biệt — nhỏ hơn 980 lần so với nhân bản toàn bộ index.",
           quoteAfter: "”",
           author: "Lưu trữ phân lớp MVCC",
           org: "RemGraph Benchmarks",
@@ -1630,7 +1930,8 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           id: "terms-gate",
           tab: "Terms Gate",
           quoteBefore: "“Ánh xạ từ vựng nghiệp vụ một dòng nâng tỉ lệ trúng của rem-graph explore ",
-          quoteHighlight: "từ 17% lên 96% trên các cụm từ đội ngũ khai báo — hoàn toàn không gọi LLM.",
+          quoteHighlight:
+            "từ 17% lên 96% trên các cụm từ đội ngũ khai báo — hoàn toàn không gọi LLM.",
           quoteAfter: "”",
           author: "Cổng thuật ngữ xác định",
           org: "Bộ kiểm thử độ chính xác Explore",
@@ -1643,8 +1944,10 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
         {
           id: "click-walkthrough",
           tab: "Độ trễ 9 ms",
-          quoteBefore: "“Kiểm chứng đầu-cuối trên Click 8.1.7: truy vấn callers và impact hoàn tất trong ",
-          quoteHighlight: "9 ms p50 và tách rõ Worktree A (unstyle:591) khỏi Worktree B (plain_terminal_text:603).",
+          quoteBefore:
+            "“Kiểm chứng đầu-cuối trên Click 8.1.7: truy vấn callers và impact hoàn tất trong ",
+          quoteHighlight:
+            "9 ms p50 và tách rõ Worktree A (unstyle:591) khỏi Worktree B (plain_terminal_text:603).",
           quoteAfter: "”",
           author: "Bằng chứng CLI / MCP tái lập được",
           org: "Click 8.1.7 · 874ca2bc",
@@ -1721,7 +2024,8 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
       ],
     },
     footer: {
-      tagline: "Đồ thị mã nguồn cục bộ xác định cho lập trình viên và coding agent. Không đám mây, không gọi LLM.",
+      tagline:
+        "Đồ thị mã nguồn cục bộ xác định cho lập trình viên và coding agent. Không đám mây, không gọi LLM.",
       copyright: "© 2026 RemGraph · Giấy phép MIT · ",
       privacyLink: "Quyền riêng tư cục bộ",
       socials: [

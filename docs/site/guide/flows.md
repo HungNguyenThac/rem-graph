@@ -17,7 +17,7 @@
 
 - **已建立索引的项目**：先运行 `rem-graph init .`（参见[快速上手](quick-start.md)）。
 - **清晰的业务边界**：聚焦于人们会要求修改的单一具体行为（例如 `"student-enrollment"`），而不是整个架构层（`"services"`）或整个模块。
-- **内置 Agent 指南** *（可选）*：运行 `rem-graph flows guide` 可打印供编码助手在起草或导入流程前阅读的精简规范。
+- **内置 Agent 指南** _（可选）_：运行 `rem-graph flows guide` 可打印供编码助手在起草或导入流程前阅读的精简规范。
 
 ## 核心步骤
 
@@ -108,6 +108,7 @@ rem-graph explore "enroll a student" -p .
 ```
 
 每个步骤会解析为以下四种状态之一：
+
 - `ok`：唯一匹配到一个定义（同一文件中的重载计作一次），或仅含 `file` 的步骤文件存在。
 - `moved`：不再位于声明的 `file` 中，但在另一处有唯一定义（`flows check` 仅报告，不会导致退出码非零）。
 - `ambiguous`：匹配到多个定义（`flows check` 以非零状态码退出，且该步骤不会打标签）。
@@ -133,25 +134,25 @@ rem-graph sync . && rem-graph flows check -p . --dir docs/flows
 
 声明完成后，编码助手在调用既有工具时会自动看到流程信息：
 
-| 工具 / 命令 | 呈现方式 |
-| --- | --- |
-| `rem_graph_explore` / `explore` | 当查询包含**两个及以上词**的流程短语时，回答会在任何源码之前**置顶** `### Flows this question names` 区块（最多 2 条流程，长短语优先，占用不超过约 1/5 篇幅预算），按执行顺序列出角色、符号、`path:line`、`via` 与 `note`。单词短语或命中的步骤符号则在文末 `### Business flows` 中列出（最多 3 条）。 |
-| `rem_graph_flow` | 直接读取流程：不传 `id` 返回所有流程列表及步骤状态；传入 `id` 返回完整骨架（`detail: "full"`，默认）或精简结构（`detail: "outline"`，省略 `note` 与函数签名）。 |
-| `rem_graph_node` / `node` | 当查看的符号属于某条有效流程步骤时，在文末附加 `### Business flows`。 |
-| `rem_graph_impact` / `impact` | 文末附加 `### Business flows`（`impact --json` 中新增 `flows` 字段）。 |
-| `rem_graph_semantic` / `semantic` | 返回新增的 `flows` 数组（`[{"id", "title", "steps", "phrase"}]`），截断时附带 `moreFlows`。 |
-| `rem_graph_status` / `status` | 输出汇总行（例如 `Flows: 55, 1 step missing`）。 |
+| 工具 / 命令                       | 呈现方式                                                                                                                                                                                                                                                                                               |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `rem_graph_explore` / `explore`   | 当查询包含**两个及以上词**的流程短语时，回答会在任何源码之前**置顶** `### Flows this question names` 区块（最多 2 条流程，长短语优先，占用不超过约 1/5 篇幅预算），按执行顺序列出角色、符号、`path:line`、`via` 与 `note`。单词短语或命中的步骤符号则在文末 `### Business flows` 中列出（最多 3 条）。 |
+| `rem_graph_flow`                  | 直接读取流程：不传 `id` 返回所有流程列表及步骤状态；传入 `id` 返回完整骨架（`detail: "full"`，默认）或精简结构（`detail: "outline"`，省略 `note` 与函数签名）。                                                                                                                                        |
+| `rem_graph_node` / `node`         | 当查看的符号属于某条有效流程步骤时，在文末附加 `### Business flows`。                                                                                                                                                                                                                                  |
+| `rem_graph_impact` / `impact`     | 文末附加 `### Business flows`（`impact --json` 中新增 `flows` 字段）。                                                                                                                                                                                                                                 |
+| `rem_graph_semantic` / `semantic` | 返回新增的 `flows` 数组（`[{"id", "title", "steps", "phrase"}]`），截断时附带 `moreFlows`。                                                                                                                                                                                                            |
+| `rem_graph_status` / `status`     | 输出汇总行（例如 `Flows: 55, 1 step missing`）。                                                                                                                                                                                                                                                       |
 
 ## 故障排查
 
-| 现象 | 可能原因 | 解决方法 |
-| --- | --- | --- |
-| `flows check` 对某步骤报 `ambiguous` | 裸符号名（如 `create`）在索引中命中多个定义。 | 写全为 `Class.method`（或 `Module::fn`），或为该步骤补充 `"file": "path/to/file"`。 |
-| `flows check` 报 `moved` | 符号已迁移至其他文件，但步骤中仍保留旧的 `"file"` 路径。 | 将 `"file"` 更新为新路径后重新运行 `rem-graph flows check -p .`。 |
-| 某个流程 JSON 被跳过但查询未报错 | JSON 语法有误、存在未知键，或 `id` 与文件名 `<id>.json` 不一致。 | 运行 `rem-graph flows check -p .` 查看具体校验错误并修正。 |
-| 在 `explore` 中用流程的 `phrases` 提问却找不到代码 | 流程的 `phrases` 不会修改搜索词，只负责在回答中附带流程区块。 | 为该短语添加一条指向流程 `entry` 符号的[项目术语](terms.md)。 |
-| `flows show <id> --outline --json` 执行报错 | `--outline` 是面向人类阅读的精简视图，不能与 `--json` 同时使用。 | 需要结构化输出请用 `rem-graph flows show <id> --json`（或在 MCP 中调用 `rem_graph_flow` 并传 `detail: "outline"`）。 |
-| `flows touched` 将步骤列在 `unresolvedSteps` 中 | 该步骤符号处于 `missing` 状态且未声明 `file`，无法判断 diff 影响。 | 先用 `rem-graph flows check -p .` 修复缺失符号，再重新运行 `flows touched`。 |
+| 现象                                               | 可能原因                                                           | 解决方法                                                                                                             |
+| -------------------------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| `flows check` 对某步骤报 `ambiguous`               | 裸符号名（如 `create`）在索引中命中多个定义。                      | 写全为 `Class.method`（或 `Module::fn`），或为该步骤补充 `"file": "path/to/file"`。                                  |
+| `flows check` 报 `moved`                           | 符号已迁移至其他文件，但步骤中仍保留旧的 `"file"` 路径。           | 将 `"file"` 更新为新路径后重新运行 `rem-graph flows check -p .`。                                                    |
+| 某个流程 JSON 被跳过但查询未报错                   | JSON 语法有误、存在未知键，或 `id` 与文件名 `<id>.json` 不一致。   | 运行 `rem-graph flows check -p .` 查看具体校验错误并修正。                                                           |
+| 在 `explore` 中用流程的 `phrases` 提问却找不到代码 | 流程的 `phrases` 不会修改搜索词，只负责在回答中附带流程区块。      | 为该短语添加一条指向流程 `entry` 符号的[项目术语](terms.md)。                                                        |
+| `flows show <id> --outline --json` 执行报错        | `--outline` 是面向人类阅读的精简视图，不能与 `--json` 同时使用。   | 需要结构化输出请用 `rem-graph flows show <id> --json`（或在 MCP 中调用 `rem_graph_flow` 并传 `detail: "outline"`）。 |
+| `flows touched` 将步骤列在 `unresolvedSteps` 中    | 该步骤符号处于 `missing` 状态且未声明 `file`，无法判断 diff 影响。 | 先用 `rem-graph flows check -p .` 修复缺失符号，再重新运行 `flows touched`。                                         |
 
 ## 最佳实践
 
@@ -161,15 +162,15 @@ rem-graph sync . && rem-graph flows check -p . --dir docs/flows
 
 ## 速查表
 
-| 操作 | 命令 / 路径 |
-| --- | --- |
-| 默认流程目录 | `.rem-graph/flows/<id>.json` |
-| 打印 Agent 编写规范 | `rem-graph flows guide` |
-| 从入口符号生成流程草稿 | `rem-graph flows draft Class.method -p . --depth 3` |
-| 导入 / 覆盖流程 JSON | `rem-graph flows import flow.json -p . [--force]` |
-| 列出所有流程与步骤状态 | `rem-graph flows list -p .` |
-| 查看完整骨架 / 精简大纲 | `rem-graph flows show <id> -p . [--outline]` |
-| 校验全部流程（CI 门禁） | `rem-graph sync . && rem-graph flows check -p . --dir docs/flows` |
+| 操作                     | 命令 / 路径                                                           |
+| ------------------------ | --------------------------------------------------------------------- |
+| 默认流程目录             | `.rem-graph/flows/<id>.json`                                          |
+| 打印 Agent 编写规范      | `rem-graph flows guide`                                               |
+| 从入口符号生成流程草稿   | `rem-graph flows draft Class.method -p . --depth 3`                   |
+| 导入 / 覆盖流程 JSON     | `rem-graph flows import flow.json -p . [--force]`                     |
+| 列出所有流程与步骤状态   | `rem-graph flows list -p .`                                           |
+| 查看完整骨架 / 精简大纲  | `rem-graph flows show <id> -p . [--outline]`                          |
+| 校验全部流程（CI 门禁）  | `rem-graph sync . && rem-graph flows check -p . --dir docs/flows`     |
 | 检查 git diff 触及的流程 | `rem-graph sync . && rem-graph flows touched -p . --base origin/main` |
 
 ## 延伸阅读

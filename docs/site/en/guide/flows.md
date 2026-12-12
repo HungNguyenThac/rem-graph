@@ -8,8 +8,8 @@ Declare once which symbols, events, jobs, UI screens, configs, and tests make up
 
 A static call graph follows direct imports and function calls, but real features cross boundaries the graph cannot see statically: message buses, background queues, injected interfaces, UI views, config files, and end-to-end specs. A **business flow** records those landmarks once so the next developer or agent extends the existing flow instead of building a parallel copy.
 
-- **A flow** answers *"what else belongs to this behavior?"* after the reader has found a symbol or used a flow phrase.
-- **A term** answers *"which symbol do these domain words mean?"* and changes what `explore` and `semantic` search for.
+- **A flow** answers _"what else belongs to this behavior?"_ after the reader has found a symbol or used a flow phrase.
+- **A term** answers _"which symbol do these domain words mean?"_ and changes what `explore` and `semantic` search for.
 
 Flow `phrases` **never** change what is searched. For any phrase written in domain words that do not appear in the codebase, pair the flow with a [Project term](terms.md) pointing to the flow's `entry` symbol.
 
@@ -17,7 +17,7 @@ Flow `phrases` **never** change what is searched. For any phrase written in doma
 
 - **Indexed project**: Run `rem-graph init .` (see [Quick start](quick-start.md)).
 - **Real behavior boundaries**: Identify one concrete behavior someone would ask to change (for example `"student-enrollment"`), not an entire layer (`"services"`) or module.
-- **Built-in agent guide** *(optional)*: Run `rem-graph flows guide` to print the concise authoring rules that coding agents read before drafting or importing a flow.
+- **Built-in agent guide** _(optional)_: Run `rem-graph flows guide` to print the concise authoring rules that coding agents read before drafting or importing a flow.
 
 ## Core steps
 
@@ -108,6 +108,7 @@ rem-graph explore "enroll a student" -p .
 ```
 
 Each step resolves to one of four states:
+
 - `ok`: exactly one matching definition (overloads in one file count once), or the file exists for a file-only step.
 - `moved`: no longer in its declared `file`, but uniquely defined in one other file (reported by `flows check`, does not fail exit code).
 - `ambiguous`: multiple definitions match (exits non-zero in `flows check` and labels nothing).
@@ -133,25 +134,25 @@ rem-graph sync . && rem-graph flows check -p . --dir docs/flows
 
 Once declared, flows surface automatically across the tools agents already call:
 
-| Tool / Command | How flows appear |
-| --- | --- |
-| `rem_graph_explore` / `explore` | If the query uses a **multi-word** flow phrase, the answer **opens** with a `### Flows this question names` block (up to 2 flows, longest phrase first, capped at ~1/5 of the answer budget) showing steps, `path:line`, `via`, and `note` ahead of any source code. Single-word phrases or matched step symbols appear in a closing `### Business flows` section (up to 3 flows). |
-| `rem_graph_flow` | Reads flows directly: omit `id` to list all flows and step health; pass `id` for the full skeleton (`detail: "full"`, default) or compact structure (`detail: "outline"`, omitting notes and signatures). |
-| `rem_graph_node` / `node` | Appends `### Business flows` when the inspected symbol belongs to a resolved flow step. |
-| `rem_graph_impact` / `impact` | Appends `### Business flows` (and adds a `flows` field in `impact --json`). |
-| `rem_graph_semantic` / `semantic` | Adds a `flows` array (`[{"id", "title", "steps", "phrase"}]`) and `moreFlows` when truncated. |
-| `rem_graph_status` / `status` | Prints a summary line (for example `Flows: 55, 1 step missing`). |
+| Tool / Command                    | How flows appear                                                                                                                                                                                                                                                                                                                                                                   |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rem_graph_explore` / `explore`   | If the query uses a **multi-word** flow phrase, the answer **opens** with a `### Flows this question names` block (up to 2 flows, longest phrase first, capped at ~1/5 of the answer budget) showing steps, `path:line`, `via`, and `note` ahead of any source code. Single-word phrases or matched step symbols appear in a closing `### Business flows` section (up to 3 flows). |
+| `rem_graph_flow`                  | Reads flows directly: omit `id` to list all flows and step health; pass `id` for the full skeleton (`detail: "full"`, default) or compact structure (`detail: "outline"`, omitting notes and signatures).                                                                                                                                                                          |
+| `rem_graph_node` / `node`         | Appends `### Business flows` when the inspected symbol belongs to a resolved flow step.                                                                                                                                                                                                                                                                                            |
+| `rem_graph_impact` / `impact`     | Appends `### Business flows` (and adds a `flows` field in `impact --json`).                                                                                                                                                                                                                                                                                                        |
+| `rem_graph_semantic` / `semantic` | Adds a `flows` array (`[{"id", "title", "steps", "phrase"}]`) and `moreFlows` when truncated.                                                                                                                                                                                                                                                                                      |
+| `rem_graph_status` / `status`     | Prints a summary line (for example `Flows: 55, 1 step missing`).                                                                                                                                                                                                                                                                                                                   |
 
 ## Troubleshooting
 
-| Symptom | Cause | Fix |
-| --- | --- | --- |
-| `flows check` fails with `ambiguous` on a step | Bare symbol name (like `create`) matches multiple definitions in the index. | Qualify the symbol as `Class.method` (or `Module::fn`) and/or add `"file": "path/to/file"` to the step. |
-| `flows check` reports `moved` | The symbol was moved to another file while the step still declares the old `"file"` path. | Update the step's `"file"` field to the new path and re-run `rem-graph flows check -p .`. |
-| A flow JSON file is ignored without failing queries | The file contains invalid JSON, an unknown key, or an `id` that does not match `<id>.json`. | Run `rem-graph flows check -p .` to see the exact validation error and fix the JSON schema. |
-| Asking a flow's phrase in `explore` finds no code | Flow `phrases` never alter search queries—they only attach flow blocks to queries. | Add a matching [Project term](terms.md) mapping that phrase to the flow's `entry` symbol. |
-| `flows show <id> --outline --json` exits with an error | `--outline` is a human-readable compact view and does not combine with `--json`. | Use `rem-graph flows show <id> --json` for structured output (or `rem_graph_flow` with `detail: "outline"` over MCP). |
-| `flows touched` lists steps under `unresolvedSteps` | A step's symbol is `missing` and has no declared `file`, so its diff impact is unknown. | Fix the missing symbol first via `rem-graph flows check -p .`, then re-run `flows touched`. |
+| Symptom                                                | Cause                                                                                       | Fix                                                                                                                   |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `flows check` fails with `ambiguous` on a step         | Bare symbol name (like `create`) matches multiple definitions in the index.                 | Qualify the symbol as `Class.method` (or `Module::fn`) and/or add `"file": "path/to/file"` to the step.               |
+| `flows check` reports `moved`                          | The symbol was moved to another file while the step still declares the old `"file"` path.   | Update the step's `"file"` field to the new path and re-run `rem-graph flows check -p .`.                             |
+| A flow JSON file is ignored without failing queries    | The file contains invalid JSON, an unknown key, or an `id` that does not match `<id>.json`. | Run `rem-graph flows check -p .` to see the exact validation error and fix the JSON schema.                           |
+| Asking a flow's phrase in `explore` finds no code      | Flow `phrases` never alter search queries—they only attach flow blocks to queries.          | Add a matching [Project term](terms.md) mapping that phrase to the flow's `entry` symbol.                             |
+| `flows show <id> --outline --json` exits with an error | `--outline` is a human-readable compact view and does not combine with `--json`.            | Use `rem-graph flows show <id> --json` for structured output (or `rem_graph_flow` with `detail: "outline"` over MCP). |
+| `flows touched` lists steps under `unresolvedSteps`    | A step's symbol is `missing` and has no declared `file`, so its diff impact is unknown.     | Fix the missing symbol first via `rem-graph flows check -p .`, then re-run `flows touched`.                           |
 
 ## Best practices
 
@@ -161,16 +162,16 @@ Once declared, flows surface automatically across the tools agents already call:
 
 ## Cheatsheet
 
-| Task | Command / Path |
-| --- | --- |
-| Default flows directory | `.rem-graph/flows/<id>.json` |
-| Print authoring rules for agents | `rem-graph flows guide` |
-| Draft a flow from an entry symbol | `rem-graph flows draft Class.method -p . --depth 3` |
-| Import / overwrite a flow JSON | `rem-graph flows import flow.json -p . [--force]` |
-| List all flows and step health | `rem-graph flows list -p .` |
-| Show full skeleton / compact outline | `rem-graph flows show <id> -p . [--outline]` |
-| Validate all flows (CI gate) | `rem-graph sync . && rem-graph flows check -p . --dir docs/flows` |
-| Check flows touched by git diff | `rem-graph sync . && rem-graph flows touched -p . --base origin/main` |
+| Task                                 | Command / Path                                                        |
+| ------------------------------------ | --------------------------------------------------------------------- |
+| Default flows directory              | `.rem-graph/flows/<id>.json`                                          |
+| Print authoring rules for agents     | `rem-graph flows guide`                                               |
+| Draft a flow from an entry symbol    | `rem-graph flows draft Class.method -p . --depth 3`                   |
+| Import / overwrite a flow JSON       | `rem-graph flows import flow.json -p . [--force]`                     |
+| List all flows and step health       | `rem-graph flows list -p .`                                           |
+| Show full skeleton / compact outline | `rem-graph flows show <id> -p . [--outline]`                          |
+| Validate all flows (CI gate)         | `rem-graph sync . && rem-graph flows check -p . --dir docs/flows`     |
+| Check flows touched by git diff      | `rem-graph sync . && rem-graph flows touched -p . --base origin/main` |
 
 ## Further reading
 

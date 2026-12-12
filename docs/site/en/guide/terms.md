@@ -8,8 +8,8 @@ Bridge the vocabulary your team uses in tickets, chats, and product specs to the
 
 A **term** maps a phrase people type to symbol names that the code itself does not use: domain jargon, non-English phrases, or internal nicknames. When a query contains that phrase, `explore` and `semantic` (both CLI and MCP) append the mapped symbol names and search for them as if the caller had spelled them out.
 
-- **Use a term** when people ask in words that do not appear in the code (*"these words mean that code"*). Terms change **what is searched**.
-- **Use a business flow** when a reader has already found the code and needs to know every landmark belonging to the same behavior (*"these parts make up one behavior"*). Flow phrases do not change what is searched.
+- **Use a term** when people ask in words that do not appear in the code (_"these words mean that code"_). Terms change **what is searched**.
+- **Use a business flow** when a reader has already found the code and needs to know every landmark belonging to the same behavior (_"these parts make up one behavior"_). Flow phrases do not change what is searched.
 
 When a feature is known by a domain phrase not present in source identifiers, declare **both**: the term finds the entry symbol, and the flow explains the rest of the behavior.
 
@@ -19,7 +19,7 @@ In the [benchmark comparison](../../../benchmark-comparison.md#terms) across 84 
 
 - **Indexed project**: Run `rem-graph init .` (see [Quick start](quick-start.md)) so symbol names can be verified against a current index.
 - **Real domain phrases**: Collect phrases from actual issues, PRs, support tickets, or docs rather than inventing synonyms.
-- **Built-in agent guide** *(optional)*: Run `rem-graph terms guide` any time to print the concise authoring rules that coding agents read before editing the table.
+- **Built-in agent guide** _(optional)_: Run `rem-graph terms guide` any time to print the concise authoring rules that coding agents read before editing the table.
 
 ## Core steps
 
@@ -98,6 +98,7 @@ rem-graph semantic "where is sign up handled" -p .
 ```
 
 In `semantic` output:
+
 - `terms` lists `[{"phrase", "names"}]` showing how the question was expanded (and `missing` if an applied target does not exist in the index).
 - Each result's `matched` field shows which search terms its text or path matched.
 
@@ -113,26 +114,26 @@ Finally, ask the same question **without** the term. If the right code already r
 
 Understanding how RemGraph matches phrases prevents subtle misses and collisions:
 
-| Rule | Behavior | Example |
-| --- | --- | --- |
-| Whole-word, ordered, case-insensitive | Words must appear in order; surrounding words do not block matching. | `"where is sign up handled"` matches `"sign up"`. |
-| English inflection | Multi-word phrases match plurals (`-s`, `-es`, `-ies`) and `-ing`/`-ed`. Single-word phrases match plurals only. | `"refund order"` matches `"refunded orders"`. |
-| Connector words | Up to 3 consecutive articles / "to be" verbs (`the`, `a`, `an`, `is`, `are`, `was`, `were`, `be`, `been`, `being`) may appear between words. With `ignore_diacritics = true`, `an` is excluded. | `"refund order"` matches `"refund the order"`. |
-| Irregular forms & word order | Irregular forms and reversed order do **not** match automatically; declare each variant people use. | `"enroll"` ≠ `"enrollment"`; `"order is refunded"` ≠ `"refund order"`. |
-| Identifiers are atomic | Code identifiers (`load_user`, `UserService.save`, `Store::put`) count as one word, so phrases never match inside them. | `"user"` does not match inside `load_user`. |
-| Overlap precedence | Longest phrase (most words) wins, then closer spelling (exact → plural → `-ing`/`-ed`), then earlier position. | `"cancel sign up"` overrides `"sign up"`. |
-| Diacritics | Set `[terms] ignore_diacritics = true` to fold accents (e.g., Vietnamese or French). | `"cafe"` matches `"café"`. |
-| Word boundaries | Words are split by whitespace and punctuation; unspaced scripts (Chinese, Japanese, Thai) do not match sub-phrases inside continuous text. | Use space-delimited terms or English/code keywords. |
+| Rule                                  | Behavior                                                                                                                                                                                        | Example                                                                |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Whole-word, ordered, case-insensitive | Words must appear in order; surrounding words do not block matching.                                                                                                                            | `"where is sign up handled"` matches `"sign up"`.                      |
+| English inflection                    | Multi-word phrases match plurals (`-s`, `-es`, `-ies`) and `-ing`/`-ed`. Single-word phrases match plurals only.                                                                                | `"refund order"` matches `"refunded orders"`.                          |
+| Connector words                       | Up to 3 consecutive articles / "to be" verbs (`the`, `a`, `an`, `is`, `are`, `was`, `were`, `be`, `been`, `being`) may appear between words. With `ignore_diacritics = true`, `an` is excluded. | `"refund order"` matches `"refund the order"`.                         |
+| Irregular forms & word order          | Irregular forms and reversed order do **not** match automatically; declare each variant people use.                                                                                             | `"enroll"` ≠ `"enrollment"`; `"order is refunded"` ≠ `"refund order"`. |
+| Identifiers are atomic                | Code identifiers (`load_user`, `UserService.save`, `Store::put`) count as one word, so phrases never match inside them.                                                                         | `"user"` does not match inside `load_user`.                            |
+| Overlap precedence                    | Longest phrase (most words) wins, then closer spelling (exact → plural → `-ing`/`-ed`), then earlier position.                                                                                  | `"cancel sign up"` overrides `"sign up"`.                              |
+| Diacritics                            | Set `[terms] ignore_diacritics = true` to fold accents (e.g., Vietnamese or French).                                                                                                            | `"cafe"` matches `"café"`.                                             |
+| Word boundaries                       | Words are split by whitespace and punctuation; unspaced scripts (Chinese, Japanese, Thai) do not match sub-phrases inside continuous text.                                                      | Use space-delimited terms or English/code keywords.                    |
 
 ## Troubleshooting
 
-| Symptom | Cause | Fix |
-| --- | --- | --- |
-| No terms apply at all, yet queries still return results | A single error (invalid JSON, unknown top-level key, empty phrase, or a symbol name containing a space) disables the whole table silently on query paths; a warning is logged to `stderr` or `daemon.log`. | Run `rem-graph terms check -p .` to see the exact parse/validation error, fix `terms.json`, and re-run `terms check`. |
-| Two phrases in `terms.json` neither apply | Both phrases normalize to the same word sequence (e.g., `"Sign-Up"` and `"sign up"`, `"café"` and `"cafe"` with `ignore_diacritics = true`, or duplicate JSON keys). | Remove the duplicate or disambiguate the phrases, then verify with `rem-graph terms check -p .`. |
-| `explore` prints `Term "<phrase>" names <name>, which the index does not define.` | A mapped symbol was renamed, deleted, or misspelled. | Run `rem-graph search <new-name> -p .` to find the updated symbol, update `terms.json`, and run `rem-graph terms check -p .`. |
-| `[terms] file` is ignored with a warning | The path is absolute, contains `..`, is a symlink, is not a regular file, or exceeds 1 MiB. | Use a project-relative path to a regular file under 1 MiB (e.g., `file = "docs/rem-graph-terms.json"`). |
-| `rem-graph node` does not display the declared term label on a symbol | The phrase maps to an ambiguous name that resolves to multiple definitions. | Narrow the name to `Class.method` so it resolves uniquely; search expansion still works either way, while `node` only labels unambiguous definitions. |
+| Symptom                                                                           | Cause                                                                                                                                                                                                      | Fix                                                                                                                                                   |
+| --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| No terms apply at all, yet queries still return results                           | A single error (invalid JSON, unknown top-level key, empty phrase, or a symbol name containing a space) disables the whole table silently on query paths; a warning is logged to `stderr` or `daemon.log`. | Run `rem-graph terms check -p .` to see the exact parse/validation error, fix `terms.json`, and re-run `terms check`.                                 |
+| Two phrases in `terms.json` neither apply                                         | Both phrases normalize to the same word sequence (e.g., `"Sign-Up"` and `"sign up"`, `"café"` and `"cafe"` with `ignore_diacritics = true`, or duplicate JSON keys).                                       | Remove the duplicate or disambiguate the phrases, then verify with `rem-graph terms check -p .`.                                                      |
+| `explore` prints `Term "<phrase>" names <name>, which the index does not define.` | A mapped symbol was renamed, deleted, or misspelled.                                                                                                                                                       | Run `rem-graph search <new-name> -p .` to find the updated symbol, update `terms.json`, and run `rem-graph terms check -p .`.                         |
+| `[terms] file` is ignored with a warning                                          | The path is absolute, contains `..`, is a symlink, is not a regular file, or exceeds 1 MiB.                                                                                                                | Use a project-relative path to a regular file under 1 MiB (e.g., `file = "docs/rem-graph-terms.json"`).                                               |
+| `rem-graph node` does not display the declared term label on a symbol             | The phrase maps to an ambiguous name that resolves to multiple definitions.                                                                                                                                | Narrow the name to `Class.method` so it resolves uniquely; search expansion still works either way, while `node` only labels unambiguous definitions. |
 
 ## Best practices
 
@@ -142,14 +143,14 @@ Understanding how RemGraph matches phrases prevents subtle misses and collisions
 
 ## Cheatsheet
 
-| Task | Command / Path |
-| --- | --- |
-| Default terms file | `.rem-graph/terms.json` |
-| Print authoring rules for agents | `rem-graph terms guide` |
-| Sync & validate all declared terms | `rem-graph sync . && rem-graph terms check -p .` |
-| Verify a single symbol name | `rem-graph search Class.method -p .` |
+| Task                                     | Command / Path                                   |
+| ---------------------------------------- | ------------------------------------------------ |
+| Default terms file                       | `.rem-graph/terms.json`                          |
+| Print authoring rules for agents         | `rem-graph terms guide`                          |
+| Sync & validate all declared terms       | `rem-graph sync . && rem-graph terms check -p .` |
+| Verify a single symbol name              | `rem-graph search Class.method -p .`             |
 | Inspect applied terms in semantic search | `rem-graph semantic "YOUR_DOMAIN_QUESTION" -p .` |
-| Check project-wide term health | `rem-graph status -p .` |
+| Check project-wide term health           | `rem-graph status -p .`                          |
 
 ## Further reading
 

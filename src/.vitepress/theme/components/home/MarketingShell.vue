@@ -3,13 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useData, useRoute } from "vitepress";
 import { gsap } from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
-import {
-  HOME_COPY,
-  type HomeLocale,
-  LOCALE_LINKS,
-  REPO_URL,
-  localizePath,
-} from "./data";
+import { HOME_COPY, type HomeLocale, LOCALE_LINKS, REPO_URL, localizePath } from "./data";
 
 const LOCALE_HREFLANG: Record<HomeLocale, string> = {
   zh: "zh-CN",
@@ -61,7 +55,8 @@ const isDarkClient = computed(() => isHydrated.value && isDark.value);
 const isDarkNav = computed(() => isDarkClient.value || isOverDarkBand.value);
 const link = (href: string) => localizePath(href, props.locale);
 
-const localeHomeHref = (targetLocale: HomeLocale) => (targetLocale === "en" ? "/" : `/${targetLocale}/`);
+const localeHomeHref = (targetLocale: HomeLocale) =>
+  targetLocale === "en" ? "/" : `/${targetLocale}/`;
 
 const normalizeSubpagePath = (rawPath: string): string => {
   const trimmed = rawPath.trim().replace(/\/+$/, "");
@@ -196,7 +191,8 @@ const INTERACTIVE_CARD_SELECTOR =
 const FLUSH_GRID_CARD_SELECTOR = "a.rgh-uc-card, a.rgh-trio-card, a.rgh-cs-card";
 const SUBTLE_ITEM_SELECTOR = "details.rgh-prim-faq-item";
 const CARD_ICON_SELECTOR = ".rgh-uc-icon, .rgh-icon-box, .rgh-hub-icon-wrap";
-const CARD_CTA_SELECTOR = ".rgh-inline-link, .rgh-cs-card-cta, .rgh-trending-cta, .rgh-btn-outline, .rgh-btn-orange";
+const CARD_CTA_SELECTOR =
+  ".rgh-inline-link, .rgh-cs-card-cta, .rgh-trending-cta, .rgh-btn-outline, .rgh-btn-orange";
 
 let hoveredCard: HTMLElement | null = null;
 
@@ -213,9 +209,21 @@ const animateCardHover = (card: HTMLElement, entering: boolean) => {
         gsap.to(label, { x: 2, duration: 0.22, ease: "power2.out", overwrite: "auto" });
       }
     } else {
-      gsap.to(card, { y: 0, duration: 0.22, ease: "power2.out", overwrite: "auto", clearProps: "transform" });
+      gsap.to(card, {
+        y: 0,
+        duration: 0.22,
+        ease: "power2.out",
+        overwrite: "auto",
+        clearProps: "transform",
+      });
       if (label) {
-        gsap.to(label, { x: 0, duration: 0.22, ease: "power2.out", overwrite: "auto", clearProps: "transform" });
+        gsap.to(label, {
+          x: 0,
+          duration: 0.22,
+          ease: "power2.out",
+          overwrite: "auto",
+          clearProps: "transform",
+        });
       }
     }
     return;
@@ -281,7 +289,8 @@ const animateCardHover = (card: HTMLElement, entering: boolean) => {
 };
 
 const onRootMouseOver = (e: MouseEvent) => {
-  const target = (e.target as HTMLElement | null)?.closest<HTMLElement>(INTERACTIVE_CARD_SELECTOR) ?? null;
+  const target =
+    (e.target as HTMLElement | null)?.closest<HTMLElement>(INTERACTIVE_CARD_SELECTOR) ?? null;
   if (target === hoveredCard) return;
   if (hoveredCard) animateCardHover(hoveredCard, false);
   hoveredCard = target;
@@ -338,16 +347,18 @@ onMounted(() => {
           });
         });
 
-        rootEl.querySelectorAll<HTMLElement>(".rgh-prim-banner-card, .js-reveal-up").forEach((el) => {
-          gsap.from(el, {
-            y: 24,
-            opacity: 0,
-            duration: 0.65,
-            ease: "power3.out",
-            clearProps: "transform,opacity",
-            scrollTrigger: { trigger: el, start: "top 86%", once: true },
+        rootEl
+          .querySelectorAll<HTMLElement>(".rgh-prim-banner-card, .js-reveal-up")
+          .forEach((el) => {
+            gsap.from(el, {
+              y: 24,
+              opacity: 0,
+              duration: 0.65,
+              ease: "power3.out",
+              clearProps: "transform,opacity",
+              scrollTrigger: { trigger: el, start: "top 86%", once: true },
+            });
           });
-        });
 
         rootEl.querySelectorAll<HTMLElement>(".rgh-prim-faq").forEach((section) => {
           const items = section.querySelectorAll(".rgh-prim-faq-item");
@@ -409,7 +420,8 @@ defineExpose({ rootRef });
         target="_blank"
         rel="noopener noreferrer"
         :aria-label="`RemGraph ${releaseVersion} release notes`"
-      >{{ releaseVersion }}</a>
+        >{{ releaseVersion }}</a
+      >
       <span class="rgh-announcement-label">{{ copy.announcementLabel }}</span>
       <a :href="link('/layer-lens')">
         {{ copy.announcementLink }}
@@ -432,8 +444,7 @@ defineExpose({ rootRef });
                 :key="group.id"
                 class="rgh-nav-item"
                 @mouseenter="openMenuOnHover(group.id)"
-                @mouseleave="scheduleCloseMenu"
-              >
+                @mouseleave="scheduleCloseMenu">
                 <button
                   :ref="(el) => setDropdownTrigger(group.id, el)"
                   type="button"
@@ -442,8 +453,7 @@ defineExpose({ rootRef });
                   aria-haspopup="true"
                   :aria-expanded="openMenu === group.id ? 'true' : 'false'"
                   :aria-controls="`rgh-dd-${group.id}`"
-                  @click="toggleMenuOnClick(group.id)"
-                >
+                  @click="toggleMenuOnClick(group.id)">
                   <span>{{ group.label }}</span>
                   <span class="rgh-chevron" aria-hidden="true">▾</span>
                 </button>
@@ -451,17 +461,12 @@ defineExpose({ rootRef });
                   v-if="openMenu === group.id"
                   :id="`rgh-dd-${group.id}`"
                   class="rgh-dropdown"
-                  :class="group.layout === 'wide' ? 'is-wide' : 'is-compact'"
-                >
-                  <div
-                    class="rgh-mega-grid"
-                    :class="{ 'is-two-col': group.sections.length > 1 }"
-                  >
+                  :class="group.layout === 'wide' ? 'is-wide' : 'is-compact'">
+                  <div class="rgh-mega-grid" :class="{ 'is-two-col': group.sections.length > 1 }">
                     <div
                       v-for="(section, sIdx) in group.sections"
                       :key="section.heading ?? sIdx"
-                      class="rgh-mega-col"
-                    >
+                      class="rgh-mega-col">
                       <div v-if="section.heading" class="rgh-mono rgh-mega-heading">
                         {{ section.heading }}
                       </div>
@@ -470,11 +475,12 @@ defineExpose({ rootRef });
                         :key="item.title"
                         :href="link(item.href)"
                         class="rgh-dropdown-item"
-                        @click="closeMenuNow"
-                      >
+                        @click="closeMenuNow">
                         <div class="rgh-dropdown-title">
                           <span class="rgh-dropdown-title-text">{{ item.title }}</span>
-                          <span v-if="item.badge" class="rgh-badge rgh-badge-layers">{{ item.badge }}</span>
+                          <span v-if="item.badge" class="rgh-badge rgh-badge-layers">{{
+                            item.badge
+                          }}</span>
                         </div>
                         <p class="rgh-dropdown-desc">{{ item.desc }}</p>
                       </a>
@@ -482,8 +488,7 @@ defineExpose({ rootRef });
                         v-if="section.moreLink"
                         :href="link(section.moreLink.href)"
                         class="rgh-mega-more"
-                        @click="closeMenuNow"
-                      >
+                        @click="closeMenuNow">
                         {{ section.moreLink.label }}
                       </a>
                     </div>
@@ -493,8 +498,7 @@ defineExpose({ rootRef });
                     <a
                       :href="link(group.highlight.href)"
                       class="rgh-dropdown-item"
-                      @click="closeMenuNow"
-                    >
+                      @click="closeMenuNow">
                       <div class="rgh-dropdown-title">
                         <span class="rgh-dropdown-title-text">{{ group.highlight.title }}</span>
                       </div>
@@ -513,8 +517,7 @@ defineExpose({ rootRef });
                         :href="link(fl.href)"
                         class="rgh-mega-footer-link"
                         :class="{ 'is-compare': Boolean(group.footer.label) }"
-                        @click="closeMenuNow"
-                      >
+                        @click="closeMenuNow">
                         {{ fl.label }}
                       </a>
                     </div>
@@ -530,8 +533,7 @@ defineExpose({ rootRef });
             <div
               class="rgh-nav-item rgh-lang-dropdown"
               @mouseenter="openMenuOnHover('lang')"
-              @mouseleave="scheduleCloseMenu"
-            >
+              @mouseleave="scheduleCloseMenu">
               <button
                 :ref="(el) => setDropdownTrigger('lang', el)"
                 type="button"
@@ -541,8 +543,7 @@ defineExpose({ rootRef });
                 aria-haspopup="true"
                 :aria-expanded="openMenu === 'lang' ? 'true' : 'false'"
                 aria-controls="rgh-dd-lang"
-                @click="toggleMenuOnClick('lang')"
-              >
+                @click="toggleMenuOnClick('lang')">
                 <span class="rgh-lang-current">{{ currentLocaleItem.short }}</span>
                 <span class="rgh-chevron" aria-hidden="true">▾</span>
               </button>
@@ -550,8 +551,7 @@ defineExpose({ rootRef });
                 id="rgh-dd-lang"
                 class="rgh-lang-menu"
                 :class="{ 'is-open': openMenu === 'lang' }"
-                :aria-label="copy.nav.langAria"
-              >
+                :aria-label="copy.nav.langAria">
                 <a
                   v-for="loc in LOCALE_LINKS"
                   :key="loc.locale"
@@ -560,8 +560,7 @@ defineExpose({ rootRef });
                   :aria-current="loc.locale === props.locale ? 'page' : undefined"
                   class="rgh-lang-option"
                   :class="{ 'is-active': loc.locale === props.locale }"
-                  @click="closeMenuNow"
-                >
+                  @click="closeMenuNow">
                   <span>{{ loc.label }}</span>
                   <span class="rgh-mono rgh-lang-option-code">{{ loc.short }}</span>
                 </a>
@@ -573,8 +572,7 @@ defineExpose({ rootRef });
               class="rgh-theme-btn"
               :aria-label="isDarkClient ? copy.nav.themeLight : copy.nav.themeDark"
               :title="isDarkClient ? copy.nav.themeLight : copy.nav.themeDark"
-              @click="toggleTheme"
-            >
+              @click="toggleTheme">
               <span aria-hidden="true">{{ isDarkClient ? "☀" : "☾" }}</span>
             </button>
 
@@ -584,18 +582,15 @@ defineExpose({ rootRef });
               rel="noopener noreferrer"
               class="rgh-github-link"
               :aria-label="copy.nav.github"
-              :title="copy.nav.github"
-            >
+              :title="copy.nav.github">
               <svg
                 width="18"
                 height="18"
                 viewBox="0 0 24 24"
                 fill="currentColor"
-                aria-hidden="true"
-              >
+                aria-hidden="true">
                 <path
-                  d="M12 1.5C6.2 1.5 1.5 6.2 1.5 12c0 4.64 3.01 8.58 7.18 9.97.53.1.72-.23.72-.51 0-.25-.01-.92-.01-1.8-2.92.63-3.54-1.41-3.54-1.41-.48-1.21-1.17-1.54-1.17-1.54-.95-.65.07-.64.07-.64 1.06.07 1.61 1.09 1.61 1.09.94 1.6 2.46 1.14 3.06.87.09-.68.37-1.14.67-1.4-2.33-.27-4.78-1.17-4.78-5.19 0-1.15.41-2.08 1.08-2.82-.11-.26-.47-1.33.1-2.78 0 0 .88-.28 2.89 1.08a10.03 10.03 0 0 1 5.26 0c2.01-1.36 2.89-1.08 2.89-1.08.57 1.45.21 2.52.1 2.78.67.74 1.08 1.67 1.08 2.82 0 4.03-2.46 4.92-4.8 5.18.38.33.72.97.72 1.95 0 1.41-.01 2.55-.01 2.9 0 .28.19.61.73.51A10.5 10.5 0 0 0 22.5 12C22.5 6.2 17.8 1.5 12 1.5Z"
-                />
+                  d="M12 1.5C6.2 1.5 1.5 6.2 1.5 12c0 4.64 3.01 8.58 7.18 9.97.53.1.72-.23.72-.51 0-.25-.01-.92-.01-1.8-2.92.63-3.54-1.41-3.54-1.41-.48-1.21-1.17-1.54-1.17-1.54-.95-.65.07-.64.07-.64 1.06.07 1.61 1.09 1.61 1.09.94 1.6 2.46 1.14 3.06.87.09-.68.37-1.14.67-1.4-2.33-.27-4.78-1.17-4.78-5.19 0-1.15.41-2.08 1.08-2.82-.11-.26-.47-1.33.1-2.78 0 0 .88-.28 2.89 1.08a10.03 10.03 0 0 1 5.26 0c2.01-1.36 2.89-1.08 2.89-1.08.57 1.45.21 2.52.1 2.78.67.74 1.08 1.67 1.08 2.82 0 4.03-2.46 4.92-4.8 5.18.38.33.72.97.72 1.95 0 1.41-.01 2.55-.01 2.9 0 .28.19.61.73.51A10.5 10.5 0 0 0 22.5 12C22.5 6.2 17.8 1.5 12 1.5Z" />
               </svg>
             </a>
             <a :href="resolvedInstallHref" class="rgh-download-btn">
@@ -608,8 +603,7 @@ defineExpose({ rootRef });
               type="button"
               class="rgh-theme-btn"
               :aria-label="isDarkClient ? copy.nav.themeLight : copy.nav.themeDark"
-              @click="toggleTheme"
-            >
+              @click="toggleTheme">
               <span aria-hidden="true">{{ isDarkClient ? "☀" : "☾" }}</span>
             </button>
 
@@ -619,8 +613,7 @@ defineExpose({ rootRef });
               :aria-label="copy.nav.menuToggleAria"
               :aria-expanded="mobileOpen ? 'true' : 'false'"
               aria-controls="rgh-mobile-drawer"
-              @click="mobileOpen = !mobileOpen"
-            >
+              @click="mobileOpen = !mobileOpen">
               <span aria-hidden="true">{{ mobileOpen ? "✕" : "☰" }}</span>
             </button>
           </div>
@@ -641,8 +634,7 @@ defineExpose({ rootRef });
                 :key="item.title"
                 :href="link(item.href)"
                 class="rgh-mobile-link"
-                @click="mobileOpen = false"
-              >
+                @click="mobileOpen = false">
                 {{ item.title }}
               </a>
               <a
@@ -650,8 +642,7 @@ defineExpose({ rootRef });
                 :key="fl.href"
                 :href="link(fl.href)"
                 class="rgh-mobile-link"
-                @click="mobileOpen = false"
-              >
+                @click="mobileOpen = false">
                 {{ fl.label }}
               </a>
             </div>
@@ -666,14 +657,17 @@ defineExpose({ rootRef });
                 :aria-current="loc.locale === props.locale ? 'page' : undefined"
                 class="rgh-lang-link"
                 :class="{ 'is-active': loc.locale === props.locale }"
-                @click="mobileOpen = false"
-              >
+                @click="mobileOpen = false">
                 {{ loc.label }}
               </a>
             </nav>
             <div style="display: flex; gap: 10px; align-items: center">
-              <a :href="link('/docs/')" class="rgh-btn-outline" @click="mobileOpen = false">{{ copy.nav.docs }}</a>
-              <a :href="resolvedInstallHref" class="rgh-download-btn" @click="mobileOpen = false">{{ copy.nav.install }}</a>
+              <a :href="link('/docs/')" class="rgh-btn-outline" @click="mobileOpen = false">{{
+                copy.nav.docs
+              }}</a>
+              <a :href="resolvedInstallHref" class="rgh-download-btn" @click="mobileOpen = false">{{
+                copy.nav.install
+              }}</a>
             </div>
           </div>
         </div>
@@ -703,8 +697,7 @@ defineExpose({ rootRef });
                 :rel="s.href.startsWith('/') ? undefined : 'noopener noreferrer'"
                 :aria-label="`${s.short} — ${s.label}`"
                 :title="s.label"
-                class="rgh-mono rgh-social-pill"
-              >
+                class="rgh-mono rgh-social-pill">
                 {{ s.short }}
               </a>
             </div>
@@ -714,8 +707,7 @@ defineExpose({ rootRef });
                 :key="loc.locale"
                 :href="localeHref(loc.locale)"
                 :hreflang="loc.locale === 'zh' ? 'zh-CN' : loc.locale"
-                :class="{ 'is-active': loc.locale === props.locale }"
-              >
+                :class="{ 'is-active': loc.locale === props.locale }">
                 {{ loc.label }}
               </a>
             </nav>
@@ -729,8 +721,7 @@ defineExpose({ rootRef });
                   <a
                     :href="link(item.href)"
                     :target="item.href.startsWith('/') ? undefined : '_blank'"
-                    :rel="item.href.startsWith('/') ? undefined : 'noopener noreferrer'"
-                  >
+                    :rel="item.href.startsWith('/') ? undefined : 'noopener noreferrer'">
                     {{ item.label }}
                   </a>
                 </li>

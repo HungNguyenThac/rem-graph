@@ -29,7 +29,14 @@ const onToggle = (e: Event) => {
   gsap.fromTo(
     answer,
     { y: -4, opacity: 0 },
-    { y: 0, opacity: 1, duration: 0.24, ease: "power2.out", overwrite: "auto", clearProps: "transform,opacity" },
+    {
+      y: 0,
+      opacity: 1,
+      duration: 0.24,
+      ease: "power2.out",
+      overwrite: "auto",
+      clearProps: "transform,opacity",
+    },
   );
 };
 </script>
@@ -38,15 +45,18 @@ const onToggle = (e: Event) => {
   <section
     class="rgh-prim-band rgh-prim-faq"
     :class="`is-${theme}`"
-    :data-nav-theme="theme === 'dark' ? 'dark' : undefined"
-  >
+    :data-nav-theme="theme === 'dark' ? 'dark' : undefined">
     <div class="rgh-container">
       <div v-if="eyebrow || title" class="rgh-prim-faq-head">
         <div v-if="eyebrow" class="rgh-mono rgh-prim-eyebrow">{{ eyebrow }}</div>
         <h2 v-if="title" class="rgh-prim-h2">{{ title }}</h2>
       </div>
       <div class="rgh-prim-faq-list">
-        <details v-for="item in items" :key="item.question" class="rgh-prim-faq-item" @toggle="onToggle">
+        <details
+          v-for="item in items"
+          :key="item.question"
+          class="rgh-prim-faq-item"
+          @toggle="onToggle">
           <summary class="rgh-prim-faq-q">
             <span>{{ item.question }}</span>
             <span class="rgh-prim-faq-icon" aria-hidden="true">+</span>

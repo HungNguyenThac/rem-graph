@@ -20,7 +20,8 @@ export const ENGINE_DATA: LocalizedProductPage = {
         kind: "flow",
         diagram: "engine-overview",
         alt: "RemGraph Engine overview: single Rust binary parsing source with tree-sitter into local SQLite/FTS5 and serving CLI, MCP, and Viewer UI",
-        caption: "Single native Rust binary serving terminal CLI, MCP agents, and local Viewer UI from one SQLite/FTS5 store.",
+        caption:
+          "Single native Rust binary serving terminal CLI, MCP agents, and local Viewer UI from one SQLite/FTS5 store.",
       },
     },
     stats: [
@@ -47,12 +48,30 @@ export const ENGINE_DATA: LocalizedProductPage = {
           kind: "table",
           columns: ["Crate", "Responsibility"],
           rows: [
-            [{ code: "rem-graph-extract" }, { text: "Source discovery, 38 language/template extractors & unresolved refs" }],
-            [{ code: "rem-graph-store" }, { text: "Bundled SQLite/FTS5 WAL schema, MVCC layered tables & read leases" }],
-            [{ code: "rem-graph-resolve" }, { text: "Cross-file import, type, and framework-aware edge resolution" }],
-            [{ code: "rem-graph-graph" }, { text: "Callers, callees, transitive impact, cycles & scored search" }],
-            [{ code: "rem-graph-daemon" }, { text: "Shared background watcher, IPC & idle auto-exit (70–525 MiB RAM)" }],
-            [{ code: "rem-graph-mcp" }, { text: "Native rmcp 3.12 stdio & streamable-HTTP MCP server" }],
+            [
+              { code: "rem-graph-extract" },
+              { text: "Source discovery, 38 language/template extractors & unresolved refs" },
+            ],
+            [
+              { code: "rem-graph-store" },
+              { text: "Bundled SQLite/FTS5 WAL schema, MVCC layered tables & read leases" },
+            ],
+            [
+              { code: "rem-graph-resolve" },
+              { text: "Cross-file import, type, and framework-aware edge resolution" },
+            ],
+            [
+              { code: "rem-graph-graph" },
+              { text: "Callers, callees, transitive impact, cycles & scored search" },
+            ],
+            [
+              { code: "rem-graph-daemon" },
+              { text: "Shared background watcher, IPC & idle auto-exit (70–525 MiB RAM)" },
+            ],
+            [
+              { code: "rem-graph-mcp" },
+              { text: "Native rmcp 3.12 stdio & streamable-HTTP MCP server" },
+            ],
           ],
           note: "Extraction stays independent of persistence, and storage stays independent of CLI/MCP presentation.",
         },
@@ -75,7 +94,8 @@ export const ENGINE_DATA: LocalizedProductPage = {
           kind: "flow",
           diagram: "engine-daemon",
           alt: "RemGraph shared local daemon architecture serving multiple coding agents and terminals from one SQLite/FTS5 index",
-          caption: "One shared watcher daemon serves Claude Code, Cursor, Codex, and terminal CLI with automatic idle shutdown.",
+          caption:
+            "One shared watcher daemon serves Claude Code, Cursor, Codex, and terminal CLI with automatic idle shutdown.",
         },
       },
       {
@@ -104,7 +124,9 @@ export const ENGINE_DATA: LocalizedProductPage = {
         theme: "dark",
         visual: {
           kind: "code",
-          blocks: [{ id: "engine-cli", title: "index & query in milliseconds", code: ENGINE_CLI_SAMPLE }],
+          blocks: [
+            { id: "engine-cli", title: "index & query in milliseconds", code: ENGINE_CLI_SAMPLE },
+          ],
           note: "Map custom file extensions in .rem-graph/rem-graph.json without restarting the daemon.",
         },
       },
@@ -133,7 +155,8 @@ export const ENGINE_DATA: LocalizedProductPage = {
     cta: {
       eyebrow: "TRY REMGRAPH ENGINE",
       title: "Index your repository locally in one command",
-      subtitle: "Install the verified Rust binary, run rem-graph init ., and inspect callers and impact in 9 ms p50.",
+      subtitle:
+        "Install the verified Rust binary, run rem-graph init ., and inspect callers and impact in 9 ms p50.",
       primaryCta: { label: "Download RemGraph →", href: "/download" },
       secondaryCta: { label: "Explore Layer-Lens", href: "/layer-lens" },
     },
@@ -153,7 +176,8 @@ export const ENGINE_DATA: LocalizedProductPage = {
         kind: "flow",
         diagram: "engine-overview",
         alt: "RemGraph 引擎全景：单个 Rust 二进制通过 tree-sitter 构建本机 SQLite/FTS5 图谱，同时驱动 CLI、MCP 与浏览器查看器",
-        caption: "单个原生 Rust 二进制共享一份 SQLite/FTS5 索引，同时为终端 CLI、MCP 助手与查看器供数。",
+        caption:
+          "单个原生 Rust 二进制共享一份 SQLite/FTS5 索引，同时为终端 CLI、MCP 助手与查看器供数。",
       },
     },
     stats: [
@@ -180,12 +204,27 @@ export const ENGINE_DATA: LocalizedProductPage = {
           kind: "table",
           columns: ["Crate 模块", "核心职责"],
           rows: [
-            [{ code: "rem-graph-extract" }, { text: "源码发现、38 种语言/模板提取与未消解引用收集" }],
-            [{ code: "rem-graph-store" }, { text: "内置 SQLite/FTS5 WAL 存储、MVCC 分层表与读租约" }],
+            [
+              { code: "rem-graph-extract" },
+              { text: "源码发现、38 种语言/模板提取与未消解引用收集" },
+            ],
+            [
+              { code: "rem-graph-store" },
+              { text: "内置 SQLite/FTS5 WAL 存储、MVCC 分层表与读租约" },
+            ],
             [{ code: "rem-graph-resolve" }, { text: "跨文件导入、类型与框架感知调用边消解" }],
-            [{ code: "rem-graph-graph" }, { text: "callers、callees、传递性 impact、环依赖检测与排序" }],
-            [{ code: "rem-graph-daemon" }, { text: "共享后台监听进程、IPC 与空闲自动退出（70–525 MiB）" }],
-            [{ code: "rem-graph-mcp" }, { text: "原生 rmcp 3.12 stdio 与 streamable-HTTP MCP 服务" }],
+            [
+              { code: "rem-graph-graph" },
+              { text: "callers、callees、传递性 impact、环依赖检测与排序" },
+            ],
+            [
+              { code: "rem-graph-daemon" },
+              { text: "共享后台监听进程、IPC 与空闲自动退出（70–525 MiB）" },
+            ],
+            [
+              { code: "rem-graph-mcp" },
+              { text: "原生 rmcp 3.12 stdio 与 streamable-HTTP MCP 服务" },
+            ],
           ],
           note: "提取层与存储层解耦，存储层与 CLI/MCP 展示层解耦，保障长期可维护性。",
         },
@@ -208,7 +247,8 @@ export const ENGINE_DATA: LocalizedProductPage = {
           kind: "flow",
           diagram: "engine-daemon",
           alt: "RemGraph 共享本机守护进程架构：多个编码助手和终端复用单一 SQLite/FTS5 索引",
-          caption: "多个编码助手（Claude Code、Cursor、Codex 等）共享一个监听守护进程，空闲自动释放资源。",
+          caption:
+            "多个编码助手（Claude Code、Cursor、Codex 等）共享一个监听守护进程，空闲自动释放资源。",
         },
       },
       {
@@ -266,7 +306,8 @@ export const ENGINE_DATA: LocalizedProductPage = {
     cta: {
       eyebrow: "立即体验",
       title: "一条命令在本地构建确定性代码图谱",
-      subtitle: "安装带 SHA-256 校验的 Rust 二进制，运行 rem-graph init .，体验 9 ms p50 调用链查询。",
+      subtitle:
+        "安装带 SHA-256 校验的 Rust 二进制，运行 rem-graph init .，体验 9 ms p50 调用链查询。",
       primaryCta: { label: "前往安装页面 →", href: "/download" },
       secondaryCta: { label: "了解 Layer-Lens 多工作树", href: "/layer-lens" },
     },
@@ -286,7 +327,8 @@ export const ENGINE_DATA: LocalizedProductPage = {
         kind: "flow",
         diagram: "engine-overview",
         alt: "Tổng quan RemGraph Engine: một binary Rust phân tích mã bằng tree-sitter vào SQLite/FTS5 cục bộ phục vụ CLI, MCP và Viewer UI",
-        caption: "Một binary Rust duy nhất cấp dữ liệu cho CLI terminal, MCP coding agents và giao diện Viewer từ cùng kho SQLite/FTS5.",
+        caption:
+          "Một binary Rust duy nhất cấp dữ liệu cho CLI terminal, MCP coding agents và giao diện Viewer từ cùng kho SQLite/FTS5.",
       },
     },
     stats: [
@@ -313,12 +355,32 @@ export const ENGINE_DATA: LocalizedProductPage = {
           kind: "table",
           columns: ["Crate", "Nhiệm vụ"],
           rows: [
-            [{ code: "rem-graph-extract" }, { text: "Quét nguồn, 38 bộ trích xuất ngôn ngữ/template & tham chiếu chưa phân giải" }],
-            [{ code: "rem-graph-store" }, { text: "Schema SQLite/FTS5 WAL nhúng, bảng phân lớp MVCC & lease đọc" }],
-            [{ code: "rem-graph-resolve" }, { text: "Phân giải import, kiểu dữ liệu và quan hệ framework xuyên tệp" }],
-            [{ code: "rem-graph-graph" }, { text: "Duyệt callers, callees, impact đa bậc, chu trình import & xếp hạng" }],
-            [{ code: "rem-graph-daemon" }, { text: "Daemon theo dõi tệp dùng chung, IPC & tự tắt khi rảnh (70–525 MiB)" }],
-            [{ code: "rem-graph-mcp" }, { text: "Máy chủ MCP rmcp 3.12 chuẩn stdio & streamable-HTTP" }],
+            [
+              { code: "rem-graph-extract" },
+              {
+                text: "Quét nguồn, 38 bộ trích xuất ngôn ngữ/template & tham chiếu chưa phân giải",
+              },
+            ],
+            [
+              { code: "rem-graph-store" },
+              { text: "Schema SQLite/FTS5 WAL nhúng, bảng phân lớp MVCC & lease đọc" },
+            ],
+            [
+              { code: "rem-graph-resolve" },
+              { text: "Phân giải import, kiểu dữ liệu và quan hệ framework xuyên tệp" },
+            ],
+            [
+              { code: "rem-graph-graph" },
+              { text: "Duyệt callers, callees, impact đa bậc, chu trình import & xếp hạng" },
+            ],
+            [
+              { code: "rem-graph-daemon" },
+              { text: "Daemon theo dõi tệp dùng chung, IPC & tự tắt khi rảnh (70–525 MiB)" },
+            ],
+            [
+              { code: "rem-graph-mcp" },
+              { text: "Máy chủ MCP rmcp 3.12 chuẩn stdio & streamable-HTTP" },
+            ],
           ],
           note: "Tầng trích xuất tách khỏi tầng lưu trữ, và lưu trữ tách khỏi trình bày CLI/MCP.",
         },
@@ -341,7 +403,8 @@ export const ENGINE_DATA: LocalizedProductPage = {
           kind: "flow",
           diagram: "engine-daemon",
           alt: "Kiến trúc daemon dùng chung của RemGraph phục vụ đồng thời nhiều coding agent và terminal từ một index SQLite/FTS5",
-          caption: "Một daemon dùng chung phục vụ Claude Code, Cursor, Codex và CLI terminal với cơ chế tự thoát khi nhàn rỗi.",
+          caption:
+            "Một daemon dùng chung phục vụ Claude Code, Cursor, Codex và CLI terminal với cơ chế tự thoát khi nhàn rỗi.",
         },
       },
       {
@@ -370,7 +433,13 @@ export const ENGINE_DATA: LocalizedProductPage = {
         theme: "dark",
         visual: {
           kind: "code",
-          blocks: [{ id: "engine-cli", title: "lập index & truy vấn trong mili-giây", code: ENGINE_CLI_SAMPLE }],
+          blocks: [
+            {
+              id: "engine-cli",
+              title: "lập index & truy vấn trong mili-giây",
+              code: ENGINE_CLI_SAMPLE,
+            },
+          ],
           note: "Ánh xạ phần mở rộng tệp tùy biến trong .rem-graph/rem-graph.json mà không cần khởi động lại daemon.",
         },
       },
@@ -399,7 +468,8 @@ export const ENGINE_DATA: LocalizedProductPage = {
     cta: {
       eyebrow: "BẮT ĐẦU VỚI ENGINE",
       title: "Lập index kho mã cục bộ chỉ với một lệnh",
-      subtitle: "Cài binary Rust kiểm SHA-256, chạy rem-graph init . và truy vấn callers/impact trong 9 ms p50.",
+      subtitle:
+        "Cài binary Rust kiểm SHA-256, chạy rem-graph init . và truy vấn callers/impact trong 9 ms p50.",
       primaryCta: { label: "Tải xuống RemGraph →", href: "/download" },
       secondaryCta: { label: "Khám phá Layer-Lens", href: "/layer-lens" },
     },

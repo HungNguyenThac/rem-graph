@@ -26,7 +26,8 @@ export const ARCHITECTURE_EXPLORATION_DATA: LocalizedUseCasePage = {
         kind: "flow",
         diagram: "architecture-explore",
         alt: "360-degree architecture exploration pipeline from 38 language extractors into RemGraph Viewer 7 local views outputting SVG/PNG maps and saved trails",
-        caption: "RemGraph Viewer runs locally on 127.0.0.1:4747 with 7 interactive views and zero cloud upload.",
+        caption:
+          "RemGraph Viewer runs locally on 127.0.0.1:4747 with 7 interactive views and zero cloud upload.",
       },
     },
     stats: [
@@ -84,7 +85,8 @@ export const ARCHITECTURE_EXPLORATION_DATA: LocalizedUseCasePage = {
           width: 1440,
           height: 900,
           alt: "RemGraph Viewer Type Hierarchy view mapping class, interface, and trait inheritance alongside verbatim source code",
-          caption: "Type Hierarchy view: follow inheritance trees and implementations without losing your navigation trail.",
+          caption:
+            "Type Hierarchy view: follow inheritance trees and implementations without losing your navigation trail.",
         },
       },
       {
@@ -107,7 +109,8 @@ export const ARCHITECTURE_EXPLORATION_DATA: LocalizedUseCasePage = {
           width: 1440,
           height: 900,
           alt: "RemGraph Viewer File Outline view displaying symbols, incoming/outgoing edge counts, and module imports",
-          caption: "File Outline view: inspect symbol-level fan-in, fan-out, and module imports in one screen.",
+          caption:
+            "File Outline view: inspect symbol-level fan-in, fan-out, and module imports in one screen.",
         },
       },
       {
@@ -125,8 +128,16 @@ export const ARCHITECTURE_EXPLORATION_DATA: LocalizedUseCasePage = {
         visual: {
           kind: "code",
           blocks: [
-            { id: "arch-viewer-launch", title: "launch local RemGraph Viewer", code: ARCH_VIEWER_CMD },
-            { id: "arch-cli-survey", title: "survey codebase from terminal", code: ARCH_CLI_EXPLORE },
+            {
+              id: "arch-viewer-launch",
+              title: "launch local RemGraph Viewer",
+              code: ARCH_VIEWER_CMD,
+            },
+            {
+              id: "arch-cli-survey",
+              title: "survey codebase from terminal",
+              code: ARCH_CLI_EXPLORE,
+            },
           ],
         },
       },
@@ -207,7 +218,8 @@ export const ARCHITECTURE_EXPLORATION_DATA: LocalizedUseCasePage = {
     cta: {
       eyebrow: "SEE THE WHOLE GRAPH",
       title: "Explore your repository's architecture locally in seconds",
-      subtitle: "Index once with RemGraph and launch the 7-view interactive Viewer straight on 127.0.0.1.",
+      subtitle:
+        "Index once with RemGraph and launch the 7-view interactive Viewer straight on 127.0.0.1.",
       primaryCta: { label: "Install RemGraph →", href: "/download" },
       secondaryCta: { label: "Explore Viewer UI", href: "/viewer" },
     },
@@ -326,7 +338,11 @@ export const ARCHITECTURE_EXPLORATION_DATA: LocalizedUseCasePage = {
         visual: {
           kind: "code",
           blocks: [
-            { id: "arch-viewer-launch-zh", title: "启动本机 RemGraph 查看器", code: ARCH_VIEWER_CMD },
+            {
+              id: "arch-viewer-launch-zh",
+              title: "启动本机 RemGraph 查看器",
+              code: ARCH_VIEWER_CMD,
+            },
             { id: "arch-cli-survey-zh", title: "在终端快速摸排代码库", code: ARCH_CLI_EXPLORE },
           ],
         },
@@ -428,7 +444,8 @@ export const ARCHITECTURE_EXPLORATION_DATA: LocalizedUseCasePage = {
         kind: "flow",
         diagram: "architecture-explore",
         alt: "Đường ống khám phá kiến trúc 360 độ từ 38 trình trích xuất ngôn ngữ vào 7 chế độ xem cục bộ của RemGraph Viewer, xuất bản đồ SVG/PNG và lưu lịch sử trail",
-        caption: "RemGraph Viewer chạy cục bộ trên 127.0.0.1:4747 với 7 chế độ xem tương tác, không gửi mã lên đám mây.",
+        caption:
+          "RemGraph Viewer chạy cục bộ trên 127.0.0.1:4747 với 7 chế độ xem tương tác, không gửi mã lên đám mây.",
       },
     },
     stats: [
@@ -486,7 +503,8 @@ export const ARCHITECTURE_EXPLORATION_DATA: LocalizedUseCasePage = {
           width: 1440,
           height: 900,
           alt: "Chế độ Type Hierarchy của RemGraph Viewer hiển thị kế thừa lớp, interface và trait cạnh mã nguồn nguyên văn",
-          caption: "Chế độ Type Hierarchy: lần theo cây kế thừa và bản cài đặt mà không mất dấu hành trình.",
+          caption:
+            "Chế độ Type Hierarchy: lần theo cây kế thừa và bản cài đặt mà không mất dấu hành trình.",
         },
       },
       {
@@ -509,7 +527,8 @@ export const ARCHITECTURE_EXPLORATION_DATA: LocalizedUseCasePage = {
           width: 1440,
           height: 900,
           alt: "Chế độ File Outline của RemGraph Viewer hiển thị danh sách symbol, số cạnh vào/ra và import module",
-          caption: "Chế độ File Outline: nhìn rõ fan-in, fan-out mức symbol và import module trên một màn hình.",
+          caption:
+            "Chế độ File Outline: nhìn rõ fan-in, fan-out mức symbol và import module trên một màn hình.",
         },
       },
       {
@@ -527,8 +546,16 @@ export const ARCHITECTURE_EXPLORATION_DATA: LocalizedUseCasePage = {
         visual: {
           kind: "code",
           blocks: [
-            { id: "arch-viewer-launch-vi", title: "khởi chạy RemGraph Viewer cục bộ", code: ARCH_VIEWER_CMD },
-            { id: "arch-cli-survey-vi", title: "khảo sát kho mã từ terminal", code: ARCH_CLI_EXPLORE },
+            {
+              id: "arch-viewer-launch-vi",
+              title: "khởi chạy RemGraph Viewer cục bộ",
+              code: ARCH_VIEWER_CMD,
+            },
+            {
+              id: "arch-cli-survey-vi",
+              title: "khảo sát kho mã từ terminal",
+              code: ARCH_CLI_EXPLORE,
+            },
           ],
         },
       },
@@ -609,7 +636,8 @@ export const ARCHITECTURE_EXPLORATION_DATA: LocalizedUseCasePage = {
     cta: {
       eyebrow: "NHÌN TRỌN ĐỒ THỊ",
       title: "Khám phá kiến trúc kho mã cục bộ chỉ trong vài giây",
-      subtitle: "Lập index một lần với RemGraph và mở ngay Viewer 7 chế độ xem tương tác trên 127.0.0.1.",
+      subtitle:
+        "Lập index một lần với RemGraph và mở ngay Viewer 7 chế độ xem tương tác trên 127.0.0.1.",
       primaryCta: { label: "Cài đặt RemGraph →", href: "/download" },
       secondaryCta: { label: "Khám phá Viewer UI", href: "/viewer" },
     },

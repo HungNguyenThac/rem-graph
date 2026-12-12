@@ -34,7 +34,8 @@ export const ENTERPRISE_DATA: LocalizedProductPage = {
         kind: "flow",
         diagram: "layer-lens-isolation",
         alt: "Layer-Lens multi-worktree architecture showing one shared main SQLite/FTS5 store with 3.0 MiB branch-isolated overlays for parallel agents",
-        caption: "Flagship capability: Layer-Lens isolates every agent worktree on a 3.0 MiB delta layer over one shared main index.",
+        caption:
+          "Flagship capability: Layer-Lens isolates every agent worktree on a 3.0 MiB delta layer over one shared main index.",
       },
     },
     stats: [
@@ -61,8 +62,16 @@ export const ENTERPRISE_DATA: LocalizedProductPage = {
           kind: "table",
           columns: ["Enterprise Metric", "Full Index (main)", "Layer-Lens Child Overlay"],
           rows: [
-            [{ text: "Attach / creation time", strong: true }, { text: "261 s" }, { text: "8.1 s", strong: true }],
-            [{ text: "Disk footprint added", strong: true }, { text: "2,949 MiB" }, { text: "3.0 MiB (980× smaller)", strong: true }],
+            [
+              { text: "Attach / creation time", strong: true },
+              { text: "261 s" },
+              { text: "8.1 s", strong: true },
+            ],
+            [
+              { text: "Disk footprint added", strong: true },
+              { text: "2,949 MiB" },
+              { text: "3.0 MiB (980× smaller)", strong: true },
+            ],
             [{ text: "Peak RSS", strong: true }, { text: "1.4 GiB" }, { text: "391 MiB" }],
             [{ text: "callers p50 latency", strong: true }, { text: "10 ms" }, { text: "10 ms" }],
             [{ text: "Unchanged sync", strong: true }, { text: "incremental" }, { text: "1.5 s" }],
@@ -108,7 +117,11 @@ export const ENTERPRISE_DATA: LocalizedProductPage = {
         visual: {
           kind: "code",
           blocks: [
-            { id: "ent-ci", title: "Deterministic CI flow check & daemon", code: ENTERPRISE_CI_GATE_CLI },
+            {
+              id: "ent-ci",
+              title: "Deterministic CI flow check & daemon",
+              code: ENTERPRISE_CI_GATE_CLI,
+            },
           ],
           note: "Runs in any Linux, macOS, or Windows CI runner with zero cloud credentials required.",
         },
@@ -117,7 +130,8 @@ export const ENTERPRISE_DATA: LocalizedProductPage = {
     cards: {
       eyebrow: "PRODUCTION READINESS",
       title: "Designed for real monorepo constraints",
-      description: "Every team capability ships in the open-source MIT binary today — no proprietary fork required.",
+      description:
+        "Every team capability ships in the open-source MIT binary today — no proprietary fork required.",
       theme: "surface",
       cols: 3,
       items: [
@@ -158,7 +172,8 @@ export const ENTERPRISE_DATA: LocalizedProductPage = {
             "Each agent runs in its own git worktree attached to the shared main index via rem-graph init <worktree> --parent <main>. Each overlay takes ~3.0 MiB and isolates branch edits while sharing unchanged main symbols.",
         },
         {
-          question: "How can our team contact maintainers for deployment guidance or custom language support?",
+          question:
+            "How can our team contact maintainers for deployment guidance or custom language support?",
           answer:
             "Use the Contact page or open a GitHub Discussion / Issue with your repository profile, language stack, and workflow goals.",
         },
@@ -167,7 +182,8 @@ export const ENTERPRISE_DATA: LocalizedProductPage = {
     cta: {
       eyebrow: "DEPLOY LOCALLY TODAY",
       title: "Roll out Layer-Lens across your monorepo in minutes",
-      subtitle: "Single MIT binary. Zero cloud setup. Verified 3.0 MiB branch isolation for every developer and coding agent.",
+      subtitle:
+        "Single MIT binary. Zero cloud setup. Verified 3.0 MiB branch isolation for every developer and coding agent.",
       primaryCta: { label: "Install RemGraph", href: "/download" },
       secondaryCta: { label: "Contact Maintainers", href: "/contact-us" },
     },
@@ -187,7 +203,8 @@ export const ENTERPRISE_DATA: LocalizedProductPage = {
         kind: "flow",
         diagram: "layer-lens-isolation",
         alt: "Layer-Lens 多工作树隔离架构图：共享一份 main SQLite/FTS5 索引与 3.0 MiB 分支增量层",
-        caption: "旗舰能力：Layer-Lens 在共享 main 索引之上为每个 Agent 工作树提供 3.0 MiB 分支隔离增量层。",
+        caption:
+          "旗舰能力：Layer-Lens 在共享 main 索引之上为每个 Agent 工作树提供 3.0 MiB 分支隔离增量层。",
       },
     },
     stats: [
@@ -214,8 +231,16 @@ export const ENTERPRISE_DATA: LocalizedProductPage = {
           kind: "table",
           columns: ["团队关键指标", "主干完整索引 (main)", "Layer-Lens 分支增量层"],
           rows: [
-            [{ text: "创建 / 挂载耗时", strong: true }, { text: "261 s" }, { text: "8.1 s", strong: true }],
-            [{ text: "新增磁盘占用", strong: true }, { text: "2,949 MiB" }, { text: "3.0 MiB (缩小 980×)", strong: true }],
+            [
+              { text: "创建 / 挂载耗时", strong: true },
+              { text: "261 s" },
+              { text: "8.1 s", strong: true },
+            ],
+            [
+              { text: "新增磁盘占用", strong: true },
+              { text: "2,949 MiB" },
+              { text: "3.0 MiB (缩小 980×)", strong: true },
+            ],
             [{ text: "峰值 RSS 内存", strong: true }, { text: "1.4 GiB" }, { text: "391 MiB" }],
             [{ text: "callers p50 延迟", strong: true }, { text: "10 ms" }, { text: "10 ms" }],
             [{ text: "无变更同步耗时", strong: true }, { text: "增量扫描" }, { text: "1.5 s" }],
@@ -340,7 +365,8 @@ export const ENTERPRISE_DATA: LocalizedProductPage = {
         kind: "flow",
         diagram: "layer-lens-isolation",
         alt: "Kiến trúc đa worktree Layer-Lens với một kho SQLite/FTS5 chung trên main và lớp delta 3.0 MiB tách nhánh cho từng agent",
-        caption: "Tính năng flagship: Layer-Lens cô lập từng worktree agent trên lớp delta 3.0 MiB phía trên một chỉ mục main chung.",
+        caption:
+          "Tính năng flagship: Layer-Lens cô lập từng worktree agent trên lớp delta 3.0 MiB phía trên một chỉ mục main chung.",
       },
     },
     stats: [
@@ -367,11 +393,27 @@ export const ENTERPRISE_DATA: LocalizedProductPage = {
           kind: "table",
           columns: ["Chỉ số đội ngũ", "Chỉ mục đầy đủ (main)", "Lớp con Layer-Lens"],
           rows: [
-            [{ text: "Thời gian tạo / gắn", strong: true }, { text: "261 s" }, { text: "8.1 s", strong: true }],
-            [{ text: "Dung lượng đĩa tăng thêm", strong: true }, { text: "2,949 MiB" }, { text: "3.0 MiB (nhỏ hơn 980×)", strong: true }],
-            [{ text: "RAM đỉnh (Peak RSS)", strong: true }, { text: "1.4 GiB" }, { text: "391 MiB" }],
+            [
+              { text: "Thời gian tạo / gắn", strong: true },
+              { text: "261 s" },
+              { text: "8.1 s", strong: true },
+            ],
+            [
+              { text: "Dung lượng đĩa tăng thêm", strong: true },
+              { text: "2,949 MiB" },
+              { text: "3.0 MiB (nhỏ hơn 980×)", strong: true },
+            ],
+            [
+              { text: "RAM đỉnh (Peak RSS)", strong: true },
+              { text: "1.4 GiB" },
+              { text: "391 MiB" },
+            ],
             [{ text: "Độ trễ callers p50", strong: true }, { text: "10 ms" }, { text: "10 ms" }],
-            [{ text: "Đồng bộ không đổi", strong: true }, { text: "incremental" }, { text: "1.5 s" }],
+            [
+              { text: "Đồng bộ không đổi", strong: true },
+              { text: "incremental" },
+              { text: "1.5 s" },
+            ],
           ],
           note: "Đo trên Apple Silicon (12 nhân, 48 GB) với monorepo 39,451 tệp (20,039 tệp mã nguồn, 20 tệp thay đổi trên nhánh con).",
         },
@@ -414,7 +456,11 @@ export const ENTERPRISE_DATA: LocalizedProductPage = {
         visual: {
           kind: "code",
           blocks: [
-            { id: "ent-ci", title: "Cổng kiểm tra CI flow xác định & daemon", code: ENTERPRISE_CI_GATE_CLI },
+            {
+              id: "ent-ci",
+              title: "Cổng kiểm tra CI flow xác định & daemon",
+              code: ENTERPRISE_CI_GATE_CLI,
+            },
           ],
           note: "Chạy ngoại tuyến trên mọi CI runner Linux, macOS hoặc Windows mà không cần khóa đám mây.",
         },
@@ -423,7 +469,8 @@ export const ENTERPRISE_DATA: LocalizedProductPage = {
     cards: {
       eyebrow: "SẴN SÀNG CHO SẢN XUẤT",
       title: "Thiết kế cho giới hạn thực tế của monorepo",
-      description: "Mọi tính năng cho đội ngũ đều có sẵn trong bản phát hành mã nguồn mở MIT hôm nay.",
+      description:
+        "Mọi tính năng cho đội ngũ đều có sẵn trong bản phát hành mã nguồn mở MIT hôm nay.",
       theme: "surface",
       cols: 3,
       items: [
@@ -464,7 +511,8 @@ export const ENTERPRISE_DATA: LocalizedProductPage = {
             "Mỗi agent chạy trên một git worktree riêng gắn vào chỉ mục main chung bằng rem-graph init <worktree> --parent <main>. Mỗi lớp delta chỉ khoảng 3.0 MiB và cô lập hoàn toàn sửa đổi giữa các nhánh.",
         },
         {
-          question: "Đội ngũ liên hệ nhóm bảo trì như thế nào để trao đổi triển khai hoặc hỗ trợ ngôn ngữ mới?",
+          question:
+            "Đội ngũ liên hệ nhóm bảo trì như thế nào để trao đổi triển khai hoặc hỗ trợ ngôn ngữ mới?",
           answer:
             "Sử dụng trang Liên hệ hoặc mở GitHub Discussion / Issue kèm quy mô kho mã, ngôn ngữ sử dụng và nhu cầu quy trình.",
         },
@@ -473,7 +521,8 @@ export const ENTERPRISE_DATA: LocalizedProductPage = {
     cta: {
       eyebrow: "TRIỂN KHAI CỤC BỘ NGAY",
       title: "Đưa Layer-Lens vào monorepo của bạn trong vài phút",
-      subtitle: "Một tệp nhị phân MIT duy nhất. Không cấu hình đám mây. Tách nhánh 3.0 MiB đã kiểm chứng cho mọi kỹ sư và coding agent.",
+      subtitle:
+        "Một tệp nhị phân MIT duy nhất. Không cấu hình đám mây. Tách nhánh 3.0 MiB đã kiểm chứng cho mọi kỹ sư và coding agent.",
       primaryCta: { label: "Cài đặt RemGraph", href: "/download" },
       secondaryCta: { label: "Liên hệ nhóm bảo trì", href: "/contact-us" },
     },

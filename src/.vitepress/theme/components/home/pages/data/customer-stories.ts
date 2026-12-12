@@ -34,7 +34,8 @@ export const CUSTOMER_STORIES_DATA: Record<HomeLocale, BlogHubCopy<CaseStudyCate
     directory: {
       eyebrow: "VERIFIED WORKLOADS",
       title: "Filter by engineering scenario",
-      subtitle: "Each study links directly to the underlying workflow, CLI/MCP commands, or benchmark table.",
+      subtitle:
+        "Each study links directly to the underlying workflow, CLI/MCP commands, or benchmark table.",
       filterAriaLabel: "Filter case studies by scenario",
       countTemplate: "Showing {count} of {total} case studies",
       categories: [
@@ -139,7 +140,8 @@ export const CUSTOMER_STORIES_DATA: Record<HomeLocale, BlogHubCopy<CaseStudyCate
     cta: {
       eyebrow: "BENCHMARK YOUR OWN REPO",
       title: "Measure RemGraph on your repository in minutes",
-      subtitle: "Install the MIT binary, index main once, and test Layer-Lens and Terms Gate locally.",
+      subtitle:
+        "Install the MIT binary, index main once, and test Layer-Lens and Terms Gate locally.",
       primaryCta: { label: "Install RemGraph", href: "/download" },
       secondaryCta: { label: "Share Your Benchmark", href: "/contact-us" },
     },
@@ -316,7 +318,8 @@ export const CUSTOMER_STORIES_DATA: Record<HomeLocale, BlogHubCopy<CaseStudyCate
     directory: {
       eyebrow: "TÌNH HUỐNG ĐÃ KIỂM CHỨNG",
       title: "Lọc theo kịch bản kỹ thuật",
-      subtitle: "Mỗi case study dẫn trực tiếp tới quy trình, lệnh CLI/MCP hoặc bảng benchmark tương ứng.",
+      subtitle:
+        "Mỗi case study dẫn trực tiếp tới quy trình, lệnh CLI/MCP hoặc bảng benchmark tương ứng.",
       filterAriaLabel: "Lọc case study theo kịch bản",
       countTemplate: "Đang hiển thị {count} / {total} case study",
       categories: [

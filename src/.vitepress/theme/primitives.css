@@ -172,7 +172,10 @@
   border-radius: 12px;
   background: var(--rgh-surface-card);
   padding: 0 20px;
-  transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    box-shadow 0.2s ease;
 }
 
 .rgh-root .rgh-prim-faq-item:hover,
@@ -222,7 +225,9 @@
   font-size: 18px;
   line-height: 1;
   color: var(--rgh-ink-soft);
-  transition: transform 0.2s ease, color 0.2s ease;
+  transition:
+    transform 0.2s ease,
+    color 0.2s ease;
 }
 
 .rgh-root .rgh-prim-faq-item:hover .rgh-prim-faq-icon,
@@ -368,7 +373,10 @@
   background: var(--rgh-surface-card);
   color: var(--rgh-ink-muted);
   cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease,
+    border-color 0.15s ease;
 }
 
 .rgh-root .rgh-prim-band.is-dark .rgh-sub-tab {
@@ -467,7 +475,9 @@
   font-family: var(--rgh-font-mono);
   font-size: 12px;
   cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
 }
 
 .rgh-root .rgh-sub-copy-btn:hover {
@@ -892,7 +902,10 @@
 .rgh-root .rgh-uc-rel-card {
   text-decoration: none !important;
   cursor: pointer;
-  transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    box-shadow 0.2s ease;
 }
 
 .rgh-root .rgh-uc-rel-card:hover,
@@ -979,7 +992,10 @@
 .rgh-root .rgh-hub-card {
   text-decoration: none !important;
   cursor: pointer;
-  transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    box-shadow 0.2s ease;
 }
 
 .rgh-root .rgh-hub-card:hover,

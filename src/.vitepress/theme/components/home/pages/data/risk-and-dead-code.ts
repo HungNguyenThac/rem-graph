@@ -26,7 +26,8 @@ export const RISK_DEAD_CODE_DATA: LocalizedUseCasePage = {
         kind: "flow",
         diagram: "risk-dead-code",
         alt: "Static risk detection pipeline analyzing pull request diffs and Godot files through impact, check, audit, and affected to surface blast radius, cycles, and targeted CI tests",
-        caption: "One local index drives pre-edit blast radius, cycle/dead-code audits, and targeted CI test selection.",
+        caption:
+          "One local index drives pre-edit blast radius, cycle/dead-code audits, and targeted CI test selection.",
       },
     },
     stats: [
@@ -106,7 +107,8 @@ export const RISK_DEAD_CODE_DATA: LocalizedUseCasePage = {
           width: 1440,
           height: 900,
           alt: "RemGraph Viewer Dead Code view highlighting unreferenced symbols grouped by file with instant source inspection",
-          caption: "Viewer Dead Code view: inspect unreferenced symbols directly from the indexed graph on 127.0.0.1.",
+          caption:
+            "Viewer Dead Code view: inspect unreferenced symbols directly from the indexed graph on 127.0.0.1.",
         },
       },
       {
@@ -125,7 +127,8 @@ export const RISK_DEAD_CODE_DATA: LocalizedUseCasePage = {
           kind: "flow",
           diagram: "layer-lens-isolation",
           alt: "Interactive Layer-Lens isolation comparing callers of strip_ansi between Worktree A on main and Worktree B on feature branch",
-          caption: "Interactive proof: switch branches to inspect isolated blast radius with zero cross-branch leakage.",
+          caption:
+            "Interactive proof: switch branches to inspect isolated blast radius with zero cross-branch leakage.",
         },
       },
     ],
@@ -196,7 +199,8 @@ export const RISK_DEAD_CODE_DATA: LocalizedUseCasePage = {
             "It resolves symbols defined in your modified files, traverses reverse call and import edges in the MVCC SQLite graph, and filters reachable files with your glob pattern (such as --filter 'tests/*').",
         },
         {
-          question: "Will Viewer Dead Code or rem-graph audit flag TypeScript ambient declarations or Godot autoloads?",
+          question:
+            "Will Viewer Dead Code or rem-graph audit flag TypeScript ambient declarations or Godot autoloads?",
           answer:
             "RemGraph accounts for TypeScript declare module / declare global exports and parses project.godot [AutoLoad], main_scene, and .tscn/.tres references so framework entry points are modeled accurately.",
         },
@@ -210,7 +214,8 @@ export const RISK_DEAD_CODE_DATA: LocalizedUseCasePage = {
     cta: {
       eyebrow: "SHIP REFACTORS SAFELY",
       title: "Add deterministic blast-radius and dead-code gates to your repo",
-      subtitle: "Install one MIT-licensed Rust binary and catch cycles, regressions, and orphan resources before merge.",
+      subtitle:
+        "Install one MIT-licensed Rust binary and catch cycles, regressions, and orphan resources before merge.",
       primaryCta: { label: "Install RemGraph →", href: "/download" },
       secondaryCta: { label: "Browse All Use Cases", href: "/use-cases" },
     },
@@ -400,7 +405,8 @@ export const RISK_DEAD_CODE_DATA: LocalizedUseCasePage = {
             "它会解析改动文件中定义的符号，在 MVCC SQLite 图谱中反向遍历调用与导入边，并按你传入的 glob 模式（如 --filter 'tests/*'）过滤出受影响的测试文件。",
         },
         {
-          question: "查看器 Dead Code 或 rem-graph audit 会把 TypeScript 环境声明或 Godot autoload 误判为死代码吗？",
+          question:
+            "查看器 Dead Code 或 rem-graph audit 会把 TypeScript 环境声明或 Godot autoload 误判为死代码吗？",
           answer:
             "RemGraph 理解 TypeScript 的 declare module / declare global 导出语义，也会静态解析 project.godot 中的 [AutoLoad]、main_scene 与 .tscn/.tres 引用，确保框架入口得到准确建模。",
         },
@@ -434,7 +440,8 @@ export const RISK_DEAD_CODE_DATA: LocalizedUseCasePage = {
         kind: "flow",
         diagram: "risk-dead-code",
         alt: "Đường ống phát hiện rủi ro tĩnh phân tích PR diff và tệp Godot qua impact, check, audit và affected để xuất vùng ảnh hưởng, vòng import và bộ test CI trúng đích",
-        caption: "Một index cục bộ vận hành phân tích blast radius trước khi sửa, kiểm toán dead-code/vòng lặp và chọn test CI chính xác.",
+        caption:
+          "Một index cục bộ vận hành phân tích blast radius trước khi sửa, kiểm toán dead-code/vòng lặp và chọn test CI chính xác.",
       },
     },
     stats: [
@@ -488,8 +495,16 @@ export const RISK_DEAD_CODE_DATA: LocalizedUseCasePage = {
         visual: {
           kind: "code",
           blocks: [
-            { id: "risk-blast-vi", title: "kiểm tra blast radius trước khi sửa", code: RISK_BLAST_RADIUS },
-            { id: "risk-ci-vi", title: "cổng kiểm tra rủi ro xác định trên CI", code: RISK_CI_PIPELINE },
+            {
+              id: "risk-blast-vi",
+              title: "kiểm tra blast radius trước khi sửa",
+              code: RISK_BLAST_RADIUS,
+            },
+            {
+              id: "risk-ci-vi",
+              title: "cổng kiểm tra rủi ro xác định trên CI",
+              code: RISK_CI_PIPELINE,
+            },
           ],
           note: "Mọi lệnh đọc trực tiếp từ kho MVCC SQLite/FTS5 cục bộ, không cần dịch vụ ngoài.",
         },
@@ -514,7 +529,8 @@ export const RISK_DEAD_CODE_DATA: LocalizedUseCasePage = {
           width: 1440,
           height: 900,
           alt: "Chế độ Dead Code trong RemGraph Viewer liệt kê các symbol không có tham chiếu theo tệp kèm xem mã trực tiếp",
-          caption: "Chế độ Dead Code của Viewer: kiểm tra symbol chưa dùng ngay từ index cục bộ trên 127.0.0.1.",
+          caption:
+            "Chế độ Dead Code của Viewer: kiểm tra symbol chưa dùng ngay từ index cục bộ trên 127.0.0.1.",
         },
       },
       {
@@ -604,12 +620,14 @@ export const RISK_DEAD_CODE_DATA: LocalizedUseCasePage = {
             "Lệnh phân giải các symbol nằm trong tệp bạn sửa, duyệt ngược cạnh gọi và import trong đồ thị MVCC SQLite rồi lọc các tệp chịu ảnh hưởng theo mẫu glob (như --filter 'tests/*').",
         },
         {
-          question: "Viewer Dead Code hoặc rem-graph audit có báo nhầm ambient declaration của TypeScript hay autoload Godot không?",
+          question:
+            "Viewer Dead Code hoặc rem-graph audit có báo nhầm ambient declaration của TypeScript hay autoload Godot không?",
           answer:
             "RemGraph hiểu ngữ nghĩa export của declare module / declare global trong TypeScript và phân tích tĩnh [AutoLoad], main_scene cùng tham chiếu .tscn/.tres của Godot để mô hình hóa đúng điểm vào.",
         },
         {
-          question: "Có thể chạy toàn bộ kiểm tra rủi ro trong CI air-gapped không cần daemon không?",
+          question:
+            "Có thể chạy toàn bộ kiểm tra rủi ro trong CI air-gapped không cần daemon không?",
           answer:
             "Có. Đặt REM_GRAPH_NO_DAEMON=1 và chạy rem-graph sync, check, audit, flows check, terms check như các lệnh CLI đơn lẻ với 0 kết nối mạng.",
         },
@@ -618,7 +636,8 @@ export const RISK_DEAD_CODE_DATA: LocalizedUseCasePage = {
     cta: {
       eyebrow: "REFACTOR AN TOÀN HƠN",
       title: "Thêm cổng blast-radius và dead-code xác định vào kho mã của bạn",
-      subtitle: "Cài một binary Rust giấy phép MIT để bắt vòng lặp import, rủi ro hồi quy và tài nguyên mồ côi trước khi merge.",
+      subtitle:
+        "Cài một binary Rust giấy phép MIT để bắt vòng lặp import, rủi ro hồi quy và tài nguyên mồ côi trước khi merge.",
       primaryCta: { label: "Cài đặt RemGraph →", href: "/download" },
       secondaryCta: { label: "Xem tất cả Use Cases", href: "/use-cases" },
     },

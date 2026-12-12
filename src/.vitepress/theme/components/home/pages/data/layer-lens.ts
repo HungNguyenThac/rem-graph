@@ -28,7 +28,8 @@ export const LAYER_LENS_DATA: LocalizedProductPage = {
         kind: "flow",
         diagram: "layer-lens-overview",
         alt: "Layer-Lens architecture showing one shared SQLite/FTS5 index on main with lightweight branch-isolated delta layers for parallel git worktrees",
-        caption: "One shared SQLite/FTS5 root store on main + branch-isolated child delta layers for parallel coding agents.",
+        caption:
+          "One shared SQLite/FTS5 root store on main + branch-isolated child delta layers for parallel coding agents.",
       },
     },
     stats: [
@@ -55,8 +56,16 @@ export const LAYER_LENS_DATA: LocalizedProductPage = {
           kind: "table",
           columns: ["Operation", "Root (main)", "Child (init --parent)"],
           rows: [
-            [{ text: "Index creation time", strong: true }, { text: "261 s" }, { text: "8.1 s", strong: true }],
-            [{ text: "Storage added on disk", strong: true }, { text: "2,949 MiB" }, { text: "3.0 MiB (980× smaller)", strong: true }],
+            [
+              { text: "Index creation time", strong: true },
+              { text: "261 s" },
+              { text: "8.1 s", strong: true },
+            ],
+            [
+              { text: "Storage added on disk", strong: true },
+              { text: "2,949 MiB" },
+              { text: "3.0 MiB (980× smaller)", strong: true },
+            ],
             [{ text: "Peak RSS", strong: true }, { text: "1.4 GiB" }, { text: "391 MiB" }],
             [{ text: "callers p50 latency", strong: true }, { text: "10 ms" }, { text: "10 ms" }],
             [{ text: "Unchanged sync", strong: true }, { text: "incremental" }, { text: "1.5 s" }],
@@ -82,7 +91,8 @@ export const LAYER_LENS_DATA: LocalizedProductPage = {
           kind: "flow",
           diagram: "layer-lens-isolation",
           alt: "Layer-Lens multi-worktree isolation diagram comparing Worktree A on main and Worktree B on a feature branch",
-          caption: "Each worktree sees its exact branch state while sharing the base SQLite/FTS5 store on main.",
+          caption:
+            "Each worktree sees its exact branch state while sharing the base SQLite/FTS5 store on main.",
         },
       },
       {
@@ -99,7 +109,13 @@ export const LAYER_LENS_DATA: LocalizedProductPage = {
         theme: "dark",
         visual: {
           kind: "code",
-          blocks: [{ id: "layer-lens-cli", title: "multi-worktree lifecycle", code: LAYER_LENS_CLI_SAMPLE }],
+          blocks: [
+            {
+              id: "layer-lens-cli",
+              title: "multi-worktree lifecycle",
+              code: LAYER_LENS_CLI_SAMPLE,
+            },
+          ],
           note: "All CLI commands, MCP tools, and the shared daemon automatically read the active branch layer for the worktree path.",
         },
       },
@@ -128,7 +144,8 @@ export const LAYER_LENS_DATA: LocalizedProductPage = {
     cta: {
       eyebrow: "RUN PARALLEL AGENTS WITHOUT INDEX BLOAT",
       title: "Share one index across every git worktree",
-      subtitle: "Install RemGraph and attach your next feature worktree in 8.1 seconds with just 3.0 MiB of delta storage.",
+      subtitle:
+        "Install RemGraph and attach your next feature worktree in 8.1 seconds with just 3.0 MiB of delta storage.",
       primaryCta: { label: "Download RemGraph →", href: "/download" },
       secondaryCta: { label: "Explore RemGraph Engine", href: "/engine" },
     },
@@ -148,7 +165,8 @@ export const LAYER_LENS_DATA: LocalizedProductPage = {
         kind: "flow",
         diagram: "layer-lens-overview",
         alt: "Layer-Lens 架构图：主分支共享一份 SQLite/FTS5 基础索引，各并行 git worktree 叠加轻量分支隔离增量层",
-        caption: "主干维护唯一一份 SQLite/FTS5 基础库，并行工作树各自叠加 3.0 MiB 增量层，互不污染。",
+        caption:
+          "主干维护唯一一份 SQLite/FTS5 基础库，并行工作树各自叠加 3.0 MiB 增量层，互不污染。",
       },
     },
     stats: [
@@ -175,8 +193,16 @@ export const LAYER_LENS_DATA: LocalizedProductPage = {
           kind: "table",
           columns: ["指标", "主干索引 (main)", "子层 (init --parent)"],
           rows: [
-            [{ text: "索引构建耗时", strong: true }, { text: "261 s" }, { text: "8.1 s", strong: true }],
-            [{ text: "新增磁盘占用", strong: true }, { text: "2,949 MiB" }, { text: "3.0 MiB（缩小 980×）", strong: true }],
+            [
+              { text: "索引构建耗时", strong: true },
+              { text: "261 s" },
+              { text: "8.1 s", strong: true },
+            ],
+            [
+              { text: "新增磁盘占用", strong: true },
+              { text: "2,949 MiB" },
+              { text: "3.0 MiB（缩小 980×）", strong: true },
+            ],
             [{ text: "峰值 RSS 内存", strong: true }, { text: "1.4 GiB" }, { text: "391 MiB" }],
             [{ text: "callers p50 延迟", strong: true }, { text: "10 ms" }, { text: "10 ms" }],
             [{ text: "无改动 sync 耗时", strong: true }, { text: "增量扫描" }, { text: "1.5 s" }],
@@ -202,13 +228,15 @@ export const LAYER_LENS_DATA: LocalizedProductPage = {
           kind: "flow",
           diagram: "layer-lens-isolation",
           alt: "Layer-Lens 多工作树隔离示意图：对比 main 上的工作树 A 与特性分支上的工作树 B",
-          caption: "每个 git worktree 看到精确的分支图谱状态，同时共享主干的 SQLite/FTS5 基础索引。",
+          caption:
+            "每个 git worktree 看到精确的分支图谱状态，同时共享主干的 SQLite/FTS5 基础索引。",
         },
       },
       {
         eyebrow: "工作树命令行工作流",
         title: "四条命令管理并行多 Agent 工作树",
-        description: "主分支建一次索引，新工作树用 --parent 秒级接入，合并后一键清理，全程不干扰主干索引。",
+        description:
+          "主分支建一次索引，新工作树用 --parent 秒级接入，合并后一键清理，全程不干扰主干索引。",
         bullets: [
           "rem-graph init <worktree> --parent <root> 创建分支增量层并立即完成首次增量同步。",
           "rem-graph layers 列出全部活跃分支层（支持 --json 供自动化脚本解析）。",
@@ -218,7 +246,9 @@ export const LAYER_LENS_DATA: LocalizedProductPage = {
         theme: "dark",
         visual: {
           kind: "code",
-          blocks: [{ id: "layer-lens-cli", title: "多工作树全生命周期", code: LAYER_LENS_CLI_SAMPLE }],
+          blocks: [
+            { id: "layer-lens-cli", title: "多工作树全生命周期", code: LAYER_LENS_CLI_SAMPLE },
+          ],
           note: "所有 CLI 命令、MCP 工具与共享守护进程均按工作树路径自动定位当前分支层。",
         },
       },
@@ -261,13 +291,17 @@ export const LAYER_LENS_DATA: LocalizedProductPage = {
       subtitle:
         "Chạy song song nhiều git worktree và nhiều coding agent mà không nhân bản hàng gigabyte index. Layer-Lens gắn lớp delta 3.0 MiB trong 8.1 s — nhỏ hơn 980× so với lập lại index — giữ callers và impact tách bạch hoàn toàn theo nhánh.",
       primaryCta: { label: "Tải xuống RemGraph", href: "/download" },
-      secondaryCta: { label: "Xem số liệu Benchmark (English)", href: "/docs/dev/benchmark-comparison" },
+      secondaryCta: {
+        label: "Xem số liệu Benchmark (English)",
+        href: "/docs/dev/benchmark-comparison",
+      },
       theme: "dark",
       visual: {
         kind: "flow",
         diagram: "layer-lens-overview",
         alt: "Kiến trúc Layer-Lens với một index SQLite/FTS5 dùng chung trên main và các lớp delta tách nhánh cho git worktree song song",
-        caption: "Một kho SQLite/FTS5 gốc trên main kết hợp lớp delta tách nhánh nhẹ cho từng coding agent song song.",
+        caption:
+          "Một kho SQLite/FTS5 gốc trên main kết hợp lớp delta tách nhánh nhẹ cho từng coding agent song song.",
       },
     },
     stats: [
@@ -288,17 +322,32 @@ export const LAYER_LENS_DATA: LocalizedProductPage = {
           "Mọi symbol của nhánh gốc đều truy vấn được ngay trong lớp con mà không lưu trùng lặp.",
           "Symbol mới thêm hoặc refactor trên nhánh ticket hoàn toàn vô hình với main và các nhánh song song khác.",
         ],
-        cta: { label: "Xem bảng benchmark chi tiết (English) →", href: "/docs/dev/benchmark-comparison" },
+        cta: {
+          label: "Xem bảng benchmark chi tiết (English) →",
+          href: "/docs/dev/benchmark-comparison",
+        },
         theme: "light",
         visual: {
           kind: "table",
           columns: ["Hạng mục", "Root (main)", "Lớp con (init --parent)"],
           rows: [
-            [{ text: "Thời gian tạo index", strong: true }, { text: "261 s" }, { text: "8.1 s", strong: true }],
-            [{ text: "Dung lượng đĩa tăng thêm", strong: true }, { text: "2,949 MiB" }, { text: "3.0 MiB (nhỏ hơn 980×)", strong: true }],
+            [
+              { text: "Thời gian tạo index", strong: true },
+              { text: "261 s" },
+              { text: "8.1 s", strong: true },
+            ],
+            [
+              { text: "Dung lượng đĩa tăng thêm", strong: true },
+              { text: "2,949 MiB" },
+              { text: "3.0 MiB (nhỏ hơn 980×)", strong: true },
+            ],
             [{ text: "Peak RSS", strong: true }, { text: "1.4 GiB" }, { text: "391 MiB" }],
             [{ text: "Độ trễ callers p50", strong: true }, { text: "10 ms" }, { text: "10 ms" }],
-            [{ text: "sync khi chưa đổi tệp", strong: true }, { text: "tăng tiến" }, { text: "1.5 s" }],
+            [
+              { text: "sync khi chưa đổi tệp", strong: true },
+              { text: "tăng tiến" },
+              { text: "1.5 s" },
+            ],
           ],
           note: "Đo trên Apple Silicon (12 nhân, 48 GB) với monorepo 39,451 tệp và 20 tệp thay đổi trên nhánh ticket/feat/1.",
         },
@@ -321,7 +370,8 @@ export const LAYER_LENS_DATA: LocalizedProductPage = {
           kind: "flow",
           diagram: "layer-lens-isolation",
           alt: "Sơ đồ cô lập đa worktree Layer-Lens so sánh Worktree A trên main và Worktree B trên nhánh tính năng",
-          caption: "Mỗi git worktree nhìn thấy đúng đồ thị của nhánh mình trong khi dùng chung kho SQLite/FTS5 nền trên main.",
+          caption:
+            "Mỗi git worktree nhìn thấy đúng đồ thị của nhánh mình trong khi dùng chung kho SQLite/FTS5 nền trên main.",
         },
       },
       {
@@ -338,7 +388,9 @@ export const LAYER_LENS_DATA: LocalizedProductPage = {
         theme: "dark",
         visual: {
           kind: "code",
-          blocks: [{ id: "layer-lens-cli", title: "vòng đời đa worktree", code: LAYER_LENS_CLI_SAMPLE }],
+          blocks: [
+            { id: "layer-lens-cli", title: "vòng đời đa worktree", code: LAYER_LENS_CLI_SAMPLE },
+          ],
           note: "Mọi lệnh CLI, công cụ MCP và daemon dùng chung tự nhận đúng lớp nhánh theo đường dẫn worktree.",
         },
       },
@@ -367,7 +419,8 @@ export const LAYER_LENS_DATA: LocalizedProductPage = {
     cta: {
       eyebrow: "CHẠY NHIỀU AGENT SONG SONG KHÔNG PHÌNH INDEX",
       title: "Chia sẻ một index duy nhất cho mọi git worktree",
-      subtitle: "Cài đặt RemGraph và gắn worktree tính năng tiếp theo trong 8.1 giây với chỉ 3.0 MiB delta.",
+      subtitle:
+        "Cài đặt RemGraph và gắn worktree tính năng tiếp theo trong 8.1 giây với chỉ 3.0 MiB delta.",
       primaryCta: { label: "Tải xuống RemGraph →", href: "/download" },
       secondaryCta: { label: "Khám phá RemGraph Engine", href: "/engine" },
     },

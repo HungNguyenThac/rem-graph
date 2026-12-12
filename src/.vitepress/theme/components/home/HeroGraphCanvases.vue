@@ -79,15 +79,9 @@ onMounted(() => {
     const isHub = Boolean(featured) || i % 11 === 0;
     const u = 0.08 + t * 0.84;
     const nx =
-      0.22 +
-      u * 0.58 +
-      Math.sin(u * Math.PI * 2.1) * 0.11 +
-      (r1 - 0.5) * (featured ? 0.16 : 0.28);
+      0.22 + u * 0.58 + Math.sin(u * Math.PI * 2.1) * 0.11 + (r1 - 0.5) * (featured ? 0.16 : 0.28);
     const ny =
-      0.06 +
-      u * 0.88 +
-      Math.cos(u * Math.PI * 1.7) * 0.04 +
-      (r2 - 0.5) * (featured ? 0.08 : 0.14);
+      0.06 + u * 0.88 + Math.cos(u * Math.PI * 1.7) * 0.04 + (r2 - 0.5) * (featured ? 0.08 : 0.14);
 
     return {
       idx: i,
@@ -191,13 +185,12 @@ onMounted(() => {
       for (let i = 0; i <= steps; i++) {
         const u = i / steps;
         const spineX =
-          w * 0.28 +
-          u * w * 0.56 +
-          Math.sin(u * Math.PI * 2.15 + t * 0.22) * (w * 0.16);
+          w * 0.28 + u * w * 0.56 + Math.sin(u * Math.PI * 2.15 + t * 0.22) * (w * 0.16);
         const spineY = -40 + u * (h + 80);
         const twist = Math.cos(u * Math.PI * 1.7 - t * 0.18 + f * 0.9);
         const x = spineX + ribbonSpread * (0.55 + 0.45 * twist);
-        const y = spineY + Math.sin(u * Math.PI * 2.4 + f * 1.4 + t * 0.25) * 26 + ribbonSpread * 0.18;
+        const y =
+          spineY + Math.sin(u * Math.PI * 2.4 + f * 1.4 + t * 0.25) * 26 + ribbonSpread * 0.18;
         if (i === 0) wwgCtx.moveTo(x, y);
         else wwgCtx.lineTo(x, y);
       }

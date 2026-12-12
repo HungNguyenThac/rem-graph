@@ -6,13 +6,7 @@ import HeroGraphCanvases from "./HeroGraphCanvases.vue";
 import HomeWorkloads from "./HomeWorkloads.vue";
 import MarketingShell from "./MarketingShell.vue";
 import { useCopyToClipboard } from "./useCopyToClipboard";
-import {
-  ECOSYSTEM_ROW_1,
-  ECOSYSTEM_ROW_2,
-  HOME_COPY,
-  type HomeLocale,
-  localizePath,
-} from "./data";
+import { ECOSYSTEM_ROW_1, ECOSYSTEM_ROW_2, HOME_COPY, type HomeLocale, localizePath } from "./data";
 
 const props = withDefaults(
   defineProps<{
@@ -70,7 +64,14 @@ watch(activeCaseIdx, async () => {
     gsap.fromTo(
       quoteBodyRef.value,
       { y: 10, opacity: 0 },
-      { y: 0, opacity: 1, duration: 0.35, ease: "power2.out", overwrite: true, clearProps: "transform,opacity" },
+      {
+        y: 0,
+        opacity: 1,
+        duration: 0.35,
+        ease: "power2.out",
+        overwrite: true,
+        clearProps: "transform,opacity",
+      },
     );
   };
   if (homeGsapCtx) homeGsapCtx.add(runTween);
@@ -243,359 +244,353 @@ onUnmounted(() => {
 
 <template>
   <MarketingShell ref="shellRef" :locale="props.locale" is-home>
-      <!-- 1. Hero Section -->
-      <section id="top" class="rgh-hero">
-        <HeroGraphCanvases />
+    <!-- 1. Hero Section -->
+    <section id="top" class="rgh-hero">
+      <HeroGraphCanvases />
 
-        <div class="rgh-container rgh-hero-inner">
-          <div class="rgh-hero-copy">
-            <div class="rgh-pill-light">
-              <span class="rgh-pill-dot" aria-hidden="true" />
-              <span>{{ copy.hero.pill }}</span>
-            </div>
-
-            <h1 class="rgh-h1">
-              {{ copy.hero.h1Lines[0] }}<br />
-              {{ copy.hero.h1Lines[1] }}<br />
-              {{ copy.hero.h1Lines[2] }}
-            </h1>
-
-            <p class="rgh-hero-sub">
-              {{ copy.hero.subtitle }}
-            </p>
-
-            <div class="rgh-btn-row">
-              <a href="#install" class="rgh-btn-gradient">
-                {{ copy.hero.installCta }}
-              </a>
-              <a :href="link('/docs/')" class="rgh-btn-outline">
-                {{ copy.hero.docsCta }}
-              </a>
-            </div>
+      <div class="rgh-container rgh-hero-inner">
+        <div class="rgh-hero-copy">
+          <div class="rgh-pill-light">
+            <span class="rgh-pill-dot" aria-hidden="true" />
+            <span>{{ copy.hero.pill }}</span>
           </div>
 
-          <!-- Works With / Languages Marquee -->
-          <div class="rgh-trusted">
-            <div class="rgh-trusted-label">{{ copy.hero.marqueeLabel }}</div>
-            <div class="rgh-marquee-mask">
-              <div class="rgh-marquee-track rgh-marquee-left">
-                <span
-                  v-for="(item, idx) in [...ECOSYSTEM_ROW_1, ...ECOSYSTEM_ROW_1]"
-                  :key="`e1-${idx}`"
-                  class="rgh-chip"
-                  :aria-hidden="idx >= ECOSYSTEM_ROW_1.length ? 'true' : undefined"
-                >
-                  {{ item }}
-                </span>
-              </div>
-              <div class="rgh-marquee-track rgh-marquee-right">
-                <span
-                  v-for="(item, idx) in [...ECOSYSTEM_ROW_2, ...ECOSYSTEM_ROW_2]"
-                  :key="`e2-${idx}`"
-                  class="rgh-chip rgh-chip-alt"
-                  :aria-hidden="idx >= ECOSYSTEM_ROW_2.length ? 'true' : undefined"
-                >
-                  {{ item }}
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
+          <h1 class="rgh-h1">
+            {{ copy.hero.h1Lines[0] }}<br />
+            {{ copy.hero.h1Lines[1] }}<br />
+            {{ copy.hero.h1Lines[2] }}
+          </h1>
 
-      <!-- 2. Product Trio Section -->
-      <section class="rgh-trio-sec">
-        <div class="rgh-container">
-          <div class="rgh-sec-header">
-            <h2 class="rgh-h2">{{ copy.trio.heading }}</h2>
-            <p class="rgh-sub">{{ copy.trio.sub }}</p>
-          </div>
+          <p class="rgh-hero-sub">
+            {{ copy.hero.subtitle }}
+          </p>
 
-          <div class="rgh-trio-grid">
-            <a
-              v-for="item in copy.trio.items"
-              :key="item.title"
-              :href="link(item.href)"
-              class="rgh-trio-card"
-              :class="{ 'is-accent': item.ctaStyle === 'orange' }"
-            >
-              <div>
-                <div class="rgh-icon-box">
-                  <img :src="item.icon" alt="" aria-hidden="true" />
-                </div>
-                <div class="rgh-eyebrow" :class="`rgh-eyebrow-${item.eyebrowTone}`">
-                  {{ item.eyebrow }}
-                </div>
-                <div class="rgh-trio-title-row">
-                  <h3 class="rgh-trio-title">{{ item.title }}</h3>
-                  <span
-                    v-if="item.badge"
-                    class="rgh-badge"
-                    :class="item.badge === 'LAYERS' ? 'rgh-badge-layers' : 'rgh-badge-ui'"
-                  >
-                    {{ item.badge }}
-                  </span>
-                </div>
-                <p class="rgh-trio-desc">{{ item.description }}</p>
-              </div>
-              <div>
-                <span
-                  :class="item.ctaStyle === 'orange' ? 'rgh-btn-orange' : 'rgh-btn-outline'"
-                >
-                  {{ item.cta }}
-                </span>
-              </div>
+          <div class="rgh-btn-row">
+            <a href="#install" class="rgh-btn-gradient">
+              {{ copy.hero.installCta }}
+            </a>
+            <a :href="link('/docs/')" class="rgh-btn-outline">
+              {{ copy.hero.docsCta }}
             </a>
           </div>
         </div>
-      </section>
 
-      <!-- 3. Dark 4-Tab Core Workflows Section -->
-      <HomeWorkloads :locale="props.locale" />
-
-      <!-- 4. Engineering Workflows Grid + Comparison Card -->
-      <section class="rgh-analytics-sec">
-        <div class="rgh-container">
-          <div class="rgh-sec-header">
-            <div class="rgh-pill-light">
-              <span class="rgh-pill-dot" aria-hidden="true" />
-              <span>{{ copy.workflows.pill }}</span>
+        <!-- Works With / Languages Marquee -->
+        <div class="rgh-trusted">
+          <div class="rgh-trusted-label">{{ copy.hero.marqueeLabel }}</div>
+          <div class="rgh-marquee-mask">
+            <div class="rgh-marquee-track rgh-marquee-left">
+              <span
+                v-for="(item, idx) in [...ECOSYSTEM_ROW_1, ...ECOSYSTEM_ROW_1]"
+                :key="`e1-${idx}`"
+                class="rgh-chip"
+                :aria-hidden="idx >= ECOSYSTEM_ROW_1.length ? 'true' : undefined">
+                {{ item }}
+              </span>
             </div>
-            <h2 class="rgh-h2 rgh-h2-spaced">{{ copy.workflows.heading }}</h2>
-            <p class="rgh-sub">
-              {{ copy.workflows.subLine1 }}<br />
-              {{ copy.workflows.subLine2 }}
-            </p>
-          </div>
-
-          <div class="rgh-browse-row">
-            <a :href="link('/use-cases')" class="rgh-inline-link">
-              {{ copy.workflows.browseDocs }}
-            </a>
-          </div>
-
-          <div class="rgh-uc-grid">
-            <a v-for="uc in copy.workflows.items" :key="uc.num" :href="link(uc.href)" class="rgh-uc-card">
-              <div>
-                <img :src="uc.icon" alt="" aria-hidden="true" class="rgh-uc-icon" />
-                <div class="rgh-mono rgh-uc-num">{{ uc.num }}</div>
-                <h3 class="rgh-uc-title">{{ uc.title }}</h3>
-                <p class="rgh-uc-desc">{{ uc.desc }}</p>
-              </div>
-              <div class="rgh-uc-foot">
-                <span class="rgh-inline-link">
-                  {{ copy.workflows.readGuide }}
-                </span>
-              </div>
-            </a>
-          </div>
-
-          <!-- Viewer UI Callout -->
-          <div class="rgh-viewer-callout js-reveal-up">
-            <div class="rgh-viewer-callout-left">
-              <div class="rgh-icon-box">
-                <img src="/icons/viewer-ui.svg" alt="" aria-hidden="true" />
-              </div>
-              <div>
-                <div class="rgh-viewer-callout-title">{{ copy.workflows.viewerTitle }}</div>
-                <p class="rgh-viewer-callout-desc">{{ copy.workflows.viewerDesc }}</p>
-              </div>
-            </div>
-            <a :href="link('/viewer')" class="rgh-btn-orange">
-              {{ copy.workflows.viewerCta }}
-            </a>
-          </div>
-
-          <!-- Comparison Gradient Card -->
-          <div class="rgh-compare-wrap">
-            <div class="rgh-compare-inner">
-              <div class="rgh-compare-bar" />
-              <div class="rgh-compare-top">
-                <div>
-                  <h3 class="rgh-compare-title">{{ copy.workflows.compareTitle }}</h3>
-                  <p class="rgh-compare-desc">{{ copy.workflows.compareDesc }}</p>
-                </div>
-                <a :href="link('/compare/grep-lsp')" class="rgh-btn-dark-solid">
-                  {{ copy.workflows.compareCta }}
-                </a>
-              </div>
-              <div class="rgh-compare-bottom">
-                <span class="rgh-mono rgh-compare-label">{{ copy.workflows.compareLabel }}</span>
-                <a
-                  v-for="cmp in copy.workflows.compareLinks"
-                  :key="cmp.label"
-                  :href="link(cmp.href)"
-                  class="rgh-compare-link"
-                >
-                  {{ cmp.label }} →
-                </a>
-              </div>
+            <div class="rgh-marquee-track rgh-marquee-right">
+              <span
+                v-for="(item, idx) in [...ECOSYSTEM_ROW_2, ...ECOSYSTEM_ROW_2]"
+                :key="`e2-${idx}`"
+                class="rgh-chip rgh-chip-alt"
+                :aria-hidden="idx >= ECOSYSTEM_ROW_2.length ? 'true' : undefined">
+                {{ item }}
+              </span>
             </div>
           </div>
         </div>
-      </section>
-
-      <!-- 5. Verified Benchmarks & Reproducible Proofs -->
-      <section class="rgh-cs-sec">
-        <div class="rgh-container">
-          <div class="rgh-mono rgh-cs-pill js-reveal-up">{{ copy.benchmarks.pill }}</div>
-          <h2 class="rgh-cs-heading js-reveal-up">{{ copy.benchmarks.heading }}</h2>
-
-          <div class="rgh-cs-box">
-            <div class="rgh-cs-dark">
-              <div role="tablist" :aria-label="copy.benchmarks.tablistLabel" class="rgh-cs-tabs">
-                <button
-                  v-for="(cs, idx) in copy.benchmarks.items"
-                  :id="`rgh-cs-tab-${cs.id}`"
-                  :key="cs.id"
-                  :ref="(el) => setCaseTabRef(el, idx)"
-                  role="tab"
-                  type="button"
-                  :aria-selected="idx === activeCaseIdx ? 'true' : 'false'"
-                  aria-controls="rgh-cs-panel"
-                  :tabindex="idx === activeCaseIdx ? 0 : -1"
-                  class="rgh-cs-tab"
-                  :class="{ 'is-active': idx === activeCaseIdx }"
-                  @click="activeCaseIdx = idx"
-                  @keydown="onCaseTabKeydown($event, idx)"
-                >
-                  {{ cs.tab }}
-                </button>
-              </div>
-
-              <div
-                id="rgh-cs-panel"
-                ref="quoteBodyRef"
-                role="tabpanel"
-                :aria-labelledby="`rgh-cs-tab-${activeCase.id}`"
-                tabindex="0"
-                class="rgh-cs-body"
-              >
-                <div class="rgh-cs-quote-wrap">
-                  <blockquote class="rgh-cs-quote">
-                    {{ activeCase.quoteBefore }}<span class="rgh-cs-quote-hi">{{ activeCase.quoteHighlight }}</span>{{ activeCase.quoteAfter }}
-                  </blockquote>
-                  <div class="rgh-cs-meta">
-                    <div class="rgh-cs-author">{{ activeCase.author }}</div>
-                    <div class="rgh-cs-org">{{ activeCase.org }}</div>
-                  </div>
-                </div>
-
-                <div class="rgh-cs-stat-circle">
-                  <div class="rgh-cs-stat-val">{{ activeCase.badgeText }}</div>
-                  <div class="rgh-mono rgh-cs-stat-sub">{{ activeCase.badgeSub }}</div>
-                </div>
-              </div>
-            </div>
-
-            <div class="rgh-cs-cards">
-              <a
-                v-for="(cs, idx) in copy.benchmarks.items"
-                :key="cs.id"
-                :href="link(cs.href)"
-                class="rgh-cs-card"
-                @mouseenter="activeCaseIdx = idx"
-                @focus="activeCaseIdx = idx"
-              >
-                <div>
-                  <div class="rgh-mono rgh-cs-card-cat">{{ cs.category }}</div>
-                  <h3 class="rgh-cs-card-title">{{ cs.cardTitle }}</h3>
-                </div>
-                <div class="rgh-cs-card-cta">{{ copy.benchmarks.readWalkthrough }}</div>
-              </a>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- 6. For Developers (Install) + 7. Deep Dives Carousel -->
-      <div id="install" data-nav-theme="dark" class="rgh-dev-band">
-        <section class="rgh-dev-sec">
-          <div class="rgh-container">
-            <div class="rgh-dev-grid">
-              <div>
-                <div class="rgh-mono rgh-dev-pill">{{ copy.developers.pill }}</div>
-                <h2 class="rgh-dev-heading">{{ copy.developers.heading }}</h2>
-                <p class="rgh-dev-desc">{{ copy.developers.desc }}</p>
-                <div class="rgh-btn-row">
-                  <a :href="link('/docs/guide/install')" class="rgh-btn-orange-grad">
-                    {{ copy.developers.installGuideCta }}
-                  </a>
-                  <a :href="link('/docs/')" class="rgh-btn-dark-ghost">
-                    {{ copy.developers.docsCta }}
-                  </a>
-                </div>
-              </div>
-
-              <div class="rgh-install-card">
-                <div class="rgh-install-inner">
-                  <div v-for="snippet in copy.developers.snippets" :key="snippet.id">
-                    <div class="rgh-snippet-label">{{ snippet.label }}</div>
-                    <div class="rgh-code-box">
-                      <code>{{ snippet.cmd }}</code>
-                      <button
-                        type="button"
-                        :aria-label="`${copy.developers.copyPrefix} ${snippet.label}`"
-                        class="rgh-copy-btn"
-                        @click="handleCopy(snippet.id, snippet.cmd)"
-                      >
-                        <span aria-hidden="true">{{ copiedId === snippet.id ? "✓" : "⧉" }}</span>
-                      </button>
-                    </div>
-                  </div>
-                  <span role="status" aria-live="polite" class="rgh-sr-only">{{ liveAnnouncement }}</span>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <!-- Guides & Architecture Carousel -->
-        <section class="rgh-trending-sec">
-          <div class="rgh-container rgh-trending-head js-reveal-up">
-            <div class="rgh-mono rgh-trending-pill">{{ copy.deepDives.pill }}</div>
-            <h2 class="rgh-trending-h2">{{ copy.deepDives.heading }}</h2>
-          </div>
-
-          <div ref="trackRef" class="rgh-trending-track">
-            <a
-              v-for="item in copy.deepDives.items"
-              :key="item.title"
-              :href="link(item.href)"
-              class="rgh-trending-card"
-            >
-              <div>
-                <div class="rgh-trending-media">
-                  <img :src="item.img" :alt="item.title" loading="lazy" />
-                </div>
-                <div class="rgh-trending-body">
-                  <span class="rgh-mono rgh-trending-tag">{{ item.type }}</span>
-                  <h3 class="rgh-trending-title">{{ item.title }}</h3>
-                </div>
-              </div>
-              <div class="rgh-trending-cta">{{ item.cta }} →</div>
-            </a>
-          </div>
-
-          <div class="rgh-carousel-nav">
-            <button
-              type="button"
-              :aria-label="copy.deepDives.scrollLeftAria"
-              class="rgh-carousel-btn"
-              @click="scrollCarousel(-1)"
-            >
-              <span aria-hidden="true">←</span>
-            </button>
-            <button
-              type="button"
-              :aria-label="copy.deepDives.scrollRightAria"
-              class="rgh-carousel-btn"
-              @click="scrollCarousel(1)"
-            >
-              <span aria-hidden="true">→</span>
-            </button>
-          </div>
-        </section>
       </div>
+    </section>
+
+    <!-- 2. Product Trio Section -->
+    <section class="rgh-trio-sec">
+      <div class="rgh-container">
+        <div class="rgh-sec-header">
+          <h2 class="rgh-h2">{{ copy.trio.heading }}</h2>
+          <p class="rgh-sub">{{ copy.trio.sub }}</p>
+        </div>
+
+        <div class="rgh-trio-grid">
+          <a
+            v-for="item in copy.trio.items"
+            :key="item.title"
+            :href="link(item.href)"
+            class="rgh-trio-card"
+            :class="{ 'is-accent': item.ctaStyle === 'orange' }">
+            <div>
+              <div class="rgh-icon-box">
+                <img :src="item.icon" alt="" aria-hidden="true" />
+              </div>
+              <div class="rgh-eyebrow" :class="`rgh-eyebrow-${item.eyebrowTone}`">
+                {{ item.eyebrow }}
+              </div>
+              <div class="rgh-trio-title-row">
+                <h3 class="rgh-trio-title">{{ item.title }}</h3>
+                <span
+                  v-if="item.badge"
+                  class="rgh-badge"
+                  :class="item.badge === 'LAYERS' ? 'rgh-badge-layers' : 'rgh-badge-ui'">
+                  {{ item.badge }}
+                </span>
+              </div>
+              <p class="rgh-trio-desc">{{ item.description }}</p>
+            </div>
+            <div>
+              <span :class="item.ctaStyle === 'orange' ? 'rgh-btn-orange' : 'rgh-btn-outline'">
+                {{ item.cta }}
+              </span>
+            </div>
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Dark 4-Tab Core Workflows Section -->
+    <HomeWorkloads :locale="props.locale" />
+
+    <!-- 4. Engineering Workflows Grid + Comparison Card -->
+    <section class="rgh-analytics-sec">
+      <div class="rgh-container">
+        <div class="rgh-sec-header">
+          <div class="rgh-pill-light">
+            <span class="rgh-pill-dot" aria-hidden="true" />
+            <span>{{ copy.workflows.pill }}</span>
+          </div>
+          <h2 class="rgh-h2 rgh-h2-spaced">{{ copy.workflows.heading }}</h2>
+          <p class="rgh-sub">
+            {{ copy.workflows.subLine1 }}<br />
+            {{ copy.workflows.subLine2 }}
+          </p>
+        </div>
+
+        <div class="rgh-browse-row">
+          <a :href="link('/use-cases')" class="rgh-inline-link">
+            {{ copy.workflows.browseDocs }}
+          </a>
+        </div>
+
+        <div class="rgh-uc-grid">
+          <a
+            v-for="uc in copy.workflows.items"
+            :key="uc.num"
+            :href="link(uc.href)"
+            class="rgh-uc-card">
+            <div>
+              <img :src="uc.icon" alt="" aria-hidden="true" class="rgh-uc-icon" />
+              <div class="rgh-mono rgh-uc-num">{{ uc.num }}</div>
+              <h3 class="rgh-uc-title">{{ uc.title }}</h3>
+              <p class="rgh-uc-desc">{{ uc.desc }}</p>
+            </div>
+            <div class="rgh-uc-foot">
+              <span class="rgh-inline-link">
+                {{ copy.workflows.readGuide }}
+              </span>
+            </div>
+          </a>
+        </div>
+
+        <!-- Viewer UI Callout -->
+        <div class="rgh-viewer-callout js-reveal-up">
+          <div class="rgh-viewer-callout-left">
+            <div class="rgh-icon-box">
+              <img src="/icons/viewer-ui.svg" alt="" aria-hidden="true" />
+            </div>
+            <div>
+              <div class="rgh-viewer-callout-title">{{ copy.workflows.viewerTitle }}</div>
+              <p class="rgh-viewer-callout-desc">{{ copy.workflows.viewerDesc }}</p>
+            </div>
+          </div>
+          <a :href="link('/viewer')" class="rgh-btn-orange">
+            {{ copy.workflows.viewerCta }}
+          </a>
+        </div>
+
+        <!-- Comparison Gradient Card -->
+        <div class="rgh-compare-wrap">
+          <div class="rgh-compare-inner">
+            <div class="rgh-compare-bar" />
+            <div class="rgh-compare-top">
+              <div>
+                <h3 class="rgh-compare-title">{{ copy.workflows.compareTitle }}</h3>
+                <p class="rgh-compare-desc">{{ copy.workflows.compareDesc }}</p>
+              </div>
+              <a :href="link('/compare/grep-lsp')" class="rgh-btn-dark-solid">
+                {{ copy.workflows.compareCta }}
+              </a>
+            </div>
+            <div class="rgh-compare-bottom">
+              <span class="rgh-mono rgh-compare-label">{{ copy.workflows.compareLabel }}</span>
+              <a
+                v-for="cmp in copy.workflows.compareLinks"
+                :key="cmp.label"
+                :href="link(cmp.href)"
+                class="rgh-compare-link">
+                {{ cmp.label }} →
+              </a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. Verified Benchmarks & Reproducible Proofs -->
+    <section class="rgh-cs-sec">
+      <div class="rgh-container">
+        <div class="rgh-mono rgh-cs-pill js-reveal-up">{{ copy.benchmarks.pill }}</div>
+        <h2 class="rgh-cs-heading js-reveal-up">{{ copy.benchmarks.heading }}</h2>
+
+        <div class="rgh-cs-box">
+          <div class="rgh-cs-dark">
+            <div role="tablist" :aria-label="copy.benchmarks.tablistLabel" class="rgh-cs-tabs">
+              <button
+                v-for="(cs, idx) in copy.benchmarks.items"
+                :id="`rgh-cs-tab-${cs.id}`"
+                :key="cs.id"
+                :ref="(el) => setCaseTabRef(el, idx)"
+                role="tab"
+                type="button"
+                :aria-selected="idx === activeCaseIdx ? 'true' : 'false'"
+                aria-controls="rgh-cs-panel"
+                :tabindex="idx === activeCaseIdx ? 0 : -1"
+                class="rgh-cs-tab"
+                :class="{ 'is-active': idx === activeCaseIdx }"
+                @click="activeCaseIdx = idx"
+                @keydown="onCaseTabKeydown($event, idx)">
+                {{ cs.tab }}
+              </button>
+            </div>
+
+            <div
+              id="rgh-cs-panel"
+              ref="quoteBodyRef"
+              role="tabpanel"
+              :aria-labelledby="`rgh-cs-tab-${activeCase.id}`"
+              tabindex="0"
+              class="rgh-cs-body">
+              <div class="rgh-cs-quote-wrap">
+                <blockquote class="rgh-cs-quote">
+                  {{ activeCase.quoteBefore
+                  }}<span class="rgh-cs-quote-hi">{{ activeCase.quoteHighlight }}</span
+                  >{{ activeCase.quoteAfter }}
+                </blockquote>
+                <div class="rgh-cs-meta">
+                  <div class="rgh-cs-author">{{ activeCase.author }}</div>
+                  <div class="rgh-cs-org">{{ activeCase.org }}</div>
+                </div>
+              </div>
+
+              <div class="rgh-cs-stat-circle">
+                <div class="rgh-cs-stat-val">{{ activeCase.badgeText }}</div>
+                <div class="rgh-mono rgh-cs-stat-sub">{{ activeCase.badgeSub }}</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="rgh-cs-cards">
+            <a
+              v-for="(cs, idx) in copy.benchmarks.items"
+              :key="cs.id"
+              :href="link(cs.href)"
+              class="rgh-cs-card"
+              @mouseenter="activeCaseIdx = idx"
+              @focus="activeCaseIdx = idx">
+              <div>
+                <div class="rgh-mono rgh-cs-card-cat">{{ cs.category }}</div>
+                <h3 class="rgh-cs-card-title">{{ cs.cardTitle }}</h3>
+              </div>
+              <div class="rgh-cs-card-cta">{{ copy.benchmarks.readWalkthrough }}</div>
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. For Developers (Install) + 7. Deep Dives Carousel -->
+    <div id="install" data-nav-theme="dark" class="rgh-dev-band">
+      <section class="rgh-dev-sec">
+        <div class="rgh-container">
+          <div class="rgh-dev-grid">
+            <div>
+              <div class="rgh-mono rgh-dev-pill">{{ copy.developers.pill }}</div>
+              <h2 class="rgh-dev-heading">{{ copy.developers.heading }}</h2>
+              <p class="rgh-dev-desc">{{ copy.developers.desc }}</p>
+              <div class="rgh-btn-row">
+                <a :href="link('/docs/guide/install')" class="rgh-btn-orange-grad">
+                  {{ copy.developers.installGuideCta }}
+                </a>
+                <a :href="link('/docs/')" class="rgh-btn-dark-ghost">
+                  {{ copy.developers.docsCta }}
+                </a>
+              </div>
+            </div>
+
+            <div class="rgh-install-card">
+              <div class="rgh-install-inner">
+                <div v-for="snippet in copy.developers.snippets" :key="snippet.id">
+                  <div class="rgh-snippet-label">{{ snippet.label }}</div>
+                  <div class="rgh-code-box">
+                    <code>{{ snippet.cmd }}</code>
+                    <button
+                      type="button"
+                      :aria-label="`${copy.developers.copyPrefix} ${snippet.label}`"
+                      class="rgh-copy-btn"
+                      @click="handleCopy(snippet.id, snippet.cmd)">
+                      <span aria-hidden="true">{{ copiedId === snippet.id ? "✓" : "⧉" }}</span>
+                    </button>
+                  </div>
+                </div>
+                <span role="status" aria-live="polite" class="rgh-sr-only">{{
+                  liveAnnouncement
+                }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Guides & Architecture Carousel -->
+      <section class="rgh-trending-sec">
+        <div class="rgh-container rgh-trending-head js-reveal-up">
+          <div class="rgh-mono rgh-trending-pill">{{ copy.deepDives.pill }}</div>
+          <h2 class="rgh-trending-h2">{{ copy.deepDives.heading }}</h2>
+        </div>
+
+        <div ref="trackRef" class="rgh-trending-track">
+          <a
+            v-for="item in copy.deepDives.items"
+            :key="item.title"
+            :href="link(item.href)"
+            class="rgh-trending-card">
+            <div>
+              <div class="rgh-trending-media">
+                <img :src="item.img" :alt="item.title" loading="lazy" />
+              </div>
+              <div class="rgh-trending-body">
+                <span class="rgh-mono rgh-trending-tag">{{ item.type }}</span>
+                <h3 class="rgh-trending-title">{{ item.title }}</h3>
+              </div>
+            </div>
+            <div class="rgh-trending-cta">{{ item.cta }} →</div>
+          </a>
+        </div>
+
+        <div class="rgh-carousel-nav">
+          <button
+            type="button"
+            :aria-label="copy.deepDives.scrollLeftAria"
+            class="rgh-carousel-btn"
+            @click="scrollCarousel(-1)">
+            <span aria-hidden="true">←</span>
+          </button>
+          <button
+            type="button"
+            :aria-label="copy.deepDives.scrollRightAria"
+            class="rgh-carousel-btn"
+            @click="scrollCarousel(1)">
+            <span aria-hidden="true">→</span>
+          </button>
+        </div>
+      </section>
+    </div>
   </MarketingShell>
 </template>

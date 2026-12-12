@@ -53,7 +53,13 @@ export const HOOKS_DATA: LocalizedProductPage = {
       theme: "dark",
       visual: {
         kind: "code",
-        blocks: [{ id: "hooks-hero-install", title: "one-command project-local hook setup", code: HOOKS_INSTALL_CMD }],
+        blocks: [
+          {
+            id: "hooks-hero-install",
+            title: "one-command project-local hook setup",
+            code: HOOKS_INSTALL_CMD,
+          },
+        ],
         note: "Project-local only: rem-graph install never edits ~/.claude.json or global configs, and preserves all sibling user hooks.",
       },
     },
@@ -74,11 +80,20 @@ export const HOOKS_DATA: LocalizedProductPage = {
           "Blocks single-symbol explore lookups (use rem_graph_node/callers/impact) and >4-word symbol dumps.",
           "Enforces maxSnippetLines: 0 (--max-snippet-lines 0) on semantic search so agents locate first and read selectively.",
         ],
-        cta: { label: "Inspect search-method-guard in Docs", href: "/docs/guide/hooks#1-search-method-guard" },
+        cta: {
+          label: "Inspect search-method-guard in Docs",
+          href: "/docs/guide/hooks#1-search-method-guard",
+        },
         theme: "light",
         visual: {
           kind: "code",
-          blocks: [{ id: "hooks-search-guard", title: "search-method-guard rules", code: HOOKS_SEARCH_GUARD_SNIPPET }],
+          blocks: [
+            {
+              id: "hooks-search-guard",
+              title: "search-method-guard rules",
+              code: HOOKS_SEARCH_GUARD_SNIPPET,
+            },
+          ],
           note: "Only activates inside an initialized project (.rem-graph/rem-graph.db or .rem-graph/layer.json present).",
         },
       },
@@ -96,7 +111,13 @@ export const HOOKS_DATA: LocalizedProductPage = {
         theme: "surface",
         visual: {
           kind: "code",
-          blocks: [{ id: "hooks-read-guard", title: "read.mjs thresholds & markdown outline", code: HOOKS_READ_GUARD_SNIPPET }],
+          blocks: [
+            {
+              id: "hooks-read-guard",
+              title: "read.mjs thresholds & markdown outline",
+              code: HOOKS_READ_GUARD_SNIPPET,
+            },
+          ],
           note: "Applies identically to shell file dumps (cat, head, tail, less, more, nl, bat) via search-method-guard.",
         },
       },
@@ -113,7 +134,13 @@ export const HOOKS_DATA: LocalizedProductPage = {
         theme: "light",
         visual: {
           kind: "code",
-          blocks: [{ id: "hooks-ponytail", title: "ponytail.mjs runtime modes", code: HOOKS_PONYTAIL_SNIPPET }],
+          blocks: [
+            {
+              id: "hooks-ponytail",
+              title: "ponytail.mjs runtime modes",
+              code: HOOKS_PONYTAIL_SNIPPET,
+            },
+          ],
           note: "Pass --no-hooks to rem-graph install if you prefer MCP + skill without guard or discipline hooks.",
         },
       },
@@ -123,7 +150,10 @@ export const HOOKS_DATA: LocalizedProductPage = {
         description:
           "Each coding agent speaks a slightly different hook schema. RemGraph ships thin client adapters so the exact same guard logic runs identically across Claude Code, Codex CLI, Antigravity IDE/CLI, and Cursor / Grok Build.",
         pills: CLIENT_PILLS,
-        cta: { label: "View per-client file paths", href: "/docs/guide/hooks#installed-files-by-client" },
+        cta: {
+          label: "View per-client file paths",
+          href: "/docs/guide/hooks#installed-files-by-client",
+        },
         reverse: true,
         theme: "surface",
         visual: {
@@ -188,26 +218,32 @@ export const HOOKS_DATA: LocalizedProductPage = {
       items: [
         {
           question: "Do the hooks block searches in projects that do not use RemGraph?",
-          answer: "No. Both search-method-guard and large-read-guard check for an initialized project (.rem-graph/rem-graph.db or .rem-graph/layer.json) first and immediately allow everything outside initialized repositories.",
+          answer:
+            "No. Both search-method-guard and large-read-guard check for an initialized project (.rem-graph/rem-graph.db or .rem-graph/layer.json) first and immediately allow everything outside initialized repositories.",
         },
         {
           question: "Can I install MCP and skills without installing hooks?",
-          answer: "Yes. Run `rem-graph install --target=auto --no-hooks --yes` to wire MCP servers, skills, and root instructions without writing any hook scripts.",
+          answer:
+            "Yes. Run `rem-graph install --target=auto --no-hooks --yes` to wire MCP servers, skills, and root instructions without writing any hook scripts.",
         },
         {
           question: "What runtime do the hooks require?",
-          answer: "Node.js (`node` on PATH) is required to run the `.mjs` hook scripts. Zero npm packages or network calls are needed—the scripts use Node.js built-ins only.",
+          answer:
+            "Node.js (`node` on PATH) is required to run the `.mjs` hook scripts. Zero npm packages or network calls are needed—the scripts use Node.js built-ins only.",
         },
         {
-          question: "Will `rem-graph install` overwrite my existing hooks in `.claude/settings.json`?",
-          answer: "No. The installer only manages entries carrying the `rem-graph` hook directory marker and leaves all sibling user-authored hooks and MCP servers intact.",
+          question:
+            "Will `rem-graph install` overwrite my existing hooks in `.claude/settings.json`?",
+          answer:
+            "No. The installer only manages entries carrying the `rem-graph` hook directory marker and leaves all sibling user-authored hooks and MCP servers intact.",
         },
       ],
     },
     cta: {
       eyebrow: "GET STARTED",
       title: "Enable MCP + Agent Guard Hooks in one command.",
-      subtitle: "Run `rem-graph install --target=auto --yes --init` from your repository root and keep every agent session fast, focused, and graph-first.",
+      subtitle:
+        "Run `rem-graph install --target=auto --yes --init` from your repository root and keep every agent session fast, focused, and graph-first.",
       primaryCta: { label: "Read Hooks Guide", href: "/docs/guide/hooks" },
       secondaryCta: { label: "Connect Coding Agents", href: "/docs/guide/agents" },
     },
@@ -224,7 +260,13 @@ export const HOOKS_DATA: LocalizedProductPage = {
       theme: "dark",
       visual: {
         kind: "code",
-        blocks: [{ id: "hooks-hero-install-vi", title: "cài đặt hook cấp dự án trong một lệnh", code: HOOKS_INSTALL_CMD }],
+        blocks: [
+          {
+            id: "hooks-hero-install-vi",
+            title: "cài đặt hook cấp dự án trong một lệnh",
+            code: HOOKS_INSTALL_CMD,
+          },
+        ],
         note: "Chỉ ghi cấp dự án: `rem-graph install` không bao giờ sửa `~/.claude.json` hay cấu hình global và giữ nguyên mọi hook sẵn có của bạn.",
       },
     },
@@ -245,11 +287,20 @@ export const HOOKS_DATA: LocalizedProductPage = {
           "Chặn gọi `explore` với 1 symbol đơn lẻ (chuyển sang `rem_graph_node`/`callers`/`impact`) và truy vấn >4 từ liệt kê danh sách symbol.",
           "Bắt buộc `maxSnippetLines: 0` (`--max-snippet-lines 0`) với `semantic` để agent định vị trước rồi mới đọc có chọn lọc.",
         ],
-        cta: { label: "Xem chi tiết search-method-guard", href: "/vi/docs/guide/hooks#1-search-method-guard" },
+        cta: {
+          label: "Xem chi tiết search-method-guard",
+          href: "/vi/docs/guide/hooks#1-search-method-guard",
+        },
         theme: "light",
         visual: {
           kind: "code",
-          blocks: [{ id: "hooks-search-guard-vi", title: "quy tắc của search-method-guard", code: HOOKS_SEARCH_GUARD_SNIPPET }],
+          blocks: [
+            {
+              id: "hooks-search-guard-vi",
+              title: "quy tắc của search-method-guard",
+              code: HOOKS_SEARCH_GUARD_SNIPPET,
+            },
+          ],
           note: "Chỉ kích hoạt trong dự án đã khởi tạo (có `.rem-graph/rem-graph.db` hoặc `.rem-graph/layer.json`).",
         },
       },
@@ -267,7 +318,13 @@ export const HOOKS_DATA: LocalizedProductPage = {
         theme: "surface",
         visual: {
           kind: "code",
-          blocks: [{ id: "hooks-read-guard-vi", title: "ngưỡng read.mjs & outline Markdown", code: HOOKS_READ_GUARD_SNIPPET }],
+          blocks: [
+            {
+              id: "hooks-read-guard-vi",
+              title: "ngưỡng read.mjs & outline Markdown",
+              code: HOOKS_READ_GUARD_SNIPPET,
+            },
+          ],
           note: "Áp dụng đồng nhất cho các lệnh xem file trong shell (`cat`, `head`, `tail`, `less`, `more`, `nl`, `bat`) qua `search-method-guard`.",
         },
       },
@@ -284,7 +341,13 @@ export const HOOKS_DATA: LocalizedProductPage = {
         theme: "light",
         visual: {
           kind: "code",
-          blocks: [{ id: "hooks-ponytail-vi", title: "các chế độ chạy của ponytail.mjs", code: HOOKS_PONYTAIL_SNIPPET }],
+          blocks: [
+            {
+              id: "hooks-ponytail-vi",
+              title: "các chế độ chạy của ponytail.mjs",
+              code: HOOKS_PONYTAIL_SNIPPET,
+            },
+          ],
           note: "Thêm `--no-hooks` khi chạy `rem-graph install` nếu bạn chỉ muốn cài MCP và skill.",
         },
       },
@@ -294,7 +357,10 @@ export const HOOKS_DATA: LocalizedProductPage = {
         description:
           "Mỗi coding agent dùng một định dạng sự kiện hook khác nhau. RemGraph cung cấp adapter mỏng để cùng một logic bảo vệ chạy nhất quán trên Claude Code, Codex CLI, Antigravity IDE/CLI và Cursor / Grok Build.",
         pills: CLIENT_PILLS,
-        cta: { label: "Xem đường dẫn tệp theo từng client", href: "/vi/docs/guide/hooks#tệp-được-cài-theo-từng-client" },
+        cta: {
+          label: "Xem đường dẫn tệp theo từng client",
+          href: "/vi/docs/guide/hooks#tệp-được-cài-theo-từng-client",
+        },
         reverse: true,
         theme: "surface",
         visual: {
@@ -359,26 +425,32 @@ export const HOOKS_DATA: LocalizedProductPage = {
       items: [
         {
           question: "Hook có chặn tìm kiếm trong các dự án không dùng RemGraph không?",
-          answer: "Không. Cả `search-method-guard` lẫn `large-read-guard` đều kiểm tra xem dự án đã khởi tạo (`.rem-graph/rem-graph.db` hoặc `.rem-graph/layer.json`) hay chưa và cho qua ngay lập tức ở ngoài dự án đã index.",
+          answer:
+            "Không. Cả `search-method-guard` lẫn `large-read-guard` đều kiểm tra xem dự án đã khởi tạo (`.rem-graph/rem-graph.db` hoặc `.rem-graph/layer.json`) hay chưa và cho qua ngay lập tức ở ngoài dự án đã index.",
         },
         {
           question: "Có thể cài MCP và skill mà không cài hook được không?",
-          answer: "Có. Chạy `rem-graph install --target=auto --no-hooks --yes` để thiết lập MCP, skill và tài liệu hướng dẫn gốc mà không ghi bất kỳ tệp hook nào.",
+          answer:
+            "Có. Chạy `rem-graph install --target=auto --no-hooks --yes` để thiết lập MCP, skill và tài liệu hướng dẫn gốc mà không ghi bất kỳ tệp hook nào.",
         },
         {
           question: "Hook cần môi trường chạy nào?",
-          answer: "Chỉ cần Node.js (`node` có trên `PATH`) để chạy các tệp `.mjs`. Không cần cài gói npm ngoài hay kết nối mạng.",
+          answer:
+            "Chỉ cần Node.js (`node` có trên `PATH`) để chạy các tệp `.mjs`. Không cần cài gói npm ngoài hay kết nối mạng.",
         },
         {
-          question: "`rem-graph install` có ghi đè các hook tôi đã tự viết trong `.claude/settings.json` không?",
-          answer: "Không. Trình cài đặt chỉ quản lý các mục mang dấu thư mục hook của `rem-graph` và giữ nguyên mọi hook cũng như MCP server khác của bạn.",
+          question:
+            "`rem-graph install` có ghi đè các hook tôi đã tự viết trong `.claude/settings.json` không?",
+          answer:
+            "Không. Trình cài đặt chỉ quản lý các mục mang dấu thư mục hook của `rem-graph` và giữ nguyên mọi hook cũng như MCP server khác của bạn.",
         },
       ],
     },
     cta: {
       eyebrow: "BẮT ĐẦU NGAY",
       title: "Bật MCP + Agent Guard Hooks chỉ trong một lệnh.",
-      subtitle: "Chạy `rem-graph install --target=auto --yes --init` tại thư mục gốc dự án để mọi phiên coding agent luôn nhanh, gọn và đi đúng trên đồ thị.",
+      subtitle:
+        "Chạy `rem-graph install --target=auto --yes --init` tại thư mục gốc dự án để mọi phiên coding agent luôn nhanh, gọn và đi đúng trên đồ thị.",
       primaryCta: { label: "Đọc hướng dẫn Hooks", href: "/vi/docs/guide/hooks" },
       secondaryCta: { label: "Kết nối Coding Agents", href: "/vi/docs/guide/agents" },
     },
@@ -395,7 +467,13 @@ export const HOOKS_DATA: LocalizedProductPage = {
       theme: "dark",
       visual: {
         kind: "code",
-        blocks: [{ id: "hooks-hero-install-zh", title: "一条命令完成项目级钩子配置", code: HOOKS_INSTALL_CMD }],
+        blocks: [
+          {
+            id: "hooks-hero-install-zh",
+            title: "一条命令完成项目级钩子配置",
+            code: HOOKS_INSTALL_CMD,
+          },
+        ],
         note: "严格限定项目本地：`rem-graph install` 绝不修改 `~/.claude.json` 等全局配置，并完整保留你原有的其他钩子。",
       },
     },
@@ -416,11 +494,20 @@ export const HOOKS_DATA: LocalizedProductPage = {
           "拦截仅含单个符号名的 `explore` 查询（引导使用 `rem_graph_node`/`callers`/`impact`）及超过 4 词的符号堆砌查询。",
           "强制 `semantic` 携带 `maxSnippetLines: 0`（`--max-snippet-lines 0`），先定位再按需读取。",
         ],
-        cta: { label: "查看 search-method-guard 详解", href: "/zh/docs/guide/hooks#1-search-method-guard" },
+        cta: {
+          label: "查看 search-method-guard 详解",
+          href: "/zh/docs/guide/hooks#1-search-method-guard",
+        },
         theme: "light",
         visual: {
           kind: "code",
-          blocks: [{ id: "hooks-search-guard-zh", title: "search-method-guard 核心规则", code: HOOKS_SEARCH_GUARD_SNIPPET }],
+          blocks: [
+            {
+              id: "hooks-search-guard-zh",
+              title: "search-method-guard 核心规则",
+              code: HOOKS_SEARCH_GUARD_SNIPPET,
+            },
+          ],
           note: "仅在已初始化的 RemGraph 项目（存在 `.rem-graph/rem-graph.db` 或 `.rem-graph/layer.json`）内生效。",
         },
       },
@@ -438,7 +525,13 @@ export const HOOKS_DATA: LocalizedProductPage = {
         theme: "surface",
         visual: {
           kind: "code",
-          blocks: [{ id: "hooks-read-guard-zh", title: "read.mjs 阈值与 Markdown 大纲", code: HOOKS_READ_GUARD_SNIPPET }],
+          blocks: [
+            {
+              id: "hooks-read-guard-zh",
+              title: "read.mjs 阈值与 Markdown 大纲",
+              code: HOOKS_READ_GUARD_SNIPPET,
+            },
+          ],
           note: "通过 `search-method-guard` 对 Shell 文件查看命令（`cat`、`head`、`tail`、`less`、`more`、`nl`、`bat`）同样生效。",
         },
       },
@@ -455,7 +548,13 @@ export const HOOKS_DATA: LocalizedProductPage = {
         theme: "light",
         visual: {
           kind: "code",
-          blocks: [{ id: "hooks-ponytail-zh", title: "ponytail.mjs 运行模式", code: HOOKS_PONYTAIL_SNIPPET }],
+          blocks: [
+            {
+              id: "hooks-ponytail-zh",
+              title: "ponytail.mjs 运行模式",
+              code: HOOKS_PONYTAIL_SNIPPET,
+            },
+          ],
           note: "如仅需 MCP 与 Skill 而不启用钩子，可在执行 `rem-graph install` 时附加 `--no-hooks`。",
         },
       },
@@ -530,26 +629,31 @@ export const HOOKS_DATA: LocalizedProductPage = {
       items: [
         {
           question: "钩子会影响未使用 RemGraph 的其他项目吗？",
-          answer: "不会。`search-method-guard` 与 `large-read-guard` 都会先检测是否存在已初始化的索引（`.rem-graph/rem-graph.db` 或 `.rem-graph/layer.json`），未初始化目录一律直接放行。",
+          answer:
+            "不会。`search-method-guard` 与 `large-read-guard` 都会先检测是否存在已初始化的索引（`.rem-graph/rem-graph.db` 或 `.rem-graph/layer.json`），未初始化目录一律直接放行。",
         },
         {
           question: "可以只安装 MCP 和 Skill 而不安装钩子吗？",
-          answer: "可以。运行 `rem-graph install --target=auto --no-hooks --yes` 即可跳过钩子脚本，仅配置 MCP、Skill 与根目录指令。",
+          answer:
+            "可以。运行 `rem-graph install --target=auto --no-hooks --yes` 即可跳过钩子脚本，仅配置 MCP、Skill 与根目录指令。",
         },
         {
           question: "运行这些钩子需要什么环境？",
-          answer: "仅需本机 `PATH` 中可用的 Node.js（`node`）。所有 `.mjs` 脚本只依赖 Node.js 内置模块，无需安装 npm 包，也不产生网络请求。",
+          answer:
+            "仅需本机 `PATH` 中可用的 Node.js（`node`）。所有 `.mjs` 脚本只依赖 Node.js 内置模块，无需安装 npm 包，也不产生网络请求。",
         },
         {
           question: "`rem-graph install` 会覆盖我在 `.claude/settings.json` 中自建的钩子吗？",
-          answer: "不会。安装器仅管理包含 `rem-graph` 钩子目录标记的条目，完整保留其他自定义钩子与 MCP 服务配置。",
+          answer:
+            "不会。安装器仅管理包含 `rem-graph` 钩子目录标记的条目，完整保留其他自定义钩子与 MCP 服务配置。",
         },
       ],
     },
     cta: {
       eyebrow: "立即开始",
       title: "一条命令同时启用 MCP 与 Agent 守护钩子。",
-      subtitle: "在仓库根目录执行 `rem-graph install --target=auto --yes --init`，让每一次 AI 编程会话都保持快速、聚焦、图谱优先。",
+      subtitle:
+        "在仓库根目录执行 `rem-graph install --target=auto --yes --init`，让每一次 AI 编程会话都保持快速、聚焦、图谱优先。",
       primaryCta: { label: "阅读 Hooks 指南", href: "/zh/docs/guide/hooks" },
       secondaryCta: { label: "接入编码助手", href: "/zh/docs/guide/agents" },
     },

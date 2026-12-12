@@ -34,10 +34,11 @@ const slots = useSlots();
   <section
     class="rgh-prim-band rgh-prim-hero"
     :class="[`is-${theme}`, { 'is-center': align === 'center' }]"
-    :data-nav-theme="theme === 'dark' ? 'dark' : undefined"
-  >
+    :data-nav-theme="theme === 'dark' ? 'dark' : undefined">
     <div class="rgh-container">
-      <div class="rgh-prim-hero-grid" :class="{ 'has-visual': Boolean(slots.visual) && align !== 'center' }">
+      <div
+        class="rgh-prim-hero-grid"
+        :class="{ 'has-visual': Boolean(slots.visual) && align !== 'center' }">
         <div class="rgh-prim-hero-copy">
           <div v-if="eyebrow" class="rgh-pill-light rgh-prim-pill">
             <span class="rgh-pill-dot" aria-hidden="true" />
@@ -51,8 +52,7 @@ const slots = useSlots();
               :href="primaryCta.href"
               :target="primaryCta.external ? '_blank' : undefined"
               :rel="primaryCta.external ? 'noopener noreferrer' : undefined"
-              class="rgh-btn-gradient"
-            >
+              class="rgh-btn-gradient">
               {{ primaryCta.label }}
             </a>
             <a
@@ -60,8 +60,7 @@ const slots = useSlots();
               :href="secondaryCta.href"
               :target="secondaryCta.external ? '_blank' : undefined"
               :rel="secondaryCta.external ? 'noopener noreferrer' : undefined"
-              class="rgh-btn-outline"
-            >
+              class="rgh-btn-outline">
               {{ secondaryCta.label }}
             </a>
           </div>

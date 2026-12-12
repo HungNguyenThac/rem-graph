@@ -39,7 +39,8 @@ export const AGENTIC_AI_DATA: LocalizedUseCasePage = {
         kind: "flow",
         diagram: "agentic-mcp-worktrees",
         alt: "15+ coding agents connecting over MCP to rem_graph_explore, rem_graph_node, rem_graph_flow, and rem_graph_callers backed by Layer-Lens parallel git worktrees",
-        caption: "One local MCP server powers 15+ coding agents across isolated parallel worktrees at 9 ms p50.",
+        caption:
+          "One local MCP server powers 15+ coding agents across isolated parallel worktrees at 9 ms p50.",
       },
     },
     stats: [
@@ -95,11 +96,31 @@ export const AGENTIC_AI_DATA: LocalizedUseCasePage = {
           kind: "table",
           columns: ["Agent Goal", "MCP Tool", "CLI Equivalent"],
           rows: [
-            [{ text: "Understand a feature area", strong: true }, { code: "rem_graph_explore" }, { code: "rem-graph explore" }],
-            [{ text: "Read symbol / file & edges", strong: true }, { code: "rem_graph_node" }, { code: "rem-graph node" }],
-            [{ text: "Verify end-to-end flow", strong: true }, { code: "rem_graph_flow" }, { code: "rem-graph flows show" }],
-            [{ text: "Trace callers before edits", strong: true }, { code: "rem_graph_callers" }, { code: "rem-graph callers" }],
-            [{ text: "Blast radius / semantic", strong: true }, { code: "rem_graph_impact / semantic" }, { code: "rem-graph impact / semantic" }],
+            [
+              { text: "Understand a feature area", strong: true },
+              { code: "rem_graph_explore" },
+              { code: "rem-graph explore" },
+            ],
+            [
+              { text: "Read symbol / file & edges", strong: true },
+              { code: "rem_graph_node" },
+              { code: "rem-graph node" },
+            ],
+            [
+              { text: "Verify end-to-end flow", strong: true },
+              { code: "rem_graph_flow" },
+              { code: "rem-graph flows show" },
+            ],
+            [
+              { text: "Trace callers before edits", strong: true },
+              { code: "rem_graph_callers" },
+              { code: "rem-graph callers" },
+            ],
+            [
+              { text: "Blast radius / semantic", strong: true },
+              { code: "rem_graph_impact / semantic" },
+              { code: "rem-graph impact / semantic" },
+            ],
           ],
           note: "Negotiates MCP protocol revisions 2024-11-05 through 2026-07-28 (built on rmcp 3.12).",
         },
@@ -121,7 +142,8 @@ export const AGENTIC_AI_DATA: LocalizedUseCasePage = {
           kind: "flow",
           diagram: "layer-lens-isolation",
           alt: "Interactive Layer-Lens multi-worktree isolation comparing Worktree A on main against Worktree B on feature branch with zero cross-branch leakage",
-          caption: "Interactive proof: toggle Worktree A vs. Worktree B — each agent sees only its branch's callers.",
+          caption:
+            "Interactive proof: toggle Worktree A vs. Worktree B — each agent sees only its branch's callers.",
         },
       },
       {
@@ -134,7 +156,16 @@ export const AGENTIC_AI_DATA: LocalizedUseCasePage = {
           "Auto-resolves the active workspace via cwd find-up, single indexed child, or MCP roots — never guesses between multiple repos.",
           "Pairs with one shared local daemon (70–525 MiB RAM) that auto-exits when idle.",
         ],
-        pills: ["Claude Code", "Cursor", "Codex CLI", "OpenCode", "Zed", "GitHub Copilot", "Antigravity IDE", "Gemini CLI"],
+        pills: [
+          "Claude Code",
+          "Cursor",
+          "Codex CLI",
+          "OpenCode",
+          "Zed",
+          "GitHub Copilot",
+          "Antigravity IDE",
+          "Gemini CLI",
+        ],
         cta: { label: "Explore CLI & MCP Tools →", href: "/tools" },
         theme: "dark",
         visual: {
@@ -142,7 +173,11 @@ export const AGENTIC_AI_DATA: LocalizedUseCasePage = {
           blocks: [
             { id: "agentic-setup", title: "auto-wire agents & skill", code: AGENT_AUTO_SETUP },
             { id: "agentic-mcp-json", title: "manual MCP stdio config", code: AGENT_MCP_JSON },
-            { id: "agentic-worktrees", title: "parallel multi-agent worktrees", code: WORKTREE_MULTI_AGENT },
+            {
+              id: "agentic-worktrees",
+              title: "parallel multi-agent worktrees",
+              code: WORKTREE_MULTI_AGENT,
+            },
           ],
         },
       },
@@ -223,7 +258,8 @@ export const AGENTIC_AI_DATA: LocalizedUseCasePage = {
     cta: {
       eyebrow: "READY FOR 15+ AGENTS",
       title: "Give every coding agent deterministic graph navigation",
-      subtitle: "Install RemGraph, run rem-graph install --yes, and stop burning context windows on blind grep loops.",
+      subtitle:
+        "Install RemGraph, run rem-graph install --yes, and stop burning context windows on blind grep loops.",
       primaryCta: { label: "Install RemGraph →", href: "/download" },
       secondaryCta: { label: "Read Agents Guide", href: "/docs/guide/agents" },
     },
@@ -299,11 +335,31 @@ export const AGENTIC_AI_DATA: LocalizedUseCasePage = {
           kind: "table",
           columns: ["助手任务", "MCP 工具", "等价 CLI 命令"],
           rows: [
-            [{ text: "理解某一功能模块", strong: true }, { code: "rem_graph_explore" }, { code: "rem-graph explore" }],
-            [{ text: "查看符号/文件与边", strong: true }, { code: "rem_graph_node" }, { code: "rem-graph node" }],
-            [{ text: "核验端到端业务流程", strong: true }, { code: "rem_graph_flow" }, { code: "rem-graph flows show" }],
-            [{ text: "修改前追踪调用方", strong: true }, { code: "rem_graph_callers" }, { code: "rem-graph callers" }],
-            [{ text: "影响面 / 语义定位", strong: true }, { code: "rem_graph_impact / semantic" }, { code: "rem-graph impact / semantic" }],
+            [
+              { text: "理解某一功能模块", strong: true },
+              { code: "rem_graph_explore" },
+              { code: "rem-graph explore" },
+            ],
+            [
+              { text: "查看符号/文件与边", strong: true },
+              { code: "rem_graph_node" },
+              { code: "rem-graph node" },
+            ],
+            [
+              { text: "核验端到端业务流程", strong: true },
+              { code: "rem_graph_flow" },
+              { code: "rem-graph flows show" },
+            ],
+            [
+              { text: "修改前追踪调用方", strong: true },
+              { code: "rem_graph_callers" },
+              { code: "rem-graph callers" },
+            ],
+            [
+              { text: "影响面 / 语义定位", strong: true },
+              { code: "rem_graph_impact / semantic" },
+              { code: "rem-graph impact / semantic" },
+            ],
           ],
           note: "基于 rmcp 3.12 自动协商 2024-11-05 至 2026-07-28 各版 MCP 协议。",
         },
@@ -338,7 +394,16 @@ export const AGENTIC_AI_DATA: LocalizedUseCasePage = {
           "自动按当前目录向上查找、唯一子项目或 MCP roots 解析工作区，绝不在多仓库间盲猜。",
           "多个客户端共用一个本机守护进程（70–525 MiB 内存），空闲时自动退出。",
         ],
-        pills: ["Claude Code", "Cursor", "Codex CLI", "OpenCode", "Zed", "GitHub Copilot", "Antigravity IDE", "Gemini CLI"],
+        pills: [
+          "Claude Code",
+          "Cursor",
+          "Codex CLI",
+          "OpenCode",
+          "Zed",
+          "GitHub Copilot",
+          "Antigravity IDE",
+          "Gemini CLI",
+        ],
         cta: { label: "查看 CLI 与 MCP 工具 →", href: "/tools" },
         theme: "dark",
         visual: {
@@ -346,7 +411,11 @@ export const AGENTIC_AI_DATA: LocalizedUseCasePage = {
           blocks: [
             { id: "agentic-setup-zh", title: "自动接入助手与 Skill", code: AGENT_AUTO_SETUP },
             { id: "agentic-mcp-json-zh", title: "手动 MCP stdio 配置", code: AGENT_MCP_JSON },
-            { id: "agentic-worktrees-zh", title: "并行多 Agent 工作树", code: WORKTREE_MULTI_AGENT },
+            {
+              id: "agentic-worktrees-zh",
+              title: "并行多 Agent 工作树",
+              code: WORKTREE_MULTI_AGENT,
+            },
           ],
         },
       },
@@ -447,7 +516,8 @@ export const AGENTIC_AI_DATA: LocalizedUseCasePage = {
         kind: "flow",
         diagram: "agentic-mcp-worktrees",
         alt: "15+ coding agent kết nối qua MCP tới rem_graph_explore, rem_graph_node, rem_graph_flow và rem_graph_callers trên nền git worktree song song Layer-Lens",
-        caption: "Một máy chủ MCP cục bộ phục vụ 15+ coding agent trên các worktree tách biệt ở độ trễ 9 ms p50.",
+        caption:
+          "Một máy chủ MCP cục bộ phục vụ 15+ coding agent trên các worktree tách biệt ở độ trễ 9 ms p50.",
       },
     },
     stats: [
@@ -503,11 +573,31 @@ export const AGENTIC_AI_DATA: LocalizedUseCasePage = {
           kind: "table",
           columns: ["Mục tiêu của Agent", "Công cụ MCP", "Lệnh CLI tương đương"],
           rows: [
-            [{ text: "Hiểu một khu vực tính năng", strong: true }, { code: "rem_graph_explore" }, { code: "rem-graph explore" }],
-            [{ text: "Xem symbol / tệp & cạnh", strong: true }, { code: "rem_graph_node" }, { code: "rem-graph node" }],
-            [{ text: "Kiểm chứng luồng đầu-cuối", strong: true }, { code: "rem_graph_flow" }, { code: "rem-graph flows show" }],
-            [{ text: "Truy vết caller trước khi sửa", strong: true }, { code: "rem_graph_callers" }, { code: "rem-graph callers" }],
-            [{ text: "Vùng ảnh hưởng / ngữ nghĩa", strong: true }, { code: "rem_graph_impact / semantic" }, { code: "rem-graph impact / semantic" }],
+            [
+              { text: "Hiểu một khu vực tính năng", strong: true },
+              { code: "rem_graph_explore" },
+              { code: "rem-graph explore" },
+            ],
+            [
+              { text: "Xem symbol / tệp & cạnh", strong: true },
+              { code: "rem_graph_node" },
+              { code: "rem-graph node" },
+            ],
+            [
+              { text: "Kiểm chứng luồng đầu-cuối", strong: true },
+              { code: "rem_graph_flow" },
+              { code: "rem-graph flows show" },
+            ],
+            [
+              { text: "Truy vết caller trước khi sửa", strong: true },
+              { code: "rem_graph_callers" },
+              { code: "rem-graph callers" },
+            ],
+            [
+              { text: "Vùng ảnh hưởng / ngữ nghĩa", strong: true },
+              { code: "rem_graph_impact / semantic" },
+              { code: "rem-graph impact / semantic" },
+            ],
           ],
           note: "Tự động thương lượng chuẩn MCP từ 2024-11-05 đến 2026-07-28 (xây trên rmcp 3.12).",
         },
@@ -529,7 +619,8 @@ export const AGENTIC_AI_DATA: LocalizedUseCasePage = {
           kind: "flow",
           diagram: "layer-lens-isolation",
           alt: "Minh họa tương tác Layer-Lens tách biệt Worktree A trên main và Worktree B trên nhánh tính năng không rò rỉ",
-          caption: "Kiểm chứng tương tác: đổi Worktree A và Worktree B — mỗi agent chỉ thấy caller thuộc đúng nhánh của mình.",
+          caption:
+            "Kiểm chứng tương tác: đổi Worktree A và Worktree B — mỗi agent chỉ thấy caller thuộc đúng nhánh của mình.",
         },
       },
       {
@@ -542,15 +633,32 @@ export const AGENTIC_AI_DATA: LocalizedUseCasePage = {
           "Tự phân giải workspace đang mở qua tìm ngược cwd, thư mục con đã index duy nhất hoặc MCP roots — không bao giờ đoán bừa giữa nhiều repo.",
           "Kết hợp một daemon cục bộ dùng chung (70–525 MiB RAM) tự tắt khi nhàn rỗi.",
         ],
-        pills: ["Claude Code", "Cursor", "Codex CLI", "OpenCode", "Zed", "GitHub Copilot", "Antigravity IDE", "Gemini CLI"],
+        pills: [
+          "Claude Code",
+          "Cursor",
+          "Codex CLI",
+          "OpenCode",
+          "Zed",
+          "GitHub Copilot",
+          "Antigravity IDE",
+          "Gemini CLI",
+        ],
         cta: { label: "Khám phá CLI & Công cụ MCP →", href: "/tools" },
         theme: "dark",
         visual: {
           kind: "code",
           blocks: [
             { id: "agentic-setup-vi", title: "tự nối agent & skill", code: AGENT_AUTO_SETUP },
-            { id: "agentic-mcp-json-vi", title: "cấu hình MCP stdio thủ công", code: AGENT_MCP_JSON },
-            { id: "agentic-worktrees-vi", title: "worktree song song cho đa agent", code: WORKTREE_MULTI_AGENT },
+            {
+              id: "agentic-mcp-json-vi",
+              title: "cấu hình MCP stdio thủ công",
+              code: AGENT_MCP_JSON,
+            },
+            {
+              id: "agentic-worktrees-vi",
+              title: "worktree song song cho đa agent",
+              code: WORKTREE_MULTI_AGENT,
+            },
           ],
         },
       },
@@ -631,7 +739,8 @@ export const AGENTIC_AI_DATA: LocalizedUseCasePage = {
     cta: {
       eyebrow: "SẴN SÀNG CHO 15+ AGENTS",
       title: "Trao cho mọi coding agent khả năng điều hướng đồ thị xác định",
-      subtitle: "Cài đặt RemGraph, chạy rem-graph install --yes và chấm dứt cảnh đốt cửa sổ ngữ cảnh vào grep mù.",
+      subtitle:
+        "Cài đặt RemGraph, chạy rem-graph install --yes và chấm dứt cảnh đốt cửa sổ ngữ cảnh vào grep mù.",
       primaryCta: { label: "Cài đặt RemGraph →", href: "/download" },
       secondaryCta: { label: "Đọc hướng dẫn Agents", href: "/docs/guide/agents" },
     },

@@ -61,7 +61,10 @@ test("localizePath prefixes marketing routes and /docs/* for zh and vi while pre
 });
 
 test("localizePath leaves external URLs, EN-only refs, and anchors untouched", () => {
-  assert.equal(localizePath("https://github.com/HungNguyenThac/rem-graph", "en"), "https://github.com/HungNguyenThac/rem-graph");
+  assert.equal(
+    localizePath("https://github.com/HungNguyenThac/rem-graph", "en"),
+    "https://github.com/HungNguyenThac/rem-graph",
+  );
   assert.equal(localizePath("/docs/reference/cli", "vi"), "/docs/reference/cli");
   assert.equal(localizePath("/docs/dev/architecture", "zh"), "/docs/dev/architecture");
   assert.equal(localizePath("#top", "en"), "#top");
