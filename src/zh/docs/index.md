@@ -47,6 +47,27 @@ macOS、Linux 与 Windows 预编译包，附 SHA-256 校验与构建溯源验证
 </div>
 <div class="rg-docs-card">
 
+[项目术语表（Terms）](../../../docs/site/guide/terms.md)
+
+在 `terms.json` 中将业务短语与非英语用语映射到准确符号，提升 `explore` 与 `semantic` 命中率。
+
+</div>
+<div class="rg-docs-card">
+
+[业务流程（Flows）](../../../docs/site/guide/flows.md)
+
+在 `.rem-graph/flows/` 中声明跨事件、异步任务、UI 与测试的完整业务行为，并在回答中自动呈现。
+
+</div>
+<div class="rg-docs-card">
+
+[Layer-Lens（多分支工作树）](../../../docs/site/guide/layer-lens.md)
+
+基于共享 `main` 根索引构建分支隔离子层，掌握 `init --parent`、`sync --reanchor` 与 `layers prune`。
+
+</div>
+<div class="rg-docs-card">
+
 [配置](../../../docs/site/guide/configuration.md)
 
 配置 `.rem-graph/config.toml`（`[indexing]`、`[explore]`、`[node]`、`[terms]`、`[flows]`、`[daemon]`、`[layers]`）。

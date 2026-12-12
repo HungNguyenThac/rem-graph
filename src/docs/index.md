@@ -47,6 +47,27 @@ One-command project-local MCP setup, default guard hooks, embedded skill, and cl
 </div>
 <div class="rg-docs-card">
 
+[Project terms](../../docs/site/en/guide/terms.md)
+
+Map domain phrases and non-English vocabulary in `terms.json` to exact symbols for `explore` and `semantic`.
+
+</div>
+<div class="rg-docs-card">
+
+[Business flows](../../docs/site/en/guide/flows.md)
+
+Declare multi-step behaviors in `.rem-graph/flows/` (events, jobs, UI, tests) and surface them in every answer.
+
+</div>
+<div class="rg-docs-card">
+
+[Layer-Lens (Worktrees)](../../docs/site/en/guide/layer-lens.md)
+
+Branch-isolated child layers over one shared `main` index with `init --parent`, `sync --reanchor`, and `layers prune`.
+
+</div>
+<div class="rg-docs-card">
+
 [Configuration](../../docs/site/en/guide/configuration.md)
 
 Tune `.rem-graph/config.toml` (`[indexing]`, `[explore]`, `[node]`, `[terms]`, `[flows]`, `[daemon]`, `[layers]`).

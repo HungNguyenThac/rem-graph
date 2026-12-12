@@ -47,6 +47,27 @@ Thiết lập MCP cấp dự án một lệnh, bộ hook mặc định, skill nh
 </div>
 <div class="rg-docs-card">
 
+[Từ điển thuật ngữ (Terms)](../../../docs/site/vi/guide/terms.md)
+
+Ánh xạ cụm từ nghiệp vụ và tiếng Việt trong `terms.json` sang symbol chính xác cho `explore` và `semantic`.
+
+</div>
+<div class="rg-docs-card">
+
+[Luồng nghiệp vụ (Flows)](../../../docs/site/vi/guide/flows.md)
+
+Khai báo hành vi nhiều bước trong `.rem-graph/flows/` (event, job, UI, test) để tự hiển thị trong mọi truy vấn.
+
+</div>
+<div class="rg-docs-card">
+
+[Layer-Lens (Đa worktree)](../../../docs/site/vi/guide/layer-lens.md)
+
+Layer con cô lập theo nhánh trên một root index `main` dùng chung với `init --parent`, `sync --reanchor` và `layers prune`.
+
+</div>
+<div class="rg-docs-card">
+
 [Cấu hình](../../../docs/site/vi/guide/configuration.md)
 
 Tinh chỉnh `.rem-graph/config.toml` (`[indexing]`, `[explore]`, `[node]`, `[terms]`, `[flows]`, `[daemon]`, `[layers]`).
