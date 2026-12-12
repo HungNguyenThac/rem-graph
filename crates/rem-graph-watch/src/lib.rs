@@ -49,9 +49,11 @@ pub use policy::{
     REM_GRAPH_NO_WATCH, TooBroadRoot, WatchPolicy, too_broad_root_reason, watch_disabled_reason,
 };
 pub use sync::{
-    GitOperationInProgress, OutdatedUpgrade, PendingChanges, RootNotClean, SyncCancellation,
-    SyncOutcome, SyncRunOptions, SyncTurnGuard, is_sync_paused, pending_full_inventory,
-    pending_project_changes, pending_project_changes_detailed, sync_changed_paths,
+    GitOperationInProgress, OutdatedUpgrade, PendingChanges, PendingSnapshot, RootNotClean,
+    SyncCancellation, SyncOutcome, SyncRunOptions, SyncTurnGuard, is_sync_paused,
+    pending_full_inventory, pending_project_changes, pending_project_changes_detailed,
+    pending_project_changes_detailed_from_snapshot, pending_project_changes_detailed_with_reader,
+    pending_project_changes_from_snapshot, pending_project_changes_with_reader, sync_changed_paths,
     sync_project_once, sync_project_once_cancellable, sync_project_once_with_options,
     sync_project_once_with_progress, sync_project_with_turn, upgrade_outdated_index_once,
 };

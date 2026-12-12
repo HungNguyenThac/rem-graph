@@ -86,7 +86,7 @@ fn write_row_of(store: &Store, roots: &BTreeSet<String>) -> Result<()> {
     Ok(())
 }
 
-fn read_row(store: &Store) -> Result<Option<BTreeSet<String>>> {
+pub(crate) fn read_row(store: &Store) -> Result<Option<BTreeSet<String>>> {
     read_roots(store, ROW_KEY)
 }
 
@@ -194,12 +194,22 @@ pub(crate) fn json_folders_of(project_root: &Path, theme: &str) -> Vec<String> {
 /// JSON templates leave and its references move, though git, which may never
 /// have seen an ignored marker, reports nothing of it.
 pub(crate) fn a_recorded_theme_lost_its_marker(store: &Store, project_root: &Path) -> Result<bool> {
-    let Some(roots) = read_row(store)? else {
-        return Ok(false);
+    Ok(recorded_roots_lost_marker(
+        read_row(store)?.as_ref(),
+        project_root,
+    ))
+}
+
+pub(crate) fn recorded_roots_lost_marker(
+    roots: Option<&BTreeSet<String>>,
+    project_root: &Path,
+) -> bool {
+    let Some(roots) = roots else {
+        return false;
     };
-    Ok(roots
+    roots
         .iter()
-        .any(|theme| !is_shopify_theme(theme, &|path| project_root.join(path).exists())))
+        .any(|theme| !is_shopify_theme(theme, &|path| project_root.join(path).exists()))
 }
 
 /// Whether git ignoring `entry` (project-relative, a directory written with

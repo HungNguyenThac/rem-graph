@@ -295,6 +295,223 @@ pub fn pending_project_changes_detailed(
     ))
 }
 
+fn ensure_sorted_files(files: &mut [FileRecord]) {
+    if !files.is_sorted_by(|a, b| a.path <= b.path) {
+        files.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+    }
+}
+
+/// Read-only store snapshot needed to compute [`PendingChanges`] without
+/// holding the `Store` (or its shared index lease) across `git` subprocesses
+/// and filesystem walks.
+pub struct PendingSnapshot {
+    pub(crate) git_pending: Option<String>,
+    followed_links: Option<String>,
+    pub(crate) shopify_themes: Option<BTreeSet<String>>,
+    files: Vec<FileRecord>,
+}
+
+impl PendingSnapshot {
+    /// Capture the persisted inventory and git-pending metadata from `store`.
+    pub fn read(store: &Store) -> Result<Self> {
+        let mut files = store.all_files()?;
+        ensure_sorted_files(&mut files);
+        Ok(Self {
+            git_pending: store.get_project_metadata(crate::GIT_PENDING_KEY)?,
+            followed_links: store.get_project_metadata(crate::FOLLOWED_LINKS_KEY)?,
+            shopify_themes: crate::shopify_themes::read_row(store)?,
+            files,
+        })
+    }
+
+    /// Indexed files captured in this snapshot, sorted by path.
+    #[must_use]
+    pub fn files(&self) -> &[FileRecord] {
+        &self.files
+    }
+
+    pub(crate) fn file_by_path(&self, path: &str) -> Option<&FileRecord> {
+        self.files
+            .binary_search_by(|file| file.path.as_str().cmp(path))
+            .ok()
+            .map(|idx| &self.files[idx])
+    }
+}
+
+/// [`pending_project_changes`] evaluated against a [`PendingSnapshot`] after
+/// releasing the store's shared index lease.
+pub fn pending_project_changes_from_snapshot(
+    project_root: impl AsRef<Path>,
+    snapshot: &PendingSnapshot,
+) -> Result<PendingChanges> {
+    Ok(pending_project_changes_detailed_from_snapshot(project_root, snapshot)?.0)
+}
+
+/// [`pending_project_changes_detailed`] evaluated against a [`PendingSnapshot`].
+pub fn pending_project_changes_detailed_from_snapshot(
+    project_root: impl AsRef<Path>,
+    snapshot: &PendingSnapshot,
+) -> Result<(PendingChanges, PendingSource)> {
+    let project_root = project_root.as_ref();
+    let paths = index_paths(project_root)?;
+    let scope = ProjectScope::load(project_root, &paths)?;
+    if let Some(fast) =
+        crate::git_pending::git_fast_pending_from_snapshot(project_root, snapshot, &scope.options)?
+    {
+        return Ok((fast, PendingSource::GitFastPath));
+    }
+    Ok((
+        full_inventory_from_snapshot(project_root, snapshot, &scope)?,
+        PendingSource::FullInventory,
+    ))
+}
+
+/// Compute pending changes with minimal, short-lived shared leases and zero
+/// full-table `files` reads when git's fast path answers cleanly.
+///
+/// `open_store` opens a read-only `Store` on demand; returning `None` (e.g.
+/// when a writer holds the lease or the index is not current) skips the probe
+/// and returns `Ok(None)`.
+pub fn pending_project_changes_with_reader(
+    project_root: impl AsRef<Path>,
+    open_store: impl FnMut() -> Option<Store>,
+) -> Result<Option<PendingChanges>> {
+    Ok(
+        pending_project_changes_detailed_with_reader(project_root, open_store)?
+            .map(|(pending, _)| pending),
+    )
+}
+
+/// Maximum git-candidate count fetched with individual `file_by_path` point
+/// lookups under Lease #2. Above this threshold (e.g., after a large branch
+/// switch or merge), a single sequential `all_files()` scan followed by an
+/// `O(N + K)` two-pointer merge outside the lease avoids holding a shared
+/// lease across thousands of B-tree seeks.
+const GIT_FAST_POINT_LOOKUP_LIMIT: usize = 512;
+
+/// [`pending_project_changes_with_reader`] together with the [`PendingSource`]
+/// that answered.
+pub fn pending_project_changes_detailed_with_reader(
+    project_root: impl AsRef<Path>,
+    open_store: impl FnMut() -> Option<Store>,
+) -> Result<Option<(PendingChanges, PendingSource)>> {
+    pending_project_changes_detailed_with_reader_limit(
+        project_root.as_ref(),
+        open_store,
+        GIT_FAST_POINT_LOOKUP_LIMIT,
+    )
+}
+
+fn pending_project_changes_detailed_with_reader_limit(
+    project_root: &Path,
+    mut open_store: impl FnMut() -> Option<Store>,
+    point_lookup_limit: usize,
+) -> Result<Option<(PendingChanges, PendingSource)>> {
+    let paths = index_paths(project_root)?;
+    let scope = ProjectScope::load(project_root, &paths)?;
+
+    // Lease #1: read ONLY the 2 metadata rows needed to run git's fast path,
+    // then drop the store immediately before spawning any git subprocess.
+    let meta = {
+        let Some(store) = open_store() else {
+            return Ok(None);
+        };
+        crate::git_pending::GitPendingMeta::read(&store)?
+    };
+
+    if let Some(candidates) = crate::git_pending::collect_git_candidates(
+        project_root,
+        meta.git_pending.as_deref(),
+        &scope.options,
+        || {
+            Ok(crate::shopify_themes::recorded_roots_lost_marker(
+                meta.shopify_themes.as_ref(),
+                project_root,
+            ))
+        },
+    )? {
+        if candidates.is_empty() {
+            return Ok(Some((
+                PendingChanges::default(),
+                PendingSource::GitFastPath,
+            )));
+        }
+        // Lease #2 (dirty fast path only): verify metadata did not change while
+        // git ran (preventing a torn snapshot across a concurrent sync/rebuild),
+        // then fetch either K point lookups (small K) or a single sequential
+        // `all_files()` scan (large K) before dropping the lease.
+        enum LookupRows {
+            Consistent(Vec<Option<FileRecord>>),
+            AllFiles(Vec<FileRecord>),
+            Stale,
+        }
+        let rows = {
+            let Some(store) = open_store() else {
+                return Ok(None);
+            };
+            if crate::git_pending::GitPendingMeta::read(&store)? != meta {
+                LookupRows::Stale
+            } else if candidates.len() <= point_lookup_limit {
+                let matched = candidates
+                    .iter()
+                    .map(|candidate| store.file_by_path(&candidate.path).map_err(Into::into))
+                    .collect::<Result<Vec<_>>>()?;
+                LookupRows::Consistent(matched)
+            } else {
+                let mut files = store.all_files()?;
+                ensure_sorted_files(&mut files);
+                LookupRows::AllFiles(files)
+            }
+        };
+        let pending = match rows {
+            LookupRows::Stale => return Ok(None),
+            LookupRows::Consistent(stored_rows) => {
+                let mut stored_iter = stored_rows.into_iter();
+                crate::git_pending::classify_git_candidates(
+                    project_root,
+                    candidates,
+                    &scope.options,
+                    |_| Ok(stored_iter.next().flatten()),
+                )?
+            }
+            LookupRows::AllFiles(files) => {
+                // O(N + K) two-pointer merge over sorted `candidates` and `files`.
+                let mut file_idx = 0usize;
+                crate::git_pending::classify_git_candidates(
+                    project_root,
+                    candidates,
+                    &scope.options,
+                    |relative| {
+                        while let Some(file) = files.get(file_idx) {
+                            match file.path.as_str().cmp(relative) {
+                                std::cmp::Ordering::Less => file_idx += 1,
+                                std::cmp::Ordering::Equal => {
+                                    file_idx += 1;
+                                    return Ok(Some(file.clone()));
+                                }
+                                std::cmp::Ordering::Greater => return Ok(None),
+                            }
+                        }
+                        Ok(None)
+                    },
+                )?
+            }
+        };
+        return Ok(Some((pending, PendingSource::GitFastPath)));
+    }
+
+    // Fallback: git declined, so snapshot `files` under a short lease and run
+    // the O(N) two-pointer merge outside the lease.
+    let snapshot = {
+        let Some(store) = open_store() else {
+            return Ok(None);
+        };
+        PendingSnapshot::read(&store)?
+    };
+    let pending = full_inventory_from_snapshot(project_root, &snapshot, &scope)?;
+    Ok(Some((pending, PendingSource::FullInventory)))
+}
+
 /// The reference answer: a full scan against the persisted inventory, never
 /// consulting git.
 pub fn pending_full_inventory(
@@ -316,54 +533,127 @@ fn full_inventory(
     // A path reached through a new, retargeted or unrecorded link is re-read:
     // its stored stat may describe a different file (#935).
     let rehash = RehashUnder::for_scan(store, &scan.links)?;
-    let on_disk = scan.files;
-    let tracked = store
-        .all_files()?
-        .into_iter()
-        .map(|file| (file.path.clone(), file))
-        .collect::<BTreeMap<_, _>>();
-    let on_disk_set = on_disk.iter().cloned().collect::<BTreeSet<_>>();
+    let mut files = store.all_files()?;
+    ensure_sorted_files(&mut files);
+    full_inventory_with_tracked(project_root, scan.files, &rehash, &files, scope)
+}
+
+fn full_inventory_from_snapshot(
+    project_root: &Path,
+    snapshot: &PendingSnapshot,
+    scope: &ProjectScope,
+) -> Result<PendingChanges> {
+    let scan = rem_graph_extract::engine::scan_project_with_stats(project_root, &scope.options)?;
+    let rehash = RehashUnder::for_recorded(snapshot.followed_links.as_deref(), &scan.links);
+    full_inventory_with_tracked(project_root, scan.files, &rehash, &snapshot.files, scope)
+}
+
+/// Linear two-pointer sorted merge over `on_disk` and `files` (already sorted
+/// by `path`): O(N + M) scan, O(1) auxiliary memory, zero `BTreeMap`/`BTreeSet`
+/// allocations or path clones for unchanged files, naturally sorted output.
+fn full_inventory_with_tracked(
+    project_root: &Path,
+    mut on_disk: Vec<String>,
+    rehash: &RehashUnder,
+    files: &[FileRecord],
+    scope: &ProjectScope,
+) -> Result<PendingChanges> {
+    debug_assert!(files.is_sorted_by(|a, b| a.path <= b.path));
+    if !on_disk.is_sorted() {
+        on_disk.sort_unstable();
+    }
+    on_disk.dedup();
 
     let max_file_size = scope.options.max_file_size;
     let mut pending = PendingChanges::default();
-    for relative in on_disk {
-        let full = project_root.join(&relative);
-        let Some(stored) = tracked.get(&relative) else {
-            // An untracked video clip named `.ts` is not source sync would add.
-            if is_source_file(&full, &relative, max_file_size)
-                .with_context(|| format!("read pending source {}", full.display()))?
-            {
-                pending.added.push(relative);
+    let mut disk_iter = on_disk.into_iter().peekable();
+    let mut tracked_idx = 0usize;
+
+    while let (Some(disk_path), Some(stored)) = (disk_iter.peek(), files.get(tracked_idx)) {
+        match disk_path.as_str().cmp(stored.path.as_str()) {
+            std::cmp::Ordering::Less => {
+                let relative = disk_iter.next().expect("peeked element exists");
+                let full = project_root.join(&relative);
+                // An untracked video clip named `.ts` is not source sync would add.
+                // A file deleted after the directory walk is simply absent.
+                match is_source_file(&full, &relative, max_file_size) {
+                    Ok(true) => pending.added.push(relative),
+                    Ok(false) => {}
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(err) => {
+                        return Err(anyhow::Error::new(err)
+                            .context(format!("read pending source {}", full.display())));
+                    }
+                }
             }
-            continue;
-        };
-        let metadata = fs::metadata(&full).with_context(|| format!("stat {}", full.display()))?;
-        if stored.size == metadata.len() as i64
-            && stored.modified_at == modified_millis(&metadata)
-            && !rehash.covers(&relative)
-        {
-            continue;
-        }
-        let (_, source) = read_source_file(&full, &relative, max_file_size)
-            .with_context(|| format!("read pending source {}", full.display()))?;
-        match source.hash_input() {
-            // A tracked file that became a video clip leaves the index.
-            None => pending.removed.push(relative),
-            Some(hash_input) if stored.content_hash != hash_content(&hash_input) => {
-                pending.modified.push(relative);
+            std::cmp::Ordering::Equal => {
+                let relative = disk_iter.next().expect("peeked element exists");
+                tracked_idx += 1;
+                let full = project_root.join(&relative);
+                let metadata = match fs::metadata(&full) {
+                    Ok(metadata) => metadata,
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                        pending.removed.push(relative);
+                        continue;
+                    }
+                    Err(err) => {
+                        return Err(
+                            anyhow::Error::new(err).context(format!("stat {}", full.display()))
+                        );
+                    }
+                };
+                if stored.size == metadata.len() as i64
+                    && stored.modified_at == modified_millis(&metadata)
+                    && !rehash.covers(&relative)
+                {
+                    continue;
+                }
+                let (_, source) = match read_source_file(&full, &relative, max_file_size) {
+                    Ok(read) => read,
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                        pending.removed.push(relative);
+                        continue;
+                    }
+                    Err(err) => {
+                        return Err(anyhow::Error::new(err)
+                            .context(format!("read pending source {}", full.display())));
+                    }
+                };
+                match source.hash_input() {
+                    // A tracked file that became a video clip leaves the index.
+                    None => pending.removed.push(relative),
+                    Some(hash_input) if stored.content_hash != hash_content(&hash_input) => {
+                        pending.modified.push(relative);
+                    }
+                    Some(_) => {}
+                }
             }
-            Some(_) => {}
-        }
-    }
-    for relative in tracked.keys() {
-        if !on_disk_set.contains(relative) {
-            pending.removed.push(relative.clone());
+            std::cmp::Ordering::Greater => {
+                pending.removed.push(stored.path.clone());
+                tracked_idx += 1;
+            }
         }
     }
 
-    pending.added.sort();
-    pending.modified.sort();
-    pending.removed.sort();
+    for relative in disk_iter {
+        let full = project_root.join(&relative);
+        match is_source_file(&full, &relative, max_file_size) {
+            Ok(true) => pending.added.push(relative),
+            Ok(false) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => {
+                return Err(anyhow::Error::new(err)
+                    .context(format!("read pending source {}", full.display())));
+            }
+        }
+    }
+    for stored in &files[tracked_idx..] {
+        pending.removed.push(stored.path.clone());
+    }
+
+    debug_assert!(pending.added.is_sorted());
+    debug_assert!(pending.modified.is_sorted());
+    debug_assert!(pending.removed.is_sorted());
     Ok(pending)
 }
 
@@ -10145,5 +10435,50 @@ pub(crate) mod tests {
         assert!(!cancel_msg.contains("permanent index lock"), "{cancel_msg}");
 
         let _ = sync_lock_file.unlock();
+    }
+
+    #[test]
+    fn pending_with_reader_two_pointer_merge_matches_point_lookups() {
+        let dir = TestDir::new("watch-pending-two-pointer-merge");
+        let root = dir.path();
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .args(args)
+                .current_dir(root)
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@example.com")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@example.com")
+                .output()
+                .ok()
+                .is_some_and(|out| out.status.success())
+        };
+        if !git(&["init", "-q"]) {
+            return;
+        }
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/a.ts"), "export const a = 1;\n").unwrap();
+        fs::write(root.join("src/b.ts"), "export const b = 1;\n").unwrap();
+        fs::write(root.join("src/c.ts"), "export const c = 1;\n").unwrap();
+        assert!(git(&["add", "."]) && git(&["commit", "-q", "-m", "init"]));
+        sync_project_once(root).unwrap();
+
+        fs::write(root.join("src/a.ts"), "export const a = 2;\n").unwrap();
+        fs::write(root.join("src/d.ts"), "export const d = 1;\n").unwrap();
+        fs::remove_file(root.join("src/b.ts")).unwrap();
+
+        let paths = index_paths(root).unwrap();
+        let open =
+            || Store::open_for_read(&paths, Instant::now() + Duration::from_secs(5), || false).ok();
+        let point_result = pending_project_changes_detailed_with_reader_limit(root, open, 512)
+            .unwrap()
+            .expect("point lookup result");
+        let merge_result = pending_project_changes_detailed_with_reader_limit(root, open, 1)
+            .unwrap()
+            .expect("two-pointer merge result");
+        assert_eq!(merge_result, point_result);
+        assert_eq!(merge_result.0.added, vec!["src/d.ts".to_string()]);
+        assert_eq!(merge_result.0.modified, vec!["src/a.ts".to_string()]);
+        assert_eq!(merge_result.0.removed, vec!["src/b.ts".to_string()]);
     }
 }

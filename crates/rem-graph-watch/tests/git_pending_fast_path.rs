@@ -16,8 +16,9 @@ use rem_graph_core::IndexPaths;
 use rem_graph_store::Store;
 use rem_graph_watch::git_pending_hooks;
 use rem_graph_watch::{
-    GIT_PENDING_KEY, PendingChanges, PendingSource, pending_full_inventory,
-    pending_project_changes_detailed, sync_changed_paths, sync_project_once,
+    GIT_PENDING_KEY, PendingChanges, PendingSnapshot, PendingSource, pending_full_inventory,
+    pending_project_changes_detailed, pending_project_changes_detailed_from_snapshot,
+    pending_project_changes_detailed_with_reader, sync_changed_paths, sync_project_once,
 };
 
 /// Repository-selection variables a git hook exports; a test repo must ignore
@@ -1207,4 +1208,177 @@ fn a_git_ignored_shopify_theme_marker_declines() {
             .added,
         paths(&["templates/index.json"])
     );
+}
+
+#[test]
+fn pending_snapshot_matches_live_store_and_releases_shared_lease_before_scan() {
+    let _hooks = hooks_guard();
+    let Some(repo) = indexed("snapshot-parity") else {
+        return;
+    };
+    repo.write("src/a.ts", "export const a = 2;\n");
+    repo.write("src/added.ts", "export const added = 1;\n");
+    fs::remove_file(repo.root.join("src/b.ts")).unwrap();
+
+    let paths = IndexPaths::resolve(&repo.root, rem_graph_dir().as_deref()).unwrap();
+    let expected = {
+        let store = repo.store();
+        pending_project_changes_detailed(&repo.root, &store).unwrap()
+    };
+    assert_eq!(expected.1, PendingSource::GitFastPath);
+
+    let snapshot = {
+        let store = repo.store();
+        PendingSnapshot::read(&store).unwrap()
+    };
+    // Shared lease is already released: an exclusive writer can run concurrently
+    // with the snapshot-based pending scan.
+    let exclusive = rem_graph_store::IndexLease::acquire_exclusive_existing(
+        &paths,
+        Instant::now() + Duration::from_secs(5),
+        || false,
+    )
+    .expect("shared lease must be released once store drops");
+    let actual = pending_project_changes_detailed_from_snapshot(&repo.root, &snapshot).unwrap();
+    assert_eq!(actual, expected);
+    drop(exclusive);
+
+    // Also verify the FullInventory fallback path matches.
+    rusqlite::Connection::open(paths.current_db())
+        .unwrap()
+        .execute(
+            "DELETE FROM l_project_metadata WHERE key = ?1",
+            [GIT_PENDING_KEY],
+        )
+        .unwrap();
+    let expected_full = {
+        let store = repo.store();
+        pending_project_changes_detailed(&repo.root, &store).unwrap()
+    };
+    assert_eq!(expected_full.1, PendingSource::FullInventory);
+    let snapshot_full = {
+        let store = repo.store();
+        PendingSnapshot::read(&store).unwrap()
+    };
+    let actual_full =
+        pending_project_changes_detailed_from_snapshot(&repo.root, &snapshot_full).unwrap();
+    assert_eq!(actual_full, expected_full);
+}
+
+#[test]
+fn pending_with_reader_avoids_second_open_on_clean_fast_path_and_matches_dirty_and_fallback() {
+    let _hooks = hooks_guard();
+    let Some(repo) = indexed("reader-two-phase") else {
+        return;
+    };
+
+    // Clean GitFastPath: must open the store EXACTLY ONCE (only 2 metadata rows)
+    // and never load `files` or open a second lease.
+    let mut clean_opens = 0usize;
+    let clean = pending_project_changes_detailed_with_reader(&repo.root, || {
+        clean_opens += 1;
+        Some(repo.store())
+    })
+    .unwrap()
+    .expect("clean probe answered");
+    assert_eq!(clean.1, PendingSource::GitFastPath);
+    assert!(clean.0.is_empty());
+    assert_eq!(
+        clean_opens, 1,
+        "clean git fast path must not open a second lease or scan `files`"
+    );
+
+    // Dirty GitFastPath: added + modified + removed + untracked binary `.ts`.
+    repo.write("src/a.ts", "export const a = 99;\n");
+    repo.write("src/z_added.ts", "export const z = 1;\n");
+    fs::write(repo.root.join("src/clip.ts"), [0x47u8, 0x40, 0x00, 0x10]).unwrap();
+    fs::remove_file(repo.root.join("src/b.ts")).unwrap();
+
+    let expected_dirty = repo.pending();
+    assert_eq!(expected_dirty.1, PendingSource::GitFastPath);
+    let mut dirty_opens = 0usize;
+    let dirty = pending_project_changes_detailed_with_reader(&repo.root, || {
+        dirty_opens += 1;
+        Some(repo.store())
+    })
+    .unwrap()
+    .expect("dirty probe answered");
+    assert_eq!(dirty, expected_dirty);
+    assert_eq!(
+        dirty_opens, 2,
+        "dirty fast path opens metadata then K point lookups"
+    );
+
+    // FullInventory fallback: two-pointer O(N+M) merge must match reference
+    // answer identically, including sorted order and non-source filtering.
+    let paths = IndexPaths::resolve(&repo.root, rem_graph_dir().as_deref()).unwrap();
+    rusqlite::Connection::open(paths.current_db())
+        .unwrap()
+        .execute(
+            "DELETE FROM l_project_metadata WHERE key = ?1",
+            [GIT_PENDING_KEY],
+        )
+        .unwrap();
+    let expected_full = repo.pending();
+    assert_eq!(expected_full.1, PendingSource::FullInventory);
+    let fallback = pending_project_changes_detailed_with_reader(&repo.root, || Some(repo.store()))
+        .unwrap()
+        .expect("fallback probe answered");
+    assert_eq!(fallback, expected_full);
+    assert!(fallback.0.added.is_sorted());
+    assert!(fallback.0.modified.is_sorted());
+    assert!(fallback.0.removed.is_sorted());
+
+    // Busy writer (`open_store` returns None): skips cleanly without error.
+    let skipped = pending_project_changes_detailed_with_reader(&repo.root, || None).unwrap();
+    assert!(skipped.is_none());
+}
+
+#[test]
+fn pending_with_reader_rejects_torn_snapshot_and_tolerates_vanished_files() {
+    let _hooks = hooks_guard();
+    let Some(repo) = indexed("reader-race-and-toctou") else {
+        return;
+    };
+
+    // 1. Cross-lease mutation: a concurrent sync updates `git_pending` between
+    // Lease #1 and Lease #2. The probe must return `Ok(None)` instead of mixing
+    // T1's candidates with T2's `files` table.
+    repo.write("src/a.ts", "export const a = 42;\n");
+    let mut opens = 0usize;
+    let raced = pending_project_changes_detailed_with_reader(&repo.root, || {
+        opens += 1;
+        if opens == 2 {
+            sync_project_once(&repo.root).expect("concurrent sync succeeds");
+        }
+        Some(repo.store())
+    })
+    .unwrap();
+    assert_eq!(opens, 2);
+    assert!(
+        raced.is_none(),
+        "concurrent metadata change between Lease #1 and Lease #2 must abort cleanly"
+    );
+
+    // 2. TOCTOU vanish between Phase 1 (git) and Phase 2 (stat/read): deleting
+    // both a dirty tracked file and an untracked candidate before Lease #2
+    // completes must classify the tracked file as removed and skip the vanished
+    // untracked file rather than returning Err(NotFound).
+    repo.write("src/a.ts", "export const a = 43;\n");
+    repo.write("src/vanishing.ts", "export const gone = 1;\n");
+    let mut vanish_opens = 0usize;
+    let outcome = pending_project_changes_detailed_with_reader(&repo.root, || {
+        vanish_opens += 1;
+        if vanish_opens == 2 {
+            fs::remove_file(repo.root.join("src/a.ts")).unwrap();
+            fs::remove_file(repo.root.join("src/vanishing.ts")).unwrap();
+        }
+        Some(repo.store())
+    })
+    .unwrap()
+    .expect("vanished candidate must not error");
+    assert_eq!(outcome.1, PendingSource::GitFastPath);
+    assert!(outcome.0.added.is_empty(), "{:?}", outcome.0);
+    assert!(outcome.0.modified.is_empty(), "{:?}", outcome.0);
+    assert_eq!(outcome.0.removed, vec!["src/a.ts".to_string()]);
 }
