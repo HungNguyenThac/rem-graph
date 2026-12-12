@@ -41,6 +41,14 @@ Có thể một tiến trình RemGraph khác đang ghi vào cùng index; hãy ch
 
 Có. Windows có sẵn bản dựng riêng cho x86_64 và ARM64. Trong WSL, index mới cho dự án nằm trên ổ đĩa Windows (`/mnt/c/…`) sẽ được lưu vào thư mục riêng `.rem-graph-wsl/` vì cơ chế khóa của SQLite không hoạt động ổn định qua ranh giới Windows và WSL; index có sẵn trong `.rem-graph/` tại đó vẫn được giữ nguyên. Cơ chế theo dõi file tự động tắt dưới `/mnt/`.
 
+## Vì sao `rem-graph status` chỉ in `OK`?
+
+Mặc định `rem-graph status` in tóm tắt gọn một dòng để tiết kiệm token cho coding agent, đồng thời vẫn hiển thị các file đang chờ đồng bộ, lỗi hoặc cảnh báo WAL quá lớn. Truyền `-v` (`--verbose`) để xem đầy đủ thống kê, hoặc `--json` cho script.
+
+## Các hook do `rem-graph install` cài có tác dụng gì và làm sao để bỏ qua?
+
+Mặc định `rem-graph install` cài ba hook cấp dự án (cần Node.js): `search-method-guard` (chuyển hướng lệnh tìm kiếm cấu trúc sang RemGraph), `large-read-guard` (giới hạn các lần đọc file quá dài và đính kèm dàn ý Markdown) và `ponytail` (kỷ luật viết code gọn nhẹ, tự chống trùng lặp nếu đã cài toàn cục). Truyền `--no-hooks` để bỏ qua, hoặc gỡ bằng `rem-graph uninstall`.
+
 ## Báo lỗi bằng cách nào?
 
 Mở một issue trên [GitHub](https://github.com/HungNguyenThac/rem-graph/issues) kèm phiên bản (`rem-graph --version`), hệ điều hành, lệnh đã chạy và output. Với lỗi lập index, đính kèm log chẩn đoán mô tả tại [Xử lý sự cố (English)](../../../troubleshooting.md). Log chỉ ghi đường dẫn tương đối trong dự án và thời gian xử lý, không chứa mã nguồn, nội dung file hay biến môi trường.

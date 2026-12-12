@@ -105,7 +105,7 @@ Tree-sitter 0.26 note: `QueryCursor::matches()` returns a `StreamingIterator`, n
 - `<include refid="...">` becomes an unresolved reference to either `<namespace>::<refid>` or, for qualified refids, a dotted-name replacement (`a.b.Fragment` → `a::b::Fragment`).
 - Offsets are byte-index based with a precomputed line-start table and binary search, which is preferable for XML because statement bodies and nested tags can be large.
 
-## Guidance for task 18
+## Implementing a new embedded extractor
 
 - Keep Vue, Svelte, Razor, Liquid, and MyBatis as custom extractors. Do not wait for full outer-language grammars before shipping useful graph coverage.
 - Reuse one embedded-region abstraction with: `content`, `language`, `content_byte_start`, `line_offset`, and optional `synthetic_wrapper_line_delta`.
