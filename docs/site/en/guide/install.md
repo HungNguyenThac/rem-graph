@@ -106,6 +106,10 @@ tested with in `rust-toolchain.toml`.
 rem-graph --version
 ```
 
+If you plan to use the default project-local hooks installed by `rem-graph install` (see
+[Connect a coding agent](agents.md)), also confirm `node --version` succeeds; pass `--no-hooks` if
+Node.js is not installed.
+
 ## Update
 
 Run the install script again. It installs the latest release over the existing executable, or the release
@@ -123,8 +127,10 @@ Remove what RemGraph wrote, then the executable:
 1. **Stop what is running.** `rem-graph http list` shows background HTTP servers with their log files. Note the log
    path, stop the server with `rem-graph http stop <address>`, then delete the log; the stopped server is no longer
    listed. Quit the agents and editors that use RemGraph, which ends their MCP servers.
-2. **Remove the agent configuration.** `rem-graph uninstall` removes the RemGraph entry from your agents' configs (add
-   `--local` for configs inside a project), and `rem-graph skill uninstall` removes the skill if you installed it.
+2. **Remove the project agent setup.** Inside each configured project, `rem-graph uninstall --target=auto --yes`
+   removes the project-local RemGraph MCP entry, hooks, skill, and the fenced RemGraph block in `AGENTS.md` /
+   `CLAUDE.md` without touching user-wide configs. If you installed skills separately, `rem-graph skill uninstall`
+   removes them as well.
 3. **Remove each index.** `rem-graph uninit --force <project>` stops that project's background process and deletes
    its database and settings. The `.rem-graph/` directory stays behind with a few state files and any viewer trails
    you saved; delete the directory to leave nothing.

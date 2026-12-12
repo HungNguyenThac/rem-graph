@@ -58,6 +58,19 @@ Yes. Windows has its own builds for x86_64 and ARM64. Under WSL, a new index for
 (`/mnt/c/…`) goes into its own directory, `.rem-graph-wsl/`, because SQLite's locking does not work across the Windows
 and WSL boundary; an index already in `.rem-graph/` there is kept. File watching under `/mnt/` is off.
 
+## Why does `rem-graph status` print only `OK`?
+
+`rem-graph status` uses a compact one-line summary by default to save tokens for coding agents, while still surfacing
+pending changes, errors, or an oversized WAL warning. Pass `-v` (`--verbose`) for full statistics and breakdowns, or
+`--json` for scripts.
+
+## What do the hooks installed by `rem-graph install` do, and how can I skip them?
+
+By default, `rem-graph install` installs three project-local hooks (requiring Node.js): `search-method-guard`
+(redirects structural shell searches to RemGraph), `large-read-guard` (bounds oversized file reads and attaches Markdown
+outlines), and `ponytail` (concise coding discipline, auto-deduped if already installed globally). Pass `--no-hooks` to
+skip them, or remove them with `rem-graph uninstall`.
+
 ## How do I report a problem?
 
 Open an issue on [GitHub](https://github.com/HungNguyenThac/rem-graph/issues) with the version (`rem-graph --version`),

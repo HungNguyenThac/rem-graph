@@ -41,6 +41,14 @@ MCP 服务没有找到可以默认使用的项目。请用 `rem-graph init` 为�
 
 可以。Windows 有 x86_64 和 ARM64 两个版本。在 WSL 中，位于 Windows 驱动器上（`/mnt/c/…`）的项目，新建的索引会放在单独的 `.rem-graph-wsl/` 目录中，因为 SQLite 的锁在 Windows 与 WSL 之间无法生效；该位置已有的 `.rem-graph/` 索引会继续使用。`/mnt/` 下不会监听文件。
 
+## 为什么 `rem-graph status` 默认只输出 `OK`？
+
+`rem-graph status` 默认采用紧凑单行输出以节省编码 Agent 的上下文 token，同时仍会提示待同步变更、错误或 WAL 过大警告。需要查看完整统计与分类信息时传入 `-v`（`--verbose`），脚本场景传入 `--json`。
+
+## `rem-graph install` 默认安装的 Hook 有什么作用？如何跳过？
+
+默认情况下，`rem-graph install` 会安装三个项目级 Hook（需要 Node.js）：`search-method-guard`（将结构化终端搜索引导至 RemGraph）、`large-read-guard`（限制超大文件整篇读取并附带 Markdown 大纲）和 `ponytail`（精简编码规范，若已全局安装会自动去重）。传入 `--no-hooks` 可跳过安装，运行 `rem-graph uninstall` 可一并移除。
+
 ## 如何报告问题？
 
 在 [GitHub](https://github.com/HungNguyenThac/rem-graph/issues) 上提交 issue，附上版本号（`rem-graph --version`）、平台、所用命令及其输出。索引相关的问题请附上[故障排查](../../troubleshooting.md)中介绍的诊断日志。日志记录的是项目内的相对路径和耗时，不包含源码文本、文件内容和环境变量。

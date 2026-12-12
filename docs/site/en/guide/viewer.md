@@ -10,10 +10,10 @@ turn it on, and the views may still change.
 ## Open it
 
 ```sh
-REM_GRAPH_UI=1 rem-graph ui                # the indexed project you are in
-REM_GRAPH_UI=1 rem-graph ui ~/code/my-app  # another indexed project
-REM_GRAPH_UI=1 rem-graph ui --no-open      # print the address; do not open a browser
-REM_GRAPH_UI=1 rem-graph ui --read-only    # also refuse to save trails
+REM_GRAPH_UI=1 rem-graph ui               # current indexed project
+REM_GRAPH_UI=1 rem-graph ui ~/code/my-app # another indexed project
+REM_GRAPH_UI=1 rem-graph ui --no-open     # print URL; do not open browser
+REM_GRAPH_UI=1 rem-graph ui --read-only   # also refuse to save trails
 ```
 
 Without `REM_GRAPH_UI=1` the command is refused and left out of `--help`. The viewer listens on `127.0.0.1`, on port

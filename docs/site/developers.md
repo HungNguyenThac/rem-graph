@@ -27,6 +27,7 @@ Rust 版本固定在 `rust-toolchain.toml` 中；编译 SQLite 和各语言的�
 | `rem-graph-store`   | SQLite 表结构、迁移、全文检索和查询   |
 | `rem-graph-resolve` | 导入和名称匹配，以及框架解析器        |
 | `rem-graph-graph`   | 图遍历、影响范围、搜索排序            |
+| `rem-graph-embed`   | 静态 embedding 加载与混合语义排序     |
 | `rem-graph-mcp`     | MCP 服务及其工具                      |
 | `rem-graph-watch`   | 增量同步和文件监听                    |
 | `rem-graph-daemon`  | 后台进程及其锁和登记                  |
@@ -47,4 +48,4 @@ Rust 版本固定在 `rust-toolchain.toml` 中；编译 SQLite 和各语言的�
 
 ## 修改本站点
 
-本站点的文字和截图保存在仓库的 `docs/site/` 下，与它们描述的代码放在一起，因此一个改变界面的拉取请求可以同时更新页面。站点本身（主题、组件和发布流程）位于 [sunerpy/firlab](https://github.com/sunerpy/firlab)。`docs/site/README.md` 说明了如何预览改动、写作规则以及截图方法。
+本站点的指南文字和截图保存在仓库的 `docs/site/` 下，参考文档位于 `docs/`，站点配置与主题位于 `src/.vitepress/`，与它们描述的代码放在一起，因此一个改变界面的拉取请求可以同时更新并验证页面。`docs/site/README.md` 说明了本地预览、构建检查以及截图方法。

@@ -1,9 +1,6 @@
-# Builds the RemGraph website (https://firlab.app/rem-graph/) from a pull request's pages against
-# firlab's public main, so a dead link, an unknown component, a page missing in one language, a
-# missing screenshot, a banned word, a malformed home page or a link that leaves /rem-graph/ fails
-# before the merge rather than in publish-site.yml after it. Nothing is published and no secret is
-# read, so a fork's pull request runs it the same way. Advisory: not part of CI Success.
-# docs/site/README.md describes the whole path.
+# Builds and verifies the independent RemGraph website (ZH, EN and VI) from a single checkout of
+# this repository. Nothing is published and no secret is read, so a fork's pull request runs the
+# exact same checks. docs/site/README.md describes the layout and local preview commands.
 name: Docs site
 
 on:
@@ -11,6 +8,7 @@ on:
     paths:
       - "package.json"
       - "pnpm-lock.yaml"
+      - "src/**"
       - "docs/site/**"
       - "!docs/site/README.md"
       - "!docs/site/tools/**"
@@ -27,6 +25,19 @@ on:
       - "docs/embedded-extraction.md"
       - "docs/benchmark.md"
       - "docs/benchmark-results.md"
+      - "docs/benchmark-comparison.md"
+      - "scripts/docs-check.py"
+      - "scripts/site_manifest.py"
+      - "scripts/site_seo.py"
+      - "scripts/prepare-site.py"
+      - "scripts/check-site-baseline.py"
+      - "scripts/check-site-dist.py"
+      - "scripts/verify-site-release.py"
+      - "scripts/qa_site_lib.mjs"
+      - "scripts/qa_browser_checks.mjs"
+      - "scripts/qa-site-browser.mjs"
+      - "scripts/qa-site-lighthouse.mjs"
+      - "scripts/tests/**"
       - ".github/workflows/docs-site.yml"
       - ".github/workflows/publish-site.yml"
 
@@ -39,7 +50,7 @@ permissions:
 
 jobs:
   build:
-    name: Docs site · build
+    name: Docs site · build & check
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -48,15 +59,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Checkout firlab
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: sunerpy/firlab
-          path: firlab
-          persist-credentials: false
-
-      # The site installs on its own (its package.json pins pnpm); pnpm before setup-node so the
-      # pnpm cache resolves.
       - name: Install pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
@@ -65,33 +67,29 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version-file: firlab/.node-version
+          node-version: "24"
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
 
-      - name: Sync the pages
+      - name: Verify repository documentation contracts
         run: |
-          # The external preview theme expects its logo at this fixed filename.
-          cp docs/site/public/rem-graph-logo.svg docs/site/public/codegraph-logo.svg
-          ./firlab/codegraph/scripts/sync-codegraph-docs.sh "$GITHUB_WORKSPACE"
-          # The preview theme links to its own introduction slug in both locales.
-          for guide in firlab/codegraph/src/{guide,en/guide}; do
-            cp "$guide/what-is-rem-graph.md" "$guide/what-is-codegraph.md"
-          done
+          python3 scripts/docs-check.py
+          bash scripts/tests/site-pipeline.test.sh
 
-      - name: Install the site's dependencies
-        working-directory: firlab/codegraph
+      - name: Install site dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build and check preview artifact (noindex)
         run: |
-          cp "$GITHUB_WORKSPACE/package.json" "$GITHUB_WORKSPACE/pnpm-lock.yaml" .
-          pnpm install --frozen-lockfile
+          pnpm build
+          python3 scripts/check-site-baseline.py src/.vitepress/dist preview
+          python3 scripts/check-site-dist.py src/.vitepress/dist preview
 
-      - name: Build
-        working-directory: firlab/codegraph
-        run: pnpm build
-
-      # The same check firlab's deploy runs before it publishes the site: both languages were
-      # emitted, every in-site link resolves, and every link, asset and sitemap entry stays under
-      # /codegraph/.
-      - name: Check both languages and the /codegraph/ base
-        working-directory: firlab/codegraph
-        run: ./scripts/check-dist.sh dist
+      - name: Build and check production artifact (indexable)
+        env:
+          SITE_TARGET: production
+          SITE_ORIGIN: https://remgraph.example
+        run: |
+          pnpm build --outDir ./dist-production
+          python3 scripts/check-site-baseline.py dist-production production
+          python3 scripts/check-site-dist.py dist-production production --origin "$SITE_ORIGIN"
