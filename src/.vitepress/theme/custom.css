@@ -141,3 +141,69 @@
   display: block;
   height: auto;
 }
+
+/* Docs chrome & typography alignment with Emerald/Slate marketing system */
+.VPNavBar {
+  border-bottom: 1px solid var(--vp-c-divider);
+}
+
+.VPNavBar .VPNavBarTitle .title {
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.VPSidebarItem.is-active > .item > .link > .text {
+  font-weight: 600;
+}
+
+.VPNav a:focus-visible,
+.VPNav button:focus-visible,
+.VPSidebar a:focus-visible,
+.VPDoc a:focus-visible,
+.VPDoc button:focus-visible,
+.VPFooter a:focus-visible {
+  outline: 2px solid var(--vp-c-brand-1);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Prevent awkward mid-flag line breaks in dense CLI/MCP reference tables */
+.vp-doc table {
+  display: block;
+  overflow-x: auto;
+  width: max-content;
+  max-width: 100%;
+}
+
+.vp-doc table td code {
+  white-space: nowrap;
+}
+
+.vp-doc h1 {
+  letter-spacing: -0.025em;
+}
+
+.vp-doc h2 {
+  letter-spacing: -0.015em;
+}
+
+.VPFooter {
+  border-top: 1px solid var(--vp-c-divider);
+  background-color: var(--vp-c-bg-alt);
+}
+
+.VPFooter.has-sidebar {
+  display: block;
+}
+
+@media (min-width: 960px) {
+  .VPFooter.has-sidebar {
+    padding-left: calc(var(--vp-sidebar-width) + 32px);
+  }
+}
+
+.VPFooter a {
+  color: var(--vp-c-brand-1);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

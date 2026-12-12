@@ -7,10 +7,10 @@ Trình xem đọc index có sẵn của dự án và hiển thị trên trình d
 ## Mở trình xem
 
 ```sh
-REM_GRAPH_UI=1 rem-graph ui                # dự án đã lập index hiện tại
-REM_GRAPH_UI=1 rem-graph ui ~/code/my-app  # một dự án đã lập index khác
-REM_GRAPH_UI=1 rem-graph ui --no-open      # in địa chỉ, không tự mở trình duyệt
-REM_GRAPH_UI=1 rem-graph ui --read-only    # không cho phép lưu trail
+REM_GRAPH_UI=1 rem-graph ui               # dự án đã lập index hiện tại
+REM_GRAPH_UI=1 rem-graph ui ~/code/my-app # một dự án đã lập index khác
+REM_GRAPH_UI=1 rem-graph ui --no-open     # in URL, không tự mở trình duyệt
+REM_GRAPH_UI=1 rem-graph ui --read-only   # không cho phép lưu trail
 ```
 
 Nếu không có `REM_GRAPH_UI=1`, lệnh sẽ bị từ chối và ẩn khỏi `--help`. Trình xem chỉ lắng nghe trên `127.0.0.1`, ở cổng 4747 hoặc cổng trống tiếp theo (`--port` để chọn cổng), và dừng bằng `Ctrl+C`.

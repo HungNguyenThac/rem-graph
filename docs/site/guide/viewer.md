@@ -7,10 +7,10 @@
 ## 打开查看器
 
 ```sh
-REM_GRAPH_UI=1 rem-graph ui                # 当前所在的已建立索引的项目
-REM_GRAPH_UI=1 rem-graph ui ~/code/my-app  # 另一个已建立索引的项目
-REM_GRAPH_UI=1 rem-graph ui --no-open      # 只打印地址，不打开浏览器
-REM_GRAPH_UI=1 rem-graph ui --read-only    # 同时拒绝保存 Trail
+REM_GRAPH_UI=1 rem-graph ui               # 当前已建立索引的项目
+REM_GRAPH_UI=1 rem-graph ui ~/code/my-app # 另一个已建立索引的项目
+REM_GRAPH_UI=1 rem-graph ui --no-open     # 只打印地址，不打开浏览器
+REM_GRAPH_UI=1 rem-graph ui --read-only   # 同时拒绝保存 Trail
 ```
 
 未设置 `REM_GRAPH_UI=1` 时，这个命令会被拒绝，也不会出现在 `--help` 中。查看器监听 `127.0.0.1`，使用 4747 端口或其后第一个空闲端口（`--port` 可以指定），按 `Ctrl+C` 停止。

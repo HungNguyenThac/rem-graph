@@ -210,6 +210,33 @@ export default defineConfig({
   themeConfig: {
     logo: "/rem-graph-logo.svg",
     socialLinks: [{ icon: "github", link: "https://github.com/HungNguyenThac/rem-graph" }],
+    search: {
+      provider: "local",
+      options: {
+        locales: {
+          zh: {
+            translations: {
+              button: { buttonText: "搜索文档", buttonAriaLabel: "搜索文档" },
+              modal: {
+                noResultsText: "未找到相关内容",
+                resetButtonTitle: "清除查询条件",
+                footer: { selectText: "选择", navigateText: "切换", closeText: "关闭" },
+              },
+            },
+          },
+          vi: {
+            translations: {
+              button: { buttonText: "Tìm tài liệu", buttonAriaLabel: "Tìm tài liệu" },
+              modal: {
+                noResultsText: "Không tìm thấy kết quả cho",
+                resetButtonTitle: "Xóa từ khóa tìm kiếm",
+                footer: { selectText: "Chọn", navigateText: "Di chuyển", closeText: "Đóng" },
+              },
+            },
+          },
+        },
+      },
+    },
   },
   locales: {
     root: {
@@ -219,7 +246,19 @@ export default defineConfig({
       link: "/",
       themeConfig: {
         nav: [
-          { text: "Home", link: "/" },
+          {
+            text: "Product",
+            items: [
+              { text: "Home", link: "/" },
+              { text: "Graph Engine", link: "/engine" },
+              { text: "Layer-Lens", link: "/layer-lens" },
+              { text: "Browser Viewer", link: "/viewer" },
+              { text: "CLI & MCP Tools", link: "/tools" },
+              { text: "Use Cases", link: "/use-cases" },
+              { text: "Download", link: "/download" },
+              { text: "Support", link: "/support" },
+            ],
+          },
           { text: "Documentation", link: "/docs/" },
           { text: "Install", link: "/docs/guide/install" },
           { text: "CLI", link: "/docs/reference/cli" },
@@ -247,6 +286,12 @@ export default defineConfig({
             enTag: "",
           }),
         },
+        footer: {
+          message:
+            'Local-first deterministic code graph for CLI and MCP · <a href="/docs/privacy">Data &amp; Privacy</a> · <a href="/support">Support</a>',
+          copyright: "Released under the MIT License · RemGraph",
+        },
+        docFooter: { prev: "Previous page", next: "Next page" },
         langMenuLabel: "Language",
         sidebarMenuLabel: "Menu",
         returnToTopLabel: "Return to top",
@@ -261,7 +306,19 @@ export default defineConfig({
       link: "/zh/",
       themeConfig: {
         nav: [
-          { text: "首页", link: "/zh/" },
+          {
+            text: "产品",
+            items: [
+              { text: "首页", link: "/zh/" },
+              { text: "代码图引擎", link: "/zh/engine" },
+              { text: "Layer-Lens 多分支隔离", link: "/zh/layer-lens" },
+              { text: "浏览器查看器", link: "/zh/viewer" },
+              { text: "CLI 与 MCP 工具", link: "/zh/tools" },
+              { text: "使用场景", link: "/zh/use-cases" },
+              { text: "下载安装", link: "/zh/download" },
+              { text: "支持", link: "/zh/support" },
+            ],
+          },
           { text: "文档", link: "/zh/docs/" },
           { text: "安装", link: "/zh/docs/guide/install" },
           { text: "CLI (English)", link: "/docs/reference/cli" },
@@ -289,6 +346,12 @@ export default defineConfig({
             enTag: "English",
           }),
         },
+        footer: {
+          message:
+            '本机确定性代码图谱，支持 CLI 与 MCP · <a href="/zh/docs/privacy">数据与隐私</a> · <a href="/zh/support">支持</a>',
+          copyright: "基于 MIT 许可证开源 · RemGraph",
+        },
+        docFooter: { prev: "上一页", next: "下一页" },
         langMenuLabel: "语言",
         sidebarMenuLabel: "菜单",
         returnToTopLabel: "返回顶部",
@@ -303,7 +366,19 @@ export default defineConfig({
       link: "/vi/",
       themeConfig: {
         nav: [
-          { text: "Trang chủ", link: "/vi/" },
+          {
+            text: "Sản phẩm",
+            items: [
+              { text: "Trang chủ", link: "/vi/" },
+              { text: "Graph Engine", link: "/vi/engine" },
+              { text: "Layer-Lens", link: "/vi/layer-lens" },
+              { text: "Trình xem trình duyệt", link: "/vi/viewer" },
+              { text: "CLI & MCP Tools", link: "/vi/tools" },
+              { text: "Tình huống sử dụng", link: "/vi/use-cases" },
+              { text: "Tải xuống", link: "/vi/download" },
+              { text: "Hỗ trợ", link: "/vi/support" },
+            ],
+          },
           { text: "Tài liệu", link: "/vi/docs/" },
           { text: "Cài đặt", link: "/vi/docs/guide/install" },
           { text: "CLI (English)", link: "/docs/reference/cli" },
@@ -331,6 +406,12 @@ export default defineConfig({
             enTag: "English",
           }),
         },
+        footer: {
+          message:
+            'Đồ thị mã nguồn xác định trên máy cho CLI và MCP · <a href="/vi/docs/privacy">Dữ liệu &amp; Quyền riêng tư</a> · <a href="/vi/support">Hỗ trợ</a>',
+          copyright: "Phát hành theo giấy phép MIT · RemGraph",
+        },
+        docFooter: { prev: "Trang trước", next: "Trang sau" },
         langMenuLabel: "Ngôn ngữ",
         sidebarMenuLabel: "Menu",
         returnToTopLabel: "Lên đầu trang",
