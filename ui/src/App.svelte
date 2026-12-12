@@ -7,6 +7,7 @@
   import TrailBar from './components/TrailBar.svelte';
   import HomeView from './views/HomeView.svelte';
   import SymbolView from './views/SymbolView.svelte';
+  import SymbolEmptyView from './views/SymbolEmptyView.svelte';
   import FileView from './views/FileView.svelte';
   import FileCodeView from './views/FileCodeView.svelte';
   import MapView from './views/MapView.svelte';
@@ -202,6 +203,8 @@
 <main>
   {#if route.view === 'symbol' && route.id !== null}
     <SymbolView id={route.id} line={route.line} />
+  {:else if route.view === 'symbol'}
+    <SymbolEmptyView />
   {:else if route.view === 'file' && route.source}
     <FileCodeView path={route.path} line={route.line} />
   {:else if route.view === 'file'}
