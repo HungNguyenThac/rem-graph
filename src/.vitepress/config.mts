@@ -45,6 +45,7 @@ function makeSidebar(
     agents: string;
     terms: string;
     flows: string;
+    layerLens: string;
     configuration: string;
     viewer: string;
     keepingCurrent: string;
@@ -81,6 +82,7 @@ function makeSidebar(
         { text: labels.agents, link: `${prefix}/docs/guide/agents` },
         { text: labels.terms, link: `${prefix}/docs/guide/terms` },
         { text: labels.flows, link: `${prefix}/docs/guide/flows` },
+        { text: labels.layerLens, link: `${prefix}/docs/guide/layer-lens` },
         { text: labels.configuration, link: `${prefix}/docs/guide/configuration` },
         { text: labels.viewer, link: `${prefix}/docs/guide/viewer` },
         { text: labels.keepingCurrent, link: `${prefix}/docs/guide/keeping-current` },
@@ -279,6 +281,7 @@ export default defineConfig({
             agents: "Coding agents",
             terms: "Project terms",
             flows: "Business flows",
+            layerLens: "Layer-Lens (Worktrees)",
             configuration: "Configuration",
             viewer: "Browser viewer",
             keepingCurrent: "Keeping current",
@@ -341,6 +344,7 @@ export default defineConfig({
             agents: "接入编码助手",
             terms: "项目术语表（Terms）",
             flows: "业务流程（Flows）",
+            layerLens: "Layer-Lens（多分支工作树）",
             configuration: "配置",
             viewer: "浏览器查看器",
             keepingCurrent: "保持索引同步",
@@ -403,6 +407,7 @@ export default defineConfig({
             agents: "Coding agents",
             terms: "Từ điển thuật ngữ (Terms)",
             flows: "Luồng nghiệp vụ (Flows)",
+            layerLens: "Layer-Lens (Đa worktree)",
             configuration: "Cấu hình",
             viewer: "Trình xem trình duyệt",
             keepingCurrent: "Giữ index luôn mới",
