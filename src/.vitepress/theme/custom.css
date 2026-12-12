@@ -167,7 +167,7 @@
   border-radius: 4px;
 }
 
-/* Prevent awkward mid-flag line breaks in dense CLI/MCP reference tables */
+/* Prevent awkward mid-flag line breaks in column 1 while letting descriptions wrap */
 .vp-doc table {
   display: block;
   overflow-x: auto;
@@ -175,8 +175,12 @@
   max-width: 100%;
 }
 
-.vp-doc table td code {
+.vp-doc table td:first-child code {
   white-space: nowrap;
+}
+
+.vp-doc table td:not(:first-child) code {
+  overflow-wrap: anywhere;
 }
 
 .vp-doc h1 {
@@ -246,7 +250,7 @@
 
 .rg-mm-edge {
   fill: none;
-  stroke: var(--vp-c-text-3);
+  stroke: var(--vp-c-text-2);
   stroke-width: 1.25;
 }
 
@@ -289,6 +293,11 @@
   background: var(--vp-c-bg-elv);
 }
 
+.rg-docs-card:has(a:focus-visible) {
+  outline: 2px solid var(--vp-c-brand-1);
+  outline-offset: 2px;
+}
+
 .rg-docs-card p {
   margin: 0;
   font-size: 0.875rem;
@@ -297,9 +306,28 @@
 }
 
 .rg-docs-card p:first-child {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
   font-size: 0.95rem;
   font-weight: 600;
   color: var(--vp-c-text-1);
+}
+
+.rg-docs-card p:first-child::after {
+  content: "→";
+  flex-shrink: 0;
+  color: var(--vp-c-text-3);
+  transition:
+    color 0.16s ease,
+    transform 0.16s ease;
+}
+
+.rg-docs-card:hover p:first-child::after,
+.rg-docs-card:focus-within p:first-child::after {
+  color: var(--vp-c-brand-1);
+  transform: translateX(2px);
 }
 
 .rg-docs-card p:first-child a {
@@ -318,4 +346,20 @@
 .rg-docs-card p:first-child a:focus-visible {
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+
+.rg-docs-card p:first-child a:focus-visible {
+  outline: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rg-docs-card,
+  .rg-docs-card p:first-child::after {
+    transition: none;
+  }
+
+  .rg-docs-card:hover p:first-child::after,
+  .rg-docs-card:focus-within p:first-child::after {
+    transform: none;
+  }
 }

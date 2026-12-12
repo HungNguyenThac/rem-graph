@@ -15,6 +15,7 @@ import PageHero from "./components/home/primitives/PageHero.vue";
 import FeatureSplit from "./components/home/primitives/FeatureSplit.vue";
 import CtaBanner from "./components/home/primitives/CtaBanner.vue";
 import FaqAccordion from "./components/home/primitives/FaqAccordion.vue";
+import FlowDiagram from "./components/home/primitives/FlowDiagram.vue";
 
 const DownloadPage = defineAsyncComponent(() => import("./components/home/pages/DownloadPage.vue"));
 const ProductPage = defineAsyncComponent(() => import("./components/home/pages/ProductPage.vue"));
@@ -47,6 +48,7 @@ const theme: Theme = {
     app.component("FeatureSplit", FeatureSplit);
     app.component("CtaBanner", CtaBanner);
     app.component("FaqAccordion", FaqAccordion);
+    app.component("FlowDiagram", FlowDiagram);
     app.component("DownloadPage", DownloadPage);
     app.component("ProductPage", ProductPage);
     app.component("UseCasePage", UseCasePage);

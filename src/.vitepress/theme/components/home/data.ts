@@ -1,3 +1,5 @@
+import type { FlowDiagramKind } from "./primitives/FlowDiagram.vue";
+
 export type HomeLocale = "zh" | "en" | "vi";
 export type WorkloadId = "terms-gate" | "business-flows" | "layer-lens" | "local-mcp";
 
@@ -153,7 +155,8 @@ export interface TrendingItem {
   type: string;
   title: string;
   cta: string;
-  img: string;
+  img?: string;
+  diagram?: FlowDiagramKind;
   href: string;
 }
 
@@ -747,6 +750,22 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           cardTitle: "End-to-End Walkthrough: Terms, Business Flows, and Layer-Lens on Click 8.1.7",
           href: "/customer-stories",
         },
+        {
+          id: "agent-hooks",
+          tab: "Guard Hooks",
+          quoteBefore:
+            "“Three project-local hooks installed by rem-graph install steer structural grep to MCP, ",
+          quoteHighlight:
+            "cap file reads at 250 lines / 25,000 chars with auto Markdown outlines, and enforce minimal-diff discipline across 4 clients.",
+          quoteAfter: "”",
+          author: "Project-Local Agent Guard Hooks",
+          org: "Claude Code · Antigravity · Codex · Cursor",
+          badgeText: "3",
+          badgeSub: "GUARD HOOKS",
+          category: "AGENT GUARD HOOKS",
+          cardTitle: "Guard Hooks: Keep Coding Agents on the Graph — Not Dumping Whole Files",
+          href: "/hooks",
+        },
       ],
     },
     developers: {
@@ -773,29 +792,36 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           type: "ARCHITECTURE",
           title: "Layer-Lens: One Shared Index Across Parallel Git Worktrees",
           cta: "Read guide",
-          img: "/rem-graph-layer-lens-dark.webp",
-          href: "/docs/guide/keeping-current",
+          diagram: "layer-lens-overview",
+          href: "/docs/guide/layer-lens",
         },
         {
           type: "WORKFLOW",
           title: "Business Flows: Keep Every Refactor Inside Verified Call Chains",
           cta: "Read guide",
-          img: "/rem-graph-flows-dark.webp",
-          href: "/docs/guide/quick-start",
+          diagram: "business-flows",
+          href: "/docs/guide/flows",
         },
         {
           type: "GLOSSARY",
           title: "Terms Gate: Lift Explore Hit Rate From 17% to 96% in Your Team's Words",
           cta: "Read guide",
-          img: "/rem-graph-terms-dark.webp",
-          href: "/docs/guide/what-is-rem-graph",
+          diagram: "terms-hybrid",
+          href: "/docs/guide/terms",
+        },
+        {
+          type: "GUARD HOOKS",
+          title: "Agent Guard Hooks: Keep Coding Agents on the Graph — Not Dumping Whole Files",
+          cta: "Read guide",
+          diagram: "agent-hooks",
+          href: "/docs/guide/hooks",
         },
         {
           type: "DAEMON",
           title: "Shared Local Daemon: 70–525 MiB RAM Tuned for Multi-Agent Laptops",
-          cta: "Read config",
-          img: "/rem-graph-daemon-dark.webp",
-          href: "/docs/guide/configuration",
+          cta: "Read guide",
+          diagram: "engine-daemon",
+          href: "/docs/guide/keeping-current",
         },
         {
           type: "VIEWER UI",
@@ -807,9 +833,9 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
         {
           type: "OVERVIEW",
           title: "CLI & MCP Equivalence: One Deterministic Graph for Humans and Agents",
-          cta: "Read reference",
-          img: "/rem-graph-overview-dark.webp",
-          href: "/docs/reference/mcp",
+          cta: "Read guide",
+          diagram: "engine-overview",
+          href: "/docs/guide/what-is-rem-graph",
         },
       ],
     },
@@ -1349,6 +1375,21 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           cardTitle: "Click 8.1.7 完整演练：Terms、Business Flows 与 Layer-Lens 实测",
           href: "/customer-stories",
         },
+        {
+          id: "agent-hooks",
+          tab: "守护钩子",
+          quoteBefore: "“由 rem-graph install 自动安装的三套项目级钩子将结构化 grep 引导至 MCP，",
+          quoteHighlight:
+            "在 250 行 / 25,000 字符处拦截整文件读取并附带 Markdown 大纲，同时跨 4 大客户端执行最小改动纪律。",
+          quoteAfter: "”",
+          author: "项目级 Agent 守护钩子",
+          org: "Claude Code · Antigravity · Codex · Cursor",
+          badgeText: "3",
+          badgeSub: "套守护钩子",
+          category: "AGENT 守护钩子",
+          cardTitle: "Agent 守护钩子：让编码助手始终沿图谱工作——不再整文件倾倒上下文",
+          href: "/hooks",
+        },
       ],
     },
     developers: {
@@ -1375,29 +1416,36 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           type: "架构",
           title: "Layer-Lens：多工作树并行开发共享一份主索引",
           cta: "阅读指南",
-          img: "/rem-graph-layer-lens-dark.webp",
-          href: "/docs/guide/keeping-current",
+          diagram: "layer-lens-overview",
+          href: "/docs/guide/layer-lens",
         },
         {
           type: "工作流",
           title: "业务流程 Flows：让每次重构都处于可验证调用链内",
           cta: "阅读指南",
-          img: "/rem-graph-flows-dark.webp",
-          href: "/docs/guide/quick-start",
+          diagram: "business-flows",
+          href: "/docs/guide/flows",
         },
         {
           type: "术语表",
           title: "术语网关 Terms：用团队自己的话把命中率从 17% 提到 96%",
           cta: "阅读指南",
-          img: "/rem-graph-terms-dark.webp",
-          href: "/docs/guide/what-is-rem-graph",
+          diagram: "terms-hybrid",
+          href: "/docs/guide/terms",
+        },
+        {
+          type: "守护钩子",
+          title: "Agent 守护钩子：让编码助手始终沿图谱工作，不再整文件倾倒上下文",
+          cta: "阅读指南",
+          diagram: "agent-hooks",
+          href: "/docs/guide/hooks",
         },
         {
           type: "守护进程",
           title: "本机共享守护进程：70–525 MiB 内存面向多助手笔记本调优",
-          cta: "查看配置",
-          img: "/rem-graph-daemon-dark.webp",
-          href: "/docs/guide/configuration",
+          cta: "阅读指南",
+          diagram: "engine-daemon",
+          href: "/docs/guide/keeping-current",
         },
         {
           type: "查看器 UI",
@@ -1409,9 +1457,9 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
         {
           type: "全景总览",
           title: "CLI 与 MCP 行为等价：人机共享同一份确定性图谱",
-          cta: "查看参考",
-          img: "/rem-graph-overview-dark.webp",
-          href: "/docs/reference/mcp",
+          cta: "阅读指南",
+          diagram: "engine-overview",
+          href: "/docs/guide/what-is-rem-graph",
         },
       ],
     },
@@ -1957,6 +2005,22 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           cardTitle: "Hướng dẫn thực tế: Terms, Business Flows và Layer-Lens trên Click 8.1.7",
           href: "/customer-stories",
         },
+        {
+          id: "agent-hooks",
+          tab: "Guard Hooks",
+          quoteBefore:
+            "“Ba hook cấp dự án do rem-graph install cài sẵn điều hướng grep cấu trúc sang MCP, ",
+          quoteHighlight:
+            "giới hạn đọc file ở ngưỡng 250 dòng / 25.000 ký tự kèm mục lục Markdown và giữ kỷ luật diff tối giản trên 4 client.",
+          quoteAfter: "”",
+          author: "Agent Guard Hooks cấp dự án",
+          org: "Claude Code · Antigravity · Codex · Cursor",
+          badgeText: "3",
+          badgeSub: "GUARD HOOKS",
+          category: "AGENT GUARD HOOKS",
+          cardTitle: "Guard Hooks: Giữ coding agent đi trên đồ thị — không đổ cả file vào ngữ cảnh",
+          href: "/hooks",
+        },
       ],
     },
     developers: {
@@ -1983,29 +2047,37 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           type: "KIẾN TRÚC",
           title: "Layer-Lens: Một index dùng chung cho nhiều Git worktree song song",
           cta: "Đọc hướng dẫn",
-          img: "/rem-graph-layer-lens-dark.webp",
-          href: "/docs/guide/keeping-current",
+          diagram: "layer-lens-overview",
+          href: "/docs/guide/layer-lens",
         },
         {
           type: "QUY TRÌNH",
           title: "Business Flows: Giữ mọi lần refactor trong chuỗi gọi đã kiểm chứng",
           cta: "Đọc hướng dẫn",
-          img: "/rem-graph-flows-dark.webp",
-          href: "/docs/guide/quick-start",
+          diagram: "business-flows",
+          href: "/docs/guide/flows",
         },
         {
           type: "TỪ ĐIỂN",
           title: "Terms Gate: Nâng tỉ lệ trúng explore từ 17% lên 96% bằng từ vựng dự án",
           cta: "Đọc hướng dẫn",
-          img: "/rem-graph-terms-dark.webp",
-          href: "/docs/guide/what-is-rem-graph",
+          diagram: "terms-hybrid",
+          href: "/docs/guide/terms",
+        },
+        {
+          type: "GUARD HOOKS",
+          title:
+            "Guard Hooks cho Agent: Giữ coding agent đi trên đồ thị — không đổ cả file vào ngữ cảnh",
+          cta: "Đọc hướng dẫn",
+          diagram: "agent-hooks",
+          href: "/docs/guide/hooks",
         },
         {
           type: "DAEMON",
           title: "Daemon cục bộ dùng chung: 70–525 MiB RAM tối ưu cho máy đa agent",
-          cta: "Xem cấu hình",
-          img: "/rem-graph-daemon-dark.webp",
-          href: "/docs/guide/configuration",
+          cta: "Đọc hướng dẫn",
+          diagram: "engine-daemon",
+          href: "/docs/guide/keeping-current",
         },
         {
           type: "VIEWER UI",
@@ -2017,9 +2089,9 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
         {
           type: "TỔNG QUAN",
           title: "Tương đương CLI & MCP: Một đồ thị xác định cho người và AI agent",
-          cta: "Xem tham chiếu",
-          img: "/rem-graph-overview-dark.webp",
-          href: "/docs/reference/mcp",
+          cta: "Đọc hướng dẫn",
+          diagram: "engine-overview",
+          href: "/docs/guide/what-is-rem-graph",
         },
       ],
     },

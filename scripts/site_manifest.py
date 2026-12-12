@@ -102,6 +102,7 @@ ALLOWED_CUSTOM_COMPONENTS: frozenset[str] = frozenset(
         "FeatureSplit",
         "CtaBanner",
         "FaqAccordion",
+        "FlowDiagram",
         "DownloadPage",
         "ProductPage",
         "UseCasePage",

@@ -142,6 +142,7 @@ function makeSidebar(
     },
     {
       text: labels.guide,
+      collapsed: false,
       items: [
         { text: labels.whatIs, link: `${prefix}/docs/guide/what-is-rem-graph` },
         { text: labels.install, link: `${prefix}/docs/guide/install` },
@@ -158,6 +159,7 @@ function makeSidebar(
     },
     {
       text: labels.more,
+      collapsed: false,
       items: [
         { text: labels.faq, link: `${prefix}/docs/reference/faq` },
         { text: labels.community, link: `${prefix}/docs/reference/community` },
@@ -167,6 +169,7 @@ function makeSidebar(
     },
     {
       text: labels.reference,
+      collapsed: false,
       items: [
         enRef("cli", "CLI"),
         enRef("mcp", "MCP"),
@@ -178,6 +181,7 @@ function makeSidebar(
     },
     {
       text: labels.devReference,
+      collapsed: true,
       items: [
         enDev("architecture", "Architecture"),
         enDev("data-model", "Data Model"),

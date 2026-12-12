@@ -53,10 +53,12 @@ const props = withDefaults(
     locale?: HomeLocale;
     ariaLabel: string;
     caption?: string;
+    compact?: boolean;
   }>(),
   {
     locale: "en",
     caption: "",
+    compact: false,
   },
 );
 
@@ -243,6 +245,7 @@ onUnmounted(() => {
         :aria-label="props.ariaLabel"
         :active-branch="activeBranch"
         :labels="labels"
+        :compact="props.compact"
         @update:active-branch="activeBranch = $event"
         @ready="onDiagramReady" />
       <UseCaseFlowSvgs
@@ -267,7 +270,7 @@ onUnmounted(() => {
         @ready="onDiagramReady" />
     </div>
 
-    <figcaption v-if="props.caption" class="rgh-flow-cap">
+    <figcaption v-if="props.caption && !props.compact" class="rgh-flow-cap">
       {{ props.caption }}
     </figcaption>
   </figure>

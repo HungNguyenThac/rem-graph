@@ -15,6 +15,7 @@ const props = defineProps<{
   ariaLabel: string;
   activeBranch: "A" | "B";
   labels: InteractiveFlowLabels;
+  compact?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -31,7 +32,7 @@ onMounted(() => emit("ready"));
 <template>
   <!-- 1. LAYER-LENS ISOLATION: Interactive Worktree A vs Worktree B Callers Diff -->
   <div v-if="props.kind === 'layer-lens-isolation'" class="rgh-flow-interactive">
-    <div class="rgh-flow-toolbar">
+    <div v-if="!props.compact" class="rgh-flow-toolbar">
       <span class="rgh-mono rgh-flow-toolbar-meta">
         rem-graph impact <span style="color: #ffc500">strip_ansi</span> --depth 1
       </span>
@@ -370,7 +371,7 @@ onMounted(() => emit("ready"));
 
   <!-- 2. BUSINESS FLOWS & CI GATE: Declared Flow -> Live Tree-sitter Verify -> CI Gate -->
   <div v-else-if="props.kind === 'business-flows'" class="rgh-flow-interactive">
-    <div class="rgh-flow-toolbar">
+    <div v-if="!props.compact" class="rgh-flow-toolbar">
       <span class="rgh-mono rgh-flow-toolbar-meta">
         rem-graph <span style="color: #ffc500">flows check</span> · CI gate
       </span>

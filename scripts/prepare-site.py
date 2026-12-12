@@ -642,7 +642,9 @@ def pointer_page_content(locale: str, title: str, en_url: str) -> str:
             f"description: {desc}\n"
             "---\n\n"
             f"# {title}\n\n"
-            "本参考文档以英文为权威版本，并与 RemGraph 文档站点同域发布。\n\n"
+            "::: info 英文权威文档\n"
+            "本参考文档以英文为权威版本，并与 RemGraph 文档站点同域发布。\n"
+            ":::\n\n"
             f"- [阅读英文原版（English）]({en_url})\n"
             "- [返回中文文档目录](/zh/docs/)\n"
         )
@@ -658,7 +660,9 @@ def pointer_page_content(locale: str, title: str, en_url: str) -> str:
             f"description: {desc}\n"
             "---\n\n"
             f"# {title}\n\n"
-            "Tài liệu tham chiếu này được duy trì bằng tiếng Anh làm bản gốc và phát hành trên cùng domain của RemGraph.\n\n"
+            "::: info Tài liệu gốc bằng tiếng Anh\n"
+            "Tài liệu tham chiếu này được duy trì bằng tiếng Anh làm bản gốc và phát hành trên cùng domain của RemGraph.\n"
+            ":::\n\n"
             f"- [Đọc bản gốc tiếng Anh (English)]({en_url})\n"
             "- [Quay lại mục lục tài liệu tiếng Việt](/vi/docs/)\n"
         )

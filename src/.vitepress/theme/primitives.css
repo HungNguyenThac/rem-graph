@@ -736,44 +736,54 @@
   }
 }
 
-/* Animated Flow Diagram Frame (mirrors HomeWorkloads dark architectural stage) */
-.rgh-root .rgh-flow-frame {
+/* Animated Flow Diagram Frame (shared by marketing pages & docs guides) */
+.rgh-root .rgh-flow-frame,
+.vp-doc .rgh-flow-frame {
   margin: 0;
   border-radius: 14px;
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  background: var(--rgh-dark-stage);
+  background: var(--rgh-dark-stage, #111216);
   box-shadow: 0 14px 36px rgba(35, 31, 32, 0.18);
   min-width: 0;
 }
 
-.rgh-root .rgh-flow-stage {
+.vp-doc .rgh-flow-frame {
+  margin: 1.5rem 0;
+}
+
+.rgh-root .rgh-flow-stage,
+.vp-doc .rgh-flow-stage {
   padding: 16px 14px;
   background:
     radial-gradient(circle at 50% 0%, rgba(16, 185, 129, 0.1), transparent 62%),
-    var(--rgh-dark-stage);
+    var(--rgh-dark-stage, #111216);
   overflow: hidden;
 }
 
 @media (min-width: 640px) {
-  .rgh-root .rgh-flow-stage {
+  .rgh-root .rgh-flow-stage,
+  .vp-doc .rgh-flow-stage {
     padding: 20px 18px;
   }
 }
 
-.rgh-root .rgh-flow-svg {
+.rgh-root .rgh-flow-svg,
+.vp-doc .rgh-flow-svg {
   width: 100%;
   height: auto;
   display: block;
 }
 
-.rgh-root .rgh-flow-interactive {
+.rgh-root .rgh-flow-interactive,
+.vp-doc .rgh-flow-interactive {
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
 
-.rgh-root .rgh-flow-toolbar {
+.rgh-root .rgh-flow-toolbar,
+.vp-doc .rgh-flow-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -783,15 +793,17 @@
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
 }
 
-.rgh-root .rgh-flow-toolbar-meta {
+.rgh-root .rgh-flow-toolbar-meta,
+.vp-doc .rgh-flow-toolbar-meta {
   font-size: 11px;
   color: rgba(255, 255, 255, 0.78);
 }
 
-.rgh-root .rgh-flow-cap {
+.rgh-root .rgh-flow-cap,
+.vp-doc .rgh-flow-cap {
   padding: 10px 14px;
   border-top: 1px solid rgba(255, 255, 255, 0.1);
-  background: var(--rgh-dark-elev);
+  background: var(--rgh-dark-elev, #202127);
   font-size: 12.5px;
   line-height: 1.45;
   color: rgba(255, 255, 255, 0.74);

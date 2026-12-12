@@ -12,7 +12,7 @@ rem-graph status . -v
 rem-graph install --target=auto --yes --init
 ```
 
-The index lives in `.rem-graph/` inside your project. Press `/` or `⌘K` (`Ctrl+K`) in the top bar to search every guide, CLI subcommand, and MCP tool.
+The index lives in `.rem-graph/` inside your project. Press `⌘K` (`Ctrl+K`) in the top bar to search every guide, CLI subcommand, and MCP tool.
 
 ## Guide
 
