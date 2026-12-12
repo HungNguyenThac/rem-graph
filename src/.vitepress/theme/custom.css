@@ -253,3 +253,56 @@
 .rg-mm-arrow {
   fill: var(--vp-c-text-2);
 }
+
+/* Docs hub landing grid — flat Emerald/Slate cards matching the marketing design system */
+.rg-docs-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.75rem;
+  margin: 1rem 0 1.75rem;
+}
+
+@media (min-width: 640px) {
+  .rg-docs-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.rg-docs-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 1rem 1.125rem;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 10px;
+  background: var(--vp-c-bg-soft);
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.rg-docs-card:hover {
+  border-color: var(--vp-c-brand-1);
+  background: var(--vp-c-bg-elv);
+}
+
+.rg-docs-card p {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--vp-c-text-2);
+}
+
+.rg-docs-card p:first-child {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--vp-c-text-1);
+}
+
+.rg-docs-card p:first-child a {
+  text-decoration: none;
+  color: var(--vp-c-brand-1);
+}
+
+.rg-docs-card p:first-child a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

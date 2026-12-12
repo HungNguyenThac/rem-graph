@@ -1,34 +1,210 @@
 ---
-description: "RemGraph guides and reference directory covering local installation, quick start, MCP agent setup, configuration, browser viewer, and CLI/MCP references."
+description: "RemGraph guides and reference directory covering local installation, quick start, MCP agent setup, hooks, configuration, browser viewer, and CLI/MCP references."
 ---
 
 # RemGraph documentation
 
-[Install and check your version](../../docs/site/en/guide/install.md), then follow the [quick start](../../docs/site/en/guide/quick-start.md) at the root of your project:
+[Install and verify your version](../../docs/site/en/guide/install.md), then initialize a project or wire up your coding agents from the repository root:
 
 ```sh
 rem-graph init .
-rem-graph status . --json
+rem-graph status . -v
+rem-graph install --target=auto --yes --init
 ```
 
-The index lives in `.rem-graph/` inside your project. Use `rem-graph search` to find a symbol by name, then `rem-graph callers` to find what calls it.
+The index lives in `.rem-graph/` inside your project. Press `/` or `⌘K` (`Ctrl+K`) in the top bar to search every guide, CLI subcommand, and MCP tool.
 
 ## Guide
 
-- [What is RemGraph](../../docs/site/en/guide/what-is-rem-graph.md)
-- [Install](../../docs/site/en/guide/install.md)
-- [Quick start](../../docs/site/en/guide/quick-start.md)
-- [Coding agents](../../docs/site/en/guide/agents.md)
-- [Configuration](../../docs/site/en/guide/configuration.md)
-- [Browser viewer](../../docs/site/en/guide/viewer.md)
-- [Keeping current](../../docs/site/en/guide/keeping-current.md)
+<div class="rg-docs-grid">
+<div class="rg-docs-card">
+
+[What is RemGraph](../../docs/site/en/guide/what-is-rem-graph.md)
+
+Architecture overview, deterministic parsing, hybrid local search, Terms, Flows, and Layer-Lens.
+
+</div>
+<div class="rg-docs-card">
+
+[Install](../../docs/site/en/guide/install.md)
+
+Prebuilt binaries for macOS, Linux, and Windows with SHA-256 verification and build attestation.
+
+</div>
+<div class="rg-docs-card">
+
+[Quick start](../../docs/site/en/guide/quick-start.md)
+
+Index a sample project and run `status`, `node`, `explore`, `search`, `callers`, and `impact`.
+
+</div>
+<div class="rg-docs-card">
+
+[Coding agents](../../docs/site/en/guide/agents.md)
+
+One-command project-local MCP setup, default guard hooks, embedded skill, and client activation.
+
+</div>
+<div class="rg-docs-card">
+
+[Configuration](../../docs/site/en/guide/configuration.md)
+
+Tune `.rem-graph/config.toml` (`[indexing]`, `[explore]`, `[node]`, `[terms]`, `[flows]`, `[daemon]`, `[layers]`).
+
+</div>
+<div class="rg-docs-card">
+
+[Browser viewer](../../docs/site/en/guide/viewer.md)
+
+Explore callers, type hierarchies, call flows, module maps, and dead code locally in your browser.
+
+</div>
+<div class="rg-docs-card">
+
+[Keeping current](../../docs/site/en/guide/keeping-current.md)
+
+Shared background daemon, file watching, manual `sync`, CI `affected` tests, and lock recovery.
+
+</div>
+</div>
 
 ## Reference
 
-- [CLI reference](../../docs/cli.md) · [MCP reference](../../docs/mcp.md)
-- [Browser viewer reference](../../docs/ui.md) · [Supported languages](../../docs/languages.md) · [Godot support](../../docs/godot.md) · [Troubleshooting](../../docs/troubleshooting.md)
-- [Architecture](../../docs/architecture.md) · [Data model](../../docs/data-model.md) · [Benchmark](../../docs/benchmark.md) · [Benchmark results](../../docs/benchmark-results.md) · [Benchmark comparison](../../docs/benchmark-comparison.md)
+<div class="rg-docs-grid">
+<div class="rg-docs-card">
+
+[CLI reference](../../docs/cli.md)
+
+Complete subcommand, flag, hook, and environment variable inventory for `rem-graph`.
+
+</div>
+<div class="rg-docs-card">
+
+[MCP reference](../../docs/mcp.md)
+
+All 12 MCP tools, skeleton/budget modes, Markdown document reading, stdio and HTTP transports.
+
+</div>
+<div class="rg-docs-card">
+
+[Browser viewer reference](../../docs/ui.md)
+
+Loopback HTTP API, live updates, security boundaries, and frontend development notes.
+
+</div>
+<div class="rg-docs-card">
+
+[Supported languages](../../docs/languages.md)
+
+38 code and template language IDs across 3 extraction tiers plus custom extension mappings.
+
+</div>
+<div class="rg-docs-card">
+
+[Godot support](../../docs/godot.md)
+
+Static GDScript, `.tscn`, `.tres`, `.gdshader`, and `rem-graph audit` resource verification.
+
+</div>
+<div class="rg-docs-card">
+
+[Troubleshooting](../../docs/troubleshooting.md)
+
+Fix slow indexing (`--debug`), hook/Node setup, `--global` rejection, locks/WAL, and WSL `/mnt/`.
+
+</div>
+</div>
+
+## Architecture & benchmarks
+
+<div class="rg-docs-grid">
+<div class="rg-docs-card">
+
+[Architecture](../../docs/architecture.md)
+
+Workspace crate graph, indexing pipeline, daemon lifecycle, and determinism boundaries.
+
+</div>
+<div class="rg-docs-card">
+
+[Data model](../../docs/data-model.md)
+
+SQLite schema, FTS5 indexes, layered worktree storage, migrations, and connection policy.
+
+</div>
+<div class="rg-docs-card">
+
+[Equivalence](../../docs/equivalence.md)
+
+Node ID formulas, oracle tiers, byte-stable golden contracts, and regeneration rules.
+
+</div>
+<div class="rg-docs-card">
+
+[Grammar manifest](../../docs/grammar-manifest.md)
+
+Tree-sitter grammars, custom extractors, and `tree-sitter-md` document outline support.
+
+</div>
+<div class="rg-docs-card">
+
+[Embedded extraction](../../docs/embedded-extraction.md)
+
+How Vue, Svelte, Astro, Razor, Liquid, and MyBatis extractors map embedded regions to line numbers.
+
+</div>
+<div class="rg-docs-card">
+
+[Benchmark methodology](../../docs/benchmark.md)
+
+Pinned corpora, harness commands, A/B protocol, and reproducible evidence rules.
+
+</div>
+<div class="rg-docs-card">
+
+[Benchmark results](../../docs/benchmark-results.md)
+
+Current harness snapshot policy and checklist for publishing verified runs.
+
+</div>
+<div class="rg-docs-card">
+
+[Benchmark comparison](../../docs/benchmark-comparison.md)
+
+Latency, recall, Terms lift, and Layer-Lens comparison methodology and measured limits.
+
+</div>
+</div>
 
 ## More
 
-- [FAQ](../../docs/site/en/reference/faq.md) · [Community](../../docs/site/en/reference/community.md) · [Privacy](../../docs/site/en/privacy.md) · [Developers](../../docs/site/en/developers.md)
+<div class="rg-docs-grid">
+<div class="rg-docs-card">
+
+[FAQ](../../docs/site/en/reference/faq.md)
+
+Answers to common questions on privacy, `.rem-graph/`, compact `status`, hooks, locks, and WSL.
+
+</div>
+<div class="rg-docs-card">
+
+[Community](../../docs/site/en/reference/community.md)
+
+Official GitHub Issues, release notes, self-service support, and contribution channels.
+
+</div>
+<div class="rg-docs-card">
+
+[Privacy](../../docs/site/en/privacy.md)
+
+Complete inventory of files RemGraph reads and writes, offline guarantees, and listening sockets.
+
+</div>
+<div class="rg-docs-card">
+
+[Developers](../../docs/site/en/developers.md)
+
+Build from source, workspace crates, core invariants, and docs-site workflow.
+
+</div>
+</div>
