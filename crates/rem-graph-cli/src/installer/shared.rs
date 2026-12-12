@@ -31,23 +31,24 @@ In an indexed repository, use RemGraph to locate symbols and trace code relation
 Before the first query in a repository, verify that the index is usable:
 
 - **MCP:** `rem_graph_status`, if the session lists it
-- **Shell:** `rem-graph status . --json`
+- **Shell:** `rem-graph status .` (compact health & pending check; add `-v` or `--json` only when full stats or machine-readable fields are needed)
 
 Do not infer index readiness from the directory alone. Follow the recovery guidance reported by `status`; do not initialize or rebuild an index unless the user requests it or `status` explicitly requires it.
 
 Shell project-path syntax differs by command family:
 
-- Lifecycle commands accept an optional positional path: `rem-graph status . --json`, `rem-graph init .`, `rem-graph sync .`, `rem-graph index .`.
+- Lifecycle commands accept an optional positional path: `rem-graph status .`, `rem-graph init .`, `rem-graph sync .`, `rem-graph index .`.
 - Research commands take their query/target(s) positionally and use `-p/--path` for the project: `rem-graph explore \"<question>\" -p .`, `rem-graph search \"<symbol>\" -p .`, `rem-graph node \"<symbol-name-or-id>\" -p .` (`node` accepts up to 10 symbol names with optional `-f <file>`).
 
 Do not append the project as a positional argument to a research command. If the shell rejects an argument, run `rem-graph <command> --help` and correct the syntax before falling back to grep/find.
 
-For code research, start with the narrowest tool that answers:
+For code and Markdown research, start with the narrowest tool that answers:
 
 - Use `rem_graph_node` for one or more known symbols (`symbol` or `symbols: [...]`, bodies by default plus compact caller/callee trail), or a file slice (`file` + `offset`/`limit`; files over 200 lines without `limit` return a symbol map with line ranges first).
 - Use `rem_graph_search` to locate a partial name.
 - Use `rem_graph_semantic` with `maxSnippetLines: 0` when you know no names.
 - Use `rem_graph_explore` for call paths between symbols or an area overview (`mode: \"skeleton\"` to locate).
+- **Markdown docs (`.md`, `.mdx`, `.markdown`):** Do not call `Read`/`read_file` directly on in-repo Markdown files for research. Run `rem-graph node <doc.md> --symbols-only -p .` (MCP: `rem_graph_node` with `file` and `symbolsOnly: true`) for the heading outline first, then read only needed headings with `rem-graph node \"<heading>\" -f <doc.md> -p .` (MCP: `file` + `symbols: [...]`). Use a bounded line-range `Read`/`read_file` only right before `Edit`/`edit_file` (or for unindexed non-Markdown files such as `.prisma`/`.sql`).
 - If a tool is deferred, load it by name via tool search (for example, `rem_graph_node`). If MCP or the tool is unavailable, use the CLI, e.g. `rem-graph node <symbol> -p .`.
 
 If there is no `.rem-graph/` directory, do not create one unless the user asks.
@@ -1211,7 +1212,8 @@ mod tests {
     fn managed_instructions_are_status_first_and_agent_neutral() {
         let text = REM_GRAPH_INSTRUCTIONS_BLOCK;
         assert!(text.contains("`rem_graph_status`"));
-        assert!(text.contains("`rem-graph status . --json`"));
+        assert!(text.contains("`rem-graph status .`"));
+        assert!(!text.contains("`rem-graph status . --json`"));
         assert!(text.contains("`rem_graph_search`"));
         let at = |tool: &str| text.find(&format!("Use `{tool}`")).expect(tool);
         assert!(
@@ -1221,6 +1223,8 @@ mod tests {
         assert!(text.contains("`rem-graph search \"<symbol>\" -p .`"));
         assert!(text.contains("`rem-graph <command> --help`"));
         assert!(text.contains("caller/callee trail"));
+        assert!(text.contains("rem-graph node <doc.md> --symbols-only -p ."));
+        assert!(text.contains(".prisma"));
         assert!(text.contains("do not create one unless the user asks"));
         assert!(text.contains("If a tool is deferred, load it by name via tool search"));
     }

@@ -378,7 +378,7 @@ gh attestation verify rem-graph-X.Y.Z-x86_64-unknown-linux-musl.tar.gz \
 ```bash
 cd /path/to/project
 rem-graph init .                                        # dựng index (files, nodes, edges)
-rem-graph status . --json                               # kiểm tra "extractionStatus": "current"
+rem-graph status .                                      # kiểm tra gọn sức khỏe & pending (-v / --json để xem chi tiết)
 rem-graph search "main" -p .                            # các symbol trùng tên kèm file & dòng
 rem-graph explore "startup and configuration flow" -p . # mã nguồn nguyên văn + đường gọi + flow
 ```
@@ -401,7 +401,7 @@ nhận truy vấn hoặc symbol kèm `-p/--path`:
 
 ```bash
 # Vòng đời index
-rem-graph status . --json
+rem-graph status .                 # kiểm tra gọn sức khỏe & pending (-v / --json để xem đầy đủ)
 rem-graph sync .
 rem-graph index .                  # dựng lại toàn bộ index sạch
 rem-graph unlock .                 # gỡ khóa cũ sau khi máy tắt đột ngột
@@ -498,8 +498,9 @@ Gỡ cấu hình dự án bằng `rem-graph uninstall --target=auto --yes`.
    `rem-graph install --target=auto --yes --init` (hoặc chỉ định rõ
    `--target=claude,antigravity,codex,grok-build`).
 3. **Kiểm tra kết quả sau khi cài:**
-   - Index: chạy `rem-graph status . --json`, đảm bảo `"initialized": true` (các guard hook chỉ chặn
-     khi đã có `.rem-graph/rem-graph.db` hoặc `.rem-graph/layer.json`).
+   - Index: chạy `rem-graph status .`, đảm bảo in `OK (...)` (thêm `-v` hoặc `--json` để xem đầy
+     đủ thống kê; các guard hook chỉ chặn khi đã có `.rem-graph/rem-graph.db` hoặc
+     `.rem-graph/layer.json`).
    - Skill: chạy `rem-graph skill status`, đảm bảo trạng thái `current`.
    - Hooks: kiểm tra `.claude/settings.json` (Claude Code), `.agents/hooks.json` (Antigravity),
      `.codex/hooks.json` (Codex), hoặc `.cursor/hooks.json` (Cursor / Grok Build).
@@ -525,7 +526,8 @@ rem-graph skill update --dry-run --diff
 <details>
 <summary>Hướng dẫn ngắn gọn cho coding agent</summary>
 
-1. Chạy `rem-graph status <project> --json` trước khi tìm hiểu mã nguồn.
+1. Chạy `rem-graph status <project>` trước khi tìm hiểu mã nguồn (chỉ thêm `-v` hoặc `--json` khi
+   cần thống kê đầy đủ hoặc đọc field JSON).
 2. Dùng `rem_graph_explore` đầu tiên cho câu hỏi kiến trúc, sửa lỗi hoặc luồng nhiều file.
 3. Dùng `rem_graph_search` để định vị tên và `rem_graph_node` để đọc định nghĩa kèm caller/callee.
 4. Chạy `rem_graph_impact` trước khi sửa symbol dùng chung.

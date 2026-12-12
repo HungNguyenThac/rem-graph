@@ -37,8 +37,8 @@ pub use lens::{
     LensError, LensMode, REGION_BRANCH_PREFIX, install as install_lens, is_region_head,
 };
 pub use queries::{
-    DEFAULT_WAL_VALVE_MB, REM_GRAPH_NO_WAL_DEFER, REM_GRAPH_WAL_VALVE_MB, import_path_keys,
-    reference_name_tail, wal_valve_threshold_bytes,
+    DEFAULT_WAL_VALVE_MB, FileHealthRow, REM_GRAPH_NO_WAL_DEFER, REM_GRAPH_WAL_VALVE_MB,
+    import_path_keys, reference_name_tail, wal_valve_threshold_bytes,
 };
 pub use rebuild::{
     ActiveFullRebuild, FullRebuild, RebuildError, RebuildKind, begin_full_rebuild,

@@ -91,6 +91,17 @@ pub struct StoreCounts {
     pub file_count: i64,
 }
 
+/// Minimal file columns needed to classify missing-symbol / parse-error health
+/// without triggering `files`'s correlated `file_stats` (`size`, `modified_at`)
+/// subqueries or materializing unused metadata columns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileHealthRow {
+    pub path: String,
+    pub language: Language,
+    pub node_count: i64,
+    pub errors: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct SearchResult {
     pub node: Node,
@@ -1084,14 +1095,50 @@ impl Store {
 
     /// Files stored with no nodes or with recorded extraction errors: the only
     /// rows that can be missing their symbols (upstream #2336's
-    /// `getFilesWithoutNodesOrWithErrors`). A healthy index has few, so this
-    /// stays cheap on a large one.
+    /// `getFilesWithoutNodesOrWithErrors`).
+    ///
+    /// Omits `ORDER BY path` in SQL so SQLite performs a sequential scan of
+    /// `l_files` instead of walking `idx_l_files_path` with N random table
+    /// lookups; the small matching result set is sorted in Rust.
     pub fn files_without_nodes_or_with_errors(&self) -> rusqlite::Result<Vec<FileRecord>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT * FROM files WHERE node_count = 0 OR errors IS NOT NULL")?;
+        let mut rows: Vec<FileRecord> = stmt
+            .query_map([], row_to_file)?
+            .collect::<rusqlite::Result<_>>()?;
+        rows.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+        Ok(rows)
+    }
+
+    /// Lightweight projection of [`Self::files_without_nodes_or_with_errors`]
+    /// for compact `status`: selects only `(path, language, node_count, errors)`
+    /// so SQLite skips both correlated `file_stats` subqueries (`size`,
+    /// `modified_at`) on every matching row (e.g., YAML/Properties/Twig files),
+    /// and sorts the small result in Rust to avoid `idx_l_files_path` random
+    /// table lookups.
+    ///
+    /// ponytail: sequential scan of `l_files` on schema 13; a future schema
+    /// bump can add a partial covering index
+    /// `l_files(path, language, node_count, errors) WHERE node_count = 0 OR errors IS NOT NULL`
+    /// and SQLite will serve this exact query in O(M) with zero code changes.
+    pub fn file_health_candidates(&self) -> rusqlite::Result<Vec<FileHealthRow>> {
         let mut stmt = self.conn.prepare(
-            "SELECT * FROM files WHERE node_count = 0 OR errors IS NOT NULL ORDER BY path",
+            "SELECT path, language, node_count, errors FROM files \
+             WHERE node_count = 0 OR errors IS NOT NULL",
         )?;
-        let rows = stmt.query_map([], row_to_file)?;
-        rows.collect()
+        let mut rows: Vec<FileHealthRow> = stmt
+            .query_map([], |row| {
+                Ok(FileHealthRow {
+                    path: row.get(0)?,
+                    language: parse_language(row.get::<_, String>(1)?)?,
+                    node_count: row.get(2)?,
+                    errors: parse_json_array(row.get(3)?)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        rows.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+        Ok(rows)
     }
 
     /// Every node in the graph, ordered by id for a deterministic export.
@@ -2042,6 +2089,12 @@ impl Store {
     pub fn file_count(&self) -> rusqlite::Result<i64> {
         self.conn
             .query_row("SELECT COUNT(*) FROM files", [], |row| row.get(0))
+    }
+
+    /// Total visible edges in the current layer lens.
+    pub fn edge_count(&self) -> rusqlite::Result<i64> {
+        self.conn
+            .query_row("SELECT COUNT(*) FROM edges", [], |row| row.get(0))
     }
 
     /// Whether the index holds at least `n` nodes. Reads at most `n` rows,
@@ -6623,5 +6676,102 @@ mod tests {
     fn node_by_id_missing_returns_none() {
         let store = store("missing-node");
         assert_eq!(store.node_by_id("nope").unwrap(), None);
+    }
+
+    #[test]
+    fn edge_count_matches_counts() {
+        let mut store = store("edge-count");
+        assert_eq!(store.edge_count().unwrap(), 0);
+        assert_eq!(
+            store.edge_count().unwrap(),
+            store.counts().unwrap().edge_count
+        );
+        store
+            .upsert_nodes(&[
+                node("function:a", "a", "a.rs"),
+                node("function:b", "b", "a.rs"),
+            ])
+            .unwrap();
+        store
+            .insert_edges(&[edge("function:a", "function:b", EdgeKind::Calls)])
+            .unwrap();
+        assert_eq!(store.edge_count().unwrap(), 1);
+        assert_eq!(
+            store.edge_count().unwrap(),
+            store.counts().unwrap().edge_count
+        );
+    }
+
+    #[test]
+    fn file_health_candidates_matches_full_query_and_avoids_path_index_and_file_stats_plan() {
+        let store = store("file-health-candidates");
+        let make = |path: &str, language: Language, node_count: i64, errors: &[&str]| FileRecord {
+            path: path.to_string(),
+            content_hash: "h".to_string(),
+            language,
+            size: 12,
+            modified_at: 100,
+            indexed_at: 200,
+            node_count,
+            errors: errors.iter().map(|e| (*e).to_string()).collect(),
+            generated: false,
+        };
+        store
+            .upsert_file(&make("src/healthy.ts", Language::TypeScript, 3, &[]))
+            .unwrap();
+        store
+            .upsert_file(&make("z_zero.ts", Language::TypeScript, 0, &[]))
+            .unwrap();
+        store
+            .upsert_file(&make(
+                "a_err.ts",
+                Language::TypeScript,
+                1,
+                &["parse warning"],
+            ))
+            .unwrap();
+        store
+            .upsert_file(&make("m_config.yaml", Language::Yaml, 0, &[]))
+            .unwrap();
+
+        let full = store.files_without_nodes_or_with_errors().unwrap();
+        let light = store.file_health_candidates().unwrap();
+        let expected: Vec<FileHealthRow> = full
+            .iter()
+            .map(|f| FileHealthRow {
+                path: f.path.clone(),
+                language: f.language,
+                node_count: f.node_count,
+                errors: f.errors.clone(),
+            })
+            .collect();
+        assert_eq!(light, expected);
+        assert_eq!(
+            light.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(),
+            vec!["a_err.ts", "m_config.yaml", "z_zero.ts"]
+        );
+
+        let mut stmt = store
+            .conn
+            .prepare(
+                "EXPLAIN QUERY PLAN \
+                 SELECT path, language, node_count, errors FROM files \
+                 WHERE node_count = 0 OR errors IS NOT NULL",
+            )
+            .unwrap();
+        let plan: Vec<String> = stmt
+            .query_map([], |row| row.get::<_, String>(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let joined = plan.join("\n");
+        assert!(
+            !joined.contains("idx_l_files_path"),
+            "file_health_candidates must not walk idx_l_files_path with N random table probes:\n{joined}"
+        );
+        assert!(
+            !joined.contains("file_stats"),
+            "file_health_candidates must not trigger correlated file_stats subqueries:\n{joined}"
+        );
     }
 }

@@ -11,7 +11,7 @@ the worktree, not the shared database file or the physical `l_*` tables.
 ## Diagnose before changing state
 
 ```bash
-rem-graph status /work/ticket --json
+rem-graph status /work/ticket
 rem-graph layers /work/ticket --json
 rem-graph node EnrollmentService -p /work/ticket
 ```

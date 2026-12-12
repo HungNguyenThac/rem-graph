@@ -2076,12 +2076,20 @@ fn cmd_layers_prune(path: Option<PathBuf>, merged: bool, dry_run: bool) -> Resul
             .collect::<Vec<_>>()
     };
     if dry_run {
-        let store = Store::open_for_read(
-            &root_paths,
-            std::time::Instant::now() + READ_LEASE_TIMEOUT,
-            || false,
-        )?;
-        let layers = store.layers()?;
+        let (layers, dead) = {
+            let store = Store::open_for_read(
+                &root_paths,
+                std::time::Instant::now() + READ_LEASE_TIMEOUT,
+                || false,
+            )?;
+            let layers = store.layers()?;
+            let mut dead = 0;
+            for pin in layers.iter().flat_map(|layer| &layer.pins) {
+                dead += store.kept_dead_rows(pin.ancestor, pin.pin)?;
+            }
+            (layers, dead)
+        };
+        // Query daemon IPC only after releasing the shared index lease.
         let in_use = rem_graph_daemon::store_client_branches(&root)?;
         let doomed = spare(doomed(&layers), &in_use, "Would keep");
         if doomed.is_empty() {
@@ -2089,10 +2097,6 @@ fn cmd_layers_prune(path: Option<PathBuf>, merged: bool, dry_run: bool) -> Resul
         }
         for (branch, why) in doomed {
             println!("Would remove the layer of {}: {why}", short_branch(&branch));
-        }
-        let mut dead = 0;
-        for pin in layers.iter().flat_map(|layer| &layer.pins) {
-            dead += store.kept_dead_rows(pin.ancestor, pin.pin)?;
         }
         println!("Pins keep {dead} dead row(s); prune drops any no pin sees");
         return Ok(());
@@ -2896,289 +2900,137 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool, verbose: bool) -> Result
     let wal_size = Store::wal_size_bytes_for_path(&db)?;
     let legacy_index_paths: Vec<PathBuf> = Vec::new();
     let legacy_index_present = false;
-    let daemon_running = daemon_already_running(&project);
-    let daemon_pid_path = rem_graph_daemon::daemon_pid_path(&project)?;
-    let daemon_socket_path = rem_graph_daemon::recorded_socket_path(&project)?;
-    let daemon_log_path = rem_graph_daemon::daemon_log_path(&project)?;
-    let status_open = match Store::open_for_status(
+    // Pre-load declaration YAML files before acquiring the shared index lease
+    // so zero YAML disk I/O happens while the lease is held.
+    let loaded_declarations = db_exists
+        .then(|| {
+            Config::load_for_paths(None, &resolved)
+                .map(|config| {
+                    rem_graph_mcp::declarations::LoadedDeclarations::load(
+                        &project,
+                        &config,
+                        resolved.current_root(),
+                    )
+                })
+                .map_err(|error| {
+                    tracing::debug!(%error, "terms and flows not checked");
+                })
+                .ok()
+        })
+        .flatten();
+    let ctx = StatusRenderContext {
+        project: &project,
+        resolved: &resolved,
+        index_root: &index_root,
+        db: &db,
+        db_exists,
+        db_size,
+        wal_size,
+        legacy_index_present,
+        legacy_index_paths: &legacy_index_paths,
+        json_output,
+    };
+    let open_result = Store::open_for_status(
         &resolved,
         std::time::Instant::now() + STATUS_LEASE_TIMEOUT,
         || false,
-    ) {
-        Ok(status_open) => status_open,
-        Err(rem_graph_store::StoreError::MissingStateWithDatabase { .. }) => {
-            let detail = missing_state_with_database_detail(&project);
-            if json_output {
-                let mut status = json!({
-                    "initialized": false,
-                    "version": VERSION,
-                    "projectPath": project,
-                    "indexPath": index_root,
-                    "lastIndexed": null,
-                    "dbPath": db,
-                    "dbExists": db_exists,
-                    "dbSizeBytes": db_size,
-                    "extractionStatus": "missing",
-                    "extractionStatusDetail": detail,
-                    "legacyIndexPresent": legacy_index_present,
-                    "legacyIndexPaths": legacy_index_paths,
-                    "daemonRunning": daemon_running,
-                    "daemonPidPath": daemon_pid_path,
-                    "daemonSocketPath": daemon_socket_path,
-                    "daemonLogPath": daemon_log_path,
-                });
-                if wal_size > 0 {
-                    status["walSizeBytes"] = json!(wal_size);
-                }
-                print_json(&status)?;
-            } else {
-                println!("\nRemGraph Status\n");
-                println!("Project: {}\n", project.display());
-                println!("State:   missing (index database has no state slots)");
-                println!("Index Statistics:");
-                println!("  DB Size:   {:.2} MB", db_size as f64 / 1024.0 / 1024.0);
-                print_wal_status(wal_size, db_size);
-                println!("\n  DB Path:   {}", db.display());
-                println!(
-                    "  Daemon:    {}",
-                    if daemon_running { "running" } else { "stopped" }
-                );
-                println!("\n{detail}");
-            }
-            return Ok(());
-        }
-        // Current beside the uninit tombstone (an `init` that published Current
-        // but could not remove it) is unreadable until another `init`; report
-        // that recovery instead of failing like a read.
-        Err(error @ rem_graph_store::StoreError::CurrentTombstoned { .. }) => {
-            let recovery = format!("rem-graph init {}", project.display());
-            if json_output {
-                let mut status = json!({
-                    "initialized": false,
-                    "version": VERSION,
-                    "projectPath": project,
-                    "indexPath": index_root,
-                    "lastIndexed": null,
-                    "dbPath": db,
-                    "dbExists": db_exists,
-                    "dbSizeBytes": db_size,
-                    "extractionStatus": "current",
-                    "extractionStatusDetail": error.to_string(),
-                    "recoveryCommand": recovery,
-                    "legacyIndexPresent": legacy_index_present,
-                    "legacyIndexPaths": legacy_index_paths,
-                    "daemonRunning": daemon_running,
-                    "daemonPidPath": daemon_pid_path,
-                    "daemonSocketPath": daemon_socket_path,
-                    "daemonLogPath": daemon_log_path,
-                });
-                if wal_size > 0 {
-                    status["walSizeBytes"] = json!(wal_size);
-                }
-                print_json(&status)?;
-            } else {
-                println!("\nRemGraph Status\n");
-                println!("Project: {}\n", project.display());
-                println!("State:   current (blocked by the uninit tombstone)");
-                println!("Index Statistics:");
-                println!("  DB Size:   {:.2} MB", db_size as f64 / 1024.0 / 1024.0);
-                print_wal_status(wal_size, db_size);
-                println!("\n  DB Path:   {}", db.display());
-                println!(
-                    "  Daemon:    {}",
-                    if daemon_running { "running" } else { "stopped" }
-                );
-                println!(
-                    "\nRecovery: run `{recovery}` to rebuild the index; only `init` removes the uninit tombstone."
-                );
-            }
-            return Ok(());
-        }
-        Err(error) => return Err(error.into()),
-    };
-    if status_open.rebuilding {
-        if json_output {
-            print_json(&json!({
-                // The exclusive owner may be between lifecycle publications.
-                // DB presence alone cannot corroborate a readable Current index.
-                "initialized": false,
-                "version": VERSION,
-                "projectPath": project,
-                "indexPath": index_root,
-                "lastIndexed": null,
-                "rebuilding": true,
-                "dbPath": db,
-                "dbExists": db_exists,
-                "extractionStatus": null,
-                "extractionStatusDetail": "rebuilding",
-                "legacyIndexPresent": legacy_index_present,
-                "legacyIndexPaths": legacy_index_paths,
-                "daemonRunning": daemon_running,
-                "daemonPidPath": daemon_pid_path,
-                "daemonSocketPath": daemon_socket_path,
-                "daemonLogPath": daemon_log_path,
-            }))?;
-        } else {
-            println!("\nRemGraph Status\n");
-            println!("Project: {}", project.display());
-            println!("DB Path: {}", db.display());
-            println!("State:   rebuilding");
-        }
+    );
+    let Some((extraction_status, store)) = resolve_status_open(&ctx, open_result)? else {
         return Ok(());
-    }
-    let extraction_status = status_open
-        .status
-        .clone()
-        .expect("a non-busy status probe always classifies the namespace");
-    let owner_mismatch_recoverable = owner_mismatch_only_reason(&resolved).is_some();
-    let lockless_missing =
-        extraction_status == ExtractionStatus::Missing && is_lockless_missing_root(&resolved)?;
-    let extraction_status_detail = if lockless_missing {
-        lockless_missing_detail(&project, &resolved)
-    } else {
-        status_extraction_detail(&extraction_status, owner_mismatch_recoverable, &project)
     };
-    let store = status_open.into_store();
-    if store.is_none() {
-        if json_output {
-            let mut status = json!({
-                "initialized": false,
-                "version": VERSION,
-                "projectPath": project,
-                "indexPath": index_root,
-                "lastIndexed": null,
-                "dbPath": db,
-                "dbExists": db_exists,
-                "extractionStatus": extraction_status_name(&extraction_status),
-                "extractionStatusDetail": extraction_status_detail,
-                "legacyIndexPresent": legacy_index_present,
-                "legacyIndexPaths": legacy_index_paths,
-                "daemonRunning": daemon_running,
-                "daemonPidPath": daemon_pid_path,
-                "daemonSocketPath": daemon_socket_path,
-                "daemonLogPath": daemon_log_path,
-            });
-            if matches!(&extraction_status, ExtractionStatus::Building { .. }) {
-                status["recoveryCommand"] = json!(if uninit_tombstone_present(&resolved) {
-                    format!("rem-graph init {}", project.display())
-                } else {
-                    format!("rem-graph index --force {}", project.display())
-                });
-            } else if owner_mismatch_recoverable
-                || (matches!(&extraction_status, ExtractionStatus::Outdated { .. })
-                    && uninit_tombstone_present(&resolved))
-            {
-                status["recoveryCommand"] = json!(format!("rem-graph init {}", project.display()));
-            } else if lockless_missing {
-                status["recoveryCommand"] =
-                    json!(format!("rem-graph init \"{}\"", project.display()));
+
+    let wal_warning = wal_size > rem_graph_store::wal_valve_threshold_bytes().max(db_size);
+    if !json_output && !verbose {
+        // Compact fast path: skip verbose/JSON-only aggregates (`l_nodes`,
+        // `l_edges`, `chunk_files`, full `files` + `file_stats` on clean
+        // GitFastPath, vector segments, journal mode, model dir, and daemon
+        // probing). Retry at most once on `Stale` (concurrent sync committed
+        // between Lease #1 and Lease #2), refreshing `CompactStatusSnapshot`
+        // and `git_meta` together so warnings and pending never tear.
+        match collect_compact_status(&project, store, loaded_declarations.as_ref(), || {
+            Store::open_for_status(
+                &resolved,
+                std::time::Instant::now() + STATUS_LEASE_TIMEOUT,
+                || false,
+            )
+        })? {
+            CompactStatusOutcome::Ready { compact, pending } => {
+                render_compact_status(
+                    &ctx,
+                    &compact,
+                    loaded_declarations.as_ref(),
+                    &pending,
+                    wal_warning,
+                );
             }
-            print_json(&status)?;
-        } else {
-            println!("\nRemGraph Status\n");
-            println!("Project: {}", project.display());
-            println!("DB Path: {}", db.display());
-            println!("State:   {extraction_status}");
-            if legacy_index_present {
-                println!("Legacy index: present and untouched");
-                for path in &legacy_index_paths {
-                    println!("  {}", path.display());
-                }
+            CompactStatusOutcome::NonCurrent(other) => {
+                let _ = resolve_status_open(&ctx, *other)?;
             }
-            println!(
-                "Daemon:  {}",
-                if daemon_running { "running" } else { "stopped" }
-            );
-            match &extraction_status {
-                ExtractionStatus::Building { .. } => {
-                    println!("Index is not readable while the build is incomplete.");
-                    if uninit_tombstone_present(&resolved) {
-                        println!(
-                            "Recovery: run `rem-graph init {}` to rebuild the interrupted index; it still carries an uninit tombstone, which only `init` removes.",
-                            project.display()
-                        );
-                    } else {
-                        println!(
-                            "Recovery: run `rem-graph index --force {}` to rebuild the interrupted index; `rem-graph init {}` is also supported.",
-                            project.display(),
-                            project.display()
-                        );
-                    }
-                }
-                ExtractionStatus::Corrupt { .. } if owner_mismatch_recoverable => {
-                    println!(
-                        "Index belongs to a different filesystem location because the project was moved or copied."
-                    );
-                    println!(
-                        "Recovery: run `rem-graph init {}` to replace it.",
-                        project.display()
-                    );
-                }
-                ExtractionStatus::Corrupt { .. } => {
-                    println!("Manual recovery is required.");
-                }
-                ExtractionStatus::Missing if lockless_missing => {
-                    println!("{extraction_status_detail}");
-                }
-                ExtractionStatus::Outdated { .. } if uninit_tombstone_present(&resolved) => {
-                    println!("Index was built by an older extraction version.");
-                    println!(
-                        "Recovery: run `rem-graph init {}` to rebuild it; it still carries an uninit tombstone, which only `init` removes.",
-                        project.display()
-                    );
-                }
-                ExtractionStatus::Outdated { .. } => {
-                    println!("Index was built by an older extraction version.");
-                    println!(
-                        "Recovery: run `rem-graph sync {}` to migrate it.",
-                        project.display()
-                    );
-                }
-                _ => {
-                    println!("Not initialized");
-                    println!("Run \"rem-graph init\" to initialize");
-                }
+            CompactStatusOutcome::RebuildingAfterRetries => {
+                render_rebuilding_human(&ctx);
             }
         }
         return Ok(());
     }
 
-    let store = store.expect("Current status retains its corroborated read store");
-    let counts = store.counts()?;
-    let nodes_by_kind = store.node_counts_by_kind()?;
-    let files_by_language = store.file_counts_by_language()?;
-    let last_indexed = latest_indexed_at(&store)?;
-    let built_with_version = store.get_project_metadata("indexed_with_version")?;
-    let built_with_extraction_version = store
-        .get_project_metadata(rem_graph_store::EXTRACTION_VERSION_KEY)?
-        .and_then(|v| v.parse::<u64>().ok());
+    let semantic_on = rem_graph_watch::chunks::semantic_enabled();
+    // Consume `store` by value inside `StatusStoreSnapshot::read` so the
+    // shared index lease is statically guaranteed to drop before git,
+    // filesystem scans, vector segment I/O, and daemon IPC run.
+    let snapshot = StatusStoreSnapshot::read(store, semantic_on, loaded_declarations.as_ref())?;
+    let daemon = DaemonStatusInfo::read(&project)?;
+
+    let node_count: i64 = snapshot.nodes_by_kind.iter().map(|(_, count)| *count).sum();
+    let file_count = snapshot.pending.files().len() as i64;
+    let files_by_language: Vec<(String, i64)> = {
+        let mut counts = std::collections::BTreeMap::<&'static str, i64>::new();
+        for file in snapshot.pending.files() {
+            *counts.entry(file.language.as_str()).or_default() += 1;
+        }
+        counts
+            .into_iter()
+            .map(|(language, count)| (language.to_string(), count))
+            .collect()
+    };
+    let last_indexed = snapshot
+        .pending
+        .files()
+        .iter()
+        .map(|file| file.indexed_at)
+        .max();
     let reindex_recommended = last_indexed.is_some()
-        && built_with_extraction_version
+        && snapshot
+            .built_with_extraction_version
             .is_none_or(|v| v < rem_graph_store::CURRENT_EXTRACTION_VERSION);
-    let resolution_incomplete = store.is_resolution_incomplete()?;
-    let pending = rem_graph_watch::pending_project_changes(&project, &store)?;
+    let pending =
+        rem_graph_watch::pending_project_changes_from_snapshot(&project, &snapshot.pending)?;
     // Files whose content is current but whose symbols are missing: the content
     // hash behind "up to date" cannot see them (upstream #2336).
-    let health = FilesMissingSymbols::of(&store)?;
-    // Files whose semantic chunks match their content, whether semantic search
-    // is on, and whether a model embeds the chunks (without one, BM25 alone
-    // searches them). Status does not load the model.
-    let chunked_files = store.chunked_file_count()?;
-    let semantic_on = rem_graph_watch::chunks::semantic_enabled();
+    let health = FilesMissingSymbols::from_files(snapshot.pending.files());
     let model = rem_graph_watch::chunks::semantic_model_dir();
-    let declared = declaration_health(&project, &resolved, &store);
-    // A layered store's epochs; a single-layer index reports none, so its
-    // status is what it was before layers.
-    let layers = store.layer_epochs()?;
-    let layered = layers.children > 0 || !layers.pins.is_empty();
-    let root_not_clean = (store.layer() == rem_graph_core::index_paths::ROOT_LAYER
-        && layers.children > 0)
+    let declared = match (&loaded_declarations, &snapshot.declaration_names) {
+        (Some(loaded), Some(names)) => loaded.health(names, &project),
+        _ => Health::default(),
+    };
+    let vectors = rem_graph_mcp::vector_status_from_input(snapshot.vector_input);
+    let layered = snapshot.layers.children > 0 || !snapshot.layers.pins.is_empty();
+    let root_not_clean = (snapshot.layer == rem_graph_core::index_paths::ROOT_LAYER
+        && snapshot.layers.children > 0)
         .then(|| rem_graph_watch::root_not_clean(&project))
         .flatten();
-    let reanchor_due =
-        !layers.pins.is_empty() && rem_graph_watch::layers::reanchor_due_for(&project, &resolved);
-    // How a daemon or read-only CLI reads this store's chunk vectors (design AD-2).
-    let vectors = rem_graph_mcp::vector_status(&store, semantic_on)?;
+    let reanchor_due = !snapshot.layers.pins.is_empty()
+        && rem_graph_watch::layers::reanchor_due_for(&project, &resolved);
+    let StatusStoreSnapshot {
+        nodes_by_kind,
+        edge_count,
+        built_with_version,
+        built_with_extraction_version,
+        resolution_incomplete,
+        chunked_files,
+        layers,
+        journal,
+        ..
+    } = snapshot;
 
     if json_output {
         let mut index_obj = json!({
@@ -3193,7 +3045,7 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool, verbose: bool) -> Result
                 "reason": (!semantic_on).then_some("disabled by REM_GRAPH_SEMANTIC=0"),
                 "model": model.is_ok(),
                 "chunkedFiles": chunked_files,
-                "files": counts.file_count,
+                "files": file_count,
             },
         });
         // #1187: surface the interrupted-index state ONLY when the marker is set,
@@ -3207,12 +3059,12 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool, verbose: bool) -> Result
             "projectPath": project,
             "indexPath": index_root,
             "lastIndexed": last_indexed.map(iso_like_millis),
-            "fileCount": counts.file_count,
-            "nodeCount": counts.node_count,
-            "edgeCount": counts.edge_count,
+            "fileCount": file_count,
+            "nodeCount": node_count,
+            "edgeCount": edge_count,
             "dbSizeBytes": db_size,
             "backend": "rusqlite",
-            "journalMode": journal_mode(&store)?,
+            "journalMode": journal,
             "nodesByKind": map_counts(nodes_by_kind.clone()),
             "languages": files_by_language.iter().filter(|(_, c)| *c > 0).map(|(l, _)| l).collect::<Vec<_>>(),
             "pendingChanges": {
@@ -3231,10 +3083,10 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool, verbose: bool) -> Result
                 "extractionStatusDetail": extraction_status.to_string(),
                 "legacyIndexPresent": legacy_index_present,
                 "legacyIndexPaths": legacy_index_paths,
-                "daemonRunning": daemon_running,
-            "daemonPidPath": daemon_pid_path,
-            "daemonSocketPath": daemon_socket_path,
-            "daemonLogPath": daemon_log_path,
+            "daemonRunning": daemon.running,
+            "daemonPidPath": daemon.pid_path,
+            "daemonSocketPath": daemon.socket_path,
+            "daemonLogPath": daemon.log_path,
         });
         if wal_size > 0 {
             status["walSizeBytes"] = json!(wal_size);
@@ -3245,7 +3097,8 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool, verbose: bool) -> Result
         if let Ok(home) = rem_graph_daemon::DaemonHome::resolve(&project) {
             status["daemonRegion"] = json!(home.region().map_or("root", short_branch));
         }
-        let live = daemon_running
+        let live = daemon
+            .running
             .then(|| {
                 rem_graph_daemon::query_daemon_status(&project)
                     .ok()
@@ -3292,66 +3145,7 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool, verbose: bool) -> Result
         return Ok(());
     }
 
-    let wal_warning = wal_size > rem_graph_store::wal_valve_threshold_bytes().max(db_size);
     let missing_symbols = health.warnings();
-    if !verbose {
-        let stale_pins: Vec<_> = layers
-            .pins
-            .iter()
-            .filter(|(_, pin, epoch)| pin < epoch)
-            .collect();
-        let has_issues = !stale_pins.is_empty()
-            || reanchor_due
-            || root_not_clean.is_some()
-            || wal_warning
-            || declared.is_broken()
-            || !pending.is_empty()
-            || !missing_symbols.is_empty()
-            || resolution_incomplete;
-        if !has_issues {
-            println!("OK (details: status -v | commands: --help)");
-            return Ok(());
-        }
-        for (branch, pin, epoch) in stale_pins {
-            println!(
-                "Layer:   reads {} at epoch {pin}; it has moved {} epoch(s) since",
-                branch.as_deref().map_or("the main branch", short_branch),
-                epoch - pin
-            );
-        }
-        if reanchor_due {
-            println!(
-                "Layer:   this branch holds what its parent last indexed; run `rem-graph sync --reanchor` to keep only its own changes"
-            );
-        }
-        if let Some(reason) = &root_not_clean {
-            println!(
-                "Root:    the worktree {reason}; the index stays at its last clean sync while child layers build on it"
-            );
-        }
-        if wal_warning {
-            print_wal_status(wal_size, db_size);
-        }
-        if declared.is_broken() {
-            print_declaration_health(&declared);
-        }
-        for line in &missing_symbols {
-            println!("⚠ {line}");
-        }
-        if resolution_incomplete {
-            println!("⚠ Index is PARTIAL: run `rem-graph sync` to heal it.");
-        }
-        if !pending.is_empty() {
-            println!(
-                "Pending sync: {} added, {} modified, {} removed (run `rem-graph sync`; use `--verbose` to list files)",
-                pending.added.len(),
-                pending.modified.len(),
-                pending.removed.len()
-            );
-        }
-        return Ok(());
-    }
-
     println!("\nRemGraph Status\n");
     println!("Project: {}\n", project.display());
     for (branch, pin, epoch) in layers.pins.iter().filter(|(_, pin, epoch)| pin < epoch) {
@@ -3372,16 +3166,16 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool, verbose: bool) -> Result
         );
     }
     println!("Index Statistics:");
-    println!("  Files:     {}", format_number(counts.file_count));
-    println!("  Nodes:     {}", format_number(counts.node_count));
-    println!("  Edges:     {}", format_number(counts.edge_count));
+    println!("  Files:     {}", format_number(file_count));
+    println!("  Nodes:     {}", format_number(node_count));
+    println!("  Edges:     {}", format_number(edge_count));
     println!("  DB Size:   {:.2} MB", db_size as f64 / 1024.0 / 1024.0);
     print_wal_status(wal_size, db_size);
     if semantic_on {
         println!(
             "  Semantic:  {} of {} files chunked{}",
             format_number(chunked_files),
-            format_number(counts.file_count),
+            format_number(file_count),
             if model.is_ok() {
                 ""
             } else {
@@ -3393,11 +3187,11 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool, verbose: bool) -> Result
     }
     print_declaration_health(&declared);
     println!("  Backend:   rusqlite - bundled SQLite");
-    println!("  Journal:   {}\n", journal_mode(&store)?);
+    println!("  Journal:   {}\n", journal);
     println!("  DB Path:   {}", db.display());
     println!(
         "  Daemon:    {}\n",
-        if daemon_running { "running" } else { "stopped" }
+        if daemon.running { "running" } else { "stopped" }
     );
     println!("Nodes by Kind:");
     for (kind, count) in nodes_by_kind {
@@ -3447,15 +3241,557 @@ fn cmd_status(path: Option<PathBuf>, json_output: bool, verbose: bool) -> Result
     Ok(())
 }
 
-/// What the project declares, and whether it still names code the index
-/// defines. A summary is extra: it never costs the command that asked.
-fn declaration_health(project: &Path, paths: &rem_graph_core::IndexPaths, store: &Store) -> Health {
-    Config::load_for_paths(None, paths)
-        .and_then(|config| Health::read(store, project, &config, paths.current_root()))
-        .unwrap_or_else(|error| {
-            tracing::debug!(%error, "terms and flows not checked");
-            Health::default()
+/// Static filesystem metadata shared across initial `open_for_status` and any
+/// compact `Stale` retry so error and non-Current rendering has one source of truth.
+struct StatusRenderContext<'a> {
+    project: &'a Path,
+    resolved: &'a rem_graph_core::IndexPaths,
+    index_root: &'a Path,
+    db: &'a Path,
+    db_exists: bool,
+    db_size: u64,
+    wal_size: u64,
+    legacy_index_present: bool,
+    legacy_index_paths: &'a [PathBuf],
+    json_output: bool,
+}
+
+fn render_rebuilding_human(ctx: &StatusRenderContext<'_>) {
+    println!("\nRemGraph Status\n");
+    println!("Project: {}", ctx.project.display());
+    println!("DB Path: {}", ctx.db.display());
+    println!("State:   rebuilding");
+}
+
+/// Canonical handler for `Store::open_for_status` across initial probes and
+/// compact Lease #2 transitions. Returns `Ok(Some((status, store)))` only for a
+/// corroborated `Current` store; `Ok(None)` means the non-Current/rebuilding
+/// output has already been printed.
+fn resolve_status_open(
+    ctx: &StatusRenderContext<'_>,
+    result: std::result::Result<rem_graph_store::StoreStatusOpen, rem_graph_store::StoreError>,
+) -> Result<Option<(ExtractionStatus, Store)>> {
+    let status_open = match result {
+        Ok(status_open) => status_open,
+        Err(rem_graph_store::StoreError::MissingStateWithDatabase { .. }) => {
+            let daemon = DaemonStatusInfo::read(ctx.project)?;
+            let detail = missing_state_with_database_detail(ctx.project);
+            if ctx.json_output {
+                let mut status = json!({
+                    "initialized": false,
+                    "version": VERSION,
+                    "projectPath": ctx.project,
+                    "indexPath": ctx.index_root,
+                    "lastIndexed": null,
+                    "dbPath": ctx.db,
+                    "dbExists": ctx.db_exists,
+                    "dbSizeBytes": ctx.db_size,
+                    "extractionStatus": "missing",
+                    "extractionStatusDetail": detail,
+                    "legacyIndexPresent": ctx.legacy_index_present,
+                    "legacyIndexPaths": ctx.legacy_index_paths,
+                    "daemonRunning": daemon.running,
+                    "daemonPidPath": daemon.pid_path,
+                    "daemonSocketPath": daemon.socket_path,
+                    "daemonLogPath": daemon.log_path,
+                });
+                if ctx.wal_size > 0 {
+                    status["walSizeBytes"] = json!(ctx.wal_size);
+                }
+                print_json(&status)?;
+            } else {
+                println!("\nRemGraph Status\n");
+                println!("Project: {}\n", ctx.project.display());
+                println!("State:   missing (index database has no state slots)");
+                println!("Index Statistics:");
+                println!(
+                    "  DB Size:   {:.2} MB",
+                    ctx.db_size as f64 / 1024.0 / 1024.0
+                );
+                print_wal_status(ctx.wal_size, ctx.db_size);
+                println!("\n  DB Path:   {}", ctx.db.display());
+                println!(
+                    "  Daemon:    {}",
+                    if daemon.running { "running" } else { "stopped" }
+                );
+                println!("\n{detail}");
+            }
+            return Ok(None);
+        }
+        // Current beside the uninit tombstone (an `init` that published Current
+        // but could not remove it) is unreadable until another `init`; report
+        // that recovery instead of failing like a read.
+        Err(error @ rem_graph_store::StoreError::CurrentTombstoned { .. }) => {
+            let daemon = DaemonStatusInfo::read(ctx.project)?;
+            let recovery = format!("rem-graph init {}", ctx.project.display());
+            if ctx.json_output {
+                let mut status = json!({
+                    "initialized": false,
+                    "version": VERSION,
+                    "projectPath": ctx.project,
+                    "indexPath": ctx.index_root,
+                    "lastIndexed": null,
+                    "dbPath": ctx.db,
+                    "dbExists": ctx.db_exists,
+                    "dbSizeBytes": ctx.db_size,
+                    "extractionStatus": "current",
+                    "extractionStatusDetail": error.to_string(),
+                    "recoveryCommand": recovery,
+                    "legacyIndexPresent": ctx.legacy_index_present,
+                    "legacyIndexPaths": ctx.legacy_index_paths,
+                    "daemonRunning": daemon.running,
+                    "daemonPidPath": daemon.pid_path,
+                    "daemonSocketPath": daemon.socket_path,
+                    "daemonLogPath": daemon.log_path,
+                });
+                if ctx.wal_size > 0 {
+                    status["walSizeBytes"] = json!(ctx.wal_size);
+                }
+                print_json(&status)?;
+            } else {
+                println!("\nRemGraph Status\n");
+                println!("Project: {}\n", ctx.project.display());
+                println!("State:   current (blocked by the uninit tombstone)");
+                println!("Index Statistics:");
+                println!(
+                    "  DB Size:   {:.2} MB",
+                    ctx.db_size as f64 / 1024.0 / 1024.0
+                );
+                print_wal_status(ctx.wal_size, ctx.db_size);
+                println!("\n  DB Path:   {}", ctx.db.display());
+                println!(
+                    "  Daemon:    {}",
+                    if daemon.running { "running" } else { "stopped" }
+                );
+                println!(
+                    "\nRecovery: run `{recovery}` to rebuild the index; only `init` removes the uninit tombstone."
+                );
+            }
+            return Ok(None);
+        }
+        Err(error) => return Err(error.into()),
+    };
+    if status_open.rebuilding {
+        if ctx.json_output {
+            let daemon = DaemonStatusInfo::read(ctx.project)?;
+            print_json(&json!({
+                // The exclusive owner may be between lifecycle publications.
+                // DB presence alone cannot corroborate a readable Current index.
+                "initialized": false,
+                "version": VERSION,
+                "projectPath": ctx.project,
+                "indexPath": ctx.index_root,
+                "lastIndexed": null,
+                "rebuilding": true,
+                "dbPath": ctx.db,
+                "dbExists": ctx.db_exists,
+                "extractionStatus": null,
+                "extractionStatusDetail": "rebuilding",
+                "legacyIndexPresent": ctx.legacy_index_present,
+                "legacyIndexPaths": ctx.legacy_index_paths,
+                "daemonRunning": daemon.running,
+                "daemonPidPath": daemon.pid_path,
+                "daemonSocketPath": daemon.socket_path,
+                "daemonLogPath": daemon.log_path,
+            }))?;
+        } else {
+            render_rebuilding_human(ctx);
+        }
+        return Ok(None);
+    }
+    let extraction_status = status_open
+        .status
+        .clone()
+        .expect("a non-busy status probe always classifies the namespace");
+    let Some(store) = status_open.into_store() else {
+        let daemon = DaemonStatusInfo::read(ctx.project)?;
+        let owner_mismatch_recoverable = owner_mismatch_only_reason(ctx.resolved).is_some();
+        let lockless_missing = extraction_status == ExtractionStatus::Missing
+            && is_lockless_missing_root(ctx.resolved)?;
+        let extraction_status_detail = if lockless_missing {
+            lockless_missing_detail(ctx.project, ctx.resolved)
+        } else {
+            status_extraction_detail(&extraction_status, owner_mismatch_recoverable, ctx.project)
+        };
+        if ctx.json_output {
+            let mut status = json!({
+                "initialized": false,
+                "version": VERSION,
+                "projectPath": ctx.project,
+                "indexPath": ctx.index_root,
+                "lastIndexed": null,
+                "dbPath": ctx.db,
+                "dbExists": ctx.db_exists,
+                "extractionStatus": extraction_status_name(&extraction_status),
+                "extractionStatusDetail": extraction_status_detail,
+                "legacyIndexPresent": ctx.legacy_index_present,
+                "legacyIndexPaths": ctx.legacy_index_paths,
+                "daemonRunning": daemon.running,
+                "daemonPidPath": daemon.pid_path,
+                "daemonSocketPath": daemon.socket_path,
+                "daemonLogPath": daemon.log_path,
+            });
+            if matches!(&extraction_status, ExtractionStatus::Building { .. }) {
+                status["recoveryCommand"] = json!(if uninit_tombstone_present(ctx.resolved) {
+                    format!("rem-graph init {}", ctx.project.display())
+                } else {
+                    format!("rem-graph index --force {}", ctx.project.display())
+                });
+            } else if owner_mismatch_recoverable
+                || (matches!(&extraction_status, ExtractionStatus::Outdated { .. })
+                    && uninit_tombstone_present(ctx.resolved))
+            {
+                status["recoveryCommand"] =
+                    json!(format!("rem-graph init {}", ctx.project.display()));
+            } else if lockless_missing {
+                status["recoveryCommand"] =
+                    json!(format!("rem-graph init \"{}\"", ctx.project.display()));
+            }
+            print_json(&status)?;
+        } else {
+            println!("\nRemGraph Status\n");
+            println!("Project: {}", ctx.project.display());
+            println!("DB Path: {}", ctx.db.display());
+            println!("State:   {extraction_status}");
+            if ctx.legacy_index_present {
+                println!("Legacy index: present and untouched");
+                for path in ctx.legacy_index_paths {
+                    println!("  {}", path.display());
+                }
+            }
+            println!(
+                "Daemon:  {}",
+                if daemon.running { "running" } else { "stopped" }
+            );
+            match &extraction_status {
+                ExtractionStatus::Building { .. } => {
+                    println!("Index is not readable while the build is incomplete.");
+                    if uninit_tombstone_present(ctx.resolved) {
+                        println!(
+                            "Recovery: run `rem-graph init {}` to rebuild the interrupted index; it still carries an uninit tombstone, which only `init` removes.",
+                            ctx.project.display()
+                        );
+                    } else {
+                        println!(
+                            "Recovery: run `rem-graph index --force {}` to rebuild the interrupted index; `rem-graph init {}` is also supported.",
+                            ctx.project.display(),
+                            ctx.project.display()
+                        );
+                    }
+                }
+                ExtractionStatus::Corrupt { .. } if owner_mismatch_recoverable => {
+                    println!(
+                        "Index belongs to a different filesystem location because the project was moved or copied."
+                    );
+                    println!(
+                        "Recovery: run `rem-graph init {}` to replace it.",
+                        ctx.project.display()
+                    );
+                }
+                ExtractionStatus::Corrupt { .. } => {
+                    println!("Manual recovery is required.");
+                }
+                ExtractionStatus::Missing if lockless_missing => {
+                    println!("{extraction_status_detail}");
+                }
+                ExtractionStatus::Outdated { .. } if uninit_tombstone_present(ctx.resolved) => {
+                    println!("Index was built by an older extraction version.");
+                    println!(
+                        "Recovery: run `rem-graph init {}` to rebuild it; it still carries an uninit tombstone, which only `init` removes.",
+                        ctx.project.display()
+                    );
+                }
+                ExtractionStatus::Outdated { .. } => {
+                    println!("Index was built by an older extraction version.");
+                    println!(
+                        "Recovery: run `rem-graph sync {}` to migrate it.",
+                        ctx.project.display()
+                    );
+                }
+                _ => {
+                    println!("Not initialized");
+                    println!("Run \"rem-graph init\" to initialize");
+                }
+            }
+        }
+        return Ok(None);
+    };
+    Ok(Some((extraction_status, store)))
+}
+
+enum CompactStatusOutcome {
+    Ready {
+        compact: CompactStatusSnapshot,
+        pending: rem_graph_watch::PendingChanges,
+    },
+    NonCurrent(
+        Box<std::result::Result<rem_graph_store::StoreStatusOpen, rem_graph_store::StoreError>>,
+    ),
+    RebuildingAfterRetries,
+}
+
+/// Orchestrate compact status with at most 2 bounded attempts:
+/// - Clean `GitFastPath`: 1 lease (`initial_store`), 0 calls to `open_status`.
+/// - Dirty `GitFastPath` / `FullInventory`: 1 extra short lease via `open_status`.
+/// - Non-Current state or `StoreError` on Lease #2: surfaces immediately as
+///   `NonCurrent` (no second wait, no misreported `State: rebuilding`).
+/// - `LookupRows::Stale` (concurrent sync committed between Lease #1 and
+///   Lease #2): retries once from a fresh Lease #1 so both
+///   `CompactStatusSnapshot` and `pending` reflect the post-sync snapshot.
+fn collect_compact_status(
+    project: &Path,
+    initial_store: Store,
+    declarations: Option<&rem_graph_mcp::declarations::LoadedDeclarations>,
+    mut open_status: impl FnMut() -> std::result::Result<
+        rem_graph_store::StoreStatusOpen,
+        rem_graph_store::StoreError,
+    >,
+) -> Result<CompactStatusOutcome> {
+    const MAX_COMPACT_ATTEMPTS: usize = 2;
+    let mut current_store = Some(initial_store);
+    for attempt in 0..MAX_COMPACT_ATTEMPTS {
+        let lease_store = match current_store.take() {
+            Some(store) => store,
+            None => match open_status() {
+                Ok(open) if open.store().is_some() => open
+                    .into_store()
+                    .expect("checked StoreStatusOpen::store().is_some()"),
+                other => return Ok(CompactStatusOutcome::NonCurrent(Box::new(other))),
+            },
+        };
+        // Consuming `lease_store` by value guarantees the shared lease drops
+        // before any git subprocess, FS walk, or IPC runs.
+        let (compact, git_meta) = CompactStatusSnapshot::read(lease_store, declarations)?;
+        let mut lease2_non_current = None;
+        let pending = rem_graph_watch::pending_project_changes_from_meta_with_reader(
+            project,
+            git_meta,
+            || match open_status() {
+                Ok(open) if open.store().is_some() => open.into_store(),
+                other => {
+                    lease2_non_current = Some(other);
+                    None
+                }
+            },
+        )?;
+        if let Some(pending) = pending {
+            return Ok(CompactStatusOutcome::Ready { compact, pending });
+        }
+        if let Some(non_current) = lease2_non_current {
+            return Ok(CompactStatusOutcome::NonCurrent(Box::new(non_current)));
+        }
+        if attempt + 1 == MAX_COMPACT_ATTEMPTS {
+            return Ok(CompactStatusOutcome::RebuildingAfterRetries);
+        }
+    }
+    Ok(CompactStatusOutcome::RebuildingAfterRetries)
+}
+
+fn render_compact_status(
+    ctx: &StatusRenderContext<'_>,
+    compact: &CompactStatusSnapshot,
+    loaded_declarations: Option<&rem_graph_mcp::declarations::LoadedDeclarations>,
+    pending: &rem_graph_watch::PendingChanges,
+    wal_warning: bool,
+) {
+    let health = FilesMissingSymbols::from_health_rows(&compact.files_needing_attention);
+    let declared = match (loaded_declarations, &compact.declaration_names) {
+        (Some(loaded), Some(names)) => loaded.health(names, ctx.project),
+        _ => Health::default(),
+    };
+    let root_not_clean = (compact.layer == rem_graph_core::index_paths::ROOT_LAYER
+        && compact.layers.children > 0)
+        .then(|| rem_graph_watch::root_not_clean(ctx.project))
+        .flatten();
+    let reanchor_due = !compact.layers.pins.is_empty()
+        && rem_graph_watch::layers::reanchor_due_for(ctx.project, ctx.resolved);
+    let missing_symbols = health.warnings();
+    let stale_pins: Vec<_> = compact
+        .layers
+        .pins
+        .iter()
+        .filter(|(_, pin, epoch)| pin < epoch)
+        .collect();
+    let has_issues = !stale_pins.is_empty()
+        || reanchor_due
+        || root_not_clean.is_some()
+        || wal_warning
+        || declared.is_broken()
+        || !pending.is_empty()
+        || !missing_symbols.is_empty()
+        || compact.resolution_incomplete;
+    if !has_issues {
+        println!("OK (details: status -v | commands: --help)");
+        return;
+    }
+    for (branch, pin, epoch) in stale_pins {
+        println!(
+            "Layer:   reads {} at epoch {pin}; it has moved {} epoch(s) since",
+            branch.as_deref().map_or("the main branch", short_branch),
+            epoch - pin
+        );
+    }
+    if reanchor_due {
+        println!(
+            "Layer:   this branch holds what its parent last indexed; run `rem-graph sync --reanchor` to keep only its own changes"
+        );
+    }
+    if let Some(reason) = &root_not_clean {
+        println!(
+            "Root:    the worktree {reason}; the index stays at its last clean sync while child layers build on it"
+        );
+    }
+    if wal_warning {
+        print_wal_status(ctx.wal_size, ctx.db_size);
+    }
+    if declared.is_broken() {
+        print_declaration_health(&declared);
+    }
+    for line in &missing_symbols {
+        println!("⚠ {line}");
+    }
+    if compact.resolution_incomplete {
+        println!("⚠ Index is PARTIAL: run `rem-graph sync` to heal it.");
+    }
+    if !pending.is_empty() {
+        println!(
+            "Pending sync: {} added, {} modified, {} removed (run `rem-graph sync`; use `--verbose` to list files)",
+            pending.added.len(),
+            pending.modified.len(),
+            pending.removed.len()
+        );
+    }
+}
+
+/// Daemon liveness and control paths read lazily only for non-compact status
+/// modes (`-v`, `--json`, or non-Current index states).
+struct DaemonStatusInfo {
+    running: bool,
+    pid_path: PathBuf,
+    socket_path: PathBuf,
+    log_path: PathBuf,
+}
+
+impl DaemonStatusInfo {
+    fn read(project: &Path) -> Result<Self> {
+        Ok(Self {
+            running: daemon_already_running(project),
+            pid_path: rem_graph_daemon::daemon_pid_path(project)?,
+            socket_path: rem_graph_daemon::recorded_socket_path(project)?,
+            log_path: rem_graph_daemon::daemon_log_path(project)?,
         })
+    }
+}
+
+/// Minimal SQLite snapshot captured under compact `cmd_status`'s short shared
+/// lease: skips `l_nodes`, `l_edges`, `chunk_files`, `file_stats` subqueries,
+/// `all_files()` on clean `GitFastPath`, vector metadata, and journal checks.
+/// File health runs a sequential `l_files` projection without `ORDER BY`
+/// (`Store::file_health_candidates`).
+struct CompactStatusSnapshot {
+    resolution_incomplete: bool,
+    files_needing_attention: Vec<rem_graph_store::FileHealthRow>,
+    declaration_names: Option<rem_graph_mcp::declarations::DeclarationNames>,
+    layers: rem_graph_store::LayerEpochs,
+    layer: i64,
+}
+
+impl CompactStatusSnapshot {
+    fn read(
+        store: Store,
+        declarations: Option<&rem_graph_mcp::declarations::LoadedDeclarations>,
+    ) -> Result<(Self, rem_graph_watch::GitPendingMeta)> {
+        let resolution_incomplete = store.is_resolution_incomplete()?;
+        let files_needing_attention = store.file_health_candidates()?;
+        let declaration_names = declarations.and_then(|loaded| {
+            loaded
+                .read_names(&store)
+                .map_err(|error| {
+                    tracing::debug!(%error, "terms and flows not checked");
+                })
+                .ok()
+        });
+        let layers = store.layer_epochs()?;
+        let layer = store.layer();
+        let git_meta = rem_graph_watch::GitPendingMeta::read(&store)?;
+        Ok((
+            Self {
+                resolution_incomplete,
+                files_needing_attention,
+                declaration_names,
+                layers,
+                layer,
+            },
+            git_meta,
+        ))
+    }
+}
+
+/// Pure-SQLite snapshot captured under full (`-v` / `--json`) `cmd_status`'s
+/// short shared lease. Consuming `Store` by value ensures the lease is
+/// released before any git subprocess, working-tree walk, vector-directory
+/// scan, or daemon IPC runs.
+struct StatusStoreSnapshot {
+    nodes_by_kind: Vec<(String, i64)>,
+    edge_count: i64,
+    built_with_version: Option<String>,
+    built_with_extraction_version: Option<u64>,
+    resolution_incomplete: bool,
+    chunked_files: i64,
+    declaration_names: Option<rem_graph_mcp::declarations::DeclarationNames>,
+    layers: rem_graph_store::LayerEpochs,
+    layer: i64,
+    vector_input: rem_graph_mcp::VectorStatusInput,
+    journal: String,
+    pending: rem_graph_watch::PendingSnapshot,
+}
+
+impl StatusStoreSnapshot {
+    fn read(
+        store: Store,
+        semantic_on: bool,
+        declarations: Option<&rem_graph_mcp::declarations::LoadedDeclarations>,
+    ) -> Result<Self> {
+        let nodes_by_kind = store.node_counts_by_kind()?;
+        let edge_count = store.edge_count()?;
+        let built_with_version = store.get_project_metadata("indexed_with_version")?;
+        let built_with_extraction_version = store
+            .get_project_metadata(rem_graph_store::EXTRACTION_VERSION_KEY)?
+            .and_then(|v| v.parse::<u64>().ok());
+        let resolution_incomplete = store.is_resolution_incomplete()?;
+        let chunked_files = store.chunked_file_count()?;
+        let declaration_names = declarations.and_then(|loaded| {
+            loaded
+                .read_names(&store)
+                .map_err(|error| {
+                    tracing::debug!(%error, "terms and flows not checked");
+                })
+                .ok()
+        });
+        let layers = store.layer_epochs()?;
+        let layer = store.layer();
+        let vector_input = rem_graph_mcp::VectorStatusInput::read(&store, semantic_on)?;
+        let journal = journal_mode(&store)?;
+        // ponytail: single-snapshot `all_files()` keeps `fileCount`,
+        // `lastIndexed`, `missingSymbols`, and `pendingChanges` atomic under
+        // one lease; switch to SQL aggregates + two-lease `with_reader` if
+        // 100k+ file repos approach `LONG_SHARED_HOLD`.
+        let pending = rem_graph_watch::PendingSnapshot::read(&store)?;
+        Ok(Self {
+            nodes_by_kind,
+            edge_count,
+            built_with_version,
+            built_with_extraction_version,
+            resolution_incomplete,
+            chunked_files,
+            declaration_names,
+            layers,
+            layer,
+            vector_input,
+            journal,
+            pending,
+        })
+    }
 }
 
 fn print_declaration_health(health: &Health) {
@@ -3467,11 +3803,28 @@ fn print_declaration_health(health: &Health) {
 /// After a sync, the one moment names are most likely to have just gone. Says
 /// nothing when all is well, or when the index is busy again.
 fn report_broken_declarations(project: &Path, paths: &rem_graph_core::IndexPaths) {
-    let deadline = std::time::Instant::now() + STATUS_LEASE_TIMEOUT;
-    let Ok(store) = Store::open_for_read(paths, deadline, || false) else {
+    let Ok(config) = Config::load_for_paths(None, paths) else {
         return;
     };
-    let health = declaration_health(project, paths, &store);
+    let loaded = rem_graph_mcp::declarations::LoadedDeclarations::load(
+        project,
+        &config,
+        paths.current_root(),
+    );
+    let names = {
+        let deadline = std::time::Instant::now() + STATUS_LEASE_TIMEOUT;
+        let Ok(store) = Store::open_for_read(paths, deadline, || false) else {
+            return;
+        };
+        match loaded.read_names(&store) {
+            Ok(names) => names,
+            Err(error) => {
+                tracing::debug!(%error, "terms and flows not checked");
+                return;
+            }
+        }
+    };
+    let health = loaded.health(&names, project);
     if health.is_broken() {
         print_declaration_health(&health);
     }
@@ -3485,23 +3838,47 @@ struct FilesMissingSymbols {
 }
 
 impl FilesMissingSymbols {
-    fn of(store: &Store) -> Result<Self> {
+    fn classify_into(
+        &mut self,
+        path: &str,
+        language: rem_graph_core::types::Language,
+        node_count: i64,
+        errors: &[String],
+    ) {
+        if node_count != 0 && errors.is_empty() {
+            return;
+        }
+        match rem_graph_extract::engine::missing_symbols_for_fields(language, node_count, errors) {
+            Some(rem_graph_extract::engine::MissingSymbols::NeedsReindex) => {
+                self.needs_reindex.push(path.to_string());
+            }
+            Some(rem_graph_extract::engine::MissingSymbols::ParseError) => {
+                self.parse_errors.push(path.to_string());
+            }
+            None => {}
+        }
+    }
+
+    fn from_files(files: &[rem_graph_core::types::FileRecord]) -> Self {
         let mut health = Self {
             needs_reindex: Vec::new(),
             parse_errors: Vec::new(),
         };
-        for file in store.files_without_nodes_or_with_errors()? {
-            match rem_graph_extract::engine::missing_symbols(&file) {
-                Some(rem_graph_extract::engine::MissingSymbols::NeedsReindex) => {
-                    health.needs_reindex.push(file.path);
-                }
-                Some(rem_graph_extract::engine::MissingSymbols::ParseError) => {
-                    health.parse_errors.push(file.path);
-                }
-                None => {}
-            }
+        for file in files {
+            health.classify_into(&file.path, file.language, file.node_count, &file.errors);
         }
-        Ok(health)
+        health
+    }
+
+    fn from_health_rows(rows: &[rem_graph_store::FileHealthRow]) -> Self {
+        let mut health = Self {
+            needs_reindex: Vec::new(),
+            parse_errors: Vec::new(),
+        };
+        for row in rows {
+            health.classify_into(&row.path, row.language, row.node_count, &row.errors);
+        }
+        health
     }
 
     /// One line per non-empty group: what is wrong, what to do, and up to
@@ -5890,7 +6267,12 @@ fn cmd_explore(opts: ExploreCliOpts) -> Result<()> {
         DAEMON_SPAWN_WAIT,
     ) {
         Some(result) => result,
-        None => rem_graph_mcp::RemGraphEngine::open(&project)?.execute("rem_graph_explore", &args),
+        None => {
+            // Load the embedding model before taking `IndexLease` so cold model
+            // initialization never extends the shared lease hold for NL queries.
+            let _ = rem_graph_watch::chunks::semantic_model();
+            rem_graph_mcp::RemGraphEngine::open(&project)?.execute("rem_graph_explore", &args)
+        }
     };
     print_engine_result("explore", &query, &result, json_output, false)
 }
@@ -8969,10 +9351,6 @@ fn project_name_tokens(project: &Path) -> HashSet<String> {
         .collect()
 }
 
-fn latest_indexed_at(store: &Store) -> Result<Option<i64>> {
-    Ok(store.all_files()?.iter().map(|f| f.indexed_at).max())
-}
-
 fn journal_mode(store: &Store) -> Result<String> {
     // Inspect SQLite's two format bytes, which hold the database's own
     // journal mode: 2/2 is the durable WAL marker. Fall back to PRAGMA for
@@ -10667,5 +11045,294 @@ mod formatter_and_env_tests {
             !index_rendered.contains("--wait-timeout"),
             "{index_rendered}"
         );
+    }
+
+    #[test]
+    fn compact_status_handles_clean_stale_retry_non_current_and_bounded_retries() {
+        use rem_graph_store::{ExtractionStatus, IndexLease, Store, StoreError};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+
+        static SEQ: AtomicUsize = AtomicUsize::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "rem-graph-compact-status-{}-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(root.join("src")).unwrap();
+        let root = root.canonicalize().unwrap();
+        let _cleanup = Cleanup(root.clone());
+
+        let run_git = |args: &[&str]| {
+            let mut cmd = std::process::Command::new("git");
+            cmd.current_dir(&root);
+            for var in [
+                "GIT_DIR",
+                "GIT_WORK_TREE",
+                "GIT_COMMON_DIR",
+                "GIT_INDEX_FILE",
+                "GIT_OBJECT_DIRECTORY",
+                "GIT_NAMESPACE",
+                "GIT_PREFIX",
+            ] {
+                cmd.env_remove(var);
+            }
+            let out = cmd
+                .args([
+                    "-c",
+                    "user.name=rg",
+                    "-c",
+                    "user.email=rg@example.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
+                .args(args)
+                .output()
+                .expect("run git");
+            assert!(
+                out.status.success(),
+                "git {args:?} failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+
+        run_git(&["init", "-q", "."]);
+        fs::write(root.join(".git/info/exclude"), ".rem-graph/\n").unwrap();
+        for (k, v) in [
+            ("core.autocrlf", "false"),
+            ("core.ignorecase", "false"),
+            ("core.precomposeunicode", "false"),
+        ] {
+            run_git(&["config", k, v]);
+        }
+        fs::write(
+            root.join("src/a.ts"),
+            "export function alpha(): number { return 1; }\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("src/b.ts"),
+            "export function beta(): number { return 2; }\n",
+        )
+        .unwrap();
+        run_git(&["add", "-A"]);
+        run_git(&["commit", "-q", "-m", "initial"]);
+
+        rem_graph_watch::sync_project_once(&root).expect("initial sync");
+        let resolved = index_paths(&root).expect("index_paths");
+        let open_current = || {
+            Store::open_for_status(&resolved, Instant::now() + Duration::from_secs(5), || false)
+                .expect("open_for_status")
+                .into_store()
+                .expect("Current store")
+        };
+
+        let (_, source) = rem_graph_watch::pending_project_changes_detailed(&root, &open_current())
+            .expect("probe source");
+        let fast_path_active = source == rem_graph_watch::PendingSource::GitFastPath;
+
+        // 1. Clean GitFastPath: 0 extra store opens beyond Lease #1.
+        if fast_path_active {
+            let mut extra_opens = 0usize;
+            let outcome = collect_compact_status(&root, open_current(), None, || {
+                extra_opens += 1;
+                Store::open_for_status(&resolved, Instant::now() + Duration::from_secs(5), || false)
+            })
+            .expect("clean compact status");
+            match outcome {
+                CompactStatusOutcome::Ready { compact, pending } => {
+                    assert!(pending.is_empty());
+                    assert!(!compact.resolution_incomplete);
+                    assert!(compact.files_needing_attention.is_empty());
+                }
+                CompactStatusOutcome::NonCurrent(_) => {
+                    panic!("expected Ready on clean fast path, got NonCurrent")
+                }
+                CompactStatusOutcome::RebuildingAfterRetries => {
+                    panic!("expected Ready on clean fast path, got RebuildingAfterRetries")
+                }
+            }
+            assert_eq!(
+                extra_opens, 0,
+                "clean compact fast path must not open a second lease"
+            );
+        }
+
+        // 2. Lease #2 non-Current state (`Missing`) and `StoreError`: must
+        // surface immediately as `NonCurrent` with 1 call (never misreported
+        // as `RebuildingAfterRetries` and never wasting a second timeout).
+        fs::write(
+            root.join("src/a.ts"),
+            "export function alpha(): number { return 2; }\n",
+        )
+        .unwrap();
+        let uninit_dir = std::env::temp_dir().join(format!(
+            "rem-graph-compact-uninit-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&uninit_dir).unwrap();
+        let _cleanup_uninit = Cleanup(uninit_dir.clone());
+        let uninit_paths = index_paths(&uninit_dir).expect("uninit paths");
+        let mut missing_calls = 0usize;
+        let missing_outcome = collect_compact_status(&root, open_current(), None, || {
+            missing_calls += 1;
+            Store::open_for_status(
+                &uninit_paths,
+                Instant::now() + Duration::from_secs(5),
+                || false,
+            )
+        })
+        .expect("missing outcome");
+        assert_eq!(missing_calls, 1);
+        match missing_outcome {
+            CompactStatusOutcome::NonCurrent(boxed) => match *boxed {
+                Ok(open) => {
+                    assert!(!open.rebuilding);
+                    assert_eq!(open.status, Some(ExtractionStatus::Missing));
+                }
+                Err(error) => panic!("expected Ok(Missing), got Err({error})"),
+            },
+            _ => panic!("expected NonCurrent(Ok(Missing))"),
+        }
+
+        let mut err_calls = 0usize;
+        let err_outcome = collect_compact_status(&root, open_current(), None, || {
+            err_calls += 1;
+            Err(StoreError::StateRejected {
+                status: ExtractionStatus::Future { built: 99 },
+            })
+        })
+        .expect("error outcome");
+        assert_eq!(err_calls, 1);
+        assert!(matches!(
+            err_outcome,
+            CompactStatusOutcome::NonCurrent(boxed)
+                if matches!(*boxed, Err(StoreError::StateRejected { .. }))
+        ));
+
+        // 3. Lease #2 contention (`rebuilding: true`): returns `NonCurrent`
+        // immediately after 1 bounded probe instead of burning a second timeout.
+        let mut busy_calls = 0usize;
+        let busy_outcome = collect_compact_status(&root, open_current(), None, || {
+            busy_calls += 1;
+            let _exclusive = IndexLease::acquire_exclusive_existing(
+                &resolved,
+                Instant::now() + Duration::from_secs(5),
+                || false,
+            )
+            .expect("acquire exclusive lease");
+            Store::open_for_status(
+                &resolved,
+                Instant::now() + Duration::from_millis(15),
+                || false,
+            )
+        })
+        .expect("busy outcome");
+        assert_eq!(busy_calls, 1);
+        match busy_outcome {
+            CompactStatusOutcome::NonCurrent(boxed) => match *boxed {
+                Ok(open) => assert!(open.rebuilding),
+                Err(error) => panic!("expected Ok(rebuilding), got Err({error})"),
+            },
+            _ => panic!("expected NonCurrent(Ok(rebuilding))"),
+        }
+
+        // 4. `Stale` retry refreshes `CompactStatusSnapshot` (no torn false OK):
+        // Lease #1 sees clean `resolution_incomplete == false` and healthy
+        // `files_needing_attention`. Between Lease #1 and Lease #2 a concurrent
+        // sync commits `src/a.ts`, marks `resolution_incomplete`, and wipes
+        // `src/b.ts`'s `node_count = 0`. The retry must refresh BOTH `compact`
+        // and `pending`, reporting `pending.is_empty()` alongside the new
+        // warnings instead of false "OK".
+        if fast_path_active {
+            run_git(&["add", "-A"]);
+            run_git(&["commit", "-q", "-m", "pending commit"]);
+            let mut stale_calls = 0usize;
+            let retried = collect_compact_status(&root, open_current(), None, || {
+                stale_calls += 1;
+                if stale_calls == 1 {
+                    rem_graph_watch::sync_project_once(&root).expect("concurrent sync");
+                    let conn = rusqlite::Connection::open(resolved.current_db()).unwrap();
+                    conn.execute(
+                        "INSERT OR REPLACE INTO l_project_metadata (key, value, updated_at, layer, born) \
+                         VALUES (?1, '1', 1, 1, 1)",
+                        [Store::RESOLUTION_INCOMPLETE_KEY],
+                    )
+                    .unwrap();
+                    conn.execute(
+                        "UPDATE l_files SET node_count = 0 WHERE path = 'src/b.ts'",
+                        [],
+                    )
+                    .unwrap();
+                }
+                Store::open_for_status(
+                    &resolved,
+                    Instant::now() + Duration::from_secs(5),
+                    || false,
+                )
+            })
+            .expect("retried compact status");
+            assert_eq!(
+                stale_calls, 2,
+                "Lease #2 saw Stale, then attempt #2 refreshed Lease #1' and answered clean without Lease #2'"
+            );
+            match retried {
+                CompactStatusOutcome::Ready { compact, pending } => {
+                    assert!(pending.is_empty(), "post-sync pending must be empty");
+                    assert!(
+                        compact.resolution_incomplete,
+                        "retry must refresh resolution_incomplete to prevent false OK"
+                    );
+                    assert!(
+                        compact
+                            .files_needing_attention
+                            .iter()
+                            .any(|row| row.path == "src/b.ts"),
+                        "retry must refresh files_needing_attention to prevent false OK: {:?}",
+                        compact.files_needing_attention
+                    );
+                }
+                _ => panic!("expected Ready after Stale retry"),
+            }
+
+            // 5. Two consecutive `Stale` races terminate cleanly as
+            // `RebuildingAfterRetries` (bounded retries, no infinite loop).
+            fs::write(
+                root.join("src/a.ts"),
+                "export function alpha(): number { return 3; }\n",
+            )
+            .unwrap();
+            let mut double_stale_calls = 0usize;
+            let double_stale = collect_compact_status(&root, open_current(), None, || {
+                double_stale_calls += 1;
+                if double_stale_calls == 1 || double_stale_calls == 3 {
+                    let conn = rusqlite::Connection::open(resolved.current_db()).unwrap();
+                    conn.execute(
+                        "UPDATE l_project_metadata SET value = value || ' ' WHERE key = ?1",
+                        [rem_graph_watch::GIT_PENDING_KEY],
+                    )
+                    .unwrap();
+                }
+                Store::open_for_status(&resolved, Instant::now() + Duration::from_secs(5), || false)
+            })
+            .expect("double stale outcome");
+            assert_eq!(double_stale_calls, 3);
+            assert!(matches!(
+                double_stale,
+                CompactStatusOutcome::RebuildingAfterRetries
+            ));
+        }
     }
 }

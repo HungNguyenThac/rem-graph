@@ -63,9 +63,9 @@ rem-graph install --target=claude,antigravity,codex,grok-build --yes --init
 
 1. **检查索引状态：**
    ```sh
-   rem-graph status . --json
+   rem-graph status .
    ```
-   确认 `"initialized": true` 且 `files` / `nodes` / `edges` 非零（仅当 `.rem-graph/rem-graph.db` 或 `.rem-graph/layer.json` 存在时，guard hooks 才会生效）。
+   确认输出 `OK (details: status -v | commands: --help)`（需要完整 `files`/`nodes`/`edges` 统计或 JSON 字段时再加 `-v` / `--json`；仅当 `.rem-graph/rem-graph.db` 或 `.rem-graph/layer.json` 存在时，guard hooks 才会生效）。
 2. **检查 Skill 状态：**
    ```sh
    rem-graph skill status

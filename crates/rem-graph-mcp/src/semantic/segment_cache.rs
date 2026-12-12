@@ -1346,33 +1346,81 @@ pub struct VectorStatus {
     pub segment: Option<(String, i64, u64)>,
 }
 
-/// [`VectorStatus`] of `store`, read from the store and the segment files on
-/// disk by the rules a sharing process follows, with header checks only (no
-/// digest): a separate process cannot see another's memory. A build that
-/// failed for a reason other than a directory it cannot write, or timed out,
-/// shows as `not-built` here and in the server's log.
+/// Minimal store metadata needed to inspect vector segment files on disk after
+/// releasing the shared index lease.
+pub enum VectorStatusInput {
+    Disabled,
+    NoBuildStamp,
+    Ready {
+        dir: PathBuf,
+        epoch: i64,
+        built: i64,
+        pin: i64,
+    },
+}
+
+impl VectorStatusInput {
+    /// Read only the store metadata required by [`vector_status_from_input`]
+    /// (zero vector-directory or segment-file I/O).
+    pub fn read(store: &Store, semantic_on: bool) -> anyhow::Result<Self> {
+        if !semantic_on {
+            return Ok(Self::Disabled);
+        }
+        let root = store.root_vectors()?;
+        let Some(built) = root.built else {
+            return Ok(Self::NoBuildStamp);
+        };
+        let pin = store.vector_view_key()?.root_pin;
+        Ok(Self::Ready {
+            dir: vectors_dir(store),
+            epoch: root.epoch,
+            built,
+            pin,
+        })
+    }
+}
+
+/// What `rem-graph status` reports about a store's shared vector segment.
+/// Inspects the vector directory on disk by the rules a sharing process
+/// follows, with header checks only (no digest): a separate process cannot see
+/// another's memory. A build that failed for a reason other than a directory
+/// it cannot write, or timed out, shows as `not-built` here and in the
+/// server's log.
 pub fn vector_status(store: &Store, semantic_on: bool) -> anyhow::Result<VectorStatus> {
+    Ok(vector_status_from_input(VectorStatusInput::read(
+        store,
+        semantic_on,
+    )?))
+}
+
+/// Evaluate [`vector_status`] from pre-read [`VectorStatusInput`] without
+/// holding a `Store` or its shared index lease.
+pub fn vector_status_from_input(input: VectorStatusInput) -> VectorStatus {
     let heap = |reason: String| VectorStatus {
         source: "heap",
         reason: Some(reason),
         segment: None,
     };
-    if !semantic_on {
-        return Ok(VectorStatus {
-            source: "none",
-            reason: None,
-            segment: None,
-        });
-    }
-    let root = store.root_vectors()?;
-    let Some(built) = root.built else {
-        return Ok(heap(Fallback::NoBuildStamp.to_string()));
+    let (dir, epoch, built, pin) = match input {
+        VectorStatusInput::Disabled => {
+            return VectorStatus {
+                source: "none",
+                reason: None,
+                segment: None,
+            };
+        }
+        VectorStatusInput::NoBuildStamp => return heap(Fallback::NoBuildStamp.to_string()),
+        VectorStatusInput::Ready {
+            dir,
+            epoch,
+            built,
+            pin,
+        } => (dir, epoch, built, pin),
     };
     let dim = rem_graph_embed::DIM as u32;
-    let dir = vectors_dir(store);
-    let candidates = match segment::list_candidates(&dir, dim, root.epoch, built) {
+    let candidates = match segment::list_candidates(&dir, dim, epoch, built) {
         Ok(candidates) => candidates,
-        Err(_) => return Ok(heap(Fallback::Invalid("io").to_string())),
+        Err(_) => return heap(Fallback::Invalid("io").to_string()),
     };
     if candidates.is_empty() {
         // The nearest directory a build would write in.
@@ -1381,13 +1429,12 @@ pub fn vector_status(store: &Store, semantic_on: bool) -> anyhow::Result<VectorS
             .find(|d| d.is_dir())
             .and_then(|d| std::fs::metadata(d).ok())
             .is_some_and(|m| !m.permissions().readonly());
-        return Ok(heap(if writable {
+        return heap(if writable {
             "not-built".to_string()
         } else {
             Fallback::BuildFailed.to_string()
-        }));
+        });
     }
-    let pin = store.vector_view_key()?.root_pin;
     let mut pin_err = false;
     for (epoch, path) in candidates {
         match Segment::peek(&path, dim, epoch, built) {
@@ -1401,11 +1448,11 @@ pub fn vector_status(store: &Store, semantic_on: bool) -> anyhow::Result<VectorS
                     .and_then(|n| n.to_str())
                     .unwrap_or_default()
                     .to_string();
-                return Ok(VectorStatus {
+                return VectorStatus {
                     source: "segment",
                     reason: None,
                     segment: Some((name, epoch, bytes)),
-                });
+                };
             }
             Err(invalid) => {
                 tracing::warn!(
@@ -1413,18 +1460,18 @@ pub fn vector_status(store: &Store, semantic_on: bool) -> anyhow::Result<VectorS
                     step = invalid.step(),
                     "semantic status: vector segment candidate failed header check"
                 );
-                return Ok(heap(Fallback::Invalid(invalid.step()).to_string()));
+                return heap(Fallback::Invalid(invalid.step()).to_string());
             }
         }
     }
-    Ok(heap(
+    heap(
         if pin_err {
             Fallback::Invalid("pin")
         } else {
             Fallback::BuildFailed
         }
         .to_string(),
-    ))
+    )
 }
 
 #[cfg(test)]
@@ -1793,5 +1840,31 @@ mod tests {
         assert!(skipped._views.is_empty());
         assert!(skipped._evicted.is_none());
         assert_eq!(state.generation(&dir_a), 500);
+    }
+
+    #[test]
+    fn vector_status_from_input_handles_disabled_no_stamp_and_ready_segment() {
+        let disabled = vector_status_from_input(VectorStatusInput::Disabled);
+        assert_eq!(disabled.source, "none");
+        assert_eq!(disabled.reason, None);
+        assert_eq!(disabled.segment, None);
+
+        let no_stamp = vector_status_from_input(VectorStatusInput::NoBuildStamp);
+        assert_eq!(no_stamp.source, "heap");
+        assert_eq!(no_stamp.reason.as_deref(), Some("no-build-stamp"));
+
+        let (dir, _seg) = test_segment("status-ready", 1);
+        let ready = vector_status_from_input(VectorStatusInput::Ready {
+            dir: dir.path().to_path_buf(),
+            epoch: 1,
+            built: 1,
+            pin: 1,
+        });
+        assert_eq!(ready.source, "segment");
+        assert_eq!(ready.reason, None);
+        let (name, epoch, bytes) = ready.segment.expect("ready segment metadata");
+        assert!(name.ends_with(".seg"), "{name}");
+        assert_eq!(epoch, 1);
+        assert!(bytes > 0);
     }
 }

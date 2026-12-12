@@ -16,11 +16,13 @@ including for strings, comments and config after a rename.
 
 Start with the narrowest, lowest-token tool and escalate only when needed. Check
 index health once per worktree/session — or on errors, unexpected misses, or a
-stale/`RECOVERING` banner — via `rem-graph status . --json` (MCP:
-`rem_graph_status` if exposed). A `.rem-graph/` directory alone does not prove
-readiness; follow reported recovery steps and never create, replace or drop an
-index for research. If `index.semantic.model` is `false`, semantic queries use
-BM25 only, so rely on names, `terms`, and declared flows.
+stale/`RECOVERING` banner — via `rem-graph status .` (compact health & pending
+check; pass `-v` or `--json` only when full stats or fields such as
+`index.semantic.model` are needed; MCP: `rem_graph_status` if exposed). A
+`.rem-graph/` directory alone does not prove readiness; follow reported recovery
+steps and never create, replace or drop an index for research. If
+`index.semantic.model` is `false`, semantic queries use BM25 only, so rely on
+names, `terms`, and declared flows.
 
 A session lists only some MCP tools, and which ones depends on its
 configuration. If a tool is deferred, load it by name with the client's tool
@@ -42,10 +44,14 @@ read the whole flow before changing it).
      line ranges; follow with `symbols` or `offset`/`limit`. To compare
      parameter or return types across declarations, add `fullSignatures: true`
      (CLI `--full-signatures`). If you already know the symbol, read it directly.
-   - **Markdown** (`.md`, `.mdx`, `.markdown`): `node` with `file` (path from the
-     project root) instead of `Read`; a long document returns a heading outline.
-     Then pass `symbols: ["4.10", "Setup"]` for just those sections. Search
-     inside documents with `rg -F`.
+   - **Markdown** (`.md`, `.mdx`, `.markdown`): never call `Read`/`read_file`
+     directly on in-repo Markdown files for research. Start with
+     `rem-graph node <doc.md> --symbols-only -p .` (MCP: `node` with `file` and
+     `symbolsOnly: true`) to list headings, then read only the needed sections
+     with `rem-graph node "<heading>" -f <doc.md> -p .` (MCP:
+     `symbols: ["4.10", "Setup"]`). Use a bounded line-range `Read`/`read_file`
+     only right before `Edit`/`edit_file` (or for unindexed non-Markdown files
+     such as `.prisma`/`.sql`). Search inside documents with `rg -F`.
    - **Who calls it:** call `callers` (pass `file` to narrow overloads).
    - **Before editing/refactoring:** run `impact` for transitive dependents. If MCP
      does not expose `impact`, use `rem-graph impact <symbol> -p .`. Do not

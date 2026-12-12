@@ -51,6 +51,10 @@ struct LeaseInner {
     lock_path: PathBuf,
     /// The thread a shared lease was taken on, counted in [`SHARED_HOLDS`].
     holder: Option<ThreadId>,
+    /// Whether a shared hold past [`LONG_SHARED_HOLD`] warns on release. False
+    /// for incremental syncs, which hold a shared lease beside `sync.lock`
+    /// while exclusive writers step aside from the turnstile.
+    warn_long_hold: bool,
     /// When and where (the caller of the public acquisition) it was taken: a
     /// shared lease held past [`LONG_SHARED_HOLD`] is reported when it goes.
     taken: Instant,
@@ -71,6 +75,7 @@ struct PendingAcquisition {
     /// [`SyncLock`].
     sync_lock: PathBuf,
     mode: LeaseMode,
+    warn_long_hold: bool,
     db_parent: PathBuf,
     deadline: Instant,
     opened_identity: FileIdentity,
@@ -86,7 +91,7 @@ impl Drop for LeaseInner {
         if let Some(thread) = self.holder {
             shared_hold(thread, &self.lock_path, false);
             let held = self.taken.elapsed();
-            if held >= LONG_SHARED_HOLD {
+            if self.warn_long_hold && held >= LONG_SHARED_HOLD {
                 tracing::warn!(
                     held_ms = held.as_millis() as u64,
                     site = %self.site,
@@ -230,7 +235,42 @@ impl IndexLease {
         deadline: Instant,
         cancelled: impl FnMut() -> bool,
     ) -> Result<Self, IndexLeaseError> {
-        Self::acquire_existing_as(paths, LeaseMode::Shared, false, deadline, cancelled, |_| {})
+        Self::acquire_existing_as(
+            paths,
+            LeaseMode::Shared,
+            false,
+            true,
+            deadline,
+            cancelled,
+            |_| {},
+        )
+    }
+
+    /// Acquire the shared lease held by an incremental sync beside `sync.lock`.
+    /// Requiring `&SyncLock` proves at compile time (and verifies for `paths`
+    /// at runtime) that `sync.lock` is held, so exclusive writers step aside
+    /// from `gate.lock` while this sync runs and releasing the lease does not
+    /// emit the long-reader warning.
+    pub(crate) fn acquire_shared_for_sync(
+        paths: &IndexPaths,
+        sync_lock: &SyncLock,
+        deadline: Instant,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<Self, IndexLeaseError> {
+        if !sync_lock.matches(paths) {
+            return Err(IndexLeaseError::LockChangedDuringAcquisition {
+                path: paths.sync_lock(),
+            });
+        }
+        Self::acquire_existing_as(
+            paths,
+            LeaseMode::Shared,
+            true,
+            false,
+            deadline,
+            cancelled,
+            |_| {},
+        )
     }
 
     /// Open and acquire the permanent lock of an existing namespace for
@@ -326,6 +366,7 @@ impl IndexLease {
                 gate: None,
                 sync_lock: paths.sync_lock(),
                 mode: LeaseMode::Exclusive,
+                warn_long_hold: false,
                 db_parent: db_parent(paths),
                 deadline,
                 opened_identity,
@@ -419,6 +460,7 @@ impl IndexLease {
                 gate: None,
                 sync_lock: paths.sync_lock(),
                 mode: LeaseMode::Exclusive,
+                warn_long_hold: false,
                 db_parent: db_parent(paths),
                 deadline,
                 opened_identity,
@@ -489,7 +531,15 @@ impl IndexLease {
         cancelled: impl FnMut() -> bool,
         checkpoint: impl FnMut(AcquireCheckpoint),
     ) -> Result<Self, IndexLeaseError> {
-        Self::acquire_existing_as(paths, mode, true, deadline, cancelled, checkpoint)
+        Self::acquire_existing_as(
+            paths,
+            mode,
+            true,
+            mode == LeaseMode::Shared,
+            deadline,
+            cancelled,
+            checkpoint,
+        )
     }
 
     #[track_caller]
@@ -497,6 +547,7 @@ impl IndexLease {
         paths: &IndexPaths,
         mode: LeaseMode,
         gated: bool,
+        warn_long_hold: bool,
         deadline: Instant,
         mut cancelled: impl FnMut() -> bool,
         mut checkpoint: impl FnMut(AcquireCheckpoint),
@@ -542,6 +593,7 @@ impl IndexLease {
                 gate: gated.then(|| paths.gate_lock()),
                 sync_lock: paths.sync_lock(),
                 mode,
+                warn_long_hold,
                 db_parent: db_parent(paths),
                 deadline,
                 opened_identity,
@@ -564,6 +616,7 @@ impl IndexLease {
             gate,
             sync_lock,
             mode,
+            warn_long_hold,
             db_parent,
             deadline,
             opened_identity,
@@ -624,6 +677,7 @@ impl IndexLease {
                                 db_parent,
                                 lock_path,
                                 holder,
+                                warn_long_hold,
                                 taken: Instant::now(),
                                 site,
                             }),
@@ -671,9 +725,13 @@ impl IndexLease {
 #[derive(Debug)]
 pub(crate) struct SyncLock {
     file: File,
+    path: PathBuf,
 }
 
 impl SyncLock {
+    fn matches(&self, paths: &IndexPaths) -> bool {
+        self.path == paths.sync_lock()
+    }
     /// Take the lock, waiting for a running sync to release it until
     /// `deadline`, or until `cancelled` says so.
     ///
@@ -746,7 +804,7 @@ impl SyncLock {
             }
         };
         match file.try_lock() {
-            Ok(()) if final_path_matches(&path, &file, identity) => Ok(Self { file }),
+            Ok(()) if final_path_matches(&path, &file, identity) => Ok(Self { file, path }),
             Ok(()) => Err(changed(&path)),
             Err(std::fs::TryLockError::WouldBlock) => Err(IndexLeaseError::TimedOut { path }),
             Err(std::fs::TryLockError::Error(source)) => {
@@ -2152,5 +2210,59 @@ mod tests {
             "contended sync lock must invoke on_wait exactly once"
         );
         drop(held);
+    }
+
+    #[test]
+    fn sync_shared_lease_suppresses_long_reader_warning_without_losing_locking() {
+        let project = TempProject::new("sync-lease-no-warn");
+        let paths = project.paths();
+        gated_namespace(&paths);
+
+        let reader = IndexLease::acquire_shared_existing(&paths, deadline(), || false).unwrap();
+        assert!(reader.inner.warn_long_hold);
+        drop(reader);
+
+        let status =
+            IndexLease::acquire_shared_existing_unqueued(&paths, deadline(), || false).unwrap();
+        assert!(status.inner.warn_long_hold);
+        drop(status);
+
+        let sync_lock = SyncLock::acquire(&paths).unwrap();
+        let other_project = TempProject::new("sync-lease-other");
+        let other_paths = other_project.paths();
+        gated_namespace(&other_paths);
+        assert!(
+            matches!(
+                IndexLease::acquire_shared_for_sync(&other_paths, &sync_lock, deadline(), || false),
+                Err(IndexLeaseError::LockChangedDuringAcquisition { .. })
+            ),
+            "sync shared lease must reject a SyncLock belonging to another namespace"
+        );
+
+        let sync_lease =
+            IndexLease::acquire_shared_for_sync(&paths, &sync_lock, deadline(), || false).unwrap();
+        assert!(sync_lease.is_shared());
+        assert!(
+            !sync_lease.inner.warn_long_hold,
+            "sync shared lease must not warn as a long-held reader"
+        );
+        assert!(
+            holds_shared(&paths.permanent_lock()),
+            "sync shared lease must still track per-thread shared holds"
+        );
+        assert!(
+            matches!(
+                IndexLease::acquire_exclusive_existing(
+                    &paths,
+                    Instant::now() + Duration::from_millis(40),
+                    || false,
+                ),
+                Err(IndexLeaseError::TimedOut { .. })
+            ),
+            "sync shared lease must still exclude exclusive writers"
+        );
+        drop(sync_lease);
+        drop(sync_lock);
+        assert!(!holds_shared(&paths.permanent_lock()));
     }
 }
