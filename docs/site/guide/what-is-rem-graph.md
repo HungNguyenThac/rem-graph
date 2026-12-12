@@ -36,9 +36,9 @@ RemGraph 不包含大语言模型，也不调用任何外部 AI 服务。针对�
 
 在基础代码图之上，RemGraph 还提供由团队维护的项目级能力：
 
-- **项目术语表（`rem-graph terms`）**：将业务短语确定性地映射到代码符号。
-- **业务流程（`rem-graph flows`）**：将多步骤流程锚定到真实符号，并随代码修改持续校验。
-- **Layer-Lens（`rem-graph init --parent`）**：为不同分支的 worktree 建立轻量级增量层，共享父索引。
+- **[项目术语表](terms.md)（`rem-graph terms`）**：将业务短语确定性地映射到代码符号。
+- **[业务流程](flows.md)（`rem-graph flows`）**：将多步骤流程锚定到真实符号，并随代码修改持续校验。
+- **[Layer-Lens](layer-lens.md)（`rem-graph init --parent`）**：为不同分支的 worktree 建立轻量级增量层，共享父索引。
 - **Markdown 文档读取（`rem-graph node <doc.md>`）**：按标题大纲和指定章节按需读取，无需把整篇文档塞进上下文。
 
 ## 它不做什么

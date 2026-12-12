@@ -36,9 +36,9 @@ RemGraph không chứa mô hình ngôn ngữ lớn và không gọi dịch vụ 
 
 Bên trên đồ thị nền, RemGraph bổ sung các lớp cấu trúc do nhóm bạn làm chủ:
 
-- **Từ điển thuật ngữ (`rem-graph terms`):** ánh xạ tất định các cụm từ nghiệp vụ của dự án sang symbol mã nguồn.
-- **Luồng nghiệp vụ (`rem-graph flows`):** ghi nhận các hành trình nhiều bước gắn với symbol thật và kiểm chứng khi code thay đổi.
-- **Layer-Lens (`rem-graph init --parent`):** tách biệt các worktree theo nhánh dưới dạng layer delta nhẹ dùng chung index gốc.
+- **[Từ điển thuật ngữ](terms.md) (`rem-graph terms`):** ánh xạ tất định các cụm từ nghiệp vụ của dự án sang symbol mã nguồn.
+- **[Luồng nghiệp vụ](flows.md) (`rem-graph flows`):** ghi nhận các hành trình nhiều bước gắn với symbol thật và kiểm chứng khi code thay đổi.
+- **[Layer-Lens](layer-lens.md) (`rem-graph init --parent`):** tách biệt các worktree theo nhánh dưới dạng layer delta nhẹ dùng chung index gốc.
 - **Đọc tài liệu Markdown (`rem-graph node <doc.md>`):** trả về dàn ý tiêu đề và từng mục cụ thể mà không cần nạp cả file dài vào ngữ cảnh.
 
 ## Những điều RemGraph không làm

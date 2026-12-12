@@ -50,9 +50,9 @@ for byte.
 
 On top of the base graph, RemGraph adds project-level structures you own:
 
-- **Project terms (`rem-graph terms`)** map your domain phrases deterministically to code symbols.
-- **Business flows (`rem-graph flows`)** record multi-step journeys anchored to real symbols and checked against edits.
-- **Layer-Lens (`rem-graph init --parent`)** isolates feature-branch worktrees as lightweight delta layers over a shared parent index.
+- **[Project terms](terms.md) (`rem-graph terms`)** map your domain phrases deterministically to code symbols.
+- **[Business flows](flows.md) (`rem-graph flows`)** record multi-step journeys anchored to real symbols and checked against edits.
+- **[Layer-Lens](layer-lens.md) (`rem-graph init --parent`)** isolates feature-branch worktrees as lightweight delta layers over a shared parent index.
 - **Markdown reading (`rem-graph node <doc.md>`)** returns heading outlines and targeted sections without loading whole documents into context.
 
 ## What it does not do
