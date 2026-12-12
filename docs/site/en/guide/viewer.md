@@ -13,14 +13,16 @@ turn it on, and the views may still change.
 REM_GRAPH_UI=1 rem-graph ui               # current indexed project
 REM_GRAPH_UI=1 rem-graph ui ~/code/my-app # another indexed project
 REM_GRAPH_UI=1 rem-graph ui --no-open     # print URL; do not open browser
-REM_GRAPH_UI=1 rem-graph ui --read-only   # also refuse to save trails
+REM_GRAPH_UI=1 rem-graph ui --read-only   # refuse writes (trails, flows, terms) and disable editing
 ```
 
 Without `REM_GRAPH_UI=1` the command is refused and left out of `--help`. The viewer listens on `127.0.0.1`, on port
 4747 or the next free one after it (`--port` picks one), and stops with `Ctrl+C`.
 
-It never builds or changes the index: index the project first with `rem-graph init`. The only thing it writes is a
-**trail** you choose to save, a walk through the code kept under `.rem-graph/ui/trails/`.
+It never builds or changes the index: index the project first with `rem-graph init`. It writes only what you explicitly
+save in the browser: **trails** under `.rem-graph/ui/trails/`, project **business flows** under `<flows dir>/<id>.json`,
+and project **query terms** in `terms.json` (or `[terms] file`). Starting with `--read-only` refuses all three write
+paths with HTTP 403 and disables in-browser editing.
 
 Press `Ctrl+K` (`⌘K` on macOS) anywhere to search for a symbol or a file, or to ask for a path such as
 `how does checkout reach tax`.
@@ -92,6 +94,12 @@ Dead code lists symbols that nothing in the index reaches, largest first. The pa
 list leaves out and why: exported symbols, test files, symbols in component files whose markup can reach them, and
 others. What remains has no static reference, which is not proof that it is unused: macros, trait objects and
 reflection can still reach it.
+
+## Business flows, query terms and layers
+
+- **Business flows** (`#/flows`): inspect, create, edit, and delete declared project flows in `.rem-graph/flows/` (or the configured `[flows] dir`); editing is disabled under `--read-only`.
+- **Query terms** (`#/terms`): inspect and edit project domain terms in `terms.json` (or `[terms] file`); editing is disabled under `--read-only`.
+- **Layers** (`#/layers`): inspect shared-index layers, parent relationships, and per-layer added, modified, and deleted files.
 
 ## Start, entry points, screens and steps
 

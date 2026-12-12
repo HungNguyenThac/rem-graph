@@ -10,12 +10,12 @@
 REM_GRAPH_UI=1 rem-graph ui               # 当前已建立索引的项目
 REM_GRAPH_UI=1 rem-graph ui ~/code/my-app # 另一个已建立索引的项目
 REM_GRAPH_UI=1 rem-graph ui --no-open     # 只打印地址，不打开浏览器
-REM_GRAPH_UI=1 rem-graph ui --read-only   # 同时拒绝保存 Trail
+REM_GRAPH_UI=1 rem-graph ui --read-only   # 拒绝写入（Trail、流程、术语）并禁用编辑
 ```
 
 未设置 `REM_GRAPH_UI=1` 时，这个命令会被拒绝，也不会出现在 `--help` 中。查看器监听 `127.0.0.1`，使用 4747 端口或其后第一个空闲端口（`--port` 可以指定），按 `Ctrl+C` 停止。
 
-它从不建立或修改索引：请先用 `rem-graph init` 为项目建立索引。它唯一会写入的内容是你主动保存的 **Trail**（在代码中的一段浏览路径），保存在 `.rem-graph/ui/trails/` 下。
+它从不建立或修改索引：请先用 `rem-graph init` 为项目建立索引。它只写入你在浏览器中主动保存的内容：`.rem-graph/ui/trails/` 下的 **Trail**、`<flows dir>/<id>.json` 中的项目**业务流程**，以及 `terms.json`（或 `[terms] file`）中的项目**查询术语**。传入 `--read-only` 会以 HTTP 403 拒绝这三条写入路径，并禁用浏览器内编辑。
 
 在任何页面按 `Ctrl+K`（macOS 上是 `⌘K`）都可以搜索符号或文件，也可以直接询问路径，例如 `how does checkout reach tax`。
 
@@ -69,6 +69,12 @@ Flow 回答「A 是怎样调用到 B 的」：每张卡片是一步，在发出�
 <ScreenFigure src="/screens/viewer-dead-light.webp" dark="/screens/viewer-dead-dark.webp" width="1440" height="900" alt="Dead code 视图：列出索引中没有任何代码到达的符号；右侧说明有多少没有被引用的符号未列入清单，以及原因。" />
 
 Dead code 列出索引中没有任何代码到达的符号，按大小排列。右侧面板说明清单排除了哪些符号以及原因，例如导出的符号、测试文件中的符号、组件文件中可能被模板引用的符号等。剩下的符号没有静态引用，但这并不能证明它们没有被使用：宏、trait 对象和反射仍可能到达它们。
+
+## Business flows、Query terms 和 Layers
+
+- **Business flows**（`#/flows`）：查看、创建、编辑和删除 `.rem-graph/flows/`（或配置的 `[flows] dir`）中的项目业务流程；`--read-only` 模式下禁用编辑。
+- **Query terms**（`#/terms`）：查看和编辑 `terms.json`（或 `[terms] file`）中的项目领域术语；`--read-only` 模式下禁用编辑。
+- **Layers**（`#/layers`）：查看共享索引层级、父级关系以及各层级新增、修改和删除的文件。
 
 ## Start、Entry points、Screens 和 Steps
 

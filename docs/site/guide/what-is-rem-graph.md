@@ -2,6 +2,8 @@
 
 本页说明 RemGraph 能回答哪些问题、答案从何而来，以及它的边界在哪里。
 
+<FlowDiagram kind="engine-overview" locale="zh" aria-label="RemGraph 引擎总览：单个 Rust 二进制通过 tree-sitter 解析源码存入本机 SQLite/FTS5，统一服务 CLI、MCP 与浏览器查看器。" caption="单个原生 Rust 二进制文件，基于同一份 SQLite/FTS5 索引同时服务终端 CLI、MCP 编码助手与本机 Viewer UI。" />
+
 RemGraph 用 tree-sitter 解析一次仓库，把所有符号以及符号之间的调用、导入和引用记录到本机的 SQLite 索引中，再基于这份索引回答结构性问题：
 
 - 这个函数在哪里定义，内容是什么？

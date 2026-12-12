@@ -2,7 +2,7 @@
 
 Give every Git worktree and parallel coding agent its own branch-isolated view of the code graph in seconds—without duplicating gigabytes of index data.
 
-<ScreenFigure src="/rem-graph-layer-lens-light.webp" dark="/rem-graph-layer-lens-dark.webp" width="2160" height="1200" eager alt="How RemGraph Layer-Lens shares one root index on main while each feature or ticket worktree stores only its own small branch delta." />
+<FlowDiagram kind="layer-lens-overview" locale="en" aria-label="How RemGraph Layer-Lens shares one root index on main while each feature or ticket worktree stores only its own small branch delta." caption="One shared root SQLite/FTS5 index on main powers branch-isolated child worktree layers (8.1 s · 3.0 MiB delta)." />
 
 ## Why Layer-Lens?
 
@@ -42,7 +42,7 @@ Create the shared root index once in the worktree that has `main` (or `master`) 
 rem-graph init ~/src/app
 ```
 
-**Verification:** Confirm `git -C ~/src/app status --short` is empty and `rem-graph status ~/src/app` reports `current`.
+**Verification:** Confirm `git -C ~/src/app status --short` is empty and `rem-graph status ~/src/app` prints `OK (details: status -v | commands: --help)` (`status -v` prints `Index is up to date`; `--json` reports `"extractionStatus": "current"`).
 
 ### Step 2: Create a Git worktree and attach a child layer
 
@@ -62,14 +62,14 @@ The child layer's first sync runs immediately. From that point on, `rem-graph sy
 
 ### Step 3: Inspect layers and daemon state
 
-Use `rem-graph layers` for a repository-wide view and `rem-graph status -v` (or `--json`) for one worktree:
+Use `rem-graph layers` for a repository-wide view and `rem-graph status --json` (or `-v` for a concise summary) for one worktree:
 
 ```bash
 # List every layer, its parent, worktree status, held files, pins, and reanchorDue
 rem-graph layers ~/src/app
 
-# Detailed status for a child worktree (includes layerEpoch, pins, reanchorDue, vectorSource)
-rem-graph status -v ~/src/app-ticket-1
+# Detailed layer metadata for a child worktree (layerEpoch, pins, reanchorDue, vectorSource)
+rem-graph status --json ~/src/app-ticket-1
 ```
 
 In `status --json` on a layered index:
@@ -144,7 +144,7 @@ Moving a layer to a different parent is simply `rem-graph uninit --force <worktr
 | Attach child worktree to parent                           | `rem-graph init ~/src/app-ticket-1 --parent ~/src/app` |
 | Auto-attach `ticket/<f>/<id>` to `buffer/<f>` (or `main`) | `rem-graph init ~/src/app-t2 --parent`                 |
 | Inspect all layers, pins & kept dead rows                 | `rem-graph layers ~/src/app`                           |
-| Check detailed worktree layer status                      | `rem-graph status -v ~/src/app-ticket-1`               |
+| Check detailed worktree layer status                      | `rem-graph status --json ~/src/app-ticket-1`           |
 | Re-anchor child after rebase / merge                      | `rem-graph sync --reanchor ~/src/app-ticket-1`         |
 | Remove a single child worktree layer                      | `rem-graph uninit --force ~/src/app-ticket-1`          |
 | Remove a layer whose worktree was deleted                 | `rem-graph layers rm <branch> -p ~/src/app`            |

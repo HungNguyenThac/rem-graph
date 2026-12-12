@@ -2,7 +2,7 @@
 
 Cấp cho mỗi Git worktree và mỗi coding agent chạy song song một góc nhìn đồ thị mã nguồn cô lập theo nhánh chỉ trong vài giây — không cần nhân bản hàng gigabyte dữ liệu index.
 
-<ScreenFigure src="/rem-graph-layer-lens-light.webp" dark="/rem-graph-layer-lens-dark.webp" width="2160" height="1200" eager alt="Cơ chế Layer-Lens của RemGraph dùng chung một root index trên nhánh main trong khi mỗi feature hoặc ticket worktree chỉ lưu phần delta nhỏ của riêng nhánh đó." />
+<FlowDiagram kind="layer-lens-overview" locale="vi" aria-label="Cơ chế Layer-Lens của RemGraph dùng chung một root index trên nhánh main trong khi mỗi feature hoặc ticket worktree chỉ lưu phần delta nhỏ của riêng nhánh đó." caption="Một root index SQLite/FTS5 dùng chung trên main cấp dữ liệu cho các layer worktree con cô lập theo nhánh (8.1 s · delta 3.0 MiB)." />
 
 ## Vì sao cần Layer-Lens?
 
@@ -42,7 +42,7 @@ Khởi tạo root index dùng chung một lần duy nhất trong worktree đang 
 rem-graph init ~/src/app
 ```
 
-**Kiểm chứng:** Đảm bảo `git -C ~/src/app status --short` trống và `rem-graph status ~/src/app` báo `current`.
+**Kiểm chứng:** Đảm bảo `git -C ~/src/app status --short` trống và `rem-graph status ~/src/app` in ra `OK (details: status -v | commands: --help)` (`status -v` in `Index is up to date`; `--json` trả về `"extractionStatus": "current"`).
 
 ### Bước 2: Tạo Git worktree và gắn layer con
 
@@ -62,14 +62,14 @@ Lần đồng bộ đầu tiên của layer con chạy ngay lập tức. Từ đ
 
 ### Bước 3: Kiểm tra trạng thái layer và daemon
 
-Dùng `rem-graph layers` để xem toàn cảnh kho chứa và `rem-graph status -v` (hoặc `--json`) để xem chi tiết từng worktree:
+Dùng `rem-graph layers` để xem toàn cảnh kho chứa và `rem-graph status --json` (hoặc `-v` cho tóm tắt ngắn gọn) để xem chi tiết từng worktree:
 
 ```bash
 # Liệt kê mọi layer, layer cha, trạng thái worktree, số tệp giữ riêng, pin và reanchorDue
 rem-graph layers ~/src/app
 
-# Xem chi tiết một child worktree (gồm layerEpoch, pins, reanchorDue, vectorSource)
-rem-graph status -v ~/src/app-ticket-1
+# Xem metadata layer chi tiết của một child worktree (layerEpoch, pins, reanchorDue, vectorSource)
+rem-graph status --json ~/src/app-ticket-1
 ```
 
 Trong `status --json` của index phân tầng:
@@ -144,7 +144,7 @@ rem-graph layers prune --merged -p ~/src/app
 | Gắn child worktree vào layer cha                             | `rem-graph init ~/src/app-ticket-1 --parent ~/src/app` |
 | Tự động gắn `ticket/<f>/<id>` vào `buffer/<f>` (hoặc `main`) | `rem-graph init ~/src/app-t2 --parent`                 |
 | Xem tất cả layer, pin & số dòng cũ đang giữ                  | `rem-graph layers ~/src/app`                           |
-| Xem chi tiết trạng thái layer của worktree                   | `rem-graph status -v ~/src/app-ticket-1`               |
+| Xem chi tiết trạng thái layer của worktree                   | `rem-graph status --json ~/src/app-ticket-1`           |
 | Re-anchor layer con sau khi rebase / merge                   | `rem-graph sync --reanchor ~/src/app-ticket-1`         |
 | Gỡ một child worktree layer                                  | `rem-graph uninit --force ~/src/app-ticket-1`          |
 | Gỡ layer có worktree đã xóa                                  | `rem-graph layers rm <branch> -p ~/src/app`            |

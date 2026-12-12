@@ -37,6 +37,7 @@ graph TD
     mcp --> graph
     mcp --> resolve
     mcp --> store
+    mcp --> watch
     mcp --> embed
     watch --> core
     watch --> extract
@@ -44,6 +45,7 @@ graph TD
     watch --> store
     watch --> embed
     daemon --> core
+    daemon --> store
     daemon --> mcp
     daemon --> watch
     ui --> core
@@ -64,6 +66,7 @@ graph TD
     cli --> ui
     bench --> core
     bench --> extract
+    bench --> store
 ```
 
 | Crate               | Responsibility                                                        |

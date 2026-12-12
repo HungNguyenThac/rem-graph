@@ -2,6 +2,8 @@
 
 Trang này giải thích những câu hỏi RemGraph trả lời được, cách công cụ xây dựng câu trả lời và giới hạn của nó.
 
+<FlowDiagram kind="engine-overview" locale="vi" aria-label="Tổng quan kiến trúc RemGraph: một binary Rust phân tích mã nguồn bằng tree-sitter vào SQLite/FTS5 cục bộ, phục vụ CLI, MCP và Viewer UI." caption="Một binary Rust duy nhất phục vụ Terminal CLI, MCP agent và Viewer UI cục bộ từ chung một kho SQLite/FTS5." />
+
 RemGraph đọc repository một lần bằng tree-sitter, lưu mọi symbol cùng mọi lời gọi, import và tham chiếu giữa các symbol vào một SQLite index cục bộ, rồi trả lời các câu hỏi về cấu trúc mã nguồn từ index đó:
 
 - Hàm này được định nghĩa ở đâu và trông như thế nào?

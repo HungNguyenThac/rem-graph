@@ -45,8 +45,10 @@ holds a verified copy. A failed or mismatched download does not stop the install
 works without the model. Run the script again to retry. A model installed later is used from the next `sync`, which
 embeds the chunks cut without it.
 
-`rem-graph explore` reads the model to locate code from a plain-language question. Without it, or with
-`REM_GRAPH_SEMANTIC=0`, `explore` answers from the graph alone.
+`rem-graph explore` and `rem-graph semantic` use the model to add vector similarity when locating code from a
+plain-language question. Without the model (as long as semantic chunks exist in the index), both still run BM25 and
+Semble's ranking over indexed chunks; only setting `REM_GRAPH_SEMANTIC=0` (or querying an index without chunks) falls
+back to graph-only mode.
 
 ## Install a specific version
 

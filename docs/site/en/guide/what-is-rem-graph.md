@@ -2,6 +2,8 @@
 
 This page explains what RemGraph answers, how it builds those answers, and where its answers stop.
 
+<FlowDiagram kind="engine-overview" locale="en" aria-label="RemGraph Engine overview: single Rust binary parsing source with tree-sitter into local SQLite/FTS5 and serving CLI, MCP, and Viewer UI." caption="Single native Rust binary serving terminal CLI, MCP agents, and local Viewer UI from one SQLite/FTS5 store." />
+
 RemGraph reads a repository once with tree-sitter, records every symbol and every call, import and reference
 between symbols in a local SQLite index, and answers structural questions from that index:
 

@@ -26,8 +26,9 @@ REM_GRAPH_UI=1 rem-graph ui --read-only        # refuse every write: saved trail
 ```
 
 `[path]` walks up to the nearest directory with an index, like the lifecycle
-commands. Without `--port` the viewer takes 4747, or the next free one of the 20
-ports after it. It walks past a port in use, and past one the system refuses
+commands. Without `--port` the viewer takes `4747`, or the next free port across
+20 attempts total (`4747..=4766`). It walks past a port in use, and past one the
+system refuses
 where the next may be allowed: on Windows any refused port (another program
 holds it exclusively, or it is in a reserved range, which
 `netsh int ipv4 show excludedportrange protocol=tcp` lists), elsewhere one from
@@ -119,33 +120,34 @@ longer match (`/api/source?ondrift=current` serves the current bytes, flagged).
 ## API
 
 All answers are JSON; failures are `{error, code, hint?}` with `bad-request`
-(400), `refused` (403), `not-found` (404), `no-index` / `index-unusable` (503) or
-`internal` (500). Parameters are validated, never clamped.
+(400), `refused` (403), `not-found` (404), `conflict` (409), `no-index` /
+`index-unusable` (503) or `internal` (500). Parameters are validated, never
+clamped.
 
-| Route                                                         | Answers                                                                                       |
-| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `GET /api`                                                    | the endpoints this server answers                                                             |
-| `GET /api/stats`                                              | index state, graph counts, detected frameworks, thresholds, blast-radius scale                |
-| `GET /api/search?q=&limit=`                                   | ranked symbol search with the `kind:` / `lang:` / `path:` / `name:` filters                   |
-| `GET /api/node/<id>`                                          | one symbol: callers, callees, types used, members, type hierarchy, tests, outside refs, blast |
-| `GET /api/nodes?id=…`                                         | names and locations for up to 60 ids, in the order asked                                      |
-| `GET /api/source?file=&from=&to=&ondrift=`                    | verbatim lines with syntax classes, or a drift answer                                         |
-| `GET /api/file/<path>`                                        | a file's outline, imports in and out, dependencies, unresolved imports                        |
-| `GET /api/filecode/<path>`                                    | a file line by line: call sites per calling symbol, references that leave the index           |
-| `GET /api/routes?limit=`                                      | URL → handler map, when at least three production routes exist                                |
-| `GET /api/entrypoints?limit=&routes=`                         | routes, files that run something at their top level, the widest-reaching tests, hubs          |
-| `GET /api/map?root=&depth=`                                   | the repository by module: links with their declared subset, file-level cycles                 |
-| `GET /api/deadcode?limit=&kinds=&exported=&tests=&generated=` | what nothing reaches, grouped by file, with every exclusion counted                           |
-| `GET /api/flow?from=&to=` · `?symbols=` · `?hop=…`            | the call path as cards, with where the static graph stops and why                             |
-| `GET /api/flows`                                              | the declared business flows, each step looked up in the index, with the calls it confirms     |
-| `GET /api/terms`                                              | the declared query terms, each name `ok`, `ambiguous` (with its definitions) or `missing`     |
-| `GET /api/layers`                                             | the layers of the shared index, their pins, branch state, and the layer this viewer reads     |
-| `GET /api/layers/<id>`                                        | the files one layer adds, modifies and deletes against its parents                            |
-| `GET /api/screens`                                            | screens and the navigation between them                                                       |
-| `GET /api/events`                                             | the live channel above                                                                        |
-| `GET/POST /api/trails`, `DELETE /api/trails/<id>`             | saved trails, re-resolved; a write                                                            |
-| `POST /api/flows`, `DELETE /api/flows/<id>?base=<rev>`        | create, replace or remove one flow file (`{ flow, base? }`); answers the flows as they stand  |
-| `POST /api/terms`                                             | replace the terms table (`{ phrases: [{ phrase, names }], base }`); answers it as it stands   |
+| Route                                                            | Answers                                                                                       |
+| ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `GET /api`                                                       | the endpoints this server answers                                                             |
+| `GET /api/stats`                                                 | index state, graph counts, detected frameworks, thresholds, blast-radius scale                |
+| `GET /api/search?q=&limit=`                                      | ranked symbol search with the `kind:` / `lang:` / `path:` / `name:` filters                   |
+| `GET /api/node/<id>`                                             | one symbol: callers, callees, types used, members, type hierarchy, tests, outside refs, blast |
+| `GET /api/nodes?id=…`                                            | names and locations for up to 60 ids, in the order asked                                      |
+| `GET /api/source?file=&from=&to=&ondrift=`                       | verbatim lines with syntax classes, or a drift answer                                         |
+| `GET /api/file/<path>`                                           | a file's outline, imports in and out, dependencies, unresolved imports                        |
+| `GET /api/filecode/<path>`                                       | a file line by line: call sites per calling symbol, references that leave the index           |
+| `GET /api/routes?limit=`                                         | URL → handler map, when at least three production routes exist                                |
+| `GET /api/entrypoints?limit=&routes=`                            | routes, files that run something at their top level, the widest-reaching tests, hubs          |
+| `GET /api/map?root=&depth=`                                      | the repository by module: links with their declared subset, file-level cycles                 |
+| `GET /api/deadcode?limit=&kinds=&exported=&tests=&generated=`    | what nothing reaches, grouped by file, with every exclusion counted                           |
+| `GET /api/flow?from=&to=&limit=` · `?symbols=&limit=` · `?hop=…` | the call path as cards, with where the static graph stops and why                             |
+| `GET /api/flows`                                                 | the declared business flows, each step looked up in the index, with the calls it confirms     |
+| `GET /api/terms`                                                 | the declared query terms, each name `ok`, `ambiguous` (with its definitions) or `missing`     |
+| `GET /api/layers`                                                | the layers of the shared index, their pins, branch state, and the layer this viewer reads     |
+| `GET /api/layers/<id>`                                           | the files one layer adds, modifies and deletes against its parents                            |
+| `GET /api/screens`                                               | screens and the navigation between them                                                       |
+| `GET /api/events`                                                | the live channel above                                                                        |
+| `GET/POST /api/trails`, `DELETE /api/trails/<id>`                | saved trails, re-resolved; a write                                                            |
+| `POST /api/flows`, `DELETE /api/flows/<id>?base=<rev>`           | create, replace or remove one flow file (`{ flow, base? }`); answers the flows as they stand  |
+| `POST /api/terms`                                                | replace the terms table (`{ phrases: [{ phrase, names }], base }`); answers it as it stands   |
 
 `/api/flows` and `/api/terms` read the declarations on every request, exactly as
 `flows list` and `terms check` do (`[flows] dir`, `[terms] file`, the index
@@ -265,7 +267,7 @@ Interface text is set in Inter, code and names in JetBrains Mono, both bundled
 written. The icons are Lucide (ISC) geometry, copied into
 `ui/src/lib/icons.ts` with its notice.
 
-### Direction D as built — 偏离（画板 vs 落地，供 owner 复核）
+### Direction D as built — Deviations (design board vs implementation)
 
 | item                     | board                                          | landed                                                                                                                                                             |
 | ------------------------ | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

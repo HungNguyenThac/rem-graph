@@ -16,13 +16,12 @@ exclude = ["static/", "docs/generated/"]
 deprioritize = ["vendor/**"]
 ```
 
-When the file exists it must have an `[app]` table with a `name`; without it every command stops with a
-`missing field` error. Every other setting is optional:
+Every table and setting is optional — `[app]` and all fields default automatically when omitted:
 
 | Setting                     | Default                                                                                      | What it does                                                                                                                                                                                                         |
 | --------------------------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `app.name`                  | —                                                                                            | A name for the project.                                                                                                                                                                                              |
-| `app.log_level`             | `info`                                                                                       | How much RemGraph logs to standard error.                                                                                                                                                                            |
+| `app.name`                  | `"rem-graph"`                                                                                | A name for the project.                                                                                                                                                                                              |
+| `app.log_level`             | `"info"`                                                                                     | Logger verbosity read once at process startup from `APP_CONFIG` (defaults to `"info"`). Setting `app.log_level` inside a project's `.rem-graph/config.toml` has no effect at runtime.                                |
 | `indexing.exclude`          | none                                                                                         | Paths left out of the index, written like `.gitignore` rules (`static/`, `gen*`).                                                                                                                                    |
 | `indexing.include`          | none                                                                                         | Paths indexed even though `.gitignore` leaves them out, for source a second version-control system keeps out of Git. `exclude` still wins, and dependency directories such as `node_modules` are never brought back. |
 | `indexing.ignore_dirs`      | dependency, build and cache directories such as `node_modules`, `target`, `dist` and `.venv` | Directory names skipped at any depth. A list here **replaces** the default list, so repeat the defaults you want to keep.                                                                                            |
@@ -37,7 +36,7 @@ When the file exists it must have an `[app]` table with a `name`; without it eve
 | `terms.file`                | `.rem-graph/terms.json`                                                                      | Project-relative path to the project vocabulary table used by `explore` and `semantic`.                                                                                                                              |
 | `terms.ignore_diacritics`   | `false`                                                                                      | Match vocabulary phrases regardless of diacritics (for example, Vietnamese or accented Latin text).                                                                                                                  |
 | `terms.explore_note`        | `false`                                                                                      | Have `explore` report which project terms matched the query.                                                                                                                                                         |
-| `flows.dir`                 | `.rem-graph/flows`                                                                           | Project-relative directory holding declared business-flow TOML files.                                                                                                                                                |
+| `flows.dir`                 | `.rem-graph/flows`                                                                           | Project-relative directory holding declared business-flow JSON files (`<id>.json`).                                                                                                                                  |
 | `daemon.share_queries`      | `true`                                                                                       | Route MCP tool calls through the project's shared daemon so one process holds the index in memory.                                                                                                                   |
 | `daemon.memory_limit_mb`    | `1536`                                                                                       | Restart the daemon to release memory once its resident footprint stays above this limit in MiB (`0` disables).                                                                                                       |
 | `daemon.log_retention_days` | `7`                                                                                          | Remove `daemon.log` entries older than this many days (`0` keeps all entries).                                                                                                                                       |
@@ -46,7 +45,8 @@ When the file exists it must have an `[app]` table with a `name`; without it eve
 An invalid value inside `[terms]`, `[flows]`, `[daemon]`, `[layers]`, `[node]`, or `[explore]` logs a warning and falls back to that section's default rather than failing the whole file.
 
 The project's `.gitignore` files apply too, the root's and each directory's own: what they ignore, RemGraph does not
-index. A change to `config.toml` or to a `.gitignore` takes effect without a restart; run `rem-graph sync` if no background process is running.
+index. Changes to `.rem-graph/config.toml` (other than `app.log_level`) or to `.gitignore` take effect on the next CLI
+or MCP invocation without a restart; run `rem-graph sync` if no background process is running.
 
 ## `.rem-graph/rem-graph.json`
 
@@ -63,6 +63,10 @@ Map file extensions RemGraph does not know to a language it parses:
 
 Keys are matched without the leading dot and case-insensitively. A language name RemGraph does not know is skipped,
 and a malformed file is ignored with an error in the log rather than stopping indexing.
+
+Alongside `extensions`, `.rem-graph/rem-graph.json` also accepts optional `deprioritize` (an array of
+`.gitignore`-style patterns; `[indexing] deprioritize` in `config.toml` runs after and overrides it) and
+`godot.dsl` (`resourceFields`, `idFields`).
 [CLI reference](../../../cli.md#custom-extension-mapping-rem-graphrem-graphjson)
 
 ## Environment variables

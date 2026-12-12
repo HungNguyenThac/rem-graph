@@ -41,7 +41,7 @@ Xem thêm [Kiến trúc (English)](../../architecture.md) và [Mô hình dữ li
 
 - **Đầu ra tất định (deterministic).** Cùng mã nguồn và cấu hình cho ra cùng một index; `sync` hội tụ với dựng lại từ đầu.
 - **Golden ổn định từng byte.** Đầu ra trích xuất được đối chiếu từng byte với chuẩn tham chiếu; xem cách tái tạo chuẩn khi chủ đích thay đổi tại [Tương đương hành vi (English)](../../equivalence.md).
-- **Không đưa runtime mô hình AI vào build.** Không cho phép bất kỳ thư viện AI, LLM, inference, tokenizer hay cơ sở dữ liệu vector nào lọt vào build; có script guardrail kiểm soát. Đường dẫn embedding duy nhất là bộ mã hóa tĩnh viết tay đọc mô hình do script cài đặt tải; không có mô hình này, đầu ra vẫn giống hệt chế độ thuần đồ thị.
+- **Không đưa runtime mô hình AI vào build.** Không cho phép bất kỳ thư viện AI, LLM, inference, tokenizer hay cơ sở dữ liệu vector nào lọt vào build; có script guardrail kiểm soát. Đường dẫn embedding duy nhất là bộ mã hóa tĩnh viết tay đọc mô hình do script cài đặt tải; không có mô hình này (khi đã có semantic chunk), `explore` và `semantic` vẫn chạy BM25 kết hợp xếp hạng của Semble trên các chunk đã lập chỉ mục, và chỉ khi đặt `REM_GRAPH_SEMANTIC=0` (hoặc truy vấn index chưa có chunk) mới lùi về đầu ra thuần đồ thị.
 - **Fail closed.** Câu trả lời mơ hồ hoặc không an toàn được giữ ở trạng thái chưa phân giải hoặc từ chối thẳng.
 
 Quy ước đầy đủ (gồm thông điệp commit và quy trình phát hành) nằm tại [AGENTS.md](https://github.com/HungNguyenThac/rem-graph/blob/main/AGENTS.md) và [CONTRIBUTING.md](https://github.com/HungNguyenThac/rem-graph/blob/main/CONTRIBUTING.md).

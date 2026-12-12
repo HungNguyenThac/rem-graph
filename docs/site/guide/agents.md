@@ -2,6 +2,8 @@
 
 本页说明如何让编码 Agent 或编辑器通过 MCP 使用 RemGraph 的索引，以及接入后 Agent 可以问哪些问题。
 
+<FlowDiagram kind="agentic-mcp-worktrees" locale="zh" aria-label="多个编码助手如何通过本机 MCP（stdio 或 HTTP）连接 RemGraph 的共享索引与隔离工作树。" caption="编码助手通过本机 MCP（stdio 或回环 HTTP）确定性地查询 RemGraph 索引，全程零云端上传。" />
+
 RemGraph 以 MCP 服务的形式运行。配置好的 Agent 用工具调用提出结构性问题，不必逐个搜索和读取文件，得到的回答直接包含相关源码以及它们之间的调用关系。
 
 ## 自动写入配置
@@ -14,11 +16,11 @@ rem-graph install --yes --init
 
 1. **MCP 配置**（`rem-graph serve --mcp`）：写入每个支持项目级 MCP 的 Agent 配置文件。
 2. **项目级 Hooks**（默认开启，传入 `--no-hooks` 可跳过）：为 **Claude Code**（`.claude/`）、**Antigravity**（`.agents/`）、**Codex**（`.codex/`）和 **Cursor / Grok Build**（`.cursor/`，`--target=cursor` 或 `--target=grok-build`）安装 `search-method-guard`、`large-read-guard` 和内置 `ponytail`（自动检测全局 Ponytail，避免重复注入）。
-3. **内置 RemGraph Skill**：写入各 Agent 的项目 skill 目录（`SKILL.md` + `.rem-graph-skill.json`）。
+3. **内置 RemGraph Skill**：写入各 Agent 的项目 skill 目录（`SKILL.md`、`references/{layers,queries,vocabulary}.md` 和 `.rem-graph-skill.json`）。
 4. **项目根目录指令文件**：自动创建或更新 `<project>/AGENTS.md` 与 `<project>/CLAUDE.md` 中的 RemGraph 标记块，保留所有既有内容。
 5. **项目索引**（传入 `--init` 时）：建立 `.rem-graph/` 索引，使查询与 guard hooks 立即生效。
 
-支持的 Agent 和编辑器：Claude Code、Cursor / Grok Build（`cursor`、`grok-build`、`grokbuild`、`grok`）、Codex CLI、opencode、Hermes Agent、Gemini CLI、Antigravity IDE、Kiro、Trae、Qoder、Zed、Zuno、VS Code（GitHub Copilot）、GitHub Copilot CLI 和 JetBrains IDE（GitHub Copilot）。
+支持的 Agent 和编辑器：Claude Code、Cursor / Grok Build（`cursor`、`grok-build`、`grokbuild`、`grok`）、Codex CLI、opencode、Hermes Agent、Gemini CLI、Antigravity IDE、Kiro、Trae、Qoder、Zed、Zuno、VS Code（GitHub Copilot）、GitHub Copilot CLI 和 JetBrains IDE（GitHub Copilot）。由于 `rem-graph install` 仅作用于当前项目（`--global` 会被拒绝），仅支持全局配置的目标（**Hermes Agent**、**GitHub Copilot CLI** 和 **JetBrains IDE**）会被 `rem-graph install` 跳过，需在其用户级配置文件中手动注册 MCP。
 
 | 需要                                            | 运行                                                                          |
 | ----------------------------------------------- | ----------------------------------------------------------------------------- |
@@ -28,7 +30,7 @@ rem-graph install --yes --init
 | 只查看 MCP 配置片段，不写入文件                 | `rem-graph install --print-config cursor`                                     |
 | 卸载当前项目配置（MCP、Hooks、Skill、根标记块） | `rem-graph uninstall --target=auto --yes`                                     |
 
-重复运行会原地幂等更新，保留同一文件中的其他 MCP 服务和用户自定义 Hooks。[CLI 参考](../../cli.md#rem-graph-install--uninstall--wire-up-ai-agents)列出了各 Agent 使用的配置文件。
+重复运行会原地幂等更新，保留同一文件中的其他 MCP 服务和用户自定义 Hooks。对于在项目目录外启动 MCP 服务的编辑器（Kiro、Zed、VS Code、Cursor / Grok Build、Trae、Qoder），项目级安装会自动追加 `--path <project>`。[CLI 参考](../../cli.md#rem-graph-install--uninstall--wire-up-ai-agents)列出了各 Agent 使用的配置文件。
 
 ## 给 AI Agent 的分步安装手册（Step-by-step Runbook）
 
@@ -65,12 +67,12 @@ rem-graph install --target=claude,antigravity,codex,grok-build --yes --init
    ```sh
    rem-graph status .
    ```
-   确认输出 `OK (details: status -v | commands: --help)`（需要完整 `files`/`nodes`/`edges` 统计或 JSON 字段时再加 `-v` / `--json`；仅当 `.rem-graph/rem-graph.db` 或 `.rem-graph/layer.json` 存在时，guard hooks 才会生效）。
+   确认输出 `OK (details: status -v | commands: --help)`（需要完整文件/节点/边统计或 `--json` 字段如 `fileCount`、`nodeCount`、`edgeCount` 时再加 `-v` 或 `--json`；仅当 `.rem-graph/rem-graph.db` 或 `.rem-graph/layer.json` 存在时，guard hooks 才会生效）。
 2. **检查 Skill 状态：**
    ```sh
    rem-graph skill status
    ```
-   确认目标客户端的 Skill 均为 `current`。
+   确认目标客户端的 Skill 均为 `up to date`。
 3. **检查 Hooks 文件：**
    - **Claude Code**：`.claude/settings.json` 包含指向 `.claude/hooks/rem-graph/` 的 `PreToolUse`、`SessionStart`、`UserPromptSubmit`、`SubagentStart`。
    - **Antigravity**：`.agents/hooks.json` 包含 `rem-graph-search-guard`、`rem-graph-read-guard`、`rem-graph-ponytail`。

@@ -2,7 +2,7 @@
 
 Declare once which symbols, events, jobs, UI screens, configs, and tests make up a real business behavior—so every `explore`, `node`, `impact`, and `semantic` answer surfaces the full workflow automatically.
 
-<ScreenFigure src="/rem-graph-flows-light.webp" dark="/rem-graph-flows-dark.webp" width="2160" height="870" eager alt="How RemGraph links declared business flow JSON files to indexed symbols and surfaces flow steps in explore, node, impact, and rem_graph_flow answers." />
+<FlowDiagram kind="business-flows" locale="en" aria-label="How RemGraph links declared business flow JSON files to indexed symbols and verifies flow steps in CI." caption="Declared business flows link entry points, events, UI, and tests to real symbols—verified automatically by rem-graph flows check." />
 
 ## Business flows vs. project terms
 
@@ -61,7 +61,7 @@ Each flow is one JSON file named `<id>.json` inside `.rem-graph/flows/` (or the 
 
 **Schema rules:**
 
-- **Required top-level keys**: `id` (must match the filename; letters, digits, `-`, `_`, `.` only), `title`, `description`, `steps`. Optional: `phrases`, `related`. Unknown keys are refused (that flow is skipped while other flows still load).
+- **Required top-level keys**: `id` (must match the filename; letters, digits, `-`, `_`, `.` only, and must not start with `.`), `title`, `description`, `steps`. Optional: `phrases`, `related`. Unknown keys are refused (that flow is skipped while other flows still load).
 - **Step fields**: `role` plus `symbol`, `file`, or both. Optional: `kind` (`method`, `class`, `component`, ...), `via` (how control crosses a non-static boundary), and `note` (a short warning where someone extending the feature could go wrong).
 - **Standard roles**: `entry`, `guard`, `logic`, `storage`, `event`, `job`, `ui`, `config`, `test`. Other roles are accepted with a warning.
 - **Avoid shared utilities**: Never list generic loggers, base repositories, or config loaders as steps—every answer containing that helper would claim your flow, and answers display at most three flows.
@@ -86,7 +86,7 @@ name = "my-project"
 dir = "docs/flows"
 ```
 
-Every `flows` subcommand also accepts `--dir <path>` to override local config in CI environments. Because flows are read on every query, edits take effect immediately without running `rem-graph sync`.
+Flow inspection, validation, and import subcommands (`list`, `show`, `touched`, `check`, `import`) accept `--dir <path>` to override `[flows] dir` in CI (`flows guide` takes no flags; `flows draft` prints JSON to stdout without reading or writing the flows directory). Because flows are read on every query, edits take effect immediately without running `rem-graph sync`.
 
 ### Step 4: Verify resolution and inspect the rendered skeleton
 

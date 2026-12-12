@@ -80,14 +80,15 @@ it automatically:
 }
 ```
 
-**Default (no `-p`):** `tools/list` always returns the full tool surface, even
-before a project is resolved. When the server resolves a default project — the
-working directory is at or inside an indexed project (find-up), an unindexed
-workspace root contains exactly one indexed child, or the client sends
-`rootUri`/`workspaceFolders`/`roots` — all tools work with `projectPath`
-optional. When it cannot resolve one, tools are still listed but `projectPath`
-is marked required in each tool's schema; the agent must then pass it per call.
-Multiple indexed children are listed and never guessed. See
+**Default (no `-p`):** `tools/list` always exposes the default 6-tool surface
+(or the `REM_GRAPH_MCP_TOOLS` allowlist, while all 12 tools remain callable via
+`tools/call`), even before a project is resolved. When the server resolves a
+default project — the working directory is at or inside an indexed project
+(find-up), an unindexed workspace root contains exactly one indexed child, or
+the client sends `rootUri`/`workspaceFolders`/`roots` — all tools work with
+`projectPath` optional. When it cannot resolve one, tools are still listed but
+`projectPath` is marked required in each tool's schema; the agent must then pass
+it per call. Multiple indexed children are listed and never guessed. See
 [Project resolution](#project-resolution) for the full three-case breakdown.
 **Optional `-p <path>` / `--path <path>`:** pin the server to one fixed project
 regardless of cwd (e.g.
@@ -101,19 +102,20 @@ Gemini CLI, Antigravity IDE, Kiro, Trae, Qoder, Zed, Zuno, VS Code
 
 ## Codex CLI — global and project-local config
 
-Codex accepts the same TOML entry at two locations:
+`rem-graph install` is **project-local only** (`--global` / `--location global`
+is rejected so user-wide configs are never modified). Running
+`rem-graph install --target=codex --yes` from the project root writes:
 
-- global: `~/.codex/config.toml`, with managed instructions in
-  `~/.codex/AGENTS.md`;
-- local: `<project>/.codex/config.toml`, with managed instructions in the
-  project-root `AGENTS.md` and the Skill in `.agents/skills/rem-graph`.
+- `<project>/.codex/config.toml` (MCP server entry);
+- `<project>/AGENTS.md` (managed RemGraph instructions block);
+- `<project>/.agents/skills/rem-graph` (embedded skill) and project-local hooks.
 
-Run `rem-graph install --target=codex --local --yes` from the project root for
-the local form. `--print-config=codex --local` prints the project snippet
-without writing. Local uninstall removes only local RemGraph markers/files and
-does not touch the global entry. Codex disables project-layer configuration for
-untrusted repositories, so mark the project trusted in Codex before expecting
-the local MCP server to appear.
+`--print-config=codex` prints the project snippet without writing. `rem-graph
+uninstall --target=codex` removes only local RemGraph markers/files and never
+touches `~/.codex/config.toml` or `~/.codex/AGENTS.md` (if you want a user-wide
+Codex entry, configure `~/.codex/config.toml` manually). Codex disables
+project-layer configuration for untrusted repositories, so mark the project
+trusted in Codex before expecting the local MCP server to appear.
 
 ---
 
@@ -133,17 +135,16 @@ Zuno uses an `mcp.<name>` wrapper and a string-array command:
 }
 ```
 
-Run `rem-graph install --target=zuno --global` for
-`$XDG_CONFIG_HOME/zuno/zuno.json[c]` (normally
-`~/.config/zuno/zuno.json[c]`), or `--local` for
-`.zuno/zuno.json[c]`. Existing JSONC comments and sibling MCP entries are
-preserved. A pre-existing `mcp.rem-graph-mcp-server` entry is migrated to the
-canonical `mcp.rem-graph` key.
+Run `rem-graph install --target=zuno --yes` from the project root to write
+`.zuno/zuno.json[c]` (`rem-graph install` is project-local only; `--global` is
+rejected — edit `$XDG_CONFIG_HOME/zuno/zuno.json[c]` manually if you want a
+user-wide entry). Existing JSONC comments and sibling MCP entries are preserved.
+A pre-existing `mcp.rem-graph-mcp-server` entry is migrated to the canonical
+`mcp.rem-graph` key.
 
-The installer also manages only the fenced RemGraph block in Zuno's
-`AGENTS.md`: global `$XDG_CONFIG_HOME/zuno/AGENTS.md`, or the project-root
-`AGENTS.md` for a local install. `rem-graph skill update --target=zuno` refreshes
-that block together with the shared `.agents/skills/rem-graph/SKILL.md`.
+The installer also manages only the fenced RemGraph block in the project-root
+`AGENTS.md`. `rem-graph skill update --target=zuno` refreshes that block
+together with `.agents/skills/rem-graph/SKILL.md`.
 
 ---
 
@@ -164,15 +165,18 @@ it uses a `context_servers` key, and the entry has **no `type` field**:
 }
 ```
 
-**Global vs. project-level path constraint.** Zed's global user settings
+**Global vs. project-level path constraint.** `rem-graph install` is
+**project-local only** (`--global` is rejected). Zed's user-wide settings
 (`~/.config/zed/settings.json` on Linux and macOS; `%APPDATA%\Zed\settings.json`
-on Windows) cannot inject a per-project `--path` — there is no `${workspaceFolder}`
-expansion in Zed's `context_servers` args. A global entry therefore runs
-read-only off whatever index the working directory resolves to.
+on Windows) cannot inject a per-project `--path` — there is no
+`${workspaceFolder}` expansion in Zed's `context_servers` args — so a manually
+configured global entry runs read-only off whatever index the working directory
+resolves to.
 
 To pin a project's server to an absolute path and get live per-project indexing,
-run `rem-graph init --target=zed` inside the project. This writes a
-**project-level** `.zed/settings.json` with the absolute `--path` baked in:
+run `rem-graph install --target=zed` or `rem-graph init --target=zed` inside the
+project. Both write a **project-level** `.zed/settings.json` with the absolute
+`--path` baked in:
 
 ```jsonc
 {
@@ -189,9 +193,6 @@ run `rem-graph init --target=zed` inside the project. This writes a
 This is the **only** way to give Zed a per-project path. Without it the server
 falls back to home safe mode if Zed's CWD cannot find an indexed project via
 find-up.
-
-Run `rem-graph install --target=zed` to write the bare global entry, or
-`rem-graph init --target=zed` inside a project to write the project-level entry.
 
 ### Zed over SSH (remote development)
 
@@ -248,7 +249,21 @@ view. That matters because MCP hosts commonly permit plain `http` only for
 localhost and require `https` for anything remote (Kiro enforces exactly this).
 Forwarding keeps you on the localhost side of that rule without terminating TLS.
 
-`rem-graph install --target=zed` writes this HTTP entry into your `settings.json`
+**HTTP host guard & runtime timeouts.** By default `serve --http` accepts any
+`Host` header (so MCP Inspector, Zed, and `curl` connect out of the box). To
+enable strict DNS-rebinding protection, set `REM_GRAPH_HTTP_ALLOWED_HOSTS` to a
+comma-separated list of allowed hosts (e.g. `localhost,code-server:12025`); the
+loopback defaults (`localhost`, `127.0.0.1`, `::1`) plus the actual bind
+authority are always allowed alongside the listed hosts, and any other `Host`
+returns HTTP 403. Leaving `REM_GRAPH_HTTP_ALLOWED_HOSTS` unset, blank, or
+including `*` keeps the guard open. The legacy `REM_GRAPH_HTTP_ALLOW_ANY_HOST`
+flag is still honored at lower precedence for backward compatibility. For both
+stdio and HTTP transports, `REM_GRAPH_MCP_TOOL_TIMEOUT_SECS` caps how long a
+client waits for a single tool call (default `60` seconds; `0` disables the
+timeout; past it the call returns an `isError` result while its work finishes in
+the background).
+
+`rem-graph install --target=zed` writes this HTTP entry into your `.zed/settings.json`
 as a `//`-commented alternative next to the active stdio entry, marked RECOMMENDED
 for remote — uncomment it rather than typing it out.
 
@@ -341,7 +356,7 @@ so their `rem_graph_flow` hint also names `rem-graph flows show <id>`.
 | `rem_graph_status`   | Index status summary (files/nodes/edges/DB size/stale files).                                                                                                                                                                                           |
 | `rem_graph_files`    | List indexed files by project-relative path prefix. The glob always matches the full path: use `{"path":"tests","pattern":"tests/*map*"}` for direct children. Omit `pattern` to inspect indexed candidates. Only `**` crosses `/`; braces are literal. |
 | `rem_graph_check`    | Circular-dependency detection. Returns each cycle as `a.ts -> b.ts -> a.ts`.                                                                                                                                                                            |
-| `rem_graph_export`   | Whole-graph NetworkX node-link JSON export with optional PageRank centrality.                                                                                                                                                                           |
+| `rem_graph_export`   | Whole-graph NetworkX node-link JSON export; always includes PageRank centrality over MCP (accepts only `projectPath`; `--no-centrality` is CLI-only).                                                                                                   |
 | `rem_graph_semantic` | Semble's hybrid search over the indexed chunks: file paths, line ranges, symbol names and snippets; graph neighbors of a spelled name.                                                                                                                  |
 | `rem_graph_flow`     | The project's declared business flows: the list, or one flow's skeleton.                                                                                                                                                                                |
 
@@ -596,8 +611,9 @@ explore_note = false
 ```
 
 A table or `[terms]` section that cannot be read never fails a query: the query
-is searched as asked and a warning goes to stderr (`daemon.log` when the daemon
-answers). That includes a table that is a symlink, not a regular file or over
+is searched as asked and a warning goes to stderr (`daemons/root.log`, or
+`daemons/<k>.log` for a buffer region, when the daemon answers). That includes a
+table that is a symlink, not a regular file or over
 1 MiB. Phrases that match the same words (or one key written twice) are warned
 about the same way and none of them applies; the rest of the table does. An
 unknown key in `[terms]` is warned about and ignored.

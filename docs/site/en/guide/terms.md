@@ -2,7 +2,7 @@
 
 Bridge the vocabulary your team uses in tickets, chats, and product specs to the exact symbol names in your codebase—without changing a single line of application code.
 
-<ScreenFigure src="/rem-graph-terms-light.webp" dark="/rem-graph-terms-dark.webp" width="2160" height="870" eager alt="How RemGraph's Terms Gate maps a domain phrase from a query to declared code symbols before running explore and semantic search." />
+<FlowDiagram kind="terms-hybrid" locale="en" aria-label="How RemGraph's Terms Gate maps a domain phrase from a query to declared code symbols before running explore and semantic search." caption="Terms Gate expands team domain phrases deterministically to exact code symbols before local hybrid search runs—zero LLM calls." />
 
 ## When to use a term vs. a business flow
 

@@ -2,7 +2,7 @@
 
 在几秒内为每个 Git worktree 与并行编码助手提供分支隔离的代码图谱视图——无需复制数 GB 的完整索引。
 
-<ScreenFigure src="/rem-graph-layer-lens-light.webp" dark="/rem-graph-layer-lens-dark.webp" width="2160" height="1200" eager alt="RemGraph 的 Layer-Lens 如何共享位于 main 分支的根索引，同时让每个特性或工单 worktree 仅保存自身分支的增量变更。" />
+<FlowDiagram kind="layer-lens-overview" locale="zh" aria-label="RemGraph 的 Layer-Lens 如何共享位于 main 分支的根索引，同时让每个特性或工单 worktree 仅保存自身分支的增量变更。" caption="主分支上的一份共享 SQLite/FTS5 根索引同时服务多个分支隔离的子工作树层（8.1 s · 3.0 MiB 增量）。" />
 
 ## 为什么需要 Layer-Lens？
 
@@ -42,7 +42,7 @@
 rem-graph init ~/src/app
 ```
 
-**验证：** 确认 `git -C ~/src/app status --short` 输出为空，且 `rem-graph status ~/src/app` 显示 `current`。
+**验证：** 确认 `git -C ~/src/app status --short` 输出为空，且 `rem-graph status ~/src/app` 输出 `OK (details: status -v | commands: --help)`（`status -v` 显示 `Index is up to date`，`--json` 返回 `"extractionStatus": "current"`）。
 
 ### 步骤 2：创建 Git worktree 并挂载子层
 
@@ -62,14 +62,14 @@ rem-graph init ~/src/app-ticket-1 --parent ~/src/app
 
 ### 步骤 3：查看分层状态与后台进程信息
 
-使用 `rem-graph layers` 查看仓库级分层概览，使用 `rem-graph status -v`（或 `--json`）查看单个工作树详情：
+使用 `rem-graph layers` 查看仓库级分层概览，使用 `rem-graph status --json`（或用 `-v` 查看精简摘要）查看单个工作树详情：
 
 ```bash
 # 列出所有层、父层、工作树状态、各自持有的文件数、锚定 pin 与 reanchorDue
 rem-graph layers ~/src/app
 
-# 查看子工作树详细状态（含 layerEpoch、pins、reanchorDue、vectorSource）
-rem-graph status -v ~/src/app-ticket-1
+# 查看子工作树分层元数据详情（含 layerEpoch、pins、reanchorDue、vectorSource）
+rem-graph status --json ~/src/app-ticket-1
 ```
 
 在分层索引的 `status --json` 输出中：
@@ -144,7 +144,7 @@ rem-graph layers prune --merged -p ~/src/app
 | 将子工作树挂载到父层                                    | `rem-graph init ~/src/app-ticket-1 --parent ~/src/app` |
 | 自动挂载 `ticket/<f>/<id>` 到 `buffer/<f>`（或 `main`） | `rem-graph init ~/src/app-t2 --parent`                 |
 | 查看全部层、锚点与保留的旧记录                          | `rem-graph layers ~/src/app`                           |
-| 查看单个子工作树详细层状态                              | `rem-graph status -v ~/src/app-ticket-1`               |
+| 查看单个子工作树详细层状态                              | `rem-graph status --json ~/src/app-ticket-1`           |
 | 变基 / 合并后重锚定子层                                 | `rem-graph sync --reanchor ~/src/app-ticket-1`         |
 | 移除单个子工作树分层                                    | `rem-graph uninit --force ~/src/app-ticket-1`          |
 | 移除已删除工作树的分支层                                | `rem-graph layers rm <branch> -p ~/src/app`            |

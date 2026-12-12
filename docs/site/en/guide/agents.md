@@ -3,6 +3,8 @@
 This page shows how to give a coding agent or an editor access to RemGraph's index over MCP, and what the agent can
 then ask.
 
+<FlowDiagram kind="agentic-mcp-worktrees" locale="en" aria-label="How multiple coding agents connect to RemGraph over local MCP stdio or HTTP across shared indexes and isolated worktrees." caption="Coding agents query RemGraph deterministically over local MCP (stdio or loopback HTTP) with zero cloud upload." />
+
 RemGraph runs as an MCP server. An agent that has it configured asks structural questions with tool calls instead of
 searching and reading files one by one, and gets back the relevant source together with the calls between it.
 
@@ -21,7 +23,7 @@ and writes:
    `large-read-guard`, and `ponytail` (self-contained, auto-dedupes if Ponytail is already installed
    globally) for **Claude Code** (`.claude/`), **Antigravity** (`.agents/`), **Codex** (`.codex/`),
    and **Cursor / Grok Build** (`.cursor/`, `--target=cursor` or `--target=grok-build`).
-3. **Embedded RemGraph skill** (`SKILL.md` + `.rem-graph-skill.json`) into each target's project
+3. **Embedded RemGraph skill** (`SKILL.md`, `references/{layers,queries,vocabulary}.md`, and `.rem-graph-skill.json`) into each target's project
    skill directory.
 4. **Root project instructions**: creates or updates the marker-fenced RemGraph block in both
    `<project>/AGENTS.md` and `<project>/CLAUDE.md` while preserving all existing user text.
@@ -30,7 +32,10 @@ and writes:
 
 Supported agents and editors: Claude Code, Cursor / Grok Build (`cursor`, `grok-build`, `grokbuild`,
 `grok`), Codex CLI, opencode, Hermes Agent, Gemini CLI, Antigravity IDE, Kiro, Trae, Qoder, Zed,
-Zuno, VS Code (GitHub Copilot), GitHub Copilot CLI and JetBrains IDEs (GitHub Copilot).
+Zuno, VS Code (GitHub Copilot), GitHub Copilot CLI and JetBrains IDEs (GitHub Copilot). Because
+`rem-graph install` is strictly project-local (`--global` is rejected), global-only targets
+(**Hermes Agent**, **GitHub Copilot CLI**, and **JetBrains IDEs**) are skipped by `rem-graph install`
+and require manual MCP registration in their user-level config.
 
 | You want to                                               | Run                                                                           |
 | --------------------------------------------------------- | ----------------------------------------------------------------------------- |
@@ -42,7 +47,7 @@ Zuno, VS Code (GitHub Copilot), GitHub Copilot CLI and JetBrains IDEs (GitHub Co
 
 Running `install` again updates entries in place and leaves sibling MCP servers and user-authored
 hooks intact. For editors that start the MCP server outside the project (Kiro, Zed, VS Code,
-Cursor / Grok Build), local installs pin `--path <project>` automatically. See the
+Cursor / Grok Build, Trae, Qoder), local installs pin `--path <project>` automatically. See the
 [CLI reference](../../../cli.md#rem-graph-install--uninstall--wire-up-ai-agents) for per-agent file
 paths.
 
@@ -90,7 +95,7 @@ rem-graph install --target=claude,antigravity,codex,grok-build --yes --init
    ```sh
    rem-graph skill status
    ```
-   Confirm the installed skill is `current` for each target.
+   Confirm the installed skill is `up to date` for each target.
 3. **Hooks on disk:**
    - **Claude Code:** `.claude/settings.json` has `PreToolUse`, `SessionStart`, `UserPromptSubmit`,
      `SubagentStart` entries pointing to `.claude/hooks/rem-graph/`.
