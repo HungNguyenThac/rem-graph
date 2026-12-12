@@ -1669,21 +1669,30 @@ pub enum MissingSymbols {
 /// purpose (a file over the size limit, a file-level-only language).
 #[must_use]
 pub fn missing_symbols(file: &rem_graph_core::types::FileRecord) -> Option<MissingSymbols> {
-    let collapsed = file
-        .errors
+    missing_symbols_for_fields(file.language, file.node_count, &file.errors)
+}
+
+/// Classify a file from its health-relevant fields alone (no `size` or
+/// `modified_at` needed).
+#[must_use]
+pub fn missing_symbols_for_fields(
+    language: Language,
+    node_count: i64,
+    errors: &[String],
+) -> Option<MissingSymbols> {
+    let collapsed = errors
         .iter()
         .any(|error| error.contains(PARSE_COLLAPSE_WARNING));
-    if file.node_count > 0 {
+    if node_count > 0 {
         return collapsed.then_some(MissingSymbols::ParseError);
     }
-    if is_file_level_only_language(file.language) {
+    if is_file_level_only_language(language) {
         return None;
     }
-    if file.errors.is_empty() {
+    if errors.is_empty() {
         return Some(MissingSymbols::NeedsReindex);
     }
-    let skipped_for_size = file
-        .errors
+    let skipped_for_size = errors
         .iter()
         .all(|error| error.starts_with(SIZE_SKIP_PREFIX));
     (!skipped_for_size).then_some(MissingSymbols::ParseError)

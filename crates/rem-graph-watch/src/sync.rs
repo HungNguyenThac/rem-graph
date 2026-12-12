@@ -389,6 +389,35 @@ pub fn pending_project_changes_with_reader(
 /// lease across thousands of B-tree seeks.
 const GIT_FAST_POINT_LOOKUP_LIMIT: usize = 512;
 
+/// [`pending_project_changes_with_reader`] reusing a [`crate::GitPendingMeta`]
+/// already captured under the caller's first short lease, avoiding a duplicate
+/// store open on the clean git fast path.
+pub fn pending_project_changes_from_meta_with_reader(
+    project_root: impl AsRef<Path>,
+    meta: crate::GitPendingMeta,
+    open_store: impl FnMut() -> Option<Store>,
+) -> Result<Option<PendingChanges>> {
+    Ok(
+        pending_project_changes_detailed_from_meta_with_reader(project_root, meta, open_store)?
+            .map(|(pending, _)| pending),
+    )
+}
+
+/// [`pending_project_changes_from_meta_with_reader`] together with the
+/// [`PendingSource`] that answered.
+pub fn pending_project_changes_detailed_from_meta_with_reader(
+    project_root: impl AsRef<Path>,
+    meta: crate::GitPendingMeta,
+    open_store: impl FnMut() -> Option<Store>,
+) -> Result<Option<(PendingChanges, PendingSource)>> {
+    pending_project_changes_detailed_from_meta_with_reader_limit(
+        project_root.as_ref(),
+        meta,
+        open_store,
+        GIT_FAST_POINT_LOOKUP_LIMIT,
+    )
+}
+
 /// [`pending_project_changes_with_reader`] together with the [`PendingSource`]
 /// that answered.
 pub fn pending_project_changes_detailed_with_reader(
@@ -407,9 +436,6 @@ fn pending_project_changes_detailed_with_reader_limit(
     mut open_store: impl FnMut() -> Option<Store>,
     point_lookup_limit: usize,
 ) -> Result<Option<(PendingChanges, PendingSource)>> {
-    let paths = index_paths(project_root)?;
-    let scope = ProjectScope::load(project_root, &paths)?;
-
     // Lease #1: read ONLY the 2 metadata rows needed to run git's fast path,
     // then drop the store immediately before spawning any git subprocess.
     let meta = {
@@ -418,6 +444,22 @@ fn pending_project_changes_detailed_with_reader_limit(
         };
         crate::git_pending::GitPendingMeta::read(&store)?
     };
+    pending_project_changes_detailed_from_meta_with_reader_limit(
+        project_root,
+        meta,
+        open_store,
+        point_lookup_limit,
+    )
+}
+
+fn pending_project_changes_detailed_from_meta_with_reader_limit(
+    project_root: &Path,
+    meta: crate::git_pending::GitPendingMeta,
+    mut open_store: impl FnMut() -> Option<Store>,
+    point_lookup_limit: usize,
+) -> Result<Option<(PendingChanges, PendingSource)>> {
+    let paths = index_paths(project_root)?;
+    let scope = ProjectScope::load(project_root, &paths)?;
 
     if let Some(candidates) = crate::git_pending::collect_git_candidates(
         project_root,

@@ -146,6 +146,14 @@ fn cli_and_mcp_status_see_clean_committed_delta_without_mutating_the_index() {
         "the regression requires a clean working tree"
     );
 
+    let compact = rem_graph(root, &["status", "."]);
+    assert!(
+        compact.contains(
+            "Pending sync: 1 added, 1 modified, 1 removed (run `rem-graph sync`; use `--verbose` to list files)"
+        ),
+        "compact status must still report pending counts: {compact}"
+    );
+
     let before = fs::read(&db).unwrap();
     let value: Value =
         serde_json::from_str(&rem_graph(root, &["status", ".", "--json"])).expect("status JSON");
@@ -177,6 +185,10 @@ fn cli_and_mcp_status_see_clean_committed_delta_without_mutating_the_index() {
     );
 
     rem_graph(root, &["sync", ".", "--quiet"]);
+    assert_eq!(
+        rem_graph(root, &["status", "."]).trim(),
+        "OK (details: status -v | commands: --help)"
+    );
     let clean: Value = serde_json::from_str(&rem_graph(root, &["status", ".", "--json"]))
         .expect("clean status JSON");
     assert_eq!(clean["pendingChanges"]["added"], 0);

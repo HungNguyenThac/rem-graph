@@ -621,13 +621,15 @@ pub(crate) fn extend_for_incremental(
 /// git's fast path can answer without holding the index lease or loading the
 /// `files` table.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct GitPendingMeta {
+pub struct GitPendingMeta {
     pub(crate) git_pending: Option<String>,
     pub(crate) shopify_themes: Option<BTreeSet<String>>,
 }
 
 impl GitPendingMeta {
-    pub(crate) fn read(store: &Store) -> Result<Self> {
+    /// Capture the 2 persisted metadata rows needed to evaluate git's fast
+    /// path outside the shared index lease.
+    pub fn read(store: &Store) -> Result<Self> {
         Ok(Self {
             git_pending: store.get_project_metadata(GIT_PENDING_KEY)?,
             shopify_themes: crate::shopify_themes::read_row(store)?,

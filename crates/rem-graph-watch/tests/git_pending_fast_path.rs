@@ -16,9 +16,11 @@ use rem_graph_core::IndexPaths;
 use rem_graph_store::Store;
 use rem_graph_watch::git_pending_hooks;
 use rem_graph_watch::{
-    GIT_PENDING_KEY, PendingChanges, PendingSnapshot, PendingSource, pending_full_inventory,
-    pending_project_changes_detailed, pending_project_changes_detailed_from_snapshot,
-    pending_project_changes_detailed_with_reader, sync_changed_paths, sync_project_once,
+    GIT_PENDING_KEY, GitPendingMeta, PendingChanges, PendingSnapshot, PendingSource,
+    pending_full_inventory, pending_project_changes_detailed,
+    pending_project_changes_detailed_from_meta_with_reader,
+    pending_project_changes_detailed_from_snapshot, pending_project_changes_detailed_with_reader,
+    sync_changed_paths, sync_project_once,
 };
 
 /// Repository-selection variables a git hook exports; a test repo must ignore
@@ -1381,4 +1383,103 @@ fn pending_with_reader_rejects_torn_snapshot_and_tolerates_vanished_files() {
     assert!(outcome.0.added.is_empty(), "{:?}", outcome.0);
     assert!(outcome.0.modified.is_empty(), "{:?}", outcome.0);
     assert_eq!(outcome.0.removed, vec!["src/a.ts".to_string()]);
+}
+
+#[test]
+fn pending_from_meta_with_reader_avoids_any_extra_open_when_clean_and_matches_dirty() {
+    let _hooks = hooks_guard();
+    let Some(repo) = indexed("meta-reader-zero-extra-open") else {
+        return;
+    };
+
+    // Clean GitFastPath: reusing `GitPendingMeta` captured under Lease #1 must
+    // require ZERO additional store opens.
+    let meta = {
+        let store = repo.store();
+        GitPendingMeta::read(&store).unwrap()
+    };
+    let mut clean_extra_opens = 0usize;
+    let clean = pending_project_changes_detailed_from_meta_with_reader(&repo.root, meta, || {
+        clean_extra_opens += 1;
+        Some(repo.store())
+    })
+    .unwrap()
+    .expect("clean probe answered");
+    assert_eq!(clean.1, PendingSource::GitFastPath);
+    assert!(clean.0.is_empty());
+    assert_eq!(
+        clean_extra_opens, 0,
+        "clean git fast path with pre-read meta must not open any second lease"
+    );
+
+    // Dirty GitFastPath: opens exactly 1 extra lease for K point lookups and
+    // matches the reference answer identically.
+    repo.write("src/a.ts", "export const a = 77;\n");
+    repo.write("src/new.ts", "export const n = 1;\n");
+    fs::remove_file(repo.root.join("src/b.ts")).unwrap();
+    let expected = repo.pending();
+    assert_eq!(expected.1, PendingSource::GitFastPath);
+    let dirty_meta = {
+        let store = repo.store();
+        GitPendingMeta::read(&store).unwrap()
+    };
+    let mut dirty_extra_opens = 0usize;
+    let dirty =
+        pending_project_changes_detailed_from_meta_with_reader(&repo.root, dirty_meta, || {
+            dirty_extra_opens += 1;
+            Some(repo.store())
+        })
+        .unwrap()
+        .expect("dirty probe answered");
+    assert_eq!(dirty, expected);
+    assert_eq!(dirty_extra_opens, 1);
+
+    // Stale metadata between Lease #1 (`meta` capture) and Lease #2: a
+    // concurrent sync updates `git_pending` before Lease #2 opens, so the
+    // probe must abort cleanly with `Ok(None)`.
+    let stale_meta = {
+        let store = repo.store();
+        GitPendingMeta::read(&store).unwrap()
+    };
+    let mut stale_opens = 0usize;
+    let stale =
+        pending_project_changes_detailed_from_meta_with_reader(&repo.root, stale_meta, || {
+            stale_opens += 1;
+            sync_project_once(&repo.root).expect("concurrent sync succeeds");
+            Some(repo.store())
+        })
+        .unwrap();
+    assert_eq!(stale_opens, 1);
+    assert!(
+        stale.is_none(),
+        "stale pre-read GitPendingMeta must abort cleanly instead of tearing snapshots"
+    );
+
+    // FullInventory fallback when `GIT_PENDING_KEY` is absent: opens 1 extra
+    // lease to snapshot `files` and matches the reference answer identically.
+    let paths = IndexPaths::resolve(&repo.root, rem_graph_dir().as_deref()).unwrap();
+    rusqlite::Connection::open(paths.current_db())
+        .unwrap()
+        .execute(
+            "DELETE FROM l_project_metadata WHERE key = ?1",
+            [GIT_PENDING_KEY],
+        )
+        .unwrap();
+    repo.write("src/a.ts", "export const a = 88;\n");
+    let expected_full = repo.pending();
+    assert_eq!(expected_full.1, PendingSource::FullInventory);
+    let fallback_meta = {
+        let store = repo.store();
+        GitPendingMeta::read(&store).unwrap()
+    };
+    let mut fallback_opens = 0usize;
+    let fallback =
+        pending_project_changes_detailed_from_meta_with_reader(&repo.root, fallback_meta, || {
+            fallback_opens += 1;
+            Some(repo.store())
+        })
+        .unwrap()
+        .expect("fallback probe answered");
+    assert_eq!(fallback, expected_full);
+    assert_eq!(fallback_opens, 1);
 }
