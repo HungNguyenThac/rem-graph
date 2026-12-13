@@ -320,21 +320,28 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
                   href: "/layer-lens",
                   badge: "LAYERS",
                 },
+                {
+                  title: "Terms Gate & Search",
+                  desc: "17% → 96% hit rate + BM25/FTS5 + 32 MB embeddings",
+                  href: "/search",
+                  badge: "96% HIT",
+                },
+                {
+                  title: "Business Flows",
+                  desc: "Declared multi-step workflows, guardrails & CI checks",
+                  href: "/docs/guide/flows",
+                  badge: "FLOWS",
+                },
               ],
             },
             {
-              heading: "ECOSYSTEM",
+              heading: "AGENTS & INTERFACES",
               items: [
                 {
-                  title: "RemGraph Viewer",
-                  desc: "Interactive Symbol, Flow & Architecture Map UI",
-                  href: "/viewer",
-                  badge: "UI",
-                },
-                {
                   title: "CLI & MCP Tools",
-                  desc: "explore, impact, callers, flows, terms & 15+ agents",
+                  desc: "12 MCP tools & CLI parity for 15+ coding agents",
                   href: "/tools",
+                  badge: "MCP",
                 },
                 {
                   title: "Agent Guard Hooks",
@@ -343,9 +350,15 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
                   badge: "HOOKS",
                 },
                 {
-                  title: "Terms Gate & Search",
-                  desc: "17% → 96% hit rate + BM25/FTS5 + 32 MB embeddings",
-                  href: "/search",
+                  title: "RemGraph Viewer",
+                  desc: "Local 127.0.0.1 interactive visualizer across 10 views",
+                  href: "/viewer",
+                  badge: "UI",
+                },
+                {
+                  title: "Download & Install",
+                  desc: "SHA-256 verified binaries for macOS, Linux & Windows",
+                  href: "/download",
                 },
               ],
             },
@@ -369,6 +382,12 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
               heading: "AI WORKLOADS",
               items: [
                 {
+                  title: "Agentic AI (MCP)",
+                  desc: "Deterministic MCP tools for 15+ agents & worktrees",
+                  href: "/agentic-ai",
+                  badge: "MCP",
+                },
+                {
                   title: "Deterministic Code GraphRAG",
                   desc: "Terms Gate + 32 MB embeddings + 9 ms p50 traversal",
                   href: "/graphrag",
@@ -379,20 +398,15 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
                   href: "/ai-memory",
                   badge: "NEW",
                 },
-                {
-                  title: "Agentic AI (MCP)",
-                  desc: "Deterministic MCP tools for 15+ agents & worktrees",
-                  href: "/agentic-ai",
-                },
               ],
             },
             {
               heading: "CODE ANALYSIS",
               items: [
                 {
-                  title: "Risk & Dead Code",
-                  desc: "Blast radius, circular deps & orphan Godot assets",
-                  href: "/risk-and-dead-code",
+                  title: "Execution Flow Tracing",
+                  desc: "Declared business flows, observed calls & CI checks",
+                  href: "/execution-flow-tracing",
                 },
                 {
                   title: "Architecture Exploration",
@@ -400,9 +414,9 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
                   href: "/architecture-exploration",
                 },
                 {
-                  title: "Execution Flow Tracing",
-                  desc: "Declared business flows, observed calls & CI checks",
-                  href: "/execution-flow-tracing",
+                  title: "Risk & Dead Code",
+                  desc: "Blast radius, circular deps & orphan Godot assets",
+                  href: "/risk-and-dead-code",
                 },
               ],
               moreLink: { label: "See all →", href: "/use-cases" },
@@ -439,17 +453,17 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
               ],
             },
             {
-              heading: "HOW TO GET YOU THERE",
+              heading: "PRIVACY & SUPPORT",
               items: [
-                {
-                  title: "Support & Diagnostics",
-                  desc: "Local --debug-log playbooks, issues & maintainer help",
-                  href: "/support",
-                },
                 {
                   title: "Privacy & Local-First",
                   desc: "Zero telemetry, zero cloud egress, zero LLM calls",
                   href: "/docs/privacy",
+                },
+                {
+                  title: "Support & Diagnostics",
+                  desc: "Local --debug-log playbooks, issues & maintainer help",
+                  href: "/support",
                 },
               ],
             },
@@ -469,14 +483,19 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
             {
               items: [
                 {
-                  title: "Engineering Blog",
-                  desc: "Release notes, architecture deep dives & benchmarks",
-                  href: "/blog",
-                },
-                {
                   title: "Quick Start",
                   desc: "Index your first repo and run explore in 2 minutes",
                   href: "/docs/guide/quick-start",
+                },
+                {
+                  title: "CLI & MCP Reference",
+                  desc: "Complete subcommand, flag, hook & MCP tool inventory",
+                  href: "/docs/reference/cli",
+                },
+                {
+                  title: "Benchmarks & Proofs",
+                  desc: "Reproducible Click 8.1.7 & 39k-file monorepo measurements",
+                  href: "/customer-stories",
                 },
                 {
                   title: "System Architecture",
@@ -484,13 +503,13 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
                   href: "/docs/dev/architecture",
                 },
                 {
-                  title: "Benchmarks",
-                  desc: "Click 8.1.7 & 39k-file monorepo measurements",
-                  href: "/docs/dev/benchmark-results",
+                  title: "Engineering Blog",
+                  desc: "Release notes, architecture deep dives & benchmarks",
+                  href: "/blog",
                 },
                 {
                   title: "FAQ",
-                  desc: "Common questions about indexing & agents",
+                  desc: "Common questions about indexing, hooks & agents",
                   href: "/docs/reference/faq",
                 },
               ],
@@ -952,21 +971,28 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
                   href: "/layer-lens",
                   badge: "LAYERS",
                 },
+                {
+                  title: "Terms 网关与混合检索",
+                  desc: "17% → 96% 命中率 + BM25/FTS5 + 32 MB 离线模型",
+                  href: "/search",
+                  badge: "96% HIT",
+                },
+                {
+                  title: "业务流程（Business Flows）",
+                  desc: "声明式多步骤流程、架构约束与 CI 漂移校验",
+                  href: "/docs/guide/flows",
+                  badge: "FLOWS",
+                },
               ],
             },
             {
-              heading: "生态工具",
+              heading: "编码助手与界面",
               items: [
                 {
-                  title: "RemGraph 浏览器查看器",
-                  desc: "交互式符号调用链、业务流程与架构地图",
-                  href: "/viewer",
-                  badge: "UI",
-                },
-                {
                   title: "CLI 与 MCP 工具",
-                  desc: "explore、impact、flows、terms 与 15+ 编码助手",
+                  desc: "12 个 MCP 工具与 CLI 等价支持 15+ 编码助手",
                   href: "/tools",
+                  badge: "MCP",
                 },
                 {
                   title: "Agent 守护钩子",
@@ -975,9 +1001,15 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
                   badge: "HOOKS",
                 },
                 {
-                  title: "Terms 网关与混合检索",
-                  desc: "17% → 96% 命中率 + BM25/FTS5 + 32 MB 离线模型",
-                  href: "/search",
+                  title: "RemGraph 浏览器查看器",
+                  desc: "127.0.0.1 本机交互式 10 视图代码可视化界面",
+                  href: "/viewer",
+                  badge: "UI",
+                },
+                {
+                  title: "下载与安装",
+                  desc: "macOS、Linux 与 Windows 预编译包（SHA-256 校验）",
+                  href: "/download",
                 },
               ],
             },
@@ -1001,6 +1033,12 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
               heading: "AI 编码工作负载",
               items: [
                 {
+                  title: "智能体代码导航 (MCP)",
+                  desc: "为 15+ 编码助手与并行工作树提供确定性 MCP",
+                  href: "/agentic-ai",
+                  badge: "MCP",
+                },
+                {
                   title: "确定性代码 GraphRAG",
                   desc: "Terms Gate + 32 MB 离线词向量 + 9 ms p50 图遍历",
                   href: "/graphrag",
@@ -1011,20 +1049,15 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
                   href: "/ai-memory",
                   badge: "NEW",
                 },
-                {
-                  title: "智能体代码导航 (MCP)",
-                  desc: "为 15+ 编码助手与并行工作树提供确定性 MCP",
-                  href: "/agentic-ai",
-                },
               ],
             },
             {
               heading: "代码架构与分析",
               items: [
                 {
-                  title: "风险与死代码分析",
-                  desc: "影响半径、循环依赖与 Godot 孤立资源审计",
-                  href: "/risk-and-dead-code",
+                  title: "执行流追踪与 CI 门禁",
+                  desc: "业务流声明、实测调用证据与 CI 校验",
+                  href: "/execution-flow-tracing",
                 },
                 {
                   title: "架构探索与映射",
@@ -1032,9 +1065,9 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
                   href: "/architecture-exploration",
                 },
                 {
-                  title: "执行流追踪与 CI 门禁",
-                  desc: "业务流声明、实测调用证据与 CI 校验",
-                  href: "/execution-flow-tracing",
+                  title: "风险与死代码分析",
+                  desc: "影响半径、循环依赖与 Godot 孤立资源审计",
+                  href: "/risk-and-dead-code",
                 },
               ],
               moreLink: { label: "查看全部 →", href: "/use-cases" },
@@ -1071,17 +1104,17 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
               ],
             },
             {
-              heading: "落地与保障",
+              heading: "隐私与支持",
               items: [
-                {
-                  title: "技术支持与诊断",
-                  desc: "本机 --debug-log 排障手册与 GitHub 开源支持",
-                  href: "/support",
-                },
                 {
                   title: "本机优先与隐私",
                   desc: "零遥测、零云端上传、零 LLM 调用",
                   href: "/docs/privacy",
+                },
+                {
+                  title: "技术支持与诊断",
+                  desc: "本机 --debug-log 排障手册与 GitHub 开源支持",
+                  href: "/support",
                 },
               ],
             },
@@ -1101,14 +1134,19 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
             {
               items: [
                 {
-                  title: "工程博客",
-                  desc: "版本发布说明、架构深潜与可复现基准测试",
-                  href: "/blog",
-                },
-                {
                   title: "快速上手",
                   desc: "两分钟完成首个仓库索引与 explore 查询",
                   href: "/docs/guide/quick-start",
+                },
+                {
+                  title: "CLI 与 MCP 参考 (English)",
+                  desc: "子命令、参数、钩子与 MCP 工具完整清单",
+                  href: "/docs/reference/cli",
+                },
+                {
+                  title: "基准实测与案例",
+                  desc: "Click 8.1.7 与 39k 单仓可复现测量数据",
+                  href: "/customer-stories",
                 },
                 {
                   title: "系统架构 (English)",
@@ -1116,13 +1154,13 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
                   href: "/docs/dev/architecture",
                 },
                 {
-                  title: "基准测试结果 (English)",
-                  desc: "Click 8.1.7 与 39k 单仓实测数据",
-                  href: "/docs/dev/benchmark-results",
+                  title: "工程博客",
+                  desc: "版本发布说明、架构深潜与可复现基准测试",
+                  href: "/blog",
                 },
                 {
                   title: "常见问题",
-                  desc: "关于索引、分支隔离与编码助手的常见疑问",
+                  desc: "关于索引、钩子、分支隔离与编码助手的常见疑问",
                   href: "/docs/reference/faq",
                 },
               ],
@@ -1562,34 +1600,41 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
           layout: "wide",
           sections: [
             {
-              heading: "ĐỘNG CƠ CỐT LÕI",
+              heading: "ENGINE CỐT LÕI",
               items: [
                 {
                   title: "RemGraph Engine",
-                  desc: "Đồ thị mã cục bộ Rust + tree-sitter + SQLite/FTS5",
+                  desc: "Đồ thị mã nguồn cục bộ Rust + tree-sitter + SQLite/FTS5",
                   href: "/engine",
                 },
                 {
                   title: "Layer-Lens",
-                  desc: "Lớp delta 3.0 MiB tách nhánh cho nhiều git worktree",
+                  desc: "Lớp delta 3.0 MiB tách nhánh cho nhiều Git worktree",
                   href: "/layer-lens",
                   badge: "LAYERS",
+                },
+                {
+                  title: "Terms Gate & Tìm kiếm",
+                  desc: "Tỉ lệ trúng 17% → 96% + BM25/FTS5 + 32 MB offline",
+                  href: "/search",
+                  badge: "96% HIT",
+                },
+                {
+                  title: "Business Flows",
+                  desc: "Khai báo luồng nghiệp vụ nhiều bước, ràng buộc & CI check",
+                  href: "/docs/guide/flows",
+                  badge: "FLOWS",
                 },
               ],
             },
             {
-              heading: "HỆ SINH THÁI",
+              heading: "AGENT & GIAO DIỆN",
               items: [
                 {
-                  title: "RemGraph Viewer",
-                  desc: "Giao diện xem Symbol, Flow & Bản đồ kiến trúc",
-                  href: "/viewer",
-                  badge: "UI",
-                },
-                {
                   title: "CLI & Công cụ MCP",
-                  desc: "explore, impact, callers, flows, terms & 15+ agent",
+                  desc: "12 tool MCP & CLI tương đương cho 15+ coding agent",
                   href: "/tools",
+                  badge: "MCP",
                 },
                 {
                   title: "Agent Guard Hooks",
@@ -1598,9 +1643,15 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
                   badge: "HOOKS",
                 },
                 {
-                  title: "Terms Gate & Tìm kiếm",
-                  desc: "Tỉ lệ trúng 17% → 96% + BM25/FTS5 + 32 MB offline",
-                  href: "/search",
+                  title: "RemGraph Viewer",
+                  desc: "Trực quan hóa codebase trên 127.0.0.1 với 10 màn hình",
+                  href: "/viewer",
+                  badge: "UI",
+                },
+                {
+                  title: "Tải xuống & Cài đặt",
+                  desc: "Binary kiểm chứng SHA-256 cho macOS, Linux & Windows",
+                  href: "/download",
                 },
               ],
             },
@@ -1624,20 +1675,21 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
               heading: "TÁC VỤ AI",
               items: [
                 {
+                  title: "Agentic AI (MCP)",
+                  desc: "Công cụ MCP xác định cho 15+ agent & đa worktree",
+                  href: "/agentic-ai",
+                  badge: "MCP",
+                },
+                {
                   title: "Code GraphRAG xác định",
                   desc: "Terms Gate + embedding 32 MB + duyệt đồ thị 9 ms p50",
                   href: "/graphrag",
                 },
                 {
                   title: "Bộ nhớ dự án cục bộ",
-                  desc: "Terms & Business Flows lưu trong Git, zero-egress",
+                  desc: "Terms & Business Flows lưu trong Git, không rời máy",
                   href: "/ai-memory",
                   badge: "NEW",
-                },
-                {
-                  title: "Agentic AI (MCP)",
-                  desc: "Công cụ MCP xác định cho 15+ agent & đa worktree",
-                  href: "/agentic-ai",
                 },
               ],
             },
@@ -1645,19 +1697,19 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
               heading: "PHÂN TÍCH MÃ NGUỒN",
               items: [
                 {
-                  title: "Rủi ro & Mã thừa",
-                  desc: "Phạm vi ảnh hưởng, phụ thuộc vòng & kiểm toán Godot",
-                  href: "/risk-and-dead-code",
-                },
-                {
-                  title: "Khám phá Kiến trúc",
-                  desc: "Bản đồ symbol trực quan & phụ thuộc liên mô-đun",
-                  href: "/architecture-exploration",
-                },
-                {
                   title: "Truy vết Luồng thực thi",
                   desc: "Khai báo luồng nghiệp vụ, cạnh gọi & kiểm tra CI",
                   href: "/execution-flow-tracing",
+                },
+                {
+                  title: "Khám phá Kiến trúc",
+                  desc: "Bản đồ symbol trực quan & phụ thuộc liên module",
+                  href: "/architecture-exploration",
+                },
+                {
+                  title: "Rủi ro & Mã thừa",
+                  desc: "Phạm vi ảnh hưởng, phụ thuộc vòng & kiểm tra Godot",
+                  href: "/risk-and-dead-code",
                 },
               ],
               moreLink: { label: "Xem tất cả →", href: "/use-cases" },
@@ -1694,17 +1746,17 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
               ],
             },
             {
-              heading: "TRIỂN KHAI & HỖ TRỢ",
+              heading: "BẢO MẬT & HỖ TRỢ",
               items: [
-                {
-                  title: "Hỗ trợ & Chẩn đoán",
-                  desc: "Lệnh --debug-log cục bộ, issues & kênh bảo trì",
-                  href: "/support",
-                },
                 {
                   title: "Quyền riêng tư cục bộ",
                   desc: "Không telemetry, không đám mây, không gọi LLM",
                   href: "/docs/privacy",
+                },
+                {
+                  title: "Hỗ trợ & Chẩn đoán",
+                  desc: "Lệnh --debug-log cục bộ, issues & kênh bảo trì",
+                  href: "/support",
                 },
               ],
             },
@@ -1724,28 +1776,33 @@ export const HOME_COPY: Record<HomeLocale, HomeCopy> = {
             {
               items: [
                 {
-                  title: "Blog kỹ thuật",
-                  desc: "Ghi chú phát hành, kiến trúc & benchmark tái lập",
-                  href: "/blog",
-                },
-                {
                   title: "Bắt đầu nhanh",
                   desc: "Lập index dự án đầu tiên và chạy explore trong 2 phút",
                   href: "/docs/guide/quick-start",
                 },
                 {
+                  title: "Tham chiếu CLI & MCP (English)",
+                  desc: "Danh mục lệnh con, cờ, hook & tool MCP đầy đủ",
+                  href: "/docs/reference/cli",
+                },
+                {
+                  title: "Benchmark & Kiểm chứng",
+                  desc: "Số liệu tái lập trên Click 8.1.7 & monorepo 39k file",
+                  href: "/customer-stories",
+                },
+                {
                   title: "Kiến trúc hệ thống (English)",
-                  desc: "Bố cục lưu trữ, daemon & đường ống truy vấn MVCC",
+                  desc: "Bố cục lưu trữ, daemon & luồng truy vấn MVCC",
                   href: "/docs/dev/architecture",
                 },
                 {
-                  title: "Kết quả benchmark (English)",
-                  desc: "Số liệu thực tế trên Click 8.1.7 & monorepo 39k tệp",
-                  href: "/docs/dev/benchmark-results",
+                  title: "Blog kỹ thuật",
+                  desc: "Ghi chú phát hành, kiến trúc & benchmark tái lập",
+                  href: "/blog",
                 },
                 {
                   title: "Câu hỏi thường gặp",
-                  desc: "Giải đáp về lập index và tích hợp coding agent",
+                  desc: "Giải đáp về lập index, hook và tích hợp coding agent",
                   href: "/docs/reference/faq",
                 },
               ],
