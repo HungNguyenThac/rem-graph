@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.62.0](https://github.com/HungNguyenThac/rem-graph/compare/v0.61.0...v0.62.0) (2026-12-13)
+
+
+### Features
+
+* **brand:** unify Emerald-to-Teal logo and add Viewer UI favicon ([d329b76](https://github.com/HungNguyenThac/rem-graph/commit/d329b767a3eb3158d6d492e161cf346c2f99939c))
+* **site,ui,docs:** align Emerald brand, expand Viewer UI & /viewer page, reorder navbars, and sync docs ([04dc332](https://github.com/HungNguyenThac/rem-graph/commit/04dc33281d3e9022dc39fcde8167c43979fadb84))
+* **site:** add Guard Hooks to homepage, fix deep-dive links, and polish docs UX ([08ade3b](https://github.com/HungNguyenThac/rem-graph/commit/08ade3b6d3852b955d9f476816ee56a0c38193c1))
+* **site:** add missing feature links and reorder Marketing and Docs navbars ([a88496a](https://github.com/HungNguyenThac/rem-graph/commit/a88496a752f0ab72559c233cc047b757d121a9a0))
+* **site:** expand /viewer with Flows, Terms, Layer-Lens and refine copy ([73000f8](https://github.com/HungNguyenThac/rem-graph/commit/73000f8e04cb6c833458e0824953bed120c034df))
+* **ui:** align viewer Emerald theme, add Flows/Terms/Layer-Lens home cards, and separate Symbol empty view ([4b9b8c3](https://github.com/HungNguyenThac/rem-graph/commit/4b9b8c396ae995fe0257856eeea1640142f2293d))
+
+
+### Bug Fixes
+
+* **site:** restore carousel FlowDiagram specificity and align /viewer locale copy ([bf1ff85](https://github.com/HungNguyenThac/rem-graph/commit/bf1ff85dd8b77d8f683ae9f3cb038e82f57201ec))
+* **site:** restore light-theme image switching in ScreenFigure ([d8485d2](https://github.com/HungNguyenThac/rem-graph/commit/d8485d217f20a3d140cddbbc5b8e5b66bc559657))
+* **ui:** meet WCAG AA contrast on HomeView diagnostic subtitles ([c9e6508](https://github.com/HungNguyenThac/rem-graph/commit/c9e6508a3bf9974485b86689c4e181b56010cf31))
+
 ## [0.61.0](https://github.com/HungNguyenThac/rem-graph/compare/v0.60.0...v0.61.0) (2026-12-12)
 
 
