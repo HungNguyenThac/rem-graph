@@ -546,7 +546,7 @@
 
   .sub {
     margin: 6px 0 14px;
-    color: var(--fg-4);
+    color: var(--fg-3);
     font: var(--t-caption);
   }
 
@@ -631,7 +631,7 @@
   }
 
   .bl .dim {
-    color: var(--fg-4);
+    color: var(--fg-3);
     font: var(--t-caption);
   }
 
