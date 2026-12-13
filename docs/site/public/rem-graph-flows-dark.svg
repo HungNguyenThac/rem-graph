@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 420" width="1120" height="420" role="img" aria-label="RemGraph Business Flows end-to-end pipeline and CI verification (dark theme)">
+  <defs>
+    <linearGradient id="rg-flows-dark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#047857" />
+      <stop offset="100%" stop-color="#0f766e" />
+    </linearGradient>
+    <linearGradient id="rg-flows-dark-bar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#10b981" />
+      <stop offset="100%" stop-color="#14b8a6" />
+    </linearGradient>
+    <marker id="rg-flows-dark-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#10b981" />
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="1118" height="418" rx="16" fill="#0b0f17" stroke="#1e293b" stroke-width="1.5" />
+  <rect x="24" y="1" width="1072" height="3" rx="1.5" fill="url(#rg-flows-dark-bar)" />
+  <g transform="translate(28,22) scale(0.8333)">
+    <rect width="36" height="36" rx="10" fill="url(#rg-flows-dark)" />
+    <rect x="10.75" y="10.75" width="5.5" height="5.5" rx="1.4" fill="none" stroke="#FFFFFF" stroke-width="1.6" />
+    <path d="M16.25 13.5 C 21 13.5 22.5 15 22.5 19" fill="none" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" />
+    <rect x="19" y="19" width="7" height="7" rx="1.8" fill="#FFFFFF" />
+  </g>
+  <text x="70" y="34" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#f1f5f9">Business Flows · Keep Every Change Inside the Real Pipeline</text>
+  <text x="70" y="51" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="11.5" fill="#94a3b8">Bridge async events, queues, UI views &amp; e2e specs with note guardrails and diff-aware CI verification</text>
+  <rect x="966.0" y="25" width="126" height="24" rx="12" fill="#0d261f" stroke="#115e49" stroke-width="1" />
+  <text x="1029.0" y="41.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#6ee7b7">CI: flows check</text>
+  <rect x="828.0" y="25" width="130" height="24" rx="12" fill="#1e293b" stroke="#334155" stroke-width="1" />
+  <text x="893.0" y="41.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#cbd5e1">flows touched</text>
+  <rect x="694.0" y="25" width="126" height="24" rx="12" fill="#0d261f" stroke="#115e49" stroke-width="1" />
+  <text x="757.0" y="41.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#6ee7b7">55 / 55 VERIFIED</text>
+  <line x1="24" y1="68" x2="1096" y2="68" stroke="#1e293b" stroke-width="1" />
+  <text x="28" y="92" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="700" letter-spacing="1" fill="#34d399">01 · DECLARED BUSINESS PIPELINE (.rem-graph/flows/student-enrollment.json)</text>
+  <rect x="28" y="104" width="245" height="104" rx="11" fill="#151e2c" stroke="#243044" stroke-width="1" />
+  <rect x="42" y="116" width="66" height="20" rx="10" fill="#0d261f" stroke="#115e49" stroke-width="1" />
+  <text x="75.0" y="130.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#6ee7b7">entry</text>
+  <text x="42" y="156" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.2" font-weight="700" fill="#f1f5f9">EnrollmentController.create</text>
+  <text x="42" y="175" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" fill="#34d399">HTTP POST /enrollments</text>
+  <text x="42" y="194" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.4" fill="#94a3b8">Entry point matched by flow phrase</text>
+  <line x1="273" y1="156" x2="297" y2="156" stroke="#10b981" stroke-width="1.8" marker-end="url(#rg-flows-dark-arr)" />
+  <rect x="301" y="104" width="245" height="104" rx="11" fill="#0f1e1b" stroke="#059669" stroke-width="1.5" />
+  <rect x="315" y="116" width="66" height="20" rx="10" fill="#0d261f" stroke="#115e49" stroke-width="1" />
+  <text x="348.0" y="130.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#6ee7b7">logic</text>
+  <text x="315" y="156" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.2" font-weight="700" fill="#f1f5f9">EnrollmentService.enroll</text>
+  <text x="315" y="175" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" fill="#34d399">note: extend here, not new svc</text>
+  <text x="315" y="194" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.4" fill="#94a3b8">Anti-duplication guardrail surfaced</text>
+  <line x1="546" y1="156" x2="570" y2="156" stroke="#10b981" stroke-width="1.8" marker-end="url(#rg-flows-dark-arr)" />
+  <rect x="574" y="104" width="245" height="104" rx="11" fill="#151e2c" stroke="#243044" stroke-width="1" />
+  <rect x="588" y="116" width="66" height="20" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1" />
+  <text x="621.0" y="130.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#cbd5e1">event</text>
+  <text x="588" y="156" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.2" font-weight="700" fill="#f1f5f9">EnrollmentCreatedHandler</text>
+  <text x="588" y="175" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" fill="#34d399">via: event enrollment.created</text>
+  <text x="588" y="194" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.4" fill="#94a3b8">Crosses async runtime boundary</text>
+  <line x1="819" y1="156" x2="843" y2="156" stroke="#10b981" stroke-width="1.8" marker-end="url(#rg-flows-dark-arr)" />
+  <rect x="847" y="104" width="245" height="104" rx="11" fill="#151e2c" stroke="#243044" stroke-width="1" />
+  <rect x="861" y="116" width="66" height="20" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1" />
+  <text x="894.0" y="130.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#cbd5e1">test</text>
+  <text x="861" y="156" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.2" font-weight="700" fill="#f1f5f9">test/enrollment.e2e-spec.ts</text>
+  <text x="861" y="175" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" fill="#34d399">File-level e2e spec target</text>
+  <text x="861" y="194" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.4" fill="#94a3b8">Surfaced by flows touched on diff</text>
+  <text x="28" y="232" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="700" letter-spacing="1" fill="#34d399">02 · AUTOMATIC QUERY SURFACING</text>
+  <text x="388" y="232" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="700" letter-spacing="1" fill="#34d399">03 · DIFF-AWARE REVIEW &amp; CI GATE</text>
+  <text x="748" y="232" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="700" letter-spacing="1" fill="#34d399">04 · FLOWS VS. TERMS CONTRACT</text>
+  <rect x="28" y="244" width="344" height="156" rx="11" fill="#151e2c" stroke="#243044" stroke-width="1" />
+  <text x="44" y="270" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.6" font-weight="700" fill="#34d399">explore (multi-word)</text>
+  <text x="44" y="285" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.6" fill="#94a3b8">Opens with ### Flows this question names</text>
+  <text x="44" y="304" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.6" font-weight="700" fill="#34d399">node / impact</text>
+  <text x="44" y="319" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.6" fill="#94a3b8">Displays step badges on every matched symbol</text>
+  <text x="44" y="338" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.6" font-weight="700" fill="#34d399">rem_graph_flow</text>
+  <text x="44" y="353" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.6" fill="#94a3b8">Inspects full skeleton or compact outline</text>
+  <text x="44" y="372" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.6" font-weight="700" fill="#34d399">Git-tracked dir</text>
+  <text x="44" y="387" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.6" fill="#94a3b8">[flows] dir = "docs/flows" (live, no re-sync)</text>
+  <rect x="388" y="244" width="344" height="156" rx="11" fill="#151e2c" stroke="#243044" stroke-width="1" />
+  <text x="404" y="270" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.6" font-weight="700" fill="#34d399">flows draft &lt;sym&gt;</text>
+  <text x="404" y="285" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.6" fill="#94a3b8">Scaffolds JSON skeleton from entry point</text>
+  <text x="404" y="304" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.6" font-weight="700" fill="#34d399">flows touched</text>
+  <text x="404" y="319" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.6" fill="#94a3b8">Lists flows impacted by your git diff</text>
+  <text x="404" y="338" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.6" font-weight="700" fill="#34d399">flows check -p .</text>
+  <text x="404" y="353" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.6" fill="#94a3b8">Fails CI on missing or ambiguous symbols</text>
+  <text x="404" y="372" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.6" font-weight="700" fill="#34d399">55 / 55 resolved</text>
+  <text x="404" y="387" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.6" fill="#94a3b8">Verified cleanly on reference monorepo</text>
+  <rect x="748" y="244" width="344" height="156" rx="11" fill="#151e2c" stroke="#243044" stroke-width="1" />
+  <text x="764" y="270" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.6" font-weight="700" fill="#34d399">Terms answer:</text>
+  <text x="764" y="285" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.6" fill="#94a3b8">"Which symbol do these domain words mean?"</text>
+  <text x="764" y="304" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.6" font-weight="700" fill="#34d399">Flows answer:</text>
+  <text x="764" y="319" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.6" fill="#94a3b8">"What else belongs to this behavior?"</text>
+  <text x="764" y="338" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.6" font-weight="700" fill="#34d399">Strict boundary:</text>
+  <text x="764" y="353" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.6" fill="#94a3b8">Flow phrases control display, never search</text>
+  <text x="764" y="372" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.6" font-weight="700" fill="#34d399">9 standard roles:</text>
+  <text x="764" y="387" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.6" fill="#94a3b8">entry · guard · logic · storage · event · ui · test</text>
+</svg>

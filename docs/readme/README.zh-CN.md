@@ -56,8 +56,8 @@ stdio/HTTP MCP。
 
 <div align="center">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../site/public/rem-graph-layer-lens-dark.webp" />
-  <img src="../site/public/rem-graph-layer-lens-light.webp" width="940" alt="Layer-Lens 架构：main 上的守护进程提供干净快照，各个 worktree 通过独立分层访问同一份索引。" />
+  <source media="(prefers-color-scheme: dark)" srcset="../site/public/rem-graph-layer-lens-dark.svg" />
+  <img src="../site/public/rem-graph-layer-lens-light.svg" width="940" alt="Layer-Lens 架构：main 上的守护进程提供干净快照，各个 worktree 通过独立分层访问同一份索引。" />
 </picture>
 </div>
 
@@ -123,8 +123,8 @@ Schema 契约：[`docs/data-model.md`](../data-model.md#layered-storage) · 命�
 
 <div align="center">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../site/public/rem-graph-terms-dark.webp" />
-  <img src="../site/public/rem-graph-terms-light.webp" width="940" alt="Terms 将团队用语映射到代码标识符，供 explore 和 semantic 查询使用。" />
+  <source media="(prefers-color-scheme: dark)" srcset="../site/public/rem-graph-terms-dark.svg" />
+  <img src="../site/public/rem-graph-terms-light.svg" width="940" alt="Terms 将团队用语映射到代码标识符，供 explore 和 semantic 查询使用。" />
 </picture>
 </div>
 
@@ -166,8 +166,8 @@ Schema 契约：[`docs/data-model.md`](../data-model.md#layered-storage) · 命�
 
 <div align="center">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../site/public/rem-graph-flows-dark.webp" />
-  <img src="../site/public/rem-graph-flows-light.webp" width="940" alt="学生报名流程从控制器经过业务逻辑和事件处理器，连接到界面及端到端测试。" />
+  <source media="(prefers-color-scheme: dark)" srcset="../site/public/rem-graph-flows-dark.svg" />
+  <img src="../site/public/rem-graph-flows-light.svg" width="940" alt="学生报名流程从控制器经过业务逻辑和事件处理器，连接到界面及端到端测试。" />
 </picture>
 </div>
 
@@ -214,8 +214,8 @@ Schema 契约：[`docs/data-model.md`](../data-model.md#layered-storage) · 命�
 
 <div align="center">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../site/public/rem-graph-daemon-dark.webp" />
-  <img src="../site/public/rem-graph-daemon-light.webp" width="940" alt="RemGraph 共享 Daemon 架构：多个 MCP 客户端、IDE 与 CLI 共享一个常驻本地进程，通过热重载的 share_queries、memory_limit_mb 与 log_retention_days 管控资源并提供无损进程内降级。" />
+  <source media="(prefers-color-scheme: dark)" srcset="../site/public/rem-graph-daemon-dark.svg" />
+  <img src="../site/public/rem-graph-daemon-light.svg" width="940" alt="RemGraph 共享 Daemon 架构：多个 MCP 客户端、IDE 与 CLI 共享一个常驻本地进程，通过热重载的 share_queries、memory_limit_mb 与 log_retention_days 管控资源并提供无损进程内降级。" />
 </picture>
 </div>
 

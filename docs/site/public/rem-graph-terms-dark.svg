@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 420" width="1120" height="420" role="img" aria-label="RemGraph Terms Gate vocabulary mapping and hit rate benchmarks (dark theme)">
+  <defs>
+    <linearGradient id="rg-terms-dark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#047857" />
+      <stop offset="100%" stop-color="#0f766e" />
+    </linearGradient>
+    <linearGradient id="rg-terms-dark-bar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#10b981" />
+      <stop offset="100%" stop-color="#14b8a6" />
+    </linearGradient>
+    <marker id="rg-terms-dark-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#10b981" />
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="1118" height="418" rx="16" fill="#0b0f17" stroke="#1e293b" stroke-width="1.5" />
+  <rect x="24" y="1" width="1072" height="3" rx="1.5" fill="url(#rg-terms-dark-bar)" />
+  <g transform="translate(28,22) scale(0.8333)">
+    <rect width="36" height="36" rx="10" fill="url(#rg-terms-dark)" />
+    <rect x="10.75" y="10.75" width="5.5" height="5.5" rx="1.4" fill="none" stroke="#FFFFFF" stroke-width="1.6" />
+    <path d="M16.25 13.5 C 21 13.5 22.5 15 22.5 19" fill="none" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" />
+    <rect x="19" y="19" width="7" height="7" rx="1.8" fill="#FFFFFF" />
+  </g>
+  <text x="70" y="34" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#f1f5f9">Terms Gate · Bridge Your Team's Words to Exact Symbols</text>
+  <text x="70" y="51" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="11.5" fill="#94a3b8">Map multilingual business vocabulary in .rem-graph/terms.json before BM25/FTS5 and 32 MB offline embeddings</text>
+  <rect x="966.0" y="25" width="126" height="24" rx="12" fill="#0d261f" stroke="#115e49" stroke-width="1" />
+  <text x="1029.0" y="41.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#6ee7b7">CI: terms check</text>
+  <rect x="804.0" y="25" width="154" height="24" rx="12" fill="#1e293b" stroke="#334155" stroke-width="1" />
+  <text x="881.0" y="41.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#cbd5e1">ignore_diacritics</text>
+  <rect x="664.0" y="25" width="132" height="24" rx="12" fill="#0d261f" stroke="#115e49" stroke-width="1" />
+  <text x="730.0" y="41.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#6ee7b7">17.3% → 96.4%</text>
+  <line x1="24" y1="68" x2="1096" y2="68" stroke="#1e293b" stroke-width="1" />
+  <text x="28" y="92" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="700" letter-spacing="1" fill="#34d399">01 · WHAT TEAMS &amp; TICKETS SAY</text>
+  <text x="352" y="92" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="700" letter-spacing="1" fill="#34d399">02 · DETERMINISTIC TERMS GATE</text>
+  <text x="748" y="92" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="700" letter-spacing="1" fill="#34d399">03 · MEASURED HIT RATE (328 QUERIES)</text>
+  <rect x="28" y="104" width="288" height="44" rx="9" fill="#151e2c" stroke="#243044" stroke-width="1" />
+  <text x="42" y="130" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="600" fill="#f1f5f9">"sign up"</text>
+  <rect x="210" y="116" width="96" height="20" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1" />
+  <text x="258.0" y="130.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#cbd5e1">Product spec</text>
+  <rect x="28" y="156" width="288" height="44" rx="9" fill="#151e2c" stroke="#243044" stroke-width="1" />
+  <text x="42" y="182" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="600" fill="#f1f5f9">"enroll a student"</text>
+  <rect x="210" y="168" width="96" height="20" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1" />
+  <text x="258.0" y="182.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#cbd5e1">Ticket title</text>
+  <rect x="28" y="208" width="288" height="44" rx="9" fill="#151e2c" stroke="#243044" stroke-width="1" />
+  <text x="42" y="234" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="600" fill="#f1f5f9">"payment slip"</text>
+  <rect x="210" y="220" width="96" height="20" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1" />
+  <text x="258.0" y="234.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#cbd5e1">Domain term</text>
+  <rect x="28" y="260" width="288" height="44" rx="9" fill="#151e2c" stroke="#243044" stroke-width="1" />
+  <text x="42" y="286" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="600" fill="#f1f5f9">"ghi danh" / "café"</text>
+  <rect x="210" y="272" width="96" height="20" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1" />
+  <text x="258.0" y="286.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#cbd5e1">Diacritics</text>
+  <text x="28" y="324" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.8" fill="#94a3b8">Plain text search misses when code uses different names.</text>
+  <rect x="352" y="104" width="360" height="222" rx="12" fill="#0f1e1b" stroke="#059669" stroke-width="1.5" />
+  <text x="368" y="126" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="700" fill="#f1f5f9">.rem-graph/terms.json</text>
+  <rect x="604" y="111" width="96" height="20" rx="10" fill="#0d261f" stroke="#115e49" stroke-width="1" />
+  <text x="652.0" y="125.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#6ee7b7">0 LLM calls</text>
+  <rect x="366" y="138" width="332" height="114" rx="8" fill="#151e2c" stroke="#243044" stroke-width="1" />
+  <text x="378" y="158" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.6" fill="#94a3b8">{</text>
+  <text x="390" y="175" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.6" fill="#cbd5e1">&quot;terms&quot;: {</text>
+  <text x="402" y="192" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.4" fill="#34d399">&quot;sign up&quot;: [&quot;EnrollmentController.create&quot;],</text>
+  <text x="402" y="209" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.4" fill="#34d399">&quot;payment slip&quot;: &quot;ReceiptService&quot;,</text>
+  <text x="402" y="226" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.4" fill="#34d399">&quot;pupil&quot;: [&quot;StudentService&quot;, &quot;enrollStudent&quot;]</text>
+  <text x="390" y="242" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.6" fill="#cbd5e1">}</text>
+  <rect x="366" y="260" width="161" height="54" rx="8" fill="#151e2c" stroke="#243044" stroke-width="1" />
+  <text x="376" y="278" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#f1f5f9">Hybrid Retrieval</text>
+  <text x="376" y="294" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10" fill="#94a3b8">BM25/FTS5 + 32 MB CPU</text>
+  <text x="376" y="307" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.6" fill="#34d399">potion-code-16M-v2</text>
+  <rect x="537" y="260" width="161" height="54" rx="8" fill="#151e2c" stroke="#243044" stroke-width="1" />
+  <text x="547" y="278" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#f1f5f9">Fail-Loud CI Guard</text>
+  <text x="547" y="294" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.8" fill="#34d399">rem-graph terms check</text>
+  <text x="547" y="307" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10" fill="#94a3b8">Catches renamed symbols</text>
+  <rect x="748" y="104" width="344" height="222" rx="12" fill="#151e2c" stroke="#243044" stroke-width="1" />
+  <text x="764" y="126" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#f1f5f9">Declared Phrase Accuracy</text>
+  <rect x="992" y="111" width="86" height="20" rx="10" fill="#0d261f" stroke="#115e49" stroke-width="1" />
+  <text x="1035.0" y="125.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#6ee7b7">9.5× lift</text>
+  <text x="764" y="152" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="11" fill="#cbd5e1">RemGraph + Terms (explore)</text>
+  <text x="1076" y="152" text-anchor="end" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700" fill="#f1f5f9">96.4%</text>
+  <rect x="764" y="159" width="312" height="9" rx="4.5" fill="#1e293b" />
+  <rect x="764" y="159" width="300" height="9" rx="4.5" fill="#10b981" />
+  <text x="764" y="188" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="11" fill="#cbd5e1">RemGraph + Terms (semantic top-5)</text>
+  <text x="1076" y="188" text-anchor="end" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700" fill="#f1f5f9">71.4%</text>
+  <rect x="764" y="195" width="312" height="9" rx="4.5" fill="#1e293b" />
+  <rect x="764" y="195" width="222" height="9" rx="4.5" fill="#14b8a6" />
+  <text x="764" y="224" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="11" fill="#cbd5e1">RemGraph without Terms (explore)</text>
+  <text x="1076" y="224" text-anchor="end" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700" fill="#f1f5f9">17.3%</text>
+  <rect x="764" y="231" width="312" height="9" rx="4.5" fill="#1e293b" />
+  <rect x="764" y="231" width="54" height="9" rx="4.5" fill="#475569" />
+  <text x="764" y="260" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="11" fill="#cbd5e1">sunerpy/codegraph-rust</text>
+  <text x="1076" y="260" text-anchor="end" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700" fill="#f1f5f9">10.0%</text>
+  <rect x="764" y="267" width="312" height="9" rx="4.5" fill="#1e293b" />
+  <rect x="764" y="267" width="32" height="9" rx="4.5" fill="#f59e0b" />
+  <text x="764" y="311" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.4" fill="#94a3b8">Held-out phrases stay 23.7% → 23.7% (zero query distortion).</text>
+  <line x1="316" y1="215" x2="348" y2="215" stroke="#10b981" stroke-width="1.8" marker-end="url(#rg-terms-dark-arr)" />
+  <line x1="712" y1="215" x2="744" y2="215" stroke="#10b981" stroke-width="1.8" marker-end="url(#rg-terms-dark-arr)" />
+  <rect x="28" y="342" width="344" height="60" rx="10" fill="#151e2c" stroke="#243044" stroke-width="1" />
+  <text x="42" y="362" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#f1f5f9">Multilingual Teams</text>
+  <text x="42" y="379" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.5" fill="#94a3b8">Vietnamese, accented &amp; domain phrases resolve</text>
+  <text x="42" y="393" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.5" fill="#94a3b8">straight to English services and methods.</text>
+  <rect x="388" y="342" width="344" height="60" rx="10" fill="#151e2c" stroke="#243044" stroke-width="1" />
+  <text x="402" y="362" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#f1f5f9">Zero Held-Out Drift</text>
+  <text x="402" y="379" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.5" fill="#94a3b8">Terms fire only on declared phrases; plain-English</text>
+  <text x="402" y="393" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.5" fill="#94a3b8">commit recall stays 57.7% with zero distortion.</text>
+  <rect x="748" y="342" width="344" height="60" rx="10" fill="#151e2c" stroke="#243044" stroke-width="1" />
+  <text x="762" y="362" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#f1f5f9">Self-Compounding Skill</text>
+  <text x="762" y="379" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.5" fill="#94a3b8">Agents record newly discovered pairs in terms.json</text>
+  <text x="762" y="393" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.5" fill="#94a3b8">so future sessions land on the first query.</text>
+</svg>

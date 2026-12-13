@@ -59,8 +59,8 @@ LIVE_ASSET_CHECKS: tuple[dict[str, str], ...] = (
     {"path": "/og/rem-graph-vi.png", "kind": "png"},
     {"path": "/screens/viewer-home-light.webp", "kind": "webp"},
     {"path": "/screens/viewer-home-dark.webp", "kind": "webp"},
-    {"path": "/rem-graph-layer-lens-dark.webp", "kind": "webp"},
-    {"path": "/rem-graph-overview-dark.webp", "kind": "webp"},
+    {"path": "/rem-graph-layer-lens-dark.svg", "kind": "svg"},
+    {"path": "/rem-graph-overview-dark.svg", "kind": "svg"},
 )
 
 MAINTENANCE_CHECK_PATHS: tuple[str, ...] = (

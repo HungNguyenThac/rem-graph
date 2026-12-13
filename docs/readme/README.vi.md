@@ -58,8 +58,8 @@ template và MCP stdio/HTTP cho hơn **15** coding agent.
 
 <div align="center">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../site/public/rem-graph-layer-lens-dark.webp" />
-  <img src="../site/public/rem-graph-layer-lens-light.webp" width="940" alt="Kiến trúc Layer-Lens: daemon trên main phục vụ bản chụp sạch, còn mỗi worktree dùng một tầng riêng trên cùng chỉ mục." />
+  <source media="(prefers-color-scheme: dark)" srcset="../site/public/rem-graph-layer-lens-dark.svg" />
+  <img src="../site/public/rem-graph-layer-lens-light.svg" width="940" alt="Kiến trúc Layer-Lens: daemon trên main phục vụ bản chụp sạch, còn mỗi worktree dùng một tầng riêng trên cùng chỉ mục." />
 </picture>
 </div>
 
@@ -132,8 +132,8 @@ Chi tiết schema: [`docs/data-model.md`](../data-model.md#layered-storage) · T
 
 <div align="center">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../site/public/rem-graph-terms-dark.webp" />
-  <img src="../site/public/rem-graph-terms-light.webp" width="940" alt="Terms ánh xạ từ vựng của nhóm sang tên trong mã cho truy vấn explore và semantic." />
+  <source media="(prefers-color-scheme: dark)" srcset="../site/public/rem-graph-terms-dark.svg" />
+  <img src="../site/public/rem-graph-terms-light.svg" width="940" alt="Terms ánh xạ từ vựng của nhóm sang tên trong mã cho truy vấn explore và semantic." />
 </picture>
 </div>
 
@@ -175,8 +175,8 @@ sang đúng symbol chỉ bằng một dòng JSON để `explore` và `semantic` 
 
 <div align="center">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../site/public/rem-graph-flows-dark.webp" />
-  <img src="../site/public/rem-graph-flows-light.webp" width="940" alt="Luồng đăng ký học từ controller qua xử lý nghiệp vụ và sự kiện đến giao diện và bài kiểm thử đầu cuối." />
+  <source media="(prefers-color-scheme: dark)" srcset="../site/public/rem-graph-flows-dark.svg" />
+  <img src="../site/public/rem-graph-flows-light.svg" width="940" alt="Luồng đăng ký học từ controller qua xử lý nghiệp vụ và sự kiện đến giao diện và bài kiểm thử đầu cuối." />
 </picture>
 </div>
 
@@ -225,8 +225,8 @@ ngay tại vị trí người mới hoặc agent dễ viết thêm luồng song 
 
 <div align="center">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../site/public/rem-graph-daemon-dark.webp" />
-  <img src="../site/public/rem-graph-daemon-light.webp" width="940" alt="Kiến trúc Shared Daemon của RemGraph: nhiều client MCP, IDE và phiên CLI dùng chung một daemon cục bộ ấm được điều khiển nạp nóng qua share_queries, memory_limit_mb và log_retention_days với cơ chế fallback không gián đoạn." />
+  <source media="(prefers-color-scheme: dark)" srcset="../site/public/rem-graph-daemon-dark.svg" />
+  <img src="../site/public/rem-graph-daemon-light.svg" width="940" alt="Kiến trúc Shared Daemon của RemGraph: nhiều client MCP, IDE và phiên CLI dùng chung một daemon cục bộ ấm được điều khiển nạp nóng qua share_queries, memory_limit_mb và log_retention_days với cơ chế fallback không gián đoạn." />
 </picture>
 </div>
 
