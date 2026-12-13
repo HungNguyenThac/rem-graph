@@ -2448,7 +2448,7 @@
   display: block;
 }
 
-.rgh-trending-media .rgh-flow-frame {
+.rgh-root .rgh-trending-media .rgh-flow-frame {
   width: 100%;
   height: 100%;
   border-radius: 0;
@@ -2459,7 +2459,7 @@
   justify-content: center;
 }
 
-.rgh-trending-media .rgh-flow-stage {
+.rgh-root .rgh-trending-media .rgh-flow-stage {
   width: 100%;
   height: 100%;
   padding: 10px 10px;
@@ -2468,7 +2468,7 @@
   justify-content: center;
 }
 
-.rgh-trending-media .rgh-flow-svg {
+.rgh-root .rgh-trending-media .rgh-flow-svg {
   max-height: 100%;
   width: auto;
   max-width: 100%;

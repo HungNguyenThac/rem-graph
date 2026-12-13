@@ -1,10 +1,5 @@
 import type { LocalizedProductPage } from "../product-types";
 
-const VIEWER_LAUNCH_CMD = `REM_GRAPH_UI=1 rem-graph ui                # current indexed project (127.0.0.1:4747)
-REM_GRAPH_UI=1 rem-graph ui ~/code/my-app  # another indexed project
-REM_GRAPH_UI=1 rem-graph ui --no-open      # print URL without opening browser
-REM_GRAPH_UI=1 rem-graph ui --read-only    # refuse all writes (trails, flows, terms)`;
-
 export const VIEWER_DATA: LocalizedProductPage = {
   en: {
     slug: "viewer",
@@ -22,9 +17,9 @@ export const VIEWER_DATA: LocalizedProductPage = {
         darkSrc: "/screens/viewer-home-dark.webp",
         width: 1440,
         height: 900,
-        alt: "RemGraph Viewer start page showing index composition, saved trails, most depended-on symbols, entry points, and files by language",
+        alt: "RemGraph Viewer start page showing index composition, Business Flows, Query Terms, Layer-Lens, saved trails, most depended-on symbols, entry points, and files by language",
         caption:
-          "Start view: index composition, saved trails, high-fan-in symbols, entry points, and language breakdown.",
+          "Start view: index composition, Business Flows, Query Terms, Layer-Lens, saved trails, high-fan-in symbols, entry points, and language breakdown.",
       },
     },
     stats: [
@@ -217,7 +212,7 @@ export const VIEWER_DATA: LocalizedProductPage = {
         {
           question: "Why does the viewer require REM_GRAPH_UI=1?",
           answer:
-            "The browser viewer is currently in Preview. Gating it behind REM_GRAPH_UI=1 keeps the default CLI surface focused while letting teams opt in to visual Symbol, Flow, Map, and Dead Code views today.",
+            "The browser viewer is currently in Preview. Gating it behind REM_GRAPH_UI=1 keeps the default CLI surface focused while letting teams opt in to visual Symbol, Flow, Architecture Map, Business Flows, Query Terms, Layer-Lens, and Dead Code views today.",
         },
         {
           question: "Does the viewer send my code to an external server?",
@@ -257,8 +252,9 @@ export const VIEWER_DATA: LocalizedProductPage = {
         darkSrc: "/screens/viewer-home-dark.webp",
         width: 1440,
         height: 900,
-        alt: "RemGraph 查看器起始页：展示索引构成、已保存路径、高频被依赖符号、程序入口与各语言文件分布",
-        caption: "起始页：一览索引构成、已保存阅读轨迹、高频核心符号、入口点与语言统计。",
+        alt: "RemGraph 查看器起始页：展示索引构成、Business Flows、Query Terms、Layer-Lens、已保存路径、高频被依赖符号、程序入口与各语言文件分布",
+        caption:
+          "起始页：一览索引构成、Business Flows、Query Terms、Layer-Lens、已保存阅读轨迹、高频核心符号、入口点与语言统计。",
       },
     },
     stats: [
