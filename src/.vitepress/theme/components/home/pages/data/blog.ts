@@ -88,7 +88,7 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
         excerpt:
           "How MVCC layered SQLite/FTS5 storage lets parallel git worktrees and AI coding agents share one 2,949 MiB main index while attaching isolated branch deltas in 8.1 s.",
         metric: "8.1 s · 3.0 MiB · 980×",
-        img: "/rem-graph-layer-lens-dark.webp",
+        img: "/rem-graph-layer-lens-dark.svg",
         imgAlt: "Layer-Lens multi-worktree isolation architecture diagram",
         href: "/layer-lens",
         cta: "Read Layer-Lens Deep Dive →",
@@ -118,7 +118,7 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
           excerpt:
             "Why fuzzy code embeddings struggle with product vocabulary and how git-tracked Terms Gate maps domain queries directly to verified code symbols.",
           metric: "17% → 96% hit rate",
-          img: "/rem-graph-terms-dark.webp",
+          img: "/rem-graph-terms-dark.svg",
           imgAlt: "RemGraph Terms Gate domain mapping diagram",
           href: "/search",
           cta: "Inspect Terms Gate →",
@@ -133,7 +133,7 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
           excerpt:
             "Nodes, call/import/type edges, WAL concurrency, and why a single local SQLite database delivers 9 ms p50 explore latency with zero server ops.",
           metric: "9 ms p50 explore",
-          img: "/rem-graph-daemon-dark.webp",
+          img: "/rem-graph-daemon-dark.svg",
           imgAlt: "RemGraph local daemon and SQLite/FTS5 storage architecture",
           href: "/docs/dev/data-model",
           cta: "Read Data Model →",
@@ -148,7 +148,7 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
           excerpt:
             "Store declared business flows in git, inspect observed call evidence with rem-graph flows show, and fail CI on missing or ambiguous step symbols with rem-graph flows check.",
           metric: "Zero-network CI gate",
-          img: "/rem-graph-flows-dark.webp",
+          img: "/rem-graph-flows-dark.svg",
           imgAlt: "RemGraph Business Flows verification diagram",
           href: "/execution-flow-tracing",
           cta: "Explore Flow Tracing →",
@@ -164,7 +164,7 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
           excerpt:
             "One-line curl/PowerShell installs, locked Cargo builds, and optional 32 MB static embeddings cached locally for air-gapped teams.",
           metric: "Linux · macOS · Windows",
-          img: "/rem-graph-overview-dark.webp",
+          img: "/rem-graph-overview-dark.svg",
           imgAlt: "RemGraph local architecture overview",
           href: "/download",
           cta: "View Install Guide →",
@@ -179,7 +179,7 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
           excerpt:
             "Measured timings across Click 8.1.7 and a 39,451-file monorepo covering full index, incremental sync, callers p50, and Layer-Lens child deltas.",
           metric: "10 ms p50 callers",
-          img: "/rem-graph-layer-lens-dark.webp",
+          img: "/rem-graph-layer-lens-dark.svg",
           imgAlt: "RemGraph benchmark comparison visual",
           href: "/docs/dev/benchmark-comparison",
           cta: "Open Benchmark Tables →",
@@ -194,7 +194,7 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
           excerpt:
             "How RemGraph exposes identical deterministic tools over terminal CLI and MCP stdio/HTTP so humans and agents always inspect the same graph.",
           metric: "15+ MCP agents",
-          img: "/rem-graph-overview-dark.webp",
+          img: "/rem-graph-overview-dark.svg",
           imgAlt: "RemGraph CLI and MCP equivalence diagram",
           href: "/tools",
           cta: "See CLI & MCP Tools →",
@@ -231,7 +231,7 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
         excerpt:
           "解析 MVCC 分层 SQLite/FTS5 存储如何让并行 git worktree 与 AI 编码助手共享一份 2,949 MiB 主干索引，并在 8.1 s 内挂载分支隔离增量层。",
         metric: "8.1 s · 3.0 MiB · 980×",
-        img: "/rem-graph-layer-lens-dark.webp",
+        img: "/rem-graph-layer-lens-dark.svg",
         imgAlt: "Layer-Lens 多工作树隔离架构图",
         href: "/layer-lens",
         cta: "阅读 Layer-Lens 详解 →",
@@ -260,7 +260,7 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
           excerpt:
             "为什么纯向量分块难以理解业务术语，以及 Git 托管的 Terms Gate 如何将产品词汇直接映射到精确代码符号。",
           metric: "17% → 96% 命中率",
-          img: "/rem-graph-terms-dark.webp",
+          img: "/rem-graph-terms-dark.svg",
           imgAlt: "RemGraph Terms Gate 术语映射图",
           href: "/search",
           cta: "查看 Terms Gate →",
@@ -275,7 +275,7 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
           excerpt:
             "符号节点、调用/导入/类型边、WAL 并发读写，以及单一本机 SQLite 文件如何在零运维下实现 9 ms p50 查询延迟。",
           metric: "9 ms p50 explore",
-          img: "/rem-graph-daemon-dark.webp",
+          img: "/rem-graph-daemon-dark.svg",
           imgAlt: "RemGraph 本机守护进程与 SQLite/FTS5 存储架构",
           href: "/docs/dev/data-model",
           cta: "阅读数据模型 →",
@@ -290,7 +290,7 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
           excerpt:
             "将核心业务流声明纳入 Git 管理，通过 rem-graph flows show 查看步骤间的实测调用证据，并在每次 PR 用 rem-graph flows check 拦截缺失或歧义步骤。",
           metric: "零网络 CI 门禁",
-          img: "/rem-graph-flows-dark.webp",
+          img: "/rem-graph-flows-dark.svg",
           imgAlt: "RemGraph 业务流校验示意图",
           href: "/execution-flow-tracing",
           cta: "查看执行流追踪 →",
@@ -305,7 +305,7 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
           excerpt:
             "支持 curl/PowerShell 一键安装、Cargo 锁定版本编译，以及面向离线内网团队的可选 32 MB 本机静态向量缓存。",
           metric: "Linux · macOS · Windows",
-          img: "/rem-graph-overview-dark.webp",
+          img: "/rem-graph-overview-dark.svg",
           imgAlt: "RemGraph 本机架构总览图",
           href: "/download",
           cta: "查看安装指南 →",
@@ -320,7 +320,7 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
           excerpt:
             "基于 Click 8.1.7 与 39,451 文件单仓的实测数据，覆盖全量建库、增量同步、callers p50 与 Layer-Lens 子层增量。",
           metric: "10 ms p50 callers",
-          img: "/rem-graph-layer-lens-dark.webp",
+          img: "/rem-graph-layer-lens-dark.svg",
           imgAlt: "RemGraph 基准对比图",
           href: "/docs/dev/benchmark-comparison",
           cta: "查看基准对比表 →",
@@ -335,7 +335,7 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
           excerpt:
             "RemGraph 如何通过终端 CLI 与 MCP stdio/HTTP 暴露完全一致的确定性工具集，让开发者与 AI 助手看到同一份图谱。",
           metric: "15+ MCP 助手",
-          img: "/rem-graph-overview-dark.webp",
+          img: "/rem-graph-overview-dark.svg",
           imgAlt: "RemGraph CLI 与 MCP 等价架构图",
           href: "/tools",
           cta: "查看 CLI 与 MCP 工具 →",
@@ -372,7 +372,7 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
         excerpt:
           "Cách lưu trữ phân tầng MVCC SQLite/FTS5 cho phép nhiều git worktree và AI agent dùng chung một chỉ mục main 2,949 MiB và gắn nhánh con trong 8.1 s.",
         metric: "8.1 s · 3.0 MiB · 980×",
-        img: "/rem-graph-layer-lens-dark.webp",
+        img: "/rem-graph-layer-lens-dark.svg",
         imgAlt: "Sơ đồ kiến trúc tách nhánh đa worktree Layer-Lens",
         href: "/layer-lens",
         cta: "Đọc phân tích Layer-Lens →",
@@ -402,7 +402,7 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
           excerpt:
             "Vì sao code embedding thuần dễ trượt với từ vựng sản phẩm và cách Terms Gate lưu trong git ánh xạ thẳng sang symbol mã nguồn.",
           metric: "17% → 96% tỉ lệ trúng",
-          img: "/rem-graph-terms-dark.webp",
+          img: "/rem-graph-terms-dark.svg",
           imgAlt: "Sơ đồ ánh xạ thuật ngữ Terms Gate của RemGraph",
           href: "/search",
           cta: "Xem Terms Gate →",
@@ -417,7 +417,7 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
           excerpt:
             "Node, cạnh gọi/import/kiểu, đọc ghi đồng thời WAL và lý do một tệp SQLite duy nhất đạt độ trễ explore 9 ms p50 không cần vận hành server.",
           metric: "9 ms p50 explore",
-          img: "/rem-graph-daemon-dark.webp",
+          img: "/rem-graph-daemon-dark.svg",
           imgAlt: "Kiến trúc daemon cục bộ và lưu trữ SQLite/FTS5 của RemGraph",
           href: "/docs/dev/data-model",
           cta: "Đọc mô hình dữ liệu →",
@@ -432,7 +432,7 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
           excerpt:
             "Lưu các luồng nghiệp vụ đã khai báo trong git, xem bằng chứng cạnh gọi thực tế bằng rem-graph flows show và chặn bước thiếu hoặc nhập nhằng trên mỗi PR với rem-graph flows check.",
           metric: "Cổng CI không mạng",
-          img: "/rem-graph-flows-dark.webp",
+          img: "/rem-graph-flows-dark.svg",
           imgAlt: "Sơ đồ xác minh Business Flows của RemGraph",
           href: "/execution-flow-tracing",
           cta: "Xem truy vết luồng →",
@@ -447,7 +447,7 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
           excerpt:
             "Cài đặt một lệnh qua curl/PowerShell, biên dịch Cargo có lockfile và bộ nhớ đệm mô hình nhúng tĩnh 32 MB cho môi trường air-gapped.",
           metric: "Linux · macOS · Windows",
-          img: "/rem-graph-overview-dark.webp",
+          img: "/rem-graph-overview-dark.svg",
           imgAlt: "Tổng quan kiến trúc cục bộ RemGraph",
           href: "/download",
           cta: "Xem hướng dẫn cài đặt →",
@@ -462,7 +462,7 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
           excerpt:
             "Số liệu đo trên Click 8.1.7 và monorepo 39,451 tệp gồm lập chỉ mục đầy đủ, đồng bộ tăng dần, callers p50 và lớp con Layer-Lens.",
           metric: "10 ms p50 callers",
-          img: "/rem-graph-layer-lens-dark.webp",
+          img: "/rem-graph-layer-lens-dark.svg",
           imgAlt: "Biểu đồ so sánh benchmark RemGraph",
           href: "/docs/dev/benchmark-comparison",
           cta: "Mở bảng Benchmark →",
@@ -477,7 +477,7 @@ export const BLOG_HUB_DATA: Record<HomeLocale, BlogHubCopy> = {
           excerpt:
             "Cách RemGraph cung cấp bộ công cụ xác định đồng nhất qua terminal CLI và MCP stdio/HTTP để người và AI luôn xem cùng một đồ thị.",
           metric: "15+ MCP agent",
-          img: "/rem-graph-overview-dark.webp",
+          img: "/rem-graph-overview-dark.svg",
           imgAlt: "Sơ đồ tương đương CLI và MCP của RemGraph",
           href: "/tools",
           cta: "Xem công cụ CLI & MCP →",

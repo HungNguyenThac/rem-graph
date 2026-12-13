@@ -25,7 +25,7 @@ export const CUSTOMER_STORIES_DATA: Record<HomeLocale, BlogHubCopy<CaseStudyCate
         excerpt:
           "Attaching a 20-file feature worktree via rem-graph init --parent finished in 8.1 s and added just 3.0 MiB (980× smaller than re-indexing), keeping callers p50 at 10 ms.",
         metric: "8.1 s · 3.0 MiB · 980×",
-        img: "/rem-graph-layer-lens-dark.webp",
+        img: "/rem-graph-layer-lens-dark.svg",
         imgAlt: "Layer-Lens multi-worktree monorepo benchmark architecture",
         href: "/enterprise",
         cta: "Inspect Monorepo Architecture →",
@@ -55,7 +55,7 @@ export const CUSTOMER_STORIES_DATA: Record<HomeLocale, BlogHubCopy<CaseStudyCate
           excerpt:
             "Worktree A on main reports unstyle:591 as direct caller of strip_ansi while parallel Worktree B cleanly reports plain_terminal_text:603 from the same SQLite store.",
           metric: "0% cross-branch leak",
-          img: "/rem-graph-layer-lens-dark.webp",
+          img: "/rem-graph-layer-lens-dark.svg",
           imgAlt: "Click 8.1.7 multi-worktree branch isolation verification",
           href: "/layer-lens",
           cta: "Read Layer-Lens Proof →",
@@ -70,7 +70,7 @@ export const CUSTOMER_STORIES_DATA: Record<HomeLocale, BlogHubCopy<CaseStudyCate
           excerpt:
             "Mapping product vocabulary to canonical code symbols in git-tracked .rem-graph/ terms eliminated blind grep loops and lifted first-shot hit rate to 96%.",
           metric: "17% → 96% hit rate",
-          img: "/rem-graph-terms-dark.webp",
+          img: "/rem-graph-terms-dark.svg",
           imgAlt: "Terms Gate domain retrieval lift diagram",
           href: "/search",
           cta: "See Terms Gate Details →",
@@ -85,7 +85,7 @@ export const CUSTOMER_STORIES_DATA: Record<HomeLocale, BlogHubCopy<CaseStudyCate
           excerpt:
             "Teams running mixed AI coding assistants share one deterministic SQLite/FTS5 index with 1:1 CLI/MCP equivalence and 9 ms p50 explore latency.",
           metric: "9 ms p50 explore",
-          img: "/rem-graph-overview-dark.webp",
+          img: "/rem-graph-overview-dark.svg",
           imgAlt: "Multi-agent MCP consolidation architecture",
           href: "/ai-platform",
           cta: "Explore AI Platform →",
@@ -100,7 +100,7 @@ export const CUSTOMER_STORIES_DATA: Record<HomeLocale, BlogHubCopy<CaseStudyCate
           excerpt:
             "Encoding critical business flows in git and running rem-graph flows check in CI flags missing or ambiguous step symbols deterministically (while flows show surfaces observed calls) with zero network calls.",
           metric: "Zero-egress CI gate",
-          img: "/rem-graph-flows-dark.webp",
+          img: "/rem-graph-flows-dark.svg",
           imgAlt: "Business Flows CI verification gate diagram",
           href: "/execution-flow-tracing",
           cta: "See Flow Verification →",
@@ -115,7 +115,7 @@ export const CUSTOMER_STORIES_DATA: Record<HomeLocale, BlogHubCopy<CaseStudyCate
           excerpt:
             "Regulated engineering teams deploy the single MIT Rust binary plus optional 32 MB offline static embeddings with zero outbound source code egress.",
           metric: "0 bytes egress",
-          img: "/rem-graph-daemon-dark.webp",
+          img: "/rem-graph-daemon-dark.svg",
           imgAlt: "Air-gapped local SQLite/FTS5 daemon architecture",
           href: "/docs/privacy",
           cta: "Read Privacy Guarantees →",
@@ -130,7 +130,7 @@ export const CUSTOMER_STORIES_DATA: Record<HomeLocale, BlogHubCopy<CaseStudyCate
           excerpt:
             "Single-binary tree-sitter extraction spans TypeScript, Rust, Python, Go, Java, C#, C/C++, and Godot GDScript/TSCN scene-to-script references.",
           metric: "38 languages",
-          img: "/rem-graph-overview-dark.webp",
+          img: "/rem-graph-overview-dark.svg",
           imgAlt: "Polyglot 38-language code knowledge graph",
           href: "/knowledge-graph",
           cta: "Explore Knowledge Graph →",
@@ -168,7 +168,7 @@ export const CUSTOMER_STORIES_DATA: Record<HomeLocale, BlogHubCopy<CaseStudyCate
         excerpt:
           "通过 rem-graph init --parent 挂载变更 20 个文件的子工作树仅耗时 8.1 s、新增 3.0 MiB（比全量重建小 980×），同时 callers p50 保持 10 ms。",
         metric: "8.1 s · 3.0 MiB · 980×",
-        img: "/rem-graph-layer-lens-dark.webp",
+        img: "/rem-graph-layer-lens-dark.svg",
         imgAlt: "Layer-Lens 多工作树大型单仓基准架构图",
         href: "/enterprise",
         cta: "查看单仓架构详解 →",
@@ -197,7 +197,7 @@ export const CUSTOMER_STORIES_DATA: Record<HomeLocale, BlogHubCopy<CaseStudyCate
           excerpt:
             "同一份物理 SQLite 存储下，main 工作树 A 精确返回 strip_ansi 的调用方 unstyle:591，并行工作树 B 则干净返回 plain_terminal_text:603。",
           metric: "0% 跨分支污染",
-          img: "/rem-graph-layer-lens-dark.webp",
+          img: "/rem-graph-layer-lens-dark.svg",
           imgAlt: "Click 8.1.7 多工作树分支隔离验证",
           href: "/layer-lens",
           cta: "查看 Layer-Lens 实测 →",
@@ -212,7 +212,7 @@ export const CUSTOMER_STORIES_DATA: Record<HomeLocale, BlogHubCopy<CaseStudyCate
           excerpt:
             "通过 Git 托管的 .rem-graph/ 术语表将产品词汇映射至规范代码符号，消除盲目 grep 循环，将首轮命中率提升至 96%。",
           metric: "17% → 96% 命中率",
-          img: "/rem-graph-terms-dark.webp",
+          img: "/rem-graph-terms-dark.svg",
           imgAlt: "Terms Gate 领域检索命中率提升示意图",
           href: "/search",
           cta: "查看 Terms Gate 原理 →",
@@ -227,7 +227,7 @@ export const CUSTOMER_STORIES_DATA: Record<HomeLocale, BlogHubCopy<CaseStudyCate
           excerpt:
             "混用多种 AI 编码助手的团队共享同一确定性 SQLite/FTS5 索引，CLI 与 MCP 1:1 等价，本机 explore p50 延迟仅 9 ms。",
           metric: "9 ms p50 explore",
-          img: "/rem-graph-overview-dark.webp",
+          img: "/rem-graph-overview-dark.svg",
           imgAlt: "多 Agent 统一本机 MCP 图谱架构",
           href: "/ai-platform",
           cta: "探索 AI 智能平台 →",
@@ -242,7 +242,7 @@ export const CUSTOMER_STORIES_DATA: Record<HomeLocale, BlogHubCopy<CaseStudyCate
           excerpt:
             "将关键业务流随代码提交至 Git，在 CI 中离线运行 rem-graph flows check 确定性拦截缺失或歧义的步骤符号（并可用 flows show 查看实测调用证据）。",
           metric: "零外发 CI 门禁",
-          img: "/rem-graph-flows-dark.webp",
+          img: "/rem-graph-flows-dark.svg",
           imgAlt: "Business Flows CI 校验门禁示意图",
           href: "/execution-flow-tracing",
           cta: "查看执行流校验 →",
@@ -257,7 +257,7 @@ export const CUSTOMER_STORIES_DATA: Record<HomeLocale, BlogHubCopy<CaseStudyCate
           excerpt:
             "离线研发团队仅需分发单一 MIT Rust 二进制与可选 32 MB 静态向量模型，源码与索引全程不离开本机。",
           metric: "0 字节外发",
-          img: "/rem-graph-daemon-dark.webp",
+          img: "/rem-graph-daemon-dark.svg",
           imgAlt: "离线本机 SQLite/FTS5 守护进程架构",
           href: "/docs/privacy",
           cta: "阅读隐私保障 →",
@@ -272,7 +272,7 @@ export const CUSTOMER_STORIES_DATA: Record<HomeLocale, BlogHubCopy<CaseStudyCate
           excerpt:
             "单一二进制内置 tree-sitter 提取器，覆盖 TypeScript、Rust、Python、Go、Java、C#、C/C++ 及 Godot GDScript/TSCN 场景绑定。",
           metric: "38 种语言",
-          img: "/rem-graph-overview-dark.webp",
+          img: "/rem-graph-overview-dark.svg",
           imgAlt: "38 种语言统一代码知识图谱",
           href: "/knowledge-graph",
           cta: "探索代码知识图谱 →",
@@ -309,7 +309,7 @@ export const CUSTOMER_STORIES_DATA: Record<HomeLocale, BlogHubCopy<CaseStudyCate
         excerpt:
           "Gắn worktree tính năng có 20 tệp thay đổi bằng rem-graph init --parent hoàn tất trong 8.1 s và chỉ tăng 3.0 MiB (nhỏ hơn 980×), giữ độ trễ callers p50 ở 10 ms.",
         metric: "8.1 s · 3.0 MiB · 980×",
-        img: "/rem-graph-layer-lens-dark.webp",
+        img: "/rem-graph-layer-lens-dark.svg",
         imgAlt: "Kiến trúc benchmark monorepo đa worktree Layer-Lens",
         href: "/enterprise",
         cta: "Xem kiến trúc Monorepo →",
@@ -339,7 +339,7 @@ export const CUSTOMER_STORIES_DATA: Record<HomeLocale, BlogHubCopy<CaseStudyCate
           excerpt:
             "Trên cùng một kho SQLite, Worktree A (main) trả về unstyle:591 gọi strip_ansi còn Worktree B song song trả về plain_terminal_text:603 hoàn toàn tách biệt.",
           metric: "0% rò rỉ chéo nhánh",
-          img: "/rem-graph-layer-lens-dark.webp",
+          img: "/rem-graph-layer-lens-dark.svg",
           imgAlt: "Kiểm chứng tách nhánh đa worktree trên Click 8.1.7",
           href: "/layer-lens",
           cta: "Xem kiểm chứng Layer-Lens →",
@@ -354,7 +354,7 @@ export const CUSTOMER_STORIES_DATA: Record<HomeLocale, BlogHubCopy<CaseStudyCate
           excerpt:
             "Ánh xạ từ vựng sản phẩm tới symbol mã nguồn trong thư mục .rem-graph/ lưu trên git giúp loại bỏ vòng lặp grep mù và đạt 96% tỉ lệ trúng.",
           metric: "17% → 96% tỉ lệ trúng",
-          img: "/rem-graph-terms-dark.webp",
+          img: "/rem-graph-terms-dark.svg",
           imgAlt: "Biểu đồ cải thiện tỉ lệ trúng nhờ Terms Gate",
           href: "/search",
           cta: "Xem chi tiết Terms Gate →",
@@ -369,7 +369,7 @@ export const CUSTOMER_STORIES_DATA: Record<HomeLocale, BlogHubCopy<CaseStudyCate
           excerpt:
             "Đội ngũ dùng nhiều AI coding agent cùng chia sẻ một chỉ mục SQLite/FTS5 xác định với tương đương CLI/MCP 1:1 và độ trễ explore 9 ms p50.",
           metric: "9 ms p50 explore",
-          img: "/rem-graph-overview-dark.webp",
+          img: "/rem-graph-overview-dark.svg",
           imgAlt: "Kiến trúc hợp nhất đa agent qua MCP cục bộ",
           href: "/ai-platform",
           cta: "Khám phá nền tảng AI →",
@@ -384,7 +384,7 @@ export const CUSTOMER_STORIES_DATA: Record<HomeLocale, BlogHubCopy<CaseStudyCate
           excerpt:
             "Lưu các luồng nghiệp vụ trọng yếu trong git và chạy rem-graph flows check trong CI để chặn xác định các bước bị thiếu hoặc nhập nhằng (còn flows show hiển thị cạnh gọi thực tế) mà không cần mạng.",
           metric: "Cổng CI không egress",
-          img: "/rem-graph-flows-dark.webp",
+          img: "/rem-graph-flows-dark.svg",
           imgAlt: "Sơ đồ cổng kiểm tra CI Business Flows",
           href: "/execution-flow-tracing",
           cta: "Xem xác minh luồng →",
@@ -399,7 +399,7 @@ export const CUSTOMER_STORIES_DATA: Record<HomeLocale, BlogHubCopy<CaseStudyCate
           excerpt:
             "Các đội ngũ có yêu cầu bảo mật cao chỉ cần triển khai một tệp nhị phân Rust MIT kèm mô hình nhúng tĩnh 32 MB ngoại tuyến tùy chọn.",
           metric: "0 byte egress",
-          img: "/rem-graph-daemon-dark.webp",
+          img: "/rem-graph-daemon-dark.svg",
           imgAlt: "Kiến trúc daemon SQLite/FTS5 cục bộ air-gapped",
           href: "/docs/privacy",
           cta: "Đọc cam kết quyền riêng tư →",
@@ -414,7 +414,7 @@ export const CUSTOMER_STORIES_DATA: Record<HomeLocale, BlogHubCopy<CaseStudyCate
           excerpt:
             "Trích xuất tree-sitter trong một tệp nhị phân bao phủ TypeScript, Rust, Python, Go, Java, C#, C/C++ và liên kết scene-script GDScript/TSCN của Godot.",
           metric: "38 ngôn ngữ",
-          img: "/rem-graph-overview-dark.webp",
+          img: "/rem-graph-overview-dark.svg",
           imgAlt: "Đồ thị tri thức mã nguồn đa ngôn ngữ 38 ngôn ngữ",
           href: "/knowledge-graph",
           cta: "Khám phá Knowledge Graph →",

@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 452" width="1120" height="452" role="img" aria-label="Layer-Lens multi-worktree storage architecture (dark theme)">
+  <defs>
+    <linearGradient id="rg-ll-dark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#047857" />
+      <stop offset="100%" stop-color="#0f766e" />
+    </linearGradient>
+    <linearGradient id="rg-ll-dark-bar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#10b981" />
+      <stop offset="100%" stop-color="#14b8a6" />
+    </linearGradient>
+    <marker id="rg-ll-dark-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#10b981" />
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="1118" height="450" rx="16" fill="#0b0f17" stroke="#1e293b" stroke-width="1.5" />
+  <rect x="24" y="1" width="1072" height="3" rx="1.5" fill="url(#rg-ll-dark-bar)" />
+  <g transform="translate(28,22) scale(0.8333)">
+    <rect width="36" height="36" rx="10" fill="url(#rg-ll-dark)" />
+    <rect x="10.75" y="10.75" width="5.5" height="5.5" rx="1.4" fill="none" stroke="#FFFFFF" stroke-width="1.6" />
+    <path d="M16.25 13.5 C 21 13.5 22.5 15 22.5 19" fill="none" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" />
+    <rect x="19" y="19" width="7" height="7" rx="1.8" fill="#FFFFFF" />
+  </g>
+  <text x="70" y="34" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#f1f5f9">Layer-Lens · One Shared Index for Every Branch &amp; Agent</text>
+  <text x="70" y="51" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="11.5" fill="#94a3b8">Clean main daemon powers system agents while every git worktree attaches an isolated 3.0 MiB delta layer</text>
+  <rect x="956.0" y="25" width="136" height="24" rx="12" fill="#0d261f" stroke="#115e49" stroke-width="1" />
+  <text x="1024.0" y="41.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#6ee7b7">BRANCH ISOLATED</text>
+  <rect x="802.0" y="25" width="146" height="24" rx="12" fill="#1e293b" stroke="#334155" stroke-width="1" />
+  <text x="875.0" y="41.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#cbd5e1">ZERO QUERY REWRITE</text>
+  <rect x="660.0" y="25" width="134" height="24" rx="12" fill="#0d261f" stroke="#115e49" stroke-width="1" />
+  <text x="727.0" y="41.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#6ee7b7">MVCC EPOCH STORE</text>
+  <line x1="24" y1="68" x2="1096" y2="68" stroke="#1e293b" stroke-width="1" />
+  <text x="28" y="92" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="700" letter-spacing="1" fill="#34d399">01 · SYSTEM AGENTS ON CLEAN MAIN</text>
+  <text x="372" y="92" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="700" letter-spacing="1" fill="#34d399">02 · SINGLE SHARED PHYSICAL STORE</text>
+  <text x="760" y="92" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="700" letter-spacing="1" fill="#34d399">03 · PARALLEL DELIVERY WORKTREES</text>
+  <rect x="28" y="104" width="304" height="64" rx="10" fill="#151e2c" stroke="#243044" stroke-width="1" />
+  <text x="42" y="127" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#f1f5f9">Risk &amp; Impact Agent</text>
+  <rect x="232" y="113" width="88" height="20" rx="10" fill="#0d261f" stroke="#115e49" stroke-width="1" />
+  <text x="276.0" y="127.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#6ee7b7">9 ms p50</text>
+  <text x="42" y="145" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.8" fill="#94a3b8">Queries callers, impact &amp; flows on main</text>
+  <text x="42" y="159" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.8" fill="#94a3b8">to flag blast radius before PRs open.</text>
+  <rect x="28" y="178" width="304" height="64" rx="10" fill="#151e2c" stroke="#243044" stroke-width="1" />
+  <text x="42" y="201" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#f1f5f9">Spec &amp; Ticket Agent</text>
+  <rect x="232" y="187" width="88" height="20" rx="10" fill="#0d261f" stroke="#115e49" stroke-width="1" />
+  <text x="276.0" y="201.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#6ee7b7">Grounded</text>
+  <text x="42" y="219" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.8" fill="#94a3b8">Combines explore, terms &amp; flows to pin</text>
+  <text x="42" y="233" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.8" fill="#94a3b8">exact symbols, tests &amp; note guardrails.</text>
+  <rect x="28" y="252" width="304" height="64" rx="10" fill="#151e2c" stroke="#243044" stroke-width="1" />
+  <text x="42" y="275" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#f1f5f9">Living Docs Agent</text>
+  <rect x="232" y="261" width="88" height="20" rx="10" fill="#0d261f" stroke="#115e49" stroke-width="1" />
+  <text x="276.0" y="275.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#6ee7b7">Zero drift</text>
+  <text x="42" y="293" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.8" fill="#94a3b8">Refreshes module maps &amp; architecture</text>
+  <text x="42" y="307" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.8" fill="#94a3b8">guides directly from the main graph.</text>
+  <rect x="28" y="326" width="304" height="24" rx="6" fill="#0f1e1b" stroke="#115e49" stroke-width="1" />
+  <text x="40" y="342" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.2" fill="#6ee7b7">Clean-root guard: dirty main never leaks</text>
+  <rect x="372" y="104" width="348" height="246" rx="12" fill="#0f1e1b" stroke="#059669" stroke-width="1.5" />
+  <text x="388" y="128" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#f1f5f9">Shared SQLite + mmap Vector Store</text>
+  <rect x="634" y="113" width="72" height="20" rx="10" fill="#0d261f" stroke="#115e49" stroke-width="1" />
+  <text x="670.0" y="127.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#6ee7b7">epoch 1</text>
+  <rect x="386" y="142" width="320" height="62" rx="8" fill="#151e2c" stroke="#243044" stroke-width="1" />
+  <text x="398" y="160" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#f1f5f9">Versioned Base Tables (l_*)</text>
+  <text x="398" y="177" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.2" fill="#34d399">l_nodes · l_edges · l_files · hidden</text>
+  <text x="398" y="193" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.4" fill="#94a3b8">Child layers store only branch delta rows + tombstones.</text>
+  <rect x="386" y="212" width="320" height="58" rx="8" fill="#151e2c" stroke="#243044" stroke-width="1" />
+  <text x="398" y="230" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#f1f5f9">Shared Memory-Mapped Embeddings</text>
+  <text x="398" y="246" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.2" fill="#34d399">vectors/root-&lt;epoch&gt;-&lt;rev&gt;.seg</text>
+  <text x="398" y="261" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.4" fill="#94a3b8">Mapped once in RAM, masked per child ancestor pin.</text>
+  <rect x="386" y="278" width="320" height="60" rx="8" fill="#151e2c" stroke="#243044" stroke-width="1" />
+  <text x="398" y="296" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#f1f5f9">Per-Connection SQLite Lens Views</text>
+  <text x="398" y="312" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.2" fill="#34d399">nodes · edges · files + INSTEAD OF triggers</text>
+  <text x="398" y="328" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.4" fill="#94a3b8">CLI, MCP &amp; Viewer run unchanged at 10 ms p50.</text>
+  <rect x="760" y="104" width="332" height="32" rx="8" fill="#151e2c" stroke="#243044" stroke-width="1" />
+  <text x="774" y="124" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700" fill="#f1f5f9">buffer/&lt;feature&gt;</text>
+  <rect x="952" y="110" width="130" height="20" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1" />
+  <text x="1017.0" y="124.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#cbd5e1">pinned @ main e1</text>
+  <rect x="760" y="144" width="332" height="52" rx="9" fill="#151e2c" stroke="#243044" stroke-width="1" />
+  <text x="774" y="163" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.2" font-weight="700" fill="#f1f5f9">└─ ticket/auth/1</text>
+  <rect x="962" y="150" width="120" height="19" rx="10" fill="#0d261f" stroke="#115e49" stroke-width="1" />
+  <text x="1022.0" y="163.5" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#6ee7b7">8.1 s · 3.0 MiB</text>
+  <text x="774" y="178" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.3" fill="#94a3b8">Agent A edits 20 files; sees main + delta,</text>
+  <text x="774" y="190" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.3" fill="#94a3b8">strictly hidden from main &amp; sibling agents.</text>
+  <rect x="760" y="204" width="332" height="52" rx="9" fill="#151e2c" stroke="#243044" stroke-width="1" />
+  <text x="774" y="223" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.2" font-weight="700" fill="#f1f5f9">└─ ticket/billing/2</text>
+  <rect x="962" y="210" width="120" height="19" rx="10" fill="#0d261f" stroke="#115e49" stroke-width="1" />
+  <text x="1022.0" y="223.5" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#6ee7b7">Delta only</text>
+  <text x="774" y="238" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.3" fill="#94a3b8">Agent B refactors callers concurrently with</text>
+  <text x="774" y="250" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.3" fill="#94a3b8">zero index copy and zero SQLite lock clashes.</text>
+  <rect x="760" y="264" width="332" height="52" rx="9" fill="#151e2c" stroke="#243044" stroke-width="1" />
+  <text x="774" y="283" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.2" font-weight="700" fill="#f1f5f9">└─ ticket/review/3</text>
+  <rect x="962" y="270" width="120" height="19" rx="10" fill="#0d261f" stroke="#115e49" stroke-width="1" />
+  <text x="1022.0" y="283.5" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#6ee7b7">PR Review</text>
+  <text x="774" y="298" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.3" fill="#94a3b8">Click 8.1.7 proof: unstyle:591 (A) vs</text>
+  <text x="774" y="310" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.3" fill="#94a3b8">plain_terminal_text:603 (B) cleanly isolated.</text>
+  <rect x="760" y="326" width="332" height="24" rx="6" fill="#0f1e1b" stroke="#115e49" stroke-width="1" />
+  <text x="772" y="342" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.2" fill="#6ee7b7">Rebase: sync --reanchor · layers prune --merged</text>
+  <line x1="332" y1="136" x2="368" y2="136" stroke="#10b981" stroke-width="1.6" marker-end="url(#rg-ll-dark-arr)" />
+  <line x1="332" y1="210" x2="368" y2="210" stroke="#10b981" stroke-width="1.6" marker-end="url(#rg-ll-dark-arr)" />
+  <line x1="332" y1="284" x2="368" y2="284" stroke="#10b981" stroke-width="1.6" marker-end="url(#rg-ll-dark-arr)" />
+  <line x1="720" y1="170" x2="756" y2="170" stroke="#10b981" stroke-width="1.6" marker-end="url(#rg-ll-dark-arr)" />
+  <line x1="720" y1="230" x2="756" y2="230" stroke="#10b981" stroke-width="1.6" marker-end="url(#rg-ll-dark-arr)" />
+  <line x1="720" y1="290" x2="756" y2="290" stroke="#10b981" stroke-width="1.6" marker-end="url(#rg-ll-dark-arr)" />
+  <rect x="28" y="360" width="257" height="80" rx="10" fill="#151e2c" stroke="#243044" stroke-width="1" />
+  <text x="42" y="381" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="700" letter-spacing="0.8" fill="#94a3b8">SETUP TIME</text>
+  <rect x="173" y="368" width="100" height="19" rx="10" fill="#0d261f" stroke="#115e49" stroke-width="1" />
+  <text x="223.0" y="381.5" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#6ee7b7">32× faster</text>
+  <text x="42" y="408" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="18.5" font-weight="700" fill="#34d399">8.1 s</text>
+  <text x="42" y="427" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="11" fill="#94a3b8">vs 261 s separate full index</text>
+  <rect x="297" y="360" width="257" height="80" rx="10" fill="#151e2c" stroke="#243044" stroke-width="1" />
+  <text x="311" y="381" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="700" letter-spacing="0.8" fill="#94a3b8">DISK DELTA</text>
+  <rect x="442" y="368" width="100" height="19" rx="10" fill="#0d261f" stroke="#115e49" stroke-width="1" />
+  <text x="492.0" y="381.5" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#6ee7b7">980× smaller</text>
+  <text x="311" y="408" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="18.5" font-weight="700" fill="#34d399">3.0 MiB</text>
+  <text x="311" y="427" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="11" fill="#94a3b8">vs 2,949 MiB duplicated copy</text>
+  <rect x="566" y="360" width="257" height="80" rx="10" fill="#151e2c" stroke="#243044" stroke-width="1" />
+  <text x="580" y="381" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="700" letter-spacing="0.8" fill="#94a3b8">PEAK RAM</text>
+  <rect x="711" y="368" width="100" height="19" rx="10" fill="#0d261f" stroke="#115e49" stroke-width="1" />
+  <text x="761.0" y="381.5" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#6ee7b7">3.6× lower</text>
+  <text x="580" y="408" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="18.5" font-weight="700" fill="#34d399">391 MiB</text>
+  <text x="580" y="427" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="11" fill="#94a3b8">vs 1.4 GiB full index RSS</text>
+  <rect x="835" y="360" width="257" height="80" rx="10" fill="#151e2c" stroke="#243044" stroke-width="1" />
+  <text x="849" y="381" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="700" letter-spacing="0.8" fill="#94a3b8">QUERY P50</text>
+  <rect x="980" y="368" width="100" height="19" rx="10" fill="#0d261f" stroke="#115e49" stroke-width="1" />
+  <text x="1030.0" y="381.5" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#6ee7b7">Zero overhead</text>
+  <text x="849" y="408" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="18.5" font-weight="700" fill="#34d399">10 ms p50</text>
+  <text x="849" y="427" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="11" fill="#94a3b8">identical on root &amp; child lens</text>
+</svg>

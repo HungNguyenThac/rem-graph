@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 336" width="1120" height="336" role="img" aria-label="RemGraph Agent Guard Hooks architecture (dark theme)">
+  <defs>
+    <linearGradient id="rg-hooks-dark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#047857" />
+      <stop offset="100%" stop-color="#0f766e" />
+    </linearGradient>
+    <linearGradient id="rg-hooks-dark-bar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#10b981" />
+      <stop offset="100%" stop-color="#14b8a6" />
+    </linearGradient>
+    <marker id="rg-hooks-dark-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#10b981" />
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="1118" height="334" rx="16" fill="#0b0f17" stroke="#1e293b" stroke-width="1.5" />
+  <rect x="24" y="1" width="1072" height="3" rx="1.5" fill="url(#rg-hooks-dark-bar)" />
+  <g transform="translate(28,22) scale(0.8333)">
+    <rect width="36" height="36" rx="10" fill="url(#rg-hooks-dark)" />
+    <rect x="10.75" y="10.75" width="5.5" height="5.5" rx="1.4" fill="none" stroke="#FFFFFF" stroke-width="1.6" />
+    <path d="M16.25 13.5 C 21 13.5 22.5 15 22.5 19" fill="none" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" />
+    <rect x="19" y="19" width="7" height="7" rx="1.8" fill="#FFFFFF" />
+  </g>
+  <text x="70" y="34" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#f1f5f9">Agent Guard Hooks · Project-Local Discipline</text>
+  <text x="70" y="51" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="11.5" fill="#94a3b8">Installed by rem-graph install --target=auto --yes --init · zero global edits · reversible via uninstall</text>
+  <rect x="756.0" y="25" width="336" height="24" rx="12" fill="#0d261f" stroke="#115e49" stroke-width="1" />
+  <text x="924.0" y="41.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#6ee7b7">Claude Code · Antigravity · Codex · Cursor</text>
+  <line x1="24" y1="68" x2="1096" y2="68" stroke="#1e293b" stroke-width="1" />
+  <rect x="28" y="84" width="344" height="198" rx="12" fill="#151e2c" stroke="#243044" stroke-width="1" />
+  <text x="44" y="110" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700" fill="#34d399">01</text>
+  <text x="66" y="110" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" font-weight="700" fill="#f1f5f9">search-method-guard</text>
+  <rect x="44" y="120" width="240" height="20" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1" />
+  <text x="164.0" y="134.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#cbd5e1">PreToolUse · Bash / Grep / MCP</text>
+  <text x="44" y="160" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#cbd5e1">Stops blind regex sweeps on indexed code</text>
+  <circle cx="48" cy="178.5" r="2.5" fill="#10b981" />
+  <text x="58" y="182" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.2" fill="#94a3b8">rg / grep on src/  →  rem_graph_search / callers</text>
+  <circle cx="48" cy="196.5" r="2.5" fill="#10b981" />
+  <text x="58" y="200" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.2" fill="#94a3b8">explore(1 symbol)  →  rem_graph_node / impact</text>
+  <circle cx="48" cy="214.5" r="2.5" fill="#10b981" />
+  <text x="58" y="218" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.2" fill="#94a3b8">semantic search    →  enforces maxSnippetLines: 0</text>
+  <circle cx="48" cy="232.5" r="2.5" fill="#10b981" />
+  <text x="58" y="236" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.2" fill="#94a3b8">cat / head / tail  →  bounded slice or outline</text>
+  <line x1="44" y1="254" x2="356" y2="254" stroke="#1e293b" stroke-width="1" />
+  <text x="44" y="271" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.8" fill="#34d399">Activates only when .rem-graph/ index exists</text>
+  <rect x="388" y="84" width="344" height="198" rx="12" fill="#151e2c" stroke="#243044" stroke-width="1" />
+  <text x="404" y="110" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700" fill="#34d399">02</text>
+  <text x="426" y="110" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" font-weight="700" fill="#f1f5f9">large-read-guard</text>
+  <rect x="404" y="120" width="240" height="20" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1" />
+  <text x="524.0" y="134.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#cbd5e1">PreToolUse · Read / read_file</text>
+  <text x="404" y="160" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#cbd5e1">Caps oversized reads before context blows up</text>
+  <circle cx="408" cy="178.5" r="2.5" fill="#10b981" />
+  <text x="418" y="182" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.2" fill="#94a3b8">Threshold: &gt; 250 lines or &gt; 25,000 chars</text>
+  <circle cx="408" cy="196.5" r="2.5" fill="#10b981" />
+  <text x="418" y="200" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.2" fill="#94a3b8">Max slice: 200 lines per bounded retry</text>
+  <circle cx="408" cy="214.5" r="2.5" fill="#10b981" />
+  <text x="418" y="218" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.2" fill="#94a3b8">Markdown (.md): auto-runs node --symbols-only</text>
+  <circle cx="408" cy="232.5" r="2.5" fill="#10b981" />
+  <text x="418" y="236" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.2" fill="#94a3b8">Returns exact next fitting line range</text>
+  <line x1="404" y1="254" x2="716" y2="254" stroke="#1e293b" stroke-width="1" />
+  <text x="404" y="271" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.8" fill="#34d399">Zero blind full-file dumps on large modules</text>
+  <rect x="748" y="84" width="344" height="198" rx="12" fill="#151e2c" stroke="#243044" stroke-width="1" />
+  <text x="764" y="110" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700" fill="#34d399">03</text>
+  <text x="786" y="110" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" font-weight="700" fill="#f1f5f9">ponytail</text>
+  <rect x="764" y="120" width="240" height="20" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1" />
+  <text x="884.0" y="134.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#cbd5e1">SessionStart · SubagentStart</text>
+  <text x="764" y="160" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#cbd5e1">Minimal-diff engineering discipline</text>
+  <circle cx="768" cy="178.5" r="2.5" fill="#10b981" />
+  <text x="778" y="182" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.2" fill="#94a3b8">Reuse ladder: repo → stdlib → existing deps</text>
+  <circle cx="768" cy="196.5" r="2.5" fill="#10b981" />
+  <text x="778" y="200" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.2" fill="#94a3b8">Modes: /ponytail lite · full (default) · ultra</text>
+  <circle cx="768" cy="214.5" r="2.5" fill="#10b981" />
+  <text x="778" y="218" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.2" fill="#94a3b8">Self-contained; auto-dedupes global installs</text>
+  <circle cx="768" cy="232.5" r="2.5" fill="#10b981" />
+  <text x="778" y="236" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.2" fill="#94a3b8">Session toggle: stop ponytail anytime</text>
+  <line x1="764" y1="254" x2="1076" y2="254" stroke="#1e293b" stroke-width="1" />
+  <text x="764" y="271" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.8" fill="#34d399">Shorter, cleaner diffs across every agent turn</text>
+  <rect x="28" y="296" width="1064" height="24" rx="6" fill="#0f1e1b" stroke="#115e49" stroke-width="1" />
+  <text x="42" y="312" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.8" fill="#6ee7b7">$ rem-graph install --target=auto --yes --init   # skip hooks: --no-hooks   |   remove cleanly: rem-graph uninstall --target=auto --yes</text>
+</svg>

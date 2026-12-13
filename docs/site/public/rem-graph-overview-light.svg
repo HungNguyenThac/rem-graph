@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 432" width="1120" height="432" role="img" aria-label="RemGraph Architecture and Verified Benchmarks (light theme)">
+  <defs>
+    <linearGradient id="rg-overview-light" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#047857" />
+      <stop offset="100%" stop-color="#0f766e" />
+    </linearGradient>
+    <linearGradient id="rg-overview-light-bar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#047857" />
+      <stop offset="100%" stop-color="#0f766e" />
+    </linearGradient>
+    <marker id="rg-overview-light-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#047857" />
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="1118" height="430" rx="16" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" />
+  <rect x="24" y="1" width="1072" height="3" rx="1.5" fill="url(#rg-overview-light-bar)" />
+  <g transform="translate(28,22) scale(0.8333)">
+    <rect width="36" height="36" rx="10" fill="url(#rg-overview-light)" />
+    <rect x="10.75" y="10.75" width="5.5" height="5.5" rx="1.4" fill="none" stroke="#FFFFFF" stroke-width="1.6" />
+    <path d="M16.25 13.5 C 21 13.5 22.5 15 22.5 19" fill="none" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" />
+    <rect x="19" y="19" width="7" height="7" rx="1.8" fill="#FFFFFF" />
+  </g>
+  <text x="70" y="34" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#0f172a">RemGraph Architecture</text>
+  <text x="70" y="51" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="11.5" fill="#475569">One native Rust binary · deterministic graph + project terms + business flows + Layer-Lens</text>
+  <rect x="966.0" y="25" width="126" height="24" rx="12" fill="#ecfdf5" stroke="#a7f3d0" stroke-width="1" />
+  <text x="1029.0" y="41.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#065f46">100% ON-DEVICE</text>
+  <rect x="842.0" y="25" width="116" height="24" rx="12" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1" />
+  <text x="900.0" y="41.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#334155">38 LANGUAGES</text>
+  <rect x="720.0" y="25" width="114" height="24" rx="12" fill="#ecfdf5" stroke="#a7f3d0" stroke-width="1" />
+  <text x="777.0" y="41.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#065f46">0 LLM CALLS</text>
+  <line x1="24" y1="68" x2="1096" y2="68" stroke="#cbd5e1" stroke-width="1" />
+  <text x="28" y="92" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="700" letter-spacing="1" fill="#059669">01 · INPUTS &amp; DOMAIN KNOWLEDGE</text>
+  <text x="372" y="92" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="700" letter-spacing="1" fill="#059669">02 · SINGLE NATIVE RUST BINARY</text>
+  <text x="760" y="92" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="700" letter-spacing="1" fill="#059669">03 · MILLISECOND CONSUMERS</text>
+  <rect x="28" y="104" width="304" height="64" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1" />
+  <text x="42" y="127" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#0f172a">Tree-sitter AST &amp; Graph</text>
+  <rect x="234" y="113" width="86" height="20" rx="10" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1" />
+  <text x="277.0" y="127.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#334155">38 IDs</text>
+  <text x="42" y="145" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.8" fill="#475569">Symbols, calls, imports, types &amp; framework</text>
+  <text x="42" y="159" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.8" fill="#475569">edges (TS, Rust, Py, Go, Godot, Tauri).</text>
+  <rect x="28" y="178" width="304" height="64" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1" />
+  <text x="42" y="201" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#0f172a">Terms · Project Vocabulary</text>
+  <rect x="234" y="187" width="86" height="20" rx="10" fill="#ecfdf5" stroke="#a7f3d0" stroke-width="1" />
+  <text x="277.0" y="201.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#065f46">17% → 96%</text>
+  <text x="42" y="219" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.8" fill="#475569">.rem-graph/terms.json bridges team phrases</text>
+  <text x="42" y="233" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.8" fill="#475569">to exact symbols; CI-checked via terms check.</text>
+  <rect x="28" y="252" width="304" height="64" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1" />
+  <text x="42" y="275" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#0f172a">Flows · Business Pipelines</text>
+  <rect x="234" y="261" width="86" height="20" rx="10" fill="#ecfdf5" stroke="#a7f3d0" stroke-width="1" />
+  <text x="277.0" y="275.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#065f46">55 / 55</text>
+  <text x="42" y="293" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.8" fill="#475569">Declares async, event, UI &amp; e2e steps with</text>
+  <text x="42" y="307" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.8" fill="#475569">note guardrails and diff-aware flows touched.</text>
+  <rect x="372" y="104" width="348" height="212" rx="12" fill="#ecfdf5" stroke="#047857" stroke-width="1.5" />
+  <rect x="386" y="118" width="154" height="86" rx="8" fill="#ffffff" stroke="#e2e8f0" stroke-width="1" />
+  <text x="398" y="140" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#0f172a">MVCC SQLite + FTS5</text>
+  <text x="398" y="159" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.2" fill="#059669">Byte-stable IDs</text>
+  <text x="398" y="175" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.5" fill="#475569">Single WAL store</text>
+  <text x="398" y="190" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.5" fill="#475569">10 ms p50 lens</text>
+  <rect x="552" y="118" width="154" height="86" rx="8" fill="#ffffff" stroke="#e2e8f0" stroke-width="1" />
+  <text x="564" y="140" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#0f172a">Layer-Lens</text>
+  <text x="564" y="159" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.2" fill="#059669">1 root on main</text>
+  <text x="564" y="175" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.5" fill="#475569">3.0 MiB / worktree</text>
+  <text x="564" y="190" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.5" fill="#475569">100% branch isolation</text>
+  <rect x="386" y="216" width="154" height="86" rx="8" fill="#ffffff" stroke="#e2e8f0" stroke-width="1" />
+  <text x="398" y="238" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#0f172a">32 MB Embeddings</text>
+  <text x="398" y="257" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.2" fill="#059669">potion-code-16M-v2</text>
+  <text x="398" y="273" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.5" fill="#475569">CPU-only · offline</text>
+  <text x="398" y="288" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.5" fill="#475569">58% / 63% recall</text>
+  <rect x="552" y="216" width="154" height="86" rx="8" fill="#ffffff" stroke="#e2e8f0" stroke-width="1" />
+  <text x="564" y="238" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#0f172a">Shared Daemon</text>
+  <text x="564" y="257" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.2" fill="#059669">Hot-reloaded TOML</text>
+  <text x="564" y="273" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.5" fill="#475569">70–525 MiB sync RAM</text>
+  <text x="564" y="288" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.5" fill="#475569">In-process fallback</text>
+  <rect x="760" y="104" width="332" height="64" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1" />
+  <text x="774" y="127" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#0f172a">MCP Server &amp; Guard Hooks</text>
+  <rect x="984" y="113" width="96" height="20" rx="10" fill="#ecfdf5" stroke="#a7f3d0" stroke-width="1" />
+  <text x="1032.0" y="127.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#065f46">15+ clients</text>
+  <text x="774" y="145" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.8" fill="#475569">stdio &amp; HTTP MCP + search-method-guard,</text>
+  <text x="774" y="159" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.8" fill="#475569">large-read-guard &amp; ponytail (4 clients).</text>
+  <rect x="760" y="178" width="332" height="64" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1" />
+  <text x="774" y="201" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#0f172a">Native Terminal CLI</text>
+  <rect x="984" y="187" width="96" height="20" rx="10" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1" />
+  <text x="1032.0" y="201.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#334155">9 ms p50</text>
+  <text x="774" y="219" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.8" fill="#475569">search, explore, callers, impact, flows,</text>
+  <text x="774" y="233" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.8" fill="#475569">terms &amp; layers — zero cold JVM/Python.</text>
+  <rect x="760" y="252" width="332" height="64" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1" />
+  <text x="774" y="275" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#0f172a">RemGraph Viewer UI</text>
+  <rect x="984" y="261" width="96" height="20" rx="10" fill="#ecfdf5" stroke="#a7f3d0" stroke-width="1" />
+  <text x="1032.0" y="275.0" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#065f46">10 views</text>
+  <text x="774" y="293" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.8" fill="#475569">127.0.0.1 loopback UI: Start, Symbol, Flow,</text>
+  <text x="774" y="307" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.8" fill="#475569">Architecture Map, Flows, Terms, Layers.</text>
+  <line x1="332" y1="136" x2="368" y2="136" stroke="#047857" stroke-width="1.6" marker-end="url(#rg-overview-light-arr)" />
+  <line x1="720" y1="136" x2="756" y2="136" stroke="#047857" stroke-width="1.6" marker-end="url(#rg-overview-light-arr)" />
+  <line x1="332" y1="210" x2="368" y2="210" stroke="#047857" stroke-width="1.6" marker-end="url(#rg-overview-light-arr)" />
+  <line x1="720" y1="210" x2="756" y2="210" stroke="#047857" stroke-width="1.6" marker-end="url(#rg-overview-light-arr)" />
+  <line x1="332" y1="284" x2="368" y2="284" stroke="#047857" stroke-width="1.6" marker-end="url(#rg-overview-light-arr)" />
+  <line x1="720" y1="284" x2="756" y2="284" stroke="#047857" stroke-width="1.6" marker-end="url(#rg-overview-light-arr)" />
+  <rect x="28" y="332" width="257" height="80" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1" />
+  <text x="42" y="353" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="700" letter-spacing="0.8" fill="#475569">LATENCY</text>
+  <rect x="173" y="340" width="100" height="19" rx="10" fill="#ecfdf5" stroke="#a7f3d0" stroke-width="1" />
+  <text x="223.0" y="353.5" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#065f46">245× faster</text>
+  <text x="42" y="380" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="18.5" font-weight="700" fill="#059669">9 ms p50</text>
+  <text x="42" y="399" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="11" fill="#475569">callers &amp; impact (vs 2.2 s)</text>
+  <rect x="297" y="332" width="257" height="80" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1" />
+  <text x="311" y="353" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="700" letter-spacing="0.8" fill="#475569">LAYER-LENS</text>
+  <rect x="442" y="340" width="100" height="19" rx="10" fill="#ecfdf5" stroke="#a7f3d0" stroke-width="1" />
+  <text x="492.0" y="353.5" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#065f46">980× smaller</text>
+  <text x="311" y="380" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="18.5" font-weight="700" fill="#059669">8.1 s · 3.0 MiB</text>
+  <text x="311" y="399" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="11" fill="#475569">isolated git worktree delta</text>
+  <rect x="566" y="332" width="257" height="80" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1" />
+  <text x="580" y="353" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="700" letter-spacing="0.8" fill="#475569">TERMS GATE</text>
+  <rect x="711" y="340" width="100" height="19" rx="10" fill="#ecfdf5" stroke="#a7f3d0" stroke-width="1" />
+  <text x="761.0" y="353.5" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#065f46">9.5× lift</text>
+  <text x="580" y="380" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="18.5" font-weight="700" fill="#059669">17% → 96%</text>
+  <text x="580" y="399" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="11" fill="#475569">explore hit rate on team terms</text>
+  <rect x="835" y="332" width="257" height="80" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1" />
+  <text x="849" y="353" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="700" letter-spacing="0.8" fill="#475569">SYNC RAM</text>
+  <rect x="980" y="340" width="100" height="19" rx="10" fill="#ecfdf5" stroke="#a7f3d0" stroke-width="1" />
+  <text x="1030.0" y="353.5" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#065f46">10×–80× less</text>
+  <text x="849" y="380" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="18.5" font-weight="700" fill="#059669">70–525 MiB</text>
+  <text x="849" y="399" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="11" fill="#475569">incremental sync (vs 5.5 GiB)</text>
+</svg>
