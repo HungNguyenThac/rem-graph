@@ -679,7 +679,13 @@
   margin: 0;
 }
 
-.rgh-root .rgh-sub-media .rg-screen-figure img,
+.rgh-root .rgh-sub-media .rg-screen-figure img {
+  width: 100%;
+  height: auto;
+  border: none;
+  border-radius: 0;
+}
+
 .rgh-root .rgh-sub-media > img {
   display: block;
   width: 100%;
