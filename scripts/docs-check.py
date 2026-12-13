@@ -174,11 +174,16 @@ def main() -> int:
     )
     require_headings(
         "docs/readme/README.zh-CN.md",
-        ["为什么选择 RemGraph", "安装", "快速上手", "CLI", "MCP", "Agents 与 IDE", "开发", "致谢", "许可证"],
+        ["为什么选择 RemGraph", "安装", "快速上手", "MCP", "Agents 与 IDE", "开发", "致谢", "许可证"],
+    )
+    require_headings(
+        "docs/readme/README.vi.md",
+        ["Vì sao chọn RemGraph", "Cài đặt", "Bắt đầu nhanh", "MCP", "Agents và IDE", "Phát triển", "Ghi nhận", "Giấy phép"],
     )
 
     english = read("README.md")
     chinese = read("docs/readme/README.zh-CN.md")
+    vietnamese = read("docs/readme/README.vi.md")
     for snippet in (
         "scripts/install.sh",
         "scripts/install.ps1",
@@ -188,9 +193,9 @@ def main() -> int:
         "rem-graph explore",
         "gh attestation verify",
     ):
-        if snippet not in english or snippet not in chinese:
-            fail(f"README mirrors must both contain {snippet!r}")
-    if re.search(r"sub[- ]?millisecond|亚毫秒", english + chinese, re.I):
+        if snippet not in english or snippet not in chinese or snippet not in vietnamese:
+            fail(f"README mirrors must all contain {snippet!r}")
+    if re.search(r"sub[- ]?millisecond|亚毫秒", english + chinese + vietnamese, re.I):
         fail("landing pages contain an unversioned sub-millisecond performance claim")
 
     if not (ROOT / ".github/workflows/release.yml").is_file():
