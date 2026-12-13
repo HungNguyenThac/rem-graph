@@ -28,7 +28,7 @@ RemGraph 用 tree-sitter 解析一次仓库，把所有符号以及符号之间�
 | ------------ | ------------------- | ------------------------------------------------------------------- |
 | 命令行       | 你本人、脚本和 CI   | `rem-graph explore`、`rem-graph search`、`rem-graph impact`         |
 | MCP 服务     | 编码 Agent 和编辑器 | `rem-graph serve --mcp`，由 `rem-graph install` 写入各 Agent 的配置 |
-| 浏览器查看器 | 阅读不熟悉的代码    | `REM_GRAPH_UI=1 rem-graph ui`（预览）                               |
+| 浏览器查看器 | 可视化浏览代码结构  | `REM_GRAPH_UI=1 rem-graph ui`（预览）                               |
 
 命令行和 MCP 工具运行的是同一个引擎。`rem-graph explore` 打印的内容与 `rem_graph_explore` 工具返回给 Agent 的内容完全一致，你可以直接核对 Agent 看到了什么。
 

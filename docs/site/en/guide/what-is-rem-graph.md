@@ -32,11 +32,11 @@ parsed structure instead.
 
 ## One index, three ways in
 
-| Way in         | For                       | Starts with                                                                |
-| -------------- | ------------------------- | -------------------------------------------------------------------------- |
-| Command line   | you, scripts and CI       | `rem-graph explore`, `rem-graph search`, `rem-graph impact`                |
-| MCP server     | coding agents and editors | `rem-graph serve --mcp`, written into agent configs by `rem-graph install` |
-| Browser viewer | reading unfamiliar code   | `REM_GRAPH_UI=1 rem-graph ui` (preview)                                    |
+| Way in         | For                            | Starts with                                                                |
+| -------------- | ------------------------------ | -------------------------------------------------------------------------- |
+| Command line   | you, scripts and CI            | `rem-graph explore`, `rem-graph search`, `rem-graph impact`                |
+| MCP server     | coding agents and editors      | `rem-graph serve --mcp`, written into agent configs by `rem-graph install` |
+| Browser viewer | visualizing codebase structure | `REM_GRAPH_UI=1 rem-graph ui` (preview)                                    |
 
 The command line and the MCP tools run the same engine. `rem-graph explore` prints exactly what the
 `rem_graph_explore` tool returns to an agent, so you can check what an agent was told.

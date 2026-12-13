@@ -28,7 +28,7 @@ Tìm kiếm văn bản chỉ tìm chuỗi ký tự. Nó không phân biệt đư
 | --------------------- | ------------------------------- | --------------------------------------------------------------------------- |
 | Dòng lệnh (CLI)       | bạn, script và CI               | `rem-graph explore`, `rem-graph search`, `rem-graph impact`                 |
 | MCP server            | coding agent và trình soạn thảo | `rem-graph serve --mcp`, tự ghi vào cấu hình agent bằng `rem-graph install` |
-| Trình xem trình duyệt | đọc mã nguồn chưa quen thuộc    | `REM_GRAPH_UI=1 rem-graph ui` (bản xem trước)                               |
+| Trình xem trình duyệt | trực quan hóa cấu trúc mã nguồn | `REM_GRAPH_UI=1 rem-graph ui` (bản xem trước)                               |
 
 Dòng lệnh và các tool MCP chạy cùng một engine. `rem-graph explore` in ra đúng nội dung mà tool `rem_graph_explore` trả về cho agent, nên bạn có thể kiểm chứng lại chính xác những gì agent nhận được.
 
