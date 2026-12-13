@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.63.0](https://github.com/HungNguyenThac/rem-graph/compare/v0.62.0...v0.63.0) (2026-12-13)
+
+
+### Features
+
+* **assets:** replace legacy diagram WebPs with unified Emerald-to-Teal dual-theme SVGs ([058c792](https://github.com/HungNguyenThac/rem-graph/commit/058c792e145e02259236f04863635336bfb56a08))
+
 ## [0.62.0](https://github.com/HungNguyenThac/rem-graph/compare/v0.61.0...v0.62.0) (2026-12-13)
 
 
