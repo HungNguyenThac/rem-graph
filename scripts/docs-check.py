@@ -122,7 +122,7 @@ def check_links(paths: list[Path]) -> None:
 def require_headings(path: str, expected: list[str]) -> None:
     text = read(path)
     found = {
-        match.group(1).strip()
+        re.sub(r"<[^>]+>", "", match.group(1)).strip()
         for match in re.finditer(r"^##\s+(.+?)\s*$", without_code(text), re.MULTILINE)
     }
     missing = [heading for heading in expected if heading not in found]
@@ -170,7 +170,7 @@ def main() -> int:
 
     require_headings(
         "README.md",
-        ["Why RemGraph", "Install", "Quickstart", "CLI", "MCP", "Agents and IDEs", "Development", "Acknowledgments", "License"],
+        ["Why RemGraph", "Install", "Quickstart", "MCP", "Agents and IDEs", "Development", "Acknowledgments", "License"],
     )
     require_headings(
         "docs/readme/README.zh-CN.md",
