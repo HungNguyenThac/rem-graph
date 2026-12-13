@@ -205,16 +205,18 @@ and the parent check.
 
 ### Shared vector segment
 
-An index with child layers keeps one more file per root epoch in
-`<index root>/vectors/`: `root-<epoch>-<rev>.seg`, every physical `l_chunks`
-row of the root layer whose embedding has the model's width or none, dead rows
-still in the store included, with the epochs each was born and died at.
-`<rev>` is the first 16 hex digits of the SHA-256 of the format version, the
-width, the rebuild stamp (`indexed_with_extraction_version`'s `updated_at`)
-and the epoch, so a reader knows the file it needs before it exists. One
-segment of epoch `E` serves every layer pinned on the root at or below `E`
-and at or above the lowest pin when it was built: a layer masks the rows born
-after its pin, the rows dead at it, and the root rows its lens excludes.
+Both single-layer and layered stores build and share one immutable base segment
+file per root epoch in `<index root>/vectors/`: `root-<epoch>-<rev>.seg`, every
+physical `l_chunks` row of the root layer whose embedding has the model's width
+or none, dead rows still in the store included, with the epochs each was born
+and died at. `<rev>` is the first 16 hex digits of the SHA-256 of the format
+version, the width, the rebuild stamp (`indexed_with_extraction_version`'s
+`updated_at`) and the epoch, so a reader knows the file it needs before it
+exists. One segment of epoch `E` serves the root layer and every child layer
+pinned on the root at or below `E` and at or above the lowest pin when it was
+built: a layer masks the rows born after its pin, the rows dead at it, and the
+root rows its lens excludes, layering small root sync deltas on top until
+compaction rewrites the segment.
 
 The file is little-endian, every array 64-byte aligned: a 256-byte header
 (magic `SGVSEG01`, format version, width, row and embedding counts, epoch,
@@ -222,16 +224,17 @@ lowest pin, rebuild stamp, path count, each array's offset and length, and a
 SHA-256 over the header and the SHA-256 of the body), then the embeddings
 (`f32`), their norms (`f64`), and per row the id (`i64`, ascending), born,
 died (0 while live), token count, path index and embedding row (`u32`, none
-`u32::MAX`), then the paths. A sharing server builds it on demand under the
-exclusive `flock` of `vectors/build.lock`, streaming the rows into
-`.<name>.<pid>.tmp`, syncing it, renaming it into place and syncing the
-directory; after a build it deletes every other segment and temporary file.
+`u32::MAX`), then the paths. A sharing server (daemon or HTTP server) builds it
+on demand under the exclusive `flock` of `vectors/build.lock`, streaming the
+rows into `.<name>.<pid>.tmp`, syncing it, renaming it into place and syncing
+the directory; after a build it deletes every other segment and temporary file.
 A segment is never changed in place: one truncated while a daemon maps it
 faults that daemon, so `vectors/` must not be edited by hand while a daemon
 runs. A server opening a segment checks magic, version, width, epoch, rebuild
-stamp, sizes, alignment and digest, and builds it again on any failure. A
-store without child layers has no segment (a server removes any left), and
-`uninit` removes `vectors/` after every other file.
+stamp, sizes, alignment and digest, and builds it again on any failure.
+Non-sharing processes (in-process or sandboxed CLI) map an existing valid
+segment read-only without creating `vectors/` or lockfiles, and `uninit`
+removes `vectors/` after every other file.
 
 ## Application tables
 
@@ -705,24 +708,26 @@ extracting dependents until the next full index. It is not a canonical surface.
 
 ## FTS5
 
-`nodes_fts` is an external-content FTS5 table over `nodes`:
+`nodes_fts` is an external-content FTS5 table backed by `l_nodes` (keyed on
+`rid`):
 
 ```sql
-CREATE VIRTUAL TABLE nodes_fts USING fts5(
+CREATE VIRTUAL TABLE IF NOT EXISTS nodes_fts USING fts5(
   id,
   name,
   qualified_name,
   docstring,
   signature,
-  content='nodes',
-  content_rowid='rowid'
+  content='l_nodes',
+  content_rowid='rid'
 );
 ```
 
-`nodes_ai`, `nodes_ad`, and `nodes_au` maintain FTS rows after node insert,
-delete, and update. No tokenizer is specified, so the bundled SQLite FTS5 default
-applies. The bundled build must support FTS5; schema creation fails instead of
-silently switching to a weaker search backend.
+Triggers `nodes_ai`, `nodes_ad`, and `nodes_au` (`AFTER INSERT` / `DELETE` /
+`UPDATE ON l_nodes`, referencing `NEW.rid` and `OLD.rid`) maintain FTS rows as
+physical node rows change. No tokenizer is specified, so the bundled SQLite
+FTS5 default applies. The bundled build must support FTS5; schema creation fails
+instead of silently switching to a weaker search backend.
 
 FTS5 shadow tables and SQLite-owned `sqlite_sequence`/`sqlite_stat1` can appear in
 `.schema`. The canonicalizer accounts for the expected internal objects while

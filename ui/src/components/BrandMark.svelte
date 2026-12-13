@@ -26,7 +26,7 @@
     flex: 0 0 auto;
     align-items: center;
     justify-content: center;
-    background: var(--grad-brand-d);
+    background: var(--grad-button);
     box-shadow: var(--glow-35);
     color: var(--on-primary);
   }

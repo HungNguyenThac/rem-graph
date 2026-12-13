@@ -51,9 +51,9 @@ contentByte0Line  = scriptTagLine + openingTagLines        // 0-indexed line con
 originalLine      = treeSitterRow + contentByte0Line + 1
 ```
 
-This preserves original `.vue` coordinates. In `tests/fixtures/sample.vue`, `export function doSomething()` is reported at line 15 and `import MyComponent from './MyComponent.vue'` at line 13.
+This preserves original `.vue` coordinates. In `crates/rem-graph-extract/tests/fixtures/sample.vue`, `export function doSomething()` is reported at line 15 and `import MyComponent from './MyComponent.vue'` at line 13.
 
-Tree-sitter 0.26 note: `QueryCursor::matches()` returns a `StreamingIterator`, not a Rust `Iterator`. Query loops must import `streaming_iterator::StreamingIterator` and use `while let Some(m) = matches.next() { ... }`.
+Tree-sitter 0.27 note: `QueryCursor::matches()` returns a `StreamingIterator`, not a Rust `Iterator`. Query loops must import `streaming_iterator::StreamingIterator` and use `while let Some(m) = matches.next() { ... }`.
 
 ## Per-format notes
 
@@ -107,7 +107,7 @@ Tree-sitter 0.26 note: `QueryCursor::matches()` returns a `StreamingIterator`, n
 
 ## Implementing a new embedded extractor
 
-- Keep Vue, Svelte, Razor, Liquid, and MyBatis as custom extractors. Do not wait for full outer-language grammars before shipping useful graph coverage.
+- Keep Vue, Svelte, Astro, Razor, Liquid, MyBatis, and Pascal DFM/FMX as custom extractors. Do not wait for full outer-language grammars before shipping useful graph coverage.
 - Reuse one embedded-region abstraction with: `content`, `language`, `content_byte_start`, `line_offset`, and optional `synthetic_wrapper_line_delta`.
 - Prefer byte-offset-to-line remap when the captured content can include leading delimiters/newlines. It avoids the off-by-one ambiguity in line-only formulas.
 - Preserve the merge semantics: embedded symbols keep the parent file path, parent embedded language (`vue`, `svelte`, `razor`, etc.), and receive parent-component/file containment edges; Vue, Svelte and Astro fold their scripts as described above.

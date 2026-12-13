@@ -90,7 +90,7 @@ rem-graph init .
 Scanning files…
 Initialized in /tmp/shop
 Indexed 4 files
-22 nodes, 39 edges in 94ms
+22 nodes, 40 edges in 94ms
 ```
 
 `init` creates `.rem-graph/` in the project and indexes every file it recognises. Files ignored by `.gitignore`, and
@@ -123,8 +123,9 @@ Project: /tmp/shop
 Index Statistics:
   Files:     4
   Nodes:     22
-  Edges:     39
-  DB Size:   0.16 MB
+  Edges:     40
+  DB Size:   0.35 MB
+  Semantic:  4 of 4 files chunked
   Backend:   rusqlite - bundled SQLite
   Journal:   wal
 
@@ -169,8 +170,8 @@ rem-graph node applyDiscount -p .
 6	}
 ```
 ### Trail — rem_graph_node any of these to follow it (no Read needed)
-**Calls →** roundCents (src/pricing.ts:12)
-**Called by ←** checkout (src/checkout.ts:4), checkout.ts (src/checkout.ts:1)
+**Calls →** src/pricing.ts: roundCents:12, DISCOUNTS:1
+**Called by ←** src/checkout.ts: checkout:4, checkout.ts:1
 ````
 
 `node` prints a symbol's source with what it calls and what calls it, so you can keep following the trail. Given a
@@ -186,20 +187,23 @@ rem-graph explore "how does checkout compute the total" -p .
 ````text
 ## Exploration: how does checkout compute the total
 
-Found 10 symbols across 4 files.
+Found 16 symbols across 4 files.
 
 ### Blast radius — what depends on these (update/verify before editing)
 
 - `checkout` (src/checkout.ts:4) — 1 caller in `src/main.ts`; no tests found within 3 caller hops
+- `DISCOUNTS` (src/pricing.ts:1) — 1 caller in `src/pricing.ts`; no tests found within 3 caller hops
+- `Item` (src/cart.ts:1) — 2 callers in `src/cart.ts`; no tests found within 3 caller hops
+- `applyDiscount` (src/pricing.ts:3) — 2 callers in `src/checkout.ts`; no tests found within 3 caller hops
 
 ### Source Code
 
 > The code below is the **verbatim, current on-disk source** of these files — re-read from disk on this call and line-numbered, byte-for-byte identical to what the Read tool returns. It is NOT a summary, outline, or stale cache. Treat each block as a Read you have already performed: do not Read a file shown here.
 
-#### src/cart.ts — Cart(class), subtotal(method)
+#### src/checkout.ts — checkout.ts(file), checkout(function)
 
 ```typescript
-1	export interface Item {
+1	import { Cart } from "./cart";
 …
 ```
 ````
@@ -253,11 +257,11 @@ checkout (function) - src/checkout.ts:4
 function    applyDiscount
   src/pricing.ts:3
 
-method      subtotal
-  src/cart.ts:14
-
 function    tax
   src/pricing.ts:8
+
+method      subtotal
+  src/cart.ts:14
 
 class       Cart [references]
   src/cart.ts:7

@@ -32,7 +32,7 @@ irm https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/inst
 
 如果该目录或 Hugging Face 缓存（Semble 等工具会把模型放在那里）中已有通过校验的副本，就不会再下载。下载失败或校验不一致不会中断安装：脚本会给出警告，`rem-graph` 在没有模型时照常工作。重新运行脚本即可重试。之后安装的模型会在下一次 `sync` 时生效，并为之前没有向量的分块补上向量。
 
-`rem-graph explore` 用该模型根据自然语言问题定位代码。没有模型，或设置了 `REM_GRAPH_SEMANTIC=0` 时，`explore` 只根据图结构作答。
+`rem-graph explore` 和 `rem-graph semantic` 使用该模型在按自然语言问题定位代码时补充向量相似度。没有该模型时（只要索引中存在语义分块），两者仍会对已索引分块运行 BM25 和 Semble 排序；只有设置了 `REM_GRAPH_SEMANTIC=0`（或查询不含分块的索引）时，才会回退到纯图结构模式。
 
 ## 安装指定版本
 

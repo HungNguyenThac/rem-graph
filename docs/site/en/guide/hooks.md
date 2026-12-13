@@ -2,6 +2,8 @@
 
 Keep coding agents on the deterministic code graph—blocking noisy structural `grep`/`rg` scans, capping oversized file reads with automatic Markdown outlines, and enforcing minimal-diff engineering discipline across every session.
 
+<FlowDiagram kind="agent-hooks" locale="en" aria-label="How RemGraph project-local guard hooks intercept tool calls and sessions across Claude Code, Codex, Cursor, and Antigravity." caption="Project-local search-method-guard, large-read-guard, and ponytail steer agent tool calls onto RemGraph MCP, bounded reads, and minimal diffs." />
+
 ## Why RemGraph installs project-local hooks
 
 Even with an MCP server connected, long agent sessions drift back to running `rg` across `src/` or reading 1,500-line files in full. RemGraph's hooks enforce graph-first habits right at `PreToolUse` and session boundaries—strictly **project-local**, with zero global config edits and zero external npm dependencies.
@@ -19,8 +21,8 @@ All three hooks are installed automatically by `rem-graph install --yes --init` 
 
 Runs on `PreToolUse` for shell commands (`Bash` / `run_command` / `Shell`), `Grep` (`grep_search`), `rem_graph_explore`, and `rem_graph_semantic`:
 
-- **Structural search on indexed source trees**: Intercepts `rg` / `grep` / `Grep` targeting indexed code directories and steers the agent to `rem_graph_search`, `rem_graph_node`, `rem_graph_callers`, or `rem_graph_semantic` (`maxSnippetLines: 0`). Searches on unindexed extensions (`.md`, `.json`, `.yaml`, `.yml`, `.toml`, `.txt`, `.log`, `.csv`, `.html`, `.css`, `.scss`), literal strings, or a single already-located file still pass.
-- **Shell file dumps**: Applies the same size and Markdown-outline bounds as `large-read-guard` to `cat`, `head`, `tail`, `less`, `more`, `nl`, and `bat`.
+- **Structural search & tree scans on indexed repos**: Blocks `grep` / `egrep` / `fgrep` on files or directories (only piped stdin with no file operands passes), and intercepts `rg` / `Grep` targeting indexed code trees—steering the agent to `rem_graph_search`, `rem_graph_node`, `rem_graph_callers`, or `rem_graph_semantic` (`maxSnippetLines: 0`). For `rg` and the `Grep` tool, exemptions apply to unindexed extensions (`.md`, `.mdx`, `.mdc`, `.markdown`, `.json`, `.jsonc`, `.yaml`, `.toml`), literal phrases (`-F` for `rg`), and a single already-located file. Also blocks `find`, `git grep`, repo-wide `git diff` / `git diff -U` (`> 5`), and `ls` / `git ls-files` on indexed directories.
+- **Shell file dumps**: Blocks `cat`, `head`, `tail`, `less`, `more`, `nl`, `bat`, and non-in-place `sed`/`awk` on in-repo source files **regardless of file size** (steering agents to `rem_graph_node` or `Read`), while applying `large-read-guard`'s size and Markdown-outline bounds to Markdown files (including `sed -n`).
 - **`rem_graph_explore` guard**: Blocks single-word symbol lookups (steers to `rem_graph_node`, `rem_graph_callers`, or `rem_graph_impact`) and >4-word non-question symbol lists (steers to `rem_graph_node` with `symbols: [...]` for up to 10 symbols in one call).
 - **`rem_graph_semantic` guard**: Requires `maxSnippetLines: 0` (CLI: `--max-snippet-lines 0`) so semantic search locates files first and the agent reads only the needed symbols with `rem_graph_node`.
 
@@ -34,13 +36,13 @@ Runs on `PreToolUse` for `Read` (`read_file` / `view_file` in Antigravity) on in
 | `MAX_READ_SLICE_LINES` | `200`    | Maximum lines per read slice on large files.                       |
 | `MAX_READ_CHARS`       | `25_000` | Character cap protecting against wide tables and minified bundles. |
 
-When an agent tries to read a large `.md` file over budget, `read.mjs` runs:
+For **any** non-empty `.md`/`.mdx`/`.markdown` file with at least one heading, an unbounded `Read` triggers the Markdown outline redirect regardless of line count: `read.mjs` runs
 
 ```bash
 rem-graph node <relPath> --symbols-only --strict -p <root>
 ```
 
-within a 1.5-second deadline and embeds the Markdown heading outline plus the exact next fitting line range directly in the deny reason, so the agent can jump straight to the right section.
+within a 1.5-second deadline and embeds the heading outline plus the exact next fitting line range directly in the deny reason, so the agent can jump straight to the right section. Headingless Markdown files pass only when within budget (`<= 250` lines and `<= 25,000` chars) and still require bounded slices when oversized.
 
 ### 3. `ponytail`
 
@@ -81,12 +83,12 @@ rem-graph uninstall --target=auto --yes
 
 ## Troubleshooting
 
-| Symptom                                        | Cause                                                                             | Fix                                                                                                                        |
-| ---------------------------------------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| Hooks do not trigger after `rem-graph install` | The project has not been indexed yet, or the IDE/agent session was not restarted. | Run `rem-graph init .` (verify `.rem-graph/rem-graph.db` or `.rem-graph/layer.json` exists) and restart the agent session. |
-| Hook fails with `node: command not found`      | Node.js is not available on the agent's `PATH`.                                   | Install Node.js (v18+) and ensure `node --version` works in the shell that launches your editor/CLI.                       |
-| Codex CLI ignores `.codex/hooks.json`          | Hook hashes have not been approved in Codex yet.                                  | Trust the project and run `/hooks` inside Codex CLI to approve `.codex/hooks.json`.                                        |
-| Markdown read guard does not show an outline   | `rem-graph` binary is not on `PATH`, or the file has no headings.                 | Verify `rem-graph --version` on `PATH`; headingless Markdown files are allowed through automatically.                      |
+| Symptom                                        | Cause                                                                             | Fix                                                                                                                                                                                                   |
+| ---------------------------------------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Hooks do not trigger after `rem-graph install` | The project has not been indexed yet, or the IDE/agent session was not restarted. | Run `rem-graph init .` (verify `.rem-graph/rem-graph.db` or `.rem-graph/layer.json` exists) and restart the agent session.                                                                            |
+| Hook fails with `node: command not found`      | Node.js is not available on the agent's `PATH`.                                   | Install Node.js (v18+) and ensure `node --version` works in the shell that launches your editor/CLI.                                                                                                  |
+| Codex CLI ignores `.codex/hooks.json`          | Hook hashes have not been approved in Codex yet.                                  | Trust the project and run `/hooks` inside Codex CLI to approve `.codex/hooks.json`.                                                                                                                   |
+| Markdown read guard does not show an outline   | `rem-graph` binary is not on `PATH`, or the file has no headings.                 | Verify `rem-graph --version` on `PATH`; headingless Markdown files pass without an outline when within budget (`<= 250` lines and `<= 25,000` chars) and still require bounded slices when oversized. |
 
 ## Further reading
 

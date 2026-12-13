@@ -5,7 +5,8 @@ export type ProductFlowKind =
   | "engine-overview"
   | "engine-daemon"
   | "layer-lens-overview"
-  | "terms-hybrid";
+  | "terms-hybrid"
+  | "agent-hooks";
 
 const props = defineProps<{
   kind: ProductFlowKind;
@@ -1539,6 +1540,395 @@ onMounted(() => emit("ready"));
       data-delay="1.3"
       r="3.5"
       fill="#FFC500"
+      :filter="`url(#${glowId})`" />
+  </svg>
+
+  <!-- 5. AGENT GUARD HOOKS: Coding Agent -> PreToolUse & Session Guards -> MCP / Outline / Minimal Diff -->
+  <svg
+    v-else-if="props.kind === 'agent-hooks'"
+    viewBox="0 0 640 340"
+    role="img"
+    :aria-label="props.ariaLabel"
+    class="rgh-flow-svg"
+    fill="none">
+    <defs>
+      <linearGradient :id="amberId" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#FFC500" />
+        <stop offset="100%" stop-color="#F0481E" />
+      </linearGradient>
+      <filter :id="glowId" x="-60%" y="-60%" width="220%" height="220%">
+        <feGaussianBlur stdDeviation="2.8" result="blur" />
+        <feMerge>
+          <feMergeNode in="blur" />
+          <feMergeNode in="SourceGraphic" />
+        </feMerge>
+      </filter>
+    </defs>
+
+    <!-- Feedback return path -->
+    <path
+      id="ah-ret"
+      d="M 552 54 L 552 20 L 74 20 L 74 108"
+      class="rg-flow-dash"
+      stroke="rgba(52,211,153,0.42)"
+      stroke-width="1.2"
+      stroke-dasharray="4 6" />
+
+    <!-- Input & fan-out paths -->
+    <path
+      id="ah-in"
+      d="M 134 168 L 168 168"
+      class="rg-flow-dash"
+      stroke="#FFC500"
+      stroke-width="1.5"
+      stroke-dasharray="4 6" />
+    <path
+      id="ah-out-1"
+      d="M 436 112 C 462 112 462 84 484 84"
+      class="rg-flow-dash"
+      stroke="#34D399"
+      stroke-width="1.4"
+      stroke-dasharray="4 6" />
+    <path
+      id="ah-out-2"
+      d="M 436 168 L 484 168"
+      class="rg-flow-dash"
+      stroke="#FFC500"
+      stroke-width="1.5"
+      stroke-dasharray="4 6" />
+    <path
+      id="ah-out-3"
+      d="M 436 224 C 462 224 462 252 484 252"
+      class="rg-flow-dash"
+      stroke="#FB923C"
+      stroke-width="1.4"
+      stroke-dasharray="4 6" />
+
+    <!-- Left: Coding Agent -->
+    <g class="rg-stage-anim">
+      <rect
+        x="14"
+        y="108"
+        width="120"
+        height="120"
+        rx="10"
+        fill="#2B2728"
+        stroke="rgba(255,255,255,0.16)" />
+      <text x="74" y="136" text-anchor="middle" fill="#FFFFFF" font-size="12" font-weight="600">
+        Coding Agent
+      </text>
+      <text
+        x="74"
+        y="156"
+        text-anchor="middle"
+        fill="#FFC500"
+        font-size="9.5"
+        font-family="DM Mono, monospace">
+        4 Ecosystems
+      </text>
+      <text
+        x="74"
+        y="176"
+        text-anchor="middle"
+        fill="rgba(255,255,255,0.68)"
+        font-size="8.8"
+        font-family="DM Mono, monospace">
+        Claude · Codex
+      </text>
+      <text
+        x="74"
+        y="192"
+        text-anchor="middle"
+        fill="rgba(255,255,255,0.68)"
+        font-size="8.8"
+        font-family="DM Mono, monospace">
+        Cursor · Antigravity
+      </text>
+      <text
+        x="74"
+        y="212"
+        text-anchor="middle"
+        fill="rgba(52,211,153,0.8)"
+        font-size="8.5"
+        font-family="DM Mono, monospace">
+        PreToolUse · Session
+      </text>
+    </g>
+
+    <!-- Center: Project-Local Guard Hooks -->
+    <g class="rg-stage-anim">
+      <rect
+        x="168"
+        y="46"
+        width="268"
+        height="244"
+        rx="12"
+        fill="#231F20"
+        stroke="rgba(245,158,11,0.8)" />
+      <circle cx="186" cy="68" r="3.5" fill="#F59E0B" />
+      <text x="197" y="72" fill="#F59E0B" font-size="11.2" font-weight="600">
+        Project-Local Hooks
+      </text>
+      <text
+        x="424"
+        y="72"
+        text-anchor="end"
+        fill="rgba(255,255,255,0.62)"
+        font-size="9"
+        font-family="DM Mono, monospace">
+        0 global edits
+      </text>
+
+      <!-- 3 Guard Lanes -->
+      <rect
+        x="184"
+        y="88"
+        width="236"
+        height="46"
+        rx="8"
+        fill="#1B2B25"
+        stroke="rgba(52,211,153,0.45)" />
+      <circle
+        class="rg-pulse-node"
+        cx="202"
+        cy="111"
+        r="5.5"
+        fill="#34D399"
+        :filter="`url(#${glowId})`" />
+      <text
+        x="217"
+        y="107"
+        fill="#34D399"
+        font-size="9.5"
+        font-weight="600"
+        font-family="DM Mono, monospace">
+        search-method-guard
+      </text>
+      <text
+        x="217"
+        y="123"
+        fill="rgba(255,255,255,0.72)"
+        font-size="8.5"
+        font-family="DM Mono, monospace">
+        grep / rg / cat → MCP tools
+      </text>
+
+      <rect
+        x="184"
+        y="145"
+        width="236"
+        height="46"
+        rx="8"
+        fill="#2B2720"
+        stroke="rgba(255,197,0,0.48)" />
+      <circle
+        class="rg-pulse-node"
+        cx="202"
+        cy="168"
+        r="5.5"
+        :fill="`url(#${amberId})`"
+        :filter="`url(#${glowId})`" />
+      <text
+        x="217"
+        y="164"
+        fill="#FFC500"
+        font-size="9.5"
+        font-weight="600"
+        font-family="DM Mono, monospace">
+        large-read-guard
+      </text>
+      <text
+        x="217"
+        y="180"
+        fill="rgba(255,255,255,0.72)"
+        font-size="8.5"
+        font-family="DM Mono, monospace">
+        &gt; 250 L / 25k chars · .md outline
+      </text>
+
+      <rect
+        x="184"
+        y="202"
+        width="236"
+        height="46"
+        rx="8"
+        fill="#2D231E"
+        stroke="rgba(251,146,60,0.48)" />
+      <circle
+        class="rg-pulse-node"
+        cx="202"
+        cy="225"
+        r="5.5"
+        fill="#FB923C"
+        :filter="`url(#${glowId})`" />
+      <text
+        x="217"
+        y="221"
+        fill="#FB923C"
+        font-size="9.5"
+        font-weight="600"
+        font-family="DM Mono, monospace">
+        ponytail
+      </text>
+      <text
+        x="217"
+        y="237"
+        fill="rgba(255,255,255,0.72)"
+        font-size="8.5"
+        font-family="DM Mono, monospace">
+        reuse ladder · minimal diff
+      </text>
+
+      <text
+        x="302"
+        y="274"
+        text-anchor="middle"
+        fill="rgba(255,255,255,0.58)"
+        font-size="8.8"
+        font-family="DM Mono, monospace">
+        self-contained .mjs · fail-open
+      </text>
+    </g>
+
+    <!-- Right: Guarded Outcomes -->
+    <g class="rg-stage-anim">
+      <rect
+        x="484"
+        y="55"
+        width="142"
+        height="58"
+        rx="9"
+        fill="#1B2B25"
+        stroke="rgba(52,211,153,0.65)" />
+      <text
+        x="555"
+        y="79"
+        text-anchor="middle"
+        fill="#34D399"
+        font-size="10.2"
+        font-family="DM Mono, monospace">
+        GRAPH MCP
+      </text>
+      <text
+        x="555"
+        y="97"
+        text-anchor="middle"
+        fill="rgba(255,255,255,0.78)"
+        font-size="9"
+        font-family="DM Mono, monospace">
+        search · node · callers
+      </text>
+
+      <rect
+        x="484"
+        y="139"
+        width="142"
+        height="58"
+        rx="9"
+        fill="#2B2720"
+        stroke="rgba(255,197,0,0.62)" />
+      <text
+        x="555"
+        y="163"
+        text-anchor="middle"
+        fill="#FFC500"
+        font-size="10.2"
+        font-family="DM Mono, monospace">
+        BOUNDED READ
+      </text>
+      <text
+        x="555"
+        y="181"
+        text-anchor="middle"
+        fill="rgba(255,255,255,0.78)"
+        font-size="9"
+        font-family="DM Mono, monospace">
+        ≤ 200 L · --symbols-only
+      </text>
+
+      <rect
+        x="484"
+        y="223"
+        width="142"
+        height="58"
+        rx="9"
+        fill="#2D231E"
+        stroke="rgba(251,146,60,0.65)" />
+      <text
+        x="555"
+        y="247"
+        text-anchor="middle"
+        fill="#FB923C"
+        font-size="10.2"
+        font-family="DM Mono, monospace">
+        MINIMAL DIFF
+      </text>
+      <text
+        x="555"
+        y="265"
+        text-anchor="middle"
+        fill="rgba(255,255,255,0.78)"
+        font-size="9"
+        font-family="DM Mono, monospace">
+        reuse-first · stdlib
+      </text>
+    </g>
+
+    <text
+      x="320"
+      y="318"
+      text-anchor="middle"
+      fill="rgba(255,255,255,0.58)"
+      font-size="9.5"
+      font-family="DM Mono, monospace">
+      ZERO NPM DEPS · NODE.JS BUILT-INS · REVERSIBLE VIA UNINSTALL
+    </text>
+
+    <!-- Animated packets -->
+    <circle
+      class="rg-packet"
+      opacity="0"
+      data-path="ah-in"
+      data-dur="1.0"
+      data-delay="0"
+      r="3.5"
+      fill="#FFC500"
+      :filter="`url(#${glowId})`" />
+    <circle
+      class="rg-packet"
+      opacity="0"
+      data-path="ah-out-1"
+      data-dur="1.3"
+      data-delay="0.2"
+      r="3.4"
+      fill="#34D399"
+      :filter="`url(#${glowId})`" />
+    <circle
+      class="rg-packet"
+      opacity="0"
+      data-path="ah-out-2"
+      data-dur="1.2"
+      data-delay="0.55"
+      r="3.5"
+      fill="#FFC500"
+      :filter="`url(#${glowId})`" />
+    <circle
+      class="rg-packet"
+      opacity="0"
+      data-path="ah-out-3"
+      data-dur="1.3"
+      data-delay="0.9"
+      r="3.4"
+      fill="#FB923C"
+      :filter="`url(#${glowId})`" />
+    <circle
+      class="rg-packet"
+      opacity="0"
+      data-path="ah-ret"
+      data-dur="3.4"
+      data-delay="1.2"
+      r="3.4"
+      fill="#34D399"
       :filter="`url(#${glowId})`" />
   </svg>
 </template>

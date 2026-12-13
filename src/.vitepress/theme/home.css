@@ -2183,7 +2183,13 @@
 
 @media (min-width: 768px) {
   .rgh-cs-cards {
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (min-width: 1024px) {
+  .rgh-cs-cards {
+    grid-template-columns: repeat(4, 1fr);
   }
 }
 
@@ -2199,14 +2205,32 @@
   transition: background-color 0.2s ease;
 }
 
-@media (min-width: 768px) {
+@media (min-width: 768px) and (max-width: 1023px) {
   .rgh-cs-card {
-    padding: 32px;
+    padding: 28px 24px;
+  }
+  .rgh-cs-card:nth-child(-n + 2) {
+    border-top: none;
+  }
+  .rgh-cs-card:nth-child(odd) {
+    border-right: 1px solid var(--rgh-border);
+  }
+}
+
+@media (min-width: 1024px) {
+  .rgh-cs-card {
+    padding: 24px 20px;
     border-top: none;
     border-right: 1px solid var(--rgh-border);
   }
   .rgh-cs-card:last-child {
     border-right: none;
+  }
+}
+
+@media (min-width: 1280px) {
+  .rgh-cs-card {
+    padding: 28px 26px;
   }
 }
 
@@ -2410,8 +2434,11 @@
 
 .rgh-trending-media {
   aspect-ratio: 16 / 9;
-  background: #1c191a;
+  background: #111216;
   overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .rgh-trending-media img {
@@ -2419,6 +2446,32 @@
   height: 100%;
   object-fit: cover;
   display: block;
+}
+
+.rgh-root .rgh-trending-media .rgh-flow-frame {
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  border: none;
+  box-shadow: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.rgh-root .rgh-trending-media .rgh-flow-stage {
+  width: 100%;
+  height: 100%;
+  padding: 10px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.rgh-root .rgh-trending-media .rgh-flow-svg {
+  max-height: 100%;
+  width: auto;
+  max-width: 100%;
 }
 
 .rgh-trending-body {

@@ -2,7 +2,7 @@
 
 一次声明构成某项真实业务行为的全部符号、事件、异步任务、UI 页面、配置与测试——让 `explore`、`node`、`impact` 与 `semantic` 的每次回答自动呈现完整流程上下文。
 
-<ScreenFigure src="/rem-graph-flows-light.webp" dark="/rem-graph-flows-dark.webp" width="2160" height="870" eager alt="RemGraph 如何将已声明的业务流程 JSON 文件关联到索引符号，并在 explore、node、impact 与 rem_graph_flow 的回答中展示流程步骤。" />
+<FlowDiagram kind="business-flows" locale="zh" aria-label="RemGraph 如何将已声明的业务流程 JSON 文件关联到索引符号，并在 CI 中持续校验流程步骤。" caption="已声明的业务流程将入口、事件、UI 与测试锚定到真实符号，并由 rem-graph flows check 自动校验漂移。" />
 
 ## 业务流程（Business Flow）与项目术语（Project Term）的区别
 
@@ -61,7 +61,7 @@ rem-graph flows draft EnrollmentController.create -p . --depth 3
 
 **格式与约束：**
 
-- **必填顶层键**：`id`（必须与文件名一致，仅允许字母、数字、`-`、`_`、`.`）、`title`、`description`、`steps`。可选：`phrases`、`related`。存在未知键时该流程会被拒绝跳过，不影响其余流程加载。
+- **必填顶层键**：`id`（必须与文件名一致，仅允许字母、数字、`-`、`_`、`.`，且不能以 `.` 开头）、`title`、`description`、`steps`。可选：`phrases`、`related`。存在未知键时该流程会被拒绝跳过，不影响其余流程加载。
 - **步骤字段**：必填 `role`，以及 `symbol`、`file` 或两者同时提供。可选：`kind`（`method`、`class`、`component` 等）、`via`（说明跨越非静态边界的方式）与 `note`（简短提示扩展时容易踩坑的位置）。
 - **标准角色**：`entry`、`guard`、`logic`、`storage`、`event`、`job`、`ui`、`config`、`test`。其他角色会被接受但产生警告。
 - **排除共享工具**：不要把通用日志器、基础仓储或配置加载器写入步骤——否则每个包含该工具的回答都会关联到你的流程，而单次回答最多展示 3 条流程。
@@ -86,7 +86,7 @@ name = "my-project"
 dir = "docs/flows"
 ```
 
-所有 `flows` 子命令都支持 `--dir <path>`，便于在无本地配置的 CI 环境中覆盖目录。流程文件在每次查询时实时读取，修改后无需运行 `rem-graph sync`。
+流程查看、校验与导入子命令（`list`、`show`、`touched`、`check`、`import`）均支持 `--dir <path>`，便于在 CI 中覆盖 `[flows] dir`（`flows guide` 不接受任何选项；`flows draft` 仅向标准输出打印 JSON，不读写流程目录）。流程文件在每次查询时实时读取，修改后无需运行 `rem-graph sync`。
 
 ### 步骤 4：校验符号解析并查看渲染骨架
 

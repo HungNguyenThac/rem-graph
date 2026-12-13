@@ -2,7 +2,7 @@
 
 将团队在工单、聊天和产品文档中使用的业务用语，直接映射到代码库中的准确符号名——无需改动一行应用代码。
 
-<ScreenFigure src="/rem-graph-terms-light.webp" dark="/rem-graph-terms-dark.webp" width="2160" height="870" eager alt="RemGraph 的 Terms Gate 如何在执行 explore 与 semantic 搜索前，将查询中的业务短语映射到已声明的代码符号。" />
+<FlowDiagram kind="terms-hybrid" locale="zh" aria-label="RemGraph 的 Terms Gate 如何在执行 explore 与 semantic 搜索前，将查询中的业务短语映射到已声明的代码符号。" caption="Terms Gate 在本机混合检索执行前确定性地将团队业务短语扩展为准确符号——全程零 LLM 调用。" />
 
 ## 何时使用术语（Term）与业务流程（Business Flow）
 
@@ -127,13 +127,13 @@ rem-graph explore "where is sign up handled" -p .
 
 ## 故障排查
 
-| 现象                                                                            | 可能原因                                                                                                                                    | 解决方法                                                                                                  |
-| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| 所有术语均未生效，但查询仍正常返回结果                                          | 只要存在一处错误（JSON 语法错误、非法顶层键、空短语，或符号名包含空格），查询路径会静默关闭整张表，仅向 `stderr` 或 `daemon.log` 输出警告。 | 运行 `rem-graph terms check -p .` 查看具体报错，修复 `terms.json` 后再次执行 `terms check`。              |
-| `terms.json` 中两条短语均未生效                                                 | 两条短语经规范化后映射为同一键（或键名重复）。                                                                                              | 删除重复项或区分短语写法，并用 `rem-graph terms check -p .` 验证。                                        |
-| `explore` 提示 `Term "<phrase>" names <name>, which the index does not define.` | 映射的目标符号已重命名、删除或拼写错误。                                                                                                    | 用 `rem-graph search <new-name> -p .` 查找新名称，更新 `terms.json` 后运行 `rem-graph terms check -p .`。 |
-| `[terms] file` 配置被忽略并报警告                                               | 路径为绝对路径、包含 `..`、是符号链接、非普通文件，或超过 1 MiB。                                                                           | 改为项目内相对路径且体积小于 1 MiB 的普通文件（如 `file = "docs/rem-graph-terms.json"`）。                |
-| `rem-graph node` 未在符号上展示已声明的术语标签                                 | 该短语映射的名称处于 `ambiguous` 状态（命中多个定义）。                                                                                     | 将名称细化为 `Class.method` 使其唯一解析；搜索扩展本身不受影响。                                          |
+| 现象                                                                            | 可能原因                                                                                                                                             | 解决方法                                                                                                  |
+| ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| 所有术语均未生效，但查询仍正常返回结果                                          | 只要存在一处错误（JSON 语法错误、非法顶层键、空短语，或符号名包含空格），查询路径会静默关闭整张表，仅向 `stderr` 或 `daemon.log` 输出警告。          | 运行 `rem-graph terms check -p .` 查看具体报错，修复 `terms.json` 后再次执行 `terms check`。              |
+| `terms.json` 中两条短语均未生效                                                 | 两条短语经规范化后映射为同一词序列（例如 `"Sign-Up"` 与 `"sign up"`、开启 `ignore_diacritics = true` 时的 `"café"` 与 `"cafe"`，或重复的 JSON 键）。 | 删除重复项或区分短语写法，并用 `rem-graph terms check -p .` 验证。                                        |
+| `explore` 提示 `Term "<phrase>" names <name>, which the index does not define.` | 映射的目标符号已重命名、删除或拼写错误。                                                                                                             | 用 `rem-graph search <new-name> -p .` 查找新名称，更新 `terms.json` 后运行 `rem-graph terms check -p .`。 |
+| `[terms] file` 配置被忽略并报警告                                               | 路径为绝对路径、包含 `..`、是符号链接、非普通文件，或超过 1 MiB。                                                                                    | 改为项目内相对路径且体积小于 1 MiB 的普通文件（如 `file = "docs/rem-graph-terms.json"`）。                |
+| `rem-graph node` 未在符号上展示已声明的术语标签                                 | 该短语映射的名称处于 `ambiguous` 状态（命中多个定义）。                                                                                              | 将名称细化为 `Class.method` 使其唯一解析；搜索扩展本身不受影响。                                          |
 
 ## 最佳实践
 

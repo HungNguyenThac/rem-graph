@@ -2,6 +2,8 @@
 
 Giữ coding agent đi trên đồ thị mã nguồn tất định — chặn các lệnh `grep`/`rg` cấu trúc gây nhiễu, giới hạn lượt đọc file lớn kèm mục lục Markdown tự động, và duy trì kỷ luật viết diff tối giản trong suốt phiên làm việc.
 
+<FlowDiagram kind="agent-hooks" locale="vi" aria-label="Cách bộ guard hook cấp dự án của RemGraph chặn và điều hướng tool call của agent trên Claude Code, Codex, Cursor và Antigravity." caption="Ba hook cấp dự án (search-method-guard, large-read-guard, ponytail) điều hướng agent dùng RemGraph MCP, đọc theo lát cắt giới hạn và giữ diff tối giản." />
+
 ## Vì sao RemGraph cài đặt hook ở cấp dự án?
 
 Ngay cả khi đã kết nối MCP server, các phiên agent dài vẫn dễ trôi về thói quen chạy `rg` khắp `src/` hoặc đọc nguyên cả file 1.500 dòng. Bộ hook của RemGraph thực thi thói quen ưu tiên đồ thị ngay tại `PreToolUse` và đầu phiên — hoàn toàn **cấp dự án (project-local)**, không đụng cấu hình global và không cần cài gói npm ngoài.
@@ -19,8 +21,8 @@ Cả ba hook được cài tự động bằng `rem-graph install --yes --init` 
 
 Chạy ở `PreToolUse` cho lệnh shell (`Bash` / `run_command` / `Shell`), `Grep` (`grep_search`), `rem_graph_explore` và `rem_graph_semantic`:
 
-- **Tìm kiếm cấu trúc trên cây mã nguồn đã index**: Chặn `rg` / `grep` / `Grep` nhắm vào thư mục mã nguồn đã index và điều hướng sang `rem_graph_search`, `rem_graph_node`, `rem_graph_callers` hoặc `rem_graph_semantic` (`maxSnippetLines: 0`). Các tìm kiếm trên đuôi file chưa index (`.md`, `.json`, `.yaml`, `.yml`, `.toml`, `.txt`, `.log`, `.csv`, `.html`, `.css`, `.scss`), chuỗi literal hoặc tìm trong một tệp đã định vị sẵn vẫn được cho qua.
-- **Lệnh xem file trong shell**: Áp dụng cùng ngưỡng dung lượng và outline Markdown như `large-read-guard` cho `cat`, `head`, `tail`, `less`, `more`, `nl` và `bat`.
+- **Tìm kiếm cấu trúc và quét cây thư mục trên repo đã index**: Chặn `grep` / `egrep` / `fgrep` khi thao tác trên tệp hoặc thư mục (chỉ cho qua khi đọc stdin qua pipe mà không có đối số tệp), và chặn `rg` / `Grep` nhắm vào cây mã nguồn đã index — điều hướng sang `rem_graph_search`, `rem_graph_node`, `rem_graph_callers` hoặc `rem_graph_semantic` (`maxSnippetLines: 0`). Với `rg` và công cụ `Grep`, các ngoại lệ áp dụng cho đuôi file chưa index (`.md`, `.mdx`, `.mdc`, `.markdown`, `.json`, `.jsonc`, `.yaml`, `.toml`), cụm literal (`-F` với `rg`) và một tệp duy nhất đã định vị sẵn. Hook cũng chặn `find`, `git grep`, `git diff` toàn repo / `git diff -U` (`> 5`), và `ls` / `git ls-files` trên các thư mục đã index.
+- **Lệnh xem file trong shell**: Chặn `cat`, `head`, `tail`, `less`, `more`, `nl`, `bat` và `sed`/`awk` không sửa tại chỗ trên các tệp mã nguồn trong repo **bất kể kích thước tệp** (điều hướng agent sang `rem_graph_node` hoặc `Read`), đồng thời áp dụng ngưỡng dung lượng và outline Markdown của `large-read-guard` cho tệp Markdown (bao gồm `sed -n`).
 - **Kiểm soát `rem_graph_explore`**: Chặn truy vấn 1 từ đơn (chuyển sang `rem_graph_node`, `rem_graph_callers` hoặc `rem_graph_impact`) và chuỗi >4 từ liệt kê symbol không phải câu hỏi (chuyển sang `rem_graph_node` với `symbols: [...]` tối đa 10 symbol trong một lần gọi).
 - **Kiểm soát `rem_graph_semantic`**: Yêu cầu `maxSnippetLines: 0` (CLI: `--max-snippet-lines 0`) để semantic search định vị tệp trước rồi đọc có chọn lọc bằng `rem_graph_node`.
 
@@ -34,13 +36,13 @@ Chạy ở `PreToolUse` cho `Read` (`read_file` / `view_file` trên Antigravity)
 | `MAX_READ_SLICE_LINES` | `200`    | Số dòng tối đa cho mỗi lát cắt đọc trên tệp lớn.              |
 | `MAX_READ_CHARS`       | `25_000` | Giới hạn ký tự giúp chặn bảng quá rộng hoặc tệp nén minified. |
 
-Khi agent cố đọc một tệp `.md` lớn vượt ngưỡng, `read.mjs` chạy:
+Với **bất kỳ** tệp `.md`/`.mdx`/`.markdown` không rỗng nào có ít nhất một tiêu đề, lệnh `Read` không giới hạn dòng sẽ kích hoạt chuyển hướng sang outline Markdown bất kể số dòng: `read.mjs` chạy
 
 ```bash
 rem-graph node <relPath> --symbols-only --strict -p <root>
 ```
 
-trong giới hạn 1,5 giây và nhúng trực tiếp dàn ý tiêu đề Markdown cùng khoảng dòng vừa vặn kế tiếp vào thông báo từ chối, giúp agent nhảy thẳng tới đúng mục cần đọc.
+trong giới hạn 1,5 giây và nhúng trực tiếp dàn ý tiêu đề cùng khoảng dòng vừa vặn kế tiếp vào thông báo từ chối, giúp agent nhảy thẳng tới đúng mục cần đọc. Các tệp Markdown không có tiêu đề chỉ đi qua khi nằm trong hạn mức (`<= 250` dòng và `<= 25.000` ký tự), và vẫn phải đọc theo lát cắt có giới hạn nếu vượt ngưỡng.
 
 ### 3. `ponytail`
 
@@ -81,12 +83,12 @@ rem-graph uninstall --target=auto --yes
 
 ## Xử lý sự cố thường gặp
 
-| Hiện tượng                                   | Nguyên nhân                                                          | Cách khắc phục                                                                                                              |
-| -------------------------------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Hook không kích hoạt sau `rem-graph install` | Dự án chưa được lập index hoặc phiên IDE/agent chưa khởi động lại.   | Chạy `rem-graph init .` (xác nhận có `.rem-graph/rem-graph.db` hoặc `.rem-graph/layer.json`) rồi khởi động lại phiên agent. |
-| Hook báo lỗi `node: command not found`       | `node` chưa nằm trong `PATH` của phiên agent.                        | Cài Node.js (v18+) và đảm bảo `node --version` chạy được trong shell khởi chạy IDE/CLI.                                     |
-| Codex CLI bỏ qua `.codex/hooks.json`         | Chưa phê duyệt hash của hook trong Codex.                            | Trust dự án và chạy `/hooks` trong Codex CLI để chấp thuận `.codex/hooks.json`.                                             |
-| Guard đọc Markdown không hiện dàn ý          | Lệnh `rem-graph` không có trên `PATH` hoặc tệp không có tiêu đề nào. | Kiểm tra `rem-graph --version` trên `PATH`; tệp Markdown không có heading được tự động cho qua.                             |
+| Hiện tượng                                   | Nguyên nhân                                                          | Cách khắc phục                                                                                                                                                                                                               |
+| -------------------------------------------- | -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Hook không kích hoạt sau `rem-graph install` | Dự án chưa được lập index hoặc phiên IDE/agent chưa khởi động lại.   | Chạy `rem-graph init .` (xác nhận có `.rem-graph/rem-graph.db` hoặc `.rem-graph/layer.json`) rồi khởi động lại phiên agent.                                                                                                  |
+| Hook báo lỗi `node: command not found`       | `node` chưa nằm trong `PATH` của phiên agent.                        | Cài Node.js (v18+) và đảm bảo `node --version` chạy được trong shell khởi chạy IDE/CLI.                                                                                                                                      |
+| Codex CLI bỏ qua `.codex/hooks.json`         | Chưa phê duyệt hash của hook trong Codex.                            | Trust dự án và chạy `/hooks` trong Codex CLI để chấp thuận `.codex/hooks.json`.                                                                                                                                              |
+| Guard đọc Markdown không hiện dàn ý          | Lệnh `rem-graph` không có trên `PATH` hoặc tệp không có tiêu đề nào. | Kiểm tra `rem-graph --version` trên `PATH`; tệp Markdown không có tiêu đề chỉ đi qua không kèm dàn ý khi nằm trong hạn mức (`<= 250` dòng và `<= 25.000` ký tự) và vẫn yêu cầu đọc theo lát cắt có giới hạn nếu vượt ngưỡng. |
 
 ## Tài liệu liên quan
 

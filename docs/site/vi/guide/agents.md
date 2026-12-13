@@ -2,6 +2,8 @@
 
 Trang này hướng dẫn cấp quyền cho coding agent hoặc trình soạn thảo truy vấn index của RemGraph qua MCP, và những câu hỏi agent có thể đặt.
 
+<FlowDiagram kind="agentic-mcp-worktrees" locale="vi" aria-label="Cách nhiều coding agent kết nối với RemGraph qua MCP cục bộ (stdio hoặc HTTP) trên index dùng chung và các worktree tách biệt." caption="Các coding agent truy vấn RemGraph tất định qua MCP cục bộ (stdio hoặc HTTP loopback) — không tải mã lên đám mây." />
+
 RemGraph chạy như một MCP server. Agent đã được cấu hình sẽ hỏi các câu hỏi về cấu trúc mã nguồn bằng lời gọi tool thay vì tìm kiếm và đọc từng file một, và nhận lại mã nguồn liên quan cùng các lời gọi giữa chúng.
 
 ## Tự động ghi cấu hình
@@ -14,11 +16,11 @@ rem-graph install --yes --init
 
 1. **Cấu hình MCP** (`rem-graph serve --mcp`) cho từng agent hỗ trợ cấu hình MCP theo dự án.
 2. **Các hook cấp dự án** (bật mặc định; truyền `--no-hooks` để bỏ qua): `search-method-guard`, `large-read-guard` và `ponytail` (tự khép kín, tự động chống trùng lặp nếu Ponytail đã được cài toàn cục) cho **Claude Code** (`.claude/`), **Antigravity** (`.agents/`), **Codex** (`.codex/`) và **Cursor / Grok Build** (`.cursor/`, `--target=cursor` hoặc `--target=grok-build`).
-3. **RemGraph skill nhúng sẵn** (`SKILL.md` + `.rem-graph-skill.json`) vào thư mục skill của dự án cho từng target.
+3. **RemGraph skill nhúng sẵn** (`SKILL.md`, `references/{layers,queries,vocabulary}.md` và `.rem-graph-skill.json`) vào thư mục skill của dự án cho từng target.
 4. **Hướng dẫn ở thư mục gốc dự án:** tạo mới hoặc cập nhật khối hướng dẫn RemGraph có đánh dấu trong cả `<project>/AGENTS.md` và `<project>/CLAUDE.md` mà vẫn giữ nguyên toàn bộ nội dung người dùng tự viết.
 5. **Index của dự án** (khi truyền `--init`): dựng `.rem-graph/` để các truy vấn và hook hoạt động ngay lập tức.
 
-Các agent và trình soạn thảo được hỗ trợ: Claude Code, Cursor / Grok Build (`cursor`, `grok-build`, `grokbuild`, `grok`), Codex CLI, opencode, Hermes Agent, Gemini CLI, Antigravity IDE, Kiro, Trae, Qoder, Zed, Zuno, VS Code (GitHub Copilot), GitHub Copilot CLI và JetBrains IDEs (GitHub Copilot).
+Các agent và trình soạn thảo được hỗ trợ: Claude Code, Cursor / Grok Build (`cursor`, `grok-build`, `grokbuild`, `grok`), Codex CLI, opencode, Hermes Agent, Gemini CLI, Antigravity IDE, Kiro, Trae, Qoder, Zed, Zuno, VS Code (GitHub Copilot), GitHub Copilot CLI và JetBrains IDEs (GitHub Copilot). Vì `rem-graph install` chỉ chạy ở phạm vi project-local (`--global` bị từ chối), các công cụ chỉ hỗ trợ cấu hình toàn cục (**Hermes Agent**, **GitHub Copilot CLI** và **JetBrains IDEs**) sẽ bị `rem-graph install` bỏ qua và cần đăng ký MCP thủ công trong tệp cấu hình cấp người dùng.
 
 | Nhu cầu                                                       | Lệnh                                                                          |
 | ------------------------------------------------------------- | ----------------------------------------------------------------------------- |
@@ -28,7 +30,7 @@ Các agent và trình soạn thảo được hỗ trợ: Claude Code, Cursor / G
 | xem đoạn cấu hình MCP mà không ghi ra file                    | `rem-graph install --print-config cursor`                                     |
 | gỡ thiết lập của dự án (MCP, hook, skill, khối hướng dẫn gốc) | `rem-graph uninstall --target=auto --yes`                                     |
 
-Chạy lại `install` sẽ cập nhật tại chỗ mà vẫn giữ nguyên các MCP server khác và các hook do người dùng tự tạo. Với các trình soạn thảo khởi chạy MCP server từ ngoài thư mục dự án (Kiro, Zed, VS Code, Cursor / Grok Build), bản cài cục bộ tự động ghim `--path <project>`. Xem đường dẫn tệp của từng agent tại [Tham chiếu CLI (English)](../../../cli.md#rem-graph-install--uninstall--wire-up-ai-agents).
+Chạy lại `install` sẽ cập nhật tại chỗ mà vẫn giữ nguyên các MCP server khác và các hook do người dùng tự tạo. Với các trình soạn thảo khởi chạy MCP server từ ngoài thư mục dự án (Kiro, Zed, VS Code, Cursor / Grok Build, Trae, Qoder), bản cài cục bộ tự động ghim `--path <project>`. Xem đường dẫn tệp của từng agent tại [Tham chiếu CLI (English)](../../../cli.md#rem-graph-install--uninstall--wire-up-ai-agents).
 
 ## Quy trình cài đặt từng bước cho AI agent
 
@@ -63,14 +65,14 @@ rem-graph install --target=claude,antigravity,codex,grok-build --yes --init
 
 1. **Tình trạng index:**
    ```sh
-   rem-graph status . --json
+   rem-graph status .
    ```
-   Xác nhận `"initialized": true` và `files` / `nodes` / `edges` lớn hơn `0`. (Các hook `read` và `search` guard chỉ kích hoạt khi đã có `.rem-graph/rem-graph.db` hoặc `.rem-graph/layer.json`.)
+   Xác nhận đầu ra `OK (details: status -v | commands: --help)` (truyền `-v` hoặc `--json` khi cần số lượng đầy đủ `fileCount`/`nodeCount`/`edgeCount` hoặc các trường cấu trúc khác; các hook `read` và `search` guard chỉ kích hoạt khi đã có `.rem-graph/rem-graph.db` hoặc `.rem-graph/layer.json`).
 2. **Trạng thái skill:**
    ```sh
    rem-graph skill status
    ```
-   Xác nhận skill đã cài ở trạng thái `current` cho từng target.
+   Xác nhận skill đã cài ở trạng thái `up to date` cho từng target.
 3. **Hook trên ổ đĩa:**
    - **Claude Code:** `.claude/settings.json` có các mục `PreToolUse`, `SessionStart`, `UserPromptSubmit`, `SubagentStart` trỏ tới `.claude/hooks/rem-graph/`.
    - **Antigravity:** `.agents/hooks.json` có `rem-graph-search-guard`, `rem-graph-read-guard`, `rem-graph-ponytail` trỏ tới `./hooks/rem-graph/`.

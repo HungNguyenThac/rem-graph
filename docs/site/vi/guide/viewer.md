@@ -2,7 +2,7 @@
 
 Trang này hướng dẫn mở trình xem trình duyệt của RemGraph và giải thích công dụng của từng góc nhìn.
 
-Trình xem đọc index có sẵn của dự án và hiển thị trên trình duyệt ngay trên máy bạn: một symbol kèm caller, mã nguồn và callee đặt cạnh nhau, dàn ý của file, đường gọi từ hàm này sang hàm khác, bản đồ module của repository, hệ phân cấp kiểu và phần code không có nơi nào chạm tới. Đây là tính năng **xem trước (preview)**: mặc định tắt trừ khi bạn bật lên, và các góc nhìn vẫn có thể thay đổi.
+Trình xem đọc index có sẵn của dự án và hiển thị trên trình duyệt ngay trên máy bạn: một symbol kèm caller, mã nguồn và callee đặt cạnh nhau, dàn ý của file, đường gọi từ hàm này sang hàm khác, bản đồ module của repository, hệ phân cấp kiểu và phần code không có nơi nào chạm tới. Đây là tính năng **xem trước (preview)**: mặc định tắt trừ khi bạn bật lên, và các góc nhìn vẫn có thể thay đổi. Giao diện trình xem hiện chỉ có tiếng Anh.
 
 ## Mở trình xem
 
@@ -10,12 +10,12 @@ Trình xem đọc index có sẵn của dự án và hiển thị trên trình d
 REM_GRAPH_UI=1 rem-graph ui               # dự án đã lập index hiện tại
 REM_GRAPH_UI=1 rem-graph ui ~/code/my-app # một dự án đã lập index khác
 REM_GRAPH_UI=1 rem-graph ui --no-open     # in URL, không tự mở trình duyệt
-REM_GRAPH_UI=1 rem-graph ui --read-only   # không cho phép lưu trail
+REM_GRAPH_UI=1 rem-graph ui --read-only   # từ chối mọi thao tác ghi (trail, flow, term) và tắt chỉnh sửa
 ```
 
 Nếu không có `REM_GRAPH_UI=1`, lệnh sẽ bị từ chối và ẩn khỏi `--help`. Trình xem chỉ lắng nghe trên `127.0.0.1`, ở cổng 4747 hoặc cổng trống tiếp theo (`--port` để chọn cổng), và dừng bằng `Ctrl+C`.
 
-Trình xem không bao giờ dựng hay sửa index: hãy lập index trước bằng `rem-graph init`. Thứ duy nhất nó ghi ra là **trail** do bạn chủ động lưu — một lộ trình đọc code được giữ trong `.rem-graph/ui/trails/`.
+Trình xem không bao giờ dựng hay sửa index: hãy lập index trước bằng `rem-graph init`. Nó chỉ ghi những gì bạn chủ động lưu trên trình duyệt: **trail** trong `.rem-graph/ui/trails/`, **business flow** của dự án tại `<flows dir>/<id>.json`, và **query term** của dự án trong `terms.json` (hoặc `[terms] file`). Khi chạy với `--read-only`, cả ba đường ghi này đều bị từ chối với HTTP 403 và chế độ chỉnh sửa trên trình duyệt bị tắt.
 
 Nhấn `Ctrl+K` (`⌘K` trên macOS) ở bất kỳ đâu để tìm symbol hoặc file, hoặc hỏi đường đi như `how does checkout reach tax`.
 
@@ -69,6 +69,12 @@ Bản đồ gom file thành module và sắp tầng theo quan hệ phụ thuộc
 <ScreenFigure src="/screens/viewer-dead-light.webp" dark="/screens/viewer-dead-dark.webp" width="1440" height="900" alt="Góc nhìn Dead code: danh sách các symbol không có đường dẫn nào trong index chạm tới, và cột phải giải thích số symbol không có tham chiếu vào đã được lọc bỏ khỏi danh sách cùng lý do." />
 
 Dead code liệt kê các symbol không có tham chiếu nào trong index chạm tới, ưu tiên phần lớn trước. Cột phải giải thích những mục đã được loại trừ khỏi danh sách và lý do: symbol được export, file test, symbol trong file component mà markup có thể gọi tới, v.v. Phần còn lại nghĩa là không có tham chiếu tĩnh, chưa phải bằng chứng chắc chắn mã không dùng: macro, trait object hoặc reflection vẫn có thể gọi tới.
+
+## Business flows, query terms và layers
+
+- **Business flows** (`#/flows`): xem, tạo, sửa và xóa các business flow đã khai báo trong `.rem-graph/flows/` (hoặc thư mục `[flows] dir`); bị tắt chỉnh sửa khi chạy `--read-only`.
+- **Query terms** (`#/terms`): xem và chỉnh sửa các thuật ngữ miền nghiệp vụ trong `terms.json` (hoặc `[terms] file`); bị tắt chỉnh sửa khi chạy `--read-only`.
+- **Layers** (`#/layers`): kiểm tra các layer của chỉ mục dùng chung, quan hệ với layer cha và danh sách file thêm mới, chỉnh sửa, đã xóa của từng layer.
 
 ## Start, entry points, screens và steps
 

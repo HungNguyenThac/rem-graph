@@ -5,6 +5,7 @@ import { ScrollTrigger } from "gsap/ScrollTrigger";
 import HeroGraphCanvases from "./HeroGraphCanvases.vue";
 import HomeWorkloads from "./HomeWorkloads.vue";
 import MarketingShell from "./MarketingShell.vue";
+import FlowDiagram from "./primitives/FlowDiagram.vue";
 import { useCopyToClipboard } from "./useCopyToClipboard";
 import { ECOSYSTEM_ROW_1, ECOSYSTEM_ROW_2, HOME_COPY, type HomeLocale, localizePath } from "./data";
 
@@ -563,7 +564,13 @@ onUnmounted(() => {
             class="rgh-trending-card">
             <div>
               <div class="rgh-trending-media">
-                <img :src="item.img" :alt="item.title" loading="lazy" />
+                <FlowDiagram
+                  v-if="item.diagram"
+                  :kind="item.diagram"
+                  :locale="props.locale"
+                  :aria-label="item.title"
+                  compact />
+                <img v-else-if="item.img" :src="item.img" :alt="item.title" loading="lazy" />
               </div>
               <div class="rgh-trending-body">
                 <span class="rgh-mono rgh-trending-tag">{{ item.type }}</span>

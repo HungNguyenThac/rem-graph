@@ -15,12 +15,12 @@ exclude = ["static/", "docs/generated/"]
 deprioritize = ["vendor/**"]
 ```
 
-Khi tệp này tồn tại, nó phải có bảng `[app]` chứa trường `name`; nếu thiếu, mọi lệnh sẽ dừng với lỗi `missing field`. Mọi thiết lập khác đều là tùy chọn:
+Mọi bảng và thiết lập đều là tùy chọn — `[app]` cùng tất cả các trường tự nhận giá trị mặc định nếu bỏ qua:
 
 | Thiết lập                   | Mặc định                                                                               | Tác dụng                                                                                                                                                                                  |
 | --------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `app.name`                  | —                                                                                      | Tên dự án.                                                                                                                                                                                |
-| `app.log_level`             | `info`                                                                                 | Mức độ log RemGraph ghi ra standard error.                                                                                                                                                |
+| `app.name`                  | `"rem-graph"`                                                                          | Tên dự án.                                                                                                                                                                                |
+| `app.log_level`             | `"info"`                                                                               | Mức độ log được đọc một lần khi khởi động tiến trình từ `APP_CONFIG` (mặc định `"info"`). Đặt `app.log_level` trong `.rem-graph/config.toml` của dự án không có tác dụng khi chạy.        |
 | `indexing.exclude`          | không                                                                                  | Đường dẫn loại khỏi index, viết theo quy tắc `.gitignore` (`static/`, `gen*`).                                                                                                            |
 | `indexing.include`          | không                                                                                  | Đường dẫn vẫn lập index dù `.gitignore` bỏ qua (cho mã nguồn được quản lý bởi hệ thống VCS thứ hai). `exclude` vẫn ưu tiên hơn, và thư mục phụ thuộc như `node_modules` không bị đưa lại. |
 | `indexing.ignore_dirs`      | các thư mục phụ thuộc, bản dựng và cache như `node_modules`, `target`, `dist`, `.venv` | Tên thư mục bị bỏ qua ở mọi độ sâu. Danh sách khai báo ở đây sẽ **thay thế** danh sách mặc định, nên hãy lặp lại các mục mặc định bạn muốn giữ.                                           |
@@ -35,7 +35,7 @@ Khi tệp này tồn tại, nó phải có bảng `[app]` chứa trường `name
 | `terms.file`                | `.rem-graph/terms.json`                                                                | Đường dẫn tương đối tới bảng thuật ngữ dự án mà `explore` và `semantic` sử dụng.                                                                                                          |
 | `terms.ignore_diacritics`   | `false`                                                                                | So khớp cụm thuật ngữ không phân biệt dấu (hữu ích cho tiếng Việt hoặc ngôn ngữ có dấu).                                                                                                  |
 | `terms.explore_note`        | `false`                                                                                | Hiển thị ghi chú trong kết quả `explore` về các thuật ngữ đã được áp dụng.                                                                                                                |
-| `flows.dir`                 | `.rem-graph/flows`                                                                     | Thư mục tương đối chứa các tệp TOML khai báo luồng nghiệp vụ (`flows`).                                                                                                                   |
+| `flows.dir`                 | `.rem-graph/flows`                                                                     | Thư mục tương đối chứa các tệp JSON (`<id>.json`) khai báo luồng nghiệp vụ (`flows`).                                                                                                     |
 | `daemon.share_queries`      | `true`                                                                                 | Định tuyến lời gọi tool MCP qua daemon dùng chung của dự án để chỉ một tiến trình giữ index trong bộ nhớ.                                                                                 |
 | `daemon.memory_limit_mb`    | `1536`                                                                                 | Tự khởi động lại daemon để giải phóng RAM khi mức chiếm dụng vượt ngưỡng này theo MiB (`0` để tắt).                                                                                       |
 | `daemon.log_retention_days` | `7`                                                                                    | Xóa các dòng trong `daemon.log` cũ hơn số ngày này (`0` để giữ toàn bộ).                                                                                                                  |
@@ -43,7 +43,7 @@ Khi tệp này tồn tại, nó phải có bảng `[app]` chứa trường `name
 
 Giá trị không hợp lệ trong các mục `[terms]`, `[flows]`, `[daemon]`, `[layers]`, `[node]` hoặc `[explore]` sẽ ghi cảnh báo và dùng lại mặc định của mục đó thay vì làm lỗi toàn bộ tệp cấu hình.
 
-Các tệp `.gitignore` của dự án (từ gốc tới từng thư mục con) cũng có hiệu lực: những gì chúng bỏ qua thì RemGraph không lập index. Thay đổi trong `config.toml` hoặc `.gitignore` có hiệu lực mà không cần khởi động lại; chạy `rem-graph sync` nếu không có tiến trình nền đang chạy.
+Các tệp `.gitignore` của dự án (từ gốc tới từng thư mục con) cũng có hiệu lực: những gì chúng bỏ qua thì RemGraph không lập index. Thay đổi trong `.rem-graph/config.toml` (trừ `app.log_level`) hoặc `.gitignore` có hiệu lực ở lần gọi CLI/MCP tiếp theo mà không cần khởi động lại; chạy `rem-graph sync` nếu không có tiến trình nền đang chạy.
 
 ## `.rem-graph/rem-graph.json`
 
@@ -58,7 +58,9 @@ Các tệp `.gitignore` của dự án (từ gốc tới từng thư mục con) 
 }
 ```
 
-Khóa được so khớp không cần dấu chấm đầu và không phân biệt hoa thường. Tên ngôn ngữ không được nhận diện sẽ bị bỏ qua, còn tệp sai định dạng sẽ được bỏ qua kèm thông báo lỗi trong log thay vì dừng lập index. Xem [Tham chiếu CLI (English)](../../../cli.md#custom-extension-mapping-rem-graphrem-graphjson).
+Khóa được so khớp không cần dấu chấm đầu và không phân biệt hoa thường. Tên ngôn ngữ không được nhận diện sẽ bị bỏ qua, còn tệp sai định dạng sẽ được bỏ qua kèm thông báo lỗi trong log thay vì dừng lập index.
+
+Bên cạnh `extensions`, `.rem-graph/rem-graph.json` còn hỗ trợ các trường tùy chọn `deprioritize` (mảng mẫu đường dẫn kiểu `.gitignore`; `[indexing] deprioritize` trong `config.toml` được áp dụng sau và ghi đè) và `godot.dsl` (`resourceFields`, `idFields`). Xem [Tham chiếu CLI (English)](../../../cli.md#custom-extension-mapping-rem-graphrem-graphjson).
 
 ## Biến môi trường
 

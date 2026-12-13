@@ -2,6 +2,8 @@
 
 This page explains how the index follows your edits, how to update it yourself, and how to use RemGraph in CI.
 
+<FlowDiagram kind="engine-daemon" locale="en" aria-label="RemGraph shared local daemon architecture serving multiple coding agents and terminals from one SQLite/FTS5 index." caption="One shared watcher daemon serves Claude Code, Cursor, Codex, and terminal CLI with 2-second debounce and automatic idle shutdown." />
+
 ## In the background
 
 When an agent or editor starts `rem-graph serve --mcp` for an indexed project, RemGraph starts one background
@@ -14,7 +16,7 @@ The watcher skips the directories the index skips (`.gitignore`, `node_modules`,
 large dependency trees cost nothing. Editing `.rem-graph/config.toml`, `.rem-graph/rem-graph.json` or the root
 `.gitignore` takes effect without a restart.
 
-The index trails a save by about a second. In that window a tool may read a file whose stored line numbers no longer
+The index trails a save by about two seconds. In that window a tool may read a file whose stored line numbers no longer
 match its bytes. RemGraph checks every file before it shows source from it, and a changed file is shown whole or
 not at all, never cut at stale line numbers. The answer says which files were affected.
 

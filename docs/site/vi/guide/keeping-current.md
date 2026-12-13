@@ -2,13 +2,15 @@
 
 Trang này giải thích cách index tự cập nhật theo các chỉnh sửa của bạn, cách tự cập nhật thủ công và cách dùng RemGraph trong CI.
 
+<FlowDiagram kind="engine-daemon" locale="vi" aria-label="Kiến trúc daemon chạy nền dùng chung của RemGraph phục vụ đồng thời nhiều coding agent và terminal từ một SQLite/FTS5 index." caption="Một tiến trình watcher nền dùng chung phục vụ Claude Code, Cursor, Codex và CLI với debounce 2 giây và tự tắt khi nhàn rỗi." />
+
 ## Chạy nền tự động
 
 Khi một coding agent hoặc trình soạn thảo khởi chạy `rem-graph serve --mcp` cho một dự án đã lập index, RemGraph sẽ khởi chạy một tiến trình nền cho dự án đó hoặc kết nối vào tiến trình đang chạy. Tiến trình này theo dõi file trong dự án và lập lại index cho các file thay đổi sau một khoảng chờ ngắn nhằm gom nhiều lần lưu liên tiếp thành một đợt cập nhật (mặc định hai giây). Mọi agent, trình soạn thảo và terminal cùng làm việc trên dự án đó dùng chung một tiến trình, và tiến trình sẽ tự thoát vài phút sau khi client cuối cùng ngắt kết nối.
 
 Watcher tự bỏ qua các thư mục mà index bỏ qua (`.gitignore`, `node_modules`, `target` và các mục mặc định khác), nên các cây thư mục phụ thuộc lớn không tốn tài nguyên. Chỉnh sửa `.rem-graph/config.toml`, `.rem-graph/rem-graph.json` hoặc `.gitignore` ở gốc dự án có hiệu lực ngay mà không cần khởi động lại.
 
-Index cập nhật trễ sau lần lưu khoảng một giây. Trong khoảng ngắn đó, một tool có thể đọc phải file có số dòng đã thay đổi so với lúc lưu index. RemGraph luôn kiểm tra lại file trước khi trích mã nguồn, và với file đã đổi sẽ hiển thị nguyên file hoặc không cắt theo số dòng cũ, đồng thời báo rõ file nào bị ảnh hưởng.
+Index cập nhật trễ sau lần lưu khoảng hai giây. Trong khoảng ngắn đó, một tool có thể đọc phải file có số dòng đã thay đổi so với lúc lưu index. RemGraph luôn kiểm tra lại file trước khi trích mã nguồn, và với file đã đổi sẽ hiển thị nguyên file hoặc không cắt theo số dòng cũ, đồng thời báo rõ file nào bị ảnh hưởng.
 
 Cơ chế theo dõi file tự động tắt ở những nơi hệ thống tệp không hỗ trợ tốt: trên WSL với dự án nằm dưới `/mnt/`, và khi gốc dự án là thư mục home hoặc thư mục gốc của hệ thống tệp.
 

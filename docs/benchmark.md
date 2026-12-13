@@ -149,8 +149,8 @@ For each corpus, thread count, and run, the harness:
 1. copies the corpus's benchmark directory into a fresh temporary project,
    leaving out `.git`, `.rem-graph`, and `.rem-graph-wsl` and skipping symlinks;
 2. runs `<binary> init <project>` with `RAYON_NUM_THREADS=<threads>`,
-   `REM_GRAPH_NO_DAEMON=1`, and `REM_GRAPH_NO_WATCH=1`, and with `REM_GRAPH_DIR`
-   removed from the environment;
+   `REM_GRAPH_NO_DAEMON=1`, `REM_GRAPH_NO_WATCH=1`, and `REM_GRAPH_SEMANTIC=0`,
+   and with `REM_GRAPH_DIR` removed from the environment;
 3. records the wall time from spawn to exit, polled every millisecond, and the
    peak RSS: on Linux the child's own `VmHWM`, read from `/proc/<pid>/status`
    at each poll, since `wait4`'s `ru_maxrss` also counts the address space the

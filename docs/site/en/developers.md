@@ -52,7 +52,9 @@ answer and the tables in between.
   [equivalence page](../../equivalence.md) explains how to regenerate them for an intended change.
 - **No model runtime.** No AI service, LLM, inference, tokenizer or vector dependency may enter the build; a
   guardrail script enforces it. The one embedding path is a hand-written static encoder over a model the install
-  scripts fetch; without that model the output is exactly the graph-only output.
+  scripts fetch; without that model (when semantic chunks exist), `explore` and `semantic` still run BM25 and Semble's
+  ranking over indexed chunks, and only `REM_GRAPH_SEMANTIC=0` (or an index without chunks) falls back to graph-only
+  output.
 - **Fail closed.** An ambiguous or unsafe answer stays unresolved or is refused.
 
 The [contributor contract](https://github.com/HungNguyenThac/rem-graph/blob/main/AGENTS.md) and

@@ -20,9 +20,32 @@
   import { palette } from '../lib/palette.svelte';
   import { project } from '../lib/project.svelte';
   import { command } from '../lib/command.svelte';
-  import { entryHref, fileHref, flowHref, mapHref, navigate } from '../lib/navigation';
+  import { loader } from '../lib/loader.svelte';
+  import { entryHref, fileHref, flowHref, flowsHref, layersHref, mapHref, navigate, termsHref } from '../lib/navigation';
   import { walkTo } from '../lib/walk';
-  import type { WireEntryFile, WireEntryHub, WireEntryRoute, WireEntryTest } from '../lib/api';
+  import {
+    fetchDeclaredFlows,
+    fetchLayers,
+    fetchTerms,
+    type WireDeclaredFlow,
+    type WireEntryFile,
+    type WireEntryHub,
+    type WireEntryRoute,
+    type WireEntryTest,
+  } from '../lib/api';
+  import {
+    drift,
+    flowsHeadline,
+    layerName,
+    layerTree,
+    lensChain,
+    phraseStatus,
+    phrasesByHealth,
+    statusLabel,
+    statusTone,
+    termsHeadline,
+    worstStatus,
+  } from '../lib/declared-model';
 
   interface Props {
     project?: string | null;
@@ -36,6 +59,23 @@
 
   let stats = $derived(project.stats);
   let entries = $derived(palette.entries);
+
+  const flowsRead = loader(fetchDeclaredFlows, 'The flows');
+  const termsRead = loader(fetchTerms, 'The terms');
+  const layersRead = loader(fetchLayers, 'The layers');
+
+  let declaredFlows = $derived.by(() => {
+    const list = flowsRead.data?.flows ?? [];
+    return [...list].sort((a, b) => Number(b.broken) - Number(a.broken)).slice(0, 5);
+  });
+
+  let declaredTerms = $derived(phrasesByHealth(termsRead.data?.phrases ?? []).slice(0, 6));
+  let layerRows = $derived(layersRead.data ? layerTree(layersRead.data.layers).slice(0, 5) : []);
+  let activeLens = $derived(layersRead.data ? lensChain(layersRead.data) : []);
+
+  function flowStatus(flow: WireDeclaredFlow) {
+    return worstStatus(flow.steps.map((s) => s.status));
+  }
 
   const n = (value: number): string => value.toLocaleString();
 
@@ -170,7 +210,7 @@
 
   <div class="cards">
     <section class="island card">
-      <div class="ch"><Icon name="layers" /><h2>Index composition</h2></div>
+      <div class="ch"><Icon name="database" /><h2>Index composition</h2></div>
       <p class="sub">what the graph holds, by node and edge kind</p>
       {#if stats}
         <div class="tiles">
@@ -183,10 +223,6 @@
       {:else}
         {@render skeleton(5)}
       {/if}
-    </section>
-
-    <section class="island card">
-      <SavedTrails hideWhenEmpty={false} />
     </section>
 
     <section class="island card">
@@ -244,6 +280,119 @@
       {:else}
         {@render skeleton(4)}
       {/if}
+    </section>
+
+    <section class="island card">
+      <div class="ch"><Icon name="route" /><h2>Business flows</h2></div>
+      <p class="sub">{flowsHeadline(flowsRead.data) || 'declared multi-step workflows across events, UI and tests'}</p>
+      {#if flowsRead.loading && !flowsRead.data}
+        {@render skeleton(4)}
+      {:else if flowsRead.failure}
+        <p class="dim">{flowsRead.failure}</p>
+      {:else if flowsRead.data?.unreadable}
+        <p class="dim">{flowsRead.data.unreadable}</p>
+      {:else}
+        {#each declaredFlows as flow (flow.id)}
+          {@const st = flowStatus(flow)}
+          <a class="drow" href={flowsHref(flow.id)}>
+            <span class="dt">
+              <span class="nm">{flow.title || flow.id}</span>
+              <span class="mono dim">{flow.id} · {flow.summary}</span>
+            </span>
+            <span class={`pill ${statusTone(st)} mono`}>{statusLabel(st)}</span>
+          </a>
+        {:else}
+          <p class="dim">
+            No business flows declared yet. Run <code>rem-graph flows draft</code> or add one in Business flows.
+          </p>
+        {/each}
+        <a class="more" href={flowsHref()}>All business flows <Icon name="chevron-right" size={14} /></a>
+      {/if}
+    </section>
+
+    <section class="island card">
+      <div class="ch"><Icon name="key-round" /><h2>Query terms</h2></div>
+      <p class="sub">{termsHeadline(termsRead.data) || 'domain phrases mapped to code symbols for explore & semantic'}</p>
+      {#if termsRead.loading && !termsRead.data}
+        {@render skeleton(4)}
+      {:else if termsRead.failure}
+        <p class="dim">{termsRead.failure}</p>
+      {:else if termsRead.data?.unreadable}
+        <p class="dim">{termsRead.data.unreadable}</p>
+      {:else}
+        {#each declaredTerms as term (term.phrase)}
+          {@const st = phraseStatus(term)}
+          <a class="drow" href={termsHref()}>
+            <span class="dt">
+              <span class="nm">{term.phrase}</span>
+              <span class="mono dim">{term.names.map((item) => item.name).join(', ')}</span>
+            </span>
+            <span class={`pill ${statusTone(st)} mono`}>{statusLabel(st)}</span>
+          </a>
+        {:else}
+          <p class="dim">
+            No query terms declared yet. Map team phrases in <code>.rem-graph/terms.json</code> or edit them in Query terms.
+          </p>
+        {/each}
+        <a class="more" href={termsHref()}>All query terms <Icon name="chevron-right" size={14} /></a>
+      {/if}
+    </section>
+
+    <section class="island card">
+      <div class="ch"><Icon name="layers" /><h2>Layer-Lens</h2></div>
+      <p class="sub">
+        {#if layersRead.data}
+          {layersRead.data.layered
+            ? `${layersRead.data.layers.length} layers share this index`
+            : 'single-layer root index'}
+        {:else}
+          shared index layers across Git worktrees
+        {/if}
+      </p>
+      {#if layersRead.loading && !layersRead.data}
+        {@render skeleton(4)}
+      {:else if layersRead.failure}
+        <p class="dim">{layersRead.failure}</p>
+      {:else if layersRead.data}
+        {#if activeLens.length > 0}
+          <div class="lensstrip" aria-label="Active viewer lens">
+            {#each activeLens as layer, i (layer.id)}
+              {#if i > 0}<Icon name="chevron-right" size={13} />{/if}
+              <span class="pill mono" class:primary={layer.current}>{layerName(layer)}</span>
+            {/each}
+          </div>
+        {/if}
+        {#each layerRows as { layer, depth } (layer.id)}
+          {@const behind = drift(layer)}
+          <a class="drow" href={layersHref()} style:margin-left={`${Math.min(depth, 3) * 14}px`}>
+            <span class="dt">
+              <span class="mono nm">{layerName(layer)}</span>
+              <span class="mono dim">
+                epoch {layer.epoch} · {n(layer.ownFiles)} file{layer.ownFiles === 1 ? '' : 's'}{behind ? ` · ${behind}` : ''}
+              </span>
+            </span>
+            {#if layer.status !== 'active'}
+              <span class="pill red mono">{layer.status}</span>
+            {:else if layer.reanchorDue}
+              <span class="pill amber mono">re-anchor</span>
+            {:else if layer.current}
+              <span class="pill primary mono">active</span>
+            {:else}
+              <span class="pill mono">{layer.children} child{layer.children === 1 ? '' : 'ren'}</span>
+            {/if}
+          </a>
+        {/each}
+        {#if !layersRead.data.layered}
+          <p class="dim">
+            Run <code>rem-graph init --parent</code> in another worktree to add a branch-isolated child layer.
+          </p>
+        {/if}
+        <a class="more" href={layersHref()}>All layers <Icon name="chevron-right" size={14} /></a>
+      {/if}
+    </section>
+
+    <section class="island card">
+      <SavedTrails hideWhenEmpty={false} />
     </section>
 
     <section class="island card">
@@ -397,7 +546,7 @@
 
   .sub {
     margin: 6px 0 14px;
-    color: var(--fg-4);
+    color: var(--fg-3);
     font: var(--t-caption);
   }
 
@@ -482,7 +631,7 @@
   }
 
   .bl .dim {
-    color: var(--fg-4);
+    color: var(--fg-3);
     font: var(--t-caption);
   }
 
@@ -534,6 +683,70 @@
 
   .et:hover .nm {
     color: var(--primary-ink);
+  }
+
+  /* Declared flow/term rows inside HomeView cards. */
+  .drow {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+    min-height: 46px;
+    margin-bottom: 6px;
+    padding: 6px 10px 6px 12px;
+    border: 1px solid var(--line-faint);
+    border-radius: 10px;
+    background: var(--card);
+    transition: border-color 120ms;
+  }
+
+  .drow:hover {
+    border-color: var(--line);
+  }
+
+  .drow:hover .nm {
+    color: var(--primary-ink);
+  }
+
+  .dt {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .dt .nm,
+  .dt .dim {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .dt .nm {
+    color: var(--fg);
+    font: var(--t-body-500);
+  }
+
+  .dt .dim {
+    color: var(--fg-3);
+    font: var(--t-mono-sm);
+  }
+
+  .card code {
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: var(--raised);
+    color: var(--fg);
+    font: var(--t-mono-sm);
+  }
+
+  .lensstrip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    margin-bottom: 10px;
+    color: var(--fg-3);
   }
 
   .more {

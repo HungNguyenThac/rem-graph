@@ -2,6 +2,8 @@
 
 本页说明 RemGraph 能回答哪些问题、答案从何而来，以及它的边界在哪里。
 
+<FlowDiagram kind="engine-overview" locale="zh" aria-label="RemGraph 引擎总览：单个 Rust 二进制通过 tree-sitter 解析源码存入本机 SQLite/FTS5，统一服务 CLI、MCP 与浏览器查看器。" caption="单个原生 Rust 二进制文件，基于同一份 SQLite/FTS5 索引同时服务终端 CLI、MCP 编码助手与本机 Viewer UI。" />
+
 RemGraph 用 tree-sitter 解析一次仓库，把所有符号以及符号之间的调用、导入和引用记录到本机的 SQLite 索引中，再基于这份索引回答结构性问题：
 
 - 这个函数在哪里定义，内容是什么？
@@ -26,7 +28,7 @@ RemGraph 用 tree-sitter 解析一次仓库，把所有符号以及符号之间�
 | ------------ | ------------------- | ------------------------------------------------------------------- |
 | 命令行       | 你本人、脚本和 CI   | `rem-graph explore`、`rem-graph search`、`rem-graph impact`         |
 | MCP 服务     | 编码 Agent 和编辑器 | `rem-graph serve --mcp`，由 `rem-graph install` 写入各 Agent 的配置 |
-| 浏览器查看器 | 阅读不熟悉的代码    | `REM_GRAPH_UI=1 rem-graph ui`（预览）                               |
+| 浏览器查看器 | 可视化浏览代码结构  | `REM_GRAPH_UI=1 rem-graph ui`（预览）                               |
 
 命令行和 MCP 工具运行的是同一个引擎。`rem-graph explore` 打印的内容与 `rem_graph_explore` 工具返回给 Agent 的内容完全一致，你可以直接核对 Agent 看到了什么。
 

@@ -267,10 +267,10 @@ on incoming graph edges.
   path, a `note` flags that data-driven numeric-id / DSL references are not
   included by default — "nothing references X" is not proof of zero use.
 - **Verify-plan** (`--verify-plan` with `--impact`) — reshapes the impact result
-  into a load/open plan: `{ changed, loadScripts: [res:// .gd], openScenes:
-[res:// .tscn], reasons: [{file, line, edgeKind, edgeSubkind?}] }`. A pure CLI
-  reshape of the impact data — useful for "what must I reload/reopen after
-  editing this resource?".
+  into a load/open plan: `{ changed, loadScripts: [res:// .gd], loadResources:
+[res:// .tres/.res], openScenes: [res:// .tscn], reasons: [{file, line,
+edgeKind, edgeSubkind?}] }`. A pure CLI reshape of the impact data — useful
+  for "what must I reload/reopen after editing this resource?".
 - **Affected** (`rem-graph affected <path>`) — the file-level counterpart of
   impact for changed files. It always emits JSON on stdout (no `--json` flag)
   with `changedFiles`, `affectedTests` (traversed dependents that look like test
@@ -362,9 +362,10 @@ Each key is a `[resource]` property name, matched by exact key against
 
 The captured IDs surface as **`godot:id:*` sentinel references** in
 `unresolved_refs` — they are deliberately **never resolved to a node** (there is
-no canonical "buff 7005" node), exactly like the `godot:dynamic:*` sentinels. A
-colon-delimited literal can never name-match a symbol, so it stays unresolved and
-is greppable via `rem-graph search godot:id:buff:7005`.
+no canonical "buff 7005" node), exactly like the `godot:dynamic:*` sentinels.
+Because these sentinels live in `unresolved_refs` rather than `nodes`,
+`rem-graph search` does not match them; inspect them in `unresolved_refs` (for
+example via SQLite or `rem-graph export`).
 
 Like `resourceFields`, `idFields` is **off by default** and has no effect unless
 explicitly configured. Every field name, kind, separator, and segment index is

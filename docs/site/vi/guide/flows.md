@@ -2,7 +2,7 @@
 
 Khai báo một lần toàn bộ symbol, event, job, màn hình UI, tệp cấu hình và test tạo nên một hành vi nghiệp vụ thực tế — để mọi câu trả lời từ `explore`, `node`, `impact` và `semantic` tự động hiển thị trọn vẹn ngữ cảnh luồng chạy.
 
-<ScreenFigure src="/rem-graph-flows-light.webp" dark="/rem-graph-flows-dark.webp" width="2160" height="870" eager alt="Cách RemGraph liên kết các tệp JSON khai báo business flow với symbol đã lập index và hiển thị các bước luồng trong kết quả explore, node, impact và rem_graph_flow." />
+<FlowDiagram kind="business-flows" locale="vi" aria-label="Cách RemGraph liên kết các tệp JSON khai báo business flow với symbol đã lập index và kiểm chứng bước luồng trong CI." caption="Luồng nghiệp vụ khai báo nối điểm vào, event, UI và test với symbol thật — tự động kiểm chứng qua rem-graph flows check." />
 
 ## Phân biệt Business Flow và Project Term
 
@@ -61,7 +61,7 @@ Mỗi flow là một tệp JSON tên `<id>.json` nằm trong `.rem-graph/flows/`
 
 **Quy tắc cấu trúc (schema):**
 
-- **Khóa cấp cao bắt buộc**: `id` (phải trùng tên tệp; chỉ chứa chữ cái, chữ số, `-`, `_`, `.`), `title`, `description`, `steps`. Tùy chọn: `phrases`, `related`. Khóa lạ sẽ bị từ chối (flow đó bị bỏ qua trong khi các flow khác vẫn nạp bình thường).
+- **Khóa cấp cao bắt buộc**: `id` (phải trùng tên tệp; chỉ chứa chữ cái, chữ số, `-`, `_`, `.` và không được bắt đầu bằng `.`), `title`, `description`, `steps`. Tùy chọn: `phrases`, `related`. Khóa lạ sẽ bị từ chối (flow đó bị bỏ qua trong khi các flow khác vẫn nạp bình thường).
 - **Trường của mỗi step**: `role` kèm `symbol`, `file`, hoặc cả hai. Tùy chọn: `kind` (`method`, `class`, `component`...), `via` (mô tả cách luồng đi qua ranh giới phi tĩnh) và `note` (lưu ý ngắn nơi người mở rộng dễ làm sai).
 - **Nhóm `role` chuẩn**: `entry`, `guard`, `logic`, `storage`, `event`, `job`, `ui`, `config`, `test`. Các `role` khác vẫn được chấp nhận kèm cảnh báo.
 - **Loại bỏ helper dùng chung**: Không đưa logger, base repository hay config loader vào step — mọi câu trả lời chạm tới helper đó sẽ gán nhầm flow của bạn, trong khi mỗi câu trả lời chỉ hiển thị tối đa 3 flow.
@@ -86,7 +86,7 @@ name = "my-project"
 dir = "docs/flows"
 ```
 
-Mọi lệnh con của `flows` đều hỗ trợ `--dir <path>` để ghi đè cấu hình cục bộ trong môi trường CI. Vì flow được đọc trực tiếp ở mỗi lần truy vấn, chỉnh sửa có hiệu lực ngay mà không cần chạy `rem-graph sync`.
+Các lệnh con tra cứu, kiểm tra và nhập flow (`list`, `show`, `touched`, `check`, `import`) đều nhận `--dir <path>` để ghi đè `[flows] dir` trong CI (`flows guide` không nhận cờ nào; `flows draft` chỉ in JSON ra stdout mà không đọc hay ghi thư mục flows). Vì flow được đọc trực tiếp ở mỗi lần truy vấn, chỉnh sửa có hiệu lực ngay mà không cần chạy `rem-graph sync`.
 
 ### Bước 4: Kiểm chứng phân giải symbol và kiểm tra bộ khung hiển thị
 

@@ -111,10 +111,10 @@ describe('the token sets inside theme.css', () => {
     // §3.4's AA corrections and §3.6's surfaces.
     expect(NEBULA['fg-3']).toBe('#838da0');
     expect(NEBULA['syn-com']).toBe('#808aa2');
-    expect(NEBULA['primary-deep']).toBe('#4465ff');
+    expect(NEBULA['primary-deep']).toBe('#047857');
     expect(DAYLIGHT.bg).toBe('#ebeef4');
     expect(DAYLIGHT.panel).toBe('#ffffff');
-    expect(DAYLIGHT['primary-ink']).toBe('#3340aa');
+    expect(DAYLIGHT['primary-ink']).toBe('#065f46');
   });
 });
 

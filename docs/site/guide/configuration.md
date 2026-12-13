@@ -15,12 +15,12 @@ exclude = ["static/", "docs/generated/"]
 deprioritize = ["vendor/**"]
 ```
 
-这个文件存在时必须包含 `[app]` 表和其中的 `name`，否则所有命令都会以 `missing field` 错误停止。其余设置都是可选的：
+所有表和配置项都是可选的——省略 `[app]` 或任意字段时都会自动采用默认值：
 
 | 设置                        | 默认值                                                           | 作用                                                                                                                                                             |
 | --------------------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `app.name`                  | —                                                                | 项目名称。                                                                                                                                                       |
-| `app.log_level`             | `info`                                                           | RemGraph 向标准错误输出日志的详细程度。                                                                                                                          |
+| `app.name`                  | `"rem-graph"`                                                    | 项目名称。                                                                                                                                                       |
+| `app.log_level`             | `"info"`                                                         | 日志详细程度，仅在进程启动时从 `APP_CONFIG` 读取一次（默认 `"info"`）。在项目 `.rem-graph/config.toml` 中设置 `app.log_level` 在运行时不会生效。                 |
 | `indexing.exclude`          | 无                                                               | 不纳入索引的路径，写法与 `.gitignore` 规则相同（`static/`、`gen*`）。                                                                                            |
 | `indexing.include`          | 无                                                               | 即使被 `.gitignore` 排除也要索引的路径，适用于由另一套版本控制系统管理、未纳入 Git 的源码。`exclude` 的优先级更高，`node_modules` 等依赖目录始终不会被重新纳入。 |
 | `indexing.ignore_dirs`      | `node_modules`、`target`、`dist`、`.venv` 等依赖、构建和缓存目录 | 在任意层级跳过的目录名。在这里写入的列表会**替换**默认列表，需要保留的默认目录请一并写上。                                                                       |
@@ -35,7 +35,7 @@ deprioritize = ["vendor/**"]
 | `terms.file`                | `.rem-graph/terms.json`                                          | 相对项目根目录的术语表路径，供 `explore` 与 `semantic` 使用。                                                                                                    |
 | `terms.ignore_diacritics`   | `false`                                                          | 匹配术语短语时忽略变音符号。                                                                                                                                     |
 | `terms.explore_note`        | `false`                                                          | 在 `explore` 输出中注明本次查询命中的术语。                                                                                                                      |
-| `flows.dir`                 | `.rem-graph/flows`                                               | 相对项目根目录的业务流程 TOML 声明目录。                                                                                                                         |
+| `flows.dir`                 | `.rem-graph/flows`                                               | 相对项目根目录的业务流程 JSON 声明目录（`<id>.json` 文件）。                                                                                                     |
 | `daemon.share_queries`      | `true`                                                           | 将 MCP 工具调用转发至项目共享 daemon，使单进程在内存中复用索引。                                                                                                 |
 | `daemon.memory_limit_mb`    | `1536`                                                           | daemon 常驻内存持续超过该 MiB 上限时自动重启以释放内存（`0` 表示不限制）。                                                                                       |
 | `daemon.log_retention_days` | `7`                                                              | 清理早于该天数的 `daemon.log` 记录（`0` 表示全部保留）。                                                                                                         |
@@ -43,7 +43,7 @@ deprioritize = ["vendor/**"]
 
 `[terms]`、`[flows]`、`[daemon]`、`[layers]`、`[node]` 或 `[explore]` 中出现无效配置项时，仅记录警告并回退该节默认值，不会导致整个配置文件失败。
 
-项目的 `.gitignore` 同样生效，包括根目录和各子目录自己的 `.gitignore`：它们忽略的文件，RemGraph 不会索引。修改 `config.toml` 或任一 `.gitignore` 后无需重启即可生效；如果没有后台进程在运行，请执行 `rem-graph sync`。
+项目的 `.gitignore` 同样生效，包括根目录和各子目录自己的 `.gitignore`：它们忽略的文件，RemGraph 不会索引。修改 `.rem-graph/config.toml`（`app.log_level` 除外）或任一 `.gitignore` 后，会在下一次 CLI/MCP 调用时生效，无需重启；如果没有后台进程在运行，请执行 `rem-graph sync`。
 
 ## `.rem-graph/rem-graph.json`
 
@@ -58,7 +58,9 @@ deprioritize = ["vendor/**"]
 }
 ```
 
-扩展名匹配时不区分大小写，开头的点可有可无。RemGraph 不认识的语言名称会被跳过；文件格式错误时会被忽略，并在日志中记录错误，不会中断索引。[CLI 参考](../../cli.md#custom-extension-mapping-rem-graphrem-graphjson)
+扩展名匹配时不区分大小写，开头的点可有可无。RemGraph 不认识的语言名称会被跳过；文件格式错误时会被忽略，并在日志中记录错误，不会中断索引。
+
+除 `extensions` 外，`.rem-graph/rem-graph.json` 还支持可选字段 `deprioritize`（`.gitignore` 风格的模式数组；`config.toml` 中的 `[indexing] deprioritize` 在其后加载并覆盖）以及 `godot.dsl`（`resourceFields`、`idFields`）。[CLI 参考](../../cli.md#custom-extension-mapping-rem-graphrem-graphjson)
 
 ## 环境变量
 

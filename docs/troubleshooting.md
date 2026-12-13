@@ -56,7 +56,7 @@ and the generated JSONL file. The most useful records are `heartbeat`,
 
 ## `rem-graph install --global` is rejected
 
-**Cause:** Starting in `v0.59.0`, `rem-graph install` and `rem-graph uninstall` are project-local only so user-wide agent configs (`~/.claude.json`, `~/.gemini/config/mcp_config.json`) are never modified automatically.
+**Cause:** Starting in `v0.59.0`, `rem-graph install`, `rem-graph uninstall`, and `rem-graph skill` are project-local only so user-wide agent configs (`~/.claude.json`, `~/.gemini/config/mcp_config.json`) are never modified automatically.
 
 **Solution:** Run the installer from your repository root without `--global`:
 
