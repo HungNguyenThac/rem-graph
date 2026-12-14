@@ -464,9 +464,10 @@ impl RemGraphEngine {
     /// to, as explore seeds them, so the caller can pass them on. `related`
     /// (additive, only for a query that spells a defined name) lists that
     /// name's graph neighbors the chunks do not hold.
-    /// `maxSnippetLines` is Semble's: 10 by default, 0 for locations only,
-    /// `null` for the whole chunk. A file that may have changed since its sync
-    /// keeps its location but no content: its stored lines may be stale.
+    /// `maxSnippetLines` defaults to `0` (locations only); pass a positive
+    /// integer for `N` lines or `null` for the whole chunk. A file that may have
+    /// changed since its sync keeps its location but no content: its stored
+    /// lines may be stale.
     fn handle_semantic(&self, args: &Value) -> anyhow::Result<ToolResult> {
         let query = match require_string(args, "query") {
             Ok(q) => q,
@@ -2059,13 +2060,12 @@ impl RemGraphEngine {
         args: &Value,
         resolved_target: ResolvedFileViewTarget,
     ) -> anyhow::Result<ToolResult> {
-        // In code file mode (Markdown rejects `line` earlier), treat `line` as
-        // a 1-based start offset when `offset` is omitted so `{file, line, limit}`
-        // slices from the requested line instead of silently dumping line 1.
-        let explicit_offset = args
-            .get("offset")
-            .and_then(Value::as_i64)
-            .or_else(|| args.get("line").and_then(Value::as_i64));
+        // In code file mode (Markdown rejects `line` earlier), treat a positive
+        // `line` as a 1-based start-offset fallback when both `offset` and any
+        // `path:start-end` selector are omitted so `{file, line, limit}` slices
+        // from the requested line instead of silently dumping line 1.
+        let explicit_offset = args.get("offset").and_then(Value::as_i64);
+        let fallback_line = args.get("line").and_then(Value::as_i64).filter(|&n| n >= 1);
         let explicit_limit = args.get("limit").and_then(Value::as_i64);
         let full_signatures = match args.get("fullSignatures") {
             None => false,
@@ -2113,13 +2113,18 @@ impl RemGraphEngine {
             }
         };
 
-        // Explicit MCP pagination fields independently win over the suffix.
-        // A single-line pointer supplies only the offset; a closed range also
-        // supplies its inclusive length.
-        let has_explicit_offset = explicit_offset.is_some() || resolved_target.selector.is_some();
+        // Explicit MCP pagination fields independently win over the suffix; a
+        // positive `line` acts only as a last-resort offset fallback when both
+        // `offset` and a path selector are absent. A single-line pointer
+        // supplies only the offset; a closed range also supplies its inclusive
+        // length.
+        let has_explicit_offset = explicit_offset.is_some()
+            || resolved_target.selector.is_some()
+            || fallback_line.is_some();
         let offset = explicit_offset
-            .map(|value| value.max(1) as usize)
+            .map(|value| usize::try_from(value.max(1)).unwrap_or(usize::MAX))
             .or_else(|| resolved_target.selector.map(|selector| selector.start))
+            .or_else(|| fallback_line.map(|value| usize::try_from(value).unwrap_or(usize::MAX)))
             .unwrap_or(1);
         let limit = explicit_limit.or_else(|| {
             resolved_target.selector.and_then(|selector| {
@@ -15743,7 +15748,7 @@ mod tests {
 
     #[test]
     fn node_file_view_uses_line_as_offset_when_offset_omitted() {
-        let engine = test_engine();
+        let mut engine = test_engine();
         let src_dir = engine.project_root.join("src");
         fs::create_dir_all(&src_dir).unwrap();
         let mut body = String::new();
@@ -15785,6 +15790,104 @@ mod tests {
             offset_wins.contains("5\texport const v5 = 5;")
                 && !offset_wins.contains("12\texport const v12 = 12;"),
             "explicit offset must take precedence over line, got: {offset_wins}"
+        );
+
+        let selector_wins = text_of(&engine.execute(
+            "rem_graph_node",
+            &serde_json::json!({"file": "src/lines.ts:2-4", "line": 12}),
+        ));
+        assert!(
+            selector_wins.contains("2\texport const v2 = 2;")
+                && selector_wins.contains("4\texport const v4 = 4;")
+                && !selector_wins.contains("12\texport const v12 = 12;"),
+            "path:start-end selector must take precedence over line fallback, got: {selector_wins}"
+        );
+
+        let past_eof = text_of(&engine.execute(
+            "rem_graph_node",
+            &serde_json::json!({"file": "src/lines.ts", "line": 999, "limit": 3}),
+        ));
+        assert!(
+            past_eof.contains("offset 999 is past the end"),
+            "line past EOF must report clean past-end notice, got: {past_eof}"
+        );
+
+        let zero_with_limit = text_of(&engine.execute(
+            "rem_graph_node",
+            &serde_json::json!({"file": "src/lines.ts", "line": 0, "limit": 2}),
+        ));
+        assert!(
+            zero_with_limit.contains("1\texport const v1 = 1;")
+                && zero_with_limit.contains("2\texport const v2 = 2;"),
+            "non-positive line with explicit limit must fall back to line 1, got: {zero_with_limit}"
+        );
+
+        // Large file (> 200 lines) with indexed symbols: non-positive `line`
+        // (0 or negative) must NOT bypass the progressive-disclosure symbol map,
+        // while positive `line` slices from that line.
+        let mut large_body = String::new();
+        for i in 1..=220 {
+            large_body.push_str(&format!("export function fn_{i}() {{ return {i}; }}\n"));
+        }
+        fs::write(src_dir.join("large_lines.ts"), &large_body).unwrap();
+        engine
+            .store
+            .upsert_file(&FileRecord {
+                path: "src/large_lines.ts".to_string(),
+                content_hash: rem_graph_core::node_id::hash_content(&large_body),
+                language: Language::TypeScript,
+                size: large_body.len() as i64,
+                modified_at: 0,
+                indexed_at: 0,
+                node_count: 1,
+                errors: Vec::new(),
+                generated: false,
+            })
+            .unwrap();
+        engine
+            .store
+            .upsert_nodes(&[Node {
+                id: "function:large-fn1".to_string(),
+                kind: NodeKind::Function,
+                name: "fn_1".to_string(),
+                qualified_name: "fn_1".to_string(),
+                file_path: "src/large_lines.ts".to_string(),
+                language: Language::TypeScript,
+                start_line: 1,
+                end_line: 1,
+                start_column: 0,
+                end_column: 0,
+                docstring: None,
+                signature: Some("() => number".to_string()),
+                is_exported: true,
+                is_async: false,
+                is_static: false,
+                is_abstract: false,
+                decorators: Vec::new(),
+                type_parameters: Vec::new(),
+                return_type: None,
+                visibility: None,
+                updated_at: 0,
+            }])
+            .unwrap();
+        for bad_line in [0_i64, -5] {
+            let map_view = text_of(&engine.execute(
+                "rem_graph_node",
+                &serde_json::json!({"file": "src/large_lines.ts", "line": bad_line}),
+            ));
+            assert!(
+                map_view.contains("### Symbols") && !map_view.contains("1\texport function fn_1()"),
+                "line={bad_line} must not bypass large-file symbol map, got: {map_view}"
+            );
+        }
+        let positive_large = text_of(&engine.execute(
+            "rem_graph_node",
+            &serde_json::json!({"file": "src/large_lines.ts", "line": 210}),
+        ));
+        assert!(
+            positive_large.contains("210\texport function fn_210()")
+                && !positive_large.contains("1\texport function fn_1()"),
+            "positive line on large file must slice from requested line, got: {positive_large}"
         );
     }
 }

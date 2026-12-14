@@ -118,16 +118,16 @@ impl RemGraphEngine {
                 vec![node.clone()]
             } else {
                 let is_qualified = sym.contains(['.', '/', ':']);
-                let mut exact = if !is_qualified {
-                    by_name.get(sym).cloned().unwrap_or_default()
-                } else {
-                    self.find_exact_symbol_nodes(sym)?
-                };
-                if exact.is_empty() {
+                if is_qualified {
                     self.find_symbol_matches(sym)?
                 } else {
-                    self.sort_generated_last(&mut exact)?;
-                    exact
+                    let mut exact = by_name.get(sym).cloned().unwrap_or_default();
+                    if exact.is_empty() {
+                        self.find_symbol_matches(sym)?
+                    } else {
+                        self.sort_generated_last(&mut exact)?;
+                        exact
+                    }
                 }
             };
 

@@ -563,16 +563,39 @@ impl RemGraphEngine {
         cap: usize,
     ) -> Vec<String> {
         let candidate_goal = cap.saturating_mul(2);
-        let push_cand = |candidates: &mut Vec<&'a Node>,
-                         seen_ids: &mut HashSet<&'a str>,
-                         cfg_test_spans: &mut HashMap<String, Vec<(i64, i64)>>,
-                         n: &'a Node,
-                         allow_test: bool| {
-            if matches!(
+        let file_rank: HashMap<&str, usize> = file_order
+            .iter()
+            .enumerate()
+            .map(|(idx, path)| (path.as_str(), idx))
+            .collect();
+        let rank_of = |path: &str| file_rank.get(path).copied().unwrap_or(usize::MAX);
+
+        let is_eligible_kind = |n: &Node| {
+            !matches!(
                 n.kind,
                 NodeKind::File | NodeKind::Import | NodeKind::Export | NodeKind::Parameter
-            ) || n.name == "constructor"
-            {
+            ) && n.name != "constructor"
+        };
+
+        // Two-pass name diversification: pass 1 admits at most one highest-ranked
+        // definition per distinct symbol name so overloaded names (e.g. 6
+        // `Sender::send` definitions) cannot crowd out companion symbols (e.g.
+        // `reserve`) or push the #1-ranked file out of the Turn-2 batch hint.
+        // Remaining overloads are queued in `overflow` and appended in rank order
+        // if fewer than `candidate_goal` distinct names exist.
+        let mut candidates: Vec<&'a Node> = Vec::with_capacity(candidate_goal);
+        let mut overflow: Vec<&'a Node> = Vec::new();
+        let mut seen_ids: HashSet<&'a str> = HashSet::new();
+        let mut seen_names: HashSet<&'a str> = HashSet::new();
+
+        let admit = |candidates: &mut Vec<&'a Node>,
+                     overflow: &mut Vec<&'a Node>,
+                     seen_ids: &mut HashSet<&'a str>,
+                     seen_names: &mut HashSet<&'a str>,
+                     cfg_test_spans: &mut HashMap<String, Vec<(i64, i64)>>,
+                     n: &'a Node,
+                     allow_test: bool| {
+            if !is_eligible_kind(n) || !seen_ids.insert(n.id.as_str()) {
                 return;
             }
             if !allow_test {
@@ -581,30 +604,62 @@ impl RemGraphEngine {
                     return;
                 }
             }
-            if seen_ids.insert(n.id.as_str()) {
+            if seen_names.insert(n.name.as_str()) {
                 candidates.push(n);
+            } else if overflow.len() < candidate_goal {
+                overflow.push(n);
             }
         };
 
-        let mut candidates: Vec<&'a Node> = Vec::new();
-        let mut seen_ids: HashSet<&'a str> = HashSet::new();
-
-        // 1. Exact targets always lead (even if the user explicitly queried a test symbol).
-        for id in &subgraph.exact_ids {
-            if let Some(n) = subgraph.node(id) {
-                push_cand(&mut candidates, &mut seen_ids, cfg_test_spans, n, true);
-            }
-        }
-        // 2. Production roots next (excluding inline `#[cfg(test)]` helpers like `render_ctx`).
-        for id in &subgraph.roots {
+        // 1. Exact targets ordered by `file_order` rank (stable tie-break on discovery order).
+        let mut ranked_exact: Vec<(usize, usize, &'a Node)> = subgraph
+            .exact_ids
+            .iter()
+            .enumerate()
+            .filter_map(|(i, id)| subgraph.node(id).map(|n| (rank_of(&n.file_path), i, n)))
+            .collect();
+        ranked_exact.sort_by_key(|&(rank, idx, _)| (rank, idx));
+        for (_, _, n) in ranked_exact {
             if candidates.len() >= candidate_goal {
                 break;
             }
-            if let Some(n) = subgraph.node(id) {
-                push_cand(&mut candidates, &mut seen_ids, cfg_test_spans, n, false);
+            admit(
+                &mut candidates,
+                &mut overflow,
+                &mut seen_ids,
+                &mut seen_names,
+                cfg_test_spans,
+                n,
+                true,
+            );
+        }
+
+        // 2. Production roots ordered by `file_order` rank (excluding inline `#[cfg(test)]`).
+        if candidates.len() < candidate_goal {
+            let mut ranked_roots: Vec<(usize, usize, &'a Node)> = subgraph
+                .roots
+                .iter()
+                .enumerate()
+                .filter_map(|(i, id)| subgraph.node(id).map(|n| (rank_of(&n.file_path), i, n)))
+                .collect();
+            ranked_roots.sort_by_key(|&(rank, idx, _)| (rank, idx));
+            for (_, _, n) in ranked_roots {
+                if candidates.len() >= candidate_goal {
+                    break;
+                }
+                admit(
+                    &mut candidates,
+                    &mut overflow,
+                    &mut seen_ids,
+                    &mut seen_names,
+                    cfg_test_spans,
+                    n,
+                    false,
+                );
             }
         }
-        // 3. Production primary symbols from top-ranked files (bounded early exit).
+
+        // 3. Production primary symbols from top-ranked files (bounded lazy scan).
         if candidates.len() < candidate_goal {
             for file_path in file_order {
                 if candidates.len() >= candidate_goal {
@@ -625,21 +680,47 @@ impl RemGraphEngine {
                         .then_with(|| a.id.cmp(&b.id))
                 });
                 for n in sorted {
-                    push_cand(&mut candidates, &mut seen_ids, cfg_test_spans, n, false);
+                    admit(
+                        &mut candidates,
+                        &mut overflow,
+                        &mut seen_ids,
+                        &mut seen_names,
+                        cfg_test_spans,
+                        n,
+                        false,
+                    );
                     if candidates.len() >= candidate_goal {
                         break;
                     }
                 }
             }
         }
+
+        // Append rank-ordered overloads when distinct names did not fill `candidate_goal`.
+        if candidates.len() < candidate_goal {
+            let need = candidate_goal - candidates.len();
+            candidates.extend(overflow.into_iter().take(need));
+        }
+
         // 4. Fallback if the entire subgraph consists only of test symbols or non-primary kinds.
         if candidates.is_empty() {
+            seen_ids.clear();
+            seen_names.clear();
+            let mut fallback_overflow: Vec<&'a Node> = Vec::new();
             for id in &subgraph.roots {
                 if candidates.len() >= candidate_goal {
                     break;
                 }
                 if let Some(n) = subgraph.node(id) {
-                    push_cand(&mut candidates, &mut seen_ids, cfg_test_spans, n, true);
+                    admit(
+                        &mut candidates,
+                        &mut fallback_overflow,
+                        &mut seen_ids,
+                        &mut seen_names,
+                        cfg_test_spans,
+                        n,
+                        true,
+                    );
                 }
             }
             for file_path in file_order {
@@ -655,12 +736,24 @@ impl RemGraphEngine {
                             .then_with(|| a.id.cmp(&b.id))
                     });
                     for n in sorted {
-                        push_cand(&mut candidates, &mut seen_ids, cfg_test_spans, n, true);
+                        admit(
+                            &mut candidates,
+                            &mut fallback_overflow,
+                            &mut seen_ids,
+                            &mut seen_names,
+                            cfg_test_spans,
+                            n,
+                            true,
+                        );
                         if candidates.len() >= candidate_goal {
                             break;
                         }
                     }
                 }
+            }
+            if candidates.len() < candidate_goal {
+                let need = candidate_goal - candidates.len();
+                candidates.extend(fallback_overflow.into_iter().take(need));
             }
         }
 
@@ -1100,6 +1193,127 @@ fn prod_final() {}
             "omitted file past max_chars must not be eagerly read or scanned"
         );
 
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn skeleton_hints_rank_by_file_order_and_diversify_overloaded_names() {
+        use rem_graph_core::config::Config;
+        use rem_graph_core::deprioritize::DeprioritizeMatcher;
+        use rem_graph_core::node_id::hash_content;
+        use rem_graph_core::types::{FileRecord, Language};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        static SEQ: AtomicUsize = AtomicUsize::new(0);
+        let n = SEQ.fetch_add(1, Ordering::Relaxed);
+        let base =
+            std::env::temp_dir().join(format!("cg-skeleton-diverse-{}-{n}", std::process::id()));
+        let index_dir = base.join(".rem-graph");
+        std::fs::create_dir_all(base.join("src")).unwrap();
+        std::fs::create_dir_all(&index_dir).unwrap();
+
+        let mut store = Store::open(&index_dir.join("rem-graph.db")).unwrap();
+        let files = [
+            "src/broadcast.rs",
+            "src/oneshot.rs",
+            "src/watch.rs",
+            "src/queue.rs",
+            "src/bounded.rs",
+        ];
+        for rel in files {
+            let content = "pub fn send() {}\npub fn reserve() {}\n";
+            std::fs::write(base.join(rel), content).unwrap();
+            store
+                .upsert_file(&FileRecord {
+                    path: rel.to_string(),
+                    content_hash: hash_content(content),
+                    language: Language::Rust,
+                    size: content.len() as i64,
+                    modified_at: 0,
+                    indexed_at: 0,
+                    node_count: 1,
+                    errors: Vec::new(),
+                    generated: false,
+                })
+                .unwrap();
+        }
+        let mk = |id: &str, name: &str, file: &str, line: i64| Node {
+            id: id.to_string(),
+            kind: NodeKind::Method,
+            name: name.to_string(),
+            qualified_name: format!("Sender::{name}"),
+            file_path: file.to_string(),
+            language: Language::Rust,
+            start_line: line,
+            end_line: line,
+            start_column: 0,
+            end_column: 0,
+            docstring: None,
+            signature: Some(format!("fn {name}()")),
+            is_exported: true,
+            is_async: false,
+            is_static: false,
+            is_abstract: false,
+            decorators: Vec::new(),
+            type_parameters: Vec::new(),
+            return_type: None,
+            visibility: None,
+            updated_at: 0,
+        };
+        let nodes = vec![
+            mk("m:bc", "send", "src/broadcast.rs", 1),
+            mk("m:os", "send", "src/oneshot.rs", 1),
+            mk("m:wa", "send", "src/watch.rs", 1),
+            mk("m:qu", "send", "src/queue.rs", 1),
+            mk("m:bd_send", "send", "src/bounded.rs", 1),
+            mk("m:bd_res", "reserve", "src/bounded.rs", 2),
+        ];
+        store.upsert_nodes(&nodes).unwrap();
+
+        let engine = RemGraphEngine {
+            store,
+            index_dir,
+            project_root: base.clone(),
+            config: Arc::new(Config::default()),
+            deprioritize: Arc::new(DeprioritizeMatcher::default()),
+            source_probes: RefCell::new(HashMap::new()),
+            source_citations: RefCell::new(HashSet::new()),
+            answer_files: RefCell::new(BTreeSet::new()),
+            answer_symbols: RefCell::new(Vec::new()),
+            answer_question: RefCell::new(None),
+            answer_flows: RefCell::new(None),
+            terms_cache: RefCell::new(None),
+            headed_flows: RefCell::new(Vec::new()),
+            semantic_root: false,
+        };
+
+        let mut sg = ExploreSubgraph::default();
+        for node in &nodes {
+            sg.insert(node.clone());
+            sg.add_root(node.id.clone());
+        }
+        // `src/bounded.rs` is ranked #1 in `file_order` (has both `send` and `reserve`),
+        // even though 4 other `send` roots appeared earlier in `sg.roots`.
+        sg.finalize();
+        assert_eq!(sg.file_order[0], "src/bounded.rs");
+
+        let file_refs: Vec<&String> = sg.file_order.iter().collect();
+        let rendered = engine.render_explore_skeleton(
+            SkeletonSections {
+                header_lines: &["## Exploration: Sender::send reserve".to_string()],
+                blast: None,
+                relationships: None,
+                boundaries: None,
+            },
+            &sg,
+            &file_refs,
+            6000,
+        );
+        let hint_line = rendered.lines().last().unwrap();
+        assert!(
+            hint_line.contains("\"src/bounded.rs#send\"") && hint_line.contains("\"reserve\""),
+            "skeleton hint must prioritize #1 file's send AND diversify to include reserve, got: {hint_line}"
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 }
