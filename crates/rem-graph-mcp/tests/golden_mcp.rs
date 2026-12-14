@@ -33,6 +33,35 @@ fn lock_env() -> MutexGuard<'static, ()> {
     ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// RAII guard unsetting `REM_GRAPH_EXPLORE_MODE` for default-mode contract
+/// tests so an external `REM_GRAPH_EXPLORE_MODE=full` cannot flake them.
+/// Avoids mutating process env when the variable is already unset.
+struct ExploreModeEnvGuard {
+    _lock: MutexGuard<'static, ()>,
+    prev: Option<std::ffi::OsString>,
+}
+
+impl ExploreModeEnvGuard {
+    fn unset() -> Self {
+        let lock = lock_env();
+        let prev = std::env::var_os(rem_graph_core::config::EXPLORE_MODE_ENV);
+        if prev.is_some() {
+            // SAFETY: serialized by ENV_LOCK across env-sensitive tests here.
+            unsafe { std::env::remove_var(rem_graph_core::config::EXPLORE_MODE_ENV) };
+        }
+        Self { _lock: lock, prev }
+    }
+}
+
+impl Drop for ExploreModeEnvGuard {
+    fn drop(&mut self) {
+        if let Some(val) = &self.prev {
+            // SAFETY: still holding ENV_LOCK in `self._lock`.
+            unsafe { std::env::set_var(rem_graph_core::config::EXPLORE_MODE_ENV, val) };
+        }
+    }
+}
+
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
@@ -743,6 +772,7 @@ fn explore_matches_golden_structural() {
 
 #[test]
 fn explore_default_mode_returns_bounded_skeleton_contract() {
+    let _env = ExploreModeEnvGuard::unset();
     let project = setup_mini_project();
     let (req, _) = load_golden("rem_graph_explore");
     let resp = roundtrip(project.path(), req);

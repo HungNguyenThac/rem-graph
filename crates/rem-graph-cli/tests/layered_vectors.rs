@@ -432,7 +432,7 @@ fn check_dirty_ticket(tree: &Path) {
         let args = if tool == "rem_graph_explore" {
             serde_json::json!({"query": CACHE_QUERY, "mode": "full"})
         } else {
-            serde_json::json!({"query": CACHE_QUERY})
+            serde_json::json!({"query": CACHE_QUERY, "maxSnippetLines": 10})
         };
         let answer = engine.execute(tool, &args);
         assert_ne!(answer.is_error, Some(true), "{answer:?}");

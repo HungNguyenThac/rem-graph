@@ -1031,8 +1031,8 @@ impl<'store> GraphTraverser<'store> {
     /// of target node IDs. Executes 1 batched edge query + 1 batched node query,
     /// then preserves exact `EdgeKind` priority
     /// (`Calls > References > Imports > Instantiates`), deterministic tie-break
-    /// (`line, col, source_id`), and `#1087/#1088` `(caller_id, edge.kind)`
-    /// deduplication for 100% parity with [`Self::get_callers`].
+    /// (`caller.file_path, line, col, source_id`), and `#1087/#1088`
+    /// `(caller_id, edge.kind)` deduplication for parity with [`Self::get_callers`].
     pub fn get_direct_callers_batch(
         &self,
         node_ids: &[&str],
@@ -1061,27 +1061,25 @@ impl<'store> GraphTraverser<'store> {
         }
 
         let mut out: HashMap<String, Vec<NodeEdge>> = HashMap::with_capacity(grouped.len());
-        for (target_id, mut group) in grouped {
-            group.sort_by(|a, b| {
-                let a_file = caller_nodes
-                    .get(&a.source)
-                    .map_or("", |n| n.file_path.as_str());
-                let b_file = caller_nodes
-                    .get(&b.source)
-                    .map_or("", |n| n.file_path.as_str());
-                call_edge_kind_rank(a.kind)
-                    .cmp(&call_edge_kind_rank(b.kind))
-                    .then_with(|| a_file.cmp(b_file))
-                    .then_with(|| a.line.unwrap_or(0).cmp(&b.line.unwrap_or(0)))
-                    .then_with(|| a.col.unwrap_or(0).cmp(&b.col.unwrap_or(0)))
-                    .then_with(|| a.source.cmp(&b.source))
+        for (target_id, group) in grouped {
+            // Resolve caller nodes once (`O(k)`) before sorting to drop dangling
+            // edges early and avoid `O(k log k)` HashMap lookups in the comparator.
+            let mut resolved: Vec<(&Node, Edge)> = group
+                .into_iter()
+                .filter_map(|edge| caller_nodes.get(&edge.source).map(|caller| (caller, edge)))
+                .collect();
+            resolved.sort_by(|(a_node, a_edge), (b_node, b_edge)| {
+                call_edge_kind_rank(a_edge.kind)
+                    .cmp(&call_edge_kind_rank(b_edge.kind))
+                    .then_with(|| a_node.file_path.cmp(&b_node.file_path))
+                    .then_with(|| a_edge.line.unwrap_or(0).cmp(&b_edge.line.unwrap_or(0)))
+                    .then_with(|| a_edge.col.unwrap_or(0).cmp(&b_edge.col.unwrap_or(0)))
+                    .then_with(|| a_edge.source.cmp(&b_edge.source))
             });
             let mut reported: HashSet<(String, EdgeKind)> = HashSet::new();
-            let mut list: Vec<NodeEdge> = Vec::with_capacity(group.len());
-            for edge in group {
-                if let Some(caller) = caller_nodes.get(&edge.source)
-                    && reported.insert((caller.id.clone(), edge.kind))
-                {
+            let mut list: Vec<NodeEdge> = Vec::with_capacity(resolved.len());
+            for (caller, edge) in resolved {
+                if reported.insert((caller.id.clone(), edge.kind)) {
                     list.push(NodeEdge {
                         node: caller.clone(),
                         edge,
@@ -2307,5 +2305,47 @@ mod tests {
             .collect();
         assert_eq!(child_ids, vec!["method:b", "method:a"]);
         assert!(!batch_children.contains_key("method:a"));
+    }
+
+    #[test]
+    fn direct_batch_callers_orders_same_kind_by_file_path_over_line_and_insertion_order() {
+        let mut store = Store::open(&temp_db_path("batch-caller-file-order")).expect("open store");
+        store
+            .upsert_nodes(&[
+                node("fn:target", NodeKind::Function, "target", "src/target.ts"),
+                node("fn:late_file", NodeKind::Function, "lateFile", "src/z.ts"),
+                node("fn:early_file", NodeKind::Function, "earlyFile", "src/a.ts"),
+            ])
+            .expect("insert nodes");
+
+        let mk_call = |s: &str, line: i64| Edge {
+            id: None,
+            source: s.to_string(),
+            target: "fn:target".to_string(),
+            kind: EdgeKind::Calls,
+            metadata: None,
+            line: Some(line),
+            col: Some(0),
+            provenance: None,
+        };
+        // Insert `src/z.ts` (smaller line 2) BEFORE `src/a.ts` (larger line 50)
+        // plus a dangling source edge; `get_direct_callers_batch` must order
+        // `src/a.ts` ahead of `src/z.ts` regardless of rowid/line and drop the
+        // dangling edge cleanly.
+        store
+            .insert_edges(&[
+                mk_call("fn:dangling", 1),
+                mk_call("fn:late_file", 2),
+                mk_call("fn:early_file", 50),
+            ])
+            .expect("insert edges");
+
+        let traverser = GraphTraverser::new(&store);
+        let batch = traverser.get_direct_callers_batch(&["fn:target"]).unwrap();
+        let files: Vec<&str> = batch["fn:target"]
+            .iter()
+            .map(|ne| ne.node.file_path.as_str())
+            .collect();
+        assert_eq!(files, vec!["src/a.ts", "src/z.ts"]);
     }
 }

@@ -77,6 +77,7 @@ fn run_in(cwd: &Path, args: &[&str]) -> Run {
         .args(args)
         .current_dir(cwd)
         .env("REM_GRAPH_NO_DAEMON", "1")
+        .env_remove("REM_GRAPH_EXPLORE_MODE")
         .output()
         .expect("run rem-graph binary");
     Run {
@@ -486,7 +487,12 @@ fn explore_mode_env_precedence_respects_explicit_flags_and_config() {
     let project = indexed_project(&dir);
     let p = project.to_str().unwrap();
 
-    // 1. REM_GRAPH_EXPLORE_MODE=skeleton overrides default Full config.
+    // 1. `REM_GRAPH_EXPLORE_MODE=skeleton` beats `[explore] default_mode = "full"`.
+    std::fs::write(
+        project.join(".rem-graph/config.toml"),
+        "[explore]\ndefault_mode = \"full\"\n",
+    )
+    .unwrap();
     let env_skel = Command::new(bin())
         .args(["explore", "Counter", "-p", p])
         .current_dir(dir.path())
@@ -499,7 +505,7 @@ fn explore_mode_env_precedence_respects_explicit_flags_and_config() {
     let skel_out = String::from_utf8_lossy(&env_skel.stdout);
     assert!(
         skel_out.contains("Skeleton view"),
-        "REM_GRAPH_EXPLORE_MODE=skeleton must activate skeleton:\n{skel_out}"
+        "REM_GRAPH_EXPLORE_MODE=skeleton must override config default_mode=full:\n{skel_out}"
     );
     assert!(!skel_out.contains("### Source Code"), "{skel_out}");
 

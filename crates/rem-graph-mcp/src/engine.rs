@@ -11515,8 +11515,8 @@ mod tests {
         ));
         assert!(pinned.contains("tests/target.rs"), "got: {pinned}");
         assert!(
-            !pinned.contains("#### `src/scroll.rs`"),
-            "pinned file must own the sole source slot: {pinned}"
+            !pinned.contains("#### src/scroll.rs"),
+            "pinned file must own the sole slot: {pinned}"
         );
 
         let missing = text_of(&engine.execute(
@@ -11731,10 +11731,13 @@ mod tests {
                 .filter(|line| line.starts_with("#### "))
                 .count()
         };
-        // Eight files in the tiny tier, whose default cap is four.
-        assert_eq!(sections(serde_json::json!({ "query": query })), 8);
+        // Eight files in the tiny tier, whose default cap is four (full mode spillover).
         assert_eq!(
-            sections(serde_json::json!({ "query": query, "maxFiles": 4 })),
+            sections(serde_json::json!({ "query": query, "mode": "full" })),
+            8
+        );
+        assert_eq!(
+            sections(serde_json::json!({ "query": query, "mode": "full", "maxFiles": 4 })),
             4
         );
     }
@@ -14865,10 +14868,38 @@ mod tests {
 
     #[test]
     fn explore_config_default_mode_skeleton_and_explicit_full_override() {
+        static EXPLORE_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        struct ExploreModeEnvGuard {
+            _lock: std::sync::MutexGuard<'static, ()>,
+            prev: Option<std::ffi::OsString>,
+        }
+        impl ExploreModeEnvGuard {
+            fn unset() -> Self {
+                let lock = EXPLORE_ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+                let prev = std::env::var_os(rem_graph_core::config::EXPLORE_MODE_ENV);
+                if prev.is_some() {
+                    // SAFETY: serialized by EXPLORE_ENV_LOCK; only mutates when externally set.
+                    unsafe {
+                        std::env::remove_var(rem_graph_core::config::EXPLORE_MODE_ENV);
+                    }
+                }
+                Self { _lock: lock, prev }
+            }
+        }
+        impl Drop for ExploreModeEnvGuard {
+            fn drop(&mut self) {
+                if let Some(val) = &self.prev {
+                    // SAFETY: still holding EXPLORE_ENV_LOCK.
+                    unsafe {
+                        std::env::set_var(rem_graph_core::config::EXPLORE_MODE_ENV, val);
+                    }
+                }
+            }
+        }
+        let _env = ExploreModeEnvGuard::unset();
+
         let mut engine = test_engine();
         let cfg_path = engine.index_dir.join("config.toml");
-        std::fs::write(&cfg_path, "[explore]\ndefault_mode = \"skeleton\"\n").unwrap();
-        engine.config = Arc::new(Config::from_path(&cfg_path).unwrap());
         put_indexed_source(
             &engine,
             "src/calc.rs",
@@ -14887,7 +14918,9 @@ mod tests {
         );
         put_nodes(&mut engine, &[f]);
 
-        // Omitting mode inherits [explore] default_mode = "skeleton".
+        // 1. [explore] default_mode = "skeleton" + explicit mode: "full" override.
+        std::fs::write(&cfg_path, "[explore]\ndefault_mode = \"skeleton\"\n").unwrap();
+        engine.config = Arc::new(Config::from_path(&cfg_path).unwrap());
         let skel = text_of(&engine.execute(
             "rem_graph_explore",
             &serde_json::json!({"query": "computeTotal"}),
@@ -14895,19 +14928,40 @@ mod tests {
         assert!(skel.contains("### Relevant Files & Symbols"), "{skel}");
         assert!(!skel.contains("```"), "{skel}");
 
-        // Explicit mode: "full" overrides config default.
         let full = text_of(&engine.execute(
             "rem_graph_explore",
             &serde_json::json!({"query": "computeTotal", "mode": "full"}),
         ));
         assert!(full.contains("### Source Code"), "{full}");
         assert!(full.contains("```rust"), "{full}");
+
+        // 2. Non-default [explore] default_mode = "full" actually overrides the
+        //    built-in Skeleton default when `mode` is omitted, and explicit
+        //    `mode: "skeleton"` overrides it back.
+        std::fs::write(&cfg_path, "[explore]\ndefault_mode = \"full\"\n").unwrap();
+        engine.config = Arc::new(Config::from_path(&cfg_path).unwrap());
+        let cfg_full = text_of(&engine.execute(
+            "rem_graph_explore",
+            &serde_json::json!({"query": "computeTotal"}),
+        ));
+        assert!(cfg_full.contains("### Source Code"), "{cfg_full}");
+        assert!(cfg_full.contains("```rust"), "{cfg_full}");
+
+        let override_skel = text_of(&engine.execute(
+            "rem_graph_explore",
+            &serde_json::json!({"query": "computeTotal", "mode": "skeleton"}),
+        ));
+        assert!(
+            override_skel.contains("### Relevant Files & Symbols")
+                && !override_skel.contains("### Source Code"),
+            "{override_skel}"
+        );
     }
 
     #[test]
     fn explore_max_chars_clamps_to_2000_and_caps_full_mode_at_8000() {
         let mut engine = test_engine();
-        // Create 6 sizeable files so default full mode exceeds 8000 chars and
+        // Create 6 sizeable files so explicit full mode exceeds 8000 chars and
         // skeleton mode exceeds 2000 chars if uncapped.
         let mut all_nodes = Vec::new();
         for f_idx in 0..6 {

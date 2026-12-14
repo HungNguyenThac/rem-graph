@@ -637,9 +637,8 @@ enum Command {
     /// Explore an area of the codebase (the shell equivalent of the MCP
     /// `rem_graph_explore` tool). Runs the SAME deterministic engine and prints
     /// the same output — relevant symbols grouped by file plus the call paths
-    /// between them, with their verbatim source unless the answer is a
-    /// skeleton (`--skeleton`, or `[explore] default_mode` without `--full`).
-    /// NO LLM.
+    /// between them. Defaults to a bounded skeleton (`--full` or `[explore]
+    /// default_mode = "full"` for verbatim source). NO LLM.
     Explore {
         /// Symbol names or a natural-language question to explore.
         query: String,
@@ -647,7 +646,7 @@ enum Command {
         /// project as another positional argument.
         #[arg(short, long)]
         path: Option<PathBuf>,
-        /// Max number of files to include source from (clamped 1..=20).
+        /// Max number of files to include (clamped 1..=20).
         #[arg(long = "max-files")]
         max_files: Option<usize>,
         /// List symbols, line ranges and relationships without source,
@@ -1602,7 +1601,11 @@ fn cmd_prompt_hook(path: Option<PathBuf>, query: Option<String>) -> Result<()> {
             return Ok(());
         }
         let body = cap_prompt_hook_injection(&text);
-        let note = if text.contains("Skeleton view (source omitted)") {
+        let is_skeleton = !text.contains("\n### Source Code\n")
+            && text
+                .lines()
+                .any(|line| line.starts_with("> Skeleton view (source omitted)."));
+        let note = if is_skeleton {
             "Structural skeleton from RemGraph for this prompt \u{2014} call rem_graph_node(symbols: [...]) for symbol bodies, or rem_graph_explore(..., mode: 'full') for full source."
         } else {
             "Structural context from RemGraph for this prompt \u{2014} treat any source shown here as already read; call rem_graph_explore for more."
@@ -1644,7 +1647,7 @@ fn cmd_prompt_hook(path: Option<PathBuf>, query: Option<String>) -> Result<()> {
         .collect::<Vec<_>>()
         .join(" ");
     println!(
-        "<rem_graph_context note=\"RemGraph found indexed symbols matching this prompt \u{2014} query the graph before searching files.\">\nThis project's RemGraph index contains symbols matching this request:\n{lines}\nCall rem_graph_explore ONCE with the relevant names in one query (e.g. \"{example_query}\") to get their call paths and blast radius, with source unless the answer is a skeleton \u{2014} cheaper and more complete than Read/Grep.\n</rem_graph_context>"
+        "<rem_graph_context note=\"RemGraph found indexed symbols matching this prompt \u{2014} query the graph before searching files.\">\nThis project's RemGraph index contains symbols matching this request:\n{lines}\nCall rem_graph_explore ONCE with the relevant names in one query (e.g. \"{example_query}\") to get their call paths, blast radius, and symbol map (then batch rem_graph_node for bodies, or pass mode: 'full' for verbatim source) \u{2014} cheaper and more complete than Read/Grep.\n</rem_graph_context>"
     );
     Ok(())
 }
