@@ -2059,7 +2059,13 @@ impl RemGraphEngine {
         args: &Value,
         resolved_target: ResolvedFileViewTarget,
     ) -> anyhow::Result<ToolResult> {
-        let explicit_offset = args.get("offset").and_then(Value::as_i64);
+        // In code file mode (Markdown rejects `line` earlier), treat `line` as
+        // a 1-based start offset when `offset` is omitted so `{file, line, limit}`
+        // slices from the requested line instead of silently dumping line 1.
+        let explicit_offset = args
+            .get("offset")
+            .and_then(Value::as_i64)
+            .or_else(|| args.get("line").and_then(Value::as_i64));
         let explicit_limit = args.get("limit").and_then(Value::as_i64);
         let full_signatures = match args.get("fullSignatures") {
             None => false,
@@ -15733,5 +15739,52 @@ mod tests {
         )
         .expect("run_status must release shared index lease before returning");
         drop(exclusive);
+    }
+
+    #[test]
+    fn node_file_view_uses_line_as_offset_when_offset_omitted() {
+        let engine = test_engine();
+        let src_dir = engine.project_root.join("src");
+        fs::create_dir_all(&src_dir).unwrap();
+        let mut body = String::new();
+        for i in 1..=30 {
+            body.push_str(&format!("export const v{i} = {i};\n"));
+        }
+        fs::write(src_dir.join("lines.ts"), &body).unwrap();
+        engine
+            .store
+            .upsert_file(&FileRecord {
+                path: "src/lines.ts".to_string(),
+                content_hash: rem_graph_core::node_id::hash_content(&body),
+                language: Language::TypeScript,
+                size: body.len() as i64,
+                modified_at: 0,
+                indexed_at: 0,
+                node_count: 0,
+                generated: false,
+                errors: Vec::new(),
+            })
+            .unwrap();
+
+        let by_line = text_of(&engine.execute(
+            "rem_graph_node",
+            &serde_json::json!({"file": "src/lines.ts", "line": 12, "limit": 3}),
+        ));
+        assert!(
+            by_line.contains("12\texport const v12 = 12;")
+                && by_line.contains("14\texport const v14 = 14;")
+                && !by_line.contains("1\texport const v1 = 1;"),
+            "line must act as 1-based start offset in code file mode, got: {by_line}"
+        );
+
+        let offset_wins = text_of(&engine.execute(
+            "rem_graph_node",
+            &serde_json::json!({"file": "src/lines.ts", "offset": 5, "line": 12, "limit": 2}),
+        ));
+        assert!(
+            offset_wins.contains("5\texport const v5 = 5;")
+                && !offset_wins.contains("12\texport const v12 = 12;"),
+            "explicit offset must take precedence over line, got: {offset_wins}"
+        );
     }
 }
