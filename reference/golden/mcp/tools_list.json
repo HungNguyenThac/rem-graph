@@ -12,17 +12,17 @@
       "tools": [
         {
           "name": "rem_graph_search",
-          "description": "Find symbols by name. Returns locations only (no code); to understand an area, use rem_graph_explore.",
+          "description": "Find symbols by name, Type::method, or terms.json phrase (locations only). Read bodies via batch rem_graph_node(symbols: [...]).",
           "inputSchema": {
             "type": "object",
             "properties": {
               "query": {
                 "type": "string",
-                "description": "Symbol name or partial name (e.g., \"auth\", \"signIn\", \"UserService\")"
+                "description": "Name, Type::method, or domain phrase"
               },
               "kind": {
                 "type": "string",
-                "description": "Filter by node kind",
+                "description": "Kind filter",
                 "enum": [
                   "function",
                   "method",
@@ -36,12 +36,12 @@
               },
               "limit": {
                 "type": "number",
-                "description": "Maximum results (default: 10)",
+                "description": "Max hits",
                 "default": 10
               },
               "projectPath": {
                 "type": "string",
-                "description": "Root of another indexed project (default: the current one)."
+                "description": "Other project root"
               }
             },
             "required": [
@@ -57,26 +57,26 @@
         },
         {
           "name": "rem_graph_callers",
-          "description": "List functions that call <symbol>. For the full flow, use rem_graph_explore.",
+          "description": "Direct callers of <symbol>. Use rem_graph_explore for flows.",
           "inputSchema": {
             "type": "object",
             "properties": {
               "symbol": {
                 "type": "string",
-                "description": "Name of the function, method, or class to find callers for"
+                "description": "Target symbol"
               },
               "limit": {
                 "type": "number",
-                "description": "Maximum number of callers to return (default: 20)",
+                "description": "Max callers",
                 "default": 20
               },
               "file": {
                 "type": "string",
-                "description": "Narrow same-named definitions by project-relative path or suffix. A miss is disclosed and falls back to all."
+                "description": "Path/suffix pin; miss falls back to all."
               },
               "projectPath": {
                 "type": "string",
-                "description": "Root of another indexed project (default: the current one)."
+                "description": "Other project root"
               }
             },
             "required": [
@@ -92,13 +92,13 @@
         },
         {
           "name": "rem_graph_node",
-          "description": "Symbols: verbatim source and caller/callee trail; classes/interfaces list members. File: numbered source and dependents, or a symbol map above `[node] large_file_lines` without `limit`. Markdown (`.md`/`.mdx`/`.markdown`): root-relative path read from disk; map lists headings; `symbol`/`symbols` take a heading or its number.",
+          "description": "Read symbols (source + trail; classes list members), files (source or symbol map above [node] large_file_lines), or Markdown (.md/.mdx/.markdown: map lists headings; symbol/symbols take a heading or its number).",
           "inputSchema": {
             "type": "object",
             "properties": {
               "symbol": {
                 "type": "string",
-                "description": "One symbol: name or exact node ID (CLI `rem-graph search --json` shows IDs). Mutually exclusive with `symbols`."
+                "description": "Name, file#Symbol, or exact node ID (exclusive with symbols)."
               },
               "symbols": {
                 "type": "array",
@@ -107,47 +107,47 @@
                 },
                 "minItems": 1,
                 "maxItems": 10,
-                "description": "Up to 10 symbols in one call. Mutually exclusive with `symbol` and `line`; `file` pins every name. Edges among them are omitted from the trails."
+                "description": "Batch 1-10 names/file#Symbol/IDs (exclusive with symbol/line)."
               },
               "includeCode": {
                 "type": "boolean",
-                "description": "Symbol mode: include full bodies; false gives signature, location and trail only.",
+                "description": "Include bodies.",
                 "default": true
               },
               "trail": {
                 "type": "boolean",
-                "description": "Symbol mode: include the caller/callee trail grouped by file.",
+                "description": "Include caller/callee trail.",
                 "default": true
               },
               "file": {
                 "type": "string",
-                "description": "Path, basename (code only) or line selector (e.g. \"src/auth.ts:40-80\"). Pins `symbol`/`symbols` to this file; alone, selects file mode."
+                "description": "Path, basename, or path:start-end. Pins symbol(s); alone, file mode."
               },
               "offset": {
                 "type": "number",
-                "description": "File mode: 1-based first line (default: 1)."
+                "description": "1-based start line."
               },
               "limit": {
                 "type": "number",
-                "description": "File mode: maximum lines, clamped to `[node] max_slice_lines` (default 200) and 2000. Overrides the symbol-map threshold."
+                "description": "Max lines (<= [node] max_slice_lines, max 2000)."
               },
               "fullSignatures": {
                 "type": "boolean",
-                "description": "Include function and method signatures in source symbol maps.",
+                "description": "Full signatures in maps.",
                 "default": false
               },
               "symbolsOnly": {
                 "type": "boolean",
-                "description": "File mode: only the symbol map and dependents.",
+                "description": "Symbol map + dependents only.",
                 "default": false
               },
               "line": {
                 "type": "number",
-                "description": "With a single `symbol`: pick the definition enclosing this line."
+                "description": "Enclosing line for single symbol."
               },
               "projectPath": {
                 "type": "string",
-                "description": "Root of another indexed project (default: the current one)."
+                "description": "Other project root"
               }
             },
             "required": []
@@ -161,17 +161,17 @@
         },
         {
           "name": "rem_graph_explore",
-          "description": "How code connects: the call path between symbols, or an overview of an area, in one capped call (relevant symbols grouped by file). For a known symbol use rem_graph_node; if you know no names, locate them with rem_graph_semantic first. `skeleton` mode omits source: read bodies with rem_graph_node `symbols`. `full` mode includes verbatim source: treat it as already Read, do NOT re-open it.",
+          "description": "Call paths or area overview in one capped call. skeleton omits source—follow with batch rem_graph_node(symbols: [...]); full is Read-equivalent verbatim source (do not re-open).",
           "inputSchema": {
             "type": "object",
             "properties": {
               "query": {
                 "type": "string",
-                "description": "A question, or symbol/file names (e.g. \"AuthService loginUser session-manager\")."
+                "description": "One plain question, or 2-4 symbol/file names."
               },
               "maxFiles": {
                 "type": "number",
-                "description": "Maximum files to include (default: scaled to project size)."
+                "description": "Max files."
               },
               "mode": {
                 "type": "string",
@@ -179,16 +179,58 @@
                   "full",
                   "skeleton"
                 ],
-                "description": "Default: the project's `[explore] default_mode`, else full."
+                "description": "Default: [explore] default_mode."
               },
               "maxChars": {
                 "type": "integer",
                 "minimum": 1,
-                "description": "Output cap in characters, clamped to 2000..the project's ceiling (skeleton default: 6000)."
+                "description": "Char cap (2000..ceiling; skeleton 6000)."
               },
               "projectPath": {
                 "type": "string",
-                "description": "Root of another indexed project (default: the current one)."
+                "description": "Other project root"
+              }
+            },
+            "required": [
+              "query"
+            ]
+          },
+          "annotations": {
+            "readOnlyHint": true,
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false
+          },
+          "_meta": {
+            "anthropic/alwaysLoad": true
+          }
+        },
+        {
+          "name": "rem_graph_semantic",
+          "description": "Locate code by meaning when names are unknown. Returns paths, ranges, and symbols (no graph); read bodies via batch rem_graph_node(symbols: [...]) or paths via rem_graph_explore.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string",
+                "description": "Meaning or code query."
+              },
+              "topK": {
+                "type": "number",
+                "description": "Max hits.",
+                "default": 5
+              },
+              "maxSnippetLines": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "Lines/hit (0: locations; null: full chunk).",
+                "default": 0
+              },
+              "projectPath": {
+                "type": "string",
+                "description": "Other project root"
               }
             },
             "required": [

@@ -230,19 +230,15 @@ fn tools_list_matches_upstream_names_and_schemas() {
     let golden_tools = golden_resp["result"]["tools"].as_array().unwrap();
     let actual_tools = resp["result"]["tools"].as_array().unwrap();
 
-    // the upstream v1.0.1 trims the default surface to 4 tools (f9fcc2cd:
-    // DEFAULT_MCP_TOOLS = explore/node/search/callers). The other 4 stay
-    // callable but unlisted; REM_GRAPH_MCP_TOOLS re-enables them. RemGraph
-    // lists its additive `rem_graph_semantic` after them (and `rem_graph_flow`
-    // only when the project declares at least one flow; mini has none).
-    assert_eq!(golden_tools.len(), 4, "golden has 4 tools");
+    // RemGraph-native 5-tool default surface on a 0-flow repo (mini has no
+    // declared flows, so `rem_graph_flow` is omitted; `REM_GRAPH_MCP_TOOLS`
+    // re-enables any unlisted tool).
+    assert_eq!(golden_tools.len(), 5, "golden has 5 default tools");
     assert_eq!(
         actual_tools.len(),
         5,
-        "default surface on a 0-flow repo is 4 upstream + semantic"
+        "default surface on a 0-flow repo is 5 tools"
     );
-    assert_eq!(actual_tools[4]["name"], "rem_graph_semantic");
-    let actual_tools = &actual_tools[..4];
 
     let gnames: Vec<&str> = golden_tools
         .iter()
@@ -254,8 +250,13 @@ fn tools_list_matches_upstream_names_and_schemas() {
         .collect();
     assert_eq!(anames, gnames, "tool names + order match the golden");
 
-    // Input schemas must be byte-identical (Tier-2 requires identical schemas).
+    // Descriptions, input schemas, and annotations must match the RemGraph-native golden.
     for (g, a) in golden_tools.iter().zip(actual_tools.iter()) {
+        assert_eq!(
+            g["description"], a["description"],
+            "description for {} must match the golden",
+            g["name"]
+        );
         assert_eq!(
             g["inputSchema"], a["inputSchema"],
             "inputSchema for {} must match the golden",

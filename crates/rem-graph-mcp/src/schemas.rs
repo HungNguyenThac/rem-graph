@@ -309,6 +309,53 @@ mod tests {
         assert!(bytes <= 11_000, "tools_list.json grew to {bytes} bytes");
     }
 
+    /// The default 5-tool surface (0-flow repo) must stay within the compressed
+    /// schema budget (<= 4,600 bytes compact JSON) and keep all three Turn-1
+    /// tools pointing at batched `rem_graph_node(symbols: [...])`.
+    #[test]
+    fn default_five_tool_surface_stays_within_size_budget_and_turn2_contracts() {
+        let _lock = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let visible = visible_tool_definitions();
+        let arr = visible.as_array().unwrap();
+        assert_eq!(arr.len(), 5, "default 0-flow surface has 5 tools");
+        let bytes = visible.to_string().len();
+        assert!(
+            bytes <= 4_600,
+            "default 5-tool surface grew to {bytes} bytes (budget <= 4600)"
+        );
+        for name in [
+            "rem_graph_search",
+            "rem_graph_semantic",
+            "rem_graph_explore",
+        ] {
+            let tool = arr
+                .iter()
+                .find(|t| t["name"] == name)
+                .unwrap_or_else(|| panic!("{name} must be in default surface"));
+            let desc = tool["description"].as_str().unwrap();
+            assert!(
+                desc.contains("rem_graph_node(symbols: [...])"),
+                "{name} description must guide callers to batch rem_graph_node(symbols: [...]): {desc}"
+            );
+        }
+        let semantic = arr
+            .iter()
+            .find(|t| t["name"] == "rem_graph_semantic")
+            .unwrap();
+        assert!(
+            !semantic["description"]
+                .as_str()
+                .unwrap()
+                .contains("and a snippet"),
+            "rem_graph_semantic must not advertise snippets by default"
+        );
+        assert_eq!(
+            semantic["inputSchema"]["properties"]["maxSnippetLines"]["default"],
+            serde_json::json!(0),
+            "rem_graph_semantic maxSnippetLines default must be 0"
+        );
+    }
+
     /// No golden holds `rem_graph_flow`, so nothing else notices a dropped input.
     #[test]
     fn flow_advertises_the_detail_values_the_engine_accepts() {

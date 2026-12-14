@@ -292,15 +292,11 @@ pub fn assert_parity(fixture: &str, old: &Value, new: &Value, ctx: &str) {
         "tools_list" => {
             let old_tools = old_result["tools"].as_array().expect("old tools array");
             let new_tools = new_result["tools"].as_array().expect("new tools array");
-            // `rem_graph_semantic` is additive on 0-flow repos (mini declares
-            // no flows, so `rem_graph_flow` is omitted); the golden's tools
-            // stay byte-equal.
-            let (new_tools, additive) = new_tools.split_at(old_tools.len());
-            let additive: Vec<&str> = additive
-                .iter()
-                .map(|t| t["name"].as_str().unwrap())
-                .collect();
-            assert_eq!(additive, ["rem_graph_semantic"], "{ctx}: additive tools");
+            assert_eq!(
+                old_tools.len(),
+                new_tools.len(),
+                "{ctx}: tool count mismatch"
+            );
             let onames: Vec<&str> = old_tools
                 .iter()
                 .map(|t| t["name"].as_str().unwrap())
@@ -312,8 +308,18 @@ pub fn assert_parity(fixture: &str, old: &Value, new: &Value, ctx: &str) {
             assert_eq!(onames, nnames, "{ctx}: tool names + order mismatch");
             for (o, n) in old_tools.iter().zip(new_tools.iter()) {
                 assert_eq!(
+                    o["description"], n["description"],
+                    "{ctx}: description for {} mismatch",
+                    o["name"]
+                );
+                assert_eq!(
                     o["inputSchema"], n["inputSchema"],
                     "{ctx}: inputSchema for {} mismatch",
+                    o["name"]
+                );
+                assert_eq!(
+                    o["annotations"], n["annotations"],
+                    "{ctx}: annotations for {} mismatch",
                     o["name"]
                 );
             }
