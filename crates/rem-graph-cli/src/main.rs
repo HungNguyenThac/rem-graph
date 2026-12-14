@@ -665,8 +665,9 @@ enum Command {
     },
     /// Locate code by meaning (the shell equivalent of the MCP
     /// `rem_graph_semantic` tool): Semble's hybrid search over the indexed
-    /// chunks. Prints Semble's JSON results (file, line range, score, snippet),
-    /// with no graph; pass the names it finds to `explore` or `node`. NO LLM.
+    /// chunks. Prints Semble's JSON results (file, line range, score, symbols,
+    /// batchRead; optional snippets), with no graph; pass the names it finds to
+    /// `node` or `explore`. NO LLM.
     Semantic {
         /// A natural-language or code query.
         query: String,

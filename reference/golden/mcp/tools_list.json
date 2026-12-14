@@ -179,7 +179,7 @@
                   "full",
                   "skeleton"
                 ],
-                "description": "Default: [explore] default_mode."
+                "description": "Default: skeleton (or [explore] default_mode)."
               },
               "maxChars": {
                 "type": "integer",
