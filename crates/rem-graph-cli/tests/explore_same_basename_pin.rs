@@ -244,7 +244,7 @@ impl Fixture {
     }
 
     fn explore(&self, query: &str) -> String {
-        run_in(&self.project, &["explore", query])
+        run_in(&self.project, &["explore", "--full", query])
     }
 
     /// How many of the registry's named definitions the response sent whole:

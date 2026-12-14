@@ -126,7 +126,7 @@ impl Repo {
 
     /// `explore` of the question in `tree`, its own path written `<root>`.
     fn explore(&self, tree: &Path, in_process: bool) -> String {
-        self.run(&["explore", QUESTION, "-p", s(tree)], in_process)
+        self.run(&["explore", "--full", QUESTION, "-p", s(tree)], in_process)
             .replace(s(tree), "<root>")
     }
 
@@ -429,7 +429,12 @@ fn check_dirty_ticket(tree: &Path) {
 
     let engine = rem_graph_mcp::RemGraphEngine::open(tree).unwrap();
     let ask = |tool| {
-        let answer = engine.execute(tool, &serde_json::json!({"query": CACHE_QUERY}));
+        let args = if tool == "rem_graph_explore" {
+            serde_json::json!({"query": CACHE_QUERY, "mode": "full"})
+        } else {
+            serde_json::json!({"query": CACHE_QUERY})
+        };
+        let answer = engine.execute(tool, &args);
         assert_ne!(answer.is_error, Some(true), "{answer:?}");
         answer.content.into_iter().next().unwrap().text
     };
@@ -540,8 +545,18 @@ fn sibling_tickets_keep_their_own_cache_source_and_ranking() {
     repo.run(&["sync", s(&b)], true);
     repo.run(&["init", s(&control)], true);
     let ask = |tree: &Path| {
-        let raw = repo.run(&["semantic", CACHE_QUERY, "-p", s(tree)], true);
-        let graph = repo.run(&["explore", CACHE_QUERY, "-p", s(tree)], true);
+        let raw = repo.run(
+            &[
+                "semantic",
+                CACHE_QUERY,
+                "--max-snippet-lines",
+                "10",
+                "-p",
+                s(tree),
+            ],
+            true,
+        );
+        let graph = repo.run(&["explore", "--full", CACHE_QUERY, "-p", s(tree)], true);
         assert!(!raw.contains(PRIVATE_A) && !graph.contains(PRIVATE_A));
         let json: serde_json::Value = serde_json::from_str(&raw).unwrap();
         (
@@ -556,12 +571,24 @@ fn sibling_tickets_keep_their_own_cache_source_and_ranking() {
     check_dirty_ticket(&a);
     assert_eq!(ask(&b), expected, "while A is dirty");
     repo.run(&["sync", s(&a)], true);
-    for tool in ["semantic", "explore"] {
-        assert!(
-            repo.run(&[tool, CACHE_QUERY, "-p", s(&a)], true)
-                .contains(PRIVATE_A)
-        );
-    }
+    assert!(
+        repo.run(
+            &[
+                "semantic",
+                CACHE_QUERY,
+                "--max-snippet-lines",
+                "10",
+                "-p",
+                s(&a),
+            ],
+            true
+        )
+        .contains(PRIVATE_A)
+    );
+    assert!(
+        repo.run(&["explore", "--full", CACHE_QUERY, "-p", s(&a)], true)
+            .contains(PRIVATE_A)
+    );
     assert_eq!(ask(&b), expected, "after A syncs");
 }
 

@@ -872,7 +872,7 @@ fn a_question_that_names_a_flow_reads_its_steps_before_any_source() {
     let project = Project::new();
     project.write(".rem-graph/flows/enrollment.json", FLOW);
     let explore = |query: &str| {
-        let (ok, text) = project.run(&["explore", query]);
+        let (ok, text) = project.run(&["explore", "--full", query]);
         assert!(ok, "{text}");
         text
     };

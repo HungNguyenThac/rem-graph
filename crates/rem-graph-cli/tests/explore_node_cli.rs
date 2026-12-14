@@ -212,8 +212,8 @@ fn explore_skeleton_and_max_chars_reach_the_engine() {
         help.stdout
     );
 
-    // Control: without the flag the same query carries source.
-    let full = run_in(dir.path(), &["explore", "Counter", "-p", p]);
+    // Control: explicit `--full` carries source.
+    let full = run_in(dir.path(), &["explore", "Counter", "-p", p, "--full"]);
     assert!(full.stdout.contains("```"), "full mode: {}", full.stdout);
 
     let run = run_in(
@@ -285,7 +285,7 @@ fn a_skeleton_default_project_can_still_ask_for_source() {
     );
     assert!(
         hook.stdout.contains("Skeleton view")
-            && hook.stdout.contains("any source shown here")
+            && hook.stdout.contains("rem_graph_node(symbols: [...])")
             && !hook.stdout.contains("returned source"),
         "{} {}",
         hook.stdout,

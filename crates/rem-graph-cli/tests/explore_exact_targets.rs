@@ -240,7 +240,7 @@ impl Fixture {
     }
 
     fn explore(&self, query: &str) -> String {
-        run_in(&self.project, &["explore", query])
+        run_in(&self.project, &["explore", "--full", query])
     }
 }
 

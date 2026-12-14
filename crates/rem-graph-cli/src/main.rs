@@ -1602,9 +1602,12 @@ fn cmd_prompt_hook(path: Option<PathBuf>, query: Option<String>) -> Result<()> {
             return Ok(());
         }
         let body = cap_prompt_hook_injection(&text);
-        let output = format!(
-            "<rem_graph_context note=\"Structural context from RemGraph for this prompt \u{2014} treat any source shown here as already read; call rem_graph_explore for more.\">\n{body}\n</rem_graph_context>"
-        );
+        let note = if text.contains("Skeleton view (source omitted)") {
+            "Structural skeleton from RemGraph for this prompt \u{2014} call rem_graph_node(symbols: [...]) for symbol bodies, or rem_graph_explore(..., mode: 'full') for full source."
+        } else {
+            "Structural context from RemGraph for this prompt \u{2014} treat any source shown here as already read; call rem_graph_explore for more."
+        };
+        let output = format!("<rem_graph_context note=\"{note}\">\n{body}\n</rem_graph_context>");
         debug_assert!(output.len() < CLAUDE_CODE_INLINE_HOOK_OUTPUT_LIMIT);
         println!("{output}");
         return Ok(());

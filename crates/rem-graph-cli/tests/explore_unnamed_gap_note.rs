@@ -116,7 +116,7 @@ fn project(
 fn small_tier_note_does_not_claim_an_unaffordable_gap_name() {
     // No per-file budget affords an 8000-character name.
     let (_dir, root) = project("small", Some(8000), 19, 0);
-    let text = run_in(&root, &["explore", "alphaEntry betaEntry"]);
+    let text = run_in(&root, &["explore", "--full", "alphaEntry betaEntry"]);
     // The fixture does what it is for: both windows render around a bare gap.
     assert!(text.contains("export function alphaEntry"), "{text}");
     assert!(text.contains("export function betaEntry"), "{text}");
@@ -137,7 +137,7 @@ fn small_tier_note_does_not_claim_an_unaffordable_gap_name() {
 #[test]
 fn large_tier_note_does_not_claim_an_unaffordable_gap_name() {
     let (_dir, root) = project("large", Some(8000), 900, 520);
-    let text = run_in(&root, &["explore", "alphaEntry betaEntry"]);
+    let text = run_in(&root, &["explore", "--full", "alphaEntry betaEntry"]);
     assert!(text.contains("export function alphaEntry"), "{text}");
     assert!(text.contains("... (gap) ..."), "{text}");
     assert!(!text.contains("XXXXXXXX"), "{text}");
@@ -160,7 +160,7 @@ fn assert_trailing_bare_gap(text: &str) {
 #[test]
 fn small_tier_note_does_not_claim_names_for_a_trailing_gap() {
     let (_dir, root) = project("small-tail", None, 900, 0);
-    let text = run_in(&root, &["explore", "alphaEntry betaEntry"]);
+    let text = run_in(&root, &["explore", "--full", "alphaEntry betaEntry"]);
     assert_trailing_bare_gap(&text);
     let epilogue = epilogue_of(&text);
     assert!(
@@ -176,7 +176,7 @@ fn small_tier_note_does_not_claim_names_for_a_trailing_gap() {
 #[test]
 fn large_tier_note_does_not_claim_names_for_a_trailing_gap() {
     let (_dir, root) = project("large-tail", None, 900, 520);
-    let text = run_in(&root, &["explore", "alphaEntry betaEntry"]);
+    let text = run_in(&root, &["explore", "--full", "alphaEntry betaEntry"]);
     assert_trailing_bare_gap(&text);
     let epilogue = epilogue_of(&text);
     assert!(epilogue.contains("Verbatim source for"), "{epilogue}");
