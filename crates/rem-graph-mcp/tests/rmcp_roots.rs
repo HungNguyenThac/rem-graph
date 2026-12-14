@@ -304,3 +304,67 @@ fn rmcp_http_no_roots_never_adopts() {
         let _ = server_task.await;
     });
 }
+
+/// LIFECYCLE: once `on_initialized` adopts an indexed client root that declares
+/// a valid flow, subsequent `tools/list` dynamically exposes `rem_graph_flow`
+/// (6 tools) with optional `projectPath` (no stale pre-adoption surface).
+#[test]
+fn rmcp_list_tools_exposes_flow_after_adopting_client_root_with_flows() {
+    rt().block_on(async {
+        let indexed = setup_mini_project();
+        let flows_dir = indexed.path().join(".rem-graph/flows");
+        std::fs::create_dir_all(&flows_dir).unwrap();
+        std::fs::write(
+            flows_dir.join("greet.json"),
+            r#"{"id":"greet","title":"Greet","description":"Greet.","steps":[{"role":"entry","symbol":"add"}]}"#,
+        )
+        .unwrap();
+        let cwd = unindexed_dir("flow-adopt-cwd");
+        let handler = RemGraphHandler::serve_with_roots(
+            Some(cwd.path().to_path_buf()),
+            Some(cwd.path().to_path_buf()),
+        );
+
+        let (client_io, server_io) = tokio::io::duplex(1024 * 1024);
+        let server_task = tokio::spawn(async move {
+            if let Ok(running) = handler.serve(server_io).await {
+                let _ = running.waiting().await;
+            }
+        });
+        let client = RootsClient {
+            reported_root: indexed.path().to_path_buf(),
+        }
+        .serve(client_io)
+        .await
+        .expect("rmcp client handshake");
+
+        let mut saw_flow = false;
+        for _ in 0..50 {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            let listed = client
+                .list_tools(Some(rmcp::model::PaginatedRequestParams::default()))
+                .await
+                .expect("list_tools");
+            let value = serde_json::to_value(&listed).expect("serialize");
+            let tools = value["tools"].as_array().expect("tools array");
+            if tools.len() == 6 && tools.iter().any(|t| t["name"] == "rem_graph_flow") {
+                for tool in tools {
+                    let has_pp = tool["inputSchema"]["required"]
+                        .as_array()
+                        .map(|r| r.iter().any(|v| v == "projectPath"))
+                        .unwrap_or(false);
+                    assert!(!has_pp, "adopted project must keep projectPath optional");
+                }
+                saw_flow = true;
+                break;
+            }
+        }
+        assert!(
+            saw_flow,
+            "tools/list must dynamically expose rem_graph_flow after on_initialized root adoption"
+        );
+
+        let _ = client.cancel().await;
+        let _ = server_task.await;
+    });
+}

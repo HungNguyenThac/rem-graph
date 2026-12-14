@@ -2,7 +2,7 @@
 //! running ALONGSIDE the hand-rolled [`crate::McpServer`].
 //!
 //! Reuses the sync engine + rendering layer verbatim: [`RemGraphEngine`],
-//! [`crate::schemas`], [`crate::instructions::server_instructions_for_env`], and the
+//! [`crate::schemas`], [`crate::instructions::render_server_instructions`], and the
 //! `roots` project resolution. Only the transport/session shell is rmcp.
 //!
 //! ## Sync engine bridge
@@ -322,8 +322,9 @@ impl RemGraphHandler {
             .clone()
     }
 
-    /// Whether the default project has an on-disk index — selects the
-    /// `tools/list` schema variant (`has_default_rem_graph`, server.rs:249).
+    /// Whether the default project has a published on-disk index (#1895).
+    /// Shared authority with `roots::indexed_paths_for` for retry gating and
+    /// tool surface resolution.
     fn has_default_rem_graph(&self) -> bool {
         self.default_project_snapshot()
             .as_ref()
@@ -588,7 +589,7 @@ impl ServerHandler for RemGraphHandler {
         // serverInfo{name,version=crate}; instructions match the resolved
         // tool surface for the active default project.
         let default_project = self.default_project_snapshot();
-        let (_, visible) = schemas::resolve_tool_surface(default_project.as_deref());
+        let visible = schemas::resolve_visible_tool_names(default_project.as_deref());
         InitializeResult::new(ServerCapabilities::builder().enable_tools().build())
             .with_protocol_version(FALLBACK_PROTOCOL_VERSION)
             .with_server_info(Implementation::new(SERVER_NAME, SERVER_VERSION))
@@ -638,9 +639,23 @@ impl ServerHandler for RemGraphHandler {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        self.retry_default_project();
-        let default_project = self.default_project_snapshot();
-        let (defs, _) = schemas::resolve_tool_surface(default_project.as_deref());
+        let mut default_project = self.default_project_snapshot();
+        let mut indexed_paths = default_project
+            .as_deref()
+            .and_then(crate::roots::indexed_paths_for);
+        if indexed_paths.is_none() {
+            self.retry_default_project();
+            let refreshed = self.default_project_snapshot();
+            if refreshed != default_project {
+                default_project = refreshed;
+                indexed_paths = default_project
+                    .as_deref()
+                    .and_then(crate::roots::indexed_paths_for);
+            }
+        }
+        let defs = schemas::resolve_tool_definitions_for_indexed(
+            default_project.as_deref().zip(indexed_paths.as_ref()),
+        );
         Ok(ListToolsResult::with_all_items(tools_from_schema(defs)))
     }
 

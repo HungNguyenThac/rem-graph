@@ -418,6 +418,84 @@ fn tools_list_and_initialize_expose_flow_when_project_declares_one() {
     });
 }
 
+/// (e4) unpublished bare db (#1895) with a flow file stays fail-closed on both
+/// `initialize.instructions` and `tools/list` (`projectPath` required, 5 tools,
+/// no `rem_graph_flow`), matching `McpServer` and `tools/call`.
+#[test]
+fn unpublished_db_with_flows_fails_closed_on_both_transports() {
+    rt().block_on(async {
+        let base = std::env::temp_dir().join(format!(
+            "cg-mcp-l3-unpub-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(base.join(".rem-graph/flows")).unwrap();
+        std::fs::write(base.join(".rem-graph/rem-graph.db"), b"").unwrap();
+        std::fs::write(
+            base.join(".rem-graph/flows/greet.json"),
+            r#"{"id":"greet","title":"Greet","description":"Greet user.","steps":[{"role":"entry","symbol":"add"}]}"#,
+        )
+        .unwrap();
+        let guard = TestProject::from_path(base.clone());
+
+        let handler = RemGraphHandler::new(Some(base.clone()));
+        let (client, task) = connect(handler).await;
+        let info = client.peer_info().expect("server info");
+        let instructions = info.instructions.as_deref().unwrap_or("");
+        assert!(
+            !instructions.contains("rem_graph_flow"),
+            "unpublished db must not advertise rem_graph_flow in initialize.instructions"
+        );
+        let listed = client.list_tools(paginated()).await.expect("list_tools");
+        let value = serde_json::to_value(&listed).expect("serialize");
+        let tools = value["tools"].as_array().expect("tools array");
+        assert_eq!(tools.len(), 5);
+        assert!(!tools.iter().any(|t| t["name"] == "rem_graph_flow"));
+        for tool in tools {
+            let required = tool["inputSchema"]["required"].as_array().unwrap();
+            assert!(required.iter().any(|v| v == "projectPath"));
+        }
+
+        // Parity with handwritten McpServer.
+        let mut server = rem_graph_mcp::McpServer::new(Some(base));
+        let frames = format!(
+            "{}\n{}\n",
+            serde_json::to_string(&json!({
+                "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": { "protocolVersion": "2024-11-05", "capabilities": {} }
+            }))
+            .unwrap(),
+            serde_json::to_string(&json!({
+                "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}
+            }))
+            .unwrap(),
+        );
+        let mut out = Vec::new();
+        server
+            .run_until_adoption(std::io::Cursor::new(frames.into_bytes()), &mut out)
+            .expect("server run");
+        let lines: Vec<serde_json::Value> = String::from_utf8(out)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(
+            lines[0]["result"]["instructions"].as_str().unwrap(),
+            instructions
+        );
+        let server_tools = lines[1]["result"]["tools"].as_array().unwrap();
+        assert_eq!(server_tools.len(), 5);
+        assert!(!server_tools.iter().any(|t| t["name"] == "rem_graph_flow"));
+
+        let _ = client.cancel().await;
+        let _ = task.await;
+        drop(guard);
+    });
+}
+
 #[test]
 fn workspace_root_exists() {
     assert!(workspace_root().join("reference/golden/mcp").is_dir());

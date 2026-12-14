@@ -227,7 +227,7 @@ pub fn flows(ctx: &Ctx<'_>) -> ApiResult<Value> {
             "rev": flows.revisions.get(&flow.id),
             "title": flow.title,
             "description": flow.description,
-            "phrases": flow.phrases,
+            "phrases": flow.phrases(),
             "related": flow.related,
             "summary": summary(resolutions),
             "broken": resolutions.iter().any(|r| r.status.is_broken()),
@@ -313,7 +313,7 @@ pub fn terms(ctx: &Ctx<'_>) -> ApiResult<Value> {
         let by_phrase: Vec<Value> = flows
             .iter()
             .flat_map(|f| &f.flows)
-            .filter(|f| f.phrases.iter().any(|p| p.to_lowercase() == wanted))
+            .filter(|f| f.phrases().iter().any(|p| p.to_lowercase() == wanted))
             .map(|f| json!({ "id": f.id, "title": f.title }))
             .collect();
         phrases.push(json!({

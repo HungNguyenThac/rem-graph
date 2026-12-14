@@ -284,11 +284,10 @@ impl McpServer {
         }
     }
 
-    /// Whether the default project is indexed (its `.rem-graph/rem-graph.db`
-    /// exists). Tools are ALWAYS served now (#94 / colby #964); this only
-    /// selects the `tools/list` schema variant — projectPath OPTIONAL when a
-    /// default project is resolved, REQUIRED when none is (`hasDefaultRemGraph`
-    /// / `session.ts:222-231`).
+    /// Whether the default project has a published on-disk index (#1895:
+    /// `.rem-graph/rem-graph.db` plus non-`Missing` state slots). Shared
+    /// authority with `roots::indexed_paths_for` for retry gating and tool
+    /// surface resolution.
     fn has_default_rem_graph(&self) -> bool {
         let Some(project) = &self.default_project else {
             return false;
@@ -470,8 +469,25 @@ impl McpServer {
             "initialized" => Dispatch::Notification,
             "notifications/initialized" => Dispatch::Notification,
             "tools/list" if is_request => {
-                let adopted = self.retry_default_project();
-                let (tools, _) = schemas::resolve_tool_surface(self.default_project.as_deref());
+                let mut indexed_paths = self
+                    .default_project
+                    .as_deref()
+                    .and_then(crate::roots::indexed_paths_for);
+                let adopted = if indexed_paths.is_none() {
+                    let adopted = self.retry_default_project();
+                    if adopted.is_some() {
+                        indexed_paths = self
+                            .default_project
+                            .as_deref()
+                            .and_then(crate::roots::indexed_paths_for);
+                    }
+                    adopted
+                } else {
+                    None
+                };
+                let tools = schemas::resolve_tool_definitions_for_indexed(
+                    self.default_project.as_deref().zip(indexed_paths.as_ref()),
+                );
                 let reply = json!({
                     // tools/list ALWAYS exposes the visible tool surface (#94 /
                     // colby #964, PR#966). When a default project is resolved,
@@ -481,9 +497,10 @@ impl McpServer {
                     // required (#993, PR#1007).
                     "tools": tools,
                 });
-                adopted.map_or(Dispatch::Reply(reply.clone()), |adopted| {
-                    Dispatch::ReplyWithAdoption { reply, adopted }
-                })
+                match adopted {
+                    Some(adopted) => Dispatch::ReplyWithAdoption { reply, adopted },
+                    None => Dispatch::Reply(reply),
+                }
             }
             "tools/call" if is_request => self.handle_tools_call(req),
             "ping" if is_request => Dispatch::Reply(json!({})),
@@ -761,7 +778,7 @@ impl McpServer {
     /// default project so `instructions` and `tools/list` always agree on
     /// whether `rem_graph_flow` is exposed.
     fn initialize_reply(&self, requested: Option<&str>) -> Value {
-        let (_, visible) = schemas::resolve_tool_surface(self.default_project.as_deref());
+        let visible = schemas::resolve_visible_tool_names(self.default_project.as_deref());
         initialize_result_for_visible(requested, &visible)
     }
 

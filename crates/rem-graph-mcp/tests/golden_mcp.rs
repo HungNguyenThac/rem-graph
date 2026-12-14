@@ -318,7 +318,7 @@ fn default_project_indexed_serves_full_tools_list_after_initialize() {
     // Regression for the `serve --mcp` (no --path) bug: the installer launches
     // the server with the agent's project root as cwd and no projectPath, so the
     // CLI must default the project to that indexed root. With a Some(indexed)
-    // default_project, the initialize->tools/list handshake must expose 6 tools.
+    // default_project (0 flows), the initialize->tools/list handshake must expose 5 tools.
     let _env = lock_env();
     let project = index_fixture(&[(
         "src/app.ts",
