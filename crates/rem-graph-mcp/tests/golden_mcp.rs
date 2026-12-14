@@ -8,59 +8,19 @@
 //! the upstream response (identical input schemas; equal output structure;
 //! text-formatting/ordering diffs documented in `KNOWN_DIFFS.md`).
 
+#[path = "support/explore_env.rs"]
+mod explore_env;
+
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard};
 
+use explore_env::{ExploreModeEnvGuard, lock_env};
 use rem_graph_mcp::McpServer;
 use serde_json::{Value, json};
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
-
-/// Serializes every test that is sensitive to the PROCESS-GLOBAL
-/// `REM_GRAPH_MCP_TOOLS` env var (read in `schemas.rs`). cargo runs tests
-/// multi-threaded in ONE process, so the allowlist test's `set_var` would
-/// otherwise race the default-surface readers (which assert the 5-tool
-/// surface) and intermittently observe the 2-tool allowlist instead. Every
-/// such test acquires this SHARED lock for the env-set→read window.
-static ENV_LOCK: Mutex<()> = Mutex::new(());
-
-/// Acquire [`ENV_LOCK`], recovering from poisoning so one failing test does not
-/// cascade-poison the rest of the suite.
-fn lock_env() -> MutexGuard<'static, ()> {
-    ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// RAII guard unsetting `REM_GRAPH_EXPLORE_MODE` for default-mode contract
-/// tests so an external `REM_GRAPH_EXPLORE_MODE=full` cannot flake them.
-/// Avoids mutating process env when the variable is already unset.
-struct ExploreModeEnvGuard {
-    _lock: MutexGuard<'static, ()>,
-    prev: Option<std::ffi::OsString>,
-}
-
-impl ExploreModeEnvGuard {
-    fn unset() -> Self {
-        let lock = lock_env();
-        let prev = std::env::var_os(rem_graph_core::config::EXPLORE_MODE_ENV);
-        if prev.is_some() {
-            // SAFETY: serialized by ENV_LOCK across env-sensitive tests here.
-            unsafe { std::env::remove_var(rem_graph_core::config::EXPLORE_MODE_ENV) };
-        }
-        Self { _lock: lock, prev }
-    }
-}
-
-impl Drop for ExploreModeEnvGuard {
-    fn drop(&mut self) {
-        if let Some(val) = &self.prev {
-            // SAFETY: still holding ENV_LOCK in `self._lock`.
-            unsafe { std::env::set_var(rem_graph_core::config::EXPLORE_MODE_ENV, val) };
-        }
-    }
-}
 
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))

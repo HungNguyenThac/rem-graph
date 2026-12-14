@@ -1414,6 +1414,19 @@ const CLAUDE_CODE_INLINE_HOOK_OUTPUT_LIMIT: usize = 10_000;
 const PROMPT_HOOK_MAX_INJECT: usize = 9_000;
 const _: () = assert!(PROMPT_HOOK_MAX_INJECT < CLAUDE_CODE_INLINE_HOOK_OUTPUT_LIMIT);
 
+/// Detect whether an `rem_graph_explore` response is a skeleton rather than
+/// full-source output. Checks the final non-empty line in `O(1)` (matching
+/// `render_explore_skeleton`'s guaranteed tail) and requires the absence of
+/// `\n### Source Code\n` so full-mode responses can never be mislabeled.
+fn is_skeleton_explore_output(text: &str) -> bool {
+    !text.contains("\n### Source Code\n")
+        && text
+            .lines()
+            .rev()
+            .find(|line| !line.trim().is_empty())
+            .is_some_and(|line| line.starts_with("> Skeleton view (source omitted)."))
+}
+
 fn cap_prompt_hook_injection(text: &str) -> std::borrow::Cow<'_, str> {
     if text.len() <= PROMPT_HOOK_MAX_INJECT {
         return std::borrow::Cow::Borrowed(text);
@@ -1601,11 +1614,7 @@ fn cmd_prompt_hook(path: Option<PathBuf>, query: Option<String>) -> Result<()> {
             return Ok(());
         }
         let body = cap_prompt_hook_injection(&text);
-        let is_skeleton = !text.contains("\n### Source Code\n")
-            && text
-                .lines()
-                .any(|line| line.starts_with("> Skeleton view (source omitted)."));
-        let note = if is_skeleton {
+        let note = if is_skeleton_explore_output(&text) {
             "Structural skeleton from RemGraph for this prompt \u{2014} call rem_graph_node(symbols: [...]) for symbol bodies, or rem_graph_explore(..., mode: 'full') for full source."
         } else {
             "Structural context from RemGraph for this prompt \u{2014} treat any source shown here as already read; call rem_graph_explore for more."
@@ -4322,8 +4331,10 @@ fn cmd_serve(
                 upgrade_outdated_index_for_daemon(&project_root)
                     .context("running as detached MCP daemon")?;
                 // Every session of the project searches through this one
-                // process: its embeddings are read once and shared.
+                // process: its embeddings are read once and shared, and it must
+                // never apply a spawner's `REM_GRAPH_EXPLORE_MODE` to clients.
                 rem_graph_mcp::share_embeddings_in_memory();
+                rem_graph_mcp::disable_process_explore_mode_env();
                 let gate = |root: &Path| authorize_daemon_startup(root);
                 return rem_graph_daemon::run_foreground_gated(
                     &project_root,
@@ -5840,8 +5851,27 @@ mod serve_mode_tests {
 mod prompt_hook_output_tests {
     use super::{
         CLAUDE_CODE_INLINE_HOOK_OUTPUT_LIMIT, PROMPT_HOOK_MAX_INJECT, cap_prompt_hook_injection,
-        is_agent_message_wrapper, is_task_notification_wrapper,
+        is_agent_message_wrapper, is_skeleton_explore_output, is_task_notification_wrapper,
     };
+
+    #[test]
+    fn skeleton_output_detector_requires_tail_hint_and_absence_of_source_section() {
+        assert!(is_skeleton_explore_output(
+            "## Exploration: Foo\n\n### Relevant Files & Symbols\n\n> Skeleton view (source omitted). Call `rem_graph_node(...)`.\n"
+        ));
+        assert!(
+            !is_skeleton_explore_output(
+                "## Exploration: Foo\n\n### Source Code\n\n> Skeleton view (source omitted). Call `rem_graph_node(...)`.\n"
+            ),
+            "presence of ### Source Code must disqualify skeleton labeling even if tail matches"
+        );
+        assert!(
+            !is_skeleton_explore_output(
+                "## Exploration: Foo\n\n> Skeleton view (source omitted). Mentioned in flow description.\n\n### Relationships\n- a -> b\n"
+            ),
+            "non-tail skeleton literal must not classify output as skeleton"
+        );
+    }
 
     #[test]
     fn high_tier_body_cap_stays_inline_and_preserves_utf8_boundaries() {

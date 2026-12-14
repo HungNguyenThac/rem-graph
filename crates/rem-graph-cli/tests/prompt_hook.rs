@@ -659,7 +659,7 @@ fn prompt_hook_full_mode_does_not_mislabel_source_containing_skeleton_literal() 
     fs::create_dir_all(project.join("src")).unwrap();
     fs::write(
         project.join("src/skeleton_renderer.ts"),
-        "export function renderSkeletonHint(): string {\n  return \"> Skeleton view (source omitted). Call rem_graph_node\";\n}\n",
+        "export function renderSkeletonHint(): string {\n  return `\n> Skeleton view (source omitted). Call rem_graph_node`;\n}\n",
     )
     .unwrap();
     let (out, err, ok) = cli(&["init", project.to_str().unwrap()]);
@@ -679,6 +679,10 @@ fn prompt_hook_full_mode_does_not_mislabel_source_containing_skeleton_literal() 
         .expect("run rem-graph binary");
     assert!(output.status.success(), "full mode failed: {output:?}");
     let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("> Skeleton view (source omitted)."),
+        "fixture must emit the skeleton literal inside ### Source Code:\n{stdout}"
+    );
     assert!(
         stdout.contains("treat any source shown here as already read")
             && stdout.contains("### Source Code")

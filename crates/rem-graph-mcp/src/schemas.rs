@@ -81,6 +81,34 @@ pub struct ToolSurfaceOptions {
     pub include_flow: bool,
 }
 
+impl ToolSurfaceOptions {
+    /// Compact index (`0..4`) into the 4-slot static default-surface caches.
+    pub(crate) fn cache_slot(self) -> usize {
+        usize::from(self.include_flow) | (usize::from(self.require_project_path) << 1)
+    }
+}
+
+/// Resolved visibility decision for a `tools/list` call, separating the 4
+/// immutable default shapes (eligible for process-wide caching) from custom
+/// `REM_GRAPH_MCP_TOOLS` allowlists.
+pub(crate) enum ResolvedToolSurface {
+    Default(ToolSurfaceOptions),
+    Custom {
+        allow: HashSet<String>,
+        options: ToolSurfaceOptions,
+    },
+}
+
+/// Cached JSON payloads for the 4 immutable default `(include_flow,
+/// require_project_path)` surfaces so `tools/list` never re-runs
+/// `with_required_project_path` or filters `PARSED_TOOLS` repeatedly.
+static DEFAULT_TOOL_SURFACES: [OnceLock<Value>; 4] = [
+    OnceLock::new(),
+    OnceLock::new(),
+    OnceLock::new(),
+    OnceLock::new(),
+];
+
 pub(crate) fn short_name(name: &str) -> &str {
     name.strip_prefix(rem_graph_core::brand::TOOL_PREFIX)
         .unwrap_or(name)
@@ -108,16 +136,54 @@ fn is_tool_listed(short: &str, allow: Option<&HashSet<String>>, include_flow: bo
     }
 }
 
-fn has_declared_flows(project: &Path, paths: &rem_graph_core::IndexPaths) -> bool {
+fn has_declared_flows(paths: &rem_graph_core::IndexPaths) -> bool {
     rem_graph_core::config::Config::load_for_paths(None, paths)
         .ok()
         .is_some_and(|config| {
             rem_graph_core::flows::Flows::has_declared(
                 config.flows.as_ref(),
-                project,
+                paths.project(),
                 paths.current_root(),
             )
         })
+}
+
+fn default_tool_definitions_cached(options: ToolSurfaceOptions) -> &'static Value {
+    DEFAULT_TOOL_SURFACES[options.cache_slot()]
+        .get_or_init(|| visible_tool_definitions_with_allow(None, options))
+}
+
+/// Resolve the visibility decision from an already-checked published index
+/// (`indexed`), skipping config/flow probing whenever `REM_GRAPH_MCP_TOOLS`
+/// overrides the surface.
+pub(crate) fn resolve_surface_for_indexed(
+    indexed: Option<&rem_graph_core::IndexPaths>,
+) -> ResolvedToolSurface {
+    let allow = tool_allowlist();
+    let require_project_path = indexed.is_none();
+    match allow {
+        Some(allow) => ResolvedToolSurface::Custom {
+            allow,
+            options: ToolSurfaceOptions {
+                require_project_path,
+                include_flow: false,
+            },
+        },
+        None => ResolvedToolSurface::Default(ToolSurfaceOptions {
+            require_project_path,
+            include_flow: indexed.is_some_and(has_declared_flows),
+        }),
+    }
+}
+
+/// Materialize the JSON `tools/list` array for a [`ResolvedToolSurface`].
+pub(crate) fn tool_definitions_for_surface(surface: &ResolvedToolSurface) -> Value {
+    match surface {
+        ResolvedToolSurface::Default(options) => default_tool_definitions_cached(*options).clone(),
+        ResolvedToolSurface::Custom { allow, options } => {
+            visible_tool_definitions_with_allow(Some(allow), *options)
+        }
+    }
 }
 
 fn visible_tool_names_with_allow(
@@ -158,16 +224,6 @@ fn visible_tool_definitions_with_allow(
     }
 }
 
-/// Compute both the serialized `tools/list` array and the matching visible
-/// short-name set for `options` in one pass. `REM_GRAPH_MCP_TOOLS` wins
-/// unconditionally over `DEFAULT_MCP_TOOLS` and `options.include_flow`.
-pub fn visible_tool_surface(options: ToolSurfaceOptions) -> (Value, HashSet<String>) {
-    let allow = tool_allowlist();
-    let defs = visible_tool_definitions_with_allow(allow.as_ref(), options);
-    let names = visible_tool_names_with_allow(allow.as_ref(), options.include_flow);
-    (defs, names)
-}
-
 /// Resolve the visible short-name set for `default_project` (used by
 /// `initialize` / `get_info` to render server instructions). Avoids cloning any
 /// schema `Value` and skips all filesystem I/O when `REM_GRAPH_MCP_TOOLS` is
@@ -179,11 +235,8 @@ pub(crate) fn resolve_visible_tool_names(default_project: Option<&Path>) -> Hash
         return visible_tool_names_with_allow(allow.as_ref(), false);
     }
     let include_flow = default_project
-        .and_then(|project| {
-            crate::roots::indexed_paths_for(project)
-                .map(|paths| has_declared_flows(project, &paths))
-        })
-        .unwrap_or(false);
+        .and_then(crate::roots::indexed_paths_for)
+        .is_some_and(|paths| has_declared_flows(&paths));
     visible_tool_names_with_allow(None, include_flow)
 }
 
@@ -191,39 +244,9 @@ pub(crate) fn resolve_visible_tool_names(default_project: Option<&Path>) -> Hash
 /// (`indexed`), avoiding duplicate `IndexPaths::resolve` calls and skipping
 /// config/flow probing when `REM_GRAPH_MCP_TOOLS` overrides the surface.
 pub(crate) fn resolve_tool_definitions_for_indexed(
-    indexed: Option<(&Path, &rem_graph_core::IndexPaths)>,
+    indexed: Option<&rem_graph_core::IndexPaths>,
 ) -> Value {
-    let allow = tool_allowlist();
-    let include_flow = allow.is_none()
-        && indexed.is_some_and(|(project, paths)| has_declared_flows(project, paths));
-    visible_tool_definitions_with_allow(
-        allow.as_ref(),
-        ToolSurfaceOptions {
-            require_project_path: indexed.is_none(),
-            include_flow,
-        },
-    )
-}
-
-/// Resolve the synchronized `(tools/list, visible_short_names)` surface for
-/// `default_project`, so `initialize.instructions` and `tools/list` always
-/// agree on whether `rem_graph_flow` is listed. Uses the canonical published
-/// index predicate (#1895) and never opens SQLite or acquires an `IndexLease`.
-pub fn resolve_tool_surface(default_project: Option<&Path>) -> (Value, HashSet<String>) {
-    let allow = tool_allowlist();
-    let indexed = default_project.and_then(crate::roots::indexed_paths_for);
-    let include_flow = allow.is_none()
-        && default_project
-            .zip(indexed.as_ref())
-            .is_some_and(|(project, paths)| has_declared_flows(project, paths));
-    let options = ToolSurfaceOptions {
-        require_project_path: indexed.is_none(),
-        include_flow,
-    };
-    (
-        visible_tool_definitions_with_allow(allow.as_ref(), options),
-        visible_tool_names_with_allow(allow.as_ref(), options.include_flow),
-    )
+    tool_definitions_for_surface(&resolve_surface_for_indexed(indexed))
 }
 
 /// The `tools/list` surface without project-specific flows: the default 5-tool
@@ -617,12 +640,19 @@ mod tests {
             5,
             "blank allowlist → default 5-tool surface without declared flows"
         );
-        let (with_flow, names_with_flow) = visible_tool_surface(ToolSurfaceOptions {
-            require_project_path: false,
-            include_flow: true,
-        });
+        let with_flow =
+            tool_definitions_for_surface(&ResolvedToolSurface::Default(ToolSurfaceOptions {
+                require_project_path: false,
+                include_flow: true,
+            }));
         assert_eq!(with_flow.as_array().unwrap().len(), 6);
-        assert!(names_with_flow.contains("flow"));
+        assert!(
+            with_flow
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t["name"] == "rem_graph_flow")
+        );
     }
 
     #[test]
@@ -637,6 +667,13 @@ mod tests {
                 .as_nanos()
         ));
         let _ = std::fs::remove_dir_all(&base);
+        let resolve = |project: Option<&Path>| {
+            let indexed = project.and_then(crate::roots::indexed_paths_for);
+            (
+                resolve_tool_definitions_for_indexed(indexed.as_ref()),
+                resolve_visible_tool_names(project),
+            )
+        };
 
         // Unpublished bare rem-graph.db without state slots (#1895) must fail
         // closed to require_project_path = true and omit rem_graph_flow even
@@ -648,10 +685,9 @@ mod tests {
             r#"{"id":"checkout","title":"Checkout","description":"Pay.","steps":[{"role":"entry","symbol":"pay"}]}"#,
         )
         .unwrap();
-        let (unpub_tools, unpub_names) = resolve_tool_surface(Some(&base));
+        let (unpub_tools, unpub_names) = resolve(Some(&base));
         assert_eq!(unpub_tools.as_array().unwrap().len(), 5);
         assert!(!unpub_names.contains("flow"));
-        assert_eq!(resolve_visible_tool_names(Some(&base)), unpub_names);
         assert!(
             required_of(&unpub_tools, "rem_graph_search")
                 .iter()
@@ -664,10 +700,9 @@ mod tests {
         crate::roots::write_index_fixture(&base, b"");
 
         // None / unindexed → 5 tools with projectPath required, no flow.
-        let (none_tools, none_names) = resolve_tool_surface(None);
+        let (none_tools, none_names) = resolve(None);
         assert_eq!(none_tools.as_array().unwrap().len(), 5);
         assert!(!none_names.contains("flow"));
-        assert_eq!(resolve_visible_tool_names(None), none_names);
         assert!(
             required_of(&none_tools, "rem_graph_search")
                 .iter()
@@ -675,10 +710,9 @@ mod tests {
         );
 
         // Indexed with 0 flows → 5 tools, projectPath optional, no flow.
-        let (no_flow_tools, no_flow_names) = resolve_tool_surface(Some(&base));
+        let (no_flow_tools, no_flow_names) = resolve(Some(&base));
         assert_eq!(no_flow_tools.as_array().unwrap().len(), 5);
         assert!(!no_flow_names.contains("flow"));
-        assert_eq!(resolve_visible_tool_names(Some(&base)), no_flow_names);
         assert!(
             !required_of(&no_flow_tools, "rem_graph_search")
                 .iter()
@@ -693,26 +727,23 @@ mod tests {
             r#"{"id":"checkout","title":"Checkout","description":"Pay.","steps":[{"role":"entry","symbol":"pay"}]}"#,
         )
         .unwrap();
-        let (with_flow_tools, with_flow_names) = resolve_tool_surface(Some(&base));
+        let (with_flow_tools, with_flow_names) = resolve(Some(&base));
         assert_eq!(with_flow_tools.as_array().unwrap().len(), 6);
         assert!(with_flow_names.contains("flow"));
-        assert_eq!(resolve_visible_tool_names(Some(&base)), with_flow_names);
 
         // REM_GRAPH_MCP_TOOLS overrides in both directions (adds flow on None,
         // hides flow on a project that declares flows).
         env.set_value("search,flow");
-        let (override_none, override_names) = resolve_tool_surface(None);
+        let (override_none, override_names) = resolve(None);
         assert_eq!(override_none.as_array().unwrap().len(), 2);
         assert!(override_names.contains("flow"));
         assert!(override_names.contains("search"));
-        assert_eq!(resolve_visible_tool_names(None), override_names);
 
         env.set_value("search");
-        let (override_hide, override_hide_names) = resolve_tool_surface(Some(&base));
+        let (override_hide, override_hide_names) = resolve(Some(&base));
         assert_eq!(override_hide.as_array().unwrap().len(), 1);
         assert!(!override_hide_names.contains("flow"));
         assert!(override_hide_names.contains("search"));
-        assert_eq!(resolve_visible_tool_names(Some(&base)), override_hide_names);
 
         let _ = std::fs::remove_dir_all(&base);
     }

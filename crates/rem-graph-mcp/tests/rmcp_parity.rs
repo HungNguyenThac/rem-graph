@@ -5,44 +5,13 @@
 //! itself — `assert_parity(fixture, golden_response, run_rmcp_stdio(req))`. The
 //! golden JSON is the baseline; both suites read the SAME golden files.
 
+#[path = "support/explore_env.rs"]
+mod explore_env;
 #[path = "support/parity.rs"]
 mod parity;
 
-use std::sync::{Mutex, MutexGuard};
-
+use explore_env::{ExploreModeEnvGuard, lock_env};
 use parity::{GOLDEN_FIXTURES, assert_parity, load_golden, run_rmcp_stdio, setup_mini_project};
-
-static ENV_LOCK: Mutex<()> = Mutex::new(());
-
-fn lock_env() -> MutexGuard<'static, ()> {
-    ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-struct ExploreModeEnvGuard {
-    _lock: MutexGuard<'static, ()>,
-    prev: Option<std::ffi::OsString>,
-}
-
-impl ExploreModeEnvGuard {
-    fn unset() -> Self {
-        let lock = lock_env();
-        let prev = std::env::var_os(rem_graph_core::config::EXPLORE_MODE_ENV);
-        if prev.is_some() {
-            // SAFETY: every test in this binary holds ENV_LOCK while running.
-            unsafe { std::env::remove_var(rem_graph_core::config::EXPLORE_MODE_ENV) };
-        }
-        Self { _lock: lock, prev }
-    }
-}
-
-impl Drop for ExploreModeEnvGuard {
-    fn drop(&mut self) {
-        if let Some(val) = &self.prev {
-            // SAFETY: still holding ENV_LOCK in `self._lock`.
-            unsafe { std::env::set_var(rem_graph_core::config::EXPLORE_MODE_ENV, val) };
-        }
-    }
-}
 
 #[test]
 fn all_16_golden_fixtures_reach_parity_over_rmcp_stdio() {

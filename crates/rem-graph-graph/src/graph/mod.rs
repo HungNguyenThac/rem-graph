@@ -1055,9 +1055,13 @@ impl<'store> GraphTraverser<'store> {
         source_ids.dedup();
         let caller_nodes = self.store.nodes_by_ids(&source_ids)?;
 
-        let mut grouped: HashMap<String, Vec<Edge>> = HashMap::new();
+        let mut grouped: HashMap<String, Vec<Edge>> = HashMap::with_capacity(node_ids.len());
         for edge in edges {
-            grouped.entry(edge.target.clone()).or_default().push(edge);
+            if let Some(group) = grouped.get_mut(&edge.target) {
+                group.push(edge);
+            } else {
+                grouped.insert(edge.target.clone(), vec![edge]);
+            }
         }
 
         let mut out: HashMap<String, Vec<NodeEdge>> = HashMap::with_capacity(grouped.len());
@@ -1076,10 +1080,10 @@ impl<'store> GraphTraverser<'store> {
                     .then_with(|| a_edge.col.unwrap_or(0).cmp(&b_edge.col.unwrap_or(0)))
                     .then_with(|| a_edge.source.cmp(&b_edge.source))
             });
-            let mut reported: HashSet<(String, EdgeKind)> = HashSet::new();
+            let mut reported: HashSet<(&str, EdgeKind)> = HashSet::with_capacity(resolved.len());
             let mut list: Vec<NodeEdge> = Vec::with_capacity(resolved.len());
             for (caller, edge) in resolved {
-                if reported.insert((caller.id.clone(), edge.kind)) {
+                if reported.insert((caller.id.as_str(), edge.kind)) {
                     list.push(NodeEdge {
                         node: caller.clone(),
                         edge,
@@ -1097,8 +1101,8 @@ impl<'store> GraphTraverser<'store> {
     /// of source node IDs. Executes 1 batched edge query + 1 batched node query,
     /// then preserves exact `EdgeKind` priority
     /// (`Calls > References > Imports > Instantiates`), deterministic tie-break
-    /// (`line, col, target_id`), and `#1087/#1088` `(callee_id, edge.kind)`
-    /// deduplication for 100% parity with [`Self::get_callees`].
+    /// (`line, col, callee.file_path, target_id`), and `#1087/#1088`
+    /// `(callee_id, edge.kind)` deduplication for parity with [`Self::get_callees`].
     pub fn get_direct_callees_batch(
         &self,
         node_ids: &[&str],
@@ -1121,26 +1125,35 @@ impl<'store> GraphTraverser<'store> {
         target_ids.dedup();
         let callee_nodes = self.store.nodes_by_ids(&target_ids)?;
 
-        let mut grouped: HashMap<String, Vec<Edge>> = HashMap::new();
+        let mut grouped: HashMap<String, Vec<Edge>> = HashMap::with_capacity(node_ids.len());
         for edge in edges {
-            grouped.entry(edge.source.clone()).or_default().push(edge);
+            if let Some(group) = grouped.get_mut(&edge.source) {
+                group.push(edge);
+            } else {
+                grouped.insert(edge.source.clone(), vec![edge]);
+            }
         }
 
         let mut out: HashMap<String, Vec<NodeEdge>> = HashMap::with_capacity(grouped.len());
-        for (source_id, mut group) in grouped {
-            group.sort_by(|a, b| {
-                call_edge_kind_rank(a.kind)
-                    .cmp(&call_edge_kind_rank(b.kind))
-                    .then_with(|| a.line.unwrap_or(0).cmp(&b.line.unwrap_or(0)))
-                    .then_with(|| a.col.unwrap_or(0).cmp(&b.col.unwrap_or(0)))
-                    .then_with(|| a.target.cmp(&b.target))
+        for (source_id, group) in grouped {
+            // Pre-join callee nodes once (`O(k)`) before sorting to drop
+            // dangling target edges early and avoid HashMap lookups while sorting.
+            let mut resolved: Vec<(&Node, Edge)> = group
+                .into_iter()
+                .filter_map(|edge| callee_nodes.get(&edge.target).map(|callee| (callee, edge)))
+                .collect();
+            resolved.sort_by(|(a_node, a_edge), (b_node, b_edge)| {
+                call_edge_kind_rank(a_edge.kind)
+                    .cmp(&call_edge_kind_rank(b_edge.kind))
+                    .then_with(|| a_edge.line.unwrap_or(0).cmp(&b_edge.line.unwrap_or(0)))
+                    .then_with(|| a_edge.col.unwrap_or(0).cmp(&b_edge.col.unwrap_or(0)))
+                    .then_with(|| a_node.file_path.cmp(&b_node.file_path))
+                    .then_with(|| a_edge.target.cmp(&b_edge.target))
             });
-            let mut reported: HashSet<(String, EdgeKind)> = HashSet::new();
-            let mut list: Vec<NodeEdge> = Vec::with_capacity(group.len());
-            for edge in group {
-                if let Some(callee) = callee_nodes.get(&edge.target)
-                    && reported.insert((callee.id.clone(), edge.kind))
-                {
+            let mut reported: HashSet<(&str, EdgeKind)> = HashSet::with_capacity(resolved.len());
+            let mut list: Vec<NodeEdge> = Vec::with_capacity(resolved.len());
+            for (callee, edge) in resolved {
+                if reported.insert((callee.id.as_str(), edge.kind)) {
                     list.push(NodeEdge {
                         node: callee.clone(),
                         edge,
@@ -1174,16 +1187,14 @@ impl<'store> GraphTraverser<'store> {
         target_ids.dedup();
         let child_nodes = self.store.nodes_by_ids(&target_ids)?;
 
-        let mut grouped: HashMap<String, Vec<Node>> = HashMap::new();
-        let mut seen: HashMap<String, HashSet<String>> = HashMap::new();
+        let mut grouped: HashMap<String, Vec<Node>> = HashMap::with_capacity(node_ids.len());
         for edge in edges {
-            if let Some(child) = child_nodes.get(&edge.target)
-                && seen
-                    .entry(edge.source.clone())
-                    .or_default()
-                    .insert(child.id.clone())
-            {
-                grouped.entry(edge.source).or_default().push(child.clone());
+            if let Some(child) = child_nodes.get(&edge.target) {
+                if let Some(list) = grouped.get_mut(&edge.source) {
+                    list.push(child.clone());
+                } else {
+                    grouped.insert(edge.source, vec![child.clone()]);
+                }
             }
         }
         for list in grouped.values_mut() {
@@ -1193,6 +1204,10 @@ impl<'store> GraphTraverser<'store> {
                     .then_with(|| a.start_column.cmp(&b.start_column))
                     .then_with(|| a.id.cmp(&b.id))
             });
+            // Identical child IDs come from the same `child_nodes` entry and
+            // therefore carry identical `(start_line, start_column, id)` keys,
+            // so adjacent dedup removes duplicates in O(k) time and O(1) space.
+            list.dedup_by(|a, b| a.id == b.id);
         }
         Ok(grouped)
     }
@@ -2347,5 +2362,64 @@ mod tests {
             .map(|ne| ne.node.file_path.as_str())
             .collect();
         assert_eq!(files, vec!["src/a.ts", "src/z.ts"]);
+    }
+
+    #[test]
+    fn direct_batch_callees_and_children_dedup_and_drop_dangling_targets() {
+        let mut store = Store::open(&temp_db_path("batch-callee-child-dedup")).expect("open store");
+        let mut c1 = node("method:c1", NodeKind::Method, "c1", "src/cls.ts");
+        c1.start_line = 20;
+        let mut c2 = node("method:c2", NodeKind::Method, "c2", "src/cls.ts");
+        c2.start_line = 10;
+        store
+            .upsert_nodes(&[
+                node("class:cls", NodeKind::Class, "Cls", "src/cls.ts"),
+                c1,
+                c2,
+                node("fn:src", NodeKind::Function, "srcFn", "src/main.ts"),
+                node("fn:z", NodeKind::Function, "zFn", "src/z.ts"),
+                node("fn:a", NodeKind::Function, "aFn", "src/a.ts"),
+            ])
+            .expect("insert nodes");
+
+        let mk = |s: &str, t: &str, kind: EdgeKind, line: i64| Edge {
+            id: None,
+            source: s.to_string(),
+            target: t.to_string(),
+            kind,
+            metadata: None,
+            line: Some(line),
+            col: Some(0),
+            provenance: None,
+        };
+        store
+            .insert_edges(&[
+                // Same call site (line 5) pointing at two files + dangling target
+                mk("fn:src", "fn:dangling", EdgeKind::Calls, 5),
+                mk("fn:src", "fn:z", EdgeKind::Calls, 5),
+                mk("fn:src", "fn:a", EdgeKind::Calls, 5),
+                mk("fn:src", "fn:a", EdgeKind::Calls, 12),
+                // Duplicate Contains edges at different lines + dangling child
+                mk("class:cls", "method:dangling", EdgeKind::Contains, 1),
+                mk("class:cls", "method:c1", EdgeKind::Contains, 20),
+                mk("class:cls", "method:c1", EdgeKind::Contains, 21),
+                mk("class:cls", "method:c2", EdgeKind::Contains, 10),
+            ])
+            .expect("insert edges");
+
+        let traverser = GraphTraverser::new(&store);
+        let callees = traverser.get_direct_callees_batch(&["fn:src"]).unwrap();
+        let callee_files: Vec<&str> = callees["fn:src"]
+            .iter()
+            .map(|ne| ne.node.file_path.as_str())
+            .collect();
+        assert_eq!(callee_files, vec!["src/a.ts", "src/z.ts"]);
+
+        let children = traverser.get_children_batch(&["class:cls"]).unwrap();
+        let child_ids: Vec<&str> = children["class:cls"]
+            .iter()
+            .map(|n| n.id.as_str())
+            .collect();
+        assert_eq!(child_ids, vec!["method:c2", "method:c1"]);
     }
 }

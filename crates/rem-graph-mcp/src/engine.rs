@@ -4131,23 +4131,44 @@ impl RemGraphEngine {
     /// they already had. One batch query over the sorted+deduped candidate paths,
     /// so no `HashSet` iteration order reaches output.
     fn sort_generated_last(&self, nodes: &mut [Node]) -> anyhow::Result<()> {
+        if nodes.len() <= 1 {
+            return Ok(());
+        }
         let mut paths = nodes
             .iter()
             .map(|n| n.file_path.clone())
             .collect::<Vec<_>>();
         paths.sort_unstable();
         paths.dedup();
-        let stored = self.store.generated_paths_among(&paths)?;
-        // ASCENDING on "is generated" (`false` first), with a canonical
-        // `(file_path, start_line, id)` tie-breaker so unordered SQLite rowid
-        // scans never leak into overload locators or multi-match output.
-        nodes.sort_by(|a, b| {
-            let a_gen = u8::from(is_generated_file(&a.file_path) || stored.contains(&a.file_path));
-            let b_gen = u8::from(is_generated_file(&b.file_path) || stored.contains(&b.file_path));
-            a_gen.cmp(&b_gen).then_with(|| {
-                (&a.file_path, a.start_line, &a.id).cmp(&(&b.file_path, b.start_line, &b.id))
-            })
-        });
+        let mut generated = self.store.generated_paths_among(&paths)?;
+        // Evaluate `is_generated_file` once per unique path (`O(|U|)`) instead
+        // of `O(n log n)` times inside the sort comparator.
+        for path in paths {
+            if is_generated_file(&path) {
+                generated.insert(path);
+            }
+        }
+        // In-place `O(n)` partition into `[non-generated | generated]` so both
+        // halves sort purely on canonical `(file_path, start_line, id)` with
+        // zero HashSet lookups inside the comparator (and zero partition work
+        // in the common 0-generated-files case).
+        let split = if generated.is_empty() {
+            nodes.len()
+        } else {
+            let mut non_gen = 0usize;
+            for i in 0..nodes.len() {
+                if !generated.contains(&nodes[i].file_path) {
+                    nodes.swap(non_gen, i);
+                    non_gen += 1;
+                }
+            }
+            non_gen
+        };
+        let canonical = |a: &Node, b: &Node| {
+            (&a.file_path, a.start_line, &a.id).cmp(&(&b.file_path, b.start_line, &b.id))
+        };
+        nodes[..split].sort_by(canonical);
+        nodes[split..].sort_by(canonical);
         Ok(())
     }
 
@@ -7253,14 +7274,42 @@ fn parse_flow_detail(args: &Value) -> Result<crate::flows::View, &'static str> {
     }
 }
 
+/// When `true`, `parse_explore_mode` ignores the process-level
+/// `REM_GRAPH_EXPLORE_MODE` environment variable so a shared daemon only honors
+/// explicit per-request `args["mode"]` (forwarded by `tool_client`) or the
+/// project's `[explore] default_mode` config.
+static IGNORE_PROCESS_EXPLORE_MODE_ENV: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Ignore process-level `REM_GRAPH_EXPLORE_MODE` in this process. Called by
+/// shared daemon startup (`ServeMode::BeDaemon`) as defense-in-depth alongside
+/// `spawn_detached_daemon_inner`'s `.env_remove(EXPLORE_MODE_ENV)`.
+pub fn disable_process_explore_mode_env() {
+    IGNORE_PROCESS_EXPLORE_MODE_ENV.store(true, std::sync::atomic::Ordering::Release);
+}
+
 fn parse_explore_mode(
     args: &Value,
     default_mode: ExploreDefaultMode,
 ) -> Result<ExploreDefaultMode, String> {
+    parse_explore_mode_with_env(
+        args,
+        default_mode,
+        if IGNORE_PROCESS_EXPLORE_MODE_ENV.load(std::sync::atomic::Ordering::Acquire) {
+            None
+        } else {
+            rem_graph_core::config::explore_mode_from_env()
+        },
+    )
+}
+
+fn parse_explore_mode_with_env(
+    args: &Value,
+    default_mode: ExploreDefaultMode,
+    env_mode: Option<ExploreDefaultMode>,
+) -> Result<ExploreDefaultMode, String> {
     match args.get("mode") {
-        None | Some(Value::Null) => {
-            Ok(rem_graph_core::config::explore_mode_from_env().unwrap_or(default_mode))
-        }
+        None | Some(Value::Null) => Ok(env_mode.unwrap_or(default_mode)),
         Some(Value::String(s)) => match s.as_str() {
             "full" => Ok(ExploreDefaultMode::Full),
             "skeleton" => Ok(ExploreDefaultMode::Skeleton),

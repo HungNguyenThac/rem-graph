@@ -19,6 +19,7 @@
 
 use rem_graph_core::types::Language;
 use std::collections::HashSet;
+use std::sync::OnceLock;
 
 use crate::schemas::{TOOL_NAMES, short_name, visible_tool_short_names};
 
@@ -39,7 +40,13 @@ pub fn server_instructions_for_env() -> String {
 /// run. The core tools are not tagged: an allowlist that drops one gets a notice
 /// naming what is listed instead.
 pub fn render_server_instructions(visible: &HashSet<String>) -> String {
-    let mut out = String::new();
+    let supported = render_supported_languages();
+    let status = if visible.contains("status") {
+        "rem_graph_status"
+    } else {
+        "rem-graph status ."
+    };
+    let mut out = String::with_capacity(SERVER_INSTRUCTIONS_BODY.len() + supported.len() + 192);
     if !CORE_TOOLS.iter().all(|tool| visible.contains(*tool)) {
         out.push_str(&render_restricted_notice(visible));
     }
@@ -47,22 +54,20 @@ pub fn render_server_instructions(visible: &HashSet<String>) -> String {
         let tag = line
             .strip_prefix(['?', '!'])
             .and_then(|rest| rest.split_once(' '));
-        match tag {
-            Some((tool, text)) => {
-                if visible.contains(tool) == line.starts_with('?') {
-                    out.push_str(text);
-                }
-            }
-            None => out.push_str(line),
+        let emitted = match tag {
+            Some((tool, text)) if visible.contains(tool) == line.starts_with('?') => text,
+            Some(_) => continue,
+            None => line,
+        };
+        let mut rest = emitted;
+        while let Some((before, after)) = rest.split_once("{status}") {
+            out.push_str(before);
+            out.push_str(status);
+            rest = after;
         }
+        out.push_str(rest);
     }
-    let status = if visible.contains("status") {
-        "rem_graph_status"
-    } else {
-        "rem-graph status ."
-    };
-    out = out.replace("{status}", status);
-    out.push_str(&render_supported_languages());
+    out.push_str(supported);
     out
 }
 
@@ -99,16 +104,22 @@ pub fn supported_language_names() -> Vec<&'static str> {
         .collect()
 }
 
-fn render_supported_languages() -> String {
-    let names = supported_language_names();
-    format!(
-        "\n## Supported languages\n\n\
-         RemGraph extracts these {} languages ({}). A file outside this set is \
-         not indexed, so no rem-graph tool can see it — reach for Read there. \
-         Markdown is the exception: `rem_graph_node` reads it from disk.\n",
-        names.len(),
-        names.join(", ")
-    )
+static SUPPORTED_LANGUAGES: OnceLock<String> = OnceLock::new();
+
+fn render_supported_languages() -> &'static str {
+    SUPPORTED_LANGUAGES
+        .get_or_init(|| {
+            let names = supported_language_names();
+            format!(
+                "\n## Supported languages\n\n\
+                 RemGraph extracts these {} languages ({}). A file outside this set is \
+                 not indexed, so no rem-graph tool can see it — reach for Read there. \
+                 Markdown is the exception: `rem_graph_node` reads it from disk.\n",
+                names.len(),
+                names.join(", ")
+            )
+        })
+        .as_str()
 }
 
 /// The body of the server instructions, before tool filtering.

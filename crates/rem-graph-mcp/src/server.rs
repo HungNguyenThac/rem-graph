@@ -299,6 +299,10 @@ impl McpServer {
         if self.has_default_rem_graph() {
             return None;
         }
+        self.retry_default_project_unchecked()
+    }
+
+    fn retry_default_project_unchecked(&mut self) -> Option<PathBuf> {
         let resolution = self.root_discovery.retry_resolution()?;
         if let Some(notice) = self.root_discovery.scan_notice(&resolution) {
             eprintln!("{notice}");
@@ -474,7 +478,7 @@ impl McpServer {
                     .as_deref()
                     .and_then(crate::roots::indexed_paths_for);
                 let adopted = if indexed_paths.is_none() {
-                    let adopted = self.retry_default_project();
+                    let adopted = self.retry_default_project_unchecked();
                     if adopted.is_some() {
                         indexed_paths = self
                             .default_project
@@ -485,9 +489,7 @@ impl McpServer {
                 } else {
                     None
                 };
-                let tools = schemas::resolve_tool_definitions_for_indexed(
-                    self.default_project.as_deref().zip(indexed_paths.as_ref()),
-                );
+                let tools = schemas::resolve_tool_definitions_for_indexed(indexed_paths.as_ref());
                 let reply = json!({
                     // tools/list ALWAYS exposes the visible tool surface (#94 /
                     // colby #964, PR#966). When a default project is resolved,
