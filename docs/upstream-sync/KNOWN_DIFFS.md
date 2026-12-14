@@ -149,11 +149,14 @@ confined to `codegraph_explore` and `codegraph_status`.
     says so, where the ported tool honors any `limit` up to 2,000. Under the
     ceiling a slice also stops at 45,000 bytes.
 
-- **`rem_graph_explore` source-free mode and caller-set cap.** The ported
-  `codegraph_explore` always returns source under the size tier's budget.
+- **`rem_graph_explore` source-free default mode and caller-set cap.** The
+  ported `codegraph_explore` always returns source under the size tier's budget.
   RemGraph adds optional `mode` (`"full"` | `"skeleton"`) and `maxChars` inputs,
-  CLI `--skeleton` / `--full` / `--max-chars`, and `[explore] default_mode`. With none of
-  them set the output is unchanged. This skeleton is a whole-answer mode, not
+  CLI `--skeleton` / `--full` / `--max-chars`, `[explore] default_mode` (default
+  `"skeleton"`), `[explore] max_chars` (default `6000` in skeleton mode), and
+  `REM_GRAPH_EXPLORE_MODE`. Passing `mode: "full"` (`--full`), setting
+  `[explore] default_mode = "full"`, or setting `REM_GRAPH_EXPLORE_MODE=full`
+  restores verbatim source blocks. This skeleton is a whole-answer mode, not
   colby's off-spine skeletonization below, which stays deferred
   ([usage notes](../mcp.md#tool-usage-notes)).
 - **Agent routing is narrowest-tool first.** The ported instructions and

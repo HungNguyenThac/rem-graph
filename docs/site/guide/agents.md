@@ -150,7 +150,7 @@ rem-graph skill update
 | 有没有循环导入？             | `rem_graph_check`    | `rem-graph check`                   |
 | 导出整张图                   | `rem_graph_export`   | `rem-graph export`                  |
 
-Agent 的工具列表中默认显示六个工具（`explore`、`node`、`search`、`callers`、`semantic` 和 `flow`），其余工具仍然可以调用。设置 `REM_GRAPH_MCP_TOOLS` 可以自行指定列表，例如 `REM_GRAPH_MCP_TOOLS=explore,node,search,callers,semantic,flow,impact`。所有工具都是只读的，并按 MCP 的约定做了标注，遵循这些标注的 Agent 不会为调用请求确认。
+Agent 的工具列表中默认显示五个核心工具（`explore`、`node`、`search`、`callers` 和 `semantic`），若默认项目声明了至少一个业务流程则自动追加 `flow`；其余工具仍然可以调用。设置 `REM_GRAPH_MCP_TOOLS` 可以自行指定列表，例如 `REM_GRAPH_MCP_TOOLS=explore,node,search,callers,semantic,flow,impact`。所有工具都是只读的，并按 MCP 的约定做了标注，遵循这些标注的 Agent 不会为调用请求确认。
 
 ## 通过 HTTP
 

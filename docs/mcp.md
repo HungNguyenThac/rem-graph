@@ -628,11 +628,13 @@ decided on the query as asked.
 `sync`; a project without one answers as before.
 
 A name an applied phrase stands for that the index does not define skews the
-query, so all three tools say so: `rem_graph_search` and `rem_graph_explore`
-with a line `Term "<phrase>" names <name>, which the index does not define.`,
-whatever `explore_note` says (CLI `search --json` writes warnings to `stderr`),
-and `rem_graph_semantic` with a `missing` list in that phrase's entry, present
-only when there is one. Only the applied phrases are looked up;
+query, so all three tools say so: `rem_graph_explore` with a line
+`Term "<phrase>" names <name>, which the index does not define.`, whatever
+`explore_note` says; `rem_graph_search` inside its `> Terms applied: ...` line
+as `(missing from index: <names>)` (and CLI `search --json` writes
+`warning: terms missing from index: <names>` to `stderr`); and
+`rem_graph_semantic` with a `missing` list in that phrase's entry, present only
+when there is one. Only the applied phrases are looked up;
 [`rem-graph terms check`](cli.md#rem-graph-terms--query-terms) looks up the
 whole table.
 
@@ -809,7 +811,9 @@ through a helper it usually was not.
 `includeCode: false` for location, signature, and trail only). `file` pins
 overloaded definitions for every name in the call (an inline `file#Symbol` pin
 narrows that entry individually, without conflicting with `#private` fields or
-Ruby `Class#method`); `line` pins single `symbol` lookups. Overloaded lookups
+Ruby `Class#method`); `line` pins single `symbol` lookups (and in code file mode
+below, a positive `line` acts as a fallback starting line when `offset` and a
+line-range selector are both omitted). Overloaded lookups
 are capped before reading disk or querying trails: a single `symbol` with more
 than 10 definitions, or a batch entry with more than 3 definitions, returns a
 compact location list (at most 12 rows plus a pin hint) instead of dumping
@@ -825,15 +829,19 @@ the same drifted file, its current source is emitted once.
 
 When given `file` alone (no `symbol`/`symbols`), `rem_graph_node` enters file
 mode. Files up to `[node] large_file_lines` (default `200`, configured in
-`.rem-graph/config.toml`) or calls with an explicit `limit` return line-numbered
-source (`<n>\t<line>`) plus dependents. Files longer than `large_file_lines`
-called without `limit` return a symbol map with inclusive line ranges
-(`:start-end`) and guidance to fetch specific symbols via `symbols` or a slice
-via `offset`/`limit` (files with zero indexed symbols return the first
-`large_file_lines` lines with a pagination note; an open `offset` without
-`limit` is bounded to `large_file_lines`). Set `[node] large_file_lines = 0` in
-`.rem-graph/config.toml` to disable the threshold and restore the legacy
-2,000-line whole-file default.
+`.rem-graph/config.toml`) or calls with an explicit `limit`, `offset`, positive
+`line`, or line-range selector return line-numbered source (`<n>\t<line>`) plus
+dependents. Files longer than `large_file_lines` called without any range or
+starting line return a symbol map with inclusive line ranges (`:start-end`) and
+guidance to fetch specific symbols via `symbols` or a slice via
+`offset`/`limit` (files with zero indexed symbols return the first
+`large_file_lines` lines with a pagination note; an open `offset` or positive
+`line` without `limit` is bounded to `large_file_lines`). In code file mode,
+when `offset` is omitted and `file` carries no line selector, a positive `line`
+(`>= 1`) supplies the starting line; non-positive `line` values (`<= 0`) are
+ignored so they never bypass the large-file symbol map (Markdown file mode still
+rejects `line`). Set `[node] large_file_lines = 0` in `.rem-graph/config.toml`
+to disable the threshold and restore the legacy 2,000-line whole-file default.
 
 An explicit `limit`, or a closed `path:start-end` range, returns at most
 `[node] max_slice_lines` lines (default `200`). When that withholds lines, the
@@ -858,8 +866,9 @@ properties, fields and enum members declared inside a type it does list; call
 `rem_graph_node` with that type's name and the file to see them. The rows stop
 at 2,000 or 45,000 bytes, and the map then says how many are left and the line
 they start at. The dependents note names up to four files in path order;
-a view starting past line 1 (`offset`, or a `path:start-end` selector) gives
-only their count unless `symbolsOnly` is set.
+a view starting past line 1 (`offset`, a `path:start-end` selector, or a
+code-mode `line > 1` fallback) gives only their count unless `symbolsOnly` is
+set.
 
 > **Breaking behavior & rollback:** `includeCode` now defaults to `true` (pass
 > `includeCode: false` for metadata-only responses), trails group entries per
@@ -874,7 +883,9 @@ optional). Resolution tries the literal indexed filename first; only a literal
 miss may strip a valid positive selector. A single line supplies the default
 `offset`; a closed range supplies the default inclusive `limit`. Explicit MCP
 `offset` and `limit` fields override the suffix independently, so
-`{"file":"src/app.ts:42-80","offset":5,"limit":2}` reads lines 5–6. Invalid,
+`{"file":"src/app.ts:42-80","offset":5,"limit":2}` reads lines 5–6; starting-line
+precedence in code file mode is `offset` > `path:start-end` selector > positive
+`line` (`>= 1`) > `1`, so `line` never shifts an explicit path range. Invalid,
 zero, reversed, overflowing, and ambiguous Windows-drive spellings stay literal.
 
 **`rem_graph_callers`**, **`rem_graph_callees`**, and **`rem_graph_impact`** do
