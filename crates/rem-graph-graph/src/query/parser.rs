@@ -118,7 +118,8 @@ pub fn bounded_edit_distance_ascii_ignore_case(
 ) -> usize {
     let al = a.len();
     let bl = b_lower.len();
-    let inf = max_dist + 1;
+    let max_dist = max_dist.min(al.max(bl));
+    let inf = max_dist.saturating_add(1);
     if al.abs_diff(bl) > max_dist {
         return inf;
     }
@@ -199,7 +200,8 @@ pub fn bounded_edit_distance_with_buf(
 ) -> usize {
     let al = a.len();
     let bl = b.len();
-    let inf = max_dist + 1;
+    let max_dist = max_dist.min(al.max(bl));
+    let inf = max_dist.saturating_add(1);
     if al.abs_diff(bl) > max_dist {
         return inf;
     }
@@ -348,5 +350,17 @@ mod tests {
                 );
             }
         }
+        // Public API must never overflow when callers pass `usize::MAX`.
+        assert_eq!(bounded_edit_distance("kitten", "sitting", usize::MAX), 3);
+        assert_eq!(
+            bounded_edit_distance_ascii_ignore_case(
+                b"Kitten",
+                b"sitting",
+                usize::MAX,
+                &mut prev,
+                &mut cur,
+            ),
+            3
+        );
     }
 }

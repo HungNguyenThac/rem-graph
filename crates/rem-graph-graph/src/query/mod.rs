@@ -279,11 +279,13 @@ fn seed_qualified_nodes(
                 matched.push(node);
             }
         }
-        if let Some(last) = segments_from_end(token).next() {
-            for node in store.nodes_by_name(last)? {
-                if matches_filters(&node)
-                    && (node.qualified_name == token
-                        || matches_qualified_suffix(token, &node.qualified_name))
+        let mut rev = segments_from_end(token);
+        if let (Some(last), Some(second_last)) = (rev.next(), rev.next()) {
+            for node in
+                store.nodes_by_name_with_context(last, second_last, false, kinds, languages)?
+            {
+                if (node.qualified_name == token
+                    || matches_qualified_suffix(token, &node.qualified_name))
                     && seen_local.insert(node.id.clone())
                 {
                     matched.push(node);
@@ -406,15 +408,18 @@ fn search_nodes_fuzzy(
         return Ok(Vec::new());
     }
     let lowered = text.to_lowercase();
+    let orig_char_len = text.chars().count();
     let query_char_len = lowered.chars().count();
     let max_dist = if query_char_len <= 4 { 1 } else { 2 };
     let is_ascii_query = text.is_ascii();
-    // Non-ASCII queries may match candidates whose lowercase expands (e.g. `İ` -> `i\u{0307}`),
-    // so widen `min_len` by 1 when the query contains non-ASCII characters.
+    // Non-ASCII queries/candidates can expand on lowercase (e.g. `İ` -> `i\u{0307}`),
+    // so anchor `min_len` on the shorter of original vs lowercased length and widen by 1.
     let min_len = if is_ascii_query {
         query_char_len.saturating_sub(max_dist)
     } else {
-        query_char_len.saturating_sub(max_dist + 1)
+        orig_char_len
+            .min(query_char_len)
+            .saturating_sub(max_dist + 1)
     };
     let max_len = query_char_len + max_dist;
 

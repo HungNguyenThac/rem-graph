@@ -737,6 +737,60 @@ impl Store {
         Ok(out)
     }
 
+    /// Count definitions with `name` inside `file_path`, and how many of them
+    /// share `qualified_name`. Used only for overloaded Turn-2 hints (`count >
+    /// BATCH_OVERLOAD_CAP`) so `disambiguate_batch_hints` never emits a
+    /// `file#Symbol` pin that still exceeds the batch overload cap inside one
+    /// file. Uses `idx_nodes_file_path` / `idx_nodes_name` with zero row
+    /// deserialization or temp B-tree.
+    pub fn same_file_name_overload(
+        &self,
+        file_path: &str,
+        name: &str,
+        qualified_name: &str,
+    ) -> rusqlite::Result<(usize, usize)> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT COUNT(*), COALESCE(SUM(CASE WHEN qualified_name = ?3 THEN 1 ELSE 0 END), 0) \
+             FROM nodes WHERE file_path = ?1 AND name = ?2",
+        )?;
+        stmt.query_row(params![file_path, name, qualified_name], |row| {
+            let same_file: i64 = row.get(0)?;
+            let same_qname: i64 = row.get(1)?;
+            Ok((same_file.max(0) as usize, same_qname.max(0) as usize))
+        })
+    }
+
+    /// Qualified-lookup B-Tree seek on `idx_nodes_name` (`name = ?1`) with
+    /// SQLite-side `instr` pre-filtering on `qualified_name` (and optionally
+    /// `file_path`) plus kind/language filters, avoiding deserializing
+    /// thousands of unrelated `Node` rows on hot trailing names like `new`.
+    pub fn nodes_by_name_with_context(
+        &self,
+        name: &str,
+        context_segment: &str,
+        include_file_path: bool,
+        kinds: &[NodeKind],
+        languages: &[Language],
+    ) -> rusqlite::Result<Vec<Node>> {
+        let mut sql = if include_file_path {
+            "SELECT * FROM nodes WHERE name = ? AND (instr(qualified_name, ?) > 0 OR instr(file_path, ?) > 0)"
+                .to_string()
+        } else {
+            "SELECT * FROM nodes WHERE name = ? AND instr(qualified_name, ?) > 0".to_string()
+        };
+        let mut params: Vec<Box<dyn ToSql>> = Vec::with_capacity(3 + kinds.len() + languages.len());
+        params.push(Box::new(name.to_string()));
+        params.push(Box::new(context_segment.to_string()));
+        if include_file_path {
+            params.push(Box::new(context_segment.to_string()));
+        }
+        append_kind_language_filters(&mut sql, &mut params, "kind", "language", kinds, languages);
+        let mut stmt = self.conn.prepare(&sql)?;
+        let param_refs: Vec<&dyn ToSql> = params.iter().map(AsRef::as_ref).collect();
+        let rows = stmt.query_map(param_refs.as_slice(), row_to_node)?;
+        rows.collect()
+    }
+
     /// Callable/variable/constant definitions whose name CONTAINS `needle` as a
     /// substring, fetched as a SEPARATE batch from the FTS/LIKE ladder
     /// (upstream `1de7e8f` #1319 plus v1.6.0 variable seeding).
@@ -5313,6 +5367,65 @@ mod tests {
         assert!(
             !plan.iter().any(|l| l.contains("TEMP B-TREE")),
             "expected zero temp B-tree, got {plan:?}"
+        );
+    }
+
+    #[test]
+    fn same_file_name_overload_and_nodes_by_name_with_context_seek_indexes() {
+        let mut store = store("same-file-and-context");
+        let mut a1 = node("method:a1", "poll_write", "src/io.rs");
+        a1.qualified_name = "BoxImpl::poll_write".to_string();
+        let mut a2 = node("method:a2", "poll_write", "src/io.rs");
+        a2.qualified_name = "PinImpl::poll_write".to_string();
+        let mut a3 = node("method:a3", "poll_write", "src/io.rs");
+        a3.qualified_name = "PinImpl::poll_write".to_string();
+        let mut b1 = node("method:b1", "poll_write", "src/other.rs");
+        b1.qualified_name = "Other::poll_write".to_string();
+        let mut path_match = node("fn:widget-render", "render", "src/widget.rs");
+        path_match.qualified_name = "render".to_string();
+        let mut other_render = node("fn:other-render", "render", "src/other.rs");
+        other_render.qualified_name = "render".to_string();
+        store
+            .upsert_nodes(&[a1, a2, a3, b1, path_match, other_render])
+            .unwrap();
+
+        assert_eq!(
+            store
+                .same_file_name_overload("src/io.rs", "poll_write", "BoxImpl::poll_write")
+                .unwrap(),
+            (3, 1)
+        );
+        assert_eq!(
+            store
+                .same_file_name_overload("src/io.rs", "poll_write", "PinImpl::poll_write")
+                .unwrap(),
+            (3, 2)
+        );
+
+        let q_only = store
+            .nodes_by_name_with_context("poll_write", "PinImpl", false, &[], &[])
+            .unwrap();
+        assert_eq!(q_only.len(), 2);
+
+        let with_path = store
+            .nodes_by_name_with_context("render", "widget", true, &[], &[])
+            .unwrap();
+        assert_eq!(with_path.len(), 1);
+        assert_eq!(with_path[0].id, "fn:widget-render");
+
+        let ctx_plan: Vec<String> = store
+            .conn
+            .prepare(
+                "EXPLAIN QUERY PLAN SELECT * FROM nodes WHERE name = ? AND instr(qualified_name, ?) > 0",
+            )
+            .unwrap()
+            .query_map(params!["poll_write", "PinImpl"], |r| r.get::<_, String>(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(
+            ctx_plan.iter().any(|l| l.contains("idx_nodes_name")),
+            "expected idx_nodes_name seek, got {ctx_plan:?}"
         );
     }
 
