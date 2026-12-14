@@ -12,9 +12,102 @@ pub(super) struct SkeletonSections<'a> {
     pub(super) boundaries: Option<&'a str>,
 }
 
+/// Returns true when `slice` starts with a Rust `#[cfg(...)]` attribute that
+/// gates test-only code (`#[cfg(test)]`, `#[cfg(all(..., test, ...))]`, or
+/// `#[cfg(any(..., test, ...))]`), while rejecting `#[cfg(not(test))]` and
+/// `#[cfg(all(..., not(test)))]`.
+fn is_cfg_test_attr(slice: &str) -> bool {
+    let Some(after_hash) = slice.strip_prefix("#[") else {
+        return false;
+    };
+    let Some(after_cfg) = after_hash.trim_start().strip_prefix("cfg(") else {
+        return false;
+    };
+    let bytes = after_cfg.as_bytes();
+    let mut depth = 1usize;
+    let mut in_str = false;
+    let mut i = 0usize;
+    let mut close_pos = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_str {
+            if b == b'\\' {
+                i = (i + 2).min(bytes.len());
+                continue;
+            }
+            if b == b'"' {
+                in_str = false;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'"' => in_str = true,
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    close_pos = Some(i);
+                    break;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let Some(end) = close_pos else {
+        return false;
+    };
+    let inner = after_cfg[..end].trim();
+    if inner == "test" {
+        return true;
+    }
+    let list_body = inner
+        .strip_prefix("all(")
+        .or_else(|| inner.strip_prefix("any("))
+        .and_then(|s| s.strip_suffix(')'));
+    let Some(body) = list_body else {
+        return false;
+    };
+    let mut arg_start = 0usize;
+    let mut pdepth = 0usize;
+    let mut instr = false;
+    let bbytes = body.as_bytes();
+    let mut k = 0usize;
+    while k < bbytes.len() {
+        let b = bbytes[k];
+        if instr {
+            if b == b'\\' {
+                k = (k + 2).min(bbytes.len());
+                continue;
+            }
+            if b == b'"' {
+                instr = false;
+            }
+            k += 1;
+            continue;
+        }
+        match b {
+            b'"' => instr = true,
+            b'(' => pdepth += 1,
+            b')' => pdepth = pdepth.saturating_sub(1),
+            b',' if pdepth == 0 => {
+                if body[arg_start..k].trim() == "test" {
+                    return true;
+                }
+                arg_start = k + 1;
+            }
+            _ => {}
+        }
+        k += 1;
+    }
+    body[arg_start..].trim() == "test"
+}
+
 /// Collect sorted, disjoint 1-based `(start_line, end_line)` spans for inline
-/// `#[cfg(test)]` / `#[cfg(all(test, ...))]` block items (`mod tests { ... }`,
-/// `#[cfg(test)] fn helper() { ... }`) in a Rust source file.
+/// `#[cfg(test)]` / `#[cfg(all(..., test))]` / `#[cfg(any(..., test))]` block
+/// items (`mod tests { ... }`, `#[cfg(test)] fn helper() { ... }`) in a Rust
+/// source file.
 ///
 /// Uses a single-pass `O(n)` lexical scan ignoring comments, strings, raw
 /// strings, and char literals so that:
@@ -137,7 +230,9 @@ fn rust_cfg_test_spans(file_path: &str, content: Option<&str>) -> Vec<(i64, i64)
         // Char literal vs lifetime (`'a` / `'static`)
         if b == b'\'' {
             if i + 1 < len && bytes[i + 1] == b'\\' {
-                let mut j = i + 2;
+                // Skip `'\` plus the escaped byte (e.g. `'\''`, `'\\'`) before
+                // scanning for the closing `'`.
+                let mut j = (i + 3).min(len);
                 while j < len && bytes[j] != b'\n' {
                     if bytes[j] == b'\'' {
                         i = j + 1;
@@ -178,10 +273,7 @@ fn rust_cfg_test_spans(file_path: &str, content: Option<&str>) -> Vec<(i64, i64)
             continue;
         }
 
-        if pending_attr_line.is_none()
-            && b == b'#'
-            && (text[i..].starts_with("#[cfg(test)]") || text[i..].starts_with("#[cfg(all(test,"))
-        {
+        if pending_attr_line.is_none() && b == b'#' && is_cfg_test_attr(&text[i..]) {
             pending_attr_line = Some(line);
             attr_bracket_depth = 1;
             i += 2; // consume `#[`
@@ -247,6 +339,26 @@ fn is_primary_skeleton_kind(kind: NodeKind) -> bool {
 }
 
 impl RemGraphEngine {
+    /// Lazily compute and cache inline `#[cfg(test)]` spans for a single `.rs`
+    /// file so files omitted past `max_chars` or hint selection are never read
+    /// from disk, SHA-256 hashed, or lexically scanned.
+    fn cfg_test_spans_cached<'c>(
+        &self,
+        cache: &'c mut HashMap<String, Vec<(i64, i64)>>,
+        file_path: &str,
+    ) -> &'c [(i64, i64)] {
+        if !cache.contains_key(file_path) {
+            let val = if file_path.ends_with(".rs") {
+                let probe = self.project_source(file_path);
+                rust_cfg_test_spans(file_path, probe.content.as_deref())
+            } else {
+                Vec::new()
+            };
+            cache.insert(file_path.to_string(), val);
+        }
+        cache.get(file_path).map(Vec::as_slice).unwrap_or(&[])
+    }
+
     /// Render `rem_graph_explore` in `"skeleton"` mode: header, optional flow
     /// block, blast radius, relationships (always on), dynamic boundaries, and
     /// `### Relevant Files & Symbols` with 120-char signatures and `:start-end`
@@ -270,29 +382,12 @@ impl RemGraphEngine {
             }
         }
 
-        // Cache inline `#[cfg(test)]` spans per file using memoized `project_source`.
+        // Lazy cache of inline `#[cfg(test)]` spans — populated on demand only
+        // for files actually inspected for hints or rendered before `max_chars`.
         let mut cfg_test_spans: HashMap<String, Vec<(i64, i64)>> = HashMap::new();
-        for file_path in file_order.iter().map(|p| p.as_str()).chain(
-            subgraph
-                .exact_ids
-                .iter()
-                .chain(&subgraph.roots)
-                .filter_map(|id| subgraph.node(id).map(|n| n.file_path.as_str())),
-        ) {
-            if cfg_test_spans.contains_key(file_path) {
-                continue;
-            }
-            let val = if file_path.ends_with(".rs") {
-                let probe = self.project_source(file_path);
-                rust_cfg_test_spans(file_path, probe.content.as_deref())
-            } else {
-                Vec::new()
-            };
-            cfg_test_spans.insert(file_path.to_string(), val);
-        }
 
         let hint_symbols =
-            self.skeleton_hint_symbols(subgraph, &by_file, file_order, &cfg_test_spans, 4);
+            self.skeleton_hint_symbols(subgraph, &by_file, file_order, &mut cfg_test_spans, 4);
         let hint_list = if hint_symbols.is_empty() {
             "...".to_string()
         } else {
@@ -354,10 +449,7 @@ impl RemGraphEngine {
                 // would send the caller to the wrong lines: names only then.
                 let source = self.project_source(file_path);
                 let stale = source.content.is_none() || source.is_possibly_drifted();
-                let file_cfg_spans = cfg_test_spans
-                    .get(file_path.as_str())
-                    .map(Vec::as_slice)
-                    .unwrap_or(&[]);
+                let file_cfg_spans = self.cfg_test_spans_cached(&mut cfg_test_spans, file_path);
                 let file_nodes = by_file
                     .get(file_path.as_str())
                     .map(Vec::as_slice)
@@ -467,16 +559,15 @@ impl RemGraphEngine {
         subgraph: &'a ExploreSubgraph,
         by_file: &HashMap<&str, Vec<&'a Node>>,
         file_order: &[&String],
-        cfg_test_spans: &HashMap<String, Vec<(i64, i64)>>,
+        cfg_test_spans: &mut HashMap<String, Vec<(i64, i64)>>,
         cap: usize,
     ) -> Vec<String> {
-        fn push_cand<'a>(
-            candidates: &mut Vec<&'a Node>,
-            seen_ids: &mut HashSet<&'a str>,
-            cfg_test_spans: &HashMap<String, Vec<(i64, i64)>>,
-            n: &'a Node,
-            allow_test: bool,
-        ) {
+        let candidate_goal = cap.saturating_mul(2);
+        let push_cand = |candidates: &mut Vec<&'a Node>,
+                         seen_ids: &mut HashSet<&'a str>,
+                         cfg_test_spans: &mut HashMap<String, Vec<(i64, i64)>>,
+                         n: &'a Node,
+                         allow_test: bool| {
             if matches!(
                 n.kind,
                 NodeKind::File | NodeKind::Import | NodeKind::Export | NodeKind::Parameter
@@ -484,17 +575,16 @@ impl RemGraphEngine {
             {
                 return;
             }
-            let spans = cfg_test_spans
-                .get(n.file_path.as_str())
-                .map(Vec::as_slice)
-                .unwrap_or(&[]);
-            if !allow_test && is_inline_test_symbol(n, spans) {
-                return;
+            if !allow_test {
+                let spans = self.cfg_test_spans_cached(cfg_test_spans, &n.file_path);
+                if is_inline_test_symbol(n, spans) {
+                    return;
+                }
             }
             if seen_ids.insert(n.id.as_str()) {
                 candidates.push(n);
             }
-        }
+        };
 
         let mut candidates: Vec<&'a Node> = Vec::new();
         let mut seen_ids: HashSet<&'a str> = HashSet::new();
@@ -507,13 +597,19 @@ impl RemGraphEngine {
         }
         // 2. Production roots next (excluding inline `#[cfg(test)]` helpers like `render_ctx`).
         for id in &subgraph.roots {
+            if candidates.len() >= candidate_goal {
+                break;
+            }
             if let Some(n) = subgraph.node(id) {
                 push_cand(&mut candidates, &mut seen_ids, cfg_test_spans, n, false);
             }
         }
-        // 3. Production primary symbols from top-ranked files.
-        if candidates.len() < cap * 2 {
+        // 3. Production primary symbols from top-ranked files (bounded early exit).
+        if candidates.len() < candidate_goal {
             for file_path in file_order {
+                if candidates.len() >= candidate_goal {
+                    break;
+                }
                 let Some(nodes) = by_file.get(file_path.as_str()) else {
                     continue;
                 };
@@ -530,17 +626,26 @@ impl RemGraphEngine {
                 });
                 for n in sorted {
                     push_cand(&mut candidates, &mut seen_ids, cfg_test_spans, n, false);
+                    if candidates.len() >= candidate_goal {
+                        break;
+                    }
                 }
             }
         }
         // 4. Fallback if the entire subgraph consists only of test symbols or non-primary kinds.
         if candidates.is_empty() {
             for id in &subgraph.roots {
+                if candidates.len() >= candidate_goal {
+                    break;
+                }
                 if let Some(n) = subgraph.node(id) {
                     push_cand(&mut candidates, &mut seen_ids, cfg_test_spans, n, true);
                 }
             }
             for file_path in file_order {
+                if candidates.len() >= candidate_goal {
+                    break;
+                }
                 if let Some(nodes) = by_file.get(file_path.as_str()) {
                     let mut sorted = nodes.clone();
                     sorted.sort_by(|a, b| {
@@ -551,6 +656,9 @@ impl RemGraphEngine {
                     });
                     for n in sorted {
                         push_cand(&mut candidates, &mut seen_ids, cfg_test_spans, n, true);
+                        if candidates.len() >= candidate_goal {
+                            break;
+                        }
                     }
                 }
             }
@@ -728,6 +836,20 @@ fn prod_after() {}
 mod tests {
     fn render_ctx() {}
 }
+#[cfg(all(feature = \"full\", test))]
+mod feature_tests {
+    fn escaped_quotes() {
+        let _arr = ['\\'','{'];
+        let _b = matches!(b'x', b'\\''|b'{');
+    }
+}
+#[cfg(not(test))]
+fn prod_not_test() {}
+#[cfg(any(test, feature = \"test-util\"))]
+mod test_utils {
+    fn util_helper() {}
+}
+fn prod_final() {}
 ";
         let spans = rust_cfg_test_spans("src/engine.rs", Some(src));
         assert!(!line_in_spans(5, &spans), "const A must be prod: {spans:?}");
@@ -743,6 +865,22 @@ mod tests {
             "prod_after after single_test_fn must be prod: {spans:?}"
         );
         assert!(line_in_spans(24, &spans), "render_ctx must be test");
+        assert!(
+            line_in_spans(28, &spans),
+            "escaped_quotes in #[cfg(all(feature, test))] must be test: {spans:?}"
+        );
+        assert!(
+            !line_in_spans(34, &spans),
+            "prod_not_test after escaped quotes + #[cfg(not(test))] must stay prod: {spans:?}"
+        );
+        assert!(
+            line_in_spans(37, &spans),
+            "util_helper in #[cfg(any(test, ...))] must be test: {spans:?}"
+        );
+        assert!(
+            !line_in_spans(39, &spans),
+            "prod_final after test_utils must stay prod: {spans:?}"
+        );
         assert!(rust_cfg_test_spans("src/engine.ts", Some(src)).is_empty());
     }
 
@@ -935,6 +1073,31 @@ mod tests {
         assert!(
             tight.ends_with("(CLI `--full`) for full source."),
             "hint truncated under tight UTF-8 budget: {tight}"
+        );
+
+        // Lazy `cfg_test_spans`: a later `.rs` file omitted past `max_chars`
+        // must NOT be read into `source_probes`.
+        engine.source_probes.borrow_mut().clear();
+        let omitted_path = "src/unreached.rs".to_string();
+        std::fs::write(base.join(&omitted_path), "pub fn unreached() {}\n").unwrap();
+        let file_refs_with_tail = vec![&sg.file_order[0], &omitted_path];
+        let _ = engine.render_explore_skeleton(
+            SkeletonSections {
+                header_lines: &["## Exploration: tight".to_string()],
+                blast: None,
+                relationships: None,
+                boundaries: None,
+            },
+            &sg,
+            &file_refs_with_tail,
+            300,
+        );
+        assert!(
+            !engine
+                .source_probes
+                .borrow()
+                .contains_key("src/unreached.rs"),
+            "omitted file past max_chars must not be eagerly read or scanned"
         );
 
         let _ = std::fs::remove_dir_all(&base);
