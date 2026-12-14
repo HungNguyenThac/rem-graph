@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use rem_graph_core::types::Node;
 use rem_graph_graph::graph::GraphTraverser;
 
-use super::{RemGraphEngine, file_path_matches_hint, matches_symbol, split_erlang_arity};
+use super::{RemGraphEngine, file_path_matches_hint};
 use crate::node::{
     BATCH_MAX_CHARS, BATCH_OVERLOAD_CAP, NodeRenderOpts, OVERLOAD_LIST_CAP, cut_to_byte_budget,
     format_overload_locator,
@@ -67,9 +67,9 @@ impl RemGraphEngine {
     /// 4. Fetches direct callers & callees in 1 batched `GraphTraverser` round
     ///    for only the surviving non-overloaded nodes (<= 30 nodes).
     /// 5. Streams rendered sections within [`BATCH_MAX_CHARS`] (24,000 B) on
-    ///    target boundaries, never reading disk for budget-omitted targets, and
-    ///    recording `note_symbols` / `load_node_term_labels` ONLY for emitted
-    ///    non-overloaded nodes.
+    ///    target boundaries, stopping before reading disk for subsequent
+    ///    budget-omitted targets, and recording `note_symbols` /
+    ///    `load_node_term_labels` ONLY for emitted non-overloaded nodes.
     pub(super) fn handle_node_symbols_batched(
         &self,
         names: &[&str],
@@ -92,33 +92,24 @@ impl RemGraphEngine {
             .collect();
         let by_id = self.store.nodes_by_ids(&id_candidates)?;
 
-        let mut lookup_names: Vec<&str> = Vec::with_capacity(parsed_targets.len() * 2);
+        let mut bare_lookup_names: Vec<&str> = Vec::with_capacity(parsed_targets.len());
         for &(_, _, sym) in &parsed_targets {
-            if by_id.contains_key(sym) {
+            if by_id.contains_key(sym) || sym.contains(['.', '/', ':']) {
                 continue;
             }
-            lookup_names.push(sym);
-            let base = split_erlang_arity(sym).map_or(sym, |(b, _)| b);
-            if base != sym {
-                lookup_names.push(base);
-            }
-            if let Some(last) = base.rsplit(['.', '/', ':']).find(|part| !part.is_empty())
-                && last != sym
-                && last != base
-            {
-                lookup_names.push(last);
-            }
+            bare_lookup_names.push(sym);
         }
-        let by_name = if lookup_names.is_empty() {
+        let by_name = if bare_lookup_names.is_empty() {
             HashMap::new()
         } else {
-            self.store.nodes_by_names(lookup_names)?
+            self.store.nodes_by_names(bare_lookup_names)?
         };
 
         // 2. Resolve each target, apply file pin(s), enforce overload cap, and dedup.
         let mut items: Vec<(&str, TargetResolution)> = Vec::with_capacity(parsed_targets.len());
         let mut any_resolved = false;
         let mut claimed_ids: HashSet<String> = HashSet::new();
+        let mut seen_overloaded: HashSet<(Option<&str>, &str)> = HashSet::new();
         let mut render_nodes: Vec<Node> = Vec::new();
         let mut batch_ids: HashSet<String> = HashSet::new();
 
@@ -127,32 +118,11 @@ impl RemGraphEngine {
                 vec![node.clone()]
             } else {
                 let is_qualified = sym.contains(['.', '/', ':']);
-                let mut exact = Vec::new();
-                if !is_qualified {
-                    if let Some(rows) = by_name.get(sym) {
-                        exact.extend(rows.iter().cloned());
-                    }
+                let mut exact = if !is_qualified {
+                    by_name.get(sym).cloned().unwrap_or_default()
                 } else {
-                    let mut seen_local: HashSet<String> = HashSet::new();
-                    let base = split_erlang_arity(sym).map_or(sym, |(b, _)| b);
-                    let last = base.rsplit(['.', '/', ':']).find(|part| !part.is_empty());
-                    for key in [Some(sym), Some(base), last].into_iter().flatten() {
-                        if let Some(rows) = by_name.get(key) {
-                            for node in rows {
-                                if matches_symbol(node, sym) && seen_local.insert(node.id.clone()) {
-                                    exact.push(node.clone());
-                                }
-                            }
-                        }
-                    }
-                    exact.sort_by(|a, b| {
-                        (&a.file_path, a.start_line, &a.id).cmp(&(
-                            &b.file_path,
-                            b.start_line,
-                            &b.id,
-                        ))
-                    });
-                }
+                    self.find_exact_symbol_nodes(sym)?
+                };
                 if exact.is_empty() {
                     self.find_symbol_matches(sym)?
                 } else {
@@ -182,6 +152,9 @@ impl RemGraphEngine {
                 });
                 if matches.is_empty() {
                     let scope = match (inline_file, file_hint) {
+                        (Some(inline), Some(top)) if inline != top => {
+                            format!(" in \"{inline}\" (and \"{top}\")")
+                        }
                         (Some(f), _) | (None, Some(f)) => format!(" in \"{f}\""),
                         (None, None) => String::new(),
                     };
@@ -197,7 +170,11 @@ impl RemGraphEngine {
 
             // Overload guard BEFORE any disk read, trail SQL, or flow/staleness tracking.
             if matches.len() > BATCH_OVERLOAD_CAP {
-                items.push((raw, TargetResolution::Overloaded(matches)));
+                if seen_overloaded.insert((inline_file, sym)) {
+                    items.push((raw, TargetResolution::Overloaded(matches)));
+                } else {
+                    items.push((raw, TargetResolution::Duplicate));
+                }
                 continue;
             }
 
@@ -544,15 +521,23 @@ mod tests {
         assert!(pinned_text.contains("src/n_3.rs:1"));
         assert!(pinned_text.contains("{ 3 }"));
 
-        // 4. Batch `["new", "default_fn", "default_fn", "function:def"]`:
-        //    `new` downgraded (0 disk read on n_*.rs), `default_fn` rendered ONCE!
+        // 4. Batch `["new", "new", "default_fn", "default_fn", "function:def"]`:
+        //    `new` downgraded & deduplicated (0 disk read on n_*.rs, canonical path order),
+        //    `default_fn` rendered ONCE!
         let batch = engine.execute(
             "rem_graph_node",
-            &json!({ "symbols": ["new", "default_fn", "default_fn", "function:def"] }),
+            &json!({ "symbols": ["new", "new", "default_fn", "default_fn", "function:def"] }),
         );
         let batch_text = &batch.content[0].text;
         assert!(batch_text.len() <= BATCH_MAX_CHARS);
-        assert!(batch_text.contains("15 definitions named \"new\""));
+        assert_eq!(
+            batch_text.matches("15 definitions named \"new\"").count(),
+            1
+        );
+        assert!(
+            batch_text.contains("src/n_0.rs:1\n- `new` (function) — src/n_1.rs:1"),
+            "overload locator must be deterministically sorted by file_path:\n{batch_text}"
+        );
         assert_eq!(batch_text.matches("## default_fn (function)").count(), 1);
         assert!(!engine.source_probes.borrow().contains_key("src/n_0.rs"));
 

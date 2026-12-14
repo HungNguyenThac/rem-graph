@@ -1606,10 +1606,16 @@ impl RemGraphEngine {
                 .cloned()
                 .collect();
             if pinned.is_empty() {
-                let display_file = inline_file.or(file_hint);
-                let scope = match (display_file, line_hint) {
-                    (Some(file), Some(line)) => format!(" in \"{file}\" at line {line}"),
-                    (Some(file), None) => format!(" in \"{file}\""),
+                let file_scope = match (inline_file, file_hint) {
+                    (Some(inline), Some(top)) if inline != top => {
+                        Some(format!("\"{inline}\" (and \"{top}\")"))
+                    }
+                    (Some(file), _) | (None, Some(file)) => Some(format!("\"{file}\"")),
+                    (None, None) => None,
+                };
+                let scope = match (file_scope, line_hint) {
+                    (Some(file), Some(line)) => format!(" in {file} at line {line}"),
+                    (Some(file), None) => format!(" in {file}"),
                     (None, Some(line)) => format!(" at line {line}"),
                     (None, None) => String::new(),
                 };
@@ -4132,38 +4138,61 @@ impl RemGraphEngine {
         paths.sort_unstable();
         paths.dedup();
         let stored = self.store.generated_paths_among(&paths)?;
-        // ASCENDING on "is generated", so `false` (0) comes first.
-        nodes.sort_by_key(|n| {
-            u8::from(is_generated_file(&n.file_path) || stored.contains(&n.file_path))
+        // ASCENDING on "is generated" (`false` first), with a canonical
+        // `(file_path, start_line, id)` tie-breaker so unordered SQLite rowid
+        // scans never leak into overload locators or multi-match output.
+        nodes.sort_by(|a, b| {
+            let a_gen = u8::from(is_generated_file(&a.file_path) || stored.contains(&a.file_path));
+            let b_gen = u8::from(is_generated_file(&b.file_path) || stored.contains(&b.file_path));
+            a_gen.cmp(&b_gen).then_with(|| {
+                (&a.file_path, a.start_line, &a.id).cmp(&(&b.file_path, b.start_line, &b.id))
+            })
         });
         Ok(())
     }
 
     /// Exact B-Tree index seek (`idx_nodes_name`) for a bare or qualified symbol
-    /// (`Type::method`, `Class.method`, `mod/fn/arity`), avoiding FTS5 `LIMIT 50`
-    /// truncation on overloaded trailing names.
-    fn find_exact_symbol_nodes(&self, symbol: &str) -> anyhow::Result<Vec<Node>> {
-        let mut lookup_names: Vec<&str> = vec![symbol];
+    /// (`Type::method`, `Class.method`, `mod/fn/arity`), pushing the enclosing
+    /// segment filter into SQLite (`instr`) so hot trailing names like `new`
+    /// do not deserialize thousands of unrelated `Node` rows into Rust.
+    pub(super) fn find_exact_symbol_nodes(&self, symbol: &str) -> anyhow::Result<Vec<Node>> {
         let base = split_erlang_arity(symbol).map_or(symbol, |(b, _)| b);
-        if base != symbol {
-            lookup_names.push(base);
-        }
-        if let Some(last) = base.rsplit(['.', '/', ':']).find(|part| !part.is_empty())
-            && last != symbol
-            && last != base
-        {
-            lookup_names.push(last);
-        }
-        let by_name = self.store.nodes_by_names(lookup_names)?;
+        let mut rev = base.rsplit(['.', '/', ':']).filter(|part| !part.is_empty());
+        let last = rev.next();
+        let second_last = rev.next();
+
         let mut exact: Vec<Node> = Vec::new();
         let mut seen: HashSet<String> = HashSet::new();
-        for nodes in by_name.into_values() {
+
+        // Direct exact-name lookup (e.g. bare names or literal qualified names stored in `name`).
+        let mut direct_names: Vec<&str> = vec![symbol];
+        if base != symbol {
+            direct_names.push(base);
+        }
+        for nodes in self.store.nodes_by_names(direct_names)?.into_values() {
             for node in nodes {
                 if matches_symbol(&node, symbol) && seen.insert(node.id.clone()) {
                     exact.push(node);
                 }
             }
         }
+
+        // Qualified trailing-segment seek with SQLite-side `instr` pre-filter on
+        // `qualified_name` / `file_path` (100% sound superset of `matches_symbol`).
+        if let (Some(last_seg), Some(ctx_seg)) = (last, second_last)
+            && last_seg != symbol
+            && last_seg != base
+        {
+            for node in self
+                .store
+                .nodes_by_name_with_context(last_seg, ctx_seg, true, &[], &[])?
+            {
+                if matches_symbol(&node, symbol) && seen.insert(node.id.clone()) {
+                    exact.push(node);
+                }
+            }
+        }
+
         exact.sort_by(|a, b| {
             (&a.file_path, a.start_line, &a.id).cmp(&(&b.file_path, b.start_line, &b.id))
         });

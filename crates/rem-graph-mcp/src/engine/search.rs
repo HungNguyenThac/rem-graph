@@ -63,6 +63,8 @@ pub fn search_with_terms(
     }
 
     let limit = options.limit.unwrap_or(100).max(0) as usize;
+    let offset = options.offset.unwrap_or(0).max(0) as usize;
+    let target_total = offset.saturating_add(limit);
     let merged_kinds: Vec<NodeKind> = if !parsed.kinds.is_empty() {
         merge_unique(&options.kinds, &parsed.kinds)
     } else {
@@ -106,16 +108,30 @@ pub fn search_with_terms(
                 continue;
             }
             defs.retain(|n| {
-                (merged_kinds.is_empty() || merged_kinds.contains(&n.kind))
-                    && (merged_languages.is_empty() || merged_languages.contains(&n.language))
-                    && (path_filters_lower.is_empty()
-                        || path_filters_lower
-                            .iter()
-                            .any(|p| n.file_path.to_lowercase().contains(p.as_str())))
-                    && (name_filters_lower.is_empty()
-                        || name_filters_lower
-                            .iter()
-                            .any(|nf| n.name.to_lowercase().contains(nf.as_str())))
+                if !(merged_kinds.is_empty() || merged_kinds.contains(&n.kind))
+                    || !(merged_languages.is_empty() || merged_languages.contains(&n.language))
+                {
+                    return false;
+                }
+                if !path_filters_lower.is_empty() {
+                    let fp_lower = n.file_path.to_lowercase();
+                    if !path_filters_lower
+                        .iter()
+                        .any(|p| fp_lower.contains(p.as_str()))
+                    {
+                        return false;
+                    }
+                }
+                if !name_filters_lower.is_empty() {
+                    let name_lower = n.name.to_lowercase();
+                    if !name_filters_lower
+                        .iter()
+                        .any(|nf| name_lower.contains(nf.as_str()))
+                    {
+                        return false;
+                    }
+                }
+                true
             });
             // Keep production, non-deprioritized, non-generated definitions ahead of
             // test/generated/deprioritized copies, with deterministic tie-breaking.
@@ -144,29 +160,33 @@ pub fn search_with_terms(
     }
 
     let has_term_hits = !term_hits.is_empty();
-    let mut results: Vec<SearchResult> = term_hits
+    let mut combined: Vec<SearchResult> = term_hits
         .into_iter()
-        .take(limit)
+        .take(target_total)
         .enumerate()
         .map(|(idx, node)| SearchResult {
             node,
-            score: 1000.0 - idx as f64,
+            score: 1000.0 / (1.0 + idx as f64 * 0.001),
         })
         .collect();
 
-    if results.len() < limit {
+    if combined.len() < target_total {
         let mut backfill_opts = options.clone();
+        backfill_opts.offset = Some(0);
+        backfill_opts.limit = Some(target_total.min(i64::MAX as usize) as i64);
         backfill_opts.skip_slow_fallbacks = has_term_hits;
         let lexical = search_nodes(store, query, &backfill_opts, project_name_tokens)?;
         for r in lexical {
-            if results.len() >= limit {
+            if combined.len() >= target_total {
                 break;
             }
             if seen_ids.insert(r.node.id.clone()) {
-                results.push(r);
+                combined.push(r);
             }
         }
     }
+
+    let results: Vec<SearchResult> = combined.into_iter().skip(offset).take(limit).collect();
 
     Ok(SearchWithTermsResult {
         results,
@@ -254,15 +274,38 @@ pub(crate) fn disambiguate_batch_hints(
     let mut out = Vec::with_capacity(chosen.len());
     let mut seen_hint: HashSet<String> = HashSet::new();
     for node in chosen {
-        let overloaded = stats_by_name
-            .get(&node.name)
-            .is_some_and(|&(count, multi_file)| count > BATCH_OVERLOAD_CAP || multi_file);
+        let stats = stats_by_name.get(&node.name).copied();
+        let overloaded =
+            stats.is_some_and(|(count, multi_file)| count > BATCH_OVERLOAD_CAP || multi_file);
         let hint = if overloaded {
-            let candidate_pin = format!("{}#{}", node.file_path, node.name);
-            if super::node_batch::parse_inline_file_pin(&candidate_pin).is_some() {
-                candidate_pin
+            let total_count = stats.map_or(0, |(c, _)| c);
+            // If total definitions exceed `BATCH_OVERLOAD_CAP`, check whether
+            // `file#name` itself still exceeds `BATCH_OVERLOAD_CAP` inside this
+            // single file (e.g. blanket trait impls like `io/async_write.rs#poll_write`).
+            let (same_file_count, same_qname_count) = if total_count > BATCH_OVERLOAD_CAP {
+                store
+                    .same_file_name_overload(&node.file_path, &node.name, &node.qualified_name)
+                    .unwrap_or((total_count, total_count))
             } else {
-                node.id.clone()
+                (1, 1)
+            };
+            if same_file_count > BATCH_OVERLOAD_CAP {
+                let q_pin = format!("{}#{}", node.file_path, node.qualified_name);
+                if same_qname_count <= BATCH_OVERLOAD_CAP
+                    && node.qualified_name != node.name
+                    && super::node_batch::parse_inline_file_pin(&q_pin).is_some()
+                {
+                    q_pin
+                } else {
+                    node.id.clone()
+                }
+            } else {
+                let candidate_pin = format!("{}#{}", node.file_path, node.name);
+                if super::node_batch::parse_inline_file_pin(&candidate_pin).is_some() {
+                    candidate_pin
+                } else {
+                    node.id.clone()
+                }
             }
         } else {
             node.name.clone()
@@ -526,6 +569,47 @@ mod tests {
             .unwrap();
         let extless = disambiguate_batch_hints(&store, &[&make_build, &method], 4);
         assert_eq!(extless, vec!["function:make-build", "increment"]);
+
+        // Single-file `> BATCH_OVERLOAD_CAP` (4 defs in ONE file, `multi_file == false`):
+        // (a) distinct `qualified_name` -> emits `file#QualifiedName` (Turn-2 safe);
+        // (b) colliding `qualified_name` (4 identical `poll_write` in one file) -> emits `node.id`.
+        let same_file_distinct: Vec<Node> = (0..4)
+            .map(|i| {
+                mk_node(
+                    &format!("method:at-{i}"),
+                    "at",
+                    &format!("Impl{i}::at"),
+                    "src/rebuild.rs",
+                    NodeKind::Method,
+                    10 + i,
+                )
+            })
+            .collect();
+        let same_file_colliding: Vec<Node> = (0..4)
+            .map(|i| {
+                mk_node(
+                    &format!("method:pw-{i}"),
+                    "poll_write",
+                    "AsyncWrite::poll_write",
+                    "src/io/async_write.rs",
+                    NodeKind::Method,
+                    20 + i,
+                )
+            })
+            .collect();
+        let mut extra = same_file_distinct.clone();
+        extra.extend(same_file_colliding.clone());
+        store.upsert_nodes(&extra).unwrap();
+
+        let single_file_hints = disambiguate_batch_hints(
+            &store,
+            &[&same_file_distinct[0], &same_file_colliding[0]],
+            4,
+        );
+        assert_eq!(
+            single_file_hints,
+            vec!["src/rebuild.rs#Impl0::at", "method:pw-0"]
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
