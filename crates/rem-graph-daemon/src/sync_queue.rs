@@ -891,7 +891,9 @@ mod tests {
 
         drop(held_turn);
         let deadline = Instant::now() + Duration::from_secs(2);
-        while cancel.active_syncs() > 0 && Instant::now() < deadline {
+        while (cancel.active_syncs() > 0 || coord.tracked_worktrees() > 0)
+            && Instant::now() < deadline
+        {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         assert_eq!(cancel.active_syncs(), 0);
