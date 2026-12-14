@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitepress";
-import type { DefaultTheme } from "vitepress";
+import type { DefaultTheme, HeadConfig } from "vitepress";
 import {
   LOCALE_SEO,
   type RouteSeoManifest,
@@ -96,8 +96,23 @@ function loadReleaseVersion(): string {
 
 const isProduction = process.env.SITE_TARGET === "production";
 const siteOrigin = resolveSiteOrigin(process.env.SITE_ORIGIN, isProduction);
+const cfWebAnalyticsToken = process.env.CF_WEB_ANALYTICS_TOKEN?.trim() ?? "";
 const routeSeoManifest = loadRouteSeoManifest();
 const releaseVersion = loadReleaseVersion();
+
+const productionAnalyticsHead: HeadConfig[] =
+  isProduction && cfWebAnalyticsToken
+    ? [
+        [
+          "script",
+          {
+            type: "module",
+            src: "https://static.cloudflareinsights.com/beacon.min.js",
+            "data-cf-beacon": JSON.stringify({ token: cfWebAnalyticsToken }),
+          },
+        ],
+      ]
+    : [];
 
 function makeSidebar(
   prefix: string,
@@ -281,6 +296,7 @@ export default defineConfig({
         ["meta", { name: "color-scheme", content: "light dark" }],
         ["link", { rel: "icon", type: "image/svg+xml", href: "/rem-graph-logo.svg" }],
         ["noscript", {}, '<link rel="stylesheet" href="/nojs-dark.css">'],
+        ...productionAnalyticsHead,
       ]
     : [
         ["meta", { name: "color-scheme", content: "light dark" }],

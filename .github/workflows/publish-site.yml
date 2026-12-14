@@ -113,6 +113,7 @@ jobs:
         env:
           SITE_TARGET: production
           SITE_ORIGIN: ${{ vars.SITE_ORIGIN || 'https://remgraph.example' }}
+          CF_WEB_ANALYTICS_TOKEN: ${{ vars.CF_WEB_ANALYTICS_TOKEN || '' }}
         run: |
           pnpm build --outDir ./dist-production
           python3 scripts/check-site-baseline.py dist-production production
