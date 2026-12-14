@@ -250,7 +250,7 @@ fn tools_list_matches_upstream_names_and_schemas() {
         .collect();
     assert_eq!(anames, gnames, "tool names + order match the golden");
 
-    // Descriptions, input schemas, and annotations must match the RemGraph-native golden.
+    // Descriptions, input schemas, annotations, and _meta must match the RemGraph-native golden.
     for (g, a) in golden_tools.iter().zip(actual_tools.iter()) {
         assert_eq!(
             g["description"], a["description"],
@@ -268,6 +268,11 @@ fn tools_list_matches_upstream_names_and_schemas() {
         assert_eq!(
             g["annotations"], a["annotations"],
             "annotations for {} must match the golden",
+            g["name"]
+        );
+        assert_eq!(
+            g["_meta"], a["_meta"],
+            "_meta for {} must match the golden",
             g["name"]
         );
     }

@@ -250,7 +250,8 @@ fn normalized_lines(t: &str) -> Vec<String> {
 /// using the SAME comparison `golden_mcp.rs` applies:
 /// - initialize: negotiated protocolVersion + capabilities + serverInfo.name +
 ///   instructions match.
-/// - tools/list: tool names + order + inputSchema value-equality.
+/// - tools/list: tool names + order + description + inputSchema + annotations
+///   + `_meta` value-equality.
 /// - tool results: content[0].type + isError + sorted non-empty text line-set.
 /// - errors: error.code + error.message.
 pub fn assert_parity(fixture: &str, old: &Value, new: &Value, ctx: &str) {
@@ -320,6 +321,11 @@ pub fn assert_parity(fixture: &str, old: &Value, new: &Value, ctx: &str) {
                 assert_eq!(
                     o["annotations"], n["annotations"],
                     "{ctx}: annotations for {} mismatch",
+                    o["name"]
+                );
+                assert_eq!(
+                    o["_meta"], n["_meta"],
+                    "{ctx}: _meta for {} mismatch",
                     o["name"]
                 );
             }

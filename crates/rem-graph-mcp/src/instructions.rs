@@ -1,16 +1,15 @@
 //! Server-level instructions emitted in the MCP `initialize` response.
 //!
-//! Ported from the upstream `SERVER_INSTRUCTIONS`
-//! (`upstream mcp/server-instructions.ts:18-78`), captured from the
-//! LIVE built server (`upstream bin/rem-graph.js serve --mcp`) so
-//! the byte content matches what `initialize` returned. The MCP client surfaces
-//! this in the agent's system prompt (see that file's doc comment).
+//! Originally ported from upstream `SERVER_INSTRUCTIONS`
+//! (`upstream mcp/server-instructions.ts:18-78`) and now maintained as a
+//! compressed RemGraph-native 2-turn workflow guide. The MCP client surfaces
+//! this in the agent's system prompt.
 //!
-//! The body diverges from upstream in four ways: it follows the tools the session
-//! lists ([`render_server_instructions`]), the `rem_graph_explore` text holds in
-//! both its `full` and `skeleton` modes, it routes to the narrowest tool first,
-//! as `skills/rem-graph/SKILL.md` does, where upstream says to call `explore`
-//! first, and it sends Markdown reads to `rem_graph_node`.
+//! Key behaviors: it follows the tools the session lists
+//! ([`render_server_instructions`]), documents `rem_graph_explore` in both
+//! `skeleton` and `full` modes, routes to the narrowest Turn-1 locator before
+//! batching `rem_graph_node(symbols: [...])` in Turn 2, and routes Markdown
+//! reads to `rem_graph_node`.
 //!
 //! One section is NOT upstream text: "Supported languages" (#671) is GENERATED
 //! from this build's own [`Language`] registry, so it
@@ -129,12 +128,12 @@ SQLite AST graph of symbols, edges, and files (sub-ms reads; ~1s watcher lag). U
 
 - **Known symbol(s) / node ID** → `rem_graph_node` (`symbol` or `symbols: [...]`; types return member outline).
 - **File / slice** → `rem_graph_node(file: ...)` (`path`, basename, or `path:start-end`; above `[node] large_file_lines` without `limit` returns a symbol map; `symbolsOnly: true` for map only).
-- **Markdown (`.md`/`.mdx`/`.markdown`)** → `rem_graph_node(file: ...)` for heading outline, then `symbols: ["<heading or section number>"]`. Use `rg` for literal text.
+- **Markdown (`.md`/`.mdx`/`.markdown`)** → `rem_graph_node(file: ...)` (root-relative path) for heading outline, then `symbols: ["<heading or section number>"]`. Use `rg` for literal text.
 - **Direct callers** → `rem_graph_callers`
 ?callees - **Direct callees** → `rem_graph_callees`
 ?impact - **Blast radius** → `rem_graph_impact` (prefer over walking callers)
 !impact - **Refactor / regression** → `rem_graph_search` → `rem_graph_callers`
-?flow - **Declared flows** → `rem_graph_flow` (list, or `id` for ordered steps; extend shown flows)
+?flow - **Declared flows** → `rem_graph_flow` (list, or `id` for ordered steps; call when named or before extending)
 ?files - **Project layout** → `rem_graph_files`
 ?status - **Index health** → `rem_graph_status`
 
@@ -220,15 +219,15 @@ mod tests {
     }
 
     #[test]
-    fn instructions_keep_the_upstream_body_and_end_with_one_newline() {
+    fn instructions_keep_the_header_sections_and_end_with_one_newline() {
         let text = render_server_instructions(&all_tools());
         assert!(
             text.starts_with("# RemGraph — code intelligence over an indexed knowledge graph"),
-            "the upstream body must still lead"
+            "the RemGraph header must lead"
         );
         assert!(
             text.contains("## Tool selection by intent"),
-            "the upstream body must be preserved in full"
+            "the tool-selection section must be present"
         );
         assert!(
             text.ends_with('\n') && !text.ends_with("\n\n"),

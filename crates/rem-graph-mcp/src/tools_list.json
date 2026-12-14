@@ -151,7 +151,7 @@
   },
   {
     "name": "rem_graph_node",
-    "description": "Read symbols (source + trail; classes list members), files (source or symbol map above [node] large_file_lines), or Markdown (.md/.mdx/.markdown: map lists headings; symbol/symbols take a heading or its number).",
+    "description": "Read symbols (source + trail; classes list members), files (source or symbol map above [node] large_file_lines without limit), or Markdown (.md/.mdx/.markdown: root-relative path; map lists headings; symbol/symbols take a heading or its number).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -180,7 +180,7 @@
         },
         "file": {
           "type": "string",
-          "description": "Path, basename, or path:start-end. Pins symbol(s); alone, file mode."
+          "description": "Path, basename (code only), or path:start-end. Pins symbol(s); alone, file mode."
         },
         "offset": {
           "type": "number",

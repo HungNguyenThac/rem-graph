@@ -296,6 +296,50 @@ mod tests {
     /// reader running in parallel under nextest's in-process threads.
     static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+    /// RAII guard restoring `REM_GRAPH_MCP_TOOLS` on drop (including panics)
+    /// while holding [`ENV_LOCK`].
+    struct McpToolsEnvGuard {
+        _lock: std::sync::MutexGuard<'static, ()>,
+        prev: Option<std::ffi::OsString>,
+    }
+
+    impl McpToolsEnvGuard {
+        fn unset() -> Self {
+            let lock = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+            let prev = std::env::var_os("REM_GRAPH_MCP_TOOLS");
+            // SAFETY: serialized by ENV_LOCK across all env readers/writers in this module.
+            unsafe {
+                std::env::remove_var("REM_GRAPH_MCP_TOOLS");
+            }
+            Self { _lock: lock, prev }
+        }
+
+        fn set(value: &str) -> Self {
+            let guard = Self::unset();
+            guard.set_value(value);
+            guard
+        }
+
+        fn set_value(&self, value: &str) {
+            // SAFETY: still holding ENV_LOCK in `self._lock`.
+            unsafe {
+                std::env::set_var("REM_GRAPH_MCP_TOOLS", value);
+            }
+        }
+    }
+
+    impl Drop for McpToolsEnvGuard {
+        fn drop(&mut self) {
+            // SAFETY: still holding ENV_LOCK in `self._lock`.
+            unsafe {
+                match &self.prev {
+                    Some(val) => std::env::set_var("REM_GRAPH_MCP_TOOLS", val),
+                    None => std::env::remove_var("REM_GRAPH_MCP_TOOLS"),
+                }
+            }
+        }
+    }
+
     #[test]
     fn tools_list_has_upstream_eight_plus_additive_check() {
         let tools = tool_definitions();
@@ -351,10 +395,12 @@ mod tests {
     /// The default 5-tool surface (0-flow repo) must stay within the compressed
     /// schema budget (<= 4,600 bytes compact JSON) and keep all three Turn-1
     /// tools pointing at batched `rem_graph_node(symbols: [...])`.
+    ///
+    /// Uses the pure internal helper (`allow = None`) so external
+    /// `REM_GRAPH_MCP_TOOLS` env settings cannot flake this contract gate.
     #[test]
     fn default_five_tool_surface_stays_within_size_budget_and_turn2_contracts() {
-        let _lock = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-        let visible = visible_tool_definitions();
+        let visible = visible_tool_definitions_with_allow(None, ToolSurfaceOptions::default());
         let arr = visible.as_array().unwrap();
         assert_eq!(arr.len(), 5, "default 0-flow surface has 5 tools");
         let bytes = visible.to_string().len();
@@ -536,11 +582,7 @@ mod tests {
 
     #[test]
     fn allowlist_env_restricts_visible_tools() {
-        let _lock = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-        // SAFETY: serialized by ENV_LOCK; single-threaded within this body.
-        unsafe {
-            std::env::set_var("REM_GRAPH_MCP_TOOLS", "status,files");
-        }
+        let _env = McpToolsEnvGuard::set("status,files");
         let visible = visible_tool_definitions();
         let names: Vec<&str> = visible
             .as_array()
@@ -549,18 +591,11 @@ mod tests {
             .map(|t| t["name"].as_str().unwrap())
             .collect();
         assert_eq!(names, vec!["rem_graph_status", "rem_graph_files"]);
-        unsafe {
-            std::env::remove_var("REM_GRAPH_MCP_TOOLS");
-        }
     }
 
     #[test]
     fn allowlist_env_accepts_full_names_and_ignores_blanks() {
-        let _lock = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-        // SAFETY: serialized by ENV_LOCK; single-threaded within this body.
-        unsafe {
-            std::env::set_var("REM_GRAPH_MCP_TOOLS", " rem_graph_search , , explore ");
-        }
+        let _env = McpToolsEnvGuard::set(" rem_graph_search , , explore ");
         let visible = visible_tool_definitions();
         let names: Vec<&str> = visible
             .as_array()
@@ -571,18 +606,11 @@ mod tests {
         assert!(names.contains(&"rem_graph_search"));
         assert!(names.contains(&"rem_graph_explore"));
         assert_eq!(names.len(), 2, "blanks dropped, only the two listed");
-        unsafe {
-            std::env::remove_var("REM_GRAPH_MCP_TOOLS");
-        }
     }
 
     #[test]
     fn blank_allowlist_env_falls_back_to_default_surface() {
-        let _lock = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-        // SAFETY: serialized by ENV_LOCK; single-threaded within this body.
-        unsafe {
-            std::env::set_var("REM_GRAPH_MCP_TOOLS", "   ");
-        }
+        let _env = McpToolsEnvGuard::set("   ");
         let visible = visible_tool_definitions();
         assert_eq!(
             visible.as_array().unwrap().len(),
@@ -595,14 +623,11 @@ mod tests {
         });
         assert_eq!(with_flow.as_array().unwrap().len(), 6);
         assert!(names_with_flow.contains("flow"));
-        unsafe {
-            std::env::remove_var("REM_GRAPH_MCP_TOOLS");
-        }
     }
 
     #[test]
     fn resolve_tool_surface_toggles_flow_by_declared_flows_and_allowlist_wins() {
-        let _lock = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let env = McpToolsEnvGuard::unset();
         let base = std::env::temp_dir().join(format!(
             "cg-schema-surface-{}-{}",
             std::process::id(),
@@ -675,26 +700,19 @@ mod tests {
 
         // REM_GRAPH_MCP_TOOLS overrides in both directions (adds flow on None,
         // hides flow on a project that declares flows).
-        unsafe {
-            std::env::set_var("REM_GRAPH_MCP_TOOLS", "search,flow");
-        }
+        env.set_value("search,flow");
         let (override_none, override_names) = resolve_tool_surface(None);
         assert_eq!(override_none.as_array().unwrap().len(), 2);
         assert!(override_names.contains("flow"));
         assert!(override_names.contains("search"));
         assert_eq!(resolve_visible_tool_names(None), override_names);
 
-        unsafe {
-            std::env::set_var("REM_GRAPH_MCP_TOOLS", "search");
-        }
+        env.set_value("search");
         let (override_hide, override_hide_names) = resolve_tool_surface(Some(&base));
         assert_eq!(override_hide.as_array().unwrap().len(), 1);
         assert!(!override_hide_names.contains("flow"));
         assert!(override_hide_names.contains("search"));
         assert_eq!(resolve_visible_tool_names(Some(&base)), override_hide_names);
-        unsafe {
-            std::env::remove_var("REM_GRAPH_MCP_TOOLS");
-        }
 
         let _ = std::fs::remove_dir_all(&base);
     }
