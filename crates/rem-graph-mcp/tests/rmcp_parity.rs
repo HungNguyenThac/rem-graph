@@ -14,7 +14,15 @@ use parity::{GOLDEN_FIXTURES, assert_parity, load_golden, run_rmcp_stdio, setup_
 fn all_16_golden_fixtures_reach_parity_over_rmcp_stdio() {
     let project = setup_mini_project();
     for fixture in GOLDEN_FIXTURES {
-        let (req, golden_resp) = load_golden(fixture);
+        let (mut req, golden_resp) = load_golden(fixture);
+        if fixture == "rem_graph_explore"
+            && let Some(args) = req
+                .get_mut("params")
+                .and_then(|p| p.get_mut("arguments"))
+                .and_then(serde_json::Value::as_object_mut)
+        {
+            args.insert("mode".to_string(), serde_json::json!("full"));
+        }
         let new = run_rmcp_stdio(project.path(), req);
         assert_parity(fixture, &golden_resp, &new, fixture);
     }

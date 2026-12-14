@@ -691,7 +691,14 @@ fn files_grouped_matches_golden() {
 #[test]
 fn explore_matches_golden_structural() {
     let project = setup_mini_project();
-    let (req, golden_resp) = load_golden("rem_graph_explore");
+    let (mut req, golden_resp) = load_golden("rem_graph_explore");
+    if let Some(args) = req
+        .get_mut("params")
+        .and_then(|p| p.get_mut("arguments"))
+        .and_then(Value::as_object_mut)
+    {
+        args.insert("mode".to_string(), json!("full"));
+    }
     let resp = roundtrip(project.path(), req);
     let gt = golden_resp["result"]["content"][0]["text"]
         .as_str()
@@ -930,7 +937,7 @@ fn explore_tiny_tier_budget_drops_whole_methods_not_mid_method() {
             "method": "tools/call",
             "params": {
                 "name": "rem_graph_explore",
-                "arguments": { "query": "handler0 handler1", "projectPath": "/placeholder" }
+                "arguments": { "query": "handler0 handler1", "mode": "full", "projectPath": "/placeholder" }
             }
         }),
     );
@@ -1044,7 +1051,7 @@ fn explore_text(project: &Path, query: &str) -> String {
             "method": "tools/call",
             "params": {
                 "name": "rem_graph_explore",
-                "arguments": { "query": query, "projectPath": "/placeholder" }
+                "arguments": { "query": query, "mode": "full", "projectPath": "/placeholder" }
             }
         }),
     );

@@ -1063,8 +1063,15 @@ impl<'store> GraphTraverser<'store> {
         let mut out: HashMap<String, Vec<NodeEdge>> = HashMap::with_capacity(grouped.len());
         for (target_id, mut group) in grouped {
             group.sort_by(|a, b| {
+                let a_file = caller_nodes
+                    .get(&a.source)
+                    .map_or("", |n| n.file_path.as_str());
+                let b_file = caller_nodes
+                    .get(&b.source)
+                    .map_or("", |n| n.file_path.as_str());
                 call_edge_kind_rank(a.kind)
                     .cmp(&call_edge_kind_rank(b.kind))
+                    .then_with(|| a_file.cmp(b_file))
                     .then_with(|| a.line.unwrap_or(0).cmp(&b.line.unwrap_or(0)))
                     .then_with(|| a.col.unwrap_or(0).cmp(&b.col.unwrap_or(0)))
                     .then_with(|| a.source.cmp(&b.source))

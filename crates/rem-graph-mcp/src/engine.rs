@@ -7523,7 +7523,7 @@ mod tests {
         let explore = |engine: &RemGraphEngine| {
             text_of(&engine.execute(
                 "rem_graph_explore",
-                &serde_json::json!({ "query": "ghi danh học viên" }),
+                &serde_json::json!({ "query": "ghi danh học viên", "mode": "full" }),
             ))
         };
         let table = engine.index_dir.join(rem_graph_core::terms::FILE_NAME);
@@ -9674,7 +9674,7 @@ mod tests {
 
         let result = engine.execute(
             "rem_graph_explore",
-            &serde_json::json!({"query": target_name, "maxFiles": 1}),
+            &serde_json::json!({"query": target_name, "maxFiles": 1, "mode": "full"}),
         );
         text_of(&result)
     }
@@ -9864,7 +9864,7 @@ mod tests {
 
         let result = engine.execute(
             "rem_graph_explore",
-            &serde_json::json!({"query": query, "maxFiles": 2}),
+            &serde_json::json!({"query": query, "maxFiles": 2, "mode": "full"}),
         );
         let text = text_of(&result);
         assert!(
@@ -9961,7 +9961,7 @@ mod tests {
         let ask = || {
             text_of(&engine.execute(
                 "rem_graph_explore",
-                &serde_json::json!({"query":"src/root.rs dispatch", "maxFiles":1}),
+                &serde_json::json!({"query":"src/root.rs dispatch", "maxFiles":1, "mode": "full"}),
             ))
         };
         let before = ask();
@@ -11556,7 +11556,7 @@ mod tests {
 
         let tr = engine.execute(
             "rem_graph_explore",
-            &serde_json::json!({"query": "processOrder"}),
+            &serde_json::json!({"query": "processOrder", "mode": "full"}),
         );
         let txt = text_of(&tr);
         assert!(txt.contains("## Exploration: processOrder"), "got: {txt}");
@@ -11603,7 +11603,7 @@ mod tests {
         );
         let txt = text_of(&engine.execute(
             "rem_graph_explore",
-            &serde_json::json!({"query": "processOrder"}),
+            &serde_json::json!({"query": "processOrder", "mode": "full"}),
         ));
 
         for banned in [
@@ -13888,7 +13888,10 @@ mod tests {
                 rem_graph_core::types::EdgeKind::Calls,
             )],
         );
-        let tr = engine.execute("rem_graph_explore", &serde_json::json!({"query": "solo"}));
+        let tr = engine.execute(
+            "rem_graph_explore",
+            &serde_json::json!({"query": "solo", "mode": "full"}),
+        );
         let txt = text_of(&tr);
         assert!(
             txt.contains("no tests found within 3 caller hops"),
@@ -14012,7 +14015,7 @@ mod tests {
 
         let tr = engine.execute(
             "rem_graph_explore",
-            &serde_json::json!({"query": "budgeted"}),
+            &serde_json::json!({"query": "budgeted", "mode": "full"}),
         );
         let txt = text_of(&tr);
         assert!(
@@ -14912,23 +14915,15 @@ mod tests {
         }
         put_nodes(&mut engine, &all_nodes);
 
-        // Default full mode (omitted mode/maxChars) produces > 8000 chars.
-        let default_full = text_of(&engine.execute(
-            "rem_graph_explore",
-            &serde_json::json!({"query": "dispatchEvent"}),
-        ));
+        // Explicit full mode (no maxChars) produces > 8000 chars.
         let explicit_full = text_of(&engine.execute(
             "rem_graph_explore",
             &serde_json::json!({"query": "dispatchEvent", "mode": "full"}),
         ));
-        assert_eq!(
-            default_full, explicit_full,
-            "default omitted mode must be byte-identical to mode: full"
-        );
         assert!(
-            default_full.len() > 8000,
-            "fixture must exceed 8000 chars in default full mode, got {}",
-            default_full.len()
+            explicit_full.len() > 8000,
+            "fixture must exceed 8000 chars in full mode, got {}",
+            explicit_full.len()
         );
 
         // Full mode with maxChars: 8000 respects the 8000-char budget.
