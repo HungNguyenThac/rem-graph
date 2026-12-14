@@ -2,8 +2,8 @@
 
 A term maps a phrase people type to names in the code, for words the code does
 not use: domain language, another language, an internal nickname. A query that
-holds the phrase is then also searched for those names, in `explore` and
-`semantic`.
+holds the phrase is then also searched for those names, in `search`, `explore`,
+and `semantic`.
 
 ## A term or a flow?
 
@@ -66,6 +66,9 @@ so always check after editing. Two phrases that read the same apply neither.
   counts too: `order is refunded` is not `refund order`. List each one people use.
 - `approved lesson` is read as `approve lesson`. If the two mean different code,
   declare both: the closer spelling wins.
+- Aim for a focused table of roughly 10–30 core domain phrases pointing to
+  `Class.method` entry points rather than mirroring every identifier in the
+  repository.
 - Prefer two or more words. A common single word ("data", "list") applies
   to unrelated queries and pushes noise into them. Every applied term also
   adds work to that query, so keep the table to phrases people really use.
@@ -84,10 +87,12 @@ so always check after editing. Two phrases that read the same apply neither.
    symbol. A term is reported as applied even when its name does not exist.
 2. `rem-graph sync . && rem-graph terms check -p .`: every name resolves, and no
    two phrases read the same.
-3. `rem-graph semantic "<a real question>" -p .`: the `terms` field lists what
-   applied. A `terms` warning on stderr (`daemon.log` when a daemon answers) says
-   what was left out. Without semantic search, set `[terms] explore_note = true`
-   and run `rem-graph explore`, which then prints `Terms applied`.
+3. `rem-graph search "<a phrase>" -p .` or `rem-graph semantic "<a real question>" -p .`:
+   `search` prints `Terms applied` when a phrase hits, and `semantic`'s `terms`
+   field lists what applied. A `terms` warning on stderr (`daemon.log` when a
+   daemon answers) says what was left out. Without semantic search, set
+   `[terms] explore_note = true` and run `rem-graph explore`, which then prints
+   `Terms applied`.
    In a semantic answer, `terms` says how the question was expanded and each
    result's `matched` says which search terms its text or path contains. Open the
    symbol to confirm it implements the behavior.

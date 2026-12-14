@@ -44,10 +44,10 @@ Do not append the project as a positional argument to a research command. If the
 
 For code and Markdown research, start with the narrowest tool that answers:
 
-- Use `rem_graph_node` for one or more known symbols (`symbol` or `symbols: [...]`, bodies by default plus compact caller/callee trail), or a file slice (`file` + `offset`/`limit`; files over 200 lines without `limit` return a symbol map with line ranges first).
-- Use `rem_graph_search` to locate a partial name.
-- Use `rem_graph_semantic` with `maxSnippetLines: 0` when you know no names.
-- Use `rem_graph_explore` for call paths between symbols or an area overview (`mode: \"skeleton\"` to locate).
+- Use `rem_graph_node` for one or more known symbols (`symbol` or `symbols: [...]` up to 10 in one call; pin overloads with `file#Symbol` or `file`; bodies by default plus compact caller/callee trail; streaming cap 24,000 chars for batches), or a file slice (`file` + `offset`/`limit`; files over 200 lines without `limit` return a symbol map with line ranges first).
+- Use `rem_graph_search` to locate a partial name, `Type::method`, or `terms.json` domain phrase, then batch-read bodies with `rem_graph_node(symbols: [...])`.
+- Use `rem_graph_semantic` (defaults to `maxSnippetLines: 0`, locations only) when you know no names.
+- Use `rem_graph_explore` for call paths between symbols or an area overview (defaults to `skeleton` ≤ 6,000 chars to locate; pass `mode: \"full\"` / CLI `--full` for verbatim source across files).
 - **Markdown docs (`.md`, `.mdx`, `.markdown`):** Do not call `Read`/`read_file` directly on in-repo Markdown files for research. Run `rem-graph node <doc.md> --symbols-only -p .` (MCP: `rem_graph_node` with `file` and `symbolsOnly: true`) for the heading outline first, then read only needed headings with `rem-graph node \"<heading>\" -f <doc.md> -p .` (MCP: `file` + `symbols: [...]`). Use a bounded line-range `Read`/`read_file` only right before `Edit`/`edit_file` (or for unindexed non-Markdown files such as `.prisma`/`.sql`).
 - If a tool is deferred, load it by name via tool search (for example, `rem_graph_node`). If MCP or the tool is unavailable, use the CLI, e.g. `rem-graph node <symbol> -p .`.
 

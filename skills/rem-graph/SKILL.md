@@ -25,20 +25,23 @@ steps and never create, replace or drop an index for research. If
 names, `terms`, and declared flows.
 
 A session lists only some MCP tools, and which ones depends on its
-configuration. If a tool is deferred, load it by name with the client's tool
-search (for example, `rem_graph_node`). If unavailable, use the CLI: `status`, `callers`,
-`callees`, `impact`, `files`, `flows list` and `flows show <id>`
-(`--outline`, or `rem_graph_flow` with `detail: "outline"`, for the shape only;
-read the whole flow before changing it).
+configuration (`rem_graph_flow` is listed only when the default project declares
+at least one flow). If a tool is deferred, load it by name with the client's
+tool search (for example, `rem_graph_node`). If unavailable, use the CLI:
+`status`, `callers`, `callees`, `impact`, `files`, `flows list` and
+`flows show <id>` (`--outline`, or `rem_graph_flow` with `detail: "outline"`,
+for the shape only; read the whole flow before changing it).
 
 ## Escalation workflow
 
 1. **Known name -> `node`, `callers`, or `impact`:**
    - **Symbols:** call `node` directly with `symbol`, or `symbols: [...]` for up
-     to 10 in one call. Bodies and a compact caller/callee trail come by default;
-     pass `includeCode: false` for signature and edges only, `trail: false` to
-     drop the trail. Pin overloaded names with `file` (`line` with one `symbol`)
-     or a `node.id`.
+     to 10 in one call (streaming up to 24,000 characters at target boundaries).
+     Bodies and a compact caller/callee trail come by default; pass
+     `includeCode: false` for signature and edges only, `trail: false` to drop
+     the trail. Pin overloaded names with `file#Symbol`, `file` (`line` with one
+     `symbol`), or a `node.id` — heavily overloaded names (>10 single, >3 in a
+     batch) return a compact location list instead of dumping files.
    - **Files:** pass `file` alone instead of `Read`. A call without `limit` on a
      file above `[node] large_file_lines` (default 200) returns a symbol map with
      line ranges; follow with `symbols` or `offset`/`limit`. To compare
@@ -57,57 +60,65 @@ read the whole flow before changing it).
      does not expose `impact`, use `rem-graph impact <symbol> -p .`. Do not
      substitute `callers`: it reports direct callers only. Pair `impact` with the
      declared flow and `rg` for non-call dependents (specs, config, exports, event handlers).
-   - **Partial name only:** `search` first (milliseconds, locations only), then
-     `node` / `callers` / `impact`. Verify misses with `rg -F`.
-2. **Unknown name -> `semantic` with `maxSnippetLines: 0` first:**
-   - For a named business process, check `rem_graph_flow` (no `id`) cheaply,
-     then `rem_graph_flow(id)` for steps and non-call handoffs.
-   - Otherwise run `semantic` with `maxSnippetLines: 0` for locations,
-     `symbols`, `matched`, `related`, `terms` and `flows` with minimal tokens.
-     Read all five results, not just rank 1.
-   - Drill down with narrow tools: `rem_graph_flow(id)` if a flow matched, or
-     `node` / `callers` / `impact` on located symbols or `file:start-end`.
+   - **Partial name, `Type::method`, or domain phrase (`terms.json`):** `search`
+     first (locations only; bridges `terms.json` and qualified names, and emits
+     a `> Batch read: rem_graph_node(symbols: [...])` hint when returning two or
+     more definitions), then batch `node` / `callers` / `impact`. Verify misses
+     with `rg -F`.
+2. **Unknown name -> `semantic` first (default `maxSnippetLines: 0`):**
+   - For a named business process, check `rem_graph_flow` (no `id`) cheaply
+     (or `rem-graph flows list -p .` when unlisted), then `rem_graph_flow(id)`
+     for steps and non-call handoffs.
+   - Otherwise run `semantic` (defaults to `maxSnippetLines: 0` — locations,
+     `symbols`, `matched`, `related`, `terms`, `flows`, and `batchRead` with
+     minimal tokens; omit `maxSnippetLines` unless snippets are needed). Read
+     all five results, not just rank 1.
+   - Drill down in one batch `node(symbols: [...])` call (or `rem_graph_flow(id)`
+     if a flow matched, or `callers` / `impact` on located symbols or `file:start-end`).
    - If semantic is disabled, unmodeled, or non-English with no term, fall back
      to `rem_graph_flow`, `search` on candidate names/terms, or `rg -F`.
 3. **Cross-file paths or an area overview -> only now use `explore`:**
-   - **Skeleton first:** `mode: "skeleton"` (CLI `--skeleton`) returns files,
-     symbols, line ranges and relationships without source (6,000 characters by
-     default). Then `node` the symbols that matter.
-   - **Full source** costs several thousand tokens (a 13K–24K character budget by
-     repo size). Ask for it when you need many bodies along one path, including
-     dynamic dispatch (callbacks, JSX, re-renders). `maxChars` (`--max-chars`)
-     caps either mode.
-   - A project may default to the skeleton. If an answer says `Skeleton view` and
-     you need source, call `node`, or repeat with `mode: "full"` (CLI `--full`).
+   - **Skeleton by default:** `explore` defaults to `mode: "skeleton"` (6,000
+     characters by default, or `[explore] max_chars` for skeleton) and returns
+     files, symbols, line ranges, blast radius, and relationships without source,
+     ending with a batch `rem_graph_node(symbols: [...])` hint. Then `node` the
+     symbols that matter.
+   - **Full source** (`mode: "full"`, CLI `--full`, or
+     `REM_GRAPH_EXPLORE_MODE=full` / `[explore] default_mode = "full"`) costs
+     several thousand tokens (a 13K–24K character budget by repo size). Ask for
+     it when you need many bodies along one path, including dynamic dispatch
+     (callbacks, JSX, re-renders). `maxChars` (`--max-chars`) caps either mode.
    - Have 2–4 key symbols? Pass **only those names** for the direct graph path.
      Otherwise ask **one plain English question** per area — never mix
      identifiers into prose (ask names separately). Pass `maxFiles` when scope
      is narrow.
    - If the answer opens with `Flows this question names`, extend those steps
      instead of writing beside them.
-   - For research, do not re-read fresh verbatim source from `node` or `explore`.
-     A skeleton is not source. If the client requires `Read` before `Edit`, use
-     `Read` with `offset` and `limit` for just the lines you will edit.
+   - For research, do not re-read fresh verbatim source from `node` or
+     `explore(mode: "full")`. A skeleton is not source. If the client requires
+     `Read` before `Edit`, use `Read` with `offset` and `limit` for just the
+     lines you will edit.
 4. **Maintain `terms` and `flows`:**
    - Read the flows that `semantic`, `node`, `impact` and `explore` name, and
-     the `terms` (with `missing` targets) that `semantic` reports. When user words
-     miss but code exists under another name, confirm with `search` and propose a
-     term (edit only when authorised). Flow phrases do not change search.
+     the `terms` (with `missing` targets) that `search`, `semantic`, and
+     `explore` report. When user words miss but code exists under another name,
+     confirm with `search` and propose a term (edit only when authorised). Flow
+     phrases do not change search.
    - Refresh only if the next step needs the edited graph. Let an active watcher
      catch up; otherwise sync the intended worktree if it can sync. If blocked
      (for example, a dirty root with child layers), verify the edits on disk.
      Run flow or term checks only for relevant changes or when CI requires them.
 
-| Tool             | Best for                                         | Watch out for                                  |
-| ---------------- | ------------------------------------------------ | ---------------------------------------------- |
-| `node`           | known symbols (batch up to 10) or a file slice   | overloaded names (pass `file`); re-`Read`ing   |
-| `node` on `.md`  | outline, then sections by heading or number      | basenames; text search (use `rg -F`)           |
-| `callers`        | direct callers of a known symbol                 | manual transitive walks (use `impact`)         |
-| `impact`         | transitive blast radius                          | non-call files (specs, config, event handlers) |
-| `search`         | partial name, `kind` filter, or `node.id` lookup | meaning queries; treating a miss as absence    |
-| `semantic`       | unknown name (`maxSnippetLines: 0` first)        | rank 1 alone; empty `matched`; `model: false`  |
-| `rem_graph_flow` | list declared flows, or one flow's steps         | assuming declared steps call each other        |
-| `explore`        | skeleton to locate; full source for call paths   | single-symbol lookups; one call per keyword    |
+| Tool             | Best for                                                        | Watch out for                                      |
+| ---------------- | --------------------------------------------------------------- | -------------------------------------------------- |
+| `node`           | batch up to 10 symbols (`file#Symbol`), or a file slice         | overloaded names (pin `file#Symbol`); re-`Read`ing |
+| `node` on `.md`  | outline, then sections by heading or number                     | basenames; text search (use `rg -F`)               |
+| `callers`        | direct callers of a known symbol                                | manual transitive walks (use `impact`)             |
+| `impact`         | transitive blast radius                                         | non-call files (specs, config, event handlers)     |
+| `search`         | partial name, `Type::method`, `terms.json` phrase, or `kind`    | free-form meaning without a term; misses ≠ absent  |
+| `semantic`       | unknown name (locations-only by default, returns `batchRead`)   | rank 1 alone; empty `matched`; `model: false`      |
+| `rem_graph_flow` | list declared flows, or one flow's steps (listed when declared) | assuming declared steps call each other            |
+| `explore`        | skeleton by default to locate; `mode: "full"` for call paths    | single-symbol lookups; one call per keyword        |
 
 ## Read more when
 

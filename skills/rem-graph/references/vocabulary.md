@@ -1,16 +1,20 @@
 # Project words (`terms`) and declared behavior (`flows`)
 
 A **term** maps a team's phrase (domain vocabulary or a language different from
-the code's) to code identifiers for `semantic` and `explore`. A **flow** names
-the ordered steps of a business behavior, including non-call handoffs such as
-events, queues, jobs, config, and tests. A flow's `phrases` surface the flow
-without changing what is searched.
+the code's) to code identifiers for `search`, `semantic`, and `explore`. A
+**flow** names the ordered steps of a business behavior, including non-call
+handoffs such as events, queues, jobs, config, and tests. A flow's `phrases`
+surface the flow without changing what is searched.
 
 ## Use `flows` and `terms` without extra round-trips
 
 Flows and terms ride along on the tools you already call:
 
-- `rem_graph_semantic` (even with `maxSnippetLines: 0`) includes `terms`
+- `rem_graph_search` resolves matching `terms.json` phrases directly to their
+  declared definitions, printing a `> Terms applied:` line (and stale target
+  warnings when a target is missing; `rem-graph search --json` keeps stdout as a
+  JSON array and writes warnings to `stderr`).
+- `rem_graph_semantic` (default `maxSnippetLines: 0`) includes `terms`
   (`[{"phrase", "names", "missing"?}]`) and `flows` matching either query
   phrases or located chunks.
 - `rem_graph_node` and `rem_graph_impact` append a `### Business flows` section
@@ -20,9 +24,11 @@ Flows and terms ride along on the tools you already call:
   source) and appends `### Business flows` for remaining matches.
 
 For a task framed around a business process, list the flows (`rem_graph_flow`
-with no `id`, or `rem-graph flows list -p .`) and then read one (`rem_graph_flow`
-with `id`, or `rem-graph flows show <id> -p .`) before discovering its steps with
-`explore`.
+with no `id` when declared, or `rem-graph flows list -p .`) and then read one
+(`rem_graph_flow` with `id`, or `rem-graph flows show <id> -p .`) before
+discovering its steps with `explore`. MCP `tools/list` exposes `rem_graph_flow`
+only when the default project declares at least one flow (direct `rem_graph_flow`
+calls and CLI commands always work).
 
 ## Handling vocabulary misses and stale terms
 
@@ -44,8 +50,8 @@ do not expand queries.
 - Verify that a suggested flow actually matches the request, then **extend its
   existing steps** instead of building parallel logic beside it.
 - To declare a new flow, run `rem-graph flows guide` and add a matching `term`
-  pointing to the flow's entry symbol for each of its phrases (so `semantic` and
-  `explore` can locate it too).
+  pointing to the flow's entry symbol for each of its phrases (so `search`,
+  `semantic`, and `explore` can locate it too).
 - `rem-graph flows draft` follows resolved call edges only — verify step order
   and add real non-call handoffs (`via`, events, queues, jobs, tests) before
   importing. Declarations live in `.rem-graph/flows/` unless `[flows] dir`
