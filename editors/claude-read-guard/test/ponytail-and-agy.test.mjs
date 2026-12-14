@@ -195,11 +195,22 @@ test("antigravity adapter translates read_file, run_command, and rem_graph tools
   );
   assert.equal(
     call("search-method-guard", "rem_graph_semantic", { query: "foo" }).decision,
-    "deny",
+    "allow",
   );
   assert.equal(
     call("search-method-guard", "rem_graph_semantic", { query: "foo", maxSnippetLines: 0 })
       .decision,
+    "allow",
+  );
+  assert.equal(
+    call("search-method-guard", "rem_graph_semantic", { query: "foo", maxSnippetLines: 10 })
+      .decision,
+    "deny",
+  );
+  assert.equal(
+    call("search-method-guard", "run_command", {
+      CommandLine: 'rem-graph explore --max-chars 4000 "a b"',
+    }).decision,
     "allow",
   );
   assert.equal(
@@ -284,12 +295,26 @@ test("cursor/grok-build adapter enforces Read, Shell, Grep, and rem-graph tools"
       tool_name: "MCP:rem-graph:rem_graph_semantic",
       tool_input: { query: "foo" },
     }).permission,
-    "deny",
+    "allow",
   );
   assert.equal(
     call("search-method-guard", {
       tool_name: "MCP:rem-graph:rem_graph_semantic",
       tool_input: { query: "foo", maxSnippetLines: 0 },
+    }).permission,
+    "allow",
+  );
+  assert.equal(
+    call("search-method-guard", {
+      tool_name: "MCP:rem-graph:rem_graph_semantic",
+      tool_input: { query: "foo", maxSnippetLines: 10 },
+    }).permission,
+    "deny",
+  );
+  assert.equal(
+    call("search-method-guard", {
+      tool_name: "Shell",
+      tool_input: { command: 'rem-graph explore --max-chars 4000 "a b"' },
     }).permission,
     "allow",
   );

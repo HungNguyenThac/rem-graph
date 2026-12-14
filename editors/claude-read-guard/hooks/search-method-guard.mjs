@@ -377,7 +377,7 @@ function searchesSourceTree(rawPath, cwd, root) {
 }
 
 const QUESTION = /^(?:how|what|why|when|where|which|who|does|is|can)\b/i;
-const REM_GRAPH_VALUE_FLAGS = new Set(["-p", "--path", "--max-files"]);
+const REM_GRAPH_VALUE_FLAGS = new Set(["-p", "--path", "--max-files", "--max-chars"]);
 
 export function exploreReason(query) {
   const words = String(query ?? "")
@@ -388,15 +388,15 @@ export function exploreReason(query) {
     return "explore with one name is a lookup. Source and trail: rem_graph_node. Who calls it: rem_graph_callers. What a change breaks: rem_graph_impact.";
   }
   if (words.length > 4 && !QUESTION.test(words[0])) {
-    return 'explore answers a flow across files, not a list of symbols. Known names: rem_graph_node (pass `symbols: [...]` for up to 10 in one call), rem_graph_callers, rem_graph_impact. Unknown names: rem_graph_semantic with maxSnippetLines: 0. A flow: one question ("how does A reach B") or 2-4 related names.';
+    return 'explore answers a flow across files, not a list of symbols. Known names: rem_graph_node (pass `symbols: [...]` for up to 10 in one call), rem_graph_callers, rem_graph_impact. Unknown names: rem_graph_semantic (locations-only by default) then batch rem_graph_node(symbols: [...]). A flow: one question ("how does A reach B") or 2-4 related names.';
   }
   return null;
 }
 
 export const semanticReason = (maxSnippetLines) =>
-  String(maxSnippetLines) === "0"
+  maxSnippetLines === undefined || String(maxSnippetLines) === "0"
     ? null
-    : "semantic locates: ask for locations only with maxSnippetLines: 0 (CLI: --max-snippet-lines 0), then read what you need with rem_graph_node.";
+    : "semantic locates: omit maxSnippetLines (defaults to 0) or pass maxSnippetLines: 0 (CLI: omit --max-snippet-lines or pass 0), then batch-read bodies with rem_graph_node(symbols: [...]).";
 
 export function checkTool(tool, toolInput) {
   if (tool === "mcp__rem-graph__rem_graph_explore" || tool.endsWith("rem_graph_explore")) {
@@ -420,16 +420,16 @@ export function checkGrepTool(toolInput, cwd, root) {
   if (!searchesSourceTree(searchPath, cwd ? canonicalPath(cwd) : resolvedRoot, resolvedRoot)) {
     return null;
   }
-  return `Searching an indexed directory for "${pattern}" is structural search. Known name: rem_graph_search / rem_graph_node / rem_graph_callers. Unknown name: rem_graph_semantic with maxSnippetLines: 0. To search literal text in one located file, name that file.`;
+  return `Searching an indexed directory for "${pattern}" is structural search. Turn 1: rem_graph_search (name, Type::method, or terms.json phrase), rem_graph_semantic (unknown name, default locations-only), or rem_graph_explore (flow); Turn 2: batch rem_graph_node(symbols: [...]) (or rem_graph_callers). To search literal text in one located file, name that file.`;
 }
 
 function remGraphReason([command, ...args]) {
   if (args.includes("--help") || args.includes("-h")) return null;
   if (command === "semantic") {
-    const at = args.findIndex(
+    const at = args.findLastIndex(
       (a) => a === "--max-snippet-lines" || a.startsWith("--max-snippet-lines="),
     );
-    return semanticReason(at < 0 ? undefined : (args[at].split("=")[1] ?? args[at + 1]));
+    return semanticReason(at < 0 ? undefined : (args[at].split("=")[1] ?? args[at + 1] ?? ""));
   }
   if (command !== "explore") return null;
   for (let i = 0; i < args.length; i += 1) {
@@ -468,7 +468,7 @@ export function check(command, cwd, root, deadline = outlineDeadline()) {
     if (name === "git") {
       const { sub, subArgs, gitDir } = parseGitCommand(args, dir, resolvedRoot);
       if (sub === "grep") {
-        return "git grep is forbidden in indexed projects. Known name: rem-graph search|node|callers|impact. Unknown name: rem_graph_semantic with maxSnippetLines: 0. Literal text in a file already located by rem-graph: rg.";
+        return "git grep is forbidden in indexed projects. Turn 1: rem-graph search|callers|impact or rem_graph_semantic (locations-only by default); Turn 2: batch rem_graph_node(symbols: [...]). Literal text in a file already located by rem-graph: rg.";
       }
       if (sub === "diff") {
         const next = all[index + 1];
@@ -491,7 +491,7 @@ export function check(command, cwd, root, deadline = outlineDeadline()) {
     }
     if (["grep", "egrep", "fgrep"].includes(name)) {
       if (grepAllowedOnPipe(args, tokens.piped, inputFiles)) continue;
-      return "grep is forbidden in indexed projects. Known name: rem-graph search|node|callers|impact. Unknown name: rem_graph_semantic with maxSnippetLines: 0. Literal text in a file already located by rem-graph: rg. (Piped grep on stdin with no file operand or -r is allowed.)";
+      return "grep is forbidden in indexed projects. Turn 1: rem-graph search|callers|impact or rem_graph_semantic (locations-only by default); Turn 2: batch rem_graph_node(symbols: [...]). Literal text in a file already located by rem-graph: rg. (Piped grep on stdin with no file operand or -r is allowed.)";
     }
     if (name === "find") {
       return "find is forbidden in indexed projects. List indexed files with `rem-graph files -p .`; locate code with rem-graph.";
@@ -499,7 +499,7 @@ export function check(command, cwd, root, deadline = outlineDeadline()) {
     if (name === "rg") {
       const { targets, text } = rgTargets(args, tokens.piped, inputFiles);
       if (!text && targets.some((p) => searchesSourceTree(p, dir, resolvedRoot))) {
-        return "rg over an indexed directory, glob, or the whole repo is structural search. Symbols: rem-graph search|callers|impact. Unknown names: rem_graph_semantic. File lists: `rem-graph files -p . --filter <dir>`. rg may sweep source only with -F and a literal phrase or upper-case code like MAP-REG-01; otherwise name each file.";
+        return "rg over an indexed directory, glob, or the whole repo is structural search. Turn 1: rem-graph search|callers|impact or rem_graph_semantic (locations-only by default); Turn 2: batch rem-graph node <sym1> <sym2> -p . / rem_graph_node(symbols: [...]). File lists: `rem-graph files -p . --filter <dir>`. rg may sweep source only with -F and a literal phrase or upper-case code like MAP-REG-01; otherwise name each file.";
       }
       continue;
     }

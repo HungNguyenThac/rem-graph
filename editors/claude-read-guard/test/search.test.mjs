@@ -46,7 +46,9 @@ test("search guard enforces structural search, display, diff, and rem-graph rule
       "git diff",
       "git diff -U10 -- src/file.ts",
       "rem-graph explore AuthService",
-      "rem-graph semantic 'auth flow'",
+      "rem-graph explore --max-chars 4000 AuthService",
+      "rem-graph semantic 'auth flow' --max-snippet-lines 10",
+      "rem-graph semantic 'auth flow' --max-snippet-lines=5",
     ]) {
       assert.equal(bash(cmd), "deny", cmd);
     }
@@ -63,18 +65,28 @@ test("search guard enforces structural search, display, diff, and rem-graph rule
       "head -n 20 guide.md",
       "ls .claude",
       'echo "rg Service src"',
+      "rem-graph semantic 'auth flow'",
       "rem-graph semantic 'auth flow' --max-snippet-lines 0",
       "rem-graph explore 'how does login reach token'",
+      'rem-graph explore --max-chars 4000 "a b"',
     ]) {
       assert.equal(bash(cmd), "", cmd);
     }
     assert.equal(check("Grep", { pattern: "Service", path: "src" }), "deny");
     assert.equal(check("Grep", { pattern: "Service", glob: "*.md" }), "");
     assert.equal(check("mcp__rem-graph__rem_graph_explore", { query: "AuthService" }), "deny");
-    assert.equal(check("mcp__rem-graph__rem_graph_semantic", { query: "auth" }), "deny");
+    assert.equal(check("mcp__rem-graph__rem_graph_semantic", { query: "auth" }), "");
     assert.equal(
       check("mcp__rem-graph__rem_graph_semantic", { query: "auth", maxSnippetLines: 0 }),
       "",
+    );
+    assert.equal(
+      check("mcp__rem-graph__rem_graph_semantic", { query: "auth", maxSnippetLines: 10 }),
+      "deny",
+    );
+    assert.equal(
+      check("mcp__rem-graph__rem_graph_semantic", { query: "auth", maxSnippetLines: null }),
+      "deny",
     );
     rmSync(join(cwd, ".rem-graph", marker));
   }
