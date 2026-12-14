@@ -651,6 +651,92 @@ impl Store {
         rows.collect()
     }
 
+    /// Batched variant of [`Store::nodes_by_exact_name_filtered`]: fetches all
+    /// matching nodes for a set of exact names in chunked SQL queries using
+    /// `idx_nodes_name`. Callers apply per-name caps in memory.
+    pub fn nodes_by_names_filtered<'a>(
+        &self,
+        names: impl IntoIterator<Item = &'a str>,
+        kinds: &[NodeKind],
+        languages: &[Language],
+    ) -> rusqlite::Result<HashMap<String, Vec<Node>>> {
+        let mut unique: Vec<&str> = names.into_iter().collect();
+        unique.sort_unstable();
+        unique.dedup();
+        let mut out: HashMap<String, Vec<Node>> = HashMap::new();
+        if unique.is_empty() {
+            return Ok(out);
+        }
+        let filter_params = kinds.len() + languages.len();
+        let chunk_size = SQLITE_PARAM_CHUNK_SIZE.saturating_sub(filter_params).max(1);
+        for chunk in unique.chunks(chunk_size) {
+            let placeholders = std::iter::repeat_n("?", chunk.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let mut sql = format!("SELECT * FROM nodes WHERE name IN ({placeholders})");
+            let mut params: Vec<Box<dyn ToSql>> = chunk
+                .iter()
+                .map(|n| Box::new((*n).to_string()) as Box<dyn ToSql>)
+                .collect();
+            append_kind_language_filters(
+                &mut sql,
+                &mut params,
+                "kind",
+                "language",
+                kinds,
+                languages,
+            );
+            sql.push_str(" ORDER BY file_path, start_line, id");
+            let mut stmt = self.conn.prepare(&sql)?;
+            let param_refs: Vec<&dyn ToSql> = params.iter().map(AsRef::as_ref).collect();
+            let rows = stmt.query_map(param_refs.as_slice(), row_to_node)?;
+            for row in rows {
+                let node = row?;
+                out.entry(node.name.clone()).or_default().push(node);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Lightweight per-name overload statistics: returns `(total_count, spans_multiple_files)`
+    /// for each present name via `GROUP BY name` over `idx_nodes_name`, avoiding
+    /// deserializing full `Node` rows or building a temp B-tree (`MIN(file_path) != MAX(file_path)`
+    /// is equivalent to `COUNT(DISTINCT file_path) > 1` in `O(1)` space).
+    pub fn name_overload_stats<'a>(
+        &self,
+        names: impl IntoIterator<Item = &'a str>,
+    ) -> rusqlite::Result<HashMap<String, (usize, bool)>> {
+        let mut unique: Vec<&str> = names.into_iter().collect();
+        unique.sort_unstable();
+        unique.dedup();
+        let mut out: HashMap<String, (usize, bool)> = HashMap::with_capacity(unique.len());
+        if unique.is_empty() {
+            return Ok(out);
+        }
+        for chunk in unique.chunks(SQLITE_PARAM_CHUNK_SIZE) {
+            let placeholders = std::iter::repeat_n("?", chunk.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
+                "SELECT name, COUNT(*), MIN(file_path) != MAX(file_path) \
+                 FROM nodes WHERE name IN ({placeholders}) GROUP BY name"
+            );
+            let params: Vec<&dyn ToSql> = chunk.iter().map(|n| n as &dyn ToSql).collect();
+            let mut stmt = self.conn.prepare(&sql)?;
+            let rows = stmt.query_map(params.as_slice(), |row| {
+                let name: String = row.get(0)?;
+                let count: i64 = row.get(1)?;
+                let multi_file: bool = row.get(2)?;
+                Ok((name, (count.max(0) as usize, multi_file)))
+            })?;
+            for row in rows {
+                let (name, stats) = row?;
+                out.insert(name, stats);
+            }
+        }
+        Ok(out)
+    }
+
     /// Callable/variable/constant definitions whose name CONTAINS `needle` as a
     /// substring, fetched as a SEPARATE batch from the FTS/LIKE ladder
     /// (upstream `1de7e8f` #1319 plus v1.6.0 variable seeding).
@@ -743,6 +829,26 @@ impl Store {
     pub fn all_node_names(&self) -> rusqlite::Result<Vec<String>> {
         let mut stmt = self.conn.prepare("SELECT DISTINCT name FROM nodes")?;
         let rows = stmt.query_map([], |row| row.get::<_, String>("name"))?;
+        rows.collect()
+    }
+
+    /// Distinct node names whose Unicode character length is within
+    /// `[min_len, max_len]`, returned in deterministic `ORDER BY name` order
+    /// via covering index `idx_nodes_name`.
+    pub fn node_names_by_len_range(
+        &self,
+        min_len: usize,
+        max_len: usize,
+    ) -> rusqlite::Result<Vec<String>> {
+        if min_len > max_len {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT name FROM nodes WHERE length(name) BETWEEN ?1 AND ?2 ORDER BY name",
+        )?;
+        let rows = stmt.query_map(params![min_len as i64, max_len as i64], |row| {
+            row.get::<_, String>(0)
+        })?;
         rows.collect()
     }
 
@@ -976,6 +1082,94 @@ impl Store {
         }
     }
 
+    /// Batched outgoing edges for `source_ids` filtered by `kinds`, chunked to
+    /// stay within [`SQLITE_PARAM_CHUNK_SIZE`] and backed by
+    /// `idx_edges_source_kind_target`.
+    ///
+    /// Return order is unspecified; callers that emit or truncate results MUST
+    /// apply deterministic ordering before presenting output.
+    pub fn edges_by_sources_kinds(
+        &self,
+        source_ids: &[&str],
+        kinds: &[EdgeKind],
+    ) -> rusqlite::Result<Vec<Edge>> {
+        if source_ids.is_empty() || kinds.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut unique: Vec<&str> = source_ids.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+        let kind_strs: Vec<&str> = kinds.iter().map(|k| k.as_str()).collect();
+        let kind_placeholders = std::iter::repeat_n("?", kind_strs.len())
+            .collect::<Vec<_>>()
+            .join(",");
+        let chunk_size = SQLITE_PARAM_CHUNK_SIZE
+            .saturating_sub(kind_strs.len())
+            .max(1);
+        let mut out = Vec::new();
+        for chunk in unique.chunks(chunk_size) {
+            let source_placeholders = std::iter::repeat_n("?", chunk.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
+                "SELECT * FROM edges WHERE source IN ({source_placeholders}) AND kind IN ({kind_placeholders})"
+            );
+            let mut params: Vec<&dyn ToSql> = Vec::with_capacity(chunk.len() + kind_strs.len());
+            for id in chunk {
+                params.push(id);
+            }
+            for k in &kind_strs {
+                params.push(k);
+            }
+            out.extend(query_edges(&self.conn, &sql, params.as_slice())?);
+        }
+        Ok(out)
+    }
+
+    /// Batched incoming edges for `target_ids` filtered by `kinds`, chunked to
+    /// stay within [`SQLITE_PARAM_CHUNK_SIZE`] and backed by
+    /// `idx_edges_target_kind`.
+    ///
+    /// Return order is unspecified; callers that emit or truncate results MUST
+    /// apply deterministic ordering before presenting output.
+    pub fn edges_by_targets_kinds(
+        &self,
+        target_ids: &[&str],
+        kinds: &[EdgeKind],
+    ) -> rusqlite::Result<Vec<Edge>> {
+        if target_ids.is_empty() || kinds.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut unique: Vec<&str> = target_ids.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+        let kind_strs: Vec<&str> = kinds.iter().map(|k| k.as_str()).collect();
+        let kind_placeholders = std::iter::repeat_n("?", kind_strs.len())
+            .collect::<Vec<_>>()
+            .join(",");
+        let chunk_size = SQLITE_PARAM_CHUNK_SIZE
+            .saturating_sub(kind_strs.len())
+            .max(1);
+        let mut out = Vec::new();
+        for chunk in unique.chunks(chunk_size) {
+            let target_placeholders = std::iter::repeat_n("?", chunk.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
+                "SELECT * FROM edges WHERE target IN ({target_placeholders}) AND kind IN ({kind_placeholders})"
+            );
+            let mut params: Vec<&dyn ToSql> = Vec::with_capacity(chunk.len() + kind_strs.len());
+            for id in chunk {
+                params.push(id);
+            }
+            for k in &kind_strs {
+                params.push(k);
+            }
+            out.extend(query_edges(&self.conn, &sql, params.as_slice())?);
+        }
+        Ok(out)
+    }
+
     /// Remember that this layer's working tree has `path` at `size` and
     /// `modified_at`, for a file whose content the sync found unchanged.
     /// Stats are a fact about a checkout (`file_stats`), not about content: a
@@ -1067,6 +1261,124 @@ impl Store {
         let mut stmt = self.conn.prepare("SELECT * FROM files ORDER BY path")?;
         let rows = stmt.query_map([], row_to_file)?;
         rows.collect()
+    }
+
+    /// Every indexed file path in deterministic order without evaluating
+    /// `file_stats` correlated subqueries or parsing file metadata/JSON.
+    pub fn all_file_paths(&self) -> rusqlite::Result<Vec<String>> {
+        let mut stmt = self.conn.prepare("SELECT path FROM files ORDER BY path")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        rows.collect()
+    }
+
+    /// Batched `nodes_by_file_path`: fetches all nodes belonging to `paths` in
+    /// chunked SQL queries, deterministically ordered by `(file_path, start_line, id)`.
+    pub fn nodes_by_file_paths(
+        &self,
+        paths: &[&str],
+    ) -> rusqlite::Result<HashMap<String, Vec<Node>>> {
+        if paths.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut unique: Vec<&str> = paths.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+        let mut out: HashMap<String, Vec<Node>> = HashMap::new();
+        for chunk in unique.chunks(SQLITE_PARAM_CHUNK_SIZE) {
+            let placeholders = std::iter::repeat_n("?", chunk.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
+                "SELECT * FROM nodes WHERE file_path IN ({placeholders}) ORDER BY file_path, start_line, id"
+            );
+            let params = chunk.iter().map(|p| p as &dyn ToSql).collect::<Vec<_>>();
+            for node in query_nodes(&self.conn, &sql, params.as_slice())? {
+                out.entry(node.file_path.clone()).or_default().push(node);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Whether ANY node in `node_ids` has an outgoing edge of ANY kind in
+    /// `kinds`. Chunked to stay within [`SQLITE_PARAM_CHUNK_SIZE`] and backed
+    /// by `idx_edges_source_kind_target`, short-circuiting on the first hit.
+    pub fn has_any_outgoing_edge_of_kinds(
+        &self,
+        node_ids: &[&str],
+        kinds: &[EdgeKind],
+    ) -> rusqlite::Result<bool> {
+        if node_ids.is_empty() || kinds.is_empty() {
+            return Ok(false);
+        }
+        let mut unique: Vec<&str> = node_ids.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+        let kind_strs: Vec<&str> = kinds.iter().map(|k| k.as_str()).collect();
+        let kind_placeholders = std::iter::repeat_n("?", kind_strs.len())
+            .collect::<Vec<_>>()
+            .join(",");
+        let chunk_size = SQLITE_PARAM_CHUNK_SIZE
+            .saturating_sub(kind_strs.len())
+            .max(1);
+        for chunk in unique.chunks(chunk_size) {
+            let id_placeholders = std::iter::repeat_n("?", chunk.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
+                "SELECT EXISTS (SELECT 1 FROM edges WHERE source IN ({id_placeholders}) AND kind IN ({kind_placeholders}))"
+            );
+            let mut params: Vec<&dyn ToSql> = Vec::with_capacity(chunk.len() + kind_strs.len());
+            for id in chunk {
+                params.push(id);
+            }
+            for k in &kind_strs {
+                params.push(k);
+            }
+            let exists: bool = self
+                .conn
+                .query_row(&sql, params.as_slice(), |row| row.get(0))?;
+            if exists {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether ANY node in `node_ids` has an incoming edge whose source node
+    /// lives in a file other than `file_path`. Chunked to `SQLITE_PARAM_CHUNK_SIZE - 1`,
+    /// backed by `idx_edges_target_kind` + `idx_l_nodes_id`, short-circuiting on hit.
+    pub fn has_external_incoming_edge(
+        &self,
+        file_path: &str,
+        node_ids: &[&str],
+    ) -> rusqlite::Result<bool> {
+        if node_ids.is_empty() {
+            return Ok(false);
+        }
+        let mut unique: Vec<&str> = node_ids.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+        let chunk_size = SQLITE_PARAM_CHUNK_SIZE.saturating_sub(1).max(1);
+        for chunk in unique.chunks(chunk_size) {
+            let id_placeholders = std::iter::repeat_n("?", chunk.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
+                "SELECT EXISTS (SELECT 1 FROM edges e JOIN nodes s ON s.id = e.source WHERE e.target IN ({id_placeholders}) AND s.file_path != ?)"
+            );
+            let mut params: Vec<&dyn ToSql> = Vec::with_capacity(chunk.len() + 1);
+            for id in chunk {
+                params.push(id);
+            }
+            params.push(&file_path);
+            let exists: bool = self
+                .conn
+                .query_row(&sql, params.as_slice(), |row| row.get(0))?;
+            if exists {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Under the path index's BINARY collation, 0xff sorts after every
@@ -4759,6 +5071,249 @@ mod tests {
         let just_names: Vec<String> = names.iter().map(|(n, _)| n.clone()).collect();
         assert_eq!(just_names, vec!["CheckoutService".to_string()]);
         assert_eq!(names[0].1, NodeKind::Function);
+    }
+
+    #[test]
+    fn node_names_by_len_range_is_ordered_and_uses_covering_index() {
+        let mut store = store("names-by-len-range");
+        store
+            .upsert_nodes(&[
+                node("function:a", "ab", "src/a.rs"),
+                node("function:b", "zebra", "src/a.rs"),
+                node("function:c", "alpha", "src/a.rs"),
+                node("function:d", "alpha", "src/b.rs"),
+                node("function:e", "very_long_identifier_name", "src/a.rs"),
+                node("function:f", "café", "src/a.rs"),
+            ])
+            .unwrap();
+
+        let got = store.node_names_by_len_range(4, 5).unwrap();
+        assert_eq!(got, vec!["alpha", "café", "zebra"]);
+        assert!(store.node_names_by_len_range(6, 4).unwrap().is_empty());
+
+        let plan: Vec<String> = store
+            .conn
+            .prepare("EXPLAIN QUERY PLAN SELECT DISTINCT name FROM nodes WHERE length(name) BETWEEN ?1 AND ?2 ORDER BY name")
+            .unwrap()
+            .query_map(params![4i64, 5i64], |r| r.get::<_, String>(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(
+            plan.iter().any(|line| line.contains("idx_nodes_name")),
+            "expected covering index idx_nodes_name, got {plan:?}"
+        );
+        assert!(
+            !plan.iter().any(|line| line.contains("TEMP B-TREE")),
+            "expected zero temp sort, got {plan:?}"
+        );
+    }
+
+    #[test]
+    fn nodes_by_names_filtered_batches_filters_and_orders_deterministically() {
+        let mut store = store("names-filtered-batch");
+        let mut py_method = node("method:py", "send", "src/z.py");
+        py_method.kind = NodeKind::Method;
+        py_method.language = Language::Python;
+        let mut rs_fn_b = node("function:rs-b", "send", "src/b.rs");
+        rs_fn_b.start_line = 20;
+        let mut rs_fn_a = node("function:rs-a", "send", "src/a.rs");
+        rs_fn_a.start_line = 5;
+        let rs_recv = node("function:recv", "recv", "src/a.rs");
+        store
+            .upsert_nodes(&[py_method, rs_fn_b, rs_fn_a, rs_recv])
+            .unwrap();
+
+        let map = store
+            .nodes_by_names_filtered(
+                ["send", "recv", "send"],
+                &[NodeKind::Function],
+                &[Language::Rust],
+            )
+            .unwrap();
+        assert_eq!(map.len(), 2);
+        let send_ids: Vec<&str> = map["send"].iter().map(|n| n.id.as_str()).collect();
+        assert_eq!(send_ids, vec!["function:rs-a", "function:rs-b"]);
+        assert_eq!(map["recv"].len(), 1);
+    }
+
+    #[test]
+    fn batched_edges_by_sources_and_targets_kinds_chunk_and_seek_indexes() {
+        let mut store = store("batched-edges-kinds");
+        store
+            .upsert_nodes(&[
+                node("fn:a", "a", "src/a.rs"),
+                node("fn:b", "b", "src/a.rs"),
+                node("fn:c", "c", "src/a.rs"),
+            ])
+            .unwrap();
+        store
+            .insert_edges(&[
+                edge("fn:a", "fn:b", EdgeKind::Calls),
+                edge("fn:a", "fn:b", EdgeKind::References),
+                edge("fn:a", "fn:c", EdgeKind::Contains),
+                edge("fn:b", "fn:c", EdgeKind::Instantiates),
+            ])
+            .unwrap();
+
+        let out = store
+            .edges_by_sources_kinds(
+                &["fn:a", "fn:b", "fn:a"],
+                &[EdgeKind::Calls, EdgeKind::Instantiates],
+            )
+            .unwrap();
+        assert_eq!(out.len(), 2);
+
+        let inc = store
+            .edges_by_targets_kinds(
+                &["fn:b", "fn:c"],
+                &[
+                    EdgeKind::Calls,
+                    EdgeKind::References,
+                    EdgeKind::Instantiates,
+                ],
+            )
+            .unwrap();
+        assert_eq!(inc.len(), 3);
+
+        // Verify SQLite uses covering/edge indexes on batched IN queries.
+        let src_plan: Vec<String> = store
+            .conn
+            .prepare(
+                "EXPLAIN QUERY PLAN SELECT * FROM edges WHERE source IN (?,?) AND kind IN (?,?)",
+            )
+            .unwrap()
+            .query_map(params!["fn:a", "fn:b", "calls", "references"], |r| {
+                r.get::<_, String>(3)
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(
+            src_plan
+                .iter()
+                .any(|l| l.contains("idx_edges_source_kind_target")),
+            "expected idx_edges_source_kind_target, got {src_plan:?}"
+        );
+        let tgt_plan: Vec<String> = store
+            .conn
+            .prepare(
+                "EXPLAIN QUERY PLAN SELECT * FROM edges WHERE target IN (?,?) AND kind IN (?,?)",
+            )
+            .unwrap()
+            .query_map(params!["fn:b", "fn:c", "calls", "references"], |r| {
+                r.get::<_, String>(3)
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(
+            tgt_plan.iter().any(|l| l.contains("idx_edges_target_kind")),
+            "expected idx_edges_target_kind, got {tgt_plan:?}"
+        );
+    }
+
+    #[test]
+    fn all_file_paths_nodes_by_file_paths_and_ambient_exists_queries() {
+        let mut store = store("all-file-paths-and-ambient");
+        store.upsert_file(&file("src/b.ts")).unwrap();
+        store.upsert_file(&file("src/a.ts")).unwrap();
+        store
+            .upsert_nodes(&[
+                node("fn:a1", "a1", "src/a.ts"),
+                node("fn:a2", "a2", "src/a.ts"),
+                node("fn:b1", "b1", "src/b.ts"),
+            ])
+            .unwrap();
+        store
+            .insert_edges(&[
+                edge("fn:a1", "fn:a2", EdgeKind::Calls),
+                edge("fn:b1", "fn:a1", EdgeKind::References),
+            ])
+            .unwrap();
+
+        assert_eq!(
+            store.all_file_paths().unwrap(),
+            vec!["src/a.ts", "src/b.ts"]
+        );
+
+        let by_file = store
+            .nodes_by_file_paths(&["src/b.ts", "src/a.ts", "src/a.ts"])
+            .unwrap();
+        assert_eq!(by_file["src/a.ts"].len(), 2);
+        assert_eq!(by_file["src/b.ts"].len(), 1);
+
+        assert!(
+            store
+                .has_any_outgoing_edge_of_kinds(
+                    &["fn:a1", "fn:a2"],
+                    &[EdgeKind::Calls, EdgeKind::Instantiates]
+                )
+                .unwrap()
+        );
+        assert!(
+            !store
+                .has_any_outgoing_edge_of_kinds(
+                    &["fn:b1"],
+                    &[EdgeKind::Calls, EdgeKind::Instantiates]
+                )
+                .unwrap()
+        );
+
+        // `fn:a2` only has an internal incoming edge from `src/a.ts`.
+        assert!(
+            !store
+                .has_external_incoming_edge("src/a.ts", &["fn:a2"])
+                .unwrap()
+        );
+        // `fn:a1` has an external incoming edge from `src/b.ts`.
+        assert!(
+            store
+                .has_external_incoming_edge("src/a.ts", &["fn:a1", "fn:a2"])
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn name_overload_stats_counts_and_detects_multi_file_without_temp_btree() {
+        let mut store = store("name-overload-stats");
+        store
+            .upsert_nodes(&[
+                node("fn:single", "solo", "src/a.rs"),
+                node("fn:same1", "dup_same", "src/a.rs"),
+                node("fn:same2", "dup_same", "src/a.rs"),
+                node("fn:multi1", "dup_multi", "src/a.rs"),
+                node("fn:multi2", "dup_multi", "src/b.rs"),
+            ])
+            .unwrap();
+
+        let stats = store
+            .name_overload_stats(["solo", "dup_same", "dup_multi", "missing", "solo"])
+            .unwrap();
+        assert_eq!(stats.get("solo"), Some(&(1, false)));
+        assert_eq!(stats.get("dup_same"), Some(&(2, false)));
+        assert_eq!(stats.get("dup_multi"), Some(&(2, true)));
+        assert!(!stats.contains_key("missing"));
+
+        let plan: Vec<String> = store
+            .conn
+            .prepare(
+                "EXPLAIN QUERY PLAN SELECT name, COUNT(*), MIN(file_path) != MAX(file_path) \
+                 FROM nodes WHERE name IN (?,?) GROUP BY name",
+            )
+            .unwrap()
+            .query_map(params!["solo", "dup_multi"], |r| r.get::<_, String>(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(
+            plan.iter().any(|l| l.contains("idx_nodes_name")),
+            "expected idx_nodes_name, got {plan:?}"
+        );
+        assert!(
+            !plan.iter().any(|l| l.contains("TEMP B-TREE")),
+            "expected zero temp B-tree, got {plan:?}"
+        );
     }
 
     #[test]

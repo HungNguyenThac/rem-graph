@@ -12,6 +12,240 @@ pub(super) struct SkeletonSections<'a> {
     pub(super) boundaries: Option<&'a str>,
 }
 
+/// Collect sorted, disjoint 1-based `(start_line, end_line)` spans for inline
+/// `#[cfg(test)]` / `#[cfg(all(test, ...))]` block items (`mod tests { ... }`,
+/// `#[cfg(test)] fn helper() { ... }`) in a Rust source file.
+///
+/// Uses a single-pass `O(n)` lexical scan ignoring comments, strings, raw
+/// strings, and char literals so that:
+/// - `#[cfg(test)] use ...;` or `#[cfg(test)] mod external;` at the top of a
+///   file never poisons subsequent production code (e.g. `tokio/fs/file.rs`).
+/// - Interleaved `#[cfg(test)] mod locate_tests { ... }` blocks only cover
+///   their own brace-balanced span (e.g. `rem-graph-embed/src/lib.rs`).
+fn rust_cfg_test_spans(file_path: &str, content: Option<&str>) -> Vec<(i64, i64)> {
+    if !file_path.ends_with(".rs") {
+        return Vec::new();
+    }
+    let Some(text) = content else {
+        return Vec::new();
+    };
+    let bytes = text.as_bytes();
+    let len = bytes.len();
+    let mut i = 0usize;
+    let mut line: i64 = 1;
+    let mut spans: Vec<(i64, i64)> = Vec::new();
+    let mut pending_attr_line: Option<i64> = None;
+    let mut attr_bracket_depth: usize = 0;
+    let mut active_span: Option<(i64, usize)> = None;
+
+    let is_ident_byte = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+
+    while i < len {
+        let b = bytes[i];
+        if b == b'\n' {
+            line += 1;
+            i += 1;
+            continue;
+        }
+        // Line comment `// ...`
+        if b == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
+            i += 2;
+            while i < len && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        // Nested block comment `/* ... */`
+        if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
+            let mut depth = 1usize;
+            i += 2;
+            while i < len && depth > 0 {
+                if bytes[i] == b'\n' {
+                    line += 1;
+                    i += 1;
+                } else if bytes[i] == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
+                    depth += 1;
+                    i += 2;
+                } else if bytes[i] == b'*' && i + 1 < len && bytes[i + 1] == b'/' {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        // Raw string literal `r#"..."#` / `br#"..."#` / `cr#"..."#`
+        if b == b'r' {
+            let raw_prefix_ok = i == 0
+                || !is_ident_byte(bytes[i - 1])
+                || (matches!(bytes[i - 1], b'b' | b'c') && (i < 2 || !is_ident_byte(bytes[i - 2])));
+            if raw_prefix_ok {
+                let mut j = i + 1;
+                while j < len && bytes[j] == b'#' {
+                    j += 1;
+                }
+                if j < len && bytes[j] == b'"' {
+                    let hashes = j - (i + 1);
+                    i = j + 1;
+                    while i < len {
+                        if bytes[i] == b'\n' {
+                            line += 1;
+                            i += 1;
+                        } else if bytes[i] == b'"' {
+                            let mut h = 0usize;
+                            while h < hashes && i + 1 + h < len && bytes[i + 1 + h] == b'#' {
+                                h += 1;
+                            }
+                            if h == hashes {
+                                i += 1 + hashes;
+                                break;
+                            }
+                            i += 1;
+                        } else {
+                            i += 1;
+                        }
+                    }
+                    continue;
+                }
+            }
+        }
+        // Normal string literal `"..."`
+        if b == b'"' {
+            i += 1;
+            while i < len {
+                match bytes[i] {
+                    b'\\' => {
+                        if i + 1 < len && bytes[i + 1] == b'\n' {
+                            line += 1;
+                        }
+                        i = (i + 2).min(len);
+                    }
+                    b'\n' => {
+                        line += 1;
+                        i += 1;
+                    }
+                    b'"' => {
+                        i += 1;
+                        break;
+                    }
+                    _ => i += 1,
+                }
+            }
+            continue;
+        }
+        // Char literal vs lifetime (`'a` / `'static`)
+        if b == b'\'' {
+            if i + 1 < len && bytes[i + 1] == b'\\' {
+                let mut j = i + 2;
+                while j < len && bytes[j] != b'\n' {
+                    if bytes[j] == b'\'' {
+                        i = j + 1;
+                        break;
+                    }
+                    j += 1;
+                }
+                if i < j {
+                    i += 1;
+                }
+                continue;
+            } else if i + 2 < len && bytes[i + 1] != b'\n' && bytes[i + 2] == b'\'' {
+                i += 3;
+                continue;
+            } else if i + 1 < len
+                && bytes[i + 1] >= 0x80
+                && let Some(ch) = text[i + 1..].chars().next()
+                && bytes.get(i + 1 + ch.len_utf8()) == Some(&b'\'')
+            {
+                i += 1 + ch.len_utf8() + 1;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+
+        if let Some((start_line, ref mut brace_depth)) = active_span {
+            if b == b'{' {
+                *brace_depth += 1;
+            } else if b == b'}' {
+                *brace_depth -= 1;
+                if *brace_depth == 0 {
+                    spans.push((start_line, line));
+                    active_span = None;
+                }
+            }
+            i += 1;
+            continue;
+        }
+
+        if pending_attr_line.is_none()
+            && b == b'#'
+            && (text[i..].starts_with("#[cfg(test)]") || text[i..].starts_with("#[cfg(all(test,"))
+        {
+            pending_attr_line = Some(line);
+            attr_bracket_depth = 1;
+            i += 2; // consume `#[`
+            continue;
+        }
+
+        if let Some(attr_line) = pending_attr_line {
+            match b {
+                b'[' => attr_bracket_depth += 1,
+                b']' => attr_bracket_depth = attr_bracket_depth.saturating_sub(1),
+                b';' if attr_bracket_depth == 0 => {
+                    pending_attr_line = None;
+                }
+                b'{' if attr_bracket_depth == 0 => {
+                    active_span = Some((attr_line, 1));
+                    pending_attr_line = None;
+                }
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+
+    if let Some((start_line, _)) = active_span {
+        spans.push((start_line, line));
+    }
+    spans
+}
+
+fn line_in_spans(line: i64, spans: &[(i64, i64)]) -> bool {
+    let idx = spans.partition_point(|&(_, end)| end < line);
+    spans
+        .get(idx)
+        .is_some_and(|&(start, end)| line >= start && line <= end)
+}
+
+fn is_inline_test_symbol(node: &Node, cfg_test_spans: &[(i64, i64)]) -> bool {
+    is_test_file(&node.file_path)
+        || line_in_spans(node.start_line, cfg_test_spans)
+        || node.name.starts_with("test_")
+        || node
+            .decorators
+            .iter()
+            .any(|d| d.to_ascii_lowercase().contains("test"))
+}
+
+fn is_primary_skeleton_kind(kind: NodeKind) -> bool {
+    matches!(
+        kind,
+        NodeKind::Function
+            | NodeKind::Method
+            | NodeKind::Class
+            | NodeKind::Struct
+            | NodeKind::Interface
+            | NodeKind::Trait
+            | NodeKind::Protocol
+            | NodeKind::Enum
+            | NodeKind::Component
+            | NodeKind::Route
+            | NodeKind::TypeAlias
+            | NodeKind::Union
+    )
+}
+
 impl RemGraphEngine {
     /// Render `rem_graph_explore` in `"skeleton"` mode: header, optional flow
     /// block, blast radius, relationships (always on), dynamic boundaries, and
@@ -28,13 +262,43 @@ impl RemGraphEngine {
         const SKELETON_SIG_MAX_CHARS: usize = 120;
         const SKELETON_SYMBOLS_PER_FILE: usize = 12;
 
-        let hint_symbols = skeleton_hint_symbols(subgraph, file_order, 4);
+        // O(|V|) single pass grouping symbols by file path.
+        let mut by_file: HashMap<&str, Vec<&Node>> = HashMap::new();
+        for n in &subgraph.nodes {
+            if !matches!(n.kind, NodeKind::File | NodeKind::Import | NodeKind::Export) {
+                by_file.entry(n.file_path.as_str()).or_default().push(n);
+            }
+        }
+
+        // Cache inline `#[cfg(test)]` spans per file using memoized `project_source`.
+        let mut cfg_test_spans: HashMap<String, Vec<(i64, i64)>> = HashMap::new();
+        for file_path in file_order.iter().map(|p| p.as_str()).chain(
+            subgraph
+                .exact_ids
+                .iter()
+                .chain(&subgraph.roots)
+                .filter_map(|id| subgraph.node(id).map(|n| n.file_path.as_str())),
+        ) {
+            if cfg_test_spans.contains_key(file_path) {
+                continue;
+            }
+            let val = if file_path.ends_with(".rs") {
+                let probe = self.project_source(file_path);
+                rust_cfg_test_spans(file_path, probe.content.as_deref())
+            } else {
+                Vec::new()
+            };
+            cfg_test_spans.insert(file_path.to_string(), val);
+        }
+
+        let hint_symbols =
+            self.skeleton_hint_symbols(subgraph, &by_file, file_order, &cfg_test_spans, 4);
         let hint_list = if hint_symbols.is_empty() {
             "...".to_string()
         } else {
             hint_symbols
                 .iter()
-                .map(|s| format!("\"{s}\""))
+                .map(|s| serde_json::to_string(s).unwrap_or_else(|_| format!("\"{s}\"")))
                 .collect::<Vec<_>>()
                 .join(", ")
         };
@@ -90,9 +354,18 @@ impl RemGraphEngine {
                 // would send the caller to the wrong lines: names only then.
                 let source = self.project_source(file_path);
                 let stale = source.content.is_none() || source.is_possibly_drifted();
+                let file_cfg_spans = cfg_test_spans
+                    .get(file_path.as_str())
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                let file_nodes = by_file
+                    .get(file_path.as_str())
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
                 let (symbol_lines, extra_syms) = format_skeleton_file_symbols(
                     subgraph,
-                    file_path,
+                    file_nodes,
+                    file_cfg_spans,
                     SKELETON_SYMBOLS_PER_FILE,
                     SKELETON_SIG_MAX_CHARS,
                     stale,
@@ -166,19 +439,124 @@ impl RemGraphEngine {
         while out.ends_with('\n') {
             out.pop();
         }
+        // Guarantee the `> Skeleton view...` tail is never sliced mid-sentence
+        // on UTF-8 boundaries.
         if out.len() + 2 + hint.len() <= max_chars {
             out.push_str("\n\n");
             out.push_str(&hint);
-        } else if hint.len() <= max_chars {
+        } else if hint.len() + 2 <= max_chars {
             let prefix_limit = max_chars.saturating_sub(hint.len() + 2);
             out = trim_to_line_or_char_boundary(&out, prefix_limit);
-            out.push_str("\n\n");
-            out.push_str(&hint);
+            if out.is_empty() {
+                out = hint;
+            } else {
+                out.push_str("\n\n");
+                out.push_str(&hint);
+            }
+        } else if hint.len() <= max_chars {
+            out = hint;
         }
         if out.len() > max_chars {
             out.truncate(out.floor_char_boundary(max_chars));
         }
         out
+    }
+
+    fn skeleton_hint_symbols<'a>(
+        &self,
+        subgraph: &'a ExploreSubgraph,
+        by_file: &HashMap<&str, Vec<&'a Node>>,
+        file_order: &[&String],
+        cfg_test_spans: &HashMap<String, Vec<(i64, i64)>>,
+        cap: usize,
+    ) -> Vec<String> {
+        fn push_cand<'a>(
+            candidates: &mut Vec<&'a Node>,
+            seen_ids: &mut HashSet<&'a str>,
+            cfg_test_spans: &HashMap<String, Vec<(i64, i64)>>,
+            n: &'a Node,
+            allow_test: bool,
+        ) {
+            if matches!(
+                n.kind,
+                NodeKind::File | NodeKind::Import | NodeKind::Export | NodeKind::Parameter
+            ) || n.name == "constructor"
+            {
+                return;
+            }
+            let spans = cfg_test_spans
+                .get(n.file_path.as_str())
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            if !allow_test && is_inline_test_symbol(n, spans) {
+                return;
+            }
+            if seen_ids.insert(n.id.as_str()) {
+                candidates.push(n);
+            }
+        }
+
+        let mut candidates: Vec<&'a Node> = Vec::new();
+        let mut seen_ids: HashSet<&'a str> = HashSet::new();
+
+        // 1. Exact targets always lead (even if the user explicitly queried a test symbol).
+        for id in &subgraph.exact_ids {
+            if let Some(n) = subgraph.node(id) {
+                push_cand(&mut candidates, &mut seen_ids, cfg_test_spans, n, true);
+            }
+        }
+        // 2. Production roots next (excluding inline `#[cfg(test)]` helpers like `render_ctx`).
+        for id in &subgraph.roots {
+            if let Some(n) = subgraph.node(id) {
+                push_cand(&mut candidates, &mut seen_ids, cfg_test_spans, n, false);
+            }
+        }
+        // 3. Production primary symbols from top-ranked files.
+        if candidates.len() < cap * 2 {
+            for file_path in file_order {
+                let Some(nodes) = by_file.get(file_path.as_str()) else {
+                    continue;
+                };
+                let mut sorted: Vec<&Node> = nodes
+                    .iter()
+                    .copied()
+                    .filter(|n| is_primary_skeleton_kind(n.kind))
+                    .collect();
+                sorted.sort_by(|a, b| {
+                    a.start_line
+                        .cmp(&b.start_line)
+                        .then_with(|| a.name.cmp(&b.name))
+                        .then_with(|| a.id.cmp(&b.id))
+                });
+                for n in sorted {
+                    push_cand(&mut candidates, &mut seen_ids, cfg_test_spans, n, false);
+                }
+            }
+        }
+        // 4. Fallback if the entire subgraph consists only of test symbols or non-primary kinds.
+        if candidates.is_empty() {
+            for id in &subgraph.roots {
+                if let Some(n) = subgraph.node(id) {
+                    push_cand(&mut candidates, &mut seen_ids, cfg_test_spans, n, true);
+                }
+            }
+            for file_path in file_order {
+                if let Some(nodes) = by_file.get(file_path.as_str()) {
+                    let mut sorted = nodes.clone();
+                    sorted.sort_by(|a, b| {
+                        a.start_line
+                            .cmp(&b.start_line)
+                            .then_with(|| a.name.cmp(&b.name))
+                            .then_with(|| a.id.cmp(&b.id))
+                    });
+                    for n in sorted {
+                        push_cand(&mut candidates, &mut seen_ids, cfg_test_spans, n, true);
+                    }
+                }
+            }
+        }
+
+        super::search::disambiguate_batch_hints(&self.store, &candidates, cap)
     }
 }
 
@@ -241,38 +619,43 @@ fn omitted_files_note(count: usize) -> String {
 
 fn format_skeleton_file_symbols(
     subgraph: &ExploreSubgraph,
-    file_path: &str,
+    file_nodes: &[&Node],
+    cfg_test_spans: &[(i64, i64)],
     per_file_cap: usize,
     sig_max_chars: usize,
     stale: bool,
 ) -> (Vec<String>, usize) {
-    let mut nodes: Vec<&Node> = subgraph
-        .nodes
-        .iter()
-        .filter(|n| {
-            n.file_path == file_path
-                && !matches!(n.kind, NodeKind::File | NodeKind::Import | NodeKind::Export)
-        })
-        .collect();
-    if nodes.is_empty() {
+    if file_nodes.is_empty() {
         return (Vec::new(), 0);
     }
+    let mut nodes: Vec<&Node> = file_nodes.to_vec();
     let total = nodes.len();
     if total > per_file_cap {
-        nodes.sort_by(|a, b| {
-            let rank = |n: &Node| -> u8 {
-                if subgraph.is_exact(&n.id) {
-                    0
-                } else if subgraph.roots.iter().any(|r| r == &n.id) {
-                    1
-                } else {
-                    2
-                }
-            };
-            rank(a)
-                .cmp(&rank(b))
-                .then_with(|| a.start_line.cmp(&b.start_line))
-                .then_with(|| a.name.cmp(&b.name))
+        fn rank_key<'a>(
+            subgraph: &ExploreSubgraph,
+            cfg_test_spans: &[(i64, i64)],
+            n: &'a Node,
+        ) -> (u8, u8, u8, u8, i64, &'a str, &'a str) {
+            // Exact targets always win (even if explicitly querying a test);
+            // otherwise production symbols always outrank inline `#[cfg(test)]`
+            // roots so test helpers cannot displace production callables.
+            let non_exact: u8 = u8::from(!subgraph.is_exact(&n.id));
+            let test_penalty: u8 = u8::from(is_inline_test_symbol(n, cfg_test_spans));
+            let non_root: u8 = u8::from(!subgraph.is_root(&n.id));
+            let non_primary: u8 = u8::from(!is_primary_skeleton_kind(n.kind));
+            (
+                non_exact,
+                test_penalty,
+                non_root,
+                non_primary,
+                n.start_line,
+                n.name.as_str(),
+                n.id.as_str(),
+            )
+        }
+        // O(k) linear-time selection with strict total order ending in `.id`.
+        nodes.select_nth_unstable_by(per_file_cap, |a, b| {
+            rank_key(subgraph, cfg_test_spans, a).cmp(&rank_key(subgraph, cfg_test_spans, b))
         });
         nodes.truncate(per_file_cap);
     }
@@ -280,6 +663,7 @@ fn format_skeleton_file_symbols(
         a.start_line
             .cmp(&b.start_line)
             .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.id.cmp(&b.id))
     });
     let lines = nodes
         .into_iter()
@@ -312,41 +696,247 @@ fn format_skeleton_file_symbols(
     (lines, omitted)
 }
 
-fn skeleton_hint_symbols(
-    subgraph: &ExploreSubgraph,
-    file_order: &[&String],
-    cap: usize,
-) -> Vec<String> {
-    fn push_node(names: &mut Vec<String>, cap: usize, n: &Node) {
-        if names.len() >= cap
-            || matches!(n.kind, NodeKind::File | NodeKind::Import | NodeKind::Export)
-            || n.name == "constructor"
-        {
-            return;
-        }
-        if !names.iter().any(|existing| existing == &n.name) {
-            names.push(n.name.clone());
-        }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rust_cfg_test_spans_handles_use_interleaved_mods_fn_and_literals() {
+        let src = "\
+#[cfg(test)]
+use super::mocks::JoinHandle;
+#[cfg(test)]
+use super::mocks::{spawn_blocking, spawn_mandatory_blocking};
+const A: usize = 1;
+fn prod_before() {
+    let _s = \"#[cfg(test)]\\nmod fake {}\\n\";
+    let _r = r#\"#[cfg(test)] mod fake2 {}\"#;
+    let _c = '{';
+    // #[cfg(test)] mod commented {}
+}
+#[cfg(test)]
+mod locate_tests {
+    fn helper_in_locate() {}
+}
+fn prod_middle() {}
+#[cfg(test)]
+fn single_test_fn() {
+    let _x = 1;
+}
+fn prod_after() {}
+#[cfg(all(test, feature = \"foo\"))]
+mod tests {
+    fn render_ctx() {}
+}
+";
+        let spans = rust_cfg_test_spans("src/engine.rs", Some(src));
+        assert!(!line_in_spans(5, &spans), "const A must be prod: {spans:?}");
+        assert!(!line_in_spans(6, &spans), "prod_before must be prod");
+        assert!(line_in_spans(14, &spans), "helper_in_locate must be test");
+        assert!(
+            !line_in_spans(16, &spans),
+            "prod_middle after locate_tests must be prod: {spans:?}"
+        );
+        assert!(line_in_spans(18, &spans), "single_test_fn must be test");
+        assert!(
+            !line_in_spans(21, &spans),
+            "prod_after after single_test_fn must be prod: {spans:?}"
+        );
+        assert!(line_in_spans(24, &spans), "render_ctx must be test");
+        assert!(rust_cfg_test_spans("src/engine.ts", Some(src)).is_empty());
     }
 
-    let mut names = Vec::new();
-    for id in subgraph.exact_ids.iter().chain(&subgraph.roots) {
-        if let Some(n) = subgraph.node(id) {
-            push_node(&mut names, cap, n);
+    #[test]
+    fn skeleton_prefers_prod_callables_over_consts_and_inline_cfg_test_and_preserves_utf8_hint() {
+        use rem_graph_core::config::Config;
+        use rem_graph_core::deprioritize::DeprioritizeMatcher;
+        use rem_graph_core::node_id::hash_content;
+        use rem_graph_core::types::{FileRecord, Language};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        static SEQ: AtomicUsize = AtomicUsize::new(0);
+        let n = SEQ.fetch_add(1, Ordering::Relaxed);
+        let base =
+            std::env::temp_dir().join(format!("cg-skeleton-rank-{}-{n}", std::process::id()));
+        let index_dir = base.join(".rem-graph");
+        std::fs::create_dir_all(base.join("src")).unwrap();
+        std::fs::create_dir_all(&index_dir).unwrap();
+
+        let mut src = String::new();
+        for i in 1..=10 {
+            src.push_str(&format!("const CONST_{i}: usize = {i};\n"));
         }
-    }
-    if names.len() < cap {
-        for file_path in file_order {
-            let mut in_file: Vec<&Node> = subgraph
-                .nodes
-                .iter()
-                .filter(|n| n.file_path == **file_path)
-                .collect();
-            in_file.sort_by_key(|n| n.start_line);
-            for n in in_file {
-                push_node(&mut names, cap, n);
+        src.push_str("pub fn prod_alpha() {}\n");
+        src.push_str("pub fn prod_beta() {}\n");
+        src.push_str("pub fn shared() {}\n");
+        src.push_str("#[cfg(test)]\nmod tests {\n    fn render_ctx() {}\n}\n");
+        std::fs::write(base.join("src/engine.rs"), &src).unwrap();
+        std::fs::write(base.join("src/other.rs"), "pub fn shared() {}\n").unwrap();
+
+        let mut store = Store::open(&index_dir.join("rem-graph.db")).unwrap();
+        for (rel, content) in [
+            ("src/engine.rs", src.as_str()),
+            ("src/other.rs", "pub fn shared() {}\n"),
+        ] {
+            store
+                .upsert_file(&FileRecord {
+                    path: rel.to_string(),
+                    content_hash: hash_content(content),
+                    language: Language::Rust,
+                    size: content.len() as i64,
+                    modified_at: 0,
+                    indexed_at: 0,
+                    node_count: 1,
+                    errors: Vec::new(),
+                    generated: false,
+                })
+                .unwrap();
+        }
+
+        let mk = |id: &str, name: &str, file: &str, line: i64, kind: NodeKind| Node {
+            id: id.to_string(),
+            kind,
+            name: name.to_string(),
+            qualified_name: name.to_string(),
+            file_path: file.to_string(),
+            language: Language::Rust,
+            start_line: line,
+            end_line: line,
+            start_column: 0,
+            end_column: 0,
+            docstring: None,
+            signature: Some(format!("fn {name}()")),
+            is_exported: true,
+            is_async: false,
+            is_static: false,
+            is_abstract: false,
+            decorators: Vec::new(),
+            type_parameters: Vec::new(),
+            return_type: None,
+            visibility: None,
+            updated_at: 0,
+        };
+
+        let mut all_nodes = Vec::new();
+        for i in 1..=10 {
+            all_nodes.push(mk(
+                &format!("const:c{i}"),
+                &format!("CONST_{i}"),
+                "src/engine.rs",
+                i,
+                NodeKind::Constant,
+            ));
+        }
+        let prod_a = mk(
+            "fn:alpha",
+            "prod_alpha",
+            "src/engine.rs",
+            11,
+            NodeKind::Function,
+        );
+        let prod_b = mk(
+            "fn:beta",
+            "prod_beta",
+            "src/engine.rs",
+            12,
+            NodeKind::Function,
+        );
+        let shared_1 = mk(
+            "fn:shared1",
+            "shared",
+            "src/engine.rs",
+            13,
+            NodeKind::Function,
+        );
+        let render_ctx = mk(
+            "fn:render_ctx",
+            "render_ctx",
+            "src/engine.rs",
+            16,
+            NodeKind::Function,
+        );
+        let shared_2 = mk(
+            "fn:shared2",
+            "shared",
+            "src/other.rs",
+            1,
+            NodeKind::Function,
+        );
+        all_nodes.extend([
+            prod_a.clone(),
+            prod_b.clone(),
+            shared_1.clone(),
+            render_ctx.clone(),
+            shared_2.clone(),
+        ]);
+        store.upsert_nodes(&all_nodes).unwrap();
+
+        let engine = RemGraphEngine {
+            store,
+            index_dir,
+            project_root: base.clone(),
+            config: Arc::new(Config::default()),
+            deprioritize: Arc::new(DeprioritizeMatcher::default()),
+            source_probes: RefCell::new(HashMap::new()),
+            source_citations: RefCell::new(HashSet::new()),
+            answer_files: RefCell::new(BTreeSet::new()),
+            answer_symbols: RefCell::new(Vec::new()),
+            answer_question: RefCell::new(None),
+            answer_flows: RefCell::new(None),
+            terms_cache: RefCell::new(None),
+            headed_flows: RefCell::new(Vec::new()),
+            semantic_root: false,
+        };
+
+        let mut sg = ExploreSubgraph::default();
+        for n in &all_nodes {
+            if n.file_path == "src/engine.rs" {
+                sg.insert(n.clone());
             }
         }
+        sg.add_exact(prod_a.id.clone());
+        sg.add_root(render_ctx.id.clone());
+        sg.add_root(shared_1.id.clone());
+        sg.finalize();
+
+        let file_refs: Vec<&String> = sg.file_order.iter().collect();
+        let rendered = engine.render_explore_skeleton(
+            SkeletonSections {
+                header_lines: &["## Exploration: café — résumé".to_string()],
+                blast: None,
+                relationships: None,
+                boundaries: None,
+            },
+            &sg,
+            &file_refs,
+            6000,
+        );
+        assert!(rendered.contains("`prod_alpha`"), "{rendered}");
+        assert!(rendered.contains("`prod_beta`"), "{rendered}");
+        // Hint line must NOT suggest inline #[cfg(test)] helper `render_ctx`, and MUST pin DB-overloaded `shared`!
+        let hint_line = rendered.lines().last().unwrap();
+        assert!(hint_line.starts_with("> Skeleton view"), "{hint_line}");
+        assert!(!hint_line.contains("render_ctx"), "{hint_line}");
+        assert!(hint_line.contains("src/engine.rs#shared"), "{hint_line}");
+
+        // Tight UTF-8 budget must still keep the `> Skeleton view...` tail intact.
+        let tight = engine.render_explore_skeleton(
+            SkeletonSections {
+                header_lines: &["## Exploration: café ".repeat(40)],
+                blast: None,
+                relationships: None,
+                boundaries: None,
+            },
+            &sg,
+            &file_refs,
+            300,
+        );
+        assert!(tight.len() <= 300, "tight len {}", tight.len());
+        assert!(
+            tight.ends_with("(CLI `--full`) for full source."),
+            "hint truncated under tight UTF-8 budget: {tight}"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
     }
-    names
 }

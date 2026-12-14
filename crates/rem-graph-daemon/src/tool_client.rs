@@ -101,6 +101,23 @@ fn reply_error(error: &Value) -> anyhow::Error {
     DaemonRpcError(error.to_string()).into()
 }
 
+/// Propagate a client-side `REM_GRAPH_EXPLORE_MODE` override into
+/// `rem_graph_explore` arguments when the caller omitted `mode` (or passed
+/// `null`), without leaking environment variables into a shared daemon.
+fn apply_explore_mode_override(
+    arguments: &mut Value,
+    tool: &str,
+    env_mode: Option<rem_graph_core::config::ExploreDefaultMode>,
+) {
+    if tool == "rem_graph_explore"
+        && let Some(mode) = env_mode
+        && let Some(obj) = arguments.as_object_mut()
+        && obj.get("mode").is_none_or(Value::is_null)
+    {
+        obj.insert("mode".to_string(), json!(mode.as_str()));
+    }
+}
+
 /// Call `tool` with `arguments` on the daemon at `socket_path` and return the
 /// JSON-RPC `result` object. Fails when the daemon is another build, does not
 /// answer within `timeout` (Unix; elsewhere the call waits), or answers with
@@ -109,9 +126,14 @@ pub fn call_tool(
     socket_path: &Path,
     worktree: &Path,
     tool: &str,
-    arguments: Value,
+    mut arguments: Value,
     timeout: Duration,
 ) -> Result<Value> {
+    apply_explore_mode_override(
+        &mut arguments,
+        tool,
+        rem_graph_core::config::explore_mode_from_env(),
+    );
     let mut stream = connect(&Rendezvous::from_socket_path(socket_path))
         .with_context(|| format!("connecting to daemon socket {}", socket_path.display()))?;
     let hello = read_daemon_hello(&mut stream)?;
@@ -332,9 +354,10 @@ pub fn session_tool_forwarder() -> rem_graph_mcp::ToolForwarder {
 fn forwarder_to(
     socket_path: impl Fn(&Path) -> Result<PathBuf> + Send + Sync + 'static,
 ) -> rem_graph_mcp::ToolForwarder {
-    // The daemon reads its own environment, so this session's switch rides on
+    // The daemon reads its own environment, so this session's switches ride on
     // each call.
     let env_semantic_off = std::env::var_os("REM_GRAPH_SEMANTIC").is_some_and(|v| v == "0");
+    let env_explore_mode = rem_graph_core::config::explore_mode_from_env();
     let projects = Arc::new(Projects::default());
     Arc::new(move |project, tool, arguments, semantic_off| {
         if !crate::project_settings(project).0.share_queries {
@@ -344,6 +367,7 @@ fn forwarder_to(
         if let Some(arguments) = params["arguments"].as_object_mut() {
             arguments.remove("projectPath");
         }
+        apply_explore_mode_override(&mut params["arguments"], tool, env_explore_mode);
         if semantic_off || env_semantic_off {
             params["_meta"] = json!({ rem_graph_mcp::SEMANTIC_OFF_META: true });
         }
@@ -711,5 +735,44 @@ mod tests {
         assert!(rpc.is::<DaemonRpcError>());
         assert!(!rpc.is::<WrongRegion>());
         assert!(rpc.to_string().contains("daemon answered with an error:"));
+    }
+
+    #[test]
+    fn apply_explore_mode_override_injects_only_when_omitted_on_explore() {
+        use rem_graph_core::config::ExploreDefaultMode;
+
+        let mut omitted = json!({"query": "foo"});
+        apply_explore_mode_override(
+            &mut omitted,
+            "rem_graph_explore",
+            Some(ExploreDefaultMode::Skeleton),
+        );
+        assert_eq!(omitted["mode"], json!("skeleton"));
+
+        let mut null_mode = json!({"query": "foo", "mode": null});
+        apply_explore_mode_override(
+            &mut null_mode,
+            "rem_graph_explore",
+            Some(ExploreDefaultMode::Full),
+        );
+        assert_eq!(null_mode["mode"], json!("full"));
+
+        // Explicit caller mode MUST win over env override.
+        let mut explicit = json!({"query": "foo", "mode": "full"});
+        apply_explore_mode_override(
+            &mut explicit,
+            "rem_graph_explore",
+            Some(ExploreDefaultMode::Skeleton),
+        );
+        assert_eq!(explicit["mode"], json!("full"));
+
+        // Other tools are never touched.
+        let mut other = json!({"query": "foo"});
+        apply_explore_mode_override(
+            &mut other,
+            "rem_graph_search",
+            Some(ExploreDefaultMode::Skeleton),
+        );
+        assert!(other.get("mode").is_none());
     }
 }

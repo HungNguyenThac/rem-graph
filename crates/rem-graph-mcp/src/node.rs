@@ -1,6 +1,6 @@
 //! Pure rendering, truncation, and formatting helpers for `rem_graph_node`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use rem_graph_core::config::NodeConfig;
 use rem_graph_core::types::{Node, NodeKind};
@@ -25,6 +25,21 @@ const MAP_ROWS_MAX_BYTES: usize = MAX_OUTPUT_LENGTH - 5_000;
 /// Maximum symbols accepted in one `rem_graph_node` `symbols: [...]` batch.
 pub(crate) const MAX_NODE_SYMBOLS: usize = 10;
 
+/// Maximum definitions per target before a batch `rem_graph_node` entry
+/// downgrades to a compact locator list without disk reads or trail queries.
+pub(crate) const BATCH_OVERLOAD_CAP: usize = 3;
+
+/// Maximum definitions for a single-symbol `rem_graph_node` call before
+/// downgrading to a compact locator list (blocks DoS on hot names like `new`).
+pub(crate) const SINGLE_OVERLOAD_CAP: usize = 10;
+
+/// Maximum locator entries printed when a symbol exceeds an overload cap.
+pub(crate) const OVERLOAD_LIST_CAP: usize = 12;
+
+/// Streaming byte budget for batched `rem_graph_node(symbols: [...])` output,
+/// matching `explore_budget.rs`'s large-repo ceiling while cutting target-cleanly.
+pub(crate) const BATCH_MAX_CHARS: usize = 24_000;
+
 /// Maximum member names suggested in a container outline or large-file hint.
 pub(crate) const HINT_SYMBOL_CAP: usize = 3;
 
@@ -36,6 +51,8 @@ pub(crate) struct NodeRenderOpts<'a> {
     pub(crate) show_trail: bool,
     pub(crate) compact_trail_header: bool,
     pub(crate) exclude_trail_ids: &'a HashSet<String>,
+    pub(crate) prefetched_callers: Option<&'a HashMap<String, Vec<NodeEdge>>>,
+    pub(crate) prefetched_callees: Option<&'a HashMap<String, Vec<NodeEdge>>>,
 }
 
 pub(crate) fn plural(n: usize) -> &'static str {
@@ -351,6 +368,53 @@ pub(crate) fn format_trail_entries(edges: &[NodeEdge]) -> String {
         String::new()
     };
     format!("{}{}", grouped.join("; "), more)
+}
+
+/// Compact locator list emitted when a symbol exceeds [`BATCH_OVERLOAD_CAP`] or
+/// [`SINGLE_OVERLOAD_CAP`], avoiding unbounded disk reads and trail queries.
+pub(crate) fn format_overload_locator(symbol: &str, matches: &[Node], cap: usize) -> String {
+    let shown = matches.len().min(cap);
+    let mut out = vec![
+        format!(
+            "**{} definitions named \"{symbol}\"** (overloaded — showing first {shown}; pin with `file#Symbol`, `file`, `line`, or exact `node.id`):",
+            matches.len()
+        ),
+        String::new(),
+    ];
+    for n in matches.iter().take(shown) {
+        out.push(format!(
+            "- `{}` ({}) — {}:{}",
+            n.name,
+            n.kind.as_str(),
+            n.file_path,
+            n.start_line
+        ));
+    }
+    if matches.len() > shown {
+        out.push(format!(
+            "- … +{} more; pin with `file#Symbol` or narrow with `rem_graph_search`",
+            matches.len() - shown
+        ));
+    }
+    out.join("\n")
+}
+
+/// Cut `text` safely at a UTF-8 char/newline boundary so the returned string
+/// (including `suffix`) fits strictly within `max_bytes`.
+pub(crate) fn cut_to_byte_budget(text: &str, max_bytes: usize, suffix: &str) -> String {
+    if text.len() <= max_bytes {
+        return text.to_string();
+    }
+    if max_bytes <= suffix.len() {
+        return suffix[..suffix.floor_char_boundary(max_bytes)].to_string();
+    }
+    let body_budget = max_bytes - suffix.len();
+    let prefix = &text[..text.floor_char_boundary(body_budget)];
+    let cut = match prefix.rfind('\n') {
+        Some(nl) if (nl as f64) > (body_budget as f64) * 0.75 => nl,
+        _ => prefix.len(),
+    };
+    format!("{}{suffix}", &text[..cut])
 }
 
 /// A type whose `rem_graph_node` answer is a member outline instead of a body.

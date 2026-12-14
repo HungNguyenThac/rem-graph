@@ -678,7 +678,7 @@ enum Command {
         /// Number of results.
         #[arg(long = "top-k", default_value_t = 5)]
         top_k: usize,
-        /// Source lines per result (0: locations only).
+        /// Source lines per result (default: 0, locations only).
         #[arg(long = "max-snippet-lines")]
         max_snippet_lines: Option<usize>,
     },
@@ -1566,13 +1566,16 @@ fn cmd_prompt_hook(path: Option<PathBuf>, query: Option<String>) -> Result<()> {
         && engine.as_ref().is_some_and(|engine| {
             code_tokens
                 .iter()
-                .any(|t| matches!(engine.store_nodes_by_name(t), Ok(nodes) if !nodes.is_empty()))
+                .any(|t| engine.store().has_node_named(t).unwrap_or(false))
         });
 
     if keyworded || token_verified {
         // Release any local read lease before waiting on the daemon over IPC.
         drop(engine.take());
-        let args = json!({ "query": query });
+        let mut args = json!({ "query": query });
+        if let Some(env_mode) = rem_graph_core::config::explore_mode_from_env() {
+            args["mode"] = json!(env_mode.as_str());
+        }
         let result = match call_via_daemon(
             &project,
             "rem_graph_explore",
@@ -4022,7 +4025,23 @@ fn cmd_search(
         .transpose()?
         .into_iter()
         .collect();
-    let mut results = search_nodes(
+    let loaded_terms = match rem_graph_core::terms::Terms::load(
+        config.terms.as_ref(),
+        &project,
+        paths.current_root(),
+    ) {
+        Ok(t) => {
+            for w in &t.warnings {
+                tracing::warn!("terms: {w}");
+            }
+            Some(t)
+        }
+        Err(err) => {
+            tracing::warn!("terms ignored: {err:#}");
+            None
+        }
+    };
+    let outcome = rem_graph_mcp::search_with_terms(
         &store,
         &search,
         &SearchOptions {
@@ -4032,10 +4051,14 @@ fn cmd_search(
             offset: Some(0),
             seed_names: Vec::new(),
             deprioritize: Some(deprioritize),
+            skip_slow_fallbacks: false,
         },
         &project_name_tokens(&project),
+        loaded_terms.as_ref(),
     )?;
-    if results.iter().all(|r| r.node.name != search)
+    let mut results = outcome.results;
+    if outcome.matched_terms.is_empty()
+        && results.iter().all(|r| r.node.name != search)
         && let Some(resolved) = resolve_gdscript_class_member(&store, &search)?
     {
         results = resolved
@@ -4043,14 +4066,31 @@ fn cmd_search(
             .map(|node| SearchResult { node, score: 1.0 })
             .collect();
     }
+    let terms_note =
+        rem_graph_mcp::format_terms_applied_note(&outcome.matched_terms, &outcome.stale_terms);
     let is_empty = results.is_empty();
     if json_output {
+        if !outcome.stale_terms.is_empty() {
+            let missing = outcome
+                .stale_terms
+                .iter()
+                .map(|(_, name)| name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            eprintln!("warning: terms missing from index: {missing}");
+        }
         let output = results.iter().map(SearchOutput::from).collect::<Vec<_>>();
         print_json_pretty(&output)?;
     } else if is_empty {
         println!("No results found for \"{search}\"");
+        if let Some(note) = terms_note {
+            println!("{note}");
+        }
     } else {
         println!("\nSearch Results for \"{search}\":\n");
+        if let Some(note) = terms_note {
+            println!("{note}\n");
+        }
         for result in results {
             println!("{}", format_search_result_line(&result));
             println!("  {}:{}", result.node.file_path, result.node.start_line);
@@ -6255,6 +6295,8 @@ fn cmd_explore(opts: ExploreCliOpts) -> Result<()> {
     }
     if let Some(mode) = mode {
         args["mode"] = json!(mode);
+    } else if let Some(env_mode) = rem_graph_core::config::explore_mode_from_env() {
+        args["mode"] = json!(env_mode.as_str());
     }
     if let Some(max_chars) = max_chars {
         args["maxChars"] = json!(max_chars);

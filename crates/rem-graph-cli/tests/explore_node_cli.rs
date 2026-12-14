@@ -430,3 +430,92 @@ fn node_file_accepts_pasted_line_and_range_selectors() {
         pointer.stdout
     );
 }
+
+#[test]
+fn node_accepts_inline_file_hash_symbol_pin_in_single_and_batch_mode() {
+    let dir = TestDir::new("node-inline-pin");
+    let project = indexed_project(&dir);
+    let p = project.to_str().unwrap();
+
+    // Single target with `file#Symbol`
+    let single = run_in(dir.path(), &["node", "src/math.ts#Counter", "-p", p]);
+    assert!(single.ok, "single file#Symbol failed: {}", single.stderr);
+    assert!(
+        single.stdout.contains("## Counter (class)") && single.stdout.contains("src/math.ts:5"),
+        "unexpected single output:\n{}",
+        single.stdout
+    );
+
+    // Batch targets with `file#Symbol`
+    let batch = run_in(
+        dir.path(),
+        &["node", "src/math.ts#Counter", "src/math.ts#add", "-p", p],
+    );
+    assert!(batch.ok, "batch file#Symbol failed: {}", batch.stderr);
+    assert!(
+        batch.stdout.contains("## Counter (class)") && batch.stdout.contains("## add (function)"),
+        "unexpected batch output:\n{}",
+        batch.stdout
+    );
+}
+
+#[test]
+fn explore_mode_env_precedence_respects_explicit_flags_and_config() {
+    let dir = TestDir::new("explore-mode-env");
+    let project = indexed_project(&dir);
+    let p = project.to_str().unwrap();
+
+    // 1. REM_GRAPH_EXPLORE_MODE=skeleton overrides default Full config.
+    let env_skel = Command::new(bin())
+        .args(["explore", "Counter", "-p", p])
+        .current_dir(dir.path())
+        .env("REM_GRAPH_NO_DAEMON", "1")
+        .env("REM_GRAPH_SEMANTIC", "0")
+        .env("REM_GRAPH_EXPLORE_MODE", "skeleton")
+        .output()
+        .expect("run explore with env=skeleton");
+    assert!(env_skel.status.success());
+    let skel_out = String::from_utf8_lossy(&env_skel.stdout);
+    assert!(
+        skel_out.contains("Skeleton view"),
+        "REM_GRAPH_EXPLORE_MODE=skeleton must activate skeleton:\n{skel_out}"
+    );
+    assert!(!skel_out.contains("### Source Code"), "{skel_out}");
+
+    // 2. Explicit `--full` beats `REM_GRAPH_EXPLORE_MODE=skeleton`.
+    let flag_full = Command::new(bin())
+        .args(["explore", "Counter", "--full", "-p", p])
+        .current_dir(dir.path())
+        .env("REM_GRAPH_NO_DAEMON", "1")
+        .env("REM_GRAPH_SEMANTIC", "0")
+        .env("REM_GRAPH_EXPLORE_MODE", "skeleton")
+        .output()
+        .expect("run explore --full with env=skeleton");
+    assert!(flag_full.status.success());
+    let full_out = String::from_utf8_lossy(&flag_full.stdout);
+    assert!(
+        full_out.contains("### Source Code"),
+        "explicit --full must beat REM_GRAPH_EXPLORE_MODE=skeleton:\n{full_out}"
+    );
+
+    // 3. `REM_GRAPH_EXPLORE_MODE=full` beats `[explore] default_mode = "skeleton"`.
+    std::fs::write(
+        project.join(".rem-graph/config.toml"),
+        "[explore]\ndefault_mode = \"skeleton\"\n",
+    )
+    .unwrap();
+    let env_full = Command::new(bin())
+        .args(["explore", "Counter", "-p", p])
+        .current_dir(dir.path())
+        .env("REM_GRAPH_NO_DAEMON", "1")
+        .env("REM_GRAPH_SEMANTIC", "0")
+        .env("REM_GRAPH_EXPLORE_MODE", "full")
+        .output()
+        .expect("run explore with env=full over config=skeleton");
+    assert!(env_full.status.success());
+    let env_full_out = String::from_utf8_lossy(&env_full.stdout);
+    assert!(
+        env_full_out.contains("### Source Code"),
+        "REM_GRAPH_EXPLORE_MODE=full must override config default_mode=skeleton:\n{env_full_out}"
+    );
+}

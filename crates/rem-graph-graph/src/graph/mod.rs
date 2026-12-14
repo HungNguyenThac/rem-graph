@@ -1027,6 +1027,171 @@ impl<'store> GraphTraverser<'store> {
         Ok(children)
     }
 
+    /// Level-synchronous batched direct callers (`max_depth == 1`) for a slice
+    /// of target node IDs. Executes 1 batched edge query + 1 batched node query,
+    /// then preserves exact `EdgeKind` priority
+    /// (`Calls > References > Imports > Instantiates`), deterministic tie-break
+    /// (`line, col, source_id`), and `#1087/#1088` `(caller_id, edge.kind)`
+    /// deduplication for 100% parity with [`Self::get_callers`].
+    pub fn get_direct_callers_batch(
+        &self,
+        node_ids: &[&str],
+    ) -> rusqlite::Result<HashMap<String, Vec<NodeEdge>>> {
+        const KINDS: [EdgeKind; 4] = [
+            EdgeKind::Calls,
+            EdgeKind::References,
+            EdgeKind::Imports,
+            EdgeKind::Instantiates,
+        ];
+        if node_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let edges = self.store.edges_by_targets_kinds(node_ids, &KINDS)?;
+        if edges.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut source_ids: Vec<String> = edges.iter().map(|e| e.source.clone()).collect();
+        source_ids.sort_unstable();
+        source_ids.dedup();
+        let caller_nodes = self.store.nodes_by_ids(&source_ids)?;
+
+        let mut grouped: HashMap<String, Vec<Edge>> = HashMap::new();
+        for edge in edges {
+            grouped.entry(edge.target.clone()).or_default().push(edge);
+        }
+
+        let mut out: HashMap<String, Vec<NodeEdge>> = HashMap::with_capacity(grouped.len());
+        for (target_id, mut group) in grouped {
+            group.sort_by(|a, b| {
+                call_edge_kind_rank(a.kind)
+                    .cmp(&call_edge_kind_rank(b.kind))
+                    .then_with(|| a.line.unwrap_or(0).cmp(&b.line.unwrap_or(0)))
+                    .then_with(|| a.col.unwrap_or(0).cmp(&b.col.unwrap_or(0)))
+                    .then_with(|| a.source.cmp(&b.source))
+            });
+            let mut reported: HashSet<(String, EdgeKind)> = HashSet::new();
+            let mut list: Vec<NodeEdge> = Vec::with_capacity(group.len());
+            for edge in group {
+                if let Some(caller) = caller_nodes.get(&edge.source)
+                    && reported.insert((caller.id.clone(), edge.kind))
+                {
+                    list.push(NodeEdge {
+                        node: caller.clone(),
+                        edge,
+                    });
+                }
+            }
+            if !list.is_empty() {
+                out.insert(target_id, list);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Level-synchronous batched direct callees (`max_depth == 1`) for a slice
+    /// of source node IDs. Executes 1 batched edge query + 1 batched node query,
+    /// then preserves exact `EdgeKind` priority
+    /// (`Calls > References > Imports > Instantiates`), deterministic tie-break
+    /// (`line, col, target_id`), and `#1087/#1088` `(callee_id, edge.kind)`
+    /// deduplication for 100% parity with [`Self::get_callees`].
+    pub fn get_direct_callees_batch(
+        &self,
+        node_ids: &[&str],
+    ) -> rusqlite::Result<HashMap<String, Vec<NodeEdge>>> {
+        const KINDS: [EdgeKind; 4] = [
+            EdgeKind::Calls,
+            EdgeKind::References,
+            EdgeKind::Imports,
+            EdgeKind::Instantiates,
+        ];
+        if node_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let edges = self.store.edges_by_sources_kinds(node_ids, &KINDS)?;
+        if edges.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut target_ids: Vec<String> = edges.iter().map(|e| e.target.clone()).collect();
+        target_ids.sort_unstable();
+        target_ids.dedup();
+        let callee_nodes = self.store.nodes_by_ids(&target_ids)?;
+
+        let mut grouped: HashMap<String, Vec<Edge>> = HashMap::new();
+        for edge in edges {
+            grouped.entry(edge.source.clone()).or_default().push(edge);
+        }
+
+        let mut out: HashMap<String, Vec<NodeEdge>> = HashMap::with_capacity(grouped.len());
+        for (source_id, mut group) in grouped {
+            group.sort_by(|a, b| {
+                call_edge_kind_rank(a.kind)
+                    .cmp(&call_edge_kind_rank(b.kind))
+                    .then_with(|| a.line.unwrap_or(0).cmp(&b.line.unwrap_or(0)))
+                    .then_with(|| a.col.unwrap_or(0).cmp(&b.col.unwrap_or(0)))
+                    .then_with(|| a.target.cmp(&b.target))
+            });
+            let mut reported: HashSet<(String, EdgeKind)> = HashSet::new();
+            let mut list: Vec<NodeEdge> = Vec::with_capacity(group.len());
+            for edge in group {
+                if let Some(callee) = callee_nodes.get(&edge.target)
+                    && reported.insert((callee.id.clone(), edge.kind))
+                {
+                    list.push(NodeEdge {
+                        node: callee.clone(),
+                        edge,
+                    });
+                }
+            }
+            if !list.is_empty() {
+                out.insert(source_id, list);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Batched `Contains` children for a slice of parent node IDs (1 edge query
+    /// + 1 node query), deterministically ordered by `(start_line, start_column, id)`.
+    pub fn get_children_batch(
+        &self,
+        node_ids: &[&str],
+    ) -> rusqlite::Result<HashMap<String, Vec<Node>>> {
+        if node_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let edges = self
+            .store
+            .edges_by_sources_kinds(node_ids, &[EdgeKind::Contains])?;
+        if edges.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut target_ids: Vec<String> = edges.iter().map(|e| e.target.clone()).collect();
+        target_ids.sort_unstable();
+        target_ids.dedup();
+        let child_nodes = self.store.nodes_by_ids(&target_ids)?;
+
+        let mut grouped: HashMap<String, Vec<Node>> = HashMap::new();
+        let mut seen: HashMap<String, HashSet<String>> = HashMap::new();
+        for edge in edges {
+            if let Some(child) = child_nodes.get(&edge.target)
+                && seen
+                    .entry(edge.source.clone())
+                    .or_default()
+                    .insert(child.id.clone())
+            {
+                grouped.entry(edge.source).or_default().push(child.clone());
+            }
+        }
+        for list in grouped.values_mut() {
+            list.sort_by(|a, b| {
+                a.start_line
+                    .cmp(&b.start_line)
+                    .then_with(|| a.start_column.cmp(&b.start_column))
+                    .then_with(|| a.id.cmp(&b.id))
+            });
+        }
+        Ok(grouped)
+    }
+
     fn outgoing_edges(&self, node_id: &str, kinds: &[EdgeKind]) -> rusqlite::Result<Vec<Edge>> {
         if kinds.is_empty() {
             self.store.edges_by_source_kind(node_id, None)
@@ -1425,6 +1590,16 @@ fn unvisited_neighbor_ids(edges: &[Edge], node_id: &str, visited: &HashSet<Strin
 /// to edge order (upstream #1974).
 fn nearer_than_before(visited: &HashMap<String, usize>, node_id: &str, depth: usize) -> bool {
     visited.get(node_id).is_none_or(|&seen| depth < seen)
+}
+
+fn call_edge_kind_rank(kind: EdgeKind) -> u8 {
+    match kind {
+        EdgeKind::Calls => 0,
+        EdgeKind::References => 1,
+        EdgeKind::Imports => 2,
+        EdgeKind::Instantiates => 3,
+        _ => 4,
+    }
 }
 
 /// Record that `node_id` is expanded at `depth`; false when it already was at
@@ -2029,5 +2204,101 @@ mod tests {
             )
             .expect("dfs");
         assert!(graph.nodes.contains_key("function:a"));
+    }
+
+    #[test]
+    fn direct_batch_callers_callees_and_children_match_single_node_parity() {
+        let mut store = Store::open(&temp_db_path("batch-parity")).expect("open store");
+        let mut child_a = node("method:a", NodeKind::Method, "a", "src/cls.ts");
+        child_a.start_line = 20;
+        let mut child_b = node("method:b", NodeKind::Method, "b", "src/cls.ts");
+        child_b.start_line = 10;
+        store
+            .upsert_nodes(&[
+                node("class:cls", NodeKind::Class, "Cls", "src/cls.ts"),
+                child_a,
+                child_b,
+                node("fn:caller1", NodeKind::Function, "caller1", "src/c1.ts"),
+                node("fn:caller2", NodeKind::Function, "caller2", "src/c2.ts"),
+                node("fn:callee1", NodeKind::Function, "callee1", "src/d1.ts"),
+                node("fn:callee2", NodeKind::Function, "callee2", "src/d2.ts"),
+            ])
+            .expect("insert nodes");
+
+        let mk_edge = |s: &str, t: &str, k: EdgeKind, line: i64| Edge {
+            id: None,
+            source: s.to_string(),
+            target: t.to_string(),
+            kind: k,
+            metadata: None,
+            line: Some(line),
+            col: Some(0),
+            provenance: None,
+        };
+        // Insert out of kind priority order AND with duplicate same-kind sites
+        // to prove sorting (`Calls > References > Imports > Instantiates`) and
+        // `#1087/#1088` `(neighbor_id, kind)` dedup match `get_callers`/`get_callees`.
+        store
+            .insert_edges(&[
+                mk_edge("fn:caller1", "method:a", EdgeKind::Instantiates, 1),
+                mk_edge("fn:caller1", "method:a", EdgeKind::Calls, 5),
+                mk_edge("fn:caller1", "method:a", EdgeKind::Calls, 12),
+                mk_edge("fn:caller2", "method:a", EdgeKind::References, 3),
+                mk_edge("fn:caller2", "method:a", EdgeKind::Imports, 4),
+                mk_edge("method:a", "fn:callee1", EdgeKind::Imports, 2),
+                mk_edge("method:a", "fn:callee1", EdgeKind::Calls, 6),
+                mk_edge("method:a", "fn:callee1", EdgeKind::Calls, 9),
+                mk_edge("method:a", "fn:callee2", EdgeKind::References, 7),
+                mk_edge("method:a", "fn:callee2", EdgeKind::Instantiates, 8),
+                mk_edge("class:cls", "method:a", EdgeKind::Contains, 20),
+                mk_edge("class:cls", "method:b", EdgeKind::Contains, 10),
+            ])
+            .expect("insert edges");
+
+        let traverser = GraphTraverser::new(&store);
+        let single_callers: Vec<(String, EdgeKind)> = traverser
+            .get_callers("method:a", 1)
+            .unwrap()
+            .into_iter()
+            .map(|ne| (ne.node.id, ne.edge.kind))
+            .collect();
+        let batch_callers = traverser
+            .get_direct_callers_batch(&["method:a", "method:b"])
+            .unwrap();
+        let got_callers: Vec<(String, EdgeKind)> = batch_callers
+            .get("method:a")
+            .unwrap()
+            .iter()
+            .map(|ne| (ne.node.id.clone(), ne.edge.kind))
+            .collect();
+        assert_eq!(got_callers, single_callers);
+        assert!(!batch_callers.contains_key("method:b"));
+
+        let single_callees: Vec<(String, EdgeKind)> = traverser
+            .get_callees("method:a", 1)
+            .unwrap()
+            .into_iter()
+            .map(|ne| (ne.node.id, ne.edge.kind))
+            .collect();
+        let batch_callees = traverser
+            .get_direct_callees_batch(&["method:a", "method:b"])
+            .unwrap();
+        let got_callees: Vec<(String, EdgeKind)> = batch_callees
+            .get("method:a")
+            .unwrap()
+            .iter()
+            .map(|ne| (ne.node.id.clone(), ne.edge.kind))
+            .collect();
+        assert_eq!(got_callees, single_callees);
+
+        let batch_children = traverser
+            .get_children_batch(&["class:cls", "method:a"])
+            .unwrap();
+        let child_ids: Vec<&str> = batch_children["class:cls"]
+            .iter()
+            .map(|n| n.id.as_str())
+            .collect();
+        assert_eq!(child_ids, vec!["method:b", "method:a"]);
+        assert!(!batch_children.contains_key("method:a"));
     }
 }

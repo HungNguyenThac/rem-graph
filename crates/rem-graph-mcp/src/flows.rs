@@ -113,7 +113,7 @@ impl Names {
         Ok(Self(store.nodes_by_names(wanted)?))
     }
 
-    fn definitions(&self, symbol: &str, kind: Option<NodeKind>) -> Vec<Node> {
+    pub(crate) fn definitions(&self, symbol: &str, kind: Option<NodeKind>) -> Vec<Node> {
         let called = |name: &str| self.0.get(name).into_iter().flatten();
         let mut found: Vec<Node> = called(symbol)
             .chain(

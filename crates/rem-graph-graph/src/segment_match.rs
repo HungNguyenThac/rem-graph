@@ -91,27 +91,27 @@ fn segment_matches_among(
     names: &[String],
     limit: usize,
 ) -> Vec<SegmentMatch> {
-    // segment → set of names (deterministic insertion via the sorted name feed);
-    // name → its segment count (for the Tier-B ≥2-segment rule). The names are
-    // distinct and a name's segments are too, so each push is a new entry.
+    // 1-pass segment extraction: build `segment_to_names`, track segment count,
+    // and collect Tier-A co-occurrence candidates simultaneously via O(log |V|)
+    // `variant_to_word.get(seg)` lookups instead of an O(|N| * |V| * |S|) scan.
     let mut segment_to_names: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut name_segment_count: BTreeMap<String, usize> = BTreeMap::new();
+    let mut candidates: Vec<(String, Vec<String>)> = Vec::new();
+
     for name in names {
         let segs = split_identifier_segments(name);
         name_segment_count.insert(name.clone(), segs.len());
+        let mut matched_words: Vec<String> = Vec::new();
         for seg in segs {
+            if let Some(word) = variant_to_word.get(&seg)
+                && !matched_words.contains(word)
+            {
+                matched_words.push(word.clone());
+            }
             segment_to_names.entry(seg).or_default().push(name.clone());
         }
-    }
-
-    // Candidates: (name, matched original words).
-    let mut candidates: Vec<(String, Vec<String>)> = Vec::new();
-
-    // Tier A: co-occurrence — a name covering ≥2 DISTINCT prompt words.
-    for name in name_segment_count.keys() {
-        let matched = words_matching_name(name, variant_to_word);
-        if matched.len() >= 2 {
-            candidates.push((name.clone(), matched));
+        if matched_words.len() >= 2 {
+            candidates.push((name.clone(), matched_words));
         }
     }
 
@@ -160,50 +160,56 @@ fn segment_matches_among(
             .then_with(|| a.0.cmp(&b.0))
     });
 
-    // Verify against nodes (the honesty gate) and pick a representative.
-    let mut out: Vec<SegmentMatch> = Vec::new();
-    let mut seen: Vec<String> = Vec::new();
+    // Deduplicate candidate names in priority order before a single batched SQL
+    // honesty lookup (`nodes_by_names`), replacing N+1 `nodes_by_name` queries.
+    let mut deduped: Vec<(String, Vec<String>)> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     for (name, matched) in candidates {
+        if seen.insert(name.clone()) {
+            deduped.push((name, matched));
+        }
+    }
+    if deduped.is_empty() || limit == 0 {
+        return Vec::new();
+    }
+
+    // Fetch in small priority-ordered chunks so large Tier-A candidate sets
+    // stop as soon as `limit` verified representatives are collected.
+    let chunk_size = limit.max(8);
+    let mut out: Vec<SegmentMatch> = Vec::with_capacity(limit);
+    for chunk in deduped.chunks(chunk_size) {
         if out.len() >= limit {
             break;
         }
-        if seen.contains(&name) {
-            continue;
+        let by_name = match store.nodes_by_names(chunk.iter().map(|(n, _)| n.as_str())) {
+            Ok(map) => map,
+            Err(_) => return out,
+        };
+        for (name, matched) in chunk {
+            if out.len() >= limit {
+                break;
+            }
+            let Some(nodes) = by_name.get(name) else {
+                continue;
+            };
+            let rep = nodes
+                .iter()
+                .find(|n| n.kind != NodeKind::File && n.kind != NodeKind::Import);
+            let Some(rep) = rep else {
+                continue;
+            };
+            let mut matched_sorted = matched.clone();
+            matched_sorted.sort();
+            out.push(SegmentMatch {
+                name: name.clone(),
+                kind: rep.kind,
+                file_path: rep.file_path.clone(),
+                start_line: rep.start_line,
+                matched_words: matched_sorted,
+            });
         }
-        seen.push(name.clone());
-        let nodes = match store.nodes_by_name(&name) {
-            Ok(nodes) => nodes,
-            Err(_) => continue,
-        };
-        let rep = nodes
-            .iter()
-            .find(|n| n.kind != NodeKind::File && n.kind != NodeKind::Import);
-        let Some(rep) = rep else {
-            continue;
-        };
-        let mut matched_sorted = matched;
-        matched_sorted.sort();
-        out.push(SegmentMatch {
-            name,
-            kind: rep.kind,
-            file_path: rep.file_path.clone(),
-            start_line: rep.start_line,
-            matched_words: matched_sorted,
-        });
     }
     out
-}
-
-/// Which of the prompt's original words match `name`'s segments (via variants).
-fn words_matching_name(name: &str, variant_to_word: &BTreeMap<String, String>) -> Vec<String> {
-    let segments = split_identifier_segments(name);
-    let mut matched: Vec<String> = Vec::new();
-    for (variant, word) in variant_to_word {
-        if segments.iter().any(|s| s == variant) && !matched.contains(word) {
-            matched.push(word.clone());
-        }
-    }
-    matched
 }
 
 #[cfg(test)]

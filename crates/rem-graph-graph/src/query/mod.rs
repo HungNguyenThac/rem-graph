@@ -9,7 +9,10 @@ use rem_graph_core::types::{Language, Node, NodeKind};
 use rem_graph_store::Store;
 use rem_graph_store::queries::SearchResult;
 
-pub use parser::{ParsedQuery, bounded_edit_distance, parse_query};
+pub use parser::{
+    ParsedQuery, bounded_edit_distance, bounded_edit_distance_ascii_ignore_case,
+    bounded_edit_distance_with_buf, parse_query,
+};
 
 /// #1319 infix-seeding bounds: how many callable candidates the store returns
 /// per token, and how many survive the segment-boundary filter into the result
@@ -35,6 +38,11 @@ pub struct SearchOptions {
     /// Ranking-only project path matcher. `None` preserves the pre-config
     /// ordering byte-for-byte.
     pub deprioritize: Option<Arc<DeprioritizeMatcher>>,
+    /// Skip full-table-scan `LIKE` and fuzzy edit-distance fallbacks when FTS5
+    /// returns no rows (used when a higher-level retrieval surface such as
+    /// `terms.json` already produced exact domain matches and only wants fast
+    /// lexical backfill).
+    pub skip_slow_fallbacks: bool,
 }
 
 fn merge_unique<T: Clone + PartialEq>(base: &[T], extra: &[T]) -> Vec<T> {
@@ -80,11 +88,15 @@ pub fn search_nodes(
         store.search_all_by_filters(&kinds, &languages, limit * 5)?
     };
 
-    if results.is_empty() && text.chars().count() >= 2 {
+    if !text.is_empty() {
+        seed_qualified_nodes(store, &text, &kinds, &languages, &mut results)?;
+    }
+
+    if !options.skip_slow_fallbacks && results.is_empty() && text.chars().count() >= 2 {
         results = store.search_nodes_like(&text, &kinds, &languages, limit, offset)?;
     }
 
-    if results.is_empty() && text.chars().count() >= 3 {
+    if !options.skip_slow_fallbacks && results.is_empty() && text.chars().count() >= 3 {
         results = search_nodes_fuzzy(store, &text, &kinds, &languages, limit)?;
     }
 
@@ -179,15 +191,121 @@ fn sort_by_exact_name_then_score_desc(
     deprioritize: Option<&DeprioritizeMatcher>,
 ) {
     // Both sorts are stable: establish score order first, then group exact whole-name
-    // matches ahead of non-exact rows without mutating the externally visible scores.
+    // (or exact qualified-name) matches ahead of non-exact rows without mutating the
+    // externally visible scores.
     sort_by_score_desc(results);
     results.sort_by(|a, b| {
-        let a_is_exact = scoring::is_exact_name_match(&a.node.name, query)
+        let a_is_exact = (scoring::is_exact_name_match(&a.node.name, query)
+            || is_exact_qualified_match(&a.node, query))
             && !deprioritize.is_some_and(|matcher| matcher.is_match(&a.node.file_path));
-        let b_is_exact = scoring::is_exact_name_match(&b.node.name, query)
+        let b_is_exact = (scoring::is_exact_name_match(&b.node.name, query)
+            || is_exact_qualified_match(&b.node, query))
             && !deprioritize.is_some_and(|matcher| matcher.is_match(&b.node.file_path));
         b_is_exact.cmp(&a_is_exact)
     });
+}
+
+fn segments_from_end(name: &str) -> impl Iterator<Item = &str> {
+    name.rsplit(['.', ':']).filter(|part| !part.is_empty())
+}
+
+fn matches_qualified_suffix(symbol: &str, qualified_name: &str) -> bool {
+    let mut held = segments_from_end(qualified_name);
+    let mut wanted = 0usize;
+    for part in segments_from_end(symbol) {
+        if held.next() != Some(part) {
+            return false;
+        }
+        wanted += 1;
+    }
+    wanted > 1
+}
+
+fn is_exact_qualified_match(node: &Node, query: &str) -> bool {
+    let trimmed = query.trim();
+    if !(trimmed.contains("::") || trimmed.contains('.')) {
+        return false;
+    }
+    trimmed.split_whitespace().any(|tok| {
+        (tok.contains("::") || tok.contains('.'))
+            && segments_from_end(tok).count() >= 2
+            && (node.qualified_name == tok || matches_qualified_suffix(tok, &node.qualified_name))
+    })
+}
+
+/// Qualified B-Tree seeding (`Type::method` / `Class.method`): seeks
+/// `idx_nodes_qualified_name` directly and falls back to `idx_nodes_name` on
+/// the final segment with reverse-segment suffix matching, preventing FTS5
+/// `LIMIT` truncation from hiding overloaded definitions without mutating
+/// externally visible FTS scores.
+fn seed_qualified_nodes(
+    store: &Store,
+    text: &str,
+    kinds: &[NodeKind],
+    languages: &[Language],
+    results: &mut Vec<SearchResult>,
+) -> rusqlite::Result<()> {
+    let qualified_tokens: Vec<&str> = text
+        .split_whitespace()
+        .filter(|t| (t.contains("::") || t.contains('.')) && segments_from_end(t).count() >= 2)
+        .collect();
+    if qualified_tokens.is_empty() {
+        return Ok(());
+    }
+
+    let seed_score = if results.is_empty() {
+        INFIX_SEED_SCORE
+    } else {
+        results
+            .iter()
+            .map(|r| r.score)
+            .fold(f64::NEG_INFINITY, f64::max)
+    };
+    let mut existing_ids: HashSet<String> = results.iter().map(|r| r.node.id.clone()).collect();
+
+    for token in qualified_tokens {
+        let mut seen_local: HashSet<String> = HashSet::new();
+        let mut matched: Vec<Node> = Vec::new();
+        let matches_filters = |n: &Node| {
+            (kinds.is_empty() || kinds.contains(&n.kind))
+                && (languages.is_empty() || languages.contains(&n.language))
+        };
+
+        // Always combine direct `idx_nodes_qualified_name` seek AND final-segment
+        // `idx_nodes_name` reverse-suffix seek so a top-level `Sender::send` can
+        // never mask a deeper module-qualified `mpsc::Sender::send`.
+        for node in store.nodes_by_qualified_name(token)? {
+            if matches_filters(&node) && seen_local.insert(node.id.clone()) {
+                matched.push(node);
+            }
+        }
+        if let Some(last) = segments_from_end(token).next() {
+            for node in store.nodes_by_name(last)? {
+                if matches_filters(&node)
+                    && (node.qualified_name == token
+                        || matches_qualified_suffix(token, &node.qualified_name))
+                    && seen_local.insert(node.id.clone())
+                {
+                    matched.push(node);
+                }
+            }
+        }
+
+        matched.sort_by(|a, b| {
+            (&a.file_path, a.start_line, &a.id).cmp(&(&b.file_path, b.start_line, &b.id))
+        });
+
+        for node in matched {
+            if existing_ids.insert(node.id.clone()) {
+                results.push(SearchResult {
+                    node,
+                    score: seed_score,
+                });
+            }
+        }
+    }
+
+    Ok(())
 }
 
 fn seed_named_nodes(
@@ -284,34 +402,85 @@ fn search_nodes_fuzzy(
     languages: &[Language],
     limit: i64,
 ) -> rusqlite::Result<Vec<SearchResult>> {
+    if limit <= 0 {
+        return Ok(Vec::new());
+    }
     let lowered = text.to_lowercase();
-    let max_dist = if lowered.chars().count() <= 4 { 1 } else { 2 };
+    let query_char_len = lowered.chars().count();
+    let max_dist = if query_char_len <= 4 { 1 } else { 2 };
+    let is_ascii_query = text.is_ascii();
+    // Non-ASCII queries may match candidates whose lowercase expands (e.g. `İ` -> `i\u{0307}`),
+    // so widen `min_len` by 1 when the query contains non-ASCII characters.
+    let min_len = if is_ascii_query {
+        query_char_len.saturating_sub(max_dist)
+    } else {
+        query_char_len.saturating_sub(max_dist + 1)
+    };
+    let max_len = query_char_len + max_dist;
 
-    let all_names = store.all_node_names()?;
-    let mut candidates: Vec<(String, usize)> = Vec::new();
-    for name in all_names {
-        let dist = bounded_edit_distance(&name.to_lowercase(), &lowered, max_dist);
+    let candidate_names = store.node_names_by_len_range(min_len, max_len)?;
+    // 3-bucket counting sort (`dist in 0..=2`): O(K), preserving `ORDER BY name`.
+    let mut buckets: [Vec<String>; 3] = Default::default();
+    let mut prev: Vec<usize> = Vec::with_capacity(query_char_len + 1);
+    let mut cur: Vec<usize> = Vec::with_capacity(query_char_len + 1);
+    let mut cand_chars: Vec<char> = Vec::new();
+    let mut query_chars: Option<Vec<char>> = if is_ascii_query {
+        None
+    } else {
+        Some(lowered.chars().collect())
+    };
+
+    for name in candidate_names {
+        let dist = if is_ascii_query && name.is_ascii() {
+            bounded_edit_distance_ascii_ignore_case(
+                name.as_bytes(),
+                lowered.as_bytes(),
+                max_dist,
+                &mut prev,
+                &mut cur,
+            )
+        } else {
+            let q_chars = query_chars.get_or_insert_with(|| lowered.chars().collect());
+            cand_chars.clear();
+            cand_chars.extend(name.to_lowercase().chars());
+            bounded_edit_distance_with_buf(&cand_chars, q_chars, max_dist, &mut prev, &mut cur)
+        };
         if dist <= max_dist {
-            candidates.push((name, dist));
+            buckets[dist].push(name);
         }
     }
-    candidates.sort_by_key(|a| a.1);
 
     let followup_cap = std::cmp::max(limit * 2, 50) as usize;
-    let capped: Vec<(String, usize)> = candidates.into_iter().take(followup_cap).collect();
+    let mut capped: Vec<(String, usize)> = Vec::with_capacity(followup_cap.min(64));
+    'outer: for (dist, bucket) in buckets.into_iter().enumerate().take(max_dist + 1) {
+        for name in bucket {
+            capped.push((name, dist));
+            if capped.len() >= followup_cap {
+                break 'outer;
+            }
+        }
+    }
+    if capped.is_empty() {
+        return Ok(Vec::new());
+    }
 
+    let mut by_name =
+        store.nodes_by_names_filtered(capped.iter().map(|(n, _)| n.as_str()), kinds, languages)?;
+
+    const PER_NAME_FUZZY_CAP: usize = 5;
     let mut results: Vec<SearchResult> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     for (name, dist) in capped {
         if results.len() >= limit as usize {
             break;
         }
-        let rows: Vec<Node> = store.nodes_by_exact_name_filtered(&name, kinds, languages)?;
-        for node in rows {
-            if seen.contains(&node.id) {
+        let Some(rows) = by_name.remove(&name) else {
+            continue;
+        };
+        for node in rows.into_iter().take(PER_NAME_FUZZY_CAP) {
+            if !seen.insert(node.id.clone()) {
                 continue;
             }
-            seen.insert(node.id.clone());
             results.push(SearchResult {
                 node,
                 score: 1.0 / (1.0 + dist as f64),
