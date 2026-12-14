@@ -292,18 +292,15 @@ pub fn assert_parity(fixture: &str, old: &Value, new: &Value, ctx: &str) {
         "tools_list" => {
             let old_tools = old_result["tools"].as_array().expect("old tools array");
             let new_tools = new_result["tools"].as_array().expect("new tools array");
-            // `rem_graph_semantic` and `rem_graph_flow` are additive: listed after
-            // the golden's tools, which stay byte-equal.
+            // `rem_graph_semantic` is additive on 0-flow repos (mini declares
+            // no flows, so `rem_graph_flow` is omitted); the golden's tools
+            // stay byte-equal.
             let (new_tools, additive) = new_tools.split_at(old_tools.len());
             let additive: Vec<&str> = additive
                 .iter()
                 .map(|t| t["name"].as_str().unwrap())
                 .collect();
-            assert_eq!(
-                additive,
-                ["rem_graph_semantic", "rem_graph_flow"],
-                "{ctx}: additive tools"
-            );
+            assert_eq!(additive, ["rem_graph_semantic"], "{ctx}: additive tools");
             let onames: Vec<&str> = old_tools
                 .iter()
                 .map(|t| t["name"].as_str().unwrap())

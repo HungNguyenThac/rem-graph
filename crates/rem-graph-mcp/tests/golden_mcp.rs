@@ -233,16 +233,15 @@ fn tools_list_matches_upstream_names_and_schemas() {
     // the upstream v1.0.1 trims the default surface to 4 tools (f9fcc2cd:
     // DEFAULT_MCP_TOOLS = explore/node/search/callers). The other 4 stay
     // callable but unlisted; REM_GRAPH_MCP_TOOLS re-enables them. RemGraph
-    // lists its additive `rem_graph_semantic` and `rem_graph_flow` after them; the upstream four
-    // stay byte-equal to the golden.
+    // lists its additive `rem_graph_semantic` after them (and `rem_graph_flow`
+    // only when the project declares at least one flow; mini has none).
     assert_eq!(golden_tools.len(), 4, "golden has 4 tools");
     assert_eq!(
         actual_tools.len(),
-        6,
-        "default surface is 4 upstream + semantic + flow"
+        5,
+        "default surface on a 0-flow repo is 4 upstream + semantic"
     );
     assert_eq!(actual_tools[4]["name"], "rem_graph_semantic");
-    assert_eq!(actual_tools[5]["name"], "rem_graph_flow");
     let actual_tools = &actual_tools[..4];
 
     let gnames: Vec<&str> = golden_tools
@@ -298,8 +297,8 @@ fn tools_list_exposed_with_required_project_path_when_workspace_not_indexed() {
         .expect("tools is an array");
     assert_eq!(
         tools.len(),
-        6,
-        "unindexed workspace must still expose the 6-tool default surface"
+        5,
+        "unindexed workspace must still expose the 5-tool default surface (no flow)"
     );
     for tool in tools {
         let required = tool["inputSchema"]["required"]
@@ -344,8 +343,8 @@ fn default_project_indexed_serves_full_tools_list_after_initialize() {
         .expect("tools is an array");
     assert_eq!(
         tools.len(),
-        6,
-        "indexed default project must serve the 6-tool default surface"
+        5,
+        "indexed default project with 0 flows must serve the 5-tool default surface"
     );
     for tool in tools {
         let has_pp = tool["inputSchema"]["required"]
@@ -400,8 +399,8 @@ fn default_project_unindexed_serves_tools_with_required_project_path() {
         .expect("tools is an array");
     assert_eq!(
         tools.len(),
-        6,
-        "unindexed default project must still expose the 6-tool default surface"
+        5,
+        "unindexed default project must still expose the 5-tool default surface (no flow)"
     );
     for tool in tools {
         let required = tool["inputSchema"]["required"]
@@ -443,8 +442,8 @@ fn no_default_project_exposes_tools_with_required_project_path() {
         .expect("tools is an array");
     assert_eq!(
         tools.len(),
-        6,
-        "no-default project must still expose the 6-tool default surface (#94 / colby #964)"
+        5,
+        "no-default project must still expose the 5-tool default surface (#94 / colby #964)"
     );
     for tool in tools {
         let required = tool["inputSchema"]["required"]

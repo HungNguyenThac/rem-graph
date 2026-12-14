@@ -771,17 +771,17 @@ mod tests {
         let found = resolve_step(&store, &root, &classed).unwrap();
         assert_eq!(found.status, Status::Missing);
 
-        let flow = Flow {
-            id: "save".to_string(),
-            title: "Save".to_string(),
-            description: "Saves.".to_string(),
-            phrases: Vec::new(),
-            related: Vec::new(),
-            steps: vec![
+        let flow = Flow::new(
+            "save".to_string(),
+            "Save".to_string(),
+            "Saves.".to_string(),
+            Vec::new(),
+            Vec::new(),
+            vec![
                 step("storage", Some("save"), None),
                 step("ui", Some("Button"), Some("src/old.tsx")),
             ],
-        };
+        );
         let resolutions = resolve_flow(&store, &root, &flow).unwrap();
         let text = render(&flow, &resolutions, View::Full, &[]);
         assert!(
@@ -808,13 +808,15 @@ mod tests {
         store
             .upsert_nodes(&[save.clone(), send.clone(), draft.clone()])
             .unwrap();
-        let flow = |id: &str, steps: Vec<Step>| Flow {
-            id: id.to_string(),
-            title: id.to_uppercase(),
-            description: String::new(),
-            phrases: Vec::new(),
-            related: Vec::new(),
-            steps,
+        let flow = |id: &str, steps: Vec<Step>| {
+            Flow::new(
+                id.to_string(),
+                id.to_uppercase(),
+                String::new(),
+                Vec::new(),
+                Vec::new(),
+                steps,
+            )
         };
         let flows = Flows {
             flows: vec![
@@ -869,14 +871,14 @@ mod tests {
         let mut first = step("logic", Some("run"), Some("src/old.ts"));
         first.via = Some("run.started".to_string());
         first.note = Some("Extend here.".to_string());
-        let flow = Flow {
-            id: "run".to_string(),
-            title: "Run".to_string(),
-            description: "Runs.".to_string(),
-            phrases: Vec::new(),
-            related: vec!["stop".to_string()],
-            steps: vec![first, step("job", None, Some("jobs.yml"))],
-        };
+        let flow = Flow::new(
+            "run".to_string(),
+            "Run".to_string(),
+            "Runs.".to_string(),
+            Vec::new(),
+            vec!["stop".to_string()],
+            vec![first, step("job", None, Some("jobs.yml"))],
+        );
         let mut found = node("run", "src/a.ts", 7, NodeKind::Function);
         found.signature = Some("(id: string,\n    at: Date): void".to_string());
         let resolutions = [
@@ -925,19 +927,21 @@ mod tests {
 
     #[test]
     fn a_named_flow_opens_the_answer_within_its_room() {
-        let flow = |id: &str, steps: usize| Flow {
-            id: id.to_string(),
-            title: id.to_uppercase(),
-            description: "Does\n  a thing.".to_string(),
-            phrases: Vec::new(),
-            related: Vec::new(),
-            steps: (1..=steps)
-                .map(|n| {
-                    let mut step = step("logic", Some(&format!("run{n}")), None);
-                    step.note = Some("Extend here.".to_string());
-                    step
-                })
-                .collect(),
+        let flow = |id: &str, steps: usize| {
+            Flow::new(
+                id.to_string(),
+                id.to_uppercase(),
+                "Does\n  a thing.".to_string(),
+                Vec::new(),
+                Vec::new(),
+                (1..=steps)
+                    .map(|n| {
+                        let mut step = step("logic", Some(&format!("run{n}")), None);
+                        step.note = Some("Extend here.".to_string());
+                        step
+                    })
+                    .collect(),
+            )
         };
         let found = |n: usize, file: &str| Resolution {
             status: Status::Ok,

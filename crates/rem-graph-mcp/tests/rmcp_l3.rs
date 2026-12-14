@@ -264,7 +264,27 @@ fn tools_list_indexed_default_serves_optional_project_path() {
         let listed = client.list_tools(paginated()).await.expect("list_tools");
         let value = serde_json::to_value(&listed).expect("serialize");
         let tools = value["tools"].as_array().expect("tools array");
-        assert_eq!(tools.len(), 6, "indexed default → 6-tool default surface");
+        assert_eq!(
+            tools.len(),
+            5,
+            "indexed default with 0 flows → 5-tool default surface"
+        );
+        assert!(
+            !tools.iter().any(|t| t["name"] == "rem_graph_flow"),
+            "0-flow project must omit rem_graph_flow from tools/list"
+        );
+        let info = client.peer_info().expect("server info");
+        let instructions = info.instructions.as_deref().unwrap_or("");
+        assert!(
+            !instructions.contains("rem_graph_flow"),
+            "0-flow project must omit rem_graph_flow from initialize instructions"
+        );
+        // Direct tools/call rem_graph_flow still works (never -32602).
+        let flow_call = client
+            .call_tool(call("rem_graph_flow", None))
+            .await
+            .expect("direct rem_graph_flow call must succeed even when unlisted");
+        assert_ne!(flow_call.is_error, Some(true));
         for tool in tools {
             let has_pp = tool["inputSchema"]["required"]
                 .as_array()
@@ -301,7 +321,7 @@ fn tools_list_no_indexed_default_marks_project_path_required() {
         let listed = client.list_tools(paginated()).await.expect("list_tools");
         let value = serde_json::to_value(&listed).expect("serialize");
         let tools = value["tools"].as_array().expect("tools array");
-        assert_eq!(tools.len(), 6, "unindexed default still lists 6 tools");
+        assert_eq!(tools.len(), 5, "unindexed default lists 5 tools (no flow)");
         for tool in tools {
             let required = tool["inputSchema"]["required"]
                 .as_array()
@@ -315,6 +335,86 @@ fn tools_list_no_indexed_default_marks_project_path_required() {
         let _ = client.cancel().await;
         let _ = task.await;
         drop(guard);
+    });
+}
+
+/// (e3) dynamic tools/list + initialize: an indexed default project that
+/// declares at least one valid flow exposes `rem_graph_flow` (6 tools) and
+/// advertises it in `initialize.instructions` with McpServer parity.
+#[test]
+fn tools_list_and_initialize_expose_flow_when_project_declares_one() {
+    rt().block_on(async {
+        let project = setup_mini_project();
+        let flows_dir = project.path().join(".rem-graph/flows");
+        std::fs::create_dir_all(&flows_dir).unwrap();
+        std::fs::write(
+            flows_dir.join("greet.json"),
+            r#"{"id":"greet","title":"Greet","description":"Greet user.","steps":[{"role":"entry","symbol":"add"}]}"#,
+        )
+        .unwrap();
+
+        let handler = RemGraphHandler::new(Some(project.path().to_path_buf()));
+        let (client, task) = connect(handler).await;
+        let info = client.peer_info().expect("server info");
+        let instructions = info.instructions.as_deref().unwrap_or("").to_string();
+        assert!(
+            instructions.contains("rem_graph_flow"),
+            "project with flows must advertise rem_graph_flow in initialize.instructions"
+        );
+
+        let listed = client.list_tools(paginated()).await.expect("list_tools");
+        let value = serde_json::to_value(&listed).expect("serialize");
+        let tools = value["tools"].as_array().expect("tools array");
+        assert_eq!(tools.len(), 6, "project with declared flows → 6 tools");
+        assert_eq!(tools[5]["name"], "rem_graph_flow");
+
+        // Verify parity with handwritten McpServer on the same project.
+        let mut server = rem_graph_mcp::McpServer::new(Some(project.path().to_path_buf()));
+        let init_frame = serde_json::to_string(&json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": { "protocolVersion": "2024-11-05", "capabilities": {} }
+        }))
+        .unwrap();
+        let list_frame = serde_json::to_string(&json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/list",
+            "params": {}
+        }))
+        .unwrap();
+        let mut out = Vec::new();
+        server
+            .run_until_adoption(
+                std::io::Cursor::new(format!("{init_frame}\n{list_frame}\n").into_bytes()),
+                &mut out,
+            )
+            .expect("server run");
+        let lines: Vec<serde_json::Value> = String::from_utf8(out)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(
+            lines[0]["result"]["instructions"].as_str().unwrap(),
+            instructions,
+            "McpServer and RemGraphHandler must render identical initialize instructions"
+        );
+        let server_names: Vec<&str> = lines[1]["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
+        let rmcp_names: Vec<&str> = tools
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(server_names, rmcp_names, "McpServer ≡ RemGraphHandler tools/list");
+
+        let _ = client.cancel().await;
+        let _ = task.await;
     });
 }
 

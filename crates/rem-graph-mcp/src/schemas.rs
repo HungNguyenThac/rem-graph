@@ -13,6 +13,9 @@
 //! listed after it.
 
 use serde_json::Value;
+use std::collections::HashSet;
+use std::path::Path;
+use std::sync::OnceLock;
 
 /// The raw tool-definition array (8 upstream tools + additive
 /// `rem_graph_check`, `rem_graph_export`, `rem_graph_semantic` and
@@ -39,19 +42,48 @@ pub const TOOL_NAMES: [&str; 12] = [
     "rem_graph_flow",
 ];
 
+/// Parsed [`TOOLS_JSON`] cached once per process so `tools/list` and
+/// `initialize` never re-parse the embedded JSON on every request.
+static PARSED_TOOLS: OnceLock<Vec<Value>> = OnceLock::new();
+
+fn tool_definitions_cached() -> &'static [Value] {
+    PARSED_TOOLS
+        .get_or_init(|| {
+            let parsed: Value =
+                serde_json::from_str(TOOLS_JSON).expect("embedded tools_list.json is valid JSON");
+            parsed
+                .as_array()
+                .expect("embedded tools_list.json is a JSON array")
+                .clone()
+        })
+        .as_slice()
+}
+
 /// Returns the `tools/list` array exactly as the upstream serves it.
 ///
 /// Mirrors `ToolHandler.getTools()` → the static `tools` array
 /// (`tools.ts:378`, dispatched by the session at `session.ts:197-202`).
 pub fn tool_definitions() -> Value {
-    serde_json::from_str(TOOLS_JSON).expect("embedded tools_list.json is valid JSON")
+    Value::Array(tool_definitions_cached().to_vec())
 }
 
 /// Short names of the tools served by DEFAULT (`DEFAULT_MCP_TOOLS`,
-/// `tools.ts:740`, plus the additive `semantic` and `flow`). The other tools stay fully
-/// functional and callable; they are just not LISTED unless re-enabled via
+/// `tools.ts:740`, plus the additive `semantic`, and `flow` when the project
+/// declares at least one flow). The other tools stay fully functional and
+/// callable; they are just not LISTED unless re-enabled via
 /// `REM_GRAPH_MCP_TOOLS`.
 const DEFAULT_MCP_TOOLS: [&str; 6] = ["explore", "node", "search", "callers", "semantic", "flow"];
+
+/// Controls which optional schema adjustments apply to the listed MCP tool
+/// surface. `REM_GRAPH_MCP_TOOLS` still overrides the tool list itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ToolSurfaceOptions {
+    /// Mark `projectPath` required in every listed tool's `inputSchema`.
+    pub require_project_path: bool,
+    /// Include `rem_graph_flow` in the default surface (only when the active
+    /// default project declares at least one valid flow).
+    pub include_flow: bool,
+}
 
 pub(crate) fn short_name(name: &str) -> &str {
     name.strip_prefix(rem_graph_core::brand::TOOL_PREFIX)
@@ -60,12 +92,12 @@ pub(crate) fn short_name(name: &str) -> &str {
 
 /// Optional allowlist parsed from `REM_GRAPH_MCP_TOOLS` (comma-separated short
 /// names). `None` when unset/empty. Ports `toolAllowlist` (`tools.ts:711`).
-fn tool_allowlist() -> Option<std::collections::HashSet<String>> {
+fn tool_allowlist() -> Option<HashSet<String>> {
     let raw = std::env::var("REM_GRAPH_MCP_TOOLS").ok()?;
     if raw.trim().is_empty() {
         return None;
     }
-    let set: std::collections::HashSet<String> = raw
+    let set: HashSet<String> = raw
         .split(',')
         .map(|s| short_name(s.trim()).to_string())
         .filter(|s| !s.is_empty())
@@ -73,43 +105,99 @@ fn tool_allowlist() -> Option<std::collections::HashSet<String>> {
     (!set.is_empty()).then_some(set)
 }
 
-/// The `tools/list` surface: the default 6-tool set, or — when
-/// `REM_GRAPH_MCP_TOOLS` is set — exactly that allowlist (any known tool).
-/// Ports `ToolHandler.getTools()` allowlist branch (`tools.ts:733-740`).
-pub fn visible_tool_definitions() -> Value {
-    let all = tool_definitions();
-    let arr = match all.as_array() {
-        Some(a) => a,
-        None => return all,
-    };
+/// Compute both the serialized `tools/list` array and the matching visible
+/// short-name set for `options` in one pass. `REM_GRAPH_MCP_TOOLS` wins
+/// unconditionally over `DEFAULT_MCP_TOOLS` and `options.include_flow`.
+pub fn visible_tool_surface(options: ToolSurfaceOptions) -> (Value, HashSet<String>) {
     let allow = tool_allowlist();
-    let visible: Vec<Value> = arr
-        .iter()
-        .filter(|tool| {
-            let name = tool
-                .get("name")
-                .and_then(Value::as_str)
-                .map(short_name)
-                .unwrap_or("");
-            match &allow {
-                Some(set) => set.contains(name),
-                None => DEFAULT_MCP_TOOLS.contains(&name),
+    let cached = tool_definitions_cached();
+    let mut visible = Vec::with_capacity(cached.len());
+    let mut names = HashSet::with_capacity(cached.len());
+    for tool in cached {
+        let name = tool
+            .get("name")
+            .and_then(Value::as_str)
+            .map(short_name)
+            .unwrap_or("");
+        let listed = match &allow {
+            Some(set) => set.contains(name),
+            None => DEFAULT_MCP_TOOLS.contains(&name) && (options.include_flow || name != "flow"),
+        };
+        if listed {
+            visible.push(tool.clone());
+            if !name.is_empty() {
+                names.insert(name.to_string());
             }
-        })
-        .cloned()
-        .collect();
-    Value::Array(visible)
+        }
+    }
+    let defs = Value::Array(visible);
+    let defs = if options.require_project_path {
+        with_required_project_path(defs)
+    } else {
+        defs
+    };
+    (defs, names)
+}
+
+/// Resolve [`ToolSurfaceOptions`] for `default_project` without touching SQLite
+/// or acquiring an `IndexLease`: a single fail-closed `IndexPaths::resolve`
+/// checks whether the index exists, and when it does, `Flows::has_declared`
+/// short-circuits on the first valid flow file (or a single `lstat` when none).
+fn surface_options_for_project(default_project: Option<&Path>) -> ToolSurfaceOptions {
+    let Some(project) = default_project else {
+        return ToolSurfaceOptions {
+            require_project_path: true,
+            include_flow: false,
+        };
+    };
+    let Ok(paths) = rem_graph_core::IndexPaths::resolve(
+        project,
+        std::env::var(rem_graph_core::brand::ENV_DIR)
+            .ok()
+            .as_deref(),
+    ) else {
+        return ToolSurfaceOptions {
+            require_project_path: true,
+            include_flow: false,
+        };
+    };
+    if !paths.current_db().is_file() {
+        return ToolSurfaceOptions {
+            require_project_path: true,
+            include_flow: false,
+        };
+    }
+    let include_flow = rem_graph_core::config::Config::load_for_paths(None, &paths)
+        .ok()
+        .is_some_and(|config| {
+            rem_graph_core::flows::Flows::has_declared(
+                config.flows.as_ref(),
+                project,
+                paths.current_root(),
+            )
+        });
+    ToolSurfaceOptions {
+        require_project_path: false,
+        include_flow,
+    }
+}
+
+/// Resolve the synchronized `(tools/list, visible_short_names)` surface for
+/// `default_project`, so `initialize.instructions` and `tools/list` always
+/// agree on whether `rem_graph_flow` is listed.
+pub fn resolve_tool_surface(default_project: Option<&Path>) -> (Value, HashSet<String>) {
+    visible_tool_surface(surface_options_for_project(default_project))
+}
+
+/// The `tools/list` surface without project-specific flows: the default 5-tool
+/// set, or — when `REM_GRAPH_MCP_TOOLS` is set — exactly that allowlist.
+pub fn visible_tool_definitions() -> Value {
+    visible_tool_surface(ToolSurfaceOptions::default()).0
 }
 
 /// Short names of the tools [`visible_tool_definitions`] lists.
-pub(crate) fn visible_tool_short_names() -> std::collections::HashSet<String> {
-    visible_tool_definitions()
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|tool| tool.get("name").and_then(Value::as_str))
-        .map(|name| short_name(name).to_string())
-        .collect()
+pub(crate) fn visible_tool_short_names() -> HashSet<String> {
+    visible_tool_surface(ToolSurfaceOptions::default()).1
 }
 
 /// True if `name` is one of the known tools. Used to reject unknown tool
@@ -412,12 +500,80 @@ mod tests {
         let visible = visible_tool_definitions();
         assert_eq!(
             visible.as_array().unwrap().len(),
-            6,
-            "blank allowlist → default 6-tool surface"
+            5,
+            "blank allowlist → default 5-tool surface without declared flows"
         );
+        let (with_flow, names_with_flow) = visible_tool_surface(ToolSurfaceOptions {
+            require_project_path: false,
+            include_flow: true,
+        });
+        assert_eq!(with_flow.as_array().unwrap().len(), 6);
+        assert!(names_with_flow.contains("flow"));
         unsafe {
             std::env::remove_var("REM_GRAPH_MCP_TOOLS");
         }
+    }
+
+    #[test]
+    fn resolve_tool_surface_toggles_flow_by_declared_flows_and_allowlist_wins() {
+        let _lock = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let base = std::env::temp_dir().join(format!(
+            "cg-schema-surface-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join(".rem-graph")).unwrap();
+        std::fs::write(base.join(".rem-graph/rem-graph.db"), b"").unwrap();
+
+        // None / unindexed → 5 tools with projectPath required, no flow.
+        let (none_tools, none_names) = resolve_tool_surface(None);
+        assert_eq!(none_tools.as_array().unwrap().len(), 5);
+        assert!(!none_names.contains("flow"));
+        assert!(
+            required_of(&none_tools, "rem_graph_search")
+                .iter()
+                .any(|v| v == "projectPath")
+        );
+
+        // Indexed with 0 flows → 5 tools, projectPath optional, no flow.
+        let (no_flow_tools, no_flow_names) = resolve_tool_surface(Some(&base));
+        assert_eq!(no_flow_tools.as_array().unwrap().len(), 5);
+        assert!(!no_flow_names.contains("flow"));
+        assert!(
+            !required_of(&no_flow_tools, "rem_graph_search")
+                .iter()
+                .any(|v| v == "projectPath")
+        );
+
+        // Add one valid flow → 6 tools, includes flow.
+        let flows_dir = base.join(".rem-graph/flows");
+        std::fs::create_dir_all(&flows_dir).unwrap();
+        std::fs::write(
+            flows_dir.join("checkout.json"),
+            r#"{"id":"checkout","title":"Checkout","description":"Pay.","steps":[{"role":"entry","symbol":"pay"}]}"#,
+        )
+        .unwrap();
+        let (with_flow_tools, with_flow_names) = resolve_tool_surface(Some(&base));
+        assert_eq!(with_flow_tools.as_array().unwrap().len(), 6);
+        assert!(with_flow_names.contains("flow"));
+
+        // REM_GRAPH_MCP_TOOLS overrides even when flows exist or are absent.
+        unsafe {
+            std::env::set_var("REM_GRAPH_MCP_TOOLS", "search,flow");
+        }
+        let (override_none, override_names) = resolve_tool_surface(None);
+        assert_eq!(override_none.as_array().unwrap().len(), 2);
+        assert!(override_names.contains("flow"));
+        assert!(override_names.contains("search"));
+        unsafe {
+            std::env::remove_var("REM_GRAPH_MCP_TOOLS");
+        }
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

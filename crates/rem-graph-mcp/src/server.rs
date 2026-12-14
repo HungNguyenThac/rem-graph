@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use crate::engine::RemGraphEngine;
-use crate::instructions::server_instructions_for_env;
+use crate::instructions::{render_server_instructions, server_instructions_for_env};
 use crate::project_services::ProjectServiceBroker;
 use crate::protocol::{JsonRpcRequest, JsonRpcResponse, ToolResult, error_codes};
 use crate::roots::{
@@ -431,13 +431,13 @@ impl McpServer {
         match req.method.as_str() {
             "initialize" if is_request => {
                 self.saw_initialize = true;
-                let reply = initialize_result_for(
-                    req.params
-                        .as_ref()
-                        .and_then(|params| params.get("protocolVersion"))
-                        .and_then(Value::as_str),
-                );
+                let requested = req
+                    .params
+                    .as_ref()
+                    .and_then(|params| params.get("protocolVersion"))
+                    .and_then(Value::as_str);
                 if self.no_roots {
+                    let reply = self.initialize_reply(requested);
                     return Dispatch::Reply(reply);
                 }
                 let cwd = self.cwd.clone();
@@ -449,8 +449,10 @@ impl McpServer {
                 ) {
                     self.root_discovery.clear_candidates();
                     self.debug_roots_adopted(&adopted, old_default.as_deref());
+                    let reply = self.initialize_reply(requested);
                     return Dispatch::ReplyWithAdoption { reply, adopted };
                 }
+                let reply = self.initialize_reply(requested);
                 if self.workspace_roots.should_request_roots(
                     self.default_project.as_ref(),
                     cwd.as_deref(),
@@ -469,19 +471,15 @@ impl McpServer {
             "notifications/initialized" => Dispatch::Notification,
             "tools/list" if is_request => {
                 let adopted = self.retry_default_project();
+                let (tools, _) = schemas::resolve_tool_surface(self.default_project.as_deref());
                 let reply = json!({
                     // tools/list ALWAYS exposes the visible tool surface (#94 /
                     // colby #964, PR#966). When a default project is resolved,
-                    // projectPath stays OPTIONAL (byte-identical to the golden).
-                    // When none is resolved (roots-less client, unindexed cwd),
-                    // the SAME tools are listed with projectPath marked required
-                    // (#993, PR#1007) so the agent supplies it per call. This
-                    // reverses the c450fd95 "empty list when unindexed" behavior.
-                    "tools": if self.has_default_rem_graph() {
-                        schemas::visible_tool_definitions()
-                    } else {
-                        schemas::visible_tool_definitions_requiring_project_path()
-                    }
+                    // projectPath stays OPTIONAL and `rem_graph_flow` appears
+                    // only when the project declares at least one flow. When no
+                    // default project is resolved, projectPath is marked
+                    // required (#993, PR#1007).
+                    "tools": tools,
                 });
                 adopted.map_or(Dispatch::Reply(reply.clone()), |adopted| {
                     Dispatch::ReplyWithAdoption { reply, adopted }
@@ -759,6 +757,14 @@ impl McpServer {
         crate::rmcp_session::serve_handler_blocking(handler, reader, writer)
     }
 
+    /// Build the `initialize` reply against the server's currently adopted
+    /// default project so `instructions` and `tools/list` always agree on
+    /// whether `rem_graph_flow` is exposed.
+    fn initialize_reply(&self, requested: Option<&str>) -> Value {
+        let (_, visible) = schemas::resolve_tool_surface(self.default_project.as_deref());
+        initialize_result_for_visible(requested, &visible)
+    }
+
     /// Test/diagnostic only: the currently adopted default project path.
     #[doc(hidden)]
     pub fn default_project(&self) -> Option<&std::path::Path> {
@@ -829,13 +835,19 @@ fn json_response(response: JsonRpcResponse) -> Value {
 
 /// [`initialize_result`] with the `protocolVersion` an `initialize` asking for
 /// `requested` negotiates with the rmcp handler
-/// ([`crate::rmcp_handler::negotiated_initialize_version`]).
-pub(crate) fn initialize_result_for(requested: Option<&str>) -> Value {
-    let mut result = initialize_result();
-    result["protocolVersion"] = json!(crate::rmcp_handler::negotiated_initialize_version(
-        requested
-    ));
-    result
+/// ([`crate::rmcp_handler::negotiated_initialize_version`]) and instructions
+/// tailored to `visible`.
+pub(crate) fn initialize_result_for_visible(
+    requested: Option<&str>,
+    visible: &std::collections::HashSet<String>,
+) -> Value {
+    // NB: `roots` is a CLIENT capability (MCP spec) — never declared here.
+    json!({
+        "protocolVersion": crate::rmcp_handler::negotiated_initialize_version(requested),
+        "capabilities": { "tools": {} },
+        "serverInfo": { "name": SERVER_NAME, "version": SERVER_VERSION },
+        "instructions": render_server_instructions(visible),
+    })
 }
 
 /// The `initialize` result (`session.ts:182-187`).
@@ -1493,6 +1505,53 @@ mod tests {
         assert_eq!(out.len(), 1, "adoption still replies once");
         assert_eq!(out[0]["id"], json!(19));
         assert_eq!(server.default_project(), Some(project.path()));
+        let instructions = out[0]["result"]["instructions"].as_str().unwrap();
+        assert!(
+            !instructions.contains("rem_graph_flow"),
+            "0-flow adopted project omits rem_graph_flow from initialize instructions"
+        );
+    }
+
+    #[test]
+    fn initialize_adopts_project_with_flows_before_rendering_instructions() {
+        let project = indexed_project("init-adopt-flows");
+        let flows_dir = project.path().join(".rem-graph/flows");
+        std::fs::create_dir_all(&flows_dir).unwrap();
+        std::fs::write(
+            flows_dir.join("checkout.json"),
+            r#"{"id":"checkout","title":"Checkout","description":"Pay.","steps":[{"role":"entry","symbol":"pay"}]}"#,
+        )
+        .unwrap();
+        let uri = format!("file://{}", project.path().display());
+        let mut server = McpServer::new(None);
+        let out = one_line(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 20,
+                "method": "initialize",
+                "params": { "rootUri": uri }
+            }),
+        );
+        assert_eq!(out.len(), 1);
+        assert_eq!(server.default_project(), Some(project.path()));
+        let instructions = out[0]["result"]["instructions"].as_str().unwrap();
+        assert!(
+            instructions.contains("rem_graph_flow"),
+            "initialize must adopt root before rendering instructions so declared flows are advertised"
+        );
+        let listed = one_line(
+            &mut server,
+            json!({ "jsonrpc": "2.0", "id": 21, "method": "tools/list" }),
+        );
+        let names: Vec<&str> = listed[0]["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
+        assert!(names.contains(&"rem_graph_flow"));
+        assert_eq!(names.len(), 6);
     }
 
     /// What each kind of `initialize` request is answered with, against what the

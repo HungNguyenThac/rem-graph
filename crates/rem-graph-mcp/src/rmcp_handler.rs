@@ -35,7 +35,7 @@ use rmcp::service::{NotificationContext, RequestContext, RoleServer};
 use serde_json::{Value, json};
 
 use crate::engine::RemGraphEngine;
-use crate::instructions::server_instructions_for_env;
+use crate::instructions::render_server_instructions;
 use crate::project_services::ProjectServiceBroker;
 use crate::protocol::ToolResult;
 use crate::roots::{
@@ -585,11 +585,14 @@ impl ServerHandler for RemGraphHandler {
         // version that has an `initialize` handshake (2024-11-05 … 2025-11-25)
         // verbatim; 2026-07-28 has none — it is served statelessly per request
         // — so an `initialize` asking for it gets this fallback too.
-        // serverInfo{name,version=crate}; instructions reused verbatim.
+        // serverInfo{name,version=crate}; instructions match the resolved
+        // tool surface for the active default project.
+        let default_project = self.default_project_snapshot();
+        let (_, visible) = schemas::resolve_tool_surface(default_project.as_deref());
         InitializeResult::new(ServerCapabilities::builder().enable_tools().build())
             .with_protocol_version(FALLBACK_PROTOCOL_VERSION)
             .with_server_info(Implementation::new(SERVER_NAME, SERVER_VERSION))
-            .with_instructions(server_instructions_for_env())
+            .with_instructions(render_server_instructions(&visible))
     }
 
     async fn on_initialized(&self, context: NotificationContext<RoleServer>) {
@@ -636,11 +639,8 @@ impl ServerHandler for RemGraphHandler {
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
         self.retry_default_project();
-        let defs = if self.has_default_rem_graph() {
-            schemas::visible_tool_definitions()
-        } else {
-            schemas::visible_tool_definitions_requiring_project_path()
-        };
+        let default_project = self.default_project_snapshot();
+        let (defs, _) = schemas::resolve_tool_surface(default_project.as_deref());
         Ok(ListToolsResult::with_all_items(tools_from_schema(defs)))
     }
 
