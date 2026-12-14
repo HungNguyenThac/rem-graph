@@ -85,9 +85,9 @@ pub struct ExploreConfig {
 #[serde(rename_all = "lowercase")]
 pub enum ExploreDefaultMode {
     /// Include verbatim source snippets up to the tier budget.
-    #[default]
     Full,
     /// Return structure, relationships, and ranked symbol signatures with line ranges.
+    #[default]
     Skeleton,
 }
 
@@ -1121,7 +1121,7 @@ max_file_size = 2097152
         assert_eq!(settings(""), (ExploreConfig::default(), Vec::new()));
         assert_eq!(
             ExploreConfig::default().default_mode,
-            ExploreDefaultMode::Full
+            ExploreDefaultMode::Skeleton
         );
 
         let (skeleton, warnings) = settings("[explore]\ndefault_mode = \"skeleton\"\n");
@@ -1371,32 +1371,32 @@ max_chars = 8000
         assert_eq!(settings.max_chars, Some(8000));
         assert!(warnings.is_empty());
 
-        // Invalid max_chars (0) must NOT reset a valid default_mode!
+        // Invalid max_chars (0) must NOT reset a valid non-default `default_mode`!
         let cfg_zero: Config = toml::from_str(
             r#"
 [explore]
-default_mode = "skeleton"
+default_mode = "full"
 max_chars = 0
 "#,
         )
         .unwrap();
         let (settings, warnings) = cfg_zero.explore_settings();
-        assert_eq!(settings.default_mode, ExploreDefaultMode::Skeleton);
+        assert_eq!(settings.default_mode, ExploreDefaultMode::Full);
         assert_eq!(settings.max_chars, None);
         assert_eq!(warnings.len(), 1);
 
-        // Invalid max_chars (string) must NOT reset a valid default_mode!
+        // Invalid max_chars (string) must NOT reset a valid non-default `default_mode`!
         let cfg_bad: Config = toml::from_str(
             r#"
 [explore]
-default_mode = "skeleton"
+default_mode = "full"
 max_chars = "not-a-number"
 extra_key = 1
 "#,
         )
         .unwrap();
         let (settings, warnings) = cfg_bad.explore_settings();
-        assert_eq!(settings.default_mode, ExploreDefaultMode::Skeleton);
+        assert_eq!(settings.default_mode, ExploreDefaultMode::Full);
         assert_eq!(settings.max_chars, None);
         assert_eq!(warnings.len(), 2);
 

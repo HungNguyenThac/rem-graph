@@ -212,6 +212,27 @@ fn explore_skeleton_and_max_chars_reach_the_engine() {
         help.stdout
     );
 
+    // Default (omitted mode) returns a bounded skeleton (<= 6,000 chars).
+    let default_run = run_in(dir.path(), &["explore", "Counter", "-p", p]);
+    assert!(
+        default_run.ok,
+        "default explore failed: {}",
+        default_run.stderr
+    );
+    assert!(
+        default_run.stdout.contains("Skeleton view")
+            && default_run.stdout.contains("### Relevant Files & Symbols")
+            && default_run.stdout.contains("rem_graph_node(symbols: [")
+            && !default_run.stdout.contains("### Source Code"),
+        "default explore must return skeleton:\n{}",
+        default_run.stdout
+    );
+    assert!(
+        default_run.stdout.len() <= 6_000,
+        "default skeleton exceeded 6000 B: {}",
+        default_run.stdout.len()
+    );
+
     // Control: explicit `--full` carries source.
     let full = run_in(dir.path(), &["explore", "Counter", "-p", p, "--full"]);
     assert!(full.stdout.contains("```"), "full mode: {}", full.stdout);

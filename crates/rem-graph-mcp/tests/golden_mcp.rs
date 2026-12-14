@@ -736,6 +736,37 @@ fn explore_matches_golden_structural() {
     }
 }
 
+#[test]
+fn explore_default_mode_returns_bounded_skeleton_contract() {
+    let project = setup_mini_project();
+    let (req, _) = load_golden("rem_graph_explore");
+    let resp = roundtrip(project.path(), req);
+    let text = resp["result"]["content"][0]["text"]
+        .as_str()
+        .expect("explore skeleton text");
+    assert!(
+        text.len() <= 6_000,
+        "default explore skeleton exceeded 6000 bytes: {}",
+        text.len()
+    );
+    assert!(
+        !text.contains("### Source Code"),
+        "default skeleton must omit Source Code:\n{text}"
+    );
+    for required in [
+        "### Blast radius",
+        "### Relationships",
+        "### Relevant Files & Symbols",
+        "Skeleton view (source omitted)",
+        "rem_graph_node(symbols: [",
+    ] {
+        assert!(
+            text.contains(required),
+            "default skeleton missing {required:?}:\n{text}"
+        );
+    }
+}
+
 fn run_tool_case(name: &str) {
     let project = setup_mini_project();
     let (req, golden_resp) = load_golden(name);
