@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -99,6 +99,20 @@ test("search guard enforces structural search, display, diff, and rem-graph rule
     assert.equal(check("mcp__rem-graph__rem_graph_explore", { query: "/etc/passwd" }), "deny");
     assert.equal(check("mcp__rem-graph__rem_graph_explore", { query: "~/outside/dir" }), "deny");
     assert.equal(check("mcp__rem-graph__rem_graph_explore", { query: join(cwd, "src") }), "");
+    assert.equal(
+      check("mcp__rem-graph__rem_graph_explore", { query: `${cwd}/src/../src` }),
+      "deny",
+    );
+    if (process.platform !== "win32") {
+      const aliasDir = mkdtempSync(join(tmpdir(), "rem-graph-search-alias-"));
+      t.after(() => rmSync(aliasDir, { recursive: true, force: true }));
+      const aliasRoot = join(aliasDir, "repo");
+      symlinkSync(realpathSync(cwd), aliasRoot);
+      assert.equal(
+        check("mcp__rem-graph__rem_graph_explore", { query: `${aliasRoot}/src/../src` }),
+        "deny",
+      );
+    }
     assert.equal(check("mcp__rem-graph__rem_graph_explore", { query: "file:src/api" }), "deny");
     assert.equal(
       check("mcp__rem-graph__rem_graph_explore", { query: "apps/web/package.json" }),

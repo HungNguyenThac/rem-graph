@@ -647,6 +647,7 @@ fn an_existing_codegraph_registration_survives_install_and_uninstall() {
 fn install_warns_about_legacy_parallel_guard_hooks_without_removing_them() {
     let fx = Fixture::new("legacy-hook-warn");
     let claude_settings = fx.project.join(".claude/settings.json");
+    let claude_local_settings = fx.project.join(".claude/settings.local.json");
     let agy_hooks = fx.project.join(".agents/hooks.json");
     fs::create_dir_all(claude_settings.parent().unwrap()).unwrap();
     fs::create_dir_all(agy_hooks.parent().unwrap()).unwrap();
@@ -663,6 +664,20 @@ fn install_warns_about_legacy_parallel_guard_hooks_without_removing_them() {
       {
         "matcher": "Bash",
         "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/search-method-guard.mjs", "timeout": 10 }]
+      }
+    ]
+  }
+}"#,
+    )
+    .unwrap();
+    fs::write(
+        &claude_local_settings,
+        r#"{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Read",
+        "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/rem-graph/read.mjs\"", "timeout": 5 }]
       }
     ]
   }
@@ -688,6 +703,11 @@ fn install_warns_about_legacy_parallel_guard_hooks_without_removing_them() {
         "expected Claude legacy hook warning:\n{out}"
     );
     assert!(
+        out.contains("warning: legacy guard hook(s) (read.mjs) detected in")
+            && out.contains("settings.local.json"),
+        "expected Claude settings.local.json duplicate hook warning:\n{out}"
+    );
+    assert!(
         out.contains("warning: legacy guard hook(s) (large-read-guard)"),
         "expected Antigravity legacy hook warning:\n{out}"
     );
@@ -700,6 +720,8 @@ fn install_warns_about_legacy_parallel_guard_hooks_without_removing_them() {
     let claude_after = fs::read_to_string(&claude_settings).unwrap();
     assert!(claude_after.contains(".claude/hooks/large-read-guard.mjs"));
     assert!(claude_after.contains(".claude/hooks/search-method-guard.mjs"));
+    let claude_local_after = fs::read_to_string(&claude_local_settings).unwrap();
+    assert!(claude_local_after.contains(".claude/hooks/rem-graph/read.mjs"));
     let agy_after = read_json(&agy_hooks);
     assert!(agy_after.get("large-read-guard").is_some());
     assert!(agy_after.get("limit-test-runs").is_some());

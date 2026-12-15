@@ -411,7 +411,7 @@ function isExploreDirToken(token, root) {
 
   let rel;
   if (isWinDrive || raw.startsWith("/") || raw.startsWith("\\")) {
-    if (!root) return false;
+    if (!root || raw.split(/[/\\]/).some((seg) => seg === "." || seg === "..")) return false;
     const roots = [normAbsolutePrefix(root), normAbsolutePrefix(canonicalPath(root))];
     const candidates = [normAbsolutePrefix(raw), normAbsolutePrefix(canonicalPath(raw))];
     let matched = null;

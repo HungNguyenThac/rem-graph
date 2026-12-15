@@ -280,6 +280,20 @@ test("cursor/grok-build adapter enforces Read, Shell, Grep, and rem-graph tools"
     }).permission,
     "allow",
   );
+  assert.equal(
+    call("large-read-guard", {
+      tool_name: "Read",
+      tool_input: { file_path: join(cwd, "SKILL.md"), end_line: 0.5 },
+    }).permission,
+    "deny",
+  );
+  assert.equal(
+    call("large-read-guard", {
+      tool_name: "Read",
+      tool_input: { file_path: join(cwd, "SKILL.md"), offset: 1, limit: 0.5 },
+    }).permission,
+    "deny",
+  );
 
   // search-method-guard blocks Shell rg, cat on source, Grep on dir, and bad rem_graph calls
   assert.equal(
@@ -301,6 +315,27 @@ test("cursor/grok-build adapter enforces Read, Shell, Grep, and rem-graph tools"
     call("search-method-guard", {
       tool_name: "MCP:rem-graph:rem_graph_explore",
       tool_input: { query: "BigSymbol" },
+    }).permission,
+    "deny",
+  );
+  assert.equal(
+    call("search-method-guard", {
+      tool_name: "MCP:rem-graph:rem_graph_explore",
+      tool_input: { query: "apps/api/src/modules/analytics" },
+    }).permission,
+    "allow",
+  );
+  assert.equal(
+    call("search-method-guard", {
+      tool_name: "MCP:rem-graph:rem_graph_explore",
+      tool_input: { query: join(cwd, "src") },
+    }).permission,
+    "allow",
+  );
+  assert.equal(
+    call("search-method-guard", {
+      tool_name: "MCP:rem-graph:rem_graph_explore",
+      tool_input: { query: "../etc" },
     }).permission,
     "deny",
   );

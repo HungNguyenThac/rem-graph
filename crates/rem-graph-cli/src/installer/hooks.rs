@@ -70,7 +70,6 @@ const LEGACY_GUARD_HOOK_TOKENS: &[&str] = &[
     "claude-read-guard",
 ];
 const LEGACY_READ_SCRIPT: &str = "read.mjs";
-const MANAGED_HOOK_SUBDIR: &str = "hooks/rem-graph/";
 
 fn is_cmd_token_boundary(byte: Option<u8>) -> bool {
     match byte {
@@ -189,7 +188,7 @@ fn antigravity_legacy_guard_hook_warning(
     }
     let names = legacy_keys.into_iter().collect::<Vec<_>>().join(", ");
     Some(format!(
-        "warning: legacy guard hook(s) ({names}) detected in {} outside `{MANAGED_HOOK_SUBDIR}` — remove them to avoid running guard hooks twice.",
+        "warning: legacy guard hook(s) ({names}) detected in {} outside managed `rem-graph-*` keys — remove them to avoid running guard hooks twice.",
         hooks_path.display()
     ))
 }
