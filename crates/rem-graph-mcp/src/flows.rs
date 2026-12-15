@@ -3,13 +3,19 @@
 //! A step is matched by exact name, never by search: a step whose symbol is
 //! gone must read as missing, not as whatever looks closest.
 
-use std::collections::{BTreeSet, HashMap};
+mod list;
+pub use list::{normalize_ws_truncated, normalize_ws_truncated_bounded};
+pub(crate) use list::{
+    render_flow_list, render_no_declared_flows, render_no_flow_matches, render_unknown_flow,
+};
+
+use std::collections::HashMap;
 use std::path::Path;
 
 use rem_graph_core::file_class::is_test_file;
-use rem_graph_core::flows::{Asked, Flow, Flows, Step};
+use rem_graph_core::flows::{Asked, Flow, Flows, MULTI_WORD_PHRASE_MIN_WORDS, Step};
 use rem_graph_core::types::{Node, NodeKind};
-use rem_graph_store::Store;
+use rem_graph_store::{NodePlace, Store};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -23,7 +29,7 @@ const SHOWN_FLOWS: usize = 3;
 const HEADED_FLOWS: usize = 2;
 /// Words a phrase needs for its flow to open an answer: a single word ("login",
 /// "refund") is too often said about something else.
-const HEADED_MIN_WORDS: usize = 2;
+const HEADED_MIN_WORDS: usize = MULTI_WORD_PHRASE_MIN_WORDS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -71,15 +77,12 @@ pub(crate) fn segments_from_end(name: &str) -> impl Iterator<Item = &str> {
     name.rsplit(['.', ':']).filter(|part| !part.is_empty())
 }
 
-/// Whether `node` is what `symbol` writes: its name, or a qualified name that
-/// ends the node's own, whole segment by whole segment.
-pub(crate) fn names(symbol: &str, node: &Node) -> bool {
-    if node.name == symbol {
-        return true;
-    }
+/// Whether `qualified_name` ends with `symbol` whole segment by whole segment
+/// (requiring at least two segments so a bare name never matches via suffix).
+fn qualified_matches(symbol: &str, qualified_name: &str) -> bool {
     // Compared from the end without allocating: this runs on every candidate of
     // every declared name, and a common one has hundreds.
-    let mut held = segments_from_end(&node.qualified_name);
+    let mut held = segments_from_end(qualified_name);
     let mut wanted = 0;
     for part in segments_from_end(symbol) {
         if held.next() != Some(part) {
@@ -90,9 +93,20 @@ pub(crate) fn names(symbol: &str, node: &Node) -> bool {
     wanted > 1
 }
 
+/// Whether `node` is what `symbol` writes: its name, or a qualified name that
+/// ends the node's own, whole segment by whole segment.
+pub(crate) fn names(symbol: &str, node: &Node) -> bool {
+    node.name == symbol || qualified_matches(symbol, &node.qualified_name)
+}
+
 /// What every declared name may stand for, read from the index in one pass:
 /// declarations repeat the same names, and a common one has hundreds of rows.
 pub struct Names(HashMap<String, Vec<Node>>);
+
+/// Lightweight 4-column projection of [`Names`] for status-only resolution:
+/// reads only `(name, kind, qualified_name, file_path)` without hydrating
+/// full [`Node`] rows or parsing JSON metadata arrays.
+struct PlaceNames(HashMap<String, Vec<NodePlace>>);
 
 /// The name `symbol` ends in, when it is a qualified one.
 fn last_segment(symbol: &str) -> Option<&str> {
@@ -102,32 +116,44 @@ fn last_segment(symbol: &str) -> Option<&str> {
         .filter(|last| *last != symbol)
 }
 
+fn wanted_names<'a>(symbols: impl IntoIterator<Item = &'a str>) -> impl Iterator<Item = &'a str> {
+    symbols
+        .into_iter()
+        .flat_map(|symbol| std::iter::once(symbol).chain(last_segment(symbol)))
+}
+
+fn kind_matches(node_kind: NodeKind, kind: Option<NodeKind>) -> bool {
+    match kind {
+        Some(kind) => node_kind == kind,
+        None => !is_ambient_bookkeeping_kind(node_kind),
+    }
+}
+
 impl Names {
     pub fn read<'a>(
         store: &Store,
         symbols: impl IntoIterator<Item = &'a str>,
     ) -> anyhow::Result<Self> {
-        let wanted = symbols
+        Ok(Self(store.nodes_by_names(wanted_names(symbols))?))
+    }
+
+    fn matching_nodes<'a>(
+        &'a self,
+        symbol: &'a str,
+        kind: Option<NodeKind>,
+    ) -> impl Iterator<Item = &'a Node> + 'a {
+        let exact = self.0.get(symbol).into_iter().flatten();
+        let qualified = last_segment(symbol)
             .into_iter()
-            .flat_map(|symbol| std::iter::once(symbol).chain(last_segment(symbol)));
-        Ok(Self(store.nodes_by_names(wanted)?))
+            .flat_map(|last| self.0.get(last).into_iter().flatten())
+            .filter(move |node| qualified_matches(symbol, &node.qualified_name));
+        exact
+            .chain(qualified)
+            .filter(move |node| kind_matches(node.kind, kind))
     }
 
     pub(crate) fn definitions(&self, symbol: &str, kind: Option<NodeKind>) -> Vec<Node> {
-        let called = |name: &str| self.0.get(name).into_iter().flatten();
-        let mut found: Vec<Node> = called(symbol)
-            .chain(
-                last_segment(symbol)
-                    .into_iter()
-                    .flat_map(called)
-                    .filter(|node| names(symbol, node)),
-            )
-            .filter(|node| match kind {
-                Some(kind) => node.kind == kind,
-                None => !is_ambient_bookkeeping_kind(node.kind),
-            })
-            .cloned()
-            .collect();
+        let mut found: Vec<Node> = self.matching_nodes(symbol, kind).cloned().collect();
         found.sort_by(|a, b| {
             (&a.file_path, a.start_line, &a.id).cmp(&(&b.file_path, b.start_line, &b.id))
         });
@@ -135,13 +161,130 @@ impl Names {
     }
 }
 
-/// How many places `nodes` are: overloads share one.
+impl PlaceNames {
+    fn read<'a>(store: &Store, symbols: impl IntoIterator<Item = &'a str>) -> anyhow::Result<Self> {
+        Ok(Self(store.node_places_by_names(wanted_names(symbols))?))
+    }
+
+    fn matching_places<'a>(
+        &'a self,
+        symbol: &'a str,
+        kind: Option<NodeKind>,
+    ) -> impl Iterator<Item = &'a NodePlace> + 'a {
+        let exact = self.0.get(symbol).into_iter().flatten();
+        let qualified = last_segment(symbol)
+            .into_iter()
+            .flat_map(|last| self.0.get(last).into_iter().flatten())
+            .filter(move |place| qualified_matches(symbol, &place.qualified_name));
+        exact
+            .chain(qualified)
+            .filter(move |place| kind_matches(place.kind, kind))
+    }
+}
+
+/// Stack-only distinct `(file_path, qualified_name, kind)` counter capped at 2
+/// (resolution only distinguishes 0, 1, or >1 distinct places). Zero allocations.
+#[derive(Default)]
+struct PlaceCounter<'a> {
+    first: Option<(&'a str, &'a str, NodeKind)>,
+    multiple: bool,
+}
+
+impl<'a> PlaceCounter<'a> {
+    fn observe_parts(&mut self, file_path: &'a str, qualified_name: &'a str, kind: NodeKind) {
+        if self.multiple {
+            return;
+        }
+        let place = (file_path, qualified_name, kind);
+        match self.first {
+            None => self.first = Some(place),
+            Some(prev) if prev != place => self.multiple = true,
+            Some(_) => {}
+        }
+    }
+
+    fn count(&self) -> usize {
+        if self.multiple {
+            2
+        } else {
+            usize::from(self.first.is_some())
+        }
+    }
+}
+
+/// How many places `nodes` are (capped at 2): overloads share one.
 fn places(nodes: &[Node]) -> usize {
-    nodes
-        .iter()
-        .map(|n| (&n.file_path, &n.qualified_name, n.kind.as_str()))
-        .collect::<BTreeSet<_>>()
-        .len()
+    let mut counter = PlaceCounter::default();
+    for node in nodes {
+        counter.observe_parts(&node.file_path, &node.qualified_name, node.kind);
+        if counter.multiple {
+            break;
+        }
+    }
+    counter.count()
+}
+
+/// Zero-hydration status-only equivalent of [`resolve_name`]: evaluates
+/// distinct definition places in a single pass over lightweight [`NodePlace`]
+/// projections without reading signatures/docstrings, parsing JSON arrays, or
+/// cloning/sorting candidate nodes, short-circuiting as soon as ambiguity is
+/// established.
+fn resolve_name_status(
+    names: &PlaceNames,
+    symbol: &str,
+    file: Option<&str>,
+    kind: Option<NodeKind>,
+    skip_tests: bool,
+) -> Status {
+    let file = file.map(index_path);
+    let mut here = PlaceCounter::default();
+    let mut non_test = PlaceCounter::default();
+    let mut all = PlaceCounter::default();
+    for place in names.matching_places(symbol, kind) {
+        if let Some(target_file) = file.as_deref() {
+            if place.file_path == target_file {
+                here.observe_parts(&place.file_path, &place.qualified_name, place.kind);
+                if here.multiple {
+                    return Status::Ambiguous;
+                }
+            }
+            // Once a definition exists in the declared file, other files can
+            // never affect the outcome (`Ok` vs `Ambiguous`).
+            if here.first.is_some() {
+                continue;
+            }
+        }
+        if skip_tests {
+            if !non_test.multiple && !is_test_file(&place.file_path) {
+                non_test.observe_parts(&place.file_path, &place.qualified_name, place.kind);
+                if file.is_none() && non_test.multiple {
+                    return Status::Ambiguous;
+                }
+            }
+            if non_test.first.is_none() {
+                all.observe_parts(&place.file_path, &place.qualified_name, place.kind);
+            }
+        } else {
+            all.observe_parts(&place.file_path, &place.qualified_name, place.kind);
+            if file.is_none() && all.multiple {
+                return Status::Ambiguous;
+            }
+        }
+    }
+    if here.first.is_some() {
+        return Status::Ok;
+    }
+    let effective = if skip_tests && non_test.first.is_some() {
+        non_test.count()
+    } else {
+        all.count()
+    };
+    match effective {
+        0 => Status::Missing,
+        1 if file.is_some() => Status::Moved,
+        1 => Status::Ok,
+        _ => Status::Ambiguous,
+    }
 }
 
 /// The one rule that says where a declared name is. `file` tells apart
@@ -189,15 +332,32 @@ pub fn resolve_name(
     }
 }
 
-/// [`resolve_step`] against names already read.
-pub(crate) fn resolve_read(names: &Names, project_root: &Path, step: &Step) -> Resolution {
+fn resolve_file_status(
+    project_root: &Path,
+    file: Option<&str>,
+    existing_files: Option<&mut HashMap<String, bool>>,
+) -> Status {
+    let there = file.is_some_and(|declared| {
+        let normalized = index_path(declared);
+        match existing_files {
+            Some(cache) => *cache
+                .entry(normalized)
+                .or_insert_with_key(|path| project_regular_file_exists(project_root, path)),
+            None => project_regular_file_exists(project_root, &normalized),
+        }
+    });
+    if there { Status::Ok } else { Status::Missing }
+}
+
+fn resolve_read_with_cache(
+    names: &Names,
+    project_root: &Path,
+    step: &Step,
+    existing_files: Option<&mut HashMap<String, bool>>,
+) -> Resolution {
     let Some(symbol) = step.symbol.as_deref() else {
-        let there = step
-            .file
-            .as_deref()
-            .is_some_and(|file| project_regular_file_exists(project_root, &index_path(file)));
         return Resolution {
-            status: if there { Status::Ok } else { Status::Missing },
+            status: resolve_file_status(project_root, step.file.as_deref(), existing_files),
             nodes: Vec::new(),
         };
     };
@@ -208,6 +368,29 @@ pub(crate) fn resolve_read(names: &Names, project_root: &Path, step: &Step) -> R
         step.kind,
         step.role != "test",
     )
+}
+
+fn resolve_status_with_cache(
+    names: &PlaceNames,
+    project_root: &Path,
+    step: &Step,
+    existing_files: Option<&mut HashMap<String, bool>>,
+) -> Status {
+    let Some(symbol) = step.symbol.as_deref() else {
+        return resolve_file_status(project_root, step.file.as_deref(), existing_files);
+    };
+    resolve_name_status(
+        names,
+        symbol,
+        step.file.as_deref(),
+        step.kind,
+        step.role != "test",
+    )
+}
+
+/// [`resolve_step`] against names already read.
+pub(crate) fn resolve_read(names: &Names, project_root: &Path, step: &Step) -> Resolution {
+    resolve_read_with_cache(names, project_root, step, None)
 }
 
 pub fn resolve_step(store: &Store, project_root: &Path, step: &Step) -> anyhow::Result<Resolution> {
@@ -229,6 +412,70 @@ pub fn resolve_flow(
         .steps
         .iter()
         .map(|step| resolve_read(&names, project_root, step))
+        .collect())
+}
+
+/// Resolve every step of every flow in `flows` using a single batched
+/// [`Names::read`] call (chunked by `SQLITE_PARAM_CHUNK_SIZE`) instead of one
+/// SQL round-trip per flow. Returns resolutions in the same order as `flows`.
+pub fn resolve_flows_batch(
+    store: &Store,
+    project_root: &Path,
+    flows: &[&Flow],
+) -> anyhow::Result<Vec<Vec<Resolution>>> {
+    if flows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let names = Names::read(
+        store,
+        flows
+            .iter()
+            .flat_map(|flow| flow.steps.iter())
+            .filter_map(|step| step.symbol.as_deref()),
+    )?;
+    let mut existing_files = HashMap::new();
+    Ok(flows
+        .iter()
+        .map(|flow| {
+            flow.steps
+                .iter()
+                .map(|step| {
+                    resolve_read_with_cache(&names, project_root, step, Some(&mut existing_files))
+                })
+                .collect()
+        })
+        .collect())
+}
+
+/// Status-only batch resolution for callers that only need step [`Status`]
+/// summaries (list/check text views). Uses one 4-column projection query
+/// ([`Store::node_places_by_names`]) and zero `Node` hydration/clones.
+pub fn resolve_flows_status_batch(
+    store: &Store,
+    project_root: &Path,
+    flows: &[&Flow],
+) -> anyhow::Result<Vec<Vec<Status>>> {
+    if flows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let names = PlaceNames::read(
+        store,
+        flows
+            .iter()
+            .flat_map(|flow| flow.steps.iter())
+            .filter_map(|step| step.symbol.as_deref()),
+    )?;
+    let mut existing_files = HashMap::new();
+    Ok(flows
+        .iter()
+        .map(|flow| {
+            flow.steps
+                .iter()
+                .map(|step| {
+                    resolve_status_with_cache(&names, project_root, step, Some(&mut existing_files))
+                })
+                .collect()
+        })
         .collect())
 }
 
@@ -559,19 +806,49 @@ fn whereabouts(step: &Step, resolution: &Resolution) -> String {
     }
 }
 
-/// `3 steps, ok`, or what is wrong with them.
-pub fn summary(resolutions: &[Resolution]) -> String {
-    let mut parts = vec![format!("{} steps", resolutions.len())];
-    for status in [Status::Missing, Status::Ambiguous, Status::Moved] {
-        let count = resolutions.iter().filter(|r| r.status == status).count();
-        if count > 0 {
-            parts.push(format!("{count} {}", status.as_str()));
+fn format_status_summary(statuses: impl IntoIterator<Item = Status>) -> String {
+    use std::fmt::Write as _;
+
+    let mut total = 0usize;
+    let mut missing = 0usize;
+    let mut ambiguous = 0usize;
+    let mut moved = 0usize;
+    for status in statuses {
+        total += 1;
+        match status {
+            Status::Ok => {}
+            Status::Missing => missing += 1,
+            Status::Ambiguous => ambiguous += 1,
+            Status::Moved => moved += 1,
         }
     }
-    if parts.len() == 1 {
-        parts.push("ok".to_string());
+    let mut out = String::with_capacity(24);
+    let _ = write!(out, "{total} steps");
+    let mut any_issue = false;
+    for (count, label) in [
+        (missing, Status::Missing.as_str()),
+        (ambiguous, Status::Ambiguous.as_str()),
+        (moved, Status::Moved.as_str()),
+    ] {
+        if count > 0 {
+            let _ = write!(out, ", {count} {label}");
+            any_issue = true;
+        }
     }
-    parts.join(", ")
+    if !any_issue {
+        out.push_str(", ok");
+    }
+    out
+}
+
+/// `3 steps, ok`, or what is wrong with them.
+pub fn summary_statuses(statuses: &[Status]) -> String {
+    format_status_summary(statuses.iter().copied())
+}
+
+/// `3 steps, ok`, or what is wrong with them.
+pub fn summary(resolutions: &[Resolution]) -> String {
+    format_status_summary(resolutions.iter().map(|r| r.status))
 }
 
 /// What [`render`] shows, as data.
@@ -1011,5 +1288,111 @@ mod tests {
         assert!(text.len() <= 3000, "{}", text.len());
         assert!(text.contains("run1 — src/a.ts:7; note:"), "{text}");
         assert!(text.contains("40. [logic] run40"), "{text}");
+    }
+
+    #[test]
+    fn resolve_flows_batch_matches_single_flow_resolution_across_mixed_steps() {
+        let root = std::env::temp_dir().join(format!(
+            "cg-flow-batch-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/cfg.yaml"), "ok: true\n").unwrap();
+        let mut store = Store::open(&root.join("index.db")).unwrap();
+        store
+            .upsert_nodes(&[
+                node("Repo::save", "src/repo.ts", 1, NodeKind::Method),
+                // Overload in the same file/qualified_name/kind shares one place.
+                node("Repo::save", "src/repo.ts", 9, NodeKind::Method),
+                node("Draft::save", "src/draft.ts", 1, NodeKind::Method),
+                // Same-file ambiguity: two distinct qualified names with the same short name.
+                node("Alpha::dup", "src/dup.ts", 1, NodeKind::Method),
+                node("Beta::dup", "src/dup.ts", 5, NodeKind::Method),
+                // Non-test + test definitions to verify `skip_tests` parity.
+                node("Svc::run", "src/svc.ts", 1, NodeKind::Method),
+                node("Svc::run", "src/svc.spec.ts", 1, NodeKind::Method),
+                // Test-only definition falls back when no non-test definition exists.
+                node("Spec::onlyTest", "src/only.spec.ts", 1, NodeKind::Method),
+                node("Mailer::send", "src/mail.ts", 5, NodeKind::Method),
+                // Pinned-file disambiguation: >=2 definitions in other files appear
+                // BEFORE the declared file; neither `skip_tests=true` nor `skip_tests=false`
+                // may early-return Ambiguous before inspecting the pinned file.
+                node("OtherA::pinned", "src/a_other.ts", 1, NodeKind::Method),
+                node("OtherB::pinned", "src/b_other.ts", 1, NodeKind::Method),
+                node("Target::pinned", "src/z_target.ts", 1, NodeKind::Method),
+            ])
+            .unwrap();
+
+        let f1 = Flow::new(
+            "first".to_string(),
+            "First".to_string(),
+            String::new(),
+            Vec::new(),
+            Vec::new(),
+            vec![
+                step("storage", Some("Repo.save"), None),
+                step("logic", Some("dup"), Some("src/dup.ts")),
+                step("logic", Some("run"), None),
+                step("test", Some("run"), None),
+                step("logic", Some("onlyTest"), None),
+                step("logic", Some("pinned"), Some("src/z_target.ts")),
+                step("test", Some("pinned"), Some("src/z_target.ts")),
+                step("config", None, Some("src/cfg.yaml")),
+                step("config", None, Some("src/missing.yaml")),
+            ],
+        );
+        let f2 = Flow::new(
+            "second".to_string(),
+            "Second".to_string(),
+            String::new(),
+            Vec::new(),
+            Vec::new(),
+            vec![
+                step("storage", Some("save"), None),
+                step("event", Some("Mailer.send"), Some("src/old.ts")),
+                step("config", None, Some("./src/cfg.yaml")),
+            ],
+        );
+
+        assert!(resolve_flows_batch(&store, &root, &[]).unwrap().is_empty());
+        assert!(
+            resolve_flows_status_batch(&store, &root, &[])
+                .unwrap()
+                .is_empty()
+        );
+
+        let batched = resolve_flows_batch(&store, &root, &[&f1, &f2]).unwrap();
+        let statuses = resolve_flows_status_batch(&store, &root, &[&f1, &f2]).unwrap();
+        assert_eq!(batched.len(), 2);
+        assert_eq!(statuses.len(), 2);
+        assert_eq!(
+            statuses[0][5],
+            Status::Ok,
+            "pinned logic step must not early-return Ambiguous"
+        );
+        assert_eq!(
+            statuses[0][6],
+            Status::Ok,
+            "pinned test step must not early-return Ambiguous"
+        );
+        for ((flow, batch_res), status_res) in [&f1, &f2].into_iter().zip(&batched).zip(&statuses) {
+            let single = resolve_flow(&store, &root, flow).unwrap();
+            assert_eq!(batch_res.len(), single.len());
+            assert_eq!(status_res.len(), single.len());
+            assert_eq!(summary_statuses(status_res), summary(&single));
+            for ((b, s), &st) in batch_res.iter().zip(&single).zip(status_res) {
+                assert_eq!(b.status, s.status);
+                assert_eq!(st, s.status);
+                let b_ids: Vec<&str> = b.nodes.iter().map(|n| n.id.as_str()).collect();
+                let s_ids: Vec<&str> = s.nodes.iter().map(|n| n.id.as_str()).collect();
+                assert_eq!(b_ids, s_ids);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

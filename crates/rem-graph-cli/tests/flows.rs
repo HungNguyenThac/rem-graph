@@ -916,3 +916,81 @@ fn a_question_that_names_a_flow_reads_its_steps_before_any_source() {
     assert!(!text.contains("### Flows this question names"), "{text}");
     assert!(text.contains("matches \"enrollment\""), "{text}");
 }
+
+#[test]
+fn list_query_filters_flows_with_diacritics_and_distinguishes_empty_states() {
+    let project = Project::new();
+    // 0 declared flows: text mode clearly states no flows are declared even with --query.
+    let (ok, text) = project.run(&["flows", "list", "--query", "analytics"]);
+    assert!(ok && text.contains("No flows declared in"), "{text}");
+    let (ok, json_out) = project.run(&["flows", "list", "-q", "analytics", "--json"]);
+    assert!(ok, "{json_out}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&json_out).unwrap(),
+        serde_json::json!({ "flows": [] })
+    );
+
+    project.write(
+        ".rem-graph/config.toml",
+        "[terms]\nignore_diacritics = true\n",
+    );
+    project.write(
+        ".rem-graph/flows/clickhouse-analytics-ingestion.json",
+        r#"{
+  "id": "clickhouse-analytics-ingestion",
+  "title": "ClickHouse batch ingestion",
+  "description": "Analytics writers buffer events.",
+  "phrases": ["clickhouse batch", "analytics batch writer"],
+  "steps": [{"role": "logic", "symbol": "EnrollmentService.enroll"}]
+}"#,
+    );
+    project.write(
+        ".rem-graph/flows/enrollment.json",
+        r#"{
+  "id": "enrollment",
+  "title": "Đăng ký học viên",
+  "description": "Quy trình đăng ký và thu học phí.",
+  "phrases": ["đăng ký học", "ghi danh"],
+  "steps": [{"role": "storage", "symbol": "save", "file": "src/repo.ts"}]
+}"#,
+    );
+
+    // Single-word trimmed query matches multi-word-phrase flow and excludes non-matching flows.
+    let (ok, text) = project.run(&["flows", "list", "--query", "  analytics  "]);
+    assert!(
+        ok && text.contains("clickhouse-analytics-ingestion") && !text.contains("enrollment"),
+        "{text}"
+    );
+    let (ok, json_out) = project.run(&["flows", "list", "-q", "analytics", "--json"]);
+    assert!(ok, "{json_out}");
+    let parsed: serde_json::Value = serde_json::from_str(&json_out).unwrap();
+    let arr = parsed["flows"].as_array().unwrap();
+    assert_eq!(arr.len(), 1);
+    assert_eq!(arr[0]["id"], "clickhouse-analytics-ingestion");
+
+    // Vietnamese diacritic-insensitive query respects `[terms] ignore_diacritics`.
+    let (ok, text) = project.run(&["flows", "list", "-q", "dang ky"]);
+    assert!(
+        ok && text.contains("enrollment") && !text.contains("clickhouse"),
+        "{text}"
+    );
+
+    // Whitespace-only query returns all declared flows.
+    let (ok, text) = project.run(&["flows", "list", "--query", "   "]);
+    assert!(
+        ok && text.contains("clickhouse-analytics-ingestion") && text.contains("enrollment"),
+        "{text}"
+    );
+
+    // 0 matches (including punctuation-only) distinguishes from 0 declared flows.
+    for q in ["???", "nonexistent"] {
+        let (ok, text) = project.run(&["flows", "list", "--query", q]);
+        assert!(
+            ok && text.contains(&format!("No flows match \"{q}\" (2 declared in")),
+            "{text}"
+        );
+    }
+
+    let (ok, help) = project.run(&["flows", "list", "--help"]);
+    assert!(ok && help.contains("--query"), "{help}");
+}

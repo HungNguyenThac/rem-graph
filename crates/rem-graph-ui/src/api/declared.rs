@@ -20,7 +20,7 @@ use rem_graph_core::flows::{Base, Flow, Flows, ROLES, directory};
 use rem_graph_core::terms::{SaveError, Terms};
 use rem_graph_core::types::{EdgeKind, Node};
 use rem_graph_mcp::declarations::node_term_labels;
-use rem_graph_mcp::flows::{Names, Resolution, resolve_flow, resolve_name, summary};
+use rem_graph_mcp::flows::{Names, Resolution, resolve_flows_batch, resolve_name, summary};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -90,11 +90,9 @@ struct Looked<'a> {
 
 impl<'a> Looked<'a> {
     fn read(ctx: &Ctx<'_>, flows: &'a Flows) -> ApiResult<Self> {
-        let resolutions = flows
-            .flows
-            .iter()
-            .map(|flow| resolve_flow(ctx.store, ctx.project_root(), flow).map_err(internal))
-            .collect::<ApiResult<_>>()?;
+        let all_flows: Vec<&Flow> = flows.flows.iter().collect();
+        let resolutions =
+            resolve_flows_batch(ctx.store, ctx.project_root(), &all_flows).map_err(internal)?;
         Ok(Self { flows, resolutions })
     }
 

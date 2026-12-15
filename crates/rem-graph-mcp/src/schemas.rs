@@ -478,6 +478,24 @@ mod tests {
             flow["inputSchema"]["properties"]["detail"]["enum"],
             serde_json::json!(["full", "outline"])
         );
+        assert_eq!(
+            flow["inputSchema"]["properties"]["query"]["type"],
+            serde_json::json!("string")
+        );
+        assert!(
+            flow["description"]
+                .as_str()
+                .expect("flow description")
+                .contains("query"),
+            "rem_graph_flow description must advertise query filtering"
+        );
+        assert!(
+            flow["inputSchema"]["properties"]["id"]["description"]
+                .as_str()
+                .expect("flow id description")
+                .contains("query"),
+            "rem_graph_flow id description must note query exclusivity"
+        );
     }
 
     #[test]

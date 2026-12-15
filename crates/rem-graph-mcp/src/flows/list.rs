@@ -1,0 +1,336 @@
+//! Bounded single-line truncation and MCP rendering for `rem_graph_flow`
+//! list, query, not-found, and problem-warning views.
+
+use rem_graph_core::flows::{FLOW_QUERY_MAX_BYTES, Flow, Flows};
+use rem_graph_core::terms::is_combining_mark;
+
+use super::{Status, summary_statuses};
+use crate::node::{MAX_OUTPUT_LENGTH, truncate_output};
+
+const FLOW_QUERY_DESC_MAX_HITS: usize = 10;
+const FLOW_QUERY_DESC_MAX_CHARS: usize = 120;
+const FLOW_QUERY_DISPLAY_MAX_CHARS: usize = 80;
+const FLOW_QUERY_DISPLAY_MAX_BYTES: usize = 256;
+const FLOW_TITLE_MAX_CHARS: usize = 200;
+const FLOW_MAX_PROBLEM_LINES: usize = 20;
+const FLOW_PROBLEM_LINE_MAX_CHARS: usize = 240;
+const FLOW_PROBLEM_LINE_MAX_BYTES: usize = 256;
+
+/// Collapse runs of whitespace to single ASCII spaces, trim ends, and truncate
+/// to at most `max_chars` base characters AND `max_bytes` UTF-8 bytes (keeping
+/// NFD combining marks intact with their base character), appending `…` when
+/// cut.
+///
+/// Runs in strictly bounded `O(max_chars)` time and `O(max_bytes)` memory even
+/// on multi-megabyte whitespace or combining-mark runs.
+pub fn normalize_ws_truncated_bounded(text: &str, max_chars: usize, max_bytes: usize) -> String {
+    const ELLIPSIS_BYTES: usize = '…'.len_utf8();
+    if max_chars == 0 || max_bytes < ELLIPSIS_BYTES {
+        return String::new();
+    }
+    const MAX_WS_SCAN: usize = FLOW_QUERY_MAX_BYTES;
+    const MAX_COMBINING_PER_BASE: usize = 8;
+
+    let mut out = String::with_capacity(text.len().min(max_bytes).min(max_chars.saturating_mul(2)));
+    let mut base_count = 0usize;
+    let mut last_base_byte = 0usize;
+    let mut combining_on_current = 0usize;
+    let mut pending_space = false;
+    let mut truncated = false;
+    let mut ws_scanned = 0usize;
+
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c.is_whitespace() {
+            if base_count > 0 {
+                pending_space = true;
+            }
+            ws_scanned += 1;
+            if ws_scanned > MAX_WS_SCAN {
+                truncated =
+                    base_count > 0 || chars.peek().is_some_and(|next| !next.is_whitespace());
+                break;
+            }
+            continue;
+        }
+
+        if is_combining_mark(c) && base_count > 0 && !pending_space {
+            combining_on_current += 1;
+            if combining_on_current > MAX_COMBINING_PER_BASE || out.len() + c.len_utf8() > max_bytes
+            {
+                truncated = true;
+                break;
+            }
+            out.push(c);
+            continue;
+        }
+
+        if pending_space {
+            if base_count >= max_chars || out.len() + 1 > max_bytes {
+                truncated = true;
+                break;
+            }
+            last_base_byte = out.len();
+            out.push(' ');
+            base_count += 1;
+            pending_space = false;
+        }
+
+        if base_count >= max_chars || out.len() + c.len_utf8() > max_bytes {
+            truncated = true;
+            break;
+        }
+        last_base_byte = out.len();
+        out.push(c);
+        base_count += 1;
+        combining_on_current = 0;
+    }
+
+    if truncated {
+        if base_count >= max_chars || out.len() + ELLIPSIS_BYTES > max_bytes {
+            out.truncate(last_base_byte);
+        }
+        // Roll back whole base+combining clusters until `…` fits within `max_bytes`.
+        while out.len() + ELLIPSIS_BYTES > max_bytes && !out.is_empty() {
+            let mut prev = out.floor_char_boundary(out.len() - 1);
+            while prev > 0 && out[prev..].chars().next().is_some_and(is_combining_mark) {
+                prev = out.floor_char_boundary(prev - 1);
+            }
+            out.truncate(prev);
+        }
+        out.push('…');
+    }
+    out
+}
+
+/// Convenience wrapper over [`normalize_ws_truncated_bounded`] capping output at
+/// `max_chars` base characters and `max_chars.saturating_mul(4).max(3)` UTF-8 bytes.
+pub fn normalize_ws_truncated(text: &str, max_chars: usize) -> String {
+    normalize_ws_truncated_bounded(text, max_chars, max_chars.saturating_mul(4).max(3))
+}
+
+fn build_problem_lines(flows: &Flows) -> Vec<String> {
+    let mut out: Vec<String> = flows
+        .problems
+        .iter()
+        .take(FLOW_MAX_PROBLEM_LINES)
+        .map(|p| {
+            let prefix = format!("⚠ {}: ", normalize_ws_truncated_bounded(&p.file, 80, 96));
+            let msg_chars = FLOW_PROBLEM_LINE_MAX_CHARS
+                .saturating_sub(prefix.chars().count())
+                .max(1);
+            let msg_bytes = FLOW_PROBLEM_LINE_MAX_BYTES
+                .saturating_sub(prefix.len())
+                .max('…'.len_utf8());
+            format!(
+                "{prefix}{}",
+                normalize_ws_truncated_bounded(&p.message, msg_chars, msg_bytes)
+            )
+        })
+        .collect();
+    if flows.problems.len() > FLOW_MAX_PROBLEM_LINES {
+        out.push(format!(
+            "⚠ (+{} more unreadable declarations)",
+            flows.problems.len() - FLOW_MAX_PROBLEM_LINES
+        ));
+    }
+    out
+}
+
+fn display_query_or_id(raw: &str) -> String {
+    normalize_ws_truncated_bounded(
+        raw,
+        FLOW_QUERY_DISPLAY_MAX_CHARS,
+        FLOW_QUERY_DISPLAY_MAX_BYTES,
+    )
+}
+
+/// Render the not-found message for an unknown `rem_graph_flow(id: ...)`,
+/// preserving bounded `⚠` problem lines inside [`MAX_OUTPUT_LENGTH`].
+pub(crate) fn render_unknown_flow(id: &str, flows: &Flows) -> String {
+    let problem_lines = build_problem_lines(flows);
+    let display_id = display_query_or_id(id);
+    let tail_bytes: usize = problem_lines.iter().map(|line| 1 + line.len()).sum();
+    let mut line = format!("No flow \"{display_id}\". Declared: ");
+    if flows.flows.is_empty() {
+        line.push_str("none.");
+    } else {
+        let max_line_bytes = MAX_OUTPUT_LENGTH.saturating_sub(tail_bytes);
+        let mut shown = 0usize;
+        for (idx, f) in flows.flows.iter().enumerate() {
+            let remaining_after = flows.flows.len() - idx - 1;
+            let sep = if idx == 0 { "" } else { ", " };
+            let suffix_reserve = if remaining_after > 0 {
+                let digits = remaining_after.ilog10() as usize + 1;
+                ", … (+ more).".len() + digits
+            } else {
+                ".".len()
+            };
+            if line.len() + sep.len() + f.id.len() + suffix_reserve > max_line_bytes {
+                break;
+            }
+            line.push_str(sep);
+            line.push_str(&f.id);
+            shown += 1;
+        }
+        let hidden = flows.flows.len() - shown;
+        if hidden > 0 {
+            if shown > 0 {
+                line.push_str(", ");
+            }
+            line.push_str(&format!("… (+{hidden} more)."));
+        } else {
+            line.push('.');
+        }
+    }
+    let mut lines = Vec::with_capacity(1 + problem_lines.len());
+    lines.push(line);
+    lines.extend(problem_lines);
+    truncate_output(&lines.join("\n"))
+}
+
+/// Render the empty-project message for `rem_graph_flow` (list or query mode),
+/// preserving bounded `⚠` problem lines.
+pub(crate) fn render_no_declared_flows(flows: &Flows) -> String {
+    let problem_lines = build_problem_lines(flows);
+    let mut lines = Vec::with_capacity(1 + problem_lines.len());
+    lines.push("No business flows are declared in this project.".to_string());
+    lines.extend(problem_lines);
+    truncate_output(&lines.join("\n"))
+}
+
+/// Render the zero-match message for `rem_graph_flow(query: ...)`, preserving
+/// bounded `⚠` problem lines.
+pub(crate) fn render_no_flow_matches(query: &str, flows: &Flows) -> String {
+    let problem_lines = build_problem_lines(flows);
+    let q = display_query_or_id(query);
+    let mut lines = Vec::with_capacity(1 + problem_lines.len());
+    lines.push(format!(
+        "No business flows match \"{q}\" ({} declared). Call without `query` to list all.",
+        flows.flows.len()
+    ));
+    lines.extend(problem_lines);
+    truncate_output(&lines.join("\n"))
+}
+
+/// Render the compact list or `query`-filtered list for `rem_graph_flow`,
+/// eliding middle bullets when needed so footer and `⚠` problem warnings stay
+/// within [`MAX_OUTPUT_LENGTH`].
+pub(crate) fn render_flow_list(
+    flows: &Flows,
+    selected: &[&Flow],
+    all_statuses: &[Vec<Status>],
+    active_query: Option<&str>,
+) -> String {
+    let problem_lines = build_problem_lines(flows);
+    let display_query = active_query.map(display_query_or_id);
+    let show_desc = active_query.is_some() && selected.len() <= FLOW_QUERY_DESC_MAX_HITS;
+    let header = match display_query.as_deref() {
+        Some(q) => format!(
+            "## Business flows matching \"{q}\" ({}/{})",
+            selected.len(),
+            flows.flows.len()
+        ),
+        None => "## Business flows".to_string(),
+    };
+    let footer = if active_query.is_some() {
+        "Pass `id` for steps."
+    } else {
+        "Pass `id` for steps or `query` to filter."
+    };
+    let elision_prefix = "… (+";
+    let elision_suffix = if active_query.is_some() {
+        " more matching flows; narrow `query`)"
+    } else {
+        " more flows; pass `query` to filter)"
+    };
+    // Reserve exact bytes for header, footer, and bounded `⚠` problem lines
+    // so oversized flow lists elide middle bullets instead of dropping warnings.
+    let tail_bytes: usize = 1
+        + footer.len()
+        + problem_lines
+            .iter()
+            .map(|line| 1 + line.len())
+            .sum::<usize>();
+    let max_body_bytes = MAX_OUTPUT_LENGTH.saturating_sub(header.len() + tail_bytes);
+    let mut lines = Vec::with_capacity(selected.len() + 2 + problem_lines.len());
+    lines.push(header);
+    let mut used_body_bytes = 0usize;
+    let mut shown = 0usize;
+    for (idx, (flow, statuses)) in selected.iter().zip(all_statuses).enumerate() {
+        let title = normalize_ws_truncated(&flow.title, FLOW_TITLE_MAX_CHARS);
+        let state = summary_statuses(statuses);
+        let bullet = if show_desc {
+            let desc = normalize_ws_truncated(&flow.description, FLOW_QUERY_DESC_MAX_CHARS);
+            if desc.is_empty() {
+                format!("- `{}` {title} ({state})", flow.id)
+            } else {
+                format!("- `{}` {title} ({state}): {desc}", flow.id)
+            }
+        } else {
+            format!("- `{}` {title} ({state})", flow.id)
+        };
+        let remaining_after = selected.len() - idx - 1;
+        let elision_reserve = if remaining_after > 0 {
+            let digits = remaining_after.ilog10() as usize + 1;
+            1 + elision_prefix.len() + digits + elision_suffix.len()
+        } else {
+            0
+        };
+        let line_cost = 1 + bullet.len();
+        if used_body_bytes + line_cost + elision_reserve > max_body_bytes {
+            break;
+        }
+        used_body_bytes += line_cost;
+        lines.push(bullet);
+        shown += 1;
+    }
+    if shown < selected.len() {
+        lines.push(format!(
+            "{elision_prefix}{}{elision_suffix}",
+            selected.len() - shown
+        ));
+    }
+    lines.push(footer.to_string());
+    lines.extend(problem_lines);
+    truncate_output(&lines.join("\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_ws_truncated_keeps_combining_marks_and_bounds_adversarial_inputs() {
+        assert_eq!(
+            normalize_ws_truncated("  hello\n\t world  ", 80),
+            "hello world"
+        );
+        assert_eq!(
+            normalize_ws_truncated("abce\u{0302}\u{0301}xy", 5),
+            "abce\u{0302}\u{0301}…"
+        );
+        assert_eq!(normalize_ws_truncated("abcde\u{0302}\u{0301}x", 5), "abcd…");
+        assert_eq!(
+            normalize_ws_truncated("abcde\u{0302}\u{0301}", 5),
+            "abcde\u{0302}\u{0301}"
+        );
+        let zalgo = format!("a{}b", "\u{0301}".repeat(500));
+        let zalgo_out = normalize_ws_truncated(&zalgo, 5);
+        assert!(
+            zalgo_out.ends_with('…') && zalgo_out.len() < 40,
+            "{zalgo_out:?}"
+        );
+        let byte_capped = normalize_ws_truncated_bounded(&zalgo, 240, 16);
+        assert!(byte_capped.len() <= 16 && byte_capped.ends_with('…'));
+
+        // Pure oversized whitespace stays empty (blank descriptions omit `: `),
+        // while oversized leading whitespace followed immediately by text shows `…`.
+        assert_eq!(
+            normalize_ws_truncated_bounded(&" ".repeat(FLOW_QUERY_MAX_BYTES + 100), 80, 256),
+            ""
+        );
+        let ws_then_text = format!("{}missing", " ".repeat(FLOW_QUERY_MAX_BYTES + 1));
+        assert_eq!(normalize_ws_truncated_bounded(&ws_then_text, 80, 256), "…");
+    }
+}

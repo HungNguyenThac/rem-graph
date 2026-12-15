@@ -867,42 +867,42 @@ impl RemGraphEngine {
         }
     }
 
-    /// `rem_graph_flow`: the declared flows, or one flow's skeleton or outline.
+    /// `rem_graph_flow`: the declared flows (compact list or filtered by
+    /// `query`), or one flow's skeleton or outline (`id`).
     fn handle_flow(&self, args: &Value) -> anyhow::Result<ToolResult> {
         let view = match parse_flow_detail(args) {
             Ok(view) => view,
             Err(message) => return Ok(ToolResult::error(message)),
         };
+        let id = match args.get("id") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) => Some(s.as_str()),
+            Some(_) => return Ok(ToolResult::error("id must be a string")),
+        };
+        let query = match args.get("query") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) => Some(s.as_str()),
+            Some(_) => return Ok(ToolResult::error("query must be a string")),
+        };
+        if id.is_some() && query.is_some() {
+            return Ok(ToolResult::error("Pass either `id` or `query`, not both"));
+        }
+
         let flows = Flows::load(
             self.config.flows.as_ref(),
             &self.project_root,
             &self.index_dir,
             None,
         )?;
-        let resolve = |flow: &rem_graph_core::flows::Flow| {
+
+        if let Some(id) = id {
+            let Some(flow) = flows.get(id) else {
+                return Ok(ToolResult::not_found_text(
+                    crate::flows::render_unknown_flow(id, &flows),
+                ));
+            };
             let resolutions = crate::flows::resolve_flow(&self.store, &self.project_root, flow)?;
             self.mark_answer_files(resolutions.iter().flat_map(|r| &r.nodes));
-            anyhow::Ok(resolutions)
-        };
-        let unreadable = flows
-            .problems
-            .iter()
-            .map(|p| format!("⚠ {}: {}", p.file, p.message));
-        if let Some(id) = args.get("id").and_then(Value::as_str) {
-            let Some(flow) = flows.get(id) else {
-                let known: Vec<&str> = flows.flows.iter().map(|f| f.id.as_str()).collect();
-                let mut lines = vec![format!(
-                    "No flow \"{id}\". Declared: {}.",
-                    if known.is_empty() {
-                        "none".to_string()
-                    } else {
-                        known.join(", ")
-                    }
-                )];
-                lines.extend(unreadable);
-                return Ok(ToolResult::not_found_text(lines.join("\n")));
-            };
-            let resolutions = resolve(flow)?;
             return Ok(ToolResult::text(truncate_output(&crate::flows::render(
                 flow,
                 &resolutions,
@@ -910,22 +910,42 @@ impl RemGraphEngine {
                 &[],
             ))));
         }
-        let mut lines = Vec::new();
-        for flow in &flows.flows {
-            let state = crate::flows::summary(&resolve(flow)?);
-            lines.push(format!(
-                "- `{}` {} ({state}): {}",
-                flow.id, flow.title, flow.description
+
+        let active_query = query.and_then(rem_graph_core::flows::active_filter_query);
+        if flows.flows.is_empty() {
+            let text = crate::flows::render_no_declared_flows(&flows);
+            return Ok(if active_query.is_some() {
+                ToolResult::not_found_text(text)
+            } else {
+                ToolResult::text(text)
+            });
+        }
+
+        let selected: Vec<&rem_graph_core::flows::Flow> = match active_query {
+            Some(q) => {
+                let bare = rem_graph_core::terms::ignore_diacritics(self.config.terms.as_ref());
+                flows.filter(q, bare)
+            }
+            None => flows.flows.iter().collect(),
+        };
+        if let Some(q) = active_query
+            && selected.is_empty()
+        {
+            return Ok(ToolResult::not_found_text(
+                crate::flows::render_no_flow_matches(q, &flows),
             ));
         }
-        if lines.is_empty() {
-            lines.push("No business flows are declared in this project.".to_string());
-        } else {
-            lines.insert(0, "## Business flows".to_string());
-            lines.push("Pass `id` for one flow's skeleton.".to_string());
-        }
-        lines.extend(unreadable);
-        Ok(ToolResult::text(truncate_output(&lines.join("\n"))))
+
+        // Batch-resolve statuses in one projection query (no full `Node`
+        // hydration, no N+1) and omit `mark_answer_files` in list/query mode.
+        let all_statuses =
+            crate::flows::resolve_flows_status_batch(&self.store, &self.project_root, &selected)?;
+        Ok(ToolResult::text(crate::flows::render_flow_list(
+            &flows,
+            &selected,
+            &all_statuses,
+            active_query,
+        )))
     }
 
     /// End an answer with the flows its symbols take part in or its question
@@ -7748,13 +7768,26 @@ mod tests {
         std::fs::write(dir.join("bad.json"), "{").unwrap();
 
         let list = call(&engine, serde_json::json!({}));
+        assert!(list.contains("- `join` Join (1 steps, ok)"), "{list}");
         assert!(
-            list.contains("- `join` Join (1 steps, ok): A student joins."),
+            !list.contains("A student joins."),
+            "compact default list must omit descriptions: {list}"
+        );
+        assert!(
+            list.contains("Pass `id` for steps or `query` to filter."),
             "{list}"
         );
         assert!(list.contains("⚠ bad.json:"), "{list}");
+        assert!(
+            engine.answer_files.borrow().is_empty(),
+            "list mode must not mark answer_files"
+        );
         let one = call(&engine, serde_json::json!({ "id": "join" }));
         assert!(one.contains("1. [logic] enroll — src/a.ts:3"), "{one}");
+        assert!(
+            engine.answer_files.borrow().contains("src/a.ts"),
+            "single flow view must still mark cited answer_files"
+        );
         let unknown = call(&engine, serde_json::json!({ "id": "leave" }));
         assert!(unknown.contains("Declared: join."), "{unknown}");
 
@@ -7774,14 +7807,284 @@ mod tests {
         // The list has one form.
         let args = serde_json::json!({ "detail": "outline" });
         assert_eq!(call(&engine, args), list);
+        // Whitespace-only query behaves like list mode.
+        assert_eq!(call(&engine, serde_json::json!({ "query": "   " })), list);
+
         for args in [
             serde_json::json!({ "id": "join", "detail": "brief" }),
             serde_json::json!({ "id": "join", "detail": 1 }),
             serde_json::json!({ "detail": "" }),
+            serde_json::json!({ "id": 123 }),
+            serde_json::json!({ "query": 456 }),
+            serde_json::json!({ "id": "join", "query": "join" }),
+            serde_json::json!({ "id": "join", "query": "" }),
         ] {
             let result = engine.execute("rem_graph_flow", &args);
             assert_eq!(result.is_error, Some(true), "{args}");
         }
+    }
+
+    #[test]
+    fn the_flow_tool_filters_by_query_normalizes_text_and_validates_before_disk() {
+        let mut engine = test_engine();
+        std::sync::Arc::make_mut(&mut engine.config).terms =
+            Some(serde_json::from_value(serde_json::json!({ "ignore_diacritics": true })).unwrap());
+        // 0-declared project with query returns not_found_text.
+        let empty_q = engine.execute(
+            "rem_graph_flow",
+            &serde_json::json!({ "query": "analytics" }),
+        );
+        assert_eq!(empty_q.not_found, Some(true));
+        assert!(text_of(&empty_q).contains("No business flows are declared"));
+
+        put_nodes(
+            &mut engine,
+            &[node("ingest", "src/ingest.ts", 1, 5, NodeKind::Function)],
+        );
+        let dir = engine.index_dir.join(rem_graph_core::flows::DIR_NAME);
+        std::fs::create_dir_all(&dir).unwrap();
+        let long_desc = "Analytics ".repeat(20);
+        std::fs::write(
+            dir.join("clickhouse-analytics.json"),
+            serde_json::json!({
+                "id": "clickhouse-analytics",
+                "title": "ClickHouse\n  Analytics   Pipeline",
+                "description": format!("  {long_desc}\n  tail"),
+                "phrases": ["clickhouse batch", "analytics batch writer"],
+                "steps": [{"role": "logic", "symbol": "ingest"}]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("student-enroll.json"),
+            serde_json::json!({
+                "id": "student-enroll",
+                "title": "Đăng ký học viên",
+                "description": "   \n\t  ",
+                "phrases": ["đăng ký học"],
+                "steps": [{"role": "logic", "symbol": "ingest"}]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(dir.join("broken.json"), "{").unwrap();
+
+        // Compact list normalizes multiline titles to one line and omits descriptions.
+        let list_res = engine.execute("rem_graph_flow", &serde_json::json!({}));
+        let list_txt = text_of(&list_res);
+        assert!(
+            list_txt
+                .contains("- `clickhouse-analytics` ClickHouse Analytics Pipeline (1 steps, ok)"),
+            "{list_txt}"
+        );
+        assert!(engine.answer_files.borrow().is_empty());
+
+        // Single-word query finds multi-word phrase flow, includes truncated <=120-char description,
+        // and does not populate answer_files.
+        let hit_res = engine.execute(
+            "rem_graph_flow",
+            &serde_json::json!({ "query": "  analytics  " }),
+        );
+        let hit_txt = text_of(&hit_res);
+        assert_eq!(hit_res.not_found, None);
+        assert!(
+            hit_txt.contains("## Business flows matching \"analytics\" (1/2)"),
+            "{hit_txt}"
+        );
+        let bullet = hit_txt
+            .lines()
+            .find(|l| l.starts_with("- `clickhouse-analytics`"))
+            .expect("analytics bullet");
+        let desc_part = bullet.split("): ").nth(1).expect("description present");
+        assert!(
+            desc_part.chars().count() <= 120,
+            "desc len={}: {desc_part}",
+            desc_part.chars().count()
+        );
+        assert!(desc_part.ends_with('…'), "{desc_part}");
+        assert!(hit_txt.contains("⚠ broken.json:"), "{hit_txt}");
+        assert!(engine.answer_files.borrow().is_empty());
+
+        // Vietnamese diacritic-insensitive query + whitespace-only description omits trailing `: `.
+        let vi_res = engine.execute("rem_graph_flow", &serde_json::json!({ "query": "dang ky" }));
+        let vi_txt = text_of(&vi_res);
+        assert!(
+            vi_txt.contains("- `student-enroll` Đăng ký học viên (1 steps, ok)\n"),
+            "blank description must not emit trailing `: `: {vi_txt}"
+        );
+
+        // 0 matches (including punctuation-only) returns not_found_text with count and `⚠`.
+        for q in ["???", "nonexistent"] {
+            let miss = engine.execute("rem_graph_flow", &serde_json::json!({ "query": q }));
+            assert_eq!(miss.not_found, Some(true), "{q}");
+            let miss_txt = text_of(&miss);
+            assert!(
+                miss_txt.contains(&format!("No business flows match \"{q}\" (2 declared)"))
+                    && miss_txt.contains("⚠ broken.json:"),
+                "{miss_txt}"
+            );
+        }
+
+        // > 10 query matches drop descriptions to keep output compact.
+        for i in 0..11 {
+            let fid = format!("batch-item-{i:02}");
+            std::fs::write(
+                dir.join(format!("{fid}.json")),
+                serde_json::json!({
+                    "id": fid,
+                    "title": format!("Batch item {i}"),
+                    "description": "UNIQUE_DESC_MARKER should stay hidden above 10 hits.",
+                    "steps": [{"role": "logic", "symbol": "ingest"}]
+                })
+                .to_string(),
+            )
+            .unwrap();
+        }
+        let many_txt =
+            text_of(&engine.execute("rem_graph_flow", &serde_json::json!({ "query": "batch" })));
+        assert!(many_txt.contains("(12/13)"), "{many_txt}");
+        assert!(
+            !many_txt.contains("UNIQUE_DESC_MARKER"),
+            "> 10 hits must stay compact 1-line: {many_txt}"
+        );
+
+        // Multiline and oversized queries must stay 1-line/capped in echoed headers and
+        // never erase matched bullets, declared counts, or `⚠` warnings.
+        let multiline_txt = text_of(&engine.execute(
+            "rem_graph_flow",
+            &serde_json::json!({ "query": "clickhouse\n\n## Spoofed" }),
+        ));
+        assert!(
+            multiline_txt
+                .lines()
+                .next()
+                .unwrap()
+                .starts_with("## Business flows matching \"clickhouse ## Spoofed\" (1/"),
+            "{multiline_txt}"
+        );
+        let huge_hit = format!("analytics {}", "x".repeat(60_000));
+        let huge_hit_txt =
+            text_of(&engine.execute("rem_graph_flow", &serde_json::json!({ "query": huge_hit })));
+        assert!(
+            huge_hit_txt.contains("- `clickhouse-analytics`")
+                && huge_hit_txt.contains("⚠ broken.json:")
+                && huge_hit_txt.len() <= crate::node::MAX_OUTPUT_LENGTH,
+            "oversized query hit must preserve bullets and warnings: len={}",
+            huge_hit_txt.len()
+        );
+        let huge_miss = "z".repeat(60_000);
+        let huge_miss_res =
+            engine.execute("rem_graph_flow", &serde_json::json!({ "query": huge_miss }));
+        assert_eq!(huge_miss_res.not_found, Some(true));
+        let huge_miss_txt = text_of(&huge_miss_res);
+        assert!(
+            huge_miss_txt.contains("(13 declared)") && huge_miss_txt.contains("⚠ broken.json:"),
+            "oversized 0-match query must preserve total count and warnings: {huge_miss_txt}"
+        );
+
+        // Oversized flow list (> MAX_OUTPUT_LENGTH) elides middle bullets while preserving
+        // footer and `⚠` problem warnings.
+        let long_title = "Long flow title ".repeat(12);
+        for i in 0..320 {
+            let fid = format!("overflow-flow-{i:03}");
+            std::fs::write(
+                dir.join(format!("{fid}.json")),
+                serde_json::json!({
+                    "id": fid,
+                    "title": long_title,
+                    "description": "Desc",
+                    "steps": [{"role": "logic", "symbol": "ingest"}]
+                })
+                .to_string(),
+            )
+            .unwrap();
+        }
+        let overflow_txt = text_of(&engine.execute("rem_graph_flow", &serde_json::json!({})));
+        assert!(
+            overflow_txt.len() <= crate::node::MAX_OUTPUT_LENGTH,
+            "overflow list must stay within MAX_OUTPUT_LENGTH: {}",
+            overflow_txt.len()
+        );
+        assert!(
+            overflow_txt.contains("more flows; pass `query` to filter")
+                && overflow_txt.contains("Pass `id` for steps or `query` to filter.")
+                && overflow_txt.contains("⚠ broken.json:"),
+            "overflow list must preserve elision note, footer, and warnings"
+        );
+        // Overflowing query results emit query-specific elision notice (not "pass `query`").
+        let overflow_q_txt = text_of(&engine.execute(
+            "rem_graph_flow",
+            &serde_json::json!({ "query": "overflow" }),
+        ));
+        assert!(
+            overflow_q_txt.len() <= crate::node::MAX_OUTPUT_LENGTH
+                && overflow_q_txt.contains("more matching flows; narrow `query`")
+                && !overflow_q_txt.contains("pass `query` to filter")
+                && overflow_q_txt.contains("⚠ broken.json:"),
+            "overflow query list must guide narrowing query and preserve warnings"
+        );
+        // Unknown oversized/multiline `id` stays single-line, <= MAX_OUTPUT_LENGTH, and keeps `⚠`.
+        let bad_id = format!("missing\n\n{}", "a".repeat(60_000));
+        let bad_id_res = engine.execute("rem_graph_flow", &serde_json::json!({ "id": bad_id }));
+        assert_eq!(bad_id_res.not_found, Some(true));
+        let bad_id_txt = text_of(&bad_id_res);
+        assert!(
+            bad_id_txt.len() <= crate::node::MAX_OUTPUT_LENGTH
+                && bad_id_txt
+                    .lines()
+                    .next()
+                    .unwrap()
+                    .starts_with("No flow \"missing ")
+                && bad_id_txt.contains("⚠ broken.json:"),
+            "oversized unknown id must stay bounded and preserve warnings"
+        );
+
+        // Leading space + oversized token must return not_found (never all flows).
+        let rolled_back_q = format!(" {}", "z".repeat(2048));
+        let rolled_back_res = engine.execute(
+            "rem_graph_flow",
+            &serde_json::json!({ "query": rolled_back_q }),
+        );
+        assert_eq!(rolled_back_res.not_found, Some(true));
+        assert!(text_of(&rolled_back_res).contains("No business flows match"));
+
+        // 20 malformed files with dense combining marks stay strictly <= MAX_OUTPUT_LENGTH
+        // and preserve every `⚠` problem line.
+        let zalgo_id = format!("!{}", format!("a{}", "\u{0301}".repeat(8)).repeat(220));
+        for i in 0..20 {
+            std::fs::write(
+                dir.join(format!("zalgo-bad-{i:02}.json")),
+                serde_json::json!({
+                    "id": zalgo_id,
+                    "title": "t",
+                    "description": "d",
+                    "steps": [{"role": "entry", "file": "a"}]
+                })
+                .to_string(),
+            )
+            .unwrap();
+        }
+        let zalgo_list = text_of(&engine.execute("rem_graph_flow", &serde_json::json!({})));
+        assert!(
+            zalgo_list.len() <= crate::node::MAX_OUTPUT_LENGTH
+                && zalgo_list.contains("⚠ (+1 more unreadable declarations)"),
+            "dense combining-mark problem lines must stay strictly bounded: len={}",
+            zalgo_list.len()
+        );
+
+        // Validation must fail before `Flows::load` touches a bad `[flows] dir`.
+        std::sync::Arc::make_mut(&mut engine.config).flows =
+            Some(serde_json::from_value(serde_json::json!({ "dir": "does-not-exist" })).unwrap());
+        let bad_type = engine.execute("rem_graph_flow", &serde_json::json!({ "query": 42 }));
+        assert_eq!(bad_type.is_error, Some(true));
+        assert!(text_of(&bad_type).contains("query must be a string"));
+        let both = engine.execute(
+            "rem_graph_flow",
+            &serde_json::json!({ "id": "a", "query": "b" }),
+        );
+        assert_eq!(both.is_error, Some(true));
+        assert!(text_of(&both).contains("Pass either `id` or `query`, not both"));
     }
 
     #[test]

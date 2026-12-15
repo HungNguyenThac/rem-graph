@@ -408,13 +408,17 @@
   },
   {
     "name": "rem_graph_flow",
-    "description": "Declared business flows in run order (including non-call handoffs). Omit id to list; pass id for steps.",
+    "description": "Declared business flows in run order (including non-call handoffs). Omit id/query to list; pass query to filter or id for steps.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "id": {
           "type": "string",
-          "description": "Flow id (omit to list flows)."
+          "description": "Flow id (exclusive with query; omit both to list)."
+        },
+        "query": {
+          "type": "string",
+          "description": "Filter flows by id, title, phrases, or description (exclusive with id)."
         },
         "detail": {
           "type": "string",
