@@ -28,9 +28,11 @@ use rem_graph_graph::segments::extract_segment_search_words;
 use rem_graph_store::Store;
 use serde_json::Value;
 
+mod explore_dir;
 mod explore_skeleton;
 mod node_batch;
 mod node_pin;
+pub use explore_dir::is_dir_explore_query;
 pub mod search;
 use explore_skeleton::SkeletonSections;
 pub use search::{SearchWithTermsResult, format_terms_applied_note, search_with_terms};
@@ -2389,6 +2391,23 @@ impl RemGraphEngine {
         } else {
             max_files * 2
         };
+
+        // Directory prefix fast-path: runs before `all_file_paths()` /
+        // `semantic_seeds()` on single-token directory paths via covering index
+        // `idx_l_files_path` (`O(log |F| + k)`).
+        if let Some(dir_result) = self.try_handle_explore_dir(
+            &explore_dir::ExploreDirArgs {
+                query: &query,
+                is_skeleton,
+                asked_max_chars,
+                max_chars,
+                asked_max_files,
+                max_files,
+            },
+            &mut budget,
+        )? {
+            return Ok(dir_result);
+        }
 
         let path_extraction = if query_might_contain_paths(&query) {
             let indexed_paths = self.store.all_file_paths()?;

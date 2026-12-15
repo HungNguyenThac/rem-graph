@@ -546,3 +546,45 @@ fn explore_mode_env_precedence_respects_explicit_flags_and_config() {
         "REM_GRAPH_EXPLORE_MODE=full must override config default_mode=skeleton:\n{env_full_out}"
     );
 }
+
+#[test]
+fn explore_directory_prefix_fast_path_supports_skeleton_and_full_modes() {
+    let dir = TestDir::new("explore-dir");
+    let project = indexed_project(&dir);
+    let p = project.to_str().unwrap();
+
+    // Default skeleton mode on `src/` hits directory prefix fast-path.
+    let skel = run_in(dir.path(), &["explore", "src/", "-p", p]);
+    assert!(skel.ok, "explore src/ failed: {}", skel.stderr);
+    assert!(
+        skel.stdout.contains("indexed file")
+            && skel.stdout.contains("under `src/`")
+            && skel.stdout.contains("Skeleton view")
+            && skel.stdout.contains("src/math.ts")
+            && !skel.stdout.contains("### Source Code"),
+        "unexpected skeleton directory explore output:\n{}",
+        skel.stdout
+    );
+
+    // Explicit `--full` returns verbatim source for directory files without
+    // leaking `NodeKind::File` into `####` headers.
+    let full = run_in(dir.path(), &["explore", "src/", "--full", "-p", p]);
+    assert!(full.ok, "explore src/ --full failed: {}", full.stderr);
+    assert!(
+        full.stdout.contains("under `src/`")
+            && full.stdout.contains("### Source Code")
+            && full.stdout.contains("export class Counter")
+            && !full.stdout.contains("(file)"),
+        "unexpected full directory explore output:\n{}",
+        full.stdout
+    );
+
+    // Exact file path must NOT be hijacked into directory summary.
+    let exact = run_in(dir.path(), &["explore", "src/math.ts", "-p", p]);
+    assert!(exact.ok, "explore src/math.ts failed: {}", exact.stderr);
+    assert!(
+        !exact.stdout.contains("under `src/math.ts/`") && exact.stdout.contains("Counter"),
+        "exact file query was misrouted:\n{}",
+        exact.stdout
+    );
+}

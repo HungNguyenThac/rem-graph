@@ -371,8 +371,31 @@ impl RemGraphEngine {
         file_order: &[&String],
         max_chars: usize,
     ) -> String {
-        const SKELETON_SIG_MAX_CHARS: usize = 120;
         const SKELETON_SYMBOLS_PER_FILE: usize = 12;
+        self.render_explore_skeleton_with_options(
+            sections,
+            subgraph,
+            file_order,
+            max_chars,
+            SKELETON_SYMBOLS_PER_FILE,
+            0,
+        )
+    }
+
+    /// Parameterized skeleton renderer shared with `explore_dir` so directory
+    /// exploration can adapt the per-file symbol cap and reserve room for
+    /// pre-capped `extra_omitted_files` without duplicating skeleton logic.
+    pub(super) fn render_explore_skeleton_with_options(
+        &self,
+        sections: SkeletonSections<'_>,
+        subgraph: &ExploreSubgraph,
+        file_order: &[&String],
+        max_chars: usize,
+        per_file_cap: usize,
+        extra_omitted_files: usize,
+    ) -> String {
+        const SKELETON_SIG_MAX_CHARS: usize = 120;
+        let per_file_cap = per_file_cap.max(1);
 
         // O(|V|) single pass grouping symbols by file path.
         let mut by_file: HashMap<&str, Vec<&Node>> = HashMap::new();
@@ -435,9 +458,12 @@ impl RemGraphEngine {
         let heading = "\n\n### Relevant Files & Symbols";
         if out.len() + heading.len() <= body_ceiling {
             out.push_str(heading);
-            let mut files_omitted = 0usize;
+            let mut files_omitted = extra_omitted_files;
             for (idx, file_path) in file_order.iter().enumerate() {
-                let remaining_after = file_order.len().saturating_sub(idx + 1);
+                let remaining_after = file_order
+                    .len()
+                    .saturating_sub(idx + 1)
+                    .saturating_add(extra_omitted_files);
                 let tail_reserve = if remaining_after > 0 {
                     omitted_files_note(remaining_after).len() + 2
                 } else {
@@ -458,7 +484,7 @@ impl RemGraphEngine {
                     subgraph,
                     file_nodes,
                     file_cfg_spans,
-                    SKELETON_SYMBOLS_PER_FILE,
+                    per_file_cap,
                     SKELETON_SIG_MAX_CHARS,
                     stale,
                 );
@@ -517,7 +543,7 @@ impl RemGraphEngine {
                     }
                 }
 
-                files_omitted = file_order.len() - idx;
+                files_omitted = (file_order.len() - idx).saturating_add(extra_omitted_files);
                 break;
             }
             if files_omitted > 0 {

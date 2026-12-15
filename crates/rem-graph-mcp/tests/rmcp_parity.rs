@@ -87,3 +87,52 @@ fn explore_default_skeleton_is_byte_identical_across_transports() {
         );
     }
 }
+
+#[test]
+fn explore_dir_fast_path_is_byte_identical_across_transports() {
+    let _env = ExploreModeEnvGuard::unset();
+    let project = setup_mini_project();
+    let req = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 99,
+        "method": "tools/call",
+        "params": {
+            "name": "rem_graph_explore",
+            "arguments": {
+                "query": "src/",
+                "project": project.path().to_string_lossy()
+            }
+        }
+    });
+
+    // 1. Handwritten McpServer
+    let frame = serde_json::to_string(&req).unwrap();
+    let mut out = Vec::new();
+    let mut server = rem_graph_mcp::McpServer::new(Some(project.path().to_path_buf()));
+    server
+        .run_until_adoption(
+            std::io::Cursor::new(format!("{frame}\n").into_bytes()),
+            &mut out,
+        )
+        .expect("McpServer run");
+    let server_resp: serde_json::Value =
+        serde_json::from_str(String::from_utf8(out).unwrap().lines().next().unwrap()).unwrap();
+    let server_text = server_resp["result"]["content"][0]["text"]
+        .as_str()
+        .expect("McpServer text");
+
+    // 2. rmcp RemGraphHandler
+    let rmcp_resp = run_rmcp_stdio(project.path(), req);
+    let rmcp_text = rmcp_resp["result"]["content"][0]["text"]
+        .as_str()
+        .expect("RemGraphHandler text");
+
+    assert_eq!(
+        server_text, rmcp_text,
+        "directory explore fast-path must be byte-identical between McpServer and RemGraphHandler"
+    );
+    assert!(
+        rmcp_text.contains("under `src/`") && rmcp_text.contains("Skeleton view"),
+        "unexpected directory explore output:\n{rmcp_text}"
+    );
+}

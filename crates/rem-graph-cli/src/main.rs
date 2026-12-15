@@ -6348,8 +6348,13 @@ fn cmd_explore(opts: ExploreCliOpts) -> Result<()> {
         Some(result) => result,
         None => {
             // Load the embedding model before taking `IndexLease` so cold model
-            // initialization never extends the shared lease hold for NL queries.
-            let _ = rem_graph_watch::chunks::semantic_model();
+            // initialization never extends the shared lease hold for NL queries,
+            // except on lexical single-token directory queries (which resolve via
+            // SQLite `idx_l_files_path` without semantic search; rare slash-bearing
+            // NL misses fall back to lazy mmap load under the shared read lease).
+            if !rem_graph_mcp::is_dir_explore_query(&project, &query) {
+                let _ = rem_graph_watch::chunks::semantic_model();
+            }
             rem_graph_mcp::RemGraphEngine::open(&project)?.execute("rem_graph_explore", &args)
         }
     };
