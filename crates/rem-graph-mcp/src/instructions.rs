@@ -133,7 +133,7 @@ SQLite AST graph of symbols, edges, and files (sub-ms reads; ~1s watcher lag). U
    - Known/partial name, `Type::method`, or domain phrase (`terms.json`) → `rem_graph_search`.
    - Unknown name / by meaning → `rem_graph_semantic` (default `maxSnippetLines: 0`; read all 5 hits).
    - Area overview or call path → `rem_graph_explore` (`skeleton` ≤ 6K chars to locate; `mode: "full"` for Read-equivalent verbatim source across files).
-2. **Turn 2 — Batch read:** ONE `rem_graph_node(symbols: [...])` call (up to 10 symbols; pin overloads with `file#Symbol` or `file`; `includeCode` & `trail` default `true`).
+2. **Turn 2 — Batch read:** ONE `rem_graph_node(symbols: ["fileA#SymA", "fileB#SymB"])` call for 2–10 targets (omit top-level `file` across files) — never emit parallel single calls.
 
 ## Tool selection by intent
 
@@ -151,7 +151,7 @@ SQLite AST graph of symbols, edges, and files (sub-ms reads; ~1s watcher lag). U
 ## Guardrails & staleness
 
 - Trust AST results; do not re-verify with grep or re-read fresh source from `rem_graph_node` / `rem_graph_explore(mode: "full")`.
-- Batch symbols in one `rem_graph_node(symbols: [...])` call instead of looping single calls or dumping large files.
+- Never emit parallel or looped single `rem_graph_node` calls; batch 2–10 in `symbols: [...]` (`trail: false` on 3+ large bodies).
 - On "⚠️ Some files referenced below were edited…" Read only those pending files (`{status}` also lists pending files); "⚠️ RemGraph auto-sync is RECOVERING" clears after catch-up. Uninitialized → offer `rem-graph init .`.
 - Pass a dir path, 2–4 symbol names, OR one plain sentence to `rem_graph_explore`; never mix identifiers into prose. A miss is not proof of absence.
 "#;

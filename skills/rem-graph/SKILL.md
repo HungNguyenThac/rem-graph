@@ -35,13 +35,16 @@ for the shape only; read the whole flow before changing it).
 ## Escalation workflow
 
 1. **Known name -> `node`, `callers`, or `impact`:**
-   - **Symbols:** call `node` directly with `symbol`, or `symbols: [...]` for up
-     to 10 in one call (streaming up to 24,000 characters at target boundaries).
-     Bodies and a compact caller/callee trail come by default; pass
-     `includeCode: false` for signature and edges only, `trail: false` to drop
-     the trail. Pin overloaded names with `file#Symbol`, `file` (`line` with one
-     `symbol`), or a `node.id` — heavily overloaded names (>10 single, >3 in a
-     batch) return a compact location list instead of dumping files.
+   - **Symbols:** call `node` directly with `symbol` for a single target, or
+     `symbols: [...]` for 2–10 targets in **one** call (streaming up to 24,000
+     characters at target boundaries). **Never issue parallel or looped
+     single-symbol `rem_graph_node` calls in the same turn** — always combine
+     2–10 targets into one `symbols: [...]` call. Bodies and a compact
+     caller/callee trail come by default; pass `includeCode: false` for
+     signature and edges only, `trail: false` to drop the trail. Pin overloaded
+     names with `file#Symbol`, `file` (`line` with one `symbol`), or a `node.id`
+     — heavily overloaded names (>10 single, >3 in a batch) return a compact
+     location list instead of dumping files.
    - **Sibling batching across a feature directory:** once `explore "<dir>"`
      lists sibling files/symbols, fetch them in **one** cross-file batch via
      `rem_graph_node(symbols: ["PageA.tsx#PageA", "PageB.tsx#PageB", "api.ts#ContractType"])`

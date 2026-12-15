@@ -44,7 +44,7 @@ Do not append the project as a positional argument to a research command. If the
 
 For code and Markdown research, start with the narrowest tool that answers:
 
-- Use `rem_graph_node` for one or more known symbols (`symbol` or `symbols: [...]` up to 10 in one call; for cross-file sibling batching use `file#Symbol` entries without top-level `file` and consider `trail: false` when reading 3+ large pages; bodies by default plus compact caller/callee trail; streaming cap 24,000 chars for batches), or a file slice (`file` + `offset`/`limit`; files over 200 lines without `limit` return a symbol map with line ranges first).
+- Use `rem_graph_node` for one or more known symbols (`symbol` for 1 target, or `symbols: [...]` for 2–10 in ONE call — never emit parallel single-symbol calls in the same turn; for cross-file sibling batching use `file#Symbol` entries without top-level `file` and consider `trail: false` when reading 3+ large pages; bodies by default plus compact caller/callee trail; streaming cap 24,000 chars for batches), or a file slice (`file` + `offset`/`limit`; files over 200 lines without `limit` return a symbol map with line ranges first).
 - Use `rem_graph_search` to locate a partial name, `Type::method`, or `terms.json` domain phrase, then batch-read bodies with `rem_graph_node(symbols: [...])`.
 - Use `rem_graph_semantic` (defaults to `maxSnippetLines: 0`, locations only) when you know no names.
 - Use `rem_graph_explore` for a directory overview (`\"<dir>\"` fast-path), call paths between symbols, or an area overview (defaults to `skeleton` ≤ 6,000 chars to locate; pass `mode: \"full\"` / CLI `--full` for verbatim source across files).
