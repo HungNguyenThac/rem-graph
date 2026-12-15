@@ -370,7 +370,7 @@ so their `rem_graph_flow` hint also names `rem-graph flows show <id>`.
 | `rem_graph_check`    | Circular-dependency detection. Returns each cycle as `a.ts -> b.ts -> a.ts`.                                                                                                                                                                            |
 | `rem_graph_export`   | Whole-graph NetworkX node-link JSON export; always includes PageRank centrality over MCP (accepts only `projectPath`; `--no-centrality` is CLI-only).                                                                                                   |
 | `rem_graph_semantic` | Semble's hybrid search over the indexed chunks: file paths, line ranges, symbol names, `matched` terms, and `batchRead` hints (default `maxSnippetLines: 0`; optional snippets); graph neighbors of a spelled name.                                     |
-| `rem_graph_flow`     | The project's declared business flows: the list, or one flow's skeleton (listed in `tools/list` when the default project declares flows).                                                                                                               |
+| `rem_graph_flow`     | The project's declared business flows: compact 1-line list, `query`-filtered subset, or one flow's skeleton via `id` (listed in `tools/list` when the default project declares flows).                                                                  |
 
 Every tool is query-only, so each carries MCP tool **annotations** in
 `tools/list` — `readOnlyHint: true`, `destructiveHint: false`,
@@ -434,6 +434,17 @@ applies `.rem-graph/terms.json` phrases to the query (honoring `kind:`/`lang:`/
 appends a `> Batch read: rem_graph_node(symbols: [...])` hint (skipping child
 properties when their container is listed and using `file#Symbol` for overloaded
 names).
+
+**Directory prefix fast-path.** When `query` is a single project-contained
+directory path containing `/` or `\` (without whitespace or line selectors,
+escaping `..`, or external absolute paths), `rem_graph_explore` queries the
+covering index `idx_l_files_path` with a strict trailing `'/'` boundary before
+loading all file paths or semantic seeds. It ranks and caps files (`maxFiles`,
+up to 20) in path space first, summarizes direct subdirectories
+(`Subdirectories: ...`) when capped, then fetches nodes in one batched query
+while preserving `skeleton` / `full` mode parity, stale-file handling,
+`with_flows`, and `maxChars` bounds. Mixed queries (e.g. `"apps/api funnel"`)
+and single-file paths stay on the normal `explore` path.
 
 Explicit source paths in the query are resolved before fuzzy search and pinned
 to the front of the result. Quoted/backticked paths, `./`, and Windows
@@ -565,6 +576,14 @@ inside front matter, code blocks, HTML blocks, block quotes and lists are not
 headings. A section runs to the line before the next heading of the same or a
 higher level, without trailing blank lines.
 
+**Recommended 3-tier Markdown workflow:** (1) When the heading prefix (`>= 3`
+chars) or section number is known, call `rem_graph_node(file: "<root-rel.md>",
+symbols: ["Phase 39"])` or `["10", "11"]` directly in 1 turn; (2) when the
+structure is unknown, call `symbolsOnly: true` first, then batch needed headings
+in one `symbols: [...]` call; (3) for literal body text or headingless docs,
+locate lines with `rg -n` and read via `path:start-end`, reserving bounded
+`Read` for right before edits.
+
 **Section mode** (`file` plus `symbol` or `symbols`) reads sections in the order
 asked. Each name is tried against these rules, and the first rule with a hit
 decides:
@@ -681,12 +700,18 @@ reach an agent through the tools it already calls, with no extra call:
   first, then its last steps, and says how many are left. A step in a file that
   changed since its sync is named without a line number. A flow shown there is
   not repeated at the end. The search itself is unchanged;
-- `rem_graph_flow` reads them directly: without `id` the list, each flow with the
-  state of its steps; with `id` the skeleton, as `rem-graph flows show` prints it.
-  With `id`, `detail: "outline"` keeps the title, description, every step's role,
-  name, place or state, `via` and the related flows, leaves out notes and
-  signatures, and ends by saying how to read the whole flow. `detail` defaults to
-  `"full"`; any value other than those two is an error, and the list ignores it;
+- `rem_graph_flow` reads them directly: without `id` or `query` it prints a
+  compact 1-line-per-flow list (`- \`id\` title (state)`) via a single batched
+4-column lookup without over-marking answer files; with `query`(mutually
+exclusive with`id`) it runs a deterministic multi-field scorer (`id`, `title`,
+`phrases`, `description`, honoring `[terms] ignore_diacritics`), appends a
+one-line description (≤ 120 chars) when `≤ 10`flows match, and returns
+not-found on zero matches; with`id`it prints the skeleton, as`rem-graph
+  flows show`prints it. With`id`, `detail: "outline"`keeps the title,
+description, every step's role, name, place or state,`via`and the related
+flows, leaves out notes and signatures, and ends by saying how to read the
+whole flow.`detail`defaults to`"full"`; any value other than those two is
+  an error, and the list ignores it;
 - `rem_graph_semantic` carries them in an added `flows` field,
   `[{"id", "title", "steps": [{"step", "of", "role", "symbol"}], "phrase"}]`,
   with `moreFlows` when some are left out.
@@ -809,7 +834,10 @@ through a helper it usually was not.
 including `Class#method` / `Class##priv`, `file#Symbol`, or exact node ID from
 CLI `rem-graph search --json`) or `symbols` (an array of 1–10
 names/`file#Symbol`/IDs in one call; mutually exclusive with `symbol` and
-`line`). `includeCode` defaults to `true` (must be a boolean; pass
+`line`; for cross-file sibling batching such as `PageA.tsx#PageA`,
+`PageB.tsx#PageB`, omit top-level `file` because it intersects with every entry,
+and pass `trail: false` when reading 3+ large pages near the 24,000-character
+cap). `includeCode` defaults to `true` (must be a boolean; pass
 `includeCode: false` for location, signature, and trail only in symbol mode, or
 for the symbol map / heading outline in file mode when no positive `offset`,
 `limit`, `line`, or line selector is given). `file` pins overloaded definitions

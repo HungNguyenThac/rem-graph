@@ -19,9 +19,13 @@ flows are `flows list` and `flows show <id>`).
     of paying for `search` first. Pass `symbol`, or `symbols: [...]` for up to 10
     in one call (CLI: `rem-graph node a b -f x.ts -p .`, or inline `file#Symbol`
     pins per target such as `rem-graph node "src/a.rs#Foo" "src/b.rs#Bar" -p .`).
-    Edges between the batch symbols are left out of the trail, duplicate node IDs
-    are rendered once, and batch output streams up to 24,000 characters,
-    stopping at a target boundary with a footer listing any omitted targets.
+    For cross-file sibling batching (e.g., `PageA.tsx#PageA`, `PageB.tsx#PageB`,
+    `api.ts#ContractType`), omit the top-level `file` argument (which intersects
+    with every entry) and pass `trail: false` when batching 3+ large pages near
+    the 24,000-character cap. Edges between the batch symbols are left out of
+    the trail, duplicate node IDs are rendered once, and batch output streams up
+    to 24,000 characters, stopping at a target boundary with a footer listing
+    any omitted targets.
   - Bodies come by default (`includeCode: true`): pass `includeCode: false` when
     you only need location, signature and direct edges, and `trail: false`
     (`--no-trail`) when you only need the body.
@@ -49,12 +53,18 @@ flows are `flows list` and `flows show <id>`).
     misses, verify with `rg -F` before concluding absence.
 
 - **Markdown documents (`node` with a `.md`, `.mdx` or `.markdown` `file`):**
-  - Never call `Read`/`read_file` directly on in-repo Markdown files for
-    research: inspect headings first with
-    `rem-graph node <doc.md> --symbols-only -p .` (MCP: `symbolsOnly: true`),
-    then fetch only the needed sections via `node`. Use a bounded line-range
-    `Read`/`read_file` only right before `Edit`/`edit_file` (or for unindexed
-    non-Markdown files such as `.prisma`/`.sql`).
+  - Never call unbounded `Read`/`read_file` on in-repo Markdown files for
+    research. Pick the narrowest tier:
+    1. **Known section(s) (1-turn):** pass heading prefixes (`>= 3` chars) or
+       section numbers directly (`symbols: ["Phase 39"]` or `["10", "11"]`, CLI:
+       `rem-graph node "Phase 39" "10" -f <doc.md> -p .`).
+    2. **Unknown structure (2-turn):** inspect headings first with
+       `rem-graph node <doc.md> --symbols-only -p .` (MCP: `symbolsOnly: true`),
+       then batch only the needed sections via `symbols: [...]`.
+    3. **Literal body text or headingless doc:** locate lines with `rg -n`, then
+       read via `doc.md:start-end`. Use a bounded line-range `Read`/`read_file`
+       only right before `Edit`/`edit_file` (or for unindexed non-Markdown files
+       such as `.prisma`/`.sql`).
   - Read from disk on each call, so no sync is needed and `[indexing] exclude`
     and `.gitignore` do not apply. `symbolsOnly: true` lists headings with line
     ranges; slices work as for code.
@@ -123,6 +133,10 @@ flows are `flows list` and `flows show <id>`).
     `REM_GRAPH_EXPLORE_MODE=skeleton|full`, then `[explore] default_mode` in
     `.rem-graph/config.toml`, then `skeleton`. Ask for source with
     `mode: "full"` (CLI `--full`) or follow up with batch `node`.
+  - **Directory overview fast-path:** pass a single repo-relative directory path
+    (e.g. `apps/api/src/modules/analytics`) to list its files, subdirectories,
+    and symbol outlines via covering index in `skeleton` (or `mode: "full"`)
+    without scanning the whole graph.
   - **Known endpoints (2–4 symbols from `semantic`/`search`/`flow`):** pass ONLY
     those symbol names (plus an explicit file path or `file:line` anchor if
     helpful) so `explore` takes the direct graph path, including dynamic

@@ -139,12 +139,12 @@ SQLite AST graph of symbols, edges, and files (sub-ms reads; ~1s watcher lag). U
 
 - **Known symbol(s) / node ID** → `rem_graph_node` (`symbol` or `symbols: [...]`; types return member outline).
 - **File / slice** → `rem_graph_node(file: ...)` (`path`, basename, or `path:start-end`; above `[node] large_file_lines` without `limit` returns a symbol map; `symbolsOnly: true` for map only).
-- **Markdown (`.md`/`.mdx`/`.markdown`)** → `rem_graph_node(file: ...)` (root-relative path) for heading outline, then `symbols: ["<heading or section number>"]`. Use `rg` for literal text.
+- **Markdown (`.md`/`.mdx`/`.markdown`)** → `rem_graph_node(file: ...)` (root-relative path): pass `symbols: ["Phase 39"]` / `["10", "11"]` directly when known, else `symbolsOnly: true` for outline. Use `rg` for literal text.
 - **Direct callers** → `rem_graph_callers`
 ?callees - **Direct callees** → `rem_graph_callees`
 ?impact - **Blast radius** → `rem_graph_impact` (prefer over walking callers)
 !impact - **Refactor / regression** → `rem_graph_search` → `rem_graph_callers`
-?flow - **Declared flows** → `rem_graph_flow` (list, or `id` for ordered steps; call when named or before extending)
+?flow - **Declared flows** → `rem_graph_flow` (list or `query` to filter; `id` for steps; call when named or before extending)
 ?files - **Project layout** → `rem_graph_files`
 ?status - **Index health** → `rem_graph_status`
 
@@ -153,7 +153,7 @@ SQLite AST graph of symbols, edges, and files (sub-ms reads; ~1s watcher lag). U
 - Trust AST results; do not re-verify with grep or re-read fresh source from `rem_graph_node` / `rem_graph_explore(mode: "full")`.
 - Batch symbols in one `rem_graph_node(symbols: [...])` call instead of looping single calls or dumping large files.
 - On "⚠️ Some files referenced below were edited…" Read only those pending files (`{status}` also lists pending files); "⚠️ RemGraph auto-sync is RECOVERING" clears after catch-up. Uninitialized → offer `rem-graph init .`.
-- Pass 2–4 symbol names OR one plain sentence to `rem_graph_explore`; never mix identifiers into prose. A miss is not proof of absence.
+- Pass a dir path, 2–4 symbol names, OR one plain sentence to `rem_graph_explore`; never mix identifiers into prose. A miss is not proof of absence.
 "#;
 
 #[cfg(test)]
@@ -272,8 +272,21 @@ mod tests {
     /// definitions: raise this only for a new tool or language.
     #[test]
     fn instructions_stay_within_their_size_budget() {
-        let bytes = render_server_instructions(&all_tools()).len();
+        let text = render_server_instructions(&all_tools());
+        let bytes = text.len();
         assert!(bytes <= 3_000, "instructions grew to {bytes} bytes");
+        assert!(
+            text.contains("(root-relative path)"),
+            "Markdown instructions must retain root-relative path warning"
+        );
+        assert!(
+            text.contains("Use `rg` for literal text."),
+            "Markdown instructions must retain rg guidance for literal body text"
+        );
+        assert!(
+            text.contains("`query` to filter"),
+            "flow instructions must advertise query filter"
+        );
     }
 
     #[test]
