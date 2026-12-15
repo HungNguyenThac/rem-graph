@@ -12,6 +12,16 @@ use crate::lens::counted;
 
 pub(crate) const SQLITE_PARAM_CHUNK_SIZE: usize = 500;
 
+/// Lightweight `(kind, qualified_name, file_path)` projection returned by
+/// [`Store::node_places_by_names`] for callers that only need definition
+/// placement and kind without full [`Node`] hydration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodePlace {
+    pub kind: NodeKind,
+    pub qualified_name: String,
+    pub file_path: String,
+}
+
 /// Env var name (#1231): set to `1` to opt out of bulk-index WAL-checkpoint
 /// deferral and keep SQLite's default `wal_autocheckpoint` interval.
 pub const REM_GRAPH_NO_WAL_DEFER: &str = "REM_GRAPH_NO_WAL_DEFER";
@@ -328,6 +338,46 @@ impl Store {
             let params = chunk.iter().map(|n| n as &dyn ToSql).collect::<Vec<_>>();
             for node in query_nodes(&self.conn, &sql, params.as_slice())? {
                 out.entry(node.name.clone()).or_default().push(node);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Lightweight 4-column projection of [`Self::nodes_by_names`] for callers
+    /// that only need `(kind, qualified_name, file_path)` (e.g., flow step
+    /// status checks). Avoids reading `signature`/`docstring`, parsing JSON
+    /// arrays (`decorators`/`type_parameters`), or allocating `name` per row.
+    pub fn node_places_by_names<'a>(
+        &self,
+        names: impl IntoIterator<Item = &'a str>,
+    ) -> rusqlite::Result<HashMap<String, Vec<NodePlace>>> {
+        let mut unique: Vec<&str> = names.into_iter().collect();
+        unique.sort_unstable();
+        unique.dedup();
+        let mut out: HashMap<String, Vec<NodePlace>> = HashMap::new();
+        for chunk in unique.chunks(SQLITE_PARAM_CHUNK_SIZE) {
+            let placeholders = std::iter::repeat_n("?", chunk.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
+                "SELECT name, kind, qualified_name, file_path FROM nodes WHERE name IN ({placeholders})"
+            );
+            let params = chunk.iter().map(|n| n as &dyn ToSql).collect::<Vec<_>>();
+            let mut stmt = self.conn.prepare_cached(&sql)?;
+            let mut rows = stmt.query(params.as_slice())?;
+            while let Some(row) = rows.next()? {
+                let name = row.get_ref(0)?.as_str()?;
+                let kind = parse_node_kind_str(row.get_ref(1)?.as_str()?)?;
+                let place = NodePlace {
+                    kind,
+                    qualified_name: row.get(2)?,
+                    file_path: row.get(3)?,
+                };
+                if let Some(bucket) = out.get_mut(name) {
+                    bucket.push(place);
+                } else {
+                    out.insert(name.to_owned(), vec![place]);
+                }
             }
         }
         Ok(out)
@@ -3785,7 +3835,11 @@ fn enum_error(value: String, ty: &str) -> rusqlite::Error {
 }
 
 fn parse_node_kind(value: String) -> rusqlite::Result<NodeKind> {
-    let kind = match value.as_str() {
+    parse_node_kind_str(&value)
+}
+
+fn parse_node_kind_str(value: &str) -> rusqlite::Result<NodeKind> {
+    let kind = match value {
         "file" => NodeKind::File,
         "module" => NodeKind::Module,
         "class" => NodeKind::Class,
@@ -3809,7 +3863,7 @@ fn parse_node_kind(value: String) -> rusqlite::Result<NodeKind> {
         "route" => NodeKind::Route,
         "component" => NodeKind::Component,
         "union" => NodeKind::Union,
-        _ => return Err(enum_error(value, "node kind")),
+        _ => return Err(enum_error(value.to_owned(), "node kind")),
     };
     Ok(kind)
 }
@@ -4296,6 +4350,37 @@ mod tests {
         assert_eq!(found["name0"].len(), 2);
         assert!(!found.contains_key("gone"));
         assert!(store.nodes_by_names([]).unwrap().is_empty());
+
+        let places = store
+            .node_places_by_names(names.iter().map(String::as_str).chain(["gone"]))
+            .unwrap();
+        assert_eq!(places.len(), found.len());
+        for (name, full_nodes) in &found {
+            let mut got: Vec<_> = places[name]
+                .iter()
+                .map(|p| {
+                    (
+                        p.kind.as_str(),
+                        p.qualified_name.as_str(),
+                        p.file_path.as_str(),
+                    )
+                })
+                .collect();
+            let mut expected: Vec<_> = full_nodes
+                .iter()
+                .map(|n| {
+                    (
+                        n.kind.as_str(),
+                        n.qualified_name.as_str(),
+                        n.file_path.as_str(),
+                    )
+                })
+                .collect();
+            got.sort_unstable();
+            expected.sort_unstable();
+            assert_eq!(got, expected, "projection parity for {name}");
+        }
+        assert!(store.node_places_by_names([]).unwrap().is_empty());
     }
 
     #[test]
