@@ -66,6 +66,14 @@ const FILE_PATH_SUFFIX_SQL: &str =
 /// `?2` rows without building a temp B-tree; callers sort in Rust when under cap.
 const FILE_PATH_SUFFIX_BOUNDED_SQL: &str =
     "SELECT path FROM files WHERE substr(path, -length(?1)) = ?1 LIMIT ?2";
+/// Prefix-only path range over `idx_l_files_path` (covering index: 0 table
+/// lookups, 0 temp B-tree sort, 0 `file_stats` subqueries). Under BINARY
+/// collation `X'FF'` sorts after every valid UTF-8 suffix; glob chars are literal.
+const FILE_PATHS_WITH_PREFIX_SQL: &str =
+    "SELECT path FROM files WHERE path >= ?1 AND path < (?1 || X'FF') ORDER BY path";
+/// Prefix-scoped `generated = 1` paths served by partial index `idx_files_generated`.
+const GENERATED_FILE_PATHS_WITH_PREFIX_SQL: &str =
+    "SELECT path FROM files WHERE generated = 1 AND path >= ?1 AND path < (?1 || X'FF')";
 const NODE_WITH_SIGNATURE_SQL: &str = "SELECT EXISTS(SELECT 1 FROM nodes \
      WHERE language = ?1 AND +kind = ?2 AND signature = ?3)";
 
@@ -1769,6 +1777,33 @@ impl Store {
             "SELECT * FROM files WHERE path >= ?1 AND path < (?1 || X'FF') ORDER BY path",
         )?;
         stmt.query_map([prefix], row_to_file)?.collect()
+    }
+
+    /// Path-only prefix query backed by covering index `idx_l_files_path`
+    /// (`O(log |F| + k)`, 0 table lookups, 0 temp B-tree sort, 0 `file_stats`
+    /// correlated subqueries).
+    ///
+    /// Glob characters (`%`, `_`, `*`) are compared literally, and output is in
+    /// deterministic BINARY ascending `ORDER BY path` order. Callers wanting a
+    /// strict directory boundary must include the trailing `'/'`. An empty
+    /// `prefix` returns all indexed file paths (matching [`Self::files_with_path_prefix`]).
+    pub fn file_paths_with_prefix(&self, prefix: &str) -> rusqlite::Result<Vec<String>> {
+        let mut stmt = self.conn.prepare_cached(FILE_PATHS_WITH_PREFIX_SQL)?;
+        let rows = stmt.query_map([prefix], |row| row.get::<_, String>(0))?;
+        rows.collect()
+    }
+
+    /// Stored `files.generated = 1` paths under `prefix`, served by the partial
+    /// index `idx_files_generated` without `IN (...)` chunking.
+    pub fn generated_file_paths_with_prefix(
+        &self,
+        prefix: &str,
+    ) -> rusqlite::Result<HashSet<String>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached(GENERATED_FILE_PATHS_WITH_PREFIX_SQL)?;
+        let rows = stmt.query_map([prefix], |row| row.get::<_, String>(0))?;
+        rows.collect()
     }
 
     pub fn has_files(&self) -> rusqlite::Result<bool> {
@@ -7939,5 +7974,211 @@ mod tests {
             !joined.contains("file_stats"),
             "file_health_candidates must not trigger correlated file_stats subqueries:\n{joined}"
         );
+    }
+
+    #[test]
+    fn file_paths_with_prefix_hits_covering_index_respects_boundary_and_treats_globs_literally() {
+        let store = store("file-paths-with-prefix");
+        let make = |path: &str, generated: bool| FileRecord {
+            path: path.to_string(),
+            content_hash: "h".to_string(),
+            language: Language::TypeScript,
+            size: 10,
+            modified_at: 100,
+            indexed_at: 200,
+            node_count: 1,
+            errors: Vec::new(),
+            generated,
+        };
+        for (path, generated) in [
+            ("apps/api/src/modules/analytics/z.ts", false),
+            ("apps/api/src/modules/analytics/a.ts", false),
+            ("apps/api/src/modules/analytics/gen.ts", true),
+            ("apps/api/src/modules/analytics-v2/other.ts", false),
+            ("apps/api/src/modules/analytics.ts", false),
+            ("special/100%_raw_dir/a*b.ts", false),
+            ("special/100X_raw_dir/nope.ts", false),
+            ("special/100%Yraw_dir/nope.ts", false),
+        ] {
+            store.upsert_file(&make(path, generated)).unwrap();
+        }
+
+        // Strict `/` boundary excludes sibling `analytics-v2/` and `analytics.ts`,
+        // and returns deterministic BINARY ascending order.
+        assert_eq!(
+            store
+                .file_paths_with_prefix("apps/api/src/modules/analytics/")
+                .unwrap(),
+            vec![
+                "apps/api/src/modules/analytics/a.ts",
+                "apps/api/src/modules/analytics/gen.ts",
+                "apps/api/src/modules/analytics/z.ts",
+            ]
+        );
+
+        // Glob metacharacters `%`, `_`, `*` are treated literally.
+        assert_eq!(
+            store
+                .file_paths_with_prefix("special/100%_raw_dir/")
+                .unwrap(),
+            vec!["special/100%_raw_dir/a*b.ts"]
+        );
+
+        // Empty prefix returns all paths in `all_file_paths` order.
+        assert_eq!(
+            store.file_paths_with_prefix("").unwrap(),
+            store.all_file_paths().unwrap()
+        );
+
+        // Partial-index `generated = 1` prefix query returns only flagged paths.
+        assert_eq!(
+            store
+                .generated_file_paths_with_prefix("apps/api/src/modules/analytics/")
+                .unwrap(),
+            HashSet::from(["apps/api/src/modules/analytics/gen.ts".to_string()])
+        );
+
+        // EXPLAIN QUERY PLAN: covering index `idx_l_files_path`, 0 temp B-tree, 0 `file_stats`.
+        let mut eqp = store
+            .conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {FILE_PATHS_WITH_PREFIX_SQL}"))
+            .unwrap();
+        let plan: Vec<String> = eqp
+            .query_map(["apps/api/src/modules/analytics/"], |row| {
+                row.get::<_, String>(3)
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let joined = plan.join("\n");
+        assert!(
+            joined.contains("COVERING INDEX idx_l_files_path"),
+            "file_paths_with_prefix must hit COVERING INDEX idx_l_files_path:\n{joined}"
+        );
+        assert!(
+            !joined.contains("TEMP B-TREE"),
+            "file_paths_with_prefix must not allocate a TEMP B-TREE sort:\n{joined}"
+        );
+        assert!(
+            !joined.contains("file_stats"),
+            "file_paths_with_prefix must not read file_stats:\n{joined}"
+        );
+
+        let mut gen_eqp = store
+            .conn
+            .prepare(&format!(
+                "EXPLAIN QUERY PLAN {GENERATED_FILE_PATHS_WITH_PREFIX_SQL}"
+            ))
+            .unwrap();
+        let gen_plan: Vec<String> = gen_eqp
+            .query_map(["apps/api/src/modules/analytics/"], |row| {
+                row.get::<_, String>(3)
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let gen_joined = gen_plan.join("\n");
+        assert!(
+            gen_joined.contains("idx_files_generated"),
+            "generated_file_paths_with_prefix must hit idx_files_generated:\n{gen_joined}"
+        );
+    }
+
+    #[test]
+    fn file_paths_with_prefix_respects_child_layer_lens() {
+        let dir = std::env::temp_dir().join(format!(
+            "rem-graph-prefix-lens-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("rem-graph.db");
+
+        let make = |path: &str, generated: bool| FileRecord {
+            path: path.to_string(),
+            content_hash: "h".to_string(),
+            language: Language::TypeScript,
+            size: 10,
+            modified_at: 100,
+            indexed_at: 200,
+            node_count: 1,
+            errors: Vec::new(),
+            generated,
+        };
+
+        let child_layer = {
+            let root = Store::open(&db_path).unwrap();
+            root.upsert_file(&make("apps/api/keep.ts", false)).unwrap();
+            root.upsert_file(&make("apps/api/deleted_in_child.ts", false))
+                .unwrap();
+            root.upsert_file(&make("apps/api/gen_parent.ts", true))
+                .unwrap();
+            root.upsert_file(&make("apps/api-v2/other.ts", false))
+                .unwrap();
+            crate::lens::create_child_layer(
+                root.connection(),
+                "refs/heads/feature",
+                &dir.join("wt"),
+                1,
+            )
+            .unwrap()
+        };
+
+        {
+            let mut child =
+                Store::open_layer(&db_path, child_layer, crate::lens::LensMode::Sync).unwrap();
+            child
+                .delete_file_record("apps/api/deleted_in_child.ts")
+                .unwrap();
+            child
+                .upsert_file(&make("apps/api/added_in_child.ts", false))
+                .unwrap();
+            child
+                .upsert_file(&make("apps/api/gen_child.ts", true))
+                .unwrap();
+            assert!(child.finish_epoch(None).unwrap());
+        }
+
+        let root_read = Store::open_layer(&db_path, 1, crate::lens::LensMode::Read).unwrap();
+        assert_eq!(
+            root_read.file_paths_with_prefix("apps/api/").unwrap(),
+            vec![
+                "apps/api/deleted_in_child.ts",
+                "apps/api/gen_parent.ts",
+                "apps/api/keep.ts",
+            ]
+        );
+        assert_eq!(
+            root_read
+                .generated_file_paths_with_prefix("apps/api/")
+                .unwrap(),
+            HashSet::from(["apps/api/gen_parent.ts".to_string()])
+        );
+
+        let child_read =
+            Store::open_layer(&db_path, child_layer, crate::lens::LensMode::Read).unwrap();
+        assert_eq!(
+            child_read.file_paths_with_prefix("apps/api/").unwrap(),
+            vec![
+                "apps/api/added_in_child.ts",
+                "apps/api/gen_child.ts",
+                "apps/api/gen_parent.ts",
+                "apps/api/keep.ts",
+            ]
+        );
+        assert_eq!(
+            child_read
+                .generated_file_paths_with_prefix("apps/api/")
+                .unwrap(),
+            HashSet::from([
+                "apps/api/gen_child.ts".to_string(),
+                "apps/api/gen_parent.ts".to_string(),
+            ])
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
