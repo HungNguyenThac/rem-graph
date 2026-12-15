@@ -5,6 +5,9 @@
 //! an edit needs no sync. A step is kept by name, kind and file, never by line
 //! or node ID, and is looked up when it is read.
 
+mod filter;
+pub use filter::{FLOW_QUERY_MAX_BYTES, MULTI_WORD_PHRASE_MIN_WORDS, active_filter_query};
+
 use crate::config::FlowsConfig;
 use crate::terms::{SaveError, contained, read_regular, revision, words, write_atomic};
 use crate::types::NodeKind;
