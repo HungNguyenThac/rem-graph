@@ -411,3 +411,78 @@ fn node_cli_supports_multi_symbol_offset_limit_no_trail_and_preserves_guards() {
     );
     assert!(!bad_file_flag.ok, "--no-trail on file must fail closed");
 }
+
+#[test]
+fn node_and_callers_cli_resolve_class_hash_method_with_file_pin() {
+    let dir = TestDir::new("class-hash");
+    let project = dir.path().join("proj");
+    let src = project.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        src.join("analytics-api.service.ts"),
+        "export class AnalyticsApiService {\n  \
+         getAssessmentFunnel(): string {\n    \
+         return 'FUNNEL_CLI_MARKER';\n  \
+         }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("consumer.ts"),
+        "import { AnalyticsApiService } from './analytics-api.service';\n\
+         export function loadDashboard(api: AnalyticsApiService): string {\n  \
+         return api.getAssessmentFunnel();\n\
+         }\n",
+    )
+    .unwrap();
+
+    let init = run_in(dir.path(), &["init", project.to_str().unwrap()]);
+    assert!(init.ok, "init failed: {} {}", init.stdout, init.stderr);
+    let p = project.to_str().unwrap();
+
+    // `rem-graph node "Class#method" -f <file>` resolves pin-first and prints the method body.
+    let pinned = run_in(
+        project.as_path(),
+        &[
+            "node",
+            "AnalyticsApiService#getAssessmentFunnel",
+            "-f",
+            "src/analytics-api.service.ts",
+            "-p",
+            p,
+        ],
+    );
+    assert!(
+        pinned.ok && pinned.stdout.contains("FUNNEL_CLI_MARKER"),
+        "Class#method with -f must return body: {} {}",
+        pinned.stdout,
+        pinned.stderr
+    );
+
+    // `rem-graph callers "Class#method"` and `impact "Class#method"` match MCP parity.
+    let callers = run_in(
+        project.as_path(),
+        &[
+            "callers",
+            "AnalyticsApiService#getAssessmentFunnel",
+            "-p",
+            p,
+        ],
+    );
+    assert!(
+        callers.ok && callers.stdout.contains("loadDashboard"),
+        "CLI callers must support Class#method: {} {}",
+        callers.stdout,
+        callers.stderr
+    );
+
+    let impact = run_in(
+        project.as_path(),
+        &["impact", "AnalyticsApiService#getAssessmentFunnel", "-p", p],
+    );
+    assert!(
+        impact.ok && impact.stdout.contains("loadDashboard"),
+        "CLI impact must support Class#method: {} {}",
+        impact.stdout,
+        impact.stderr
+    );
+}

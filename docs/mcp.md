@@ -553,7 +553,8 @@ an agent needs. The permission covers Markdown only.
 
 **File mode** (`file` alone) follows the [file mode](#tool-usage-notes) of code,
 with a heading outline in place of the symbol map: each heading with its
-inclusive line range and line count. `symbolsOnly`, `offset`, `limit`,
+inclusive line range and line count. `symbolsOnly`, `includeCode: false` (when
+no positive `offset`, `limit`, or line selector is given), `offset`, `limit`,
 `path:start-end`, `[node] large_file_lines` and `[node] max_slice_lines` keep
 their meaning. A long document without headings returns its first lines. When an
 outline would pass 2,000 headings it keeps the two highest levels and counts the
@@ -804,16 +805,23 @@ Neither not-found form carries a warning glyph any more: the note states what wa
 searched instead of implying the symbol is untested, which for anything reached
 through a helper it usually was not.
 
-**`rem_graph_node`** is symbol-first. Pass `symbol` (name, qualified name,
-`file#Symbol`, or exact node ID from CLI `rem-graph search --json`) or `symbols`
-(an array of 1–10 names/`file#Symbol`/IDs in one call; mutually exclusive with
-`symbol` and `line`). `includeCode` defaults to `true` (pass
-`includeCode: false` for location, signature, and trail only). `file` pins
-overloaded definitions for every name in the call (an inline `file#Symbol` pin
-narrows that entry individually, without conflicting with `#private` fields or
-Ruby `Class#method`); `line` pins single `symbol` lookups (and in code file mode
-below, a positive `line` acts as a fallback starting line when `offset` and a
-line-range selector are both omitted). Overloaded lookups
+**`rem_graph_node`** is symbol-first. Pass `symbol` (name, qualified name
+including `Class#method` / `Class##priv`, `file#Symbol`, or exact node ID from
+CLI `rem-graph search --json`) or `symbols` (an array of 1–10
+names/`file#Symbol`/IDs in one call; mutually exclusive with `symbol` and
+`line`). `includeCode` defaults to `true` (must be a boolean; pass
+`includeCode: false` for location, signature, and trail only in symbol mode, or
+for the symbol map / heading outline in file mode when no positive `offset`,
+`limit`, `line`, or line selector is given). `file` pins overloaded definitions
+for every name in the call using pin-first file resolution (exact root-relative
+paths containing `/` resolve directly like file mode, while bare basenames and
+non-exact suffixes match up to 4 files before falling back to B-Tree name seek;
+an inline `file#Symbol` pin narrows that entry individually, without conflicting
+with `#private` fields or Ruby/JSDoc `Class#method` / `Class##priv`); `line` pins single `symbol`
+lookups (and in code file mode below, a positive `line` acts as a fallback
+starting line when `offset` and a line-range selector are both omitted).
+`rem_graph_callers`, `rem_graph_callees`, and `rem_graph_impact` accept the same
+`Class#method` / `Class##priv` spelling. Overloaded lookups
 are capped before reading disk or querying trails: a single `symbol` with more
 than 10 definitions, or a batch entry with more than 3 definitions, returns a
 compact location list (at most 12 rows plus a pin hint) instead of dumping
@@ -859,16 +867,19 @@ with a warning. The ceiling does not apply to calls without `limit`, which
 `large_file_lines` governs.
 
 Source symbol maps omit function and method signatures by default. Set
-`fullSignatures: true` to include them (up to 120 characters). Reading a symbol
-still returns its source, including call arguments. In a file with
-more than 20 symbols besides imports, the map counts instead of listing the
-properties, fields and enum members declared inside a type it does list; call
-`rem_graph_node` with that type's name and the file to see them. The rows stop
-at 2,000 or 45,000 bytes, and the map then says how many are left and the line
-they start at. The dependents note names up to four files in path order;
-a view starting past line 1 (`offset`, a `path:start-end` selector, or a
-code-mode `line > 1` fallback) gives only their count unless `symbolsOnly` is
-set.
+`fullSignatures: true` to include them (up to 120 characters). Single-line
+`type_alias` declarations without a stored signature display their one-line
+right-hand side (up to 120 characters, trailing `;` stripped) directly from
+verified-fresh source; drifted files, multi-line aliases, and multi-statement
+lines fail closed and omit the RHS. Reading a symbol still returns its source,
+including call arguments. In a file with more than 20 symbols besides imports,
+the map counts instead of listing the properties, fields and enum members
+declared inside a type it does list; call `rem_graph_node` with that type's name
+and the file to see them. The rows stop at 2,000 or 45,000 bytes, and the map
+then says how many are left and the line they start at. The dependents note
+names up to four files in path order; a view starting past line 1 (`offset`, a
+`path:start-end` selector, or a code-mode `line > 1` fallback) gives only their
+count unless `symbolsOnly` or unbounded `includeCode: false` is set.
 
 > **Breaking behavior & rollback:** `includeCode` now defaults to `true` (pass
 > `includeCode: false` for metadata-only responses), trails group entries per

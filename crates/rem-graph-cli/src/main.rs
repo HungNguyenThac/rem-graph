@@ -8773,51 +8773,73 @@ fn godot_honesty_for_symbol(
 }
 
 fn symbol_matches(store: &Store, project: &Path, symbol: &str) -> Result<Vec<Node>> {
+    let normalized = rem_graph_graph::symbol_lookup::normalize_member_hash_syntax(symbol);
+    let lookup = normalized.as_ref();
+    // Fast B-Tree index seek (`idx_nodes_name` + SQLite `instr` pre-filter) for
+    // qualified symbols (`Class::method`, `Class.method`, `Class#method`, `Mod#fn/2`)
+    // via shared `rem_graph_graph::symbol_lookup` so CLI `callers`/`callees`/`impact`
+    // avoid 278K-node FTS/fuzzy scans without duplicating lookup rules.
+    let fast_exact =
+        rem_graph_graph::symbol_lookup::find_exact_qualified_symbol_nodes(store, lookup)?;
+    if !fast_exact.is_empty() {
+        return Ok(fast_exact);
+    }
     let results = search_nodes(
         store,
-        symbol,
+        lookup,
         &SearchOptions {
             limit: Some(50),
             ..Default::default()
         },
         &project_name_tokens(project),
     )?;
-    let nodes: Vec<Node> = results.into_iter().map(|r| r.node).collect();
-    // GDScript `ClassName.member` qualified-name fallback: when the normal
-    // search found no node whose exact `name` equals the queried `symbol` and
-    // `symbol` is shaped `<Recv>.<member>`, try to resolve the dotted form to
-    // the same `Function` node the short name resolves to. GDScript
-    // `class_name X` globals are NOT pushed on the extractor's node stack, so
-    // a class method stores `name == qualified_name == <member>` and no dotted
-    // node exists — this mirrors the committed T2 resolver
-    // (`godot::resolve_class_member`). Returns the resolved nodes directly so
-    // callers/impact/query all resolve the dotted form to the exact target.
-    if nodes.iter().all(|n| n.name != symbol)
-        && let Some(mut resolved) = resolve_gdscript_class_member(store, symbol)?
+    let mut nodes: Vec<Node> = results.into_iter().map(|r| r.node).collect();
+    if rem_graph_graph::symbol_lookup::is_qualified_symbol(lookup)
+        && exact_or_top_matches(&nodes, lookup).is_empty()
+    {
+        let fallback = rem_graph_graph::symbol_lookup::find_all_symbol_nodes(store, lookup)?;
+        if !fallback.is_empty() {
+            nodes = fallback;
+        }
+    }
+    // GDScript `ClassName.member` (or `ClassName#member` → `ClassName::member`)
+    // qualified-name fallback: when the normal search found no node whose exact
+    // `name` equals the queried `symbol` and `symbol` is shaped `<Recv>.<member>`
+    // or `<Recv>::<member>`, try to resolve it to the same `Function` node the
+    // short name resolves to. GDScript `class_name X` globals are NOT pushed on
+    // the extractor's node stack, so a class method stores
+    // `name == qualified_name == <member>` and no dotted node exists — this
+    // mirrors the committed T2 resolver (`godot::resolve_class_member`). Returns
+    // the resolved nodes directly so callers/impact/query all resolve the
+    // qualified form to the exact target.
+    if nodes.iter().all(|n| n.name != lookup)
+        && let Some(mut resolved) = resolve_gdscript_class_member(store, lookup)?
         && !resolved.is_empty()
     {
         for node in &mut resolved {
-            node.qualified_name = symbol.to_string();
+            node.qualified_name = lookup.to_string();
         }
         return Ok(resolved);
     }
     Ok(nodes)
 }
 
-/// Resolve a GDScript `<Recv>.<member>` symbol to the `Function` node(s) named
-/// `<member>` in the file(s) that define the GDScript `class_name` global named
-/// `<Recv>`. Returns `Ok(None)` when `symbol` is not a single-dotted form, when
-/// `<Recv>` names no GDScript `Class` node, or when no matching member function
-/// exists (the caller then falls back to the normal search results — no
-/// regression). Deterministic: class files are sorted lexicographically and
-/// deduped, mirroring the T2 resolver's byte-stable ordering.
+/// Resolve a GDScript `<Recv>.<member>` (or `<Recv>::<member>`) symbol to the
+/// `Function` node(s) named `<member>` in the file(s) that define the GDScript
+/// `class_name` global named `<Recv>`. Returns `Ok(None)` when `symbol` is not
+/// a single-level receiver/member shape, when `<Recv>` names no GDScript
+/// `Class` node, or when no matching member function exists (the caller then
+/// falls back to the normal search results — no regression). Deterministic:
+/// class files are sorted lexicographically and deduped, mirroring the T2
+/// resolver's byte-stable ordering.
 fn resolve_gdscript_class_member(store: &Store, symbol: &str) -> Result<Option<Vec<Node>>> {
-    let Some((receiver, member)) = symbol.split_once('.') else {
+    let Some((receiver, member)) = symbol.split_once('.').or_else(|| symbol.split_once("::"))
+    else {
         return Ok(None);
     };
-    // Only a single-level `<Recv>.<member>` receiver.member shape; a further
-    // '.' means a chained/nested access this fallback does not handle.
-    if receiver.is_empty() || member.is_empty() || member.contains('.') {
+    // Only a single-level `<Recv>.<member>` or `<Recv>::<member>` shape; a
+    // further separator means a chained/nested access this fallback does not handle.
+    if receiver.is_empty() || member.is_empty() || member.contains('.') || member.contains("::") {
         return Ok(None);
     }
 
@@ -8859,14 +8881,18 @@ fn resolve_gdscript_class_member(store: &Store, symbol: &str) -> Result<Option<V
 }
 
 fn exact_or_top_matches<'a>(matches: &'a [Node], symbol: &str) -> Vec<&'a Node> {
+    let normalized = rem_graph_graph::symbol_lookup::normalize_member_hash_syntax(symbol);
+    let lookup = normalized.as_ref();
     matches
         .iter()
         .filter(|node| {
-            node.name == symbol
-                || node.qualified_name == symbol
+            node.name == lookup
+                || node.qualified_name == lookup
                 || (node.file_path == symbol && is_godot_resource_target_node(node))
-                || node.name.ends_with(&format!(".{symbol}"))
-                || node.name.ends_with(&format!("::{symbol}"))
+                || node.name.ends_with(&format!(".{lookup}"))
+                || node.name.ends_with(&format!("::{lookup}"))
+                || (node.kind != NodeKind::File
+                    && rem_graph_graph::symbol_lookup::matches_symbol(node, lookup))
         })
         .collect()
 }

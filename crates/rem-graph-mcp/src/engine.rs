@@ -30,6 +30,7 @@ use serde_json::Value;
 
 mod explore_skeleton;
 mod node_batch;
+mod node_pin;
 pub mod search;
 use explore_skeleton::SkeletonSections;
 pub use search::{SearchWithTermsResult, format_terms_applied_note, search_with_terms};
@@ -39,11 +40,11 @@ use crate::explore_budget::{
     ExploreOutputBudget, get_explore_output_budget, resolve_explore_max_chars,
 };
 use crate::node::{
-    HINT_SYMBOL_CAP, MAX_NODE_SYMBOLS, NodeRenderOpts, OVERLOAD_LIST_CAP, SINGLE_OVERLOAD_CAP,
-    clamped_slice_names, file_symbol_map_section, format_clamped_slice_note,
+    HINT_SYMBOL_CAP, MAX_NODE_SYMBOLS, NodeRenderOpts, OVERLOAD_LIST_CAP, OutlineTrigger,
+    SINGLE_OVERLOAD_CAP, clamped_slice_names, file_symbol_map_section, format_clamped_slice_note,
     format_large_file_guidance, format_node_details, format_overload_locator, format_trail_entries,
-    is_container, logical_line_count, number_source_lines_at, plural, serve_slice,
-    top_symbol_names, truncate_output,
+    is_container, logical_line_count, number_source_lines_at, parse_optional_bool, plural,
+    renderable_one_line_type_alias_max_line, serve_slice, top_symbol_names, truncate_output,
 };
 use crate::protocol::ToolResult;
 use crate::query_paths::{
@@ -1483,6 +1484,10 @@ impl RemGraphEngine {
         let file_hint = args.get("file").and_then(Value::as_str);
         let line_val = args.get("line").filter(|v| !v.is_null());
         let line_hint = line_val.and_then(Value::as_i64);
+        let include_code_opt = match parse_optional_bool(args, "includeCode") {
+            Ok(value) => value,
+            Err(msg) => return Ok(ToolResult::error(msg)),
+        };
 
         if symbol_val.is_some() && symbols_val.is_some() {
             return Ok(ToolResult::error(
@@ -1523,10 +1528,7 @@ impl RemGraphEngine {
                     }
                 }
             }
-            let include_code = args
-                .get("includeCode")
-                .and_then(Value::as_bool)
-                .unwrap_or(true);
+            let include_code = include_code_opt.unwrap_or(true);
             let show_trail = args.get("trail").and_then(Value::as_bool).unwrap_or(true);
             if let Some(result) = self.markdown_sections(file_hint, &names, include_code, false)? {
                 return Ok(result);
@@ -1538,7 +1540,9 @@ impl RemGraphEngine {
             && let Some(file_hint) = file_hint
         {
             return match self.resolve_node_file_target(file_hint)? {
-                NodeFileDispatch::Indexed(target) => self.handle_file_view(args, target),
+                NodeFileDispatch::Indexed(target) => {
+                    self.handle_file_view(args, include_code_opt, target)
+                }
                 NodeFileDispatch::Markdown { raw_path, selector } => {
                     if line_val.is_some() {
                         return Ok(ToolResult::error(MARKDOWN_LINE_ERROR));
@@ -1556,7 +1560,7 @@ impl RemGraphEngine {
         }
 
         let symbol = match symbol_val.and_then(Value::as_str) {
-            Some(s) if !s.trim().is_empty() => s,
+            Some(s) if !s.trim().is_empty() => s.trim(),
             _ => {
                 // No symbol and no file → the upstream validates the symbol string and
                 // errors (`tools.ts:2552`).
@@ -1564,10 +1568,7 @@ impl RemGraphEngine {
             }
         };
 
-        let include_code = args
-            .get("includeCode")
-            .and_then(Value::as_bool)
-            .unwrap_or(true);
+        let include_code = include_code_opt.unwrap_or(true);
         let show_trail = args.get("trail").and_then(Value::as_bool).unwrap_or(true);
         let (effective_symbol, inline_file) = match node_batch::parse_inline_file_pin(symbol) {
             Some((f, s)) => (s, Some(f)),
@@ -1582,18 +1583,20 @@ impl RemGraphEngine {
             return Ok(result);
         }
 
-        // Exact node IDs are authoritative. This makes the public
-        // `rem-graph search --json` -> `rem-graph node <id>` flow round-trip
-        // without routing the opaque ID through fuzzy/qualified-name search.
-        let matches = match self.store.node_by_id(effective_symbol)? {
-            Some(node) => vec![node],
-            None => self.find_symbol_matches(effective_symbol)?,
+        // Unified pin-first (`<= PIN_FIRST_FILE_CAP`) + zero-alloc `Class#method`
+        // + exact-ID + scoped-fuzzy resolution shared with batch `symbols`.
+        let effective = match self.resolve_single_symbol_target(
+            symbol,
+            effective_symbol,
+            inline_file,
+            file_hint,
+            line_hint,
+        )? {
+            node_pin::SingleResolveOutcome::Found(nodes) => nodes,
+            node_pin::SingleResolveOutcome::NotFound(msg) => {
+                return Ok(ToolResult::not_found_text(msg));
+            }
         };
-        if matches.is_empty() {
-            return Ok(ToolResult::not_found_text(format!(
-                "Symbol \"{symbol}\" not found in the codebase"
-            )));
-        }
         let empty_ids = HashSet::new();
         let opts = NodeRenderOpts {
             include_code,
@@ -1604,50 +1607,6 @@ impl RemGraphEngine {
             prefetched_callees: None,
         };
         let mut emitted_drifted = HashSet::new();
-        // `symbol` + `file`/`line` (or inline `file#Symbol`) PIN an overloaded
-        // name to matching definition(s). A pin that matches nothing reports
-        // not-found rather than falling back to an arbitrary overload.
-        let effective = if file_hint.is_some() || inline_file.is_some() || line_hint.is_some() {
-            let pinned: Vec<Node> = matches
-                .iter()
-                .filter(|node| {
-                    let file_matches = file_hint
-                        .map(|file| file_path_matches_hint(&node.file_path, file))
-                        .unwrap_or(true);
-                    let inline_matches = inline_file
-                        .map(|file| file_path_matches_hint(&node.file_path, file))
-                        .unwrap_or(true);
-                    let line_matches = line_hint
-                        .map(|line| {
-                            node.start_line <= line && line <= node.end_line.max(node.start_line)
-                        })
-                        .unwrap_or(true);
-                    file_matches && inline_matches && line_matches
-                })
-                .cloned()
-                .collect();
-            if pinned.is_empty() {
-                let file_scope = match (inline_file, file_hint) {
-                    (Some(inline), Some(top)) if inline != top => {
-                        Some(format!("\"{inline}\" (and \"{top}\")"))
-                    }
-                    (Some(file), _) | (None, Some(file)) => Some(format!("\"{file}\"")),
-                    (None, None) => None,
-                };
-                let scope = match (file_scope, line_hint) {
-                    (Some(file), Some(line)) => format!(" in {file} at line {line}"),
-                    (Some(file), None) => format!(" in {file}"),
-                    (None, Some(line)) => format!(" at line {line}"),
-                    (None, None) => String::new(),
-                };
-                return Ok(ToolResult::not_found_text(format!(
-                    "Symbol \"{effective_symbol}\" not found{scope}"
-                )));
-            }
-            pinned
-        } else {
-            matches
-        };
 
         // Single-symbol overload guard (> SINGLE_OVERLOAD_CAP = 10): return a
         // compact locator list with 0 disk reads and 0 trail queries.
@@ -2078,6 +2037,7 @@ impl RemGraphEngine {
     fn handle_file_view(
         &self,
         args: &Value,
+        include_code_opt: Option<bool>,
         resolved_target: ResolvedFileViewTarget,
     ) -> anyhow::Result<ToolResult> {
         // In code file mode (Markdown rejects `line` earlier), treat a positive
@@ -2092,7 +2052,7 @@ impl RemGraphEngine {
             Some(Value::Bool(value)) => *value,
             Some(_) => return Ok(ToolResult::error("fullSignatures must be a boolean")),
         };
-        let symbols_only = args
+        let explicit_symbols_only = args
             .get("symbolsOnly")
             .and_then(Value::as_bool)
             .unwrap_or(false);
@@ -2137,8 +2097,9 @@ impl RemGraphEngine {
         // positive `line` acts only as a last-resort offset fallback when both
         // `offset` and a path selector are absent. A single-line pointer
         // supplies only the offset; a closed range also supplies its inclusive
-        // length.
-        let has_explicit_offset = explicit_offset.is_some()
+        // length. Non-positive `offset`/`limit` (`<= 0`) never bypass symbol-map
+        // mode (symmetric with `line <= 0`).
+        let has_positive_offset = explicit_offset.is_some_and(|value| value >= 1)
             || resolved_target.selector.is_some()
             || fallback_line.is_some();
         let offset = explicit_offset
@@ -2153,6 +2114,16 @@ impl RemGraphEngine {
                 })
             })
         });
+        let has_positive_limit = limit.is_some_and(|value| value >= 1);
+        let include_code_outline =
+            include_code_opt == Some(false) && !has_positive_offset && !has_positive_limit;
+        let symbols_only = explicit_symbols_only || include_code_outline;
+        let outline_trigger = match (explicit_symbols_only, include_code_opt == Some(false)) {
+            (true, true) => OutlineTrigger::SymbolsOnlyAndIncludeCodeFalse,
+            (true, false) => OutlineTrigger::SymbolsOnly,
+            (false, true) if include_code_outline => OutlineTrigger::IncludeCodeFalse,
+            _ => OutlineTrigger::LargeFileAuto,
+        };
 
         let mut nodes = self.store.nodes_by_file_path(&file_path)?;
         nodes.retain(|n| n.kind != NodeKind::File);
@@ -2178,6 +2149,20 @@ impl RemGraphEngine {
                         .content
                         .as_deref()
                         .is_some_and(|c| logical_line_count(c) > large_file_limit));
+            // Only probe disk for 1-line `TypeAlias` RHS when at least one such
+            // alias will actually render in the symbol map, reusing any probe
+            // cached by `exceeds_large` above, and fail closed unless ProvenFresh.
+            let fresh_probe = renderable_one_line_type_alias_max_line(&nodes, FILE_MODE_MAX_LINES)
+                .and_then(|max_line| {
+                    let probe = self.project_source(&file_path);
+                    (probe.freshness == SourceFreshness::ProvenFresh)
+                        .then_some(probe.content)
+                        .flatten()
+                        .map(|content| (content, max_line))
+                });
+            let fresh_lines_storage: Option<Vec<&str>> = fresh_probe
+                .as_ref()
+                .map(|(content, max_line)| content.split('\n').take(*max_line).collect());
             let mut out = vec![
                 format!(
                     "**{}** — {} symbol{}, {}",
@@ -2195,20 +2180,45 @@ impl RemGraphEngine {
                     &nodes,
                     FILE_MODE_MAX_LINES,
                     full_signatures,
+                    fresh_lines_storage.as_deref(),
                 ));
             }
             out.push(String::new());
             if exceeds_large {
-                out.push(format_large_file_guidance(
-                    &file_path,
-                    &hint_symbols,
-                    node_cfg.bounded_slice(large_file_limit),
-                ));
+                let bounded = node_cfg.bounded_slice(large_file_limit);
+                if nodes.is_empty() {
+                    let guidance = match outline_trigger {
+                        OutlineTrigger::SymbolsOnly
+                        | OutlineTrigger::SymbolsOnlyAndIncludeCodeFalse => format!(
+                            "> Pass `offset`/`limit` (e.g. `offset: 1, limit: {bounded}`) without `symbolsOnly` for a line slice."
+                        ),
+                        OutlineTrigger::LargeFileAuto | OutlineTrigger::IncludeCodeFalse => {
+                            format!(
+                                "> Pass `offset`/`limit` (e.g. `offset: 1, limit: {bounded}`) for a line slice."
+                            )
+                        }
+                    };
+                    out.push(guidance);
+                } else {
+                    out.push(format_large_file_guidance(
+                        &file_path,
+                        &hint_symbols,
+                        bounded,
+                    ));
+                }
             } else {
-                out.push(
-                    "> Drop `symbolsOnly` (or pass `offset`/`limit`) to read the source, like Read."
-                        .to_string(),
-                );
+                let guidance = match outline_trigger {
+                    OutlineTrigger::SymbolsOnly | OutlineTrigger::LargeFileAuto => {
+                        "> Drop `symbolsOnly` to read the source, like Read."
+                    }
+                    OutlineTrigger::IncludeCodeFalse => {
+                        "> Omit `includeCode: false` (or pass `offset`/`limit`) to read the source, like Read."
+                    }
+                    OutlineTrigger::SymbolsOnlyAndIncludeCodeFalse => {
+                        "> Drop `symbolsOnly` and `includeCode: false` to read the source, like Read."
+                    }
+                };
+                out.push(guidance.to_string());
             }
             return Ok(ToolResult::text(out.join("\n")));
         }
@@ -2229,6 +2239,7 @@ impl RemGraphEngine {
                         &nodes,
                         FILE_MODE_MAX_LINES,
                         full_signatures,
+                        None,
                     ));
                 }
                 out.push(String::new());
@@ -2247,8 +2258,8 @@ impl RemGraphEngine {
         // the read: return the symbol map with line ranges so the agent can pick
         // exact symbols (via `symbols: [...]`) or a targeted `offset`/`limit`.
         // Files with zero indexed symbols fall through to a bounded first slice.
-        if !has_explicit_offset
-            && limit.is_none()
+        if !has_positive_offset
+            && !has_positive_limit
             && large_file_limit > 0
             && logical_lines > large_file_limit
             && !nodes.is_empty()
@@ -2265,6 +2276,7 @@ impl RemGraphEngine {
                 &nodes,
                 FILE_MODE_MAX_LINES,
                 full_signatures,
+                (source.freshness == SourceFreshness::ProvenFresh).then_some(file_lines.as_slice()),
             ));
             out.push(String::new());
             out.push(format_large_file_guidance(
@@ -4208,6 +4220,8 @@ impl RemGraphEngine {
     /// segment filter into SQLite (`instr`) so hot trailing names like `new`
     /// do not deserialize thousands of unrelated `Node` rows into Rust.
     pub(super) fn find_exact_symbol_nodes(&self, symbol: &str) -> anyhow::Result<Vec<Node>> {
+        let normalized = node_batch::normalize_member_hash_syntax(symbol);
+        let symbol = normalized.as_ref();
         let base = split_erlang_arity(symbol).map_or(symbol, |(b, _)| b);
         let mut rev = base.rsplit(['.', '/', ':']).filter(|part| !part.is_empty());
         let last = rev.next();
@@ -4254,6 +4268,8 @@ impl RemGraphEngine {
     /// `findSymbolMatches` (`tools.ts:3220-3265`): exact-name enumeration for a
     /// bare or qualified name via B-Tree seek, falling back to search on miss.
     fn find_symbol_matches(&self, symbol: &str) -> anyhow::Result<Vec<Node>> {
+        let normalized = node_batch::normalize_member_hash_syntax(symbol);
+        let symbol = normalized.as_ref();
         let is_qualified = symbol.contains(['.', '/', ':']);
         if !is_qualified {
             let exact = self.store.nodes_by_name(symbol)?;
@@ -4295,12 +4311,14 @@ impl RemGraphEngine {
     /// `findAllSymbols` (`tools.ts:3271-3307`): aggregate matches + the
     /// multi-match "Aggregated results" note.
     fn find_all_symbols(&self, symbol: &str) -> anyhow::Result<AllSymbols> {
-        let mut exact = self.find_exact_symbol_nodes(symbol)?;
+        let normalized = node_batch::normalize_member_hash_syntax(symbol);
+        let lookup = normalized.as_ref();
+        let mut exact = self.find_exact_symbol_nodes(lookup)?;
         if exact.is_empty() {
-            let results = self.search_qualified(symbol, 50)?;
+            let results = self.search_qualified(lookup, 50)?;
             exact = results
                 .into_iter()
-                .filter(|n| matches_symbol(n, symbol))
+                .filter(|n| matches_symbol(n, lookup))
                 .collect();
         }
         if exact.len() <= 1 {
@@ -6447,7 +6465,8 @@ fn file_path_matches_hint(file_path: &str, hint: &str) -> bool {
 /// reverse-segment boundary matching so `Sender::send` matches `Sender::send`
 /// and `mpsc::Sender::send`, never `UnboundedSender::send`.
 fn matches_symbol(node: &Node, symbol: &str) -> bool {
-    let mut symbol = symbol;
+    let normalized = node_batch::normalize_member_hash_syntax(symbol);
+    let mut symbol = normalized.as_ref();
     let mut node_qname = node.qualified_name.as_str();
     if let Some((without_arity, requested_arity)) = split_erlang_arity(symbol)
         && let Some((q_without_arity, node_arity)) = split_erlang_arity(node_qname)
@@ -13830,7 +13849,7 @@ mod tests {
             })
             .collect();
         let refs: Vec<&Node> = nodes.iter().collect();
-        let lines = crate::node::symbol_map("### Symbols", &refs, 2, true);
+        let lines = crate::node::symbol_map("### Symbols", &refs, 2, true, None);
         let joined = lines.join("\n");
         assert!(joined.contains("+3 more"), "got: {joined}");
         assert!(joined.contains("fn s0()"));
@@ -16192,5 +16211,209 @@ mod tests {
                 && !positive_large.contains("1\texport function fn_1()"),
             "positive line on large file must slice from requested line, got: {positive_large}"
         );
+    }
+
+    #[test]
+    fn file_view_one_line_type_alias_rhs_fail_closed_and_include_code_false_parity() {
+        let mut engine = test_engine();
+        let small_src = concat!(
+            "export interface Blocked { status: string; }\n",
+            "export type AssessmentFunnelResponse = Blocked;\n",
+            "export type MultiLine =\n  | 'a'\n  | 'b';\n",
+        );
+        put_indexed_source(&engine, "src/small.ts", small_src, Language::TypeScript, 3);
+        put_nodes(
+            &mut engine,
+            &[
+                node_lang(
+                    "Blocked",
+                    "Blocked",
+                    "src/small.ts",
+                    1,
+                    1,
+                    NodeKind::Interface,
+                    Language::TypeScript,
+                ),
+                node_lang(
+                    "AssessmentFunnelResponse",
+                    "AssessmentFunnelResponse",
+                    "src/small.ts",
+                    2,
+                    2,
+                    NodeKind::TypeAlias,
+                    Language::TypeScript,
+                ),
+                node_lang(
+                    "MultiLine",
+                    "MultiLine",
+                    "src/small.ts",
+                    3,
+                    5,
+                    NodeKind::TypeAlias,
+                    Language::TypeScript,
+                ),
+            ],
+        );
+
+        // 1. Small file with `includeCode: false` returns symbol map with 1-line TypeAlias RHS.
+        let small_no_code = text_of(&engine.execute(
+            "rem_graph_node",
+            &serde_json::json!({"file": "src/small.ts", "includeCode": false}),
+        ));
+        assert!(
+            small_no_code.contains(
+                "- `AssessmentFunnelResponse` (type_alias) export type AssessmentFunnelResponse = Blocked — :2"
+            ),
+            "got:\n{small_no_code}"
+        );
+        assert!(
+            small_no_code.contains("- `MultiLine` (type_alias) — :3-5"),
+            "multi-line alias must omit body:\n{small_no_code}"
+        );
+        assert!(
+            small_no_code.contains("Omit `includeCode: false`"),
+            "footer must reflect includeCode=false:\n{small_no_code}"
+        );
+        assert!(
+            !small_no_code.contains("1\texport interface Blocked"),
+            "must not dump source code:\n{small_no_code}"
+        );
+
+        // 2. Non-positive offset/limit does not bypass `includeCode: false`, while positive slice does.
+        for bad_range in [
+            serde_json::json!({"file": "src/small.ts", "includeCode": false, "offset": 0}),
+            serde_json::json!({"file": "src/small.ts", "includeCode": false, "limit": 0}),
+        ] {
+            let map = text_of(&engine.execute("rem_graph_node", &bad_range));
+            assert!(
+                map.contains("### Symbols") && !map.contains("1\texport interface Blocked"),
+                "non-positive range must keep symbol map:\n{map}"
+            );
+        }
+        let explicit_slice = text_of(&engine.execute(
+            "rem_graph_node",
+            &serde_json::json!({"file": "src/small.ts", "includeCode": false, "offset": 1, "limit": 2}),
+        ));
+        assert!(
+            explicit_slice.contains("1\texport interface Blocked"),
+            "explicit positive range must serve slice:\n{explicit_slice}"
+        );
+
+        // 3. Combined `symbolsOnly: true` + `includeCode: false` names both flags in footer.
+        let both = text_of(&engine.execute(
+            "rem_graph_node",
+            &serde_json::json!({"file": "src/small.ts", "symbolsOnly": true, "includeCode": false}),
+        ));
+        assert!(
+            both.contains("Drop `symbolsOnly` and `includeCode: false`"),
+            "got:\n{both}"
+        );
+
+        // 4. Drifted file fails closed: RHS omitted on both symbolsOnly and large-file auto-map.
+        write_src(
+            &engine,
+            "src/small.ts",
+            "export type Shifted = WrongLine;\nexport type AssessmentFunnelResponse = Blocked;\n",
+        );
+        let drifted = text_of(&engine.execute(
+            "rem_graph_node",
+            &serde_json::json!({"file": "src/small.ts", "symbolsOnly": true}),
+        ));
+        assert!(
+            drifted.contains("- `AssessmentFunnelResponse` (type_alias) — :2"),
+            "drifted file must fail closed and omit RHS:\n{drifted}"
+        );
+
+        // 5. Large file WITHOUT 1-line TypeAlias in `symbolsOnly: true` performs 0 disk probes.
+        let large_no_alias: String = (1..=220)
+            .map(|i| format!("export function fn_{i}() {{ return {i}; }}\n"))
+            .collect();
+        put_indexed_source(
+            &engine,
+            "src/large_fn.ts",
+            &large_no_alias,
+            Language::TypeScript,
+            1,
+        );
+        put_nodes(
+            &mut engine,
+            &[node_lang(
+                "fn_220",
+                "fn_220",
+                "src/large_fn.ts",
+                220,
+                220,
+                NodeKind::Function,
+                Language::TypeScript,
+            )],
+        );
+        let no_alias_map = engine.execute(
+            "rem_graph_node",
+            &serde_json::json!({"file": "src/large_fn.ts", "symbolsOnly": true}),
+        );
+        assert_ne!(no_alias_map.is_error, Some(true));
+        assert!(
+            engine.source_probes.borrow().is_empty(),
+            "symbolsOnly on large file without 1-line TypeAlias must do 0 disk reads"
+        );
+
+        // 6. Large file WITH 1-line TypeAlias on auto-map reuses already-read lines (ProvenFresh).
+        let mut large_with_alias = large_no_alias.clone();
+        large_with_alias.push_str("export type LargeAlias = ResponsePayload;\n");
+        put_indexed_source(
+            &engine,
+            "src/large_alias.ts",
+            &large_with_alias,
+            Language::TypeScript,
+            2,
+        );
+        put_nodes(
+            &mut engine,
+            &[
+                node_lang(
+                    "fn_220",
+                    "fn_220",
+                    "src/large_alias.ts",
+                    220,
+                    220,
+                    NodeKind::Function,
+                    Language::TypeScript,
+                ),
+                node_lang(
+                    "LargeAlias",
+                    "LargeAlias",
+                    "src/large_alias.ts",
+                    221,
+                    221,
+                    NodeKind::TypeAlias,
+                    Language::TypeScript,
+                ),
+            ],
+        );
+        let auto_map = text_of(&engine.execute(
+            "rem_graph_node",
+            &serde_json::json!({"file": "src/large_alias.ts"}),
+        ));
+        assert!(
+            auto_map.contains(
+                "- `LargeAlias` (type_alias) export type LargeAlias = ResponsePayload — :221"
+            ),
+            "large-file auto-map must show ProvenFresh 1-line TypeAlias RHS:\n{auto_map}"
+        );
+
+        // 7. Non-boolean `includeCode` fails closed across file, symbol, and Markdown modes.
+        for bad_args in [
+            serde_json::json!({"file": "src/small.ts", "includeCode": "false"}),
+            serde_json::json!({"symbol": "Blocked", "includeCode": 0}),
+            serde_json::json!({"file": "docs/missing.md", "includeCode": "false"}),
+        ] {
+            let err = engine.execute("rem_graph_node", &bad_args);
+            assert_eq!(err.is_error, Some(true), "expected error for {bad_args}");
+            assert!(
+                text_of(&err).contains("includeCode must be a boolean"),
+                "got: {}",
+                text_of(&err)
+            );
+        }
     }
 }

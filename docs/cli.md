@@ -173,10 +173,14 @@ rem-graph node "function:b8b1c4a981a1841066418516bc8ebf86" -p .
 rem-graph node "src/a.rs#Foo" "src/b.rs#Bar" -p .     # inline file#Symbol pins
 ```
 
-Inline `file#Symbol` pins work for both single and batch `node` targets.
-Overloaded lookups (>10 definitions for a single symbol, >3 per item in a batch)
-return a compact location list instead of dumping files, and batch output
-streams up to 24,000 characters at target boundaries.
+Inline `file#Symbol` pins and Ruby/JSDoc `Class#method` / `Class##priv`
+spellings work for both single and batch `node` targets (and `callers`,
+`callees`, and `impact` accept `Class#method` / `Class##priv` as well). Pinned
+`node` lookups resolve the pinned file(s) first (up to 4 matching files before
+falling back to B-Tree name lookup). Overloaded lookups (>10 definitions for a
+single symbol, >3 per item in a batch) return a compact location list instead of
+dumping files, and batch output streams up to 24,000 characters at target
+boundaries.
 
 File mode accepts `--offset`/`--limit` as well as editor-style line selectors
 for an inclusive read window (files longer than `[node] large_file_lines`,

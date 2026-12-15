@@ -1,12 +1,19 @@
 //! Unified `file#Symbol` inline pin parser and overload-safe, deduplicated,
 //! streaming-budget batched `rem_graph_node(symbols: [...])` execution.
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rem_graph_core::types::Node;
 use rem_graph_graph::graph::GraphTraverser;
+pub(crate) use rem_graph_graph::symbol_lookup::normalize_member_hash_syntax;
+use rem_graph_store::FilePinMatches;
 
-use super::{RemGraphEngine, file_path_matches_hint};
+use super::RemGraphEngine;
+use super::node_pin::{
+    PinPlan, PinTarget, SingleResolveOutcome, collect_pin_lookup_names, format_pin_not_found,
+    normalize_file_hint,
+};
 use crate::node::{
     BATCH_MAX_CHARS, BATCH_OVERLOAD_CAP, NodeRenderOpts, OVERLOAD_LIST_CAP, cut_to_byte_budget,
     format_overload_locator,
@@ -57,12 +64,17 @@ fn format_batch_footer(omitted: &[&str]) -> String {
 
 impl RemGraphEngine {
     /// Batched `rem_graph_node(symbols: [...])` implementation:
-    /// 1. Resolves all targets via 1 batched `nodes_by_ids` + 1 batched
-    ///    `nodes_by_names` seek (`O(S log N)`), supporting unified `file#Symbol`
-    ///    inline pins.
+    /// 1. Classifies every target BEFORE querying `nodes`:
+    ///    - Pin-first targets (`1..=PIN_FIRST_FILE_CAP` files) resolve via ONE
+    ///      batched `nodes_by_file_paths_and_keys` (`idx_nodes_file_line`),
+    ///      bypassing global `nodes_by_ids`/`nodes_by_names`/`search_nodes_fuzzy`.
+    ///    - Missing file pins (`0` files) fail immediately with 0 `nodes` SQL.
+    ///    - Unpinned and broad-pin (`> PIN_FIRST_FILE_CAP`, e.g. `index.ts`)
+    ///      targets share ONE batched `nodes_by_ids` + `nodes_by_names` round
+    ///      with scoped fuzzy fallback.
     /// 2. Enforces [`BATCH_OVERLOAD_CAP`] (3) BEFORE any disk read, trail SQL,
     ///    or flow/staleness bookkeeping — overloaded names downgrade to a compact
-    ///    locator list (<= 12 lines).
+    ///    locator list (<= 12 lines) and deduplicate by resolved `node.id` list.
     /// 3. Deduplicates nodes across the batch by `node.id` in `O(1)`.
     /// 4. Fetches direct callers & callees in 1 batched `GraphTraverser` round
     ///    for only the surviving non-overloaded nodes (<= 30 nodes).
@@ -77,27 +89,96 @@ impl RemGraphEngine {
         include_code: bool,
         show_trail: bool,
     ) -> anyhow::Result<ToolResult> {
-        let parsed_targets: Vec<(&str, Option<&str>, &str)> = names
+        struct ParsedTarget<'a> {
+            raw: &'a str,
+            inline_file: Option<&'a str>,
+            inline_norm: Option<String>,
+            sym: &'a str,
+            normalized: Cow<'a, str>,
+            plan: PinPlan,
+        }
+
+        let top_norm = file_hint.map(|f| normalize_file_hint(&self.project_root, f));
+        let split_entries: Vec<(&str, Option<&str>, &str)> = names
             .iter()
             .map(|&raw| match parse_inline_file_pin(raw) {
-                Some((inline_file, sym)) => (raw, Some(inline_file), sym),
+                Some((f, s)) => (raw, Some(f), s),
                 None => (raw, None, raw),
             })
             .collect();
+        let any_pinned =
+            top_norm.is_some() || split_entries.iter().any(|(_, inline, _)| inline.is_some());
+        let has_files = if any_pinned {
+            self.store.has_files()?
+        } else {
+            false
+        };
+        let mut pin_cache: HashMap<String, FilePinMatches> = HashMap::new();
 
-        // 1. Batched exact-ID and exact-name seeks (2 SQL queries for the whole batch).
-        let id_candidates: Vec<String> = parsed_targets
-            .iter()
-            .map(|(_, _, sym)| (*sym).to_string())
-            .collect();
-        let by_id = self.store.nodes_by_ids(&id_candidates)?;
+        let mut parsed_targets: Vec<ParsedTarget<'_>> = Vec::with_capacity(names.len());
+        let mut pinned_files_batch: Vec<String> = Vec::new();
+        let mut pinned_ids_batch: Vec<&str> = Vec::new();
+        let mut pinned_names_batch: Vec<String> = Vec::new();
+        let mut global_id_candidates: Vec<String> = Vec::new();
 
-        let mut bare_lookup_names: Vec<&str> = Vec::with_capacity(parsed_targets.len());
-        for &(_, _, sym) in &parsed_targets {
-            if by_id.contains_key(sym) || sym.contains(['.', '/', ':']) {
+        for (raw, inline_file, sym) in split_entries {
+            let inline_norm = inline_file.map(|f| normalize_file_hint(&self.project_root, f));
+            let normalized = normalize_member_hash_syntax(sym);
+            let plan = self.resolve_pin_plan(
+                has_files,
+                inline_norm.as_deref(),
+                top_norm.as_deref(),
+                &mut pin_cache,
+            )?;
+            match &plan {
+                PinPlan::PinResolved(paths) => {
+                    pinned_files_batch.extend(paths.iter().cloned());
+                    pinned_ids_batch.push(sym);
+                    let mut keys: Vec<&str> = Vec::with_capacity(4);
+                    collect_pin_lookup_names(sym, normalized.as_ref(), &mut keys);
+                    pinned_names_batch.extend(keys.into_iter().map(str::to_string));
+                }
+                PinPlan::Unpinned | PinPlan::PinOverflow => {
+                    global_id_candidates.push(sym.to_string());
+                }
+                PinPlan::PinEmpty => {}
+            }
+            parsed_targets.push(ParsedTarget {
+                raw,
+                inline_file,
+                inline_norm,
+                sym,
+                normalized,
+                plan,
+            });
+        }
+
+        // 1a. ONE batched pin-first fetch for all `PinResolved` targets (`idx_nodes_file_line`).
+        let prefetched_pinned: HashMap<String, Vec<Node>> = if pinned_files_batch.is_empty() {
+            HashMap::new()
+        } else {
+            let file_refs: Vec<&str> = pinned_files_batch.iter().map(String::as_str).collect();
+            let name_refs: Vec<&str> = pinned_names_batch.iter().map(String::as_str).collect();
+            self.store
+                .nodes_by_file_paths_and_keys(&file_refs, &pinned_ids_batch, &name_refs)?
+        };
+
+        // 1b. ONE batched global exact-ID + exact-name round for `Unpinned` + `PinOverflow`.
+        let by_id = if global_id_candidates.is_empty() {
+            HashMap::new()
+        } else {
+            self.store.nodes_by_ids(&global_id_candidates)?
+        };
+
+        let mut bare_lookup_names: Vec<&str> = Vec::new();
+        for target in &parsed_targets {
+            if !matches!(target.plan, PinPlan::Unpinned | PinPlan::PinOverflow) {
                 continue;
             }
-            bare_lookup_names.push(sym);
+            if by_id.contains_key(target.sym) || target.normalized.contains(['.', '/', ':']) {
+                continue;
+            }
+            bare_lookup_names.push(target.normalized.as_ref());
         }
         let by_name = if bare_lookup_names.is_empty() {
             HashMap::new()
@@ -105,75 +186,81 @@ impl RemGraphEngine {
             self.store.nodes_by_names(bare_lookup_names)?
         };
 
-        // 2. Resolve each target, apply file pin(s), enforce overload cap, and dedup.
+        // 2. Resolve each target, enforce overload cap, and deduplicate.
         let mut items: Vec<(&str, TargetResolution)> = Vec::with_capacity(parsed_targets.len());
         let mut any_resolved = false;
         let mut claimed_ids: HashSet<String> = HashSet::new();
-        let mut seen_overloaded: HashSet<(Option<&str>, &str)> = HashSet::new();
+        let mut seen_overloaded: HashSet<Vec<String>> = HashSet::new();
         let mut render_nodes: Vec<Node> = Vec::new();
         let mut batch_ids: HashSet<String> = HashSet::new();
+        let mut fuzzy_cache = HashMap::new();
 
-        for &(raw, inline_file, sym) in &parsed_targets {
-            let mut matches: Vec<Node> = if let Some(node) = by_id.get(sym) {
-                vec![node.clone()]
-            } else {
-                let is_qualified = sym.contains(['.', '/', ':']);
-                if is_qualified {
-                    self.find_symbol_matches(sym)?
-                } else {
-                    let mut exact = by_name.get(sym).cloned().unwrap_or_default();
-                    if exact.is_empty() {
-                        self.find_symbol_matches(sym)?
-                    } else {
-                        self.sort_generated_last(&mut exact)?;
-                        exact
+        for target in &parsed_targets {
+            let pin_target = PinTarget {
+                raw: target.raw,
+                sym: target.sym,
+                normalized: target.normalized.as_ref(),
+                inline_file: target.inline_file,
+                inline_norm: target.inline_norm.as_deref(),
+                file_hint,
+                top_norm: top_norm.as_deref(),
+                line_hint: None,
+            };
+            let matches: Vec<Node> = match &target.plan {
+                PinPlan::PinEmpty => {
+                    items.push((
+                        target.raw,
+                        TargetResolution::Missing(format_pin_not_found(
+                            target.sym,
+                            target.inline_file,
+                            file_hint,
+                            None,
+                        )),
+                    ));
+                    continue;
+                }
+                PinPlan::PinResolved(paths) => match self.resolve_pinned_target_in_memory(
+                    &pin_target,
+                    paths,
+                    &prefetched_pinned,
+                    &mut fuzzy_cache,
+                )? {
+                    SingleResolveOutcome::Found(nodes) => nodes,
+                    SingleResolveOutcome::NotFound(msg) => {
+                        items.push((target.raw, TargetResolution::Missing(msg)));
+                        continue;
+                    }
+                },
+                PinPlan::Unpinned | PinPlan::PinOverflow => {
+                    let prefetched_exact = by_name
+                        .get(target.normalized.as_ref())
+                        .map_or(&[][..], Vec::as_slice);
+                    match self.resolve_global_target(
+                        &pin_target,
+                        Some(by_id.get(target.sym)),
+                        Some(prefetched_exact),
+                    )? {
+                        SingleResolveOutcome::Found(nodes) => nodes,
+                        SingleResolveOutcome::NotFound(msg) => {
+                            items.push((target.raw, TargetResolution::Missing(msg)));
+                            continue;
+                        }
                     }
                 }
             };
 
-            if matches.is_empty() {
-                items.push((
-                    raw,
-                    TargetResolution::Missing(format!(
-                        "Symbol \"{raw}\" not found in the codebase"
-                    )),
-                ));
-                continue;
-            }
-
-            // Apply inline file pin and/or top-level `file` hint (intersection when both given).
-            if inline_file.is_some() || file_hint.is_some() {
-                matches.retain(|node| {
-                    let ok_inline =
-                        inline_file.is_none_or(|f| file_path_matches_hint(&node.file_path, f));
-                    let ok_top =
-                        file_hint.is_none_or(|f| file_path_matches_hint(&node.file_path, f));
-                    ok_inline && ok_top
-                });
-                if matches.is_empty() {
-                    let scope = match (inline_file, file_hint) {
-                        (Some(inline), Some(top)) if inline != top => {
-                            format!(" in \"{inline}\" (and \"{top}\")")
-                        }
-                        (Some(f), _) | (None, Some(f)) => format!(" in \"{f}\""),
-                        (None, None) => String::new(),
-                    };
-                    items.push((
-                        raw,
-                        TargetResolution::Missing(format!("Symbol \"{sym}\" not found{scope}")),
-                    ));
-                    continue;
-                }
-            }
-
             any_resolved = true;
 
             // Overload guard BEFORE any disk read, trail SQL, or flow/staleness tracking.
+            // Deduplicate by the deterministically sorted list of resolved node IDs so
+            // equivalent pin/syntax spellings (`Class#m` vs `Class::m`, `src/a.ts#m` vs `a.ts#m`)
+            // never emit duplicate locator sections.
             if matches.len() > BATCH_OVERLOAD_CAP {
-                if seen_overloaded.insert((inline_file, sym)) {
-                    items.push((raw, TargetResolution::Overloaded(matches)));
+                let overload_key: Vec<String> = matches.iter().map(|n| n.id.clone()).collect();
+                if seen_overloaded.insert(overload_key) {
+                    items.push((target.raw, TargetResolution::Overloaded(matches)));
                 } else {
-                    items.push((raw, TargetResolution::Duplicate));
+                    items.push((target.raw, TargetResolution::Duplicate));
                 }
                 continue;
             }
@@ -184,14 +271,14 @@ impl RemGraphEngine {
                 .filter(|n| claimed_ids.insert(n.id.clone()))
                 .collect();
             if unique_nodes.is_empty() {
-                items.push((raw, TargetResolution::Duplicate));
+                items.push((target.raw, TargetResolution::Duplicate));
                 continue;
             }
             for node in &unique_nodes {
                 batch_ids.insert(node.id.clone());
             }
             render_nodes.extend(unique_nodes.iter().cloned());
-            items.push((raw, TargetResolution::Nodes(unique_nodes)));
+            items.push((target.raw, TargetResolution::Nodes(unique_nodes)));
         }
 
         if !any_resolved {
