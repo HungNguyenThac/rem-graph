@@ -378,13 +378,86 @@ function searchesSourceTree(rawPath, cwd, root) {
 
 const QUESTION = /^(?:how|what|why|when|where|which|who|does|is|can)\b/i;
 const REM_GRAPH_VALUE_FLAGS = new Set(["-p", "--path", "--max-files", "--max-chars"]);
+const LINE_SELECTOR = /(?::\d+(?:-\d+)?|#L\d+(?:-L?\d+)?)$/i;
+const NODE_ID_PREFIX = /^[a-z_]+:/i;
+const EXTRA_SINGLE_FILE_EXT = /\.(?:svelte|astro|sh|bash|zsh|graphql|gql|proto|xml|env|lock)$/i;
 
-export function exploreReason(query) {
+function normAbsolutePrefix(p) {
+  const s = p.replaceAll("\\", "/").replace(/\/+$/, "");
+  return /^[A-Za-z]:/.test(s) ? `${s[0].toLowerCase()}${s.slice(1)}` : s;
+}
+
+function isExploreDirToken(token, root) {
+  let raw = token;
+  while (
+    raw.length >= 2 &&
+    ((raw.startsWith('"') && raw.endsWith('"')) ||
+      (raw.startsWith("'") && raw.endsWith("'")) ||
+      (raw.startsWith("`") && raw.endsWith("`")))
+  ) {
+    raw = raw.slice(1, -1);
+  }
+  if (
+    !raw ||
+    raw.includes("\0") ||
+    raw.startsWith("~") ||
+    !/[/\\]/.test(raw) ||
+    LINE_SELECTOR.test(raw)
+  ) {
+    return false;
+  }
+  const isWinDrive = /^[A-Za-z]:/.test(raw);
+  if (!isWinDrive && NODE_ID_PREFIX.test(raw)) return false;
+
+  let rel;
+  if (isWinDrive || raw.startsWith("/") || raw.startsWith("\\")) {
+    if (!root) return false;
+    const roots = [normAbsolutePrefix(root), normAbsolutePrefix(canonicalPath(root))];
+    const candidates = [normAbsolutePrefix(raw), normAbsolutePrefix(canonicalPath(raw))];
+    let matched = null;
+    for (const r of roots) {
+      for (const c of candidates) {
+        if (c.startsWith(`${r}/`)) {
+          matched = c.slice(r.length + 1);
+          break;
+        }
+      }
+      if (matched !== null) break;
+    }
+    if (matched === null) return false;
+    rel = matched;
+  } else {
+    rel = raw.replaceAll("\\", "/");
+    while (rel.startsWith("./")) rel = rel.slice(2);
+    if (rel.startsWith("/")) return false;
+  }
+
+  const segs = [];
+  for (const seg of rel.split("/")) {
+    if (!seg) continue;
+    if (seg === "." || seg === "..") return false;
+    segs.push(seg);
+  }
+  if (segs.length === 0) return false;
+
+  const clean = segs.join("/");
+  const extMatch = /\.([A-Za-z0-9]+)$/.exec(segs[segs.length - 1]);
+  if (
+    SOURCE.test(clean) ||
+    EXTRA_SINGLE_FILE_EXT.test(clean) ||
+    (extMatch && UNINDEXED_EXT.has(extMatch[1].toLowerCase()))
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function exploreReason(query, root) {
   const words = String(query ?? "")
     .trim()
     .split(/\s+/)
     .filter(Boolean);
-  if (words.length === 1) {
+  if (words.length === 1 && !isExploreDirToken(words[0], root)) {
     return "explore with one name is a lookup. Source and trail: rem_graph_node. Who calls it: rem_graph_callers. What a change breaks: rem_graph_impact.";
   }
   if (words.length > 4 && !QUESTION.test(words[0])) {
@@ -398,9 +471,9 @@ export const semanticReason = (maxSnippetLines) =>
     ? null
     : "semantic locates: omit maxSnippetLines (defaults to 0) or pass maxSnippetLines: 0 (CLI: omit --max-snippet-lines or pass 0), then batch-read bodies with rem_graph_node(symbols: [...]).";
 
-export function checkTool(tool, toolInput) {
+export function checkTool(tool, toolInput, root) {
   if (tool === "mcp__rem-graph__rem_graph_explore" || tool.endsWith("rem_graph_explore")) {
-    return exploreReason(toolInput?.query);
+    return exploreReason(toolInput?.query, root);
   }
   if (tool === "mcp__rem-graph__rem_graph_semantic" || tool.endsWith("rem_graph_semantic")) {
     return semanticReason(toolInput?.maxSnippetLines);
@@ -423,7 +496,7 @@ export function checkGrepTool(toolInput, cwd, root) {
   return `Searching an indexed directory for "${pattern}" is structural search. Turn 1: rem_graph_search (name, Type::method, or terms.json phrase), rem_graph_semantic (unknown name, default locations-only), or rem_graph_explore (flow); Turn 2: batch rem_graph_node(symbols: [...]) (or rem_graph_callers). To search literal text in one located file, name that file.`;
 }
 
-function remGraphReason([command, ...args]) {
+function remGraphReason([command, ...args], root) {
   if (args.includes("--help") || args.includes("-h")) return null;
   if (command === "semantic") {
     const at = args.findLastIndex(
@@ -434,7 +507,7 @@ function remGraphReason([command, ...args]) {
   if (command !== "explore") return null;
   for (let i = 0; i < args.length; i += 1) {
     if (REM_GRAPH_VALUE_FLAGS.has(args[i])) i += 1;
-    else if (!/^-|^\$/.test(args[i])) return exploreReason(args[i]);
+    else if (!/^-|^\$/.test(args[i])) return exploreReason(args[i], root);
   }
   return null;
 }
@@ -461,7 +534,7 @@ export function check(command, cwd, root, deadline = outlineDeadline()) {
       continue;
     }
     if (name === "rem-graph") {
-      const reason = remGraphReason(args);
+      const reason = remGraphReason(args, resolvedRoot);
       if (reason) return reason;
       continue;
     }
@@ -558,7 +631,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   } else if (toolInput.command) {
     reason = check(String(toolInput.command), cwd, root);
   } else {
-    reason = checkTool(toolName, toolInput);
+    reason = checkTool(toolName, toolInput, root);
   }
 
   if (reason) {

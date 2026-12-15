@@ -41,6 +41,19 @@ test("search guard enforces structural search, display, diff, and rem-graph rule
       "cat src/file.ts",
       "head -n 20 src/file.ts",
       "cat guide.md",
+      "head -n 80 guide.md",
+      "head -n 120 guide.md",
+      "head -c -10 guide.md",
+      "tail -c +1 guide.md",
+      "head -c 25000 guide.md",
+      "head --bytes=100000 guide.md",
+      "head -c 100 -n 200 guide.md",
+      "head -n 300 -- -1 guide.md",
+      "head -c50K guide.md",
+      "head --bytes=50K guide.md",
+      "head -n 10 -c50K guide.md",
+      "tail -qn +1 guide.md",
+      "tail +1 guide.md",
       "cat notes.mdx",
       "cat spec.markdown",
       "git diff",
@@ -63,6 +76,10 @@ test("search guard enforces structural search, display, diff, and rem-graph rule
       "git diff -- src/file.ts",
       "git diff | head -n 40",
       "head -n 20 guide.md",
+      "head -n 79 guide.md",
+      "head -c 100 guide.md",
+      "sed -n '100,220p' guide.md",
+      "rem-graph explore apps/api/src/modules/analytics",
       "ls .claude",
       'echo "rg Service src"',
       "rem-graph semantic 'auth flow'",
@@ -75,6 +92,22 @@ test("search guard enforces structural search, display, diff, and rem-graph rule
     assert.equal(check("Grep", { pattern: "Service", path: "src" }), "deny");
     assert.equal(check("Grep", { pattern: "Service", glob: "*.md" }), "");
     assert.equal(check("mcp__rem-graph__rem_graph_explore", { query: "AuthService" }), "deny");
+    assert.equal(check("mcp__rem-graph__rem_graph_explore", { query: "src/file.ts" }), "deny");
+    assert.equal(check("mcp__rem-graph__rem_graph_explore", { query: "../etc" }), "deny");
+    assert.equal(check("mcp__rem-graph__rem_graph_explore", { query: "apps/./api" }), "deny");
+    assert.equal(check("mcp__rem-graph__rem_graph_explore", { query: "/" }), "deny");
+    assert.equal(check("mcp__rem-graph__rem_graph_explore", { query: "/etc/passwd" }), "deny");
+    assert.equal(check("mcp__rem-graph__rem_graph_explore", { query: "~/outside/dir" }), "deny");
+    assert.equal(check("mcp__rem-graph__rem_graph_explore", { query: join(cwd, "src") }), "");
+    assert.equal(check("mcp__rem-graph__rem_graph_explore", { query: "file:src/api" }), "deny");
+    assert.equal(
+      check("mcp__rem-graph__rem_graph_explore", { query: "apps/web/package.json" }),
+      "deny",
+    );
+    assert.equal(
+      check("mcp__rem-graph__rem_graph_explore", { query: "apps/api/src/modules/analytics" }),
+      "",
+    );
     assert.equal(check("mcp__rem-graph__rem_graph_semantic", { query: "auth" }), "");
     assert.equal(
       check("mcp__rem-graph__rem_graph_semantic", { query: "auth", maxSnippetLines: 0 }),

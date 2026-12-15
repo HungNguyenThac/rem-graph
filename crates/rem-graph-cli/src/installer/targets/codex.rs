@@ -190,13 +190,12 @@ impl AgentTarget for CodexTarget {
         if loc != Location::Local {
             return WriteResult::default();
         }
-        WriteResult {
-            files: hooks::install_codex_hooks(ctx),
-            notes: vec![format!(
-                "Codex requires trusting project hooks in {} via `/hooks`.",
-                hooks::codex_hooks_json_path(ctx).display()
-            )],
-        }
+        let mut result = hooks::install_codex_hooks(ctx);
+        result.notes.push(format!(
+            "Codex requires trusting project hooks in {} via `/hooks`.",
+            hooks::codex_hooks_json_path(ctx).display()
+        ));
+        result
     }
 
     fn uninstall_hooks(&self, ctx: &InstallContext, loc: Location) -> WriteResult {

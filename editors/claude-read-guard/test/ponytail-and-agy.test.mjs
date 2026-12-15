@@ -194,6 +194,20 @@ test("antigravity adapter translates read_file, run_command, and rem_graph tools
     "deny",
   );
   assert.equal(
+    call("search-method-guard", "rem_graph_explore", { query: "apps/api/src/modules/analytics" })
+      .decision,
+    "allow",
+  );
+  assert.equal(
+    call("search-method-guard", "rem_graph_explore", { query: "../etc" }).decision,
+    "deny",
+  );
+  assert.equal(
+    call("large-read-guard", "read_file", { Path: join(cwd, "AI-AGENT-RULES.md"), EndLine: 0.5 })
+      .decision,
+    "deny",
+  );
+  assert.equal(
     call("search-method-guard", "rem_graph_semantic", { query: "foo" }).decision,
     "allow",
   );
