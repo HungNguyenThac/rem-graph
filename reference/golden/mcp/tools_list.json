@@ -98,7 +98,7 @@
             "properties": {
               "symbol": {
                 "type": "string",
-                "description": "Name, file#Symbol, or exact node ID (exclusive with symbols)."
+                "description": "Name, file#Symbol, or exact node ID (use symbols:[...] for 2-10)."
               },
               "symbols": {
                 "type": "array",
@@ -107,7 +107,7 @@
                 },
                 "minItems": 1,
                 "maxItems": 10,
-                "description": "Batch 1-10 names/file#Symbol/IDs (exclusive with symbol/line)."
+                "description": "Batch 1-10 names/file#Symbol/IDs in ONE call (prefer over parallel single-symbol calls; omit top-level file across files)."
               },
               "includeCode": {
                 "type": "boolean",
