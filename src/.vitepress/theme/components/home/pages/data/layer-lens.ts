@@ -70,7 +70,7 @@ export const LAYER_LENS_DATA: LocalizedProductPage = {
             [{ text: "callers p50 latency", strong: true }, { text: "10 ms" }, { text: "10 ms" }],
             [{ text: "Unchanged sync", strong: true }, { text: "incremental" }, { text: "1.5 s" }],
           ],
-          note: "Measured on Apple Silicon (12 cores, 48 GB) on a 39,451-file monorepo with 20 files changed on branch ticket/feat/1.",
+          note: "Measured on a 39,451-file monorepo with 20 files changed on branch ticket/feat/1.",
         },
       },
       {
@@ -207,7 +207,7 @@ export const LAYER_LENS_DATA: LocalizedProductPage = {
             [{ text: "callers p50 延迟", strong: true }, { text: "10 ms" }, { text: "10 ms" }],
             [{ text: "无改动 sync 耗时", strong: true }, { text: "增量扫描" }, { text: "1.5 s" }],
           ],
-          note: "测于 Apple Silicon（12 核 48 GB），39,451 文件参考仓库，ticket/feat/1 分支改动 20 个文件。",
+          note: "测于 39,451 文件参考仓库，ticket/feat/1 分支改动 20 个文件。",
         },
       },
       {
@@ -349,7 +349,7 @@ export const LAYER_LENS_DATA: LocalizedProductPage = {
               { text: "1.5 s" },
             ],
           ],
-          note: "Đo trên Apple Silicon (12 nhân, 48 GB) với monorepo 39,451 tệp và 20 tệp thay đổi trên nhánh ticket/feat/1.",
+          note: "Đo trên monorepo 39,451 tệp với 20 tệp thay đổi trên nhánh ticket/feat/1.",
         },
       },
       {

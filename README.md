@@ -6,10 +6,10 @@
 
 # RemGraph
 
-**The deterministic code graph engine for developers and AI agents.**
+**The local code graph engine for AI coding agents and developers.**
 
-_Millisecond codebase intelligence across every Git branch, in your team's own words._<br />
-_Tree-sitter AST · SQLite/FTS5 · Layer-Lens worktrees · 32 MB offline embeddings · Guard Hooks · Local Viewer UI — one native Rust binary._
+_Cut API token costs by 61% and keep agent context lean. Runs 100% locally with zero data leaving your machine, powered by deterministic call graphs, team terms, and verified business flows._<br />
+_One native Rust binary: millisecond queries, branch-isolated Layer-Lens worktrees, offline semantic search, Guard Hooks that keep agents on the graph, and a local Viewer UI._
 
 <p>
   <a href="https://remgraph.xyz"><img src="https://img.shields.io/badge/website-remgraph.xyz-047857?style=flat-square" alt="Website: remgraph.xyz" /></a>
@@ -27,15 +27,17 @@ _Tree-sitter AST · SQLite/FTS5 · Layer-Lens worktrees · 32 MB offline embeddi
 
 <p>
   <a href="#why-remgraph">Why RemGraph</a> ·
+  <a href="#use-cases">Use Cases</a> ·
   <a href="#install">Install</a> ·
-  <a href="#layer-lens-one-shared-index-for-every-branch-and-agent">Layer-Lens</a> ·
-  <a href="#terms-bridge-your-teams-words-to-code-names">Terms</a> ·
-  <a href="#flows-keep-every-change-inside-the-real-business-pipeline">Flows</a> ·
-  <a href="#agent-guard-hooks-keep-coding-agents-on-the-graph">Guard Hooks</a> ·
-  <a href="#remgraph-viewer-ui-visualize-your-codebase-locally">Viewer UI</a> ·
-  <a href="#benchmarks">Benchmarks</a> ·
   <a href="#quickstart">Quickstart</a> ·
   <a href="#mcp">MCP</a> ·
+  <a href="#agents-and-ides">Agents &amp; IDEs</a> ·
+  <a href="#benchmarks">Benchmarks</a> ·
+  <a href="#layer-lens-one-shared-index-across-git-worktrees">Layer-Lens</a> ·
+  <a href="#terms-map-team-language-to-code-symbols">Terms</a> ·
+  <a href="#flows-keep-changes-inside-the-real-business-pipeline">Flows</a> ·
+  <a href="#agent-guard-hooks-keep-coding-agents-on-the-graph">Guard Hooks</a> ·
+  <a href="#remgraph-viewer-ui-inspect-your-codebase-locally">Viewer UI</a> ·
   <a href="#documentation">Docs</a>
 </p>
 
@@ -43,7 +45,7 @@ _Tree-sitter AST · SQLite/FTS5 · Layer-Lens worktrees · 32 MB offline embeddi
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/site/public/rem-graph-overview-dark.svg" />
-  <img src="docs/site/public/rem-graph-overview-light.svg" width="960" alt="RemGraph architecture: inputs and domain knowledge flow into a single native Rust binary with MVCC SQLite/FTS5, Layer-Lens, 32 MB offline embeddings, and a shared daemon, serving MCP, CLI, Guard Hooks, and the local Browser Viewer." />
+  <img src="docs/site/public/rem-graph-overview-light.svg" width="960" alt="RemGraph architecture: source files and domain specs feed a single native Rust binary with MVCC SQLite/FTS5, Layer-Lens, offline embeddings, and a shared daemon, serving MCP, CLI, Guard Hooks, and RemGraph Viewer UI." />
 </picture>
 
 </div>
@@ -52,50 +54,70 @@ _Tree-sitter AST · SQLite/FTS5 · Layer-Lens worktrees · 32 MB offline embeddi
 
 > [!TIP]
 > **Index once. Isolate branches. Inspect flows.**
-> Run one shared daemon on `main` so review, planning, and docs agents query a clean codebase graph
-> in **9 ms**, while parallel coding agents open isolated `git worktree` layers in **8.1 s / 3.0 MiB**
-> — zero LLM calls, zero API keys, and zero source code leaving your machine.
+> Run one shared daemon on `main` and attach isolated `git worktree` layers in 8.1 s / 3.0 MiB each.
+> In live agent benchmarks on an unseen 2.49M LOC monorepo, RemGraph cut API tokens by **61.2%**
+> (**−80.9%** content tokens) with zero LLM calls, zero API keys, and zero source code leaving your
+> machine.
 
 ---
 
 ## Why RemGraph <a href="https://remgraph.xyz/engine"><img align="right" src="https://img.shields.io/static/v1?label=remgraph.xyz&message=/engine%20%E2%86%92&color=047857&labelColor=1e293b&style=flat-square" alt="Explore Engine on remgraph.xyz" /></a>
 
-Coding agents burn context windows running blind `rg` sweeps across large repositories, miss product
-vocabulary, stop cold at async event boundaries, and choke developer laptops whenever parallel
-`git worktree` sessions duplicate multi-gigabyte indexes.
+Coding agents waste context windows running wide `rg` sweeps across large repos. They miss team
+terminology, lose the trail at async events or queues, and eat gigabytes of RAM when parallel
+`git worktree` sessions duplicate the same index.
 
-RemGraph replaces ad-hoc text search with one persistent, local knowledge graph — symbols as
-byte-stable nodes, calls, imports, inheritance, and types as resolved edges — shipped inside a
-single native Rust binary with bundled SQLite, **38** language/template extractors, and native
-stdio/HTTP MCP for **15+** coding agents.
+RemGraph replaces ad-hoc text search with a persistent local code graph. Symbols are stored as
+byte-stable nodes; calls, imports, inheritance, and types are resolved edges. Everything ships in
+one native Rust binary with bundled SQLite, 38 language/template extractors, an optional 32 MB
+offline embedding model, and stdio/HTTP MCP for 15+ coding agents.
 
-### One local binary, three layers
+| Capability                                                                  | Problem it solves                                    | Measured result                                                                 |
+| :-------------------------------------------------------------------------- | :--------------------------------------------------- | :------------------------------------------------------------------------------ |
+| **Core Graph Engine**                                                       | Blind `rg` sweeps and full-file dumps                | **−61.2%** API tokens on 2.49M LOC; **13.7 ms** `callers` p50 on 424K LOC       |
+| [**Layer-Lens**](#layer-lens-one-shared-index-across-git-worktrees)         | Parallel worktrees duplicate GB-scale indexes        | **8.1 s · 3.0 MiB** per child layer (**980×** smaller on a 39k-file monorepo)   |
+| [**Terms**](#terms-map-team-language-to-code-symbols)                       | Specs use product phrases, not symbol names          | **17.3% → 96.4%** `explore` hit rate on declared phrases (0% held-out drift)    |
+| [**Business Flows**](#flows-keep-changes-inside-the-real-business-pipeline) | Static call graphs stop at events, queues, UI, tests | **55 / 55** production flows resolved on the 39k-file monorepo + CI drift gate  |
+| [**Agent Guard Hooks**](#agent-guard-hooks-keep-coding-agents-on-the-graph) | Agents fall back to `grep` and 1,000-line reads      | 3 project-local hooks across 4 clients (250-line / 25K-char read cap)           |
+| [**RemGraph Viewer UI**](#remgraph-viewer-ui-inspect-your-codebase-locally) | Deep call trees are hard to read in terminal text    | Embedded 10-view browser reader on `127.0.0.1` with SVG/PNG export              |
+| [**Shared daemon**](#shared-daemon-built-for-multi-agent-laptops)           | Multiple IDEs and agents fight over locks and RAM    | **70–525 MiB** incremental sync RAM (39k-file monorepo), zero-downtime fallback |
 
-| Layer                                                                         | Built for                        | What you get                                                                                                                                                            |
-| :---------------------------------------------------------------------------- | :------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Core Graph Engine**                                                         | Developers & AI agents           | Tree-sitter AST extraction, MVCC SQLite/FTS5, **9 ms p50** `callers`/`impact`, **32 MB** offline CPU embeddings (`potion-code-16M-v2`), Terms Gate, and Business Flows. |
-| [**Layer-Lens**](#layer-lens-one-shared-index-for-every-branch-and-agent)     | Parallel `git worktree` branches | One shared SQLite + mmap vector store on `main` with **3.0 MiB / 8.1 s** branch-isolated delta layers per ticket — **980× smaller** than copying the index.             |
-| [**RemGraph Viewer UI**](#remgraph-viewer-ui-visualize-your-codebase-locally) | Architecture & flow reviews      | Embedded **10-view** local browser reader on `127.0.0.1` for Symbol trails, Flow strips, Architecture Maps, Business Flows, Query Terms, Layer-Lens, and Dead Code.     |
+---
 
-### Six practical systems on top of the graph
+## Use cases <a href="https://remgraph.xyz/use-cases"><img align="right" src="https://img.shields.io/static/v1?label=remgraph.xyz&message=/use-cases%20%E2%86%92&color=047857&labelColor=1e293b&style=flat-square" alt="Explore Use Cases on remgraph.xyz" /></a>
 
-| System                                                                           | Problem solved                                       | Verified outcome                                                             |
-| :------------------------------------------------------------------------------- | :--------------------------------------------------- | :--------------------------------------------------------------------------- |
-| [**Layer-Lens**](#layer-lens-one-shared-index-for-every-branch-and-agent)        | Parallel worktrees duplicate GB-scale indexes        | **8.1 s · 3.0 MiB** per child layer (**980×** smaller, **10 ms** p50)        |
-| [**Terms Gate**](#terms-bridge-your-teams-words-to-code-names)                   | Product specs use team phrases, not symbol names     | **17% → 96%** `explore` hit rate on declared phrases (**0%** held-out drift) |
-| [**Business Flows**](#flows-keep-every-change-inside-the-real-business-pipeline) | Static graphs stop at events, queues, UI & e2e specs | **55 / 55** production flows resolved; diff-aware `flows touched` & CI gate  |
-| [**Agent Guard Hooks**](#agent-guard-hooks-keep-coding-agents-on-the-graph)      | Agents fall back to `grep` and dump 1,000-line files | **3** project-local hooks across **4** clients (`250`-line / `25K`-char cap) |
-| [**RemGraph Viewer UI**](#remgraph-viewer-ui-visualize-your-codebase-locally)    | Reading deep call trees in plain terminal output     | **10** visual views on loopback `127.0.0.1` with SVG & PNG export            |
-| [**Shared Daemon**](#shared-daemon-tuned-for-multi-agent-laptops)                | Multiple IDEs and agents fight over DB locks and RAM | **70–525 MiB** sync RAM (**10×–80×** lower), zero-downtime fallback          |
+Because RemGraph maintains a persistent code graph alongside `terms`, `flows`, and `layer-lens`, it
+fits into everyday workflows well beyond code search. Across every scenario below, agents read
+verified symbols and call paths instead of guessing from noisy grep dumps: cutting token bills,
+keeping context lean, staying 100% local with zero data leaks, speeding up delivery, and lowering
+laptop RAM/CPU load.
+
+| Use case                             | How RemGraph fits in                                                                                                                                                                            | Tools & views used                                          |
+| :----------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------- |
+| **Lean-context AI coding**           | Send agents compact skeletons, exact callers, and verified flows instead of 1,000-line file dumps. Cuts API tokens by 61.2% (−80.9% content tokens) and runs 100% locally with zero data leaks. | `rem_graph_explore`, `node`, `callers`, Guard Hooks         |
+| **Scoped feature knowledge base**    | Detect which feature or flow a commit touched and trigger doc/wiki refreshes only for that affected scope instead of regenerating the whole repo.                                               | `flows touched`, `impact`, `explore`                        |
+| **Fast local & PR code review**      | Check blast radius, exact callers, and touched business flows locally or in CI in milliseconds. Cheaper, faster, and safer than having an LLM guess side effects from a raw diff.               | `callers`, `impact`, `flows touched --base origin/main`     |
+| **Deterministic agent memory**       | Store team vocabulary in `terms` and end-to-end pipelines in `flows` so agents recall real system behavior from prompt one, anchored to live code instead of drifting vector memories.          | `terms`, `flows`, `flows check`, `rem_graph_explore`        |
+| **Safe dead-code cleanup**           | Audit unreferenced symbols with explicit exclusions and verify callers before deleting legacy modules.                                                                                          | RemGraph Viewer UI (`#/dead-code`), `callers`, `impact`     |
+| **Language migrations & Rust ports** | Porting a JS, Python, or Electron codebase to Rust or a native app? Trace entry points, cross-module edges, and business contracts across 38 languages before writing the new version.          | `#/architecture`, `#/flow`, `flows`, 38 language extractors |
+| **Parallel multi-agent delivery**    | Run concurrent coding, review, and docs agents on isolated `git worktree` layers (`8.1 s · 3.0 MiB` each) over one shared daemon without duplicating GB-scale indexes.                          | `init --parent`, `layers`, shared daemon                    |
+
+> [!TIP]
+> **Business Flows as reliable agent memory (and what comes next):**
+> Many teams adopt external agent-memory tools and end up fighting stale, unverified notes. Because
+> RemGraph `flows` live in Git and stay verified against real symbols in CI (`rem-graph flows check`),
+> they give agents trustworthy operational memory out of the box.
+> **On the roadmap:** extending `flows` to link directly to `plan.md` and design specs, so coding
+> agents read both the live code path and the product decisions behind it.
 
 ---
 
 ## Install <a href="https://remgraph.xyz/download"><img align="right" src="https://img.shields.io/static/v1?label=remgraph.xyz&message=/download%20%E2%86%92&color=047857&labelColor=1e293b&style=flat-square" alt="Download RemGraph on remgraph.xyz" /></a>
 
-### Verified release installer
+### Release installer (recommended)
 
-Downloads the matching platform archive, verifies its SHA-256 checksum against `SHA256SUMS`, and
-installs the native `rem-graph` binary:
+Downloads the prebuilt archive for your platform, verifies its SHA-256 checksum against
+`SHA256SUMS`, and installs the `rem-graph` binary:
 
 ```sh
 # Linux / macOS
@@ -107,14 +129,14 @@ curl -fsSL https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scrip
 irm https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/install.ps1 | iex
 ```
 
-The installer also fetches the **32 MB** `potion-code-16M-v2` static embedding table (pinned by
-revision and SHA-256) for offline CPU semantic search. Set `REM_GRAPH_NO_MODEL=1` to skip or
-`REM_GRAPH_MODEL_PATH` for a custom location
+The installer also fetches the optional 32 MB `potion-code-16M-v2` static embedding table (pinned
+by revision and SHA-256) for offline CPU semantic search. Set `REM_GRAPH_NO_MODEL=1` to skip it or
+`REM_GRAPH_MODEL_PATH` to point to a custom location
 ([details](https://remgraph.xyz/docs/guide/install#the-semantic-search-model)).
 
-### Build from Git
+### Build from source
 
-SQLite is bundled — no system SQLite headers required:
+SQLite is bundled, so no system SQLite headers are needed:
 
 ```bash
 cargo install --locked --git https://github.com/HungNguyenThac/rem-graph rem-graph-rs
@@ -137,8 +159,8 @@ $env:REM_GRAPH_VERSION = "vX.Y.Z"
 irm https://raw.githubusercontent.com/HungNguyenThac/rem-graph/vX.Y.Z/scripts/install.ps1 | iex
 ```
 
-Prebuilt native archives published on GitHub Releases (Linux static musl linked with `mimalloc`;
-macOS and Windows native builds):
+Prebuilt archives published on GitHub Releases (Linux static musl linked with `mimalloc`; native
+macOS and Windows builds):
 
 | Platform            | Target                       | Archive   |
 | :------------------ | :--------------------------- | :-------- |
@@ -162,12 +184,201 @@ gh attestation verify rem-graph-X.Y.Z-x86_64-unknown-linux-musl.tar.gz \
 
 ---
 
-## Layer-Lens: one shared index for every branch and agent <a href="https://remgraph.xyz/layer-lens"><img align="right" src="https://img.shields.io/static/v1?label=remgraph.xyz&message=/layer-lens%20%E2%86%92&color=047857&labelColor=1e293b&style=flat-square" alt="Explore Layer-Lens on remgraph.xyz" /></a>
+## Quickstart <a href="https://remgraph.xyz/docs/guide/quick-start"><img align="right" src="https://img.shields.io/static/v1?label=remgraph.xyz&message=/docs/guide/quick-start%20%E2%86%92&color=047857&labelColor=1e293b&style=flat-square" alt="Read Quick Start on remgraph.xyz" /></a>
 
-Per-folder code indexes break down the moment you spin up parallel `git worktree` sessions.
-**Layer-Lens** fixes this at the storage layer: one physical SQLite store and one memory-mapped
-vector segment live under `main`, while each branch worktree opens a lightweight, strictly isolated
-**lens** onto that shared base.
+Index a repository and run your first queries in under two minutes:
+
+```bash
+cd /path/to/project
+rem-graph init .                                        # build index (files, nodes, edges)
+rem-graph status .                                      # health check (-v / --json for stats)
+rem-graph search "main" -p .                            # exact symbol matches with file & line
+rem-graph explore "startup and configuration flow" -p . # verbatim source + call trails + flows
+REM_GRAPH_UI=1 rem-graph ui                             # open RemGraph Viewer UI on 127.0.0.1:4747
+```
+
+Pick the command that matches what you already know:
+
+| What you know                     | Command                                                    |
+| :-------------------------------- | :--------------------------------------------------------- |
+| An exact symbol name              | `search`, `node`, `callers`, `callees`, `impact`           |
+| The behavior, not the symbol name | `semantic`, then pass returned symbols into graph commands |
+| "How does X work" across files    | `explore` with one plain sentence or 2–4 identifiers       |
+| A declared business pipeline      | `flows list` · `flows show <id>` · `flows touched`         |
+| Visual call trails & module map   | `REM_GRAPH_UI=1 rem-graph ui`                              |
+
+Full subcommand list: [CLI Reference](https://remgraph.xyz/docs/reference/cli).
+
+---
+
+## MCP <a href="https://remgraph.xyz/docs/reference/mcp"><img align="right" src="https://img.shields.io/static/v1?label=remgraph.xyz&message=/docs/reference/mcp%20%E2%86%92&color=047857&labelColor=1e293b&style=flat-square" alt="Read MCP Reference on remgraph.xyz" /></a>
+
+RemGraph ships a native stdio and HTTP MCP server that works with 15+ coding agents. Register it
+manually in any MCP client:
+
+```json
+{
+  "mcpServers": {
+    "rem-graph": {
+      "command": "rem-graph",
+      "args": ["serve", "--mcp"]
+    }
+  }
+}
+```
+
+Or print the exact client-specific snippet without writing any files using
+`rem-graph install --print-config <client>` (for example `cursor`, `copilot-cli`, or `jetbrains`).
+
+- **Multi-project routing:** resolves workspaces via `projectPath`, client roots, or workspace
+  adoption over one shared daemon per repository.
+- **Protocol & tool surface:** negotiates MCP protocol versions `2024-11-05` through stateless
+  `2026-07-28`. Customize exposed tools with `REM_GRAPH_MCP_TOOLS`
+  ([MCP Reference](https://remgraph.xyz/docs/reference/mcp)).
+- **Global-only MCP clients:** GitHub Copilot CLI, JetBrains IDEs, Hermes Agent, and Antigravity's
+  MCP registry (`~/.gemini/config/mcp_config.json`) only read user-wide files, so configure them
+  using the snippet above.
+
+---
+
+## Agents and IDEs <a href="https://remgraph.xyz/docs/guide/agents"><img align="right" src="https://img.shields.io/static/v1?label=remgraph.xyz&message=/docs/guide/agents%20%E2%86%92&color=047857&labelColor=1e293b&style=flat-square" alt="Read Agents Guide on remgraph.xyz" /></a>
+
+Wire a repository for your coding agents and build the index in one command:
+
+```bash
+rem-graph install --target=auto --yes --init
+rem-graph install --target=claude,antigravity,codex,grok-build --yes --init
+rem-graph init --target=kiro .
+rem-graph init --target=zed .
+```
+
+`rem-graph install`, `rem-graph uninstall`, and `rem-graph skill` are **project-local only**. They
+reject `--global` and ignore user-profile overrides (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`), so
+user-wide configs are never touched.
+
+- **Workspace MCP, skill & root instructions:** writes project-local MCP config, the embedded agent
+  skill, and root instruction blocks (`AGENTS.md` / `CLAUDE.md`) for Claude Code, Cursor / Grok
+  Build, Codex CLI, OpenCode, Gemini CLI, Kiro, Zed, VS Code, Trae, Qoder, and Zuno. Claude entries
+  set `"alwaysLoad": true` so tools are available on the first prompt.
+- **Project-local Guard Hooks (4 clients):** installed by default for Claude Code (`.claude/`),
+  Antigravity (`.agents/`), Codex (`.codex/`), and Cursor / Grok Build (`.cursor/`). Pass
+  `--no-hooks` to skip hooks, or remove everything with `rem-graph uninstall --target=auto --yes`.
+
+<details>
+<summary>Step-by-step setup runbook, Claude plugin &amp; agent playbook</summary>
+
+#### Agent setup runbook
+
+1. Check `rem-graph --version` (and `node --version` for Guard Hooks). Install the binary if
+   missing.
+2. Run `rem-graph install --target=auto --yes --init` from the repository root.
+3. Verify:
+   - `rem-graph status .` prints `OK (...)` (read and search guards activate once
+     `.rem-graph/rem-graph.db` or `.rem-graph/layer.json` exists).
+   - `rem-graph skill status` prints `current`.
+   - Hook files exist in `.claude/settings.json`, `.agents/hooks.json`, `.codex/hooks.json`, or
+     `.cursor/hooks.json`.
+   - `AGENTS.md` and `CLAUDE.md` contain the `<!-- REM_GRAPH_START -->` ... `<!-- REM_GRAPH_END -->`
+     block.
+4. Client-specific activation:
+   - **Codex:** trust the project and run `/hooks` inside Codex to approve `.codex/hooks.json`.
+   - **Antigravity:** add `rem-graph` (`command: "rem-graph"`, `args: ["serve", "--mcp"]`, no `type`
+     field) once to `~/.gemini/config/mcp_config.json`. Local `.agents/skills/` and
+     `.agents/hooks.json` are already installed.
+   - **All clients:** restart the IDE or agent to load the MCP server and hooks.
+
+#### Optional Claude Code plugin distribution
+
+```text
+/plugin marketplace add HungNguyenThac/rem-graph
+/plugin install large-read-guard@rem-graph-tools
+/reload-plugins
+```
+
+#### Manage the embedded skill after upgrades
+
+```bash
+rem-graph skill install --yes
+rem-graph skill status
+rem-graph skill update --dry-run --diff
+```
+
+#### Compact playbook for coding agents
+
+1. Run `rem-graph status <project>` before research (`-v` or `--json` only when full stats are
+   needed).
+2. Start narrow: `rem_graph_node` reads a known symbol with its trails, `rem_graph_search` finds
+   partial names, and `rem_graph_semantic` finds unknown ones.
+3. Use `rem_graph_explore` for call paths, architecture questions, or multi-file flows
+   (`mode: "skeleton"` to locate first).
+4. Run `rem_graph_impact` before editing any shared symbol.
+5. When an answer opens with `Flows this question names`, extend those steps instead of building a
+   parallel path.
+6. When a team phrase misses and you find the real symbol, add it to `.rem-graph/terms.json`.
+7. Trust the structural index; re-read only files reported stale.
+8. Use `rem-graph sync <project>` for incremental catch-up; run full `index` only when needed.
+
+</details>
+
+Guides: [Agents & IDEs](https://remgraph.xyz/docs/guide/agents) ·
+[MCP Reference](https://remgraph.xyz/docs/reference/mcp) ·
+[`editors/zed/README.md`](editors/zed/README.md).
+
+---
+
+## Benchmarks <a href="https://remgraph.xyz/benchmarks"><img align="right" src="https://img.shields.io/static/v1?label=remgraph.xyz&message=/benchmarks%20%E2%86%92&color=047857&labelColor=1e293b&style=flat-square" alt="View Interactive Benchmarks on remgraph.xyz" /></a>
+
+Benchmarked across four pinned public repos (`fd`, `express`, `tokio` 93K LOC,
+`microsoft/TypeScript` 424K LOC) and an unseen 2.49M LOC private enterprise monorepo (11,842 code
+files, 273K nodes, 842K edges), compared against `no-mcp` (`glob` + `rg` + `read`), CodeGraph TS
+([colbymchenry/codegraph](https://github.com/colbymchenry/codegraph), `v1.6.7`), CodeGraph Rust
+([sunerpy/codegraph-rust](https://github.com/sunerpy/codegraph-rust), `v0.57.1`), and Jakedismo
+([Jakedismo/codegraph-rust](https://github.com/Jakedismo/codegraph-rust), `1.0.0`).
+
+### 1. Live AI agent token efficiency (`o200k_base`, isolated MCP sandboxes, 0 tool leaks)
+
+| Benchmark Suite                                                           | Metric                         | [![RemGraph](https://img.shields.io/badge/RemGraph-047857?style=flat-square)](https://remgraph.xyz/benchmarks) |  `no-mcp` (`rg`+`read`)  |  CodeGraph TS (`v1.6.7`)  | CodeGraph Rust (`v0.57.1`) |
+| :------------------------------------------------------------------------ | :----------------------------- | :------------------------------------------------------------------------------------------------------------: | :----------------------: | :-----------------------: | :------------------------: |
+| **Private Monorepo (2.49M LOC)**<br>_9 tasks: 3 Code · 3 Domain · 3 Flow_ | **Pass rate**                  |                                                   **9 / 9**                                                    |          8 / 9           |           6 / 9           |           9 / 9            |
+|                                                                           | **Total API tokens**           |                                           **78,281** _(**−61.2%**)_                                            |         201,603          |     267,352 _(3.4×)_      |      444,907 _(5.7×)_      |
+|                                                                           | **Actual content tokens**      |                                           **34,624** _(**−80.9%**)_                                            |         181,449          |     238,621 _(6.9×)_      |     372,504 _(10.8×)_      |
+|                                                                           | **Business-flow tasks (3)**    |                                         **23,349 tok** _(**−82.3%**)_                                          |       131,957 tok        |        198,776 tok        |        273,563 tok         |
+|                                                                           | **Raw context chars**          |                                                   **87.1K**                                                    |     235.0K _(2.7×)_      |      440.1K _(5.1×)_      |      584.6K _(6.7×)_       |
+| **Public `tokio` (93K LOC)**<br>_9 tasks: 6 Code · 3 Domain_              | **Pass / API tokens**          |                                                **9/9 · 63,017**                                                |    9/9 · **52,158**¹     |       9/9 · 80,275        |       9/9 · 119,669        |
+|                                                                           | **Content tokens / Raw chars** |                                             **27,663 · 45.3K ch**                                              |    46,465 · 40.2K ch     |    65,852 · 194.4K ch     |     81,233 · 176.2K ch     |
+| **Multi-File Research Audit**<br>_2.49M LOC, 10-pt rubric_                | **Quality / API tokens**       |                                      **9.5/10 · 198,937**² _(100% paths)_                                      | 7.5/10 · 232,881 _(88%)_ | 9.5/10 · 319,437 _(100%)_ |      6.5/10 · 206,747      |
+
+_¹ On memorized public repos (`tokio`), `no-mcp` pays zero MCP schema tokens (`52.2K` vs `63.0K` uncached total). RemGraph still sends 40.5% fewer content tokens (`27.7K` vs `46.5K`) in fewer turns (`3` vs `4`). On the unseen 2.49M LOC monorepo, `no-mcp` jumps 3.87× while RemGraph scales 1.24×._
+_² Measured with Terms, Business Flows, and Guard Hooks enabled. See [Benchmark Comparison](https://remgraph.xyz/docs/dev/benchmark-comparison) for full single-shot logs and methodology._
+
+### 2. Indexing, query latency, RAM & capabilities
+
+| Dimension                                    | [![RemGraph](https://img.shields.io/badge/RemGraph-047857?style=flat-square)](https://remgraph.xyz/benchmarks) | CodeGraph TS (`v1.6.7`)            | CodeGraph Rust (`v0.57.1`)          | Jakedismo (`1.0.0`)                |
+| :------------------------------------------- | :------------------------------------------------------------------------------------------------------------- | :--------------------------------- | :---------------------------------- | :--------------------------------- |
+| **Runtime & footprint**                      | **Native Rust · 61.3 MiB · 7.8 ms** startup                                                                    | Node 22 + WASM · 233.4 MiB · 74 ms | Native Rust · 63.0 MiB · **7.1 ms** | Native Rust + SurrealKV · 62.6 MiB |
+| **External LLM / API required**              | **No** (local CPU + 32 MB model download)                                                                      | No                                 | No                                  | Yes (LLM-bound queries)            |
+| **MCP `tools/list` schema (`o200k`)**        | **1,025 tok** (5 tools) / 1,197 (6 w/ flows)                                                                   | **465 tok** (1 tool)               | 1,378 tok (4 tools)                 | 940 tok (4 tools)                  |
+| **`callers` / `impact` p50 (424K LOC)**      | **13.7 ms / 15.9 ms** (**11–12 MiB** RSS)                                                                      | 94.8 ms / 94.7 ms (65–67 MiB)      | 125.9 ms / 128.4 ms (173 MiB)       | Non-deterministic                  |
+| **`node` / `search` p50 (424K LOC)**         | **13.1 ms / 11.9 ms**                                                                                          | 118.9 ms / 93.0 ms                 | 29.3 ms / 29.1 ms                   | –                                  |
+| **`explore` p50 (`--skeleton`)**             | **136 ms** (424K) · **18.9 ms** dir (2.49M)                                                                    | 511 ms (338 MiB RSS)               | 204 ms (177 MiB RSS)                | –                                  |
+| **Cold index — `TypeScript` (424K LOC)**     | **17.9 s** (AST) / **22.0 s** (+sem, 624 MiB)                                                                  | 86.0 s (1.84 GiB RSS)              | **14.8 s** (AST-only, 507 MiB)      | **Timeout (>180 s)**               |
+| **Cold index — 2.49M LOC (Peak RAM · Wall)** | **1.09 GiB** · 157–195 s _(+100% semantic)_                                                                    | 5.62 GiB · **60.1 s** _(AST-only)_ | 1.53 GiB · 115.5 s _(AST-only)_     | Did not finish                     |
+| **Incremental `sync` (424K: 1 / 10 files)**  | **60–68 ms / 6.2 s** (522 MiB)                                                                                 | 173.7 s / **Timeout (>180 s)**     | 185 ms / 19.4 s (1.0 GiB)           | –                                  |
+| **Multi-worktree (`layer-lens`)**            | **Yes** (**8.1 s · +3.0 MiB**, 980× smaller)                                                                   | No (full copy per worktree)        | No (full copy per worktree)         | No                                 |
+| **Domain `terms`, `flows` & Guard Hooks**    | **Yes** (17.3% → 96.4% hit, CI checks, 3 hooks)                                                                | No                                 | No                                  | No                                 |
+| **`callers` graph parity (Jaccard)**         | **1.000** vs CodeGraph Rust (all 4 public repos)                                                               | 0.498–0.942                        | 1.000 (reference)                   | –                                  |
+
+Interactive charts and task breakdown: [remgraph.xyz/benchmarks](https://remgraph.xyz/benchmarks) ·
+Full methodology and raw runs:
+[Benchmark Comparison](https://remgraph.xyz/docs/dev/benchmark-comparison).
+
+---
+
+## Layer-Lens: one shared index across git worktrees <a href="https://remgraph.xyz/layer-lens"><img align="right" src="https://img.shields.io/static/v1?label=remgraph.xyz&message=/layer-lens%20%E2%86%92&color=047857&labelColor=1e293b&style=flat-square" alt="Explore Layer-Lens on remgraph.xyz" /></a>
+
+Per-folder code indexes break down once you run parallel `git worktree` sessions. Layer-Lens puts
+one physical SQLite store and one memory-mapped vector segment under `main`, while each branch
+worktree opens a lightweight, branch-isolated **lens** on top of that base.
 
 ```text
 main                    ── root layer: clean snapshot served by the main daemon
@@ -175,31 +386,21 @@ main                    ── root layer: clean snapshot served by the main dae
      └─ ticket/<f>/1    ── delta layer: stores only rows this branch changes (+3.0 MiB)
 ```
 
-### How it works
+Child branches store only their own changed rows, share the base embeddings without copying them,
+and keep every CLI command, MCP tool, and Viewer screen working unchanged. While child layers exist,
+root `sync` only commits from a clean `main` worktree so scratch edits never leak downward. Child
+sync pauses during `git merge` or `git rebase` (retrying every 30 s) and re-anchors with
+`rem-graph sync --reanchor` or `[layers] reanchor = "auto"`.
 
-1. **Single physical MVCC store:** Versioned base tables (`l_nodes`, `l_edges`, `l_files`,
-   `l_chunks`, …) track `rid`, `layer`, `born`, and `died` alongside `hidden` tombstones and
-   `layer_lens` ancestor pins. Child branches store _only_ their own delta rows.
-2. **Per-connection SQLite lens, zero query rewrite:** Opening any worktree materializes temporary
-   exclusion tables, plain-named views (`nodes`, `edges`, `files`, `chunks`), and `INSTEAD OF`
-   triggers. Every CLI command, MCP tool, and Viewer screen runs unchanged at **10 ms** p50.
-3. **Shared memory-mapped vector segment:** One 64-byte-aligned segment
-   (`vectors/root-<epoch>-<rev>.seg`) is mapped once in RAM and masked by each child's ancestor pin
-   — embeddings are never copied per worktree.
-4. **Clean-root guard & rebase safety:** While child layers exist, root `sync` only commits from a
-   clean `main` worktree so uncommitted scratch edits never leak downward. Child sync pauses cleanly
-   during `git merge` or `git rebase` (retrying every 30 s) and re-anchors via
-   `rem-graph sync --reanchor` or `[layers] reanchor = "auto"`.
+### Measured impact (20-file ticket on a 39,451-file monorepo, 20,039 indexed source files)
 
-### Measured impact: separate copy vs. Layer-Lens (20-file ticket on a 39,451-file monorepo)
-
-| Metric                                 | Separate full index |                     Layer-Lens child (`init --parent`) | Advantage               |
-| :------------------------------------- | ------------------: | -----------------------------------------------------: | :---------------------- |
-| Index creation time                    |               261 s |                                              **8.1 s** | **32× faster**          |
-| Extra disk space                       |           2,949 MiB |                                            **3.0 MiB** | **980× smaller**        |
-| Peak RSS during creation               |             1.4 GiB |                                            **391 MiB** | **3.6× lower RAM**      |
-| `callers` latency (p50)                |               10 ms |                                              **10 ms** | Zero view overhead      |
-| Branch isolation (`Click 8.1.7` proof) |       Manual copies | **Exact** (`unstyle:591` vs `plain_terminal_text:603`) | Zero cross-branch bleed |
+| Metric                  | Separate full index |    Layer-Lens child (`init --parent`) | Advantage               |
+| :---------------------- | ------------------: | ------------------------------------: | :---------------------- |
+| Index creation time     |               261 s |                             **8.1 s** | **32× faster**          |
+| Extra disk space        |           2,949 MiB |                           **3.0 MiB** | **980× smaller**        |
+| Peak RSS during setup   |             1.4 GiB |                           **391 MiB** | **3.6× lower RAM**      |
+| `callers` latency (p50) |               10 ms |                             **10 ms** | Zero view overhead      |
+| Branch isolation        |       Manual copies | **Exact** (per-worktree caller graph) | Zero cross-branch bleed |
 
 ```bash
 rem-graph init ~/src/app                                # 1. index main once (root + daemon)
@@ -211,32 +412,43 @@ rem-graph layers prune --merged -p ~/src/app            # 5. clean up merged bra
 ```
 
 <details>
-<summary>Multi-agent workflows unlocked on <code>main</code> and parallel worktrees</summary>
+<summary>Storage internals &amp; multi-agent workflows</summary>
 
-- **Risk & blast-radius audit on `main`:** Review agents query `callers`, `impact`, and `flows`
-  against the clean `main` daemon in **9 ms** before a pull request even opens.
-- **Grounded ticket & spec authoring on `main`:** Planning agents combine `explore`, `terms`, and
-  `flows` to attach exact files, symbols to extend, and `note` constraints from day one.
-- **Living architecture docs on `main`:** Documentation agents refresh module maps and onboarding
-  guides directly from the deterministic graph instead of letting wikis drift.
-- **Concurrent multi-agent ticket delivery:** Run 5–10 isolated `ticket/<feature>/<id>` worktrees
-  at **8.1 s / 3.0 MiB** each — full visibility into `main` plus local branch edits, invisible to
-  sibling agents and `main`.
+#### How Layer-Lens works under the hood
+
+1. **Single MVCC SQLite store:** versioned base tables (`l_nodes`, `l_edges`, `l_files`,
+   `l_chunks`) track `rid`, `layer`, `born`, and `died` alongside `hidden` tombstones and
+   `layer_lens` ancestor pins.
+2. **Zero query rewrite:** opening a worktree creates temporary exclusion tables, standard views
+   (`nodes`, `edges`, `files`, `chunks`), and `INSTEAD OF` triggers so existing queries run at
+   10 ms p50 unchanged.
+3. **Shared mmap vectors:** one 64-byte-aligned segment (`vectors/root-<epoch>-<rev>.seg`) is mapped
+   once in RAM and filtered by each child's ancestor pin.
+
+#### Multi-agent workflows on `main` and parallel worktrees
+
+- **Pre-PR risk audits on `main`:** review agents run `callers`, `impact`, and `flows` against the
+  clean `main` daemon (9 ms p50 on the 39k-file monorepo) before a PR opens.
+- **Grounded specs on `main`:** planning agents combine `explore`, `terms`, and `flows` to attach
+  exact files, symbols to extend, and `note` guardrails from the start.
+- **Living docs on `main`:** documentation agents refresh module maps straight from the graph.
+- **Parallel ticket worktrees:** run 5–10 isolated `ticket/<feature>/<id>` worktrees at
+  8.1 s / 3.0 MiB each, seeing `main` plus local edits with no cross-agent bleed.
 
 </details>
 
 Guide: [Layer-Lens](https://remgraph.xyz/docs/guide/layer-lens) · Schema:
 [Data Model](https://remgraph.xyz/docs/dev/data-model#layered-storage) · CLI flags:
-[CLI Reference](https://remgraph.xyz/docs/reference/cli#rem-graph-init---parent--child-layers-of-one-index)
+[CLI Reference](https://remgraph.xyz/docs/reference/cli#rem-graph-init---parent--child-layers-of-one-index).
 
 ---
 
-## Terms: bridge your team's words to code names <a href="https://remgraph.xyz/search"><img align="right" src="https://img.shields.io/static/v1?label=remgraph.xyz&message=/search%20%E2%86%92&color=047857&labelColor=1e293b&style=flat-square" alt="Explore Terms Gate on remgraph.xyz" /></a>
+## Terms: map team language to code symbols <a href="https://remgraph.xyz/search"><img align="right" src="https://img.shields.io/static/v1?label=remgraph.xyz&message=/search%20%E2%86%92&color=047857&labelColor=1e293b&style=flat-square" alt="Explore Terms Gate on remgraph.xyz" /></a>
 
-Tickets, specs, and Slack threads say `"sign up"`, `"payment slip"`, or `"ansi escape stripping"`,
-while the codebase says `EnrollmentController.create`, `ReceiptService`, and `strip_ansi`. A **term**
-connects your team's domain language to exact code symbols in one line so `explore` and `semantic`
-land on the verified anchor on the first try — with zero LLM calls.
+Tickets and specs say `"sign up"`, `"payment slip"`, or `"ansi escape stripping"`, while the code
+says `EnrollmentController.create`, `ReceiptService`, and `strip_ansi`. A **term** maps your team's
+phrase to exact symbols in one line. When a query includes a declared phrase, **Terms Gate** jumps
+straight to the verified anchor on the first try with no LLM calls.
 
 `.rem-graph/terms.json`
 
@@ -251,40 +463,42 @@ land on the verified anchor on the first try — with zero LLM calls.
 }
 ```
 
-### Measured accuracy on a 39,451-file production monorepo
+### Measured accuracy (39,451-file monorepo, 20,039 indexed source files)
 
-| Query set (84 terms, 328 queries)                | RemGraph (without terms) | RemGraph (with terms) | `sunerpy/codegraph-rust` |
-| :----------------------------------------------- | -----------------------: | --------------------: | -----------------------: |
-| Declared team phrases (`explore` hit)            |                    17.3% |             **96.4%** |                      10% |
-| Declared team phrases (`semantic` top-5 hit)     |                     4.2% |             **71.4%** |                        – |
-| Held-out flow phrases without a term (`explore`) |                **23.7%** |             **23.7%** |                       7% |
-| 60 commit tasks (plain-English anchor recall)    |                **57.7%** |             **57.7%** |                       7% |
+| Query set (84 terms, 328 queries)                | RemGraph (without terms) | RemGraph (with terms) | CodeGraph Rust |
+| :----------------------------------------------- | -----------------------: | --------------------: | -------------: |
+| Declared team phrases (`explore` hit)            |                    17.3% |             **96.4%** |            10% |
+| Declared team phrases (`semantic` top-5 hit)     |                     4.2% |             **71.4%** |              – |
+| Held-out flow phrases without a term (`explore`) |                **23.7%** |             **23.7%** |             7% |
+| 60 commit tasks (plain-English anchor recall)    |                **57.7%** |             **57.7%** |             7% |
 
-- **Zero distortion on unmapped queries:** Held-out phrases stay identical at **23.7%** — Terms Gate
-  only fires when a declared phrase appears, then hands off to BM25/FTS5, the optional **32 MB**
-  CPU-only `minishlab/potion-code-16M-v2` static model, and exact tree-sitter graph traversal.
-- **Multilingual & diacritic-tolerant:** With `[terms] ignore_diacritics = true`, `cafe` matches
-  `café` and unaccented Vietnamese matches accented phrases. Matching operates on whole words (it
-  does not segment unspaced Chinese or Japanese text).
-- **CI-checked, zero drift:** Run `rem-graph terms check -p .` in CI to fail loudly whenever a
-  mapped symbol is renamed or deleted (`rem-graph terms guide` for authoring conventions). Opt out
-  of embeddings anytime via `REM_GRAPH_SEMANTIC=0` or `REM_GRAPH_NO_MODEL=1`.
+- **No distortion on unmapped queries:** held-out phrases stay identical at 23.7%. Terms Gate only
+  triggers when a declared phrase matches, then hands off to BM25/FTS5, the optional 32 MB offline
+  `minishlab/potion-code-16M-v2` model, and exact tree-sitter traversal.
+- **Multilingual and diacritic-tolerant:** with `[terms] ignore_diacritics = true`, `cafe` matches
+  `café` and unaccented Vietnamese matches accented phrases. Matching works on whole words (it does
+  not segment unspaced Chinese or Japanese text).
+- **Checked in CI:** run `rem-graph terms check -p .` in CI to catch renamed or deleted symbols
+  (`rem-graph terms guide` prints authoring conventions). Disable embeddings anytime with
+  `REM_GRAPH_SEMANTIC=0` or `REM_GRAPH_NO_MODEL=1`.
 
-Guide: [Project Terms](https://remgraph.xyz/docs/guide/terms) · Benchmark methodology:
-[Benchmark Comparison](https://remgraph.xyz/docs/dev/benchmark-comparison)
+Guide: [Terms](https://remgraph.xyz/docs/guide/terms) · Benchmark methodology:
+[Benchmark Comparison](https://remgraph.xyz/docs/dev/benchmark-comparison).
 
 ---
 
-## Flows: keep every change inside the real business pipeline <a href="https://remgraph.xyz/docs/guide/flows"><img align="right" src="https://img.shields.io/static/v1?label=remgraph.xyz&message=/docs/guide/flows%20%E2%86%92&color=047857&labelColor=1e293b&style=flat-square" alt="Read Business Flows guide on remgraph.xyz" /></a>
+## Flows: keep changes inside the real business pipeline <a href="https://remgraph.xyz/docs/guide/flows"><img align="right" src="https://img.shields.io/static/v1?label=remgraph.xyz&message=/docs/guide/flows%20%E2%86%92&color=047857&labelColor=1e293b&style=flat-square" alt="Read Business Flows guide on remgraph.xyz" /></a>
 
 Static call graphs stop at runtime boundaries: event buses, queues, dependency-injected interfaces,
-UI screens, config files, and end-to-end tests. A **business flow** declares those connected
-landmarks once with explicit `note` guardrails right where a contributor or coding agent would
-otherwise build a parallel path.
+UI screens, config files, and end-to-end tests. A **Business Flow** declares those connected
+landmarks once, with explicit `note` guardrails right where a developer or coding agent might
+otherwise create a duplicate code path.
 
-> **Flows vs. Terms:** A **term** answers _"which symbol do these domain words mean?"_ and expands
-> search recall. A **flow** answers _"what else belongs to this behavior?"_ once a symbol or flow
-> phrase matches — flow `phrases` control flow display and never alter search recall.
+> **Business Flows vs. Terms:** a **term** answers _"which symbol do these domain words mean?"_ and
+> boosts search recall. A **Business Flow** answers _"what else belongs to this behavior?"_ once a
+> symbol or flow phrase matches. Flow `phrases` control display only and never change search recall.
+> (In RemGraph Viewer UI, **Execution Flow** `#/flow` traces static A → B call paths, while
+> **Business Flows** `#/flows` renders these declared pipelines.)
 
 `.rem-graph/flows/student-enrollment.json`
 
@@ -311,75 +525,75 @@ otherwise build a parallel path.
 }
 ```
 
-- **Guardrails surfaced automatically:** Matching a multi-word phrase opens `explore` with
-  `### Flows this question names` (steps, `path:line`, `via`, and `note`) ahead of source code.
-  `node` and `impact` show step badges; `flows show <id>` and `rem_graph_flow` inspect the full or
-  compact `--outline` skeleton.
-- **Diff-aware review & CI zero-drift:** Scaffold from any entry symbol with
-  `rem-graph flows draft <symbol> -p .`, review touched pipelines before merge with
+- **Guardrails appear before code:** matching a multi-word phrase opens `explore` with
+  `### Flows this question names` (steps, `path:line`, `via`, and `note`) ahead of source snippets.
+  `node` and `impact` show step badges; `flows show <id>` and `rem_graph_flow` inspect the full flow
+  or compact `--outline`.
+- **Diff-aware review and CI checks:** scaffold from any entry symbol with
+  `rem-graph flows draft <symbol> -p .`, inspect touched pipelines before merge with
   `rem-graph flows touched -p . --base origin/main`, and gate CI with `rem-graph flows check -p .`
-  (**55 / 55** production flows resolved cleanly on the reference monorepo).
-- **Git-tracked team specs:** Store flows in a versioned folder (for example `docs/flows`) via
-  `[flows] dir = "docs/flows"` in `.rem-graph/config.toml` — edits take effect immediately with no
-  re-sync required.
+  (55 / 55 production flows resolved cleanly on the 39k-file monorepo).
+- **Git-tracked specs:** store flows in a versioned directory (such as `docs/flows`) via
+  `[flows] dir = "docs/flows"` in `.rem-graph/config.toml`. Edits apply immediately without
+  re-syncing.
 
-Guide: [Business Flows](https://remgraph.xyz/docs/guide/flows)
+Guide: [Business Flows](https://remgraph.xyz/docs/guide/flows).
 
 ---
 
 ## Agent Guard Hooks: keep coding agents on the graph <a href="https://remgraph.xyz/hooks"><img align="right" src="https://img.shields.io/static/v1?label=remgraph.xyz&message=/hooks%20%E2%86%92&color=047857&labelColor=1e293b&style=flat-square" alt="Explore Agent Guard Hooks on remgraph.xyz" /></a>
 
-Even with MCP connected, coding agents default to raw `rg`/`grep` loops and full-file reads that
-burn context windows. `rem-graph install --target=auto --yes --init` installs **three project-local
-hooks** across **Claude Code** (`.claude/`), **Antigravity** (`.agents/`), **Codex** (`.codex/`),
-and **Cursor / Grok Build** (`.cursor/`) — with zero edits to global user configs:
+Even with MCP connected, coding agents still slip back into raw `rg` loops and 1,000-line file
+reads. `rem-graph install --target=auto --yes --init` installs three project-local hooks across
+Claude Code (`.claude/`), Antigravity (`.agents/`), Codex (`.codex/`), and Cursor / Grok Build
+(`.cursor/`), without touching global user configs:
 
-| Hook                      | Trigger                                              | What it enforces                                                                                                                                                                                             |
-| :------------------------ | :--------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`search-method-guard`** | `PreToolUse` (`Bash`, `Grep`, `explore`, `semantic`) | Redirects structural `rg`/`grep` on indexed code to `rem_graph_search`/`node`/`callers`, blocks single-symbol `explore` misuse, and enforces `maxSnippetLines: 0` on `semantic`.                             |
-| **`large-read-guard`**    | `PreToolUse` (`Read`, `read_file`, `view_file`)      | Caps reads over **250 lines** or **25,000 chars** to **200-line** slices; for oversized Markdown (`.md`), runs `rem-graph node <path> --symbols-only --strict` and embeds the heading outline automatically. |
-| **`ponytail`**            | `SessionStart`, `UserPromptSubmit`, `SubagentStart`  | Bundled minimal-diff discipline (`lite`, `full` default, `ultra`; `stop ponytail` to pause) that auto-dedupes if you already have Ponytail installed globally.                                               |
+| Hook                      | Trigger                                              | What it enforces                                                                                                                                                                                                    |
+| :------------------------ | :--------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **`search-method-guard`** | `PreToolUse` (`Bash`, `Grep`, `explore`, `semantic`) | Redirects structural `rg`/`grep` on indexed code to `rem_graph_search`/`node`/`callers`, blocks single-symbol `explore` misuse, and requires `maxSnippetLines: 0` on `semantic`.                                    |
+| **`large-read-guard`**    | `PreToolUse` (`Read`, `read_file`, `view_file`)      | Caps reads over 250 lines or 25,000 chars to 200-line slices. For long Markdown files, runs `rem-graph node <path> --symbols-only --strict` and attaches the heading outline automatically.                         |
+| **`ponytail`**            | `SessionStart`, `UserPromptSubmit`, `SubagentStart`  | Prompt-discipline hook that nudges agents toward small, focused diffs instead of sweeping rewrites (`lite`, default `full`, or `ultra`; type `stop ponytail` to pause). Auto-dedupes if already installed globally. |
 
-Pass `--no-hooks` to skip hook installation, or remove everything cleanly with
-`rem-graph uninstall --target=auto --yes`. Guide:
-[Agent Guard Hooks](https://remgraph.xyz/docs/guide/hooks).
+Pass `--no-hooks` to skip hooks, or remove them with `rem-graph uninstall --target=auto --yes`.
+Guide: [Agent Guard Hooks](https://remgraph.xyz/docs/guide/hooks).
 
 ---
 
-## RemGraph Viewer UI: visualize your codebase locally <a href="https://remgraph.xyz/viewer"><img align="right" src="https://img.shields.io/static/v1?label=remgraph.xyz&message=/viewer%20%E2%86%92&color=047857&labelColor=1e293b&style=flat-square" alt="Explore RemGraph Viewer UI on remgraph.xyz" /></a>
+## RemGraph Viewer UI: inspect your codebase locally <a href="https://remgraph.xyz/viewer"><img align="right" src="https://img.shields.io/static/v1?label=remgraph.xyz&message=/viewer%20%E2%86%92&color=047857&labelColor=1e293b&style=flat-square" alt="Explore RemGraph Viewer UI on remgraph.xyz" /></a>
 
-Visualize any indexed repository — your own or an unfamiliar one — straight from `.rem-graph/` in
-your browser. The entire Svelte bundle is embedded inside the `rem-graph` binary and served strictly
-on loopback (`127.0.0.1:4747`) with `Host` and `Origin` verification on every request.
+Browse any indexed repository directly from `.rem-graph/` in your browser. The Svelte app is
+embedded inside the `rem-graph` binary and binds strictly to loopback (`127.0.0.1:4747`) with
+`Host` and `Origin` checks on every request.
 
 ```bash
-REM_GRAPH_UI=1 rem-graph ui                # open local viewer on 127.0.0.1:4747
+REM_GRAPH_UI=1 rem-graph ui                # open RemGraph Viewer UI on 127.0.0.1:4747
 REM_GRAPH_UI=1 rem-graph ui --no-open      # print URL without launching a browser
 REM_GRAPH_UI=1 rem-graph ui --read-only    # disable all disk writes (trails, flows, terms)
 ```
 
-| Priority | View                        | Route                   | What you inspect                                                                                                                              |
-| :------: | :-------------------------- | :---------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------- |
-|    1     | **Start**                   | `#/`                    | Index composition, high-fan-in symbols, entry points, language breakdown, and live summaries for Flows, Terms, Layer-Lens, and Saved trails.  |
-|    2     | **Symbol & Type Hierarchy** | `#/symbol`              | Three-pane reader: callers on the left, verbatim source with call-site gutter links in the center, callees + 3-hop blast radius on the right. |
-|    3     | **Execution Flow**          | `#/flow`                | Directed A → B call strips with confidence signals, synthesized boundary hops, and `Ctrl+K / ⌘K` instant path search.                         |
-|    4     | **Architecture Map**        | `#/architecture`        | Dependency-layered module map with file-level cycles, cross-module edge counts, and one-click SVG / PNG export.                               |
-|    5     | **Business Flows**          | `#/flows`               | Declared end-to-end pipelines grouped by role (`confirmed` vs `hypothetical`) with `via` and `note` guardrails.                               |
-|    6     | **Query Terms**             | `#/terms`               | Interactive inspection of `.rem-graph/terms.json`, BM25 + semantic rerank hits, and match provenance.                                         |
-|    7     | **Layer-Lens**              | `#/layers`              | Active root and worktree child layers, parent pins, branch isolation state, and delta footprint.                                              |
-|    8     | **Dead Code & File**        | `#/dead-code`, `#/file` | Unreferenced symbol audit with explicit exclusions, verbatim file reader, and saved reading trails (`.rem-graph/ui/trails/`).                 |
+| Order | View                        | Route                   | What you inspect                                                                                                                                |
+| :---: | :-------------------------- | :---------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------- |
+|   1   | **Start**                   | `#/`                    | Index composition, high-fan-in symbols, entry points, language breakdown, and live summaries for Flows, Terms, Layer-Lens, and saved trails.    |
+|   2   | **Symbol & Type Hierarchy** | `#/symbol`              | Three-pane reader: callers on the left, verbatim source with call-site gutter links in the center, callees and 3-hop blast radius on the right. |
+|   3   | **Execution Flow**          | `#/flow`                | Static A → B call strips with confidence signals, synthesized boundary hops, and `Ctrl+K / ⌘K` path search.                                     |
+|   4   | **Architecture Map**        | `#/architecture`        | Dependency-layered module map with file-level cycles, cross-module edge counts, and one-click SVG/PNG export.                                   |
+|   5   | **Business Flows**          | `#/flows`               | Declared end-to-end pipelines grouped by role (`confirmed` vs `hypothetical`) with `via` and `note` guardrails.                                 |
+|   6   | **Terms**                   | `#/terms`               | Interactive view of `.rem-graph/terms.json`, BM25 + semantic rerank hits, and match provenance.                                                 |
+|   7   | **Layer-Lens**              | `#/layers`              | Active root and worktree child layers, parent pins, branch isolation state, and delta footprint.                                                |
+|   8   | **Dead Code & File**        | `#/dead-code`, `#/file` | Unreferenced symbol audit with explicit exclusions, verbatim file reader, and saved reading trails (`.rem-graph/ui/trails/`).                   |
 
-Guide: [Browser Viewer](https://remgraph.xyz/docs/guide/viewer) · Reference:
-[Viewer UI Reference](https://remgraph.xyz/docs/reference/ui)
+Guide: [RemGraph Viewer UI](https://remgraph.xyz/docs/guide/viewer) · Reference:
+[Viewer UI Reference](https://remgraph.xyz/docs/reference/ui).
 
 ---
 
-## Shared daemon: tuned for multi-agent laptops <a href="https://remgraph.xyz/docs/guide/keeping-current"><img align="right" src="https://img.shields.io/static/v1?label=remgraph.xyz&message=/docs/guide/keeping-current%20%E2%86%92&color=047857&labelColor=1e293b&style=flat-square" alt="Read Keeping Current guide on remgraph.xyz" /></a>
+## Shared daemon: built for multi-agent laptops <a href="https://remgraph.xyz/docs/guide/keeping-current"><img align="right" src="https://img.shields.io/static/v1?label=remgraph.xyz&message=/docs/guide/keeping-current%20%E2%86%92&color=047857&labelColor=1e293b&style=flat-square" alt="Read Keeping Current guide on remgraph.xyz" /></a>
 
-Instead of locking an embedded database to a single client, RemGraph runs **one shared local
-daemon** per index (or per region in a layered store). It coordinates live file watching,
-incremental sync (**0.65 s** no-op, **1.9 s** single-file edit, **70–525 MiB** peak RAM), warm
-query caches, and the 32 MB embedding table under one OS-locked writer.
+Instead of letting IDEs and agents fight over SQLite write locks, RemGraph runs one shared local
+daemon per index (or per region in a layered store). On the 39k-file reference monorepo, that single
+OS-locked writer handles file watching, incremental sync (0.65 s no-op, 1.9 s single-file edit,
+70–525 MiB peak RAM; 60–68 ms single-file sync on `TypeScript` 424K LOC), warm query caches, and the
+32 MB embedding table.
 
 Three settings in `.rem-graph/config.toml` hot-reload without restarting:
 
@@ -390,53 +604,22 @@ memory_limit_mb = 1536    # exit cleanly to return RAM past this threshold; 0 di
 log_retention_days = 7    # prune daemon.log entries older than N days; 0 keeps all
 ```
 
-- **Concurrent IDEs & agents (`share_queries`):** Keep Claude Code, Cursor, Zed, Codex, and CLI
-  connected at once while loading caches and embeddings only once in RAM.
-- **All-day laptop stability (`memory_limit_mb`):** After large pulls or rebases, the daemon exits
-  cleanly to return RAM while active MCP sessions answer reads in-process with **zero dropped tool
-  calls**.
-- **Unattended `main` hubs (`log_retention_days`):** `daemon.log` prunes itself at startup and
-  every 24 hours. For stateless CI jobs, set `REM_GRAPH_NO_DAEMON=1`; clear a stale lock safely with
+- **Shared caches (`share_queries`):** Claude Code, Cursor, Zed, Codex, and CLI stay connected at
+  once while loading caches and embeddings only once in RAM.
+- **Bounded laptop memory (`memory_limit_mb`):** after heavy pulls or rebases, the daemon exits
+  cleanly to return RAM while active MCP sessions answer reads in-process with zero dropped tool
+  calls.
+- **Self-pruning logs (`log_retention_days`):** `daemon.log` prunes itself at startup and every 24
+  hours. For stateless CI jobs, set `REM_GRAPH_NO_DAEMON=1`; clear a stale lock with
   `rem-graph unlock .`.
 
-Guide: [Keeping Current](https://remgraph.xyz/docs/guide/keeping-current)
-
----
-
-## Benchmarks <a href="https://remgraph.xyz/docs/dev/benchmark-comparison"><img align="right" src="https://img.shields.io/static/v1?label=remgraph.xyz&message=/docs/dev/benchmark-comparison%20%E2%86%92&color=047857&labelColor=1e293b&style=flat-square" alt="Read Benchmark Comparison on remgraph.xyz" /></a>
-
-Evaluated on the same **39,451-file** production monorepo (**20,039** indexed source files, **362K**
-nodes, **1.08M** edges) against [sunerpy/codegraph-rust](https://github.com/sunerpy/codegraph-rust)
-and [Jakedismo/codegraph-rust](https://github.com/Jakedismo/codegraph-rust):
-
-| Capability                                | [![RemGraph](https://img.shields.io/badge/RemGraph-047857?style=flat-square)](https://remgraph.xyz) | sunerpy/codegraph-rust                 | Jakedismo/codegraph-rust                  |
-| :---------------------------------------- | :-------------------------------------------------------------------------------------------------- | :------------------------------------- | :---------------------------------------- |
-| Architecture                              | Deterministic graph + 32 MB static embeddings + Layer-Lens                                          | Deterministic graph, no semantic model | SurrealDB graph + embeddings + LLM agents |
-| External LLM / API required               | **No** (100% local, CPU-only)                                                                       | No                                     | Yes (Ollama, OpenAI, Anthropic, …)        |
-| Concurrent multi-agent access             | **Yes** (shared warm daemon + WAL + fallback)                                                       | Single-process CLI / separate readers  | Single-client embedded lock               |
-| Multi-worktree index (`layer-lens`)       | **Yes** (**8.1 s · 3.0 MiB** / ticket; clean `main` hub)                                            | No (full copy per worktree)            | No                                        |
-| `callers` / `impact` latency (p50 / p95)  | **9 ms / 23–26 ms** (**245× faster**)                                                               | 2.2 s / 25.6 s                         | Non-deterministic (LLM-bound)             |
-| `search` / `node` / `callees` (p50)       | **8–9 ms** (**25× faster**)                                                                         | 215 ms                                 | –                                         |
-| `explore` latency (p50)                   | **239 ms** (`72 ms` locate)                                                                         | 1.8 s                                  | –                                         |
-| Plain-English locate (name / file recall) | **58% / 63%** (**82%** hits ≥1 target file)                                                         | 7% / 4% (5% hit)                       | Requires LLM provider                     |
-| Project vocabulary (`terms`)              | **Yes** (**17% → 96%** on declared phrases)                                                         | No (10%)                               | No                                        |
-| Business flows (`flows`)                  | **Yes** (`touched`, `check`, `draft`; 55/55 verified)                                               | No                                     | No                                        |
-| Incremental `sync` (no-op / 1 / 50 files) | **0.65 s / 1.9 s / 12.9 s**                                                                         | 3.3 s / 7.7 s / 28.7 s                 | –                                         |
-| Peak RAM while syncing                    | **70–525 MiB** (**10×–80× lower**)                                                                  | 5.5–5.7 GiB                            | –                                         |
-| Cold full index (20,039 files)            | **223 s** wall / **477 s** CPU (**1.5 GiB** RSS)                                                    | 231 s wall / 924 s CPU (1.9 GiB RSS)   | Did not finish in 70 min                  |
-| Guard Hooks & Local Viewer UI             | **Yes** (3 project-local hooks + 10-view loopback UI)                                               | No                                     | No                                        |
-
-On deterministic caller graphs, RemGraph matches `sunerpy/codegraph-rust` symbol for symbol
-(Jaccard **1.000** across all 57 compared caller sets and identical exact-name hit@1 **0.88**)
-while answering up to **245× faster**, cutting cold-index CPU nearly in half, and using **10×–80×
-less RAM** during sync. Full methodology and raw runs:
-[Benchmark Comparison](https://remgraph.xyz/docs/dev/benchmark-comparison).
+Guide: [Keeping Current](https://remgraph.xyz/docs/guide/keeping-current).
 
 ---
 
 ## Supported languages <a href="https://remgraph.xyz/docs/reference/languages"><img align="right" src="https://img.shields.io/static/v1?label=remgraph.xyz&message=/docs/reference/languages%20%E2%86%92&color=047857&labelColor=1e293b&style=flat-square" alt="Read Supported Languages on remgraph.xyz" /></a>
 
-RemGraph parses **38 code and template language IDs** into one unified graph schema:
+RemGraph parses 38 code and template language IDs into one unified graph schema:
 
 | Category                   | Supported languages & frameworks                                                                                          |
 | :------------------------- | :------------------------------------------------------------------------------------------------------------------------ |
@@ -444,180 +627,36 @@ RemGraph parses **38 code and template language IDs** into one unified graph sch
 | **Web & Scripting**        | TypeScript · TSX · JavaScript · JSX · Python · Ruby · PHP · Lua · Elixir · OCaml · Haskell · Bash · ArkTS · Pascal · CFML |
 | **Templates & Frameworks** | Vue · Svelte · Astro · HTML / Embedded Templates · Godot (`GDScript`, `.tscn`, `.tres`, `project.godot`) · Tauri IPC      |
 
-Tier boundaries and resolution rules: [Supported Languages](https://remgraph.xyz/docs/reference/languages) · Godot extraction:
+Tier boundaries and resolution rules:
+[Supported Languages](https://remgraph.xyz/docs/reference/languages) · Godot extraction:
 [Godot Support](https://remgraph.xyz/docs/reference/godot).
 
 ---
 
-## Quickstart <a href="https://remgraph.xyz/docs/guide/quick-start"><img align="right" src="https://img.shields.io/static/v1?label=remgraph.xyz&message=/docs/guide/quick-start%20%E2%86%92&color=047857&labelColor=1e293b&style=flat-square" alt="Read Quick Start on remgraph.xyz" /></a>
+## Determinism and safety <a href="https://remgraph.xyz/docs/privacy"><img align="right" src="https://img.shields.io/static/v1?label=remgraph.xyz&message=/docs/privacy%20%E2%86%92&color=047857&labelColor=1e293b&style=flat-square" alt="Read Privacy & Local-First on remgraph.xyz" /></a>
 
-```bash
-cd /path/to/project
-rem-graph init .                                        # build index (files, nodes, edges)
-rem-graph status .                                      # compact health check (-v / --json for details)
-rem-graph search "main" -p .                            # exact symbol matches with file & line
-rem-graph explore "startup and configuration flow" -p . # verbatim source + call trails + flows
-REM_GRAPH_UI=1 rem-graph ui                             # open 10-view local browser viewer
-```
+RemGraph enforces byte-stable node IDs, canonical golden fixtures, deterministic ordering,
+project-contained filesystem access, loopback-only Viewer serving, and fail-closed ambiguity
+handling. Incremental `sync` is continuously verified against clean full rebuilds. Static graphs
+cannot see reflection, dynamic dispatch, or event buses on their own, which is why
+[Business Flows](#flows-keep-changes-inside-the-real-business-pipeline) let you declare those
+boundaries explicitly.
 
-Pick the right query for what you already know:
-
-| What you know                     | Command                                                    |
-| :-------------------------------- | :--------------------------------------------------------- |
-| An exact symbol name              | `search`, `node`, `callers`, `callees`, `impact`           |
-| The behavior, not the symbol name | `semantic`, then feed returned symbols into graph commands |
-| "How does X work" across files    | `explore` with one plain sentence or 2–4 identifiers       |
-| The business workflow             | `flows list` · `flows show <id>` · `flows touched`         |
-| Visual exploration & module map   | `REM_GRAPH_UI=1 rem-graph ui`                              |
-
-For the full list of lifecycle, query, flows, terms, and Layer-Lens commands, see the
-[CLI Reference](https://remgraph.xyz/docs/reference/cli) under [Documentation](#documentation).
-
----
-
-## MCP <a href="https://remgraph.xyz/docs/reference/mcp"><img align="right" src="https://img.shields.io/static/v1?label=remgraph.xyz&message=/docs/reference/mcp%20%E2%86%92&color=047857&labelColor=1e293b&style=flat-square" alt="Read MCP Reference on remgraph.xyz" /></a>
-
-Auto-configure supported coding agents in one command:
-
-```bash
-rem-graph install --yes
-rem-graph install --yes --init
-rem-graph install --target=codex,claude,kiro --yes
-```
-
-Or register the stdio server manually in any MCP client:
-
-```json
-{
-  "mcpServers": {
-    "rem-graph": {
-      "command": "rem-graph",
-      "args": ["serve", "--mcp"]
-    }
-  }
-}
-```
-
-- **15+ supported clients:** Claude Code, Cursor, Codex CLI, OpenCode, Gemini CLI, Antigravity IDE,
-  Kiro, Zed, VS Code (GitHub Copilot), GitHub Copilot CLI, JetBrains IDEs, Trae, Qoder, Hermes
-  Agent, and Zuno.
-- **Ready from prompt one:** Respects `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, sets `alwaysLoad: true`
-  for Claude Code and `deferTools: "never"` for Copilot CLI.
-- **Multi-project & modern MCP:** Resolves projects via `projectPath`, client roots, or workspace
-  adoption over one shared daemon per project; negotiates protocol versions `2024-11-05` through
-  stateless `2026-07-28`. Customize exposed tools via `REM_GRAPH_MCP_TOOLS`
-  ([MCP Reference](https://remgraph.xyz/docs/reference/mcp)).
-
----
-
-## Agents and IDEs <a href="https://remgraph.xyz/docs/guide/agents"><img align="right" src="https://img.shields.io/static/v1?label=remgraph.xyz&message=/docs/guide/agents%20%E2%86%92&color=047857&labelColor=1e293b&style=flat-square" alt="Read Agents Guide on remgraph.xyz" /></a>
-
-Install project-local MCP configuration, the embedded agent skill, root instructions (`AGENTS.md`
-and `CLAUDE.md`), and all three [Agent Guard Hooks](#agent-guard-hooks-keep-coding-agents-on-the-graph)
-for detected clients (**Claude Code**, **Antigravity**, **Codex**, **Cursor / Grok Build**) and
-initialize the index in one step (`rem-graph install` is project-local only and never touches
-user-wide configs):
-
-```bash
-rem-graph install --target=auto --yes --init
-rem-graph install --target=claude,antigravity,codex,grok-build --yes --init
-rem-graph init --target=kiro .
-rem-graph init --target=zed .
-```
-
-Remove the same project setup with `rem-graph uninstall --target=auto --yes`.
-
-<details>
-<summary>Step-by-step install runbook for AI agents</summary>
-
-1. **Check or install the binary:** run `rem-graph --version` (and `node --version` for hooks). If
-   `rem-graph` is missing, run
-   `curl -fsSL https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/install.sh | sh`
-   (macOS/Linux) or
-   `irm https://raw.githubusercontent.com/HungNguyenThac/rem-graph/main/scripts/install.ps1 | iex`
-   (Windows).
-2. **Run one-shot project setup from the repo root:**
-   `rem-graph install --target=auto --yes --init` (or explicit
-   `--target=claude,antigravity,codex,grok-build`).
-3. **Verify everything is in place:**
-   - Index: `rem-graph status .` prints `OK (...)` (pass `-v` or `--json` for full stats; read and
-     search guards activate once `.rem-graph/rem-graph.db` or `.rem-graph/layer.json` exists).
-   - Skill: `rem-graph skill status` shows `current`.
-   - Hooks: check `.claude/settings.json` (Claude Code), `.agents/hooks.json` (Antigravity),
-     `.codex/hooks.json` (Codex), or `.cursor/hooks.json` (Cursor / Grok Build).
-   - Root docs: confirm `<project>/AGENTS.md` and `<project>/CLAUDE.md` contain the
-     `<!-- REM_GRAPH_START -->` … `<!-- REM_GRAPH_END -->` block.
-4. **Client-specific activation:**
-   - **Codex:** trust the project and run `/hooks` inside Codex to approve `.codex/hooks.json`.
-   - **Antigravity:** ensure `rem-graph` (`command: "rem-graph"`, `args: ["serve", "--mcp"]`, no
-     `type` field) is registered once in `~/.gemini/config/mcp_config.json` (Antigravity MCP is
-     global-only; local `.agents/skills/` and `.agents/hooks.json` are already installed).
-   - **All clients:** restart the agent/IDE to load the new MCP server and hooks.
-
-</details>
-
-**Optional Claude Code plugin distribution:**
-
-```text
-/plugin marketplace add HungNguyenThac/rem-graph
-/plugin install large-read-guard@rem-graph-tools
-/reload-plugins
-```
-
-**Manage the embedded agent skill after upgrades:**
-
-```bash
-rem-graph skill install --yes
-rem-graph skill status
-rem-graph skill update --dry-run --diff
-```
-
-<details>
-<summary>Compact playbook for coding agents</summary>
-
-1. Run `rem-graph status <project>` before research (add `-v` or `--json` only when full stats or
-   machine-readable fields are needed).
-2. Start narrow: `rem_graph_node` reads a known name with its trails; `rem_graph_search` finds a
-   partial name and `rem_graph_semantic` an unknown one.
-3. Use `rem_graph_explore` for call paths, architecture questions, or multi-file flows
-   (`mode: "skeleton"` to locate).
-4. Run `rem_graph_impact` before editing any shared symbol.
-5. When an answer opens with `Flows this question names`, extend those steps instead of writing a
-   parallel implementation.
-6. When a domain phrase missed and the real symbol was found, record the pair in
-   `.rem-graph/terms.json`.
-7. Trust the structural index; re-read only files explicitly reported stale.
-8. Use `rem-graph sync <project>` for ordinary catch-up; rebuild with `index` only when required.
-
-</details>
-
-Integration references: [CLI Reference](https://remgraph.xyz/docs/reference/cli), [MCP Reference](https://remgraph.xyz/docs/reference/mcp), and
-[`editors/zed/README.md`](editors/zed/README.md).
-
----
-
-## Determinism & safety <a href="https://remgraph.xyz/docs/privacy"><img align="right" src="https://img.shields.io/static/v1?label=remgraph.xyz&message=/docs/privacy%20%E2%86%92&color=047857&labelColor=1e293b&style=flat-square" alt="Read Privacy & Local-First on remgraph.xyz" /></a>
-
-RemGraph enforces byte-stable node IDs, canonical golden fixtures, SQLite schema parity,
-deterministic ordering, project-contained filesystem access, loopback-only Viewer UI serving, and
-fail-closed ambiguity handling. Incremental `sync` is continuously verified against clean full
-rebuilds. Static graphs cannot observe reflection, dynamic dispatch, or event buses on their own —
-declare [business flows](#flows-keep-every-change-inside-the-real-business-pipeline) to document
-those boundaries explicitly. See [Data Model](https://remgraph.xyz/docs/dev/data-model),
+See [Data Model](https://remgraph.xyz/docs/dev/data-model),
 [Equivalence](https://remgraph.xyz/docs/dev/equivalence), and [`SECURITY.md`](SECURITY.md).
 
 <details>
 <summary>Troubleshooting quick reference</summary>
 
-| Symptom                                              | Likely cause                                                 | Fix                                                                                                                          |
-| :--------------------------------------------------- | :----------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------- |
-| `explore` misses a team phrase                       | Phrase not declared, invalid `terms.json`, or model missing  | Add a [term](#terms-bridge-your-teams-words-to-code-names); run `rem-graph terms check -p .` and `rem-graph status . --json` |
-| Flow step is `missing`, `ambiguous`, or `moved`      | Symbol renamed or shared across files                        | Run `rem-graph flows check -p .`, then update `symbol` or set `file`                                                         |
-| Answer opens with "edited since the last index sync" | Files modified after last sync                               | Read the listed files; run `rem-graph sync .` if no watcher is active                                                        |
-| Root `sync` refuses and lists modified paths         | Active child layers exist while `main` worktree is dirty     | Commit or stash on `main`; reads continue answering from the last clean sync                                                 |
-| Worktree asks for `init --parent`                    | Branch has no registered layer yet                           | Run `rem-graph init <worktree> --parent <parent>`                                                                            |
-| Daemon restarts after a heavy sync                   | Footprint crossed `memory_limit_mb` and recycled RAM cleanly | Raise `memory_limit_mb` (or `0` to disable); inspect `daemon.log`                                                            |
-| Stale lock after an abrupt crash                     | Previous daemon exited while holding the lock                | Run `rem-graph unlock .`                                                                                                     |
+| Symptom                                              | Likely cause                                                 | Fix                                                                                                                      |
+| :--------------------------------------------------- | :----------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------- |
+| `explore` misses a team phrase                       | Phrase not declared, invalid `terms.json`, or model missing  | Add a [term](#terms-map-team-language-to-code-symbols); run `rem-graph terms check -p .` and `rem-graph status . --json` |
+| Flow step is `missing`, `ambiguous`, or `moved`      | Symbol renamed or shared across files                        | Run `rem-graph flows check -p .`, then update `symbol` or set `file`                                                     |
+| Answer opens with "edited since the last index sync" | Files modified after last sync                               | Read the listed files; run `rem-graph sync .` if no watcher is active                                                    |
+| Root `sync` refuses and lists modified paths         | Active child layers exist while `main` worktree is dirty     | Commit or stash on `main`; reads keep answering from the last clean sync                                                 |
+| Worktree asks for `init --parent`                    | Branch has no registered layer yet                           | Run `rem-graph init <worktree> --parent <parent>`                                                                        |
+| Daemon restarts after a heavy sync                   | Footprint crossed `memory_limit_mb` and recycled RAM cleanly | Raise `memory_limit_mb` (or `0` to disable); inspect `daemon.log`                                                        |
+| Stale lock after an abrupt crash                     | Previous daemon exited while holding the lock                | Run `rem-graph unlock .`                                                                                                 |
 
 More diagnostics: [Troubleshooting](https://remgraph.xyz/docs/reference/troubleshooting).
 
@@ -635,25 +674,25 @@ make check
 ```
 
 `make check` (`make ci`) runs the full local verification pipeline; `make ui-check` verifies, tests,
-and byte-checks the embedded Viewer UI bundle; `make pre-ci` adds release packaging and smoke tests.
-Read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`AGENTS.md`](AGENTS.md) before opening a pull
-request.
+and byte-checks the embedded RemGraph Viewer UI bundle; `make pre-ci` adds release packaging and
+smoke tests. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`AGENTS.md`](AGENTS.md) before opening
+a pull request.
 
 ## Documentation <a href="https://remgraph.xyz/docs/"><img align="right" src="https://img.shields.io/static/v1?label=remgraph.xyz&message=/docs/%20%E2%86%92&color=047857&labelColor=1e293b&style=flat-square" alt="Browse Docs on remgraph.xyz" /></a>
 
-Full documentation, interactive guides (EN / ZH / VI), and architecture references live at
+Full documentation, guides (EN / ZH / VI), and architecture references live at
 **[remgraph.xyz/docs](https://remgraph.xyz/docs/)**:
 
 | Guides (`remgraph.xyz`)                                                                       | Deep References (`remgraph.xyz`)                                                                                                                                                    |
 | :-------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [Quick start](https://remgraph.xyz/docs/guide/quick-start) — index & query in 2 minutes       | [Documentation home](https://remgraph.xyz/docs/) — complete docs & guide map                                                                                                        |
 | [Layer-Lens](https://remgraph.xyz/docs/guide/layer-lens) — multi-worktree branch isolation    | [Architecture](https://remgraph.xyz/docs/dev/architecture) — workspace & runtime architecture                                                                                       |
-| [Project terms](https://remgraph.xyz/docs/guide/terms) — domain vocabulary mapping            | [CLI Reference](https://remgraph.xyz/docs/reference/cli) — complete CLI subcommands, flags & examples                                                                               |
-| [Business flows](https://remgraph.xyz/docs/guide/flows) — declared pipelines & CI checks      | [MCP Reference](https://remgraph.xyz/docs/reference/mcp) — transports, tools & client setup                                                                                         |
-| [Agent Guard Hooks](https://remgraph.xyz/docs/guide/hooks) — read/search guards & ponytail    | [Browser Viewer Reference](https://remgraph.xyz/docs/reference/ui) — RemGraph Viewer UI reference                                                                                   |
-| [Browser Viewer](https://remgraph.xyz/docs/guide/viewer) — 10-view local UI guide             | [Data Model](https://remgraph.xyz/docs/dev/data-model) — SQLite schema & layered storage                                                                                            |
+| [Terms](https://remgraph.xyz/docs/guide/terms) — domain vocabulary mapping                    | [CLI Reference](https://remgraph.xyz/docs/reference/cli) — complete CLI subcommands, flags & examples                                                                               |
+| [Business Flows](https://remgraph.xyz/docs/guide/flows) — declared pipelines & CI checks      | [MCP Reference](https://remgraph.xyz/docs/reference/mcp) — transports, tools & client setup                                                                                         |
+| [Agent Guard Hooks](https://remgraph.xyz/docs/guide/hooks) — read/search guards & ponytail    | [Viewer UI Reference](https://remgraph.xyz/docs/reference/ui) — RemGraph Viewer UI reference                                                                                        |
+| [RemGraph Viewer UI](https://remgraph.xyz/docs/guide/viewer) — 10-view local UI guide         | [Data Model](https://remgraph.xyz/docs/dev/data-model) — SQLite schema & layered storage                                                                                            |
 | [Keeping current](https://remgraph.xyz/docs/guide/keeping-current) — shared daemon & sync     | [Supported Languages](https://remgraph.xyz/docs/reference/languages) — 38 language IDs & boundaries                                                                                 |
-| [Configuration](https://remgraph.xyz/docs/guide/configuration) — `config.toml` & env vars     | [Benchmark Comparison](https://remgraph.xyz/docs/dev/benchmark-comparison) — three-way benchmark data                                                                               |
+| [Configuration](https://remgraph.xyz/docs/guide/configuration) — `config.toml` & env vars     | [Benchmark Comparison](https://remgraph.xyz/docs/dev/benchmark-comparison) — multi-tool benchmark data                                                                              |
 | [Privacy & local-first](https://remgraph.xyz/docs/privacy) — zero telemetry & air-gap posture | [Equivalence](https://remgraph.xyz/docs/dev/equivalence) · [Troubleshooting](https://remgraph.xyz/docs/reference/troubleshooting) · [`UPSTREAM.md`](docs/upstream-sync/UPSTREAM.md) |
 
 ## Acknowledgments

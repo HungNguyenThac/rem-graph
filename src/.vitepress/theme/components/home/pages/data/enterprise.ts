@@ -76,7 +76,7 @@ export const ENTERPRISE_DATA: LocalizedProductPage = {
             [{ text: "callers p50 latency", strong: true }, { text: "10 ms" }, { text: "10 ms" }],
             [{ text: "Unchanged sync", strong: true }, { text: "incremental" }, { text: "1.5 s" }],
           ],
-          note: "Measured on Apple Silicon (12 cores, 48 GB) across a 39,451-file monorepo (20,039 indexed source files, 20 changed files).",
+          note: "Measured across a 39,451-file monorepo (20,039 indexed source files, 20 changed files).",
         },
       },
       {
@@ -245,7 +245,7 @@ export const ENTERPRISE_DATA: LocalizedProductPage = {
             [{ text: "callers p50 延迟", strong: true }, { text: "10 ms" }, { text: "10 ms" }],
             [{ text: "无变更同步耗时", strong: true }, { text: "增量扫描" }, { text: "1.5 s" }],
           ],
-          note: "Apple Silicon（12 核，48 GB）实测：39,451 文件单仓（20,039 索引源码文件，子分支变更 20 文件）。",
+          note: "实测于 39,451 文件单仓（20,039 索引源码文件，子分支变更 20 文件）。",
         },
       },
       {
@@ -415,7 +415,7 @@ export const ENTERPRISE_DATA: LocalizedProductPage = {
               { text: "1.5 s" },
             ],
           ],
-          note: "Đo trên Apple Silicon (12 nhân, 48 GB) với monorepo 39,451 tệp (20,039 tệp mã nguồn, 20 tệp thay đổi trên nhánh con).",
+          note: "Đo trên monorepo 39,451 tệp (20,039 tệp mã nguồn, 20 tệp thay đổi trên nhánh con).",
         },
       },
       {

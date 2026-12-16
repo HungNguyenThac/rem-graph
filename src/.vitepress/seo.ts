@@ -45,30 +45,32 @@ export const LOCALE_SEO: Record<
   zh: {
     lang: "zh-CN",
     ogLocale: "zh_CN",
-    homeTitle: "RemGraph — 本机确定性代码图谱与多工作树 Layer-Lens",
-    description: "本机确定性代码图谱、项目术语表、业务流程与多工作树 Layer-Lens，支持 CLI 与 MCP。",
+    homeTitle: "RemGraph — 节省 61% AI Agent Token | 本机代码图谱与 Layer-Lens",
+    description:
+      "为 AI agent 节省 61% API Token（内容降 80.9%），100% 本机零数据外泄：Layer-Lens 隔离多分支工作树、Terms 映射团队术语、Flows 校验业务链路，原生 MCP 接入 15+ 编码助手。",
     ogImage: "/og/rem-graph-zh.png",
-    ogImageAlt: "RemGraph：本机确定性代码图谱、Terms、Flows、多工作树 Layer-Lens 与 CLI/MCP 架构图",
+    ogImageAlt:
+      "RemGraph：节省 61% AI Agent Token 的本机确定性代码图谱、Terms、Flows、多工作树 Layer-Lens 与 CLI/MCP 架构图",
   },
   en: {
     lang: "en",
     ogLocale: "en_US",
-    homeTitle: "RemGraph — Local Code Graph & Branch-Isolated Layer-Lens",
+    homeTitle: "RemGraph — Cut AI Agent Tokens by 61% | Local Code Graph & Layer-Lens",
     description:
-      "Local-first deterministic code graph, project vocabulary, business flows, and branch-isolated Layer-Lens for CLI and MCP.",
+      "Cut AI agent API tokens by 61% (−80.9% content), 100% local with zero data leaks: branch-isolated Layer-Lens worktrees, team Terms, verified Business Flows & MCP for 15+ agents.",
     ogImage: "/og/rem-graph-en.png",
     ogImageAlt:
-      "RemGraph: local-first deterministic code graph, Terms, Flows, branch-isolated Layer-Lens, and CLI/MCP diagram",
+      "RemGraph: local Rust code graph cutting AI agent tokens by 61%, with Terms, Flows, branch-isolated Layer-Lens, and CLI/MCP diagram",
   },
   vi: {
     lang: "vi",
     ogLocale: "vi_VN",
-    homeTitle: "RemGraph — Đồ thị mã nguồn cục bộ & Layer-Lens tách nhánh",
+    homeTitle: "RemGraph — Giảm 61% Token AI Agent | Đồ thị mã nguồn cục bộ & Layer-Lens",
     description:
-      "Đồ thị mã nguồn xác định trên máy, từ điển thuật ngữ, luồng nghiệp vụ và Layer-Lens tách nhánh cho CLI và MCP.",
+      "Giảm 61% API token cho AI agent (−80.9% nội dung), chạy 100% cục bộ không rò rỉ dữ liệu: Layer-Lens tách nhánh worktree, Terms ánh xạ ngôn ngữ đội ngũ, Flows kiểm chứng luồng nghiệp vụ & MCP cho 15+ agent.",
     ogImage: "/og/rem-graph-vi.png",
     ogImageAlt:
-      "RemGraph: đồ thị mã nguồn cục bộ, Terms, Flows, Layer-Lens tách nhánh và sơ đồ CLI/MCP",
+      "RemGraph: đồ thị mã nguồn cục bộ giúp giảm 61% token AI agent, cùng Terms, Flows, Layer-Lens tách nhánh và sơ đồ CLI/MCP",
   },
 };
 

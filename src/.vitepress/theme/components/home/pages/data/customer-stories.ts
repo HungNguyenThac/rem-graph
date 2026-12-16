@@ -19,7 +19,7 @@ export const CUSTOMER_STORIES_DATA: Record<HomeLocale, BlogHubCopy<CaseStudyCate
         id: "monorepo-layer-lens-39k",
         category: "monorepo",
         categoryLabel: "Monorepo",
-        date: "Apple Silicon · 12c",
+        date: "39k-file monorepo",
         readTime: "20,039 source files",
         title: "Parallel Multi-Agent Worktrees Without Copying a 2,949 MiB Index",
         excerpt:
@@ -162,7 +162,7 @@ export const CUSTOMER_STORIES_DATA: Record<HomeLocale, BlogHubCopy<CaseStudyCate
         id: "monorepo-layer-lens-39k",
         category: "monorepo",
         categoryLabel: "单仓与 CI",
-        date: "Apple Silicon · 12 核",
+        date: "39k 文件单仓",
         readTime: "20,039 索引源码文件",
         title: "无需复制 2,949 MiB 索引：支撑多 Agent 并行工作树",
         excerpt:
@@ -303,7 +303,7 @@ export const CUSTOMER_STORIES_DATA: Record<HomeLocale, BlogHubCopy<CaseStudyCate
         id: "monorepo-layer-lens-39k",
         category: "monorepo",
         categoryLabel: "Monorepo & CI",
-        date: "Apple Silicon · 12 nhân",
+        date: "Monorepo 39k tệp",
         readTime: "20,039 tệp mã nguồn",
         title: "Chạy Worktree Đa Agent Song Song Không Cần Nhân Bản Chỉ Mục 2,949 MiB",
         excerpt:
