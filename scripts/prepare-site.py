@@ -44,9 +44,9 @@ from site_manifest import (
 from site_seo import OG_LOCALES, build_route_seo_manifest
 
 DEFAULT_LOCALE_DESCRIPTIONS: dict[str, str] = {
-    "zh": "为 AI coding agent 节省 61% API Token 成本（内容 Token 降 80.9%）。100% 本机 Rust 运行、零数据外泄，内置 Layer-Lens 多工作树、Terms、Flows 与 MCP。",
-    "en": "Save 61% on AI coding agent API tokens (−80.9% content). 100% local Rust code graph with zero data leaving your machine, Layer-Lens worktrees, Terms, Flows & MCP.",
-    "vi": "Tiết kiệm 61% chi phí API token cho AI coding agent (−80.9% token nội dung). Chạy 100% cục bộ bằng Rust, không gửi bất kỳ dữ liệu nào ra ngoài, kèm Layer-Lens, Terms, Flows & MCP.",
+    "zh": "为 AI agent 节省 61% API Token（内容降 80.9%），100% 本机零数据外泄：Layer-Lens 隔离多分支工作树、Terms 映射团队术语、Flows 校验业务链路，原生 MCP 接入 15+ 编码助手。",
+    "en": "Cut AI agent API tokens by 61% (−80.9% content), 100% local with zero data leaks: branch-isolated Layer-Lens worktrees, team Terms, verified Business Flows & MCP for 15+ agents.",
+    "vi": "Giảm 61% API token cho AI agent (−80.9% nội dung), chạy 100% cục bộ không rò rỉ dữ liệu: Layer-Lens tách nhánh worktree, Terms ánh xạ ngôn ngữ đội ngũ, Flows kiểm chứng luồng nghiệp vụ & MCP cho 15+ agent.",
 }
 
 ROOT = Path(__file__).resolve().parent.parent

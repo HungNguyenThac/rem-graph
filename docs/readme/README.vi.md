@@ -9,7 +9,7 @@
 **Code graph engine cục bộ cho AI coding agent và lập trình viên.**
 
 _Cắt giảm 61% chi phí API token và giữ context gọn sạch. Chạy 100% cục bộ không rò rỉ bất kỳ dữ liệu nào ra ngoài, dựa trên đồ thị gọi hàm xác định, từ vựng đội ngũ và luồng nghiệp vụ đã kiểm chứng._<br />
-_Một binary Rust duy nhất: truy vấn mili giây trên mọi Git branch, Layer-Lens worktree, embedding offline, Guard Hooks và RemGraph Viewer UI._
+_Một binary Rust duy nhất: truy vấn mili giây, Layer-Lens tách nhánh worktree, tìm kiếm ngữ nghĩa offline, Guard Hooks giữ agent đi trên graph và Viewer UI ngay trên máy._
 
 <p>
   <a href="https://remgraph.xyz/vi/"><img src="https://img.shields.io/badge/website-remgraph.xyz-047857?style=flat-square" alt="Website: remgraph.xyz" /></a>

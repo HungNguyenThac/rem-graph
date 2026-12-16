@@ -9,7 +9,7 @@
 **The local code graph engine for AI coding agents and developers.**
 
 _Cut API token costs by 61% and keep agent context lean. Runs 100% locally with zero data leaving your machine, powered by deterministic call graphs, team terms, and verified business flows._<br />
-_One native Rust binary: millisecond queries across every Git branch, Layer-Lens worktrees, offline embeddings, Guard Hooks, and RemGraph Viewer UI._
+_One native Rust binary: millisecond queries, branch-isolated Layer-Lens worktrees, offline semantic search, Guard Hooks that keep agents on the graph, and a local Viewer UI._
 
 <p>
   <a href="https://remgraph.xyz"><img src="https://img.shields.io/badge/website-remgraph.xyz-047857?style=flat-square" alt="Website: remgraph.xyz" /></a>

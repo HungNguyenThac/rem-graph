@@ -1,6 +1,6 @@
 ---
 layout: page
-description: Tiết kiệm 61% chi phí API token cho AI coding agent (−80.9% token nội dung). Chạy 100% cục bộ bằng Rust, không gửi bất kỳ dữ liệu nào ra ngoài, kèm Layer-Lens, Terms, Flows & MCP.
+description: "Giảm 61% API token cho AI agent (−80.9% nội dung), chạy 100% cục bộ không rò rỉ dữ liệu: Layer-Lens tách nhánh worktree, Terms ánh xạ ngôn ngữ đội ngũ, Flows kiểm chứng luồng nghiệp vụ & MCP cho 15+ agent."
 pageClass: rg-home-page
 aside: false
 ---

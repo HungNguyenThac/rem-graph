@@ -9,7 +9,7 @@
 **面向 AI coding agent 与开发者的本地代码图谱引擎。**
 
 _将 API Token 成本降低 61% 并保持上下文精简。100% 本机运行、零数据外泄，依托确定性调用图、团队术语与可验证业务流。_<br />
-_单一原生 Rust 二进制：跨 Git 分支毫秒级查询、Layer-Lens worktree、离线词向量、Guard Hooks 与 RemGraph Viewer UI。_
+_单一原生 Rust 二进制：毫秒级查询、Layer-Lens 多分支隔离工作树、离线语义检索、约束 agent 的 Guard Hooks 与本地 Viewer UI。_
 
 <p>
   <a href="https://remgraph.xyz/zh/"><img src="https://img.shields.io/badge/website-remgraph.xyz-047857?style=flat-square" alt="Website: remgraph.xyz" /></a>
