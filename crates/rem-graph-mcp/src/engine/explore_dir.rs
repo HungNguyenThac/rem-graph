@@ -647,6 +647,9 @@ mod tests {
 
     #[test]
     fn parse_dir_query_handles_normalization_wrapping_and_fail_closed_boundaries() {
+        #[cfg(windows)]
+        let root = Path::new(r"C:\rem-graph-parse-dir-test");
+        #[cfg(not(windows))]
         let root = Path::new("/tmp/rem-graph-parse-dir-test");
         // Valid normalized relative directories
         assert_eq!(
@@ -674,11 +677,24 @@ mod tests {
             Some("src/routes/(protected)/[id]")
         );
         assert_eq!(parse_dir_query(root, "src/").as_deref(), Some("src"));
-        // Absolute path inside project_root
+        // Absolute path inside project_root (forward-slash and OS-native spellings)
+        let abs_inside = format!("{}/apps/api/", root.display());
         assert_eq!(
-            parse_dir_query(root, "/tmp/rem-graph-parse-dir-test/apps/api/").as_deref(),
+            parse_dir_query(root, &abs_inside).as_deref(),
             Some("apps/api")
         );
+        let abs_inside_native = root.join("apps").join("api");
+        assert_eq!(
+            parse_dir_query(root, &abs_inside_native.to_string_lossy()).as_deref(),
+            Some("apps/api")
+        );
+
+        let root_str = root.to_string_lossy().into_owned();
+        let abs_traversal = format!("{}/../other/a", root.display());
+        #[cfg(windows)]
+        let abs_outside = r"C:\other-project\src";
+        #[cfg(not(windows))]
+        let abs_outside = "/other-project/src";
 
         // Rejections (fail-closed)
         for rejected in [
@@ -686,20 +702,21 @@ mod tests {
             "   ",
             "\"\"",
             "\"",
-            "analytics",                                // no slash
-            "apps/api/src/modules/analytics funnel",    // mixed query (whitespace)
-            "apps/api/src/app.ts:10-20",                // line selector
-            "apps/api/src/app.ts#L10",                  // line selector
-            "../etc",                                   // traversal
-            "apps/../../etc",                           // nested traversal
-            "apps/./api",                               // interior dot segment
-            ".//etc/passwd",                            // rooted after ./
-            "./",                                       // empty after strip
-            "/",                                        // root slash
-            "/etc/passwd",                              // outside project_root
-            "/tmp/rem-graph-parse-dir-test",            // project root itself
-            "/tmp/rem-graph-parse-dir-test/../other/a", // abs traversal
-            "apps/api\0/evil",                          // NUL byte
+            "analytics",                             // no slash
+            "apps/api/src/modules/analytics funnel", // mixed query (whitespace)
+            "apps/api/src/app.ts:10-20",             // line selector
+            "apps/api/src/app.ts#L10",               // line selector
+            "../etc",                                // traversal
+            "apps/../../etc",                        // nested traversal
+            "apps/./api",                            // interior dot segment
+            ".//etc/passwd",                         // rooted after ./
+            "./",                                    // empty after strip
+            "/",                                     // root slash
+            "/etc/passwd",                           // outside project_root
+            abs_outside,                             // native abs outside project_root
+            root_str.as_str(),                       // project root itself
+            abs_traversal.as_str(),                  // abs traversal
+            "apps/api\0/evil",                       // NUL byte
         ] {
             assert_eq!(
                 parse_dir_query(root, rejected),
